@@ -1,0 +1,127 @@
+# 下游开发者接入指南
+
+适用于使用服务端应用调用开放 API 的个人或组织。先向平台运营人员取得**开发者门户地址、API 基地址、邀请令牌、要申请的接口名称**。使用同一套部署的地址和凭证。文中路径是通用联调示例，实际方法、参数和响应以门户中该接口的 OpenAPI 文档为准。
+
+## 1. 开通应用和权限
+
+1. 在开发者门户选择「我有邀请令牌」，输入 24 小时内有效的一次性令牌，设置 14 至 72 字节的密码，之后用受邀邮箱登录。邀请过期时联系运营人员重新邀请。
+2. 在「我的应用 → 创建应用」填写名称、说明和 IP 白名单。每行一个 CIDR。若只允许单个固定 IPv4 出口，可使用类似 `192.0.2.10/32` 的写法，替换为实际出口。留空允许所有来源。
+3. 在「API 文档」找到接口，查看字段、下载 OpenAPI，点击「申请权限」，选定应用并提交。在「授权记录」查看状态。每个应用分别申请每个 API，审批通过后显示「已授权」。
+4. 打开「我的应用 → 应用凭证 → 生成新凭证」，保存 AppKey、AppSecret 和凭证 ID。AppSecret 只显示一次，存入服务端密钥管理系统。浏览器端和移动端通过自己的服务端调用。
+
+AppKey 是应用 ID。应用凭证用于换取令牌，令牌有效和接口已授权是两个独立检查。换取令牌成功后仍可能因权限或来源 IP 返回 403。
+
+## 2. 用应用凭证换令牌
+
+向 **API 基地址** 的 `POST /oauth/token` 发送 HTTP Basic 认证，用户名为 AppKey，密码为 AppSecret。请求体为表单 `grant_type=client_credentials`，省略 `scope`、`client_id` 和 `client_secret` 表单字段。详见 [OAuth 2.0 客户端凭证授权](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4)。
+
+下面的命令使用 Bash、curl 和 Python 3。先将 `API_BASE` 改为运营人员提供的实际地址，省略末尾斜线。在同一个 Bash 会话依次执行。curl 会交互式提示输入 AppSecret，令牌保存在当前 Shell 变量中。
+
+```bash
+API_BASE='https://api.example.invalid'
+read -r -p 'AppKey: ' APP_KEY
+TOKEN=$(
+  curl -fsS --user "$APP_KEY" \
+    --data 'grant_type=client_credentials' \
+    "$API_BASE/oauth/token" |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])'
+)
+test -n "$TOKEN" && echo '已取得应用令牌'
+```
+
+令牌端点的成功响应如下。若命令未取得令牌，先检查 AppKey 与 AppSecret 是否属于同一应用，以及应用和凭证状态。
+
+```json
+{
+  "access_token": "<短期应用令牌>",
+  "token_type": "Bearer",
+  "expires_in": 300
+}
+```
+
+服务端可按应用及凭证缓存令牌，按 `expires_in` 提前少量时间重新申请，合并并发刷新请求。门户登录会话和 ID Token 仅用于用户登录。
+
+## 3. 调用 API
+
+假设门户中已发布并授权 `POST /openapi/v1/protocol/{type}`。请先确认此次调用允许使用测试数据，在线调试也会访问真实上游。
+
+```bash
+printf 'Authorization: Bearer %s\n' "$TOKEN" |
+  curl -sS -i --header @- \
+    -H 'Content-Type: application/json' \
+    --data '{"input":12}' \
+    "$API_BASE/openapi/v1/protocol/plain?in=protocol"
+```
+
+对应「在线调试」的输入如下。
+
+| 输入项 | 值 |
+| --- | --- |
+| API | `Protocol Echo` |
+| Bearer 令牌 | 填入 access_token 原值，页面自动添加 Bearer 前缀 |
+| 路径参数 type | `plain` |
+| 查询参数 | `in=protocol` |
+| JSON 请求体 | `{"input":12}` |
+
+点击「发送请求」，核对 HTTP 状态、响应头 `X-Request-ID`、响应体的 `request_id` 与 `data`。调试完成后点击「清除令牌」。若浏览器出口与服务端出口不同，应分别确认是否符合应用 IP 白名单。
+
+HTTP 200 示例
+
+```json
+{
+  "code": "OK",
+  "message": "Success",
+  "timestamp": "2026-12-15T02:30:00Z",
+  "request_id": "a670570e-e379-4f5c-82eb-dffa59d8e2cc",
+  "data": {"type": "plain", "value": 12, "query": "protocol"}
+}
+```
+
+程序按 HTTP 状态和 `code` 判断结果，`message` 用于展示。请求体有内容时发送单个 JSON 对象，最大 1 MiB。查询字符串最多 8192 字节。示例中 `input` 为必填整数，发送空对象时会得到以下 HTTP 400 响应。
+
+```json
+{
+  "code": "MISSING_FIELD",
+  "message": "Required field is missing",
+  "timestamp": "2026-12-15T02:31:00Z",
+  "request_id": "ed378e81-a96b-4502-8daa-650ab1d5705f",
+  "data": null,
+  "details": {"field": "body.input"}
+}
+```
+
+## 4. 排查失败调用
+
+先判断失败发生在换令牌还是调用 API。令牌端点用 `error` 表示协议错误，公开 API 用 `code` 表示平台或接口错误。
+
+| 状态与错误 | 建议处理 |
+| --- | --- |
+| 换令牌 401 `invalid_client` | 检查 HTTP Basic、应用状态和凭证是否已撤销 |
+| 换令牌 400 `invalid_scope` | 省略 scope，检查门户中的应用授权 |
+| 400 `MISSING_FIELD` / `INVALID_FIELD` | 查看 `details.field`，核对必填项、类型和重复查询参数 |
+| 401 `INVALID_TOKEN` | 检查令牌类型、有效期和 API 基地址，重新换取应用令牌 |
+| 403 `ACCESS_DENIED` | 核对当前应用及授权、凭证状态、API 是否停用，联系运营人员排查上游状态 |
+| 403 `IP_NOT_ALLOWED` | 确认实际公网出口或受控网络出口 CIDR |
+| 404 `API_NOT_FOUND` | 核对请求方法、版本、路径及是否已发布 |
+| 413 / 415 | 检查请求体大小和 Content-Type |
+| 422 `FIXTURE_CONFLICT` | 示例接口映射的冲突，按当前 API 文档处理 |
+| 429 `RATE_LIMITED` | 根据 `Retry-After` 等待，减少并发或调用频率 |
+| 502 `UPSTREAM_ERROR` / `INVALID_UPSTREAM_RESPONSE` | 交由运营人员核对连接、返回状态、媒体类型及 JSON 结构 |
+| 503 / 504 | 记录错误码、时间和请求 ID。写入超时后先核实上游执行结果，只有具备幂等保障时才重试 |
+
+在「调用日志」按应用 ID、API ID 或 HTTP 状态码过滤，刷新后核对最近记录的 Request ID。日志异步写入。未识别出应用的请求可能只在运营侧可查。提交工单时附上调用时间及时区、方法、脱敏路径、HTTP 状态、错误码和请求 ID，移除令牌、密码与敏感内容。
+
+## 5. 轮换、撤销和退出
+
+- **例行轮换**。每个应用最多同时有两套有效凭证。在门户生成新凭证，先用新凭证换取令牌并验证调用，再切换所有实例，最后按凭证 ID 撤销旧凭证。AppKey 保持相同，AppSecret 随凭证变化。
+- **凭证泄漏**。在「我的应用 → 应用凭证」立即撤销受影响的凭证，检查调用日志。该凭证签出的令牌后续访问会被拒绝。按需联系运营人员暂停应用。
+- **单个令牌退出**。可向 `POST /oauth/revoke` 提交同一应用的 Basic 认证及表单字段 `token`。命令再次提示输入 AppSecret。撤销后可用原令牌调用已授权接口验证，未过期令牌应收到 HTTP 403。
+- **停止接入**。停掉计划任务及请求，联系运营撤销对应 API 权限，撤销闲置凭证并清理本地密钥和缓存。
+
+```bash
+read -r -s -p 'AppSecret: ' APP_SECRET
+printf '\n'
+printf 'user = "%s:%s"\ndata-urlencode = "token=%s"\n' "$APP_KEY" "$APP_SECRET" "$TOKEN" |
+  curl -sS -i --config - "$API_BASE/oauth/revoke"
+unset TOKEN APP_KEY APP_SECRET
+```
