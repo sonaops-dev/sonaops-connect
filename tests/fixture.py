@@ -1,0 +1,70 @@
+"""HTTP/JSON protocol fixture. It runs only in the standalone acceptance stack."""
+
+import base64
+import hashlib
+import hmac
+import json
+import re
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+
+def base64url(value):
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
+key = base64url(json.loads(Path("/run/secrets/upstream_targets").read_text())["fixture"]["identity_key"])
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send_json(self, status, payload):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def claims(self):
+        header, payload, signature = self.headers["Authorization"].removeprefix("Bearer ").split(".")
+        expected = hmac.digest(key, f"{header}.{payload}".encode(), hashlib.sha256)
+        if not hmac.compare_digest(expected, base64url(signature)):
+            raise ValueError("unexpected signature")
+        if json.loads(base64url(header))["alg"] != "HS256":
+            raise ValueError("unexpected algorithm")
+        claims = json.loads(base64url(payload))
+        audience = claims["aud"]
+        if (audience != "fixture" and audience != ["fixture"]) or claims["iss"] != "sonaops-gateway":
+            raise ValueError("unexpected audience or issuer")
+        if claims["exp"] <= time.time() or claims["request_id"] != self.headers["X-Request-ID"]:
+            raise ValueError("expired identity or request mismatch")
+        return claims
+
+    def do_POST(self):
+        path = urlsplit(self.path)
+        match = re.fullmatch(r"/protocol/([A-Za-z0-9_-]+)", path.path)
+        if match is None:
+            self.send_json(404, {"private": "not exposed"})
+            return
+        if match[1] == "conflict":
+            self.send_json(409, {"private": "not exposed"})
+            return
+        try:
+            claims = self.claims()
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            result = {
+                "type": match[1],
+                "value": body["value"],
+                "query": parse_qs(path.query)["out"][0],
+                "application": claims["sub"],
+                "developer": claims["developer_id"],
+            }
+        except (KeyError, TypeError, ValueError):
+            self.send_json(400, {"private": "not exposed"})
+            return
+        self.send_json(200, {"result": result, "private": "not exposed"})
+
+
+ThreadingHTTPServer(("", 8080), Handler).serve_forever()

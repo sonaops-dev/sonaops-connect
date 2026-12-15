@@ -1,0 +1,182 @@
+x-go: &go
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  healthcheck:
+    test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:9201/readyz]
+    interval: 5s
+    timeout: 3s
+    retries: 12
+    start_period: 5s
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+x-app-env: &app-env
+  CONSOLE_ORIGIN: ${CONSOLE_ORIGIN:?Set CONSOLE_ORIGIN}
+  PORTAL_ORIGIN: ${PORTAL_ORIGIN:?Set PORTAL_ORIGIN}
+  AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER}
+  TRUSTED_PROXIES: ${PROXY_IP:?Set PROXY_IP}/32
+
+services:
+  postgres:
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sona_admin
+      POSTGRES_DB: sonaops
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [db_admin, db_migrate, db_server, db_auth, db_gateway]
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./deploy/postgres-init.sh:/docker-entrypoint-initdb.d/01-roles.sh:ro
+    networks: [data]
+    healthcheck:
+      test: [CMD, pg_isready, -h, "127.0.0.1", -U, sona_admin, -d, sonaops]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    logging: *logging
+  redis:
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    restart: unless-stopped
+    command: [sh, -ec, 'umask 077; printf "requirepass %s\\nappendonly yes\\nappendfsync everysec\\nmaxmemory 192mb\\nmaxmemory-policy noeviction\\n" "$$(cat /run/secrets/redis_password)" > /data/sonaops.conf; chown redis:redis /data/sonaops.conf; exec /usr/local/bin/docker-entrypoint.sh redis-server /data/sonaops.conf']
+    secrets: [redis_password]
+    volumes: [redisdata:/data]
+    networks: [data]
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$(cat /run/secrets/redis_password)" redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    logging: *logging
+  migrate:
+    <<: *go
+    image: sonaops/openapi-migrate:${RELEASE_TAG:-local}
+    build:
+      context: .
+      dockerfile: deploy/Go.Dockerfile
+      args: {SERVICE: migrate}
+    restart: "no"
+    healthcheck: {disable: true}
+    environment: {DB_USER: sona_migrate}
+    secrets:
+      - {source: db_migrate, target: db_password}
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [data]
+  auth:
+    <<: *go
+    image: sonaops/openapi-auth:${RELEASE_TAG:-local}
+    build:
+      context: .
+      dockerfile: deploy/Go.Dockerfile
+      args: {SERVICE: auth}
+    environment:
+      <<: *app-env
+      DB_USER: sona_auth
+      JWT_KEY_FILE: /run/sonaops-keys/signing.json
+    secrets:
+      - {source: db_auth, target: db_password}
+      - redis_password
+      - bootstrap_token
+    volumes:
+      - ${CONFIG_DIR:?Set CONFIG_DIR}/auth:/run/sonaops-keys:ro
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    networks: [ingress, data]
+  server:
+    <<: *go
+    image: sonaops/openapi-server:${RELEASE_TAG:-local}
+    build:
+      context: .
+      dockerfile: deploy/Go.Dockerfile
+      args: {SERVICE: server}
+    environment:
+      <<: *app-env
+      DB_USER: sona_server
+      UPSTREAM_NAMES: ${UPSTREAM_NAMES:-}
+    secrets:
+      - {source: db_server, target: db_password}
+      - redis_password
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    networks: [ingress, data]
+  gateway:
+    <<: *go
+    image: sonaops/openapi-gateway:${RELEASE_TAG:-local}
+    build:
+      context: .
+      dockerfile: deploy/Go.Dockerfile
+      args: {SERVICE: gateway}
+    environment:
+      <<: *app-env
+      DB_USER: sona_gateway
+      JWKS_URL: http://auth:9201/.well-known/jwks.json
+      UPSTREAM_FILE: /run/secrets/upstream_targets
+    secrets:
+      - {source: db_gateway, target: db_password}
+      - redis_password
+      - upstream_targets
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      auth: {condition: service_started}
+    networks: [ingress, data, egress]
+  edge:
+    image: sonaops/openapi-edge:${RELEASE_TAG:-local}
+    build:
+      context: .
+      dockerfile: deploy/Edge.Dockerfile
+    restart: unless-stopped
+    environment:
+      CONSOLE_ORIGIN: ${CONSOLE_ORIGIN:?Set CONSOLE_ORIGIN}
+      PORTAL_ORIGIN: ${PORTAL_ORIGIN:?Set PORTAL_ORIGIN}
+      AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER}
+    volumes:
+      - ${TLS_DIR:?Set TLS_DIR}:/etc/sonaops-tls:ro
+    ports:
+      - "${PUBLIC_BIND:-0.0.0.0}:80:80"
+      - "${PUBLIC_BIND:-0.0.0.0}:443:443"
+    depends_on:
+      auth: {condition: service_healthy}
+      server: {condition: service_healthy}
+      gateway: {condition: service_healthy}
+    networks:
+      edge: {}
+      ingress: {ipv4_address: "${PROXY_IP:?Set PROXY_IP}"}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8090/edge-ready]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+
+networks:
+  edge: {}
+  ingress:
+    internal: true
+    ipam:
+      config: [{subnet: "${INGRESS_SUBNET:?Set INGRESS_SUBNET}"}]
+  data: {internal: true}
+  egress: {}
+
+volumes:
+  pgdata: {}
+  redisdata: {}
+
+secrets:
+  db_admin: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_admin"}
+  db_migrate: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_migrate"}
+  db_server: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_server"}
+  db_auth: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_auth"}
+  db_gateway: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_gateway"}
+  redis_password: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/redis_password"}
+  bootstrap_token: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/bootstrap_token"}
+  upstream_targets: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/gateway/targets.json"}

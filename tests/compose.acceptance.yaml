@@ -1,0 +1,19 @@
+services:
+  fixture:
+    image: python:3.14-alpine
+    command: [python, /fixture.py]
+    volumes:
+      - ./tests/fixture.py:/fixture.py:ro
+    secrets:
+      - upstream_targets
+    networks:
+      fixture:
+        ipv4_address: "${FIXTURE_IP:?Set FIXTURE_IP}"
+  gateway:
+    networks:
+      fixture: {}
+networks:
+  fixture:
+    internal: true
+    ipam:
+      config: [{subnet: "${FIXTURE_SUBNET:?Set FIXTURE_SUBNET}"}]

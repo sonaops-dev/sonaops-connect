@@ -1,0 +1,9 @@
+services:
+  edge:
+    environment:
+      EDGE_LOCAL_HTTP: "1"
+    volumes: !reset []
+    ports: !override
+      - "127.0.0.1:${PREVIEW_CONSOLE_PORT:-42185}:8081"
+      - "127.0.0.1:${PREVIEW_PORTAL_PORT:-42186}:8082"
+      - "127.0.0.1:${PREVIEW_API_PORT:-9201}:8083"
