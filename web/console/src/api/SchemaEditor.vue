@@ -1,11 +1,35 @@
+<script lang="ts">
+import type { Schema as SchemaNode } from '../../../shared/src/api'
+const schemaNodeKeys = new WeakMap<SchemaNode, number>()
+let nextSchemaNodeKey = 0
+function schemaNodeKey(schema: SchemaNode) {
+  if (!schemaNodeKeys.has(schema)) schemaNodeKeys.set(schema, ++nextSchemaNodeKey)
+  return schemaNodeKeys.get(schema)!
+}
+</script>
+
 <script setup lang="ts">
-import { computed } from 'vue'
-import { Button, Checkbox, Input, InputNumber, Select } from '@arco-design/web-vue'
+import { computed, useId } from 'vue'
+import { Button, Checkbox, Input, InputNumber, Select, Tree } from '@arco-design/web-vue'
 import type { Schema, SchemaType } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
 import JSONValue from './JSONValue.vue'
 
-const props = defineProps<{ schema: Schema; label: string; types?: SchemaType[]; canBeNull?: boolean; optionalPublicBody?: boolean; publicBody?: boolean }>()
+const props = defineProps<{ schema: Schema; label: string; types?: SchemaType[]; canBeNull?: boolean; optionalPublicBody?: boolean; publicBody?: boolean; treeRoot?: string }>()
+const instanceID = useId()
+const treeRoot = props.treeRoot ?? instanceID
+const treeRootIsNested = !!props.treeRoot
+interface NavigationNode { key: string; title: string; children: NavigationNode[] }
+function navigationNode(schema: Schema, name: string): NavigationNode {
+  const kind = Array.isArray(schema.type) ? schema.type.join(' | ') : schema.type
+  const children = Object.entries(schema.properties ?? {}).map(([key, child]) => navigationNode(child, key))
+  if (schema.items) children.push(navigationNode(schema.items, 'Array item'))
+  return { key: `${treeRoot}-${schemaNodeKey(schema)}`, title: `${name} · ${kind}`, children }
+}
+const navigation = computed(() => [navigationNode(props.schema, props.label)])
+function navigateToNode(keys: (string | number)[]) {
+  if (keys.length) document.getElementById(`schema-node-${keys[0]}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+}
 const types: SchemaType[] = ['string', 'integer', 'number', 'boolean', 'object', 'array', 'null']
 const propertyKeys = new WeakMap<Schema, number>()
 let nextPropertyKey = 0
@@ -70,7 +94,11 @@ function setNumber(key: 'minimum' | 'maximum' | 'minLength' | 'maxLength' | 'min
 </script>
 
 <template>
-  <fieldset class="schema-node">
+  <div v-if="!treeRootIsNested && (type === 'object' || type === 'array')" class="schema-navigation">
+    <span class="schema-navigation-title">{{ label }} structure</span>
+    <Tree :data="navigation" default-expand-all block-node @select="navigateToNode" />
+  </div>
+  <fieldset :id="`schema-node-${treeRoot}-${schemaNodeKey(schema)}`" class="schema-node">
     <legend>{{ label }}</legend>
     <div class="form-grid">
       <div style="display: grid; gap: 6px; font-size: 13px"><span>Type</span><Select v-model="type" :aria-label="label + ' type'" :options="props.types ?? types" /></div>
@@ -104,16 +132,18 @@ function setNumber(key: 'minimum' | 'maximum' | 'minLength' | 'maxLength' | 'min
           <Checkbox :model-value="schema.required?.includes(key)" @change="value => setRequired(key, !!value)">Required</Checkbox>
           <Button type="text" status="danger" @click="removeProperty(key)">Remove property</Button>
         </div>
-        <SchemaEditor :schema="child" :label="key" :public-body="publicBody" :optional-public-body="publicBody && !schema.required?.includes(key)" />
+        <SchemaEditor :schema="child" :label="key" :tree-root="treeRoot" :public-body="publicBody" :optional-public-body="publicBody && !schema.required?.includes(key)" />
       </section>
       <Button size="small" @click="addProperty">Add property</Button>
     </div>
-    <SchemaEditor v-if="type === 'array' && schema.items" :schema="schema.items" label="Array item" :public-body="publicBody"
+    <SchemaEditor v-if="type === 'array' && schema.items" :schema="schema.items" label="Array item" :tree-root="treeRoot" :public-body="publicBody"
       :types="props.types?.filter((type) => type !== 'array')" :can-be-null="canBeNull" />
   </fieldset>
 </template>
 
 <style scoped>
+.schema-navigation { margin-bottom: 12px; }
+.schema-navigation-title { color: var(--color-text-2); font-size: 13px; font-weight: 500; }
 .schema-node, .schema-children {
   display: grid;
   gap: 10px;

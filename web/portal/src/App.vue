@@ -34,8 +34,10 @@ const details: Record<string, string> = {
   account: 'Manage your password and portal sessions.',
 }
 
+const currentPage = ref<{ canLeave?: () => boolean }>()
 const { page, session, loading, error, setPage, logout } = useWorkspace(
   navigation.map((item) => item.name),
+  () => currentPage.value?.canLeave?.() ?? true,
 )
 const { platform } = usePlatform('Developer Portal')
 const heading = computed(() => ({
@@ -64,6 +66,7 @@ function openDebug(id: string) {
   >
     <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
     <component
+      ref="currentPage"
       :is="pages[page]"
       :key="page"
       :heading="heading"

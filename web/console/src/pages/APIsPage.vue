@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Badge, Button, Input, Select, Table, Tag } from '@arco-design/web-vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Badge, Button, Doption, Dropdown, Input, Select, Table, Tag } from '@arco-design/web-vue'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import PageView from '../../../shared/src/PageView.vue'
@@ -46,14 +46,36 @@ const entries = computed(() => data.value.apis.filter((row) =>
 ))
 watch([search, method, group, publication], () => { currentPage.value = 1 })
 const columns = [
-  { title: 'Name / Route', slotName: 'route' },
-  { title: 'Group', slotName: 'group', width: 150 },
-  { title: 'Release', slotName: 'release', width: 120 },
-  { title: 'Availability', slotName: 'availability', width: 130 },
-  { title: 'Rate limit', slotName: 'rate', width: 150 },
-  { title: 'Actions', slotName: 'actions', width: 250 },
+  { title: 'Name / Route', dataIndex: 'name', slotName: 'route', width: 300, minWidth: 180 },
+  { title: 'Group', dataIndex: 'group', slotName: 'group', width: 150, minWidth: 100 },
+  { title: 'Release', dataIndex: 'published', slotName: 'release', width: 120, minWidth: 100 },
+  { title: 'Availability', dataIndex: 'enabled', slotName: 'availability', width: 130, minWidth: 110 },
+  { title: 'Rate limit', dataIndex: 'rate_per_minute', slotName: 'rate', width: 150, minWidth: 120 },
+  { title: 'Actions', dataIndex: 'actions', slotName: 'actions', width: 220, fixed: 'right' as const },
 ]
 const initialRoute = ref('')
+const activeSection = ref('api-base')
+const expandedAdvanced = ref<string[]>([])
+let pendingInvalidFocus = false
+let reportingValidity = false
+function focusInvalid(event: Event) {
+  if (reportingValidity) return
+  event.preventDefault()
+  if (pendingInvalidFocus) return
+  const target = event.target
+  if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement)) return
+  pendingInvalidFocus = true
+  const section = target.closest('section[id]')
+  if (section) activeSection.value = section.id
+  if (target.closest('.advanced-settings')) expandedAdvanced.value = ['advanced']
+  void nextTick(() => {
+    target.focus()
+    reportingValidity = true
+    target.reportValidity()
+    reportingValidity = false
+    pendingInvalidFocus = false
+  })
+}
 const dirty = computed(() => !!route.value && JSON.stringify(route.value) !== initialRoute.value)
 function canLeave() {
   return !dirty.value || window.confirm('Discard unsaved API changes?')
@@ -79,6 +101,8 @@ function newRoute(): APIRoute {
 }
 
 function open(row?: APIRoute) {
+  activeSection.value = 'api-base'
+  expandedAdvanced.value = []
   actionError.value = ''
   warnings.value = []
   importedResponse.value = undefined
@@ -120,7 +144,8 @@ function save() {
   if (!route.value) return
   if (!route.value.group_id || !route.value.upstream_id) {
     actionError.value = 'Select an API group and upstream before saving.'
-    document.getElementById('api-base')?.scrollIntoView({ block: 'start' })
+    activeSection.value = 'api-base'
+    void nextTick(() => document.querySelector<HTMLElement>(!route.value?.group_id ? '[aria-label="API group"]' : '[aria-label="Upstream"]')?.focus())
     return
   }
   return run(async () => {
@@ -139,11 +164,13 @@ function save() {
       <h2>Review imported fields</h2>
       <ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
     </section>
-    <form class="dialog-form" @submit.prevent="save">
+    <form class="dialog-form" @submit.prevent="save" @invalid.capture="focusInvalid">
       <section class="panel padded">
         <label>Stable API key<Input v-model="route.key" :readonly="Boolean(routeID)" :max-length="80" placeholder="orders.get-detail" /></label>
       </section>
       <RouteForm
+        v-model:section="activeSection"
+        v-model:expanded-advanced="expandedAdvanced"
         :route="route"
         :groups="data.groups"
         :upstreams="data.upstreams"
@@ -152,6 +179,7 @@ function save() {
       />
       <div class="editor-actions">
         <p v-if="actionError" class="error-notice" role="alert">{{ actionError }}</p>
+        <Button :disabled="saving" @click="closeEditor">Cancel</Button>
         <Button type="primary" html-type="submit" :loading="saving">Save draft</Button>
       </div>
     </form>
@@ -181,7 +209,7 @@ function save() {
         <Select v-model="publication" allow-clear placeholder="All releases" aria-label="Filter by release" :options="[{label: 'Published', value: 'published'}, {label: 'Draft', value: 'draft'}]" style="width: 160px" />
       </div>
       <div class="table-wrap">
-        <Table v-if="entries.length" :data="entries" :columns="columns" row-key="id" :bordered="false" :scroll="{ x: 950 }" :pagination="{ current: currentPage, pageSize: 10, showTotal: true }" @page-change="currentPage = $event">
+        <Table v-if="entries.length" :data="entries" :columns="columns" row-key="id" :bordered="false" column-resizable :scroll="{ x: 1070 }" :pagination="{ current: currentPage, pageSize: 10, showTotal: true }" @page-change="currentPage = $event">
           <template #route="{ record: row }">
               <strong>{{ row.name }}</strong>
               <small class="path"><Tag :color="row.method === 'GET' ? 'green' : row.method === 'POST' ? 'arcoblue' : 'orange'" size="small">{{ row.method }}</Tag><code>{{ row.path }}</code></small>
@@ -193,7 +221,10 @@ function save() {
           <template #actions="{ record: row }"><div class="table-actions">
               <Button type="text" @click="open(row)">Edit</Button>
               <Button type="text" @click="testing = row">Test API</Button>
-              <Button type="text" @click="toggle(row.id, row.name, !!row.enabled)">{{ row.enabled ? 'Disable' : 'Enable' }}</Button>
+              <Dropdown trigger="click" position="br">
+                <Button type="text" :aria-label="'More actions for ' + row.name">More</Button>
+                <template #content><Doption><Button type="text" @click="toggle(row.id, row.name, !!row.enabled)">{{ row.enabled ? 'Disable' : 'Enable' }}</Button></Doption></template>
+              </Dropdown>
             </div></template>
         </Table>
         <EmptyState

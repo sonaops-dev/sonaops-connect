@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Button, Card, Spin, Tag, Textarea } from '@arco-design/web-vue'
+import { Button, Card, Collapse, CollapseItem, Spin, Tag, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -104,8 +104,8 @@ function save() {
         <div v-if="saving && !diff" class="diff-loading" role="status"><Spin /> Loading release changes…</div>
         <template v-if="diff">
           <p>Comparing against {{ diff.active_version ? 'active release #' + diff.active_version : 'an empty release' }}.</p>
-          <fieldset v-for="(rows, label) in { Added: diff.added, Changed: diff.changed, Removed: diff.removed }" :key="label" class="diff-group">
-            <legend>{{ label }} · {{ rows.length }}</legend>
+          <Collapse :default-active-key="['Added', 'Changed', 'Removed']">
+          <CollapseItem v-for="(rows, label) in { Added: diff.added, Changed: diff.changed, Removed: diff.removed }" :key="label" :header="`${label} · ${rows.length}`" class="diff-group">
             <p v-if="!rows.length" class="muted">None</p>
             <ul v-else>
               <li v-for="row in rows" :key="row.id">
@@ -118,7 +118,8 @@ function save() {
                 </div>
               </li>
             </ul>
-          </fieldset>
+          </CollapseItem>
+          </Collapse>
         </template>
         <label>Notes<Textarea v-model="record.note" :auto-size="{ minRows: 3 }" :max-length="500" :textarea-attrs="{ 'aria-label': 'Notes' }" /></label>
       </Modal>

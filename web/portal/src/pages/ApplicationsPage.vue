@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Alert, Button, Descriptions, DescriptionsItem, Drawer, Form, FormItem, Input, TabPane, Tabs, Tag, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -26,6 +26,16 @@ const { busy: saving, error: actionError, run } = useAction()
 const draft = ref<{ id?: string; name: string; description: string; ip: string; api_ids: string[] }>()
 const credentialApp = ref<Application>()
 const activeTab = ref('details')
+const initialDraft = ref('')
+const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== initialDraft.value)
+function canLeave() { return !dirty.value || window.confirm('Discard unsaved application changes?') }
+defineExpose({ canLeave })
+function closeApplication() { if (!credentialApp.value && canLeave()) draft.value = undefined }
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (dirty.value) { event.preventDefault(); event.returnValue = '' }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 const editingApplication = computed(() => data.value.applications.find((application) => application.id === draft.value?.id))
 function openApplication(application?: Application) {
   actionError.value = ''
@@ -37,6 +47,7 @@ function openApplication(application?: Application) {
     ip: (application?.ip_allowlist ?? []).join('\n'),
     api_ids: [...(application?.api_ids ?? [])],
   }
+  initialDraft.value = JSON.stringify(draft.value)
 }
 function showCredentials(application: Application) {
   credentialApp.value = application
@@ -120,7 +131,7 @@ function save() {
         :closable="!saving && !credentialApp"
         :esc-to-close="!saving && !credentialApp"
         unmount-on-close
-        @cancel="!credentialApp && (draft = undefined)"
+        @cancel="closeApplication"
       >
         <section v-if="draft" role="dialog" aria-modal="true" :aria-label="draft.id ? 'Edit application' : 'Create application'">
         <Form :model="draft" layout="vertical" @submit="save">
@@ -153,7 +164,7 @@ function save() {
             </TabPane>
           </Tabs>
           <Alert v-if="actionError" type="error" role="alert">{{ actionError }}</Alert>
-          <div class="application-actions"><Button :disabled="saving" @click="draft = undefined">Cancel</Button><Button type="primary" html-type="submit" :loading="saving">Save application</Button></div>
+          <div class="application-actions"><Button :disabled="saving" @click="closeApplication">Cancel</Button><Button type="primary" html-type="submit" :loading="saving">Save application</Button></div>
         </Form>
         </section>
       </Drawer>

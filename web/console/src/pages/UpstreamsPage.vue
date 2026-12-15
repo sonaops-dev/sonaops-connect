@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Alert, Badge, Button, Input, Tag } from '@arco-design/web-vue'
+import { Alert, Badge, Button, Drawer, Form, Input, Tag } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -262,18 +262,28 @@ function releaseSaved() {
     </section>
 
     <template #dialogs>
-      <Modal
+      <Drawer
         v-if="form"
+        :visible="true"
         :title="form.id ? 'Edit upstream draft' : 'Register upstream'"
-        :submit="form.id ? 'Save draft' : 'Register'"
-        :busy="saving"
-        :error="actionError"
-        wide
-        @close="form = undefined"
-        @submit="save"
+        :width="'min(760px, 100vw)'"
+        :footer="false"
+        :closable="!saving"
+        :esc-to-close="!saving"
+        :mask-closable="false"
+        @cancel="form = undefined"
       >
-        <UpstreamForm v-model:networks="networks" :draft="form.draft" :editing="Boolean(form.id)" />
-      </Modal>
+        <section role="dialog" aria-modal="true" :aria-label="form.id ? 'Edit upstream draft' : 'Register upstream'">
+          <Form :model="{}" layout="vertical" class="dialog-form" @submit="save">
+            <UpstreamForm v-model:networks="networks" :draft="form.draft" :editing="Boolean(form.id)" />
+            <Alert v-if="actionError" type="error" role="alert">{{ actionError }}</Alert>
+            <div class="upstream-form-actions">
+              <Button :disabled="saving" @click="form = undefined">Cancel</Button>
+              <Button type="primary" html-type="submit" :loading="saving">{{ form.id ? 'Save draft' : 'Register' }}</Button>
+            </div>
+          </Form>
+        </section>
+      </Drawer>
       <Modal
         v-if="dialog === 'probe'"
         title="Connection test"
@@ -315,6 +325,7 @@ function releaseSaved() {
 </template>
 
 <style scoped>
+.upstream-form-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px; }
 .upstream-content,
 .upstream-detail,
 .upstream-detail-actions {

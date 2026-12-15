@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Button, Input, Select, TabPane, Tabs, Textarea } from '@arco-design/web-vue'
-import { computed, ref } from 'vue'
+import { Button, Collapse, CollapseItem, Input, Select, TabPane, Tabs, Textarea } from '@arco-design/web-vue'
+import { computed } from 'vue'
 import OptionalNumber from '../../shared/src/OptionalNumber.vue'
 import type { APIRoute, Projection, RequestSpec, Schema } from '../../shared/src/api'
 import { missingUpstreamTargets, requestPaths } from './api/editor'
@@ -37,11 +37,8 @@ const sections = [
   { id: 'api-response', title: 'Public response' },
   { id: 'api-outcomes', title: 'Outcomes' },
 ]
-const activeSection = ref('api-base')
-
-function goTo(id: string) {
-  document.getElementById(id)?.scrollIntoView({ block: 'start' })
-}
+const activeSection = defineModel<string>('section', { default: 'api-base' })
+const expandedAdvanced = defineModel<string[]>('expandedAdvanced', { default: () => [] })
 
 function toggleResponse(event: Event) {
   if ((event.target as HTMLInputElement).checked) {
@@ -87,12 +84,12 @@ function setSuccessStatuses(event: Event) {
 
 <template>
   <nav class="api-sections" aria-label="API editor sections">
-    <Tabs v-model:active-key="activeSection" @change="key => goTo(String(key))">
+    <Tabs v-model:active-key="activeSection">
       <TabPane v-for="section in sections" :key="section.id" :title="section.title" />
     </Tabs>
   </nav>
 
-  <section id="api-base" class="panel padded editor-section">
+  <section v-show="activeSection === 'api-base'" id="api-base" class="panel padded editor-section">
     <h2>Endpoint</h2>
     <div class="form-grid">
       <label>API Name<Input v-model.trim="route.name" :input-attrs="{ 'aria-label': 'API Name', required: true }" :max-length="120" /></label>
@@ -104,16 +101,15 @@ function setSuccessStatuses(event: Event) {
       <label class="full">Upstream path<Input v-model.trim="route.upstream_path" :input-attrs="{ 'aria-label': 'Upstream path', required: true }" placeholder="/…" /></label>
       <label class="full">API description<Textarea v-model.trim="route.description" aria-label="API description" :auto-size="{ minRows: 2 }" :max-length="4000" /></label>
     </div>
-    <details class="advanced-settings">
-      <summary>Advanced settings</summary>
+    <Collapse v-model:active-key="expandedAdvanced" class="advanced-settings"><CollapseItem key="advanced" header="Advanced settings">
       <div class="form-grid">
         <label>Request timeout (ms)<OptionalNumber v-model="route.timeout_ms" :min="100" :max="10000" /></label>
         <label>Rate limit per application (requests/min)<OptionalNumber v-model="route.rate_per_minute" :min="1" :max="60000" /></label>
       </div>
-    </details>
+    </CollapseItem></Collapse>
   </section>
 
-  <section id="api-request-public" class="panel padded editor-section">
+  <section v-show="activeSection === 'api-request-public'" id="api-request-public" class="panel padded editor-section">
     <h2>Public request</h2>
     <RequestSelection v-if="importedRequest" :route="route" :candidate="importedRequest" />
     <RequestEditor :spec="route.public_request" title="Public request" :body-allowed="bodyAllowed(route.method)" public-input />
@@ -123,12 +119,12 @@ function setSuccessStatuses(event: Event) {
     </p>
   </section>
 
-  <section id="api-request-upstream" class="panel padded editor-section">
+  <section v-show="activeSection === 'api-request-upstream'" id="api-request-upstream" class="panel padded editor-section">
     <h2>Upstream request</h2>
     <RequestEditor :spec="route.upstream_request" title="Upstream request" :body-allowed="bodyAllowed(route.upstream_method)" />
   </section>
 
-  <section id="api-bindings" class="panel padded editor-section">
+  <section v-show="activeSection === 'api-bindings'" id="api-bindings" class="panel padded editor-section">
     <h2>Request bindings</h2>
     <p>Target declared fields with path.id, query.id, header.X-Api-Param-Name, or body.field.</p>
     <div v-if="missingBindings.length" role="status" class="editor-section">
@@ -142,14 +138,16 @@ function setSuccessStatuses(event: Event) {
     <datalist id="api-public-fields"><option v-for="path in publicPaths" :key="path" :value="path" /></datalist>
     <fieldset v-for="(binding, index) in route.bindings" :key="index" class="editor-section">
       <legend>Binding {{ index + 1 }}</legend>
-      <label>Upstream target<input v-model.trim="binding.target" list="api-upstream-fields" aria-label="Binding target" placeholder="body.field" required /></label>
-      <SourceEditor :source="binding.source" field-list="api-public-fields" />
+      <div class="binding-columns">
+        <label>Upstream target<Input v-model.trim="binding.target" :input-attrs="{ list: 'api-upstream-fields', 'aria-label': 'Binding target', required: true }" placeholder="body.field" /></label>
+        <SourceEditor :source="binding.source" field-list="api-public-fields" />
+      </div>
       <Button type="text" status="danger" @click="route.bindings.splice(index, 1)">Remove binding</Button>
     </fieldset>
     <Button size="small" @click="route.bindings.push({ target: '', source: { kind: 'public' } })">Add binding</Button>
   </section>
 
-  <section id="api-response" class="panel padded editor-section">
+  <section v-show="activeSection === 'api-response'" id="api-response" class="panel padded editor-section">
     <h2>Public response</h2>
     <ResponseSelection v-if="importedResponse" :candidate="importedResponse" @select="applySelectedResponse" />
     <div class="form-grid">
@@ -163,7 +161,7 @@ function setSuccessStatuses(event: Event) {
     <Button v-if="route.public_response.schema" size="small" @click="syncResponseMapping">Match mapping to schema</Button>
   </section>
 
-  <section id="api-outcomes" class="panel padded editor-section">
+  <section v-show="activeSection === 'api-outcomes'" id="api-outcomes" class="panel padded editor-section">
     <h2>Upstream outcomes</h2>
     <label>Upstream success statuses<input :value="route.outcome.success_statuses.join(', ')" required @change="setSuccessStatuses" /></label>
     <PredicateEditor v-model="route.outcome.success" label="Use a business success condition" />
@@ -211,10 +209,17 @@ function setSuccessStatuses(event: Event) {
   align-items: start;
   gap: 12px;
 }
+.binding-columns {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr);
+  gap: 16px;
+  align-items: start;
+}
 @media (max-width: 980px) {
   .response-editors {
     grid-template-columns: 1fr;
   }
+  .binding-columns { grid-template-columns: 1fr; }
 }
 .editor-section :deep(.api-checkbox) {
   display: flex;

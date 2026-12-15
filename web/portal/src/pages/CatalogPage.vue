@@ -32,15 +32,19 @@ const parameters = computed(() => {
   return (['path', 'query', 'headers'] as const).flatMap((location) =>
     Object.entries(request[location] ?? {}).map(([name, parameter]) => ({
       key: `${location}:${name}`, name, location, type: Array.isArray(parameter.schema.type) ? parameter.schema.type.join(' | ') : parameter.schema.type,
-      required: !!parameter.required, description: parameter.schema.description || '—',
+      required: !!parameter.required, description: parameter.schema.description || '—', parameter,
     })),
   )
 })
-function schemaNodes(schema: Schema, name = 'root'): { key: string; title: string; children?: ReturnType<typeof schemaNodes>[] } {
+interface SchemaNode { key: string; title: string; children?: SchemaNode[] }
+function schemaNodes(schema: Schema, name = 'root', path: string[] = [], required = false): SchemaNode {
   const type = Array.isArray(schema.type) ? schema.type.join(' | ') : schema.type
-  const children = Object.entries(schema.properties ?? {}).map(([key, value]) => schemaNodes(value, `${name}.${key}`))
-  if (schema.items) children.push(schemaNodes(schema.items, `${name}[]`))
-  return { key: name, title: `${name} · ${type}${schema.description ? ' · ' + schema.description : ''}`, children }
+  const children = Object.entries(schema.properties ?? {}).map(([key, value]) =>
+    schemaNodes(value, key, [...path, 'properties', key], schema.required?.includes(key) ?? false),
+  )
+  if (schema.items) children.push(schemaNodes(schema.items, 'items', [...path, 'items']))
+  const details = [type, required ? 'required' : '', schema.format || '', schema.description || ''].filter(Boolean)
+  return { key: JSON.stringify(path), title: `${name} · ${details.join(' · ')}`, children }
 }
 const parameterColumns = [
   { title: 'Name', dataIndex: 'name' }, { title: 'Location', dataIndex: 'location' },
@@ -83,9 +87,19 @@ const errorColumns = [{ title: 'HTTP status', dataIndex: 'status' }, { title: 'C
             <template #required="{ record }"><Tag :color="record.required ? 'orangered' : 'gray'">{{ record.required ? 'Required' : 'Optional' }}</Tag></template>
           </Table>
           <Empty v-else description="No request parameters" />
+          <Collapse v-if="parameters.length" class="request-schema">
+            <CollapseItem v-for="parameter in parameters" :key="parameter.key" :header="parameter.location + ' · ' + parameter.name + ' schema'">
+              <Tree :data="[schemaNodes(parameter.parameter.schema, parameter.name)]" default-expand-all />
+              <p class="schema-note">Complete parameter definition</p>
+              <pre class="code-block">{{ JSON.stringify(parameter.parameter, null, 2) }}</pre>
+            </CollapseItem>
+          </Collapse>
           <template v-if="selectedApi.public_request.body">
             <h3>Request body <Tag>{{ selectedApi.public_request.body_required ? 'Required' : 'Optional' }}</Tag></h3>
-            <pre class="code-block">{{ JSON.stringify(selectedApi.public_request.body, null, 2) }}</pre>
+            <Tabs :key="selectedApi.id" default-active-key="schema">
+              <TabPane key="schema" title="Schema"><Tree :data="[schemaNodes(selectedApi.public_request.body)]" default-expand-all /></TabPane>
+              <TabPane key="json" title="JSON schema"><pre class="code-block">{{ JSON.stringify(selectedApi.public_request.body, null, 2) }}</pre></TabPane>
+            </Tabs>
           </template>
           <Collapse class="request-schema"><CollapseItem key="request" header="Complete request schema"><pre class="code-block">{{ JSON.stringify(selectedApi.public_request, null, 2) }}</pre></CollapseItem></Collapse>
           <h3>Response · HTTP {{ selectedApi.public_response.status }}</h3>
@@ -115,5 +129,6 @@ const errorColumns = [{ title: 'HTTP status', dataIndex: 'status' }, { title: 'C
 .catalog-document h3 { margin: 24px 0 12px; font-size: 16px; }
 .endpoint { margin: 16px 0; }
 .request-schema { margin-top: 20px; }
+.schema-note { color: var(--color-text-2); margin: 12px 0 8px; }
 @media (max-width: 760px) { .catalog-layout { grid-template-columns: 1fr; } .catalog-sidebar { border-right: 0; border-bottom: 1px solid var(--color-border-2); padding: 0 0 16px; } }
 </style>
