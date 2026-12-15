@@ -1,45 +1,56 @@
 services:
-  postgres:
-    profiles: [bundled-data]
-  redis:
-    profiles: [bundled-data]
+  postgres: !reset null
+  redis: !reset null
   migrate:
     depends_on: !reset {}
     environment:
+      DB_USER: !reset null
       DATABASE_URL_FILE: /run/secrets/db_connection
     secrets:
       - {source: external_db_migrate, target: db_connection}
-    networks: {egress: {}}
   auth:
     depends_on:
       redis: !reset null
     environment:
+      DB_USER: !reset null
       DATABASE_URL_FILE: /run/secrets/db_connection
       REDIS_URL_FILE: /run/secrets/redis_connection
     secrets:
       - {source: external_db_auth, target: db_connection}
       - {source: external_redis, target: redis_connection}
-    networks: {egress: {}}
   server:
     depends_on:
       redis: !reset null
     environment:
+      DB_USER: !reset null
       DATABASE_URL_FILE: /run/secrets/db_connection
       REDIS_URL_FILE: /run/secrets/redis_connection
     secrets:
       - {source: external_db_server, target: db_connection}
       - {source: external_redis, target: redis_connection}
-    networks: {egress: {}}
   gateway:
     depends_on:
       redis: !reset null
     environment:
+      DB_USER: !reset null
       DATABASE_URL_FILE: /run/secrets/db_connection
       REDIS_URL_FILE: /run/secrets/redis_connection
     secrets:
       - {source: external_db_gateway, target: db_connection}
       - {source: external_redis, target: redis_connection}
+
+networks:
+  data: {internal: false}
+
+volumes: !reset {}
+
 secrets:
+  db_admin: !reset null
+  db_migrate: !reset null
+  db_auth: !reset null
+  db_server: !reset null
+  db_gateway: !reset null
+  redis_password: !reset null
   external_db_migrate: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/external_db_migrate"}
   external_db_auth: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/external_db_auth"}
   external_db_server: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/external_db_server"}

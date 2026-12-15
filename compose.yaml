@@ -139,15 +139,11 @@ services:
       CONSOLE_ORIGIN: ${CONSOLE_ORIGIN:?Set CONSOLE_ORIGIN}
       PORTAL_ORIGIN: ${PORTAL_ORIGIN:?Set PORTAL_ORIGIN}
       AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER}
-    volumes:
-      - ${TLS_DIR:?Set TLS_DIR}:/etc/sonaops-tls:ro
+      EDGE_TRUSTED_PROXY: ${EDGE_TRUSTED_PROXY:-}
     ports:
-      - "${PUBLIC_BIND:-0.0.0.0}:80:80"
-      - "${PUBLIC_BIND:-0.0.0.0}:443:443"
-    depends_on:
-      auth: {condition: service_healthy}
-      server: {condition: service_healthy}
-      gateway: {condition: service_healthy}
+      - "127.0.0.1:${CONSOLE_PORT:-42185}:8081"
+      - "127.0.0.1:${PORTAL_PORT:-42186}:8082"
+      - "127.0.0.1:${API_PORT:-9201}:8083"
     networks:
       edge: {}
       ingress: {ipv4_address: "${PROXY_IP:?Set PROXY_IP}"}

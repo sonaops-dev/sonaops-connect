@@ -1,10 +1,20 @@
 # Sonaops Open API
 
-面向第三方开发者的 HTTP/JSON API 管理平台。运营员注册受信上游、配置 API 和发布版本。开发者创建应用、申请单个 API 的权限、轮换应用凭证并使用在线调试台。三个 Go 服务和两个 Vue 3 + TypeScript + Vite + Arco Design Vue 应用分别构建，通过 Docker Compose 部署。
+面向第三方开发者的 HTTP/JSON API 管理平台。运营员注册受信上游、配置 API 和发布版本。开发者创建应用、申请单个 API 的权限、轮换应用凭证并使用在线调试台。三个 Go 服务和两个 Vue 3 + TypeScript + Vite + Arco Design Vue 应用分别构建，通过 Docker Compose 部署。应用 Edge 使用回环 HTTP 端口，正式 HTTPS 由宿主机代理管理。
 
 - [架构与公开协议](docs/ARCHITECTURE.md)
 - [Docker Compose 部署与运维](docs/DEPLOYMENT.md)
 - [测试与验收](docs/VERIFICATION.md)
+
+## 从接入到开放
+
+| 角色 | 操作指南 |
+| --- | --- |
+| 上游开发与运维 | [准备 HTTP 接口、验证网关身份、登记连接目标](docs/UPSTREAM.md) |
+| 平台运营 | [配置字段映射、发布版本、审批应用、联调和回滚](docs/PUBLISHING.md) |
+| 下游开发者 | [开通应用、获取令牌、调用 API、排障和轮换凭证](docs/DEVELOPER.md) |
+
+三份指南使用同一个协议回显示例。空白部署从登记上游开始，已有授权的开发者可直接查看下游指南。
 
 ## 本地预览
 

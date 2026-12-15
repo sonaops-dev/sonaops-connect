@@ -64,6 +64,7 @@ class Handler(BaseHTTPRequestHandler):
         except (KeyError, TypeError, ValueError):
             self.send_json(400, {"private": "not exposed"})
             return
+        print(f"verified request_id={claims['request_id']}", flush=True)
         self.send_json(200, {"result": result, "private": "not exposed"})
 
 

@@ -77,7 +77,7 @@ func (s *Service) ready(w http.ResponseWriter, r *http.Request) {
 func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	record := callRecord{
-		occurred: start.UTC(), requestID: platform.UUID(), method: knownMethod(r.Method),
+		occurred: start.UTC(), requestID: platform.RequestID(r), method: knownMethod(r.Method),
 		status: 500, code: "INTERNAL_ERROR",
 	}
 	w.Header().Set("X-Request-ID", record.requestID)

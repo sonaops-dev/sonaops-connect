@@ -6,6 +6,8 @@ import http.cookiejar
 import json
 import re
 import secrets
+import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -13,6 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from uuid import UUID
 
 from snapshot_acceptance import check_snapshot_compatibility
 
@@ -22,6 +25,23 @@ settings = dict(line.split("=", 1) for line in env.read_text().splitlines())
 console = settings["CONSOLE_ORIGIN"]
 portal = settings["PORTAL_ORIGIN"]
 public = settings["AUTH_ISSUER"]
+tls_proxy = "PROXY_HTTPS_PORT" in settings
+compose_files = ["-f", "compose.yaml", "-f", "tests/compose.acceptance.yaml"]
+tls_context = None
+if tls_proxy:
+    compose_files += ["-f", "tests/compose.tls.yaml"]
+    tls_context = ssl.create_default_context(cafile=settings["PROXY_CERT"])
+    public_hosts = {urllib.parse.urlsplit(origin).hostname for origin in (console, portal, public)}
+    open_socket = socket.create_connection
+
+    def open_fixture_connection(address, *args, **kwargs):
+        if address[0] in public_hosts:
+            port_key = "PROXY_HTTPS_PORT" if address[1] == 443 else "PROXY_HTTP_PORT"
+            address = ("127.0.0.1", int(settings[port_key]))
+        return open_socket(address, *args, **kwargs)
+
+    socket.create_connection = open_fixture_connection
+
 password = secrets.token_urlsafe(26)
 bootstrap = (Path(settings["CONFIG_DIR"]) / "secrets/bootstrap_token").read_text().strip()
 admin_email = "operator@fixture.invalid"
@@ -32,8 +52,7 @@ path = "/openapi/v1/protocol"
 def compose(*args, check=True, capture=False):
     return subprocess.run(
         ["docker", "compose", "-p", sys.argv[2], "--env-file", str(env),
-         "-f", "compose.yaml", "-f", "deploy/compose.preview.yaml",
-         "-f", "tests/compose.acceptance.yaml", *args],
+         *compose_files, *args],
         check=check, capture_output=capture, text=True,
     )
 
@@ -52,6 +71,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 class Browser:
     def __init__(self):
         self.opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=tls_context),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), NoRedirect(),
         )
 
@@ -68,7 +88,7 @@ class Browser:
             headers.setdefault("Origin", origin)
         req = urllib.request.Request(origin + path, data=data, method=method, headers=headers)
         try:
-            response = self.opener.open(req, timeout=12)
+            response = self.opener.open(req, timeout=22)
         except urllib.error.HTTPError as err:
             response = err
         with response:
@@ -95,8 +115,14 @@ class Browser:
 
     def login(self, origin, email):
         _, headers = self.send(origin, "/auth/login", status=303)
+        if tls_proxy:
+            assert "__Host-sonaops_flow_" in headers["Set-Cookie"] and "Secure" in headers["Set-Cookie"]
         returned = self.login_form(headers["Location"], email)
-        self.send(returned, status=303)
+        assert returned.startswith(origin + "/auth/return?")
+        _, headers = self.send(returned, status=303)
+        if tls_proxy:
+            assert any("__Host-sonaops_session_" in cookie and "Secure" in cookie
+                       for cookie in headers.get_all("Set-Cookie"))
         return self.json(origin, "/manage/session")
 
     def app_oauth(self, auth, path="/oauth/token", status=200, **form):
@@ -126,7 +152,19 @@ def setup():
     empty = anon.json(public, "/openapi/unknown", status=404)
     assert {"code", "message", "data", "timestamp", "request_id"} <= empty.keys()
     assert empty["data"] is None and empty["timestamp"].endswith("Z")
-    anon.json(public, "/readyz", status=404)
+    for ingress in (console, portal, public):
+        for name in ("/readyz", "/metrics"):
+            anon.json(ingress, name, status=404)
+    page = anon.json(portal, "/").decode()
+    asset = re.search(r'src="(/assets/[^"]+)"', page)[1]
+    assert anon.json(portal, asset)
+    unknown_origin = "http://127.0.0.1:" + settings["API_PORT"]
+    if tls_proxy:
+        # Explicit API Host on the console's port must still be rejected.
+        wrong_port = "http://127.0.0.1:" + settings["CONSOLE_PORT"]
+        anon.json(wrong_port, "/.well-known/openid-configuration", status=421,
+                  headers={"Host": urllib.parse.urlsplit(public).netloc})
+    anon.json(unknown_origin, "/", status=421, headers={"Host": "unknown.fixture.invalid"})
     assert anon.json(console, "/auth/bootstrap")["available"] is True
     admin.post(console, "/auth/bootstrap",
                {"token": bootstrap, "email": admin_email, "password": password}, 204)
@@ -202,10 +240,22 @@ def add_api(admin, dev):
     return app, api, upstream, release, spec
 
 
-def call(browser, token, *, origin=public, expected=200, variant="plain", payload=None):
-    auth = {"Authorization": "Bearer " + token}
-    return browser.json(origin, path + "/" + variant + "?in=protocol", status=expected,
-                        method="POST", headers=auth, payload={"input": 12, "ignored": True} if payload is None else payload)
+def assert_request_id(body, headers):
+    request_id = body["request_id"]
+    parsed = UUID(request_id)
+    assert parsed.version == 4 and str(parsed) == request_id
+    assert headers.get_all("X-Request-ID") == [request_id]
+    return request_id
+
+
+def call(browser, token, *, origin=public, expected=200, variant="plain", payload=None, headers=None):
+    auth = {"Authorization": "Bearer " + token, **(headers or {})}
+    body, response_headers = browser.send(
+        origin, path + "/" + variant + "?in=protocol", status=expected, method="POST",
+        headers=auth, payload={"input": 12, "ignored": True} if payload is None else payload,
+    )
+    assert_request_id(body, response_headers)
+    return body
 
 
 def options(app, api, state=None):
@@ -239,7 +289,9 @@ def main():
     call(anon, oidc["id_token"], expected=401)
     dev.post(portal, "/manage/portal/permissions", options(app, api), 201)
     admin.post(console, "/manage/admin/permissions", options(app, api, "granted"), 200)
-    response = call(anon, token)
+    forged_id = "07070707-0707-4707-8707-070707070707"
+    response = call(anon, token, headers={"X-Request-ID": forged_id})
+    assert response["request_id"] != forged_id
     assert response["data"] == {"type": "plain", "value": 12, "query": "protocol",
                                 "application": app["id"], "developer": owner["id"]}
     assert call(anon, token, origin=portal)["data"] == response["data"]
@@ -251,6 +303,10 @@ def main():
         calls = dev.json(portal, "/manage/portal/logs")
         assert any(item["request_id"] == request_id and item["status"] == 200 for item in calls)
     eventually(check_log)
+    for service in ("edge", "fixture"):
+        rows = compose("logs", "--no-color", "--no-log-prefix", service, capture=True).stdout
+        assert request_id in rows and forged_id not in rows
+    print("PASS request ID links Edge, Gateway audit, response and signed upstream request", flush=True)
 
     updated = dict(spec, description="Second durable revision")
     admin.json(console, f"/manage/admin/apis/{api['id']}", method="PUT", payload=updated)
@@ -272,9 +328,12 @@ def main():
     print("PASS published API, approval, signed upstream identity, projection, errors and database boundaries", flush=True)
 
     compose("stop", "server")
+    compose("up", "-d", "--no-deps", "--force-recreate", "--wait", "edge")
+    anon.json(console, "/manage/session", status=502)
     token, basic = token_for(anon, credential)
     call(anon, token)
     compose("up", "-d", "--wait", "server")
+    eventually(lambda: admin.json(console, "/manage/session"))
     admin.post(console, "/manage/admin/permissions", options(app, api, "revoked"))
     call(anon, token, expected=403)
     rolled_back = admin.post(console, f"/manage/admin/versions/{release['version_id']}/rollback", {"note": "Restore initial"})
@@ -293,7 +352,8 @@ def main():
              method="DELETE", status=204)
     call(anon, previous, expected=403)
     assert anon.app_oauth(basic, status=401, grant_type="client_credentials")["error"] == "invalid_client"
-    print("PASS Server outage, revocation, rollback and credential rotation", flush=True)
+    print("PASS Edge cold start during Server outage, recovery, revocation and rollback", flush=True)
+    check_edge_errors(anon)
 
     compose("stop")
     compose("up", "-d", "--wait")
@@ -305,11 +365,68 @@ def main():
     check_restore(release["version_id"], app["id"], api["id"])
 
 
+def check_edge_errors(browser):
+    oversized, headers = browser.send(
+        public, "/openapi/unknown", method="POST", status=413, payload={"input": "a" * (2 << 20)},
+    )
+    assert oversized["code"] == "PAYLOAD_TOO_LARGE"
+    assert_request_id(oversized, headers)
+    unavailable, headers = browser.send(public, "/metrics", status=404)
+    assert unavailable["code"] == "API_NOT_FOUND"
+    assert_request_id(unavailable, headers)
+
+    compose("pause", "gateway")
+    try:
+        timeout, headers = browser.send(public, "/openapi/unknown", status=504)
+        assert timeout["code"] == "GATEWAY_TIMEOUT"
+        assert_request_id(timeout, headers)
+    finally:
+        compose("unpause", "gateway")
+
+    compose("stop", "gateway")
+    bad_gateway, headers = browser.send(public, "/openapi/unknown", status=502)
+    assert bad_gateway["code"] == "BAD_GATEWAY"
+    assert_request_id(bad_gateway, headers)
+    compose("up", "-d", "--wait", "gateway")
+    print("PASS Edge 404, 413, 502 and 504 use the public envelope and a matching request ID", flush=True)
+
+
+def check_tls_proxy():
+    admin, dev, anon, _ = setup()
+    check_oidc()
+    origin_url = urllib.parse.urlsplit(public)
+    _, headers = anon.send("http://" + origin_url.netloc, "/openapi/unknown", status=308)
+    assert headers["Location"] == public + "/openapi/unknown"
+    _, headers = anon.send(public, "/.well-known/openid-configuration")
+    assert headers["Strict-Transport-Security"] == "max-age=31536000"
+    app, api, _, _, _ = add_api(admin, dev)
+    credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
+    token, _ = token_for(anon, credential)
+    admin.post(console, "/manage/admin/permissions", options(app, api, "granted"))
+    response = eventually(lambda: call(anon, token, headers={
+        "X-Real-IP": "192.0.2.90", "X-Forwarded-For": "192.0.2.90",
+        "X-Forwarded-Proto": "http", "X-Forwarded-Host": "unknown.fixture.invalid",
+    }))
+    logs = compose("logs", "--no-color", "--no-log-prefix", "edge", capture=True).stdout
+    observed = next(row.split()[0] for row in logs.splitlines() if row.endswith(response["request_id"]))
+    assert observed != settings["EDGE_TRUSTED_PROXY"] and observed != "192.0.2.90"
+    assert observed in compose("logs", "--no-color", "--no-log-prefix", "tls_proxy", capture=True).stdout
+    segment = f"applications/{app['id']}"
+    prefix = "/128" if ":" in observed else "/32"
+    patch(admin, segment, {"ip_allowlist": [observed + prefix]})
+    call(anon, token, headers={"X-Real-IP": "192.0.2.90"})
+    patch(admin, segment, {"ip_allowlist": ["192.0.2.90/32"]})
+    assert call(anon, token, expected=403, headers={
+        "X-Real-IP": "192.0.2.90", "X-Forwarded-For": "192.0.2.90",
+    })["code"] == "IP_NOT_ALLOWED"
+    print("PASS TLS proxy, full HTTPS OIDC callback, secure cookies, route and Host isolation, trusted client IP", flush=True)
+
+
 def check_restore(release_id, app_id, api_id):
     project = sys.argv[2] + "-restore"
     dump = env.parent / "restore.dump"
     base = ["docker", "compose", "-p", sys.argv[2], "--env-file", str(env),
-            "-f", "compose.yaml", "-f", "deploy/compose.preview.yaml",
+            "-f", "compose.yaml",
             "-f", "tests/compose.acceptance.yaml"]
     with dump.open("wb") as file:
         subprocess.run([*base, "exec", "-T", "postgres", "pg_dump", "-U", "sona_admin",
@@ -336,4 +453,7 @@ FROM gateway.active a;
 
 
 if __name__ == "__main__":
-    main()
+    if tls_proxy:
+        check_tls_proxy()
+    else:
+        main()

@@ -1,6 +1,9 @@
 package platform
 
 import (
+	"net"
+	"net/http"
+
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -21,4 +24,19 @@ func ParseUUID(s string) (pgtype.UUID, bool) {
 func IsUUID(s string) bool {
 	_, ok := ParseUUID(s)
 	return ok
+}
+
+// RequestID accepts a canonical UUIDv4 supplied by a trusted proxy's TCP connection.
+func RequestID(r *http.Request) string {
+	values := r.Header.Values("X-Request-ID")
+	if len(values) == 1 {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if peer := net.ParseIP(host); peer != nil && TrustedProxy(peer) {
+			id, ok := ParseUUID(values[0])
+			if ok && id.Bytes[6]>>4 == 4 && id.Bytes[8]>>6 == 2 {
+				return values[0]
+			}
+		}
+	}
+	return UUID()
 }

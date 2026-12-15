@@ -10,11 +10,11 @@ CONSOLE_ORIGIN=http://127.0.0.1:42185
 PORTAL_ORIGIN=http://127.0.0.1:42186
 AUTH_ISSUER=http://127.0.0.1:9201
 CONFIG_DIR=.local/preview-config
-TLS_DIR=.local/preview-tls
 INGRESS_SUBNET=172.29.60.0/28
 PROXY_IP=172.29.60.10
 RELEASE_TAG=preview
 SETTINGS
 fi
 
-exec docker compose -p sonaops-rebuild-preview --env-file .local/preview.env   -f compose.yaml -f deploy/compose.preview.yaml "$@"
+exec docker compose -p sonaops-rebuild-preview --env-file .local/preview.env  \
+  -f compose.yaml "$@"

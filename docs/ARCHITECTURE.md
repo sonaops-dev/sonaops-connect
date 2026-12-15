@@ -6,7 +6,8 @@
 flowchart LR
     Ops["运营员"] --> C["运营后台 / Vue"]
     Dev["第三方开发者"] --> P["开发者门户 / Vue"]
-    Client["第三方应用"] --> Edge["Nginx · API 和 OAuth"]
+    Client["第三方应用"] --> TLS["宿主机代理 · HTTPS"]
+    TLS --> Edge["项目 Edge · HTTP"]
     C --> Server["openapi-server"]
     P --> Server
     C --> Auth["openapi-auth"]
@@ -30,7 +31,7 @@ flowchart LR
 | `openapi-gateway` | 公开路由、校验、实时授权、映射、上游身份、限流和调用审计 | 暂停 API 调用。管理和认证照常工作 |
 | `migrate` | 通过独立 DDL 账号执行 Goose 迁移 | Compose 等待成功退出后启动常驻服务 |
 
-每套部署使用自己的硬件或计算节点、网络、域名、上游、PostgreSQL、Redis、登录与签名信任、密钥和日志。部署参数固定在进程外。UI、API、请求头、调试台和存储层均无环境切换入口。每套部署对外只有 Nginx。Go 各进程独立构建，数据服务只在内部网络监听，网关有独立出站网络。
+每套部署使用自己的硬件或计算节点、网络、域名、上游、PostgreSQL、Redis、登录与签名信任、密钥和日志。部署参数固定在进程外。UI、API、请求头、调试台和存储层均无环境切换入口。宿主机代理终止 HTTPS，项目 Edge 在回环地址提供三个 HTTP 入口。Edge 可独立于后端启动，按入口端口与公开 Host 校验请求并路由。Go 各进程独立构建，数据服务只在内部网络监听，网关有独立出站网络。
 
 ## 数据与发布
 
@@ -44,7 +45,7 @@ PostgreSQL 使用 `management`、`auth`、`gateway`、`audit` 四个 schema。�
 - 应用通过 HTTP Basic 在 `POST /oauth/token` 使用 `grant_type=client_credentials`。访问令牌使用 Ed25519 签名，有效期五分钟。每应用最多保留两套有效凭证以便轮换，AppSecret 仅在生成时返回。
 - 网关以公钥本地验证应用 JWT，使用 PostgreSQL 检查令牌、凭证及权限状态。随后执行应用 IP 白名单、Redis 限流、JSON 校验和字段映射。网关从部署配置选择固定上游，并用独立上游密钥签发短期应用身份。上游校验签名和受众，再基于验证后的开发者和应用执行数据权限。
 - API 支持显式配置 path、query、body 来源和目标字段。JSON 响应通过白名单映射，失败使用配置过的安全错误信息。主动防护包括出站 CIDR、禁跟随重定向、超时及熔断。
-- 调用审计异步批量写入，存储请求 ID、应用、API、HTTP 方法、响应码和耗时。运维可用同一请求 ID 定位调用。凭证、Cookie、查询参数和原始请求、响应主体不入日志。
+- 调用审计异步批量写入，存储请求 ID、应用、API、HTTP 方法、响应码和耗时。边缘入口生成 UUIDv4，网关仅从可信 Edge 接受该值，并将同一个 ID 用于响应头、JSON、调用审计和签名后的上游请求。直接到网关的请求由网关生成 ID。凭证、Cookie、查询参数和原始请求、响应主体不入日志。
 
 ## 对外 JSON 协议
 

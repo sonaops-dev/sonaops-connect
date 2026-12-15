@@ -1,50 +1,40 @@
 #!/bin/sh
 set -eu
 
-read_host() {
-  origin=$1
-  scheme=$2
-  case "$origin" in "$scheme"://*) authority=${origin#*://};; *) return 1;; esac
-  if [ "$scheme" = https ]; then
-    printf '%s' "$authority" | grep -Eq '^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$' || return 1
-    printf '%s\n' "$authority" | tr '[:upper:]' '[:lower:]'
-  else
-    printf '%s' "$authority" | grep -Eq '^127\.0\.0\.1:[0-9]{1,5}$' || return 1
-    printf '127.0.0.1\n'
-  fi
-}
-
-require_distinct() {
-  if [ "$1" = "$2" ] || [ "$1" = "$3" ] || [ "$2" = "$3" ]; then
-    echo "The console, portal and API require distinct origins" >&2
+origin_authority() {
+  scheme=${1%%://*}
+  authority=${1#*://}
+  case "$scheme" in
+    https) pattern='^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[1-9][0-9]{0,4})?$' ;;
+    http) pattern='^127\.0\.0\.1:[1-9][0-9]{0,4}$' ;;
+    *) pattern='^$' ;;
+  esac
+  if [ "$authority" = "$1" ] || ! printf '%s' "$authority" | grep -Eq "$pattern"; then
+    echo "Each origin must be a lowercase HTTPS origin or a local loopback HTTP origin" >&2
     exit 1
   fi
+  printf '%s\n' "$authority"
 }
 
-templates=/opt/sonaops/nginx
-conf=/etc/nginx/conf.d/default.conf
-cp "$templates/common.conf" "$conf"
-
-if [ "${EDGE_LOCAL_HTTP:-0}" = "1" ]; then
-  CONSOLE_HOST=$(read_host "$CONSOLE_ORIGIN" http)
-  PORTAL_HOST=$(read_host "$PORTAL_ORIGIN" http)
-  API_HOST=$(read_host "$AUTH_ISSUER" http)
-  export CONSOLE_HOST PORTAL_HOST API_HOST
-  require_distinct "$CONSOLE_ORIGIN" "$PORTAL_ORIGIN" "$AUTH_ISSUER"
-  SLIST='listen 8081;'
-  PLIST='listen 8082;'
-  ALIST='listen 8083;'
-else
-  CONSOLE_HOST=$(read_host "$CONSOLE_ORIGIN" https)
-  PORTAL_HOST=$(read_host "$PORTAL_ORIGIN" https)
-  API_HOST=$(read_host "$AUTH_ISSUER" https)
-  require_distinct "$CONSOLE_HOST" "$PORTAL_HOST" "$API_HOST"
-  export CONSOLE_HOST PORTAL_HOST API_HOST
-  SLIST='listen 443 ssl; include /opt/sonaops/nginx/tls.inc;'
-  PLIST="$SLIST"
-  ALIST="$SLIST"
-  envsubst '$CONSOLE_HOST $PORTAL_HOST $API_HOST' < "$templates/redirect.conf" >> "$conf"
+console_host=$(origin_authority "$CONSOLE_ORIGIN")
+portal_host=$(origin_authority "$PORTAL_ORIGIN")
+api_host=$(origin_authority "$AUTH_ISSUER")
+if [ "$console_host" = "$portal_host" ] || [ "$console_host" = "$api_host" ] || [ "$portal_host" = "$api_host" ]; then
+  echo "The console, portal and API require distinct origin authorities" >&2
+  exit 1
 fi
-export SLIST PLIST ALIST
-envsubst '$CONSOLE_HOST $PORTAL_HOST $API_HOST $SLIST $PLIST $ALIST' < "$templates/hosts.conf" >> "$conf"
+
+{
+  printf 'map "$server_port:$http_host" $ingress_scheme {\n    default "";\n'
+  printf '    "8081:%s" %s;\n' "$console_host" "${CONSOLE_ORIGIN%%://*}"
+  printf '    "8082:%s" %s;\n' "$portal_host" "${PORTAL_ORIGIN%%://*}"
+  printf '    "8083:%s" %s;\n}\n' "$api_host" "${AUTH_ISSUER%%://*}"
+  if [ -n "${EDGE_TRUSTED_PROXY:-}" ]; then
+    if ! printf '%s' "$EDGE_TRUSTED_PROXY" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]+$'; then
+      echo "EDGE_TRUSTED_PROXY must be a single IPv4 or IPv6 address" >&2
+      exit 1
+    fi
+    printf 'set_real_ip_from %s;\n' "$EDGE_TRUSTED_PROXY"
+  fi
+} > /etc/nginx/ingress.conf
 nginx -t

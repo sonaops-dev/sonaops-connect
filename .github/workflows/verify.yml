@@ -32,6 +32,7 @@ jobs:
       - run: ./tests/acceptance.sh
       - run: UPGRADE=1 ./tests/acceptance.sh
       - run: ./tests/tls-smoke.sh
+      - run: ./tests/external-data.sh
   browser:
     runs-on: ubuntu-latest
     steps:

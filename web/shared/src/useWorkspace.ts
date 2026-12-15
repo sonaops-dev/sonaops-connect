@@ -1,4 +1,4 @@
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { APIError, message, request } from './api'
 import type { Session } from './api'
 
@@ -11,7 +11,6 @@ export function useWorkspace(pages: string[], mode: 'console' | 'portal') {
   const loading = ref(true)
   const bootstrap = ref(false)
   const error = ref('')
-  const prefix = computed(() => '/manage/' + (mode === 'console' ? 'admin' : 'portal'))
   function setPage(name: string) {
     if (!pages.includes(name) || page.value === name) return
     history.pushState(null, '', '#' + name)
@@ -45,5 +44,5 @@ export function useWorkspace(pages: string[], mode: 'console' | 'portal') {
     }
   })
   onUnmounted(() => window.removeEventListener('hashchange', updatePage))
-  return { page, session, loading, bootstrap, error, prefix, setPage, logout }
+  return { page, session, loading, bootstrap, error, setPage, logout }
 }
