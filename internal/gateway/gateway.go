@@ -132,7 +132,7 @@ func (s *Service) acquireRelease() *snapshot {
 }
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(r.URL.Path, "/internal/upstreams/") {
+	if strings.HasPrefix(r.URL.Path, "/internal/") {
 		s.serveControl(w, r)
 		return
 	}
@@ -177,7 +177,8 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	fromPortal := s.portalHost != "" && strings.EqualFold(r.Host, s.portalHost)
-	if s.publicHost != "" && !fromPortal && !strings.EqualFold(r.Host, s.publicHost) {
+	if !strings.HasPrefix(r.URL.Path, contract.PublicRoutePrefix) ||
+		s.publicHost != "" && !fromPortal && !strings.EqualFold(r.Host, s.publicHost) {
 		record.respond(w, 404, "API_NOT_FOUND", "API not found", nil, nil)
 		return
 	}
@@ -241,31 +242,38 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		record.respond(w, 429, "RATE_LIMITED", "Request rate exceeded", nil, nil)
 		return
 	}
-	mapped, inputErr := mapRequest(w, r, fields, route.spec.Request)
+	input, inputErr := readRequest(w, r, fields)
 	if inputErr != nil {
-		var details any
-		if inputErr.field != "" {
-			details = map[string]string{"field": inputErr.field}
-		}
-		record.respond(w, inputErr.status, inputErr.code, inputErr.message, nil, details)
+		respondInputError(w, &record, inputErr)
 		return
 	}
-	keyCtx, cancelKey := context.WithTimeout(r.Context(), 3*time.Second)
-	credential, err := s.queries.GetUpstreamCredential(keyCtx, route.upstreamID)
-	cancelKey()
+	invocation := contract.Invocation{
+		ApplicationID: claims.Subject, DeveloperID: claims.DeveloperID, APIID: route.spec.ID,
+		RequestID: record.requestID, ClientIP: platform.RemoteIP(r),
+	}
+	identity := s.identityFor(r.Context(), route, invocation, "")
+	invocation.Credential = credentialResolver(identity)
+	mapped, err := route.plan.Build(input, invocation)
 	if err != nil {
-		record.respond(w, 503, "UPSTREAM_UNAVAILABLE", "Upstream identity unavailable", nil, nil)
+		respondInputError(w, &record, mappingError(err))
 		return
 	}
-	keyID := credential.ID.String()
-	secret, err := platform.OpenUpstreamKey(s.masterKey, route.spec.UpstreamID, keyID, credential.Ciphertext)
-	if err != nil || len(secret) != 32 {
-		record.respond(w, 503, "UPSTREAM_UNAVAILABLE", "Upstream identity unavailable", nil, nil)
+	token, err := identity()
+	if err != nil {
+		respondInputError(w, &record, mappingError(err))
 		return
 	}
-	defer clear(secret)
-	output := route.send(r.Context(), mapped, claims, record.requestID, signingKey{id: keyID, secret: secret})
-	record.respond(w, output.status, output.code, output.message, output.data, nil)
+	output := route.send(r.Context(), mapped, record.requestID, token)
+	record.respond(w, output.Status, output.Code, output.Message, output.Data, nil)
+
+}
+
+func respondInputError(w http.ResponseWriter, record *callRecord, err *inputError) {
+	var details any
+	if err.field != "" {
+		details = map[string]string{"field": err.field}
+	}
+	record.respond(w, err.status, err.code, err.message, nil, details)
 }
 
 func invalidToken(w http.ResponseWriter, record *callRecord) {

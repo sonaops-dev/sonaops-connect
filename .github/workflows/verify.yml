@@ -23,6 +23,7 @@ jobs:
           node-version: "24"
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
+      - run: pnpm -r typecheck
       - run: pnpm -r build
   compose:
     runs-on: ubuntu-latest

@@ -37,16 +37,16 @@
 
 | 入口 | 地址 |
 | --- | --- |
-| 运营后台 | <http://127.0.0.1:28407> |
-| 开发者门户 | <http://127.0.0.1:28408> |
-| API 与认证 | <http://127.0.0.1:28411> |
+| 运营后台 | <http://127.0.0.1:28412> |
+| 开发者门户 | <http://127.0.0.1:28413> |
+| API 与认证 | <http://127.0.0.1:28414> |
 
 首次启动时，认证服务创建管理员 `admin@sonaops.local`。在受限终端运行 `./scripts/preview.sh logs auth` 获取初始密码，然后打开运营后台登录并修改密码。完成后即可创建开发者账号和注册上游。上游可直接填写可路由服务地址，按需在高级区限定 CIDR。 [上游接入指南](docs/UPSTREAM.md)
 
-本地预览使用独立的 `sonaops-minimal-preview` 项目、配置和卷。此版本使用全新数据库基线。 [部署与恢复](docs/DEPLOYMENT.md#升级回滚与恢复)
+本地预览使用独立的 `sonaops-contract-preview` 项目、配置和卷。此版本使用全新数据库基线。 [部署与恢复](docs/DEPLOYMENT.md#升级回滚与恢复)
 
 ```sh
-curl -i http://127.0.0.1:28411/openapi/unknown
+curl -i http://127.0.0.1:28414/api/unknown
 ./scripts/preview.sh stop
 ./scripts/preview.sh start
 ```

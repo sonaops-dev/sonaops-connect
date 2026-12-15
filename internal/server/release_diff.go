@@ -1,0 +1,189 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"maps"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/sonaops/sonaops-openapi/internal/contract"
+	"github.com/sonaops/sonaops-openapi/internal/platform"
+)
+
+type routeChange struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Method        string   `json:"method"`
+	Path          string   `json:"path"`
+	Fields        []string `json:"fields,omitempty"`
+	ExposedFields []string `json:"exposed_fields,omitempty"`
+}
+
+type releaseComparison struct {
+	ActiveVersion   int64         `json:"active_version"`
+	VersionID       int64         `json:"version_id,omitempty"`
+	Added           []routeChange `json:"added"`
+	Changed         []routeChange `json:"changed"`
+	Removed         []routeChange `json:"removed"`
+	ValidationError string        `json:"validation_error,omitempty"`
+}
+
+func (s *service) publishDiff(w http.ResponseWriter, r *http.Request) {
+	s.releaseDiff(w, r, 0)
+}
+
+func (s *service) versionDiff(w http.ResponseWriter, r *http.Request) {
+	versionID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || versionID < 1 {
+		platform.Problem(w, 404, "Release not found")
+		return
+	}
+	s.releaseDiff(w, r, versionID)
+}
+
+func (s *service) releaseDiff(w http.ResponseWriter, r *http.Request, candidate int64) {
+	result, err := s.compareReleases(r.Context(), candidate)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	platform.JSON(w, 200, result)
+}
+
+func (s *service) compareReleases(ctx context.Context, candidate int64) (releaseComparison, error) {
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return releaseComparison{}, err
+	}
+	defer tx.Rollback(ctx)
+	var currentID int64
+	if err := tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active").Scan(&currentID); err != nil {
+		return releaseComparison{}, err
+	}
+	current, err := loadRelease(ctx, tx, currentID)
+	if err != nil {
+		return releaseComparison{}, err
+	}
+	desired := current
+	if candidate > 0 {
+		desired, err = loadRelease(ctx, tx, candidate)
+	} else {
+		desired.Routes, err = publishableRoutes(ctx, tx)
+	}
+	if err != nil {
+		return releaseComparison{}, err
+	}
+	result, err := diffRoutes(current.Routes, desired.Routes)
+	if err != nil {
+		return releaseComparison{}, err
+	}
+	result.ActiveVersion, result.VersionID = currentID, candidate
+	if err := validateReleaseRoutes(desired.Routes, desired.Upstreams); err != nil {
+		result.ValidationError = err.Error()
+	}
+	return result, tx.Commit(ctx)
+}
+
+func diffRoutes(current, desired []contract.Route) (releaseComparison, error) {
+	out := releaseComparison{Added: []routeChange{}, Changed: []routeChange{}, Removed: []routeChange{}}
+	remaining := make(map[string]contract.Route, len(current))
+	for _, route := range current {
+		remaining[route.ID] = route
+	}
+	for _, route := range desired {
+		summary := routeChange{ID: route.ID, Name: route.Name, Method: route.Method, Path: route.Path}
+		previous, ok := remaining[route.ID]
+		if !ok {
+			summary.ExposedFields = newlyExposedFields(nil, route.PublicResponse.Schema)
+			out.Added = append(out.Added, summary)
+			continue
+		}
+		delete(remaining, route.ID)
+		fields, err := changedRouteFields(previous, route)
+		if err != nil {
+			return releaseComparison{}, err
+		}
+		if len(fields) != 0 {
+			summary.Fields = fields
+			summary.ExposedFields = newlyExposedFields(previous.PublicResponse.Schema, route.PublicResponse.Schema)
+			out.Changed = append(out.Changed, summary)
+		}
+	}
+	for _, route := range remaining {
+		out.Removed = append(out.Removed, routeChange{ID: route.ID, Name: route.Name, Method: route.Method, Path: route.Path})
+	}
+	sortChanges := func(items []routeChange) {
+		slices.SortFunc(items, func(a, b routeChange) int {
+			return strings.Compare(a.Path+"\x00"+a.Method+"\x00"+a.ID, b.Path+"\x00"+b.Method+"\x00"+b.ID)
+		})
+	}
+	sortChanges(out.Added)
+	sortChanges(out.Changed)
+	sortChanges(out.Removed)
+	return out, nil
+}
+
+func changedRouteFields(previous, desired contract.Route) ([]string, error) {
+	asFields := func(route contract.Route) (map[string]json.RawMessage, error) {
+		payload, err := json.Marshal(route)
+		if err != nil {
+			return nil, err
+		}
+		var fields map[string]json.RawMessage
+		err = json.Unmarshal(payload, &fields)
+		return fields, err
+	}
+	before, err := asFields(previous)
+	if err != nil {
+		return nil, err
+	}
+	after, err := asFields(desired)
+	if err != nil {
+		return nil, err
+	}
+	changes := map[string]bool{}
+	for key, value := range before {
+		if !bytes.Equal(value, after[key]) {
+			changes[key] = true
+		}
+	}
+	for key, value := range after {
+		if !bytes.Equal(value, before[key]) {
+			changes[key] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(changes)), nil
+}
+
+func newlyExposedFields(previous, desired *contract.Schema) []string {
+	before := map[string]struct{}{}
+	after := map[string]struct{}{}
+	collectResponseFields(previous, "data", before)
+	collectResponseFields(desired, "data", after)
+	for path := range before {
+		delete(after, path)
+	}
+	return slices.Sorted(maps.Keys(after))
+}
+
+func collectResponseFields(schema *contract.Schema, path string, names map[string]struct{}) {
+	if schema == nil {
+		return
+	}
+	switch {
+	case schema.Type == "object" && len(schema.Properties) != 0:
+		for name, property := range schema.Properties {
+			collectResponseFields(&property, path+"."+name, names)
+		}
+	case schema.Type == "array" && schema.Items != nil:
+		collectResponseFields(schema.Items, path+"[]", names)
+	default:
+		names[path] = struct{}{}
+	}
+}

@@ -5,9 +5,9 @@ import EmptyState from '../../../shared/src/EmptyState.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading; selected: string }>()
 import DebugPanel from '../DebugPanel.vue'
-import type { APIRoute } from '../../../shared/src/api'
+import type { PublicAPI } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
-const { data: apis, busy, error, refresh } = usePageData(() => portal.list<APIRoute>('catalog'), [])
+const { data: apis, busy, error, refresh } = usePageData(() => portal.list<PublicAPI>('catalog'), [])
 </script>
 
 <template>

@@ -14,13 +14,26 @@ import type { Version } from '../consoleAPI'
 const { data: versions, busy, error, refresh } = usePageData(() => admin.list<Version>('versions'), [])
 const { busy: saving, error: actionError, run } = useAction()
 const record = ref<{ id?: number; note: string }>()
+type RouteChange = { id: string; name: string; method: string; path: string; fields?: string[]; exposed_fields?: string[] }
+interface ReleaseDiff {
+  active_version: number
+  version_id?: number
+  added: RouteChange[]
+  changed: RouteChange[]
+  removed: RouteChange[]
+  validation_error?: string
+}
+const diff = ref<ReleaseDiff>()
 function openRelease(id?: number) {
-  actionError.value = ''
+  diff.value = undefined
   record.value = { id, note: '' }
+  return run(async () => {
+    diff.value = await admin.get(id ? 'versions/' + id + '/diff' : 'publish/diff')
+  })
 }
 function save() {
   const entry = record.value
-  if (!entry) return
+  if (!entry || !diff.value || diff.value.validation_error) return
   return run(async () => {
     await admin.send(entry.id ? 'versions/' + entry.id + '/rollback' : 'publish', 'POST', {
       note: entry.note,
@@ -76,9 +89,10 @@ function save() {
       <Modal
         v-if="record"
         :title="record.id ? 'Roll back to release #' + record.id : 'Publish a release'"
-        :submit="record.id ? 'Confirm rollback' : 'Publish release'"
+        :submit="diff && !diff.validation_error ? (record.id ? 'Confirm rollback' : 'Publish release') : undefined"
         :busy="saving"
-        :error="actionError"
+        :error="actionError || diff?.validation_error"
+        wide
         @close="record = undefined"
         @submit="save"
       >
@@ -89,8 +103,37 @@ function save() {
               : 'Publish the enabled API drafts using the currently published upstreams.'
           }}
         </p>
+        <template v-if="diff">
+          <p>Comparing against {{ diff.active_version ? 'active release #' + diff.active_version : 'an empty release' }}.</p>
+          <fieldset v-for="(rows, label) in { Added: diff.added, Changed: diff.changed, Removed: diff.removed }" :key="label" class="diff-group">
+            <legend>{{ label }} · {{ rows.length }}</legend>
+            <p v-if="!rows.length" class="muted">None</p>
+            <ul v-else>
+              <li v-for="row in rows" :key="row.id">
+                <strong>{{ row.name }}</strong>
+                <code>{{ row.method }} {{ row.path }}</code>
+                <small v-if="row.fields?.length">{{ row.fields.join(', ') }}</small>
+                <div v-if="row.exposed_fields?.length" class="action-row">
+                  <span class="pill warn">New public response fields</span>
+                  <code v-for="field in row.exposed_fields" :key="field">{{ field }}</code>
+                </div>
+              </li>
+            </ul>
+          </fieldset>
+        </template>
         <label>Notes<textarea v-model="record.note" rows="3" maxlength="500"></textarea></label>
       </Modal>
     </template>
   </PageView>
 </template>
+
+<style scoped>
+.diff-group ul {
+  list-style: none;
+}
+.diff-group li {
+  display: grid;
+  gap: 4px;
+  padding-block: 6px;
+}
+</style>

@@ -30,6 +30,7 @@ type route struct {
 	id          pgtype.UUID
 	upstreamID  pgtype.UUID
 	upstream    *upstream
+	plan        *contract.Plan
 	specificity int
 }
 
@@ -74,9 +75,13 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		if item.RatePerMinute == 0 {
 			item.RatePerMinute = contents.Policy.DefaultRatePerMinute
 		}
+		plan, err := contract.Compile(item)
+		if err != nil {
+			return nil, fmt.Errorf("compile API contract: %w", err)
+		}
 		specificity := strings.Count(item.Path, "/") - strings.Count(item.Path, "{")
 		result.routes[item.Method] = append(result.routes[item.Method], &route{
-			spec: item, id: id, upstreamID: upstreamID, upstream: upstream, specificity: specificity,
+			spec: item, id: id, upstreamID: upstreamID, upstream: upstream, plan: plan, specificity: specificity,
 		})
 	}
 	for _, routes := range result.routes {

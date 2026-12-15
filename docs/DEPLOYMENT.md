@@ -90,7 +90,7 @@ Goose 迁移成功退出后，Compose 启动三个常驻 Go 服务。Edge 可单
 在运营后台的「Settings → Administrator account」可修改登录邮箱或密码。保存时须输入当前密码。保存后使用更新后的凭据重新登录，已有会话和未使用的授权码同时失效。
 
 ```sh
-curl -i https://api.openapi.example.invalid/openapi/unknown
+curl -i https://api.openapi.example.invalid/api/unknown
 curl -fsS https://api.openapi.example.invalid/.well-known/openid-configuration
 curl -fsS https://api.openapi.example.invalid/.well-known/jwks.json
 ```
@@ -143,3 +143,7 @@ PostgreSQL 是业务记录和发布状态的来源。Redis 可从空卷重建，
 ### 签名密钥轮换
 
 `auth/signing.json` 的 `active` 是当前 key ID，`seed` 是 32 字节 Ed25519 私钥种子，均使用部署提供的安全随机数。可用 `public` 保留其他 key ID 对应的 Ed25519 公钥，编码使用无填充 base64url。从现有 JWKS 得到旧公钥。多副本先向所有副本发布新公钥，确认每个网关已可取得它，再原子替换签名密钥文件并保留旧公钥。等待轮换前签发的最长令牌有效期和 JWKS 刷新缓冲后移除旧公钥。应用令牌最长 15 分钟。网关的上游身份密钥独立轮换，协调上游接受新旧密钥的交接窗口。
+
+### 结构化契约基线
+
+本版本从空 PostgreSQL 数据库初始化结构化契约基线。首次联调使用新的 Compose 项目、数据卷和配置目录。已有部署可以独立留存用于备份或查阅。迁移工具会拒绝包含先前基线的数据库。新入口按公开 `/api/…` 路径转发，旧业务路径会返回 HTTP 404。生产和测试继续单独部署。应用回滚期间，镜像必须与其数据库和快照格式配套。

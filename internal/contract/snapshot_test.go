@@ -19,8 +19,9 @@ func snapshotFixture() Snapshot {
 		Upstreams: []Upstream{upstream},
 		Routes: []Route{{
 			ID: "00000000-0000-4000-8000-000000000002", GroupID: "00000000-0000-4000-8000-000000000003",
-			UpstreamID: upstream.ID, Name: "café & <label>", Method: "GET", Path: "/openapi/v1/fixture",
+			UpstreamID: upstream.ID, Name: "café & <label>", Method: "GET", Path: "/api/v1/fixture",
 			UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 500, RatePerMinute: 60,
+			PublicResponse: ResponseSpec{Status: 200}, Outcome: Outcome{SuccessStatuses: []int{200}},
 		}},
 	}
 }

@@ -1,0 +1,195 @@
+package contract
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+)
+
+type RequestSpec struct {
+	Path         map[string]Parameter `json:"path,omitempty"`
+	Query        map[string]Parameter `json:"query,omitempty"`
+	Headers      map[string]Parameter `json:"headers,omitempty"`
+	Body         *Schema              `json:"body,omitempty"`
+	BodyRequired bool                 `json:"body_required,omitempty"`
+}
+
+type Parameter struct {
+	Schema   Schema          `json:"schema"`
+	Required bool            `json:"required,omitempty"`
+	Default  json.RawMessage `json:"default,omitempty"`
+}
+
+type Schema struct {
+	Type        string            `json:"-"`
+	Nullable    bool              `json:"-"`
+	Properties  map[string]Schema `json:"properties,omitempty"`
+	Required    []string          `json:"required,omitempty"`
+	Items       *Schema           `json:"items,omitempty"`
+	Minimum     *json.Number      `json:"minimum,omitempty"`
+	Maximum     *json.Number      `json:"maximum,omitempty"`
+	MinLength   *int              `json:"minLength,omitempty"`
+	MaxLength   *int              `json:"maxLength,omitempty"`
+	MinItems    *int              `json:"minItems,omitempty"`
+	MaxItems    *int              `json:"maxItems,omitempty"`
+	Format      string            `json:"format,omitempty"`
+	Enum        []json.RawMessage `json:"enum,omitempty"`
+	Description string            `json:"description,omitempty"`
+	Default     json.RawMessage   `json:"default,omitempty"`
+}
+
+type schemaFields Schema
+
+// Objects in the supported subset always have a closed list of properties.
+func (s Schema) MarshalJSON() ([]byte, error) {
+	var kind any = s.Type
+	if s.Nullable {
+		kind = []string{s.Type, "null"}
+	}
+	var additional *bool
+	if s.Type == "object" {
+		value := false
+		additional = &value
+	}
+	return json.Marshal(struct {
+		schemaFields
+		Type       any   `json:"type"`
+		Additional *bool `json:"additionalProperties,omitempty"`
+	}{schemaFields(s), kind, additional})
+}
+
+func (s *Schema) UnmarshalJSON(raw []byte) error {
+	var doc struct {
+		schemaFields
+		Type       json.RawMessage `json:"type"`
+		Additional json.RawMessage `json:"additionalProperties"`
+	}
+	if err := DecodeDocument(raw, &doc); err != nil {
+		return err
+	}
+	var kind string
+	nullable := false
+	if err := json.Unmarshal(doc.Type, &kind); err != nil {
+		var kinds []string
+		if json.Unmarshal(doc.Type, &kinds) != nil || len(kinds) != 2 || kinds[0] == "null" || kinds[1] != "null" {
+			return errors.New("type must be a single type or [type, null]")
+		}
+		kind, nullable = kinds[0], true
+	}
+	if len(doc.Additional) > 0 && (kind != "object" || string(doc.Additional) != "false") {
+		return errors.New("only additionalProperties: false is supported on objects")
+	}
+	*s = Schema(doc.schemaFields)
+	s.Type, s.Nullable = kind, nullable
+	return nil
+}
+
+// DecodeDocument is used for typed administration payloads as well as definitions
+// embedded in other JSON documents.
+func DecodeDocument(raw []byte, dst any) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil {
+		return err
+	}
+	if !errors.Is(decoder.Decode(new(any)), io.EOF) {
+		return errors.New("expected one JSON value")
+	}
+	return nil
+}
+
+type Binding struct {
+	Target string `json:"target"`
+	Source Source `json:"source"`
+}
+
+type Source struct {
+	Kind       string          `json:"kind"`
+	Ref        string          `json:"ref,omitempty"`
+	Value      json.RawMessage `json:"value,omitempty"`
+	Parts      []Source        `json:"parts,omitempty"`
+	Conversion *Conversion     `json:"conversion,omitempty"`
+}
+
+type ResponseSpec struct {
+	Status  int         `json:"status"`
+	Schema  *Schema     `json:"schema,omitempty"`
+	Mapping *Projection `json:"mapping,omitempty"`
+}
+
+type Projection struct {
+	From       string                `json:"from,omitempty"`
+	Properties map[string]Projection `json:"properties,omitempty"`
+	Items      *Projection           `json:"items,omitempty"`
+	Conversion *Conversion           `json:"conversion,omitempty"`
+	When       *Predicate            `json:"when,omitempty"`
+}
+
+type Conversion struct {
+	Kind   string                     `json:"kind"`
+	Values map[string]json.RawMessage `json:"values,omitempty"`
+}
+
+type Predicate struct {
+	Path   string          `json:"path"`
+	Equals json.RawMessage `json:"equals"`
+}
+
+type ErrorRule struct {
+	UpstreamStatus int        `json:"upstream_status"`
+	Business       *Predicate `json:"business,omitempty"`
+	Status         int        `json:"status"`
+	Code           string     `json:"code"`
+	Message        string     `json:"message"`
+}
+
+type Outcome struct {
+	SuccessStatuses []int       `json:"success_statuses"`
+	Success         *Predicate  `json:"success,omitempty"`
+	Errors          []ErrorRule `json:"errors,omitempty"`
+}
+
+type PublicResponse struct {
+	Status int     `json:"status"`
+	Schema *Schema `json:"schema,omitempty"`
+}
+
+type PublicError struct {
+	Status  int    `json:"status"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type PublicAPI struct {
+	ID             string         `json:"id"`
+	Name           string         `json:"name"`
+	Description    string         `json:"description,omitempty"`
+	GroupID        string         `json:"group_id"`
+	Group          string         `json:"group,omitempty"`
+	Method         string         `json:"method"`
+	Path           string         `json:"path"`
+	PublicRequest  RequestSpec    `json:"public_request"`
+	PublicResponse PublicResponse `json:"public_response"`
+	ErrorResponses []PublicError  `json:"error_responses"`
+}
+
+func (r Route) PublicAPI() PublicAPI {
+	api := PublicAPI{
+		ID: r.ID, Name: r.Name, Description: r.Description, GroupID: r.GroupID, Group: r.Group,
+		Method: r.Method, Path: r.Path, PublicRequest: r.PublicRequest,
+		PublicResponse: PublicResponse{Status: r.PublicResponse.Status, Schema: r.PublicResponse.Schema},
+		ErrorResponses: []PublicError{},
+	}
+	for _, rule := range r.Outcome.Errors {
+		response := PublicError{rule.Status, rule.Code, rule.Message}
+		duplicate := false
+		for _, previous := range api.ErrorResponses {
+			duplicate = duplicate || previous == response
+		}
+		if !duplicate {
+			api.ErrorResponses = append(api.ErrorResponses, response)
+		}
+	}
+	return api
+}

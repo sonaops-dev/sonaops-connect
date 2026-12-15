@@ -33,18 +33,30 @@ func TestApplicationFormRestrictsEnableAndNormalizesNetworks(t *testing.T) {
 
 func TestGeneratedOpenAPIHasValidSchemaAndClientCredentials(t *testing.T) {
 	route := contract.Route{
-		ID: "example", Name: "Lookup", Group: "Protocol fixture", Method: http.MethodPost, Path: "/openapi/lookup/{id}",
-		Request: []contract.Field{
-			{From: "body.input", To: "body.input", Type: "object"},
-			{From: "path.id", To: "path.id", Type: "string", Required: true},
-			{From: "body.input.value", To: "body.value", Type: "string", Required: true},
-			{From: "query.limit", To: "query.limit", Type: "integer"},
+		ID: "example", Name: "Lookup", Group: "Protocol fixture", Method: http.MethodPost,
+		Path: "/api/lookup/{id}", UpstreamID: "private-upstream", UpstreamPath: "/private",
+		PublicRequest: contract.RequestSpec{
+			Path:         map[string]contract.Parameter{"id": {Schema: contract.Schema{Type: "string"}, Required: true}},
+			Query:        map[string]contract.Parameter{"limit": {Schema: contract.Schema{Type: "integer"}, Default: json.RawMessage("3")}},
+			Headers:      map[string]contract.Parameter{"X-Api-Param-Foo": {Schema: contract.Schema{Type: "boolean"}}},
+			BodyRequired: true,
+			Body:         &contract.Schema{Type: "object", Properties: map[string]contract.Schema{"input": {Type: "string"}}, Required: []string{"input"}},
 		},
-		Response: []contract.Field{{From: "value", To: "result.value"}},
+		PublicResponse: contract.ResponseSpec{
+			Status:  201,
+			Schema:  &contract.Schema{Type: "object", Properties: map[string]contract.Schema{"value": {Type: "string", Nullable: true}}},
+			Mapping: &contract.Projection{From: "private-selector"},
+		},
+		Outcome: contract.Outcome{Errors: []contract.ErrorRule{{UpstreamStatus: 503, Status: 422, Code: "PUBLIC_ERROR", Message: "Public message"}}},
 	}
-	raw, err := json.Marshal(publicDocument([]contract.Route{route}, "https://api.example.test"))
+	raw, err := json.Marshal(publicDocument([]contract.PublicAPI{route.PublicAPI()}, "https://api.example.test"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, private := range []string{"private-upstream", "/private", "private-selector", "upstream_status", "upstream_request", "bindings"} {
+		if strings.Contains(string(raw), private) {
+			t.Fatalf("documentation disclosed %q", private)
+		}
 	}
 	doc, err := openapi3.NewLoader().LoadFromData(raw)
 	if err != nil {
@@ -53,9 +65,10 @@ func TestGeneratedOpenAPIHasValidSchemaAndClientCredentials(t *testing.T) {
 	if err := doc.Validate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	operation := doc.Paths.Value("/openapi/lookup/{id}").Post
-	if len(operation.Parameters) != 2 || operation.RequestBody == nil || !operation.RequestBody.Value.Required {
-		t.Fatal("published mapping fields are absent from generated documentation")
+	operation := doc.Paths.Value("/api/lookup/{id}").Post
+	if len(operation.Parameters) != 3 || operation.RequestBody == nil || !operation.RequestBody.Value.Required ||
+		operation.Responses.Value("201") == nil || operation.Responses.Value("422") == nil {
+		t.Fatal("published parameters, schemas or statuses are absent from generated documentation")
 	}
 	flow := doc.Components.SecuritySchemes["clientCredentials"].Value.Flows.ClientCredentials
 	if flow.TokenURL != "https://api.example.test/oauth/token" {
@@ -103,14 +116,20 @@ components:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(routes) != 1 || routes[0].Path != "/openapi/fixture/{id}" || routes[0].UpstreamPath != "/fixture/{id}" {
+	if len(routes) != 1 || routes[0].Route.Path != "/api/fixture/{id}" || routes[0].Route.UpstreamPath != "/fixture/{id}" {
 		t.Fatalf("unexpected imported paths: %+v", routes)
 	}
-	if !slices.Equal(routes[0].Response, []contract.Field{{From: "output", To: "output"}}) {
-		t.Fatalf("unexpected included response properties: %#v", routes[0].Response)
+	route := routes[0].Route
+	if route.PublicResponse.Mapping.Properties["output"].From != "output" ||
+		len(route.PublicResponse.Mapping.Properties) != 1 {
+		t.Fatalf("unexpected included response properties: %#v", route.PublicResponse.Mapping)
 	}
-	if len(routes[0].Request) != 2 || routes[0].Request[1] != (contract.Field{From: "body.input", To: "body.input", Type: "string", Required: true}) {
-		t.Fatalf("unexpected imported request: %#v", routes[0].Request)
+	if len(route.Bindings) != 2 || route.Bindings[1].Target != "body.input" ||
+		route.Bindings[1].Source.Ref != "body.input" {
+		t.Fatalf("unexpected imported request: %#v", route.Bindings)
+	}
+	if err := contract.Validate(route); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -119,8 +138,11 @@ func TestReleaseRejectsEquivalentRouteShapes(t *testing.T) {
 	upstreams := []contract.Upstream{{ID: upstreamID}}
 	route := contract.Route{
 		Name: "Lookup", GroupID: platform.UUID(), UpstreamID: upstreamID, Method: http.MethodGet,
-		Path: "/openapi/fixture/{id}", UpstreamMethod: http.MethodGet, UpstreamPath: "/fixture",
+		Path: "/api/fixture/{id}", UpstreamMethod: http.MethodGet, UpstreamPath: "/fixture",
 		RatePerMinute: 10, TimeoutMS: 1000,
+		PublicRequest:  contract.RequestSpec{Path: map[string]contract.Parameter{"id": {Schema: contract.Schema{Type: "string"}, Required: true}}},
+		PublicResponse: contract.ResponseSpec{Status: 200},
+		Outcome:        contract.Outcome{SuccessStatuses: []int{200}},
 	}
 	if err := validateReleaseRoutes([]contract.Route{route}, upstreams); err != nil {
 		t.Fatal(err)
@@ -129,9 +151,10 @@ func TestReleaseRejectsEquivalentRouteShapes(t *testing.T) {
 		t.Fatal("a route must not publish until its upstream has an active configuration")
 	}
 	conflict := route
-	conflict.Name, conflict.Path = "Lookup by key", "/openapi/fixture/{key}"
+	conflict.Name, conflict.Path = "Lookup fixed", "/api/fixture/fixed"
+	conflict.PublicRequest.Path = nil
 	if err := validateReleaseRoutes([]contract.Route{route, conflict}, upstreams); err == nil {
-		t.Fatal("equivalent runtime routes must fail validation before release")
+		t.Fatal("overlapping runtime routes must fail validation before release")
 	}
 }
 

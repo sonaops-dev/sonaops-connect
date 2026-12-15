@@ -1,0 +1,405 @@
+package contract
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Plan struct {
+	request  requestPlan
+	response responsePlan
+}
+
+func Compile(route Route) (*Plan, error) {
+	if err := validateRoute(route); err != nil {
+		return nil, err
+	}
+	request, err := compileRequest(route)
+	if err != nil {
+		return nil, err
+	}
+	response, err := compileResponse(route.PublicResponse, route.Outcome)
+	if err != nil {
+		return nil, err
+	}
+	return &Plan{request, response}, nil
+}
+
+type conversionPlan struct {
+	kind  string
+	items map[string]any
+}
+
+func conversionType(conversion *Conversion, fallback string) string {
+	switch conversion.Kind {
+	case "date", "mask":
+		return "string"
+	case "string", "integer", "number", "boolean":
+		return conversion.Kind
+	default:
+		return fallback
+	}
+}
+
+func compileConversion(conversion *Conversion, target Schema) (conversionPlan, error) {
+	if conversion == nil {
+		return conversionPlan{}, nil
+	}
+	if conversion.Kind == "enum" {
+		if len(conversion.Values) == 0 || len(conversion.Values) > 64 ||
+			target.Type == "object" || target.Type == "array" {
+			return conversionPlan{}, errors.New("enum conversion requires a scalar target and 1–64 entries")
+		}
+		items := make(map[string]any, len(conversion.Values))
+		for key, raw := range conversion.Values {
+			value, err := DecodeJSON(raw)
+			if len(key) > 256 || err != nil || validateValue(target, value) != nil {
+				return conversionPlan{}, errors.New("invalid enum conversion entry")
+			}
+			items[key] = value
+		}
+		return conversionPlan{"enum", items}, nil
+	}
+	kind := conversionType(conversion, "")
+	if len(conversion.Values) != 0 || kind == "" || kind != target.Type && !(kind == "integer" && target.Type == "number") {
+		return conversionPlan{}, errors.New("conversion does not match its target type")
+	}
+	return conversionPlan{kind: conversion.Kind}, nil
+}
+
+func scalarText(value any) (string, bool) {
+	switch typed := value.(type) {
+	case string:
+		return typed, true
+	case json.Number:
+		canonical, ok := canonicalNumber(typed)
+		return string(canonical), ok
+	case bool:
+		return strconv.FormatBool(typed), true
+	default:
+		return "", false
+	}
+}
+
+func (plan conversionPlan) apply(value any) (any, error) {
+	if plan.kind == "" || value == nil {
+		return value, nil
+	}
+	text, scalar := scalarText(value)
+	if !scalar {
+		return nil, errors.New("conversion requires a scalar value")
+	}
+	switch plan.kind {
+	case "string":
+		return text, nil
+	case "integer", "number":
+		number := json.Number(text)
+		rat, valid := rational(number)
+		if valid && (plan.kind == "number" || rat.IsInt()) {
+			return number, nil
+		}
+	case "boolean":
+		if text == "true" || text == "false" {
+			return text == "true", nil
+		}
+	case "date":
+		if t, err := time.Parse(time.RFC3339Nano, text); err == nil {
+			return t.UTC().Format(time.DateOnly), nil
+		}
+		if _, err := time.Parse(time.DateOnly, text); err == nil {
+			return text, nil
+		}
+	case "enum":
+		if mapped, exists := plan.items[text]; exists {
+			return mapped, nil
+		}
+	case "mask":
+		return "***", nil
+	}
+	return nil, errors.New("value does not satisfy its conversion")
+}
+
+type predicatePlan struct {
+	path  []string
+	value any
+}
+
+func compilePredicate(predicate *Predicate, optional bool) (*predicatePlan, error) {
+	if predicate == nil && optional {
+		return nil, nil
+	}
+	if predicate == nil || predicate.Path == "" {
+		return nil, errors.New("predicate requires an explicit path")
+	}
+	path, err := valuePath(predicate.Path)
+	if err != nil {
+		return nil, err
+	}
+	value, err := DecodeJSON(predicate.Equals)
+	if err != nil {
+		return nil, errors.New("predicate requires a scalar comparison value")
+	}
+	switch value.(type) {
+	case json.Number, string, bool:
+		return &predicatePlan{path, value}, nil
+	default:
+		return nil, errors.New("predicate accepts a number, string or Boolean")
+	}
+}
+
+func (p *predicatePlan) matches(value any) bool {
+	found, exists := lookupValue(value, p.path)
+	return exists && equalScalar(found, p.value)
+}
+
+type projectionPlan struct {
+	from       []string
+	schema     Schema
+	properties map[string]projectionPlan
+	items      *projectionPlan
+	conversion conversionPlan
+	when       *predicatePlan
+}
+
+func compileProjection(spec Projection, schema Schema, required bool) (projectionPlan, error) {
+	from, err := valuePath(spec.From)
+	if err != nil {
+		return projectionPlan{}, err
+	}
+	when, err := compilePredicate(spec.When, true)
+	if err != nil || when != nil && required {
+		return projectionPlan{}, errors.New("conditional response fields must be optional")
+	}
+	result := projectionPlan{from: from, schema: schema, when: when}
+	switch schema.Type {
+	case "object":
+		if spec.Items != nil || spec.Conversion != nil || len(spec.Properties) != len(schema.Properties) {
+			return projectionPlan{}, errors.New("every declared object output requires an explicit child mapping")
+		}
+		result.properties = make(map[string]projectionPlan, len(spec.Properties))
+		for key, output := range schema.Properties {
+			child, exists := spec.Properties[key]
+			if !exists {
+				return projectionPlan{}, fmt.Errorf("missing mapping for %s", key)
+			}
+			compiled, err := compileProjection(child, output, slices.Contains(schema.Required, key))
+			if err != nil {
+				return projectionPlan{}, fmt.Errorf("%s: %w", key, err)
+			}
+			result.properties[key] = compiled
+		}
+	case "array":
+		if spec.Items == nil || len(spec.Properties) != 0 || spec.Conversion != nil {
+			return projectionPlan{}, errors.New("array output requires an explicit per-item mapping")
+		}
+		element, err := compileProjection(*spec.Items, *schema.Items, true)
+		if err != nil {
+			return projectionPlan{}, err
+		}
+		result.items = &element
+	default:
+		if len(spec.Properties) > 0 || spec.Items != nil {
+			return projectionPlan{}, errors.New("scalar output cannot declare children")
+		}
+		result.conversion, err = compileConversion(spec.Conversion, schema)
+		if err != nil {
+			return projectionPlan{}, err
+		}
+	}
+	return result, nil
+}
+
+func (p projectionPlan) apply(parent any, budget *int) (any, bool, error) {
+	*budget--
+	if *budget < 0 {
+		return nil, false, errors.New("response projection exceeds its resource budget")
+	}
+	if p.when != nil && !p.when.matches(parent) {
+		return nil, false, nil
+	}
+	value := parent
+	for _, key := range p.from {
+		object, ok := value.(map[string]any)
+		if !ok {
+			return nil, false, errors.New("response field selector expected an object")
+		}
+		value, ok = object[key]
+		if !ok {
+			return nil, false, nil
+		}
+	}
+	if value == nil && p.schema.Nullable {
+		return nil, true, nil
+	}
+	switch p.schema.Type {
+	case "object":
+		if _, valid := value.(map[string]any); !valid {
+			return nil, false, errors.New("response mapping expected an object")
+		}
+		out := make(map[string]any, len(p.properties))
+		for key, prop := range p.properties {
+			child, exists, err := prop.apply(value, budget)
+			if err != nil {
+				return nil, false, err
+			}
+			if exists {
+				out[key] = child
+			}
+		}
+		return out, true, nil
+	case "array":
+		items, ok := value.([]any)
+		if !ok || !withinBounds(len(items), p.schema.MinItems, p.schema.MaxItems, maxArrayItems) {
+			return nil, false, errors.New("response mapping expected a bounded array")
+		}
+		out := make([]any, 0, len(items))
+		for _, item := range items {
+			child, exists, err := p.items.apply(item, budget)
+			if err != nil || !exists {
+				return nil, false, errors.New("response is missing an array item mapping")
+			}
+			out = append(out, child)
+		}
+		return out, true, nil
+	default:
+		mapped, err := p.conversion.apply(value)
+		return mapped, err == nil, err
+	}
+}
+
+type Result struct {
+	Status  int    `json:"status"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Data    any    `json:"data"`
+}
+
+type errorPlan struct {
+	predicate *predicatePlan
+	result    Result
+}
+
+type responsePlan struct {
+	status         int
+	projection     *projectionPlan
+	success        map[int]bool
+	predicate      *predicatePlan
+	conditionalErr map[int][]errorPlan
+	fallbackErr    map[int]Result
+}
+
+func compileResponse(spec ResponseSpec, outcome Outcome) (responsePlan, error) {
+	if spec.Status < 200 || spec.Status > 299 || spec.Status == 204 || spec.Status == 205 || spec.Status == 206 ||
+		(spec.Schema == nil) != (spec.Mapping == nil) {
+		return responsePlan{}, errors.New("public response needs a success status that supports the JSON envelope and a matching schema/mapping pair")
+	}
+	if len(outcome.SuccessStatuses) == 0 || len(outcome.SuccessStatuses) > 16 || len(outcome.Errors) > 64 {
+		return responsePlan{}, errors.New("outcome requires one to sixteen success statuses and at most 64 error rules")
+	}
+	result := responsePlan{status: spec.Status, success: map[int]bool{},
+		conditionalErr: map[int][]errorPlan{}, fallbackErr: map[int]Result{}}
+	var err error
+	result.predicate, err = compilePredicate(outcome.Success, true)
+	if err != nil {
+		return responsePlan{}, err
+	}
+	for _, status := range outcome.SuccessStatuses {
+		if status < 200 || status > 299 || result.success[status] || ((status == 204 || status == 205) && (spec.Schema != nil || result.predicate != nil)) {
+			return responsePlan{}, errors.New("invalid or repeated upstream success status")
+		}
+		result.success[status] = true
+	}
+	if spec.Schema != nil {
+		budget := maxSchemaNodes
+		if err := checkSchema(*spec.Schema, 0, &budget); err != nil {
+			return responsePlan{}, fmt.Errorf("public response schema: %w", err)
+		}
+		if err := checkBodyDefaults(*spec.Schema, false, true); err != nil {
+			return responsePlan{}, err
+		}
+		projection, err := compileProjection(*spec.Mapping, *spec.Schema, true)
+		if err != nil {
+			return responsePlan{}, err
+		}
+		result.projection = &projection
+	}
+	for _, rule := range outcome.Errors {
+		if rule.UpstreamStatus < 200 || rule.UpstreamStatus > 599 || rule.Status < 400 || rule.Status > 599 ||
+			!code.MatchString(rule.Code) || strings.TrimSpace(rule.Message) == "" || len(rule.Message) > 200 {
+			return responsePlan{}, errors.New("invalid public error rule")
+		}
+		output := Result{rule.Status, rule.Code, rule.Message, nil}
+		if rule.Business == nil {
+			if _, duplicate := result.fallbackErr[rule.UpstreamStatus]; duplicate ||
+				result.success[rule.UpstreamStatus] && result.predicate == nil {
+				return responsePlan{}, errors.New("duplicate or unreachable status-only error rule")
+			}
+			result.fallbackErr[rule.UpstreamStatus] = output
+			continue
+		}
+		predicate, err := compilePredicate(rule.Business, false)
+		if err != nil {
+			return responsePlan{}, err
+		}
+		for _, previous := range result.conditionalErr[rule.UpstreamStatus] {
+			if slices.Equal(previous.predicate.path, predicate.path) && equalScalar(previous.predicate.value, predicate.value) {
+				return responsePlan{}, errors.New("duplicate business error predicate")
+			}
+		}
+		if result.success[rule.UpstreamStatus] && result.predicate != nil &&
+			slices.Equal(result.predicate.path, predicate.path) && equalScalar(result.predicate.value, predicate.value) {
+			return responsePlan{}, errors.New("business success and error use the same predicate")
+		}
+		result.conditionalErr[rule.UpstreamStatus] = append(result.conditionalErr[rule.UpstreamStatus], errorPlan{predicate, output})
+	}
+	return result, nil
+}
+
+func (plan *Plan) NeedsResponseBody(status int) bool {
+	p := plan.response
+	return len(p.conditionalErr[status]) > 0 || p.success[status] && (p.predicate != nil || p.projection != nil)
+}
+
+func (plan *Plan) Respond(status int, body any, hasBody bool) Result {
+	p := plan.response
+	failure := Result{502, "UPSTREAM_RESPONSE_INVALID", "Upstream response does not match the API contract", nil}
+	if hasBody {
+		var match *Result
+		for _, rule := range p.conditionalErr[status] {
+			if rule.predicate.matches(body) {
+				if match != nil {
+					return failure
+				}
+				output := rule.result
+				match = &output
+			}
+		}
+		if match != nil {
+			return *match
+		}
+	}
+	if !p.success[status] || p.predicate != nil && (!hasBody || !p.predicate.matches(body)) {
+		if output, exists := p.fallbackErr[status]; exists {
+			return output
+		}
+		return failure
+	}
+	output := Result{p.status, "OK", "Success", nil}
+	if p.projection != nil {
+		if !hasBody {
+			return failure
+		}
+		budget := maxValueNodes
+		value, found, err := p.projection.apply(body, &budget)
+		if err != nil || !found || !withinJSONSize(value) || validateValue(p.projection.schema, value) != nil {
+			return failure
+		}
+		output.Data = value
+	}
+	return output
+}

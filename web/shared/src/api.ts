@@ -54,36 +54,104 @@ export interface Application {
   created_at: string
 }
 
-export interface Field {
-  from: string
-  to: string
-  type?: string
-  required?: boolean
+export type SchemaType = 'string' | 'integer' | 'number' | 'boolean' | 'object' | 'array' | 'null'
+
+export interface Schema {
+  type: SchemaType | [SchemaType, 'null']
+  properties?: Record<string, Schema>
+  required?: string[]
+  items?: Schema
+  minimum?: number
+  maximum?: number
+  minLength?: number
+  maxLength?: number
+  minItems?: number
+  maxItems?: number
+  format?: string
+  enum?: unknown[]
+  description?: string
+  default?: unknown
+  additionalProperties?: false
 }
 
-export interface ErrorRule {
-  upstream_status: number
+export interface Parameter {
+  schema: Schema
+  required?: boolean
+  default?: unknown
+}
+
+export interface RequestSpec {
+  path?: Record<string, Parameter>
+  query?: Record<string, Parameter>
+  headers?: Record<string, Parameter>
+  body?: Schema
+  body_required?: boolean
+}
+
+export interface Conversion {
+  kind: 'string' | 'integer' | 'number' | 'boolean' | 'date' | 'enum' | 'mask'
+  values?: Record<string, unknown>
+}
+
+export interface Predicate {
+  path: string
+  equals: unknown
+}
+
+export interface Source {
+  kind: 'public' | 'fixed' | 'context' | 'credential' | 'concat'
+  ref?: string
+  value?: unknown
+  parts?: Source[]
+  conversion?: Conversion
+}
+
+export interface Projection {
+  from?: string
+  properties?: Record<string, Projection>
+  items?: Projection
+  conversion?: Conversion
+  when?: Predicate
+}
+
+export interface PublicError {
   status: number
   code: string
   message: string
 }
 
-export interface APIRoute {
+export interface ErrorRule extends PublicError {
+  upstream_status: number
+  business?: Predicate
+}
+
+export interface APIIdentity {
   id?: string
   name: string
   description?: string
   group_id: string
   group?: string
-  upstream_id: string
   method: string
   path: string
+}
+
+export interface PublicAPI extends APIIdentity {
+  public_request: RequestSpec
+  public_response: { status: number; schema?: Schema }
+  error_responses: PublicError[]
+}
+
+export interface APIRoute extends APIIdentity {
+  upstream_id: string
   upstream_method: string
   upstream_path: string
   timeout_ms: number
   rate_per_minute: number
-  request: Field[]
-  response: Field[]
-  errors: ErrorRule[]
+  public_request: RequestSpec
+  upstream_request: RequestSpec
+  bindings: { target: string; source: Source }[]
+  public_response: { status: number; schema?: Schema; mapping?: Projection }
+  outcome: { success_statuses: number[]; success?: Predicate; errors: ErrorRule[] }
   enabled?: boolean
   published?: boolean
 }

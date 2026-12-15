@@ -11,7 +11,7 @@ import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading }>()
 import CredentialsDialog from '../CredentialsDialog.vue'
-import type { APIRoute, Application } from '../../../shared/src/api'
+import type { PublicAPI, Application } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
 const {
   data,
@@ -19,7 +19,7 @@ const {
   error,
   refresh,
 } = usePageData(async () => {
-  const [applications, apis] = await Promise.all([portal.list<Application>('applications'), portal.list<APIRoute>('catalog')])
+  const [applications, apis] = await Promise.all([portal.list<Application>('applications'), portal.list<PublicAPI>('catalog')])
   return { applications, apis }
 }, { applications: [], apis: [] })
 const apiNames = computed(() => new Map(data.value.apis.map((api) => [api.id, api.name])))

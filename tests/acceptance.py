@@ -47,7 +47,7 @@ if tls_proxy:
 password = secrets.token_urlsafe(26)
 admin_email = "admin@sonaops.local"
 developer_email = "developer@fixture.invalid"
-path = "/openapi/v1/protocol"
+path = "/api/v1/protocol"
 
 
 def compose(*args, check=True, capture=False):
@@ -165,9 +165,13 @@ def setup():
     assert b"Sonaops" in anon.json(portal, "/")
     assert anon.json(public, "/.well-known/openid-configuration")["issuer"] == public
     assert anon.json(public, "/.well-known/jwks.json")["keys"][0]["alg"] == "EdDSA"
-    empty = anon.json(public, "/openapi/unknown", status=404)
+    empty = anon.json(public, "/api/unknown", status=404)
     assert {"code", "message", "data", "timestamp", "request_id"} <= empty.keys()
     assert empty["data"] is None and empty["timestamp"].endswith("Z")
+    for obsolete in ("/openapi/v1/protocol/plain", "/apix/v1/protocol/plain", "/api", "/api/api/v1/protocol/plain"):
+        result, headers = anon.send(public, obsolete, status=404)
+        assert result["code"] == "API_NOT_FOUND" and headers.get("Location") is None
+    assert anon.json(portal, "/openapi/v1/protocol/plain", status=404)["code"] == "API_NOT_FOUND"
     for ingress in (console, portal, public):
         for name in ("/readyz", "/metrics"):
             anon.json(ingress, name, status=404)
@@ -292,6 +296,18 @@ def issue_upstream_key(admin, upstream):
     return install_upstream_key(admin, upstream, upstream_action(admin, upstream, "credentials", {}, 201))
 
 
+def parameter(kind, **options):
+    return {"schema": {"type": kind}, **options}
+
+
+def object_schema(properties, *required):
+    return {"type": "object", "properties": properties, "required": list(required)}
+
+
+def binding(target, kind, **values):
+    return {"target": target, "source": {"kind": kind, **values}}
+
+
 def add_api(admin):
     group = admin.post(console, "/manage/admin/groups", {"name": "Protocol", "description": ""}, 201)
     upstream = admin.post(console, "/manage/admin/upstreams", upstream_draft(), 201)
@@ -303,13 +319,66 @@ def add_api(admin):
         "name": "Protocol Echo", "group_id": group["id"], "upstream_id": upstream["id"],
         "method": "POST", "path": path + "/{type}", "upstream_method": "POST",
         "upstream_path": "/protocol/{segment}", "timeout_ms": 3000, "rate_per_minute": 100,
-        "request": [{"from": "path.type", "to": "path.segment", "type": "string", "required": True},
-                    {"from": "query.in", "to": "query.out", "type": "string", "required": True},
-                    {"from": "body.input", "to": "body.value", "type": "integer", "required": True}],
-        "response": [{"from": "result.type", "to": "type"}, {"from": "result.value", "to": "value"},
-                     {"from": "result.query", "to": "query"}, {"from": "result.application", "to": "application"},
-                     {"from": "result.developer", "to": "developer"}],
-        "errors": [{"upstream_status": 409, "status": 422, "code": "FIXTURE_CONFLICT", "message": "Conflict"}],
+        "public_request": {
+            "path": {"type": parameter("string", required=True)},
+            "query": {"in": parameter("string", default="protocol")},
+            "body_required": True,
+            "body": object_schema({
+                "input": {"type": "integer", "minimum": 0},
+                "flag": {"type": "boolean", "default": True},
+                "comment": {"type": ["string", "null"]},
+                "tags": {"type": "array", "items": {"type": "string"}},
+            }, "input"),
+        },
+        "upstream_request": {
+            "path": {"segment": parameter("string", required=True)},
+            "query": {"out": parameter("string", required=True)},
+            "headers": {
+                "X-Api-Param-Context": parameter("string", required=True),
+                "X-Api-Param-Credential": parameter("string", required=True),
+            },
+            "body_required": True,
+            "body": object_schema({
+                "value": {"type": "integer"}, "flag": {"type": "boolean"},
+                "comment": {"type": ["string", "null"]},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "provider": {"type": "string"},
+            }, "value", "flag", "provider"),
+        },
+        "bindings": [
+            binding("path.segment", "public", ref="path.type"),
+            binding("query.out", "public", ref="query.in"),
+            binding("body.value", "public", ref="body.input"),
+            binding("body.flag", "public", ref="body.flag"),
+            binding("body.comment", "public", ref="body.comment"),
+            binding("body.tags", "public", ref="body.tags"),
+            binding("body.provider", "fixed", value="internal-fixture-value"),
+            binding("header.X-Api-Param-Context", "context", ref="application_id"),
+            binding("header.X-Api-Param-Credential", "credential", ref="upstream_identity"),
+        ],
+        "public_response": {
+            "status": 200,
+            "schema": object_schema({
+                "type": {"type": "string"}, "value": {"type": "integer"}, "query": {"type": "string"},
+                "application": {"type": "string"}, "developer": {"type": "string"},
+                "flag": {"type": "boolean"}, "comment": {"type": ["string", "null"]},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "items": {"type": "array", "items": object_schema({"label": {"type": "string"}}, "label")},
+            }, "type", "value", "query", "application", "developer", "flag", "items"),
+            "mapping": {"from": "result", "properties": {
+                **{key: {"from": key} for key in ("type", "value", "query", "application", "developer", "flag", "comment")},
+                "tags": {"from": "tags", "items": {}},
+                "items": {"from": "items", "items": {"properties": {"label": {"from": "name"}}}},
+            }},
+        },
+        "outcome": {
+            "success_statuses": [200], "success": {"path": "ok", "equals": True},
+            "errors": [
+                {"upstream_status": 409, "status": 422, "code": "FIXTURE_CONFLICT", "message": "Conflict"},
+                {"upstream_status": 200, "business": {"path": "error.code", "equals": "business-conflict"},
+                 "status": 422, "code": "FIXTURE_BUSINESS_CONFLICT", "message": "Business conflict"},
+            ],
+        },
     }
     api = admin.post(console, "/manage/admin/apis", spec, 201)
     release = admin.post(console, "/manage/admin/publish", {"note": "Initial protocol release"}, 200)
@@ -324,11 +393,11 @@ def assert_request_id(body, headers):
     return request_id
 
 
-def call(browser, token, *, origin=public, expected=200, variant="plain", payload=None, headers=None):
+def call(browser, token, *, origin=public, expected=200, variant="plain", payload=None, headers=None, query="?in=protocol"):
     auth = {"Authorization": "Bearer " + token, **(headers or {})}
     body, response_headers = browser.send(
-        origin, path + "/" + variant + "?in=protocol", status=expected, method="POST",
-        headers=auth, payload={"input": 12, "ignored": True} if payload is None else payload,
+        origin, path + "/" + variant + query, status=expected, method="POST",
+        headers=auth, payload={"input": 12} if payload is None else payload,
     )
     assert_request_id(body, response_headers)
     return body
@@ -363,6 +432,27 @@ def main():
     other.post(portal, "/manage/portal/applications", app_spec("Overscoped app", api), 409)
     doc = dev.json(portal, f"/manage/portal/catalog/{api['id']}/openapi.json")
     assert spec["path"] in doc["paths"] and doc["servers"][0]["url"] == public
+    assert doc["openapi"].startswith("3.1.")
+    public_data = dev.json(portal, "/manage/portal/catalog")
+    for hidden in ("upstream_request", "upstream_identity", "internal-fixture-value", "X-Api-Param-Context", "business-conflict"):
+        assert hidden not in json.dumps(doc) and hidden not in json.dumps(public_data), hidden
+    draft_target = f"/manage/admin/apis/{api['id']}/test"
+    test_input = {"path": {"type": "plain"}, "body": {"input": 12, "flag": False}}
+    fixture_data = {"ok": True, "result": {
+        "type": "plain", "value": 12, "query": "protocol",
+        "application": "00000000-0000-4000-8000-000000000001",
+        "developer": "00000000-0000-4000-8000-000000000002", "flag": False,
+        "items": [{"name": "listed", "sensitive": "rotated value"}],
+    }, "private": "raw debug fixture"}
+    test_route = {"mode": "simulate", **test_input, "upstream_status": 200, "upstream_body": fixture_data}
+    sim = admin.post(console, draft_target, test_route, 200)
+    live = admin.post(console, draft_target, {"mode": "live", **test_input, "confirm_live": True}, 200)
+    assert sim["response"] == live["response"], (sim, live)
+    assert sim["upstream_request"]["body"]["flag"] is False
+    assert live["response"]["data"]["items"] == [{"label": "listed"}]
+    assert "rotated value" not in json.dumps(live) and "raw debug fixture" not in json.dumps(live)
+    other.post(portal, draft_target, test_route, 404)
+    print("PASS OpenAPI 3.1 and catalog projection, admin simulation/live parity and redacted test output", flush=True)
     print("PASS direct account with initial grants, empty grants, duplicate atomicity, password change and OIDC PKCE", flush=True)
 
     app = dev.post(portal, "/manage/portal/applications", app_spec("Protocol Client", api), 201)
@@ -380,12 +470,26 @@ def main():
     response = call(anon, token, headers={"X-Request-ID": forged_id})
     assert response["request_id"] != forged_id
     assert response["data"] == {"type": "plain", "value": 12, "query": "protocol",
-                                "application": app["id"], "developer": owner["id"]}
+                                "application": app["id"], "developer": owner["id"],
+                                "flag": True, "items": [{"label": "listed"}]}
     assert call(dev, token, origin=portal)["data"] == response["data"]
     call(anon, token, origin=portal, expected=401)
     call(other, token, origin=portal, expected=403)
     assert call(anon, token, expected=422, variant="conflict")["code"] == "FIXTURE_CONFLICT"
     assert call(anon, token, expected=400, payload={"input": "invalid"})["data"] is None
+    assert call(anon, token, expected=422, variant="business")["code"] == "FIXTURE_BUSINESS_CONFLICT"
+    assert call(anon, token, expected=502, variant="drift")["code"] == "UPSTREAM_RESPONSE_INVALID"
+    assert call(anon, token, expected=502, variant="unrecognized")["code"] == "UPSTREAM_RESPONSE_INVALID"
+    zero = call(anon, token, payload={"input": 0, "flag": False, "comment": "", "tags": []}, query="")["data"]
+    assert zero["value"] == 0 and zero["flag"] is False and zero["comment"] == "" and zero["tags"] == []
+    assert call(anon, token, payload={"input": 1, "comment": None})["data"]["comment"] is None
+    assert "comment" not in call(anon, token)["data"]
+    for bad in ({"input": 12, "provider": "overridden"}, {"input": None}, {"input": 1, "tags": [{"unknown": True}]}):
+        call(anon, token, expected=400, payload=bad)
+    call(anon, token, expected=400, query="?in=one&in=two")
+    call(anon, token, expected=400, headers={"X-Api-Param-Context": "forged"})
+    assert call(anon, token, headers={"X-Forwarded-For": "192.0.2.110", "X-Developer-Id": "forged"})["data"]["developer"] == owner["id"]
+    print("PASS /api boundary, typed defaults and zero values, restricted inputs, business errors and nested safe output", flush=True)
 
     request_id = response["request_id"]
     def check_log():
@@ -399,7 +503,7 @@ def main():
     check_operating_settings(admin, other, anon, credential, token)
 
     added = admin.post(console, "/manage/admin/apis",
-                       dict(spec, name="New API", path="/openapi/v1/new/{type}"), 201)
+                       dict(spec, name="New API", path="/api/v1/new/{type}"), 201)
     admin.post(console, "/manage/admin/publish", {"note": "Publish another API"})
     dev.json(portal, f"/manage/portal/catalog/{added['id']}/openapi.json", status=404)
     set_grants(admin, owner, api, added)
@@ -646,7 +750,7 @@ def assert_no_admin_password_since(timestamp):
 
 def check_edge_errors(browser):
     oversized, headers = browser.send(
-        public, "/openapi/unknown", method="POST", status=413, payload={"input": "a" * (2 << 20)},
+        public, "/api/unknown", method="POST", status=413, payload={"input": "a" * (2 << 20)},
     )
     assert oversized["code"] == "PAYLOAD_TOO_LARGE"
     assert_request_id(oversized, headers)
@@ -659,14 +763,14 @@ def check_edge_errors(browser):
 
     compose("pause", "gateway")
     try:
-        timeout, headers = browser.send(public, "/openapi/unknown", status=504)
+        timeout, headers = browser.send(public, "/api/unknown", status=504)
         assert timeout["code"] == "GATEWAY_TIMEOUT"
         assert_request_id(timeout, headers)
     finally:
         compose("unpause", "gateway")
 
     compose("stop", "gateway")
-    bad_gateway, headers = browser.send(public, "/openapi/unknown", status=502)
+    bad_gateway, headers = browser.send(public, "/api/unknown", status=502)
     assert bad_gateway["code"] == "BAD_GATEWAY"
     assert_request_id(bad_gateway, headers)
     compose("up", "-d", "--wait", "gateway")
@@ -676,8 +780,8 @@ def check_edge_errors(browser):
 def check_tls_proxy():
     admin, dev, anon = setup()
     origin_url = urllib.parse.urlsplit(public)
-    _, headers = anon.send("http://" + origin_url.netloc, "/openapi/unknown", status=308)
-    assert headers["Location"] == public + "/openapi/unknown"
+    _, headers = anon.send("http://" + origin_url.netloc, "/api/unknown", status=308)
+    assert headers["Location"] == public + "/api/unknown"
     _, headers = anon.send(public, "/.well-known/openid-configuration")
     assert headers["Strict-Transport-Security"] == "max-age=31536000"
     api, _, _, _ = add_api(admin)

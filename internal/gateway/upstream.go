@@ -66,44 +66,116 @@ func newUpstream(spec contract.Upstream, policy egressPolicy, defaults contract.
 }
 
 type upstreamIdentity struct {
-	DeveloperID string `json:"developer_id"`
+	DeveloperID string `json:"developer_id,omitempty"`
 	APIID       string `json:"api_id"`
 	RequestID   string `json:"request_id"`
+	Test        bool   `json:"test,omitempty"`
 	jwt.RegisteredClaims
 }
 
-func (t *upstream) authorize(req *http.Request, client contract.ApplicationClaims, apiID, requestID string, key signingKey) error {
+func (t *upstream) signIdentity(subject, developerID, apiID, requestID string, test bool, key signingKey) (string, error) {
 	now := time.Now().UTC()
 	identity := upstreamIdentity{
-		DeveloperID: client.DeveloperID, APIID: apiID, RequestID: requestID,
+		DeveloperID: developerID, APIID: apiID, RequestID: requestID, Test: test,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer: "sonaops-gateway", Subject: client.Subject, Audience: jwt.ClaimStrings{t.spec.Identifier},
+			Issuer: "sonaops-gateway", Subject: subject, Audience: jwt.ClaimStrings{t.spec.Identifier},
 			ID: platform.UUID(), IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(30 * time.Second)),
 		},
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, identity)
 	token.Header["typ"] = "sonaops-upstream+jwt"
-	token.Header["kid"] = key.id
-	signed, err := token.SignedString(key.secret)
-	if err == nil {
-		req.Header.Set("Authorization", "Bearer "+signed)
-		req.Header.Set("X-Request-ID", requestID)
+	if test {
+		token.Header["typ"] = "sonaops-upstream-test+jwt"
 	}
-	return err
+	token.Header["kid"] = key.id
+	return token.SignedString(key.secret)
 }
 
-type upstreamResult struct {
-	status  int
-	code    string
-	message string
-	data    any
+func (s *Service) identityFor(ctx context.Context, item *route, invocation contract.Invocation, testActor string) func() (string, error) {
+	return sync.OnceValues(func() (string, error) {
+		keyCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		credential, err := s.queries.GetUpstreamCredential(keyCtx, item.upstreamID)
+		if err != nil {
+			return "", errIdentityUnavailable
+		}
+		keyID := credential.ID.String()
+		secret, err := platform.OpenUpstreamKey(s.masterKey, item.spec.UpstreamID, keyID, credential.Ciphertext)
+		if err != nil || len(secret) != 32 {
+			clear(secret)
+			return "", errIdentityUnavailable
+		}
+		defer clear(secret)
+		subject := invocation.ApplicationID
+		developerID := invocation.DeveloperID
+		if testActor != "" {
+			subject = testActor
+			developerID = ""
+		}
+		token, err := item.upstream.signIdentity(subject, developerID, invocation.APIID,
+			invocation.RequestID, testActor != "", signingKey{id: keyID, secret: secret})
+		if err != nil {
+			return "", errIdentityUnavailable
+		}
+		return token, nil
+	})
 }
 
-func (item *route) send(parent context.Context, mapped mappedRequest, claims contract.ApplicationClaims, requestID string, key signingKey) upstreamResult {
+func credentialResolver(identity func() (string, error)) func(string) (string, error) {
+	return func(ref string) (string, error) {
+		if ref != "upstream_identity" {
+			return "", errIdentityUnavailable
+		}
+		return identity()
+	}
+}
+
+func (item *route) destinationPath(values map[string]string) (string, bool) {
+	segments := strings.Split(item.spec.UpstreamPath, "/")
+	for i, segment := range segments {
+		if strings.HasPrefix(segment, "{") {
+			value := values[segment[1:len(segment)-1]]
+			if !contract.Segment(value) {
+				return "", false
+			}
+			segments[i] = value
+		}
+	}
+	return strings.Join(segments, "/"), true
+}
+
+type upstreamDiagnostic struct {
+	Status int    `json:"status"`
+	Body   string `json:"body"`
+	Count  int    `json:"count,omitempty"`
+}
+
+func (diagnostic *upstreamDiagnostic) observe(value any, present bool) {
+	if !present {
+		diagnostic.Body = "empty"
+		return
+	}
+	switch value := value.(type) {
+	case nil:
+		diagnostic.Body = "null"
+	case map[string]any:
+		diagnostic.Body, diagnostic.Count = "object", len(value)
+	case []any:
+		diagnostic.Body, diagnostic.Count = "array", len(value)
+	default:
+		diagnostic.Body = "scalar"
+	}
+}
+
+func (item *route) send(parent context.Context, mapped contract.BuiltRequest, requestID, token string) contract.Result {
+	return item.sendWithDiagnostics(parent, mapped, requestID, token, nil)
+}
+
+func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.BuiltRequest, requestID, token string, diagnostic *upstreamDiagnostic) contract.Result {
 	t := item.upstream
 	epoch, admitted := t.breaker.allow(time.Now())
 	if !admitted {
-		return upstreamResult{503, "UPSTREAM_UNAVAILABLE", "Upstream temporarily unavailable", nil}
+		return result(503, "UPSTREAM_UNAVAILABLE", "Upstream temporarily unavailable")
 	}
 	failure := false
 	defer func() { t.breaker.record(epoch, time.Now(), failure) }()
@@ -111,29 +183,39 @@ func (item *route) send(parent context.Context, mapped mappedRequest, claims con
 	ctx, cancel := context.WithTimeout(parent, time.Duration(min(item.spec.TimeoutMS, t.spec.TimeoutMS))*time.Millisecond)
 	defer cancel()
 	destination := t.origin
-	segments := strings.Split(item.spec.UpstreamPath, "/")
-	for i, segment := range segments {
-		if strings.HasPrefix(segment, "{") {
-			segments[i] = mapped.path[segment[1:len(segment)-1]]
-		}
+	path, valid := item.destinationPath(mapped.Path)
+	if !valid {
+		return result(500, "INTERNAL_ERROR", "Invalid outbound request path")
 	}
-	destination.Path = strings.Join(segments, "/")
-	destination.RawQuery = mapped.query.Encode()
+	destination.Path = path
+	destination.RawQuery = mapped.Query.Encode()
+	if len(destination.RawQuery) > maxQuery {
+		return result(500, "INTERNAL_ERROR", "Invalid outbound request query")
+	}
 
 	var body io.Reader
-	if len(mapped.body) != 0 {
-		raw, err := json.Marshal(mapped.body)
-		if err != nil {
-			return upstreamResult{500, "INTERNAL_ERROR", "Internal server error", nil}
+	if mapped.HasBody {
+		raw, err := json.Marshal(mapped.Body)
+		if err != nil || len(raw) > maxPayload {
+			return result(500, "INTERNAL_ERROR", "Invalid outbound request body")
 		}
 		body = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, item.spec.UpstreamMethod, destination.String(), body)
-	if err != nil || t.authorize(req, claims, item.spec.ID, requestID, key) != nil {
-		return upstreamResult{500, "INTERNAL_ERROR", "Internal server error", nil}
+	if err != nil {
+		return result(500, "INTERNAL_ERROR", "Invalid outbound request")
 	}
+	for name, values := range mapped.Headers {
+		if businessHeader(name) {
+			for _, value := range values {
+				req.Header.Add(name, value)
+			}
+		}
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-Request-ID", requestID)
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
+	if mapped.HasBody {
 		req.Header.Set("Content-Type", "application/json")
 	}
 
@@ -144,44 +226,60 @@ func (item *route) send(parent context.Context, mapped mappedRequest, claims con
 	}
 	defer response.Body.Close()
 	failure = response.StatusCode >= 500
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		for _, rule := range item.spec.Errors {
-			if rule.UpstreamStatus == response.StatusCode {
-				return upstreamResult{rule.Status, rule.Code, rule.Message, nil}
+	if diagnostic != nil {
+		diagnostic.Status, diagnostic.Body = response.StatusCode, "not inspected"
+	}
+	var decoded any
+	var hasBody bool
+	if item.plan.NeedsResponseBody(response.StatusCode) {
+		if diagnostic != nil {
+			diagnostic.Body = "unreadable"
+		}
+		raw, err := io.ReadAll(io.LimitReader(response.Body, maxPayload+1))
+		if err != nil {
+			failure = parent.Err() == nil
+			return upstreamFailure(ctx.Err(), err)
+		}
+		hasBody = len(raw) != 0
+		if hasBody {
+			if len(raw) > maxPayload || !jsonContentType(response.Header.Get("Content-Type")) {
+				failure = true
+				return invalidUpstreamResponse()
+			}
+			decoded, err = contract.DecodeJSON(raw)
+			if err != nil {
+				failure = true
+				return invalidUpstreamResponse()
 			}
 		}
-		return upstreamResult{502, "UPSTREAM_ERROR", "Upstream returned an unexpected status", nil}
-	}
-	if response.StatusCode == http.StatusNoContent || response.StatusCode == http.StatusResetContent {
-		return upstreamResult{200, "OK", "Success", map[string]any{}}
-	}
-	if len(item.spec.Response) == 0 {
+		if diagnostic != nil {
+			diagnostic.observe(decoded, hasBody)
+		}
+	} else {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 8192))
-		return upstreamResult{response.StatusCode, "OK", "Success", map[string]any{}}
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, maxPayload+1))
-	if err != nil {
-		failure = parent.Err() == nil
-		return upstreamFailure(ctx.Err(), err)
-	}
-	if len(raw) > maxPayload || !jsonContentType(response.Header.Get("Content-Type")) {
+	public := item.plan.Respond(response.StatusCode, decoded, hasBody)
+	public.Data = redactValue(public.Data, token)
+	if public.Code == "UPSTREAM_RESPONSE_INVALID" {
 		failure = true
-		return upstreamResult{502, "INVALID_UPSTREAM_RESPONSE", "Invalid upstream response", nil}
 	}
-	object, err := jsonObject(raw)
-	if err != nil {
-		failure = true
-		return upstreamResult{502, "INVALID_UPSTREAM_RESPONSE", "Invalid upstream response", nil}
-	}
-	return upstreamResult{response.StatusCode, "OK", "Success", selectResponse(object, item.spec.Response)}
+	return public
 }
 
-func upstreamFailure(ctxErr, err error) upstreamResult {
+func invalidUpstreamResponse() contract.Result {
+	return result(502, "UPSTREAM_RESPONSE_INVALID", "Upstream response does not match the API contract")
+}
+
+func result(status int, code, message string) contract.Result {
+	return contract.Result{Status: status, Code: code, Message: message}
+}
+
+func upstreamFailure(ctxErr, err error) contract.Result {
 	var netErr net.Error
 	if errors.Is(ctxErr, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return upstreamResult{504, "UPSTREAM_TIMEOUT", "Upstream request timed out", nil}
+		return result(504, "UPSTREAM_TIMEOUT", "Upstream request timed out")
 	}
-	return upstreamResult{502, "UPSTREAM_ERROR", "Upstream request failed", nil}
+	return result(502, "UPSTREAM_ERROR", "Upstream request failed")
 }
 
 type circuit struct {

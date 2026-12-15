@@ -36,7 +36,7 @@ def verify(state: Path):
     apps = developer.json(acceptance.portal, "/manage/portal/applications")
     assert any(app["id"] == expected["credential"]["app_key"] for app in apps)
     acceptance.token_for(anonymous, expected["credential"])
-    missing = anonymous.json(acceptance.public, "/openapi/unknown", status=404)
+    missing = anonymous.json(acceptance.public, "/api/unknown", status=404)
     assert missing["code"] == "API_NOT_FOUND"
 
 

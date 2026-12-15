@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	SnapshotSchemaVersion = 3
+	SnapshotSchemaVersion = 4
 	maxSnapshotSize       = 32 << 20
-	maxSnapshotDepth      = 16
+	maxSnapshotValues     = 2_000_000
 )
 
 type Snapshot struct {
@@ -119,6 +119,18 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	if err := decoder.Decode(&snapshot); err != nil {
 		return Snapshot{}, fmt.Errorf("decode release payload: %w", err)
 	}
+	typed, err := json.Marshal(snapshot)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	typedTree, err := parseSnapshotJSON(typed)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	canonical, err := json.Marshal(typedTree)
+	if err != nil || !bytes.Equal(canonical, payload) {
+		return Snapshot{}, errors.New("release payload differs from the current format")
+	}
 	return snapshot, snapshot.validate()
 }
 
@@ -139,7 +151,7 @@ func (snapshot Snapshot) validate() error {
 		audiences[upstream.Identifier] = true
 	}
 	routes := make(map[string]bool, len(snapshot.Routes))
-	shapes := make(map[string]bool, len(snapshot.Routes))
+	buckets := make(map[routeBucket][]Route)
 	for _, route := range snapshot.Routes {
 		if !uuidPattern.MatchString(route.ID) || !uuidPattern.MatchString(route.GroupID) ||
 			routes[route.ID] || !upstreams[route.UpstreamID] {
@@ -148,12 +160,14 @@ func (snapshot Snapshot) validate() error {
 		if err := Validate(route); err != nil {
 			return err
 		}
-		shape := Shape(route)
-		if shapes[shape] {
-			return errors.New("duplicate public route")
+		key := routeBucket{route.Method, countSegments(route.Path)}
+		for _, prior := range buckets[key] {
+			if Overlaps(prior, route) {
+				return errors.New("overlapping public routes")
+			}
 		}
 		routes[route.ID] = true
-		shapes[shape] = true
+		buckets[key] = append(buckets[key], route)
 	}
 	return nil
 }
@@ -169,7 +183,8 @@ func parseSnapshotJSON(data []byte) (any, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	value, err := snapshotValue(decoder, 0)
+	budget := maxSnapshotValues
+	value, err := readJSON(decoder, 0, &budget, true)
 	if err != nil {
 		return nil, fmt.Errorf("invalid release snapshot JSON: %w", err)
 	}
@@ -179,57 +194,9 @@ func parseSnapshotJSON(data []byte) (any, error) {
 	return value, nil
 }
 
-// Reading object members before decoding into structs prevents duplicate keys
-// and case aliases from being silently collapsed.
-func snapshotValue(decoder *json.Decoder, depth int) (any, error) {
-	if depth > maxSnapshotDepth {
-		return nil, errors.New("snapshot nesting limit exceeded")
-	}
-	token, err := decoder.Token()
-	if err != nil {
-		return nil, err
-	}
-	switch token {
-	case json.Delim('{'):
-		object := map[string]any{}
-		for decoder.More() {
-			token, err := decoder.Token()
-			if err != nil {
-				return nil, err
-			}
-			key, ok := token.(string)
-			if !ok || key == "" || strings.ContainsFunc(key, func(r rune) bool {
-				return r != '_' && (r < 'a' || r > 'z')
-			}) {
-				return nil, errors.New("invalid snapshot field name")
-			}
-			if _, exists := object[key]; exists {
-				return nil, errors.New("duplicate snapshot field")
-			}
-			value, err := snapshotValue(decoder, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			object[key] = value
-		}
-		if _, err := decoder.Token(); err != nil {
-			return nil, err
-		}
-		return object, nil
-	case json.Delim('['):
-		array := []any{}
-		for decoder.More() {
-			value, err := snapshotValue(decoder, depth+1)
-			if err != nil {
-				return nil, err
-			}
-			array = append(array, value)
-		}
-		if _, err := decoder.Token(); err != nil {
-			return nil, err
-		}
-		return array, nil
-	default:
-		return token, nil
-	}
+type routeBucket struct {
+	method   string
+	segments int
 }
+
+func countSegments(path string) int { return strings.Count(path, "/") }

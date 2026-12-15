@@ -1,0 +1,530 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/sonaops/sonaops-openapi/internal/contract"
+	"github.com/sonaops/sonaops-openapi/internal/platform"
+)
+
+type importInput struct {
+	GroupID    string `json:"group_id"`
+	UpstreamID string `json:"upstream_id"`
+	Format     string `json:"format"`
+	Document   string `json:"document"`
+}
+
+type importCandidate struct {
+	Route    contract.Route `json:"route"`
+	Warnings []string       `json:"warnings"`
+}
+
+var methods = []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
+
+func (s *service) importAPIs(w http.ResponseWriter, r *http.Request) {
+	var in importInput
+	if !decode(w, r, &in, 2<<20) {
+		return
+	}
+	if !platform.IsUUID(in.GroupID) || !platform.IsUUID(in.UpstreamID) {
+		platform.Problem(w, 400, "Invalid group or upstream")
+		return
+	}
+	if len(in.Document) > 512<<10 {
+		platform.Problem(w, 400, "Import file must be 512 KiB or smaller")
+		return
+	}
+	var candidates []importCandidate
+	var err error
+	switch in.Format {
+	case "", "openapi":
+		candidates, err = convertOpenAPI(in)
+	case "json":
+		var candidate importCandidate
+		candidate, err = inferCandidate(in)
+		candidates = []importCandidate{candidate}
+	default:
+		err = errors.New("Select OpenAPI or a JSON example")
+	}
+	if err != nil {
+		platform.Problem(w, 400, err.Error())
+		return
+	}
+	platform.JSON(w, 200, map[string]any{"candidates": candidates})
+}
+
+func convertOpenAPI(in importInput) ([]importCandidate, error) {
+	loader := openapi3.NewLoader()
+	loader.IsExternalRefsAllowed = false
+	doc, err := loader.LoadFromData([]byte(in.Document))
+	if err != nil || doc == nil || doc.Paths == nil || !strings.HasPrefix(doc.OpenAPI, "3.") {
+		return nil, errors.New("Could not read the OpenAPI 3.x file. Use JSON or YAML with internal references.")
+	}
+	candidates := make([]importCandidate, 0)
+	for _, path := range slices.Sorted(maps.Keys(doc.Paths.Map())) {
+		item := doc.Paths.Value(path)
+		if item == nil {
+			continue
+		}
+		for _, method := range methods {
+			op := item.GetOperation(method)
+			if op == nil {
+				continue
+			}
+			candidate := operationCandidate(in, item, op, path, method)
+			annotateCandidate(&candidate)
+			candidates = append(candidates, candidate)
+			if len(candidates) > 100 {
+				return nil, errors.New("Import up to 100 operations at a time. Split the file by API group.")
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, errors.New("No GET, POST, PUT, PATCH, or DELETE operations to import")
+	}
+	return candidates, nil
+}
+
+func baseCandidate(in importInput, name, publicPath, upstreamPath, method string) importCandidate {
+	return importCandidate{
+		Route: contract.Route{
+			Name: name, GroupID: in.GroupID, UpstreamID: in.UpstreamID,
+			Path: publicPath, Method: method, UpstreamPath: upstreamPath, UpstreamMethod: method,
+			Bindings: []contract.Binding{}, PublicResponse: contract.ResponseSpec{Status: http.StatusOK},
+			Outcome: contract.Outcome{SuccessStatuses: []int{http.StatusOK}},
+		},
+		Warnings: []string{"Review the proposed public fields and explicitly save the draft. Upstream addresses and credentials are configured separately."},
+	}
+}
+
+func apiPath(path string) string {
+	switch {
+	case path == "/":
+		return "/api/root"
+	case strings.HasPrefix(path, "/api/"):
+		return path
+	default:
+		return "/api" + path
+	}
+}
+
+func operationCandidate(in importInput, item *openapi3.PathItem, op *openapi3.Operation, path, method string) importCandidate {
+	name := strings.TrimSpace(op.Summary)
+	if name == "" {
+		name = strings.TrimSpace(op.OperationID)
+	}
+	if name == "" {
+		name = method + " " + path
+	}
+	candidate := baseCandidate(in, name, apiPath(path), path, method)
+	candidate.Route.Description = op.Description
+	importParameters(&candidate, item.Parameters, op.Parameters)
+	if op.RequestBody != nil && op.RequestBody.Value != nil {
+		body := op.RequestBody.Value
+		if schema, ok := importedSchema(jsonSchema(body.Content), true, 0, &candidate.Warnings); ok {
+			candidate.setBody(schema, body.Required)
+		} else {
+			candidate.warn("The request body needs a supported application/json schema.")
+		}
+	}
+	importSuccessfulResponse(&candidate, op.Responses)
+	return candidate
+}
+
+func importParameters(c *importCandidate, lists ...openapi3.Parameters) {
+	parameters := map[string]*openapi3.Parameter{}
+	for _, list := range lists {
+		for _, ref := range list {
+			if ref == nil || ref.Value == nil {
+				c.warn("An unresolved parameter needs review.")
+				continue
+			}
+			p := ref.Value
+			name := p.Name
+			if p.In == "header" {
+				name = strings.ToLower(name)
+			}
+			parameters[p.In+"."+name] = p
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(parameters)) {
+		param := parameters[key]
+		if !contract.Identifier(param.Name) || (param.In != "path" && param.In != "query" && param.In != "header") ||
+			(param.In == "header" && !strings.HasPrefix(strings.ToLower(param.Name), "x-api-param-")) {
+			c.warn("A parameter location or header is not supported. Review the original contract.")
+			continue
+		}
+		schema, ok := importedSchema(param.Schema, true, 0, &c.Warnings)
+		if !ok || schema.Type == "object" || (schema.Type == "array" && param.In != "query") || len(param.Content) > 0 {
+			c.warn("Parameter " + param.Name + " needs a supported schema and serialization style.")
+			continue
+		}
+		if (param.In == "query" && param.Style != "" && param.Style != "form") ||
+			(param.In != "query" && param.Style != "" && param.Style != "simple") ||
+			(param.In == "query" && schema.Type == "array" && param.Explode != nil && !*param.Explode) {
+			c.warn("Parameter " + param.Name + " uses unsupported serialization.")
+			continue
+		}
+		value := contract.Parameter{Schema: schema, Required: param.Required || param.In == "path"}
+		if !value.Required && param.Schema.Value.Default != nil {
+			value.Default, _ = json.Marshal(param.Schema.Value.Default)
+		}
+		c.setParameter(param.In, param.Name, value)
+	}
+	for _, segment := range strings.Split(c.Route.UpstreamPath, "/") {
+		if strings.HasPrefix(segment, "{") && strings.HasSuffix(segment, "}") {
+			name := segment[1 : len(segment)-1]
+			if _, exists := c.Route.PublicRequest.Path[name]; !exists {
+				c.setParameter("path", name, contract.Parameter{Schema: contract.Schema{Type: "string"}, Required: true})
+				c.warn("Path parameter " + name + " needs a reviewed definition.")
+			}
+		}
+	}
+}
+
+func (c *importCandidate) warn(message string) {
+	if len(c.Warnings) < 24 && !slices.Contains(c.Warnings, message) {
+		c.Warnings = append(c.Warnings, message)
+	}
+}
+
+func (c *importCandidate) setParameter(location, name string, parameter contract.Parameter) {
+	route := &c.Route
+	var public, upstream *map[string]contract.Parameter
+	switch location {
+	case "path":
+		public, upstream = &route.PublicRequest.Path, &route.UpstreamRequest.Path
+	case "query":
+		public, upstream = &route.PublicRequest.Query, &route.UpstreamRequest.Query
+	case "header":
+		name = http.CanonicalHeaderKey(name)
+		public, upstream = &route.PublicRequest.Headers, &route.UpstreamRequest.Headers
+	}
+	if *public == nil {
+		*public, *upstream = map[string]contract.Parameter{}, map[string]contract.Parameter{}
+	}
+	(*public)[name] = parameter
+	parameter.Default = nil
+	(*upstream)[name] = parameter
+	c.copyBinding(location + "." + name)
+}
+
+func (c *importCandidate) copyBinding(ref string) {
+	c.Route.Bindings = append(c.Route.Bindings, contract.Binding{Target: ref, Source: contract.Source{Kind: "public", Ref: ref}})
+}
+
+func (c *importCandidate) setBody(schema contract.Schema, required bool) {
+	c.Route.PublicRequest.Body = &schema
+	c.Route.UpstreamRequest.Body = &schema
+	c.Route.PublicRequest.BodyRequired = required
+	c.Route.UpstreamRequest.BodyRequired = required
+	c.copyBodyBindings(schema, "body")
+}
+
+func (c *importCandidate) copyBodyBindings(schema contract.Schema, path string) {
+	if schema.Type == "object" {
+		for _, key := range slices.Sorted(maps.Keys(schema.Properties)) {
+			c.copyBodyBindings(schema.Properties[key], path+"."+key)
+		}
+		return
+	}
+	c.copyBinding(path)
+}
+
+func jsonSchema(content openapi3.Content) *openapi3.SchemaRef {
+	if mediaType := content["application/json"]; mediaType != nil {
+		return mediaType.Schema
+	}
+	return nil
+}
+
+func importedSchema(ref *openapi3.SchemaRef, request bool, depth int, warnings *[]string) (contract.Schema, bool) {
+	if ref == nil || ref.Value == nil || depth > 8 {
+		return contract.Schema{}, false
+	}
+	in := ref.Value
+	if len(in.AllOf)+len(in.AnyOf)+len(in.OneOf) != 0 || in.Not != nil || in.Type == nil {
+		return contract.Schema{}, false
+	}
+	var kind string
+	nullable := in.Nullable
+	for _, name := range in.Type.Slice() {
+		if name == "null" && len(in.Type.Slice()) > 1 {
+			nullable = true
+		} else if kind == "" {
+			kind = name
+		} else {
+			return contract.Schema{}, false
+		}
+	}
+	out := contract.Schema{Type: kind, Nullable: nullable, Description: in.Description}
+	// Unhandled constraints require manual review. Fields remain closed even when
+	// the upstream document omitted or allowed additional object properties.
+	if in.Pattern != "" || in.ExclusiveMin.IsSet() || in.ExclusiveMax.IsSet() || in.MultipleOf != nil ||
+		in.Format == "binary" || in.AdditionalProperties.Schema != nil || (in.AdditionalProperties.Has != nil && *in.AdditionalProperties.Has) {
+		const warning = "Unsupported schema constraints or additional properties were omitted. Review inferred definitions."
+		if !slices.Contains(*warnings, warning) {
+			*warnings = append(*warnings, warning)
+		}
+	}
+	for _, value := range in.Enum {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return contract.Schema{}, false
+		}
+		out.Enum = append(out.Enum, raw)
+	}
+	switch kind {
+	case "object":
+		if len(in.Properties) == 0 && (in.AdditionalProperties.Schema != nil || (in.AdditionalProperties.Has != nil && *in.AdditionalProperties.Has)) {
+			return contract.Schema{}, false
+		}
+		out.Properties = map[string]contract.Schema{}
+		keys := slices.Sorted(maps.Keys(in.Properties))
+		for _, key := range keys {
+			child := in.Properties[key]
+			if child == nil || child.Value == nil || (request && child.Value.ReadOnly) || (!request && child.Value.WriteOnly) {
+				continue
+			}
+			if !contract.Identifier(key) || slices.Contains([]string{"__proto__", "constructor", "prototype"}, key) {
+				continue
+			}
+			field, ok := importedSchema(child, request, depth+1, warnings)
+			if !ok {
+				const warning = "A field with an unsupported schema was omitted. Review the candidate before saving."
+				if !slices.Contains(*warnings, warning) {
+					*warnings = append(*warnings, warning)
+				}
+				continue
+			}
+			out.Properties[key] = field
+			if slices.Contains(in.Required, key) {
+				out.Required = append(out.Required, key)
+			}
+		}
+	case "array":
+		item, ok := importedSchema(in.Items, request, depth+1, warnings)
+		if !ok {
+			return contract.Schema{}, false
+		}
+		out.Items = &item
+		out.MinItems, out.MaxItems = schemaBounds(in.MinItems, in.MaxItems)
+	case "number", "integer":
+		out.Minimum, out.Maximum = schemaNumber(in.Min), schemaNumber(in.Max)
+	case "string":
+		out.MinLength, out.MaxLength = schemaBounds(in.MinLength, in.MaxLength)
+		if slices.Contains([]string{"date", "date-time", "email", "uuid"}, in.Format) {
+			out.Format = in.Format
+		}
+	case "boolean", "null":
+	default:
+		return contract.Schema{}, false
+	}
+	return out, true
+}
+
+func schemaNumber(value *float64) *json.Number {
+	if value == nil {
+		return nil
+	}
+	number := json.Number(strconv.FormatFloat(*value, 'g', -1, 64))
+	return &number
+}
+
+func schemaBounds(min uint64, max *uint64) (lower, upper *int) {
+	if min > 0 && min <= 1<<30 {
+		value := int(min)
+		lower = &value
+	}
+	if max != nil && *max <= 1<<30 {
+		value := int(*max)
+		upper = &value
+	}
+	return lower, upper
+}
+
+func importSuccessfulResponse(c *importCandidate, responses *openapi3.Responses) {
+	if responses == nil {
+		c.warn("Define successful upstream statuses and review the response projection.")
+		return
+	}
+	statuses := responses.Keys()
+	slices.Sort(statuses)
+	var accepted []int
+	var mapped bool
+	for _, status := range statuses {
+		code, err := strconv.Atoi(status)
+		if err != nil || code < 200 || code > 299 {
+			continue
+		}
+		accepted = append(accepted, code)
+		success := responses.Value(status)
+		if !mapped && code != 204 && code != 205 && success != nil && success.Value != nil {
+			if schema, ok := importedSchema(jsonSchema(success.Value.Content), false, 0, &c.Warnings); ok {
+				c.setResponse(schema)
+				mapped = true
+			}
+		}
+	}
+	if len(accepted) > 0 {
+		if mapped {
+			accepted = slices.DeleteFunc(accepted, func(code int) bool { return code == 204 || code == 205 })
+		}
+		primary := accepted[0]
+		if primary != 204 && primary != 205 && primary != 206 {
+			c.Route.PublicResponse.Status = primary
+		}
+		c.Route.Outcome.SuccessStatuses = accepted
+	}
+	if !mapped || len(accepted) != 1 {
+		c.warn("Review the success statuses and projection. Configure application-level errors explicitly.")
+	}
+}
+
+func (c *importCandidate) setResponse(schema contract.Schema) {
+	projection := projectionFor(schema, "")
+	c.Route.PublicResponse.Schema = &schema
+	c.Route.PublicResponse.Mapping = &projection
+}
+
+func projectionFor(schema contract.Schema, from string) contract.Projection {
+	p := contract.Projection{From: from}
+	if schema.Type == "object" {
+		p.Properties = make(map[string]contract.Projection, len(schema.Properties))
+		for name, property := range schema.Properties {
+			p.Properties[name] = projectionFor(property, name)
+		}
+	}
+	if schema.Type == "array" && schema.Items != nil {
+		item := projectionFor(*schema.Items, "")
+		p.Items = &item
+	}
+	return p
+}
+
+type exampleImport struct {
+	Name     string          `json:"name"`
+	Method   string          `json:"method"`
+	Path     string          `json:"path"`
+	Request  json.RawMessage `json:"request"`
+	Response json.RawMessage `json:"response"`
+}
+
+func inferCandidate(in importInput) (importCandidate, error) {
+	var example exampleImport
+	if _, err := contract.DecodeJSON([]byte(in.Document)); err != nil {
+		return importCandidate{}, errors.New("Submit one valid JSON example with unique field names")
+	}
+	if err := contract.DecodeDocument([]byte(in.Document), &example); err != nil ||
+		(len(example.Request) == 0 && len(example.Response) == 0) {
+		return importCandidate{}, errors.New("Submit a JSON object with a request or response sample")
+	}
+	name := strings.TrimSpace(example.Name)
+	if name == "" {
+		name = "JSON example"
+	}
+	method := strings.ToUpper(strings.TrimSpace(example.Method))
+	if method == "" {
+		method = "POST"
+	}
+	path := strings.TrimSpace(example.Path)
+	if path == "" {
+		path = "/example"
+	}
+	candidate := baseCandidate(in, name, apiPath(path), path, method)
+	candidate.warn("Sample values were used only to infer field types. Review required fields, limits and business outcomes.")
+	importParameters(&candidate)
+	for _, direction := range []struct {
+		name string
+		raw  json.RawMessage
+	}{{"request", example.Request}, {"response", example.Response}} {
+		if len(direction.raw) == 0 {
+			continue
+		}
+		value, err := contract.DecodeJSON(direction.raw)
+		if err != nil {
+			return importCandidate{}, fmt.Errorf("Invalid %s JSON sample", direction.name)
+		}
+		object, ok := value.(map[string]any)
+		if !ok {
+			return importCandidate{}, fmt.Errorf("The %s sample must be a JSON object", direction.name)
+		}
+		schema, ok := exampleSchema(object, 0)
+		if !ok {
+			return importCandidate{}, fmt.Errorf("The %s sample contains unsupported keys, nested data or inconsistent arrays", direction.name)
+		}
+		if direction.name == "request" {
+			candidate.setBody(schema, false)
+		} else {
+			candidate.setResponse(schema)
+		}
+	}
+	annotateCandidate(&candidate)
+	return candidate, nil
+}
+
+func exampleSchema(value any, depth int) (contract.Schema, bool) {
+	if depth > 8 {
+		return contract.Schema{}, false
+	}
+	switch v := value.(type) {
+	case map[string]any:
+		schema := contract.Schema{Type: "object", Properties: map[string]contract.Schema{}}
+		for key, child := range v {
+			if !contract.Identifier(key) || slices.Contains([]string{"__proto__", "constructor", "prototype"}, key) {
+				return contract.Schema{}, false
+			}
+			field, ok := exampleSchema(child, depth+1)
+			if !ok {
+				return contract.Schema{}, false
+			}
+			schema.Properties[key] = field
+		}
+		return schema, true
+	case []any:
+		if len(v) == 0 {
+			return contract.Schema{}, false
+		}
+		first, ok := exampleSchema(v[0], depth+1)
+		if !ok {
+			return contract.Schema{}, false
+		}
+		canonical, _ := json.Marshal(first)
+		for _, item := range v[1:] {
+			next, valid := exampleSchema(item, depth+1)
+			raw, _ := json.Marshal(next)
+			if !valid || string(canonical) != string(raw) {
+				return contract.Schema{}, false
+			}
+		}
+		return contract.Schema{Type: "array", Items: &first}, true
+	case json.Number:
+		kind := "number"
+		if !strings.ContainsAny(v.String(), ".eE") {
+			kind = "integer"
+		}
+		return contract.Schema{Type: kind}, true
+	case string:
+		return contract.Schema{Type: "string"}, true
+	case bool:
+		return contract.Schema{Type: "boolean"}, true
+	case nil:
+		return contract.Schema{Type: "null"}, true
+	default:
+		return contract.Schema{}, false
+	}
+}
+
+func annotateCandidate(c *importCandidate) {
+	if err := validateDraft(c.Route); err != nil {
+		c.warn("Adjust this candidate before saving. " + err.Error())
+	}
+}

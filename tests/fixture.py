@@ -30,7 +30,7 @@ class Handler(BaseHTTPRequestHandler):
     def claims(self):
         header, payload, signature = self.headers["Authorization"].removeprefix("Bearer ").split(".")
         metadata = json.loads(base64url(header))
-        if metadata["alg"] != "HS256" or metadata["typ"] != "sonaops-upstream+jwt":
+        if metadata["alg"] != "HS256" or metadata["typ"] not in {"sonaops-upstream+jwt", "sonaops-upstream-test+jwt"}:
             raise ValueError("unexpected token type or algorithm")
         kid = metadata["kid"]
         if not re.fullmatch(r"[0-9a-f-]{36}", kid):
@@ -46,6 +46,8 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("unexpected audience or issuer")
         if claims["exp"] <= time.time() or claims["request_id"] != self.headers["X-Request-ID"]:
             raise ValueError("expired identity or request mismatch")
+        if (metadata["typ"] == "sonaops-upstream-test+jwt") != claims.get("test", False):
+            raise ValueError("wrong identity type")
         return claims
 
     def do_HEAD(self):
@@ -58,6 +60,12 @@ class Handler(BaseHTTPRequestHandler):
         if match is None:
             self.send_json(404, {"private": "not exposed"})
             return
+        if match[1] == "business":
+            self.send_json(200, {"ok": False, "error": {"code": "business-conflict", "private": "raw upstream error"}})
+            return
+        if match[1] == "unrecognized":
+            self.send_json(200, {"ok": False, "error": {"code": "other", "private": "raw upstream error"}})
+            return
         if match[1] == "conflict":
             self.send_json(409, {"private": "not exposed"})
             return
@@ -69,13 +77,27 @@ class Handler(BaseHTTPRequestHandler):
                 "value": body["value"],
                 "query": parse_qs(path.query)["out"][0],
                 "application": claims["sub"],
-                "developer": claims["developer_id"],
+                "developer": claims.get("developer_id"),
             }
-        except (KeyError, OSError, TypeError, ValueError):
+            if claims.get("test"):
+                result["application"] = "00000000-0000-4000-8000-000000000001"
+                result["developer"] = "00000000-0000-4000-8000-000000000002"
+            if "provider" in body:
+                assert body["provider"] == "internal-fixture-value"
+                assert self.headers["X-Api-Param-Context"] == result["application"]
+                assert self.headers["Authorization"] == "Bearer " + self.headers["X-Api-Param-Credential"]
+                result["flag"] = body["flag"]
+                for key in ("comment", "tags"):
+                    if key in body:
+                        result[key] = body[key]
+                result["items"] = [{"name": "listed", "sensitive": "rotated value"}]
+                if match[1] == "drift":
+                    result["items"][0]["name"] = {"private": "raw upstream object"}
+        except (AssertionError, KeyError, OSError, TypeError, ValueError):
             self.send_json(400, {"private": "not exposed"})
             return
         print(f"verified request_id={claims['request_id']}", flush=True)
-        self.send_json(200, {"result": result, "private": "not exposed"})
+        self.send_json(200, {"ok": True, "result": result, "private": "not exposed"})
 
 
 ThreadingHTTPServer(("", 8080), Handler).serve_forever()

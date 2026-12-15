@@ -28,7 +28,7 @@ func TestEmptyReleaseReturnsEnvelope(t *testing.T) {
 	}
 	gateway := &Service{logger: &callLogger{queue: make(chan callRecord, 1)}}
 	gateway.release.Store(release)
-	request := httptest.NewRequest(http.MethodGet, "/openapi/missing", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/missing", nil)
 	request.Header.Set("X-Request-ID", "untrusted")
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, request)
@@ -51,22 +51,13 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 	developer := platform.UUID()
 	id := platform.UUID()
 	keyID := platform.UUID()
-	spec := contract.Route{
-		ID: id, Name: "Protocol mapping", GroupID: platform.UUID(), UpstreamID: platform.UUID(),
-		Method: "POST", Path: "/openapi/fixture/{id}", UpstreamMethod: "PUT", UpstreamPath: "/target/{identifier}",
-		TimeoutMS: 1000, RatePerMinute: 60,
-		Request: []contract.Field{
-			{From: "path.id", To: "path.identifier", Required: true},
-			{From: "query.count", To: "body.options.count", Type: "integer", Required: true},
-			{From: "body.ticket", To: "query.ticket", Type: "string"},
-		},
-		Response: []contract.Field{{From: "result.safe", To: "value"}},
-		Errors:   []contract.ErrorRule{{UpstreamStatus: 409, Status: 422, Code: "CONFLICT", Message: "Request could not be applied"}},
-	}
+	spec := wireRoute(t)
+	spec.ID = id
 	requestID := platform.UUID()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "PUT" || r.URL.Path != "/target/é" || r.URL.Query().Get("ticket") != "mapped" ||
-			r.Header.Get("Cookie") != "" || r.Header.Get("X-Applicant") != "" || r.Header.Get("X-Request-ID") != requestID {
+			r.Header.Get("Cookie") != "" || r.Header.Get("X-Applicant") != "" || r.Header.Get("X-Request-ID") != requestID ||
+			r.Header.Get("X-Api-Param-Client") != "mapped-client" {
 			t.Error("unexpected upstream request metadata")
 		}
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -87,7 +78,7 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 			t.Errorf("unexpected mapped body: %s", raw)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"result":{"safe":"yes","internal":"hidden"},"private":"hidden"}`)
+		_, _ = fmt.Fprintf(w, `{"result":{"safe":"upstream reflected %s","internal":"hidden"},"private":"hidden"}`, token)
 	}))
 	defer upstream.Close()
 	raw, err := contract.EncodeSnapshot(contract.Snapshot{
@@ -109,26 +100,34 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 	}
 	transport.origin = *origin
 	transport.http.Transport = upstream.Client().Transport
-	request := httptest.NewRequest(http.MethodPost, "/openapi/fixture/%C3%A9?count=12&arbitrary=never", strings.NewReader(`{"ticket":"mapped","arbitrary":"never"}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/fixture/%C3%A9?count=12", strings.NewReader(`{"ticket":"mapped"}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer malicious")
 	request.Header.Set("Cookie", "session=malicious")
 	request.Header.Set("X-Applicant", "malicious")
+	request.Header.Set("X-Api-Param-Name", "mapped-client")
 	matched, fields := release.match(request)
 	if matched == nil {
 		t.Fatal("route did not match")
 	}
-	mapped, input := mapRequest(httptest.NewRecorder(), request, fields, matched.spec.Request)
-	if input != nil {
-		t.Fatalf("mapping rejected: %+v", input)
+	input, inputErr := readRequest(httptest.NewRecorder(), request, fields)
+	if inputErr != nil {
+		t.Fatalf("could not parse request: %+v", inputErr)
 	}
-	output := matched.send(context.Background(), mapped, contract.ApplicationClaims{
-		DeveloperID: developer, RegisteredClaims: jwt.RegisteredClaims{Subject: application},
-	}, requestID, signingKey{id: keyID, secret: key})
-	data, _ := json.Marshal(output.data)
-	if output.status != 200 || string(data) != `{"value":"yes"}` {
+	mapped, err := matched.plan.Build(input, contract.Invocation{})
+	if err != nil {
+		t.Fatalf("mapping rejected: %v", err)
+	}
+	token, err := matched.upstream.signIdentity(application, developer, id, requestID, false, signingKey{id: keyID, secret: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := matched.send(context.Background(), mapped, requestID, token)
+	data, _ := json.Marshal(output.Data)
+	if output.Status != 200 || string(data) != `{"value":"upstream reflected [redacted]"}` || strings.Contains(string(data), token) {
 		t.Fatalf("unexpected upstream result: %+v", output)
 	}
+
 }
 
 func TestApplicationVerifierSeparatesTokenKinds(t *testing.T) {
@@ -231,8 +230,9 @@ func fixturePolicy(t *testing.T) egressPolicy {
 func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
 	s := &Service{egress: fixturePolicy(t), logger: &callLogger{queue: make(chan callRecord, 1)}}
 	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(),
-		Name: "Prior", Method: "GET", Path: "/openapi/fixture",
-		UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 100, RatePerMinute: 60}
+		Name: "Prior", Method: "GET", Path: "/api/fixture",
+		UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 100, RatePerMinute: 60,
+		PublicResponse: contract.ResponseSpec{Status: 200}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
 	current, err := contract.EncodeSnapshot(contract.Snapshot{
 		Policy: contract.DefaultRuntimePolicy(), Routes: []contract.Route{spec}, Upstreams: []contract.Upstream{fixtureUpstream(spec.UpstreamID)},
 	})
@@ -250,7 +250,7 @@ func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
 	if err := s.applyRelease(row(3, 9, corrupt)); err == nil || s.release.Load() != loaded {
 		t.Fatalf("incorrect release after rejected candidate: %v", err)
 	}
-	request := httptest.NewRequest(http.MethodGet, "/openapi/fixture", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/fixture", nil)
 	activeRoute, _ := s.release.Load().match(request)
 	if activeRoute == nil || activeRoute.spec.Name != "Prior" {
 		t.Fatal("previous release is no longer serving routes")
@@ -277,9 +277,10 @@ func TestReleaseAppliesPolicyDefaultsAndPreservesExplicitValues(t *testing.T) {
 	target := fixtureUpstream(platform.UUID())
 	target.TimeoutMS, target.BreakerFailures, target.BreakerCooldownMS = 0, 0, 0
 	inherited := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: target.ID,
-		Name: "Inherited", Method: "GET", Path: "/openapi/inherited", UpstreamMethod: "GET", UpstreamPath: "/"}
+		Name: "Inherited", Method: "GET", Path: "/api/inherited", UpstreamMethod: "GET", UpstreamPath: "/",
+		PublicResponse: contract.ResponseSpec{Status: 200}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
 	custom := inherited
-	custom.ID, custom.Name, custom.Path = platform.UUID(), "Custom", "/openapi/custom"
+	custom.ID, custom.Name, custom.Path = platform.UUID(), "Custom", "/api/custom"
 	custom.TimeoutMS, custom.RatePerMinute = 500, 12
 
 	for generation, rate := range []int{3, 17} {

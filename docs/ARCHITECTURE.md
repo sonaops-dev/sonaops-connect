@@ -45,7 +45,7 @@ PostgreSQL 使用 `management`、`auth`、`gateway`、`audit` 四个 schema。sq
 
 上游是可复用的管理实体，API 通过 UUID 引用。稳定标识是上游身份令牌的 audience。PostgreSQL 存放草稿、发布版本、运行指针和 AES-256-GCM 加密的签名密钥。库外主密钥绑定上游和密钥 UUID，发布快照只引用上游的密钥集合。签名密钥分阶段生成和启用。发布、撤权和轮换有审计记录。
 
-上游发布在事务中把指定草稿和当前已发布路由组合成完整快照。API 全量发布应用 API 草稿与指定的已发布上游。快照保存发布 ID、活动代次和独立的 `schema_version`。当前格式 3 封装上游、路由和运营设置，使用规范 JSON 的 SHA-256 检验一致性。保存运营设置在同一事务创建发布与审计记录，沿用当前已发布路由和上游。Auth 通过窄视图单独读取并校验设置摘要，Server 和 Auth 也订阅更新并定时补偿。每个服务保留最后一份有效配置。Redis 发布通知，PostgreSQL 定期检查补足漏通知。网关核对快照，构造好所需路由和连接池，再原子切换。未通过校验时，已加载的有效代次继续服务，实例通过内部状态接口及指标报告加载结果。冷启动从 PostgreSQL 加载活动快照，如有损坏则等待修复。
+上游发布在事务中把指定草稿和当前已发布路由组合成完整快照。API 全量发布应用 API 草稿与指定的已发布上游。快照保存发布 ID、活动代次和独立的 `schema_version`。当前格式 4 封装上游、路由和运营设置，使用规范 JSON 的 SHA-256 检验一致性。保存运营设置在同一事务创建发布与审计记录，沿用当前已发布路由和上游。Auth 通过窄视图单独读取并校验设置摘要，Server 和 Auth 也订阅更新并定时补偿。每个服务保留最后一份有效配置。Redis 发布通知，PostgreSQL 定期检查补足漏通知。网关核对快照，构造好所需路由和连接池，再原子切换。未通过校验时，已加载的有效代次继续服务，实例通过内部状态接口及指标报告加载结果。冷启动从 PostgreSQL 加载活动快照，如有损坏则等待修复。
 
 历史回滚也写入新的不可变发布记录及更高活动代次，继续使用当前运营设置。禁用、授权、令牌和签名密钥状态由运行时数据库决定。上游地址回滚只替换该实体的已发布配置，API 继续使用稳定引用。
 
@@ -53,6 +53,12 @@ PostgreSQL 使用 `management`、`auth`、`gateway`、`audit` 四个 schema。sq
 
 可复用上游、熔断和动态分发的设计参考 [Azure APIM Backends](https://learn.microsoft.com/en-us/azure/api-management/backends) · [Apigee Target Servers](https://docs.cloud.google.com/apigee/docs/api-platform/deploy/load-balancing-across-backend-servers) · [Kong Gateway Hybrid Mode](https://developer.konghq.com/gateway/hybrid-mode/) · [OWASP SSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)。
 
+
+## API 契约与执行
+
+公开业务路径固定为 `/api/…`。API 的标识、公开方法和路径、启停状态及授权关系由 PostgreSQL 关系字段管理。JSONB 草稿定义分开保存公开请求、上游请求、来源绑定、公开响应投影和结果判断。发布时编译并验证规则，Gateway 加载版本时验证并重新构建执行计划，所有实例按活动代次原子切换。
+
+Gateway 先鉴权，再校验并重建上游请求。固定值、可信上下文和凭证引用仅存在于内部绑定。收到响应后先按 HTTP 状态和业务谓词判定结果，再逐项投影已选择的结构。上游类型不符时安全失败。门户只取得单独构造的公开 DTO，用于文档、OpenAPI 3.1 和调试。运营模拟和真实测试共用同一套编译及映射逻辑，真实测试的身份类型独立且会审计。契约子集和操作流程见[发布手册](PUBLISHING.md)。
 
 ## 认证与调用
 

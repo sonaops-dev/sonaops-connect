@@ -49,7 +49,7 @@ def _inject_release(sql, original, snapshot_expression):
             INSERT INTO gateway.versions(snapshot, actor, note)
             SELECT {snapshot_expression}, actor, 'Isolated snapshot acceptance'
             FROM gateway.versions
-            WHERE id = {original} AND snapshot->>'schema_version' = '3'
+            WHERE id = {original} AND snapshot->>'schema_version' = '4'
             RETURNING id
         ), activated AS (
             UPDATE gateway.active AS current
@@ -70,15 +70,15 @@ def check_snapshot_integrity(sql, compose, call, anon, token, release_id, read_s
         FROM gateway.active AS current
         JOIN gateway.versions AS version ON version.id = current.version_id
         WHERE current.singleton AND version.id = {original}
-        AND version.snapshot->>'schema_version' = '3'
+        AND version.snapshot->>'schema_version' = '4'
     """).stdout.strip()
     assert baseline
-    _wait_for_release(compose, original, int(baseline), 3)
+    _wait_for_release(compose, original, int(baseline), 4)
     expected = call(anon, token)
 
     # Activate an otherwise equivalent release permanently without any Redis notification.
     equivalent, generation = _inject_release(sql, original, "snapshot")
-    loaded = _wait_for_release(compose, equivalent, generation, 3)
+    loaded = _wait_for_release(compose, equivalent, generation, 4)
 
     try:
         _, rejected = _inject_release(sql, original, "jsonb_set(snapshot, '{schema_version}', '1')")
@@ -96,7 +96,7 @@ def check_snapshot_integrity(sql, compose, call, anon, token, release_id, read_s
             compose, lambda metrics: metrics[FAILURES] > rejected_metrics[FAILURES],
             "a rejected snapshot digest",
         )
-        assert (retained[VERSION], retained[GENERATION], retained[SCHEMA]) == (equivalent, generation, 3)
+        assert (retained[VERSION], retained[GENERATION], retained[SCHEMA]) == (equivalent, generation, 4)
         if read_status:
             assert read_status()["attempted_generation"] == damaged
             assert read_status()["error"]
@@ -123,7 +123,7 @@ def check_snapshot_integrity(sql, compose, call, anon, token, release_id, read_s
             )
             SELECT generation FROM activated
         """)
-        _wait_for_release(compose, original, int(restored.stdout.strip()), 3)
+        _wait_for_release(compose, original, int(restored.stdout.strip()), 4)
 
     assert call(anon, token)["data"] == expected["data"]
     print("PASS polling without notification, rejected schema and digest, last valid snapshot retention", flush=True)

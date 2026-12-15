@@ -1,129 +1,237 @@
 <script setup lang="ts">
 import { Button } from '@arco-design/web-vue'
+import { computed } from 'vue'
 import OptionalNumber from '../../shared/src/OptionalNumber.vue'
-import type { APIRoute, Field } from '../../shared/src/api'
+import type { APIRoute, Projection, RequestSpec, Schema } from '../../shared/src/api'
+import { missingUpstreamTargets, requestPaths } from './api/editor'
+import RequestEditor from './api/RequestEditor.vue'
+import RequestSelection from './api/RequestSelection.vue'
+import SchemaEditor from './api/SchemaEditor.vue'
+import SourceEditor from './api/SourceEditor.vue'
+import ProjectionEditor from './api/ProjectionEditor.vue'
+import ResponseSelection from './api/ResponseSelection.vue'
+import PredicateEditor from './api/PredicateEditor.vue'
+
 const props = defineProps<{
   route: APIRoute
   groups: { id: string; name: string }[]
   upstreams: { id: string; name: string; enabled: boolean }[]
+  importedResponse?: { schema: Schema; mapping: Projection }
+  importedRequest?: { request: RequestSpec; bindings: APIRoute['bindings'] }
 }>()
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
-const types = ['string', 'integer', 'number', 'boolean', 'object', 'array']
-function addField(target: Field[]) {
-  target.push({ from: '', to: '' })
+const publicPaths = computed(() => requestPaths(props.route.public_request))
+const upstreamPaths = computed(() => requestPaths(props.route.upstream_request))
+const missingPublicPath = computed(() => Array.from(props.route.path.matchAll(/\{([^}]+)\}/g), (match) => match[1])
+  .filter((name) => !Object.hasOwn(props.route.public_request.path ?? {}, name)))
+const missingBindings = computed(() => missingUpstreamTargets(
+  props.route.upstream_request,
+  new Set(props.route.bindings.map((binding) => binding.target)),
+))
+const bodyAllowed = (method: string) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
+const sections = [
+  { id: 'api-base', title: 'Endpoint' },
+  { id: 'api-request-public', title: 'Public request' },
+  { id: 'api-request-upstream', title: 'Upstream request' },
+  { id: 'api-bindings', title: 'Bindings' },
+  { id: 'api-response', title: 'Public response' },
+  { id: 'api-outcomes', title: 'Outcomes' },
+]
+
+function goTo(id: string) {
+  document.getElementById(id)?.scrollIntoView({ block: 'start' })
+}
+
+function toggleResponse(event: Event) {
+  if ((event.target as HTMLInputElement).checked) {
+    props.route.public_response.schema = { type: 'object', properties: {} }
+    props.route.public_response.mapping = { properties: {} }
+  } else {
+    delete props.route.public_response.schema
+    delete props.route.public_response.mapping
+  }
+}
+
+function applySelectedResponse(fields: { schema: Schema; mapping: Projection } | undefined) {
+  props.route.public_response.schema = fields?.schema
+  props.route.public_response.mapping = fields?.mapping
+}
+
+function syncResponseMapping() {
+  const schema = props.route.public_response.schema
+  if (!schema) return
+  function build(node: Schema, previous?: Projection): Projection {
+    const fields = { from: previous?.from, when: previous?.when }
+    const kind = Array.isArray(node.type) ? node.type[0] : node.type
+    if (kind === 'object') {
+      const mappings = Object.fromEntries(Object.entries(node.properties ?? {}).map(([name, property]) =>
+        [name, build(property, previous?.properties?.[name])],
+      ))
+      return { ...fields, properties: mappings }
+    }
+    if (kind === 'array' && node.items) return { ...fields, items: build(node.items, previous?.items) }
+    return { ...fields, conversion: previous?.conversion }
+  }
+  props.route.public_response.mapping = build(schema, props.route.public_response.mapping)
+}
+
+function setSuccessStatuses(event: Event) {
+  const field = event.target as HTMLInputElement
+  const values = field.value.split(/[\s,]+/).filter(Boolean).map(Number)
+  const valid = values.length > 0 && values.every((value) => Number.isInteger(value) && value >= 200 && value < 300)
+  field.setCustomValidity(valid ? '' : 'Enter one or more 2xx statuses.')
+  if (valid) props.route.outcome.success_statuses = [...new Set(values)]
 }
 </script>
 
 <template>
-  <div class="form-grid">
-    <label>API Name<input v-model="props.route.name" required maxlength="120" /></label>
-    <label
-      >API group<select v-model="props.route.group_id" required>
+  <nav class="api-sections" aria-label="API editor sections">
+    <a v-for="section in sections" :key="section.id" :href="'#' + section.id" @click.prevent="goTo(section.id)">{{ section.title }}</a>
+  </nav>
+
+  <section id="api-base" class="panel padded editor-section">
+    <h2>Endpoint</h2>
+    <div class="form-grid">
+      <label>API Name<input v-model.trim="route.name" required maxlength="120" /></label>
+      <label>API group<select v-model="route.group_id" aria-label="API group" required>
         <option value="" disabled>Select group</option>
         <option v-for="row in groups" :key="row.id" :value="row.id">{{ row.name }}</option>
-      </select></label
-    >
-    <label
-      >Public method<select v-model="props.route.method">
+      </select></label>
+      <label>Public method<select v-model="route.method" aria-label="Public method">
         <option v-for="method in methods" :key="method">{{ method }}</option>
-      </select></label
-    >
-    <label>Public path<input v-model="props.route.path" placeholder="/openapi/…" required /></label>
-    <label
-      >Upstream<select v-model="props.route.upstream_id" required aria-label="Upstream">
+      </select></label>
+      <label>Public path<input v-model.trim="route.path" placeholder="/api/v1/…" required /></label>
+      <label>Upstream<select v-model="route.upstream_id" required aria-label="Upstream">
         <option value="" disabled>Select upstream</option>
-        <option v-for="row in upstreams" :key="row.id" :value="row.id" :disabled="!row.enabled">
-          {{ row.name }}
-        </option>
-      </select></label
-    >
-    <label
-      >Upstream method<select v-model="props.route.upstream_method">
+        <option v-for="row in upstreams" :key="row.id" :value="row.id" :disabled="!row.enabled">{{ row.name }}</option>
+      </select></label>
+      <label>Upstream method<select v-model="route.upstream_method" aria-label="Upstream method">
         <option v-for="method in methods" :key="method">{{ method }}</option>
-      </select></label
-    >
-    <label class="full"
-      >Upstream path<input v-model="props.route.upstream_path" placeholder="/…" required
-    /></label>
-    <label class="full"
-      >API description<textarea v-model="props.route.description" rows="2" maxlength="4000"></textarea>
-    </label>
-  </div>
-  <details class="advanced-settings">
-    <summary>Advanced settings</summary>
+      </select></label>
+      <label class="full">Upstream path<input v-model.trim="route.upstream_path" placeholder="/…" required /></label>
+      <label class="full">API description<textarea v-model.trim="route.description" rows="2" maxlength="4000" /></label>
+    </div>
+    <details class="advanced-settings">
+      <summary>Advanced settings</summary>
+      <div class="form-grid">
+        <label>Request timeout (ms)<OptionalNumber v-model="route.timeout_ms" :min="100" :max="10000" /></label>
+        <label>Rate limit per application (requests/min)<OptionalNumber v-model="route.rate_per_minute" :min="1" :max="60000" /></label>
+      </div>
+    </details>
+  </section>
+
+  <section id="api-request-public" class="panel padded editor-section">
+    <h2>Public request</h2>
+    <RequestSelection v-if="importedRequest" :route="route" :candidate="importedRequest" />
+    <p v-if="missingPublicPath.length" role="status">
+      Select or declare these public path parameters, or edit the path template
+      <code>{{ missingPublicPath.join(', ') }}</code>.
+    </p>
+    <RequestEditor :spec="route.public_request" title="Public request" :body-allowed="bodyAllowed(route.method)" public-input />
+  </section>
+
+  <section id="api-request-upstream" class="panel padded editor-section">
+    <h2>Upstream request</h2>
+    <RequestEditor :spec="route.upstream_request" title="Upstream request" :body-allowed="bodyAllowed(route.upstream_method)" />
+  </section>
+
+  <section id="api-bindings" class="panel padded editor-section">
+    <h2>Request bindings</h2>
+    <p>Target declared fields with path.id, query.id, header.X-Api-Param-Name, or body.field.</p>
+    <div v-if="missingBindings.length" role="status" class="editor-section">
+      <p>Add bindings for required upstream fields.</p>
+      <div v-for="field in missingBindings" :key="field" class="action-row">
+        <code>{{ field }}</code>
+        <Button v-if="upstreamPaths.includes(field)" type="text" @click="route.bindings.push({ target: field, source: { kind: 'public' } })">Bind {{ field }}</Button>
+      </div>
+    </div>
+    <datalist id="api-upstream-fields"><option v-for="path in upstreamPaths" :key="path" :value="path" /></datalist>
+    <datalist id="api-public-fields"><option v-for="path in publicPaths" :key="path" :value="path" /></datalist>
+    <fieldset v-for="(binding, index) in route.bindings" :key="index" class="editor-section">
+      <legend>Binding {{ index + 1 }}</legend>
+      <label>Upstream target<input v-model.trim="binding.target" list="api-upstream-fields" aria-label="Binding target" placeholder="body.field" required /></label>
+      <SourceEditor :source="binding.source" field-list="api-public-fields" />
+      <Button type="text" status="danger" @click="route.bindings.splice(index, 1)">Remove binding</Button>
+    </fieldset>
+    <Button size="small" @click="route.bindings.push({ target: '', source: { kind: 'public' } })">Add binding</Button>
+  </section>
+
+  <section id="api-response" class="panel padded editor-section">
+    <h2>Public response</h2>
+    <ResponseSelection v-if="importedResponse" :candidate="importedResponse" @select="applySelectedResponse" />
     <div class="form-grid">
-      <label>Request timeout (ms)<OptionalNumber v-model="props.route.timeout_ms" :min="100" :max="10000" /></label>
-      <label>Rate limit per application (requests/min)<OptionalNumber v-model="props.route.rate_per_minute" :min="1" :max="60000" /></label>
+      <label>Public success status<input v-model.number="route.public_response.status" type="number" min="200" max="299" required /></label>
+      <label class="api-checkbox"><input type="checkbox" :checked="!!route.public_response.schema" @change="toggleResponse" /> Define response data</label>
     </div>
-  </details>
-  <fieldset class="mapping">
-    <legend>Request field mappings</legend>
-    <p>Use path.field, query.field, or body.field. Upstream path parameters must be required.</p>
-    <div v-for="(field, i) in props.route.request" :key="i" class="map-row">
-      <label
-        >Source<input v-model="field.from" aria-label="Request field source" placeholder="query.id" required
-      /></label>
-      <label>Destination<input v-model="field.to" aria-label="Request field destination" placeholder="body.id" required /></label>
-      <label
-        >Type<select v-model="field.type">
-          <option :value="undefined">Keep type</option>
-          <option v-for="type in types" :key="type">{{ type }}</option>
-        </select></label
-      >
-      <label class="checkbox-label"><input v-model="field.required" type="checkbox" />Required</label>
-      <Button type="text" status="danger" @click="props.route.request.splice(i, 1)">Remove</Button>
+    <div v-if="route.public_response.schema && route.public_response.mapping" class="response-editors">
+      <SchemaEditor :schema="route.public_response.schema" label="Data schema" />
+      <ProjectionEditor :projection="route.public_response.mapping" label="Data mapping" />
     </div>
-    <Button size="small" @click="addField(props.route.request)">Add request field</Button>
-  </fieldset>
-  <fieldset class="mapping">
-    <legend>Response fields</legend>
-    <p>Choose which JSON fields to expose. Use dots to specify nested fields.</p>
-    <div v-for="(field, i) in props.route.response" :key="i" class="map-row">
-      <label
-        >Source<input v-model="field.from" aria-label="Response field source" placeholder="result.id" required
-      /></label>
-      <label>Public field<input v-model="field.to" aria-label="Response field destination" placeholder="id" required /></label>
-      <Button type="text" status="danger" @click="props.route.response.splice(i, 1)">Remove</Button>
-    </div>
-    <Button size="small" @click="addField(props.route.response)">Add response field</Button>
-  </fieldset>
-  <fieldset class="mapping">
-    <legend>Error mappings</legend>
-    <p>Map upstream HTTP statuses to public statuses, error codes, and messages.</p>
-    <div v-for="(rule, i) in props.route.errors" :key="i" class="map-row">
-      <label
-        >Upstream status<input v-model.number="rule.upstream_status" type="number" min="400" max="599" required
-      /></label>
-      <label>Public status<input v-model.number="rule.status" type="number" min="400" max="599" required /></label>
-      <label>Error code<input v-model="rule.code" required pattern="[A-Z][A-Z0-9_]{1,63}" /></label>
-      <label>Message<input v-model="rule.message" required maxlength="200" /></label>
-      <Button type="text" status="danger" @click="props.route.errors.splice(i, 1)">Remove</Button>
-    </div>
-    <Button
-      size="small"
-      @click="props.route.errors.push({ upstream_status: 400, status: 400, code: '', message: '' })"
-      >Add error mapping</Button
-    >
-  </fieldset>
+    <Button v-if="route.public_response.schema" size="small" @click="syncResponseMapping">Match mapping to schema</Button>
+  </section>
+
+  <section id="api-outcomes" class="panel padded editor-section">
+    <h2>Upstream outcomes</h2>
+    <label>Upstream success statuses<input :value="route.outcome.success_statuses.join(', ')" required @change="setSuccessStatuses" /></label>
+    <PredicateEditor v-model="route.outcome.success" label="Use a business success condition" />
+    <fieldset v-for="(rule, index) in route.outcome.errors" :key="index" class="editor-section">
+      <legend>Error mapping {{ index + 1 }}</legend>
+      <div class="form-grid">
+        <label>Upstream status<input v-model.number="rule.upstream_status" type="number" min="100" max="599" required /></label>
+        <label>Public status<input v-model.number="rule.status" type="number" min="400" max="599" required /></label>
+        <label>Error code<input v-model.trim="rule.code" required pattern="[A-Z][A-Z0-9_]{1,63}" /></label>
+        <label>Message<input v-model.trim="rule.message" required maxlength="200" /></label>
+      </div>
+      <PredicateEditor v-model="rule.business" label="Use a business error condition" />
+      <Button type="text" status="danger" @click="route.outcome.errors.splice(index, 1)">Remove error mapping</Button>
+    </fieldset>
+    <Button size="small" @click="route.outcome.errors.push({ upstream_status: 400, status: 400, code: '', message: '' })">Add error mapping</Button>
+  </section>
 </template>
 
 <style scoped>
-.mapping :deep(p) {
-  color: #66766e;
-  font-size: 12px;
-  line-height: 1.6;
-  margin-block: 4px 10px;
+.api-sections {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 12px 18px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
-.map-row {
+.editor-section {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
-  gap: 6px 10px;
-  align-items: end;
-  margin-bottom: 11px;
+  gap: 12px;
+  scroll-margin-top: 64px;
 }
-.checkbox-label {
+.editor-section > .arco-btn {
+  justify-self: start;
+}
+.response-editors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+}
+@media (max-width: 980px) {
+  .response-editors {
+    grid-template-columns: 1fr;
+  }
+}
+.editor-section :deep(.api-checkbox) {
   display: flex;
   align-items: center;
+  flex-direction: row;
   align-self: center;
+  gap: 6px;
+}
+.editor-section :deep(.named-row) {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 </style>

@@ -53,6 +53,10 @@ func loadControlClient(urlEnv, tokenEnv string) controlClient {
 }
 
 func (c controlClient) request(ctx context.Context, method, path string, input, output any) (int, error) {
+	return c.requestWithLimit(ctx, method, path, input, output, 4096)
+}
+
+func (c controlClient) requestWithLimit(ctx context.Context, method, path string, input, output any, limit int64) (int, error) {
 	var body io.Reader
 	if input != nil {
 		data, err := json.Marshal(input)
@@ -75,8 +79,8 @@ func (c controlClient) request(ctx context.Context, method, path string, input, 
 	}
 	defer response.Body.Close()
 	if output != nil && (response.StatusCode == http.StatusOK || response.StatusCode == http.StatusCreated) {
-		decoder := json.NewDecoder(io.LimitReader(response.Body, 4096))
-		if err := decoder.Decode(output); err != nil {
+		data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+		if err != nil || int64(len(data)) > limit || json.Unmarshal(data, output) != nil {
 			return 0, errors.New("invalid control response")
 		}
 	}

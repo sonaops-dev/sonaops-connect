@@ -143,10 +143,10 @@ func (s *service) activeRoutes(ctx context.Context) ([]contract.Route, error) {
 	return snapshot.Routes, err
 }
 
-func (s *service) publicRoutes(ctx context.Context, developerID string) ([]contract.Route, error) {
+func (s *service) publicRoutes(ctx context.Context, developerID string) ([]contract.PublicAPI, error) {
 	routes, err := s.activeRoutes(ctx)
 	if err != nil || len(routes) == 0 {
-		return routes, err
+		return nil, err
 	}
 	apiIDs := make([]string, 0, len(routes))
 	upstreamIDs := make([]string, 0, len(routes))
@@ -170,21 +170,10 @@ JOIN management.developers d ON d.id=p.developer_id AND d.enabled`, apiIDs, upst
 	for _, id := range ids {
 		eligible[id] = true
 	}
-	out := make([]contract.Route, 0, len(ids))
+	out := make([]contract.PublicAPI, 0, len(ids))
 	for _, route := range routes {
 		if eligible[route.ID] {
-			route.UpstreamID, route.UpstreamMethod, route.UpstreamPath = "", "", ""
-			route.TimeoutMS, route.RatePerMinute = 0, 0
-			for i := range route.Request {
-				route.Request[i].To = ""
-			}
-			for i := range route.Response {
-				route.Response[i].From = ""
-			}
-			for i := range route.Errors {
-				route.Errors[i].UpstreamStatus = 0
-			}
-			out = append(out, route)
+			out = append(out, route.PublicAPI())
 		}
 	}
 	return out, nil
@@ -197,7 +186,7 @@ func (s *service) catalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if routes == nil {
-		routes = []contract.Route{}
+		routes = []contract.PublicAPI{}
 	}
 	platform.JSON(w, 200, routes)
 }
@@ -408,7 +397,7 @@ func validateReleaseRoutes(routes []contract.Route, upstreams []contract.Upstrea
 	for _, upstream := range upstreams {
 		published[upstream.ID] = true
 	}
-	shapes := make(map[string]string, len(routes))
+	candidates := make(map[string][]contract.Route)
 	for _, route := range routes {
 		if err := validateDraft(route); err != nil {
 			return releaseFault{fmt.Sprintf("API %s uses an invalid route", route.Name)}
@@ -416,11 +405,12 @@ func validateReleaseRoutes(routes []contract.Route, upstreams []contract.Upstrea
 		if !published[route.UpstreamID] {
 			return releaseFault{fmt.Sprintf("Publish the upstream for API %s first", route.Name)}
 		}
-		shape := contract.Shape(route)
-		if conflicting := shapes[shape]; conflicting != "" {
-			return releaseFault{fmt.Sprintf("APIs %s and %s use the same route template", route.Name, conflicting)}
+		for _, previous := range candidates[route.Method] {
+			if contract.Overlaps(previous, route) {
+				return releaseFault{fmt.Sprintf("APIs %s and %s have overlapping paths", route.Name, previous.Name)}
+			}
 		}
-		shapes[shape] = route.Name
+		candidates[route.Method] = append(candidates[route.Method], route)
 	}
 	return nil
 }

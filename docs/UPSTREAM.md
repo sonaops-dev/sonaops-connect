@@ -51,7 +51,9 @@ Accept: application/json
 }
 ```
 
-错误用 HTTP 状态表达。例如上游 409 可映射为公开 422。网关按 HTTP 状态判断成功，HTTP 200 内部的业务错误字段无法触发错误映射。此类接口应先在上游或适配服务归一化。只有请求、响应里的显式映射生效。自定义 Header 鉴权、XML、gRPC 或多接口编排需由上游适配为本协议。
+使用 HTTP 状态以及可选的 JSON 业务码或布尔结果表达成功与失败。例如上游 409，或 HTTP 200 且 `error.code` 匹配已配置的业务错误，都可以映射为公开 422。上游可用 `X-Api-Param-*` 读取受控业务头。XML、gRPC 或多接口编排由上游适配为 HTTP/JSON。
+
+运营后台真实测试会签发 `typ=sonaops-upstream-test+jwt`、`test=true` 的专用短期令牌。此时 `sub` 为测试操作者 ID，`developer_id` 为空。上游应按单独的测试权限处理，普通应用授权逻辑继续校验 `typ=sonaops-upstream+jwt` 和开发者身份。
 
 ## 2. 从运营后台登记并发布
 

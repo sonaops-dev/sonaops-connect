@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { APIRoute } from './api'
+import type { APIIdentity } from './api'
 
-const props = defineProps<{ apis: APIRoute[]; legend: string; empty: string }>()
+const props = defineProps<{ apis: APIIdentity[]; legend: string; empty: string }>()
 const selection = defineModel<string[]>({ required: true })
 const filter = ref('')
 const options = computed(() => {

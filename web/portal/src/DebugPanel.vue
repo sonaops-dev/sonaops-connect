@@ -3,13 +3,15 @@ import { Button } from '@arco-design/web-vue'
 import { computed, ref, watch } from 'vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import { message } from '../../shared/src/api'
-import type { APIRoute } from '../../shared/src/api'
+import type { PublicAPI } from '../../shared/src/api'
 
-const props = defineProps<{ catalog: APIRoute[]; selected: string }>()
+const props = defineProps<{ catalog: PublicAPI[]; selected: string }>()
 const apiID = ref(props.selected)
 const route = computed(() => props.catalog.find((row) => row.id === apiID.value))
 const parameters = ref<Record<string, string>>({})
 const query = ref('')
+const headerValues = ref<Record<string, string>>({})
+const sendHeaders = ref<Record<string, boolean>>({})
 const body = ref('')
 const token = ref('')
 const busy = ref(false)
@@ -21,6 +23,8 @@ const placeholders = computed(() =>
 watch(apiID, () => {
   parameters.value = {}
   query.value = ''
+  headerValues.value = {}
+  sendHeaders.value = {}
   body.value = ''
   result.value = undefined
   error.value = ''
@@ -44,21 +48,24 @@ async function run() {
         throw new Error('Enter a valid path parameter for ' + key)
       return encodeURIComponent(value)
     })
-    if (!path.startsWith('/openapi/') || path.includes('\\') || path.includes('..'))
+    if (!path.startsWith('/api/') || path.includes('\\') || path.split('/').some((part) => part === '.' || part === '..'))
       throw new Error('Invalid API path')
     const url = new URL(path, location.origin)
-    if (url.origin !== location.origin || !url.pathname.startsWith('/openapi/'))
+    if (url.origin !== location.origin || !url.pathname.startsWith('/api/'))
       throw new Error('Invalid API path')
     url.search = new URLSearchParams(query.value.trim()).toString()
     const headers = new Headers({ Accept: 'application/json', Authorization: 'Bearer ' + token.value.trim() })
+    for (const [name, parameter] of Object.entries(active.public_request.headers ?? {})) {
+      if (!/^X-Api-Param-/i.test(name)) continue
+      if (parameter.required || sendHeaders.value[name]) headers.set(name, headerValues.value[name] ?? '')
+    }
     let data: string | undefined
-    if (active.method !== 'GET' && body.value.trim()) {
+    if (active.public_request.body && body.value.trim()) {
       try {
-        const value: unknown = JSON.parse(body.value)
-        if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error()
-        data = JSON.stringify(value)
+        JSON.parse(body.value)
+        data = body.value
       } catch {
-        throw new Error('Request body must be a valid JSON object')
+        throw new Error('Request body must contain valid JSON')
       }
       headers.set('Content-Type', 'application/json')
     }
@@ -127,8 +134,12 @@ async function run() {
           >Path parameter {{ parameter }}<input v-model="parameters[parameter]" required
         /></label>
         <label>Query parameters<input v-model="query" placeholder="key=value&limit=10" /></label>
-        <label v-if="route && route.method !== 'GET'"
-          >JSON body<textarea v-model="body" rows="6" spellcheck="false" placeholder="{}"></textarea>
+        <div v-for="(header, name) in route?.public_request.headers" :key="name" class="header-parameter">
+          <label v-if="!header.required" class="send-header"><input v-model="sendHeaders[name]" type="checkbox" /> Include {{ name }}</label>
+          <label v-if="header.required || sendHeaders[name]">{{ name }}<input v-model="headerValues[name]" /></label>
+        </div>
+        <label v-if="route?.public_request.body"
+          >JSON body<textarea v-model="body" rows="6" spellcheck="false" placeholder="{}" :required="route.public_request.body_required"></textarea>
         </label>
         <div class="action-row">
           <Button type="primary" html-type="submit" :loading="busy" :disabled="!route">Send request</Button>
@@ -155,6 +166,16 @@ async function run() {
 </template>
 
 <style scoped>
+.header-parameter {
+  display: grid;
+  gap: 6px;
+}
+.send-header {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 8px;
+}
 .debug-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

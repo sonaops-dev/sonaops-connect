@@ -40,6 +40,10 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodPost && r.URL.Path == "/internal/apis/test" {
+		s.testAPI(w, r)
+		return
+	}
 	if r.Method == http.MethodGet && r.URL.Path == "/internal/upstreams/status" {
 		s.releaseMu.Lock()
 		status := s.status

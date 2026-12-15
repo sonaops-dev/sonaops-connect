@@ -94,12 +94,25 @@ async function submit(page, path, label, status = 200) {
   return completed
 }
 
-async function requestField(page, index, from, to, type) {
-  await button(page, 'Add request field')
-  await page.getByLabel('Request field source').nth(index).fill(from)
-  await page.getByLabel('Request field destination').nth(index).fill(to)
-  await page.locator('.map-row').nth(index).getByLabel('Type').selectOption(type)
-  await page.locator('.map-row').nth(index).getByLabel('Required').check()
+async function declareRequest(section, title, query, bodyField) {
+  await locator(section, 'button', 'Add path parameter').click()
+  await section.getByLabel(title + ' Path name', { exact: true }).fill('segment')
+  await locator(section, 'button', 'Add query parameter').click()
+  await section.getByLabel(title + ' Query name', { exact: true }).fill(query)
+  await section.getByRole('group', { name: 'Query parameters', exact: true })
+    .getByRole('checkbox', { name: 'Required', exact: true }).check()
+  await section.getByLabel('Define ' + title.toLowerCase() + ' body', { exact: true }).check()
+  await locator(section, 'button', 'Add property').click()
+  await section.getByLabel('Schema property name', { exact: true }).fill(bodyField)
+  await section.getByLabel('Schema property name', { exact: true }).blur()
+  await section.getByLabel(bodyField + ' type', { exact: true }).selectOption('integer')
+  await section.getByRole('group', { name: 'Body schema', exact: true }).getByRole('checkbox', { name: 'Required', exact: true }).check()
+}
+
+async function bindRequest(index, source, target) {
+  await button(admin, 'Add binding')
+  await admin.getByLabel('Binding target').nth(index).fill(target)
+  await admin.getByLabel('Binding source field').nth(index).fill(source)
 }
 
 async function activateSigningKey(upstream, initialKey) {
@@ -186,21 +199,85 @@ try {
   await admin.getByLabel('API Name').fill('Browser Echo')
   await admin.getByLabel('API group').selectOption({ label: 'Browser Protocol' })
   await admin.getByLabel('Public method').selectOption('POST')
-  await admin.getByLabel('Public path').fill('/openapi/v1/browser/{segment}')
+  await admin.getByLabel('Public path').fill('/api/v1/browser/{segment}')
   await admin.getByLabel('Upstream', { exact: true }).selectOption({ label: 'Browser Fixture' })
   await admin.getByLabel('Upstream method').selectOption('POST')
   await admin.getByLabel('Upstream path').fill('/protocol/{segment}')
-  await requestField(admin, 0, 'path.segment', 'path.segment', 'string')
-  await requestField(admin, 1, 'query.in', 'query.out', 'string')
-  await requestField(admin, 2, 'body.input', 'body.value', 'integer')
-  await button(admin, 'Add response field')
-  await admin.getByLabel('Response field source').fill('result.value')
-  await admin.getByLabel('Response field destination').fill('value')
+  await declareRequest(admin.locator('#api-request-public'), 'Public request', 'in', 'input')
+  await declareRequest(admin.locator('#api-request-upstream'), 'Upstream request', 'out', 'value')
+  await bindRequest(0, 'path.segment', 'path.segment')
+  await bindRequest(1, 'query.in', 'query.out')
+  await bindRequest(2, 'body.input', 'body.value')
+  const response = admin.locator('#api-response')
+  await locator(response, 'checkbox', 'Define response data').check()
+  await locator(response, 'button', 'Add property').click()
+  await response.getByLabel('Schema property name', { exact: true }).fill('value')
+  await response.getByLabel('Schema property name', { exact: true }).blur()
+  await response.getByLabel('value type', { exact: true }).selectOption('integer')
+  await response.getByRole('group', { name: 'Data schema', exact: true }).getByRole('checkbox', { name: 'Required', exact: true }).check()
+  await locator(response, 'button', 'Add mapped property').click()
+  await response.getByLabel('Response mapping property', { exact: true }).fill('value')
+  await response.getByLabel('Response mapping property', { exact: true }).blur()
+  await response.getByLabel('value source path', { exact: true }).fill('result.value')
   const created = await (await submit(admin, '/manage/admin/apis', 'Save draft', 201)).json()
   await row(admin, 'Browser Echo')
+  await button(admin, 'Test API')
+  await admin.getByLabel('Public input (JSON)', { exact: true }).fill(JSON.stringify({ path: { segment: 'browser' }, query: { in: 'portal' }, body: { input: 12 } }))
+  await admin.getByLabel('Upstream fixture (JSON)', { exact: true }).fill(JSON.stringify({ result: { value: 12 } }))
+  const simulation = await (await submit(admin, '/manage/admin/apis/' + created.id + '/test', 'Run simulation')).json()
+  assert.equal(simulation.response.status, 200)
+  assert.deepEqual(simulation.response.data, { value: 12 })
+  for (const label of ['Public input', 'Upstream request', 'Upstream response', 'Public response']) {
+    await locator(admin, 'button', label).waitFor()
+  }
+  await admin.getByLabel('Test mode', { exact: true }).selectOption('live')
+  await admin.getByRole('checkbox', { name: /Confirm the configured upstream/ }).check()
+  const liveTest = await (await submit(admin, '/manage/admin/apis/' + created.id + '/test', 'Send live request')).json()
+  assert.equal(liveTest.response.status, 200)
+  assert.deepEqual(liveTest.response.data, { value: 12 })
+  await button(admin, 'Back to APIs')
+
+  await button(admin, 'Import API')
+  await admin.getByLabel('Format', { exact: true }).selectOption('json')
+  await admin.getByLabel('API group', { exact: true }).selectOption({ label: 'Browser Protocol' })
+  await admin.getByLabel('Upstream', { exact: true }).selectOption({ label: 'Browser Fixture' })
+  await admin.getByLabel('Source document').fill(JSON.stringify({
+    name: 'Imported candidate', method: 'POST', path: '/api/v1/candidate/{id}',
+    request: { input: 1, internal: 'fixture-only' }, response: { value: 1, internal: 'fixture-only' },
+  }))
+  const imported = await (await submit(admin, '/manage/admin/import', 'Preview import')).json()
+  assert.equal(imported.candidates.length, 1)
+  await button(admin, 'Review draft')
+  assert.equal(await admin.getByLabel('API Name', { exact: true }).inputValue(), 'Imported candidate')
+  assert.equal(await locator(admin, 'checkbox', 'Include path.id').isChecked(), false)
+  assert.equal(await locator(admin, 'checkbox', 'Include body.input').isChecked(), false)
+  assert.equal(await locator(admin, 'checkbox', 'Include body.internal').isChecked(), false)
+  await admin.getByText('Add bindings for required upstream fields.', { exact: true }).waitFor()
+  await locator(admin, 'checkbox', 'Include path.id').check()
+  await locator(admin, 'checkbox', 'Include body.input').check()
+  await admin.getByRole('group', { name: 'Public request fields from import', exact: true })
+    .getByText('body.input', { exact: true }).waitFor()
+  assert.deepEqual(await admin.getByLabel('Binding target', { exact: true }).evaluateAll(
+    (inputs) => inputs.map((input) => input.value),
+  ), ['path.id', 'body.input'])
+  await locator(admin, 'checkbox', 'Include body.input').uncheck()
+  assert.deepEqual(await admin.getByLabel('Binding target', { exact: true }).evaluateAll(
+    (inputs) => inputs.map((input) => input.value),
+  ), ['path.id'])
+  assert.equal(await locator(admin, 'checkbox', 'Expose value').isChecked(), false)
+  assert.equal(await locator(admin, 'checkbox', 'Expose internal').isChecked(), false)
+  await locator(admin, 'checkbox', 'Expose value').check()
+  await admin.getByRole('group', { name: 'Public response data', exact: true }).getByText('data.value', { exact: true }).waitFor()
+  assert.deepEqual(await admin.getByLabel('Response mapping property', { exact: true }).evaluateAll(
+    (inputs) => inputs.map((input) => input.value),
+  ), ['value'])
+  await button(admin, 'Back to candidates')
+  await button(admin, 'Back to APIs')
+  assert.equal(await admin.getByRole('row').filter({ hasText: 'Imported candidate' }).count(), 0)
 
   await link(admin, 'Publish release')
   await button(admin, 'Publish release')
+  await admin.getByRole('dialog').getByText('Browser Echo', { exact: true }).waitFor()
   await admin.getByLabel('Notes').fill('Browser acceptance release')
   await locator(admin.getByRole('dialog'), 'button', 'Publish release').click()
   await row(admin, 'Browser acceptance release')
@@ -247,7 +324,7 @@ try {
   await link(portal.getByRole('dialog'), 'Download OpenAPI')
   const file = await download
   const specification = JSON.parse(await readFile(await file.path(), 'utf8'))
-  assert.ok(specification.paths['/openapi/v1/browser/{segment}'].post)
+  assert.ok(specification.paths['/api/v1/browser/{segment}'].post)
   await locator(portal.getByRole('dialog'), 'button', 'Close').click()
 
   const tokenResponse = await fetch(settings.AUTH_ISSUER + '/oauth/token', {
@@ -268,7 +345,7 @@ try {
   await portal.getByLabel('Path parameter segment').fill('browser')
   await portal.getByLabel('Query parameters').fill('in=portal')
   await portal.getByLabel('JSON body').fill('{"input": 12}')
-  await submit(portal, '/openapi/v1/browser/browser', 'Send request')
+  await submit(portal, '/api/v1/browser/browser', 'Send request')
   await portal.getByText('HTTP 200', { exact: true }).waitFor()
   const envelope = JSON.parse(await portal.locator('.debug-response pre').textContent())
   assert.deepEqual(envelope.data, { value: 12 })
@@ -287,12 +364,12 @@ try {
   await locator(admin.getByRole('dialog'), 'button', 'Close').click()
   await publishUpstream(upstream.id, 'Change browser upstream address')
   await activateSigningKey(upstream)
-  await submit(portal, '/openapi/v1/browser/browser', 'Send request')
+  await submit(portal, '/api/v1/browser/browser', 'Send request')
   await button(admin, 'Roll back upstream')
   await admin.getByLabel('Previous release').selectOption(String(originalUpstreamRelease.version_id))
   const rollback = await submit(admin, '/manage/admin/upstreams/' + upstream.id + '/rollback', 'Confirm rollback')
   await waitForGateway(await rollback.json())
-  await submit(portal, '/openapi/v1/browser/browser', 'Send request')
+  await submit(portal, '/api/v1/browser/browser', 'Send request')
 
   await link(admin, 'Developers')
   await (await row(admin, 'Browser Developer')).getByRole('button', { name: 'Manage developer' }).click()
@@ -300,7 +377,7 @@ try {
   await locator(admin, 'checkbox', 'Browser Echo').uncheck()
   await admin.getByRole('dialog').getByText('Browser Application', { exact: true }).waitFor()
   await submit(admin, grantPath, 'Save grants', 204)
-  await submit(portal, '/openapi/v1/browser/browser', 'Send request', 403)
+  await submit(portal, '/api/v1/browser/browser', 'Send request', 403)
   await portal.getByText('HTTP 403', { exact: true }).waitFor()
   await button(portal, 'Clear token')
   assert.equal(await portal.getByLabel('Bearer token').inputValue(), '')
@@ -332,7 +409,7 @@ try {
   await login(admin, updatedOperator, updatedPassword)
   assert.deepEqual(errors, [])
   console.log(
-    'PASS Chromium console and portal: administrator setup, live settings and token lifetime, private upstream with optional CIDRs, API publication, direct developer grants, first sign-in, scoped application, mapped request, address change, key rotation, rollback, revocation, account editing and mobile navigation',
+    'PASS Chromium console and portal: administrator setup, live settings, private upstream, structured API, simulation and live test, import field selection, release diff, direct grants, scoped application, mapped request, address change, key rotation, rollback, revocation, account editing and mobile navigation',
   )
 } catch (error) {
   console.error(progress.slice(-16).join('\n'))

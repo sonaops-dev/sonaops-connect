@@ -53,10 +53,24 @@ CREATE TABLE management.apis (
   group_id uuid NOT NULL REFERENCES management.api_groups,
   upstream_id uuid NOT NULL REFERENCES management.upstreams,
   name text NOT NULL,
-  method text NOT NULL,
-  path text NOT NULL,
+  method text NOT NULL CHECK (method IN ('GET', 'POST', 'PUT', 'PATCH', 'DELETE')),
+  path text NOT NULL CHECK (path LIKE '/api/%' AND length(path) > 5 AND path NOT LIKE '/api/api/%' AND path <> '/api/api'),
   enabled bool NOT NULL DEFAULT true,
   draft jsonb NOT NULL,
+  CHECK (
+    jsonb_typeof(draft) = 'object'
+    AND draft ?& ARRAY['name','method','path','group_id','upstream_id','public_request','upstream_request','bindings','public_response','outcome']
+    AND draft->>'name' IS NOT DISTINCT FROM name
+    AND draft->>'method' IS NOT DISTINCT FROM method
+    AND draft->>'path' IS NOT DISTINCT FROM path
+    AND draft->>'group_id' IS NOT DISTINCT FROM group_id::text
+    AND draft->>'upstream_id' IS NOT DISTINCT FROM upstream_id::text
+    AND jsonb_typeof(draft->'public_request') = 'object'
+    AND jsonb_typeof(draft->'upstream_request') = 'object'
+    AND jsonb_typeof(draft->'bindings') IN ('array','null')
+    AND jsonb_typeof(draft->'public_response') = 'object'
+    AND jsonb_typeof(draft->'outcome') = 'object'
+  ),
   UNIQUE (method, path)
 );
 CREATE TABLE auth.accounts (
@@ -127,10 +141,10 @@ CREATE TABLE auth.revocations (
 );
 CREATE INDEX token_expiry ON auth.revocations(expires_at);
 
-CREATE TABLE gateway.operating_policy_baseline (
+CREATE TABLE gateway.structured_contract_baseline (
   singleton bool PRIMARY KEY DEFAULT true CHECK (singleton)
 );
-INSERT INTO gateway.operating_policy_baseline DEFAULT VALUES;
+INSERT INTO gateway.structured_contract_baseline DEFAULT VALUES;
 
 CREATE TABLE gateway.versions (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

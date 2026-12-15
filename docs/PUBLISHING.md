@@ -28,63 +28,50 @@ sequenceDiagram
 | 项目 | 示例 |
 | --- | --- |
 | API 名称、所属分组 | `Protocol Echo`、`Protocol` |
-| 公开方法、公开路径 | `POST`、`/openapi/v1/protocol/{type}` |
+| 公开方法、公开路径 | `POST`、`/api/v1/protocol/{type}` |
 | 上游、上游方法、上游路径 | `Fixture`、`POST`、`/protocol/{segment}` |
 | 超时 | 留空继承平台默认值，或填 100 至 10000 毫秒 |
 | 每应用限流 | 留空继承平台默认值，或填 1 至 60000 次/分钟，按应用与 API 分别计数 |
 
-公开路径以 `/openapi/` 开头。支持 GET、POST、PUT、PATCH、DELETE。查询参数在字段映射中单独配置。仅改变占位符名称仍然属于同一个路由模板。
+公开业务路径仅使用 `/api/…`，例如 `/api/v1/protocol/{type}`。上游路径独立填写。平台会拒绝重复前缀和同方法下冲突的模板，包括静态路由和通配参数重叠。
 
-### 请求字段映射
+### 公开请求、上游请求和绑定
 
-点击「Add request field」，逐行填写。
+在全页编辑器中分别声明两侧的契约。可用位置为 Path、Query、`X-Api-Param-*` Header 和 JSON Body。业务 Header 使用该命名空间，其他 HTTP 头由平台处理。
 
-| 来源 | 目标 | 类型 | 必填 |
-| --- | --- | --- | --- |
-| `path.type` | `path.segment` | `string` | 是 |
-| `query.in` | `query.out` | `string` | 是 |
-| `body.input` | `body.value` | `integer` | 是 |
+| 上游目标 | 来源 | 说明 |
+| --- | --- | --- |
+| `path.segment` | 公开 `path.type` | 路径参数必填 |
+| `query.out` | 公开 `query.in` | 可选且缺失时默认 `protocol` |
+| `body.value` | 公开 `body.input` | 声明为必填整数 |
+| `body.provider` | 固定 JSON 字符串 | 调用方无法设置 |
+| `header.X-Api-Param-Context` | 可信上下文 `application_id` | 从已验证的应用令牌取得 |
+| `header.X-Api-Param-Credential` | 凭证引用 `upstream_identity` | 解析为短期上游身份，不存储凭证值 |
 
-网关将公开请求 `POST /openapi/v1/protocol/plain?in=protocol` 和 `{"input":12}` 转成上游请求 `POST /protocol/plain?out=protocol` 和 `{"value":12}`。
+网关将 `POST /api/v1/protocol/plain` 的 `{"input":12}` 转换成 `POST /protocol/plain?out=protocol`，并按上游 Body 契约生成请求体。受控来源还支持有限的字符串组合及标量转换。
 
-- 每个上游路径变量必须有必填映射。映射过的同名查询参数只能出现一次。
-- 路径和查询字符串可按类型转换。JSON 体中的整数请传 `12`，字符串 `"12"` 会触发类型错误。
-- 嵌套对象用点路径，如 `body.meta.tag`。对象和数组仅支持请求体到请求体的整体映射。目标路径需唯一，避免同时写入 `body.meta` 和 `body.meta.tag`。
+- 只有省略可选字段才会套用默认值。`null`、空字符串、`0`、`false`、空数组各按契约校验。可选 Body 未发送时，仅应用显式的根级默认值，发送对象后才应用对象中缺失字段的默认值。
+- 未声明的查询参数、业务 Header、嵌套字段和重复键返回 HTTP 400。数组查询参数按重复键传值，标量参数仅能出现一次。
+- 契约支持闭合对象、数组、可空类型、数值范围、长度、枚举，以及 `date`、`date-time`、`email`、`uuid` 字符串格式。属性名使用 ASCII 字母、数字、连字符或下划线。支持的边界为 8 层契约深度、256 个节点、256 项数组和 1 MiB JSON 请求及响应。上游请求按声明的字段重建，数组可绑定到兼容的闭合类型。
 
-### 响应字段白名单
+### 公开响应和业务结果
 
-「Add response field」的来源从上游 JSON 根对象开始，公开字段相对于响应中的 `data`。
+先定义公开响应的数据结构，再在映射面板逐个指定来源。上游原始 JSON 与示例仅用于运营。可为输出对象重命名、重组字段，为对象数组和根数组逐项建立规则，为标量做日期、枚举和类型转换或固定掩码。条件可控制可选输出。选择对象节点时，输出只由配置中明确选中的后代构成。上游后来加入的字段默认不公开。
 
-| 来源 | 公开字段 |
-| --- | --- |
-| `result.type` | `type` |
-| `result.value` | `value` |
-| `result.query` | `query` |
+配置成功 HTTP 状态列表和可选成功谓词。例如，上游状态 200 且 `ok` 为 `true` 才进行成功映射。另设错误映射，将上游状态 200 且 `error.code` 为 `business-conflict` 转为 HTTP 422 和平台定义的消息。缺失必需输出、类型漂移以及未识别的错误统一返回 HTTP 502 和 `UPSTREAM_RESPONSE_INVALID`。连接超时返回 HTTP 504。显式空数据使用支持 JSON 信封的成功状态，`data` 为 `null`。
 
-只选择允许公开的叶子字段。选择整个对象或数组会连同其内部字段一起公开。上游缺失的字段会被略过，白名单为空时成功响应的 `data` 为 `{}`。配置映射时要求上游返回 JSON 对象。204 和 205 转换为 200 和空对象。
+### 导入与测试
 
-### 错误映射
+从「APIs → Import candidates」读取 OpenAPI 3.x JSON 或 YAML，也可从 JSON 样例预览候选响应结构。导入生成编辑候选，管理员选择要公开的字段后才能发布。外部引用、任意键值对象和未支持的 schema 关键字不属于导入子集。门户 OpenAPI 导出遵循公开契约。 [OpenAPI 3.1 规范](https://spec.openapis.org/oas/v3.1.1.html)
 
-点击「Add error mapping」，按上游 HTTP 状态配置公开错误。请求、响应和错误映射各最多 64 条。
-
-| 上游状态 | 公开状态 | 错误码 | 消息 |
-| --- | --- | --- | --- |
-| 409 | 422 | `FIXTURE_CONFLICT` | `Conflict` |
-
-未匹配规则的上游非 2xx 响应统一返回 502 和 `UPSTREAM_ERROR`。保存草稿后，核对路径、映射和状态。写入操作的副作用与重试约束应写进接口说明。
-
-### 已有 OpenAPI 文档时
-
-从「APIs → Import OpenAPI」选择分组、上游，导入 OpenAPI 3.x JSON 或 YAML。使用文档内部引用，文件最多 512 KiB，每次最多 100 个操作。选择手工创建或导入其中一条路径，避免重复创建同一方法和路径。
-
-导入会生成草稿。通常会为原路径补上 `/openapi` 前缀，上游路径采用原路径。检查路径版本、参数位置、请求体、成功响应字段、错误规则和限流。尤其要逐个审阅自动生成的公开字段，删除内部信息，再发布。
+保存草稿后，使用模拟测试输入公开参数和上游 JSON 夹具，无网络访问。真实测试复用 Gateway 的出站策略和映射执行。写方法需明确确认。真实测试使用单独的 `sonaops-upstream-test+jwt` 身份，上游可以独立授权或拒绝。四窗展示公开请求、经脱敏的上游请求、受限上游诊断及公开响应。测试内容不会进入调用示例或开发者文档。
 
 ## 2. 发布并检查生效范围
 
 **一次发布会收录全平台所有已启用且上游已启用的 API 草稿。** 编辑现有接口后，列表中的「Published」表示该 API ID 存在于活动版本，仍需确认最新编辑已发布。发布前与其他运营人员核对待发布的变更。
 
 1. 记录当前版本号，检查是否有其他未完成的启用草稿。新草稿暂缓开放时可先停用。停用已有线上 API 会立即影响授权检查。
-2. 「Publish release → Publish release」填写说明，如 `首次开放 Protocol Echo`。单个版本最多 2000 个接口。发布冲突时检查同方法同模板路由和未登记目标。
+2. 「Publish release → Publish release」预览契约变更和新增暴露字段，填写说明，如 `首次开放 Protocol Echo`。单个版本最多 2000 个接口。发布冲突时检查同方法同模板路由和未登记目标。
 3. 确认当前版本和路由数量。网关收到通知后更新，每 3 秒也会轮询。网关加载失败时会保留此前已加载的快照。
 4. 用门户账号在「API documentation」查看方法、路径和字段，下载 OpenAPI。再实际调用一次，确认网关使用了这一版。运维可从 Gateway 内部的 `/metrics` 核对 `sonaops_gateway_release_version` 与 `sonaops_gateway_release_load_failures_total`。
 
@@ -104,8 +91,8 @@ sequenceDiagram
 | 验证动作 | 预期结果 |
 | --- | --- |
 | 使用有效但未获接口授权的应用令牌 | HTTP 403，`ACCESS_DENIED` |
-| 授权后调用 `plain`，传数字 12 | HTTP 200，`data` 仅有 type、value、query，上游私有字段未暴露 |
-| 去掉 `input` 或改为字符串 | HTTP 400，分别为 `MISSING_FIELD` 和 `INVALID_FIELD` |
+| 授权后调用 `plain`，传数字 12 | HTTP 200，`data` 由已声明的公开响应树重建，未选的上游字段不出现 |
+| 去掉 `input` 或改为字符串 | HTTP 400，`INVALID_FIELD` |
 | 将路径变量改成 `conflict` | 上游 409 经映射得到 HTTP 422 和 `FIXTURE_CONFLICT` |
 | 通过「Request logs」核对请求 | 匹配响应中的 `request_id`、状态、应用和耗时。日志异步写入 |
 | 撤销权限后使用原有效令牌重试 | 新请求返回 403。需要继续联调时重新分配 API，并让开发者重新勾选应用范围 |
@@ -117,7 +104,7 @@ sequenceDiagram
 | 需求 | 操作与复核 |
 | --- | --- |
 | 兼容性调整 | 编辑草稿，保存并发布。用已有应用核对参数及响应 |
-| 不兼容变更 | 新建独立 API，例如路径使用 `/openapi/v2/`。逐个授权，迁移调用方后下线旧接口 |
+| 不兼容变更 | 新建独立 API，例如路径使用 `/api/v2/`。逐个授权，迁移调用方后下线旧接口 |
 | 发布异常 | 「Publish release → Roll back to this release」，核对受影响的全部路由。回滚切换整份快照，当前草稿保持原样，再次发布前修正草稿 |
 | 撤销单个应用的访问 | 在门户编辑该应用的 API 范围。要影响该主体的全部应用，在运营后台的开发者详情撤销对应 API。用原令牌验证 403，检查「Audit log」 |
 | 暂停 API 或上游 | 在对应列表停用，活动路由的新授权检查会拒绝访问。停用上游影响所有关联接口 |

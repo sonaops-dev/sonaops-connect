@@ -8,20 +8,20 @@ import { usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading }>()
-import type { APIRoute } from '../../../shared/src/api'
+import type { PublicAPI } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
 
 const emit = defineEmits<{ debug: [id: string] }>()
-const { data: apis, busy, error, refresh } = usePageData(() => portal.list<APIRoute>('catalog'), [])
+const { data: apis, busy, error, refresh } = usePageData(() => portal.list<PublicAPI>('catalog'), [])
 const search = ref('')
-const selectedApi = ref<APIRoute>()
+const selectedApi = ref<PublicAPI>()
 const matching = computed(() =>
   apis.value.filter((api) => {
     const query = search.value.trim().toLocaleLowerCase()
     return [api.name, api.path, api.group].some((value) => value?.toLocaleLowerCase().includes(query))
   }),
 )
-function debug(api: APIRoute) {
+function debug(api: PublicAPI) {
   emit('debug', api.id ?? '')
 }
 </script>
@@ -75,33 +75,18 @@ function debug(api: APIRoute) {
       </p>
       <p v-if="selectedApi.description">{{ selectedApi.description }}</p>
       <fieldset>
-        <legend>Request parameters</legend>
-        <div v-if="selectedApi.request?.length" class="table-wrap">
-          <DataTable :rows="selectedApi.request" :columns="['Field', 'Type', 'Required']">
-            <template #default="{ row: field, column }">
-              <template v-if="column === 0"
-                ><code>{{ field.from }}</code></template
-              >
-              <template v-if="column === 1">{{ field.type || 'Default' }}</template>
-              <template v-if="column === 2">{{ field.required ? 'Required' : 'Optional' }}</template>
-            </template>
-          </DataTable>
-        </div>
-        <p v-else>No request parameters defined.</p>
+        <legend>Public request</legend>
+        <pre class="code-block">{{ JSON.stringify(selectedApi.public_request, null, 2) }}</pre>
       </fieldset>
       <fieldset>
-        <legend>Public response fields</legend>
-        <ul v-if="selectedApi.response?.length">
-          <li v-for="field in selectedApi.response" :key="field.to">
-            <code>data.{{ field.to }}</code>
-          </li>
-        </ul>
-        <p v-else>No public response fields defined.</p>
+        <legend>Public response · HTTP {{ selectedApi.public_response.status }}</legend>
+        <p v-if="!selectedApi.public_response.schema">The success envelope has a null data value.</p>
+        <pre v-else class="code-block">{{ JSON.stringify(selectedApi.public_response.schema, null, 2) }}</pre>
       </fieldset>
-      <fieldset v-if="selectedApi.errors?.length">
+      <fieldset v-if="selectedApi.error_responses?.length">
         <legend>Error codes</legend>
         <ul>
-          <li v-for="rule in selectedApi.errors" :key="rule.code">
+          <li v-for="rule in selectedApi.error_responses" :key="rule.status + rule.code">
             <code>{{ rule.status }} {{ rule.code }}</code> · {{ rule.message }}
           </li>
         </ul>

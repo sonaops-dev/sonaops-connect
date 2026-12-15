@@ -45,14 +45,14 @@ test -n "$TOKEN" && echo '已取得应用令牌'
 
 ## 3. 调用 API
 
-假设门户中已发布并授权 `POST /openapi/v1/protocol/{type}`。请先确认此次调用允许使用测试数据，在线调试也会访问真实上游。
+假设门户中已发布并授权 `POST /api/v1/protocol/{type}`。请先确认此次调用允许使用测试数据，在线调试也会访问真实上游。
 
 ```bash
 printf 'Authorization: Bearer %s\n' "$TOKEN" |
   curl -sS -i --header @- \
     -H 'Content-Type: application/json' \
     --data '{"input":12}' \
-    "$API_BASE/openapi/v1/protocol/plain?in=protocol"
+    "$API_BASE/api/v1/protocol/plain?in=protocol"
 ```
 
 对应「API debugger」的输入如下。
@@ -79,16 +79,16 @@ HTTP 200 示例
 }
 ```
 
-程序按 HTTP 状态和 `code` 判断结果，`message` 用于展示。请求体有内容时发送单个 JSON 对象，最大 1 MiB。查询字符串最多 8192 字节。示例中 `input` 为必填整数，发送空对象时会得到以下 HTTP 400 响应。
+程序按 HTTP 状态和 `code` 判断结果，`message` 用于展示。请求体有内容时发送单个符合契约的 JSON 值，最大 1 MiB。查询字符串最多 8192 字节。示例中 `input` 为必填整数，发送空对象时会得到以下 HTTP 400 响应。
 
 ```json
 {
-  "code": "MISSING_FIELD",
-  "message": "Required field is missing",
+  "code": "INVALID_FIELD",
+  "message": "input: required property is missing",
   "timestamp": "2026-12-15T02:31:00Z",
   "request_id": "ed378e81-a96b-4502-8daa-650ab1d5705f",
   "data": null,
-  "details": {"field": "body.input"}
+  "details": {"field": "body"}
 }
 ```
 
@@ -100,7 +100,7 @@ HTTP 200 示例
 | --- | --- |
 | 换令牌 401 `invalid_client` | 检查 HTTP Basic、应用状态和凭证是否已撤销 |
 | 换令牌 400 `invalid_scope` | 省略 scope，检查门户中的应用授权 |
-| 400 `MISSING_FIELD` / `INVALID_FIELD` | 查看 `details.field`，核对必填项、类型和重复查询参数 |
+| 400 `INVALID_FIELD` | 查看 `details.field`，核对必填项、类型和重复查询参数 |
 | 401 `INVALID_TOKEN` | 检查令牌类型、有效期和 API 基地址，重新换取应用令牌 |
 | 403 `ACCESS_DENIED` | 核对当前应用及授权、凭证状态、API 是否停用，联系运营人员排查上游状态 |
 | 403 `IP_NOT_ALLOWED` | 确认实际公网出口或受控网络出口 CIDR |
@@ -108,7 +108,7 @@ HTTP 200 示例
 | 413 / 415 | 检查请求体大小和 Content-Type |
 | 422 `FIXTURE_CONFLICT` | 示例接口映射的冲突，按当前 API 文档处理 |
 | 429 `RATE_LIMITED` | 根据 `Retry-After` 等待，减少并发或调用频率 |
-| 502 `UPSTREAM_ERROR` / `INVALID_UPSTREAM_RESPONSE` | 交由运营人员核对连接、返回状态、媒体类型及 JSON 结构 |
+| 502 `UPSTREAM_ERROR` / `UPSTREAM_RESPONSE_INVALID` | 交由运营人员核对连接、返回状态、媒体类型及 JSON 结构 |
 | 503 / 504 | 记录错误码、时间和请求 ID。写入超时后先核实上游执行结果，只有具备幂等保障时才重试 |
 
 在「Request logs」按应用 ID、API ID 或 HTTP 状态码过滤，刷新后核对最近记录的 Request ID。日志异步写入。未识别出应用的请求可能只在运营侧可查。提交工单时附上调用时间及时区、方法、脱敏路径、HTTP 状态、错误码和请求 ID，移除令牌、密码与敏感内容。
@@ -127,3 +127,7 @@ printf 'user = "%s:%s"\ndata-urlencode = "token=%s"\n' "$APP_KEY" "$APP_SECRET" 
   curl -sS -i --config - "$API_BASE/oauth/revoke"
 unset TOKEN APP_KEY APP_SECRET
 ```
+
+### 参数缺省与业务错误
+
+只传门户文档中列出的参数。缺失可选值时平台按声明补默认值，显式空值仍接受类型和格式校验。未知参数或重复标量、以及请求体中未声明的成员会返回 HTTP 400。收到 4xx 或 5xx 时根据公开 `code` 处理，排查时提供 `request_id`。上游业务失败可能由平台转换为公开 4xx，实际状态和消息见门户文档。
