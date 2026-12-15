@@ -1,0 +1,315 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/jackc/pgx/v5"
+	"github.com/sonaops/sonaops-openapi/internal/contract"
+	managementmcp "github.com/sonaops/sonaops-openapi/internal/mcp"
+	"github.com/sonaops/sonaops-openapi/internal/platform"
+)
+
+type mcpAPIKey struct {
+	Key string `json:"key" jsonschema:"Stable API resource identifier"`
+}
+
+type mcpDraftInput struct {
+	Key      string         `json:"key" jsonschema:"Stable API resource identifier"`
+	Revision string         `json:"revision,omitempty" jsonschema:"Current draft revision, required when updating"`
+	Route    contract.Route `json:"route" jsonschema:"Complete API definition with the local group and upstream IDs"`
+}
+
+type mcpSimulationInput struct {
+	Key     string           `json:"key"`
+	Input   draftTestInput   `json:"input"`
+	Fixture draftTestFixture `json:"fixture"`
+}
+
+type mcpLiveTestInput struct {
+	Key   string         `json:"key" jsonschema:"Stable API resource identifier"`
+	Input draftTestInput `json:"input"`
+}
+
+type mcpDraftTestResult struct {
+	Mode       string           `json:"mode"`
+	RequestID  string           `json:"request_id"`
+	Response   *json.RawMessage `json:"response,omitempty"`
+	Validation *json.RawMessage `json:"validation,omitempty"`
+}
+
+type mcpPublishChangeSetInput struct {
+	ID string `json:"id" jsonschema:"Change set ID from plan_bundle_import"`
+	bundlePublishInput
+}
+
+type mcpResource struct {
+	ID   string `json:"id"`
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+type mcpAPISearch struct {
+	Search string `json:"search,omitempty" jsonschema:"Case-insensitive filter on stable key, name, or path"`
+	After  string `json:"after,omitempty" jsonschema:"Last stable key from the previous page"`
+}
+
+type mcpAPIListing struct {
+	Key    string `json:"key"`
+	Name   string `json:"name"`
+	Method string `json:"method"`
+	Path   string `json:"path"`
+}
+
+type mcpAPIPages struct {
+	Items []mcpAPIListing `json:"items"`
+	Next  string          `json:"next,omitempty"`
+}
+
+type mcpItems[T any] struct {
+	Items []T `json:"items"`
+}
+
+type mcpScopeList struct {
+	Scopes   []string `json:"scopes"`
+	Resource string   `json:"resource"`
+}
+
+type mcpDraftPlan struct {
+	Existing *api           `json:"existing,omitempty"`
+	Proposed contract.Route `json:"proposed"`
+}
+
+func (s *service) managementMCP(resource string) http.Handler {
+	simulate := managementmcp.BuildTool("simulate_api", "Run a draft against the supplied response fixture, with no upstream connection.", []string{"apis:read", "apis:simulate"}, true, s.simulateMCPDraft)
+	simulate.InputSchema = mcpTestSchema[mcpSimulationInput]()
+	live := managementmcp.BuildTool("test_api_live", "Send a live GET request through the gateway. The persisted draft must use GET for both public and upstream methods.", []string{"apis:read", "apis:test"}, false, s.testMCPDraftLive)
+	live.InputSchema = mcpTestSchema[mcpLiveTestInput]()
+	tools := []managementmcp.Tool{
+		managementmcp.BuildTool("get_capabilities", "Get the current MCP resource URL and granted scopes.", nil, true,
+			func(ctx context.Context, _ struct{}) (mcpScopeList, error) {
+				return mcpScopeList{Scopes: managementScopes(ctx), Resource: resource}, nil
+			}),
+		managementmcp.BuildTool("list_groups", "Find API groups and their local IDs.", []string{"groups:read"}, true,
+			func(ctx context.Context, _ struct{}) (mcpItems[mcpResource], error) {
+				return s.mcpResources(ctx, "SELECT id::text, key, name FROM management.api_groups ORDER BY key LIMIT 200")
+			}),
+		managementmcp.BuildTool("list_upstreams", "Find registered upstreams by identifier. Returns identifiers and labels.", []string{"upstreams:read"}, true,
+			func(ctx context.Context, _ struct{}) (mcpItems[mcpResource], error) {
+				return s.mcpResources(ctx, "SELECT id::text, identifier, name FROM management.upstreams WHERE enabled ORDER BY identifier LIMIT 200")
+			}),
+		managementmcp.BuildTool("list_apis", "List API drafts by stable key, with optional search and pagination.", []string{"apis:read"}, true, s.listMCPAPIs),
+		managementmcp.BuildTool("get_api", "Read the full API draft and its current revision by stable key.", []string{"apis:read"}, true,
+			func(ctx context.Context, in mcpAPIKey) (api, error) {
+				item, err := s.mcpDraft(ctx, in.Key)
+				return item, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("analyze_api_document", "Extract candidate API definitions from inline OpenAPI 3.x or a JSON example. Review the public field allowlist and mapping.", []string{"apis:read"}, true,
+			func(_ context.Context, in importInput) (mcpItems[importCandidate], error) {
+				items, err := analyzeAPIDocument(in)
+				if err != nil {
+					return mcpItems[importCandidate]{}, managementmcp.ToolError{Code: "INVALID_DOCUMENT", Message: err.Error(), Field: "document"}
+				}
+				return mcpItems[importCandidate]{Items: items}, nil
+			}),
+		managementmcp.BuildTool("plan_api_draft", "Validate the complete proposed API definition and return the current draft for comparison.", []string{"apis:read"}, true, s.planMCPDraft),
+		managementmcp.BuildTool("apply_api_draft", "Save a complete API draft. Pass the current revision to update an existing key.", []string{"apis:write"}, false, s.applyMCPDraft),
+		simulate,
+		live,
+		managementmcp.BuildTool("export_api_bundle", "Export selected published APIs as a native portable configuration bundle.", []string{"bundles:export"}, true,
+			func(ctx context.Context, in bundleExportInput) (contract.APIBundle, error) {
+				out, err := s.exportBundle(ctx, in)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("plan_bundle_import", "Validate a native bundle and preview the changes in this deployment.", []string{"bundles:import"}, false,
+			func(ctx context.Context, in bundlePlanInput) (bundleImportPlan, error) {
+				out, err := s.planBundleImport(ctx, in)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("publish_change_set", "Publish an import plan at its reviewed revision.", []string{"releases:publish"}, false,
+			func(ctx context.Context, in mcpPublishChangeSetInput) (releaseResult, error) {
+				out, err := s.publishBundleChangeSet(ctx, in.ID, in.bundlePublishInput)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("get_change_set", "Read the status and changes of an import plan.", []string{"bundles:read"}, true,
+			func(ctx context.Context, in struct {
+				ID string `json:"id"`
+			}) (bundleImportPlan, error) {
+				out, err := s.getBundleChangeSet(ctx, in.ID)
+				return out, mcpServiceError(err)
+			}),
+	}
+	return managementmcp.New(managementmcp.Options{
+		AllowedOrigin: s.managementOrigin,
+		Authorize: func(ctx context.Context, scope string) bool {
+			return slices.Contains(managementScopes(ctx), scope)
+		},
+		Tools: tools,
+	})
+}
+
+func (s *service) mcpResources(ctx context.Context, query string) (mcpItems[mcpResource], error) {
+	rows, err := s.DB.Query(ctx, query)
+	if err != nil {
+		return mcpItems[mcpResource]{}, err
+	}
+	items, err := pgx.AppendRows([]mcpResource{}, rows, pgx.RowToStructByPos[mcpResource])
+	return mcpItems[mcpResource]{Items: items}, err
+}
+
+func (s *service) listMCPAPIs(ctx context.Context, in mcpAPISearch) (mcpAPIPages, error) {
+	const pageSize = 100
+	if len(in.Search) > 200 || in.After != "" && !contract.ResourceKey(in.After) {
+		return mcpAPIPages{}, managementmcp.ToolError{Code: "INVALID_FILTER", Message: "Supply a search value up to 200 bytes and a valid cursor key."}
+	}
+	rows, err := s.DB.Query(ctx, `SELECT key,name,method,path FROM management.apis
+WHERE key>$1 AND ($2='' OR strpos(lower(key || ' ' || name || ' ' || path),lower($2))>0)
+ORDER BY key LIMIT $3`, in.After, strings.TrimSpace(in.Search), pageSize+1)
+	if err != nil {
+		return mcpAPIPages{}, err
+	}
+	items, err := pgx.AppendRows([]mcpAPIListing{}, rows, pgx.RowToStructByPos[mcpAPIListing])
+	if err != nil {
+		return mcpAPIPages{}, err
+	}
+	if len(items) > pageSize {
+		return mcpAPIPages{Items: items[:pageSize], Next: items[pageSize-1].Key}, nil
+	}
+	return mcpAPIPages{Items: items}, nil
+}
+
+func (s *service) mcpDraft(ctx context.Context, key string) (api, error) {
+	rows, err := s.DB.Query(ctx, draftRows+" WHERE a.key=$1", key)
+	if err != nil {
+		return api{}, err
+	}
+	drafts, err := collectDrafts(rows)
+	if err != nil {
+		return api{}, err
+	}
+	if len(drafts) != 1 {
+		return api{}, pgx.ErrNoRows
+	}
+	return drafts[0], nil
+}
+
+func (s *service) planMCPDraft(ctx context.Context, in mcpDraftInput) (mcpDraftPlan, error) {
+	in.Route.Name = strings.TrimSpace(in.Route.Name)
+	if err := validateDraft(in.Route); err != nil {
+		return mcpDraftPlan{}, managementmcp.ToolError{Code: "INVALID_API", Message: err.Error(), Field: "route"}
+	}
+	out := mcpDraftPlan{Proposed: in.Route}
+	item, err := s.mcpDraft(ctx, in.Key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	out.Existing = &item
+	return out, nil
+}
+
+func (s *service) applyMCPDraft(ctx context.Context, in mcpDraftInput) (api, error) {
+	plan, err := s.planMCPDraft(ctx, in)
+	if err != nil {
+		return api{}, err
+	}
+	if in.Key == "" {
+		return api{}, managementmcp.ToolError{Code: "REQUIRED", Message: "Supply a stable key.", Field: "key"}
+	}
+	var id string
+	if plan.Existing != nil {
+		if in.Revision == "" {
+			return api{}, managementmcp.ToolError{Code: "REVISION_REQUIRED", Message: "Read the current draft revision before updating.", Field: "revision"}
+		}
+		id = plan.Existing.ID
+	} else if in.Revision != "" {
+		return api{}, mcpServiceError(pgx.ErrNoRows)
+	}
+	saved, err := s.persistAPIDraft(ctx, plan.Proposed, id, in.Key, in.Revision)
+	return saved, mcpServiceError(err)
+}
+
+func mcpTestSchema[T any]() *jsonschema.Schema {
+	schema, err := managementmcp.SchemaFor[T](map[reflect.Type]*jsonschema.Schema{
+		reflect.TypeFor[parameterValues](): {
+			Type: "object",
+			AdditionalProperties: &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
+				{Type: "string"},
+				{Type: "array", Items: &jsonschema.Schema{Type: "string"}},
+			}},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return schema
+}
+
+func (s *service) simulateMCPDraft(ctx context.Context, in mcpSimulationInput) (mcpDraftTestResult, error) {
+	return s.runMCPDraftTest(ctx, draftTestTarget{key: in.Key}, draftTestForm{
+		Mode: "simulate", Path: in.Input.Path, Query: in.Input.Query, Headers: in.Input.Headers,
+		Body: in.Input.Body, UpstreamStatus: in.Fixture.Status, UpstreamBody: in.Fixture.Body,
+	})
+}
+
+func (s *service) testMCPDraftLive(ctx context.Context, in mcpLiveTestInput) (mcpDraftTestResult, error) {
+	return s.runMCPDraftTest(ctx, draftTestTarget{key: in.Key, liveGETOnly: true}, draftTestForm{
+		Mode: "live", ConfirmLive: true, Path: in.Input.Path, Query: in.Input.Query,
+		Headers: in.Input.Headers, Body: in.Input.Body,
+	})
+}
+
+func (s *service) runMCPDraftTest(ctx context.Context, target draftTestTarget, form draftTestForm) (mcpDraftTestResult, error) {
+	if !contract.ResourceKey(target.key) {
+		return mcpDraftTestResult{}, managementmcp.ToolError{Code: "INVALID_KEY", Message: "Supply a valid API resource key.", Field: "key"}
+	}
+	result, err := s.runDraftTest(ctx, target, "", form)
+	return mcpDraftTestResult{Mode: result.Mode, RequestID: result.RequestID, Response: result.Response, Validation: result.Validation}, mcpServiceError(err)
+}
+
+func mcpServiceError(err error) error {
+	var inputProblem draftTestProblem
+	var conflict releaseFault
+	var invalid bundleInputError
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return managementmcp.ToolError{Code: "NOT_FOUND", Message: "The requested record does not exist."}
+	case errors.As(err, &invalid):
+		return managementmcp.ToolError{Code: "INVALID_CONFIGURATION", Message: invalid.Error()}
+	case errors.As(err, &inputProblem):
+		return managementmcp.ToolError{Code: "TEST_ERROR", Message: inputProblem.Error()}
+	case errors.As(err, &conflict):
+		return managementmcp.ToolError{Code: "CONFLICT", Message: conflict.Error()}
+	default:
+		return err
+	}
+}
+
+func (s *service) apiDraft(w http.ResponseWriter, r *http.Request) {
+	id := entityID(w, r)
+	if id == "" {
+		return
+	}
+	rows, err := s.DB.Query(r.Context(), draftRows+" WHERE a.id=$1", id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	drafts, err := collectDrafts(rows)
+	if err == nil && len(drafts) != 1 {
+		err = pgx.ErrNoRows
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	platform.JSON(w, http.StatusOK, drafts[0])
+}

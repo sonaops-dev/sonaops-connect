@@ -92,8 +92,8 @@ func (s *service) provisionDeveloper(w http.ResponseWriter, r *http.Request) {
 	expires := time.Now().UTC().Add(temporaryPasswordTTL).Truncate(time.Second)
 	var id string
 	err = s.DB.QueryRow(r.Context(), `SELECT auth.provision_developer(
-  $1, $2, $3, $4, $5, $6, $7::uuid[], $8::uuid, $9, $10
-)::text`, in.Name, in.Email, in.Kind, in.Contact, in.Phone, in.Note, apiIDs, in.ActorID, string(hash), expires).Scan(&id)
+  $1, $2, $3, $4, $5, $6, $7::uuid[], $8::uuid, $9, $10, $11::jsonb
+)::text`, in.Name, in.Email, in.Kind, in.Contact, in.Phone, in.Note, apiIDs, in.ActorID, string(hash), expires, in.Access).Scan(&id)
 	if err != nil {
 		writeIdentityControlError(w, err)
 		return
@@ -104,7 +104,7 @@ func (s *service) provisionDeveloper(w http.ResponseWriter, r *http.Request) {
 func (s *service) controlDeveloperAccount(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var in contract.DeveloperAccountAction
-	if !platform.IsUUID(id) || platform.ReadJSON(w, r, &in, 2048) != nil || !platform.IsUUID(in.ActorID) {
+	if !platform.IsUUID(id) || platform.ReadJSON(w, r, &in, 8192) != nil || !platform.IsUUID(in.ActorID) {
 		platform.Problem(w, http.StatusBadRequest, "Invalid account action")
 		return
 	}
@@ -147,8 +147,8 @@ func (s *service) controlDeveloperAccount(w http.ResponseWriter, r *http.Request
 		expires = &result.ExpiresAt
 	}
 	err := s.DB.QueryRow(r.Context(), `SELECT $1::uuid::text, email FROM auth.control_developer_account(
-  $1::uuid, $2, $3, $4, $5::uuid, $6, $7
-)`, id, in.Action, in.Enabled, in.Email, in.ActorID, string(hash), expires).Scan(&result.ID, &result.Email)
+  $1::uuid, $2, $3, $4, $5::uuid, $6, $7, $8::jsonb
+)`, id, in.Action, in.Enabled, in.Email, in.ActorID, string(hash), expires, in.Access).Scan(&result.ID, &result.Email)
 	if err != nil {
 		writeIdentityControlError(w, err)
 		return
@@ -167,6 +167,8 @@ func writeIdentityControlError(w http.ResponseWriter, err error) {
 		platform.Problem(w, http.StatusNotFound, "Developer account not found")
 	case errors.As(err, &database):
 		switch database.Code {
+		case "42501":
+			platform.Problem(w, http.StatusForbidden, "Access denied")
 		case "23505":
 			platform.Problem(w, http.StatusConflict, "This email address is already in use")
 		case "22023", "23503", "23514":

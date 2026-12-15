@@ -2,13 +2,17 @@
 import OptionalNumber from '../../shared/src/OptionalNumber.vue'
 import type { UpstreamInput } from './consoleAPI'
 
-defineProps<{ draft: UpstreamInput }>()
+defineProps<{ draft: UpstreamInput; editing?: boolean }>()
 const networks = defineModel<string>('networks', { required: true })
 </script>
 
 <template>
   <div class="form-grid">
     <label class="full">Upstream name<input v-model.trim="draft.name" required maxlength="120" /></label>
+    <label class="full">Upstream identifier
+      <input v-model.trim="draft.identifier" :readonly="editing" maxlength="63" pattern="[a-z](?:[a-z0-9]|-)*" placeholder="orders-service" />
+      <small>Use the same identifier in each deployment to transfer API bundles. It also identifies the JWT audience.</small>
+    </label>
     <div class="full">
       <label>
         Service address

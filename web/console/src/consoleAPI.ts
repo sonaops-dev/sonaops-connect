@@ -5,6 +5,7 @@ import type { PlatformBrand } from '../../shared/src/usePlatform'
 export const admin = manageAPI('/manage/admin')
 
 export interface Group {
+  key?: string
   id: string
   name: string
   description: string
@@ -22,7 +23,7 @@ export interface UpstreamConfig {
   breaker_failures: number
   breaker_cooldown_ms: number
 }
-export type UpstreamInput = Omit<UpstreamConfig, 'identifier' | 'scheme' | 'host' | 'port'> & { address: string }
+export type UpstreamInput = Omit<UpstreamConfig, 'identifier' | 'scheme' | 'host' | 'port'> & { address: string; identifier?: string }
 export interface UpstreamCredential {
   id: string
   secret: string
@@ -96,6 +97,12 @@ export interface Version {
 }
 export interface Audit {
   actor: string
+  actor_type?: string
+  credential_id?: string
+  request_id?: string
+  operator_issuer?: string
+  operator_subject?: string
+  oauth_client_id?: string
   action: string
   subject: string
   occurred_at: string

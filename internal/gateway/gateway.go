@@ -109,7 +109,7 @@ func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL str
 		watchDone:    make(chan struct{}), cancelWatch: cancelWatch, status: controlStatus{InstanceID: instanceID()},
 	}
 	go s.watchReleases(watchContext)
-	go s.verifier.watch(watchContext)
+	go s.verifier.Watch(watchContext)
 	return s, nil
 }
 
@@ -150,7 +150,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) ready(w http.ResponseWriter, r *http.Request) {
-	if s.release.Load() == nil || !s.verifier.ready() {
+	if s.release.Load() == nil || !s.verifier.Ready() {
 		platform.Problem(w, 503, "Service unavailable")
 		return
 	}

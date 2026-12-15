@@ -29,36 +29,39 @@ type importCandidate struct {
 
 var methods = []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
 
+type analyzeResponse struct {
+	Candidates []importCandidate `json:"candidates"`
+}
+
 func (s *service) importAPIs(w http.ResponseWriter, r *http.Request) {
 	var in importInput
 	if !decode(w, r, &in, 2<<20) {
 		return
 	}
-	if !platform.IsUUID(in.GroupID) || !platform.IsUUID(in.UpstreamID) {
-		platform.Problem(w, 400, "Invalid group or upstream")
-		return
-	}
-	if len(in.Document) > 512<<10 {
-		platform.Problem(w, 400, "Import file must be 512 KiB or smaller")
-		return
-	}
-	var candidates []importCandidate
-	var err error
-	switch in.Format {
-	case "", "openapi":
-		candidates, err = convertOpenAPI(in)
-	case "json":
-		var candidate importCandidate
-		candidate, err = inferCandidate(in)
-		candidates = []importCandidate{candidate}
-	default:
-		err = errors.New("Select OpenAPI or a JSON example")
-	}
+	candidates, err := analyzeAPIDocument(in)
 	if err != nil {
 		platform.Problem(w, 400, err.Error())
 		return
 	}
-	platform.JSON(w, 200, map[string]any{"candidates": candidates})
+	platform.JSON(w, 200, analyzeResponse{Candidates: candidates})
+}
+
+func analyzeAPIDocument(in importInput) ([]importCandidate, error) {
+	if !platform.IsUUID(in.GroupID) || !platform.IsUUID(in.UpstreamID) {
+		return nil, errors.New("Invalid group or upstream")
+	}
+	if len(in.Document) > 512<<10 {
+		return nil, errors.New("Import file must be 512 KiB or smaller")
+	}
+	switch in.Format {
+	case "", "openapi":
+		return convertOpenAPI(in)
+	case "json":
+		candidate, err := inferCandidate(in)
+		return []importCandidate{candidate}, err
+	default:
+		return nil, errors.New("Select OpenAPI or a JSON example")
+	}
 }
 
 func convertOpenAPI(in importInput) ([]importCandidate, error) {

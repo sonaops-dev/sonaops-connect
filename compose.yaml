@@ -19,6 +19,7 @@ x-app-env: &app-env
   CONSOLE_ORIGIN: ${CONSOLE_ORIGIN:?Set CONSOLE_ORIGIN}
   PORTAL_ORIGIN: ${PORTAL_ORIGIN:?Set PORTAL_ORIGIN}
   AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER}
+  MANAGEMENT_ORIGIN: ${MANAGEMENT_ORIGIN:-}
   TRUSTED_PROXIES: ${PROXY_IP:?Run scripts/compose.sh}/32
 
 services:
@@ -102,6 +103,10 @@ services:
     environment:
       <<: *app-env
       DB_USER: sona_server
+      MANAGEMENT_IDP_ISSUER: ${MANAGEMENT_IDP_ISSUER:-}
+      MANAGEMENT_IDP_JWKS_URL: ${MANAGEMENT_IDP_JWKS_URL:-}
+      MANAGEMENT_IDP_CLIENT_IDS: ${MANAGEMENT_IDP_CLIENT_IDS:-}
+      MANAGEMENT_IDP_SCOPES: ${MANAGEMENT_IDP_SCOPES:-}
       GATEWAY_CONTROL_URL: http://gateway-control:28410
       AUTH_CONTROL_URL: http://auth-control:28410
       IDENTITY_CONTROL_TOKEN_FILE: /run/secrets/identity_control_token
@@ -156,11 +161,13 @@ services:
       CONSOLE_ORIGIN: ${CONSOLE_ORIGIN:?Set CONSOLE_ORIGIN}
       PORTAL_ORIGIN: ${PORTAL_ORIGIN:?Set PORTAL_ORIGIN}
       AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER}
+      MANAGEMENT_ORIGIN: ${MANAGEMENT_ORIGIN:-}
       EDGE_TRUSTED_PROXY: ${EDGE_TRUSTED_PROXY:-}
     ports:
       - "127.0.0.1:${CONSOLE_PORT:-28401}:28401"
       - "127.0.0.1:${PORTAL_PORT:-28402}:28402"
       - "127.0.0.1:${API_PORT:-28403}:28403"
+      - "127.0.0.1:${MANAGEMENT_PORT:-0}:28404"
     networks:
       edge: {}
       ingress: {ipv4_address: "${PROXY_IP:?Run scripts/compose.sh}"}

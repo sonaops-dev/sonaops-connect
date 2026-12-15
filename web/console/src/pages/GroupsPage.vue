@@ -24,6 +24,7 @@ function save() {
   return run(async () => {
     await admin.send(entry.id ? 'groups/' + entry.id : 'groups', entry.id ? 'PUT' : 'POST', {
       name: entry.name,
+      key: entry.key || undefined,
       description: entry.description,
     })
     record.value = undefined
@@ -57,7 +58,7 @@ const { search, matches } = useSearch()
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
-              ><strong>{{ r.name }}</strong></template
+              ><strong>{{ r.name }}</strong><small v-if="r.key"><code>{{ r.key }}</code></small></template
             >
             <template v-if="column === 1">{{ r.description || '—' }}</template>
             <template v-if="column === 2"><Button type="text" @click="openGroup(r)">Edit</Button></template>
@@ -81,6 +82,7 @@ const { search, matches } = useSearch()
         @submit="save"
       >
         <label>Name<input v-model="record.name" required maxlength="120" /></label>
+        <label>Stable group key<input v-model="record.key" :readonly="Boolean(record.id)" maxlength="80" placeholder="orders" /></label>
         <label>Description<textarea v-model="record.description" rows="3"></textarea></label>
       </Modal>
     </template>

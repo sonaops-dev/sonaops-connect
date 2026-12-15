@@ -34,6 +34,21 @@ ARRAY(SELECT p.api_id::text FROM management.developer_api_permissions p WHERE p.
 (SELECT count(*) FROM management.applications app WHERE app.developer_id=d.id)
 FROM management.developers d JOIN auth.developer_accounts a ON a.developer_id=d.id`
 
+type developerDetailsResponse struct {
+	developer
+	Applications []application `json:"applications"`
+}
+
+type developerGrantForm struct {
+	APIIDs *[]string `json:"api_ids"`
+}
+
+type developerAccountForm struct {
+	Action  string  `json:"action"`
+	Email   *string `json:"email,omitempty"`
+	Enabled *bool   `json:"enabled,omitempty"`
+}
+
 func (s *service) developers(w http.ResponseWriter, r *http.Request) {
 	list[developer](w, r, s, developerRows+" ORDER BY d.created_at DESC,d.id")
 }
@@ -73,10 +88,7 @@ func (s *service) developerDetails(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	platform.JSON(w, 200, struct {
-		developer
-		Applications []application `json:"applications"`
-	}{record, applications})
+	platform.JSON(w, 200, developerDetailsResponse{record, applications})
 }
 
 type developerProfile struct {
@@ -134,7 +146,7 @@ func (s *service) enableDeveloper(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var found bool
-	if err := s.DB.QueryRow(ctx, "SELECT management.set_developer_enabled($1,$2,$3)", id, *in.Enabled, actor(ctx).ID).Scan(&found); err != nil {
+	if err := s.DB.QueryRow(ctx, "SELECT management.set_developer_enabled($1,$2,$3,$4::jsonb)", id, *in.Enabled, actor(ctx).ID, managementAccess(ctx)).Scan(&found); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -172,9 +184,7 @@ func lockDeveloper(ctx context.Context, tx pgx.Tx, id string, requireEnabled boo
 
 func (s *service) setDeveloperAPIs(w http.ResponseWriter, r *http.Request) {
 	id := entityID(w, r)
-	var in struct {
-		APIIDs *[]string `json:"api_ids"`
-	}
+	var in developerGrantForm
 	if id == "" || !decode(w, r, &in) {
 		return
 	}
@@ -188,6 +198,7 @@ func (s *service) setDeveloperAPIs(w http.ResponseWriter, r *http.Request) {
 		if err := lockDeveloper(ctx, tx, id, false); err != nil {
 			return err
 		}
+		access := managementAccess(ctx)
 		// Keep existing grants so their timestamps and app selections survive
 		// additions to the permission set. The foreign key cascades withdrawals.
 		if _, err := tx.Exec(ctx, `WITH revoked AS (
@@ -195,8 +206,10 @@ func (s *service) setDeveloperAPIs(w http.ResponseWriter, r *http.Request) {
   WHERE developer_id=$1 AND NOT (api_id=ANY($2::text[]::uuid[]))
   RETURNING api_id
 )
-INSERT INTO audit.events(actor,action,subject)
-SELECT $3::uuid::text,'developer.api_revoked',$1::uuid::text || '/' || api_id::text FROM revoked`, id, ids, actor(ctx).ID); err != nil {
+INSERT INTO audit.events(actor,action,subject,actor_type,credential_id,request_id,operator_issuer,operator_subject,oauth_client_id)
+SELECT $3::uuid::text,'developer.api_revoked',$1::uuid::text || '/' || api_id::text,$4,
+       NULLIF($5,'')::uuid,NULLIF($6,'')::uuid,NULLIF($7,''),NULLIF($8,''),NULLIF($9,'') FROM revoked`, id, ids, actor(ctx).ID,
+			access.ActorType(), access.CredentialID, access.RequestID, access.OperatorIssuer, access.OperatorSubject, access.OAuthClientID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `WITH granted AS (
@@ -205,8 +218,10 @@ SELECT $3::uuid::text,'developer.api_revoked',$1::uuid::text || '/' || api_id::t
   ON CONFLICT (developer_id,api_id) DO NOTHING
   RETURNING api_id
 )
-INSERT INTO audit.events(actor,action,subject)
-SELECT $3::uuid::text,'developer.api_granted',$1::uuid::text || '/' || api_id::text FROM granted`, id, ids, actor(ctx).ID)
+INSERT INTO audit.events(actor,action,subject,actor_type,credential_id,request_id,operator_issuer,operator_subject,oauth_client_id)
+SELECT $3::uuid::text,'developer.api_granted',$1::uuid::text || '/' || api_id::text,$4,
+       NULLIF($5,'')::uuid,NULLIF($6,'')::uuid,NULLIF($7,''),NULLIF($8,''),NULLIF($9,'') FROM granted`, id, ids, actor(ctx).ID,
+			access.ActorType(), access.CredentialID, access.RequestID, access.OperatorIssuer, access.OperatorSubject, access.OAuthClientID)
 		return err
 	}) {
 		w.WriteHeader(204)
@@ -222,8 +237,14 @@ func (s *service) createDeveloper(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, "Select valid API IDs")
 		return
 	}
+	ctx := r.Context()
+	access := managementAccess(ctx)
+	if len(in.APIIDs) > 0 && actor(ctx).Role != "admin" && !hasManagementScopes(ctx, "grants:write") {
+		platform.Problem(w, 403, "Initial API authorization requires grants:write")
+		return
+	}
 	s.developerControl(w, r, "/internal/developers", contract.DeveloperProvisionRequest{
-		DeveloperCreate: in, ActorID: actor(r.Context()).ID,
+		DeveloperCreate: in, ActorID: actor(ctx).ID, Access: &access,
 	}, 201)
 }
 
@@ -251,8 +272,9 @@ func (s *service) manageDeveloperAccount(w http.ResponseWriter, r *http.Request)
 		platform.Problem(w, 400, "Invalid account action")
 		return
 	}
+	access := managementAccess(r.Context())
 	controlInput := contract.DeveloperAccountAction{
-		Action: in.Action, Enabled: in.Enabled, ActorID: actor(r.Context()).ID,
+		Action: in.Action, Enabled: in.Enabled, ActorID: actor(r.Context()).ID, Access: &access,
 	}
 	if in.Email != nil {
 		controlInput.Email = *in.Email
@@ -276,6 +298,8 @@ func (s *service) developerControl(w http.ResponseWriter, r *http.Request, path 
 		}
 	case status == 400:
 		platform.Problem(w, 400, "Invalid developer profile or account action")
+	case status == 403:
+		platform.Problem(w, 403, "Access denied")
 	case status == 404:
 		platform.Problem(w, 404, "Developer account not found")
 	case status == 409:

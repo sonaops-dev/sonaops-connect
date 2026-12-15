@@ -28,11 +28,13 @@ var (
 	dnsLabel           = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
+func UpstreamIdentifier(value string) bool { return upstreamIdentifier.MatchString(value) }
+
 func (u Upstream) Validate() error {
 	if u.ID != "" && !uuidPattern.MatchString(u.ID) {
 		return errors.New("invalid upstream ID")
 	}
-	if strings.TrimSpace(u.Name) == "" || len(u.Name) > 120 || !upstreamIdentifier.MatchString(u.Identifier) || len(u.Description) > 4000 {
+	if strings.TrimSpace(u.Name) == "" || len(u.Name) > 120 || !UpstreamIdentifier(u.Identifier) || len(u.Description) > 4000 {
 		return errors.New("invalid upstream name, identifier or description")
 	}
 	if (u.Scheme != "https" && u.Scheme != "http") || !validUpstreamHost(u.Host) || u.Port < 1 || u.Port > 65535 {

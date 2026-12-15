@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/sonaops/sonaops-openapi/internal/contract"
 	"github.com/sonaops/sonaops-openapi/internal/platform"
 )
 
@@ -44,17 +45,19 @@ func (s *service) enable(w http.ResponseWriter, r *http.Request, query, subject 
 
 type group struct {
 	ID          string `json:"id"`
+	Key         string `json:"key"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
 
 type groupInput struct {
+	Key         string `json:"key,omitempty"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
 
 func (s *service) groups(w http.ResponseWriter, r *http.Request) {
-	list[group](w, r, s, "SELECT id::text,name,description FROM management.api_groups ORDER BY name")
+	list[group](w, r, s, "SELECT id::text,key,name,description FROM management.api_groups ORDER BY name")
 }
 
 func (s *service) createGroup(w http.ResponseWriter, r *http.Request) { s.saveGroup(w, r, true) }
@@ -74,7 +77,7 @@ func (s *service) saveGroup(w http.ResponseWriter, r *http.Request, create bool)
 		return
 	}
 	name, valid := trimmed(in.Name, 120)
-	if !valid || len(in.Description) > 4000 {
+	if !valid || len(in.Description) > 4000 || (in.Key != "" && !contract.ResourceKey(in.Key)) {
 		platform.Problem(w, 400, "Invalid group name or description")
 		return
 	}
@@ -87,14 +90,22 @@ func (s *service) saveGroup(w http.ResponseWriter, r *http.Request, create bool)
 	}
 	if s.change(w, r, func(tx pgx.Tx) error {
 		if create {
-			err := tx.QueryRow(r.Context(), "INSERT INTO management.api_groups(name,description) VALUES($1,$2) RETURNING id::text",
-				out.Name, out.Description).Scan(&out.ID)
+			err := tx.QueryRow(r.Context(), `INSERT INTO management.api_groups(name,description,key)
+VALUES ($1,$2,coalesce(nullif($3,''),'group-' || md5($1))) RETURNING id::text,key`,
+				out.Name, out.Description, in.Key).Scan(&out.ID, &out.Key)
 			if err != nil {
 				return err
 			}
-		} else if err := changed(tx.Exec(r.Context(), "UPDATE management.api_groups SET name=$2,description=$3 WHERE id=$1",
-			out.ID, out.Name, out.Description)); err != nil {
-			return err
+		} else {
+			if err := tx.QueryRow(r.Context(), "SELECT key FROM management.api_groups WHERE id=$1 FOR UPDATE", out.ID).Scan(&out.Key); err != nil {
+				return err
+			}
+			if in.Key != "" && in.Key != out.Key {
+				return releaseFault{"Stable group key cannot be changed"}
+			}
+			if err := changed(tx.Exec(r.Context(), "UPDATE management.api_groups SET name=$2,description=$3 WHERE id=$1", out.ID, out.Name, out.Description)); err != nil {
+				return err
+			}
 		}
 		return audit(r.Context(), tx, action, out.ID)
 	}) {

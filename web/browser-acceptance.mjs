@@ -30,7 +30,7 @@ const operator = 'admin@sonaops.local'
 const developer = 'browser-developer@fixture.invalid'
 const password = randomBytes(24).toString('base64url')
 const browser = await chromium.launch({ channel: 'chromium' })
-const admin = await browser.newPage({ viewport: { width: 1360, height: 900 } })
+const admin = await browser.newPage({ viewport: { width: 1360, height: 900 }, acceptDownloads: true })
 const portal = await browser.newPage({ viewport: { width: 1200, height: 830 }, acceptDownloads: true })
 admin.setDefaultTimeout(10_000)
 portal.setDefaultTimeout(10_000)
@@ -281,6 +281,37 @@ try {
   await admin.getByLabel('Notes').fill('Browser acceptance release')
   await locator(admin.getByRole('dialog'), 'button', 'Publish release').click()
   await row(admin, 'Browser acceptance release')
+
+  await link(admin, 'Management applications')
+  await button(admin, 'New management application')
+  await admin.getByLabel('Name', { exact: true }).fill('Browser management application')
+  await admin.getByLabel('MCP', { exact: true }).check()
+  await admin.getByLabel('apis:read', { exact: true }).check()
+  const management = await (await submit(admin, '/manage/admin/management-clients', 'Save application', 201)).json()
+  await locator(await row(admin, management.name), 'button', 'Credentials').click()
+  const credentialPath = '/manage/admin/management-clients/' + management.id + '/credentials'
+  const managementCredential = await (await submit(admin, credentialPath, 'Issue credential', 201)).json()
+  await admin.getByLabel('Client secret', { exact: true }).waitFor()
+  assert.equal(await admin.getByLabel('Client secret', { exact: true }).inputValue(), managementCredential.client_secret)
+  await button(admin, 'Revoke')
+  await submit(admin, credentialPath + '/' + managementCredential.credential_id, 'Revoke credential', 204)
+  await admin.getByText('Revoked', { exact: true }).waitFor()
+  await locator(admin.getByRole('dialog'), 'button', 'Close').click()
+
+  await link(admin, 'API bundles')
+  await button(admin, 'Export APIs')
+  await admin.getByLabel('Bundle name').fill('browser-transfer')
+  await admin.getByRole('checkbox', { name: /Browser Echo/ }).check()
+  const bundleDownload = admin.waitForEvent('download')
+  const exported = await (await submit(admin, '/manage/admin/bundles/export', 'Download bundle')).json()
+  assert.equal((await bundleDownload).suggestedFilename(), 'browser-transfer.sonaops.json')
+  await admin.getByLabel('Bundle file').setInputFiles({
+    name: 'browser-transfer.sonaops.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(exported)),
+  })
+  const reviewed = await (await submit(admin, '/manage/admin/bundles/plan', 'Preview import', 201)).json()
+  assert.equal(reviewed.changes[0].action, 'unchanged')
+  assert.deepEqual(Object.keys(exported).sort(), ['api_version', 'apis', 'groups', 'kind', 'name'])
+  await submit(admin, '/manage/admin/change-sets/' + reviewed.id + '/publish', 'Publish changes')
 
   await link(admin, 'Developers')
   await button(admin, 'Create developer')

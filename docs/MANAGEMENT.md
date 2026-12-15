@@ -1,0 +1,57 @@
+# 管理 API、MCP 与跨环境发布
+
+## 启用管理入口
+
+在部署环境设置 `MANAGEMENT_ORIGIN` 和 `MANAGEMENT_PORT`。生产使用独立的 HTTPS 域名。宿主机反向代理将该域名转发到对应的回环端口，保留请求的原始 Host。
+
+| 地址 | 用途 |
+| --- | --- |
+| `https://management.example.com/v1/openapi.json` | 管理 API 的 OpenAPI 3.1 契约 |
+| `https://management.example.com/v1` | REST API |
+| `https://management.example.com/mcp` | MCP Streamable HTTP |
+| `https://management.example.com/oauth/management/token` | 管理应用换取访问令牌 |
+
+在内置控制台打开 **Management applications**，创建仅拥有所需 Scope 的应用，选中 REST 或 MCP，并签发凭证。Client Secret 只展示一次。用综合后台的密钥管理系统保存凭证，由后端调用 Sonaops。测试、生产和自动化任务分别使用独立的管理应用。可同时保留两套有效凭证用于轮换，禁用应用、修改授权策略或吊销凭证会立即影响现有令牌。
+
+## 服务间调用
+
+使用 OAuth 2.0 Client Credentials 和 HTTP Basic 请求管理令牌。下方变量应由服务端密钥管理系统注入。
+
+```sh
+curl --fail-with-body --silent --show-error \
+  -u "$SONAOPS_CLIENT_ID:$SONAOPS_CLIENT_SECRET" \
+  --data-urlencode grant_type=client_credentials \
+  --data-urlencode "resource=$SONAOPS_MANAGEMENT_ORIGIN/v1" \
+  --data-urlencode 'scope=apis:read' \
+  "$SONAOPS_MANAGEMENT_ORIGIN/oauth/management/token"
+```
+
+访问令牌有效期为五分钟。在管理请求的 `Authorization` 头中使用 `Bearer <access_token>`。MCP 自动化应将 `resource` 改为 `$SONAOPS_MANAGEMENT_ORIGIN/mcp`。客户端可以通过受保护资源元数据发现授权服务器。使用支持 Client Credentials 的 MCP 客户端，或由内部 Agent 运行时定期换取和注入短期令牌。
+
+如果综合后台或桌面客户端代表员工发起操作，可配置企业 OAuth 授权服务器。服务端接受资源受众为 `/v1` 或 `/mcp` 完整 URL 的 RFC 9068 JWT 访问令牌，校验签名、`auth_time`、授权客户端与 Scope。为员工客户端注册授权码与 PKCE，确保 IdP 仅向实际获得权限的员工签发对应 Scope。通过 `MANAGEMENT_IDP_ISSUER`、`MANAGEMENT_IDP_JWKS_URL`、`MANAGEMENT_IDP_CLIENT_IDS` 和 `MANAGEMENT_IDP_SCOPES` 配置此功能。使用标准 Compose 部署且企业 JWKS 位于外部网络时，通过 `-f deploy/compose.management-idp.yaml` 为 Server 启用出站连接。审计同时记录真实操作主体、客户端和请求 ID。
+
+## 用 AI 配置 API
+
+1. 在 AI 客户端建立指向测试环境 `/mcp` 的连接，授予 `groups:read`、`upstreams:read`、`apis:read`、`apis:write` 和 `apis:simulate`。导出与导入使用各自的 Scope。
+2. 提供 OpenAPI 文档或脱敏样例，告诉 AI 应公开的接口和字段。使用 `analyze_api_document` 提取候选配置，再用 `plan_api_draft` 校验完整的请求、响应、映射和错误规则。
+3. 用 `apply_api_draft` 保存草稿。更新需要提交已读的草稿 revision。用 `simulate_api` 提交夹具并检查公开响应。
+4. 使用 `test_api_live` 联调公开方法和上游方法均为 GET 的草稿。该工具需要 `apis:test`。控制台和 REST 提供其他方法的真实联调。
+
+## 导出测试版本并发布到生产
+
+在测试和生产为对应服务设置相同的上游 `identifier`。上游地址、网络限制和签名凭证分别在各环境维护。已有部署使用不同上游标识时，可在导入计划中提交 `upstream_bindings`，把源标识绑定到已发布且启用的本地上游。
+
+1. 在测试控制台 **API bundles** 选择发布版本和 API，下载 `.sonaops.json`。REST API 和 MCP 使用同一版本化契约，也接受人工或 AI 编写的结构化 JSON。
+2. 在生产上传同一个文件并预览。预览会校验配置结构、映射、上游依赖和路由冲突，并显示新增、更新、公开字段变化和已有授权的影响范围。
+3. 有 `releases:publish` 权限的调用者确认一次即可发布。确认绑定服务端保存的预览和 revision，只原子发布包内 API。目标已有 API 保留原 UUID、授权和启停状态。如果预览已过期，或目标版本和相关配置已变化，重新生成预览。
+4. 确认网关加载目标版本并执行只读冒烟验证。发布历史可用于回滚。
+
+原生配置包包含请求及响应契约、映射、成功条件、错误规则和 API 的限流与超时。分组和上游用稳定标识引用。上游网络地址、密钥、账号、运行时授权与全局平台配置由目标环境持有。普通 OpenAPI 文件仍用于接口文档和生成候选配置。
+
+## 自动化导入和发布
+
+REST 使用 `POST /v1/bundles/plan` 提交 `{"bundle": {...}}`，可选附带 `upstream_bindings`。使用响应中的 `id` 和 `revision` 调用 `POST /v1/change-sets/{id}/publish`，请求体为 `{"revision": "...", "note": "..."}`。MCP 对应 `plan_bundle_import`、`get_change_set` 和 `publish_change_set`。预览需要 `bundles:import`，确认发布需要 `releases:publish`。
+
+可移植文件使用 `api_version`、`kind`、`name`、`groups` 和 `apis`。结构定义见管理 OpenAPI 的导入请求模型。服务端从导入内容和目标状态计算校验摘要。保存的预览可重复提交。同样内容再次导入时，服务端会报告无变化并返回当前发布版本。
+
+本版本使用唯一的 PostgreSQL 空库初始化基线。使用独立的 Compose 项目和数据库部署测试与生产环境。

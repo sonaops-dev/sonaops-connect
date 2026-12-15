@@ -39,22 +39,24 @@ type account struct {
 
 type service struct {
 	*platform.Resources
-	issuer       string
-	console      client
-	portal       client
-	keys         keySource
-	policy       *platform.PolicyWatcher
-	dummy        []byte
-	controlCIDR  netip.Prefix
-	controlToken string
+	issuer           string
+	managementOrigin string
+	console          client
+	portal           client
+	keys             keySource
+	policy           *platform.PolicyWatcher
+	dummy            []byte
+	controlCIDR      netip.Prefix
+	controlToken     string
 }
 
 func New(ctx context.Context, resources *platform.Resources) http.Handler {
 	s := &service{
 		Resources: resources, issuer: platform.Origin(platform.Required("AUTH_ISSUER")).String(),
-		console: client{console, platform.Origin(platform.Required("CONSOLE_ORIGIN")).String(), "admin"},
-		portal:  client{portal, platform.Origin(platform.Required("PORTAL_ORIGIN")).String(), "developer"},
-		keys:    keySource{path: platform.Required("JWT_KEY_FILE")},
+		console:          client{console, platform.Origin(platform.Required("CONSOLE_ORIGIN")).String(), "admin"},
+		portal:           client{portal, platform.Origin(platform.Required("PORTAL_ORIGIN")).String(), "developer"},
+		managementOrigin: platform.ManagementOrigin(),
+		keys:             keySource{path: platform.Required("JWT_KEY_FILE")},
 	}
 	control, err := loadIdentityControl()
 	if err != nil {
@@ -89,11 +91,12 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 		s.Ready(w, r)
 	})
 	r.Get("/.well-known/openid-configuration", s.discovery)
-	r.Get("/.well-known/oauth-authorization-server", s.discovery)
+	r.Get("/.well-known/oauth-authorization-server", s.authorizationServer)
 	r.Get("/.well-known/jwks.json", s.jwks)
 	r.Get("/oauth/authorize", s.authorize)
 	r.Post("/oauth/authorize", s.authorize)
 	r.Post("/oauth/token", s.token)
+	r.Post("/oauth/management/token", s.managementToken)
 	r.Post("/oauth/revoke", s.revoke)
 	r.Get("/oauth/userinfo", s.userinfo)
 	r.Post("/oauth/userinfo", s.userinfo)

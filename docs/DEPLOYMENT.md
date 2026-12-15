@@ -29,8 +29,9 @@ cp .env.example .env
 | 运营后台 | `console.openapi.example.invalid` | `127.0.0.1:${CONSOLE_PORT}`，默认 `28401` | `28401` |
 | 开发者门户 | `developers.openapi.example.invalid` | `127.0.0.1:${PORTAL_PORT}`，默认 `28402` | `28402` |
 | 公开 API、OAuth 和 OIDC | `api.openapi.example.invalid` | `127.0.0.1:${API_PORT}`，默认 `28403` | `28403` |
+| 管理 API 和 MCP | `management.openapi.example.invalid` | `127.0.0.1:${MANAGEMENT_PORT}`，建议 `28404` | `28404` |
 
-项目自有端口使用 TCP `28400–28419`，生产和测试使用同一编号规则。三个端口变量只覆盖宿主机回环映射。修改映射时，正式部署要同步宿主机代理目标，本地 HTTP 预览要同步相应的 `CONSOLE_ORIGIN`、`PORTAL_ORIGIN` 或 `AUTH_ISSUER`。Edge 容器的监听端口固定。
+项目自有端口使用 TCP `28400–28419`，生产和测试使用同一编号规则。端口变量只覆盖宿主机回环映射。修改映射时，正式部署要同步宿主机代理目标，本地 HTTP 预览要同步相应的 `CONSOLE_ORIGIN`、`PORTAL_ORIGIN`、`AUTH_ISSUER` 或 `MANAGEMENT_ORIGIN`。Edge 容器的监听端口固定。
 
 上线前确认目标主机上的监听和临时端口范围。Linux 上可用 `ss -ltn` 和 `sysctl net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports` 检查。所选范围位于 IANA 的 TCP 未分配段 `28241–28588`。 [IANA 端口登记表](https://www.iana.org/assignments/service-names-port-numbers/) · [Linux 临时端口配置](https://docs.kernel.org/networking/ip-sysctl.html#ip-variables)
 

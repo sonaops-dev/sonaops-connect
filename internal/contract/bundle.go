@@ -1,0 +1,166 @@
+package contract
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+const (
+	BundleVersion  = "sonaops.io/v1"
+	BundleKind     = "ApiBundle"
+	MaxBundleBytes = 4 << 20
+	MaxBundleAPIs  = 200
+)
+
+var resourceKey = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,79}$`)
+
+func ResourceKey(key string) bool { return resourceKey.MatchString(key) }
+
+// APIDefinition contains portable route settings. Database IDs and live switches
+// belong to the target deployment.
+type APIDefinition struct {
+	Name            string       `json:"name"`
+	Description     string       `json:"description,omitempty"`
+	Method          string       `json:"method"`
+	Path            string       `json:"path"`
+	UpstreamMethod  string       `json:"upstream_method"`
+	UpstreamPath    string       `json:"upstream_path"`
+	TimeoutMS       int          `json:"timeout_ms"`
+	RatePerMinute   int          `json:"rate_per_minute"`
+	PublicRequest   RequestSpec  `json:"public_request"`
+	UpstreamRequest RequestSpec  `json:"upstream_request"`
+	Bindings        []Binding    `json:"bindings"`
+	PublicResponse  ResponseSpec `json:"public_response"`
+	Outcome         Outcome      `json:"outcome"`
+}
+
+func DefinitionOf(r Route) APIDefinition {
+	return APIDefinition{
+		Name: r.Name, Description: r.Description, Method: r.Method, Path: r.Path,
+		UpstreamMethod: r.UpstreamMethod, UpstreamPath: r.UpstreamPath,
+		TimeoutMS: r.TimeoutMS, RatePerMinute: r.RatePerMinute,
+		PublicRequest: r.PublicRequest, UpstreamRequest: r.UpstreamRequest,
+		Bindings: r.Bindings, PublicResponse: r.PublicResponse, Outcome: r.Outcome,
+	}
+}
+
+func (d APIDefinition) Route(groupID, upstreamID string) Route {
+	return Route{
+		Name: d.Name, Description: d.Description, Method: d.Method, Path: d.Path,
+		GroupID: groupID, UpstreamID: upstreamID,
+		UpstreamMethod: d.UpstreamMethod, UpstreamPath: d.UpstreamPath,
+		TimeoutMS: d.TimeoutMS, RatePerMinute: d.RatePerMinute,
+		PublicRequest: d.PublicRequest, UpstreamRequest: d.UpstreamRequest,
+		Bindings: d.Bindings, PublicResponse: d.PublicResponse, Outcome: d.Outcome,
+	}
+}
+
+type BundleAPI struct {
+	Key         string        `json:"key"`
+	GroupKey    string        `json:"group_key"`
+	UpstreamKey string        `json:"upstream_key"`
+	Definition  APIDefinition `json:"definition"`
+}
+
+type BundleGroup struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+type APIBundle struct {
+	APIVersion string        `json:"api_version"`
+	Kind       string        `json:"kind"`
+	Name       string        `json:"name"`
+	Groups     []BundleGroup `json:"groups"`
+	APIs       []BundleAPI   `json:"apis"`
+}
+
+func (b *APIBundle) UnmarshalJSON(raw []byte) error {
+	if len(raw) > MaxBundleBytes+4096 {
+		return errors.New("API bundle exceeds permitted size")
+	}
+	if _, err := parseSnapshotJSON(raw); err != nil {
+		return fmt.Errorf("invalid API bundle JSON: %w", err)
+	}
+	type bundleDocument APIBundle
+	return DecodeDocument(raw, (*bundleDocument)(b))
+}
+
+func (b APIBundle) Validate() error {
+	if b.APIVersion != BundleVersion || b.Kind != BundleKind ||
+		!ResourceKey(b.Name) || len(b.APIs) < 1 || len(b.APIs) > MaxBundleAPIs || len(b.Groups) > len(b.APIs) {
+		return errors.New("invalid API bundle header or item limits")
+	}
+	groups := make(map[string]bool, len(b.Groups))
+	groupNames := make(map[string]bool, len(b.Groups))
+	for _, group := range b.Groups {
+		if !ResourceKey(group.Key) || strings.TrimSpace(group.Name) == "" || len(group.Name) > 120 || groups[group.Key] || groupNames[group.Name] {
+			return fmt.Errorf("invalid or duplicate group key %q", group.Key)
+		}
+		groups[group.Key] = true
+		groupNames[group.Name] = true
+	}
+	apis := make(map[string]BundleAPI, len(b.APIs))
+	usedGroups := make(map[string]bool, len(b.Groups))
+	paths := make(map[[2]string]bool, len(b.APIs))
+	for _, api := range b.APIs {
+		if !ResourceKey(api.Key) || apis[api.Key].Key != "" || !groups[api.GroupKey] || !UpstreamIdentifier(api.UpstreamKey) {
+			return fmt.Errorf("invalid key or dependency for API %q", api.Key)
+		}
+		if err := Validate(api.Definition.Route("", "")); err != nil {
+			return fmt.Errorf("invalid definition for API %q: %w", api.Key, err)
+		}
+		if err := validatePortableLiterals(api.Definition); err != nil {
+			return fmt.Errorf("invalid portable configuration for API %q: %w", api.Key, err)
+		}
+		identity := [2]string{api.Definition.Method, api.Definition.Path}
+		if paths[identity] {
+			return fmt.Errorf("duplicate API path for %q", api.Key)
+		}
+		paths[identity] = true
+		usedGroups[api.GroupKey] = true
+		apis[api.Key] = api
+	}
+	if len(usedGroups) != len(groups) {
+		return errors.New("bundle includes an unused API group")
+	}
+	return nil
+}
+
+// ContentDigest sorts entries by stable identifier and preserves rule ordering.
+func (b APIBundle) ContentDigest() (string, error) {
+	b.APIs = slices.Clone(b.APIs)
+	b.Groups = slices.Clone(b.Groups)
+	slices.SortFunc(b.APIs, func(a, b BundleAPI) int { return strings.Compare(a.Key, b.Key) })
+	slices.SortFunc(b.Groups, func(a, b BundleGroup) int { return strings.Compare(a.Key, b.Key) })
+	return bundleDigest(b)
+}
+
+func bundleDigest(value any) (string, error) {
+	canonical, err := CanonicalConfigJSON(value)
+	if err != nil {
+		return "", err
+	}
+	return "sha256:" + hashSnapshotPayload(canonical), nil
+}
+
+// CanonicalConfigJSON normalizes lexical JSON differences including object
+// order and equal numeric forms when comparing stored API configurations.
+func CanonicalConfigJSON(value any) ([]byte, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > MaxBundleBytes {
+		return nil, errors.New("API configuration exceeds permitted size")
+	}
+	tree, err := parseSnapshotJSON(raw)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(tree)
+}

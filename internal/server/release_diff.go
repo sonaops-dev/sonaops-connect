@@ -131,7 +131,7 @@ func diffRoutes(current, desired []contract.Route) (releaseComparison, error) {
 
 func changedRouteFields(previous, desired contract.Route) ([]string, error) {
 	asFields := func(route contract.Route) (map[string]json.RawMessage, error) {
-		payload, err := json.Marshal(route)
+		payload, err := contract.CanonicalConfigJSON(route)
 		if err != nil {
 			return nil, err
 		}

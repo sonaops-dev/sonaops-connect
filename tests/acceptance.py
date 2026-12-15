@@ -4,6 +4,7 @@ import base64
 import hashlib
 import http.cookiejar
 import json
+import os
 import re
 import secrets
 import socket
@@ -19,6 +20,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
+from bundle_acceptance import check_bundle_source, check_bundle_target, check_bundles
+from management_acceptance import check_management
 from snapshot_acceptance import check_snapshot_integrity
 
 
@@ -27,13 +30,14 @@ settings = dict(line.split("=", 1) for line in env.read_text().splitlines())
 console = settings["CONSOLE_ORIGIN"]
 portal = settings["PORTAL_ORIGIN"]
 public = settings["AUTH_ISSUER"]
+management = settings["MANAGEMENT_ORIGIN"]
 tls_proxy = "PROXY_HTTPS_PORT" in settings
 compose_files = ["-f", "tests/compose.acceptance.yaml"]
 tls_context = None
 if tls_proxy:
     compose_files += ["-f", "tests/compose.tls.yaml"]
     tls_context = ssl.create_default_context(cafile=settings["PROXY_CERT"])
-    public_hosts = {urllib.parse.urlsplit(origin).hostname for origin in (console, portal, public)}
+    public_hosts = {urllib.parse.urlsplit(origin).hostname for origin in (console, portal, public, management)}
     open_socket = socket.create_connection
 
     def open_fixture_connection(address, *args, **kwargs):
@@ -308,9 +312,15 @@ def binding(target, kind, **values):
     return {"target": target, "source": {"kind": kind, **values}}
 
 
-def add_api(admin):
-    group = admin.post(console, "/manage/admin/groups", {"name": "Protocol", "description": ""}, 201)
-    upstream = admin.post(console, "/manage/admin/upstreams", upstream_draft(), 201)
+def add_api(admin, *, group_key=None, api_key=None, upstream_identifier=None, upstream_host="fixture"):
+    group_spec = {"name": "Protocol", "description": ""}
+    if group_key is not None:
+        group_spec["key"] = group_key
+    group = admin.post(console, "/manage/admin/groups", group_spec, 201)
+    upstream_spec = upstream_draft(upstream_host)
+    if upstream_identifier is not None:
+        upstream_spec["identifier"] = upstream_identifier
+    upstream = admin.post(console, "/manage/admin/upstreams", upstream_spec, 201)
     diagnostic = upstream_action(admin, upstream, "test", {})
     assert diagnostic["code"] == "ok", diagnostic
     install_upstream_key(admin, upstream, upstream["credential"])
@@ -380,6 +390,8 @@ def add_api(admin):
             ],
         },
     }
+    if api_key is not None:
+        spec["key"] = api_key
     api = admin.post(console, "/manage/admin/apis", spec, 201)
     release = admin.post(console, "/manage/admin/publish", {"note": "Initial protocol release"}, 200)
     return api, upstream, release, spec
@@ -462,6 +474,7 @@ def main():
     credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     second_app_credential = dev.post(portal, f"/auth/apps/{second_app['id']}/credentials", {}, 201)
     token, basic = token_for(anon, credential)
+    check_management(admin, anon, console, management, public, portal, api, spec, token)
     second_token, _ = token_for(anon, second_app_credential)
     eventually(lambda: call(anon, second_token, expected=403))
     call(anon, oidc["access_token"], expected=401)
@@ -624,6 +637,7 @@ def main():
     call(anon, token)
     print("PASS Compose restart preserves sessions, release, permissions and credentials", flush=True)
     check_restore(rolled_back["version_id"], app["id"], api["id"])
+    check_bundles(admin, console, api, spec, release, sql)
     check_admin_account_update_and_reset(admin)
 
 
@@ -784,13 +798,14 @@ def check_tls_proxy():
     assert headers["Location"] == public + "/api/unknown"
     _, headers = anon.send(public, "/.well-known/openid-configuration")
     assert headers["Strict-Transport-Security"] == "max-age=31536000"
-    api, _, _, _ = add_api(admin)
+    api, _, _, spec = add_api(admin)
     owner = provision(admin, api_ids=[api["id"]])
     activate(dev, owner)
     check_oidc()
     app = dev.post(portal, "/manage/portal/applications", app_spec("Protocol Client", api), 201)
     credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     token, _ = token_for(anon, credential)
+    check_management(admin, anon, console, management, public, portal, api, spec, token)
     response = eventually(lambda: call(anon, token, headers={
         "X-Real-IP": "192.0.2.90", "X-Forwarded-For": "192.0.2.90",
         "X-Forwarded-Proto": "http", "X-Forwarded-Host": "unknown.fixture.invalid",
@@ -839,8 +854,31 @@ FROM gateway.active a;
     print("PASS PostgreSQL backup restored into independent Compose volume", flush=True)
 
 
+def check_bundle_transfer(phase, bundle_path):
+    admin, dev, anonymous = setup()
+    fixture = {"group_key": "protocol-fixture", "api_key": "protocol-echo"}
+    if phase == "source":
+        api, upstream, release, _ = add_api(admin, **fixture, upstream_identifier="protocol-source")
+        check_bundle_source(admin, anonymous, console, management, api, upstream, release, bundle_path)
+        return
+    if phase != "target":
+        raise ValueError("unknown bundle transfer phase")
+    api, upstream, release, _ = add_api(admin, **fixture, upstream_identifier="protocol-target",
+                                       upstream_host="fixture-secondary")
+    owner = provision(admin, api_ids=[api["id"]])
+    activate(dev, owner)
+    app = dev.post(portal, "/manage/portal/applications", app_spec("Bundle transfer fixture", api), 201)
+    credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
+    token, _ = token_for(anonymous, credential)
+    check_bundle_target(admin, anonymous, console, management, api, upstream, release, bundle_path,
+                        gateway_call=lambda: call(anonymous, token, query=""), eventually=eventually, sql=sql)
+
+
 if __name__ == "__main__":
-    if tls_proxy:
+    phase = os.getenv("SONAOPS_BUNDLE_TRANSFER")
+    if phase:
+        check_bundle_transfer(phase, Path(os.environ["SONAOPS_BUNDLE_FILE"]))
+    elif tls_proxy:
         check_tls_proxy()
     else:
         main()

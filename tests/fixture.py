@@ -54,6 +54,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(204 if self.path == "/health" else 404)
         self.end_headers()
 
+    def do_GET(self):
+        path = urlsplit(self.path)
+        if path.path != "/mcp-read":
+            self.send_json(404, {"private": "not exposed"})
+            return
+        try:
+            assert self.claims()["test"] is True
+            requested = parse_qs(path.query)["requested"][0]
+        except (AssertionError, KeyError, OSError, TypeError, ValueError):
+            self.send_json(400, {"private": "not exposed"})
+            return
+        self.send_json(200, {"label": requested, "private": "private MCP live fixture"})
+
     def do_POST(self):
         path = urlsplit(self.path)
         match = re.fullmatch(r"/protocol/([A-Za-z0-9_-]+)", path.path)

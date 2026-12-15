@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -86,47 +88,79 @@ func (s *service) testAPI(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &form, 1<<20) {
 		return
 	}
-	switch form.Mode {
-	case "simulate":
-		if form.UpstreamStatus != 0 && (form.UpstreamStatus < 200 || form.UpstreamStatus > 599) {
-			platform.Problem(w, 400, "Select an upstream fixture status between 200 and 599")
-			return
-		}
-	case "live":
-		if !form.ConfirmLive || form.UpstreamStatus != 0 || len(form.UpstreamBody) != 0 {
-			platform.Problem(w, 400, "Confirm the live test and remove any simulated upstream response")
-			return
-		}
-	default:
-		platform.Problem(w, 400, "Select simulate or live test mode")
+	if form.Mode == "live" && form.ConfirmLive && !canRunLiveTest(r) {
+		platform.Problem(w, http.StatusForbidden, "Live tests require the apis:test permission")
 		return
 	}
-	ctx := r.Context()
-	rows, err := s.DB.Query(ctx, draftRows+" WHERE a.id=$1", id)
+	result, err := s.runDraftTest(r.Context(), draftTestTarget{id: id}, platform.RemoteIP(r), form)
+	var problem draftTestProblem
+	if errors.As(err, &problem) {
+		platform.Problem(w, problem.status, problem.message)
+		return
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	platform.JSON(w, 200, result)
+}
+
+type draftTestProblem struct {
+	status  int
+	message string
+}
+
+func (p draftTestProblem) Error() string { return p.message }
+
+type draftTestTarget struct {
+	id          string
+	key         string
+	liveGETOnly bool
+}
+
+func (s *service) runDraftTest(ctx context.Context, target draftTestTarget, clientIP string, form draftTestForm) (draftTestResult, error) {
+	var result draftTestResult
+	switch form.Mode {
+	case "simulate":
+		if form.UpstreamStatus != 0 && (form.UpstreamStatus < 200 || form.UpstreamStatus > 599) {
+			return result, draftTestProblem{400, "Select an upstream fixture status between 200 and 599"}
+		}
+	case "live":
+		if !form.ConfirmLive || form.UpstreamStatus != 0 || len(form.UpstreamBody) != 0 {
+			return result, draftTestProblem{400, "Confirm the live test and remove any simulated upstream response"}
+		}
+	default:
+		return result, draftTestProblem{400, "Select simulate or live test mode"}
+	}
+	filter, lookup := " WHERE a.id=$1", target.id
+	if target.key != "" {
+		filter, lookup = " WHERE a.key=$1", target.key
+	}
+	rows, err := s.DB.Query(ctx, draftRows+filter, lookup)
+	if err != nil {
+		return result, err
 	}
 	drafts, err := collectDrafts(rows)
 	if err == nil && len(drafts) != 1 {
 		err = pgx.ErrNoRows
 	}
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return result, err
 	}
 	route := drafts[0].Route
+	if form.Mode == "live" && target.liveGETOnly &&
+		(route.Method != http.MethodGet || route.UpstreamMethod != http.MethodGet) {
+		return result, draftTestProblem{http.StatusUnprocessableEntity, "MCP live tests require both the public and upstream methods to be GET"}
+	}
 	if err := validateDraft(route); err != nil {
-		platform.Problem(w, 400, err.Error())
-		return
+		return result, draftTestProblem{400, err.Error()}
 	}
 	upstream, err := loadUpstreamDraft(ctx, s.DB, route.UpstreamID, false)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return result, err
 	}
 	input := gatewayDraftTest{
-		Mode: form.Mode, Route: route, Upstream: upstream, ActorID: actor(ctx).ID, ClientIP: platform.RemoteIP(r), ConfirmLive: form.ConfirmLive,
+		Mode: form.Mode, Route: route, Upstream: upstream, ActorID: actor(ctx).ID, ClientIP: clientIP, ConfirmLive: form.ConfirmLive,
 		Input: draftTestInput{Path: form.Path, Query: form.Query, Headers: form.Headers, Body: form.Body},
 	}
 	if form.Mode == "simulate" && (form.UpstreamStatus != 0 || len(form.UpstreamBody) != 0) {
@@ -136,24 +170,32 @@ func (s *service) testAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		input.Fixture = &draftTestFixture{Status: status, Body: form.UpstreamBody}
 	}
-	if form.Mode == "live" && !s.change(w, r, func(tx pgx.Tx) error {
-		return audit(ctx, tx, "api.test.live", id)
-	}) {
-		return
+	if form.Mode == "live" {
+		if err := s.writeManagementAudit(ctx, "api.test.live", route.ID); err != nil {
+			return result, err
+		}
 	}
-	var result draftTestResult
 	status, err := s.requestWithLimit(ctx, http.MethodPost, "/internal/apis/test", &input, &result, 1<<20)
 	if err == nil && status == http.StatusTooManyRequests {
-		platform.Problem(w, status, "Gateway test capacity is busy")
-		return
+		return result, draftTestProblem{status, "Gateway test capacity is busy"}
 	}
 	if err == nil && status == http.StatusUnprocessableEntity {
-		platform.Problem(w, status, "Gateway rejected the API contract or upstream destination")
-		return
+		return result, draftTestProblem{status, "Gateway rejected the API contract or upstream destination"}
 	}
 	if err != nil || status != http.StatusOK || result.Mode != form.Mode || !platform.IsUUID(strings.TrimSpace(result.RequestID)) {
-		platform.Problem(w, 503, "Gateway draft test is unavailable")
-		return
+		return result, draftTestProblem{503, "Gateway draft test is unavailable"}
 	}
-	platform.JSON(w, 200, result)
+	return result, nil
+}
+
+func (s *service) writeManagementAudit(ctx context.Context, action, subject string) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err := audit(ctx, tx, action, subject); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

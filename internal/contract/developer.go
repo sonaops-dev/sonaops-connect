@@ -14,7 +14,8 @@ type DeveloperCreate struct {
 
 type DeveloperProvisionRequest struct {
 	DeveloperCreate
-	ActorID string `json:"actor_id"`
+	ActorID string            `json:"actor_id"`
+	Access  *ManagementAccess `json:"access,omitempty"`
 }
 
 type DeveloperProvisionResult struct {
@@ -25,8 +26,9 @@ type DeveloperProvisionResult struct {
 }
 
 type DeveloperAccountAction struct {
-	Action  string `json:"action"`
-	Enabled *bool  `json:"enabled,omitempty"`
-	Email   string `json:"email,omitempty"`
-	ActorID string `json:"actor_id"`
+	Action  string            `json:"action"`
+	Enabled *bool             `json:"enabled,omitempty"`
+	Email   string            `json:"email,omitempty"`
+	ActorID string            `json:"actor_id"`
+	Access  *ManagementAccess `json:"access,omitempty"`
 }

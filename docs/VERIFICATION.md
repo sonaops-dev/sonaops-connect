@@ -15,7 +15,7 @@ pnpm build
 
 ## 可重复运行的 Compose 验收
 
-使用独立的本地配置、端口、网络和命名卷。协议验收会演练 PostgreSQL 文件备份并向第二组独立卷恢复。浏览器验收使用安装在宿主机的 Chromium，验证 Arco Design Vue 的真实页面。TLS 验收用独立代理测试三个 HTTPS 域名、OIDC 回调、安全 Cookie 和真实客户端 IP 白名单。外置数据源验收将应用和数据分别运行在两个 Compose 项目中。
+使用独立的本地配置、端口、网络和命名卷。协议验收会演练 PostgreSQL 文件备份并向第二组独立卷恢复。浏览器验收使用安装在宿主机的 Chromium，验证 Arco Design Vue 的真实页面。TLS 验收用独立代理测试四个 HTTPS 域名、OAuth、MCP、OIDC 回调、安全 Cookie 和真实客户端 IP 白名单。配置包验收依次启动两套空库部署，在源部署导出并编辑原生 JSON，在目标部署验证预览、按范围发布、网关实际调用与回滚。外置数据源验收将应用和数据分别运行在两个 Compose 项目中。
 
 ```sh
 ./tests/minimal-deploy.sh
@@ -23,6 +23,7 @@ pnpm build
 pnpm exec playwright install chromium
 BROWSER=1 ./tests/acceptance.sh
 ./tests/tls-smoke.sh
+./tests/bundle-transfer.sh
 ./tests/external-data.sh
 ```
 
@@ -32,7 +33,7 @@ CI 定义见 `.github/workflows/verify.yml`。OpenID Foundation 一致性认证�
 
 使用独立 Compose 项目和配置目录，并确保目标端口可用。内网由 Docker 地址池分配。开始前确认 PostgreSQL 和 Redis 卷属于当前验收项目。
 
-1. 检查 Compose 只将三路 Edge 入口发布到回环地址。确认容器内 Edge `28409` 和 Go `28410` 探针正常，以及 Gateway 能通过 `auth:28410` 获取 JWKS。随后检查迁移退出码、服务健康、运营后台、开发者门户、OIDC 元数据和 JWKS，以及未匹配请求的 JSON 404。
+1. 检查 Compose 只将 Edge 入口发布到回环地址。确认容器内 Edge `28409` 和 Go `28410` 探针正常，以及 Gateway 能通过 `auth:28410` 获取 JWKS。随后检查迁移退出码、服务健康、运营后台、开发者门户、OIDC 元数据和 JWKS，以及未匹配请求的 JSON 404。
 2. 从 Auth 容器输出获取默认管理员的初始密码，通过登录页改密后进入运营后台。直接开通开发者账号并选择 API，使用初始密码从门户登录并强制改密。
 3. 从后台登记并测试使用私网和自定义端口的 HTTP/JSON 夹具。先留空 CIDR，再测试收窄范围。保存后使用一次性签发的密钥，启用后发布上游。创建分组和带字段映射的 API，发布后检查门户目录与 OpenAPI 文档。
 4. 开发者为应用勾选已分配的 API，对比两个应用的可用范围。使用 AppKey/AppSecret 换取 Bearer，检查调用成功、映射、响应字段白名单、上游收到的签名应用身份和异步调用日志。

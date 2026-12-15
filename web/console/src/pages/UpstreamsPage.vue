@@ -64,6 +64,7 @@ function openForm(row?: Upstream) {
   form.value = {
     id: row?.id ?? '',
     draft: {
+      identifier: row?.identifier,
       name: row?.name ?? '',
       address: row ? endpoint(row) : '',
       description: row?.description ?? '',
@@ -273,7 +274,7 @@ function releaseSaved() {
         @close="form = undefined"
         @submit="save"
       >
-        <UpstreamForm v-model:networks="networks" :draft="form.draft" />
+        <UpstreamForm v-model:networks="networks" :draft="form.draft" :editing="Boolean(form.id)" />
       </Modal>
       <Modal
         v-if="dialog === 'probe'"

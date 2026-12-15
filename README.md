@@ -3,6 +3,7 @@
 面向第三方开发者的 HTTP/JSON API 管理平台。运营员注册受信上游、配置 API 和发布版本。管理员开通开发者账号并直接分配 API。开发者在授权范围内配置应用、轮换应用凭证并使用在线调试台。三个 Go 服务和两个 Vue 3 + TypeScript + Vite + Arco Design Vue 应用分别构建，通过 Docker Compose 部署。应用 Edge 使用回环 HTTP 端口，正式 HTTPS 由宿主机代理管理。
 
 - [架构与公开协议](docs/ARCHITECTURE.md)
+- [管理 API、MCP 与跨环境发布](docs/MANAGEMENT.md)
 - [Docker Compose 部署与运维](docs/DEPLOYMENT.md)
 - [测试与验收](docs/VERIFICATION.md)
 
@@ -18,7 +19,7 @@
 
 ## 标准部署
 
-将 `.env.example` 复制为 `.env`，填写后台、门户和公开 API 的三个地址。在项目目录运行以下命令。启动器分配内部网络、首次生成密钥、构建镜像、执行空库迁移并等待健康检查。
+将 `.env.example` 复制为 `.env`，填写后台、门户和公开 API 的地址。按需配置管理 API 和 MCP 地址。在项目目录运行以下命令。启动器分配内部网络、首次生成密钥、构建镜像、执行空库迁移并等待健康检查。
 
 ```sh
 ./scripts/compose.sh up -d --build --wait

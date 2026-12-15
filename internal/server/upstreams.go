@@ -33,6 +33,12 @@ type upstreamReference struct {
 	Draft     bool   `json:"draft"`
 }
 
+type upstreamRegistration struct {
+	ID         string            `json:"id"`
+	Identifier string            `json:"identifier"`
+	Credential issuedUpstreamKey `json:"credential"`
+}
+
 func (s *service) upstreams(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -137,6 +143,7 @@ func (s *service) enableUpstream(w http.ResponseWriter, r *http.Request) {
 }
 
 type upstreamInput struct {
+	Identifier        string   `json:"identifier,omitempty"`
 	Name              string   `json:"name"`
 	Address           string   `json:"address"`
 	Description       string   `json:"description"`
@@ -197,14 +204,18 @@ func (s *service) saveUpstream(w http.ResponseWriter, r *http.Request, create bo
 		platform.Problem(w, 400, "Enter an HTTP or HTTPS service address with a host and optional port")
 		return
 	}
+	input.Identifier = strings.TrimSpace(input.Identifier)
 	if create {
 		in.ID = platform.UUID()
+		in.Identifier = input.Identifier
+		if in.Identifier == "" {
+			in.Identifier = "upstream-" + in.ID
+		}
+		if err := in.Validate(); err != nil {
+			platform.Problem(w, 400, err.Error())
+			return
+		}
 	} else if in.ID = entityID(w, r); in.ID == "" {
-		return
-	}
-	in.Identifier = "upstream-" + in.ID
-	if err := in.Validate(); err != nil {
-		platform.Problem(w, 400, err.Error())
 		return
 	}
 	ctx := r.Context()
@@ -222,6 +233,15 @@ func (s *service) saveUpstream(w http.ResponseWriter, r *http.Request, create bo
 			credential, err = s.stageUpstreamKey(ctx, tx, in.ID)
 			return err
 		}
+		if err := tx.QueryRow(ctx, "SELECT identifier FROM management.upstreams WHERE id=$1 FOR UPDATE", in.ID).Scan(&in.Identifier); err != nil {
+			return err
+		}
+		if input.Identifier != "" && input.Identifier != in.Identifier {
+			return releaseFault{"Upstream identifiers are immutable"}
+		}
+		if err := in.Validate(); err != nil {
+			return bundleInputError(err.Error())
+		}
 		if err := changed(tx.Exec(ctx, "UPDATE management.upstreams SET name=$2,description=$3,draft=$4 WHERE id=$1",
 			in.ID, in.Name, in.Description, in)); err != nil {
 			return err
@@ -231,11 +251,7 @@ func (s *service) saveUpstream(w http.ResponseWriter, r *http.Request, create bo
 		return
 	}
 	if create {
-		platform.JSON(w, 201, struct {
-			ID         string            `json:"id"`
-			Identifier string            `json:"identifier"`
-			Credential issuedUpstreamKey `json:"credential"`
-		}{in.ID, in.Identifier, credential})
+		platform.JSON(w, 201, upstreamRegistration{in.ID, in.Identifier, credential})
 		return
 	}
 	platform.JSON(w, 200, in)

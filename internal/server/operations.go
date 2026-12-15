@@ -52,10 +52,16 @@ func positiveFilter(value string, max, fallback int) (int, error) {
 }
 
 type event struct {
-	OccurredAt time.Time `json:"occurred_at"`
-	Actor      string    `json:"actor"`
-	Action     string    `json:"action"`
-	Subject    string    `json:"subject"`
+	OccurredAt      time.Time `json:"occurred_at"`
+	Actor           string    `json:"actor"`
+	Action          string    `json:"action"`
+	Subject         string    `json:"subject"`
+	ActorType       string    `json:"actor_type"`
+	CredentialID    *string   `json:"credential_id,omitempty"`
+	RequestID       *string   `json:"request_id,omitempty"`
+	OperatorIssuer  *string   `json:"operator_issuer,omitempty"`
+	OperatorSubject *string   `json:"operator_subject,omitempty"`
+	OAuthClientID   *string   `json:"oauth_client_id,omitempty"`
 }
 
 func (s *service) events(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +70,8 @@ func (s *service) events(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, "Invalid log filters")
 		return
 	}
-	list[event](w, r, s, `SELECT occurred_at,actor,action,subject FROM audit.events ORDER BY occurred_at DESC,id DESC LIMIT $1`, limit)
+	list[event](w, r, s, `SELECT occurred_at,actor,action,subject,actor_type,credential_id::text,request_id::text,
+operator_issuer,operator_subject,oauth_client_id FROM audit.events ORDER BY occurred_at DESC,id DESC LIMIT $1`, limit)
 }
 
 type dashboard struct {
@@ -93,7 +100,7 @@ SELECT
 	CASE WHEN $1='' THEN (SELECT version_id FROM gateway.active) ELSE NULL END
 FROM calls`, a.DeveloperID).Scan(&out.Developers, &out.Applications, &out.Calls, &out.Errors, &out.ActiveVersion)
 	if err == nil {
-		if a.Role == "admin" {
+		if a.Role != "developer" {
 			err = s.DB.QueryRow(ctx, "SELECT count(*) FROM management.apis").Scan(&out.APIs)
 		} else {
 			var routes int

@@ -36,8 +36,11 @@ type service struct {
 	policy   *platform.PolicyWatcher
 	browsers map[string]browser
 	upstreamControl
-	identityControl controlClient
-	issuer          string
+	identityControl            controlClient
+	issuer                     string
+	managementOrigin           string
+	managementVerifier         *platform.JWTVerifier
+	managementOperatorProvider *managementOperatorProvider
 }
 
 func New(ctx context.Context, resources *platform.Resources) http.Handler {
@@ -51,10 +54,13 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 			console.Host: {console.String(), "admin", "sonaops-console"},
 			portal.Host:  {portal.String(), "developer", "sonaops-portal"},
 		},
-		upstreamControl: loadUpstreamControl(),
-		identityControl: loadControlClient("AUTH_CONTROL_URL", "IDENTITY_CONTROL_TOKEN_FILE"),
-		issuer:          platform.Origin(platform.Required("AUTH_ISSUER")).String(),
+		upstreamControl:  loadUpstreamControl(),
+		identityControl:  loadControlClient("AUTH_CONTROL_URL", "IDENTITY_CONTROL_TOKEN_FILE"),
+		managementOrigin: platform.ManagementOrigin(),
+		issuer:           platform.Origin(platform.Required("AUTH_ISSUER")).String(),
 	}
+	s.managementVerifier = loadManagementVerifier(ctx, s.managementOrigin, s.identityControl.origin)
+	s.managementOperatorProvider = loadManagementOperatorProvider(ctx, s.managementOrigin)
 	go s.retain(ctx)
 	r := platform.Router()
 	r.Get("/readyz", s.Ready)
@@ -66,46 +72,8 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 		})
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(require("admin"))
-			r.Get("/overview", s.overview)
-			r.Get("/developers", s.developers)
-			r.Post("/developers", s.createDeveloper)
-			r.Get("/developers/{id}", s.developerDetails)
-			r.Put("/developers/{id}", s.updateDeveloper)
-			r.Patch("/developers/{id}", s.enableDeveloper)
-			r.Put("/developers/{id}/apis", s.setDeveloperAPIs)
-			r.Post("/developers/{id}/account", s.manageDeveloperAccount)
-			r.Get("/applications", s.applications)
-			r.Patch("/applications/{id}", s.updateApplication)
-			r.Get("/groups", s.groups)
-			r.Post("/groups", s.createGroup)
-			r.Put("/groups/{id}", s.updateGroup)
-			r.Get("/upstreams", s.upstreams)
-			r.Post("/upstreams", s.createUpstream)
-			r.Put("/upstreams/{id}", s.updateUpstream)
-			r.Patch("/upstreams/{id}", s.enableUpstream)
-			r.Post("/upstreams/{id}/test", s.testUpstream)
-			r.Post("/upstreams/{id}/publish", s.publishUpstream)
-			r.Post("/upstreams/{id}/rollback", s.rollbackUpstream)
-			r.Get("/upstreams/{id}/versions", s.upstreamVersions)
-			r.Post("/upstreams/{id}/credentials", s.createUpstreamCredential)
-			r.Post("/upstreams/{id}/credentials/{credentialID}/activate", s.activateUpstreamCredential)
-			r.Post("/upstreams/{id}/credentials/{credentialID}/discard", s.discardUpstreamCredential)
-			r.Get("/gateway-status", s.gatewayStatus)
-			r.Get("/apis", s.apis)
-			r.Post("/apis", s.createAPI)
-			r.Put("/apis/{id}", s.updateAPI)
-			r.Post("/apis/{id}/test", s.testAPI)
-			r.Patch("/apis/{id}", s.enableAPI)
-			r.Post("/import", s.importAPIs)
-			r.Post("/publish", s.publish)
-			r.Get("/publish/diff", s.publishDiff)
-			r.Get("/versions", s.versions)
-			r.Get("/versions/{id}/diff", s.versionDiff)
-			r.Post("/versions/{id}/rollback", s.rollback)
-			r.Get("/logs", s.calls)
-			r.Get("/audit", s.events)
-			r.Get("/settings", s.settings)
-			r.Patch("/settings", s.updateSettings)
+			s.mountManagementRoutes(r, false)
+			s.mountManagementClients(r)
 		})
 		r.Route("/portal", func(r chi.Router) {
 			r.Use(require("developer"))
@@ -119,6 +87,9 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 			r.Get("/logs", s.calls)
 		})
 	})
+	if s.managementOrigin != "" {
+		s.mountExternalManagement(r)
+	}
 	return r
 }
 
@@ -168,13 +139,18 @@ func require(role string) func(http.Handler) http.Handler {
 func (s *service) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var pgErr *pgconn.PgError
 	var conflict releaseFault
+	var invalid bundleInputError
 	switch {
+	case errors.As(err, &invalid):
+		platform.Problem(w, 400, invalid.Error())
 	case errors.As(err, &conflict):
 		platform.Problem(w, 409, conflict.Error())
 	case errors.Is(err, pgx.ErrNoRows):
 		platform.Problem(w, 404, "Record not found")
 	case errors.As(err, &pgErr) && pgErr.Code == "23505":
 		platform.Problem(w, 409, "Record already exists or route conflicts")
+	case errors.As(err, &pgErr) && pgErr.Code == "42501":
+		platform.Problem(w, 403, "Access denied")
 	case errors.As(err, &pgErr) && pgErr.Code == "23503":
 		platform.Problem(w, 400, "Related record not found")
 	default:
@@ -241,7 +217,12 @@ func (s *service) change(w http.ResponseWriter, r *http.Request, fn func(pgx.Tx)
 }
 
 func audit(ctx context.Context, tx pgx.Tx, action, subject string) error {
-	_, err := tx.Exec(ctx, "INSERT INTO audit.events(actor,action,subject) VALUES($1,$2,$3)", actor(ctx).ID, action, subject)
+	access := managementAccess(ctx)
+	_, err := tx.Exec(ctx, `INSERT INTO audit.events(actor,action,subject,actor_type,
+credential_id,request_id,operator_issuer,operator_subject,oauth_client_id)
+VALUES($1,$2,$3,$4,NULLIF($5,'')::uuid,NULLIF($6,'')::uuid,NULLIF($7,''),NULLIF($8,''),NULLIF($9,''))`,
+		actor(ctx).ID, action, subject, access.ActorType(), access.CredentialID, access.RequestID,
+		access.OperatorIssuer, access.OperatorSubject, access.OAuthClientID)
 	return err
 }
 
@@ -302,6 +283,10 @@ SELECT id FROM audit.calls WHERE occurred_at < now()-make_interval(days=>$1) ORD
 SELECT id FROM audit.events WHERE occurred_at < now()-make_interval(days=>$1) ORDER BY occurred_at LIMIT 100000)`,
 		policy.AuditRetentionDays); err != nil {
 		slog.Warn("audit retention deletion failed", "error", err)
+		return
+	}
+	if err := pruneBundleState(ctx, tx); err != nil {
+		slog.Warn("bundle retention deletion failed", "error", err)
 		return
 	}
 	if err := tx.Commit(ctx); err != nil {

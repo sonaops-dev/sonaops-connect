@@ -1,0 +1,223 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"reflect"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/sonaops/sonaops-openapi/internal/contract"
+	managementmcp "github.com/sonaops/sonaops-openapi/internal/mcp"
+	"github.com/sonaops/sonaops-openapi/internal/platform"
+)
+
+type openAPIOperation struct {
+	status   string
+	request  any
+	response any
+}
+
+func managementSchema[T any]() *jsonschema.Schema {
+	schema, err := managementmcp.SchemaFor[T](map[reflect.Type]*jsonschema.Schema{
+		reflect.TypeFor[time.Time](): {Type: "string", Format: "date-time"},
+		reflect.TypeFor[parameterValues](): {Type: "object", AdditionalProperties: &jsonschema.Schema{
+			AnyOf: []*jsonschema.Schema{{Type: "string"}, {Type: "array", Items: &jsonschema.Schema{Type: "string"}}},
+		}},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return schema
+}
+
+type managementCapabilities struct {
+	Scopes []string `json:"scopes"`
+}
+
+func managementShapes() map[string]openAPIOperation {
+	apiSchema := managementSchema[api]()
+	draft := managementSchema[apiDraftForm]()
+	release := managementSchema[releaseResult]()
+	releaseRequest := managementSchema[releaseInput]()
+	upstream := managementSchema[upstreamInput]()
+	enabled := managementSchema[enabledInput]()
+	policy := managementSchema[contract.RuntimePolicy]()
+	bundle := managementSchema[contract.APIBundle]()
+	plan := managementSchema[bundleImportPlan]()
+	groupSchema := managementSchema[group]()
+	groupForm := managementSchema[groupInput]()
+	return map[string]openAPIOperation{
+		"GET /overview":                    {"200", nil, managementSchema[dashboard]()},
+		"GET /developers":                  {"200", nil, managementSchema[[]developer]()},
+		"POST /developers":                 {"201", managementSchema[contract.DeveloperCreate](), managementSchema[contract.DeveloperProvisionResult]()},
+		"GET /developers/{id}":             {"200", nil, managementSchema[developerDetailsResponse]()},
+		"PUT /developers/{id}":             {"204", managementSchema[developerProfile](), nil},
+		"PATCH /developers/{id}":           {"204", enabled, nil},
+		"PUT /developers/{id}/apis":        {"204", managementSchema[developerGrantForm](), nil},
+		"POST /developers/{id}/account":    {"200", managementSchema[developerAccountForm](), managementSchema[contract.DeveloperProvisionResult]()},
+		"GET /applications":                {"200", nil, managementSchema[[]application]()},
+		"PATCH /applications/{id}":         {"200", managementSchema[applicationInput](), managementSchema[application]()},
+		"GET /groups":                      {"200", nil, managementSchema[[]group]()},
+		"POST /groups":                     {"201", groupForm, groupSchema},
+		"PUT /groups/{id}":                 {"200", groupForm, groupSchema},
+		"GET /upstreams":                   {"200", nil, managementSchema[[]upstreamView]()},
+		"POST /upstreams":                  {"201", upstream, managementSchema[upstreamRegistration]()},
+		"PUT /upstreams/{id}":              {"200", upstream, managementSchema[contract.Upstream]()},
+		"PATCH /upstreams/{id}":            {"204", enabled, nil},
+		"POST /upstreams/{id}/test":        {"200", nil, managementSchema[upstreamProbe]()},
+		"POST /upstreams/{id}/publish":     {"200", releaseRequest, release},
+		"POST /upstreams/{id}/rollback":    {"200", releaseRequest, release},
+		"GET /upstreams/{id}/versions":     {"200", nil, managementSchema[[]upstreamVersion]()},
+		"POST /upstreams/{id}/credentials": {"201", nil, managementSchema[issuedUpstreamKey]()},
+		"POST /upstreams/{id}/credentials/{credentialID}/activate": {"204", nil, nil},
+		"POST /upstreams/{id}/credentials/{credentialID}/discard":  {"204", nil, nil},
+		"GET /gateway-status":            {"200", nil, managementSchema[gatewayStatusView]()},
+		"GET /apis":                      {"200", nil, managementSchema[[]api]()},
+		"GET /apis/{id}":                 {"200", nil, apiSchema},
+		"POST /apis":                     {"201", draft, apiSchema},
+		"PUT /apis/{id}":                 {"200", draft, apiSchema},
+		"POST /apis/{id}/test":           {"200", managementSchema[draftTestForm](), managementSchema[draftTestResult]()},
+		"PATCH /apis/{id}":               {"204", enabled, nil},
+		"POST /import":                   {"200", managementSchema[importInput](), managementSchema[analyzeResponse]()},
+		"POST /publish":                  {"200", releaseRequest, release},
+		"GET /publish/diff":              {"200", nil, managementSchema[releaseComparison]()},
+		"GET /versions":                  {"200", nil, managementSchema[[]version]()},
+		"GET /versions/{id}/apis":        {"200", nil, managementSchema[[]releasedAPI]()},
+		"GET /versions/{id}/diff":        {"200", nil, managementSchema[releaseComparison]()},
+		"POST /versions/{id}/rollback":   {"200", releaseRequest, release},
+		"GET /logs":                      {"200", nil, managementSchema[[]call]()},
+		"GET /audit":                     {"200", nil, managementSchema[[]event]()},
+		"GET /settings":                  {"200", nil, policy},
+		"PATCH /settings":                {"200", policy, policy},
+		"POST /bundles/export":           {"200", managementSchema[bundleExportInput](), bundle},
+		"POST /bundles/plan":             {"201", managementSchema[bundlePlanInput](), plan},
+		"GET /change-sets":               {"200", nil, managementSchema[[]bundleImportPlan]()},
+		"GET /change-sets/{id}":          {"200", nil, plan},
+		"POST /change-sets/{id}/publish": {"200", managementSchema[bundlePublishInput](), release},
+		"GET /capabilities":              {"200", nil, managementSchema[managementCapabilities]()},
+	}
+}
+
+var managementPathParam = regexp.MustCompile(`\{([a-zA-Z]+)\}`)
+
+func (s *service) managementOpenAPI() http.HandlerFunc {
+	paths := map[string]map[string]any{}
+	schemas := map[string]*jsonschema.Schema{}
+	operations := managementShapes()
+	routes := append(s.managementRoutes(), managementRoute{method: "GET", path: "/capabilities"})
+	oauthScopes := map[string]string{}
+	for _, scope := range contract.ManagementScopes() {
+		oauthScopes[scope] = scope
+	}
+	catalog := map[string]any{
+		"openapi": "3.1.0",
+		"info":    map[string]string{"title": "Sonaops Management API", "version": "1.0.0"},
+		"servers": []map[string]string{{"url": s.managementOrigin + "/v1"}},
+		"paths":   paths,
+		"components": map[string]any{
+			"schemas": schemas,
+			"securitySchemes": map[string]any{
+				"ManagementOAuth": map[string]any{
+					"type": "oauth2",
+					"flows": map[string]any{"clientCredentials": map[string]any{
+						"tokenUrl": s.managementOrigin + "/oauth/management/token", "scopes": oauthScopes,
+					}},
+				},
+			},
+		},
+	}
+	for _, route := range routes {
+		shape, ok := operations[route.method+" "+route.path]
+		if !ok {
+			panic("Missing management OpenAPI contract for " + route.method + " " + route.path)
+		}
+		id := strings.NewReplacer("/", "_", "-", "_", "{", "", "}", "").Replace(strings.ToLower(route.method) + route.path)
+		scopes := []string{}
+		if route.scope != "" {
+			scopes = append(scopes, route.scope)
+		}
+		if route.method == http.MethodPost && route.path == "/upstreams" {
+			scopes = append(scopes, "credentials:rotate")
+		}
+		responses := map[string]any{
+			shape.status: managementResponse(http.StatusText(parseStatus(shape.status)), shape.response, schemas),
+			"400":        map[string]string{"description": "Invalid input"},
+			"401":        map[string]string{"description": "Authentication required"},
+			"403":        map[string]string{"description": "Permission denied"},
+			"404":        map[string]string{"description": "Resource missing"},
+			"409":        map[string]string{"description": "Configuration conflict"},
+			"429":        map[string]string{"description": "Rate limited"},
+			"503":        map[string]string{"description": "Service temporarily unavailable"},
+		}
+		if route.path == "/developers/{id}/account" {
+			responses["204"] = map[string]string{"description": "Account updated"}
+		}
+		operation := map[string]any{
+			"operationId": id, "responses": responses,
+			"security": []map[string][]string{{"ManagementOAuth": scopes}},
+		}
+		if shape.request != nil {
+			operation["requestBody"] = map[string]any{"required": true, "content": managementContent(shape.request, schemas)}
+		}
+		if parameters := managementParameters(route.path); len(parameters) > 0 {
+			operation["parameters"] = parameters
+		}
+		if paths[route.path] == nil {
+			paths[route.path] = map[string]any{}
+		}
+		paths[route.path][strings.ToLower(route.method)] = operation
+	}
+	payload, err := json.Marshal(catalog)
+	if err != nil {
+		panic(err)
+	}
+	payload = []byte(strings.ReplaceAll(string(payload), "#/$defs/", "#/components/schemas/"))
+	return func(w http.ResponseWriter, _ *http.Request) {
+		platform.JSON(w, http.StatusOK, json.RawMessage(payload))
+	}
+}
+
+func parseStatus(status string) int {
+	return int(status[0]-'0')*100 + int(status[1]-'0')*10 + int(status[2]-'0')
+}
+
+func managementResponse(description string, schema any, components map[string]*jsonschema.Schema) map[string]any {
+	out := map[string]any{"description": description}
+	if schema != nil {
+		out["content"] = managementContent(schema, components)
+	}
+	return out
+}
+
+func managementContent(value any, components map[string]*jsonschema.Schema) map[string]any {
+	schema := *value.(*jsonschema.Schema)
+	for name, item := range schema.Defs {
+		components[name] = item
+	}
+	schema.Defs = nil
+	return map[string]any{"application/json": map[string]any{"schema": schema}}
+}
+
+func managementParameters(path string) []map[string]any {
+	var parameters []map[string]any
+	for _, match := range managementPathParam.FindAllStringSubmatch(path, -1) {
+		schema := map[string]string{"type": "string", "format": "uuid"}
+		if strings.HasPrefix(path, "/versions/") {
+			schema = map[string]string{"type": "integer", "format": "int64"}
+		}
+		parameters = append(parameters, map[string]any{"name": match[1], "in": "path", "required": true, "schema": schema})
+	}
+	if path == "/audit" || path == "/logs" {
+		parameters = append(parameters, map[string]any{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "maximum": 200}})
+	}
+	if path == "/logs" {
+		for _, filter := range []string{"application_id", "api_id"} {
+			parameters = append(parameters, map[string]any{"name": filter, "in": "query", "schema": map[string]string{"type": "string", "format": "uuid"}})
+		}
+		parameters = append(parameters, map[string]any{"name": "status", "in": "query", "schema": map[string]string{"type": "integer"}})
+	}
+	return parameters
+}

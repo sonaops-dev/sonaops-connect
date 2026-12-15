@@ -48,7 +48,7 @@ from pathlib import Path
 
 directory = Path(sys.argv[1])
 tls = sys.argv[2] == "1"
-sockets = [socket.socket() for _ in range(5 if tls else 3)]
+sockets = [socket.socket() for _ in range(6 if tls else 4)]
 for sock in sockets:
     sock.bind(("127.0.0.1", 0))
 ports = [sock.getsockname()[1] for sock in sockets]
@@ -58,16 +58,19 @@ settings = {
     "CONSOLE_ORIGIN": f"http://127.0.0.1:{ports[0]}",
     "PORTAL_ORIGIN": f"http://127.0.0.1:{ports[1]}",
     "AUTH_ISSUER": f"http://127.0.0.1:{ports[2]}",
+    "MANAGEMENT_ORIGIN": f"http://127.0.0.1:{ports[3]}",
     "CONSOLE_PORT": ports[0],
     "PORTAL_PORT": ports[1],
     "API_PORT": ports[2],
+    "MANAGEMENT_PORT": ports[3],
     "FIXTURE_SUBNET": f"{net}.16/28",
     "FIXTURE_IP": fixture_ip,
     "FIXTURE_SECONDARY_IP": f"{net}.27",
     "FIXTURE_KEYS_DIR": (directory / "fixture-keys").resolve(),
 }
 if tls:
-    hosts = ["console.sonaops.fixture.invalid", "developers.sonaops.fixture.invalid", "api.sonaops.fixture.invalid"]
+    hosts = ["console.sonaops.fixture.invalid", "developers.sonaops.fixture.invalid",
+             "api.sonaops.fixture.invalid", "management.sonaops.fixture.invalid"]
     names = " ".join(hosts)
     san = ",".join("DNS:" + hostname for hostname in hosts)
     (directory / "cert.conf").write_text(
@@ -93,13 +96,14 @@ if tls:
             f"  location / {{ proxy_pass http://edge:{port}; proxy_set_header Host $http_host;\n"
             '    proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Real-IP $remote_addr;\n'
             '    proxy_set_header X-Forwarded-For ""; proxy_set_header Forwarded ""; }\n}\n'
-            for hostname, port in zip(hosts, (28401, 28402, 28403), strict=True)
+            for hostname, port in zip(hosts, (28401, 28402, 28403, 28404), strict=True)
         )
     )
     settings.update({
         "CONSOLE_ORIGIN": "https://" + hosts[0], "PORTAL_ORIGIN": "https://" + hosts[1],
-        "AUTH_ISSUER": "https://" + hosts[2], "PROXY_SUBNET": f"{net}.32/28",
-        "EDGE_TRUSTED_PROXY": f"{net}.42", "PROXY_HTTP_PORT": ports[3], "PROXY_HTTPS_PORT": ports[4],
+        "AUTH_ISSUER": "https://" + hosts[2], "MANAGEMENT_ORIGIN": "https://" + hosts[3],
+        "PROXY_SUBNET": f"{net}.32/28",
+        "EDGE_TRUSTED_PROXY": f"{net}.42", "PROXY_HTTP_PORT": ports[4], "PROXY_HTTPS_PORT": ports[5],
         "PROXY_CONFIG": config.resolve(), "PROXY_CERT": cert.resolve(), "PROXY_KEY": key.resolve(),
     })
 (directory / "settings.env").write_text("".join(f"{k}={v}\n" for k, v in settings.items()))
@@ -119,12 +123,12 @@ edge_ports = {
 }
 assert edge_ports == {
     ("127.0.0.1", settings[name], target, "tcp")
-    for name, target in (("CONSOLE_PORT", 28401), ("PORTAL_PORT", 28402), ("API_PORT", 28403))
+    for name, target in (("CONSOLE_PORT", 28401), ("PORTAL_PORT", 28402), ("API_PORT", 28403), ("MANAGEMENT_PORT", 28404))
 }
 for name, service in services.items():
     if name not in {"edge", "tls_proxy"}:
         assert not service.get("ports"), name
-print("PASS three loopback Edge mappings and private service ports", flush=True)
+print("PASS four loopback Edge mappings and private service ports", flush=True)
 ' "$test_dir/settings.env"
 compose up -d --build --wait edge
 compose exec -T edge nginx -t

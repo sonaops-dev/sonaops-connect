@@ -14,12 +14,16 @@ type ApplicationClaims struct {
 }
 
 type JWK struct {
-	KeyID string `json:"kid"`
-	Kty   string `json:"kty"`
-	Use   string `json:"use"`
-	Alg   string `json:"alg"`
-	Curve string `json:"crv"`
-	X     string `json:"x"`
+	KeyID  string   `json:"kid"`
+	Kty    string   `json:"kty"`
+	Use    string   `json:"use"`
+	Alg    string   `json:"alg"`
+	Curve  string   `json:"crv"`
+	X      string   `json:"x,omitempty"`
+	Y      string   `json:"y,omitempty"`
+	N      string   `json:"n,omitempty"`
+	E      string   `json:"e,omitempty"`
+	KeyOps []string `json:"key_ops,omitempty"`
 }
 
 type JWKS struct {

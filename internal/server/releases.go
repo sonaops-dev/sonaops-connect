@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,24 +22,37 @@ import (
 
 type api struct {
 	contract.Route
-	Enabled   bool `json:"enabled"`
-	Published bool `json:"published"`
+	Key       string `json:"key"`
+	GroupKey  string `json:"group_key"`
+	Revision  string `json:"revision"`
+	Enabled   bool   `json:"enabled"`
+	Published bool   `json:"published"`
 }
 
-const draftRows = `SELECT a.id::text,a.draft,g.name,a.enabled
+const draftRows = `SELECT a.id::text,a.draft,g.name,a.enabled,a.key,g.key
 FROM management.apis a JOIN management.api_groups g ON g.id=a.group_id
 JOIN management.upstreams u ON u.id=a.upstream_id`
+
+type apiDraftForm struct {
+	contract.Route
+	Key      string `json:"key,omitempty"`
+	Revision string `json:"revision,omitempty"`
+}
 
 func collectDrafts(rows pgx.Rows) ([]api, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (api, error) {
 		var item api
 		var id, groupName string
 		var draft []byte
-		if err := row.Scan(&id, &draft, &groupName, &item.Enabled); err != nil {
+		if err := row.Scan(&id, &draft, &groupName, &item.Enabled, &item.Key, &item.GroupKey); err != nil {
 			return item, err
 		}
-		err := json.Unmarshal(draft, &item.Route)
+		if err := json.Unmarshal(draft, &item.Route); err != nil {
+			return item, err
+		}
 		item.ID, item.Group = id, groupName
+		var err error
+		item.Revision, err = draftRevision(item.Route)
 		return item, err
 	})
 }
@@ -84,29 +99,16 @@ func (s *service) saveAPI(w http.ResponseWriter, r *http.Request, create bool) {
 			return
 		}
 	}
-	var route contract.Route
-	if !decode(w, r, &route) {
+	var in apiDraftForm
+	if !decode(w, r, &in) {
 		return
 	}
-	route.Name = strings.TrimSpace(route.Name)
-	if err := validateDraft(route); err != nil {
-		platform.Problem(w, 400, err.Error())
-		return
-	}
-	action := "api.updated"
-	status := 200
+	out, err := s.persistAPIDraft(r.Context(), in.Route, id, in.Key, in.Revision)
+	status := http.StatusOK
 	if create {
-		action = "api.created"
-		status = 201
+		status = http.StatusCreated
 	}
-	if s.change(w, r, func(tx pgx.Tx) error {
-		if err := saveDraft(r.Context(), tx, &route, id); err != nil {
-			return err
-		}
-		return audit(r.Context(), tx, action, route.ID)
-	}) {
-		platform.JSON(w, status, route)
-	}
+	s.writeBundleResult(w, r, out, status, err)
 }
 
 func validateDraft(route contract.Route) error {
@@ -116,19 +118,82 @@ func validateDraft(route contract.Route) error {
 	return contract.Validate(route)
 }
 
-func saveDraft(ctx context.Context, tx pgx.Tx, route *contract.Route, id string) error {
-	route.ID, route.Group = "", ""
-	draft, err := json.Marshal(route)
+func draftRevision(route contract.Route) (string, error) {
+	data, err := contract.CanonicalConfigJSON(storageRoute(route))
 	if err != nil {
-		return err
+		return "", err
 	}
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id, key, expectedRevision string) (api, error) {
+	var out api
+	route.Name = strings.TrimSpace(route.Name)
+	if key != "" && !contract.ResourceKey(key) {
+		return out, bundleInputError("Invalid stable API key")
+	}
+	if err := validateDraft(route); err != nil {
+		return out, bundleInputError(err.Error())
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	out.Route, out.Key = storageRoute(route), key
+	draft, err := json.Marshal(out.Route)
+	if err != nil {
+		return out, err
+	}
+	action := "api.created"
 	if id == "" {
-		return tx.QueryRow(ctx, `INSERT INTO management.apis(group_id,upstream_id,name,method,path,draft)
-VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text`, route.GroupID, route.UpstreamID, route.Name, route.Method, route.Path, draft).Scan(&route.ID)
+		out.Enabled = true
+		err = tx.QueryRow(ctx, `INSERT INTO management.apis(group_id,upstream_id,name,method,path,draft,key)
+VALUES ($1,$2,$3,$4,$5,$6,coalesce(nullif($7,''),'api-' || md5($4 || ' ' || $5))) RETURNING id::text,key`,
+			route.GroupID, route.UpstreamID, route.Name, route.Method, route.Path, draft, key).Scan(&out.ID, &out.Key)
+	} else {
+		action = "api.updated"
+		var currentDraft []byte
+		err = tx.QueryRow(ctx, "SELECT key,draft,enabled FROM management.apis WHERE id=$1 FOR UPDATE", id).
+			Scan(&out.Key, &currentDraft, &out.Enabled)
+		if err != nil {
+			return out, err
+		}
+		if key != "" && key != out.Key {
+			return out, releaseFault{"Stable API key cannot be changed"}
+		}
+		if expectedRevision != "" {
+			var current contract.Route
+			if err := json.Unmarshal(currentDraft, &current); err != nil {
+				return out, err
+			}
+			currentRevision, err := draftRevision(current)
+			if err != nil {
+				return out, err
+			}
+			if currentRevision != expectedRevision {
+				return out, releaseFault{"API draft changed; review the current draft again"}
+			}
+		}
+		err = changed(tx.Exec(ctx, `UPDATE management.apis SET group_id=$2,upstream_id=$3,name=$4,method=$5,path=$6,draft=$7 WHERE id=$1`,
+			id, route.GroupID, route.UpstreamID, route.Name, route.Method, route.Path, draft))
+		out.ID = id
 	}
-	route.ID = id
-	return changed(tx.Exec(ctx, `UPDATE management.apis SET group_id=$2,upstream_id=$3,name=$4,method=$5,path=$6,draft=$7 WHERE id=$1`,
-		id, route.GroupID, route.UpstreamID, route.Name, route.Method, route.Path, draft))
+	if err != nil {
+		return out, err
+	}
+	if err := tx.QueryRow(ctx, "SELECT name,key FROM management.api_groups WHERE id=$1", route.GroupID).Scan(&out.Group, &out.GroupKey); err != nil {
+		return out, err
+	}
+	out.Revision, err = draftRevision(out.Route)
+	if err != nil {
+		return out, err
+	}
+	if err := audit(ctx, tx, action, out.ID); err != nil {
+		return out, err
+	}
+	return out, tx.Commit(ctx)
 }
 
 func (s *service) activeRoutes(ctx context.Context) ([]contract.Route, error) {

@@ -57,7 +57,7 @@ function open(row?: APIRoute) {
     route.value = newRoute()
     return
   }
-  const { id: _id, enabled: _enabled, published: _published, group: _group, ...spec } = row
+  const { id: _id, enabled: _enabled, published: _published, group: _group, group_key: _groupKey, ...spec } = row
   route.value = {
     ...newRoute(),
     ...JSON.parse(JSON.stringify(spec)),
@@ -101,6 +101,9 @@ function save() {
       <ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
     </section>
     <form class="dialog-form" @submit.prevent="save">
+      <section class="panel padded">
+        <label>Stable API key<input v-model="route.key" :readonly="Boolean(routeID)" maxlength="80" placeholder="orders.get-detail" /></label>
+      </section>
       <RouteForm
         :route="route"
         :groups="data.groups"

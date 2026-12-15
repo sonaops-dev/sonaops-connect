@@ -1,0 +1,5 @@
+services:
+  server:
+    networks:
+      egress:
+        gw_priority: 1

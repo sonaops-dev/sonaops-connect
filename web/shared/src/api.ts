@@ -142,6 +142,9 @@ export interface PublicAPI extends APIIdentity {
 }
 
 export interface APIRoute extends APIIdentity {
+  key?: string
+  revision?: string
+  group_key?: string
   upstream_id: string
   upstream_method: string
   upstream_path: string

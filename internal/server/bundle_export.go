@@ -1,0 +1,125 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/sonaops/sonaops-openapi/internal/contract"
+)
+
+type bundleInputError string
+
+func (e bundleInputError) Error() string { return string(e) }
+
+type bundleExportInput struct {
+	Name      string   `json:"name"`
+	VersionID int64    `json:"version_id,omitempty"`
+	APIKeys   []string `json:"api_keys"`
+}
+
+func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contract.APIBundle, error) {
+	bundle := contract.APIBundle{APIVersion: contract.BundleVersion, Kind: contract.BundleKind, Name: in.Name}
+	if !contract.ResourceKey(in.Name) || in.VersionID < 0 || len(in.APIKeys) < 1 || len(in.APIKeys) > contract.MaxBundleAPIs {
+		return bundle, bundleInputError("Select a bundle name and between 1 and 200 API keys")
+	}
+	selected := make(map[string]bool, len(in.APIKeys))
+	for _, key := range in.APIKeys {
+		if !contract.ResourceKey(key) || selected[key] {
+			return bundle, bundleInputError("Invalid or duplicate API key")
+		}
+		selected[key] = true
+	}
+
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return bundle, err
+	}
+	defer tx.Rollback(ctx)
+	if in.VersionID == 0 {
+		if err := tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active").Scan(&in.VersionID); err != nil {
+			return bundle, err
+		}
+		if in.VersionID == 0 {
+			return bundle, bundleInputError("Publish the selected APIs before exporting")
+		}
+	}
+	snapshot, err := loadRelease(ctx, tx, in.VersionID)
+	if err != nil {
+		return bundle, err
+	}
+	rows, err := tx.Query(ctx, "SELECT id::text,key FROM management.apis WHERE key=ANY($1)", in.APIKeys)
+	if err != nil {
+		return bundle, err
+	}
+	apiKeys, err := collectResourceKeys(rows)
+	if err != nil {
+		return bundle, err
+	}
+	var groupIDs []string
+	for _, route := range snapshot.Routes {
+		if apiKeys[route.ID] != "" {
+			groupIDs = append(groupIDs, route.GroupID)
+		}
+	}
+	rows, err = tx.Query(ctx, "SELECT id::text,key FROM management.api_groups WHERE id::text=ANY($1)", groupIDs)
+	if err != nil {
+		return bundle, err
+	}
+	groupKeys, err := collectResourceKeys(rows)
+	if err != nil {
+		return bundle, err
+	}
+	groups := make(map[string]contract.BundleGroup)
+	upstreams := make(map[string]contract.Upstream, len(snapshot.Upstreams))
+	for _, upstream := range snapshot.Upstreams {
+		upstreams[upstream.ID] = upstream
+	}
+	for _, route := range snapshot.Routes {
+		apiKey := apiKeys[route.ID]
+		if apiKey == "" {
+			continue
+		}
+		groupKey := groupKeys[route.GroupID]
+		upstream := upstreams[route.UpstreamID]
+		item := contract.BundleAPI{Key: apiKey, GroupKey: groupKey, UpstreamKey: upstream.Identifier, Definition: contract.DefinitionOf(route)}
+		bundle.APIs = append(bundle.APIs, item)
+		groups[groupKey] = contract.BundleGroup{Key: groupKey, Name: route.Group}
+		delete(selected, apiKey)
+	}
+	if len(selected) != 0 {
+		var missing []string
+		for key := range selected {
+			missing = append(missing, key)
+		}
+		slices.Sort(missing)
+		return bundle, bundleInputError(fmt.Sprintf("APIs absent from selected release: %s", strings.Join(missing, ", ")))
+	}
+	for _, group := range groups {
+		bundle.Groups = append(bundle.Groups, group)
+	}
+	slices.SortFunc(bundle.APIs, func(a, b contract.BundleAPI) int { return strings.Compare(a.Key, b.Key) })
+	slices.SortFunc(bundle.Groups, func(a, b contract.BundleGroup) int { return strings.Compare(a.Key, b.Key) })
+	if err := bundle.Validate(); err != nil {
+		return bundle, bundleInputError(err.Error())
+	}
+	if _, err := bundle.ContentDigest(); err != nil {
+		return bundle, bundleInputError(err.Error())
+	}
+	return bundle, tx.Commit(ctx)
+}
+
+func collectResourceKeys(rows pgx.Rows) (map[string]string, error) {
+	defer rows.Close()
+	keys := make(map[string]string)
+	for rows.Next() {
+		var id, key string
+		if err := rows.Scan(&id, &key); err != nil {
+			return nil, err
+		}
+		keys[id] = key
+	}
+	return keys, rows.Err()
+}
