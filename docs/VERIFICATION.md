@@ -31,7 +31,7 @@ CI 定义见 `.github/workflows/verify.yml`。OpenID Foundation 一致性认证�
 
 使用独立 Compose 项目和独立配置目录，确保目标端口和内网子网均未被占用。开始前确认 PostgreSQL 和 Redis 卷属于当前验收项目。
 
-1. 从空卷启动全栈，检查迁移退出码、服务健康、运营后台、开发者门户、OIDC 元数据和 JWKS，以及未匹配请求的 JSON 404。
+1. 检查 Compose 只将三路 Edge 入口发布到回环地址。确认容器内 Edge `28409` 和 Go `28410` 探针正常，以及 Gateway 能通过 `auth:28410` 获取 JWKS。随后检查迁移退出码、服务健康、运营后台、开发者门户、OIDC 元数据和 JWKS，以及未匹配请求的 JSON 404。
 2. 初始化管理员，通过登录页登录。创建开发者并使用一次性邀请完成账号设立，通过门户创建应用。
 3. 登记通用 HTTP/JSON 夹具，创建分组和带字段映射的 API，发布后检查门户目录与 OpenAPI 文档。
 4. 开发者用应用申请目标 API。运营后台批准。使用 AppKey/AppSecret 换取 Bearer，检查调用成功、映射、响应字段白名单、上游收到的签名应用身份和异步调用日志。

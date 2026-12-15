@@ -27,14 +27,16 @@
 
 | 入口 | 地址 |
 | --- | --- |
-| 运营后台 | <http://127.0.0.1:42185> |
-| 开发者门户 | <http://127.0.0.1:42186> |
-| API 与认证 | <http://127.0.0.1:9201> |
+| 运营后台 | <http://127.0.0.1:28401> |
+| 开发者门户 | <http://127.0.0.1:28402> |
+| API 与认证 | <http://127.0.0.1:28403> |
 
 在运营后台选择「创建首个管理员」，使用你选择的邮箱和至少 14 字节的密码。初始化令牌保存在项目内受权限保护的 `.local/preview-config/secrets/bootstrap_token` 文件中。初始化后通过同一入口登录。初始数据库只含迁移和平台设置，可以从后台创建开发者邀请和配置 API。
 
+已有预览可按[端口迁移步骤](docs/DEPLOYMENT.md#升级回滚与恢复)更新 origin，继续使用原有卷和凭证。
+
 ```sh
-curl -i http://127.0.0.1:9201/openapi/unknown
+curl -i http://127.0.0.1:28403/openapi/unknown
 ./scripts/preview.sh stop
 ./scripts/preview.sh start
 ```

@@ -19,17 +19,21 @@ cp .env.example .env
 
 由宿主机反向代理或负载均衡器管理证书、续期、80/443、HTTP 升级到 HTTPS 及 HSTS。项目 Edge 用 HTTP 接收同机代理的请求，只在 `127.0.0.1` 发布三个可配置端口。
 
-| 对外入口 | 传给 Edge 的 Host | 宿主机代理的 HTTP 上游 |
-| --- | --- | --- |
-| 运营后台 | `console.openapi.example.invalid` | `127.0.0.1:${CONSOLE_PORT}`，默认 42185 |
-| 开发者门户 | `developers.openapi.example.invalid` | `127.0.0.1:${PORTAL_PORT}`，默认 42186 |
-| 公开 API、OAuth 和 OIDC | `api.openapi.example.invalid` | `127.0.0.1:${API_PORT}`，默认 9201 |
+| 对外入口 | 传给 Edge 的 Host | 宿主机代理的 HTTP 上游 | Edge 容器端口 |
+| --- | --- | --- | --- |
+| 运营后台 | `console.openapi.example.invalid` | `127.0.0.1:${CONSOLE_PORT}`，默认 `28401` | `28401` |
+| 开发者门户 | `developers.openapi.example.invalid` | `127.0.0.1:${PORTAL_PORT}`，默认 `28402` | `28402` |
+| 公开 API、OAuth 和 OIDC | `api.openapi.example.invalid` | `127.0.0.1:${API_PORT}`，默认 `28403` | `28403` |
+
+项目自有端口使用 TCP `28400–28419`，生产和测试使用同一编号规则。三个端口变量只覆盖宿主机回环映射。修改映射时，正式部署要同步宿主机代理目标，本地 HTTP 预览要同步相应的 `CONSOLE_ORIGIN`、`PORTAL_ORIGIN` 或 `AUTH_ISSUER`。Edge 容器的监听端口固定。
+
+上线前确认目标主机上的监听和临时端口范围。Linux 上可用 `ss -ltn` 和 `sysctl net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports` 检查。所选范围位于 IANA 的 TCP 未分配段 `28241–28588`。 [IANA 端口登记表](https://www.iana.org/assignments/service-names-port-numbers/) · [Linux 临时端口配置](https://docs.kernel.org/networking/ip-sysctl.html#ip-variables)
 
 每个域名应转发到所属端口，保留请求的公开 Host、路径和查询串。Edge 对端口与 Host 不匹配的请求返回 421。在宿主机 TLS 虚拟主机中，把下列上游和首部设置应用到对应入口。此处以公开 API 为例。
 
 ```nginx
 location / {
-    proxy_pass http://127.0.0.1:9201;
+    proxy_pass http://127.0.0.1:28403;
     proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-Proto https;
@@ -41,7 +45,7 @@ location / {
 
 若有更外层的受管负载均衡器，先在宿主机代理限定其可信地址并解析真实连接来源，再重新设置 `X-Real-IP`。项目只从 `EDGE_TRUSTED_PROXY` 指定的一个 TCP 对端接受该头。填写 Edge 容器实际看到的代理源地址。经 Docker NAT 时应先确认映射后的精确地址，避免将能直连 Edge 的共享桥接节点当成可信代理。将宿主机回环端口的访问范围限定在同机受信进程。未配置可信代理时，Edge 使用 TCP 对端的 IP。Edge 按固定配置重建转发协议，覆盖外部请求 ID，并清除其他转发头。Go 服务仅信任 `PROXY_IP` 对应的 Edge。启用 IP 白名单前，通过真实客户端完成一次允许和一次拒绝测试。
 
-浏览器依然使用公开 HTTPS origin、Issuer 和安全 Cookie。Go 9201、Edge 8090、服务间 PostgreSQL 5432 和 Redis 6379 只用于各自内部网络。容器内数据库和上游连接各自按目标服务的 TLS 配置运行。真实地址处理参考 [NGINX Real IP 模块](https://nginx.org/en/docs/http/ngx_http_realip_module.html)。
+浏览器使用公开 HTTPS origin、Issuer 和安全 Cookie。三个 Go 容器在 Compose 网络内使用 `server:28410`、`auth:28410` 和 `gateway:28410`。Edge 探针为容器内 `127.0.0.1:28409/edge-ready`，Go 探针为各容器内 `127.0.0.1:28410/readyz`。内置 PostgreSQL 和 Redis 分别在私网使用 `5432` 和 `6379`，外置端口由连接 URI 指定。容器内数据库和上游连接各自按目标服务的 TLS 配置运行。真实地址处理参考 [NGINX Real IP 模块](https://nginx.org/en/docs/http/ngx_http_realip_module.html)。
 
 上游为空时保留 `gateway/targets.json` 的 `{}` 和空的 `UPSTREAM_NAMES`。接入时由部署人员更新这两处配置，再重建网关和管理服务容器。在网关文件中为每个上游填入固定的 HTTPS origin、独立的 base64url 无填充随机密钥及目标 CIDR。上游须验证网关签名、受众、有效期和应用身份，并在该身份下执行自身数据权限。实际配置不得包含通配目标。网关在 `egress` 网络出站，主机防火墙只开放批准的上游地址，证书由系统信任根校验。
 
@@ -73,7 +77,7 @@ curl -fsS https://api.openapi.example.invalid/.well-known/jwks.json
 ```sh
 docker compose -p sonaops-openapi ps -a
 docker compose -p sonaops-openapi logs --tail=100 postgres migrate auth server gateway edge
-docker compose -p sonaops-openapi exec gateway wget -qO- http://127.0.0.1:9201/metrics
+docker compose -p sonaops-openapi exec gateway wget -qO- http://127.0.0.1:28410/metrics
 docker compose -p sonaops-openapi stop
 docker compose -p sonaops-openapi start
 ```
@@ -81,6 +85,8 @@ docker compose -p sonaops-openapi start
 通过 `docker compose -p sonaops-openapi exec edge nginx -t` 校验实际加载的 Edge 配置。用响应 `X-Request-ID` 关联 Edge 访问行、网关调用审计和上游日志。Edge 自身返回的 404、413、502、504 使用统一 JSON 信封。迁移失败时先查 PostgreSQL 日志、角色权限及 Goose 版本表。网关快照拒绝时查看网关日志中的版本代数并核对上游配置，修正后重新发布。401 检查令牌有效期、签发者、凭证状态和时钟，403 检查权限和 IP 白名单，429 检查流量策略，502 或 504 检查上游、映射和超时设置。日常停止和重启保留命名卷。备份、恢复和升级使用同一固定的项目名及配置目录。
 
 ## 升级、回滚与恢复
+
+从宿主机端口 `42185/42186/9201` 迁移时，在同一次部署更新 Edge 和全部 Go 容器，并将正式代理的 HTTP 目标改为 `28401/28402/28403`。正式域名、Issuer 和回调地址保持原值。本地预览修改 `.local/preview.env` 中的三个 origin 和已有的端口覆盖，再用原项目运行 `./scripts/preview.sh up -d --build --wait`。保留原有卷和配置目录。浏览器需重新登录，应用使用原凭证向新的本地 Issuer 换取令牌。
 
 从旧版项目内终止 TLS 的部署升级时，先准备宿主机代理的证书与三个域名路由，再在维护窗口将 80/443 从旧 Edge 移交给宿主机代理。移除旧的 `TLS_DIR` 与 `PUBLIC_BIND` 配置。预览与正式部署均使用 `compose.yaml` 的 HTTP 入口配置。
 

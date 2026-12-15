@@ -66,6 +66,20 @@ func Origin(s string) *url.URL {
 	return u
 }
 
+// BrowserCookieName scopes loopback cookies to their origin port because browsers
+// share cookies across all ports on the same host.
+func BrowserCookieName(origin, name string) string {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "http" {
+		return "__Host-" + name
+	}
+	port := u.Port()
+	if port == "" {
+		port = "80"
+	}
+	return name + "_" + port
+}
+
 func JSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)

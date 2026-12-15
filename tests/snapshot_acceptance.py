@@ -11,7 +11,7 @@ FAILURES = "sonaops_gateway_release_load_failures_total"
 
 def _release_metrics(compose):
     result = compose(
-        "exec", "-T", "gateway", "wget", "-qO-", "http://127.0.0.1:9201/metrics",
+        "exec", "-T", "gateway", "wget", "-qO-", "http://127.0.0.1:28410/metrics",
         capture=True,
     )
     keys = {VERSION, GENERATION, SCHEMA, FAILURES}

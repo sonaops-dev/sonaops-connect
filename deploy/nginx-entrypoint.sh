@@ -26,9 +26,9 @@ fi
 
 {
   printf 'map "$server_port:$http_host" $ingress_scheme {\n    default "";\n'
-  printf '    "8081:%s" %s;\n' "$console_host" "${CONSOLE_ORIGIN%%://*}"
-  printf '    "8082:%s" %s;\n' "$portal_host" "${PORTAL_ORIGIN%%://*}"
-  printf '    "8083:%s" %s;\n}\n' "$api_host" "${AUTH_ISSUER%%://*}"
+  printf '    "28401:%s" %s;\n' "$console_host" "${CONSOLE_ORIGIN%%://*}"
+  printf '    "28402:%s" %s;\n' "$portal_host" "${PORTAL_ORIGIN%%://*}"
+  printf '    "28403:%s" %s;\n}\n' "$api_host" "${AUTH_ISSUER%%://*}"
   if [ -n "${EDGE_TRUSTED_PROXY:-}" ]; then
     if ! printf '%s' "$EDGE_TRUSTED_PROXY" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]+$'; then
       echo "EDGE_TRUSTED_PROXY must be a single IPv4 or IPv6 address" >&2

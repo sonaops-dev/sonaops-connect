@@ -93,7 +93,7 @@ if tls:
             f"  location / {{ proxy_pass http://edge:{port}; proxy_set_header Host $http_host;\n"
             '    proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Real-IP $remote_addr;\n'
             '    proxy_set_header X-Forwarded-For ""; proxy_set_header Forwarded ""; }\n}\n'
-            for hostname, port in zip(hosts, (8081, 8082, 8083), strict=True)
+            for hostname, port in zip(hosts, (28401, 28402, 28403), strict=True)
         )
     )
     settings.update({
@@ -111,7 +111,26 @@ targets.write_text(json.dumps({"fixture": {
 targets.chmod(0o444)
 PY
 
-compose config --quiet
+compose config --format json | python3 -c '
+import json
+import sys
+from pathlib import Path
+
+settings = dict(line.split("=", 1) for line in Path(sys.argv[1]).read_text().splitlines())
+services = json.load(sys.stdin)["services"]
+edge_ports = {
+    (binding["host_ip"], str(binding["published"]), binding["target"], binding["protocol"])
+    for binding in services["edge"]["ports"]
+}
+assert edge_ports == {
+    ("127.0.0.1", settings[name], target, "tcp")
+    for name, target in (("CONSOLE_PORT", 28401), ("PORTAL_PORT", 28402), ("API_PORT", 28403))
+}
+for name, service in services.items():
+    if name not in {"edge", "tls_proxy"}:
+        assert not service.get("ports"), name
+print("PASS three loopback Edge mappings and private service ports", flush=True)
+' "$test_dir/settings.env"
 compose up -d --build --wait edge
 compose exec -T edge nginx -t
 if [ "${UPGRADE:-0}" = 1 ]; then
@@ -122,6 +141,12 @@ if [ "${UPGRADE:-0}" = 1 ]; then
 else
   compose up -d --build --wait
 fi
+compose exec -T edge wget -q -O /dev/null http://127.0.0.1:28409/edge-ready
+for service in server auth gateway; do
+  compose exec -T "$service" wget -q -O /dev/null http://127.0.0.1:28410/readyz
+done
+compose exec -T gateway wget -q -O /dev/null http://auth:28410/.well-known/jwks.json
+echo "PASS Edge and Go readiness probes and internal JWKS routing"
 if [ "${BROWSER:-0}" = 1 ]; then
   pnpm test:browser "$test_dir/settings.env"
 else

@@ -122,10 +122,7 @@ func (s *service) authenticate(next http.Handler) http.Handler {
 			platform.Problem(w, 403, "请求来源无效")
 			return
 		}
-		name := "sonaops_session_" + client.id
-		if strings.HasPrefix(client.origin, "https:") {
-			name = "__Host-" + name
-		}
+		name := platform.BrowserCookieName(client.origin, "sonaops_session_"+client.id)
 		cookie, err := r.Cookie(name)
 		if err != nil || len(cookie.Value) != 43 {
 			platform.Problem(w, 401, "请登录")

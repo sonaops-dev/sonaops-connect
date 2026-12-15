@@ -172,6 +172,16 @@ def setup():
     admin.post(console, "/auth/bootstrap",
                {"token": bootstrap, "email": admin_email, "password": password}, 409)
     assert admin.login(console, admin_email)["role"] == "admin"
+    if not tls_proxy:
+        session_name = "sonaops_session_sonaops-console"
+        current_name = session_name + "_" + settings["CONSOLE_PORT"]
+        old_port = "42185" if settings["CONSOLE_PORT"] != "42185" else "42186"
+        old_port_name = session_name + "_" + old_port
+        jar = next(handler.cookiejar for handler in admin.opener.handlers
+                   if isinstance(handler, urllib.request.HTTPCookieProcessor))
+        current = next(cookie for cookie in jar if cookie.name == current_name)
+        for name in (session_name, old_port_name):
+            anon.json(console, "/manage/session", status=401, headers={"Cookie": f"{name}={current.value}"})
     assert admin.json(console, "/manage/admin/apis") == []
     owner = admin.post(console, "/manage/admin/developers",
                        {"name": "Protocol Fixture", "email": developer_email, "kind": "organization"}, 201)

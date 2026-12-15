@@ -4,7 +4,7 @@ x-go: &go
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
   healthcheck:
-    test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:9201/readyz]
+    test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:28410/readyz]
     interval: 5s
     timeout: 3s
     retries: 12
@@ -118,7 +118,7 @@ services:
     environment:
       <<: *app-env
       DB_USER: sona_gateway
-      JWKS_URL: http://auth:9201/.well-known/jwks.json
+      JWKS_URL: http://auth:28410/.well-known/jwks.json
       UPSTREAM_FILE: /run/secrets/upstream_targets
     secrets:
       - {source: db_gateway, target: db_connection}
@@ -141,14 +141,14 @@ services:
       AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER}
       EDGE_TRUSTED_PROXY: ${EDGE_TRUSTED_PROXY:-}
     ports:
-      - "127.0.0.1:${CONSOLE_PORT:-42185}:8081"
-      - "127.0.0.1:${PORTAL_PORT:-42186}:8082"
-      - "127.0.0.1:${API_PORT:-9201}:8083"
+      - "127.0.0.1:${CONSOLE_PORT:-28401}:28401"
+      - "127.0.0.1:${PORTAL_PORT:-28402}:28402"
+      - "127.0.0.1:${API_PORT:-28403}:28403"
     networks:
       edge: {}
       ingress: {ipv4_address: "${PROXY_IP:?Set PROXY_IP}"}
     healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8090/edge-ready]
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:28409/edge-ready]
       interval: 5s
       timeout: 3s
       retries: 10

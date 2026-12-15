@@ -16,15 +16,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-func cookieName(origin, name string) string {
-	if strings.HasPrefix(origin, "https:") {
-		return "__Host-" + name
-	}
-	return name
-}
-
 func cookie(w http.ResponseWriter, name, value, origin string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: cookieName(origin, name), Value: value, Path: "/", HttpOnly: true,
+	http.SetCookie(w, &http.Cookie{Name: platform.BrowserCookieName(origin, name), Value: value, Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, Secure: strings.HasPrefix(origin, "https:"), MaxAge: age})
 }
 
@@ -120,7 +113,7 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PostForm.Get("flow")
-	if len(id) != 43 || subtle.ConstantTimeCompare([]byte(id), []byte(cookieValue(r, cookieName(s.issuer, "sonaops_login")))) != 1 {
+	if len(id) != 43 || subtle.ConstantTimeCompare([]byte(id), []byte(cookieValue(r, platform.BrowserCookieName(s.issuer, "sonaops_login")))) != 1 {
 		platform.Problem(w, 400, "登录会话已失效")
 		return
 	}
@@ -203,7 +196,7 @@ func (s *service) complete(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	cookieKey := "sonaops_flow_" + c.ID
-	id := cookieValue(r, cookieName(c.Origin, cookieKey))
+	id := cookieValue(r, platform.BrowserCookieName(c.Origin, cookieKey))
 	cookie(w, cookieKey, "", c.Origin, -1)
 	if len(id) != 43 || q.Get("iss") != s.issuer {
 		platform.Problem(w, 400, "登录会话已失效")
@@ -239,7 +232,7 @@ func (s *service) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := sessionName + "_" + c.ID
-	if session := cookieValue(r, cookieName(c.Origin, name)); session != "" {
+	if session := cookieValue(r, platform.BrowserCookieName(c.Origin, name)); session != "" {
 		if _, err := s.DB.Exec(r.Context(), "DELETE FROM auth.sessions WHERE digest=$1 AND client_id=$2", platform.Digest(session), c.ID); err != nil {
 			platform.Problem(w, 503, "认证服务暂时不可用")
 			return
@@ -256,7 +249,7 @@ func (s *service) browserAccount(w http.ResponseWriter, r *http.Request) (accoun
 		platform.Problem(w, 403, "请求来源无效")
 		return a, false
 	}
-	raw := cookieValue(r, cookieName(c.Origin, sessionName+"_"+c.ID))
+	raw := cookieValue(r, platform.BrowserCookieName(c.Origin, sessionName+"_"+c.ID))
 	if len(raw) != 43 {
 		platform.Problem(w, 401, "请登录")
 		return a, false

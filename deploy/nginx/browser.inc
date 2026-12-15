@@ -3,12 +3,12 @@ add_header Referrer-Policy no-referrer always;
 add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'" always;
 
 location = /manage/session {
-    set $backend http://server:9201;
+    set $backend http://server:28410;
     proxy_pass $backend;
 }
 location ~ ^/(readyz|metrics|manage)(/|$) { return 404; }
 location /auth/ {
-    set $backend http://auth:9201;
+    set $backend http://auth:28410;
     proxy_pass $backend;
 }
 location /assets/ {

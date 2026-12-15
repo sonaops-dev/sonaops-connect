@@ -13,7 +13,7 @@ import (
 func main() {
 	var resources *platform.Resources
 	var service *gateway.Service
-	platform.Run(platform.Env("LISTEN_ADDR", ":9201"), func(ctx context.Context) http.Handler {
+	platform.Run(platform.Env("LISTEN_ADDR", ":28410"), func(ctx context.Context) http.Handler {
 		resources = platform.Open(ctx)
 		issuer := platform.Origin(platform.Required("AUTH_ISSUER")).String()
 		var err error
