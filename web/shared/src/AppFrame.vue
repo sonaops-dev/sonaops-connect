@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { Blocks, ChevronRight, CircleHelp, LogOut, Menu, X } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { Avatar, Breadcrumb, BreadcrumbItem, Button, Dropdown, Doption, Menu, MenuItem, MenuItemGroup } from '@arco-design/web-vue'
+import { IconApps, IconClose, IconMenuFold, IconMenuUnfold, IconMoon, IconSun } from '@arco-design/web-vue/es/icon'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Component } from 'vue'
 import type { PlatformBrand } from './usePlatform'
 import type { Session } from './api'
@@ -16,58 +17,62 @@ const emit = defineEmits<{ page: [name: string]; logout: [] }>()
 const groups = computed(() => [...new Set(props.navigation.map((item) => item.group))])
 const title = computed(() => props.navigation.find((item) => item.name === props.page)?.title)
 const open = ref(false)
-function navigate(name: string) {
+const collapsed = ref(false)
+const openButton = ref<InstanceType<typeof Button>>()
+function closeNavigation() {
   open.value = false
-  emit("page", name)
+  nextTick(() => openButton.value?.$el?.focus())
+}
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && open.value) closeNavigation()
+}
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onKeydown))
+const dark = ref(localStorage.getItem('sonaops-theme') === 'dark')
+watch(dark, (value) => {
+  document.body.setAttribute('arco-theme', value ? 'dark' : 'light')
+  localStorage.setItem('sonaops-theme', value ? 'dark' : 'light')
+}, { immediate: true })
+function navigate(name: string | number | Record<string, any> | undefined) {
+  if (typeof name !== 'string') return
+  open.value = false
+  emit('page', name)
 }
 </script>
 
 <template>
-  <div class="workspace" :class="mode">
-    <button v-if="open" class="sidebar-overlay" aria-label="Close navigation" @click="open = false"></button>
+  <div class="workspace" :class="[mode, { 'workspace-collapsed': collapsed }]">
+    <button v-if="open" class="sidebar-overlay" aria-label="Close navigation" @click="closeNavigation"></button>
     <aside class="sidebar" :class="{ 'sidebar-open': open }" aria-label="Main navigation">
       <div class="side-brand">
-        <span class="logomark"><Blocks :size="20" :stroke-width="2.1" /></span>
-        <span class="brand-name"><strong>{{ platform.title }}</strong></span>
-        <button class="icon-button collapse-on-desktop" aria-label="Close navigation" @click="open = false">
-          <X :size="18" />
-        </button>
+        <span class="logomark"><IconApps /></span>
+        <strong v-if="!collapsed || open" class="brand-name">{{ platform.title }}</strong>
+        <Button v-if="open" class="mobile-close" type="text" aria-label="Close navigation" @click="closeNavigation"><IconClose /></Button>
       </div>
-      <nav>
-        <div v-for="group in groups" :key="group" class="nav-group">
-          <p>{{ group }}</p>
-          <a
-            v-for="item in navigation.filter((item) => item.group === group)"
-            :key="item.name"
-            :href="'#' + item.name"
-            :aria-current="page === item.name ? 'page' : undefined"
-            @click.prevent="navigate(item.name)"
-          >
-            <component :is="item.icon" :size="17" :stroke-width="1.7" />{{ item.title }}
-          </a>
-        </div>
+      <nav id="workspace-navigation" aria-label="Main navigation">
+        <Menu :selected-keys="[page]" :collapsed="collapsed && !open" @menu-item-click="navigate">
+          <MenuItemGroup v-for="group in groups" :key="group" :title="group">
+            <MenuItem v-for="item in navigation.filter((entry) => entry.group === group)" :key="item.name">
+              <template #icon><component :is="item.icon" :size="17" /></template><a :href="'#' + item.name" :aria-current="page === item.name ? 'page' : undefined" @click.prevent.stop="navigate(item.name)">{{ item.title }}</a>
+            </MenuItem>
+          </MenuItemGroup>
+        </Menu>
       </nav>
-      <div class="side-account">
-        <span class="avatar">{{ session.email[0]?.toUpperCase() }}</span>
-        <div>
-          <strong>{{ mode === 'console' ? 'Administrator' : 'Developer' }}</strong
-          ><small>{{ session.email }}</small>
-        </div>
-        <button class="icon-button" aria-label="Sign out" title="Sign out" @click="emit('logout')">
-          <LogOut :size="16" />
-        </button>
-      </div>
     </aside>
     <div class="work-body">
       <header class="topbar">
-        <button class="icon-button collapse-on-desktop" aria-label="Open navigation" @click="open = true">
-          <Menu :size="21" />
-        </button>
-        <div class="breadcrumbs">
-          <span>{{ mode === 'console' ? 'Admin Console' : 'Developer Portal' }}</span
-          ><ChevronRight :size="14" /><strong>{{ title }}</strong>
+        <Button class="desktop-toggle" type="text" :aria-label="collapsed ? 'Expand navigation' : 'Collapse navigation'" @click="collapsed = !collapsed">
+          <IconMenuUnfold v-if="collapsed" /><IconMenuFold v-else />
+        </Button>
+        <Button ref="openButton" class="mobile-toggle" type="text" aria-label="Open navigation" :aria-expanded="open" aria-controls="workspace-navigation" @click="open = true"><IconMenuUnfold /></Button>
+        <Breadcrumb><BreadcrumbItem>{{ mode === 'console' ? 'Admin Console' : 'Developer Portal' }}</BreadcrumbItem><BreadcrumbItem>{{ title }}</BreadcrumbItem></Breadcrumb>
+        <div class="topbar-actions">
+          <Button type="text" :aria-label="dark ? 'Switch to light theme' : 'Switch to dark theme'" @click="dark = !dark"><IconSun v-if="dark" /><IconMoon v-else /></Button>
+          <Dropdown trigger="click" @select="(value) => { if (value === 'logout') emit('logout') }">
+            <Button type="text" class="account-button" :aria-label="`Account menu for ${session.email}`"><Avatar :size="28">{{ session.email[0]?.toUpperCase() }}</Avatar><span>{{ session.email }}</span></Button>
+            <template #content><Doption value="logout">Sign out</Doption></template>
+          </Dropdown>
         </div>
-        <span class="topbar-context"><CircleHelp :size="15" /> {{ session.email }}</span>
       </header>
       <main class="content"><slot /></main>
     </div>

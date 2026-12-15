@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { Checkbox, CheckboxGroup, Input } from '@arco-design/web-vue'
 import type { APIIdentity } from './api'
 
 const props = defineProps<{ apis: APIIdentity[]; legend: string; empty: string }>()
@@ -19,13 +20,12 @@ const options = computed(() => {
 <template>
   <fieldset class="api-selection">
     <legend>{{ legend }}</legend>
-    <label v-if="apis.length > 5">Filter APIs<input v-model="filter" type="search" /></label>
-    <div v-if="options.length" class="api-options">
-      <label v-for="api in options" :key="api.id" class="api-option">
-        <input v-model="selection" type="checkbox" :value="api.id" :aria-label="api.name" />
+    <label v-if="apis.length > 5">Filter APIs<Input v-model="filter" allow-clear /></label>
+    <CheckboxGroup v-if="options.length" v-model="selection" class="api-options">
+      <Checkbox v-for="api in options" :key="api.id" :value="api.id" :aria-label="api.name" class="api-option">
         <span>{{ api.name }} <small>{{ api.path }}</small></span>
-      </label>
-    </div>
+      </Checkbox>
+    </CheckboxGroup>
     <small v-else>{{ filter ? 'No matching APIs.' : empty }}</small>
   </fieldset>
 </template>

@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Button } from '@arco-design/web-vue'
+import { Alert, Button, Descriptions, DescriptionsItem, Drawer, Form, FormItem, Input, TabPane, Tabs, Tag, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
-import Modal from '../../../shared/src/Modal.vue'
 import APISelection from '../../../shared/src/APISelection.vue'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import { timestamp } from '../../../shared/src/api'
@@ -26,8 +25,11 @@ const apiNames = computed(() => new Map(data.value.apis.map((api) => [api.id, ap
 const { busy: saving, error: actionError, run } = useAction()
 const draft = ref<{ id?: string; name: string; description: string; ip: string; api_ids: string[] }>()
 const credentialApp = ref<Application>()
+const activeTab = ref('details')
+const editingApplication = computed(() => data.value.applications.find((application) => application.id === draft.value?.id))
 function openApplication(application?: Application) {
   actionError.value = ''
+  activeTab.value = 'details'
   draft.value = {
     id: application?.id,
     name: application?.name ?? '',
@@ -42,9 +44,14 @@ function showCredentials(application: Application) {
 function save() {
   const values = draft.value
   if (!values) return
+  if (!values.name.trim()) {
+    activeTab.value = 'details'
+    actionError.value = 'Enter an application name.'
+    return
+  }
   return run(async () => {
     const data = {
-      name: values.name,
+      name: values.name.trim(),
       description: values.description,
       ip_allowlist: values.ip.split(/[\s,]+/).filter(Boolean),
       api_ids: values.api_ids,
@@ -68,9 +75,7 @@ function save() {
       <Button type="primary" @click="openApplication()">Create application</Button>
     </template>
     <section class="panel">
-      <div v-if="!data.apis.length" class="panel-title" role="status">
-        <p>No APIs are currently available. Contact your platform administrator to grant access.</p>
-      </div>
+      <Alert v-if="!data.apis.length" type="info">No APIs are currently available. Contact your platform administrator to grant access.</Alert>
       <EmptyState
         v-if="!data.applications.length"
         title="No applications yet"
@@ -87,9 +92,7 @@ function save() {
               ><small v-if="row.description">{{ row.description }}</small></template
             >
             <template v-if="column === 1"
-              ><span class="pill" :class="row.enabled ? 'good' : ''">{{
-                row.enabled ? 'Enabled' : 'Disabled'
-              }}</span></template
+              ><Tag :color="row.enabled ? 'green' : 'gray'">{{ row.enabled ? 'Enabled' : 'Disabled' }}</Tag></template
             >
             <template v-if="column === 2">{{ row.api_ids.map((id) => apiNames.get(id)).filter(Boolean).join(', ') || '—' }}</template>
             <template v-if="column === 3">{{
@@ -108,33 +111,59 @@ function save() {
     </section>
 
     <template #dialogs>
-      <Modal
-        v-if="draft"
-        :title="draft.id ? 'Edit application' : 'Create application'"
-        submit="Save application"
-        :busy="saving"
-        :error="actionError"
-        wide
-        @close="draft = undefined"
-        @submit="save"
+      <Drawer
+        :visible="!!draft"
+        :title="draft?.id ? 'Edit application' : 'Create application'"
+        :width="'min(640px, 100vw)'"
+        :footer="false"
+        :mask-closable="false"
+        :closable="!saving && !credentialApp"
+        :esc-to-close="!saving && !credentialApp"
+        unmount-on-close
+        @cancel="!credentialApp && (draft = undefined)"
       >
-        <label>Application name<input v-model="draft.name" required maxlength="120" /></label>
-        <label>Application description<textarea v-model="draft.description" rows="3" maxlength="2000"></textarea></label>
-        <details class="advanced-settings">
-          <summary>Advanced settings</summary>
-          <label>
-            IP allowlist
-            <textarea v-model="draft.ip" rows="3" placeholder="One CIDR range per line" />
-            <small>Leave blank to allow requests from any source IP address.</small>
-          </label>
-        </details>
-        <APISelection v-model="draft.api_ids" :apis="data.apis" legend="Application API scope" empty="Your developer account has no available APIs." />
-      </Modal
-      ><CredentialsDialog
-        v-if="credentialApp"
-        :application="credentialApp"
-        @close="credentialApp = undefined"
-      />
+        <section v-if="draft" role="dialog" aria-modal="true" :aria-label="draft.id ? 'Edit application' : 'Create application'">
+        <Form :model="draft" layout="vertical" @submit="save">
+          <Tabs v-model:active-key="activeTab" lazy-load>
+            <TabPane key="details" title="Details">
+              <Descriptions v-if="editingApplication" :column="1" size="small" class="application-summary">
+                <DescriptionsItem label="Application ID"><code>{{ editingApplication.id }}</code></DescriptionsItem>
+                <DescriptionsItem label="Status"><Tag :color="editingApplication.enabled ? 'green' : 'gray'">{{ editingApplication.enabled ? 'Enabled' : 'Disabled' }}</Tag></DescriptionsItem>
+                <DescriptionsItem label="Created">{{ timestamp(editingApplication.created_at) }}</DescriptionsItem>
+              </Descriptions>
+              <FormItem label="Application name" required>
+                <Input v-model="draft.name" :max-length="120" :input-attrs="{ 'aria-label': 'Application name', required: activeTab === 'details' }" />
+              </FormItem>
+              <FormItem label="Application description">
+                <Textarea v-model="draft.description" :auto-size="{ minRows: 3 }" :max-length="2000" :textarea-attrs="{ 'aria-label': 'Application description' }" />
+              </FormItem>
+            </TabPane>
+            <TabPane key="scope" title="API scope">
+              <p class="application-help">Select the APIs this application can call. Its scope is limited to APIs available to your account.</p>
+              <APISelection v-model="draft.api_ids" :apis="data.apis" legend="Application API scope" empty="Your developer account has no available APIs." />
+            </TabPane>
+            <TabPane key="security" title="Security">
+              <FormItem label="IP allowlist" help="Leave blank to allow requests from any source IP address.">
+                <Textarea v-model="draft.ip" :auto-size="{ minRows: 4 }" placeholder="One CIDR range per line" :textarea-attrs="{ 'aria-label': 'IP allowlist' }" />
+              </FormItem>
+            </TabPane>
+            <TabPane v-if="draft.id" key="credentials" title="Credentials">
+              <p class="application-help">Create and revoke application credentials. Revoking a credential invalidates its access tokens.</p>
+              <Button :disabled="!editingApplication || saving" @click="editingApplication && showCredentials(editingApplication)">Application credentials</Button>
+            </TabPane>
+          </Tabs>
+          <Alert v-if="actionError" type="error" role="alert">{{ actionError }}</Alert>
+          <div class="application-actions"><Button :disabled="saving" @click="draft = undefined">Cancel</Button><Button type="primary" html-type="submit" :loading="saving">Save application</Button></div>
+        </Form>
+        </section>
+      </Drawer>
+      <CredentialsDialog v-if="credentialApp" :application="credentialApp" @close="credentialApp = undefined" />
     </template>
   </PageView>
 </template>
+
+<style scoped>
+.application-summary { margin-bottom: 20px; }
+.application-help { margin: 0 0 16px; color: var(--color-text-2); }
+.application-actions { display: flex; gap: 8px; justify-content: flex-end; border-top: 1px solid var(--color-border-2); margin-top: 24px; padding-top: 16px; }
+</style>

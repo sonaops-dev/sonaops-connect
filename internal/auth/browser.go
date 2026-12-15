@@ -64,11 +64,27 @@ func (s *service) start(w http.ResponseWriter, r *http.Request) {
 var loginForm = template.Must(template.New("login").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in | Sonaops Connect</title><style>
-body{background:#eef2f6;color:#15213b;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0}
-main{background:white;padding:38px;width:min(400px, calc(100vw - 100px));border-radius:20px;box-shadow:0 20px 54px #14243c16}
-b{color:#145c50} h1{margin:14px 0 26px} label{display:block;margin:16px 0} input{box-sizing:border-box;width:100%;display:block;padding:11px;margin-top:6px;border:1px solid #aab8c8;border-radius:8px;font:inherit}
-button{width:100%;border:0;border-radius:8px;background:#145c50;color:white;padding:12px;font:inherit;cursor:pointer} p{color:#9a2732}
-</style></head><body><main><b>Sonaops Connect</b><h1>{{if .Email}}Change initial password{{else}}Sign in{{end}}</h1>{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+:root{color-scheme:light dark;--page:#f2f3f5;--surface:#fff;--text:#1d2129;--secondary:#4e5969;--border:#e5e6eb;--field:#f2f3f5;--blue:#165dff;--blue-hover:#4080ff;--error-bg:#ffece8;--error-text:#cb2634}
+@media(prefers-color-scheme:dark){:root{--page:#17171a;--surface:#232324;--text:#f6f6f6;--secondary:#c5c5c5;--border:#484849;--field:#313132;--blue:#3c7eff;--blue-hover:#659dff;--error-bg:#4d1d20;--error-text:#ffb3ad}}
+*{box-sizing:border-box}
+body{background:var(--page);color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;min-height:100vh;margin:0;display:flex;flex-direction:column}
+.site-header{height:60px;display:flex;align-items:center;padding:0 32px;background:var(--surface);border-bottom:1px solid var(--border)}
+.brand{display:flex;align-items:center;gap:10px;color:var(--text);font-size:16px;font-weight:600;letter-spacing:-.02em}
+.brand-icon{width:24px;height:24px;color:var(--blue);flex:none}
+.page{flex:1;display:flex;justify-content:center;align-items:center;padding:40px 20px}
+main{width:100%;max-width:440px;background:var(--surface);padding:32px;border:1px solid var(--border);border-radius:4px;box-shadow:0 4px 16px rgba(29,33,41,.04)}
+h1{font-size:24px;line-height:1.3;font-weight:600;margin:0 0 8px}
+.intro{color:var(--secondary);margin:0 0 24px}
+label{display:block;font-weight:500;margin:0 0 18px}
+input:not([type=hidden]){font:inherit;color:var(--text);width:100%;height:40px;display:block;margin-top:6px;padding:0 12px;background:var(--field);border:1px solid transparent;border-radius:2px;outline:none}
+input:not([type=hidden]):hover{border-color:var(--border)}
+input:not([type=hidden]):focus-visible{border-color:var(--blue);box-shadow:0 0 0 2px rgba(22,93,255,.22)}
+button{font:inherit;font-weight:500;color:#fff;width:100%;height:40px;border:0;border-radius:2px;background:var(--blue);cursor:pointer}
+button:hover{background:var(--blue-hover)}
+button:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.error{background:var(--error-bg);color:var(--error-text);padding:10px 12px;border-radius:2px;margin:0 0 18px}
+@media(max-width:480px){.site-header{padding:0 20px}.page{align-items:flex-start;padding:24px 16px}main{padding:24px}}
+</style></head><body><header class="site-header"><div class="brand"><svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 3 7l9 5 9-5-9-5Z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></svg><span>Sonaops Connect</span></div></header><div class="page"><main><h1>{{if .Email}}Change initial password{{else}}Sign in{{end}}</h1><p class="intro">{{if .Email}}Set a new password to continue.{{else}}Sign in to your Sonaops account.{{end}}</p>{{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
 <form method="post" action="/oauth/authorize"><input type="hidden" name="flow" value="{{.Flow}}">
 {{if .Email}}
 <input type="hidden" name="email" value="{{.Email}}">
@@ -80,7 +96,7 @@ button{width:100%;border:0;border-radius:8px;background:#145c50;color:white;padd
 <label>Email<input type="email" name="email" autocomplete="username" required></label>
 <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
 <button>Sign in</button>
-{{end}}</form></main></body></html>`))
+{{end}}</form></main></div></body></html>`))
 
 func showLogin(w http.ResponseWriter, status int, flow, callbackOrigin, message, changePasswordEmail string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Button } from '@arco-design/web-vue'
+import { Button, Card, FormItem, Input, Tag } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -52,18 +52,18 @@ function create() {
   />
   <PageView v-else :title="heading.title" :description="heading.description" :busy="busy" :error="error" :reload="refresh">
     <template #actions><Button type="primary" @click="openDeveloper">Create developer</Button></template>
-    <section class="panel">
+    <Card title="Developers" :body-style="{ padding: 0 }">
       <div v-if="data.developers.length" class="toolbar">
-        <input v-model="search" type="search" placeholder="Filter this list" aria-label="Filter this list" />
+        <Input v-model="search" placeholder="Filter this list" :input-attrs="{ 'aria-label': 'Filter this list' }" allow-clear />
       </div>
       <DataTable v-if="filtered.length" :rows="filtered" :columns="['Name / Email', 'Type', 'Status', 'APIs', 'Applications', 'Actions']">
         <template #default="{ row, column }">
           <template v-if="column === 0"><strong>{{ row.name }}</strong><small>{{ row.email }}</small></template>
           <template v-if="column === 1">{{ row.kind === 'organization' ? 'Organization' : 'Individual' }}</template>
           <div v-if="column === 2" class="action-row">
-            <span class="pill" :class="row.enabled ? 'good' : 'danger'">{{ row.enabled ? 'Developer enabled' : 'Developer disabled' }}</span>
-            <span v-if="!row.account_enabled" class="pill danger">Login disabled</span>
-            <span v-else-if="row.must_change_password" class="pill warn">Temporary password</span>
+            <Tag :color="row.enabled ? 'green' : 'red'">{{ row.enabled ? 'Developer enabled' : 'Developer disabled' }}</Tag>
+            <Tag v-if="!row.account_enabled" color="red">Login disabled</Tag>
+            <Tag v-else-if="row.must_change_password" color="orange">Temporary password</Tag>
           </div>
           <template v-if="column === 3">{{ row.api_ids.length }}</template>
           <template v-if="column === 4">{{ row.application_count }}</template>
@@ -75,7 +75,7 @@ function create() {
         :title="search ? 'No matching developers' : 'No developers yet'"
         :detail="search ? 'Try a different name or email.' : 'Create a developer identity and choose the APIs available to its applications.'"
       />
-    </section>
+    </Card>
     <template #dialogs>
       <Modal
         v-if="draft"
@@ -88,7 +88,7 @@ function create() {
         @submit="create"
       >
         <DeveloperForm :profile="draft" />
-        <label>Sign-in email<input v-model.trim="draft.email" type="email" autocomplete="off" required /></label>
+        <FormItem label="Sign-in email" required><Input v-model.trim="draft.email" :input-attrs="{ type: 'email', autocomplete: 'off', required: true, 'aria-label': 'Sign-in email' }" /></FormItem>
         <APISelection v-model="draft.api_ids" :apis="data.apis" legend="Direct API grants" empty="Create APIs before assigning grants." />
       </Modal>
       <TemporaryLoginDialog v-if="login" :login="login" @close="login = undefined" />

@@ -19,7 +19,7 @@ defineSlots<{
     :columns="slotColumns"
     row-key="id"
     :bordered="false"
-    :pagination="false"
+    :pagination="rows.length > 10 ? { pageSize: 10, showTotal: true, showPageSize: true } : false"
     :scroll="{ x: Math.max(480, columns.length * 125) }"
   >
     <template v-for="(_, column) in columns" :key="column" #[String(column)]="{ record, rowIndex }">

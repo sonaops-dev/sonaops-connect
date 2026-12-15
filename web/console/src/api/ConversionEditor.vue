@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Select } from '@arco-design/web-vue'
 import type { Conversion } from '../../../shared/src/api'
 import JSONValue from './JSONValue.vue'
 
@@ -6,20 +7,13 @@ defineProps<{ label: string }>()
 const conversion = defineModel<Conversion>()
 const kinds: Conversion['kind'][] = ['string', 'integer', 'number', 'boolean', 'date', 'enum', 'mask']
 
-function change(event: Event) {
-  const kind = (event.target as HTMLSelectElement).value as Conversion['kind'] | ''
+function change(kind: Conversion['kind'] | '') {
   conversion.value = kind ? { kind } : undefined
 }
 </script>
 
 <template>
-  <label>
-    {{ label }}
-    <select :value="conversion?.kind ?? ''" :aria-label="label" @change="change">
-      <option value="">Keep type</option>
-      <option v-for="kind in kinds" :key="kind" :value="kind">{{ kind }}</option>
-    </select>
-  </label>
+  <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ label }}</span><Select :model-value="conversion?.kind ?? ''" :aria-label="label" :options="[{label: 'Keep type', value: ''}, ...kinds.map(kind => ({label: kind, value: kind}))]" @change="value => change(value as Conversion['kind'] | '')" /></div>
   <JSONValue
     v-if="conversion?.kind === 'enum'"
     :model-value="conversion.values"

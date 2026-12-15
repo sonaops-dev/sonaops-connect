@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Checkbox, Input } from '@arco-design/web-vue'
 import type { Predicate } from '../../../shared/src/api'
 import JSONValue from './JSONValue.vue'
 
@@ -8,12 +9,9 @@ const predicate = defineModel<Predicate>()
 
 <template>
   <div class="predicate">
-    <label class="api-checkbox">
-      <input type="checkbox" :checked="!!predicate" @change="predicate = ($event.target as HTMLInputElement).checked ? { path: '', equals: true } : undefined" />
-      {{ label }}
-    </label>
+    <Checkbox :model-value="!!predicate" @change="predicate = $event ? { path: '', equals: true } : undefined">{{ label }}</Checkbox>
     <div v-if="predicate" class="form-grid">
-      <label>Relative path<input v-model.trim="predicate.path" placeholder="status.code" required /></label>
+      <label>Relative path<Input v-model.trim="predicate.path" :input-attrs="{ 'aria-label': 'Relative path', required: true }" placeholder="status.code" /></label>
       <JSONValue v-model="predicate.equals" label="Equals (JSON scalar)" />
     </div>
   </div>

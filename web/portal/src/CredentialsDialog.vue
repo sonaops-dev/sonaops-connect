@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button } from '@arco-design/web-vue'
+import { Alert, Button, Tag } from '@arco-design/web-vue'
 import { ref } from 'vue'
 import type { Application } from '../../shared/src/api'
 import { request, timestamp } from '../../shared/src/api'
@@ -84,7 +84,7 @@ function revoke() {
     </div>
     <p>Keep up to two active credentials. Revoke the old credential after switching.</p>
     <div v-if="issued" class="secret-values">
-      <p><strong>The AppSecret is shown only once.</strong></p>
+      <Alert type="warning">The AppSecret is shown only once. Store it securely.</Alert>
       <label
         >AppKey<code class="code-block">{{ issued.app_key }}</code></label
       ><label
@@ -101,9 +101,7 @@ function revoke() {
           >
           <template v-if="column === 1">{{ timestamp(row.created_at) }}</template>
           <template v-if="column === 2"
-            ><span class="pill" :class="row.revoked_at ? '' : 'good'">{{
-              row.revoked_at ? 'Revoked' : 'Active'
-            }}</span></template
+            ><Tag :color="row.revoked_at ? 'gray' : 'green'">{{ row.revoked_at ? 'Revoked' : 'Active' }}</Tag></template
           >
           <template v-if="column === 3"
             ><Button v-if="!row.revoked_at" type="text" status="danger" @click="confirmRevoke(row)"

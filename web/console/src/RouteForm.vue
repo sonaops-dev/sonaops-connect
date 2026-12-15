@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Button } from '@arco-design/web-vue'
-import { computed } from 'vue'
+import { Button, Input, Select, TabPane, Tabs, Textarea } from '@arco-design/web-vue'
+import { computed, ref } from 'vue'
 import OptionalNumber from '../../shared/src/OptionalNumber.vue'
 import type { APIRoute, Projection, RequestSpec, Schema } from '../../shared/src/api'
 import { missingUpstreamTargets, requestPaths } from './api/editor'
@@ -37,6 +37,7 @@ const sections = [
   { id: 'api-response', title: 'Public response' },
   { id: 'api-outcomes', title: 'Outcomes' },
 ]
+const activeSection = ref('api-base')
 
 function goTo(id: string) {
   document.getElementById(id)?.scrollIntoView({ block: 'start' })
@@ -86,30 +87,22 @@ function setSuccessStatuses(event: Event) {
 
 <template>
   <nav class="api-sections" aria-label="API editor sections">
-    <a v-for="section in sections" :key="section.id" :href="'#' + section.id" @click.prevent="goTo(section.id)">{{ section.title }}</a>
+    <Tabs v-model:active-key="activeSection" @change="key => goTo(String(key))">
+      <TabPane v-for="section in sections" :key="section.id" :title="section.title" />
+    </Tabs>
   </nav>
 
   <section id="api-base" class="panel padded editor-section">
     <h2>Endpoint</h2>
     <div class="form-grid">
-      <label>API Name<input v-model.trim="route.name" required maxlength="120" /></label>
-      <label>API group<select v-model="route.group_id" aria-label="API group" required>
-        <option value="" disabled>Select group</option>
-        <option v-for="row in groups" :key="row.id" :value="row.id">{{ row.name }}</option>
-      </select></label>
-      <label>Public method<select v-model="route.method" aria-label="Public method">
-        <option v-for="method in methods" :key="method">{{ method }}</option>
-      </select></label>
-      <label>Public path<input v-model.trim="route.path" placeholder="/api/v1/…" required /></label>
-      <label>Upstream<select v-model="route.upstream_id" required aria-label="Upstream">
-        <option value="" disabled>Select upstream</option>
-        <option v-for="row in upstreams" :key="row.id" :value="row.id" :disabled="!row.enabled">{{ row.name }}</option>
-      </select></label>
-      <label>Upstream method<select v-model="route.upstream_method" aria-label="Upstream method">
-        <option v-for="method in methods" :key="method">{{ method }}</option>
-      </select></label>
-      <label class="full">Upstream path<input v-model.trim="route.upstream_path" placeholder="/…" required /></label>
-      <label class="full">API description<textarea v-model.trim="route.description" rows="2" maxlength="4000" /></label>
+      <label>API Name<Input v-model.trim="route.name" :input-attrs="{ 'aria-label': 'API Name', required: true }" :max-length="120" /></label>
+      <div style="display: grid; gap: 6px; font-size: 13px"><span>API group</span><Select v-model="route.group_id" aria-label="API group" placeholder="Select group" :options="groups.map(row => ({ label: row.name, value: row.id }))" /></div>
+      <div style="display: grid; gap: 6px; font-size: 13px"><span>Public method</span><Select v-model="route.method" aria-label="Public method" :options="methods" /></div>
+      <label>Public path<Input v-model.trim="route.path" :input-attrs="{ 'aria-label': 'Public path', required: true }" placeholder="/api/v1/…" /></label>
+      <div style="display: grid; gap: 6px; font-size: 13px"><span>Upstream</span><Select v-model="route.upstream_id" aria-label="Upstream" placeholder="Select upstream" :options="upstreams.map(row => ({ label: row.name, value: row.id, disabled: !row.enabled }))" /></div>
+      <div style="display: grid; gap: 6px; font-size: 13px"><span>Upstream method</span><Select v-model="route.upstream_method" aria-label="Upstream method" :options="methods" /></div>
+      <label class="full">Upstream path<Input v-model.trim="route.upstream_path" :input-attrs="{ 'aria-label': 'Upstream path', required: true }" placeholder="/…" /></label>
+      <label class="full">API description<Textarea v-model.trim="route.description" aria-label="API description" :auto-size="{ minRows: 2 }" :max-length="4000" /></label>
     </div>
     <details class="advanced-settings">
       <summary>Advanced settings</summary>
@@ -123,11 +116,11 @@ function setSuccessStatuses(event: Event) {
   <section id="api-request-public" class="panel padded editor-section">
     <h2>Public request</h2>
     <RequestSelection v-if="importedRequest" :route="route" :candidate="importedRequest" />
+    <RequestEditor :spec="route.public_request" title="Public request" :body-allowed="bodyAllowed(route.method)" public-input />
     <p v-if="missingPublicPath.length" role="status">
       Select or declare these public path parameters, or edit the path template
       <code>{{ missingPublicPath.join(', ') }}</code>.
     </p>
-    <RequestEditor :spec="route.public_request" title="Public request" :body-allowed="bodyAllowed(route.method)" public-input />
   </section>
 
   <section id="api-request-upstream" class="panel padded editor-section">
@@ -198,10 +191,12 @@ function setSuccessStatuses(event: Event) {
   flex-wrap: wrap;
   gap: 8px 18px;
   padding: 12px 18px;
-  background: #fff;
+  background: var(--color-bg-2);
   border: 1px solid var(--line);
   border-radius: 10px;
 }
+.api-sections :deep(.arco-tabs) { width: 100%; }
+.api-sections :deep(.arco-tabs-nav) { margin: 0; }
 .editor-section {
   display: grid;
   gap: 12px;

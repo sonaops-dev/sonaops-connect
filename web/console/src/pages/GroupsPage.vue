@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Button } from '@arco-design/web-vue'
+import { Button, Input, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -48,7 +48,7 @@ const { search, matches } = useSearch()
     </template>
     <section class="panel">
       <div class="toolbar">
-        <input v-model="search" type="search" placeholder="Filter this list" aria-label="Filter this list" />
+        <Input v-model="search" placeholder="Filter this list" :input-attrs="{ 'aria-label': 'Filter this list' }" allow-clear />
       </div>
       <div class="table-wrap">
         <DataTable
@@ -81,9 +81,9 @@ const { search, matches } = useSearch()
         @close="record = undefined"
         @submit="save"
       >
-        <label>Name<input v-model="record.name" required maxlength="120" /></label>
-        <label>Stable group key<input v-model="record.key" :readonly="Boolean(record.id)" maxlength="80" placeholder="orders" /></label>
-        <label>Description<textarea v-model="record.description" rows="3"></textarea></label>
+        <label>Name<Input v-model="record.name" :input-attrs="{ required: true }" :max-length="120" /></label>
+        <label>Stable group key<Input v-model="record.key" :readonly="Boolean(record.id)" :max-length="80" placeholder="orders" /></label>
+        <label>Description<Textarea v-model="record.description" :auto-size="{ minRows: 3 }" /></label>
       </Modal>
     </template>
   </PageView>

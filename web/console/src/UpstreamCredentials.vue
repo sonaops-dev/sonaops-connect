@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button } from '@arco-design/web-vue'
+import { Alert, Button, Tag } from '@arco-design/web-vue'
 import { computed, ref } from 'vue'
 import { useAction } from '../../shared/src/pageData'
 import Modal from '../../shared/src/Modal.vue'
@@ -67,9 +67,7 @@ function apply() {
   <Modal v-else title="Signing credentials" :busy="busy" :error="error" wide @close="emit('close')">
     <div class="action-row">
       <strong>{{ upstream.name }}</strong>
-      <span class="pill" :class="upstream.has_active_credential ? 'good' : 'warn'">
-        {{ upstream.has_active_credential ? 'Active signing key' : 'No active signing key' }}
-      </span>
+      <Tag :color="upstream.has_active_credential ? 'green' : 'orange'">{{ upstream.has_active_credential ? 'Active signing key' : 'No active signing key' }}</Tag>
       <code v-if="upstream.active_credential_id">{{ upstream.active_credential_id }}</code>
     </div>
     <p>
@@ -78,13 +76,13 @@ function apply() {
       <code>{{ upstream.identifier }}</code>, and a current expiry.
     </p>
     <div v-if="issued" class="secret-values">
-      <p><strong>This signing secret is shown only once.</strong> Save it securely before closing.</p>
+      <Alert type="warning"><strong>This signing secret is shown only once.</strong> Save it securely before closing.</Alert>
       <label>Key ID<code class="code-block">{{ issued.id }}</code></label>
       <label>Signing secret<code class="code-block">{{ issued.secret }}</code></label>
       <div class="action-row"><Button @click="hideKey">Hide saved secret</Button></div>
     </div>
     <div v-if="pendingID" class="action-row">
-      <span class="pill warn">Staged key</span>
+      <Tag color="orange">Staged key</Tag>
       <code>{{ pendingID }}</code>
       <Button type="primary" :disabled="busy" @click="confirm('activate')">Activate key</Button>
       <Button status="danger" :disabled="busy" @click="confirm('discard')">Discard staged key</Button>

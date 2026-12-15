@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button } from '@arco-design/web-vue'
+import { Alert, Button, Input, Spin, Tag } from '@arco-design/web-vue'
 import { onMounted, ref } from 'vue'
 import DataTable from './DataTable.vue'
 import EmptyState from './EmptyState.vue'
@@ -31,24 +31,21 @@ onMounted(reload)
 <template>
   <section class="panel">
     <form class="toolbar" @submit.prevent="reload">
-      <input v-model="filter.application_id" aria-label="Application ID" placeholder="Application ID" />
-      <input v-model="filter.api_id" aria-label="API ID" placeholder="API ID" />
-      <input
+      <Input v-model="filter.application_id" :input-attrs="{ 'aria-label': 'Application ID' }" placeholder="Application ID" allow-clear />
+      <Input v-model="filter.api_id" :input-attrs="{ 'aria-label': 'API ID' }" placeholder="API ID" allow-clear />
+      <Input
         v-model="filter.status"
-        type="number"
-        min="100"
-        max="599"
-        aria-label="HTTP status"
+        :input-attrs="{ inputmode: 'numeric', 'aria-label': 'HTTP status' }"
         placeholder="HTTP status"
       />
       <Button html-type="submit" :loading="loading">Search</Button>
     </form>
-    <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
-    <div v-else-if="loading" class="loading" role="status">Loading logs…</div>
+    <Alert v-if="error" type="error" role="alert">{{ error }}</Alert>
+    <div v-else-if="loading" class="loading" role="status"><Spin /> Loading logs…</div>
     <EmptyState
       v-else-if="!rows.length"
       title="No matching request logs"
-      detail="Search by request ID to find a completed request."
+      detail="Try different application, API, or HTTP status filters."
     />
     <div v-else class="table-wrap">
       <DataTable :rows="rows" :columns="['Time', 'Request ID', 'Application / API', 'Request', 'Result', 'Duration']">
@@ -63,7 +60,7 @@ onMounted(reload)
           >
           <template v-if="column === 3">{{ row.method }}</template>
           <template v-if="column === 4"
-            ><span class="pill" :class="row.status < 400 ? 'good' : 'danger'">{{ row.status }}</span
+            ><Tag :color="row.status < 400 ? 'green' : 'red'">{{ row.status }}</Tag
             ><small>{{ row.code }}</small></template
           >
           <template v-if="column === 5">{{ row.latency_ms }} ms</template>

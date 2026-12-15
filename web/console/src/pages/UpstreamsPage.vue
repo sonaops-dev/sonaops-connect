@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Button } from '@arco-design/web-vue'
+import { Alert, Badge, Button, Input, Tag } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -152,10 +152,10 @@ function releaseSaved() {
     <section class="panel padded">
       <div class="action-row">
         <h2>Gateway configuration</h2>
-        <span v-if="runtime.data.value?.error" class="pill danger">Load failed</span>
-        <span v-else-if="runtime.data.value?.desired_generation && runtime.data.value.generation !== runtime.data.value.desired_generation" class="pill warn">Applying release</span>
+        <Tag v-if="runtime.data.value?.error" color="red">Load failed</Tag>
+        <Tag v-else-if="runtime.data.value?.desired_generation && runtime.data.value.generation !== runtime.data.value.desired_generation" color="orange">Applying release</Tag>
       </div>
-      <p v-if="runtime.error.value" role="status">{{ runtime.error.value }}</p>
+      <Alert v-if="runtime.error.value" type="error">{{ runtime.error.value }}</Alert>
       <p v-else-if="!runtime.data.value && runtime.busy.value" role="status">Checking gateway…</p>
       <template v-else-if="runtime.data.value">
         <p>
@@ -179,8 +179,8 @@ function releaseSaved() {
           <div>
             <div class="action-row">
               <h2>{{ selected.name }}</h2>
-              <span class="pill" :class="selected.enabled ? 'good' : 'danger'">{{ selected.enabled ? 'Enabled' : 'Disabled' }}</span>
-              <span class="pill" :class="selected.published ? 'good' : 'warn'">{{ selected.published ? 'Published' : 'Draft only' }}</span>
+              <Badge :status="selected.enabled ? 'success' : 'normal'" :text="selected.enabled ? 'Enabled' : 'Disabled'" />
+              <Tag :color="selected.published ? 'arcoblue' : 'orange'">{{ selected.published ? 'Published' : 'Draft only' }}</Tag>
             </div>
             <p>JWT audience <code>{{ selected.identifier }}</code></p>
             <p v-if="selected.description">{{ selected.description }}</p>
@@ -202,9 +202,7 @@ function releaseSaved() {
           </div>
           <div>
             <h3>Signing key</h3>
-            <span :class="['pill', selected.has_active_credential ? 'good' : 'warn']">
-              {{ selected.has_active_credential ? 'Active key' : 'No active key' }}
-            </span>
+            <Tag :color="selected.has_active_credential ? 'green' : 'orange'">{{ selected.has_active_credential ? 'Active key' : 'No active key' }}</Tag>
           </div>
         </div>
         <div class="upstream-detail-actions action-row">
@@ -229,8 +227,8 @@ function releaseSaved() {
             <template #default="{ row, column }">
               <strong v-if="column === 0">{{ row.name }}</strong>
               <div v-else class="action-row">
-                <span v-if="row.draft" class="pill warn">Draft</span>
-                <span v-if="row.published" class="pill good">Published</span>
+                <Tag v-if="row.draft" color="orange">Draft</Tag>
+                <Tag v-if="row.published" color="arcoblue">Published</Tag>
               </div>
             </template>
           </DataTable>
@@ -241,7 +239,7 @@ function releaseSaved() {
 
     <section v-else class="panel">
       <div v-if="upstreams.length" class="toolbar">
-        <input v-model="search" type="search" placeholder="Filter this list" aria-label="Filter this list" />
+        <Input v-model="search" placeholder="Filter this list" :input-attrs="{ 'aria-label': 'Filter this list' }" allow-clear />
       </div>
       <div class="table-wrap">
         <DataTable v-if="filtered.length" :rows="filtered" :columns="['Upstream', 'Draft address', 'Status', 'Actions']">
@@ -249,8 +247,8 @@ function releaseSaved() {
             <template v-if="column === 0"><strong>{{ row.name }}</strong><small>{{ row.identifier }}</small></template>
             <code v-if="column === 1">{{ endpoint(row) }}</code>
             <div v-if="column === 2" class="action-row">
-              <span class="pill" :class="row.published ? 'good' : 'warn'">{{ row.published ? 'Published' : 'Draft only' }}</span>
-              <span v-if="!row.enabled" class="pill danger">Disabled</span>
+              <Tag :color="row.published ? 'arcoblue' : 'orange'">{{ row.published ? 'Published' : 'Draft only' }}</Tag>
+              <Tag v-if="!row.enabled" color="red">Disabled</Tag>
             </div>
             <Button v-if="column === 3" type="text" @click="selectedID = row.id">Manage</Button>
           </template>

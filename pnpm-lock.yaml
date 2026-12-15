@@ -32,9 +32,6 @@ importers:
       '@fontsource-variable/inter':
         specifier: 5.2.8
         version: 5.2.8
-      '@lucide/vue':
-        specifier: 1.91.0
-        version: 1.91.0(vue@3.5.47(typescript@5.9.3))
       vue:
         specifier: 3.5.47
         version: 3.5.47(typescript@5.9.3)
@@ -47,9 +44,6 @@ importers:
       '@fontsource-variable/inter':
         specifier: 5.2.8
         version: 5.2.8
-      '@lucide/vue':
-        specifier: 1.91.0
-        version: 1.91.0(vue@3.5.47(typescript@5.9.3))
       vue:
         specifier: 3.5.47
         version: 3.5.47(typescript@5.9.3)
@@ -59,9 +53,6 @@ importers:
       '@arco-design/web-vue':
         specifier: 2.59.0
         version: 2.59.0(vue@3.5.47(typescript@5.9.3))
-      '@lucide/vue':
-        specifier: 1.91.0
-        version: 1.91.0(vue@3.5.47(typescript@5.9.3))
       vue:
         specifier: 3.5.47
         version: 3.5.47(typescript@5.9.3)
@@ -98,11 +89,6 @@ packages:
 
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
-
-  '@lucide/vue@1.91.0':
-    resolution: {integrity: sha512-+ELIolM2E3A6mkzgpiSCUG4gZXS4SEwPa/6YCnXUCNqEs4+KJkUdpIpAfAkoJzHiv7Wq8Gyl+L3UmBndBWWxkA==}
-    peerDependencies:
-      vue: '>=3.0.1'
 
   '@oxc-project/types@0.161.0':
     resolution: {integrity: sha512-9vJdwWhmlmA/bqykS4fdREI7aDvCjoYucXAB8ARsIZWFLx/1NeNXhTPgQab6ZuDp99exJXBlY1mY/oJf7rXYqg==}
@@ -583,10 +569,6 @@ snapshots:
   '@fontsource-variable/inter@5.2.8': {}
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
-
-  '@lucide/vue@1.91.0(vue@3.5.47(typescript@5.9.3))':
-    dependencies:
-      vue: 3.5.47(typescript@5.9.3)
 
   '@oxc-project/types@0.161.0': {}
 

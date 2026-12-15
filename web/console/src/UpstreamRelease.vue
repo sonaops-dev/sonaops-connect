@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { Alert, Select, Textarea } from '@arco-design/web-vue'
 import { timestamp } from '../../shared/src/api'
 import Modal from '../../shared/src/Modal.vue'
 import { useAction, usePageData } from '../../shared/src/pageData'
@@ -49,19 +50,11 @@ function save() {
       Copy the selected upstream configuration into a new release. Current signing keys and availability still apply.
     </p>
     <p v-else class="muted">Publish this upstream draft and retain the currently published API routes.</p>
-    <p v-if="!rollback && !upstream.has_active_credential" class="muted">Activate a signing key before publishing.</p>
+    <Alert v-if="!rollback && !upstream.has_active_credential" type="warning">Activate a signing key before publishing.</Alert>
     <template v-if="rollback">
       <p v-if="loading" role="status">Loading upstream releases…</p>
       <p v-else-if="!versions.length && !versionsError" class="muted">No earlier configuration is available.</p>
-      <label v-else-if="versions.length">
-        Previous release
-        <select v-model="versionID" aria-label="Previous release" required>
-          <option value="" disabled>Select a release</option>
-          <option v-for="version in versions" :key="version.id" :value="version.id">
-            #{{ version.id }} · {{ timestamp(version.created_at) }}{{ version.note ? ' · ' + version.note : '' }}
-          </option>
-        </select>
-      </label>
+      <div v-else-if="versions.length" style="display: grid; gap: 6px; font-size: 13px"><span>Previous release</span><Select v-model="versionID" aria-label="Previous release" placeholder="Select a release" :options="versions.map(version => ({value: version.id, label: '#' + version.id + ' · ' + timestamp(version.created_at) + (version.note ? ' · ' + version.note : '')}))" /></div>
     </template>
     <UpstreamChanges
       v-if="candidate"
@@ -69,6 +62,6 @@ function save() {
       :next="candidate"
       :next-label="rollback ? 'Selected release' : 'Draft'"
     />
-    <label v-if="candidate">Notes<textarea v-model.trim="note" rows="2" maxlength="500" /></label>
+    <label v-if="candidate">Notes<Textarea v-model.trim="note" :max-length="500" :textarea-attrs="{ 'aria-label': 'Notes', rows: 2 }" /></label>
   </Modal>
 </template>

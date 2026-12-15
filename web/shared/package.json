@@ -4,7 +4,6 @@
   "type": "module",
   "dependencies": {
     "@arco-design/web-vue": "2.59.0",
-    "@lucide/vue": "1.91.0",
     "vue": "3.5.47"
   }
 }

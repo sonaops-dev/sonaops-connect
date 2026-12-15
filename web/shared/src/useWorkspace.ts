@@ -2,7 +2,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { APIError, message, request } from './api'
 import type { Session } from './api'
 
-export function useWorkspace(pages: string[]) {
+export function useWorkspace(pages: string[], canLeave: () => boolean = () => true) {
   function hashPage() {
     return pages.find((name) => '#' + name === location.hash) ?? 'overview'
   }
@@ -11,14 +11,20 @@ export function useWorkspace(pages: string[]) {
   const loading = ref(true)
   const error = ref('')
   function setPage(name: string) {
-    if (!pages.includes(name) || page.value === name) return
+    if (!pages.includes(name) || page.value === name || !canLeave()) return
     history.pushState(null, '', '#' + name)
     page.value = name
   }
   function updatePage() {
-    page.value = hashPage()
+    const next = hashPage()
+    if (next !== page.value && !canLeave()) {
+      history.replaceState(null, '', '#' + page.value)
+      return
+    }
+    page.value = next
   }
   async function logout() {
+    if (!canLeave()) return
     try {
       await request('/auth/logout', 'POST')
       session.value = undefined

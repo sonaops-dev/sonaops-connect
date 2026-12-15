@@ -1,19 +1,6 @@
 <script setup lang="ts">
-import {
-  Activity,
-  BookOpen,
-  Boxes,
-  Cable,
-  ClipboardCheck,
-  FileUp,
-  Database,
-  GitBranch,
-  LayoutDashboard,
-  KeyRound,
-  Settings,
-  Users,
-} from '@lucide/vue'
-import { computed, defineAsyncComponent } from 'vue'
+import { IconDashboard, IconCode, IconApps, IconCloud, IconFile, IconImport, IconStorage, IconBranch, IconLock, IconSettings, IconUserGroup } from '@arco-design/web-vue/es/icon'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import AppFrame from '../../shared/src/AppFrame.vue'
 import Gate from '../../shared/src/Gate.vue'
 import { usePlatform } from '../../shared/src/usePlatform'
@@ -34,18 +21,18 @@ const pages: Record<string, ReturnType<typeof defineAsyncComponent>> = {
 }
 
 const navigation = [
-  { name: 'overview', title: 'Overview', icon: LayoutDashboard, group: 'Workspace' },
-  { name: 'apis', title: 'APIs', icon: BookOpen, group: 'API configuration' },
-  { name: 'groups', title: 'API groups', icon: Boxes, group: 'API configuration' },
-  { name: 'upstreams', title: 'Upstreams', icon: Cable, group: 'API configuration' },
-  { name: 'bundles', title: 'API bundles', icon: FileUp, group: 'API configuration' },
-  { name: 'versions', title: 'Publish release', icon: GitBranch, group: 'API configuration' },
-  { name: 'developers', title: 'Developers', icon: Users, group: 'Access management' },
-  { name: 'applications', title: 'Applications', icon: Database, group: 'Access management' },
-  { name: 'management-clients', title: 'Management applications', icon: KeyRound, group: 'Access management' },
-  { name: 'logs', title: 'Request logs', icon: Activity, group: 'Platform operations' },
-  { name: 'audit', title: 'Audit log', icon: ClipboardCheck, group: 'Platform operations' },
-  { name: 'settings', title: 'Settings', icon: Settings, group: 'Platform operations' },
+  { name: 'overview', title: 'Overview', icon: IconDashboard, group: 'Workspace' },
+  { name: 'apis', title: 'APIs', icon: IconCode, group: 'API management' },
+  { name: 'groups', title: 'API groups', icon: IconApps, group: 'API management' },
+  { name: 'upstreams', title: 'Upstreams', icon: IconCloud, group: 'API management' },
+  { name: 'bundles', title: 'API bundles', icon: IconImport, group: 'API management' },
+  { name: 'versions', title: 'Publish release', icon: IconBranch, group: 'Release management' },
+  { name: 'developers', title: 'Developers', icon: IconUserGroup, group: 'Access management' },
+  { name: 'applications', title: 'Applications', icon: IconStorage, group: 'Access management' },
+  { name: 'management-clients', title: 'Management applications', icon: IconLock, group: 'Access management' },
+  { name: 'logs', title: 'Request logs', icon: IconFile, group: 'Monitoring and audit' },
+  { name: 'audit', title: 'Audit log', icon: IconFile, group: 'Monitoring and audit' },
+  { name: 'settings', title: 'Settings', icon: IconSettings, group: 'System' },
 ]
 const details: Record<string, string> = {
   overview: 'Track releases, application onboarding, and request metrics.',
@@ -62,8 +49,10 @@ const details: Record<string, string> = {
   settings: 'Manage platform details, credential lifetimes, API defaults, and log retention.',
 }
 
+const currentPage = ref<{ canLeave?: () => boolean }>()
 const { page, session, loading, error, setPage, logout } = useWorkspace(
   navigation.map((item) => item.name),
+  () => currentPage.value?.canLeave?.() ?? true,
 )
 const { platform, refreshPlatform } = usePlatform('Admin Console')
 const heading = computed(() => ({
@@ -87,6 +76,7 @@ const heading = computed(() => ({
   >
     <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
     <component
+      ref="currentPage"
       :is="pages[page]"
       :key="page"
       :heading="heading"

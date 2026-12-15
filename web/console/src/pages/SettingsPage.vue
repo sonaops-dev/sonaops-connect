@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { Button } from '@arco-design/web-vue'
+import { Alert, Button, Card, Form, FormItem, Input, InputPassword, Tag } from '@arco-design/web-vue'
 import { message, request } from '../../../shared/src/api'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
@@ -49,6 +49,10 @@ const sections: { title: string; detail: string; fields: SettingField[] }[] = [
     ],
   },
 ]
+
+function setNumericSetting(key: SettingField['key'], value: string) {
+  if (setting.value) setting.value[key] = value === '' ? Number.NaN : Number(value)
+}
 
 function saveSettings() {
   if (!setting.value) return
@@ -103,52 +107,68 @@ async function saveAccount() {
     :error="actionError || error"
     :reload="reload"
   >
-    <section class="panel padded">
-      <form v-if="setting" class="dialog-form" @submit.prevent="saveSettings">
-        <fieldset class="form-grid">
-          <legend>Platform details</legend>
-          <label>Platform name<input v-model.trim="setting.title" required maxlength="120" /></label>
-          <label>Support email<input v-model.trim="setting.support_email" type="email" maxlength="254" /></label>
-        </fieldset>
-        <fieldset v-for="section in sections" :key="section.title" class="form-grid">
-          <legend>{{ section.title }}</legend>
-          <p class="muted full">{{ section.detail }}</p>
-          <label v-for="field in section.fields" :key="field.key">
-            {{ field.label }}
-            <input v-model.number="setting[field.key]" type="number" :min="field.min" :max="field.max" required />
-          </label>
-        </fieldset>
+    <template v-if="setting">
+      <Form :model="setting" layout="vertical" class="settings-layout" @submit="({ errors }) => { if (!errors) saveSettings() }">
+        <Card title="Platform details">
+          <div class="form-grid">
+            <FormItem field="title" label="Platform name" required :rules="[{ required: true, message: 'Platform name is required' }]">
+              <Input v-model.trim="setting.title" :input-attrs="{ 'aria-label': 'Platform name' }" :max-length="120" required />
+            </FormItem>
+            <FormItem field="support_email" label="Support email" :rules="[{ type: 'email', message: 'Enter a valid email address' }]">
+              <Input v-model.trim="setting.support_email" :input-attrs="{ type: 'email', 'aria-label': 'Support email' }" :max-length="254" />
+            </FormItem>
+          </div>
+        </Card>
+        <Card v-for="section in sections" :key="section.title" :title="section.title">
+          <p class="section-description">{{ section.detail }}</p>
+          <div class="form-grid">
+            <FormItem v-for="field in section.fields" :key="field.key" :field="field.key" :label="field.label" required
+              :rules="[{ required: true, type: 'number', min: field.min, max: field.max, message: `Enter a value from ${field.min} to ${field.max}` }]">
+              <Input :model-value="Number.isNaN(setting[field.key]) ? '' : String(setting[field.key])" :input-attrs="{ type: 'number', 'aria-label': field.label, min: field.min, max: field.max, step: 1, required: true }" @update:model-value="value => setNumericSetting(field.key, value)" />
+            </FormItem>
+          </div>
+        </Card>
         <div><Button type="primary" html-type="submit" :loading="saving">Save settings</Button></div>
-      </form>
-    </section>
-    <section class="panel padded account-panel" aria-labelledby="gateway-heading">
-      <h2 id="gateway-heading">Gateway status</h2>
-      <p v-if="gateway.error.value" role="status">{{ gateway.error.value }}</p>
+      </Form>
+    </template>
+    <Card title="Gateway status" class="account-panel">
+      <Alert v-if="gateway.error.value" type="error">{{ gateway.error.value }}</Alert>
       <p v-else-if="gateway.busy.value && !gateway.data.value" role="status">Checking gateway…</p>
       <template v-else-if="gateway.data.value">
         <p>Gateway instance <code>{{ gateway.data.value.instance_id }}</code></p>
         <p v-if="gateway.data.value.release_id">
-          Loaded release #{{ gateway.data.value.release_id }} · Generation {{ gateway.data.value.generation }}
+          <Tag color="green">Loaded</Tag> Release #{{ gateway.data.value.release_id }} · Generation {{ gateway.data.value.generation }}
         </p>
-        <p v-else>No published release loaded.</p>
-        <p v-if="gateway.data.value.error" role="alert">{{ gateway.data.value.error }}</p>
+        <p v-else><Tag>No published release loaded</Tag></p>
+        <Alert v-if="gateway.data.value.error" type="error" role="alert">{{ gateway.data.value.error }}</Alert>
       </template>
-    </section>
-    <section class="panel padded account-panel" aria-labelledby="admin-account-heading">
-      <h2 id="admin-account-heading">Administrator account</h2>
-      <p>Sign in again after changing your email or password.</p>
-      <form class="dialog-form settings-form" @submit.prevent="saveAccount">
-        <label>Sign-in email<input v-model="email" type="email" autocomplete="username" maxlength="254" required /></label>
-        <label>Current password<input v-model="currentPassword" type="password" autocomplete="current-password" required /></label>
-        <label>New password (optional)<input v-model="newPassword" type="password" autocomplete="new-password" /></label>
-        <label v-if="newPassword">Confirm new password<input v-model="confirmPassword" type="password" autocomplete="new-password" required /></label>
-        <p v-if="accountError" class="error-notice" role="alert">{{ accountError }}</p>
-        <div><Button type="primary" html-type="submit" :loading="savingAccount">Save account</Button></div>
-      </form>
-    </section>
+    </Card>
+    <Card title="Administrator account" class="account-panel">
+      <p class="section-description">Sign in again after changing your email or password.</p>
+      <Form :model="{ email, currentPassword, newPassword, confirmPassword }" layout="vertical" class="settings-form"
+        @submit="({ errors }) => { if (!errors) saveAccount() }">
+        <FormItem field="email" label="Sign-in email" required :rules="[{ required: true, type: 'email', message: 'Enter a valid email address' }]">
+          <Input v-model="email" :input-attrs="{ type: 'email', 'aria-label': 'Sign-in email', autocomplete: 'username' }" :max-length="254" required />
+        </FormItem>
+        <FormItem field="currentPassword" label="Current password" required :rules="[{ required: true, message: 'Enter your current password' }]">
+          <InputPassword v-model="currentPassword" :input-attrs="{ 'aria-label': 'Current password', autocomplete: 'current-password' }" required />
+        </FormItem>
+        <FormItem field="newPassword" label="New password (optional)">
+          <InputPassword v-model="newPassword" :input-attrs="{ 'aria-label': 'New password (optional)', autocomplete: 'new-password' }" />
+        </FormItem>
+        <FormItem v-if="newPassword" field="confirmPassword" label="Confirm new password" required :rules="[{ required: true, message: 'Confirm your new password' }]">
+          <InputPassword v-model="confirmPassword" :input-attrs="{ 'aria-label': 'Confirm new password', autocomplete: 'new-password' }" required />
+        </FormItem>
+        <Alert v-if="accountError" type="error" role="alert" class="account-error">{{ accountError }}</Alert>
+        <Button type="primary" html-type="submit" :loading="savingAccount">Save account</Button>
+      </Form>
+    </Card>
   </PageView>
 </template>
 <style scoped>
+.settings-layout { display: grid; gap: 16px; }
+.section-description { color: var(--color-text-3); margin: 0 0 16px; }
+.account-error { margin-bottom: 16px; }
 .settings-form {
   max-width: 480px;
 }

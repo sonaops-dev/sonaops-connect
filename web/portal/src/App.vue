@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Activity, BookOpen, Boxes, Braces, CircleHelp, LayoutDashboard, UserRound } from '@lucide/vue'
+import { IconDashboard, IconBook, IconApps, IconCode, IconQuestionCircle, IconUser, IconList } from '@arco-design/web-vue/es/icon'
 import { computed, defineAsyncComponent, ref } from 'vue'
 import AppFrame from '../../shared/src/AppFrame.vue'
 import Gate from '../../shared/src/Gate.vue'
@@ -16,13 +16,13 @@ const pages: Record<string, ReturnType<typeof defineAsyncComponent>> = {
 }
 
 const navigation = [
-  { name: 'overview', title: 'Overview', icon: LayoutDashboard, group: 'Workspace' },
-  { name: 'catalog', title: 'API documentation', icon: BookOpen, group: 'APIs and debugging' },
-  { name: 'debug', title: 'API debugger', icon: Braces, group: 'APIs and debugging' },
-  { name: 'applications', title: 'My Applications', icon: Boxes, group: 'Applications and access' },
-  { name: 'logs', title: 'Request logs', icon: Activity, group: 'Applications and access' },
-  { name: 'help', title: 'Getting started', icon: CircleHelp, group: 'Developer tools' },
-  { name: 'account', title: 'Account', icon: UserRound, group: 'Developer tools' },
+  { name: 'overview', title: 'Overview', icon: IconDashboard, group: 'Workspace' },
+  { name: 'catalog', title: 'API documentation', icon: IconBook, group: 'APIs and debugging' },
+  { name: 'debug', title: 'API debugger', icon: IconCode, group: 'APIs and debugging' },
+  { name: 'applications', title: 'My Applications', icon: IconApps, group: 'Applications and access' },
+  { name: 'logs', title: 'Request logs', icon: IconList, group: 'Applications and access' },
+  { name: 'help', title: 'Getting started', icon: IconQuestionCircle, group: 'Developer tools' },
+  { name: 'account', title: 'Account', icon: IconUser, group: 'Developer tools' },
 ]
 const details: Record<string, string> = {
   overview: 'View your applications, available APIs, and recent calls.',

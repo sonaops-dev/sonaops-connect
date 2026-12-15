@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Button } from '@arco-design/web-vue'
+import { Alert, Button, Card, FormItem, Input, Tag } from '@arco-design/web-vue'
 import APISelection from '../../shared/src/APISelection.vue'
 import DataTable from '../../shared/src/DataTable.vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
@@ -99,10 +99,9 @@ function saveAccount() {
     <template #actions><Button @click="emit('back')">All developers</Button></template>
 
     <template v-if="developer">
-      <section class="panel padded">
+      <Card title="Developer profile" class="developer-card">
         <div class="action-row">
-          <h2>Developer profile</h2>
-          <span class="pill" :class="developer.enabled ? 'good' : 'danger'">{{ developer.enabled ? 'Developer enabled' : 'Developer disabled' }}</span>
+          <Tag :color="developer.enabled ? 'green' : 'red'">{{ developer.enabled ? 'Developer enabled' : 'Developer disabled' }}</Tag>
         </div>
         <dl class="developer-fields">
           <div><dt>Type</dt><dd>{{ developer.kind === 'organization' ? 'Organization' : 'Individual' }}</dd></div>
@@ -117,12 +116,11 @@ function saveAccount() {
             {{ developer.enabled ? 'Disable developer' : 'Enable developer' }}
           </Button>
         </div>
-      </section>
-      <section class="panel padded">
+      </Card>
+      <Card title="Portal login" class="developer-card">
         <div class="action-row">
-          <h2>Portal login</h2>
-          <span class="pill" :class="developer.account_enabled ? 'good' : 'danger'">{{ developer.account_enabled ? 'Login enabled' : 'Login disabled' }}</span>
-          <span v-if="developer.must_change_password" class="pill warn">Temporary password</span>
+          <Tag :color="developer.account_enabled ? 'green' : 'red'">{{ developer.account_enabled ? 'Login enabled' : 'Login disabled' }}</Tag>
+          <Tag v-if="developer.must_change_password" color="orange">Temporary password</Tag>
         </div>
         <dl class="developer-fields">
           <div><dt>Sign-in email</dt><dd>{{ developer.email }}</dd></div>
@@ -138,25 +136,25 @@ function saveAccount() {
             {{ developer.account_enabled ? 'Disable login' : 'Enable login' }}
           </Button>
         </div>
-      </section>
-      <section class="panel padded">
-        <div class="action-row"><h2>Direct API grants</h2><Button @click="editGrants">Edit API grants</Button></div>
+      </Card>
+      <Card title="Direct API grants" class="developer-card">
+        <template #extra><Button @click="editGrants">Edit API grants</Button></template>
         <ul v-if="developer.api_ids.length" class="developer-list">
           <li v-for="id in developer.api_ids" :key="id">{{ apiNames.get(id) ?? id }}</li>
         </ul>
         <p v-else>This developer has no API grants.</p>
-      </section>
-      <section class="panel">
-        <div class="panel-title"><h2>Applications</h2><a href="#applications">Manage applications</a></div>
+      </Card>
+      <Card title="Applications" class="developer-card" :body-style="{ padding: 0 }">
+        <template #extra><a href="#applications">Manage applications</a></template>
         <DataTable v-if="developer.applications?.length" :rows="developer.applications" :columns="['Application', 'Status', 'Selected APIs']">
           <template #default="{ row, column }">
             <template v-if="column === 0"><strong>{{ row.name }}</strong><small><code>{{ row.id }}</code></small></template>
-            <span v-if="column === 1" class="pill" :class="row.enabled ? 'good' : 'danger'">{{ row.enabled ? 'Enabled' : 'Disabled' }}</span>
+            <Tag v-if="column === 1" :color="row.enabled ? 'green' : 'red'">{{ row.enabled ? 'Enabled' : 'Disabled' }}</Tag>
             <template v-if="column === 2">{{ row.api_ids.map((id) => apiNames.get(id) ?? id).join(', ') || '—' }}</template>
           </template>
         </DataTable>
         <EmptyState v-else title="No applications yet" detail="Applications created in the portal will appear here." />
-      </section>
+      </Card>
     </template>
 
     <template #dialogs>
@@ -166,13 +164,13 @@ function saveAccount() {
       <Modal v-if="apiIDs" title="Edit API grants" submit="Save grants" :busy="saving" :error="actionError" wide @close="apiIDs = undefined" @submit="saveGrants">
         <APISelection v-model="apiIDs" :apis="apis" legend="Direct API grants" empty="Create APIs before assigning grants." />
         <template v-if="affected.length">
-          <p>Removing these grants immediately removes access from {{ affected.length === 1 ? 'this application' : 'these applications' }}.</p>
+          <Alert type="warning">Removing these grants immediately removes access from {{ affected.length === 1 ? 'this application' : 'these applications' }}.</Alert>
           <ul class="developer-list"><li v-for="app in affected" :key="app.id">{{ app.name }}</li></ul>
         </template>
       </Modal>
       <Modal v-if="account && accountCopy" :title="accountCopy.title" :submit="accountCopy.confirm" :busy="saving" :error="actionError" @close="account = undefined" @submit="saveAccount">
         <p>{{ accountCopy.detail }}</p>
-        <label v-if="account.action === 'set_email'">Sign-in email<input v-model.trim="account.email" type="email" required /></label>
+        <FormItem v-if="account.action === 'set_email'" label="Sign-in email" required><Input v-model.trim="account.email" :input-attrs="{ type: 'email', required: true, 'aria-label': 'Sign-in email' }" /></FormItem>
       </Modal>
       <TemporaryLoginDialog v-if="login" :login="login" @close="login = undefined" />
       <EnableDialog v-if="pendingStatus" entity="developers" :item="pendingStatus" @close="pendingStatus = undefined" @saved="statusSaved" />
@@ -181,6 +179,7 @@ function saveAccount() {
 </template>
 
 <style scoped>
+.developer-card + .developer-card { margin-top: 16px; }
 .developer-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));

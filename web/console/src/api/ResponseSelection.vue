@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Checkbox } from '@arco-design/web-vue'
 import { computed, ref } from 'vue'
 import type { Projection, Schema } from '../../../shared/src/api'
 
@@ -55,9 +56,9 @@ function filterFields(schema: Schema, mapping: Projection, path: string, include
   return included.has(path) ? { schema, mapping } : undefined
 }
 
-function toggle(path: string, event: Event) {
+function toggle(path: string, checkedValue: boolean) {
   const included = new Set(checked.value)
-  if ((event.target as HTMLInputElement).checked) included.add(path)
+  if (checkedValue) included.add(path)
   else included.delete(path)
   checked.value = [...included]
   const { schema, mapping } = props.candidate
@@ -70,10 +71,7 @@ function toggle(path: string, event: Event) {
   <div class="selection">
     <fieldset>
       <legend>Imported upstream response fields</legend>
-      <label v-for="field in fields" :key="field.path" class="field-option">
-        <input type="checkbox" :checked="checked.includes(field.path)" :aria-label="'Expose ' + (field.path || 'root response')" @change="toggle(field.path, $event)" />
-        <code>{{ field.path || '$' }}</code>
-      </label>
+      <Checkbox v-for="field in fields" :key="field.path" class="field-option" :model-value="checked.includes(field.path)" :aria-label="'Expose ' + (field.path || 'root response')" @change="value => toggle(field.path, !!value)"><code>{{ field.path || '$' }}</code></Checkbox>
     </fieldset>
     <fieldset>
       <legend>Public response data</legend>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Button } from '@arco-design/web-vue'
+import { Button, Card, Spin, Tag, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -55,7 +55,7 @@ function save() {
     <template #actions>
       <Button type="primary" @click="openRelease()">Publish release</Button>
     </template>
-    <section class="panel">
+    <Card title="Release history" :body-style="{ padding: 0 }">
       <div class="table-wrap">
         <DataTable
           v-if="versions.length"
@@ -73,9 +73,7 @@ function save() {
             <template v-if="column === 3">{{ r.route_count }}</template>
             <template v-if="column === 4">{{ r.upstream_count }}</template>
             <template v-if="column === 5"
-              ><span class="pill" :class="r.active ? 'good' : ''">{{
-                r.active ? 'Active release' : 'Previous release'
-              }}</span></template
+              ><Tag :color="r.active ? 'green' : undefined">{{ r.active ? 'Active release' : 'Previous release' }}</Tag></template
             >
             <template v-if="column === 6"
               ><Button v-if="!r.active" type="text" @click="openRelease(r.id)">Roll back to this release</Button></template
@@ -84,7 +82,7 @@ function save() {
         </DataTable>
         <EmptyState v-else title="No releases yet" detail="Publish an upstream or publish the enabled API drafts to create a release." />
       </div>
-    </section>
+    </Card>
     <template #dialogs>
       <Modal
         v-if="record"
@@ -103,6 +101,7 @@ function save() {
               : 'Publish the enabled API drafts using the currently published upstreams.'
           }}
         </p>
+        <div v-if="saving && !diff" class="diff-loading" role="status"><Spin /> Loading release changes…</div>
         <template v-if="diff">
           <p>Comparing against {{ diff.active_version ? 'active release #' + diff.active_version : 'an empty release' }}.</p>
           <fieldset v-for="(rows, label) in { Added: diff.added, Changed: diff.changed, Removed: diff.removed }" :key="label" class="diff-group">
@@ -114,20 +113,21 @@ function save() {
                 <code>{{ row.method }} {{ row.path }}</code>
                 <small v-if="row.fields?.length">{{ row.fields.join(', ') }}</small>
                 <div v-if="row.exposed_fields?.length" class="action-row">
-                  <span class="pill warn">New public response fields</span>
+                  <Tag color="orange">New public response fields</Tag>
                   <code v-for="field in row.exposed_fields" :key="field">{{ field }}</code>
                 </div>
               </li>
             </ul>
           </fieldset>
         </template>
-        <label>Notes<textarea v-model="record.note" rows="3" maxlength="500"></textarea></label>
+        <label>Notes<Textarea v-model="record.note" :auto-size="{ minRows: 3 }" :max-length="500" :textarea-attrs="{ 'aria-label': 'Notes' }" /></label>
       </Modal>
     </template>
   </PageView>
 </template>
 
 <style scoped>
+.diff-loading { display: flex; align-items: center; gap: 8px; }
 .diff-group ul {
   list-style: none;
 }

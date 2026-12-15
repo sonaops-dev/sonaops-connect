@@ -57,6 +57,11 @@ async function link(page, name) {
   await locator(page, 'link', name).first().click()
 }
 
+async function setArcoCheckbox(checkbox, checked = true) {
+  if (await checkbox.isChecked() !== checked) await checkbox.locator('..').click()
+  assert.equal(await checkbox.isChecked(), checked)
+}
+
 async function login(page, email, secret = password) {
   await page.getByLabel('Email', { exact: true }).fill(email)
   await page.getByLabel('Password', { exact: true }).fill(secret)
@@ -99,14 +104,15 @@ async function declareRequest(section, title, query, bodyField) {
   await section.getByLabel(title + ' Path name', { exact: true }).fill('segment')
   await locator(section, 'button', 'Add query parameter').click()
   await section.getByLabel(title + ' Query name', { exact: true }).fill(query)
-  await section.getByRole('group', { name: 'Query parameters', exact: true })
-    .getByRole('checkbox', { name: 'Required', exact: true }).check()
-  await section.getByLabel('Define ' + title.toLowerCase() + ' body', { exact: true }).check()
+  await setArcoCheckbox(section.getByRole('group', { name: 'Query parameters', exact: true })
+    .getByRole('checkbox', { name: 'Required', exact: true }))
+  await setArcoCheckbox(section.getByRole('checkbox', { name: 'Define ' + title.toLowerCase() + ' body', exact: true }))
   await locator(section, 'button', 'Add property').click()
   await section.getByLabel('Schema property name', { exact: true }).fill(bodyField)
   await section.getByLabel('Schema property name', { exact: true }).blur()
-  await section.getByLabel(bodyField + ' type', { exact: true }).selectOption('integer')
-  await section.getByRole('group', { name: 'Body schema', exact: true }).getByRole('checkbox', { name: 'Required', exact: true }).check()
+  await section.getByLabel(bodyField + ' type', { exact: true }).first().click()
+  await admin.locator('.arco-select-option:visible').filter({ hasText: 'integer' }).last().click()
+  await setArcoCheckbox(section.getByRole('group', { name: 'Body schema', exact: true }).getByRole('checkbox', { name: 'Required', exact: true }))
 }
 
 async function bindRequest(index, source, target) {
@@ -155,6 +161,17 @@ try {
   await locator(portal, 'link', 'Sign in to Developer Portal').waitFor()
   await link(admin, 'Sign in to Admin Console')
   await completeInitialLogin(admin, operator, initialPassword)
+  await admin.setViewportSize({ width: 1920, height: 1080 })
+  const wideLayout = await admin.evaluate(() => {
+    const workspace = document.querySelector('.work-body')?.getBoundingClientRect()
+    const content = document.querySelector('.content')?.getBoundingClientRect()
+    const heading = document.querySelector('.content .page-title')?.getBoundingClientRect()
+    return { workspace: workspace?.width ?? 0, content: content?.width ?? 0, heading: heading?.width ?? 0 }
+  })
+  assert.ok(wideLayout.workspace > 1600, 'Expected a wide workspace')
+  assert.ok(wideLayout.content >= wideLayout.workspace - 2, 'Content should fill the available workspace')
+  assert.ok(wideLayout.heading >= wideLayout.workspace - 48, 'Content should retain only normal side margins')
+  await admin.setViewportSize({ width: 1360, height: 900 })
   await link(admin, 'Settings')
   await admin.getByLabel('Platform name', { exact: true }).fill('Browser Test Open API')
   await admin.getByLabel('Support email', { exact: true }).fill('support@fixture.invalid')
@@ -164,7 +181,7 @@ try {
   await submit(admin, '/manage/admin/settings', 'Save settings')
   await admin.locator('.side-brand').getByText('Browser Test Open API', { exact: true }).waitFor()
   await portal.reload()
-  await portal.locator('.landing-brand').getByText('Browser Test Open API', { exact: true }).waitFor()
+  await portal.locator('.gate-brand').getByText('Browser Test Open API', { exact: true }).waitFor()
   assert.equal(await locator(portal, 'link', 'Contact support').getAttribute('href'), 'mailto:support@fixture.invalid')
 
   await link(admin, 'APIs')
@@ -197,11 +214,19 @@ try {
   await link(admin, 'APIs')
   await button(admin, 'New API')
   await admin.getByLabel('API Name').fill('Browser Echo')
-  await admin.getByLabel('API group').selectOption({ label: 'Browser Protocol' })
-  await admin.getByLabel('Public method').selectOption('POST')
+  admin.once('dialog', dialog => dialog.dismiss())
+  await link(admin, 'API groups')
+  await locator(admin, 'heading', 'New API').waitFor()
+  assert.equal(await admin.getByLabel('API Name').inputValue(), 'Browser Echo')
+  await admin.getByLabel('API group', { exact: true }).first().click()
+  await admin.locator('.arco-select-option:visible').filter({ hasText: 'Browser Protocol' }).last().click()
+  await admin.getByLabel('Public method', { exact: true }).first().click()
+  await admin.locator('.arco-select-option:visible').filter({ hasText: 'POST' }).last().click()
   await admin.getByLabel('Public path').fill('/api/v1/browser/{segment}')
-  await admin.getByLabel('Upstream', { exact: true }).selectOption({ label: 'Browser Fixture' })
-  await admin.getByLabel('Upstream method').selectOption('POST')
+  await admin.getByLabel('Upstream', { exact: true }).first().click()
+  await admin.locator('.arco-select-option:visible').filter({ hasText: 'Browser Fixture' }).last().click()
+  await admin.getByLabel('Upstream method', { exact: true }).first().click()
+  await admin.locator('.arco-select-option:visible').filter({ hasText: 'POST' }).last().click()
   await admin.getByLabel('Upstream path').fill('/protocol/{segment}')
   await declareRequest(admin.locator('#api-request-public'), 'Public request', 'in', 'input')
   await declareRequest(admin.locator('#api-request-upstream'), 'Upstream request', 'out', 'value')
@@ -213,8 +238,9 @@ try {
   await locator(response, 'button', 'Add property').click()
   await response.getByLabel('Schema property name', { exact: true }).fill('value')
   await response.getByLabel('Schema property name', { exact: true }).blur()
-  await response.getByLabel('value type', { exact: true }).selectOption('integer')
-  await response.getByRole('group', { name: 'Data schema', exact: true }).getByRole('checkbox', { name: 'Required', exact: true }).check()
+  await response.getByLabel('value type', { exact: true }).first().click()
+  await admin.locator('.arco-select-option:visible').filter({ hasText: 'integer' }).last().click()
+  await setArcoCheckbox(response.getByRole('group', { name: 'Data schema', exact: true }).getByRole('checkbox', { name: 'Required', exact: true }))
   await locator(response, 'button', 'Add mapped property').click()
   await response.getByLabel('Response mapping property', { exact: true }).fill('value')
   await response.getByLabel('Response mapping property', { exact: true }).blur()
@@ -230,17 +256,21 @@ try {
   for (const label of ['Public input', 'Upstream request', 'Upstream response', 'Public response']) {
     await locator(admin, 'button', label).waitFor()
   }
-  await admin.getByLabel('Test mode', { exact: true }).selectOption('live')
-  await admin.getByRole('checkbox', { name: /Confirm the configured upstream/ }).check()
+  await admin.getByLabel('Test mode', { exact: true }).first().click()
+  await admin.locator('.arco-select-option:visible').filter({ hasText: 'Invoke the registered upstream' }).last().click()
+  await setArcoCheckbox(admin.getByRole('checkbox', { name: /Confirm the configured upstream/ }))
   const liveTest = await (await submit(admin, '/manage/admin/apis/' + created.id + '/test', 'Send live request')).json()
   assert.equal(liveTest.response.status, 200)
   assert.deepEqual(liveTest.response.data, { value: 12 })
   await button(admin, 'Back to APIs')
 
   await button(admin, 'Import API')
-  await admin.getByLabel('Format', { exact: true }).selectOption('json')
-  await admin.getByLabel('API group', { exact: true }).selectOption({ label: 'Browser Protocol' })
-  await admin.getByLabel('Upstream', { exact: true }).selectOption({ label: 'Browser Fixture' })
+  await admin.getByLabel('Format', { exact: true }).first().click()
+  await admin.locator('.arco-select-option:visible').filter({ hasText: 'JSON request / response example' }).last().click()
+  await admin.getByLabel('API group', { exact: true }).first().click()
+  await admin.locator('.arco-select-option:visible').filter({ hasText: 'Browser Protocol' }).last().click()
+  await admin.getByLabel('Upstream', { exact: true }).first().click()
+  await admin.locator('.arco-select-option:visible').filter({ hasText: 'Browser Fixture' }).last().click()
   await admin.getByLabel('Source document').fill(JSON.stringify({
     name: 'Imported candidate', method: 'POST', path: '/api/v1/candidate/{id}',
     request: { input: 1, internal: 'fixture-only' }, response: { value: 1, internal: 'fixture-only' },
@@ -253,24 +283,25 @@ try {
   assert.equal(await locator(admin, 'checkbox', 'Include body.input').isChecked(), false)
   assert.equal(await locator(admin, 'checkbox', 'Include body.internal').isChecked(), false)
   await admin.getByText('Add bindings for required upstream fields.', { exact: true }).waitFor()
-  await locator(admin, 'checkbox', 'Include path.id').check()
-  await locator(admin, 'checkbox', 'Include body.input').check()
+  await setArcoCheckbox(locator(admin, 'checkbox', 'Include path.id'))
+  await setArcoCheckbox(locator(admin, 'checkbox', 'Include body.input'))
   await admin.getByRole('group', { name: 'Public request fields from import', exact: true })
     .getByText('body.input', { exact: true }).waitFor()
   assert.deepEqual(await admin.getByLabel('Binding target', { exact: true }).evaluateAll(
     (inputs) => inputs.map((input) => input.value),
   ), ['path.id', 'body.input'])
-  await locator(admin, 'checkbox', 'Include body.input').uncheck()
+  await setArcoCheckbox(locator(admin, 'checkbox', 'Include body.input'), false)
   assert.deepEqual(await admin.getByLabel('Binding target', { exact: true }).evaluateAll(
     (inputs) => inputs.map((input) => input.value),
   ), ['path.id'])
   assert.equal(await locator(admin, 'checkbox', 'Expose value').isChecked(), false)
   assert.equal(await locator(admin, 'checkbox', 'Expose internal').isChecked(), false)
-  await locator(admin, 'checkbox', 'Expose value').check()
+  await setArcoCheckbox(locator(admin, 'checkbox', 'Expose value'))
   await admin.getByRole('group', { name: 'Public response data', exact: true }).getByText('data.value', { exact: true }).waitFor()
   assert.deepEqual(await admin.getByLabel('Response mapping property', { exact: true }).evaluateAll(
     (inputs) => inputs.map((input) => input.value),
   ), ['value'])
+  admin.once('dialog', dialog => dialog.accept())
   await button(admin, 'Back to candidates')
   await button(admin, 'Back to APIs')
   assert.equal(await admin.getByRole('row').filter({ hasText: 'Imported candidate' }).count(), 0)
@@ -285,8 +316,8 @@ try {
   await link(admin, 'Management applications')
   await button(admin, 'New management application')
   await admin.getByLabel('Name', { exact: true }).fill('Browser management application')
-  await admin.getByLabel('MCP', { exact: true }).check()
-  await admin.getByLabel('apis:read', { exact: true }).check()
+  await setArcoCheckbox(admin.getByLabel('MCP', { exact: true }))
+  await setArcoCheckbox(admin.getByLabel('apis:read', { exact: true }))
   const management = await (await submit(admin, '/manage/admin/management-clients', 'Save application', 201)).json()
   await locator(await row(admin, management.name), 'button', 'Credentials').click()
   const credentialPath = '/manage/admin/management-clients/' + management.id + '/credentials'
@@ -301,7 +332,7 @@ try {
   await link(admin, 'API bundles')
   await button(admin, 'Export APIs')
   await admin.getByLabel('Bundle name').fill('browser-transfer')
-  await admin.getByRole('checkbox', { name: /Browser Echo/ }).check()
+  await setArcoCheckbox(admin.getByRole('checkbox', { name: /Browser Echo/ }))
   const bundleDownload = admin.waitForEvent('download')
   const exported = await (await submit(admin, '/manage/admin/bundles/export', 'Download bundle')).json()
   assert.equal((await bundleDownload).suggestedFilename(), 'browser-transfer.sonaops.json')
@@ -329,14 +360,15 @@ try {
 
   await (await row(admin, 'Browser Developer')).getByRole('button', { name: 'Manage developer' }).click()
   await button(admin, 'Edit API grants')
-  await locator(admin, 'checkbox', 'Browser Echo').check()
+  await setArcoCheckbox(locator(admin, 'checkbox', 'Browser Echo'))
   const grantPath = '/manage/admin/developers/' + developerAccount.id + '/apis'
   await submit(admin, grantPath, 'Save grants', 204)
   await link(portal, 'My Applications')
   await portal.getByText('No applications yet', { exact: true }).waitFor()
   await button(portal, 'Create application')
   await portal.getByLabel('Application name').fill('Browser Application')
-  await locator(portal, 'checkbox', 'Browser Echo').check()
+  await portal.getByText('API scope', { exact: true }).click()
+  await setArcoCheckbox(locator(portal, 'checkbox', 'Browser Echo'))
   const app = await (await submit(portal, '/manage/portal/applications', 'Save application', 201)).json()
   await row(portal, 'Browser Application')
   await button(portal, 'Application credentials')
@@ -349,14 +381,12 @@ try {
   await locator(portal.getByRole('dialog'), 'button', 'Close').click()
 
   await link(portal, 'API documentation')
-  await row(portal, 'Browser Echo')
-  await button(portal, 'View documentation')
+  await locator(portal, 'heading', 'Browser Echo').waitFor()
   const download = portal.waitForEvent('download')
-  await link(portal.getByRole('dialog'), 'Download OpenAPI')
+  await link(portal, 'Download OpenAPI')
   const file = await download
   const specification = JSON.parse(await readFile(await file.path(), 'utf8'))
   assert.ok(specification.paths['/api/v1/browser/{segment}'].post)
-  await locator(portal.getByRole('dialog'), 'button', 'Close').click()
 
   const tokenResponse = await fetch(settings.AUTH_ISSUER + '/oauth/token', {
     method: 'POST',
@@ -370,8 +400,8 @@ try {
   const access = await tokenResponse.json()
   assert.equal(access.expires_in, 450, 'New tokens use the configured lifetime')
   const token = access.access_token
-  await button(portal, 'Debug')
-  assert.equal(await portal.getByLabel('API', { exact: true }).inputValue(), created.id)
+  await button(portal, 'Open debugger')
+  assert.match(await portal.getByLabel('API', { exact: true }).first().textContent(), /POST\s+\/api\/v1\/browser\/\{segment\}/)
   await portal.getByLabel('Bearer token').fill(token)
   await portal.getByLabel('Path parameter segment').fill('browser')
   await portal.getByLabel('Query parameters').fill('in=portal')
@@ -397,7 +427,8 @@ try {
   await activateSigningKey(upstream)
   await submit(portal, '/api/v1/browser/browser', 'Send request')
   await button(admin, 'Roll back upstream')
-  await admin.getByLabel('Previous release').selectOption(String(originalUpstreamRelease.version_id))
+  await admin.getByLabel('Previous release').first().click()
+  await admin.locator('.arco-select-option:visible').filter({ hasText: new RegExp('^#' + originalUpstreamRelease.version_id + ' ·') }).last().click()
   const rollback = await submit(admin, '/manage/admin/upstreams/' + upstream.id + '/rollback', 'Confirm rollback')
   await waitForGateway(await rollback.json())
   await submit(portal, '/api/v1/browser/browser', 'Send request')
@@ -405,7 +436,7 @@ try {
   await link(admin, 'Developers')
   await (await row(admin, 'Browser Developer')).getByRole('button', { name: 'Manage developer' }).click()
   await button(admin, 'Edit API grants')
-  await locator(admin, 'checkbox', 'Browser Echo').uncheck()
+  await setArcoCheckbox(locator(admin, 'checkbox', 'Browser Echo'), false)
   await admin.getByRole('dialog').getByText('Browser Application', { exact: true }).waitFor()
   await submit(admin, grantPath, 'Save grants', 204)
   await submit(portal, '/api/v1/browser/browser', 'Send request', 403)

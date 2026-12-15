@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button } from '@arco-design/web-vue'
+import { Alert, Button, Card, Checkbox, Form, FormItem, Input, InputPassword, Select, Tag, Textarea } from '@arco-design/web-vue'
 import { computed, ref, watch } from 'vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import { message } from '../../shared/src/api'
@@ -17,6 +17,8 @@ const token = ref('')
 const busy = ref(false)
 const error = ref('')
 const result = ref<{ status: number; requestID: string; ms: number; payload: string }>()
+const supportedHeaders = computed(() => Object.entries(route.value?.public_request.headers ?? {}).filter(([name]) => /^X-Api-Param-/i.test(name)))
+const unsupportedHeaders = computed(() => Object.keys(route.value?.public_request.headers ?? {}).filter((name) => !/^X-Api-Param-/i.test(name)))
 const placeholders = computed(() =>
   Array.from(route.value?.path.matchAll(/\{([-_A-Za-z0-9]+)\}/g) ?? [], (entry) => entry[1]),
 )
@@ -40,6 +42,8 @@ async function run() {
   if (!active || busy.value) return
   error.value = ''
   result.value = undefined
+  if (!token.value.trim()) { error.value = 'Enter a bearer token.'; return }
+  if (active.public_request.body_required && !body.value.trim()) { error.value = 'Enter a JSON body.'; return }
   busy.value = true
   try {
     const path = active.path.replace(/\{([-_A-Za-z0-9]+)\}/g, (_match, key: string) => {
@@ -104,65 +108,43 @@ async function run() {
 </script>
 
 <template>
-  <section class="panel">
-    <EmptyState
-      v-if="!catalog.length"
-      title="No APIs to debug"
-      detail="Published APIs appear here. Use an authorized application token to make a request."
-    />
+  <Card :bordered="false">
+    <EmptyState v-if="!catalog.length" title="No APIs to debug" detail="Published APIs appear here. Use an authorized application token to make a request." />
     <div v-else class="debug-grid">
-      <form class="dialog-form" @submit.prevent="run">
+      <Form :model="{}" layout="vertical" @submit="run">
         <h2>Request</h2>
-        <label
-          >API<select v-model="apiID" required aria-label="API">
-            <option value="" disabled>Select a published API</option>
-            <option v-for="item in catalog" :key="item.id" :value="item.id">
-              {{ item.method }} {{ item.path }}
-            </option>
-          </select></label
-        >
-        <label
-          >Bearer token<input
-            v-model="token"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            required
-          /><small>Use the Client Credentials grant to get a short-lived token for an authorized application.</small></label
-        >
-        <label v-for="parameter in placeholders" :key="parameter"
-          >Path parameter {{ parameter }}<input v-model="parameters[parameter]" required
-        /></label>
-        <label>Query parameters<input v-model="query" placeholder="key=value&limit=10" /></label>
-        <div v-for="(header, name) in route?.public_request.headers" :key="name" class="header-parameter">
-          <label v-if="!header.required" class="send-header"><input v-model="sendHeaders[name]" type="checkbox" /> Include {{ name }}</label>
-          <label v-if="header.required || sendHeaders[name]">{{ name }}<input v-model="headerValues[name]" /></label>
+        <FormItem label="API" required>
+          <Select v-model="apiID" :disabled="busy" aria-label="API" placeholder="Select a published API" :options="catalog.map(item => ({ value: item.id ?? '', label: item.method + ' ' + item.path }))" />
+        </FormItem>
+        <FormItem label="Bearer token" required help="Use the Client Credentials grant to get a short-lived token for an authorized application.">
+          <InputPassword v-model="token" :input-attrs="{ 'aria-label': 'Bearer token', autocomplete: 'off' }" />
+        </FormItem>
+        <FormItem v-for="parameter in placeholders" :key="parameter" :label="'Path parameter ' + parameter" required>
+          <Input v-model="parameters[parameter]" :input-attrs="{ 'aria-label': 'Path parameter ' + parameter }" />
+        </FormItem>
+        <FormItem label="Query parameters"><Input v-model="query" placeholder="key=value&limit=10" :input-attrs="{ 'aria-label': 'Query parameters' }" /></FormItem>
+        <Alert v-if="unsupportedHeaders.length" type="warning">The debugger cannot send these headers: {{ unsupportedHeaders.join(', ') }}.</Alert>
+        <div v-for="[name, header] in supportedHeaders" :key="name" class="header-parameter">
+          <Checkbox v-if="!header.required" v-model="sendHeaders[name]">Include {{ name }}</Checkbox>
+          <FormItem v-if="header.required || sendHeaders[name]" :label="String(name)" :required="header.required"><Input v-model="headerValues[name]" :input-attrs="{ 'aria-label': String(name) }" /></FormItem>
         </div>
-        <label v-if="route?.public_request.body"
-          >JSON body<textarea v-model="body" rows="6" spellcheck="false" placeholder="{}" :required="route.public_request.body_required"></textarea>
-        </label>
-        <div class="action-row">
-          <Button type="primary" html-type="submit" :loading="busy" :disabled="!route">Send request</Button>
-          <Button :disabled="!token" @click="token = ''">Clear token</Button>
-        </div>
-      </form>
+        <FormItem v-if="route?.public_request.body" label="JSON body" :required="route.public_request.body_required">
+          <Textarea v-model="body" :auto-size="{ minRows: 6 }" placeholder="{}" :textarea-attrs="{ 'aria-label': 'JSON body', spellcheck: false }" />
+        </FormItem>
+        <div class="action-row"><Button type="primary" html-type="submit" :loading="busy" :disabled="!route">Send request</Button><Button :disabled="!token" @click="token = ''">Clear token</Button></div>
+      </Form>
       <div class="debug-response" aria-live="polite">
         <h2>Response</h2>
-        <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
+        <Alert v-if="error" type="error" role="alert">{{ error }}</Alert>
         <template v-else-if="result">
-          <div class="action-row">
-            <span class="pill" :class="result.status < 400 ? 'good' : 'danger'">HTTP {{ result.status }}</span
-            ><span class="muted">{{ result.ms }} ms</span>
-          </div>
-          <p v-if="result.requestID">
-            Request ID <code>{{ result.requestID }}</code>
-          </p>
+          <div class="action-row"><Tag :color="result.status < 400 ? 'green' : 'red'">HTTP {{ result.status }}</Tag><span class="muted">{{ result.ms }} ms</span></div>
+          <p v-if="result.requestID">Request ID <code>{{ result.requestID }}</code></p>
           <pre class="code-block">{{ result.payload || 'Empty response body' }}</pre>
         </template>
         <EmptyState v-else title="No response yet" detail="Send a request to see its HTTP status, request ID, and response body." />
       </div>
     </div>
-  </section>
+  </Card>
 </template>
 
 <style scoped>
@@ -180,7 +162,7 @@ async function run() {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 24px;
-  padding: 22px;
+
 }
 .debug-response {
   display: flex;

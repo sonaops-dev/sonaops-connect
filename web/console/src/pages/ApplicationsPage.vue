@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Button } from '@arco-design/web-vue'
+import { Alert, Button, Descriptions, DescriptionsItem, Divider, Drawer, Form, FormItem, Input, Tag, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
-import Modal from '../../../shared/src/Modal.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
@@ -20,22 +19,25 @@ const {
   refresh,
 } = usePageData(() => admin.list<Application & { developer_name?: string }>('applications'), [])
 const { busy: saving, error: actionError, run } = useAction()
-const record = ref<{ id: string; name: string; description: string; ip: string }>()
-function openApplication(row: Application) {
+const record = ref<{ id: string; name: string; description: string; ip: string; developer: string; enabled: boolean }>()
+function openApplication(row: Application & { developer_name?: string }) {
   actionError.value = ''
   record.value = {
     id: row.id,
     name: row.name,
     description: row.description,
     ip: (row.ip_allowlist ?? []).join('\n'),
+    developer: row.developer_name || row.developer_id,
+    enabled: row.enabled,
   }
 }
 function save() {
   const entry = record.value
   if (!entry) return
+  if (!entry.name.trim()) { actionError.value = 'Enter an application name.'; return }
   return run(async () => {
     await admin.send('applications/' + entry.id, 'PATCH', {
-      name: entry.name,
+      name: entry.name.trim(),
       description: entry.description,
       ip_allowlist: entry.ip.split(/[\s,]+/).filter(Boolean),
     })
@@ -59,7 +61,7 @@ const { search, matches } = useSearch()
   >
     <section class="panel">
       <div class="toolbar">
-        <input v-model="search" type="search" placeholder="Filter this list" aria-label="Filter this list" />
+        <Input v-model="search" placeholder="Filter this list" :input-attrs="{ 'aria-label': 'Filter this list' }" allow-clear />
       </div>
       <div class="table-wrap">
         <DataTable
@@ -76,9 +78,7 @@ const { search, matches } = useSearch()
             >
             <template v-if="column === 1">{{ r.developer_name || r.developer_id }}</template>
             <template v-if="column === 2"
-              ><span class="pill" :class="r.enabled ? 'good' : ''">{{
-                r.enabled ? 'Enabled' : 'Disabled'
-              }}</span></template
+              ><Tag :color="r.enabled ? 'green' : 'gray'">{{ r.enabled ? 'Enabled' : 'Disabled' }}</Tag></template
             >
             <template v-if="column === 3">{{
               r.ip_allowlist?.length ? r.ip_allowlist.join(', ') : 'Unrestricted'
@@ -101,26 +101,38 @@ const { search, matches } = useSearch()
       </div>
     </section>
     <template #dialogs>
-      <Modal
-        v-if="record"
-        :title="'Edit application'"
-        submit="Save"
-        :busy="saving"
-        :error="actionError"
-        @close="record = undefined"
-        @submit="save"
+      <Drawer
+        :visible="!!record"
+        title="Edit application"
+        :width="'min(640px, 100vw)'"
+        :footer="false"
+        :closable="!saving"
+        :esc-to-close="!saving"
+        :mask-closable="false"
+        unmount-on-close
+        @cancel="record = undefined"
       >
-        <label>Name<input v-model="record.name" required maxlength="120" /></label>
-        <label>Description<textarea v-model="record.description" rows="3"></textarea></label>
-        <details class="advanced-settings">
-          <summary>Advanced settings</summary>
-          <label>
-            IP allowlist
-            <textarea v-model="record.ip" rows="3" placeholder="One CIDR range per line" />
-            <small>Leave blank to allow requests from any source IP address.</small>
-          </label>
-        </details> </Modal
-      ><EnableDialog
+        <section v-if="record" role="dialog" aria-modal="true" aria-label="Edit application">
+          <Descriptions :column="1" size="small" class="application-summary">
+            <DescriptionsItem label="Application ID"><code>{{ record.id }}</code></DescriptionsItem>
+            <DescriptionsItem label="Developer">{{ record.developer }}</DescriptionsItem>
+            <DescriptionsItem label="Status"><Tag :color="record.enabled ? 'green' : 'gray'">{{ record.enabled ? 'Enabled' : 'Disabled' }}</Tag></DescriptionsItem>
+          </Descriptions>
+          <Form :model="record" layout="vertical" @submit="save">
+            <h3>Details</h3>
+            <FormItem label="Name" required><Input v-model="record.name" :input-attrs="{ 'aria-label': 'Name', required: true }" :max-length="120" /></FormItem>
+            <FormItem label="Description"><Textarea v-model="record.description" :auto-size="{ minRows: 3 }" :textarea-attrs="{ 'aria-label': 'Description' }" /></FormItem>
+            <Divider />
+            <h3>Security</h3>
+            <FormItem label="IP allowlist" help="Leave blank to allow requests from any source IP address.">
+              <Textarea v-model="record.ip" :auto-size="{ minRows: 3 }" placeholder="One CIDR range per line" :textarea-attrs="{ 'aria-label': 'IP allowlist' }" />
+            </FormItem>
+            <Alert v-if="actionError" type="error" role="alert">{{ actionError }}</Alert>
+            <div class="application-actions"><Button :disabled="saving" @click="record = undefined">Cancel</Button><Button type="primary" html-type="submit" :loading="saving">Save</Button></div>
+          </Form>
+        </section>
+      </Drawer>
+      <EnableDialog
         v-if="pendingStatus"
         entity="applications"
         :item="pendingStatus"
@@ -130,3 +142,9 @@ const { search, matches } = useSearch()
     </template>
   </PageView>
 </template>
+
+<style scoped>
+.application-summary { margin-bottom: 20px; }
+h3 { margin: 0 0 16px; font-size: 16px; }
+.application-actions { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--color-border-2); margin-top: 24px; padding-top: 16px; }
+</style>

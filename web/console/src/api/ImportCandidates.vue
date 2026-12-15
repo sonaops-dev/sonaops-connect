@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Button } from '@arco-design/web-vue'
+import { Button, Select, Textarea } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
@@ -26,6 +26,10 @@ async function readDocument(event: Event) {
 }
 
 function preview() {
+  if (!draft.value.group_id || !draft.value.upstream_id) {
+    error.value = 'Select an API group and upstream before previewing.'
+    return
+  }
   return run(async () => {
     candidates.value = (await admin.send<{ candidates: { route: APIRoute; warnings: string[] }[] }>('import', 'POST', draft.value)).candidates
   })
@@ -38,29 +42,14 @@ function preview() {
     <section class="panel padded">
       <form class="dialog-form" @submit.prevent="preview">
         <div class="form-grid">
-          <label>Format
-            <select v-model="draft.format" aria-label="Format">
-              <option value="openapi">OpenAPI (YAML or JSON)</option>
-              <option value="json">JSON request / response example</option>
-            </select>
-          </label>
-          <label>API group
-            <select v-model="draft.group_id" aria-label="API group" required>
-              <option disabled value="">Select group</option>
-              <option v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</option>
-            </select>
-          </label>
-          <label>Upstream
-            <select v-model="draft.upstream_id" aria-label="Upstream" required>
-              <option disabled value="">Select upstream</option>
-              <option v-for="upstream in upstreams.filter((row) => row.enabled)" :key="upstream.id" :value="upstream.id">{{ upstream.name }}</option>
-            </select>
-          </label>
+          <div style="display: grid; gap: 6px; font-size: 13px"><span>Format</span><Select v-model="draft.format" aria-label="Format" :options="[{label: 'OpenAPI (YAML or JSON)', value: 'openapi'}, {label: 'JSON request / response example', value: 'json'}]" /></div>
+          <div style="display: grid; gap: 6px; font-size: 13px"><span>API group</span><Select v-model="draft.group_id" aria-label="API group" placeholder="Select group" :options="groups.map(group => ({label: group.name, value: group.id}))" /></div>
+          <div style="display: grid; gap: 6px; font-size: 13px"><span>Upstream</span><Select v-model="draft.upstream_id" aria-label="Upstream" placeholder="Select upstream" :options="upstreams.filter(row => row.enabled).map(upstream => ({label: upstream.name, value: upstream.id}))" /></div>
           <label>Choose file<input type="file" accept=".yaml,.yml,.json" @change="readDocument" /></label>
         </div>
         <label>
           Source document
-          <textarea v-model="draft.document" rows="10" required spellcheck="false" />
+          <Textarea v-model="draft.document" :textarea-attrs="{ rows: 10, required: true, spellcheck: false, 'aria-label': 'Source document' }" />
           <small v-if="draft.format === 'json'">Use request or response objects and provide a public method and /api/ path if known.</small>
         </label>
         <p v-if="error" class="error-notice" role="alert">{{ error }}</p>

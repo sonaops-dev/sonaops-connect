@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Button } from '@arco-design/web-vue'
+import { Button, Checkbox, Select, Textarea } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
@@ -71,29 +71,21 @@ function test() {
     <section class="panel padded">
       <form class="dialog-form" @submit.prevent="test">
         <div class="form-grid">
-          <label>Test mode
-            <select v-model="mode" aria-label="Test mode">
-              <option value="simulate">Simulate with a JSON fixture</option>
-              <option value="live">Invoke the registered upstream</option>
-            </select>
-          </label>
+          <div style="display: grid; gap: 6px; font-size: 13px"><span>Test mode</span><Select v-model="mode" aria-label="Test mode" :options="[{label: 'Simulate with a JSON fixture', value: 'simulate'}, {label: 'Invoke the registered upstream', value: 'live'}]" /></div>
           <label v-if="mode === 'simulate'">Upstream fixture status<input v-model.number="fixtureStatus" type="number" min="200" max="599" required /></label>
         </div>
         <label>
           Public input (JSON)
-          <textarea v-model="input" aria-label="Public input (JSON)" rows="5" required spellcheck="false" />
+          <Textarea v-model="input" :textarea-attrs="{ 'aria-label': 'Public input (JSON)', rows: 5, required: true, spellcheck: false }" />
           <small>Use path, query, headers, and body keys. Query and header values can be strings or arrays of strings.</small>
         </label>
         <label v-if="mode === 'simulate'">
           Upstream fixture (JSON)
-          <textarea v-model="fixture" rows="5" spellcheck="false" />
+          <Textarea v-model="fixture" :textarea-attrs="{ 'aria-label': 'Upstream fixture (JSON)', rows: 5, spellcheck: false }" />
         </label>
-        <label v-else class="live-confirm">
-          <input v-model="liveConfirmation" type="checkbox" required />
-          Confirm the configured upstream will receive a real {{ route.upstream_method }} request
-        </label>
+        <Checkbox v-else v-model="liveConfirmation">Confirm the configured upstream will receive a real {{ route.upstream_method }} request</Checkbox>
         <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
-        <div><Button type="primary" html-type="submit" :loading="busy">{{ mode === 'live' ? 'Send live request' : 'Run simulation' }}</Button></div>
+        <div><Button type="primary" html-type="submit" :loading="busy" :disabled="mode === 'live' && !liveConfirmation">{{ mode === 'live' ? 'Send live request' : 'Run simulation' }}</Button></div>
       </form>
     </section>
     <section v-if="result" class="panel padded">

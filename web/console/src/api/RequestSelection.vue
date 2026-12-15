@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Checkbox } from '@arco-design/web-vue'
 import { computed } from 'vue'
 import type { APIRoute, RequestSpec, Schema } from '../../../shared/src/api'
 import { requestPaths } from './editor'
@@ -35,8 +36,7 @@ function updateBody(
   return { ...schema, required }
 }
 
-function toggle(field: string, event: Event) {
-  const include = (event.target as HTMLInputElement).checked
+function toggle(field: string, include: boolean) {
   const [location, ...parts] = field.split('.')
   const request = props.route.public_request
   const original = props.candidate.request
@@ -73,10 +73,7 @@ function toggle(field: string, event: Event) {
   <div v-if="fields.length" class="selection">
     <fieldset>
       <legend>Imported request fields</legend>
-      <label v-for="field in fields" :key="field" class="field-option">
-        <input type="checkbox" :checked="declared.has(field)" :aria-label="'Include ' + field" @change="toggle(field, $event)" />
-        <code>{{ field }}</code>
-      </label>
+      <Checkbox v-for="field in fields" :key="field" class="field-option" :model-value="declared.has(field)" :aria-label="'Include ' + field" @change="value => toggle(field, !!value)"><code>{{ field }}</code></Checkbox>
     </fieldset>
     <fieldset>
       <legend>Public request fields from import</legend>

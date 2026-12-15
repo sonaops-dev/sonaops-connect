@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button } from '@arco-design/web-vue'
+import { Button, Input, Select } from '@arco-design/web-vue'
 import type { Source } from '../../../shared/src/api'
 import ConversionEditor from './ConversionEditor.vue'
 import JSONValue from './JSONValue.vue'
@@ -14,8 +14,7 @@ const kinds: { id: Source['kind']; label: string }[] = [
 ]
 const context = ['application_id', 'developer_id', 'api_id', 'request_id', 'client_ip']
 
-function switchKind(event: Event) {
-  const kind = (event.target as HTMLSelectElement).value as Source['kind']
+function switchKind(kind: Source['kind']) {
   delete props.source.ref
   delete props.source.value
   delete props.source.parts
@@ -31,20 +30,10 @@ function switchKind(event: Event) {
 <template>
   <div class="source-editor">
     <div class="form-grid">
-      <label>
-        Source
-        <select :value="source.kind" aria-label="Binding source kind" @change="switchKind">
-          <option v-for="kind in kinds.filter((kind) => !part || !['credential', 'concat'].includes(kind.id))" :key="kind.id" :value="kind.id">{{ kind.label }}</option>
-        </select>
-      </label>
-      <label v-if="source.kind === 'public'">Public field<input v-model.trim="source.ref" :list="fieldList" aria-label="Binding source field" placeholder="query.id" required /></label>
+      <div style="display: grid; gap: 6px; font-size: 13px"><span>Source</span><Select :model-value="source.kind" aria-label="Binding source kind" :options="kinds.filter(kind => !part || !['credential', 'concat'].includes(kind.id)).map(kind => ({label: kind.label, value: kind.id}))" @change="value => switchKind(value as Source['kind'])" /></div>
+      <label v-if="source.kind === 'public'">Public field<Input v-model.trim="source.ref" :input-attrs="{ list: fieldList, 'aria-label': 'Binding source field', required: true }" placeholder="query.id" /></label>
       <JSONValue v-if="source.kind === 'fixed'" v-model="source.value" label="Fixed value (JSON)" :fallback="null" />
-      <label v-if="source.kind === 'context'">
-        Context value
-        <select v-model="source.ref" required>
-          <option v-for="field in context" :key="field" :value="field">{{ field }}</option>
-        </select>
-      </label>
+      <div v-if="source.kind === 'context'" style="display: grid; gap: 6px; font-size: 13px"><span>Context value</span><Select v-model="source.ref" aria-label="Context value" :options="context" /></div>
       <p v-if="source.kind === 'credential'" class="muted">Bind the upstream identity to an allowed upstream header.</p>
       <ConversionEditor v-if="source.kind !== 'credential'" v-model="source.conversion" label="Source conversion" />
     </div>

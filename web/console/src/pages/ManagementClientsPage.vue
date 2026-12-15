@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Button } from '@arco-design/web-vue'
+import { Button, Checkbox, CheckboxGroup, Input, Textarea, Tag, Alert } from '@arco-design/web-vue'
 import Modal from '../../../shared/src/Modal.vue'
+import DataTable from '../../../shared/src/DataTable.vue'
+import EmptyState from '../../../shared/src/EmptyState.vue'
 import PageView from '../../../shared/src/PageView.vue'
 import { timestamp } from '../../../shared/src/api'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
@@ -128,43 +130,40 @@ function revoke() {
       <p v-if="data.origin"><strong>Management origin</strong> <code>{{ data.origin }}</code></p>
       <p v-else class="muted">Set MANAGEMENT_ORIGIN in the deployment to enable remote REST and MCP access.</p>
       <div class="table-wrap">
-        <table v-if="data.clients.length">
-          <thead><tr><th>Application</th><th>Client ID</th><th>Access</th><th>Status</th><th>Actions</th></tr></thead>
-          <tbody>
-            <tr v-for="client in data.clients" :key="client.id">
-              <td><strong>{{ client.name }}</strong><small v-if="client.description">{{ client.description }}</small></td>
-              <td><code>{{ client.client_id }}</code></td>
-              <td>{{ [client.allow_rest && 'REST', client.allow_mcp && 'MCP'].filter(Boolean).join(', ') }} · {{ client.scopes.length }} scopes</td>
-              <td>{{ client.enabled ? 'Enabled' : 'Disabled' }}</td>
-              <td><Button type="text" @click="edit(client)">Edit</Button><Button type="text" @click="openCredentials(client)">Credentials</Button></td>
-            </tr>
-          </tbody>
-        </table>
-        <p v-else class="muted">No management applications yet.</p>
+        <DataTable v-if="data.clients.length" :rows="data.clients" :columns="['Application', 'Client ID', 'Access', 'Status', 'Actions']">
+          <template #default="{ row: client, column }">
+            <template v-if="column === 0"><strong>{{ client.name }}</strong><small v-if="client.description">{{ client.description }}</small></template>
+            <code v-else-if="column === 1">{{ client.client_id }}</code>
+            <template v-else-if="column === 2">{{ [client.allow_rest && 'REST', client.allow_mcp && 'MCP'].filter(Boolean).join(', ') }} · {{ client.scopes.length }} scopes</template>
+            <Tag v-else-if="column === 3" :color="client.enabled ? 'green' : 'gray'">{{ client.enabled ? 'Enabled' : 'Disabled' }}</Tag>
+            <template v-else><Button type="text" @click="edit(client)">Edit</Button><Button type="text" @click="openCredentials(client)">Credentials</Button></template>
+          </template>
+        </DataTable>
+        <EmptyState v-else title="No management applications yet" detail="Create an application to grant management access." />
       </div>
     </section>
     <template #dialogs>
       <Modal v-if="editor" :title="editor.id ? 'Edit management application' : 'New management application'"
         :busy="saving" :error="actionError" submit="Save application" wide @close="editor = undefined" @submit="save">
-        <label>Name<input v-model="editor.policy.name" maxlength="120" required /></label>
-        <label>Description<textarea v-model="editor.policy.description" rows="2" maxlength="2000" /></label>
+        <label>Name<Input v-model="editor.policy.name" :max-length="120" :input-attrs="{ required: true }" /></label>
+        <label>Description<Textarea v-model="editor.policy.description" :auto-size="{ minRows: 2 }" maxlength="2000" /></label>
         <fieldset>
           <legend>Access</legend>
-          <label><input v-model="editor.policy.enabled" type="checkbox" /> Enabled</label>
-          <label><input v-model="editor.policy.allow_rest" type="checkbox" /> Management REST API</label>
-          <label><input v-model="editor.policy.allow_mcp" type="checkbox" /> MCP</label>
+          <Checkbox v-model="editor.policy.enabled">Enabled</Checkbox>
+          <Checkbox v-model="editor.policy.allow_rest">Management REST API</Checkbox>
+          <Checkbox v-model="editor.policy.allow_mcp">MCP</Checkbox>
         </fieldset>
-        <label>Allowed source CIDRs<textarea v-model="cidrs" rows="2" placeholder="One CIDR per line. Leave empty to allow any source." /></label>
+        <label>Allowed source CIDRs<Textarea v-model="cidrs" :auto-size="{ minRows: 2 }" placeholder="One CIDR per line. Leave empty to allow any source." /></label>
         <label>Requests per minute<input v-model.number="editor.policy.requests_per_minute" type="number" min="1" max="60000" required /></label>
         <fieldset v-for="(scopes, group) in scopeGroups" :key="group" class="scope-list">
           <legend>{{ group }}</legend>
-          <label v-for="scope in scopes" :key="scope"><input v-model="editor.policy.scopes" type="checkbox" :value="scope" /> {{ scope }}</label>
+          <CheckboxGroup v-model="editor.policy.scopes"><Checkbox v-for="scope in scopes" :key="scope" :value="scope">{{ scope }}</Checkbox></CheckboxGroup>
         </fieldset>
       </Modal>
       <Modal v-if="selected && !revokeTarget" :title="'Credentials for ' + selected.name" :busy="saving" :error="actionError"
         wide @close="selected = undefined; issued = undefined">
         <section v-if="issued" class="notice" aria-live="polite">
-          <p>Save the client secret in your backend secret store. It is shown only here.</p>
+          <Alert type="warning">Save the client secret in your backend secret store. It is shown only here.</Alert>
           <label>Client ID<input :value="issued.client_id" readonly /></label>
           <label>Client secret<input :value="issued.client_secret" readonly autocomplete="off" spellcheck="false" /></label>
           <p>Expires {{ timestamp(issued.expires_at) }}</p>

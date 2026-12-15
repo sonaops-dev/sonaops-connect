@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button } from '@arco-design/web-vue'
+import { Button, Checkbox } from '@arco-design/web-vue'
 import type { Parameter, RequestSpec, SchemaType } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
 import JSONValue from './JSONValue.vue'
@@ -14,6 +14,12 @@ const sections = [
   { key: 'headers', label: 'Header' },
 ] as const
 type Location = (typeof sections)[number]['key']
+const parameterKeys = new WeakMap<Parameter, number>()
+let nextParameterKey = 0
+function parameterKey(parameter: Parameter) {
+  if (!parameterKeys.has(parameter)) parameterKeys.set(parameter, ++nextParameterKey)
+  return parameterKeys.get(parameter)!
+}
 
 function params(location: Location): Record<string, Parameter> {
   return props.spec[location] ?? {}
@@ -32,8 +38,8 @@ function change(location: Location, name: string, event: Event) {
   if (values === props.spec[location]) input.value = name
 }
 
-function toggleBody(event: Event) {
-  if ((event.target as HTMLInputElement).checked) {
+function toggleBody(checked: boolean) {
+  if (checked) {
     props.spec.body = { type: 'object', properties: {} }
     props.spec.body_required = true
   } else {
@@ -48,10 +54,10 @@ function toggleBody(event: Event) {
     <fieldset v-for="{ key, label } in sections" :key="key">
       <legend>{{ label }} parameters</legend>
       <p v-if="key === 'path'" class="muted">Declare each placeholder in the URL template.</p>
-      <div v-for="(param, name) in spec[key]" :key="name" class="parameter">
+      <div v-for="(param, name) in spec[key]" :key="parameterKey(param)" class="parameter">
         <div class="named-row">
           <label>Name<input :value="name" :aria-label="title + ' ' + label + ' name'" required @change="change(key, name, $event)" /></label>
-          <label class="api-checkbox"><input v-model="param.required" type="checkbox" :disabled="key === 'path'" @change="param.required && delete param.default" /> Required</label>
+          <Checkbox v-model="param.required" :disabled="key === 'path'" @change="param.required && delete param.default">Required</Checkbox>
           <Button type="text" status="danger" @click="delete spec[key]?.[name]">Remove parameter</Button>
         </div>
         <JSONValue v-if="publicInput && !param.required" v-model="param.default" label="Default value (JSON)" />
@@ -61,13 +67,10 @@ function toggleBody(event: Event) {
     </fieldset>
     <fieldset>
       <legend>JSON body</legend>
-      <label class="api-checkbox">
-        <input type="checkbox" :checked="!!spec.body" :disabled="!bodyAllowed && !spec.body" :aria-label="'Define ' + title.toLowerCase() + ' body'" @change="toggleBody" />
-        Define body schema
-      </label>
+      <Checkbox :model-value="!!spec.body" :disabled="!bodyAllowed && !spec.body" :aria-label="'Define ' + title.toLowerCase() + ' body'" @change="value => toggleBody(!!value)">Define body schema</Checkbox>
       <p v-if="!bodyAllowed" class="muted">Select a method that accepts a request body.</p>
       <template v-if="spec.body">
-        <label class="api-checkbox"><input v-model="spec.body_required" type="checkbox" @change="spec.body_required && spec.body && delete spec.body.default" /> Require body</label>
+        <Checkbox v-model="spec.body_required" @change="spec.body_required && spec.body && delete spec.body.default">Require body</Checkbox>
         <SchemaEditor :schema="spec.body" label="Body schema" :public-body="publicInput" :optional-public-body="publicInput && !spec.body_required" />
       </template>
     </fieldset>

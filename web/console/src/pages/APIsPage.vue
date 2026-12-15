@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Button } from '@arco-design/web-vue'
-import { Plus } from '@lucide/vue'
-import DataTable from '../../../shared/src/DataTable.vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Badge, Button, Input, Select, Table, Tag } from '@arco-design/web-vue'
+import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute, Projection, RequestSpec, Schema } from '../../../shared/src/api'
@@ -35,7 +34,39 @@ const importedRequest = ref<{ request: RequestSpec; bindings: APIRoute['bindings
 const testing = ref<APIRoute>()
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
 const { search, matches } = useSearch()
-const entries = computed(() => data.value.apis.filter((row) => matches([row.name, row.path, row.group])))
+const method = ref('')
+const group = ref('')
+const publication = ref('')
+const currentPage = ref(1)
+const entries = computed(() => data.value.apis.filter((row) =>
+  matches([row.name, row.path, row.group, row.method]) &&
+  (!method.value || row.method === method.value) &&
+  (!group.value || row.group_id === group.value) &&
+  (!publication.value || (publication.value === 'published') === !!row.published),
+))
+watch([search, method, group, publication], () => { currentPage.value = 1 })
+const columns = [
+  { title: 'Name / Route', slotName: 'route' },
+  { title: 'Group', slotName: 'group', width: 150 },
+  { title: 'Release', slotName: 'release', width: 120 },
+  { title: 'Availability', slotName: 'availability', width: 130 },
+  { title: 'Rate limit', slotName: 'rate', width: 150 },
+  { title: 'Actions', slotName: 'actions', width: 250 },
+]
+const initialRoute = ref('')
+const dirty = computed(() => !!route.value && JSON.stringify(route.value) !== initialRoute.value)
+function canLeave() {
+  return !dirty.value || window.confirm('Discard unsaved API changes?')
+}
+defineExpose({ canLeave })
+function closeEditor() {
+  if (canLeave()) route.value = undefined
+}
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (dirty.value) { event.preventDefault(); event.returnValue = '' }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 function newRoute(): APIRoute {
   return {
@@ -55,6 +86,7 @@ function open(row?: APIRoute) {
   routeID.value = row?.id ?? ''
   if (!row) {
     route.value = newRoute()
+    initialRoute.value = JSON.stringify(route.value)
     return
   }
   const { id: _id, enabled: _enabled, published: _published, group: _group, group_key: _groupKey, ...spec } = row
@@ -64,6 +96,7 @@ function open(row?: APIRoute) {
   }
   route.value!.bindings ??= []
   route.value!.outcome.errors ??= []
+  initialRoute.value = JSON.stringify(route.value)
 }
 
 function review(candidate: APIRoute, notices: string[]) {
@@ -80,10 +113,16 @@ function review(candidate: APIRoute, notices: string[]) {
     importedResponse.value = { schema: response.schema, mapping: response.mapping }
     imported.public_response = { status: response.status }
   }
+  initialRoute.value = JSON.stringify(route.value)
 }
 
 function save() {
   if (!route.value) return
+  if (!route.value.group_id || !route.value.upstream_id) {
+    actionError.value = 'Select an API group and upstream before saving.'
+    document.getElementById('api-base')?.scrollIntoView({ block: 'start' })
+    return
+  }
   return run(async () => {
     const id = routeID.value
     await admin.send(id ? 'apis/' + id : 'apis', id ? 'PUT' : 'POST', route.value)
@@ -95,14 +134,14 @@ function save() {
 
 <template>
   <PageView v-if="route" :title="routeID ? 'Edit API' : 'New API'" description="Configure and save a draft API contract.">
-    <template #actions><Button :disabled="saving" @click="route = undefined">{{ importOpen ? 'Back to candidates' : 'Back to APIs' }}</Button></template>
+    <template #actions><Button :disabled="saving" @click="closeEditor">{{ importOpen ? 'Back to candidates' : 'Back to APIs' }}</Button></template>
     <section v-if="warnings.length" class="panel padded import-warnings">
       <h2>Review imported fields</h2>
       <ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
     </section>
     <form class="dialog-form" @submit.prevent="save">
       <section class="panel padded">
-        <label>Stable API key<input v-model="route.key" :readonly="Boolean(routeID)" maxlength="80" placeholder="orders.get-detail" /></label>
+        <label>Stable API key<Input v-model="route.key" :readonly="Boolean(routeID)" :max-length="80" placeholder="orders.get-detail" /></label>
       </section>
       <RouteForm
         :route="route"
@@ -132,35 +171,34 @@ function save() {
   <PageView v-else-if="!route" :title="heading.title" :description="heading.description" :busy="busy" :error="error" :reload="refresh">
     <template #actions>
       <Button @click="importOpen = true">Import API</Button>
-      <Button type="primary" @click="open()"><Plus :size="15" /> New API</Button>
+      <Button type="primary" @click="open()"><template #icon><IconPlus /></template>New API</Button>
     </template>
     <section class="panel">
       <div class="toolbar">
-        <input v-model="search" type="search" placeholder="Filter this list" aria-label="Filter this list" />
+        <Input v-model="search" allow-clear placeholder="Filter this list" :input-attrs="{ 'aria-label': 'Filter this list' }" style="max-width: 280px" />
+        <Select v-model="method" allow-clear placeholder="All methods" aria-label="Filter by method" :options="['GET', 'POST', 'PUT', 'PATCH', 'DELETE']" style="width: 150px" />
+        <Select v-model="group" allow-clear placeholder="All groups" aria-label="Filter by group" :options="data.groups.map(row => ({ label: row.name, value: row.id }))" style="width: 170px" />
+        <Select v-model="publication" allow-clear placeholder="All releases" aria-label="Filter by release" :options="[{label: 'Published', value: 'published'}, {label: 'Draft', value: 'draft'}]" style="width: 160px" />
       </div>
       <div class="table-wrap">
-        <DataTable v-if="entries.length" :rows="entries" :columns="['Name / Route', 'Group', 'Release and availability', 'Rate limit', 'Actions']">
-          <template #default="{ row, column }">
-            <template v-if="column === 0">
+        <Table v-if="entries.length" :data="entries" :columns="columns" row-key="id" :bordered="false" :scroll="{ x: 950 }" :pagination="{ current: currentPage, pageSize: 10, showTotal: true }" @page-change="currentPage = $event">
+          <template #route="{ record: row }">
               <strong>{{ row.name }}</strong>
-              <small class="path"><span class="pill">{{ row.method }}</span><code>{{ row.path }}</code></small>
-            </template>
-            <template v-if="column === 1">{{ row.group || '—' }}</template>
-            <template v-if="column === 2">
-              <span class="pill" :class="row.published ? 'good' : 'warn'">{{ row.published ? 'Published' : 'Draft' }}</span>
-              <span class="pill" :class="row.enabled ? 'good' : ''">{{ row.enabled ? 'Enabled' : 'Disabled' }}</span>
-            </template>
-            <template v-if="column === 3">{{ row.rate_per_minute ? row.rate_per_minute + ' / min' : 'Platform default' }}</template>
-            <div v-if="column === 4" class="table-actions">
+              <small class="path"><Tag :color="row.method === 'GET' ? 'green' : row.method === 'POST' ? 'arcoblue' : 'orange'" size="small">{{ row.method }}</Tag><code>{{ row.path }}</code></small>
+          </template>
+          <template #group="{ record: row }">{{ row.group || '—' }}</template>
+          <template #release="{ record: row }"><Tag :color="row.published ? 'arcoblue' : 'orange'">{{ row.published ? 'Published' : 'Draft' }}</Tag></template>
+          <template #availability="{ record: row }"><Badge :status="row.enabled ? 'success' : 'normal'" :text="row.enabled ? 'Enabled' : 'Disabled'" /></template>
+          <template #rate="{ record: row }">{{ row.rate_per_minute ? row.rate_per_minute + ' / min' : 'Platform default' }}</template>
+          <template #actions="{ record: row }"><div class="table-actions">
               <Button type="text" @click="open(row)">Edit</Button>
               <Button type="text" @click="testing = row">Test API</Button>
               <Button type="text" @click="toggle(row.id, row.name, !!row.enabled)">{{ row.enabled ? 'Disable' : 'Enable' }}</Button>
-            </div>
-          </template>
-        </DataTable>
+            </div></template>
+        </Table>
         <EmptyState
           v-else
-          :title="search ? 'No matching APIs' : 'No APIs configured'"
+          :title="search || method || group || publication ? 'No matching APIs' : 'No APIs configured'"
           detail="Register an upstream, then create an API or review a contract import."
         />
       </div>
@@ -187,6 +225,6 @@ function save() {
   justify-content: flex-end;
   align-items: center;
   padding: 12px 0;
-  background: #f5f7f6;
+  background: var(--color-fill-2);
 }
 </style>

@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import { Inbox } from '@lucide/vue'
+import { Empty } from '@arco-design/web-vue'
 defineProps<{ title: string; detail?: string }>()
 </script>
 
 <template>
-  <div class="empty-state">
-    <div class="empty-icon"><Inbox :size="24" :stroke-width="1.6" /></div>
-    <strong>{{ title }}</strong>
-    <p v-if="detail">{{ detail }}</p>
+  <Empty class="empty-state">
+    <strong>{{ title }}</strong><p v-if="detail">{{ detail }}</p>
     <slot />
-  </div>
+  </Empty>
 </template>
