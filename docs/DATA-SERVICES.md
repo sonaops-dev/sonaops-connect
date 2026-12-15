@@ -23,7 +23,7 @@
 ## 准备外部数据服务并启动
 
 1. 由 DBA 创建专属数据库及 `sona_migrate`、`sona_server`、`sona_auth`、`sona_gateway` 四个登录角色，参照 `deploy/postgres-init.sh` 配置权限。先确认数据库名和连接目标。首次创建角色时可设置 `PGHOST`、`PGPORT`、`PGSSLMODE` 等 libpq 连接参数，并让 `POSTGRES_USER`、`POSTGRES_DB`、`SONAOPS_DB_SECRETS_DIR` 指向运维账号、专属数据库及保存角色随机密码的受保护目录。已有角色由 DBA 核对权限。 [初始化脚本](../deploy/postgres-init.sh)
-2. 首次执行 `./scripts/init-config.sh --external-data .local/sonaops-openapi/config` 生成签名与控制凭证。在该目录的 `secrets` 下建立对应五个连接文件，每个文件保存一行完整 URI。文件由 Docker 只读挂载，并需能被容器内 UID 10001 读取。父目录应限制为部署账号和受控运维账号可读。
+2. 首次执行 `./scripts/init-config.sh --external-data .local/sonaops-connect/config` 生成签名与控制凭证。在该目录的 `secrets` 下建立对应五个连接文件，每个文件保存一行完整 URI。文件由 Docker 只读挂载，并需能被容器内 UID 10001 读取。父目录应限制为部署账号和受控运维账号可读。
 3. 为容器配置到数据服务的 DNS、路由和防火墙许可。使用可信 CA 签发的证书。外部 Redis 实例需支持普通单主连接、限流脚本和发布订阅。
 
 | 连接文件 | 连接账号或用途 |

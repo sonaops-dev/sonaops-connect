@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sonaops/sonaops-openapi/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
 func (s *service) updateAccount(w http.ResponseWriter, r *http.Request) {

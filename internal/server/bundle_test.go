@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sonaops/sonaops-openapi/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
 func fixtureBundle() contract.APIBundle {

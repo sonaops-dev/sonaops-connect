@@ -6,7 +6,7 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sonaops/sonaops-openapi/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
 func (s *Service) authorizePortalCall(ctx context.Context, w http.ResponseWriter, r *http.Request, record *callRecord, tokenDeveloper string) bool {

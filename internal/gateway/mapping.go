@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/sonaops/sonaops-openapi/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
 const maxPayload = 1 << 20

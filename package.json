@@ -1,5 +1,5 @@
 {
-  "name": "sonaops-openapi",
+  "name": "sonaops-connect",
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "scripts": {

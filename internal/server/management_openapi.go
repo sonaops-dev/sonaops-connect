@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
-	"github.com/sonaops/sonaops-openapi/internal/contract"
-	managementmcp "github.com/sonaops/sonaops-openapi/internal/mcp"
-	"github.com/sonaops/sonaops-openapi/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/contract"
+	managementmcp "github.com/sonaops/sonaops-connect/internal/mcp"
+	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
 type openAPIOperation struct {
@@ -114,7 +114,7 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 	}
 	catalog := map[string]any{
 		"openapi": "3.1.0",
-		"info":    map[string]string{"title": "Sonaops Management API", "version": "1.0.0"},
+		"info":    map[string]string{"title": "Sonaops Connect Management API", "version": "1.0.0"},
 		"servers": []map[string]string{{"url": s.managementOrigin + "/v1"}},
 		"paths":   paths,
 		"components": map[string]any{

@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/sonaops/sonaops-openapi/internal/platform"
-	"github.com/sonaops/sonaops-openapi/internal/server"
+	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/server"
 )
 
 func main() {

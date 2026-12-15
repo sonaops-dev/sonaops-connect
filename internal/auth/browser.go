@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/sonaops/sonaops-openapi/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
 func cookie(w http.ResponseWriter, name, value, origin string, age int) {
@@ -63,12 +63,12 @@ func (s *service) start(w http.ResponseWriter, r *http.Request) {
 
 var loginForm = template.Must(template.New("login").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in | Sonaops</title><style>
+<title>Sign in | Sonaops Connect</title><style>
 body{background:#eef2f6;color:#15213b;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0}
 main{background:white;padding:38px;width:min(400px, calc(100vw - 100px));border-radius:20px;box-shadow:0 20px 54px #14243c16}
 b{color:#145c50} h1{margin:14px 0 26px} label{display:block;margin:16px 0} input{box-sizing:border-box;width:100%;display:block;padding:11px;margin-top:6px;border:1px solid #aab8c8;border-radius:8px;font:inherit}
 button{width:100%;border:0;border-radius:8px;background:#145c50;color:white;padding:12px;font:inherit;cursor:pointer} p{color:#9a2732}
-</style></head><body><main><b>Sonaops Open API</b><h1>{{if .Email}}Change initial password{{else}}Sign in{{end}}</h1>{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+</style></head><body><main><b>Sonaops Connect</b><h1>{{if .Email}}Change initial password{{else}}Sign in{{end}}</h1>{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
 <form method="post" action="/oauth/authorize"><input type="hidden" name="flow" value="{{.Flow}}">
 {{if .Email}}
 <input type="hidden" name="email" value="{{.Email}}">

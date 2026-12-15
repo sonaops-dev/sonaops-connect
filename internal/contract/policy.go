@@ -25,7 +25,7 @@ type RuntimePolicy struct {
 
 func DefaultRuntimePolicy() RuntimePolicy {
 	return RuntimePolicy{
-		Title: "Sonaops Open API", SessionMinutes: 480, TokenSeconds: 300,
+		Title: "Sonaops Connect", SessionMinutes: 480, TokenSeconds: 300,
 		DefaultTimeoutMS: 10000, DefaultRatePerMinute: 60,
 		DefaultBreakerFailures: 5, DefaultBreakerCooldownMS: 30000,
 		CallRetentionDays: 30, AuditRetentionDays: 90,

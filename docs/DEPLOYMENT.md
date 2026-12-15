@@ -14,7 +14,9 @@ cp .env.example .env
 ./scripts/compose.sh up -d --build --wait
 ```
 
-启动器默认使用项目 `sonaops-openapi`，从 Docker 地址池创建各专用网桥，保留 Edge 的固定内部地址并据此建立精确信任。生成的数据源密码、认证签名文件、上游加密主密钥及私网凭证默认保存在权限受限的 `.local/sonaops-openapi/config`，按服务只读挂载。重复启动复用文件和数据卷。发现已有内置数据卷却缺少凭证时，启动器要求从备份恢复。地址池管理与冲突排查参见 [Docker Compose 网络说明](https://docs.docker.com/compose/how-tos/networking/)。
+启动器默认使用项目 `sonaops-connect`，从 Docker 地址池创建各专用网桥，保留 Edge 的固定内部地址并据此建立精确信任。生成的数据源密码、认证签名文件、上游加密主密钥及私网凭证默认保存在权限受限的 `.local/sonaops-connect/config`，按服务只读挂载。重复启动复用文件和数据卷。发现已有内置数据卷却缺少凭证时，启动器要求从备份恢复。地址池管理与冲突排查参见 [Docker Compose 网络说明](https://docs.docker.com/compose/how-tos/networking/)。
+
+已用 `sonaops-openapi` 部署的实例可执行 `export COMPOSE_PROJECT_NAME=sonaops-openapi`，再运行本指南中的 Compose 命令，继续使用原有数据卷和凭证。已发布的自定义平台名称可在运营后台「Settings」中调整。
 
 ## 部署前选择数据源
 
@@ -26,10 +28,10 @@ cp .env.example .env
 
 | 对外入口 | 传给 Edge 的 Host | 宿主机代理的 HTTP 上游 | Edge 容器端口 |
 | --- | --- | --- | --- |
-| 运营后台 | `console.openapi.example.invalid` | `127.0.0.1:${CONSOLE_PORT}`，默认 `28401` | `28401` |
-| 开发者门户 | `developers.openapi.example.invalid` | `127.0.0.1:${PORTAL_PORT}`，默认 `28402` | `28402` |
-| 公开 API、OAuth 和 OIDC | `api.openapi.example.invalid` | `127.0.0.1:${API_PORT}`，默认 `28403` | `28403` |
-| 管理 API 和 MCP | `management.openapi.example.invalid` | `127.0.0.1:${MANAGEMENT_PORT}`，建议 `28404` | `28404` |
+| 运营后台 | `console.connect.example.invalid` | `127.0.0.1:${CONSOLE_PORT}`，默认 `28401` | `28401` |
+| 开发者门户 | `developers.connect.example.invalid` | `127.0.0.1:${PORTAL_PORT}`，默认 `28402` | `28402` |
+| 公开 API、OAuth 和 OIDC | `api.connect.example.invalid` | `127.0.0.1:${API_PORT}`，默认 `28403` | `28403` |
+| 管理 API 和 MCP | `management.connect.example.invalid` | `127.0.0.1:${MANAGEMENT_PORT}`，建议 `28404` | `28404` |
 
 项目自有端口使用 TCP `28400–28419`，生产和测试使用同一编号规则。端口变量只覆盖宿主机回环映射。修改映射时，正式部署要同步宿主机代理目标，本地 HTTP 预览要同步相应的 `CONSOLE_ORIGIN`、`PORTAL_ORIGIN`、`AUTH_ISSUER` 或 `MANAGEMENT_ORIGIN`。Edge 容器的监听端口固定。
 
@@ -91,9 +93,9 @@ Goose 迁移成功退出后，Compose 启动三个常驻 Go 服务。Edge 可单
 在运营后台的「Settings → Administrator account」可修改登录邮箱或密码。保存时须输入当前密码。保存后使用更新后的凭据重新登录，已有会话和未使用的授权码同时失效。
 
 ```sh
-curl -i https://api.openapi.example.invalid/api/unknown
-curl -fsS https://api.openapi.example.invalid/.well-known/openid-configuration
-curl -fsS https://api.openapi.example.invalid/.well-known/jwks.json
+curl -i https://api.connect.example.invalid/api/unknown
+curl -fsS https://api.connect.example.invalid/.well-known/openid-configuration
+curl -fsS https://api.connect.example.invalid/.well-known/jwks.json
 ```
 
 容器日志包含初始密码。限制日志的访问权限，并在转发到集中日志系统前过滤密码输出行。上线前按测试与验收指南跑完整调用和停机检查。[测试与验收](VERIFICATION.md)
@@ -130,7 +132,7 @@ umask 077
 ./scripts/compose.sh exec -T postgres pg_restore --list < sonaops.dump
 ```
 
-同时保存 `.env`、配置目录（默认 `.local/sonaops-openapi/config`，尤其是当前加密主密钥和签名密钥）、证书或证书自动化所需配置和明确的 Git / 镜像标记。密钥和备份应在独立介质加密保存。恢复时先用原始角色凭证在新空卷初始化 PostgreSQL 角色，保持目标应用停止并执行恢复。
+同时保存 `.env`、配置目录（默认 `.local/sonaops-connect/config`，尤其是当前加密主密钥和签名密钥）、证书或证书自动化所需配置和明确的 Git / 镜像标记。密钥和备份应在独立介质加密保存。恢复时先用原始角色凭证在新空卷初始化 PostgreSQL 角色，保持目标应用停止并执行恢复。
 
 ```sh
 ./scripts/compose.sh up -d --wait postgres

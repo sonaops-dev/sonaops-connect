@@ -11,8 +11,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sonaops/sonaops-openapi/internal/platform"
-	"github.com/sonaops/sonaops-openapi/internal/platform/store"
+	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
 type identity struct {

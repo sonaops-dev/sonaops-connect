@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/sonaops/sonaops-openapi/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
 type verificationKeys struct {

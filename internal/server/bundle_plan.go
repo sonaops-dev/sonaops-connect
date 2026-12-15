@@ -12,7 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/sonaops/sonaops-openapi/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
 type bundleImportPlan struct {

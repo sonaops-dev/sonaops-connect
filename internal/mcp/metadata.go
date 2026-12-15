@@ -12,7 +12,7 @@ import (
 func ProtectedResourceMetadata(resourceURL string, authorizationServers, scopes []string) http.Handler {
 	return auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 		Resource:               resourceURL,
-		ResourceName:           "Sonaops Management MCP",
+		ResourceName:           "Sonaops Connect Management MCP",
 		AuthorizationServers:   slices.Clone(authorizationServers),
 		ScopesSupported:        slices.Clone(scopes),
 		BearerMethodsSupported: []string{"header"},

@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/sonaops/sonaops-openapi/internal/contract"
-	"github.com/sonaops/sonaops-openapi/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
 func TestPortalDebugRequiresPortalCookie(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonaops/sonaops-openapi/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
 type controlClient struct {

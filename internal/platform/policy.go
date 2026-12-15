@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sonaops/sonaops-openapi/internal/contract"
-	"github.com/sonaops/sonaops-openapi/internal/platform/store"
+	"github.com/sonaops/sonaops-connect/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
 type policyRevision struct {

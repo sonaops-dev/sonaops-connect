@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/sonaops/sonaops-openapi/internal/auth"
-	"github.com/sonaops/sonaops-openapi/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/auth"
+	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
 func main() {

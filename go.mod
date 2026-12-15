@@ -1,4 +1,4 @@
-module github.com/sonaops/sonaops-openapi
+module github.com/sonaops/sonaops-connect
 
 go 1.27.5
 

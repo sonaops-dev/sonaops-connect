@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/sonaops/sonaops-openapi/internal/contract"
-	"github.com/sonaops/sonaops-openapi/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
 func (s *service) openAPI(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +51,7 @@ func publicDocument(routes []contract.PublicAPI, issuer string) jsonObject {
 		paths[path][strings.ToLower(route.Method)] = publicOperation(route, path)
 	}
 	return jsonObject{
-		"openapi": "3.1.0", "info": jsonObject{"title": "Sonaops Open API", "version": "1.0.0"},
+		"openapi": "3.1.0", "info": jsonObject{"title": "Sonaops Connect", "version": "1.0.0"},
 		"servers": []jsonObject{{"url": issuer}}, "paths": paths,
 		"security": []jsonObject{{"clientCredentials": []string{}}},
 		"components": jsonObject{"securitySchemes": jsonObject{"clientCredentials": jsonObject{

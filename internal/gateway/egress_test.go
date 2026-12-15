@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonaops/sonaops-openapi/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
 type resolverResponses map[string][]netip.Addr

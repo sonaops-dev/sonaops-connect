@@ -6,7 +6,7 @@ export interface PlatformBrand {
   support_email: string
 }
 
-const defaultBrand: PlatformBrand = { title: 'Sonaops Open API', support_email: '' }
+const defaultBrand: PlatformBrand = { title: 'Sonaops Connect', support_email: '' }
 
 export function usePlatform(workspaceTitle: string) {
   const platform = ref(defaultBrand)

@@ -5,9 +5,9 @@ import (
 	"slices"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/sonaops/sonaops-openapi/internal/contract"
-	managementmcp "github.com/sonaops/sonaops-openapi/internal/mcp"
-	"github.com/sonaops/sonaops-openapi/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/contract"
+	managementmcp "github.com/sonaops/sonaops-connect/internal/mcp"
+	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
 type managementRoute struct {

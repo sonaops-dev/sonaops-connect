@@ -1,4 +1,4 @@
-# Sonaops Open API 架构
+# Sonaops Connect 架构
 
 ## 服务、信任边界与隔离
 

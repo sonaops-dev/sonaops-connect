@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-project=${COMPOSE_PROJECT_NAME:-sonaops-openapi}
+project=${COMPOSE_PROJECT_NAME:-sonaops-connect}
 env_file=
 data_mode=bundled
 extra_files=

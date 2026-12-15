@@ -95,7 +95,7 @@ def check_management(admin, anonymous, console, management, public, portal, api,
     anonymous.json(management, "/manage/session", status=404)
     openapi = anonymous.json(management, "/v1/openapi.json")
     assert openapi["openapi"].startswith("3.1.")
-    assert openapi["info"] == {"title": "Sonaops Management API", "version": "1.0.0"}
+    assert openapi["info"] == {"title": "Sonaops Connect Management API", "version": "1.0.0"}
     assert "/apis" in openapi["paths"] and "/bundles/export" in openapi["paths"]
     anonymous.json(management, "/v1/apis", status=401)
     admin.json(management, "/v1/apis", status=401)

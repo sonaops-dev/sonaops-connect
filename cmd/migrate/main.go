@@ -8,7 +8,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
-	"github.com/sonaops/sonaops-openapi/db"
+	"github.com/sonaops/sonaops-connect/db"
 )
 
 func main() {
