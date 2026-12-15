@@ -17,11 +17,10 @@ import (
 )
 
 const (
-	console         = "sonaops-console"
-	portal          = "sonaops-portal"
-	sessionName     = "sonaops_session"
-	sessionDuration = 8 * time.Hour
-	tokenDuration   = 5 * time.Minute
+	console           = "sonaops-console"
+	portal            = "sonaops-portal"
+	sessionName       = "sonaops_session"
+	oidcTokenDuration = 5 * time.Minute
 )
 
 type client struct {
@@ -44,6 +43,7 @@ type service struct {
 	console      client
 	portal       client
 	keys         keySource
+	policy       *platform.PolicyWatcher
 	dummy        []byte
 	controlCIDR  netip.Prefix
 	controlToken string
@@ -78,9 +78,16 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 		slog.Error("admin initialization failed", "error", err)
 		os.Exit(1)
 	}
+	s.policy = platform.StartPolicyWatcher(ctx, resources)
 	go s.cleanup(ctx)
 	r := platform.Router()
-	r.Get("/readyz", s.Ready)
+	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.policy.Current(); !ok {
+			platform.Problem(w, 503, "Platform settings unavailable")
+			return
+		}
+		s.Ready(w, r)
+	})
 	r.Get("/.well-known/openid-configuration", s.discovery)
 	r.Get("/.well-known/oauth-authorization-server", s.discovery)
 	r.Get("/.well-known/jwks.json", s.jwks)

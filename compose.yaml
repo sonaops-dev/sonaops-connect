@@ -19,7 +19,7 @@ x-app-env: &app-env
   CONSOLE_ORIGIN: ${CONSOLE_ORIGIN:?Set CONSOLE_ORIGIN}
   PORTAL_ORIGIN: ${PORTAL_ORIGIN:?Set PORTAL_ORIGIN}
   AUTH_ISSUER: ${AUTH_ISSUER:?Set AUTH_ISSUER}
-  TRUSTED_PROXIES: ${PROXY_IP:?Set PROXY_IP}/32
+  TRUSTED_PROXIES: ${PROXY_IP:?Run scripts/compose.sh}/32
 
 services:
   postgres:
@@ -56,7 +56,6 @@ services:
     logging: *logging
   migrate:
     <<: *go
-    image: sonaops/openapi-migrate:${RELEASE_TAG:-local}
     build:
       context: .
       dockerfile: deploy/Go.Dockerfile
@@ -71,7 +70,6 @@ services:
     networks: {data: {}}
   auth:
     <<: *go
-    image: sonaops/openapi-auth:${RELEASE_TAG:-local}
     build:
       context: .
       dockerfile: deploy/Go.Dockerfile
@@ -81,13 +79,13 @@ services:
       DB_USER: sona_auth
       JWT_KEY_FILE: /run/sonaops-keys/signing.json
       IDENTITY_CONTROL_TOKEN_FILE: /run/secrets/identity_control_token
-      IDENTITY_CONTROL_CIDR: ${IDENTITY_SUBNET:?Set IDENTITY_SUBNET}
+      IDENTITY_CONTROL_CIDR: ${IDENTITY_SUBNET:?Run scripts/compose.sh}
     secrets:
       - {source: db_auth, target: db_connection}
       - {source: redis_password, target: redis_connection}
       - identity_control_token
     volumes:
-      - ${CONFIG_DIR:?Set CONFIG_DIR}/auth:/run/sonaops-keys:ro
+      - ${CONFIG_DIR:?Run scripts/compose.sh}/auth:/run/sonaops-keys:ro
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -97,7 +95,6 @@ services:
       identity: {aliases: [auth-control]}
   server:
     <<: *go
-    image: sonaops/openapi-server:${RELEASE_TAG:-local}
     build:
       context: .
       dockerfile: deploy/Go.Dockerfile
@@ -122,7 +119,6 @@ services:
     networks: {ingress: {}, data: {}, control: {}, identity: {}}
   gateway:
     <<: *go
-    image: sonaops/openapi-gateway:${RELEASE_TAG:-local}
     build:
       context: .
       dockerfile: deploy/Go.Dockerfile
@@ -133,12 +129,10 @@ services:
       JWKS_URL: http://auth:28410/.well-known/jwks.json
       UPSTREAM_MASTER_KEY_FILE: /run/secrets/upstream_master_key
       UPSTREAM_CONTROL_TOKEN_FILE: /run/secrets/upstream_control_token
-      UPSTREAM_CONTROL_CIDR: ${CONTROL_SUBNET:?Set CONTROL_SUBNET}
-      UPSTREAM_EGRESS_CIDRS: ${UPSTREAM_EGRESS_CIDRS:-}
-      UPSTREAM_EGRESS_PORTS: ${UPSTREAM_EGRESS_PORTS:-443}
-      UPSTREAM_ALLOW_HTTP: ${UPSTREAM_ALLOW_HTTP:-false}
-      UPSTREAM_DENIED_CIDRS: ${INGRESS_SUBNET:?Set INGRESS_SUBNET},${DATA_SUBNET:?Set DATA_SUBNET},${CONTROL_SUBNET:?Set CONTROL_SUBNET},${EDGE_SUBNET:?Set EDGE_SUBNET},${EGRESS_SUBNET:?Set EGRESS_SUBNET},${IDENTITY_SUBNET:?Set IDENTITY_SUBNET}${UPSTREAM_DENIED_CIDRS:+,}${UPSTREAM_DENIED_CIDRS:-}
-      UPSTREAM_PROTECTED_HOSTS: ${UPSTREAM_PROTECTED_HOSTS:-}
+      UPSTREAM_CONTROL_CIDR: ${CONTROL_SUBNET:?Run scripts/compose.sh}
+      PLATFORM_NETWORK_CIDRS: ${PLATFORM_NETWORK_CIDRS:?Run scripts/compose.sh}
+    extra_hosts:
+      sonaops-host-gateway: host-gateway
     secrets:
       - {source: db_gateway, target: db_connection}
       - {source: redis_password, target: redis_connection}
@@ -154,7 +148,6 @@ services:
       control: {aliases: [gateway-control]}
       egress: {gw_priority: 1}
   edge:
-    image: sonaops/openapi-edge:${RELEASE_TAG:-local}
     build:
       context: .
       dockerfile: deploy/Edge.Dockerfile
@@ -170,7 +163,7 @@ services:
       - "127.0.0.1:${API_PORT:-28403}:28403"
     networks:
       edge: {}
-      ingress: {ipv4_address: "${PROXY_IP:?Set PROXY_IP}"}
+      ingress: {ipv4_address: "${PROXY_IP:?Run scripts/compose.sh}"}
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:28409/edge-ready]
       interval: 5s
@@ -179,40 +172,24 @@ services:
     logging: *logging
 
 networks:
-  edge:
-    ipam:
-      config: [{subnet: "${EDGE_SUBNET:?Set EDGE_SUBNET}"}]
-  ingress:
-    internal: true
-    ipam:
-      config: [{subnet: "${INGRESS_SUBNET:?Set INGRESS_SUBNET}"}]
-  data:
-    internal: true
-    ipam:
-      config: [{subnet: "${DATA_SUBNET:?Set DATA_SUBNET}"}]
-  control:
-    internal: true
-    ipam:
-      config: [{subnet: "${CONTROL_SUBNET:?Set CONTROL_SUBNET}"}]
-  identity:
-    internal: true
-    ipam:
-      config: [{subnet: "${IDENTITY_SUBNET:?Set IDENTITY_SUBNET}"}]
-  egress:
-    ipam:
-      config: [{subnet: "${EGRESS_SUBNET:?Set EGRESS_SUBNET}"}]
+  edge: {external: true, name: "${EDGE_NETWORK:?Run scripts/compose.sh}"}
+  ingress: {external: true, name: "${INGRESS_NETWORK:?Run scripts/compose.sh}"}
+  data: {external: true, name: "${DATA_NETWORK:?Run scripts/compose.sh}"}
+  control: {external: true, name: "${CONTROL_NETWORK:?Run scripts/compose.sh}"}
+  identity: {external: true, name: "${IDENTITY_NETWORK:?Run scripts/compose.sh}"}
+  egress: {external: true, name: "${EGRESS_NETWORK:?Run scripts/compose.sh}"}
 
 volumes:
   pgdata: {}
   redisdata: {}
 
 secrets:
-  db_admin: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_admin"}
-  db_migrate: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_migrate"}
-  db_server: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_server"}
-  db_auth: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_auth"}
-  db_gateway: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_gateway"}
-  redis_password: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/redis_password"}
-  upstream_master_key: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/upstream_master_key"}
-  upstream_control_token: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/upstream_control_token"}
-  identity_control_token: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/identity_control_token"}
+  db_admin: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/db_admin"}
+  db_migrate: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/db_migrate"}
+  db_server: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/db_server"}
+  db_auth: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/db_auth"}
+  db_gateway: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/db_gateway"}
+  redis_password: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/redis_password"}
+  upstream_master_key: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/upstream_master_key"}
+  upstream_control_token: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/upstream_control_token"}
+  identity_control_token: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/identity_control_token"}

@@ -3,6 +3,7 @@ import { Activity, BookOpen, Boxes, Braces, CircleHelp, LayoutDashboard, UserRou
 import { computed, defineAsyncComponent, ref } from 'vue'
 import AppFrame from '../../shared/src/AppFrame.vue'
 import Gate from '../../shared/src/Gate.vue'
+import { usePlatform } from '../../shared/src/usePlatform'
 import { useWorkspace } from '../../shared/src/useWorkspace'
 const pages: Record<string, ReturnType<typeof defineAsyncComponent>> = {
   overview: defineAsyncComponent(() => import('./pages/OverviewPage.vue')),
@@ -36,6 +37,7 @@ const details: Record<string, string> = {
 const { page, session, loading, error, setPage, logout } = useWorkspace(
   navigation.map((item) => item.name),
 )
+const { platform } = usePlatform('Developer Portal')
 const heading = computed(() => ({
   title: navigation.find((item) => item.name === page.value)?.title ?? '',
   description: details[page.value],
@@ -49,13 +51,14 @@ function openDebug(id: string) {
 
 <template>
   <div v-if="loading" class="loading" role="status">Connecting to Developer Portal…</div>
-  <Gate v-else-if="!session" mode="portal" :error="error" />
+  <Gate v-else-if="!session" mode="portal" :error="error" :platform="platform" />
   <AppFrame
     v-else
     mode="portal"
     :page="page"
     :session="session"
     :navigation="navigation"
+    :platform="platform"
     @page="setPage"
     @logout="logout"
   >

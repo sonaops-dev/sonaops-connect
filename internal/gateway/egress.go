@@ -8,31 +8,19 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/sonaops/sonaops-openapi/internal/contract"
 )
 
-// EgressConfig fixes the network boundaries for this Gateway deployment.
-type EgressConfig struct {
-	AllowedCIDRs string
-	DeniedCIDRs  string
-	AllowedPorts string
-	AllowHTTP    bool
-}
-
 type egressPolicy struct {
-	allowed            []netip.Prefix
-	denied             []netip.Prefix
-	ports              map[int]bool
-	allowHTTP          bool
+	protectedNetworks  []netip.Prefix
 	protectedHosts     map[string]bool
 	protectedEndpoints []string
 }
 
 var (
-	errEgressDenied  = errors.New("egress destination is outside the approved policy")
+	errEgressDenied  = errors.New("egress destination is restricted")
 	errResolve       = errors.New("upstream hostname could not be resolved")
 	errConnect       = errors.New("upstream connection failed")
 	reservedNetworks = []netip.Prefix{
@@ -49,25 +37,18 @@ var (
 	}
 )
 
-func newEgressPolicy(config EgressConfig, infrastructureHosts, infrastructureEndpoints []string) (egressPolicy, error) {
-	allowed, err := parseCIDRs(config.AllowedCIDRs)
+func newEgressPolicy(protectedCIDRs, infrastructureHosts, infrastructureEndpoints []string) (egressPolicy, error) {
+	networks, err := parseCIDRs(protectedCIDRs)
 	if err != nil {
-		return egressPolicy{}, errors.New("invalid upstream egress CIDRs")
+		return egressPolicy{}, errors.New("invalid protected platform network CIDR")
 	}
-	denied, err := parseCIDRs(config.DeniedCIDRs)
-	if err != nil {
-		return egressPolicy{}, errors.New("invalid protected upstream CIDRs")
-	}
-	ports := map[int]bool{}
-	for _, raw := range delimited(config.AllowedPorts) {
-		port, err := strconv.Atoi(raw)
-		if err != nil || port < 1 || port > 65535 {
-			return egressPolicy{}, errors.New("invalid upstream egress port")
+	for _, network := range networks {
+		if network.Bits() == 0 {
+			return egressPolicy{}, errors.New("protected platform network requires a subnet")
 		}
-		ports[port] = true
 	}
 	protected := make(map[string]bool)
-	var endpoints []string
+	endpoints := make([]string, 0, len(infrastructureEndpoints))
 	seen := make(map[string]bool)
 	for _, host := range infrastructureEndpoints {
 		host = canonicalHost(host)
@@ -76,30 +57,29 @@ func newEgressPolicy(config EgressConfig, infrastructureHosts, infrastructureEnd
 			seen[host] = true
 		}
 	}
-	for _, host := range append(infrastructureHosts, infrastructureEndpoints...) {
-		if ip, err := netip.ParseAddr(host); err == nil {
-			ip = ip.Unmap()
-			denied = append(denied, netip.PrefixFrom(ip, ip.BitLen()))
-		} else if host != "" {
-			protected[canonicalHost(host)] = true
+	for _, hosts := range [][]string{infrastructureHosts, infrastructureEndpoints} {
+		for _, host := range hosts {
+			switch ip, err := netip.ParseAddr(host); {
+			case err == nil:
+				ip = ip.Unmap()
+				networks = append(networks, netip.PrefixFrom(ip, ip.BitLen()))
+			case host != "":
+				protected[canonicalHost(host)] = true
+			}
 		}
 	}
-	return egressPolicy{allowed, denied, ports, config.AllowHTTP, protected, endpoints}, nil
+	return egressPolicy{networks, protected, endpoints}, nil
 }
 
 func canonicalHost(host string) string {
 	return strings.TrimSuffix(strings.ToLower(host), ".")
 }
 
-func delimited(value string) []string {
-	return strings.FieldsFunc(value, func(c rune) bool { return c == ',' || c == ' ' || c == '\t' || c == '\n' })
-}
-
-func parseCIDRs(value string) ([]netip.Prefix, error) {
+func parseCIDRs(values []string) ([]netip.Prefix, error) {
 	var result []netip.Prefix
-	for _, raw := range delimited(value) {
+	for _, raw := range values {
 		prefix, err := netip.ParsePrefix(raw)
-		if err != nil || prefix.Addr().Is4In6() || prefix.Bits() < 1 || prefix != prefix.Masked() {
+		if err != nil || prefix.Addr().Is4In6() || prefix != prefix.Masked() {
 			return nil, errEgressDenied
 		}
 		result = append(result, prefix)
@@ -108,24 +88,12 @@ func parseCIDRs(value string) ([]netip.Prefix, error) {
 }
 
 func (p egressPolicy) upstreamCIDRs(spec contract.Upstream) ([]netip.Prefix, error) {
-	if spec.Scheme == "http" && !p.allowHTTP || !p.ports[spec.Port] || p.protectedHosts[canonicalHost(spec.Host)] {
+	if p.protectedHosts[canonicalHost(spec.Host)] {
 		return nil, errEgressDenied
 	}
-	cidrs, err := parseCIDRs(strings.Join(spec.AllowCIDRs, ","))
-	if err != nil || len(cidrs) == 0 {
-		return nil, errEgressDenied
-	}
-	for _, prefix := range cidrs {
-		narrowed := false
-		for _, allowed := range p.allowed {
-			if allowed.Bits() <= prefix.Bits() && allowed.Contains(prefix.Addr()) {
-				narrowed = true
-				break
-			}
-		}
-		if !narrowed {
-			return nil, errEgressDenied
-		}
+	cidrs, err := parseCIDRs(spec.AllowCIDRs)
+	if err != nil {
+		return nil, err
 	}
 	if literal, err := netip.ParseAddr(spec.Host); err == nil && !p.eligibleAddress(literal, cidrs) {
 		return nil, errEgressDenied
@@ -134,8 +102,11 @@ func (p egressPolicy) upstreamCIDRs(spec contract.Upstream) ([]netip.Prefix, err
 }
 
 func (p egressPolicy) eligibleAddress(address netip.Addr, upstream []netip.Prefix) bool {
+	if !address.IsValid() || address.Zone() != "" {
+		return false
+	}
 	address = address.Unmap()
-	if !address.IsGlobalUnicast() || address.Zone() != "" {
+	if !address.IsGlobalUnicast() {
 		return false
 	}
 	for _, prefix := range reservedNetworks {
@@ -143,10 +114,13 @@ func (p egressPolicy) eligibleAddress(address netip.Addr, upstream []netip.Prefi
 			return false
 		}
 	}
-	for _, prefix := range p.denied {
+	for _, prefix := range p.protectedNetworks {
 		if prefix.Contains(address) {
 			return false
 		}
+	}
+	if len(upstream) == 0 {
+		return true
 	}
 	for _, prefix := range upstream {
 		if prefix.Contains(address) {
@@ -187,12 +161,14 @@ func (p egressPolicy) resolve(ctx context.Context, resolver interface {
 }
 
 func (p egressPolicy) transport(origin url.URL, cidrs []netip.Prefix) *http.Transport {
-	dialer := &net.Dialer{Timeout: upstreamDialTimeout, KeepAlive: upstreamKeepAlive}
+	dialer := &net.Dialer{KeepAlive: upstreamKeepAlive}
 	return &http.Transport{
 		DialContext: func(ctx context.Context, network, authority string) (net.Conn, error) {
 			if authority != origin.Host || network != "tcp" {
 				return nil, errEgressDenied
 			}
+			ctx, cancel := context.WithTimeout(ctx, upstreamDialTimeout)
+			defer cancel()
 			addresses, err := p.resolve(ctx, net.DefaultResolver, origin.Hostname(), cidrs)
 			if err != nil {
 				return nil, err

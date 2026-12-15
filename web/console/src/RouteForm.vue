@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from '@arco-design/web-vue'
+import OptionalNumber from '../../shared/src/OptionalNumber.vue'
 import type { APIRoute, Field } from '../../shared/src/api'
 const props = defineProps<{
   route: APIRoute
@@ -44,26 +45,17 @@ function addField(target: Field[]) {
     <label class="full"
       >Upstream path<input v-model="props.route.upstream_path" placeholder="/…" required
     /></label>
-    <label
-      >Timeout (ms)<input
-        v-model.number="props.route.timeout_ms"
-        type="number"
-        min="100"
-        max="10000"
-        required
-    /></label>
-    <label
-      >Rate limit per application (requests/min)<input
-        v-model.number="props.route.rate_per_minute"
-        type="number"
-        min="1"
-        max="60000"
-        required
-    /></label>
     <label class="full"
       >API description<textarea v-model="props.route.description" rows="2" maxlength="4000"></textarea>
     </label>
   </div>
+  <details class="advanced-settings">
+    <summary>Advanced settings</summary>
+    <div class="form-grid">
+      <label>Request timeout (ms)<OptionalNumber v-model="props.route.timeout_ms" :min="100" :max="10000" /></label>
+      <label>Rate limit per application (requests/min)<OptionalNumber v-model="props.route.rate_per_minute" :min="1" :max="60000" /></label>
+    </div>
+  </details>
   <fieldset class="mapping">
     <legend>Request field mappings</legend>
     <p>Use path.field, query.field, or body.field. Upstream path parameters must be required.</p>

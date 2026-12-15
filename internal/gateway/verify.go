@@ -142,7 +142,9 @@ func (v *verifier) verify(ctx context.Context, raw string) (contract.Application
 		return nil, errors.New("application verification key unavailable")
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}), jwt.WithIssuer(v.issuer),
 		jwt.WithAudience(contract.ApplicationAudience), jwt.WithExpirationRequired(), jwt.WithIssuedAt())
-	if err != nil || claims.IssuedAt == nil || claims.ExpiresAt.Sub(claims.IssuedAt.Time) > 5*time.Minute ||
+	if err != nil || claims.IssuedAt == nil || claims.ExpiresAt == nil ||
+		!claims.ExpiresAt.After(claims.IssuedAt.Time) ||
+		claims.ExpiresAt.Sub(claims.IssuedAt.Time) > contract.MaxApplicationTokenSeconds*time.Second ||
 		!platform.IsUUID(claims.ID) || !platform.IsUUID(claims.Subject) ||
 		!platform.IsUUID(claims.Credential) || !platform.IsUUID(claims.DeveloperID) {
 		return claims, errors.New("invalid application token")

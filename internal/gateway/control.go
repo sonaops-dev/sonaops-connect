@@ -74,14 +74,18 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, errResolve) {
 				platform.Problem(w, http.StatusUnprocessableEntity, "Gateway could not resolve the destination")
 			} else {
-				platform.Problem(w, http.StatusUnprocessableEntity, "Destination is outside the approved Gateway network policy")
+				platform.Problem(w, http.StatusUnprocessableEntity, "Destination is restricted by Gateway network protection")
 			}
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	upstream, err := newUpstream(spec, s.egress)
+	defaults := contract.DefaultRuntimePolicy()
+	if release := s.release.Load(); release != nil {
+		defaults = release.policy
+	}
+	upstream, err := newUpstream(spec, s.egress, defaults)
 	if err != nil {
 		platform.JSON(w, http.StatusOK, probeResult{Code: "egress_denied"})
 		return
@@ -97,6 +101,9 @@ func probe(parent context.Context, u *upstream) probeResult {
 	defer cancel()
 	destination := u.origin
 	destination.Path = u.spec.HealthPath
+	if destination.Path == "" {
+		destination.Path = "/"
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, destination.String(), nil)
 	if err != nil {
 		return probeResult{Code: "egress_denied"}
@@ -121,7 +128,7 @@ func probe(parent context.Context, u *upstream) probeResult {
 	}
 	_ = response.Body.Close()
 	result.Status = response.StatusCode
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
+	if u.spec.HealthPath != "" && (response.StatusCode < 200 || response.StatusCode >= 300) {
 		result.Code = "unexpected_status"
 	}
 	return result

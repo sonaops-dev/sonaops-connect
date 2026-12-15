@@ -45,11 +45,11 @@ PostgreSQL 使用 `management`、`auth`、`gateway`、`audit` 四个 schema。sq
 
 上游是可复用的管理实体，API 通过 UUID 引用。稳定标识是上游身份令牌的 audience。PostgreSQL 存放草稿、发布版本、运行指针和 AES-256-GCM 加密的签名密钥。库外主密钥绑定上游和密钥 UUID，发布快照只引用上游的密钥集合。签名密钥分阶段生成和启用。发布、撤权和轮换有审计记录。
 
-上游发布在事务中把指定草稿和当前已发布路由组合成完整快照。API 全量发布应用 API 草稿与指定的已发布上游。快照保存发布 ID、活动代次和独立的 `schema_version`。当前格式 2 封装上游和路由，使用规范 JSON 的 SHA-256 检验一致性。Redis 发布通知，PostgreSQL 定期检查补足漏通知。网关核对快照，构造好所需路由和连接池，再原子切换。未通过校验时，已加载的有效代次继续服务，实例通过内部状态接口及指标报告加载结果。冷启动从 PostgreSQL 加载活动快照，如有损坏则等待修复。
+上游发布在事务中把指定草稿和当前已发布路由组合成完整快照。API 全量发布应用 API 草稿与指定的已发布上游。快照保存发布 ID、活动代次和独立的 `schema_version`。当前格式 3 封装上游、路由和运营设置，使用规范 JSON 的 SHA-256 检验一致性。保存运营设置在同一事务创建发布与审计记录，沿用当前已发布路由和上游。Auth 通过窄视图单独读取并校验设置摘要，Server 和 Auth 也订阅更新并定时补偿。每个服务保留最后一份有效配置。Redis 发布通知，PostgreSQL 定期检查补足漏通知。网关核对快照，构造好所需路由和连接池，再原子切换。未通过校验时，已加载的有效代次继续服务，实例通过内部状态接口及指标报告加载结果。冷启动从 PostgreSQL 加载活动快照，如有损坏则等待修复。
 
-历史回滚也写入新的不可变发布记录及更高活动代次。禁用、授权、令牌和签名密钥状态由运行时数据库决定。上游地址回滚只替换该实体的已发布配置，API 继续使用稳定引用。
+历史回滚也写入新的不可变发布记录及更高活动代次，继续使用当前运营设置。禁用、授权、令牌和签名密钥状态由运行时数据库决定。上游地址回滚只替换该实体的已发布配置，API 继续使用稳定引用。
 
-运维限定批准的网段、端口和协议。每个上游进一步收窄 CIDR。探针和转发共享网关出站策略，连接前验证所有解析地址，再直连已验证的地址。HTTPS 校验原 Host 的证书，网关禁止跟随重定向并阻断平台和保留地址。探针固定为无凭证、无正文的短时 HEAD，诊断只含结果代码、耗时和可用的状态码。
+上游支持可路由业务网络、HTTP/HTTPS 和自定义端口。上游目的网段与应用来源网段都默认不限，每处可按需收窄 CIDR。探针和转发共享网关出站策略，连接前验证所有解析地址，再直连已验证的地址。HTTPS 校验原 Host 的证书，网关禁止跟随重定向并阻断平台和保留地址。探针固定为无凭证、无正文的短时 HEAD，诊断只含结果代码、耗时和可用的状态码。
 
 可复用上游、熔断和动态分发的设计参考 [Azure APIM Backends](https://learn.microsoft.com/en-us/azure/api-management/backends) · [Apigee Target Servers](https://docs.cloud.google.com/apigee/docs/api-platform/deploy/load-balancing-across-backend-servers) · [Kong Gateway Hybrid Mode](https://developer.konghq.com/gateway/hybrid-mode/) · [OWASP SSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)。
 
@@ -57,7 +57,7 @@ PostgreSQL 使用 `management`、`auth`、`gateway`、`audit` 四个 schema。sq
 ## 认证与调用
 
 - 登录使用 OIDC 授权码及 S256 PKCE，浏览器状态绑定一次性事务，并检查 state、nonce、issuer 和注册回调。浏览器使用 HttpOnly 会话 cookie。开发者使用管理员交付的初始密码登录并设置正式密码。密码采用 Argon2id 存储。 [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) · [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html)
-- 应用通过 HTTP Basic 在 `POST /oauth/token` 使用 `grant_type=client_credentials`。访问令牌使用 Ed25519 签名，有效期五分钟。每应用最多保留两套有效凭证以便轮换，AppSecret 仅在生成时返回。
+- 应用通过 HTTP Basic 在 `POST /oauth/token` 使用 `grant_type=client_credentials`。访问令牌使用 Ed25519 签名，默认五分钟。运营设置仅调整新签发的期限，最大十五分钟。每应用最多保留两套有效凭证以便轮换，AppSecret 仅在生成时返回。
 - 网关以公钥本地验证应用 JWT，使用 PostgreSQL 检查令牌、凭证及权限状态。随后执行应用 IP 白名单、Redis 限流、JSON 校验和字段映射。网关根据活动快照选择上游，并用当前有效的独立密钥签发短期应用身份。上游校验签名和受众，再基于验证后的开发者和应用执行数据权限。
 - API 支持显式配置 path、query、body 来源和目标字段。JSON 响应通过白名单映射，失败使用配置过的安全错误信息。主动防护包括出站 CIDR、禁跟随重定向、超时及熔断。
 - 调用审计异步批量写入，存储请求 ID、应用、API、HTTP 方法、响应码和耗时。边缘入口生成 UUIDv4，网关仅从可信 Edge 接受该值，并将同一个 ID 用于响应头、JSON、调用审计和签名后的上游请求。直接到网关的请求由网关生成 ID。凭证、Cookie、查询参数和原始请求、响应主体不入日志。

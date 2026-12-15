@@ -112,10 +112,14 @@ const { search, matches } = useSearch()
       >
         <label>Name<input v-model="record.name" required maxlength="120" /></label>
         <label>Description<textarea v-model="record.description" rows="3"></textarea></label>
-        <label
-          >IP allowlist<textarea v-model="record.ip" rows="3" placeholder="One CIDR range per line"></textarea
-          ><small>Leave blank to allow requests from any IP address.</small></label
-        > </Modal
+        <details class="advanced-settings">
+          <summary>Advanced settings</summary>
+          <label>
+            IP allowlist
+            <textarea v-model="record.ip" rows="3" placeholder="One CIDR range per line" />
+            <small>Leave blank to allow requests from any source IP address.</small>
+          </label>
+        </details> </Modal
       ><EnableDialog
         v-if="pendingStatus"
         entity="applications"

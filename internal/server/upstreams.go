@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -134,56 +136,109 @@ func (s *service) enableUpstream(w http.ResponseWriter, r *http.Request) {
 	s.enable(w, r, "UPDATE management.upstreams SET enabled=$2 WHERE id=$1", "upstream")
 }
 
+type upstreamInput struct {
+	Name              string   `json:"name"`
+	Address           string   `json:"address"`
+	Description       string   `json:"description"`
+	AllowCIDRs        []string `json:"allow_cidrs"`
+	TimeoutMS         int      `json:"timeout_ms"`
+	HealthPath        string   `json:"health_path"`
+	BreakerFailures   int      `json:"breaker_failures"`
+	BreakerCooldownMS int      `json:"breaker_cooldown_ms"`
+}
+
+func (in upstreamInput) spec() (contract.Upstream, bool) {
+	value := strings.TrimSpace(in.Address)
+	if len(value) > 1024 || strings.Contains(value, "#") {
+		return contract.Upstream{}, false
+	}
+	address, err := url.Parse(value)
+	if err != nil || address.Hostname() == "" || address.User != nil ||
+		(address.Path != "" && address.Path != "/") || address.RawPath != "" ||
+		address.RawQuery != "" || address.ForceQuery {
+		return contract.Upstream{}, false
+	}
+	port := 80
+	if address.Scheme == "https" {
+		port = 443
+	}
+	if rawPort := address.Port(); rawPort != "" {
+		port, err = strconv.Atoi(rawPort)
+		if err != nil {
+			return contract.Upstream{}, false
+		}
+	} else if strings.HasSuffix(address.Host, ":") {
+		return contract.Upstream{}, false
+	}
+	cidrs := in.AllowCIDRs
+	if cidrs == nil {
+		cidrs = []string{}
+	}
+	return contract.Upstream{
+		Name: strings.TrimSpace(in.Name), Description: strings.TrimSpace(in.Description),
+		Scheme: address.Scheme, Host: strings.ToLower(address.Hostname()), Port: port,
+		AllowCIDRs: cidrs, TimeoutMS: in.TimeoutMS, HealthPath: strings.TrimSpace(in.HealthPath),
+		BreakerFailures: in.BreakerFailures, BreakerCooldownMS: in.BreakerCooldownMS,
+	}, true
+}
+
+type issuedUpstreamKey struct {
+	ID     string `json:"id"`
+	Secret string `json:"secret"`
+}
+
 func (s *service) saveUpstream(w http.ResponseWriter, r *http.Request, create bool) {
-	var in contract.Upstream
-	if !decode(w, r, &in) {
+	var input upstreamInput
+	if !decode(w, r, &input) {
 		return
 	}
-	if in.ID != "" {
-		platform.Problem(w, 400, "The upstream ID is assigned by the platform")
+	in, ok := input.spec()
+	if !ok {
+		platform.Problem(w, 400, "Enter an HTTP or HTTPS service address with a host and optional port")
 		return
 	}
-	in.Name = strings.TrimSpace(in.Name)
-	in.Description = strings.TrimSpace(in.Description)
-	in.Host = strings.ToLower(strings.TrimSpace(in.Host))
-	if in.AllowCIDRs == nil {
-		in.AllowCIDRs = []string{}
+	if create {
+		in.ID = platform.UUID()
+	} else if in.ID = entityID(w, r); in.ID == "" {
+		return
 	}
+	in.Identifier = "upstream-" + in.ID
 	if err := in.Validate(); err != nil {
 		platform.Problem(w, 400, err.Error())
 		return
 	}
-	status, action := 200, "upstream.updated"
-	if create {
-		in.ID = platform.UUID()
-		status, action = 201, "upstream.created"
-	} else if in.ID = entityID(w, r); in.ID == "" {
-		return
-	}
 	ctx := r.Context()
-	if s.change(w, r, func(tx pgx.Tx) error {
+	var credential issuedUpstreamKey
+	if !s.change(w, r, func(tx pgx.Tx) error {
 		if create {
 			if _, err := tx.Exec(ctx, "INSERT INTO management.upstreams(id,name,identifier,description,draft) VALUES($1,$2,$3,$4,$5)",
 				in.ID, in.Name, in.Identifier, in.Description, in); err != nil {
 				return err
 			}
-		} else {
-			old, err := loadUpstreamDraft(ctx, tx, in.ID, true)
-			if err != nil {
+			if err := audit(ctx, tx, "upstream.created", in.ID); err != nil {
 				return err
 			}
-			if old.Identifier != in.Identifier {
-				return releaseFault{"The upstream identifier cannot be changed"}
-			}
-			if err := changed(tx.Exec(ctx, "UPDATE management.upstreams SET name=$2,description=$3,draft=$4 WHERE id=$1",
-				in.ID, in.Name, in.Description, in)); err != nil {
-				return err
-			}
+			var err error
+			credential, err = s.stageUpstreamKey(ctx, tx, in.ID)
+			return err
 		}
-		return audit(ctx, tx, action, in.ID)
+		if err := changed(tx.Exec(ctx, "UPDATE management.upstreams SET name=$2,description=$3,draft=$4 WHERE id=$1",
+			in.ID, in.Name, in.Description, in)); err != nil {
+			return err
+		}
+		return audit(ctx, tx, "upstream.updated", in.ID)
 	}) {
-		platform.JSON(w, status, in)
+		return
 	}
+	if create {
+		platform.JSON(w, 201, struct {
+			ID         string            `json:"id"`
+			Identifier string            `json:"identifier"`
+			Credential issuedUpstreamKey `json:"credential"`
+		}{in.ID, in.Identifier, credential})
+		return
+	}
+	platform.JSON(w, 200, in)
 }
 
 func loadUpstreamDraft(ctx context.Context, q interface {
@@ -231,27 +286,36 @@ func (s *service) createUpstreamCredential(w http.ResponseWriter, r *http.Reques
 	if id == "" || !decode(w, r, &struct{}{}) {
 		return
 	}
+	ctx := r.Context()
+	var key issuedUpstreamKey
+	if s.change(w, r, func(tx pgx.Tx) error {
+		if _, err := loadUpstreamDraft(ctx, tx, id, true); err != nil {
+			return err
+		}
+		var err error
+		key, err = s.stageUpstreamKey(ctx, tx, id)
+		return err
+	}) {
+		platform.JSON(w, 201, key)
+	}
+}
+
+func (s *service) stageUpstreamKey(ctx context.Context, tx pgx.Tx, id string) (issuedUpstreamKey, error) {
 	keyID := platform.UUID()
 	key := platform.GenerateUpstreamKey()
 	defer clear(key)
 	ciphertext, err := platform.SealUpstreamKey(s.masterKey, id, keyID, key)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return issuedUpstreamKey{}, err
 	}
-	ctx := r.Context()
-	if s.change(w, r, func(tx pgx.Tx) error {
-		if _, err := loadUpstreamDraft(ctx, tx, id, true); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO management.upstream_credentials(id,upstream_id,ciphertext,state)
+	if _, err := tx.Exec(ctx, `INSERT INTO management.upstream_credentials(id,upstream_id,ciphertext,state)
 VALUES($1,$2,$3,'pending')`, keyID, id, ciphertext); err != nil {
-			return err
-		}
-		return audit(ctx, tx, "upstream.credential_staged", id+"/"+keyID)
-	}) {
-		platform.JSON(w, 201, map[string]string{"id": keyID, "secret": base64.RawURLEncoding.EncodeToString(key)})
+		return issuedUpstreamKey{}, err
 	}
+	if err := audit(ctx, tx, "upstream.credential_staged", id+"/"+keyID); err != nil {
+		return issuedUpstreamKey{}, err
+	}
+	return issuedUpstreamKey{keyID, base64.RawURLEncoding.EncodeToString(key)}, nil
 }
 
 func (s *service) activateUpstreamCredential(w http.ResponseWriter, r *http.Request) {

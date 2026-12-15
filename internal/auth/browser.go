@@ -283,6 +283,12 @@ func (s *service) complete(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 401, "Invalid authorization code")
 		return
 	}
+	policy, ok := s.policy.Current()
+	if !ok {
+		platform.Problem(w, 503, "Platform settings unavailable")
+		return
+	}
+	sessionDuration := time.Duration(policy.SessionMinutes) * time.Minute
 	session := platform.Secret()
 	tag, err := s.DB.Exec(r.Context(), `INSERT INTO auth.sessions(digest,account_id,client_id,expires_at)
 SELECT $1,id,$3,$4 FROM auth.accounts WHERE id=$2 AND enabled AND credential_version=$5 AND NOT must_change_password FOR SHARE`,

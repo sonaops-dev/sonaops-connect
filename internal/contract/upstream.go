@@ -38,8 +38,8 @@ func (u Upstream) Validate() error {
 	if (u.Scheme != "https" && u.Scheme != "http") || !validUpstreamHost(u.Host) || u.Port < 1 || u.Port > 65535 {
 		return errors.New("invalid upstream scheme, host or port")
 	}
-	if len(u.AllowCIDRs) == 0 || len(u.AllowCIDRs) > 32 {
-		return errors.New("provide between 1 and 32 upstream CIDRs")
+	if len(u.AllowCIDRs) > 32 {
+		return errors.New("provide up to 32 upstream CIDRs")
 	}
 	for _, raw := range u.AllowCIDRs {
 		prefix, err := netip.ParsePrefix(raw)
@@ -47,10 +47,13 @@ func (u Upstream) Validate() error {
 			return errors.New("invalid upstream CIDR")
 		}
 	}
-	if u.TimeoutMS < 100 || u.TimeoutMS > 10000 ||
-		u.BreakerFailures < 1 || u.BreakerFailures > 100 ||
-		u.BreakerCooldownMS < 1000 || u.BreakerCooldownMS > 300000 {
+	if (u.TimeoutMS != 0 && (u.TimeoutMS < 100 || u.TimeoutMS > 10000)) ||
+		u.BreakerFailures < 0 || u.BreakerFailures > 100 ||
+		(u.BreakerCooldownMS != 0 && (u.BreakerCooldownMS < 1000 || u.BreakerCooldownMS > 300000)) {
 		return errors.New("invalid upstream timeout or circuit breaker settings")
+	}
+	if u.HealthPath == "" {
+		return nil
 	}
 	pieces, err := pattern(u.HealthPath)
 	if err != nil {

@@ -9,7 +9,8 @@ sqlc generate
 pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm build
-docker compose --env-file .env.example config --quiet
+./scripts/compose.sh -p sonaops-compose-model --env-file .env.example config --quiet
+./scripts/compose.sh -p sonaops-compose-model remove-networks
 ```
 
 ## 可重复运行的 Compose 验收
@@ -17,6 +18,7 @@ docker compose --env-file .env.example config --quiet
 使用独立的本地配置、端口、网络和命名卷。协议验收会演练 PostgreSQL 文件备份并向第二组独立卷恢复。浏览器验收使用安装在宿主机的 Chromium，验证 Arco Design Vue 的真实页面。TLS 验收用独立代理测试三个 HTTPS 域名、OIDC 回调、安全 Cookie 和真实客户端 IP 白名单。外置数据源验收将应用和数据分别运行在两个 Compose 项目中。
 
 ```sh
+./tests/minimal-deploy.sh
 ./tests/acceptance.sh
 pnpm exec playwright install chromium
 BROWSER=1 ./tests/acceptance.sh
@@ -28,11 +30,11 @@ CI 定义见 `.github/workflows/verify.yml`。OpenID Foundation 一致性认证�
 
 ## 部署验收
 
-使用独立 Compose 项目和独立配置目录，确保目标端口和内网子网均未被占用。开始前确认 PostgreSQL 和 Redis 卷属于当前验收项目。
+使用独立 Compose 项目和配置目录，并确保目标端口可用。内网由 Docker 地址池分配。开始前确认 PostgreSQL 和 Redis 卷属于当前验收项目。
 
 1. 检查 Compose 只将三路 Edge 入口发布到回环地址。确认容器内 Edge `28409` 和 Go `28410` 探针正常，以及 Gateway 能通过 `auth:28410` 获取 JWKS。随后检查迁移退出码、服务健康、运营后台、开发者门户、OIDC 元数据和 JWKS，以及未匹配请求的 JSON 404。
 2. 从 Auth 容器输出获取默认管理员的初始密码，通过登录页改密后进入运营后台。直接开通开发者账号并选择 API，使用初始密码从门户登录并强制改密。
-3. 从后台登记并测试通用 HTTP/JSON 夹具，一次性签发密钥并启用后发布上游。创建分组和带字段映射的 API，发布后检查门户目录与 OpenAPI 文档。
+3. 从后台登记并测试使用私网和自定义端口的 HTTP/JSON 夹具。先留空 CIDR，再测试收窄范围。保存后使用一次性签发的密钥，启用后发布上游。创建分组和带字段映射的 API，发布后检查门户目录与 OpenAPI 文档。
 4. 开发者为应用勾选已分配的 API，对比两个应用的可用范围。使用 AppKey/AppSecret 换取 Bearer，检查调用成功、映射、响应字段白名单、上游收到的签名应用身份和异步调用日志。
 5. 更换上游地址及签名密钥，核对容器没有重建，未发布的 API 草稿还未生效。验证网关拒绝越界连接。停止管理服务后重新创建 Edge 和网关，验证已发布 API 和应用令牌签发仍可用。恢复管理服务，撤销权限并用原 JWT 重试，确认即时拒绝。回滚发布配置并确认权限维持撤销。
 6. 核对 Edge、网关审计、上游、响应头和 JSON 的请求 ID，验证入口覆盖外部提交的 ID。检查 Edge 404、413、502、504。
@@ -41,3 +43,5 @@ CI 定义见 `.github/workflows/verify.yml`。OpenID Foundation 一致性认证�
 运营后台和门户均通过浏览器检查真实账号、表单、导航和空状态。生产交付还需要验证现场 DNS、证书、可信网络、上游签名校验及物理隔离。只有实际验证的环境和拓扑能计入验收。
 
 账号验收覆盖空授权账号、邮箱冲突整体回滚、初始密码过期及并发改密、重置和会话撤销、跨主体访问、门户文档和在线调试、应用范围隔离、撤权的级联效果和运行中令牌的实时拒绝。重新授权需重新勾选应用 API。
+
+运营配置验收检查越界值拒绝、名称和支持邮箱更新、浏览器会话与应用令牌新旧有效期、API 默认值继承，以及配置摘要损坏时保留可用版本。

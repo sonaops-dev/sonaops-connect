@@ -28,7 +28,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - run: docker compose --env-file .env.example config --quiet
+      - run: |
+          ./scripts/compose.sh -p sonaops-compose-model --env-file .env.example config --quiet
+          ./scripts/compose.sh -p sonaops-compose-model remove-networks
+      - run: ./tests/minimal-deploy.sh
       - run: ./tests/acceptance.sh
       - run: ./tests/tls-smoke.sh
       - run: ./tests/external-data.sh

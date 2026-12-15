@@ -24,7 +24,10 @@ const fields: { key: keyof UpstreamConfig; label: string }[] = [
 
 function display(config: UpstreamConfig | null, key: keyof UpstreamConfig) {
   const value = config?.[key]
-  return Array.isArray(value) ? [...value].sort().join(', ') : String(value ?? '—') || '—'
+  if (!config) return '—'
+  if (key === 'allow_cidrs') return config.allow_cidrs?.length ? [...config.allow_cidrs].sort().join(', ') : 'Unrestricted'
+  if (value === 0) return 'Platform default'
+  return String(value ?? '—') || '—'
 }
 
 const changes = computed(() =>

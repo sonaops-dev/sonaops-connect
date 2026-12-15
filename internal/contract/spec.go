@@ -106,7 +106,8 @@ func Validate(r Route) error {
 	if err != nil {
 		return err
 	}
-	if r.TimeoutMS < 100 || r.TimeoutMS > 10000 || r.RatePerMinute < 1 || r.RatePerMinute > 60000 {
+	if (r.TimeoutMS != 0 && !within(r.TimeoutMS, 100, 10000)) ||
+		(r.RatePerMinute != 0 && !within(r.RatePerMinute, 1, 60000)) {
 		return errors.New("timeout or rate limit outside supported range")
 	}
 	if len(r.Request) > 64 || len(r.Response) > 64 || len(r.Errors) > 64 {

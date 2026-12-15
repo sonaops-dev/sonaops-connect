@@ -39,9 +39,6 @@ services:
       - {source: external_db_gateway, target: db_connection}
       - {source: external_redis, target: redis_connection}
 
-networks:
-  data: {internal: false}
-
 volumes: !reset {}
 
 secrets:

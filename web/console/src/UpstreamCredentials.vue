@@ -4,11 +4,12 @@ import { computed, ref } from 'vue'
 import { useAction } from '../../shared/src/pageData'
 import Modal from '../../shared/src/Modal.vue'
 import { admin } from './consoleAPI'
-import type { Upstream } from './consoleAPI'
+import type { Upstream, UpstreamCredential } from './consoleAPI'
 
-const props = defineProps<{ upstream: Upstream }>()
-const emit = defineEmits<{ close: []; changed: [] }>()
-const issued = ref<{ id: string; secret: string }>()
+type SigningUpstream = Pick<Upstream, 'id' | 'name' | 'identifier' | 'has_active_credential' | 'active_credential_id' | 'pending_credential_id'>
+const props = defineProps<{ upstream: SigningUpstream; initialKey?: UpstreamCredential }>()
+const emit = defineEmits<{ close: []; changed: []; 'hide-key': [] }>()
+const issued = ref(props.initialKey)
 const confirmation = ref<{ action: 'activate' | 'discard'; id: string }>()
 const pendingID = computed(() => props.upstream.pending_credential_id ?? issued.value?.id)
 const { busy, error, run } = useAction()
@@ -17,16 +18,21 @@ const path = computed(() => 'upstreams/' + props.upstream.id + '/credentials')
 
 function generate() {
   return run(async () => {
-    issued.value = await admin.send<{ id: string; secret: string }>(path.value, 'POST', {})
+    issued.value = await admin.send<UpstreamCredential>(path.value, 'POST', {})
     emit('changed')
   })
+}
+
+function hideKey() {
+  issued.value = undefined
+  emit('hide-key')
 }
 
 function confirm(action: 'activate' | 'discard') {
   const id = pendingID.value
   if (!id) return
   error.value = ''
-  issued.value = undefined
+  hideKey()
   confirmation.value = { action, id }
 }
 
@@ -75,7 +81,7 @@ function apply() {
       <p><strong>This signing secret is shown only once.</strong> Save it securely before closing.</p>
       <label>Key ID<code class="code-block">{{ issued.id }}</code></label>
       <label>Signing secret<code class="code-block">{{ issued.secret }}</code></label>
-      <div class="action-row"><Button @click="issued = undefined">Hide saved secret</Button></div>
+      <div class="action-row"><Button @click="hideKey">Hide saved secret</Button></div>
     </div>
     <div v-if="pendingID" class="action-row">
       <span class="pill warn">Staged key</span>

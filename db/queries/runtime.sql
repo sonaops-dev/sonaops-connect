@@ -21,3 +21,6 @@ WHERE digest = sqlc.arg(digest) AND client_id = sqlc.arg(client_id) AND expires_
 
 -- name: GetPortalSessionDeveloper :one
 SELECT developer_id::uuid FROM gateway.portal_session_developer(sqlc.arg(digest)::bytea);
+
+-- name: GetActiveOperatingPolicy :one
+SELECT generation, schema_version::text, policy::jsonb, policy_hash::text FROM auth.active_operating_policy;

@@ -42,20 +42,20 @@ type Service struct {
 }
 
 type Config struct {
-	Egress         EgressConfig
-	MasterKey      []byte
-	ControlToken   string
-	ControlCIDR    string
-	PortalOrigin   string
-	ProtectedHosts string
+	MasterKey     []byte
+	ControlToken  string
+	ControlCIDR   string
+	ConsoleOrigin string
+	PortalOrigin  string
+	PlatformCIDRs []string
 }
 
 func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL string, config Config) (*Service, error) {
 	if len(config.MasterKey) != 32 || len(config.ControlToken) != 64 {
 		return nil, errors.New("invalid upstream control credentials")
 	}
-	controlCIDRs, err := parseCIDRs(config.ControlCIDR)
-	if err != nil || len(controlCIDRs) != 1 {
+	controlCIDRs, err := parseCIDRs([]string{config.ControlCIDR})
+	if err != nil || len(controlCIDRs) != 1 || controlCIDRs[0].Bits() == 0 {
 		return nil, errors.New("invalid gateway control CIDR")
 	}
 	keys, err := newVerifier(issuer, jwksURL)
@@ -79,18 +79,26 @@ func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL str
 	if err != nil || portalOrigin.Hostname() == "" || strings.EqualFold(identityOrigin.Host, portalOrigin.Host) {
 		return nil, errors.New("invalid developer portal origin")
 	}
-	endpoints := []string{pg.Host, redisHost, jwks.Hostname(), identityOrigin.Hostname(), portalOrigin.Hostname()}
+	consoleOrigin, err := url.Parse(config.ConsoleOrigin)
+	if err != nil || consoleOrigin.Hostname() == "" {
+		return nil, errors.New("invalid console origin")
+	}
+	if len(config.PlatformCIDRs) == 0 {
+		return nil, errors.New("protected platform network CIDRs are required")
+	}
+	const hostGateway = "sonaops-host-gateway"
+	endpoints := []string{pg.Host, redisHost, jwks.Hostname(), consoleOrigin.Hostname(), identityOrigin.Hostname(),
+		portalOrigin.Hostname(), hostGateway}
 	for _, fallback := range pg.Fallbacks {
 		endpoints = append(endpoints, fallback.Host)
 	}
-	endpoints = append(endpoints, delimited(config.ProtectedHosts)...)
-	protected := []string{"auth", "edge", "gateway", "gateway-control", "postgres", "redis", "server",
-		"metadata", "metadata.google.internal", "host.docker.internal", "gateway.docker.internal"}
-	policy, err := newEgressPolicy(config.Egress, protected, endpoints)
+	protected := []string{"auth", "auth-control", "edge", "gateway", "gateway-control", "postgres", "redis", "server",
+		"metadata", "metadata.google.internal", "instance-data", "host.docker.internal", "gateway.docker.internal"}
+	policy, err := newEgressPolicy(config.PlatformCIDRs, protected, endpoints)
 	if err != nil {
 		return nil, err
 	}
-	policy.denied = append(policy.denied, controlCIDRs[0])
+	policy.protectedNetworks = append(policy.protectedNetworks, controlCIDRs[0])
 	watchContext, cancelWatch := context.WithCancel(ctx)
 	s := &Service{
 		resources: resources, queries: store.New(resources.DB), egress: policy,

@@ -10,8 +10,8 @@ compose() {
   if [ "${PROXY_TLS:-0}" = 1 ]; then
     set -- -f tests/compose.tls.yaml "$@"
   fi
-  docker compose -p "$project" --env-file "$test_dir/settings.env" \
-    -f compose.yaml -f tests/compose.acceptance.yaml "$@"
+  ./scripts/compose.sh -p "$project" --env-file "$test_dir/settings.env" \
+    -f tests/compose.acceptance.yaml "$@"
 }
 
 cleanup() {
@@ -23,9 +23,12 @@ cleanup() {
       compose logs --tail=24 migrate server gateway edge fixture >&2 || true
       compose logs --tail=24 auth | sed '/Initial password/d' >&2 || true
     fi
-    compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+    compose down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
+    ./scripts/compose.sh -p "$project" remove-networks || true
     if [ -f "$test_dir/restore.dump" ]; then
-      compose -p "$project-restore" -f "$test_dir/restore.yaml" down --volumes --remove-orphans >/dev/null 2>&1 || true
+      ./scripts/compose.sh -p "$project-restore" --env-file "$test_dir/settings.env" \
+        down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
+      ./scripts/compose.sh -p "$project-restore" remove-networks || true
     fi
   fi
   rm -rf -- "$test_dir"
@@ -35,7 +38,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-scripts/init-config.sh "$test_dir/config"
+export CONFIG_DIR=$test_dir/config
 python3 - "$test_dir" "${PROXY_TLS:-0}" <<'PY'
 import secrets
 import socket
@@ -49,7 +52,7 @@ sockets = [socket.socket() for _ in range(5 if tls else 3)]
 for sock in sockets:
     sock.bind(("127.0.0.1", 0))
 ports = [sock.getsockname()[1] for sock in sockets]
-net = "172.30." + str(secrets.randbelow(250))
+net = "10.201." + str(secrets.randbelow(250))
 fixture_ip = f"{net}.26"
 settings = {
     "CONSOLE_ORIGIN": f"http://127.0.0.1:{ports[0]}",
@@ -58,22 +61,10 @@ settings = {
     "CONSOLE_PORT": ports[0],
     "PORTAL_PORT": ports[1],
     "API_PORT": ports[2],
-    "CONFIG_DIR": directory / "config",
-    "INGRESS_SUBNET": f"{net}.0/28",
-    "PROXY_IP": f"{net}.10",
-    "DATA_SUBNET": f"{net}.64/28",
-    "CONTROL_SUBNET": f"{net}.80/28",
-    "EDGE_SUBNET": f"{net}.96/28",
-    "EGRESS_SUBNET": f"{net}.112/28",
-    "IDENTITY_SUBNET": f"{net}.144/28",
     "FIXTURE_SUBNET": f"{net}.16/28",
     "FIXTURE_IP": fixture_ip,
     "FIXTURE_SECONDARY_IP": f"{net}.27",
     "FIXTURE_KEYS_DIR": (directory / "fixture-keys").resolve(),
-    "UPSTREAM_EGRESS_CIDRS": f"{net}.16/28",
-    "UPSTREAM_EGRESS_PORTS": 8080,
-    "UPSTREAM_ALLOW_HTTP": "true",
-    "RELEASE_TAG": "acceptance",
 }
 if tls:
     hosts = ["console.sonaops.fixture.invalid", "developers.sonaops.fixture.invalid", "api.sonaops.fixture.invalid"]
@@ -113,9 +104,6 @@ if tls:
     })
 (directory / "settings.env").write_text("".join(f"{k}={v}\n" for k, v in settings.items()))
 (directory / "fixture-keys").mkdir()
-(directory / "restore.yaml").write_text(
-    f"networks:\n  data:\n    ipam: !override\n      config:\n        - subnet: {net}.128/28\n"
-)
 PY
 
 compose config --format json | python3 -c '

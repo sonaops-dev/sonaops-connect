@@ -60,6 +60,29 @@ func (q *Queries) CheckAccess(ctx context.Context, arg CheckAccessParams) ([]str
 	return ip_allowlist, err
 }
 
+const getActiveOperatingPolicy = `-- name: GetActiveOperatingPolicy :one
+SELECT generation, schema_version::text, policy::jsonb, policy_hash::text FROM auth.active_operating_policy
+`
+
+type GetActiveOperatingPolicyRow struct {
+	Generation    int64
+	SchemaVersion string
+	Policy        []byte
+	PolicyHash    string
+}
+
+func (q *Queries) GetActiveOperatingPolicy(ctx context.Context) (GetActiveOperatingPolicyRow, error) {
+	row := q.db.QueryRow(ctx, getActiveOperatingPolicy)
+	var i GetActiveOperatingPolicyRow
+	err := row.Scan(
+		&i.Generation,
+		&i.SchemaVersion,
+		&i.Policy,
+		&i.PolicyHash,
+	)
+	return i, err
+}
+
 const getBrowserSession = `-- name: GetBrowserSession :one
 SELECT account_id, email, role, developer_id
 FROM auth.browser_sessions

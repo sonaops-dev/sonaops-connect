@@ -45,8 +45,8 @@ function newRoute(): APIRoute {
     path: '/openapi/',
     upstream_method: 'GET',
     upstream_path: '/',
-    timeout_ms: 2000,
-    rate_per_minute: 60,
+    timeout_ms: 0,
+    rate_per_minute: 0,
     request: [],
     response: [],
     errors: [],
@@ -145,7 +145,7 @@ const { search, matches } = useSearch()
                 r.enabled ? 'Enabled' : 'Disabled'
               }}</span></template
             >
-            <template v-if="column === 3">{{ r.rate_per_minute }} / min</template>
+            <template v-if="column === 3">{{ r.rate_per_minute ? r.rate_per_minute + ' / min' : 'Platform default' }}</template>
             <template v-if="column === 4"
               ><div class="table-actions">
                 <Button type="text" @click="openRoute(r)">Edit</Button

@@ -15,7 +15,7 @@ import UpstreamForm from '../UpstreamForm.vue'
 import UpstreamRelease from '../UpstreamRelease.vue'
 import { useEnable } from '../useEnable'
 import { admin } from '../consoleAPI'
-import type { GatewayStatus, Upstream, UpstreamConfig } from '../consoleAPI'
+import type { GatewayStatus, Upstream, UpstreamConfig, UpstreamCredential, UpstreamInput, UpstreamRegistration } from '../consoleAPI'
 
 const props = defineProps<{ heading: PageHeading }>()
 const { data: upstreams, busy, error, refresh } = usePageData(() => admin.list<Upstream>('upstreams'), [])
@@ -31,8 +31,17 @@ const { search, matches } = useSearch()
 const filtered = computed(() => upstreams.value.filter((row) => matches([row.name, row.identifier, row.host])))
 const selectedID = ref('')
 const selected = computed(() => upstreams.value.find((row) => row.id === selectedID.value))
-const form = ref<{ id: string; draft: UpstreamConfig }>()
+const form = ref<{ id: string; draft: UpstreamInput }>()
 const networks = ref('')
+const registrationKey = ref<UpstreamCredential>()
+const registration = ref<{
+  id: string
+  name: string
+  identifier: string
+  has_active_credential: boolean
+  pending_credential_id: string
+}>()
+const signingUpstream = computed(() => selected.value ?? registration.value)
 const dialog = ref<'publish' | 'rollback' | 'credentials' | 'probe'>()
 interface ProbeResult {
   code: string
@@ -45,26 +54,24 @@ const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
 
 function endpoint(config: UpstreamConfig) {
   const host = config.host.includes(':') ? '[' + config.host + ']' : config.host
-  return config.scheme + '://' + host + ':' + config.port
+  const defaultPort = config.scheme === 'https' ? 443 : 80
+  return config.scheme + '://' + host + (config.port === defaultPort ? '' : ':' + config.port)
 }
 
 function openForm(row?: Upstream) {
   actionError.value = ''
-  networks.value = row?.allow_cidrs.join('\n') ?? ''
+  networks.value = row?.allow_cidrs?.join('\n') ?? ''
   form.value = {
     id: row?.id ?? '',
     draft: {
       name: row?.name ?? '',
-      identifier: row?.identifier ?? '',
+      address: row ? endpoint(row) : '',
       description: row?.description ?? '',
-      scheme: row?.scheme ?? 'https',
-      host: row?.host ?? '',
-      port: row?.port ?? 443,
       allow_cidrs: [],
-      timeout_ms: row?.timeout_ms ?? 2000,
-      health_path: row?.health_path ?? '/healthz',
-      breaker_failures: row?.breaker_failures ?? 5,
-      breaker_cooldown_ms: row?.breaker_cooldown_ms ?? 30_000,
+      timeout_ms: row?.timeout_ms ?? 0,
+      health_path: row?.health_path ?? '',
+      breaker_failures: row?.breaker_failures ?? 0,
+      breaker_cooldown_ms: row?.breaker_cooldown_ms ?? 0,
     },
   }
 }
@@ -75,11 +82,30 @@ function save() {
   const draft = { ...entry.draft, allow_cidrs: networks.value.split(/[\s,]+/).filter(Boolean) }
   const path = entry.id ? 'upstreams/' + entry.id : 'upstreams'
   return run(async () => {
-    const saved = await admin.send<Upstream>(path, entry.id ? 'PUT' : 'POST', draft)
-    selectedID.value = entry.id || saved.id
+    if (entry.id) {
+      await admin.send(path, 'PUT', draft)
+    } else {
+      const registered = await admin.send<UpstreamRegistration>(path, 'POST', draft)
+      selectedID.value = registered.id
+      registrationKey.value = registered.credential
+      registration.value = {
+        id: registered.id,
+        name: draft.name,
+        identifier: registered.identifier,
+        has_active_credential: false,
+        pending_credential_id: registered.credential.id,
+      }
+      dialog.value = 'credentials'
+    }
     form.value = undefined
     await refresh()
   }, entry.id ? 'Draft saved' : 'Upstream registered')
+}
+
+function closeCredentials() {
+  registrationKey.value = undefined
+  registration.value = undefined
+  dialog.value = undefined
 }
 
 function reload() {
@@ -231,7 +257,7 @@ function releaseSaved() {
         <EmptyState
           v-else
           :title="search ? 'No matching upstreams' : 'No upstreams registered'"
-          :detail="search ? 'Try a different name, audience, or host.' : 'Register your first upstream, test its health endpoint, then publish its configuration.'"
+          :detail="search ? 'Try a different name, audience, or host.' : 'Register your first upstream, test its connection, then publish its configuration.'"
         />
       </div>
     </section>
@@ -247,7 +273,7 @@ function releaseSaved() {
         @close="form = undefined"
         @submit="save"
       >
-        <UpstreamForm v-model:networks="networks" :draft="form.draft" :editing="!!form.id" />
+        <UpstreamForm v-model:networks="networks" :draft="form.draft" />
       </Modal>
       <Modal
         v-if="dialog === 'probe'"
@@ -256,7 +282,7 @@ function releaseSaved() {
         :error="actionError"
         @close="dialog = undefined"
       >
-        <p class="muted">The gateway checks the draft health endpoint using its outgoing connection policy.</p>
+        <p class="muted">The gateway tests the draft address or configured health check path.</p>
         <p v-if="saving" role="status">Testing connection…</p>
         <template v-else-if="result">
           <strong role="status">{{ probeMessages[result.code] || 'Connection test failed' }}</strong>
@@ -271,9 +297,11 @@ function releaseSaved() {
         @released="releaseSaved"
       />
       <UpstreamCredentials
-        v-if="selected && dialog === 'credentials'"
-        :upstream="selected"
-        @close="dialog = undefined"
+        v-if="signingUpstream && dialog === 'credentials'"
+        :upstream="signingUpstream"
+        :initial-key="registrationKey"
+        @close="closeCredentials"
+        @hide-key="registrationKey = undefined"
         @changed="refresh"
       />
       <EnableDialog

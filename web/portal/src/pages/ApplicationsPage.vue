@@ -120,9 +120,14 @@ function save() {
       >
         <label>Application name<input v-model="draft.name" required maxlength="120" /></label>
         <label>Application description<textarea v-model="draft.description" rows="3" maxlength="2000"></textarea></label>
-        <label
-          >IP allowlist<textarea v-model="draft.ip" rows="3" placeholder="One CIDR range per line"></textarea
-          ><small>Leave blank to allow requests from any IP address.</small></label>
+        <details class="advanced-settings">
+          <summary>Advanced settings</summary>
+          <label>
+            IP allowlist
+            <textarea v-model="draft.ip" rows="3" placeholder="One CIDR range per line" />
+            <small>Leave blank to allow requests from any source IP address.</small>
+          </label>
+        </details>
         <APISelection v-model="draft.api_ids" :apis="data.apis" legend="Application API scope" empty="Your developer account has no available APIs." />
       </Modal
       ><CredentialsDialog

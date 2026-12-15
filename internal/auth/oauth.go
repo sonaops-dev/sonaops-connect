@@ -97,11 +97,11 @@ func (s *service) clientError(w http.ResponseWriter, err error) {
 	}
 }
 
-func (s *service) registered(subject, audience string) jwt.RegisteredClaims {
+func (s *service) registered(subject, audience string, duration time.Duration) jwt.RegisteredClaims {
 	now := time.Now().UTC()
 	return jwt.RegisteredClaims{
 		Issuer: s.issuer, Subject: subject, Audience: jwt.ClaimStrings{audience},
-		ID: platform.UUID(), IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(tokenDuration)),
+		ID: platform.UUID(), IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(duration)),
 	}
 }
 
@@ -115,8 +115,14 @@ func (s *service) appToken(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_scope")
 		return
 	}
+	policy, ok := s.policy.Current()
+	if !ok {
+		oauthError(w, 503, "temporarily_unavailable")
+		return
+	}
+	duration := time.Duration(policy.TokenSeconds) * time.Second
 	claims := contract.ApplicationClaims{
-		RegisteredClaims: s.registered(id, contract.ApplicationAudience),
+		RegisteredClaims: s.registered(id, contract.ApplicationAudience, duration),
 		DeveloperID:      developer, Credential: credential,
 	}
 	token, err := s.keys.sign(claims, contract.ApplicationType)
@@ -125,7 +131,7 @@ func (s *service) appToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Pragma", "no-cache")
-	platform.JSON(w, 200, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": int(tokenDuration.Seconds())})
+	platform.JSON(w, 200, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": policy.TokenSeconds})
 }
 
 type identityClaims struct {
@@ -158,16 +164,16 @@ func (s *service) oidcToken(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 503, "temporarily_unavailable")
 		return
 	}
-	id, idErr := s.keys.sign(identityClaims{Email: a.Email, Nonce: nonce, RegisteredClaims: s.registered(a.ID, c.ID)}, "JWT")
+	id, idErr := s.keys.sign(identityClaims{Email: a.Email, Nonce: nonce, RegisteredClaims: s.registered(a.ID, c.ID, oidcTokenDuration)}, "JWT")
 	access, accessErr := s.keys.sign(userinfoClaims{
-		CredentialVersion: a.CredentialVersion, RegisteredClaims: s.registered(a.ID, "sonaops-userinfo"),
+		CredentialVersion: a.CredentialVersion, RegisteredClaims: s.registered(a.ID, "sonaops-userinfo", oidcTokenDuration),
 	}, "userinfo+jwt")
 	if idErr != nil || accessErr != nil {
 		oauthError(w, 503, "temporarily_unavailable")
 		return
 	}
 	w.Header().Set("Pragma", "no-cache")
-	platform.JSON(w, 200, map[string]any{"id_token": id, "access_token": access, "token_type": "Bearer", "expires_in": int(tokenDuration.Seconds())})
+	platform.JSON(w, 200, map[string]any{"id_token": id, "access_token": access, "token_type": "Bearer", "expires_in": int(oidcTokenDuration.Seconds())})
 }
 
 func (s *service) userinfo(w http.ResponseWriter, r *http.Request) {

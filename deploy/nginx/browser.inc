@@ -2,6 +2,11 @@ add_header X-Content-Type-Options nosniff always;
 add_header Referrer-Policy no-referrer always;
 add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'" always;
 
+location = /platform {
+    limit_except GET { deny all; }
+    set $backend http://server:28410;
+    proxy_pass $backend;
+}
 location = /manage/session {
     set $backend http://server:28410;
     proxy_pass $backend;

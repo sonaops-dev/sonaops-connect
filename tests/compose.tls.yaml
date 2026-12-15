@@ -4,6 +4,7 @@ services:
       proxy_test: {}
   gateway:
     extra_hosts:
+      console.sonaops.fixture.invalid: "${EDGE_TRUSTED_PROXY:?Set EDGE_TRUSTED_PROXY}"
       api.sonaops.fixture.invalid: "${EDGE_TRUSTED_PROXY:?Set EDGE_TRUSTED_PROXY}"
       developers.sonaops.fixture.invalid: "${EDGE_TRUSTED_PROXY:?Set EDGE_TRUSTED_PROXY}"
   tls_proxy:

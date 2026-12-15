@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowRight, Blocks, Braces, Cable, KeyRound, ShieldCheck } from '@lucide/vue'
 import { computed } from 'vue'
+import type { PlatformBrand } from './usePlatform'
 
-const props = defineProps<{ mode: 'console' | 'portal'; error: string }>()
+const props = defineProps<{ mode: 'console' | 'portal'; error: string; platform: PlatformBrand }>()
 const inPortal = computed(() => props.mode === 'portal')
 </script>
 
@@ -10,9 +11,9 @@ const inPortal = computed(() => props.mode === 'portal')
   <div class="landing">
     <header class="landing-nav">
       <div class="landing-brand">
-        <span class="logomark"><Blocks :size="20" /></span
-        ><span><strong>Sonaops</strong><small>OPEN API</small></span
-        ><span class="role-label">{{ inPortal ? 'Developer Portal' : 'Admin Console' }}</span>
+        <span class="logomark"><Blocks :size="20" /></span>
+        <span class="brand-name"><strong>{{ platform.title }}</strong></span>
+        <span class="role-label">{{ inPortal ? 'Developer Portal' : 'Admin Console' }}</span>
       </div>
       <a class="login-link" href="/auth/login">Sign in <ArrowRight :size="16" /></a>
     </header>
@@ -61,6 +62,8 @@ const inPortal = computed(() => props.mode === 'portal')
         </div>
       </div>
     </main>
-    <footer class="landing-footer">Sonaops Open API</footer>
+    <footer v-if="platform.support_email" class="landing-footer">
+      <a :href="'mailto:' + platform.support_email">Contact support</a>
+    </footer>
   </div>
 </template>

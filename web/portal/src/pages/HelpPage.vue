@@ -5,16 +5,16 @@ import { request } from '../../../shared/src/api'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading }>()
-import { portal } from '../portalAPI'
+import type { PlatformBrand } from '../../../shared/src/usePlatform'
 const { data, busy, error, refresh } = usePageData(
   async () => {
-    const settings = await portal.get<{ title?: string; support_email?: string }>('settings')
+    const settings = await request<PlatformBrand>('/platform')
     const discovery = await request<{ token_endpoint?: string }>('/.well-known/openid-configuration').catch(
       () => null,
     )
     return { settings, tokenEndpoint: discovery?.token_endpoint ?? '' }
   },
-  { settings: {} as { title?: string; support_email?: string }, tokenEndpoint: '' },
+  { settings: { title: '', support_email: '' }, tokenEndpoint: '' },
 )
 const settings = computed(() => data.value.settings)
 const tokenEndpoint = computed(() => data.value.tokenEndpoint)

@@ -35,7 +35,7 @@ func main() {
 		to_regnamespace('auth') IS NOT NULL OR
 		to_regnamespace('gateway') IS NOT NULL OR
 		to_regnamespace('audit') IS NOT NULL,
-		to_regclass('gateway.configuration_baseline') IS NOT NULL`).Scan(&existing, &current)
+		to_regclass('gateway.operating_policy_baseline') IS NOT NULL`).Scan(&existing, &current)
 	if err != nil {
 		log.Fatal(err)
 	}

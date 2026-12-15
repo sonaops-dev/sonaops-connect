@@ -38,7 +38,7 @@ func (s *service) validateUpstreamPolicy(ctx context.Context, upstream contract.
 	case http.StatusNoContent:
 		return nil
 	case http.StatusUnprocessableEntity:
-		return releaseFault{"The upstream configuration is outside the deployment egress policy"}
+		return releaseFault{"The upstream is protected or its address could not be verified"}
 	default:
 		return errors.New("gateway upstream validation unavailable")
 	}

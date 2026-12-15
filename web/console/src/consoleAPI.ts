@@ -1,5 +1,6 @@
 import { manageAPI } from '../../shared/src/pageData'
 import type { Application } from '../../shared/src/api'
+import type { PlatformBrand } from '../../shared/src/usePlatform'
 
 export const admin = manageAPI('/manage/admin')
 
@@ -20,6 +21,16 @@ export interface UpstreamConfig {
   health_path: string
   breaker_failures: number
   breaker_cooldown_ms: number
+}
+export type UpstreamInput = Omit<UpstreamConfig, 'identifier' | 'scheme' | 'host' | 'port'> & { address: string }
+export interface UpstreamCredential {
+  id: string
+  secret: string
+}
+export interface UpstreamRegistration {
+  id: string
+  identifier: string
+  credential: UpstreamCredential
 }
 export interface Upstream extends UpstreamConfig {
   id: string
@@ -89,8 +100,13 @@ export interface Audit {
   subject: string
   occurred_at: string
 }
-export interface SettingsData {
-  title: string
-  support_email: string
-  retention_days: number
+export interface SettingsData extends PlatformBrand {
+  session_minutes: number
+  token_seconds: number
+  default_timeout_ms: number
+  default_rate_per_minute: number
+  default_breaker_failures: number
+  default_breaker_cooldown_ms: number
+  call_retention_days: number
+  audit_retention_days: number
 }

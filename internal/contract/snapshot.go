@@ -13,19 +13,21 @@ import (
 )
 
 const (
-	SnapshotSchemaVersion = 2
+	SnapshotSchemaVersion = 3
 	maxSnapshotSize       = 32 << 20
 	maxSnapshotDepth      = 16
 )
 
 type Snapshot struct {
-	Upstreams []Upstream `json:"upstreams"`
-	Routes    []Route    `json:"routes"`
+	Upstreams []Upstream    `json:"upstreams"`
+	Routes    []Route       `json:"routes"`
+	Policy    RuntimePolicy `json:"policy"`
 }
 
 type snapshotDocument struct {
 	SchemaVersion int             `json:"schema_version"`
 	PayloadHash   string          `json:"payload_hash"`
+	PolicyHash    string          `json:"policy_hash"`
 	Payload       json.RawMessage `json:"payload"`
 }
 
@@ -51,8 +53,13 @@ func EncodeSnapshot(snapshot Snapshot) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	policy, err := json.Marshal(tree.(map[string]any)["policy"])
+	if err != nil {
+		return nil, err
+	}
 	document, err := json.Marshal(snapshotDocument{
-		SchemaVersion: SnapshotSchemaVersion, PayloadHash: hashSnapshotPayload(payload), Payload: payload,
+		SchemaVersion: SnapshotSchemaVersion, PayloadHash: hashSnapshotPayload(payload),
+		PolicyHash: hashSnapshotPayload(policy), Payload: payload,
 	})
 	if err == nil && len(document) > maxSnapshotSize {
 		return nil, errors.New("release exceeds snapshot size limit")
@@ -66,7 +73,7 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	document, ok := tree.(map[string]any)
-	if !ok || len(document) != 3 {
+	if !ok || len(document) != 4 {
 		return Snapshot{}, errors.New("release snapshot fields are missing or unknown")
 	}
 	if document["schema_version"] != json.Number(strconv.Itoa(SnapshotSchemaVersion)) {
@@ -74,7 +81,7 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	}
 	hash, hashOK := document["payload_hash"].(string)
 	payloadObject, payloadOK := document["payload"].(map[string]any)
-	if !hashOK || !payloadOK || len(payloadObject) != 2 {
+	if !hashOK || !payloadOK || len(payloadObject) != 3 {
 		return Snapshot{}, errors.New("invalid release snapshot payload")
 	}
 	for _, key := range []string{"routes", "upstreams"} {
@@ -95,6 +102,17 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	if hashSnapshotPayload(payload) != hash {
 		return Snapshot{}, errors.New("release snapshot payload hash mismatch")
 	}
+	policy, err := json.Marshal(payloadObject["policy"])
+	if err != nil {
+		return Snapshot{}, err
+	}
+	policyHash, ok := document["policy_hash"].(string)
+	if !ok {
+		return Snapshot{}, errors.New("missing runtime policy digest")
+	}
+	if _, err := DecodeRuntimePolicy(policy, policyHash); err != nil {
+		return Snapshot{}, err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
 	var snapshot Snapshot
@@ -105,6 +123,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 }
 
 func (snapshot Snapshot) validate() error {
+	if err := snapshot.Policy.Validate(); err != nil {
+		return err
+	}
 	upstreams := make(map[string]bool, len(snapshot.Upstreams))
 	audiences := make(map[string]bool, len(snapshot.Upstreams))
 	for _, upstream := range snapshot.Upstreams {

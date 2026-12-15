@@ -2,12 +2,14 @@
 import { Blocks, ChevronRight, CircleHelp, LogOut, Menu, X } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import type { Component } from 'vue'
+import type { PlatformBrand } from './usePlatform'
 import type { Session } from './api'
 
 const props = defineProps<{
   mode: 'console' | 'portal'
   page: string
   session: Session
+  platform: PlatformBrand
   navigation: { name: string; title: string; icon: Component; group: string }[]
 }>()
 const emit = defineEmits<{ page: [name: string]; logout: [] }>()
@@ -26,7 +28,7 @@ function navigate(name: string) {
     <aside class="sidebar" :class="{ 'sidebar-open': open }" aria-label="Main navigation">
       <div class="side-brand">
         <span class="logomark"><Blocks :size="20" :stroke-width="2.1" /></span>
-        <span><strong>Sonaops</strong><small>OPEN API</small></span>
+        <span class="brand-name"><strong>{{ platform.title }}</strong></span>
         <button class="icon-button collapse-on-desktop" aria-label="Close navigation" @click="open = false">
           <X :size="18" />
         </button>

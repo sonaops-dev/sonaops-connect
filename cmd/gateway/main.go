@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/sonaops/sonaops-openapi/internal/gateway"
@@ -37,10 +36,6 @@ func main() {
 }
 
 func runtimeConfig() (gateway.Config, error) {
-	allowHTTP, err := strconv.ParseBool(platform.Env("UPSTREAM_ALLOW_HTTP", "false"))
-	if err != nil {
-		return gateway.Config{}, errors.New("invalid UPSTREAM_ALLOW_HTTP")
-	}
 	master, err := platform.ReadUpstreamMasterKey(platform.Required("UPSTREAM_MASTER_KEY_FILE"))
 	if err != nil {
 		return gateway.Config{}, err
@@ -56,14 +51,11 @@ func runtimeConfig() (gateway.Config, error) {
 	}
 	clear(raw)
 	return gateway.Config{
-		MasterKey: master, ControlToken: token, ProtectedHosts: os.Getenv("UPSTREAM_PROTECTED_HOSTS"),
-		ControlCIDR:  platform.Required("UPSTREAM_CONTROL_CIDR"),
-		PortalOrigin: platform.Origin(platform.Required("PORTAL_ORIGIN")).String(),
-		Egress: gateway.EgressConfig{
-			AllowedCIDRs: os.Getenv("UPSTREAM_EGRESS_CIDRS"),
-			DeniedCIDRs:  os.Getenv("UPSTREAM_DENIED_CIDRS"),
-			AllowedPorts: platform.Env("UPSTREAM_EGRESS_PORTS", "443"),
-			AllowHTTP:    allowHTTP,
-		},
+		MasterKey:     master,
+		ControlToken:  token,
+		ControlCIDR:   platform.Required("UPSTREAM_CONTROL_CIDR"),
+		ConsoleOrigin: platform.Origin(platform.Required("CONSOLE_ORIGIN")).String(),
+		PortalOrigin:  platform.Origin(platform.Required("PORTAL_ORIGIN")).String(),
+		PlatformCIDRs: strings.Split(platform.Required("PLATFORM_NETWORK_CIDRS"), ","),
 	}, nil
 }

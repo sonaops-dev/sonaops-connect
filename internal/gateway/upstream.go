@@ -37,13 +37,22 @@ type upstream struct {
 	breaker circuit
 }
 
-func newUpstream(spec contract.Upstream, policy egressPolicy) (*upstream, error) {
+func newUpstream(spec contract.Upstream, policy egressPolicy, defaults contract.RuntimePolicy) (*upstream, error) {
 	if err := spec.Validate(); err != nil {
 		return nil, err
 	}
 	cidrs, err := policy.upstreamCIDRs(spec)
 	if err != nil {
 		return nil, err
+	}
+	if spec.TimeoutMS == 0 {
+		spec.TimeoutMS = defaults.DefaultTimeoutMS
+	}
+	if spec.BreakerFailures == 0 {
+		spec.BreakerFailures = defaults.DefaultBreakerFailures
+	}
+	if spec.BreakerCooldownMS == 0 {
+		spec.BreakerCooldownMS = defaults.DefaultBreakerCooldownMS
 	}
 	origin := url.URL{Scheme: spec.Scheme, Host: net.JoinHostPort(spec.Host, strconv.Itoa(spec.Port))}
 	client := &http.Client{

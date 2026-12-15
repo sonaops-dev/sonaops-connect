@@ -28,7 +28,7 @@ console = settings["CONSOLE_ORIGIN"]
 portal = settings["PORTAL_ORIGIN"]
 public = settings["AUTH_ISSUER"]
 tls_proxy = "PROXY_HTTPS_PORT" in settings
-compose_files = ["-f", "compose.yaml", "-f", "tests/compose.acceptance.yaml"]
+compose_files = ["-f", "tests/compose.acceptance.yaml"]
 tls_context = None
 if tls_proxy:
     compose_files += ["-f", "tests/compose.tls.yaml"]
@@ -52,7 +52,7 @@ path = "/openapi/v1/protocol"
 
 def compose(*args, check=True, capture=False):
     return subprocess.run(
-        ["docker", "compose", "-p", sys.argv[2], "--env-file", str(env),
+        ["./scripts/compose.sh", "-p", sys.argv[2], "--env-file", str(env),
          *compose_files, *args],
         check=check, capture_output=capture, text=True,
     )
@@ -270,26 +270,26 @@ def check_oidc():
 
 
 def upstream_draft(host="fixture", address=None):
-    return {
-        "name": "Fixture", "identifier": "fixture", "description": "Protocol fixture",
-        "scheme": "http", "host": host, "port": 8080,
-        "allow_cidrs": [(address or settings["FIXTURE_IP"]) + "/32"],
-        "timeout_ms": 3000, "health_path": "/health",
-        "breaker_failures": 5, "breaker_cooldown_ms": 5000,
-    }
+    result = {"name": "Fixture", "address": f"http://{host}:8080", "description": "Protocol fixture"}
+    if address is not None:
+        result["allow_cidrs"] = [address + "/32"]
+    return result
 
 
 def upstream_action(admin, upstream, action, value, status=200):
     return admin.post(console, f"/manage/admin/upstreams/{upstream['id']}/{action}", value, status)
 
 
-def issue_upstream_key(admin, upstream):
-    result = upstream_action(admin, upstream, "credentials", {}, 201)
-    file = Path(settings["FIXTURE_KEYS_DIR"]) / str(UUID(result["id"]))
-    file.write_text(result["secret"] + "\n")
+def install_upstream_key(admin, upstream, credential):
+    file = Path(settings["FIXTURE_KEYS_DIR"]) / str(UUID(credential["id"]))
+    file.write_text(json.dumps({"secret": credential["secret"], "audience": upstream["identifier"]}))
     file.chmod(0o600)
-    upstream_action(admin, upstream, f"credentials/{result['id']}/activate", {}, 204)
+    upstream_action(admin, upstream, f"credentials/{credential['id']}/activate", {}, 204)
     return file
+
+
+def issue_upstream_key(admin, upstream):
+    return install_upstream_key(admin, upstream, upstream_action(admin, upstream, "credentials", {}, 201))
 
 
 def add_api(admin):
@@ -297,7 +297,7 @@ def add_api(admin):
     upstream = admin.post(console, "/manage/admin/upstreams", upstream_draft(), 201)
     diagnostic = upstream_action(admin, upstream, "test", {})
     assert diagnostic["code"] == "ok", diagnostic
-    issue_upstream_key(admin, upstream)
+    install_upstream_key(admin, upstream, upstream["credential"])
     upstream_action(admin, upstream, "publish", {"note": "Publish first upstream"})
     spec = {
         "name": "Protocol Echo", "group_id": group["id"], "upstream_id": upstream["id"],
@@ -334,11 +334,11 @@ def call(browser, token, *, origin=public, expected=200, variant="plain", payloa
     return body
 
 
-def token_for(browser, credential):
+def token_for(browser, credential, expires_in=300):
     raw = f"{credential['app_key']}:{credential['app_secret']}".encode()
     basic = base64.b64encode(raw).decode()
     result = browser.app_oauth(basic, grant_type="client_credentials")
-    assert result["token_type"] == "Bearer" and result["expires_in"] == 300
+    assert result["token_type"] == "Bearer" and result["expires_in"] == expires_in
     return result["access_token"], basic
 
 
@@ -396,6 +396,7 @@ def main():
         rows = compose("logs", "--no-color", "--no-log-prefix", service, capture=True).stdout
         assert request_id in rows and forged_id not in rows
     print("PASS request ID links Edge, Gateway audit, response and signed upstream request", flush=True)
+    check_operating_settings(admin, other, anon, credential, token)
 
     added = admin.post(console, "/manage/admin/apis",
                        dict(spec, name="New API", path="/openapi/v1/new/{type}"), 201)
@@ -408,13 +409,18 @@ def main():
     updated = dict(spec, description="Second durable revision")
     admin.json(console, f"/manage/admin/apis/{api['id']}", method="PUT", payload=updated)
     ids_before = compose("ps", "-q", "gateway", "server", capture=True).stdout
-    denied_destination = dict(upstream_draft(), host="127.0.0.1")
+    denied_destination = upstream_draft("127.0.0.1")
     upstream_path = f"/manage/admin/upstreams/{upstream['id']}"
     admin.json(console, upstream_path, method="PUT", payload=denied_destination)
     assert upstream_action(admin, upstream, "test", {})["code"] == "egress_denied"
     upstream_action(admin, upstream, "publish", {"note": "Reject loopback"}, 409)
     call(anon, token)
 
+    admin.json(console, upstream_path, method="PUT", payload=upstream_draft("postgres"))
+    assert upstream_action(admin, upstream, "test", {})["code"] == "egress_denied"
+    admin.json(console, upstream_path, method="PUT",
+               payload=upstream_draft("fixture-secondary", settings["FIXTURE_IP"]))
+    assert upstream_action(admin, upstream, "test", {})["code"] == "egress_denied"
     admin.json(console, upstream_path, method="PUT",
                payload=upstream_draft("fixture-secondary", settings["FIXTURE_SECONDARY_IP"]))
     diagnostic = upstream_action(admin, upstream, "test", {})
@@ -489,7 +495,8 @@ def main():
     call(anon, token)
     eventually(lambda: wait_for_destination("fixture"))
     check_snapshot_integrity(sql, compose, call, anon, token, rolled_back["version_id"],
-                             lambda: admin.json(console, "/manage/admin/gateway-status"))
+                             lambda: admin.json(console, "/manage/admin/gateway-status"),
+                             lambda: token_for(anon, credential))
     anon.app_oauth(basic, path="/oauth/revoke", token=token)
     call(anon, token, expected=403)
     previous, _ = token_for(anon, credential)
@@ -514,6 +521,29 @@ def main():
     print("PASS Compose restart preserves sessions, release, permissions and credentials", flush=True)
     check_restore(rolled_back["version_id"], app["id"], api["id"])
     check_admin_account_update_and_reset(admin)
+
+
+def check_operating_settings(admin, dev, anon, credential, previous_token):
+    endpoint = "/manage/admin/settings"
+    original = admin.json(console, endpoint)
+    updated = dict(original, title="Protocol Open API", support_email="help@fixture.invalid",
+                   token_seconds=900, session_minutes=45, default_rate_per_minute=31)
+    status_before = admin.json(console, "/manage/admin/gateway-status")["desired_generation"]
+    admin.json(console, endpoint, method="PATCH", payload=dict(updated, token_seconds=901), status=400)
+    assert admin.json(console, "/manage/admin/gateway-status")["desired_generation"] == status_before
+    assert admin.json(console, endpoint, method="PATCH", payload=updated) == updated
+    assert anon.json(portal, "/platform") == {"title": updated["title"], "support_email": updated["support_email"]}
+    assert anon.json(console, "/platform") == anon.json(portal, "/platform")
+    new_token, _ = eventually(lambda: token_for(anon, credential, expires_in=900))
+    call(anon, new_token)
+    call(anon, previous_token)
+    dev.login(portal, "empty@fixture.invalid")
+    assert sql("""SELECT count(*) FROM auth.sessions WHERE client_id='sonaops-portal'
+      AND extract(epoch FROM expires_at-now()) BETWEEN 2600 AND 2700""").stdout.strip() != "0"
+    admin.json(console, endpoint, method="PATCH", payload=original)
+    eventually(lambda: token_for(anon, credential))
+    call(anon, new_token)
+    print("PASS settings validation, live branding, new session and token lifetimes, existing JWTs remain valid", flush=True)
 
 
 def check_developer_account(admin, dev, anon, owner, credential, token):
@@ -679,17 +709,15 @@ def check_tls_proxy():
 def check_restore(release_id, app_id, api_id):
     project = sys.argv[2] + "-restore"
     dump = env.parent / "restore.dump"
-    base = ["docker", "compose", "-p", sys.argv[2], "--env-file", str(env),
-            "-f", "compose.yaml",
-            "-f", "tests/compose.acceptance.yaml"]
+    base = ["./scripts/compose.sh", "-p", sys.argv[2], "--env-file", str(env), *compose_files]
+    restore = ["./scripts/compose.sh", "-p", project, "--env-file", str(env)]
     with dump.open("wb") as file:
         subprocess.run([*base, "exec", "-T", "postgres", "pg_dump", "-U", "sona_admin",
                         "-Fc", "sonaops"], stdout=file, check=True)
 
-    base.extend(["-f", str(env.parent / "restore.yaml")])
-    compose("-p", project, "-f", str(env.parent / "restore.yaml"), "up", "-d", "--wait", "postgres")
+    subprocess.run([*restore, "up", "-d", "--wait", "postgres"], check=True)
     with dump.open("rb") as file:
-        subprocess.run([*base, "-p", project, "exec", "-T", "postgres", "pg_restore",
+        subprocess.run([*restore, "exec", "-T", "postgres", "pg_restore",
                         "-U", "sona_admin", "-d", "sonaops", "--exit-on-error",
                         "--single-transaction"], stdin=file, check=True)
     predicates = f"""
@@ -701,8 +729,8 @@ SELECT a.version_id = {release_id}
     WHERE application_id = '{app_id}' AND revoked_at IS NULL)
 FROM gateway.active a;
 """
-    result = compose("-p", project, "exec", "-T", "postgres", "psql", "-X", "-Atc", predicates,
-                     "-U", "sona_admin", "-d", "sonaops", capture=True)
+    result = subprocess.run([*restore, "exec", "-T", "postgres", "psql", "-X", "-Atc", predicates,
+                             "-U", "sona_admin", "-d", "sonaops"], check=True, capture_output=True, text=True)
     assert result.stdout.strip() == "t"
     print("PASS PostgreSQL backup restored into independent Compose volume", flush=True)
 

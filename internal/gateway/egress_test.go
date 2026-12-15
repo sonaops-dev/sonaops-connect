@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/sonaops/sonaops-openapi/internal/contract"
 )
 
 type resolverResponses map[string][]netip.Addr
@@ -18,62 +20,48 @@ func (stub resolverResponses) LookupNetIP(_ context.Context, _, host string) ([]
 	return stub[host], nil
 }
 
-func TestEgressRequiresPortSchemeAndNarrowedCIDR(t *testing.T) {
+func TestEgressAllowsBusinessAddressesWithoutCIDRs(t *testing.T) {
 	policy := fixturePolicy(t)
-	spec := fixtureUpstream("")
-	if _, err := newUpstream(spec, policy); err != nil {
-		t.Fatal(err)
-	}
-	for _, test := range []struct {
-		name   string
-		scheme string
-		port   int
-		cidr   string
-	}{
-		{"unapproved port", "http", 443, "198.51.100.0/25"},
-		{"broader CIDR", "http", 8080, "198.51.0.0/16"},
-		{"empty CIDR", "http", 8080, ""},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			candidate := spec
-			candidate.Scheme, candidate.Port = test.scheme, test.port
-			candidate.AllowCIDRs = []string{test.cidr}
-			if _, err := newUpstream(candidate, policy); err == nil {
-				t.Fatal("destination outside policy was admitted")
+	for _, address := range []string{"10.20.30.4", "172.20.10.4", "192.168.20.4", "198.51.100.4", "fd40:2625::2", "2001:db8:1::2"} {
+		t.Run(address, func(t *testing.T) {
+			spec := fixtureUpstream("")
+			spec.Host = address
+			spec.Port = 11383
+			spec.AllowCIDRs = nil
+			if _, err := newUpstream(spec, policy, contract.DefaultRuntimePolicy()); err != nil {
+				t.Fatalf("business destination was restricted: %v", err)
+			}
+			spec.AllowCIDRs = []string{"192.0.2.0/24"}
+			if _, err := newUpstream(spec, policy, contract.DefaultRuntimePolicy()); !errors.Is(err, errEgressDenied) {
+				t.Fatalf("restricted destination was admitted: %v", err)
 			}
 		})
-	}
-	policy.allowHTTP = false
-	if _, err := newUpstream(spec, policy); !errors.Is(err, errEgressDenied) {
-		t.Fatalf("plain HTTP was admitted by TLS-only policy: %v", err)
 	}
 }
 
 func TestEgressRejectsProtectedAndMixedDNSAnswers(t *testing.T) {
-	policy, err := newEgressPolicy(EgressConfig{
-		AllowedCIDRs: "198.51.100.0/24", DeniedCIDRs: "198.51.100.128/25", AllowedPorts: "443",
-	}, []string{"metadata"}, []string{"db.example"})
+	policy, err := newEgressPolicy([]string{"198.51.100.128/25"}, []string{"metadata"}, []string{"db.example"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cidrs := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}
+	var unrestricted []netip.Prefix
 	approved := netip.MustParseAddr("198.51.100.4")
 	infrastructure := netip.MustParseAddr("198.51.100.8")
 	blocked := []string{"127.0.0.1", "::1", "0.0.0.0", "::ffff:127.0.0.1", "169.254.169.254", "fd00:ec2::254",
-		"100.100.100.200", "168.63.129.16", "198.51.100.155", "198.51.100.8", "192.0.2.4"}
+		"100.100.100.200", "168.63.129.16", "198.51.100.155", "198.51.100.8"}
 	for _, invalid := range blocked {
 		t.Run(invalid, func(t *testing.T) {
 			resolver := resolverResponses{
 				"fixture.example": {approved, netip.MustParseAddr(invalid)},
 				"db.example":      {infrastructure},
 			}
-			if _, err := policy.resolve(context.Background(), resolver, "fixture.example", cidrs); !errors.Is(err, errEgressDenied) {
+			if _, err := policy.resolve(context.Background(), resolver, "fixture.example", unrestricted); !errors.Is(err, errEgressDenied) {
 				t.Fatalf("mixed DNS answer should be denied: %v", err)
 			}
 		})
 	}
 	resolver := resolverResponses{"fixture.example": {approved}, "db.example": {infrastructure}}
-	addresses, err := policy.resolve(context.Background(), resolver, "fixture.example", cidrs)
+	addresses, err := policy.resolve(context.Background(), resolver, "fixture.example", unrestricted)
 	if err != nil || len(addresses) != 1 || addresses[0] != approved {
 		t.Fatalf("approved DNS answer was refused: %v", err)
 	}
@@ -155,7 +143,7 @@ func TestProbeUsesHeadAndRefusesRedirect(t *testing.T) {
 	}))
 	defer health.Close()
 
-	u, err := newUpstream(fixtureUpstream(""), fixturePolicy(t))
+	u, err := newUpstream(fixtureUpstream(""), fixturePolicy(t), contract.DefaultRuntimePolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,5 +162,31 @@ func TestProbeUsesHeadAndRefusesRedirect(t *testing.T) {
 	case <-redirected:
 		t.Fatal("probe followed the redirect")
 	default:
+	}
+}
+
+func TestProbeDefaultsToRootConnectivityCheck(t *testing.T) {
+	health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead || r.URL.Path != "/" {
+			t.Error("default probe must send HEAD to /")
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer health.Close()
+	spec := fixtureUpstream("")
+	spec.HealthPath = ""
+	u, err := newUpstream(spec, fixturePolicy(t), contract.DefaultRuntimePolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, err := url.Parse(health.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.origin = *origin
+	u.http.Transport = health.Client().Transport
+	result := probe(context.Background(), u)
+	if result.Status != http.StatusNotFound || result.Code != "ok" {
+		t.Fatalf("unexpected probe result: %+v", result)
 	}
 }

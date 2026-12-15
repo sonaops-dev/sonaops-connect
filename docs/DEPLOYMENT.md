@@ -6,10 +6,15 @@
 
 ```sh
 cp .env.example .env
-./scripts/init-config.sh /srv/sonaops-openapi/config
 ```
 
-编辑 `.env`，填写三个 HTTPS origin、六个互不重叠的 Compose 网络子网及 Edge 在 ingress 网络中的固定地址 `PROXY_IP`。这些子网全部禁止作为上游。Origin 使用小写域名，省略末尾斜线。配置目录由部署帐号管理。运行进程通过 Docker 只读挂载读取各自的连接凭证和密钥。
+编辑 `.env` 中的 `CONSOLE_ORIGIN`、`PORTAL_ORIGIN` 和 `AUTH_ISSUER`。正式部署填写公开 HTTPS 地址，使用小写域名并省略末尾斜线。然后在项目目录运行。
+
+```sh
+./scripts/compose.sh up -d --build --wait
+```
+
+启动器默认使用项目 `sonaops-openapi`，从 Docker 地址池创建各专用网桥，保留 Edge 的固定内部地址并据此建立精确信任。生成的数据源密码、认证签名文件、上游加密主密钥及私网凭证默认保存在权限受限的 `.local/sonaops-openapi/config`，按服务只读挂载。重复启动复用文件和数据卷。发现已有内置数据卷却缺少凭证时，启动器要求从备份恢复。地址池管理与冲突排查参见 [Docker Compose 网络说明](https://docs.docker.com/compose/how-tos/networking/)。
 
 ## 部署前选择数据源
 
@@ -43,32 +48,33 @@ location / {
 }
 ```
 
-若有更外层的受管负载均衡器，先在宿主机代理限定其可信地址并解析真实连接来源，再重新设置 `X-Real-IP`。项目只从 `EDGE_TRUSTED_PROXY` 指定的一个 TCP 对端接受该头。填写 Edge 容器实际看到的代理源地址。经 Docker NAT 时应先确认映射后的精确地址，避免将能直连 Edge 的共享桥接节点当成可信代理。将宿主机回环端口的访问范围限定在同机受信进程。未配置可信代理时，Edge 使用 TCP 对端的 IP。Edge 按固定配置重建转发协议，覆盖外部请求 ID，并清除其他转发头。Go 服务仅信任 `PROXY_IP` 对应的 Edge。启用 IP 白名单前，通过真实客户端完成一次允许和一次拒绝测试。
+若有更外层的受管负载均衡器，先在宿主机代理限定其可信地址并解析真实连接来源，再重新设置 `X-Real-IP`。项目只从 `EDGE_TRUSTED_PROXY` 指定的一个 TCP 对端接受该头。填写 Edge 容器实际看到的代理源地址。经 Docker NAT 时应先确认映射后的精确地址，避免将能直连 Edge 的共享桥接节点当成可信代理。将宿主机回环端口的访问范围限定在同机受信进程。未配置可信代理时，Edge 使用 TCP 对端的 IP。Edge 按固定配置重建转发协议，覆盖外部请求 ID，并清除其他转发头。Go 服务仅信任启动器为 Edge 保留的内部地址。启用 IP 白名单前，通过真实客户端完成一次允许和一次拒绝测试。
 
 浏览器使用公开 HTTPS origin、Issuer 和安全 Cookie。三个 Go 容器在 Compose 网络内使用 `server:28410`、`auth:28410` 和 `gateway:28410`。Edge 探针为容器内 `127.0.0.1:28409/edge-ready`，Go 探针为各容器内 `127.0.0.1:28410/readyz`。内置 PostgreSQL 和 Redis 分别在私网使用 `5432` 和 `6379`，外置端口由连接 URI 指定。容器内数据库和上游连接各自按目标服务的 TLS 配置运行。真实地址处理参考 [NGINX Real IP 模块](https://nginx.org/en/docs/http/ngx_http_realip_module.html)。
 
-上游通过运营后台注册。部署固定各套基础设施的网络边界，并在宿主机防火墙上限制网关出站。
+## 上游网络和运营设置
 
-| 参数 | 用途 |
-| --- | --- |
-| `UPSTREAM_EGRESS_CIDRS` | 批准的上游网段，逗号分隔，默认空表示拒绝所有上游出站 |
-| `UPSTREAM_EGRESS_PORTS` | 批准的 TCP 端口，逗号分隔，默认 443 |
-| `UPSTREAM_ALLOW_HTTP` | 默认 false。隔离的本地夹具可设置 true |
-| `UPSTREAM_DENIED_CIDRS` | 额外禁用的基础设施网段 |
-| `UPSTREAM_PROTECTED_HOSTS` | 额外受保护主机名，逗号分隔 |
+在运营后台注册上游时填写名称和 HTTP 或 HTTPS 服务地址。可用自定义端口，HTTPS 校验原主机名与证书。公网、企业私网及 IPv4/IPv6 目标的可达性由部署现场 DNS、出站路由和防火墙决定。网关也需要解析三个公开域名和外置数据源域名，以排除这些平台地址。高级区可为空，按需通过 CIDR 收窄目标地址。应用来源 IP 白名单也默认允许。网关自动拒绝回环、云元数据、平台内部网桥、数据源及其他敏感地址，且会在每次新连接前验证解析结果、直连已验证的 IP 并禁用重定向。 [上游接入](UPSTREAM.md)
 
-正式上游使用 HTTPS，证书链由容器系统信任根验证。网关须能解析公开 Issuer、开发者门户、外部数据源和配置的受保护主机名，以便出站检查排除这些目标的实际地址。配置脚本生成 `upstream_master_key` 和 `upstream_control_token`，分别用于库外加密主密钥和 Server 到 Gateway 私网调用认证。两个文件只挂载到管理和网关容器。账号管理使用独立私网及 `identity_control_token`，只挂载到管理和认证容器。数据库中存有配置及加密密钥。 [上游接入](UPSTREAM.md)
+后台「Settings」保存平台名称、支持邮箱、会话和应用令牌时长、请求超时、限流及熔断默认值，以及调用和审计日志各自的保留日数。Auth 仅为新浏览器会话和新应用令牌使用修改后的有效期，原会话与令牌按其既有时长处理。API 和上游的显式值优先，留空的值跟随当前平台默认值。日志清理由 Server 在定时任务中按已加载配置处理。 [运营设置与发布模型](ARCHITECTURE.md#数据与发布)
+
+### 高级部署
+
+- `./scripts/compose.sh -p <项目名> --env-file <配置文件> <Compose 命令>` 适用于独立项目。可用进程环境变量 `CONFIG_DIR` 指向独立配置目录。
+- 需要特殊回环端口时，在实际使用的环境文件里加入 `CONSOLE_PORT`、`PORTAL_PORT` 或 `API_PORT`。需要透传真实客户端 IP 时，按上一节配置 `EDGE_TRUSTED_PROXY`。
+- 移除容器并保留数据使用 `./scripts/compose.sh down`。归档数据且无需继续使用项目网桥后，可运行 `./scripts/compose.sh -p <项目名> remove-networks` 移除该项目已经断开连接的专用网桥。
+- 外置 PostgreSQL 和 Redis 使用 `./scripts/compose.sh --external-data`。 [数据源配置](DATA-SERVICES.md)
 
 
 ## 安装和验收
 
-以下命令以默认内置模式为例。外置模式在每条命令中附带同一组 [Compose 配置文件](DATA-SERVICES.md)。
+以下命令以默认内置模式为例。外置模式在每条命令中传入 `--external-data`。 [数据源部署](DATA-SERVICES.md)
 
 ```sh
-docker compose -p sonaops-openapi config --quiet
-docker compose -p sonaops-openapi up -d --build --wait
-docker compose -p sonaops-openapi ps -a
-docker compose -p sonaops-openapi logs --tail=40 migrate
+./scripts/compose.sh config --quiet
+./scripts/compose.sh up -d --build --wait
+./scripts/compose.sh ps -a
+./scripts/compose.sh logs --tail=40 migrate
 ```
 
 Goose 迁移成功退出后，Compose 启动三个常驻 Go 服务。Edge 可单独启动，通过 Docker DNS 动态发现各服务。管理服务不可用时，Auth 和 Gateway 继续签发令牌和处理已发布 API。各服务均有健康检查及自动重启，内置 Redis 和 PostgreSQL 使用独立命名卷。Docker 日志按容器轮转，业务调用日志和审计由 PostgreSQL 保留策略清理。
@@ -76,7 +82,7 @@ Goose 迁移成功退出后，Compose 启动三个常驻 Go 服务。Edge 可单
 初始化新数据库时，认证服务自动创建 `admin@sonaops.local`，并将随机初始密码输出一次。使用有权限的终端查看输出。
 
 ```sh
-docker compose -p sonaops-openapi logs auth
+./scripts/compose.sh logs auth
 ```
 
 打开 `CONSOLE_ORIGIN` 登录。在 24 小时内按提示再次输入初始密码并设置至少 15 个字符的新密码。管理员在后台开通开发者账号并直接分配 API，开发者进入门户后配置各应用使用的范围。 [账号开通和授权](PUBLISHING.md)
@@ -94,7 +100,7 @@ curl -fsS https://api.openapi.example.invalid/.well-known/jwks.json
 如果错过初始输出或遗忘管理员密码，在受限终端执行重置命令。命令会撤销已有的管理员浏览器会话和未使用的授权码，并在当前终端输出新的临时密码。下次登录时需要再次改密。
 
 ```sh
-docker compose -p sonaops-openapi exec auth /usr/local/bin/go-entrypoint sonaops reset-admin-password
+./scripts/compose.sh exec auth /usr/local/bin/go-entrypoint sonaops reset-admin-password
 ```
 
 本地预览使用 `./scripts/preview.sh exec auth /usr/local/bin/go-entrypoint sonaops reset-admin-password`。
@@ -102,38 +108,38 @@ docker compose -p sonaops-openapi exec auth /usr/local/bin/go-entrypoint sonaops
 ## 运行、排错与停止
 
 ```sh
-docker compose -p sonaops-openapi ps -a
-docker compose -p sonaops-openapi logs --tail=100 postgres migrate auth server gateway edge
-docker compose -p sonaops-openapi exec gateway wget -qO- http://127.0.0.1:28410/metrics
-docker compose -p sonaops-openapi stop
-docker compose -p sonaops-openapi start
+./scripts/compose.sh ps -a
+./scripts/compose.sh logs --tail=100 postgres migrate auth server gateway edge
+./scripts/compose.sh exec gateway wget -qO- http://127.0.0.1:28410/metrics
+./scripts/compose.sh stop
+./scripts/compose.sh start
 ```
 
-通过 `docker compose -p sonaops-openapi exec edge nginx -t` 校验实际加载的 Edge 配置。用响应 `X-Request-ID` 关联 Edge 访问行、网关调用审计和上游日志。Edge 自身返回的 404、413、502、504 使用统一 JSON 信封。迁移失败时先查 PostgreSQL 日志、角色权限及 Goose 版本表。网关快照拒绝时查看网关日志中的版本代数并核对上游配置，修正后重新发布。401 检查令牌有效期、签发者、凭证状态和时钟，403 检查权限和 IP 白名单，429 检查流量策略，502 或 504 检查上游、映射和超时设置。日常停止和重启保留命名卷。备份、恢复和升级使用同一固定的项目名及配置目录。
+通过 `./scripts/compose.sh exec edge nginx -t` 校验实际加载的 Edge 配置。用响应 `X-Request-ID` 关联 Edge 访问行、网关调用审计和上游日志。Edge 自身返回的 404、413、502、504 使用统一 JSON 信封。迁移失败时先查 PostgreSQL 日志、角色权限及 Goose 版本表。网关快照拒绝时查看网关日志中的版本代数并核对上游配置，修正后重新发布。401 检查令牌有效期、签发者、凭证状态和时钟，403 检查权限和 IP 白名单，429 检查流量策略，502 或 504 检查上游、映射和超时设置。日常停止和重启保留命名卷。备份、恢复和升级使用同一固定的项目名及配置目录。
 
 ## 升级、回滚与恢复
 
-动态上游版本直接采用新的初始迁移。在空白数据库和独立 Redis 实例上部署，并使用新配置目录和 Compose 项目名。新迁移遇到此前的 Sonaops 数据库会退出。现有部署可用其原版本和卷继续运行。
+本次发布直接采用含运营配置的新初始迁移。在空白数据库和独立 Redis 实例上部署，并使用新配置目录和 Compose 项目名。新迁移遇到此前的 Sonaops 数据库会退出。现有部署可用其原版本和卷继续运行。
 
-部署前保留 Git 版本及镜像标签，完成 PostgreSQL 和配置备份，使用唯一的 `RELEASE_TAG`。运行 `config --quiet`、`build`、`up -d --wait`，然后执行入口和上游验收。登记 Git 提交、镜像标签和 `docker compose -p sonaops-openapi images --format json` 的镜像标识。应用镜像和数据库备份以同一基线为单位保管。发布快照回滚从运营后台执行，实时权限和签名密钥继续按当前状态生效。
+部署前保留 Git 版本及当前镜像标识，完成 PostgreSQL 和配置备份。应用镜像由 Compose 构建命名，留档可为已验收的镜像另建标签。运行 `config --quiet`、`build`、`up -d --wait`，然后执行入口和上游验收。登记 Git 提交、镜像标签和 `./scripts/compose.sh images --format json` 的镜像标识。应用镜像和数据库备份以同一基线为单位保管。发布快照回滚从运营后台执行，实时权限和签名密钥继续按当前状态生效。
 
 ```sh
 umask 077
-docker compose -p sonaops-openapi exec -T postgres pg_dump -U sona_admin -Fc sonaops > sonaops.dump
-docker compose -p sonaops-openapi exec -T postgres pg_restore --list < sonaops.dump
+./scripts/compose.sh exec -T postgres pg_dump -U sona_admin -Fc sonaops > sonaops.dump
+./scripts/compose.sh exec -T postgres pg_restore --list < sonaops.dump
 ```
 
-同时保存 `.env`、`CONFIG_DIR`（尤其是当前加密主密钥和签名密钥）、证书或证书自动化所需配置和明确的 Git / 镜像标记。密钥和备份应在独立介质加密保存。恢复时先用原始角色凭证在新空卷初始化 PostgreSQL 角色，保持目标应用停止并执行恢复。
+同时保存 `.env`、配置目录（默认 `.local/sonaops-openapi/config`，尤其是当前加密主密钥和签名密钥）、证书或证书自动化所需配置和明确的 Git / 镜像标记。密钥和备份应在独立介质加密保存。恢复时先用原始角色凭证在新空卷初始化 PostgreSQL 角色，保持目标应用停止并执行恢复。
 
 ```sh
-docker compose -p sonaops-openapi up -d --wait postgres
-docker compose -p sonaops-openapi exec -T postgres \
+./scripts/compose.sh up -d --wait postgres
+./scripts/compose.sh exec -T postgres \
   pg_restore -U sona_admin -d sonaops --exit-on-error --single-transaction < sonaops.dump
-docker compose -p sonaops-openapi up -d --wait
+./scripts/compose.sh up -d --wait
 ```
 
 PostgreSQL 是业务记录和发布状态的来源。Redis 可从空卷重建，登录事务和限流计数会重新开始。恢复后验证管理员登录、发布版本、OAuth 换令牌、一次调用和一次撤权。
 
 ### 签名密钥轮换
 
-`auth/signing.json` 的 `active` 是当前 key ID，`seed` 是 32 字节 Ed25519 私钥种子，均使用部署提供的安全随机数。可用 `public` 保留其他 key ID 对应的 Ed25519 公钥，编码使用无填充 base64url。从现有 JWKS 得到旧公钥。多副本先向所有副本发布新公钥，确认每个网关已可取得它，再原子替换签名密钥文件并保留旧公钥。至少等待五分钟的令牌有效期和 JWKS 刷新缓冲后移除旧公钥。网关的上游身份密钥独立轮换，协调上游接受新旧密钥的交接窗口。
+`auth/signing.json` 的 `active` 是当前 key ID，`seed` 是 32 字节 Ed25519 私钥种子，均使用部署提供的安全随机数。可用 `public` 保留其他 key ID 对应的 Ed25519 公钥，编码使用无填充 base64url。从现有 JWKS 得到旧公钥。多副本先向所有副本发布新公钥，确认每个网关已可取得它，再原子替换签名密钥文件并保留旧公钥。等待轮换前签发的最长令牌有效期和 JWKS 刷新缓冲后移除旧公钥。应用令牌最长 15 分钟。网关的上游身份密钥独立轮换，协调上游接受新旧密钥的交接窗口。

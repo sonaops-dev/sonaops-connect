@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-openapi/internal/contract"
 	"github.com/sonaops/sonaops-openapi/internal/platform"
+	"github.com/sonaops/sonaops-openapi/internal/platform/store"
 )
 
 type api struct {
@@ -278,17 +279,21 @@ func (s *service) release(w http.ResponseWriter, r *http.Request, upstreamID str
 		s.fail(w, r, err)
 		return
 	}
+	s.notifyRelease(ctx, result)
+	platform.JSON(w, 200, result)
+}
+
+func (s *service) notifyRelease(ctx context.Context, result releaseResult) {
 	notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	if err := s.Redis.Publish(notifyCtx, contract.VersionChannel, result.Generation).Err(); err != nil {
 		slog.Warn("release notification failed and will be reconciled by polling", "generation", result.Generation, "error", err)
 	}
-	platform.JSON(w, 200, result)
 }
 
 func loadRelease(ctx context.Context, tx pgx.Tx, id int64) (contract.Snapshot, error) {
 	if id == 0 {
-		return contract.Snapshot{}, nil
+		return contract.Snapshot{Policy: contract.DefaultRuntimePolicy()}, nil
 	}
 	var raw []byte
 	if err := tx.QueryRow(ctx, "SELECT snapshot FROM gateway.versions WHERE id=$1", id).Scan(&raw); err != nil {
@@ -311,10 +316,19 @@ func (s *service) setRelease(ctx context.Context, upstreamID string, rollbackID 
 	var snapshot contract.Snapshot
 	action, subject := "release.published", ""
 	if upstreamID == "" && rollbackID > 0 {
-		// Restore historical configuration, while real-time access and keys remain
-		// governed by their own tables. Reading the active snapshot is unnecessary
-		// here and rollback can repair an unreadable current database version.
+		// Restore routes and upstreams while keeping the current operating policy.
+		// A bad payload can still be repaired when its policy projection is valid.
 		snapshot, err = loadRelease(ctx, tx, rollbackID)
+		if err == nil {
+			_, snapshot.Policy, err = platform.ReadOperatingPolicy(ctx, store.New(tx))
+			if err != nil {
+				// After policy corruption, reuse the service's last verified policy so
+				// the rollback can repair the active release as well as the routes.
+				if policy, ok := s.policy.Current(); ok {
+					snapshot.Policy, err = policy, nil
+				}
+			}
+		}
 		action = "release.rolled_back"
 	} else {
 		snapshot, err = loadRelease(ctx, tx, currentID)
@@ -337,17 +351,24 @@ func (s *service) setRelease(ctx context.Context, upstreamID string, rollbackID 
 	if err := validateReleaseRoutes(snapshot.Routes, snapshot.Upstreams); err != nil {
 		return out, err
 	}
+	if err := persistRelease(ctx, tx, snapshot, note, action, subject, &out); err != nil {
+		return out, err
+	}
+	return out, tx.Commit(ctx)
+}
+
+func persistRelease(ctx context.Context, tx pgx.Tx, snapshot contract.Snapshot, note, action, subject string, out *releaseResult) error {
 	raw, err := contract.EncodeSnapshot(snapshot)
 	if err != nil {
-		return out, releaseFault{err.Error()}
+		return releaseFault{err.Error()}
 	}
 	if err := tx.QueryRow(ctx, "INSERT INTO gateway.versions(snapshot,actor,note) VALUES($1,$2,$3) RETURNING id", raw, actor(ctx).ID, note).
 		Scan(&out.VersionID); err != nil {
-		return out, err
+		return err
 	}
 	if err := tx.QueryRow(ctx, "UPDATE gateway.active SET version_id=$1,generation=generation+1 RETURNING generation", out.VersionID).
 		Scan(&out.Generation); err != nil {
-		return out, err
+		return err
 	}
 	if subject == "" {
 		subject = strconv.FormatInt(out.VersionID, 10)
@@ -355,9 +376,9 @@ func (s *service) setRelease(ctx context.Context, upstreamID string, rollbackID 
 		subject += "/" + strconv.FormatInt(out.VersionID, 10)
 	}
 	if err := audit(ctx, tx, action, subject); err != nil {
-		return out, err
+		return err
 	}
-	return out, tx.Commit(ctx)
+	return nil
 }
 
 func publishableRoutes(ctx context.Context, tx pgx.Tx) ([]contract.Route, error) {

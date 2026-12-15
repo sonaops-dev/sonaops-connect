@@ -156,7 +156,7 @@ func TestGatewayPolicyReportsOnlySanitizedDenial(t *testing.T) {
 	}}}
 	err := s.validateUpstreamPolicy(context.Background(), upstream)
 	var failed releaseFault
-	if !errors.As(err, &failed) || err.Error() != "The upstream configuration is outside the deployment egress policy" {
+	if !errors.As(err, &failed) || err.Error() != "The upstream is protected or its address could not be verified" {
 		t.Fatalf("expected a sanitized release conflict, got %v", err)
 	}
 }

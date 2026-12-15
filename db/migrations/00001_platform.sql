@@ -59,14 +59,6 @@ CREATE TABLE management.apis (
   draft jsonb NOT NULL,
   UNIQUE (method, path)
 );
-CREATE TABLE management.settings (
-  singleton bool PRIMARY KEY DEFAULT true CHECK (singleton),
-  title text NOT NULL DEFAULT 'Sonaops Open API',
-  retention_days integer NOT NULL DEFAULT 30 CHECK (retention_days BETWEEN 1 AND 365),
-  support_email text NOT NULL DEFAULT ''
-);
-INSERT INTO management.settings DEFAULT VALUES;
-
 CREATE TABLE auth.accounts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   email text NOT NULL UNIQUE CHECK (email = lower(email)),
@@ -135,10 +127,10 @@ CREATE TABLE auth.revocations (
 );
 CREATE INDEX token_expiry ON auth.revocations(expires_at);
 
-CREATE TABLE gateway.configuration_baseline (
+CREATE TABLE gateway.operating_policy_baseline (
   singleton bool PRIMARY KEY DEFAULT true CHECK (singleton)
 );
-INSERT INTO gateway.configuration_baseline DEFAULT VALUES;
+INSERT INTO gateway.operating_policy_baseline DEFAULT VALUES;
 
 CREATE TABLE gateway.versions (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -185,6 +177,13 @@ WHERE a.enabled AND NOT a.must_change_password AND (a.role = 'admin' OR d.enable
 CREATE VIEW auth.developer_accounts AS
 SELECT developer_id, email, enabled, must_change_password, temporary_password_expires_at
 FROM auth.accounts WHERE role='developer';
+
+CREATE VIEW auth.active_operating_policy AS
+SELECT a.generation, coalesce(v.snapshot->>'schema_version','') AS schema_version,
+       v.snapshot->'payload'->'policy' AS policy,
+       coalesce(v.snapshot->>'policy_hash','') AS policy_hash
+FROM gateway.active a LEFT JOIN gateway.versions v ON v.id = a.version_id;
+GRANT SELECT ON auth.active_operating_policy TO sona_auth, sona_server;
 
 GRANT USAGE ON SCHEMA management, auth, gateway, audit TO sona_server;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA management TO sona_server;

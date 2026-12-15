@@ -33,6 +33,7 @@ type browser struct {
 type service struct {
 	*platform.Resources
 	store    *store.Queries
+	policy   *platform.PolicyWatcher
 	browsers map[string]browser
 	upstreamControl
 	identityControl controlClient
@@ -45,6 +46,7 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 	s := &service{
 		Resources: resources,
 		store:     store.New(resources.DB),
+		policy:    platform.StartPolicyWatcher(ctx, resources),
 		browsers: map[string]browser{
 			console.Host: {console.String(), "admin", "sonaops-console"},
 			portal.Host:  {portal.String(), "developer", "sonaops-portal"},
@@ -56,6 +58,7 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 	go s.retain(ctx)
 	r := platform.Router()
 	r.Get("/readyz", s.Ready)
+	r.Get("/platform", s.platformInfo)
 	r.Route("/manage", func(r chi.Router) {
 		r.Use(s.authenticate)
 		r.Get("/session", func(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +114,6 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 			r.Get("/openapi.json", s.openAPI)
 			r.Get("/catalog/{id}/openapi.json", s.openAPI)
 			r.Get("/logs", s.calls)
-			r.Get("/settings", s.settings)
 		})
 	})
 	return r
@@ -283,15 +285,21 @@ func (s *service) prune(ctx context.Context) {
 	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(802551)").Scan(&acquired); err != nil || !acquired {
 		return
 	}
-	queries := []string{
-		"DELETE FROM audit.calls WHERE id IN (SELECT id FROM audit.calls,management.settings WHERE occurred_at < now()-make_interval(days=>retention_days) ORDER BY occurred_at LIMIT 100000)",
-		"DELETE FROM audit.events WHERE id IN (SELECT id FROM audit.events,management.settings WHERE occurred_at < now()-make_interval(days=>retention_days) ORDER BY occurred_at LIMIT 100000)",
+	policy, ok := s.policy.Current()
+	if !ok {
+		return
 	}
-	for _, query := range queries {
-		if _, err := tx.Exec(ctx, query); err != nil {
-			slog.Warn("retention deletion failed", "error", err)
-			return
-		}
+	if _, err := tx.Exec(ctx, `DELETE FROM audit.calls WHERE id IN (
+SELECT id FROM audit.calls WHERE occurred_at < now()-make_interval(days=>$1) ORDER BY occurred_at LIMIT 100000)`,
+		policy.CallRetentionDays); err != nil {
+		slog.Warn("call retention deletion failed", "error", err)
+		return
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM audit.events WHERE id IN (
+SELECT id FROM audit.events WHERE occurred_at < now()-make_interval(days=>$1) ORDER BY occurred_at LIMIT 100000)`,
+		policy.AuditRetentionDays); err != nil {
+		slog.Warn("audit retention deletion failed", "error", err)
+		return
 	}
 	if err := tx.Commit(ctx); err != nil {
 		slog.Warn("retention transaction commit failed", "error", err)

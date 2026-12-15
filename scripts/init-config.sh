@@ -1,8 +1,13 @@
 #!/bin/sh
 set -eu
 
+data_files="db_admin db_migrate db_server db_auth db_gateway redis_password"
+if [ "${1:-}" = --external-data ]; then
+  data_files=
+  shift
+fi
 if [ "$#" -ne 1 ]; then
-  echo "Usage: $0 <new or empty configuration directory>" >&2
+  echo "Usage: $0 [--external-data] <new or empty configuration directory>" >&2
   exit 2
 fi
 umask 077
@@ -13,9 +18,15 @@ if [ -n "$(ls -A "$directory")" ]; then
   exit 2
 fi
 chmod 0700 "$directory"
+# Reserve initialization exclusively before creating or publishing any key files.
+if ! mkdir "$directory/.initializing"; then
+  echo "Configuration initialization already in progress" >&2
+  exit 2
+fi
+trap 'rmdir "$directory/.initializing"' EXIT
 mkdir "$directory/secrets" "$directory/auth"
 chmod 0755 "$directory/auth"
-for name in db_admin db_migrate db_server db_auth db_gateway redis_password upstream_master_key upstream_control_token identity_control_token; do
+for name in $data_files upstream_master_key upstream_control_token identity_control_token; do
   openssl rand -hex 32 > "$directory/secrets/$name"
   chmod 0444 "$directory/secrets/$name"
 done

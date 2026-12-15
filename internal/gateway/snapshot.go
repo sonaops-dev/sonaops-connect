@@ -14,6 +14,7 @@ import (
 )
 
 type snapshot struct {
+	policy     contract.RuntimePolicy
 	generation int64
 	version    int64
 	schema     int
@@ -33,7 +34,7 @@ type route struct {
 }
 
 func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy) (*snapshot, error) {
-	var contents contract.Snapshot
+	contents := contract.Snapshot{Policy: contract.DefaultRuntimePolicy()}
 	if generation == 0 && version == 0 && len(raw) == 0 {
 		// The singleton has no release until the first publication.
 	} else {
@@ -47,11 +48,11 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		}
 	}
 	result := &snapshot{
-		generation: generation, version: version, schema: contract.SnapshotSchemaVersion,
+		generation: generation, version: version, schema: contract.SnapshotSchemaVersion, policy: contents.Policy,
 		routes: map[string][]*route{}, upstreams: map[string]*upstream{},
 	}
 	for _, spec := range contents.Upstreams {
-		upstream, err := newUpstream(spec, policy)
+		upstream, err := newUpstream(spec, policy, contents.Policy)
 		if err != nil {
 			return nil, fmt.Errorf("upstream validation failed: %w", err)
 		}
@@ -66,6 +67,12 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		upstream := result.upstreams[item.UpstreamID]
 		if upstream == nil {
 			return nil, errors.New("route references an unavailable upstream")
+		}
+		if item.TimeoutMS == 0 {
+			item.TimeoutMS = contents.Policy.DefaultTimeoutMS
+		}
+		if item.RatePerMinute == 0 {
+			item.RatePerMinute = contents.Policy.DefaultRatePerMinute
 		}
 		specificity := strings.Count(item.Path, "/") - strings.Count(item.Path, "{")
 		result.routes[item.Method] = append(result.routes[item.Method], &route{

@@ -91,7 +91,7 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 	}))
 	defer upstream.Close()
 	raw, err := contract.EncodeSnapshot(contract.Snapshot{
-		Routes: []contract.Route{spec}, Upstreams: []contract.Upstream{fixtureUpstream(spec.UpstreamID)},
+		Policy: contract.DefaultRuntimePolicy(), Routes: []contract.Route{spec}, Upstreams: []contract.Upstream{fixtureUpstream(spec.UpstreamID)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -147,24 +147,29 @@ func TestApplicationVerifierSeparatesTokenKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	issued := time.Now().Truncate(time.Second)
 	claims := contract.ApplicationClaims{
 		DeveloperID: platform.UUID(), Credential: platform.UUID(),
 		RegisteredClaims: jwt.RegisteredClaims{Issuer: auth.URL, Subject: platform.UUID(),
 			Audience: jwt.ClaimStrings{contract.ApplicationAudience}, ID: platform.UUID(),
-			IssuedAt: jwt.NewNumericDate(time.Now()), ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute))},
+			IssuedAt: jwt.NewNumericDate(issued)},
 	}
 	for _, tc := range []struct {
 		name     string
 		kind     string
 		audience string
+		lifetime time.Duration
 		valid    bool
 	}{
-		{"application", contract.ApplicationType, contract.ApplicationAudience, true},
-		{"identity", "JWT", contract.ApplicationAudience, false},
-		{"audience", contract.ApplicationType, "other", false},
+		{"application", contract.ApplicationType, contract.ApplicationAudience, 5 * time.Minute, true},
+		{"maximum application lifetime", contract.ApplicationType, contract.ApplicationAudience, 15 * time.Minute, true},
+		{"excessive application lifetime", contract.ApplicationType, contract.ApplicationAudience, 15*time.Minute + time.Second, false},
+		{"identity", "JWT", contract.ApplicationAudience, 5 * time.Minute, false},
+		{"audience", contract.ApplicationType, "other", 5 * time.Minute, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			claims.Audience = jwt.ClaimStrings{tc.audience}
+			claims.ExpiresAt = jwt.NewNumericDate(issued.Add(tc.lifetime))
 			token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
 			token.Header["kid"], token.Header["typ"] = "active", tc.kind
 			raw, err := token.SignedString(private)
@@ -216,9 +221,7 @@ func fixtureUpstream(id string) contract.Upstream {
 
 func fixturePolicy(t *testing.T) egressPolicy {
 	t.Helper()
-	policy, err := newEgressPolicy(EgressConfig{
-		AllowedCIDRs: "198.51.100.0/24", DeniedCIDRs: "198.51.100.128/25", AllowedPorts: "8080", AllowHTTP: true,
-	}, nil, nil)
+	policy, err := newEgressPolicy([]string{"198.51.100.128/25"}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +234,7 @@ func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
 		Name: "Prior", Method: "GET", Path: "/openapi/fixture",
 		UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 100, RatePerMinute: 60}
 	current, err := contract.EncodeSnapshot(contract.Snapshot{
-		Routes: []contract.Route{spec}, Upstreams: []contract.Upstream{fixtureUpstream(spec.UpstreamID)},
+		Policy: contract.DefaultRuntimePolicy(), Routes: []contract.Route{spec}, Upstreams: []contract.Upstream{fixtureUpstream(spec.UpstreamID)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -265,6 +268,53 @@ func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
 	} {
 		if !strings.Contains(metrics.Body.String(), line) {
 			t.Errorf("missing metric %q", line)
+		}
+	}
+}
+
+func TestReleaseAppliesPolicyDefaultsAndPreservesExplicitValues(t *testing.T) {
+	service := &Service{egress: fixturePolicy(t)}
+	target := fixtureUpstream(platform.UUID())
+	target.TimeoutMS, target.BreakerFailures, target.BreakerCooldownMS = 0, 0, 0
+	inherited := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: target.ID,
+		Name: "Inherited", Method: "GET", Path: "/openapi/inherited", UpstreamMethod: "GET", UpstreamPath: "/"}
+	custom := inherited
+	custom.ID, custom.Name, custom.Path = platform.UUID(), "Custom", "/openapi/custom"
+	custom.TimeoutMS, custom.RatePerMinute = 500, 12
+
+	for generation, rate := range []int{3, 17} {
+		defaults := contract.DefaultRuntimePolicy()
+		defaults.DefaultTimeoutMS, defaults.DefaultRatePerMinute = 6000, rate
+		defaults.DefaultBreakerFailures, defaults.DefaultBreakerCooldownMS = 7, 8000
+		raw, err := contract.EncodeSnapshot(contract.Snapshot{
+			Policy: defaults, Routes: []contract.Route{inherited, custom}, Upstreams: []contract.Upstream{target},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := int64(generation + 1)
+		row := store.ActiveVersionRow{Generation: id, VersionID: pgtype.Int8{Int64: id, Valid: true}, Snapshot: raw}
+		if err := service.applyRelease(row); err != nil {
+			t.Fatal(err)
+		}
+		compiled := service.release.Load()
+		for _, test := range []struct {
+			path    string
+			timeout int
+			rate    int
+		}{
+			{inherited.Path, defaults.DefaultTimeoutMS, rate},
+			{custom.Path, custom.TimeoutMS, custom.RatePerMinute},
+		} {
+			matched, _ := compiled.match(httptest.NewRequest(http.MethodGet, test.path, nil))
+			if matched == nil || matched.spec.TimeoutMS != test.timeout || matched.spec.RatePerMinute != test.rate {
+				t.Fatalf("effective route settings did not match %+v", test)
+			}
+			if u := matched.upstream; u.spec.TimeoutMS != defaults.DefaultTimeoutMS ||
+				u.breaker.threshold != defaults.DefaultBreakerFailures ||
+				u.breaker.cooldown != time.Duration(defaults.DefaultBreakerCooldownMS)*time.Millisecond {
+				t.Fatalf("effective upstream settings did not follow policy %+v", defaults)
+			}
 		}
 	}
 }

@@ -15,8 +15,8 @@ const settings = Object.fromEntries(
       return [line.slice(0, separator), line.slice(separator + 1)]
     }),
 )
-assert.match(settings.FIXTURE_IP, /^172\.30\.\d+\.26$/, 'Use an isolated acceptance fixture')
-assert.match(settings.FIXTURE_SECONDARY_IP, /^172\.30\.\d+\.27$/, 'Use an isolated secondary fixture')
+assert.match(settings.FIXTURE_IP, /^10\.201\.\d+\.26$/, 'Use an isolated acceptance fixture')
+assert.match(settings.FIXTURE_SECONDARY_IP, /^10\.201\.\d+\.27$/, 'Use an isolated secondary fixture')
 assert.ok(settings.FIXTURE_KEYS_DIR, 'Use an isolated fixture key directory')
 for (const name of ['CONSOLE_ORIGIN', 'PORTAL_ORIGIN', 'AUTH_ISSUER']) {
   assert.equal(new URL(settings[name]).hostname, '127.0.0.1')
@@ -102,19 +102,23 @@ async function requestField(page, index, from, to, type) {
   await page.locator('.map-row').nth(index).getByLabel('Required').check()
 }
 
-async function activateSigningKey(id) {
-  await button(admin, 'Signing credentials')
-  const issued = await (
-    await submit(admin, '/manage/admin/upstreams/' + id + '/credentials', 'Generate signing key', 201)
-  ).json()
+async function activateSigningKey(upstream, initialKey) {
+  let issued = initialKey
+  if (!issued) {
+    await button(admin, 'Signing credentials')
+    issued = await (
+      await submit(admin, '/manage/admin/upstreams/' + upstream.id + '/credentials', 'Generate signing key', 201)
+    ).json()
+  }
   assert.ok(/^[a-f0-9-]{36}$/.test(issued.id), 'Expected a credential ID')
   assert.ok(/^[a-zA-Z0-9_-]{43}$/.test(issued.secret), 'Expected a one-time HS256 key')
   await admin.getByText('This signing secret is shown only once.', { exact: true }).waitFor()
-  await writeFile(join(settings.FIXTURE_KEYS_DIR, issued.id), issued.secret, { mode: 0o600, flag: 'wx' })
+  const verification = { secret: issued.secret, audience: upstream.identifier }
+  await writeFile(join(settings.FIXTURE_KEYS_DIR, issued.id), JSON.stringify(verification), { mode: 0o600, flag: 'wx' })
   await button(admin, 'Hide saved secret')
   await admin.getByText(issued.secret, { exact: true }).waitFor({ state: 'detached' })
   await button(admin, 'Activate key')
-  await submit(admin, '/manage/admin/upstreams/' + id + '/credentials/' + issued.id + '/activate', 'Confirm activation', 204)
+  await submit(admin, '/manage/admin/upstreams/' + upstream.id + '/credentials/' + issued.id + '/activate', 'Confirm activation', 204)
   await locator(admin.getByRole('dialog'), 'button', 'Close').click()
 }
 
@@ -138,6 +142,18 @@ try {
   await locator(portal, 'link', 'Sign in to Developer Portal').waitFor()
   await link(admin, 'Sign in to Admin Console')
   await completeInitialLogin(admin, operator, initialPassword)
+  await link(admin, 'Settings')
+  await admin.getByLabel('Platform name', { exact: true }).fill('Browser Test Open API')
+  await admin.getByLabel('Support email', { exact: true }).fill('support@fixture.invalid')
+  await admin.getByLabel('Application token lifetime (seconds)', { exact: true }).fill('450')
+  await admin.getByLabel('Default request timeout (ms)', { exact: true }).fill('5000')
+  await admin.getByLabel('Default rate limit per application (requests/min)', { exact: true }).fill('90')
+  await submit(admin, '/manage/admin/settings', 'Save settings')
+  await admin.locator('.side-brand').getByText('Browser Test Open API', { exact: true }).waitFor()
+  await portal.reload()
+  await portal.locator('.landing-brand').getByText('Browser Test Open API', { exact: true }).waitFor()
+  assert.equal(await locator(portal, 'link', 'Contact support').getAttribute('href'), 'mailto:support@fixture.invalid')
+
   await link(admin, 'APIs')
   await admin.getByText('No APIs configured', { exact: true }).waitFor()
 
@@ -150,18 +166,19 @@ try {
   await admin.getByText('No upstreams registered', { exact: true }).waitFor()
   await button(admin, 'Register upstream')
   await admin.getByLabel('Upstream name').fill('Browser Fixture')
-  await admin.getByLabel('JWT audience').fill('fixture')
-  await admin.getByLabel('Protocol', { exact: true }).selectOption('http')
-  await admin.getByLabel('Host', { exact: true }).fill('fixture')
-  await admin.getByLabel('Port', { exact: true }).fill('8080')
-  await admin.getByLabel('Allowed CIDRs').fill(settings.FIXTURE_IP + '/32')
+  await admin.getByLabel('Service address', { exact: true }).fill('http://fixture:8080')
+  assert.equal(await admin.getByLabel('Allowed CIDRs').isVisible(), false)
+  await admin.getByText('Advanced settings', { exact: true }).click()
   await admin.getByLabel('Health check path').fill('/health')
-  const upstream = await (await submit(admin, '/manage/admin/upstreams', 'Register', 201)).json()
+  const registered = await submit(admin, '/manage/admin/upstreams', 'Register', 201)
+  assert.deepEqual(registered.request().postDataJSON().allow_cidrs, [])
+  const upstream = await registered.json()
+  assert.match(upstream.identifier, /^upstream-[a-f0-9-]{36}$/)
+  await activateSigningKey(upstream, upstream.credential)
   await locator(admin, 'heading', 'Browser Fixture').waitFor()
   await submit(admin, '/manage/admin/upstreams/' + upstream.id + '/test', 'Test connection')
   await admin.getByText('Connection succeeded', { exact: true }).waitFor()
   await locator(admin.getByRole('dialog'), 'button', 'Close').click()
-  await activateSigningKey(upstream.id)
   const originalUpstreamRelease = await publishUpstream(upstream.id, 'Original browser upstream')
 
   await link(admin, 'APIs')
@@ -242,7 +259,9 @@ try {
     body: new URLSearchParams({ grant_type: 'client_credentials' }),
   })
   assert.equal(tokenResponse.status, 200)
-  const token = (await tokenResponse.json()).access_token
+  const access = await tokenResponse.json()
+  assert.equal(access.expires_in, 450, 'New tokens use the configured lifetime')
+  const token = access.access_token
   await button(portal, 'Debug')
   assert.equal(await portal.getByLabel('API', { exact: true }).inputValue(), created.id)
   await portal.getByLabel('Bearer token').fill(token)
@@ -259,14 +278,15 @@ try {
   await (await row(admin, 'Browser Fixture')).getByRole('button', { name: 'Manage' }).click()
   await (await row(admin, 'Browser Echo')).getByText('Published', { exact: true }).waitFor()
   await button(admin, 'Edit draft')
-  await admin.getByLabel('Host', { exact: true }).fill('fixture-secondary')
+  await admin.getByLabel('Service address', { exact: true }).fill('http://fixture-secondary:8080')
+  await admin.getByText('Advanced settings', { exact: true }).click()
   await admin.getByLabel('Allowed CIDRs').fill(settings.FIXTURE_SECONDARY_IP + '/32')
   await submit(admin, '/manage/admin/upstreams/' + upstream.id, 'Save draft')
   await submit(admin, '/manage/admin/upstreams/' + upstream.id + '/test', 'Test connection')
   await admin.getByText('Connection succeeded', { exact: true }).waitFor()
   await locator(admin.getByRole('dialog'), 'button', 'Close').click()
   await publishUpstream(upstream.id, 'Change browser upstream address')
-  await activateSigningKey(upstream.id)
+  await activateSigningKey(upstream)
   await submit(portal, '/openapi/v1/browser/browser', 'Send request')
   await button(admin, 'Roll back upstream')
   await admin.getByLabel('Previous release').selectOption(String(originalUpstreamRelease.version_id))
@@ -312,7 +332,7 @@ try {
   await login(admin, updatedOperator, updatedPassword)
   assert.deepEqual(errors, [])
   console.log(
-    'PASS Chromium console and portal: administrator setup, first upstream registration and probe, API publication, direct developer grants, first sign-in, scoped application, mapped request, address change, key rotation, rollback, revocation, account editing and mobile navigation',
+    'PASS Chromium console and portal: administrator setup, live settings and token lifetime, private upstream with optional CIDRs, API publication, direct developer grants, first sign-in, scoped application, mapped request, address change, key rotation, rollback, revocation, account editing and mobile navigation',
   )
 } catch (error) {
   console.error(progress.slice(-16).join('\n'))

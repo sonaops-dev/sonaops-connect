@@ -39,7 +39,7 @@ func TestSigningReloadPreservesRetainedTokens(t *testing.T) {
 	writeKeys("first", first, map[string]string{"second": base64.RawURLEncoding.EncodeToString(secondPub)})
 	const issuer = "https://public.test"
 	s := service{issuer: issuer, keys: keySource{path: file}}
-	raw, err := s.keys.sign(s.registered("test-app", contract.ApplicationAudience), contract.ApplicationType)
+	raw, err := s.keys.sign(s.registered("test-app", contract.ApplicationAudience, oidcTokenDuration), contract.ApplicationType)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -35,13 +35,14 @@ class Handler(BaseHTTPRequestHandler):
         kid = metadata["kid"]
         if not re.fullmatch(r"[0-9a-f-]{36}", kid):
             raise ValueError("unexpected key ID")
-        key = base64url((keys / kid).read_text().strip())
+        credential = json.loads((keys / kid).read_text())
+        key = base64url(credential["secret"])
         expected = hmac.digest(key, f"{header}.{payload}".encode(), hashlib.sha256)
         if not hmac.compare_digest(expected, base64url(signature)):
             raise ValueError("unexpected signature")
         claims = json.loads(base64url(payload))
         audience = claims["aud"]
-        if (audience != "fixture" and audience != ["fixture"]) or claims["iss"] != "sonaops-gateway":
+        if (audience != credential["audience"] and audience != [credential["audience"]]) or claims["iss"] != "sonaops-gateway":
             raise ValueError("unexpected audience or issuer")
         if claims["exp"] <= time.time() or claims["request_id"] != self.headers["X-Request-ID"]:
             raise ValueError("expired identity or request mismatch")

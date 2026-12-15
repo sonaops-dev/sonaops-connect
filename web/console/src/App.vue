@@ -14,6 +14,7 @@ import {
 import { computed, defineAsyncComponent } from 'vue'
 import AppFrame from '../../shared/src/AppFrame.vue'
 import Gate from '../../shared/src/Gate.vue'
+import { usePlatform } from '../../shared/src/usePlatform'
 import { useWorkspace } from '../../shared/src/useWorkspace'
 const pages: Record<string, ReturnType<typeof defineAsyncComponent>> = {
   overview: defineAsyncComponent(() => import('./pages/OverviewPage.vue')),
@@ -50,12 +51,13 @@ const details: Record<string, string> = {
   applications: 'Review developer applications and manage their access and IP allowlists.',
   logs: 'Filter redacted request logs by application, API, or HTTP status.',
   audit: 'Review audit events for API grants, credentials, and configuration.',
-  settings: 'Manage platform details, log retention, and your administrator account.',
+  settings: 'Manage platform details, credential lifetimes, API defaults, and log retention.',
 }
 
 const { page, session, loading, error, setPage, logout } = useWorkspace(
   navigation.map((item) => item.name),
 )
+const { platform, refreshPlatform } = usePlatform('Admin Console')
 const heading = computed(() => ({
   title: navigation.find((item) => item.name === page.value)?.title ?? '',
   description: details[page.value],
@@ -64,13 +66,14 @@ const heading = computed(() => ({
 
 <template>
   <div v-if="loading" class="loading" role="status">Connecting to Admin Console…</div>
-  <Gate v-else-if="!session" mode="console" :error="error" />
+  <Gate v-else-if="!session" mode="console" :error="error" :platform="platform" />
   <AppFrame
     v-else
     mode="console"
     :page="page"
     :session="session"
     :navigation="navigation"
+    :platform="platform"
     @page="setPage"
     @logout="logout"
   >
@@ -79,7 +82,7 @@ const heading = computed(() => ({
       :is="pages[page]"
       :key="page"
       :heading="heading"
-      v-bind="page === 'settings' ? { accountEmail: session.email } : {}"
+      v-bind="page === 'settings' ? { accountEmail: session.email, refreshPlatform } : {}"
       v-on="page === 'overview' ? { navigate: setPage } : {}"
     />
   </AppFrame>

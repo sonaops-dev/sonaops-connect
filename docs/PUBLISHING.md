@@ -1,6 +1,6 @@
 # 从上游接口到对外发布
 
-平台运营人员按以下顺序完成首次开放。开始前先完成[平台初始化](DEPLOYMENT.md)和[上游系统接入](UPSTREAM.md)。示例使用通用协议回显，上游稳定标识为 `fixture`。实际部署填写批准的地址和业务契约。
+平台运营人员按以下顺序完成首次开放。开始前先完成[平台初始化](DEPLOYMENT.md)和[上游系统接入](UPSTREAM.md)。示例使用通用协议回显，上游名为 `Fixture`，稳定标识由后台生成。实际部署填写批准的地址和业务契约。
 
 ```mermaid
 sequenceDiagram
@@ -30,8 +30,8 @@ sequenceDiagram
 | API 名称、所属分组 | `Protocol Echo`、`Protocol` |
 | 公开方法、公开路径 | `POST`、`/openapi/v1/protocol/{type}` |
 | 上游、上游方法、上游路径 | `Fixture`、`POST`、`/protocol/{segment}` |
-| 超时 | 3000 毫秒，可填 100 至 10000 |
-| 每应用限流 | 100 次/分钟，可填 1 至 60000，按应用与 API 分别计数 |
+| 超时 | 留空继承平台默认值，或填 100 至 10000 毫秒 |
+| 每应用限流 | 留空继承平台默认值，或填 1 至 60000 次/分钟，按应用与 API 分别计数 |
 
 公开路径以 `/openapi/` 开头。支持 GET、POST、PUT、PATCH、DELETE。查询参数在字段映射中单独配置。仅改变占位符名称仍然属于同一个路由模板。
 

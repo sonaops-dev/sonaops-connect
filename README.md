@@ -16,6 +16,16 @@
 
 三份指南使用同一个协议回显示例。空白部署从登记上游开始，已有授权的开发者可直接查看下游指南。
 
+## 标准部署
+
+将 `.env.example` 复制为 `.env`，填写后台、门户和公开 API 的三个地址。在项目目录运行以下命令。启动器分配内部网络、首次生成密钥、构建镜像、执行空库迁移并等待健康检查。
+
+```sh
+./scripts/compose.sh up -d --build --wait
+```
+
+日常运营配置集中在后台「Settings」。 [部署与恢复](docs/DEPLOYMENT.md)
+
 ## 本地预览
 
 需要 Docker Engine 或 Docker Desktop、Docker Compose v2.33.1 及以上和 OpenSSL。在项目根目录运行。
@@ -27,16 +37,16 @@
 
 | 入口 | 地址 |
 | --- | --- |
-| 运营后台 | <http://127.0.0.1:28404> |
-| 开发者门户 | <http://127.0.0.1:28405> |
-| API 与认证 | <http://127.0.0.1:28406> |
+| 运营后台 | <http://127.0.0.1:28407> |
+| 开发者门户 | <http://127.0.0.1:28408> |
+| API 与认证 | <http://127.0.0.1:28411> |
 
-首次启动时，认证服务创建管理员 `admin@sonaops.local`。在受限终端运行 `./scripts/preview.sh logs auth` 获取初始密码，然后打开运营后台登录并修改密码。完成后即可创建开发者账号和注册上游。预览默认关闭上游出站。依据接入目标，在 `.local/dynamic-preview.env` 设置批准的网段和端口，然后应用部署配置。 [上游接入指南](docs/UPSTREAM.md)
+首次启动时，认证服务创建管理员 `admin@sonaops.local`。在受限终端运行 `./scripts/preview.sh logs auth` 获取初始密码，然后打开运营后台登录并修改密码。完成后即可创建开发者账号和注册上游。上游可直接填写可路由服务地址，按需在高级区限定 CIDR。 [上游接入指南](docs/UPSTREAM.md)
 
-本地预览使用独立的 `sonaops-dynamic-preview` 项目、配置和卷。动态上游基线需要新数据库。 [部署与恢复](docs/DEPLOYMENT.md#升级回滚与恢复)
+本地预览使用独立的 `sonaops-minimal-preview` 项目、配置和卷。此版本使用全新数据库基线。 [部署与恢复](docs/DEPLOYMENT.md#升级回滚与恢复)
 
 ```sh
-curl -i http://127.0.0.1:28406/openapi/unknown
+curl -i http://127.0.0.1:28411/openapi/unknown
 ./scripts/preview.sh stop
 ./scripts/preview.sh start
 ```

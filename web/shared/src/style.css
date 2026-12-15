@@ -91,14 +91,9 @@ pre {
   font-size: 15px;
   letter-spacing: -0.025em;
 }
-.side-brand small,
-.landing-brand small {
-  display: block;
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  color: #9eb7ab;
-  font-weight: 650;
-  margin-top: 2px;
+.brand-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .logomark {
   display: grid;
@@ -536,6 +531,18 @@ legend {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
+.advanced-settings {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px 12px;
+}
+.advanced-settings summary {
+  cursor: pointer;
+  font-weight: 620;
+}
+.advanced-settings[open] summary {
+  margin-bottom: 12px;
+}
 .form-grid .full {
   grid-column: 1 / -1;
 }
@@ -596,9 +603,6 @@ legend {
   width: min(1100px, calc(100% - 52px));
   margin: 0 auto;
   border-bottom: 1px solid #dce7e1;
-}
-.landing-brand small {
-  color: #637b70;
 }
 .role-label {
   margin-left: 10px;

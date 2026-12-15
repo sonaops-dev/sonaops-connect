@@ -3,12 +3,12 @@ package server
 import (
 	"errors"
 	"net/http"
-	"net/mail"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/sonaops/sonaops-openapi/internal/contract"
 	"github.com/sonaops/sonaops-openapi/internal/platform"
 )
 
@@ -111,47 +111,56 @@ FROM calls`, a.DeveloperID).Scan(&out.Developers, &out.Applications, &out.Calls,
 	platform.JSON(w, 200, out)
 }
 
-type settings struct {
-	Title         string `json:"title"`
-	Support       string `json:"support_email"`
-	RetentionDays int    `json:"retention_days,omitempty"`
+func (s *service) platformInfo(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.browsers[r.Host]; !ok {
+		http.NotFound(w, r)
+		return
+	}
+	policy, ok := s.policy.Current()
+	if !ok {
+		platform.Problem(w, 503, "Platform settings unavailable")
+		return
+	}
+	platform.JSON(w, 200, map[string]string{"title": policy.Title, "support_email": policy.SupportEmail})
 }
 
 func (s *service) settings(w http.ResponseWriter, r *http.Request) {
-	var out settings
-	err := s.DB.QueryRow(r.Context(), "SELECT title,support_email,retention_days FROM management.settings").
-		Scan(&out.Title, &out.Support, &out.RetentionDays)
-	if err != nil {
-		s.fail(w, r, err)
+	policy, ok := s.policy.Current()
+	if !ok {
+		platform.Problem(w, 503, "Platform settings unavailable")
 		return
 	}
-	if actor(r.Context()).Role != "admin" {
-		out.RetentionDays = 0
-	}
-	platform.JSON(w, 200, out)
+	platform.JSON(w, 200, policy)
 }
 
 func (s *service) updateSettings(w http.ResponseWriter, r *http.Request) {
-	var in settings
+	var in contract.RuntimePolicy
 	if !decode(w, r, &in) {
 		return
 	}
 	in.Title = strings.TrimSpace(in.Title)
-	in.Support = strings.TrimSpace(in.Support)
-	email, err := mail.ParseAddress(in.Support)
-	if in.Title == "" || len(in.Title) > 120 || in.RetentionDays < 1 || in.RetentionDays > 365 ||
-		(in.Support != "" && (err != nil || email.Address != in.Support || len(in.Support) > 254)) {
-		platform.Problem(w, 400, "Invalid platform name, support email, or log retention period")
+	in.SupportEmail = strings.TrimSpace(in.SupportEmail)
+	if err := in.Validate(); err != nil {
+		platform.Problem(w, 400, err.Error())
 		return
 	}
-	if s.change(w, r, func(tx pgx.Tx) error {
-		_, err := tx.Exec(r.Context(), "UPDATE management.settings SET title=$1,support_email=$2,retention_days=$3",
-			in.Title, in.Support, in.RetentionDays)
+	ctx := r.Context()
+	var result releaseResult
+	if !s.change(w, r, func(tx pgx.Tx) error {
+		var activeID int64
+		if err := tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active FOR UPDATE").Scan(&activeID); err != nil {
+			return err
+		}
+		snapshot, err := loadRelease(ctx, tx, activeID)
 		if err != nil {
 			return err
 		}
-		return audit(r.Context(), tx, "settings.updated", "system")
+		snapshot.Policy = in
+		return persistRelease(ctx, tx, snapshot, "Operating settings updated", "settings.updated", "", &result)
 	}) {
-		platform.JSON(w, 200, in)
+		return
 	}
+	s.policy.Refresh(ctx)
+	s.notifyRelease(ctx, result)
+	platform.JSON(w, 200, in)
 }
