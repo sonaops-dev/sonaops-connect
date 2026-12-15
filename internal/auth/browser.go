@@ -49,7 +49,7 @@ func (s *service) start(w http.ResponseWriter, r *http.Request) {
 	flow := browserFlow{platform.Secret(), platform.Secret(), platform.Secret()}
 	b, _ := json.Marshal(flow)
 	if err := s.Redis.Set(r.Context(), "sonaops:flow:"+flowID, b, 10*time.Minute).Err(); err != nil {
-		platform.Problem(w, 503, "认证服务暂时不可用")
+		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return
 	}
 	cookie(w, "sonaops_flow_"+c.ID, flowID, c.Origin, 600)
@@ -63,24 +63,33 @@ func (s *service) start(w http.ResponseWriter, r *http.Request) {
 }
 
 var loginForm = template.Must(template.New("login").Parse(`<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>安全登录 | Sonaops</title><style>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in | Sonaops</title><style>
 body{background:#eef2f6;color:#15213b;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0}
 main{background:white;padding:38px;width:min(400px, calc(100vw - 100px));border-radius:20px;box-shadow:0 20px 54px #14243c16}
 b{color:#145c50} h1{margin:14px 0 26px} label{display:block;margin:16px 0} input{box-sizing:border-box;width:100%;display:block;padding:11px;margin-top:6px;border:1px solid #aab8c8;border-radius:8px;font:inherit}
 button{width:100%;border:0;border-radius:8px;background:#145c50;color:white;padding:12px;font:inherit;cursor:pointer} p{color:#9a2732}
-</style></head><body><main><b>Sonaops Open API</b><h1>安全登录</h1>{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+</style></head><body><main><b>Sonaops Open API</b><h1>{{if .Email}}Change initial password{{else}}Sign in{{end}}</h1>{{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
 <form method="post" action="/oauth/authorize"><input type="hidden" name="flow" value="{{.Flow}}">
-<label>邮箱<input type="email" name="email" autocomplete="username" required></label>
-<label>密码<input type="password" name="password" autocomplete="current-password" required></label>
-<button>登录</button></form></main></body></html>`))
+{{if .Email}}
+<input type="hidden" name="email" value="{{.Email}}">
+<label>Initial password<input type="password" name="password" autocomplete="current-password" required></label>
+<label>New password (14–72 bytes)<input type="password" name="new_password" autocomplete="new-password" required></label>
+<label>Confirm new password<input type="password" name="confirm_password" autocomplete="new-password" required></label>
+<button>Change password and sign in</button>
+{{else}}
+<label>Email<input type="email" name="email" autocomplete="username" required></label>
+<label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+<button>Sign in</button>
+{{end}}</form></main></body></html>`))
 
-func showLogin(w http.ResponseWriter, status int, flow, callbackOrigin, message string) {
+func showLogin(w http.ResponseWriter, status int, flow, callbackOrigin, message, changePasswordEmail string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' "+callbackOrigin+"; frame-ancestors 'none'")
 	w.WriteHeader(status)
-	_ = loginForm.Execute(w, map[string]string{"Flow": flow, "Message": message})
+	_ = loginForm.Execute(w, map[string]string{"Flow": flow, "Message": message, "Email": changePasswordEmail})
 }
 
 func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +102,7 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 			!strings.Contains(" "+query.Get("scope")+" ", " openid ") ||
 			len(query.Get("nonce")) < 16 || len(query.Get("nonce")) > 128 ||
 			len(query.Get("state")) < 16 || len(query.Get("state")) > 128 || len(r.URL.RawQuery) > 2048 {
-			platform.Problem(w, 400, "授权请求无效")
+			platform.Problem(w, 400, "Invalid authorization request")
 			return
 		}
 		if !s.consumeLimit(w, r, "authorize", platform.RemoteIP(r), 60, time.Minute) {
@@ -101,20 +110,20 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 		}
 		id := platform.Secret()
 		if err := s.Redis.Set(r.Context(), "sonaops:login:"+id, query.Encode(), 10*time.Minute).Err(); err != nil {
-			platform.Problem(w, 503, "认证服务暂时不可用")
+			platform.Problem(w, 503, "Authentication service temporarily unavailable")
 			return
 		}
 		cookie(w, "sonaops_login", id, s.issuer, 600)
-		showLogin(w, 200, id, c.Origin, "")
+		showLogin(w, 200, id, c.Origin, "", "")
 		return
 	}
 	if !platform.SameOrigin(r, s.issuer) || !readForm(w, r) {
-		platform.Problem(w, 403, "请求来源无效")
+		platform.Problem(w, 403, "Invalid request origin")
 		return
 	}
 	id := r.PostForm.Get("flow")
 	if len(id) != 43 || subtle.ConstantTimeCompare([]byte(id), []byte(cookieValue(r, platform.BrowserCookieName(s.issuer, "sonaops_login")))) != 1 {
-		platform.Problem(w, 400, "登录会话已失效")
+		platform.Problem(w, 400, "Sign-in session expired")
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(r.PostForm.Get("email")))
@@ -124,29 +133,51 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, err := s.Redis.Get(r.Context(), "sonaops:login:"+id).Result()
 	if err != nil {
-		platform.Problem(w, 400, "登录会话已失效")
+		platform.Problem(w, 400, "Sign-in session expired")
 		return
 	}
 	query, _ := url.ParseQuery(raw)
 	c, _ := s.clientByID(query.Get("client_id"))
-	a, hash, err := s.accountByEmail(r, email, c.Role)
+	a, hash, mustChangePassword, err := s.accountByEmail(r, email, c.Role)
 	password := r.PostForm.Get("password")
 	if len(password) > 72 {
 		password = ""
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || err != nil {
-		showLogin(w, 401, id, c.Origin, "邮箱或密码不匹配")
+		showLogin(w, 401, id, c.Origin, "Incorrect email or password", "")
 		return
 	}
+	var newHash []byte
+	if mustChangePassword {
+		newPassword := r.PostForm.Get("new_password")
+		switch {
+		case !r.PostForm.Has("new_password"):
+			showLogin(w, 200, id, c.Origin, "", a.Email)
+			return
+		case newPassword == password:
+			showLogin(w, 400, id, c.Origin, "Use a password different from your initial password", a.Email)
+			return
+		case newPassword != r.PostForm.Get("confirm_password"):
+			showLogin(w, 400, id, c.Origin, "New passwords do not match", a.Email)
+			return
+		}
+		newHash, err = passwordHash(newPassword)
+		if err != nil {
+			showLogin(w, 400, id, c.Origin, err.Error(), a.Email)
+			return
+		}
+	}
 	if err = s.Redis.GetDel(r.Context(), "sonaops:login:"+id).Err(); err != nil {
-		platform.Problem(w, 400, "登录会话已失效")
+		platform.Problem(w, 400, "Sign-in session expired")
 		return
 	}
 	code := platform.Secret()
-	_, err = s.DB.Exec(r.Context(), "INSERT INTO auth.codes(digest,account_id,client_id,redirect_uri,challenge,nonce,expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '90 seconds')",
-		platform.Digest(code), a.ID, c.ID, c.redirect(), query.Get("code_challenge"), query.Get("nonce"))
-	if err != nil {
-		platform.Problem(w, 503, "认证服务暂时不可用")
+	if err := s.issueCode(r, a, c, code, query, newHash); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			platform.Problem(w, 401, "Account credentials changed. Sign in again.")
+			return
+		}
+		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return
 	}
 	cookie(w, "sonaops_login", "", s.issuer, -1)
@@ -155,17 +186,53 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, u.String(), 303)
 }
 
-func (s *service) accountByEmail(r *http.Request, email, role string) (account, []byte, error) {
+func (s *service) issueCode(r *http.Request, a account, c client, code string, query url.Values, newHash []byte) error {
+	ctx := r.Context()
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if newHash != nil {
+		tag, err := tx.Exec(ctx, `UPDATE auth.accounts SET password_hash=$3,must_change_password=false,credential_version=credential_version+1
+WHERE id=$1 AND credential_version=$2 AND must_change_password`, a.ID, a.CredentialVersion, string(newHash))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		if err := authAudit(ctx, tx, a.ID, "identity.password.changed", a.ID); err != nil {
+			return err
+		}
+		a.CredentialVersion++
+	}
+	// Lock the account while inserting so a concurrent reset also revokes this code.
+	tag, err := tx.Exec(ctx, `INSERT INTO auth.codes(digest,account_id,client_id,redirect_uri,challenge,nonce,expires_at)
+SELECT $1,id,$3,$4,$5,$6,now()+interval '90 seconds' FROM auth.accounts
+WHERE id=$2 AND credential_version=$7 AND NOT must_change_password FOR SHARE`,
+		platform.Digest(code), a.ID, c.ID, c.redirect(), query.Get("code_challenge"), query.Get("nonce"), a.CredentialVersion)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *service) accountByEmail(r *http.Request, email, role string) (account, []byte, bool, error) {
 	var a account
 	var hash string
-	err := s.DB.QueryRow(r.Context(), `SELECT a.id::text,a.email,a.role,coalesce(a.developer_id::text,''),a.password_hash
+	var mustChangePassword bool
+	err := s.DB.QueryRow(r.Context(), `SELECT a.id::text,a.email,a.role,coalesce(a.developer_id::text,''),a.password_hash,a.must_change_password,a.credential_version
 FROM auth.accounts a LEFT JOIN management.developers d ON d.id=a.developer_id
 WHERE a.email=$1 AND a.role=$2 AND (a.role='admin' OR d.enabled)`, email, role).
-		Scan(&a.ID, &a.Email, &a.Role, &a.DeveloperID, &hash)
+		Scan(&a.ID, &a.Email, &a.Role, &a.DeveloperID, &hash, &mustChangePassword, &a.CredentialVersion)
 	if err != nil {
-		return a, s.dummy, err
+		return a, s.dummy, false, err
 	}
-	return a, []byte(hash), nil
+	return a, []byte(hash), mustChangePassword, nil
 }
 
 func readForm(w http.ResponseWriter, r *http.Request) bool {
@@ -182,9 +249,10 @@ func (s *service) redeemCode(r *http.Request, c client, code, verifier string) (
 	challenge := base64.RawURLEncoding.EncodeToString(platform.Digest(verifier))
 	err := s.DB.QueryRow(r.Context(), `DELETE FROM auth.codes code USING auth.accounts a
 WHERE code.digest=$1 AND code.client_id=$2 AND code.redirect_uri=$3 AND code.challenge=$4 AND code.expires_at>now()
-AND a.id=code.account_id AND (a.role='admin' OR EXISTS(SELECT 1 FROM management.developers d WHERE d.id=a.developer_id AND d.enabled))
-RETURNING a.id::text,a.email,a.role,coalesce(a.developer_id::text,''),code.nonce`,
-		platform.Digest(code), c.ID, c.redirect(), challenge).Scan(&a.ID, &a.Email, &a.Role, &a.DeveloperID, &nonce)
+AND a.id=code.account_id AND NOT a.must_change_password
+AND (a.role='admin' OR EXISTS(SELECT 1 FROM management.developers d WHERE d.id=a.developer_id AND d.enabled))
+RETURNING a.id::text,a.email,a.role,coalesce(a.developer_id::text,''),code.nonce,a.credential_version`,
+		platform.Digest(code), c.ID, c.redirect(), challenge).Scan(&a.ID, &a.Email, &a.Role, &a.DeveloperID, &nonce, &a.CredentialVersion)
 	return a, nonce, err
 }
 
@@ -199,26 +267,31 @@ func (s *service) complete(w http.ResponseWriter, r *http.Request) {
 	id := cookieValue(r, platform.BrowserCookieName(c.Origin, cookieKey))
 	cookie(w, cookieKey, "", c.Origin, -1)
 	if len(id) != 43 || q.Get("iss") != s.issuer {
-		platform.Problem(w, 400, "登录会话已失效")
+		platform.Problem(w, 400, "Sign-in session expired")
 		return
 	}
 	raw, err := s.Redis.GetDel(r.Context(), "sonaops:flow:"+id).Bytes()
 	var flow browserFlow
 	if err != nil || json.Unmarshal(raw, &flow) != nil ||
 		subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(flow.State)) != 1 {
-		platform.Problem(w, 400, "登录会话已失效")
+		platform.Problem(w, 400, "Sign-in session expired")
 		return
 	}
 	a, nonce, err := s.redeemCode(r, c, q.Get("code"), flow.Verifier)
 	if err != nil || nonce != flow.Nonce {
-		platform.Problem(w, 401, "授权码无效")
+		platform.Problem(w, 401, "Invalid authorization code")
 		return
 	}
 	session := platform.Secret()
-	_, err = s.DB.Exec(r.Context(), "INSERT INTO auth.sessions(digest,account_id,client_id,expires_at) VALUES($1,$2,$3,$4)",
-		platform.Digest(session), a.ID, c.ID, time.Now().Add(sessionDuration))
+	tag, err := s.DB.Exec(r.Context(), `INSERT INTO auth.sessions(digest,account_id,client_id,expires_at)
+SELECT $1,id,$3,$4 FROM auth.accounts WHERE id=$2 AND credential_version=$5 AND NOT must_change_password FOR SHARE`,
+		platform.Digest(session), a.ID, c.ID, time.Now().Add(sessionDuration), a.CredentialVersion)
 	if err != nil {
-		platform.Problem(w, 503, "认证服务暂时不可用")
+		platform.Problem(w, 503, "Authentication service temporarily unavailable")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		platform.Problem(w, 401, "Account credentials changed. Sign in again.")
 		return
 	}
 	cookie(w, sessionName+"_"+c.ID, session, c.Origin, int(sessionDuration.Seconds()))
@@ -228,13 +301,13 @@ func (s *service) complete(w http.ResponseWriter, r *http.Request) {
 func (s *service) logout(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.browserClient(r)
 	if !ok || !platform.SameOrigin(r, c.Origin) {
-		platform.Problem(w, 403, "请求来源无效")
+		platform.Problem(w, 403, "Invalid request origin")
 		return
 	}
 	name := sessionName + "_" + c.ID
 	if session := cookieValue(r, platform.BrowserCookieName(c.Origin, name)); session != "" {
 		if _, err := s.DB.Exec(r.Context(), "DELETE FROM auth.sessions WHERE digest=$1 AND client_id=$2", platform.Digest(session), c.ID); err != nil {
-			platform.Problem(w, 503, "认证服务暂时不可用")
+			platform.Problem(w, 503, "Authentication service temporarily unavailable")
 			return
 		}
 	}
@@ -246,21 +319,21 @@ func (s *service) browserAccount(w http.ResponseWriter, r *http.Request) (accoun
 	var a account
 	c, ok := s.browserClient(r)
 	if !ok || (r.Method != "GET" && !platform.SameOrigin(r, c.Origin)) {
-		platform.Problem(w, 403, "请求来源无效")
+		platform.Problem(w, 403, "Invalid request origin")
 		return a, false
 	}
 	raw := cookieValue(r, platform.BrowserCookieName(c.Origin, sessionName+"_"+c.ID))
 	if len(raw) != 43 {
-		platform.Problem(w, 401, "请登录")
+		platform.Problem(w, 401, "Sign in to continue")
 		return a, false
 	}
-	err := s.DB.QueryRow(r.Context(), "SELECT account_id::text,email,role,coalesce(developer_id::text,'') FROM auth.browser_sessions WHERE digest=$1 AND client_id=$2 AND expires_at>now()",
-		platform.Digest(raw), c.ID).Scan(&a.ID, &a.Email, &a.Role, &a.DeveloperID)
+	err := s.DB.QueryRow(r.Context(), "SELECT account_id::text,email,role,coalesce(developer_id::text,''),credential_version FROM auth.browser_sessions WHERE digest=$1 AND client_id=$2 AND expires_at>now()",
+		platform.Digest(raw), c.ID).Scan(&a.ID, &a.Email, &a.Role, &a.DeveloperID, &a.CredentialVersion)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			platform.Problem(w, 401, "会话已过期")
+			platform.Problem(w, 401, "Session expired")
 		} else {
-			platform.Problem(w, 503, "认证服务暂时不可用")
+			platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		}
 	}
 	return a, err == nil

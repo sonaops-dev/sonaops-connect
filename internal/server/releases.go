@@ -109,7 +109,7 @@ func (s *service) saveAPI(w http.ResponseWriter, r *http.Request, create bool) {
 
 func validateDraft(route contract.Route) error {
 	if !platform.IsUUID(route.GroupID) || !platform.IsUUID(route.UpstreamID) {
-		return errors.New("分组或上游无效")
+		return errors.New("Invalid group or upstream")
 	}
 	return contract.Validate(route)
 }
@@ -226,7 +226,7 @@ func (s *service) publish(w http.ResponseWriter, r *http.Request) { s.release(w,
 func (s *service) rollback(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id < 1 {
-		platform.Problem(w, 404, "发布版本不存在")
+		platform.Problem(w, 404, "Release not found")
 		return
 	}
 	s.release(w, r, id)
@@ -234,16 +234,16 @@ func (s *service) rollback(w http.ResponseWriter, r *http.Request) {
 
 func (s *service) validateRelease(routes []contract.Route) error {
 	if len(routes) > 2000 {
-		return releaseFault{"单个发布版本最多可包含 2000 个接口"}
+		return releaseFault{"A release can contain up to 2,000 APIs"}
 	}
 	shapes := make(map[string]string, len(routes))
 	for _, route := range routes {
 		if err := validateDraft(route); err != nil || !s.targets[route.Target] {
-			return releaseFault{fmt.Sprintf("接口 %s 使用了无效路由或未登记的上游", route.Name)}
+			return releaseFault{fmt.Sprintf("API %s uses an invalid route or an unregistered upstream", route.Name)}
 		}
 		shape := contract.Shape(route)
 		if conflicting := shapes[shape]; conflicting != "" {
-			return releaseFault{fmt.Sprintf("接口 %s 与 %s 使用了相同的路由模板", route.Name, conflicting)}
+			return releaseFault{fmt.Sprintf("APIs %s and %s use the same route template", route.Name, conflicting)}
 		}
 		shapes[shape] = route.Name
 	}
@@ -257,7 +257,7 @@ func (s *service) release(w http.ResponseWriter, r *http.Request, rollbackID int
 	}
 	in.Note = strings.TrimSpace(in.Note)
 	if len(in.Note) > 500 {
-		platform.Problem(w, 400, "发布说明过长")
+		platform.Problem(w, 400, "Release notes are too long")
 		return
 	}
 	ctx := r.Context()

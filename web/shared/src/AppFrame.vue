@@ -22,12 +22,12 @@ function navigate(name: string) {
 
 <template>
   <div class="workspace" :class="mode">
-    <button v-if="open" class="sidebar-overlay" aria-label="关闭导航" @click="open = false"></button>
-    <aside class="sidebar" :class="{ 'sidebar-open': open }" aria-label="主导航">
+    <button v-if="open" class="sidebar-overlay" aria-label="Close navigation" @click="open = false"></button>
+    <aside class="sidebar" :class="{ 'sidebar-open': open }" aria-label="Main navigation">
       <div class="side-brand">
         <span class="logomark"><Blocks :size="20" :stroke-width="2.1" /></span>
         <span><strong>Sonaops</strong><small>OPEN API</small></span>
-        <button class="icon-button collapse-on-desktop" aria-label="关闭导航" @click="open = false">
+        <button class="icon-button collapse-on-desktop" aria-label="Close navigation" @click="open = false">
           <X :size="18" />
         </button>
       </div>
@@ -48,21 +48,21 @@ function navigate(name: string) {
       <div class="side-account">
         <span class="avatar">{{ session.email[0]?.toUpperCase() }}</span>
         <div>
-          <strong>{{ mode === 'console' ? '管理员' : '开发者' }}</strong
+          <strong>{{ mode === 'console' ? 'Administrator' : 'Developer' }}</strong
           ><small>{{ session.email }}</small>
         </div>
-        <button class="icon-button" aria-label="退出登录" title="退出登录" @click="emit('logout')">
+        <button class="icon-button" aria-label="Sign out" title="Sign out" @click="emit('logout')">
           <LogOut :size="16" />
         </button>
       </div>
     </aside>
     <div class="work-body">
       <header class="topbar">
-        <button class="icon-button collapse-on-desktop" aria-label="打开导航" @click="open = true">
+        <button class="icon-button collapse-on-desktop" aria-label="Open navigation" @click="open = true">
           <Menu :size="21" />
         </button>
         <div class="breadcrumbs">
-          <span>{{ mode === 'console' ? '运营后台' : '开发者门户' }}</span
+          <span>{{ mode === 'console' ? 'Admin Console' : 'Developer Portal' }}</span
           ><ChevronRight :size="14" /><strong>{{ title }}</strong>
         </div>
         <span class="topbar-context"><CircleHelp :size="15" /> {{ session.email }}</span>

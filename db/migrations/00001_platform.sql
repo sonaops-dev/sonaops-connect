@@ -67,11 +67,17 @@ CREATE TABLE auth.accounts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   email text NOT NULL UNIQUE,
   password_hash text NOT NULL,
+  must_change_password bool NOT NULL DEFAULT false,
+  credential_version bigint NOT NULL DEFAULT 1,
   role text NOT NULL CHECK (role IN ('admin', 'developer')),
   developer_id uuid UNIQUE REFERENCES management.developers,
   CHECK ((role = 'developer') = (developer_id IS NOT NULL))
 );
 CREATE UNIQUE INDEX first_admin ON auth.accounts(role) WHERE role = 'admin';
+CREATE TABLE auth.initialization (
+  name text PRIMARY KEY,
+  completed_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE auth.sessions (
   digest bytea PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES auth.accounts,
@@ -139,10 +145,10 @@ CREATE INDEX calls_time ON audit.calls(occurred_at);
 CREATE INDEX app_calls_time ON audit.calls(app_id, occurred_at DESC);
 
 CREATE VIEW auth.browser_sessions AS
-SELECT s.digest, s.client_id, s.expires_at, a.id AS account_id, a.email, a.role, a.developer_id
+SELECT s.digest, s.client_id, s.expires_at, a.id AS account_id, a.email, a.role, a.developer_id, a.credential_version
 FROM auth.sessions s JOIN auth.accounts a ON a.id = s.account_id
 LEFT JOIN management.developers d ON d.id = a.developer_id
-WHERE a.role = 'admin' OR d.enabled;
+WHERE NOT a.must_change_password AND (a.role = 'admin' OR d.enabled);
 
 CREATE VIEW gateway.application_keys AS
 SELECT c.id, c.application_id
@@ -162,6 +168,7 @@ GRANT USAGE ON SCHEMA management, auth, audit TO sona_auth;
 GRANT SELECT ON management.developers, management.applications TO sona_auth;
 GRANT UPDATE (invite_digest, invite_expires) ON management.developers TO sona_auth;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA auth TO sona_auth;
+REVOKE UPDATE, DELETE ON auth.initialization FROM sona_auth;
 GRANT INSERT ON audit.events TO sona_auth;
 GRANT USAGE ON SEQUENCE audit.events_id_seq TO sona_auth;
 

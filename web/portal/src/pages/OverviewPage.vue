@@ -16,10 +16,10 @@ const {
   refresh,
 } = usePageData(() => portal.get<Overview>('overview'), undefined)
 const metrics = computed(() => [
-  { title: '我的应用', count: overview.value?.applications, icon: Boxes },
-  { title: '已发布 API', count: overview.value?.apis, icon: BookOpen },
-  { title: '待审批申请', count: overview.value?.pending, icon: ShieldCheck },
-  { title: '调用记录', count: overview.value?.calls, icon: Activity },
+  { title: 'My Applications', count: overview.value?.applications, icon: Boxes },
+  { title: 'Published APIs', count: overview.value?.apis, icon: BookOpen },
+  { title: 'Pending requests', count: overview.value?.pending, icon: ShieldCheck },
+  { title: 'Requests', count: overview.value?.calls, icon: Activity },
 ])
 </script>
 
@@ -33,11 +33,11 @@ const metrics = computed(() => [
   >
     <div class="dashboard-banner">
       <div>
-        <h2>接入你的第一个应用</h2>
-        <p>创建应用、申请授权，再使用短期令牌发起调用。</p>
+        <h2>Connect your first application</h2>
+        <p>Create an application, request access, then call the API with a short-lived token.</p>
       </div>
       <a href="#applications" @click.prevent="setPage('applications')"
-        >打开我的应用 <ArrowRight :size="16"
+        >Open My Applications <ArrowRight :size="16"
       /></a>
     </div>
     <div class="metrics">
@@ -47,19 +47,19 @@ const metrics = computed(() => [
       </div>
     </div>
     <section class="panel">
-      <div class="panel-title"><h2>开始接入</h2></div>
+      <div class="panel-title"><h2>Getting started</h2></div>
       <div class="steps">
         <div class="step">
-          <KeyRound :size="18" /><a href="#applications" @click.prevent="setPage('applications')">创建应用</a>
-          <p>生成第一套应用凭证并安全保管 AppSecret。</p>
+          <KeyRound :size="18" /><a href="#applications" @click.prevent="setPage('applications')">Create application</a>
+          <p>Generate your first credentials and store the AppSecret securely.</p>
         </div>
         <div class="step">
-          <ShieldCheck :size="18" /><a href="#catalog" @click.prevent="setPage('catalog')">申请 API 权限</a>
-          <p>从 API 文档中选择所需接口并提交申请。</p>
+          <ShieldCheck :size="18" /><a href="#catalog" @click.prevent="setPage('catalog')">Request API access</a>
+          <p>Choose an API from the documentation and submit an access request.</p>
         </div>
         <div class="step">
-          <Cable :size="18" /><a href="#debug" @click.prevent="setPage('debug')">调试请求</a>
-          <p>换取短期令牌后直接调用真实网关。</p>
+          <Cable :size="18" /><a href="#debug" @click.prevent="setPage('debug')">Debug a request</a>
+          <p>Get a short-lived token and call the gateway.</p>
         </div>
       </div>
     </section>

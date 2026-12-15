@@ -87,7 +87,7 @@ docker compose -p sonaops-openapi -f compose.yaml up -d --no-deps --force-recrea
 docker compose -p sonaops-openapi -f compose.yaml -f deploy/compose.external-data.yaml up -d --no-deps --force-recreate --wait server gateway
 ```
 
-- 运营后台打开「上游服务 → 注册上游」，确认「部署目标」能选到 `fixture`。若缺失，核对 Server 读取的 `UPSTREAM_NAMES` 和重建时使用的配置文件。
+- 运营后台打开「Upstreams → Register upstream」，确认「Deployment target」能选到 `fixture`。若缺失，核对 Server 读取的 `UPSTREAM_NAMES` 和重建时使用的配置文件。
 - Gateway 启动失败时检查目标名、JSON、密钥长度及重复密钥、CIDR 和文件权限。健康检查成功只说明网关已就绪，真实连通性和签名仍需通过[首次联调](PUBLISHING.md)验收。
 - 交给运营人员的是目标名、方法、路径、字段及错误样本。目标配置文件和上游密钥只由部署人员与上游负责人保管。
 

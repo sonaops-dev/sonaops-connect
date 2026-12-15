@@ -27,7 +27,7 @@ function save() {
     })
     record.value = undefined
     void refresh()
-  }, '操作已完成')
+  }, 'Changes saved')
 }
 </script>
 
@@ -40,14 +40,14 @@ function save() {
     :reload="refresh"
   >
     <template #actions>
-      <Button type="primary" @click="openRelease()">发布版本</Button>
+      <Button type="primary" @click="openRelease()">Publish release</Button>
     </template>
     <section class="panel">
       <div class="table-wrap">
         <DataTable
           v-if="versions.length"
           :rows="versions"
-          :columns="['版本', '时间 / 备注', '发布人', '路由', '状态', '操作']"
+          :columns="['Release', 'Time / Notes', 'Published by', 'Routes', 'Status', 'Actions']"
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
@@ -60,22 +60,22 @@ function save() {
             <template v-if="column === 3">{{ r.route_count }}</template>
             <template v-if="column === 4"
               ><span class="pill" :class="r.active ? 'good' : ''">{{
-                r.active ? '当前版本' : '历史版本'
+                r.active ? 'Active release' : 'Previous release'
               }}</span></template
             >
             <template v-if="column === 5"
-              ><Button v-if="!r.active" type="text" @click="openRelease(r.id)">回滚至此版本</Button></template
+              ><Button v-if="!r.active" type="text" @click="openRelease(r.id)">Roll back to this release</Button></template
             >
           </template>
         </DataTable>
-        <EmptyState v-else title="尚无发布版本" detail="完成草稿配置后发布，网关将使用该版本处理请求。" />
+        <EmptyState v-else title="No releases yet" detail="Publish the drafts to activate their configuration on the gateway." />
       </div>
     </section>
     <template #dialogs>
       <Modal
         v-if="record"
-        :title="record.id ? '回滚至版本 #' + record.id : '发布 API 版本'"
-        :submit="record.id ? '确认回滚' : '发布版本'"
+        :title="record.id ? 'Roll back to release #' + record.id : 'Publish a release'"
+        :submit="record.id ? 'Confirm rollback' : 'Publish release'"
         :busy="saving"
         :error="actionError"
         @close="record = undefined"
@@ -84,11 +84,11 @@ function save() {
         <p class="muted">
           {{
             record.id
-              ? '恢复此版本的路由与映射，已撤销的应用授权仍保持撤销。'
-              : '以当前启用的草稿创建发布快照。'
+              ? 'Restore this release’s routes and mappings. Revoked access remains revoked.'
+              : 'Create a release from the enabled drafts.'
           }}
         </p>
-        <label>操作备注<textarea v-model="record.note" rows="3" maxlength="500"></textarea></label>
+        <label>Notes<textarea v-model="record.note" rows="3" maxlength="500"></textarea></label>
       </Modal>
     </template>
   </PageView>

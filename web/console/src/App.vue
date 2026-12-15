@@ -31,35 +31,34 @@ const pages: Record<string, ReturnType<typeof defineAsyncComponent>> = {
 }
 
 const navigation = [
-  { name: 'overview', title: '概览', icon: LayoutDashboard, group: '工作台' },
-  { name: 'apis', title: 'API 管理', icon: BookOpen, group: '接口配置' },
-  { name: 'groups', title: 'API 分组', icon: Boxes, group: '接口配置' },
-  { name: 'upstreams', title: '上游服务', icon: Cable, group: '接口配置' },
-  { name: 'versions', title: '发布版本', icon: GitBranch, group: '接口配置' },
-  { name: 'developers', title: '开发者', icon: Users, group: '访问管理' },
-  { name: 'applications', title: '应用管理', icon: Database, group: '访问管理' },
-  { name: 'permissions', title: '权限审批', icon: ShieldCheck, group: '访问管理' },
-  { name: 'logs', title: '调用日志', icon: Activity, group: '平台运维' },
-  { name: 'audit', title: '审计记录', icon: ClipboardCheck, group: '平台运维' },
-  { name: 'settings', title: '系统设置', icon: Settings, group: '平台运维' },
+  { name: 'overview', title: 'Overview', icon: LayoutDashboard, group: 'Workspace' },
+  { name: 'apis', title: 'APIs', icon: BookOpen, group: 'API configuration' },
+  { name: 'groups', title: 'API groups', icon: Boxes, group: 'API configuration' },
+  { name: 'upstreams', title: 'Upstreams', icon: Cable, group: 'API configuration' },
+  { name: 'versions', title: 'Publish release', icon: GitBranch, group: 'API configuration' },
+  { name: 'developers', title: 'Developers', icon: Users, group: 'Access management' },
+  { name: 'applications', title: 'Applications', icon: Database, group: 'Access management' },
+  { name: 'permissions', title: 'Access requests', icon: ShieldCheck, group: 'Access management' },
+  { name: 'logs', title: 'Request logs', icon: Activity, group: 'Platform operations' },
+  { name: 'audit', title: 'Audit log', icon: ClipboardCheck, group: 'Platform operations' },
+  { name: 'settings', title: 'Settings', icon: Settings, group: 'Platform operations' },
 ]
 const details: Record<string, string> = {
-  overview: '掌握发布状态、应用接入和请求指标。',
-  apis: '定义公开路由、请求与响应映射及错误语义。',
-  groups: '按用途组织 API，便于在开发者门户查找。',
-  upstreams: '从部署时允许的目标中注册上游，由网关发起受信调用。',
-  versions: '发布配置快照或恢复历史版本。权限审批与撤销独立生效。',
-  developers: '邀请个人或组织接入平台，管理开发者状态。',
-  applications: '查看开发者应用并管理访问状态和 IP 白名单。',
-  permissions: '审批应用的 API 访问请求，或直接授权。',
-  logs: '按应用、API 和响应状态查询脱敏调用记录。',
-  audit: '查看权限、凭证和配置操作的审计轨迹。',
-  settings: '更新门户显示信息和日志保留策略。',
+  overview: 'Track releases, application onboarding, and request metrics.',
+  apis: 'Define public routes, request and response mappings, and errors.',
+  groups: 'Group APIs by purpose so developers can find them in the portal.',
+  upstreams: 'Register deployment-approved upstreams for the gateway to call.',
+  versions: 'Publish configuration snapshots or restore a previous release. Access changes take effect separately.',
+  developers: 'Invite individuals and organizations and manage their access.',
+  applications: 'Review developer applications and manage their access and IP allowlists.',
+  permissions: 'Review API access requests or grant access directly.',
+  logs: 'Filter redacted request logs by application, API, or HTTP status.',
+  audit: 'Review audit events for permissions, credentials, and configuration.',
+  settings: 'Manage platform details, log retention, and your administrator account.',
 }
 
-const { page, session, loading, bootstrap, error, setPage, logout } = useWorkspace(
+const { page, session, loading, error, setPage, logout } = useWorkspace(
   navigation.map((item) => item.name),
-  'console',
 )
 const heading = computed(() => ({
   title: navigation.find((item) => item.name === page.value)?.title ?? '',
@@ -68,8 +67,8 @@ const heading = computed(() => ({
 </script>
 
 <template>
-  <div v-if="loading" class="loading" role="status">正在连接运营后台…</div>
-  <Gate v-else-if="!session" mode="console" :bootstrap="bootstrap" :error="error" />
+  <div v-if="loading" class="loading" role="status">Connecting to Admin Console…</div>
+  <Gate v-else-if="!session" mode="console" :error="error" />
   <AppFrame
     v-else
     mode="console"
@@ -84,6 +83,7 @@ const heading = computed(() => ({
       :is="pages[page]"
       :key="page"
       :heading="heading"
+      v-bind="page === 'settings' ? { accountEmail: session.email } : {}"
       v-on="page === 'overview' ? { navigate: setPage } : {}"
     />
   </AppFrame>

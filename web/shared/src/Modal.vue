@@ -20,7 +20,7 @@ const emit = defineEmits<{ close: []; submit: [] }>()
         <slot />
         <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
         <div class="dialog-actions">
-          <Button :disabled="busy" @click="emit('close')">{{ submit ? '取消' : '关闭' }}</Button>
+          <Button :disabled="busy" @click="emit('close')">{{ submit ? 'Cancel' : 'Close' }}</Button>
           <Button v-if="submit" type="primary" html-type="submit" :loading="busy">{{ submit }}</Button>
         </div>
       </Form>

@@ -46,7 +46,7 @@ func permissionForm(w http.ResponseWriter, r *http.Request) (permissionInput, bo
 	}
 	in.Note = strings.TrimSpace(in.Note)
 	if !platform.IsUUID(in.ApplicationID) || !platform.IsUUID(in.APIID) || len(in.Note) > 500 {
-		platform.Problem(w, 400, "应用、接口或说明无效")
+		platform.Problem(w, 400, "Invalid application, API, or description")
 		return in, false
 	}
 	return in, true
@@ -58,7 +58,7 @@ func (s *service) requestPermission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.State != "" && in.State != "pending" {
-		platform.Problem(w, 400, "开发者只能申请接口权限")
+		platform.Problem(w, 400, "Developers can only request API access")
 		return
 	}
 	ctx := r.Context()
@@ -90,7 +90,7 @@ func (s *service) decidePermission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.State != "granted" && in.State != "revoked" && in.State != "rejected" {
-		platform.Problem(w, 400, "请选择授权、撤权或驳回")
+		platform.Problem(w, 400, "Select grant, revoke, or reject")
 		return
 	}
 	ctx := r.Context()
@@ -135,7 +135,7 @@ func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 	appID, apiID := query.Get("application_id"), query.Get("api_id")
 	if err != nil || statusErr != nil || (status > 0 && status < 100) ||
 		(appID != "" && !platform.IsUUID(appID)) || (apiID != "" && !platform.IsUUID(apiID)) {
-		platform.Problem(w, 400, "日志查询条件无效")
+		platform.Problem(w, 400, "Invalid log filters")
 		return
 	}
 	list[call](w, r, s, `SELECT c.occurred_at,c.request_id,c.app_id,c.api_id,c.method,c.status,c.code,c.latency_ms
@@ -166,7 +166,7 @@ type event struct {
 func (s *service) events(w http.ResponseWriter, r *http.Request) {
 	limit, err := positiveFilter(r.URL.Query().Get("limit"), 200, 50)
 	if err != nil {
-		platform.Problem(w, 400, "日志查询条件无效")
+		platform.Problem(w, 400, "Invalid log filters")
 		return
 	}
 	list[event](w, r, s, `SELECT occurred_at,actor,action,subject FROM audit.events ORDER BY occurred_at DESC,id DESC LIMIT $1`, limit)
@@ -248,7 +248,7 @@ func (s *service) updateSettings(w http.ResponseWriter, r *http.Request) {
 	email, err := mail.ParseAddress(in.Support)
 	if in.Title == "" || len(in.Title) > 120 || in.RetentionDays < 1 || in.RetentionDays > 365 ||
 		(in.Support != "" && (err != nil || email.Address != in.Support || len(in.Support) > 254)) {
-		platform.Problem(w, 400, "系统名称、支持邮箱或日志保留天数无效")
+		platform.Problem(w, 400, "Invalid platform name, support email, or log retention period")
 		return
 	}
 	if s.change(w, r, func(tx pgx.Tx) error {

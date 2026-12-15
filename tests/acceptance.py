@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
@@ -43,8 +44,7 @@ if tls_proxy:
     socket.create_connection = open_fixture_connection
 
 password = secrets.token_urlsafe(26)
-bootstrap = (Path(settings["CONFIG_DIR"]) / "secrets/bootstrap_token").read_text().strip()
-admin_email = "operator@fixture.invalid"
+admin_email = "admin@sonaops.local"
 developer_email = "developer@fixture.invalid"
 path = "/openapi/v1/protocol"
 
@@ -106,18 +106,23 @@ class Browser:
     def post(self, origin, path, payload, status=200):
         return self.json(origin, path, method="POST", payload=payload, status=status)
 
-    def login_form(self, authorize_url, email):
+    def login_form(self, authorize_url, email, *, secret=None, new_password=None, status=303):
         form = self.json(authorize_url).decode()
         nonce = re.search(r'name="flow" value="([A-Za-z0-9_-]+)"', form)[1]
-        _, headers = self.send(public, "/oauth/authorize", status=303, method="POST",
-                               form={"flow": nonce, "email": email, "password": password})
-        return headers["Location"]
+        fields = {"flow": nonce, "email": email, "password": secret or password}
+        if new_password is not None:
+            page, headers = self.send(public, "/oauth/authorize", method="POST", form=fields)
+            assert "Change initial password" in page.decode() and "Location" not in headers
+            self.json(console, "/manage/session", status=401)
+            fields.update(new_password=new_password, confirm_password=new_password)
+        _, headers = self.send(public, "/oauth/authorize", status=status, method="POST", form=fields)
+        return headers.get("Location")
 
-    def login(self, origin, email):
+    def login(self, origin, email, **credentials):
         _, headers = self.send(origin, "/auth/login", status=303)
         if tls_proxy:
             assert "__Host-sonaops_flow_" in headers["Set-Cookie"] and "Secure" in headers["Set-Cookie"]
-        returned = self.login_form(headers["Location"], email)
+        returned = self.login_form(headers["Location"], email, **credentials)
         assert returned.startswith(origin + "/auth/return?")
         _, headers = self.send(returned, status=303)
         if tls_proxy:
@@ -139,6 +144,15 @@ def eventually(check, timeout=25):
             if time.monotonic() >= stop:
                 raise
             time.sleep(0.35)
+
+
+admin_password_line = re.compile(r"^[ \t]*Initial password[ \t]+([A-Za-z0-9_-]{24})[ \t]*$", re.MULTILINE)
+
+
+def admin_password_from_output(output):
+    passwords = admin_password_line.findall(output)
+    assert len(passwords) == 1, "expected one administrator password in console output"
+    return passwords[0]
 
 
 def setup():
@@ -165,12 +179,12 @@ def setup():
         anon.json(wrong_port, "/.well-known/openid-configuration", status=421,
                   headers={"Host": urllib.parse.urlsplit(public).netloc})
     anon.json(unknown_origin, "/", status=421, headers={"Host": "unknown.fixture.invalid"})
-    assert anon.json(console, "/auth/bootstrap")["available"] is True
-    admin.post(console, "/auth/bootstrap",
-               {"token": bootstrap, "email": admin_email, "password": password}, 204)
-    assert anon.json(console, "/auth/bootstrap")["available"] is False
-    admin.post(console, "/auth/bootstrap",
-               {"token": bootstrap, "email": admin_email, "password": password}, 409)
+    anon.json(console, "/auth/bootstrap", status=404)
+    anon.post(console, "/auth/bootstrap", {}, 404)
+    initial_password = admin_password_from_output(sys.stdin.read())
+    assert admin.login(console, admin_email, secret=initial_password, new_password=password)["role"] == "admin"
+    _, headers = anon.send(console, "/auth/login", status=303)
+    assert anon.login_form(headers["Location"], admin_email, secret=initial_password, status=401) is None
     assert admin.login(console, admin_email)["role"] == "admin"
     if not tls_proxy:
         session_name = "sonaops_session_sonaops-console"
@@ -290,7 +304,7 @@ def patch(admin, segment, value):
 def main():
     admin, dev, anon, owner = setup()
     oidc = check_oidc()
-    print("PASS empty stack, bootstrap, OIDC PKCE, one-time code and invitation", flush=True)
+    print("PASS empty stack, automatic admin and password change, OIDC PKCE, one-time code and invitation", flush=True)
     app, api, upstream, release, spec = add_api(admin, dev)
     credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     token, basic = token_for(anon, credential)
@@ -365,14 +379,61 @@ def main():
     print("PASS Edge cold start during Server outage, recovery, revocation and rollback", flush=True)
     check_edge_errors(anon)
 
+    restart_time = datetime.now(timezone.utc).isoformat()
     compose("stop")
     compose("up", "-d", "--wait")
+    assert_no_admin_password_since(restart_time)
     versions = admin.json(console, "/manage/admin/versions")
     assert any(v["id"] == release["version_id"] and v["active"] for v in versions)
     token, _ = token_for(anon, next_credential)
     call(anon, token)
     print("PASS Compose restart preserves sessions, release, permissions and credentials", flush=True)
     check_restore(release["version_id"], app["id"], api["id"])
+    check_admin_account_update_and_reset(admin)
+
+
+def check_admin_account_update_and_reset(admin):
+    pending = Browser()
+    _, headers = pending.send(console, "/auth/login", status=303)
+    callback = pending.login_form(headers["Location"], admin_email)
+    original_id = admin.json(console, "/manage/session")["id"]
+    updated_email = "operator@fixture.invalid"
+    updated_password = secrets.token_urlsafe(26)
+    edit = {"email": updated_email, "current_password": password, "new_password": updated_password}
+    Browser().json(console, "/auth/account", method="PATCH", payload=edit, status=401)
+    admin.json(console, "/auth/account", method="PATCH", payload=dict(edit, current_password="wrong"), status=403)
+    admin.json(console, "/auth/account", method="PATCH", payload=dict(edit, email=developer_email), status=409)
+    admin.json(console, "/auth/account", method="PATCH", payload=edit, status=204)
+    admin.json(console, "/manage/session", status=401)
+    pending.send(callback, status=401)
+    _, headers = admin.send(console, "/auth/login", status=303)
+    assert admin.login_form(headers["Location"], admin_email, status=401) is None
+    assert admin.login(console, updated_email, secret=updated_password)["id"] == original_id
+    restart_time = datetime.now(timezone.utc).isoformat()
+    compose("restart", "auth")
+    compose("up", "-d", "--no-deps", "--wait", "auth")
+    assert admin.json(console, "/manage/session")["email"] == updated_email
+    assert_no_admin_password_since(restart_time)
+    print("PASS administrator can change email and password, keeps their identity and invalidates old credentials", flush=True)
+
+    _, headers = pending.send(console, "/auth/login", status=303)
+    callback = pending.login_form(headers["Location"], updated_email, secret=updated_password)
+    result = compose("exec", "-T", "auth", "/usr/local/bin/go-entrypoint", "sonaops",
+                     "reset-admin-password", capture=True)
+    temporary = admin_password_from_output(result.stdout)
+    assert temporary != updated_password
+    admin.json(console, "/manage/session", status=401)
+    pending.send(callback, status=401)
+    fresh = Browser()
+    _, headers = fresh.send(console, "/auth/login", status=303)
+    assert fresh.login_form(headers["Location"], updated_email, secret=updated_password, status=401) is None
+    assert fresh.login(console, updated_email, secret=temporary, new_password=secrets.token_urlsafe(26))["id"] == original_id
+    print("PASS admin password reset revokes sessions and unused codes and requires a password change", flush=True)
+
+
+def assert_no_admin_password_since(timestamp):
+    output = compose("logs", "--no-color", "--no-log-prefix", "--since", timestamp, "auth", capture=True).stdout
+    assert not admin_password_line.search(output), "administrator password was printed again"
 
 
 def check_edge_errors(browser):

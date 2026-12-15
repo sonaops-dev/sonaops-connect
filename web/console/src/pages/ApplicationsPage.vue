@@ -41,7 +41,7 @@ function save() {
     })
     record.value = undefined
     void refresh()
-  }, '操作已完成')
+  }, 'Changes saved')
 }
 
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
@@ -59,13 +59,13 @@ const { search, matches } = useSearch()
   >
     <section class="panel">
       <div class="toolbar">
-        <input v-model="search" type="search" placeholder="搜索当前列表" aria-label="搜索当前列表" />
+        <input v-model="search" type="search" placeholder="Filter this list" aria-label="Filter this list" />
       </div>
       <div class="table-wrap">
         <DataTable
           v-if="applications.filter((r) => matches([r.name, r.id, r.developer_name])).length"
           :rows="applications.filter((r) => matches([r.name, r.id, r.developer_name]))"
-          :columns="['应用 / AppKey', '开发者', '状态', 'IP 白名单', '操作']"
+          :columns="['Application / AppKey', 'Developer', 'Status', 'IP allowlist', 'Actions']"
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
@@ -77,17 +77,17 @@ const { search, matches } = useSearch()
             <template v-if="column === 1">{{ r.developer_name || r.developer_id }}</template>
             <template v-if="column === 2"
               ><span class="pill" :class="r.enabled ? 'good' : ''">{{
-                r.enabled ? '启用' : '停用'
+                r.enabled ? 'Enabled' : 'Disabled'
               }}</span></template
             >
             <template v-if="column === 3">{{
-              r.ip_allowlist?.length ? r.ip_allowlist.join(', ') : '无限制'
+              r.ip_allowlist?.length ? r.ip_allowlist.join(', ') : 'Unrestricted'
             }}</template>
             <template v-if="column === 4"
               ><div class="table-actions">
-                <Button type="text" @click="openApplication(r)">编辑</Button
+                <Button type="text" @click="openApplication(r)">Edit</Button
                 ><Button type="text" @click="toggle(r.id, r.name, r.enabled)">{{
-                  r.enabled ? '停用' : '启用'
+                  r.enabled ? 'Disable' : 'Enable'
                 }}</Button>
               </div></template
             >
@@ -95,26 +95,26 @@ const { search, matches } = useSearch()
         </DataTable>
         <EmptyState
           v-else
-          :title="search ? '没有匹配的应用' : '尚无应用'"
-          detail="开发者登录门户后即可创建应用。"
+          :title="search ? 'No matching applications' : 'No applications yet'"
+          detail="Developers can create applications in the portal."
         />
       </div>
     </section>
     <template #dialogs>
       <Modal
         v-if="record"
-        :title="'编辑应用'"
-        submit="保存"
+        :title="'Edit application'"
+        submit="Save"
         :busy="saving"
         :error="actionError"
         @close="record = undefined"
         @submit="save"
       >
-        <label>名称<input v-model="record.name" required maxlength="120" /></label>
-        <label>说明<textarea v-model="record.description" rows="3"></textarea></label>
+        <label>Name<input v-model="record.name" required maxlength="120" /></label>
+        <label>Description<textarea v-model="record.description" rows="3"></textarea></label>
         <label
-          >IP 白名单<textarea v-model="record.ip" rows="3" placeholder="每行一个 CIDR"></textarea
-          ><small>留空时允许所有来源 IP。</small></label
+          >IP allowlist<textarea v-model="record.ip" rows="3" placeholder="One CIDR range per line"></textarea
+          ><small>Leave blank to allow requests from any IP address.</small></label
         > </Modal
       ><EnableDialog
         v-if="pendingStatus"

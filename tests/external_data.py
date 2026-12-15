@@ -26,7 +26,7 @@ def verify(state: Path):
     anonymous = acceptance.Browser()
     admin = acceptance.Browser()
     developer = acceptance.Browser()
-    assert not anonymous.json(acceptance.console, "/auth/bootstrap")["available"]
+    anonymous.json(acceptance.console, "/auth/bootstrap", status=404)
     assert admin.login(acceptance.console, acceptance.admin_email)["role"] == "admin"
     assert developer.login(acceptance.portal, acceptance.developer_email)["role"] == "developer"
     versions = admin.json(acceptance.console, "/manage/admin/versions")

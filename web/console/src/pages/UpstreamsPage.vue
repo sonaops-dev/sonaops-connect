@@ -39,7 +39,7 @@ function save() {
     await admin.send('upstreams', 'POST', entry)
     record.value = undefined
     void refresh()
-  }, '操作已完成')
+  }, 'Changes saved')
 }
 
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
@@ -56,17 +56,17 @@ const { search, matches } = useSearch()
     :reload="refresh"
   >
     <template #actions>
-      <Button type="primary" @click="open">注册上游</Button>
+      <Button type="primary" @click="open">Register upstream</Button>
     </template>
     <section class="panel">
       <div class="toolbar">
-        <input v-model="search" type="search" placeholder="搜索当前列表" aria-label="搜索当前列表" />
+        <input v-model="search" type="search" placeholder="Filter this list" aria-label="Filter this list" />
       </div>
       <div class="table-wrap">
         <DataTable
           v-if="upstreams.filter((r) => matches([r.name, r.target])).length"
           :rows="upstreams.filter((r) => matches([r.name, r.target]))"
-          :columns="['上游名称', '部署目标', '状态', '操作']"
+          :columns="['Upstream name', 'Deployment target', 'Status', 'Actions']"
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
@@ -77,39 +77,39 @@ const { search, matches } = useSearch()
             >
             <template v-if="column === 2"
               ><span class="pill" :class="r.enabled ? 'good' : ''">{{
-                r.enabled ? '启用' : '停用'
+                r.enabled ? 'Enabled' : 'Disabled'
               }}</span></template
             >
             <template v-if="column === 3"
               ><Button type="text" @click="toggle(r.id, r.name, r.enabled)">{{
-                r.enabled ? '停用' : '启用'
+                r.enabled ? 'Disable' : 'Enable'
               }}</Button></template
             >
           </template>
         </DataTable>
         <EmptyState
           v-else
-          :title="search ? '没有匹配的上游' : '尚未注册上游'"
-          :detail="targets.length ? '从已允许的部署目标中选择一个上游。' : '请先在部署配置中添加上游目标。'"
+          :title="search ? 'No matching upstreams' : 'No upstreams registered'"
+          :detail="targets.length ? 'Select an upstream from the approved deployment targets.' : 'Add an upstream target to the deployment configuration first.'"
         />
       </div>
     </section>
     <template #dialogs>
       <Modal
         v-if="record"
-        :title="'注册上游'"
-        submit="注册"
+        :title="'Register upstream'"
+        submit="Register"
         :busy="saving"
         :error="actionError"
         @close="record = undefined"
         @submit="save"
       >
-        <label>上游名称<input v-model="record.name" required maxlength="120" /></label>
+        <label>Upstream name<input v-model="record.name" required maxlength="120" /></label>
         <label
-          >部署目标<select v-model="record.target" required>
-            <option value="" disabled>选择目标</option>
+          >Deployment target<select v-model="record.target" required>
+            <option value="" disabled>Select target</option>
             <option v-for="target in targets" :key="target">{{ target }}</option></select
-          ><small v-if="!targets.length">部署配置尚未注册可选上游。</small></label
+          ><small v-if="!targets.length">No upstream targets are defined in the deployment.</small></label
         > </Modal
       ><EnableDialog
         v-if="pendingStatus"

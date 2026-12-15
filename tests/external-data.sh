@@ -21,7 +21,8 @@ cleanup() {
   if [ -f "$test_dir/fixture-network.yaml" ]; then
     if [ "$status" -ne 0 ]; then
       app ps -a >&2 || true
-      app logs --tail=24 migrate auth server gateway edge >&2 || true
+      app logs --tail=24 migrate server gateway edge >&2 || true
+      app logs --tail=24 auth | sed '/Initial password/d' >&2 || true
       fixtures ps -a >&2 || true
     fi
     app down --remove-orphans >/dev/null 2>&1 || true
@@ -93,7 +94,7 @@ model = json.load(sys.stdin)
 assert set(model["services"]) == {"migrate", "auth", "server", "gateway", "edge"}
 assert not model.get("volumes")
 assert set(model["secrets"]) == {
-    "bootstrap_token", "external_db_migrate", "external_db_auth", "external_db_server",
+    "external_db_migrate", "external_db_auth", "external_db_server",
     "external_db_gateway", "external_redis", "upstream_targets"
 }
 for service in ["migrate", "auth", "server", "gateway"]:
@@ -106,7 +107,7 @@ app up -d --build --wait
 migration_count=$(fixtures exec -T postgres psql -X -U sona_admin -d sonaops -Atc \
   'SELECT count(*) FROM public.goose_db_version WHERE version_id>0 AND is_applied')
 test "$migration_count" -ge 1
-python3 tests/external_data.py "$test_dir/app.env" "$project"
+app logs --no-color --no-log-prefix auth | python3 tests/external_data.py "$test_dir/app.env" "$project"
 
 app down --remove-orphans
 fixtures restart postgres redis

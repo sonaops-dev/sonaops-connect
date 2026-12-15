@@ -45,7 +45,7 @@ function save() {
     await admin.send('permissions', 'POST', payload)
     record.value = undefined
     void refresh()
-  }, '操作已完成')
+  }, 'Changes saved')
 }
 
 const { search, matches } = useSearch()
@@ -60,11 +60,11 @@ const { search, matches } = useSearch()
     :reload="refresh"
   >
     <template #actions>
-      <Button type="primary" @click="openPermission('granted')">直接授权</Button>
+      <Button type="primary" @click="openPermission('granted')">Grant access</Button>
     </template>
     <section class="panel">
       <div class="toolbar">
-        <input v-model="search" type="search" placeholder="搜索当前列表" aria-label="搜索当前列表" />
+        <input v-model="search" type="search" placeholder="Filter this list" aria-label="Filter this list" />
       </div>
       <div class="table-wrap">
         <DataTable
@@ -78,7 +78,7 @@ const { search, matches } = useSearch()
               matches([r.application_name, r.api_name, permissionLabels[r.state], r.note]),
             )
           "
-          :columns="['应用', 'API', '状态', '更新时间 / 备注', '操作']"
+          :columns="['Application', 'API', 'Status', 'Updated / Notes', 'Actions']"
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0">{{ r.application_name || r.application_id }}</template>
@@ -96,19 +96,19 @@ const { search, matches } = useSearch()
             <template v-if="column === 4"
               ><div class="table-actions">
                 <Button v-if="r.state !== 'granted'" type="text" @click="openPermission('granted', r)"
-                  >授权</Button
+                  >Grant</Button
                 ><Button
                   v-if="r.state === 'pending'"
                   type="text"
                   status="danger"
                   @click="openPermission('rejected', r)"
-                  >拒绝</Button
+                  >Reject</Button
                 ><Button
                   v-if="r.state === 'granted'"
                   type="text"
                   status="danger"
                   @click="openPermission('revoked', r)"
-                  >撤销</Button
+                  >Revoke</Button
                 >
               </div></template
             >
@@ -116,8 +116,8 @@ const { search, matches } = useSearch()
         </DataTable>
         <EmptyState
           v-else
-          :title="search ? '没有匹配的授权记录' : '尚无应用授权记录'"
-          detail="开发者可在门户申请，管理员也可直接授权。"
+          :title="search ? 'No matching permissions' : 'No application permissions yet'"
+          detail="Developers can request access in the portal. Administrators can grant it directly."
         />
       </div>
     </section>
@@ -126,12 +126,12 @@ const { search, matches } = useSearch()
         v-if="record"
         :title="
           record.state === 'granted'
-            ? '授予 API 权限'
+            ? 'Grant API access'
             : record.state === 'rejected'
-              ? '拒绝申请'
-              : '撤销 API 权限'
+              ? 'Reject request'
+              : 'Revoke API access'
         "
-        submit="确认"
+        submit="Confirm"
         :busy="saving"
         :error="actionError"
         @close="record = undefined"
@@ -139,8 +139,8 @@ const { search, matches } = useSearch()
       >
         <template v-if="!record.subject">
           <label
-            >应用<select v-model="record.application_id" required>
-              <option value="" disabled>选择应用</option>
+            >Application<select v-model="record.application_id" required>
+              <option value="" disabled>Select application</option>
               <option v-for="r in applications.filter((r) => r.enabled)" :key="r.id" :value="r.id">
                 {{ r.name }}
               </option>
@@ -148,7 +148,7 @@ const { search, matches } = useSearch()
           >
           <label
             >API<select v-model="record.api_id" required>
-              <option value="" disabled>选择 API</option>
+              <option value="" disabled>Select API</option>
               <option v-for="r in apis.filter((r) => r.enabled)" :key="r.id" :value="r.id">
                 {{ r.name }}
               </option>
@@ -156,7 +156,7 @@ const { search, matches } = useSearch()
           >
         </template>
         <p v-else>{{ record.subject }}</p>
-        <label>审批备注<textarea v-model="record.note" rows="3" maxlength="500"></textarea></label>
+        <label>Decision notes<textarea v-model="record.note" rows="3" maxlength="500"></textarea></label>
       </Modal>
     </template>
   </PageView>

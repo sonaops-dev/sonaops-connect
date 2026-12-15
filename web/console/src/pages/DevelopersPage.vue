@@ -38,7 +38,7 @@ function save() {
     reinvite.value = undefined
     secret.value = invite.invite_token
     void refresh()
-  }, '操作已完成')
+  }, 'Changes saved')
 }
 
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
@@ -55,35 +55,35 @@ const { search, matches } = useSearch()
     :reload="refresh"
   >
     <template #actions>
-      <Button type="primary" @click="openDeveloper">邀请开发者</Button>
+      <Button type="primary" @click="openDeveloper">Invite developer</Button>
     </template>
     <section class="panel">
       <div class="toolbar">
-        <input v-model="search" type="search" placeholder="搜索当前列表" aria-label="搜索当前列表" />
+        <input v-model="search" type="search" placeholder="Filter this list" aria-label="Filter this list" />
       </div>
       <div class="table-wrap">
         <DataTable
           v-if="developers.filter((r) => matches([r.name, r.email])).length"
           :rows="developers.filter((r) => matches([r.name, r.email]))"
-          :columns="['名称 / 邮箱', '类型', '状态', '操作']"
+          :columns="['Name / Email', 'Type', 'Status', 'Actions']"
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
               ><strong>{{ r.name }}</strong
               ><small>{{ r.email }}</small></template
             >
-            <template v-if="column === 1">{{ r.kind === 'organization' ? '组织' : '个人' }}</template>
+            <template v-if="column === 1">{{ r.kind === 'organization' ? 'Organization' : 'Individual' }}</template>
             <template v-if="column === 2"
               ><span class="pill" :class="r.enabled ? 'good' : ''">{{
-                r.enabled ? '启用' : '停用'
+                r.enabled ? 'Enabled' : 'Disabled'
               }}</span></template
             >
             <template v-if="column === 3"
               ><div class="table-actions">
                 <Button v-if="r.invite_pending && r.enabled" type="text" @click="openInvite(r)"
-                  >重新邀请</Button
+                  >Invite again</Button
                 ><Button type="text" @click="toggle(r.id, r.name, r.enabled)">{{
-                  r.enabled ? '停用' : '启用'
+                  r.enabled ? 'Disable' : 'Enable'
                 }}</Button>
               </div></template
             >
@@ -91,45 +91,45 @@ const { search, matches } = useSearch()
         </DataTable>
         <EmptyState
           v-else
-          :title="search ? '没有匹配的开发者' : '尚无开发者'"
-          detail="邀请个人或组织在开发者门户注册。"
+          :title="search ? 'No matching developers' : 'No developers yet'"
+          detail="Invite individuals or organizations to the Developer Portal."
         />
       </div>
     </section>
     <template #dialogs>
       <Modal
         v-if="record"
-        :title="'邀请开发者'"
-        submit="生成邀请"
+        :title="'Invite developer'"
+        submit="Generate invitation"
         :busy="saving"
         :error="actionError"
         @close="record = undefined"
         @submit="save"
       >
-        <label>名称<input v-model="record.name" required maxlength="120" /></label>
-        <label>邮箱<input v-model="record.email" required type="email" /></label>
+        <label>Name<input v-model="record.name" required maxlength="120" /></label>
+        <label>Email<input v-model="record.email" required type="email" /></label>
         <label
-          >类型<select v-model="record.kind">
-            <option value="individual">个人</option>
-            <option value="organization">组织</option>
+          >Type<select v-model="record.kind">
+            <option value="individual">Individual</option>
+            <option value="organization">Organization</option>
           </select></label
         > </Modal
       ><Modal
         v-if="reinvite"
-        :title="'重新签发邀请'"
-        submit="生成邀请"
+        :title="'Reissue invitation'"
+        submit="Generate invitation"
         :busy="saving"
         :error="actionError"
         @close="reinvite = undefined"
         @submit="save"
       >
         <p>
-          为 <strong>{{ reinvite.email }}</strong> 生成新令牌。接受邀请后，开发者将使用原账号登录。
+          Generate a new invitation token for <strong>{{ reinvite.email }}</strong>. They can redeem it and sign in to their account.
         </p>
       </Modal>
-      <Modal v-if="secret" title="开发者邀请令牌" :busy="false" @close="secret = ''">
+      <Modal v-if="secret" title="Developer invitation token" :busy="false" @close="secret = ''">
         <div class="secret-values">
-          <p>仅在本次显示。通过可信渠道交给对应开发者，在门户选择「我有邀请令牌」完成注册。</p>
+          <p>Shown only once. Share the token securely. The developer can redeem it from the portal.</p>
           <code class="code-block">{{ secret }}</code>
         </div> </Modal
       ><EnableDialog

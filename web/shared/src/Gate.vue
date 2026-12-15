@@ -4,19 +4,17 @@ import { Button } from '@arco-design/web-vue'
 import { computed, ref } from 'vue'
 import { message, request } from './api'
 
-const props = defineProps<{ mode: 'console' | 'portal'; bootstrap: boolean; error: string }>()
+const props = defineProps<{ mode: 'console' | 'portal'; error: string }>()
 const inPortal = computed(() => props.mode === 'portal')
-const form = ref(inPortal.value && new URLSearchParams(location.hash.slice(1)).has('invite') ? 'invite' : '')
-const token = ref(
-  form.value === 'invite' ? new URLSearchParams(location.hash.slice(1)).get('invite') || '' : '',
-)
+const inviteParams = new URLSearchParams(location.hash.slice(1))
+const showInvite = ref(inPortal.value && inviteParams.has('invite'))
+const token = ref(showInvite.value ? inviteParams.get('invite') || '' : '')
 if (token.value) history.replaceState(null, '', location.pathname)
-const email = ref('')
 const password = ref('')
 const busy = ref(false)
 const error = ref('')
 function closeForm() {
-  form.value = ''
+  showInvite.value = false
   token.value = ''
   password.value = ''
   error.value = ''
@@ -25,15 +23,7 @@ async function register() {
   busy.value = true
   error.value = ''
   try {
-    if (form.value === 'invite') {
-      await request('/auth/invite', 'POST', { token: token.value, password: password.value })
-    } else {
-      await request('/auth/bootstrap', 'POST', {
-        token: token.value,
-        email: email.value,
-        password: password.value,
-      })
-    }
+    await request('/auth/invite', 'POST', { token: token.value, password: password.value })
     token.value = ''
     password.value = ''
     location.assign('/auth/login')
@@ -51,33 +41,29 @@ async function register() {
       <div class="landing-brand">
         <span class="logomark"><Blocks :size="20" /></span
         ><span><strong>Sonaops</strong><small>OPEN API</small></span
-        ><span class="role-label">{{ inPortal ? '开发者门户' : '运营后台' }}</span>
+        ><span class="role-label">{{ inPortal ? 'Developer Portal' : 'Admin Console' }}</span>
       </div>
-      <a class="login-link" href="/auth/login">登录 <ArrowRight :size="16" /></a>
+      <a class="login-link" href="/auth/login">Sign in <ArrowRight :size="16" /></a>
     </header>
     <main class="landing-main">
       <div class="landing-copy">
-        <p class="landing-label"><span></span>{{ inPortal ? '开发者工作台' : '平台运营工作台' }}</p>
-        <h1>{{ inPortal ? '从一个请求，开始连接。' : '在一个工作台运营开放平台。' }}</h1>
+        <p class="landing-label"><span></span>{{ inPortal ? 'Developer workspace' : 'Platform operations' }}</p>
+        <h1>{{ inPortal ? 'Make your first API request' : 'Manage your API platform' }}</h1>
         <p class="landing-description">
           {{
             inPortal
-              ? '查阅接口文档，创建应用并申请授权，在门户验证你的第一条调用。'
-              : '集中管理 API、上游和应用权限。配置变更通过版本发布，可按需回滚。'
+              ? 'Browse API documentation, create an application, and request access to test your first call.'
+              : 'Manage APIs, upstreams, and application permissions. Publish configuration changes and roll them back as needed.'
           }}
         </p>
         <p v-if="error || props.error" role="alert" class="error-notice">{{ error || props.error }}</p>
-        <form v-if="form" class="access-form" @submit.prevent="register">
-          <h2>{{ form === 'invite' ? '接受邀请' : '创建首个管理员' }}</h2>
+        <form v-if="showInvite" class="access-form" @submit.prevent="register">
+          <h2>Accept invitation</h2>
           <label
-            >{{ form === 'invite' ? '邀请令牌' : '初始化令牌'
-            }}<input v-model="token" type="password" autocomplete="off" required
-          /></label>
-          <label v-if="form === 'bootstrap'"
-            >管理员邮箱<input v-model="email" type="email" autocomplete="username" required
+            >Invitation token<input v-model="token" type="password" autocomplete="off" required
           /></label>
           <label
-            >密码<input
+            >Password<input
               v-model="password"
               type="password"
               autocomplete="new-password"
@@ -86,52 +72,50 @@ async function register() {
               maxlength="72"
           /></label>
           <div class="action-row">
-            <Button type="primary" html-type="submit" :loading="busy">{{
-              form === 'invite' ? '激活账号' : '创建管理员'
-            }}</Button
+            <Button type="primary" html-type="submit" :loading="busy">Activate account</Button
             ><Button
               type="text"
               @click="closeForm"
-              >返回</Button
+              >Back</Button
             >
           </div>
         </form>
         <div v-else class="landing-actions">
           <a class="primary-link" href="/auth/login"
-            >{{ inPortal ? '登录开发者门户' : '登录运营后台' }} <ArrowRight :size="17"
+            >{{ inPortal ? 'Sign in to Developer Portal' : 'Sign in to Admin Console' }} <ArrowRight :size="17"
           /></a>
           <button
-            v-if="inPortal || bootstrap"
+            v-if="inPortal"
             class="link-button"
-            @click="form = inPortal ? 'invite' : 'bootstrap'"
+            @click="showInvite = true"
           >
-            {{ inPortal ? '我有邀请令牌' : '创建首个管理员' }}
+            I have an invitation
           </button>
         </div>
       </div>
-      <div class="landing-flow" aria-label="开放平台接入流程">
-        <div class="flow-top"><span>接入流程</span><Cable :size="17" /></div>
+      <div class="landing-flow" aria-label="API onboarding workflow">
+        <div class="flow-top"><span>How it works</span><Cable :size="17" /></div>
         <div class="flow-step">
           <span><Braces :size="20" /></span>
           <div>
-            <strong>{{ inPortal ? '创建应用' : '配置接口' }}</strong
-            ><small>{{ inPortal ? '获取 AppKey 和 AppSecret' : '注册上游并定义请求与响应' }}</small>
+            <strong>{{ inPortal ? 'Create application' : 'Configure APIs' }}</strong
+            ><small>{{ inPortal ? 'Get an AppKey and AppSecret' : 'Register upstreams and define requests and responses' }}</small>
           </div>
         </div>
         <ArrowDown class="flow-arrow" :size="16" />
         <div class="flow-step">
           <span><KeyRound :size="20" /></span>
           <div>
-            <strong>{{ inPortal ? '申请授权' : '发布 API 版本' }}</strong
-            ><small>{{ inPortal ? '选择所需 API 等待审批' : '发布后由网关加载配置' }}</small>
+            <strong>{{ inPortal ? 'Request access' : 'Publish a release' }}</strong
+            ><small>{{ inPortal ? 'Choose the APIs you need and submit a request' : 'The gateway loads your published configuration' }}</small>
           </div>
         </div>
         <ArrowDown class="flow-arrow" :size="16" />
         <div class="flow-step">
           <span><ShieldCheck :size="20" /></span>
           <div>
-            <strong>{{ inPortal ? '发起调用' : '授予应用权限' }}</strong
-            ><small>{{ inPortal ? '使用短期令牌调试请求' : '审批申请或向应用直接授权' }}</small>
+            <strong>{{ inPortal ? 'Make an API call' : 'Grant application access' }}</strong
+            ><small>{{ inPortal ? 'Test requests with a short-lived token' : 'Approve access requests or grant access directly' }}</small>
           </div>
         </div>
       </div>

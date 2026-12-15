@@ -39,16 +39,16 @@ function permissionSaved() {
     :reload="refresh"
   >
     <template #actions>
-      <Button type="primary" @click="applying = true">申请权限</Button>
+      <Button type="primary" @click="applying = true">Request access</Button>
     </template>
     <section class="panel">
       <EmptyState
         v-if="!permissions.length"
-        title="暂无 API 授权记录"
-        detail="先创建应用，再为应用选择需要的 API 权限。"
+        title="No API permissions yet"
+        detail="Create an application and request access to the APIs it needs."
       />
       <div v-else class="table-wrap">
-        <DataTable :rows="permissions" :columns="['应用', 'API', '状态', '更新时间 / 备注']">
+        <DataTable :rows="permissions" :columns="['Application', 'API', 'Status', 'Updated / Notes']">
           <template #default="{ row, column }">
             <template v-if="column === 0">{{ row.application_name || row.application_id }}</template>
             <template v-if="column === 1">{{ row.api_name || row.api_id }}</template>

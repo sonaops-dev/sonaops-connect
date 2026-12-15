@@ -28,11 +28,11 @@ func (s *service) importAPIs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !platform.IsUUID(in.GroupID) || !platform.IsUUID(in.UpstreamID) {
-		platform.Problem(w, 400, "分组或上游无效")
+		platform.Problem(w, 400, "Invalid group or upstream")
 		return
 	}
 	if len(in.Document) > 512<<10 {
-		platform.Problem(w, 400, "OpenAPI 文件大小不得超过 512 KB")
+		platform.Problem(w, 400, "OpenAPI file must be 512 KB or smaller")
 		return
 	}
 	routes, err := convertOpenAPI(in)
@@ -62,7 +62,7 @@ func convertOpenAPI(in importInput) ([]contract.Route, error) {
 	loader.IsExternalRefsAllowed = false
 	doc, err := loader.LoadFromData([]byte(in.Document))
 	if err != nil || doc.Paths == nil || !strings.HasPrefix(doc.OpenAPI, "3.") {
-		return nil, errors.New("无法读取 OpenAPI 3.x 文件。请使用 JSON 或 YAML 及文档内部引用")
+		return nil, errors.New("Could not read the OpenAPI 3.x file. Use JSON or YAML with internal references.")
 	}
 	routes := make([]contract.Route, 0)
 	for _, path := range slices.Sorted(maps.Keys(doc.Paths.Map())) {
@@ -81,12 +81,12 @@ func convertOpenAPI(in importInput) ([]contract.Route, error) {
 			}
 			routes = append(routes, route)
 			if len(routes) > 100 {
-				return nil, errors.New("一次最多导入 100 个操作，请按分组拆分文件")
+				return nil, errors.New("Import up to 100 operations at a time. Split the file by API group.")
 			}
 		}
 	}
 	if len(routes) == 0 {
-		return nil, errors.New("未找到可导入的 GET、POST、PUT、PATCH 或 DELETE 操作")
+		return nil, errors.New("No GET, POST, PUT, PATCH, or DELETE operations to import")
 	}
 	return routes, nil
 }
@@ -221,7 +221,7 @@ func (s *service) openAPI(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(filtered) == 0 {
-			platform.Problem(w, 404, "接口不存在")
+			platform.Problem(w, 404, "API not found")
 			return
 		}
 		routes = filtered
@@ -327,8 +327,8 @@ func publicOperation(route contract.Route) jsonObject {
 		schemaProperty(data, f.To, fieldSchema(""), false)
 	}
 	responses := jsonObject{
-		"2XX":     jsonObject{"description": "调用成功", "content": jsonContent(envelopeSchema(data))},
-		"default": jsonObject{"description": "调用失败", "content": jsonContent(envelopeSchema(jsonObject{"type": "null"}))},
+		"2XX":     jsonObject{"description": "Successful response", "content": jsonContent(envelopeSchema(data))},
+		"default": jsonObject{"description": "Error response", "content": jsonContent(envelopeSchema(jsonObject{"type": "null"}))},
 	}
 	for _, e := range route.Errors {
 		status := strconv.Itoa(e.Status)

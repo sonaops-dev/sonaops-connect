@@ -42,7 +42,7 @@ func (s *service) createDeveloper(w http.ResponseWriter, r *http.Request) {
 	address, err := mail.ParseAddress(email)
 	if !valid || err != nil || address.Address != email || len(email) > 254 ||
 		(in.Kind != "individual" && in.Kind != "organization") {
-		platform.Problem(w, 400, "开发者名称、邮箱或类型无效")
+		platform.Problem(w, 400, "Invalid developer name, email, or type")
 		return
 	}
 	token := platform.Secret()
@@ -81,7 +81,7 @@ func (s *service) enable(w http.ResponseWriter, r *http.Request, query, subject 
 		return
 	}
 	if in.Enabled == nil {
-		platform.Problem(w, 400, "请选择启用状态")
+		platform.Problem(w, 400, "Select an account status")
 		return
 	}
 	if s.change(w, r, func(tx pgx.Tx) error {
@@ -149,7 +149,7 @@ func (s *service) saveGroup(w http.ResponseWriter, r *http.Request, create bool)
 	}
 	name, valid := trimmed(in.Name, 120)
 	if !valid || len(in.Description) > 4000 {
-		platform.Problem(w, 400, "分组名称或说明无效")
+		platform.Problem(w, 400, "Invalid group name or description")
 		return
 	}
 	out.Name, out.Description = name, strings.TrimSpace(in.Description)
@@ -197,7 +197,7 @@ func (s *service) createUpstream(w http.ResponseWriter, r *http.Request) {
 	}
 	name, valid := trimmed(in.Name, 120)
 	if !valid || !s.targets[in.Target] {
-		platform.Problem(w, 400, "请输入名称并选择已由部署登记的上游")
+		platform.Problem(w, 400, "Enter a name and select an upstream defined in the deployment")
 		return
 	}
 	out := upstream{Name: name, Target: in.Target, Enabled: true}
@@ -299,7 +299,7 @@ func (s *service) saveApplication(w http.ResponseWriter, r *http.Request, create
 		return
 	}
 	if !applicationForm(&in, create, a.Role == "developer") {
-		platform.Problem(w, 400, "应用名称、说明、权限或 IP 网段无效，网段请使用 CIDR 格式")
+		platform.Problem(w, 400, "Invalid application name, description, permissions, or IP ranges. Use CIDR notation for IP ranges.")
 		return
 	}
 	id := ""

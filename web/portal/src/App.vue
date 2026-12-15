@@ -15,27 +15,26 @@ const pages: Record<string, ReturnType<typeof defineAsyncComponent>> = {
 }
 
 const navigation = [
-  { name: 'overview', title: '概览', icon: LayoutDashboard, group: '工作台' },
-  { name: 'catalog', title: 'API 文档', icon: BookOpen, group: '接口与调试' },
-  { name: 'debug', title: '在线调试', icon: Braces, group: '接口与调试' },
-  { name: 'applications', title: '我的应用', icon: Boxes, group: '应用接入' },
-  { name: 'permissions', title: '授权记录', icon: ShieldCheck, group: '应用接入' },
-  { name: 'logs', title: '调用日志', icon: Activity, group: '应用接入' },
-  { name: 'help', title: '接入指南', icon: CircleHelp, group: '开发者工具' },
+  { name: 'overview', title: 'Overview', icon: LayoutDashboard, group: 'Workspace' },
+  { name: 'catalog', title: 'API documentation', icon: BookOpen, group: 'APIs and debugging' },
+  { name: 'debug', title: 'API debugger', icon: Braces, group: 'APIs and debugging' },
+  { name: 'applications', title: 'My Applications', icon: Boxes, group: 'Applications and access' },
+  { name: 'permissions', title: 'Access history', icon: ShieldCheck, group: 'Applications and access' },
+  { name: 'logs', title: 'Request logs', icon: Activity, group: 'Applications and access' },
+  { name: 'help', title: 'Getting started', icon: CircleHelp, group: 'Developer tools' },
 ]
 const details: Record<string, string> = {
-  overview: '查看你的应用、授权进度和调用记录。',
-  catalog: '浏览已发布接口及其请求参数和响应结构，下载 OpenAPI 文档。',
-  debug: '使用短期应用令牌调用已发布的 API，查看真实网关响应。',
-  applications: '创建应用，管理应用凭证和调用 IP。',
-  permissions: '按应用查看接口授权和审批结果。',
-  logs: '查询你名下应用的脱敏请求日志。',
-  help: '使用 OAuth 2.0 Client Credentials 获取令牌并调用接口。',
+  overview: 'View your applications, access requests, and recent calls.',
+  catalog: 'Browse published APIs, explore their requests and responses, and download OpenAPI documents.',
+  debug: 'Call published APIs through the gateway with a short-lived application token.',
+  applications: 'Create applications and manage their credentials and IP allowlists.',
+  permissions: 'View API permissions and request decisions by application.',
+  logs: 'Search redacted request logs for your applications.',
+  help: 'Use OAuth 2.0 Client Credentials to obtain a token and call APIs.',
 }
 
-const { page, session, loading, bootstrap, error, setPage, logout } = useWorkspace(
+const { page, session, loading, error, setPage, logout } = useWorkspace(
   navigation.map((item) => item.name),
-  'portal',
 )
 const heading = computed(() => ({
   title: navigation.find((item) => item.name === page.value)?.title ?? '',
@@ -49,8 +48,8 @@ function openDebug(id: string) {
 </script>
 
 <template>
-  <div v-if="loading" class="loading" role="status">正在连接开发者门户…</div>
-  <Gate v-else-if="!session" mode="portal" :bootstrap="bootstrap" :error="error" />
+  <div v-if="loading" class="loading" role="status">Connecting to Developer Portal…</div>
+  <Gate v-else-if="!session" mode="portal" :error="error" />
   <AppFrame
     v-else
     mode="portal"

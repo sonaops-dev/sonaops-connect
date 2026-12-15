@@ -50,25 +50,25 @@ function revoke() {
     await request(base + '/' + entry.id, 'DELETE')
     pending.value = undefined
     await refresh()
-  }, '凭证已撤销')
+  }, 'Credential revoked')
 }
 </script>
 
 <template>
   <Modal
     v-if="pending"
-    title="撤销应用凭证"
-    submit="确认撤销"
+    title="Revoke application credential"
+    submit="Confirm revocation"
     :busy="mutationBusy"
     :error="error"
     @close="pending = undefined"
     @submit="revoke"
   >
     <p>
-      凭证 <code>{{ pending.id }}</code> 撤销后，使用它签出的现有令牌将失去访问权限。
+      Revoking credential <code>{{ pending.id }}</code> also invalidates the access tokens issued with it.
     </p>
   </Modal>
-  <Modal v-else title="应用凭证" :busy="mutationBusy" :error="error || listError" wide @close="emit('close')">
+  <Modal v-else title="Application credentials" :busy="mutationBusy" :error="error || listError" wide @close="emit('close')">
     <div class="action-row">
       <strong>{{ application.name }}</strong><Button
         type="primary"
@@ -79,22 +79,22 @@ function revoke() {
           credentials.filter((row) => !row.revoked_at).length >= 2
         "
         @click="createCredential()"
-        >生成新凭证</Button
+        >Generate credential</Button
       >
     </div>
-    <p>系统允许同时使用两套有效凭证。切换后可撤销旧凭证。</p>
+    <p>Keep up to two active credentials. Revoke the old credential after switching.</p>
     <div v-if="issued" class="secret-values">
-      <p><strong>AppSecret 仅在这里显示一次。</strong></p>
+      <p><strong>The AppSecret is shown only once.</strong></p>
       <label
         >AppKey<code class="code-block">{{ issued.app_key }}</code></label
       ><label
         >AppSecret<code class="code-block">{{ issued.app_secret }}</code></label
-      ><Button @click="issued = undefined">我已保存，移除显示</Button>
+      ><Button @click="issued = undefined">Hide saved secret</Button>
     </div>
-    <p v-if="credentialsLoading" class="loading" role="status">正在加载凭证…</p>
-    <EmptyState v-else-if="!credentials.length" title="暂无应用凭证" />
+    <p v-if="credentialsLoading" class="loading" role="status">Loading credentials…</p>
+    <EmptyState v-else-if="!credentials.length" title="No credentials yet" />
     <div v-else class="table-wrap">
-      <DataTable :rows="credentials" :columns="['凭证 ID', '创建时间', '状态', '操作']">
+      <DataTable :rows="credentials" :columns="['Credential ID', 'Created', 'Status', 'Actions']">
         <template #default="{ row, column }">
           <template v-if="column === 0"
             ><code>{{ row.id }}</code></template
@@ -102,12 +102,12 @@ function revoke() {
           <template v-if="column === 1">{{ timestamp(row.created_at) }}</template>
           <template v-if="column === 2"
             ><span class="pill" :class="row.revoked_at ? '' : 'good'">{{
-              row.revoked_at ? '已撤销' : '有效'
+              row.revoked_at ? 'Revoked' : 'Active'
             }}</span></template
           >
           <template v-if="column === 3"
             ><Button v-if="!row.revoked_at" type="text" status="danger" @click="confirmRevoke(row)"
-              >撤销</Button
+              >Revoke</Button
             ></template
           >
         </template>

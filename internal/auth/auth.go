@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -10,7 +9,6 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -34,10 +32,11 @@ type client struct {
 }
 
 type account struct {
-	ID          string
-	Email       string
-	Role        string
-	DeveloperID string
+	ID                string
+	Email             string
+	Role              string
+	DeveloperID       string
+	CredentialVersion int64
 }
 
 type service struct {
@@ -61,6 +60,13 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 		slog.Error("signing key load failed", "error", err)
 		os.Exit(1)
 	}
+	initialize, cancel := context.WithTimeout(ctx, 15*time.Second)
+	err := initializeAdmin(initialize, s.DB, s.console.Origin, os.Stdout)
+	cancel()
+	if err != nil {
+		slog.Error("admin initialization failed", "error", err)
+		os.Exit(1)
+	}
 	go s.cleanup(ctx)
 	r := platform.Router()
 	r.Get("/readyz", s.Ready)
@@ -77,8 +83,7 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 		r.Get("/login", s.start)
 		r.Get("/return", s.complete)
 		r.Post("/logout", s.logout)
-		r.Get("/bootstrap", s.bootstrapStatus)
-		r.Post("/bootstrap", s.bootstrap)
+		r.Patch("/account", s.updateAdminAccount)
 		r.Post("/invite", s.redeemInvite)
 		r.Get("/apps/{id}/credentials", s.credentials)
 		r.Post("/apps/{id}/credentials", s.rotate)
@@ -133,12 +138,12 @@ func (s *service) consumeLimit(w http.ResponseWriter, r *http.Request, category,
 	hash := hex.EncodeToString(platform.Digest(key))
 	allowed, err := platform.Allow(r.Context(), s.Redis, "sonaops:auth:"+category+":"+hash, count, window)
 	if err != nil {
-		platform.Problem(w, 503, "认证服务暂时不可用")
+		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return false
 	}
 	if !allowed {
 		w.Header().Set("Retry-After", "60")
-		platform.Problem(w, 429, "请求过于频繁，请稍后再试")
+		platform.Problem(w, 429, "Too many requests. Try again later.")
 	}
 	return allowed
 }
@@ -150,83 +155,27 @@ func validEmail(email string) bool {
 
 func passwordHash(password string) ([]byte, error) {
 	if len(password) < 14 || len(password) > 72 {
-		return nil, errors.New("密码长度须为 14 至 72 字节")
+		return nil, errors.New("Password must be 14–72 bytes")
 	}
 	return bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-}
-
-func (s *service) bootstrapStatus(w http.ResponseWriter, r *http.Request) {
-	if c, ok := s.browserClient(r); !ok || c.ID != console {
-		http.NotFound(w, r)
-		return
-	}
-	var admin bool
-	if err := s.DB.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM auth.accounts WHERE role = 'admin')").Scan(&admin); err != nil {
-		platform.Problem(w, 503, "服务暂时不可用")
-		return
-	}
-	platform.JSON(w, 200, map[string]bool{"available": !admin && len(os.Getenv("BOOTSTRAP_TOKEN")) >= 32})
-}
-
-type enrollment struct {
-	Token    string `json:"token"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
-}
-
-func (s *service) bootstrap(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.browserClient(r)
-	if !ok || c.ID != console || !platform.SameOrigin(r, c.Origin) {
-		platform.Problem(w, 403, "请求来源无效")
-		return
-	}
-	if !s.consumeLimit(w, r, "bootstrap", platform.RemoteIP(r), 8, time.Minute) {
-		return
-	}
-	var in enrollment
-	secret := os.Getenv("BOOTSTRAP_TOKEN")
-	if platform.ReadJSON(w, r, &in, 4096) != nil || len(secret) < 32 ||
-		subtle.ConstantTimeCompare(platform.Digest(in.Token), platform.Digest(secret)) != 1 {
-		platform.Problem(w, 403, "初始化令牌无效")
-		return
-	}
-	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
-	hash, err := passwordHash(in.Password)
-	if !validEmail(in.Email) || err != nil {
-		platform.Problem(w, 400, "请输入有效邮箱和 14 至 72 字节的密码")
-		return
-	}
-	tx, err := s.DB.Begin(r.Context())
-	if err != nil {
-		platform.Problem(w, 503, "服务暂时不可用")
-		return
-	}
-	defer tx.Rollback(r.Context())
-	var id string
-	err = tx.QueryRow(r.Context(), "INSERT INTO auth.accounts(email,password_hash,role) VALUES($1,$2,'admin') ON CONFLICT DO NOTHING RETURNING id::text", in.Email, string(hash)).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		platform.Problem(w, 409, "管理员已经初始化，或邮箱已占用")
-		return
-	}
-	if err != nil || authAudit(r.Context(), tx, id, "identity.bootstrap", id) != nil || tx.Commit(r.Context()) != nil {
-		platform.Problem(w, 503, "服务暂时不可用")
-		return
-	}
-	w.WriteHeader(204)
 }
 
 func (s *service) redeemInvite(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.browserClient(r)
 	if !ok || c.ID != portal || !platform.SameOrigin(r, c.Origin) {
-		platform.Problem(w, 403, "请求来源无效")
+		platform.Problem(w, 403, "Invalid request origin")
 		return
 	}
 	if !s.consumeLimit(w, r, "invite", platform.RemoteIP(r), 12, time.Minute) {
 		return
 	}
-	var in enrollment
+	var in struct {
+		Token    string `json:"token"`
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
 	if platform.ReadJSON(w, r, &in, 4096) != nil || len(in.Token) != 43 || in.Email != "" {
-		platform.Problem(w, 400, "邀请或表单无效")
+		platform.Problem(w, 400, "Invalid invitation or form")
 		return
 	}
 	hash, err := passwordHash(in.Password)
@@ -236,21 +185,21 @@ func (s *service) redeemInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	tx, err := s.DB.Begin(r.Context())
 	if err != nil {
-		platform.Problem(w, 503, "服务暂时不可用")
+		platform.Problem(w, 503, "Service temporarily unavailable")
 		return
 	}
 	defer tx.Rollback(r.Context())
 	var id, email string
 	err = tx.QueryRow(r.Context(), "UPDATE management.developers SET invite_digest=NULL,invite_expires=NULL WHERE invite_digest=$1 AND invite_expires>now() AND enabled RETURNING id::text,email", platform.Digest(in.Token)).Scan(&id, &email)
 	if errors.Is(err, pgx.ErrNoRows) {
-		platform.Problem(w, 400, "邀请无效、过期或已使用")
+		platform.Problem(w, 400, "Invalid, expired, or already used invitation")
 		return
 	}
 	if err == nil {
 		_, err = tx.Exec(r.Context(), "INSERT INTO auth.accounts(email,password_hash,role,developer_id) VALUES($1,$2,'developer',$3)", email, string(hash), id)
 	}
 	if err != nil || authAudit(r.Context(), tx, id, "identity.invite.redeemed", id) != nil || tx.Commit(r.Context()) != nil {
-		platform.Problem(w, 503, "服务暂时不可用")
+		platform.Problem(w, 503, "Service temporarily unavailable")
 		return
 	}
 	w.WriteHeader(204)

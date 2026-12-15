@@ -20,9 +20,4 @@ elif [ -f /run/secrets/redis_connection ]; then
   case "$password" in *[!0-9a-f]*|'') echo "Redis secret must be hexadecimal" >&2; exit 1;; esac
   export REDIS_URL="redis://:$password@redis:6379/0"
 fi
-if [ -f /run/secrets/bootstrap_token ]; then
-  BOOTSTRAP_TOKEN=$(cat /run/secrets/bootstrap_token)
-  export BOOTSTRAP_TOKEN
-fi
-
 exec "$@"

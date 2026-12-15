@@ -22,42 +22,42 @@ function save() {
       note: draft.value.note,
     })
     emit('saved')
-  }, '操作已完成')
+  }, 'Changes saved')
 }
 </script>
 
 <template>
   <Modal
-    title="申请 API 权限"
-    :submit="loading ? undefined : '提交申请'"
+    title="Request API access"
+    :submit="loading ? undefined : 'Submit request'"
     :busy="busy"
     :error="error || loadError"
     @close="emit('close')"
     @submit="save"
   >
-    <div v-if="loading" class="loading" role="status">正在加载应用…</div>
+    <div v-if="loading" class="loading" role="status">Loading applications…</div>
     <template v-else>
       <p v-if="api">
-        申请访问 <strong>{{ api.name }}</strong>
+        Request access to <strong>{{ api.name }}</strong>
       </p>
       <label
-        >应用<select v-model="draft.app" required aria-label="应用">
-          <option value="" disabled>选择应用</option>
+        >Application<select v-model="draft.app" required aria-label="Application">
+          <option value="" disabled>Select application</option>
           <option v-for="row in applications.filter((row) => row.enabled)" :key="row.id" :value="row.id">
             {{ row.name }}
           </option>
         </select>
         <small v-if="!applications.some((row) => row.enabled)"
-          >暂无已启用的应用。请在「我的应用」创建应用。</small
+          >No active applications. Create one from My Applications.</small
         >
       </label>
       <label v-if="!api"
         >API<select v-model="draft.api" required>
-          <option value="" disabled>选择 API</option>
+          <option value="" disabled>Select API</option>
           <option v-for="row in apis" :key="row.id" :value="row.id">{{ row.name }}</option></select
-        ><small v-if="!apis.length">目前没有已发布的 API。</small></label
+        ><small v-if="!apis.length">No APIs have been published.</small></label
       >
-      <label>使用说明<textarea v-model="draft.note" rows="3" maxlength="500"></textarea></label>
+      <label>Notes<textarea v-model="draft.note" rows="3" maxlength="500"></textarea></label>
     </template>
   </Modal>
 </template>

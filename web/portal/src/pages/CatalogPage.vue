@@ -46,20 +46,20 @@ function debug(api: APIRoute) {
   >
     <template #actions>
       <a v-if="apis.length" class="primary-link" href="/manage/portal/openapi.json" download="openapi.json"
-        >下载全部文档</a
+        >Download all documentation</a
       >
     </template>
     <section class="panel">
       <div class="toolbar">
-        <input v-model="search" type="search" aria-label="搜索 API" placeholder="搜索名称、路径或分组" />
+        <input v-model="search" type="search" aria-label="Search APIs" placeholder="Search by name, path, or group" />
       </div>
       <EmptyState
         v-if="!matching.length"
-        :title="search ? '没有匹配的 API' : '暂未发布 API'"
-        detail="API 发布后，可在这里查阅文档、申请权限或跳转调试。"
+        :title="search ? 'No matching APIs' : 'No published APIs'"
+        detail="Published APIs appear here with documentation, access requests, and debugging tools."
       />
       <div v-else class="table-wrap">
-        <DataTable :rows="matching" :columns="['接口 / 路由', '分组', '操作']">
+        <DataTable :rows="matching" :columns="['API / Route', 'Group', 'Actions']">
           <template #default="{ row, column }">
             <template v-if="column === 0"
               ><strong>{{ row.name }}</strong
@@ -71,9 +71,9 @@ function debug(api: APIRoute) {
             <template v-if="column === 1">{{ row.group || '—' }}</template>
             <template v-if="column === 2"
               ><div class="table-actions">
-                <Button type="text" @click="selectedApi = row">查看文档</Button
-                ><Button type="text" @click="openPermission(row)">申请权限</Button
-                ><Button type="text" @click="debug(row)">调试</Button>
+                <Button type="text" @click="selectedApi = row">View documentation</Button
+                ><Button type="text" @click="openPermission(row)">Request access</Button
+                ><Button type="text" @click="debug(row)">Debug</Button>
               </div></template
             >
           </template>
@@ -86,31 +86,31 @@ function debug(api: APIRoute) {
       </p>
       <p v-if="selectedApi.description">{{ selectedApi.description }}</p>
       <fieldset>
-        <legend>请求参数</legend>
+        <legend>Request parameters</legend>
         <div v-if="selectedApi.request?.length" class="table-wrap">
-          <DataTable :rows="selectedApi.request" :columns="['字段', '类型', '要求']">
+          <DataTable :rows="selectedApi.request" :columns="['Field', 'Type', 'Required']">
             <template #default="{ row: field, column }">
               <template v-if="column === 0"
                 ><code>{{ field.from }}</code></template
               >
-              <template v-if="column === 1">{{ field.type || '默认' }}</template>
-              <template v-if="column === 2">{{ field.required ? '必填' : '选填' }}</template>
+              <template v-if="column === 1">{{ field.type || 'Default' }}</template>
+              <template v-if="column === 2">{{ field.required ? 'Required' : 'Optional' }}</template>
             </template>
           </DataTable>
         </div>
-        <p v-else>未声明请求参数。</p>
+        <p v-else>No request parameters defined.</p>
       </fieldset>
       <fieldset>
-        <legend>公开响应字段</legend>
+        <legend>Public response fields</legend>
         <ul v-if="selectedApi.response?.length">
           <li v-for="field in selectedApi.response" :key="field.to">
             <code>data.{{ field.to }}</code>
           </li>
         </ul>
-        <p v-else>未声明公开业务字段。</p>
+        <p v-else>No public response fields defined.</p>
       </fieldset>
       <fieldset v-if="selectedApi.errors?.length">
-        <legend>错误码</legend>
+        <legend>Error codes</legend>
         <ul>
           <li v-for="rule in selectedApi.errors" :key="rule.code">
             <code>{{ rule.status }} {{ rule.code }}</code> · {{ rule.message }}
@@ -122,10 +122,10 @@ function debug(api: APIRoute) {
           class="primary-link"
           :href="'/manage/portal/catalog/' + selectedApi.id + '/openapi.json'"
           download="openapi.json"
-          >下载 OpenAPI</a
+          >Download OpenAPI</a
         >
-        <Button @click="openPermission(selectedApi)">申请权限</Button>
-        <Button @click="debug(selectedApi)">在线调试</Button>
+        <Button @click="openPermission(selectedApi)">Request access</Button>
+        <Button @click="debug(selectedApi)">Open debugger</Button>
       </div>
     </Modal>
 

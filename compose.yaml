@@ -83,7 +83,6 @@ services:
     secrets:
       - {source: db_auth, target: db_connection}
       - {source: redis_password, target: redis_connection}
-      - bootstrap_token
     volumes:
       - ${CONFIG_DIR:?Set CONFIG_DIR}/auth:/run/sonaops-keys:ro
     depends_on:
@@ -174,5 +173,4 @@ secrets:
   db_auth: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_auth"}
   db_gateway: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_gateway"}
   redis_password: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/redis_password"}
-  bootstrap_token: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/bootstrap_token"}
   upstream_targets: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/gateway/targets.json"}

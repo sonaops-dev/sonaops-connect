@@ -1,4 +1,6 @@
 services:
+  auth:
+    scale: 2
   fixture:
     image: python:3.14-alpine
     command: [python, /fixture.py]

@@ -35,19 +35,19 @@ const command = computed(
     :reload="refresh"
   >
     <section class="panel padded guide">
-      <h2>1. 获取应用令牌</h2>
+      <h2>1. Get an application token</h2>
       <p>
-        用 AppKey 和 AppSecret 进行 HTTP Basic 认证，表单提交
-        <code>grant_type=client_credentials</code>。服务将返回短期 <code>access_token</code>。
+        Use your AppKey and AppSecret with HTTP Basic authentication. Submit the form field
+        <code>grant_type=client_credentials</code>. The response contains a short-lived <code>access_token</code>.
       </p>
       <pre class="code-block">{{ command }}</pre>
-      <h2>2. 调用已授权 API</h2>
-      <p>为 API 请求添加下方 Header，使用实际获取的令牌。可从 API 文档进入在线调试。</p>
+      <h2>2. Call an authorized API</h2>
+      <p>Add the header below with your access token. Open the debugger from the API documentation.</p>
       <pre class="code-block">Authorization: Bearer ACCESS_TOKEN</pre>
-      <h2>3. 排查调用</h2>
-      <p>响应附带 <code>request_id</code>。请记录该值，并在调用日志中匹配响应状态与耗时。</p>
+      <h2>3. Troubleshoot requests</h2>
+      <p>Use the response’s <code>request_id</code> to find its HTTP status and duration in the request logs.</p>
       <p v-if="settings.support_email">
-        支持邮箱 <a :href="'mailto:' + settings.support_email">{{ settings.support_email }}</a>
+        Support email <a :href="'mailto:' + settings.support_email">{{ settings.support_email }}</a>
       </p>
     </section>
   </PageView>

@@ -23,17 +23,17 @@ export async function request<T>(path: string, method = 'GET', data?: unknown): 
   })
   if (!response.ok) {
     const value = await response.json().catch(() => null)
-    throw new APIError(response.status, value?.message || '请求失败（HTTP ' + response.status + '）')
+    throw new APIError(response.status, value?.message || 'Request failed (HTTP ' + response.status + ')')
   }
   return (response.status === 204 ? undefined : await response.json()) as T
 }
 
 export function message(error: unknown) {
-  return error instanceof Error ? error.message : '操作失败，请重试'
+  return error instanceof Error ? error.message : 'Request failed. Try again.'
 }
 
 export function timestamp(value?: string) {
-  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'
+  return value ? new Date(value).toLocaleString('en', { hour12: false }) : '—'
 }
 
 export interface Session {
@@ -120,8 +120,8 @@ export interface CallLog {
 }
 
 export const permissionLabels: Record<string, string> = {
-  pending: '待审批',
-  granted: '已授权',
-  rejected: '已拒绝',
-  revoked: '已撤销',
+  pending: 'Pending',
+  granted: 'Granted',
+  rejected: 'Rejected',
+  revoked: 'Revoked',
 }

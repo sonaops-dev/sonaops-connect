@@ -119,20 +119,20 @@ func (s *service) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		client, ok := s.browsers[r.Host]
 		if !ok || (r.Method != "GET" && !platform.SameOrigin(r, client.origin)) {
-			platform.Problem(w, 403, "请求来源无效")
+			platform.Problem(w, 403, "Invalid request origin")
 			return
 		}
 		name := platform.BrowserCookieName(client.origin, "sonaops_session_"+client.id)
 		cookie, err := r.Cookie(name)
 		if err != nil || len(cookie.Value) != 43 {
-			platform.Problem(w, 401, "请登录")
+			platform.Problem(w, 401, "Sign in to continue")
 			return
 		}
 		row, err := s.store.GetBrowserSession(r.Context(), store.GetBrowserSessionParams{
 			Digest: platform.Digest(cookie.Value), ClientID: client.id,
 		})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && row.Role != client.role) {
-			platform.Problem(w, 401, "会话已失效")
+			platform.Problem(w, 401, "Session expired")
 			return
 		}
 		if err != nil {
@@ -150,7 +150,7 @@ func require(role string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if actor(r.Context()).Role != role {
-				platform.Problem(w, 403, "没有访问权限")
+				platform.Problem(w, 403, "Access denied")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -162,18 +162,18 @@ func (s *service) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var pgErr *pgconn.PgError
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		platform.Problem(w, 404, "记录不存在")
+		platform.Problem(w, 404, "Record not found")
 	case errors.As(err, &pgErr) && pgErr.Code == "23505":
-		platform.Problem(w, 409, "记录已存在或路径冲突")
+		platform.Problem(w, 409, "Record already exists or route conflicts")
 	case errors.As(err, &pgErr) && pgErr.Code == "23503":
-		platform.Problem(w, 400, "关联记录不存在")
+		platform.Problem(w, 400, "Related record not found")
 	default:
 		if errors.As(err, &pgErr) {
 			slog.Warn("management request failed", "method", r.Method, "route", chi.RouteContext(r.Context()).RoutePattern(), "db_code", pgErr.Code)
 		} else {
 			slog.Warn("management request failed", "error", err)
 		}
-		platform.Problem(w, 503, "服务暂时不可用")
+		platform.Problem(w, 503, "Service temporarily unavailable")
 	}
 }
 
@@ -183,7 +183,7 @@ func decode(w http.ResponseWriter, r *http.Request, into any, limits ...int64) b
 		max = limits[0]
 	}
 	if platform.ReadJSON(w, r, into, max) != nil {
-		platform.Problem(w, 400, "JSON 表单无效")
+		platform.Problem(w, 400, "Invalid JSON form")
 		return false
 	}
 	return true
@@ -192,7 +192,7 @@ func decode(w http.ResponseWriter, r *http.Request, into any, limits ...int64) b
 func entityID(w http.ResponseWriter, r *http.Request) string {
 	id := chi.URLParam(r, "id")
 	if !platform.IsUUID(id) {
-		platform.Problem(w, 404, "记录不存在")
+		platform.Problem(w, 404, "Record not found")
 		return ""
 	}
 	return id

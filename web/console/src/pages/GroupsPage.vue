@@ -28,7 +28,7 @@ function save() {
     })
     record.value = undefined
     void refresh()
-  }, '操作已完成')
+  }, 'Changes saved')
 }
 
 const { search, matches } = useSearch()
@@ -43,45 +43,45 @@ const { search, matches } = useSearch()
     :reload="refresh"
   >
     <template #actions>
-      <Button type="primary" @click="openGroup()">新建分组</Button>
+      <Button type="primary" @click="openGroup()">New group</Button>
     </template>
     <section class="panel">
       <div class="toolbar">
-        <input v-model="search" type="search" placeholder="搜索当前列表" aria-label="搜索当前列表" />
+        <input v-model="search" type="search" placeholder="Filter this list" aria-label="Filter this list" />
       </div>
       <div class="table-wrap">
         <DataTable
           v-if="groups.filter((r) => matches([r.name, r.description])).length"
           :rows="groups.filter((r) => matches([r.name, r.description]))"
-          :columns="['分组名称', '说明', '操作']"
+          :columns="['Group name', 'Description', 'Actions']"
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
               ><strong>{{ r.name }}</strong></template
             >
             <template v-if="column === 1">{{ r.description || '—' }}</template>
-            <template v-if="column === 2"><Button type="text" @click="openGroup(r)">编辑</Button></template>
+            <template v-if="column === 2"><Button type="text" @click="openGroup(r)">Edit</Button></template>
           </template>
         </DataTable>
         <EmptyState
           v-else
-          :title="search ? '没有匹配的分组' : '尚无 API 分组'"
-          detail="创建分组后可在新建 API 时选择。"
+          :title="search ? 'No matching groups' : 'No API groups yet'"
+          detail="Create an API group before assigning APIs to it."
         />
       </div>
     </section>
     <template #dialogs>
       <Modal
         v-if="record"
-        :title="record.id ? '编辑 API 分组' : '新建 API 分组'"
-        submit="保存"
+        :title="record.id ? 'Edit API group' : 'New API group'"
+        submit="Save"
         :busy="saving"
         :error="actionError"
         @close="record = undefined"
         @submit="save"
       >
-        <label>名称<input v-model="record.name" required maxlength="120" /></label>
-        <label>说明<textarea v-model="record.description" rows="3"></textarea></label>
+        <label>Name<input v-model="record.name" required maxlength="120" /></label>
+        <label>Description<textarea v-model="record.description" rows="3"></textarea></label>
       </Modal>
     </template>
   </PageView>

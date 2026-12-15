@@ -31,27 +31,27 @@ onMounted(reload)
 <template>
   <section class="panel">
     <form class="toolbar" @submit.prevent="reload">
-      <input v-model="filter.application_id" aria-label="应用 ID" placeholder="应用 ID" />
+      <input v-model="filter.application_id" aria-label="Application ID" placeholder="Application ID" />
       <input v-model="filter.api_id" aria-label="API ID" placeholder="API ID" />
       <input
         v-model="filter.status"
         type="number"
         min="100"
         max="599"
-        aria-label="HTTP 状态码"
-        placeholder="HTTP 状态码"
+        aria-label="HTTP status"
+        placeholder="HTTP status"
       />
-      <Button html-type="submit" :loading="loading">查询</Button>
+      <Button html-type="submit" :loading="loading">Search</Button>
     </form>
     <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
-    <div v-else-if="loading" class="loading" role="status">正在查询日志…</div>
+    <div v-else-if="loading" class="loading" role="status">Loading logs…</div>
     <EmptyState
       v-else-if="!rows.length"
-      title="没有匹配的调用记录"
-      detail="请求完成后可在这里用 request_id 追踪结果。"
+      title="No matching request logs"
+      detail="Search by request ID to find a completed request."
     />
     <div v-else class="table-wrap">
-      <DataTable :rows="rows" :columns="['时间', 'Request ID', '应用 / API', '请求', '处理结果', '耗时']">
+      <DataTable :rows="rows" :columns="['Time', 'Request ID', 'Application / API', 'Request', 'Result', 'Duration']">
         <template #default="{ row, column }">
           <template v-if="column === 0">{{ timestamp(row.occurred_at) }}</template>
           <template v-if="column === 1"

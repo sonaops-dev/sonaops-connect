@@ -134,6 +134,11 @@ type identityClaims struct {
 	jwt.RegisteredClaims
 }
 
+type userinfoClaims struct {
+	CredentialVersion int64 `json:"credential_version"`
+	jwt.RegisteredClaims
+}
+
 func (s *service) oidcToken(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.clientByID(r.PostForm.Get("client_id"))
 	if !ok || r.Header.Get("Authorization") != "" {
@@ -154,7 +159,9 @@ func (s *service) oidcToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, idErr := s.keys.sign(identityClaims{Email: a.Email, Nonce: nonce, RegisteredClaims: s.registered(a.ID, c.ID)}, "JWT")
-	access, accessErr := s.keys.sign(s.registered(a.ID, "sonaops-userinfo"), "userinfo+jwt")
+	access, accessErr := s.keys.sign(userinfoClaims{
+		CredentialVersion: a.CredentialVersion, RegisteredClaims: s.registered(a.ID, "sonaops-userinfo"),
+	}, "userinfo+jwt")
 	if idErr != nil || accessErr != nil {
 		oauthError(w, 503, "temporarily_unavailable")
 		return
@@ -164,7 +171,7 @@ func (s *service) oidcToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *service) userinfo(w http.ResponseWriter, r *http.Request) {
-	var claims jwt.RegisteredClaims
+	var claims userinfoClaims
 	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || len(token) > 4096 || s.keys.verify(token, s.issuer, "sonaops-userinfo", "userinfo+jwt", &claims) != nil {
 		w.Header().Set("WWW-Authenticate", "Bearer error=\"invalid_token\"")
@@ -173,7 +180,8 @@ func (s *service) userinfo(w http.ResponseWriter, r *http.Request) {
 	}
 	var email string
 	err := s.DB.QueryRow(r.Context(), `SELECT a.email FROM auth.accounts a LEFT JOIN management.developers d ON d.id=a.developer_id
-WHERE a.id=$1 AND (a.role='admin' OR d.enabled)`, claims.Subject).Scan(&email)
+WHERE a.id=$1 AND a.credential_version=$2 AND NOT a.must_change_password AND (a.role='admin' OR d.enabled)`,
+		claims.Subject, claims.CredentialVersion).Scan(&email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		w.Header().Set("WWW-Authenticate", "Bearer error=\"invalid_token\"")
 		platform.JSON(w, 401, map[string]string{"error": "invalid_token"})
@@ -217,18 +225,18 @@ func (s *service) accessCredential(w http.ResponseWriter, r *http.Request) (acco
 	}
 	id := chi.URLParam(r, "id")
 	if !platform.IsUUID(id) {
-		platform.Problem(w, 404, "应用不存在")
+		platform.Problem(w, 404, "Application not found")
 		return a, "", false
 	}
 	var allowed bool
 	err := s.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM management.applications
 WHERE id=$1 AND ($2='admin' OR developer_id::text=$3))`, id, a.Role, a.DeveloperID).Scan(&allowed)
 	if err != nil {
-		platform.Problem(w, 503, "认证服务暂时不可用")
+		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return a, "", false
 	}
 	if !allowed {
-		platform.Problem(w, 404, "应用不存在")
+		platform.Problem(w, 404, "Application not found")
 	}
 	return a, id, allowed
 }
@@ -246,12 +254,12 @@ func (s *service) credentials(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := s.DB.Query(r.Context(), "SELECT id::text,created_at,revoked_at FROM auth.credentials WHERE application_id=$1 ORDER BY created_at DESC LIMIT 50", id)
 	if err != nil {
-		platform.Problem(w, 503, "认证服务暂时不可用")
+		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return
 	}
 	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[credentialInfo])
 	if err != nil {
-		platform.Problem(w, 503, "认证服务暂时不可用")
+		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return
 	}
 	if items == nil {
@@ -267,7 +275,7 @@ func (s *service) rotate(w http.ResponseWriter, r *http.Request) {
 	}
 	tx, err := s.DB.Begin(r.Context())
 	if err != nil {
-		platform.Problem(w, 503, "认证服务暂时不可用")
+		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return
 	}
 	defer tx.Rollback(r.Context())
@@ -278,7 +286,7 @@ func (s *service) rotate(w http.ResponseWriter, r *http.Request) {
 		var count int
 		err = tx.QueryRow(r.Context(), "SELECT count(*) FROM auth.credentials WHERE application_id=$1 AND revoked_at IS NULL", id).Scan(&count)
 		if err == nil && count >= 2 {
-			platform.Problem(w, 409, "最多保留两套有效凭证，请先停用旧凭证")
+			platform.Problem(w, 409, "Up to two credentials can be active. Revoke an existing credential first.")
 			return
 		}
 	}
@@ -287,7 +295,7 @@ func (s *service) rotate(w http.ResponseWriter, r *http.Request) {
 			id, platform.Digest(secret)).Scan(&credential)
 	}
 	if err != nil || authAudit(r.Context(), tx, a.ID, "credential.created", credential) != nil || tx.Commit(r.Context()) != nil {
-		platform.Problem(w, 503, "认证服务暂时不可用")
+		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return
 	}
 	platform.JSON(w, 201, map[string]string{"app_key": id, "app_secret": secret, "credential_id": credential})
@@ -300,22 +308,22 @@ func (s *service) revokeCredential(w http.ResponseWriter, r *http.Request) {
 	}
 	credential := chi.URLParam(r, "credential")
 	if !platform.IsUUID(credential) {
-		platform.Problem(w, 404, "凭证不存在")
+		platform.Problem(w, 404, "Credential not found")
 		return
 	}
 	tx, err := s.DB.Begin(r.Context())
 	if err != nil {
-		platform.Problem(w, 503, "认证服务暂时不可用")
+		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return
 	}
 	defer tx.Rollback(r.Context())
 	tag, err := tx.Exec(r.Context(), "UPDATE auth.credentials SET revoked_at=now() WHERE id=$1 AND application_id=$2 AND revoked_at IS NULL", credential, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		platform.Problem(w, 404, "有效凭证不存在")
+		platform.Problem(w, 404, "Active credential not found")
 		return
 	}
 	if err != nil || authAudit(r.Context(), tx, a.ID, "credential.revoked", credential) != nil || tx.Commit(r.Context()) != nil {
-		platform.Problem(w, 503, "认证服务暂时不可用")
+		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return
 	}
 	w.WriteHeader(204)

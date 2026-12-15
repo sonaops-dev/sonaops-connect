@@ -15,7 +15,7 @@ fi
 chmod 0700 "$directory"
 mkdir "$directory/secrets" "$directory/auth" "$directory/gateway"
 chmod 0755 "$directory/auth"
-for name in db_admin db_migrate db_server db_auth db_gateway redis_password bootstrap_token; do
+for name in db_admin db_migrate db_server db_auth db_gateway redis_password; do
   openssl rand -hex 32 > "$directory/secrets/$name"
   chmod 0444 "$directory/secrets/$name"
 done

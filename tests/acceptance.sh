@@ -20,7 +20,8 @@ cleanup() {
   if [ -f "$test_dir/settings.env" ]; then
     if [ "$status" -ne 0 ]; then
       compose ps -a >&2 || true
-      compose logs --tail=24 migrate auth server gateway edge fixture >&2 || true
+      compose logs --tail=24 migrate server gateway edge fixture >&2 || true
+      compose logs --tail=24 auth | sed '/Initial password/d' >&2 || true
     fi
     compose down --volumes --remove-orphans >/dev/null 2>&1 || true
     if [ -f "$test_dir/restore.dump" ]; then
@@ -148,7 +149,7 @@ done
 compose exec -T gateway wget -q -O /dev/null http://auth:28410/.well-known/jwks.json
 echo "PASS Edge and Go readiness probes and internal JWKS routing"
 if [ "${BROWSER:-0}" = 1 ]; then
-  pnpm test:browser "$test_dir/settings.env"
+  compose logs --no-color --no-log-prefix auth | pnpm test:browser "$test_dir/settings.env"
 else
-  python3 tests/acceptance.py "$test_dir/settings.env" "$project"
+  compose logs --no-color --no-log-prefix auth | python3 tests/acceptance.py "$test_dir/settings.env" "$project"
 fi

@@ -62,7 +62,15 @@ docker compose -p sonaops-openapi logs --tail=40 migrate
 
 Goose 迁移成功退出后，Compose 启动三个常驻 Go 服务。Edge 可单独启动，通过 Docker DNS 动态发现各服务。管理服务不可用时，Auth 和 Gateway 继续签发令牌和处理已发布 API。各服务均有健康检查及自动重启，内置 Redis 和 PostgreSQL 使用独立命名卷。Docker 日志按容器轮转，业务调用日志和审计由 PostgreSQL 保留策略清理。
 
-在运营后台输入 `CONFIG_DIR/secrets/bootstrap_token` 的值，创建管理员账号并通过统一登录入口登录。用管理员创建开发者邀请，门户使用邀请设置密码后创建应用。从安全终端验收公开入口。
+初始化新数据库时，认证服务自动创建 `admin@sonaops.local`，并将随机初始密码输出一次。使用有权限的终端查看输出。
+
+```sh
+docker compose -p sonaops-openapi logs auth
+```
+
+打开 `CONSOLE_ORIGIN` 登录。按页面提示再次输入初始密码并设置 14 至 72 字节的新密码。登录后可以创建开发者邀请，开发者通过门户接受邀请并创建应用。
+
+在运营后台的「Settings → Administrator account」可修改登录邮箱或密码。保存时须输入当前密码。保存后使用更新后的凭据重新登录，已有会话和未使用的授权码同时失效。
 
 ```sh
 curl -i https://api.openapi.example.invalid/openapi/unknown
@@ -70,7 +78,15 @@ curl -fsS https://api.openapi.example.invalid/.well-known/openid-configuration
 curl -fsS https://api.openapi.example.invalid/.well-known/jwks.json
 ```
 
-首个管理员创建后初始化入口关闭。配置管理员、开发者和应用凭证时使用密码保管系统。上线前按 [测试与验收](VERIFICATION.md) 跑完整调用和停机检查。
+容器日志包含初始密码。限制日志的访问权限，并在转发到集中日志系统前过滤密码输出行。上线前按测试与验收指南跑完整调用和停机检查。[测试与验收](VERIFICATION.md)
+
+如果错过初始输出或遗忘管理员密码，在受限终端执行重置命令。命令会撤销已有的管理员浏览器会话和未使用的授权码，并在当前终端输出新的临时密码。下次登录时需要再次改密。
+
+```sh
+docker compose -p sonaops-openapi exec auth /usr/local/bin/go-entrypoint sonaops reset-admin-password
+```
+
+本地预览使用 `./scripts/preview.sh exec auth /usr/local/bin/go-entrypoint sonaops reset-admin-password`。
 
 ## 运行、排错与停止
 
@@ -85,6 +101,8 @@ docker compose -p sonaops-openapi start
 通过 `docker compose -p sonaops-openapi exec edge nginx -t` 校验实际加载的 Edge 配置。用响应 `X-Request-ID` 关联 Edge 访问行、网关调用审计和上游日志。Edge 自身返回的 404、413、502、504 使用统一 JSON 信封。迁移失败时先查 PostgreSQL 日志、角色权限及 Goose 版本表。网关快照拒绝时查看网关日志中的版本代数并核对上游配置，修正后重新发布。401 检查令牌有效期、签发者、凭证状态和时钟，403 检查权限和 IP 白名单，429 检查流量策略，502 或 504 检查上游、映射和超时设置。日常停止和重启保留命名卷。备份、恢复和升级使用同一固定的项目名及配置目录。
 
 ## 升级、回滚与恢复
+
+管理员初始化结构已纳入初始迁移。使用此前代码创建的本地预览数据库需要通过新卷部署，因为 Goose 按版本记录已执行的迁移。
 
 从宿主机端口 `42185/42186/9201` 迁移时，在同一次部署更新 Edge 和全部 Go 容器，并将正式代理的 HTTP 目标改为 `28401/28402/28403`。正式域名、Issuer 和回调地址保持原值。本地预览修改 `.local/preview.env` 中的三个 origin 和已有的端口覆盖，再用原项目运行 `./scripts/preview.sh up -d --build --wait`。保留原有卷和配置目录。浏览器需重新登录，应用使用原凭证向新的本地 Issuer 换取令牌。
 

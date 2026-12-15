@@ -11,21 +11,21 @@ function save() {
   return run(async () => {
     await admin.send(props.entity + '/' + props.item.id, 'PATCH', { enabled: !props.item.enabled })
     emit('saved')
-  }, '操作已完成')
+  }, 'Changes saved')
 }
 </script>
 
 <template>
   <Modal
-    :title="(item.enabled ? '停用 ' : '启用 ') + item.name"
-    :submit="item.enabled ? '停用' : '启用'"
+    :title="(item.enabled ? 'Disable ' : 'Enable ') + item.name"
+    :submit="item.enabled ? 'Disable' : 'Enable'"
     :busy="busy"
     :error="error"
     @close="emit('close')"
     @submit="save"
   >
     <p>
-      确认更新 <strong>{{ item.name }}</strong> 的启用状态。
+      Change the status of <strong>{{ item.name }}</strong>?
     </p>
   </Modal>
 </template>

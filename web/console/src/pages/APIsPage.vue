@@ -78,7 +78,7 @@ async function readDocument(event: Event) {
   const draft = importDraft.value
   if (!file || !draft) return
   if (file.size > 512 * 1024) {
-    actionError.value = 'OpenAPI 文件大小请控制在 512 KB 以内。'
+    actionError.value = 'Use an OpenAPI file of 512 KB or less.'
     return
   }
   draft.document = await file.text()
@@ -90,7 +90,7 @@ function saveRoute() {
     await admin.send(id ? 'apis/' + id : 'apis', id ? 'PUT' : 'POST', route.value)
     route.value = undefined
     void refresh()
-  }, '操作已完成')
+  }, 'Changes saved')
 }
 function importRoutes() {
   if (!importDraft.value) return
@@ -98,7 +98,7 @@ function importRoutes() {
     await admin.send('import', 'POST', importDraft.value)
     importDraft.value = undefined
     void refresh()
-  }, '操作已完成')
+  }, 'Changes saved')
 }
 
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
@@ -115,18 +115,18 @@ const { search, matches } = useSearch()
     :reload="refresh"
   >
     <template #actions>
-      <Button @click="openImport">导入 OpenAPI</Button
-      ><Button type="primary" @click="openRoute()"><Plus :size="15" /> 新建 API</Button>
+      <Button @click="openImport">Import OpenAPI</Button
+      ><Button type="primary" @click="openRoute()"><Plus :size="15" /> New API</Button>
     </template>
     <section class="panel">
       <div class="toolbar">
-        <input v-model="search" type="search" placeholder="搜索当前列表" aria-label="搜索当前列表" />
+        <input v-model="search" type="search" placeholder="Filter this list" aria-label="Filter this list" />
       </div>
       <div class="table-wrap">
         <DataTable
           v-if="apis.filter((r) => matches([r.name, r.path, r.group])).length"
           :rows="apis.filter((r) => matches([r.name, r.path, r.group]))"
-          :columns="['名称 / 路由', '分组', '发布与启用状态', '请求限流', '操作']"
+          :columns="['Name / Route', 'Group', 'Release and availability', 'Rate limit', 'Actions']"
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
@@ -139,18 +139,18 @@ const { search, matches } = useSearch()
             <template v-if="column === 1">{{ r.group || '—' }}</template>
             <template v-if="column === 2"
               ><span class="pill" :class="r.published ? 'good' : 'warn'">{{
-                r.published ? '已发布' : '草稿'
+                r.published ? 'Published' : 'Draft'
               }}</span>
               <span class="pill" :class="r.enabled ? 'good' : ''">{{
-                r.enabled ? '启用' : '停用'
+                r.enabled ? 'Enabled' : 'Disabled'
               }}</span></template
             >
-            <template v-if="column === 3">{{ r.rate_per_minute }} / 分钟</template>
+            <template v-if="column === 3">{{ r.rate_per_minute }} / min</template>
             <template v-if="column === 4"
               ><div class="table-actions">
-                <Button type="text" @click="openRoute(r)">编辑</Button
+                <Button type="text" @click="openRoute(r)">Edit</Button
                 ><Button type="text" @click="toggle(r.id, r.name, !!r.enabled)">{{
-                  r.enabled ? '停用' : '启用'
+                  r.enabled ? 'Disable' : 'Enable'
                 }}</Button>
               </div></template
             >
@@ -158,16 +158,16 @@ const { search, matches } = useSearch()
         </DataTable>
         <EmptyState
           v-else
-          :title="search ? '没有匹配的 API' : '尚未配置 API'"
-          detail="新建 API 或从 OpenAPI 文档导入草稿。"
+          :title="search ? 'No matching APIs' : 'No APIs configured'"
+          detail="Create an API or import drafts from an OpenAPI document."
         />
       </div>
     </section>
     <template #dialogs>
       <Modal
         v-if="route"
-        :title="routeID ? '编辑 API' : '新建 API'"
-        submit="保存草稿"
+        :title="routeID ? 'Edit API' : 'New API'"
+        submit="Save draft"
         :busy="saving"
         :error="actionError"
         wide
@@ -178,8 +178,8 @@ const { search, matches } = useSearch()
       </Modal>
       <Modal
         v-if="importDraft"
-        title="导入 OpenAPI"
-        submit="导入草稿"
+        title="Import OpenAPI"
+        submit="Import drafts"
         :busy="saving"
         :error="actionError"
         wide
@@ -187,25 +187,25 @@ const { search, matches } = useSearch()
         @submit="importRoutes"
       >
         <label
-          >目标分组<select v-model="importDraft.group_id" required>
-            <option value="" disabled>选择分组</option>
+          >Target group<select v-model="importDraft.group_id" required>
+            <option value="" disabled>Select group</option>
             <option v-for="r in groups" :key="r.id" :value="r.id">{{ r.name }}</option>
           </select></label
         >
         <label
-          >目标上游<select v-model="importDraft.upstream_id" required>
-            <option value="" disabled>选择上游</option>
+          >Target upstream<select v-model="importDraft.upstream_id" required>
+            <option value="" disabled>Select upstream</option>
             <option v-for="r in upstreams.filter((r) => r.enabled)" :key="r.id" :value="r.id">
               {{ r.name }}
             </option>
           </select></label
         >
-        <label>选择文件<input type="file" accept=".yaml,.yml,.json" @change="readDocument" /></label>
+        <label>Choose file<input type="file" accept=".yaml,.yml,.json" @change="readDocument" /></label>
         <label
-          >OpenAPI 文档<textarea
+          >OpenAPI document<textarea
             v-model="importDraft.document"
             rows="8"
-            placeholder="粘贴 YAML 或 JSON"
+            placeholder="Paste YAML or JSON"
             required
           ></textarea>
         </label> </Modal

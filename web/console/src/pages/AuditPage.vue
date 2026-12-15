@@ -21,7 +21,7 @@ const { data: audits, busy, error, refresh } = usePageData(() => admin.list<Audi
   >
     <section class="panel">
       <div class="table-wrap">
-        <DataTable v-if="audits.length" :rows="audits" :columns="['时间', '操作者', '操作', '对象']">
+        <DataTable v-if="audits.length" :rows="audits" :columns="['Time', 'Actor', 'Action', 'Subject']">
           <template #default="{ row: r, column }">
             <template v-if="column === 0">{{ timestamp(r.occurred_at) }}</template>
             <template v-if="column === 1">{{ r.actor }}</template>
@@ -31,7 +31,7 @@ const { data: audits, busy, error, refresh } = usePageData(() => admin.list<Audi
             <template v-if="column === 3">{{ r.subject }}</template>
           </template>
         </DataTable>
-        <EmptyState v-else title="尚无审计记录" detail="平台产生管理与安全操作后，可在此查询。" />
+        <EmptyState v-else title="No audit events yet" detail="Administrative and security events will appear here." />
       </div>
     </section>
   </PageView>

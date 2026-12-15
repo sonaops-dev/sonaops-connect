@@ -22,7 +22,7 @@ export function usePageData<T>(load: () => Promise<T>, initial: T) {
     } catch (err) {
       if (requestID === nextRequest) {
         error.value =
-          err instanceof APIError && err.status === 401 ? '会话已过期，请重新登录。' : message(err)
+          err instanceof APIError && err.status === 401 ? 'Session expired. Sign in again.' : message(err)
       }
     } finally {
       if (requestID === nextRequest) busy.value = false

@@ -41,14 +41,14 @@ async function run() {
     const path = active.path.replace(/\{([-_A-Za-z0-9]+)\}/g, (_match, key: string) => {
       const value = parameters.value[key]
       if (!value || value === '.' || value === '..' || /[/\\\x00\r\n]/.test(value))
-        throw new Error('请输入合法的路径参数 ' + key)
+        throw new Error('Enter a valid path parameter for ' + key)
       return encodeURIComponent(value)
     })
     if (!path.startsWith('/openapi/') || path.includes('\\') || path.includes('..'))
-      throw new Error('API 路径无效')
+      throw new Error('Invalid API path')
     const url = new URL(path, location.origin)
     if (url.origin !== location.origin || !url.pathname.startsWith('/openapi/'))
-      throw new Error('API 路径无效')
+      throw new Error('Invalid API path')
     url.search = new URLSearchParams(query.value.trim()).toString()
     const headers = new Headers({ Accept: 'application/json', Authorization: 'Bearer ' + token.value.trim() })
     let data: string | undefined
@@ -58,7 +58,7 @@ async function run() {
         if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error()
         data = JSON.stringify(value)
       } catch {
-        throw new Error('请求体须为合法的 JSON 对象')
+        throw new Error('Request body must be a valid JSON object')
       }
       headers.set('Content-Type', 'application/json')
     }
@@ -100,43 +100,43 @@ async function run() {
   <section class="panel">
     <EmptyState
       v-if="!catalog.length"
-      title="没有可调试的 API"
-      detail="API 发布后会出现在这里。使用已获授权的应用令牌发起请求。"
+      title="No APIs to debug"
+      detail="Published APIs appear here. Use an authorized application token to make a request."
     />
     <div v-else class="debug-grid">
       <form class="dialog-form" @submit.prevent="run">
-        <h2>请求</h2>
+        <h2>Request</h2>
         <label
           >API<select v-model="apiID" required aria-label="API">
-            <option value="" disabled>选择已发布 API</option>
+            <option value="" disabled>Select a published API</option>
             <option v-for="item in catalog" :key="item.id" :value="item.id">
               {{ item.method }} {{ item.path }}
             </option>
           </select></label
         >
         <label
-          >Bearer 令牌<input
+          >Bearer token<input
             v-model="token"
             type="password"
             autocomplete="off"
             spellcheck="false"
             required
-          /><small>请使用经过授权的应用通过 Client Credentials 换发短期令牌。</small></label
+          /><small>Use the Client Credentials grant to get a short-lived token for an authorized application.</small></label
         >
         <label v-for="parameter in placeholders" :key="parameter"
-          >路径参数 {{ parameter }}<input v-model="parameters[parameter]" required
+          >Path parameter {{ parameter }}<input v-model="parameters[parameter]" required
         /></label>
-        <label>查询参数<input v-model="query" placeholder="key=value&limit=10" /></label>
+        <label>Query parameters<input v-model="query" placeholder="key=value&limit=10" /></label>
         <label v-if="route && route.method !== 'GET'"
-          >JSON 请求体<textarea v-model="body" rows="6" spellcheck="false" placeholder="{}"></textarea>
+          >JSON body<textarea v-model="body" rows="6" spellcheck="false" placeholder="{}"></textarea>
         </label>
         <div class="action-row">
-          <Button type="primary" html-type="submit" :loading="busy" :disabled="!route">发送请求</Button>
-          <Button :disabled="!token" @click="token = ''">清除令牌</Button>
+          <Button type="primary" html-type="submit" :loading="busy" :disabled="!route">Send request</Button>
+          <Button :disabled="!token" @click="token = ''">Clear token</Button>
         </div>
       </form>
       <div class="debug-response" aria-live="polite">
-        <h2>响应</h2>
+        <h2>Response</h2>
         <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
         <template v-else-if="result">
           <div class="action-row">
@@ -146,9 +146,9 @@ async function run() {
           <p v-if="result.requestID">
             Request ID <code>{{ result.requestID }}</code>
           </p>
-          <pre class="code-block">{{ result.payload || '响应体为空' }}</pre>
+          <pre class="code-block">{{ result.payload || 'Empty response body' }}</pre>
         </template>
-        <EmptyState v-else title="等待请求" detail="发送后可查看 HTTP 状态、request_id 和响应体。" />
+        <EmptyState v-else title="No response yet" detail="Send a request to see its HTTP status, request ID, and response body." />
       </div>
     </div>
   </section>
