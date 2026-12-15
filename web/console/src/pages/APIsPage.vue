@@ -60,7 +60,7 @@ function openRoute(row?: APIRoute) {
     route.value = newRoute()
     return
   }
-  const { id: _id, enabled: _enabled, published: _published, group: _group, target: _target, ...spec } = row
+  const { id: _id, enabled: _enabled, published: _published, group: _group, ...spec } = row
   const fields: APIRoute = JSON.parse(JSON.stringify(spec))
   route.value = {
     ...fields,
@@ -159,7 +159,7 @@ const { search, matches } = useSearch()
         <EmptyState
           v-else
           :title="search ? 'No matching APIs' : 'No APIs configured'"
-          detail="Create an API or import drafts from an OpenAPI document."
+          detail="Register an upstream, then create an API or import drafts from an OpenAPI document."
         />
       </div>
     </section>
@@ -193,7 +193,7 @@ const { search, matches } = useSearch()
           </select></label
         >
         <label
-          >Target upstream<select v-model="importDraft.upstream_id" required>
+          >Upstream<select v-model="importDraft.upstream_id" required>
             <option value="" disabled>Select upstream</option>
             <option v-for="r in upstreams.filter((r) => r.enabled)" :key="r.id" :value="r.id">
               {{ r.name }}

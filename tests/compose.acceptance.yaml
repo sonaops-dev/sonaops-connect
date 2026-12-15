@@ -1,16 +1,20 @@
 services:
   auth:
     scale: 2
-  fixture:
+  fixture: &fixture
     image: python:3.14-alpine
     command: [python, /fixture.py]
     volumes:
       - ./tests/fixture.py:/fixture.py:ro
-    secrets:
-      - upstream_targets
+      - "${FIXTURE_KEYS_DIR:?Set FIXTURE_KEYS_DIR}:/run/fixture-keys:ro"
     networks:
       fixture:
         ipv4_address: "${FIXTURE_IP:?Set FIXTURE_IP}"
+  fixture-secondary:
+    <<: *fixture
+    networks:
+      fixture:
+        ipv4_address: "${FIXTURE_SECONDARY_IP:?Set FIXTURE_SECONDARY_IP}"
   gateway:
     networks:
       fixture: {}

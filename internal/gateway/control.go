@@ -1,0 +1,136 @@
+package gateway
+
+import (
+	"context"
+	"crypto/subtle"
+	"crypto/tls"
+	"errors"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/sonaops/sonaops-openapi/internal/contract"
+	"github.com/sonaops/sonaops-openapi/internal/platform"
+)
+
+type controlStatus struct {
+	InstanceID          string `json:"instance_id"`
+	ReleaseID           int64  `json:"release_id"`
+	Generation          int64  `json:"generation"`
+	SchemaVersion       int    `json:"schema_version"`
+	AttemptedGeneration int64  `json:"attempted_generation"`
+	Error               string `json:"error,omitempty"`
+}
+
+type probeResult struct {
+	Code      string `json:"code"`
+	LatencyMS int64  `json:"latency_ms"`
+	Status    int    `json:"status,omitempty"`
+}
+
+func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
+	provided, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil || !s.controlCIDR.Contains(peer.Addr().Unmap()) ||
+		!bearer || s.controlToken == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(s.controlToken)) != 1 {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodGet && r.URL.Path == "/internal/upstreams/status" {
+		s.releaseMu.Lock()
+		status := s.status
+		s.releaseMu.Unlock()
+		platform.JSON(w, http.StatusOK, status)
+		return
+	}
+	if r.Method != http.MethodPost || (r.URL.Path != "/internal/upstreams/probe" && r.URL.Path != "/internal/upstreams/validate") {
+		http.NotFound(w, r)
+		return
+	}
+	var spec contract.Upstream
+	if err := platform.ReadJSON(w, r, &spec, 16<<10); err != nil || spec.Validate() != nil {
+		platform.Problem(w, http.StatusBadRequest, "Invalid upstream specification")
+		return
+	}
+	select {
+	case s.probes <- struct{}{}:
+		defer func() { <-s.probes }()
+	default:
+		platform.Problem(w, http.StatusTooManyRequests, "Gateway probe capacity is busy")
+		return
+	}
+	if r.URL.Path == "/internal/upstreams/validate" {
+		cidrs, err := s.egress.upstreamCIDRs(spec)
+		if err == nil {
+			ctx, cancel := context.WithTimeout(r.Context(), upstreamDialTimeout)
+			_, err = s.egress.resolve(ctx, net.DefaultResolver, spec.Host, cidrs)
+			cancel()
+		}
+		if err != nil {
+			if errors.Is(err, errResolve) {
+				platform.Problem(w, http.StatusUnprocessableEntity, "Gateway could not resolve the destination")
+			} else {
+				platform.Problem(w, http.StatusUnprocessableEntity, "Destination is outside the approved Gateway network policy")
+			}
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	upstream, err := newUpstream(spec, s.egress)
+	if err != nil {
+		platform.JSON(w, http.StatusOK, probeResult{Code: "egress_denied"})
+		return
+	}
+	defer upstream.http.CloseIdleConnections()
+	platform.JSON(w, http.StatusOK, probe(r.Context(), upstream))
+}
+
+func probe(parent context.Context, u *upstream) probeResult {
+	start := time.Now()
+	timeout := min(5*time.Second, time.Duration(u.spec.TimeoutMS)*time.Millisecond)
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	destination := u.origin
+	destination.Path = u.spec.HealthPath
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, destination.String(), nil)
+	if err != nil {
+		return probeResult{Code: "egress_denied"}
+	}
+	response, err := u.http.Do(req)
+	result := probeResult{Code: "ok", LatencyMS: time.Since(start).Milliseconds()}
+	if err != nil {
+		var certErr *tls.CertificateVerificationError
+		switch {
+		case errors.Is(err, errEgressDenied):
+			result.Code = "egress_denied"
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			result.Code = "timeout"
+		case errors.Is(err, errResolve):
+			result.Code = "dns_failed"
+		case errors.As(err, &certErr):
+			result.Code = "tls_failed"
+		default:
+			result.Code = "connection_failed"
+		}
+		return result
+	}
+	_ = response.Body.Close()
+	result.Status = response.StatusCode
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		result.Code = "unexpected_status"
+	}
+	return result
+}
+
+func instanceID() string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		return platform.UUID()
+	}
+	return host
+}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"net/mail"
 	"strings"
 	"time"
 
@@ -12,63 +11,8 @@ import (
 	"github.com/sonaops/sonaops-openapi/internal/platform"
 )
 
-type developer struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
-	Email         string    `json:"email"`
-	Kind          string    `json:"kind"`
-	Enabled       bool      `json:"enabled"`
-	InvitePending bool      `json:"invite_pending"`
-	CreatedAt     time.Time `json:"created_at"`
-}
-
-type developerInput struct {
-	Name  string `json:"name"`
-	Email string `json:"email"`
-	Kind  string `json:"kind"`
-}
-
-func (s *service) developers(w http.ResponseWriter, r *http.Request) {
-	list[developer](w, r, s, "SELECT id::text,name,email,kind,enabled,invite_digest IS NOT NULL,created_at FROM management.developers ORDER BY created_at DESC")
-}
-
-func (s *service) createDeveloper(w http.ResponseWriter, r *http.Request) {
-	var in developerInput
-	if !decode(w, r, &in) {
-		return
-	}
-	name, valid := trimmed(in.Name, 120)
-	email := strings.ToLower(strings.TrimSpace(in.Email))
-	address, err := mail.ParseAddress(email)
-	if !valid || err != nil || address.Address != email || len(email) > 254 ||
-		(in.Kind != "individual" && in.Kind != "organization") {
-		platform.Problem(w, 400, "Invalid developer name, email, or type")
-		return
-	}
-	token := platform.Secret()
-	out := developer{Name: name, Email: email, Kind: in.Kind, Enabled: true, InvitePending: true}
-	if s.change(w, r, func(tx pgx.Tx) error {
-		err := tx.QueryRow(r.Context(), `INSERT INTO management.developers(name,email,kind,invite_digest,invite_expires)
-VALUES($1,$2,$3,$4,now()+interval '24 hours') RETURNING id::text,created_at`,
-			name, email, in.Kind, platform.Digest(token)).Scan(&out.ID, &out.CreatedAt)
-		if err != nil {
-			return err
-		}
-		return audit(r.Context(), tx, "developer.created", out.ID)
-	}) {
-		platform.JSON(w, 201, struct {
-			developer
-			Invite string `json:"invite_token"`
-		}{out, token})
-	}
-}
-
 type enabledInput struct {
 	Enabled *bool `json:"enabled"`
-}
-
-func (s *service) updateDeveloper(w http.ResponseWriter, r *http.Request) {
-	s.enable(w, r, "UPDATE management.developers SET enabled=$2 WHERE id=$1", "developer")
 }
 
 func (s *service) enable(w http.ResponseWriter, r *http.Request, query, subject string) {
@@ -95,24 +39,6 @@ func (s *service) enable(w http.ResponseWriter, r *http.Request, query, subject 
 		return audit(r.Context(), tx, action, id)
 	}) {
 		w.WriteHeader(204)
-	}
-}
-
-func (s *service) reissueInvite(w http.ResponseWriter, r *http.Request) {
-	id := entityID(w, r)
-	if id == "" {
-		return
-	}
-	token := platform.Secret()
-	if s.change(w, r, func(tx pgx.Tx) error {
-		err := changed(tx.Exec(r.Context(), `UPDATE management.developers SET invite_digest=$2,invite_expires=now()+interval '24 hours'
-WHERE id=$1 AND enabled AND invite_digest IS NOT NULL`, id, platform.Digest(token)))
-		if err != nil {
-			return err
-		}
-		return audit(r.Context(), tx, "developer.invite.reissued", id)
-	}) {
-		platform.JSON(w, 200, map[string]string{"invite_token": token})
 	}
 }
 
@@ -176,47 +102,6 @@ func (s *service) saveGroup(w http.ResponseWriter, r *http.Request, create bool)
 	}
 }
 
-type upstream struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Target  string `json:"target"`
-	Enabled bool   `json:"enabled"`
-}
-
-func (s *service) upstreams(w http.ResponseWriter, r *http.Request) {
-	list[upstream](w, r, s, "SELECT id::text,name,target,enabled FROM management.upstreams ORDER BY name")
-}
-
-func (s *service) createUpstream(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Name   string `json:"name"`
-		Target string `json:"target"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	name, valid := trimmed(in.Name, 120)
-	if !valid || !s.targets[in.Target] {
-		platform.Problem(w, 400, "Enter a name and select an upstream defined in the deployment")
-		return
-	}
-	out := upstream{Name: name, Target: in.Target, Enabled: true}
-	if s.change(w, r, func(tx pgx.Tx) error {
-		err := tx.QueryRow(r.Context(), "INSERT INTO management.upstreams(name,target) VALUES($1,$2) RETURNING id::text",
-			out.Name, out.Target).Scan(&out.ID)
-		if err != nil {
-			return err
-		}
-		return audit(r.Context(), tx, "upstream.created", out.ID)
-	}) {
-		platform.JSON(w, 201, out)
-	}
-}
-
-func (s *service) updateUpstream(w http.ResponseWriter, r *http.Request) {
-	s.enable(w, r, "UPDATE management.upstreams SET enabled=$2 WHERE id=$1", "upstream")
-}
-
 type application struct {
 	ID            string    `json:"id"`
 	DeveloperID   string    `json:"developer_id"`
@@ -226,6 +111,7 @@ type application struct {
 	Enabled       bool      `json:"enabled"`
 	Allowlist     []string  `json:"ip_allowlist"`
 	Created       time.Time `json:"created_at"`
+	APIIDs        []string  `json:"api_ids"`
 }
 
 type applicationInput struct {
@@ -233,15 +119,17 @@ type applicationInput struct {
 	Description *string   `json:"description"`
 	Allowlist   *[]string `json:"ip_allowlist"`
 	Enabled     *bool     `json:"enabled"`
+	APIIDs      *[]string `json:"api_ids"`
 }
 
-const applicationColumns = "a.id::text,a.developer_id::text,d.name,a.name,a.description,a.enabled,a.ip_allowlist,a.created_at"
+const applicationColumns = `a.id::text,a.developer_id::text,d.name,a.name,a.description,a.enabled,a.ip_allowlist,a.created_at,
+ARRAY(SELECT api_id::text FROM management.application_apis scope WHERE scope.application_id=a.id ORDER BY api_id)`
+const applicationJoins = " FROM management.applications a JOIN management.developers d ON d.id=a.developer_id"
 
 func (s *service) applications(w http.ResponseWriter, r *http.Request) {
 	a := actor(r.Context())
-	list[application](w, r, s, "SELECT "+applicationColumns+` FROM management.applications a
-JOIN management.developers d ON d.id=a.developer_id
-WHERE ($1='' OR a.developer_id::text=$1) ORDER BY a.created_at DESC`, a.DeveloperID)
+	list[application](w, r, s, "SELECT "+applicationColumns+applicationJoins+
+		" WHERE ($1='' OR a.developer_id::text=$1) ORDER BY a.created_at DESC,a.id", a.DeveloperID)
 }
 
 func (s *service) createApplication(w http.ResponseWriter, r *http.Request) {
@@ -263,6 +151,9 @@ func applicationForm(in *applicationInput, create, owner bool) bool {
 		return false
 	}
 	if (owner && in.Enabled != nil) || (in.Description != nil && len(*in.Description) > 4000) {
+		return false
+	}
+	if in.APIIDs != nil && (!owner || !validAPIIDs(*in.APIIDs)) {
 		return false
 	}
 	if in.Allowlist == nil {
@@ -316,12 +207,24 @@ func (s *service) saveApplication(w http.ResponseWriter, r *http.Request, create
 		action = "application.created"
 	}
 	if s.change(w, r, func(tx pgx.Tx) error {
+		if a.Role == "developer" {
+			if err := lockDeveloper(ctx, tx, a.DeveloperID, true); err != nil {
+				return err
+			}
+		}
 		if err := updateApplicationRow(ctx, tx, a, in, &id, create); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, "SELECT "+applicationColumns+` FROM management.applications a
-JOIN management.developers d ON d.id=a.developer_id WHERE a.id=$1`, id).
-			Scan(&out.ID, &out.DeveloperID, &out.DeveloperName, &out.Name, &out.Description, &out.Enabled, &out.Allowlist, &out.Created)
+		if in.APIIDs != nil {
+			if err := saveApplicationScope(ctx, tx, id, a.DeveloperID, *in.APIIDs); err != nil {
+				return err
+			}
+		}
+		rows, err := tx.Query(ctx, "SELECT "+applicationColumns+applicationJoins+" WHERE a.id=$1", id)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectOneRow(rows, pgx.RowToStructByPos[application])
 		if err != nil {
 			return err
 		}
@@ -340,4 +243,24 @@ RETURNING id::text`, a.DeveloperID, in.Name, in.Description, in.Allowlist).Scan(
 	return changed(tx.Exec(ctx, `UPDATE management.applications SET name=coalesce($2,name),description=coalesce($3,description),
 ip_allowlist=coalesce($4,ip_allowlist),enabled=coalesce($5,enabled)
 WHERE id=$1 AND ($6='' OR developer_id::text=$6)`, *id, in.Name, in.Description, in.Allowlist, in.Enabled, a.DeveloperID))
+}
+
+func saveApplicationScope(ctx context.Context, tx pgx.Tx, appID, developerID string, ids []string) error {
+	var granted bool
+	err := tx.QueryRow(ctx, `SELECT NOT EXISTS (
+	SELECT id FROM unnest($2::text[]) AS requested(id)
+	WHERE NOT EXISTS (SELECT FROM management.developer_api_permissions WHERE developer_id=$1 AND api_id=requested.id::uuid)
+)`, developerID, ids).Scan(&granted)
+	if err != nil {
+		return err
+	}
+	if !granted {
+		return releaseFault{"Select only APIs granted to this developer"}
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM management.application_apis WHERE application_id=$1 AND NOT (api_id=ANY($2::text[]::uuid[]))", appID, ids); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO management.application_apis(application_id,developer_id,api_id)
+SELECT $1,$2,api_id FROM unnest($3::text[]::uuid[]) AS ids(api_id) ON CONFLICT DO NOTHING`, appID, developerID, ids)
+	return err
 }

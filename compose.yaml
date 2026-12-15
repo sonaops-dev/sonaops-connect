@@ -80,15 +80,21 @@ services:
       <<: *app-env
       DB_USER: sona_auth
       JWT_KEY_FILE: /run/sonaops-keys/signing.json
+      IDENTITY_CONTROL_TOKEN_FILE: /run/secrets/identity_control_token
+      IDENTITY_CONTROL_CIDR: ${IDENTITY_SUBNET:?Set IDENTITY_SUBNET}
     secrets:
       - {source: db_auth, target: db_connection}
       - {source: redis_password, target: redis_connection}
+      - identity_control_token
     volumes:
       - ${CONFIG_DIR:?Set CONFIG_DIR}/auth:/run/sonaops-keys:ro
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
-    networks: {ingress: {}, data: {}}
+    networks:
+      ingress: {}
+      data: {}
+      identity: {aliases: [auth-control]}
   server:
     <<: *go
     image: sonaops/openapi-server:${RELEASE_TAG:-local}
@@ -99,14 +105,21 @@ services:
     environment:
       <<: *app-env
       DB_USER: sona_server
-      UPSTREAM_NAMES: ${UPSTREAM_NAMES:-}
+      GATEWAY_CONTROL_URL: http://gateway-control:28410
+      AUTH_CONTROL_URL: http://auth-control:28410
+      IDENTITY_CONTROL_TOKEN_FILE: /run/secrets/identity_control_token
+      UPSTREAM_MASTER_KEY_FILE: /run/secrets/upstream_master_key
+      UPSTREAM_CONTROL_TOKEN_FILE: /run/secrets/upstream_control_token
     secrets:
       - {source: db_server, target: db_connection}
       - {source: redis_password, target: redis_connection}
+      - upstream_master_key
+      - upstream_control_token
+      - identity_control_token
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
-    networks: {ingress: {}, data: {}}
+    networks: {ingress: {}, data: {}, control: {}, identity: {}}
   gateway:
     <<: *go
     image: sonaops/openapi-gateway:${RELEASE_TAG:-local}
@@ -118,16 +131,28 @@ services:
       <<: *app-env
       DB_USER: sona_gateway
       JWKS_URL: http://auth:28410/.well-known/jwks.json
-      UPSTREAM_FILE: /run/secrets/upstream_targets
+      UPSTREAM_MASTER_KEY_FILE: /run/secrets/upstream_master_key
+      UPSTREAM_CONTROL_TOKEN_FILE: /run/secrets/upstream_control_token
+      UPSTREAM_CONTROL_CIDR: ${CONTROL_SUBNET:?Set CONTROL_SUBNET}
+      UPSTREAM_EGRESS_CIDRS: ${UPSTREAM_EGRESS_CIDRS:-}
+      UPSTREAM_EGRESS_PORTS: ${UPSTREAM_EGRESS_PORTS:-443}
+      UPSTREAM_ALLOW_HTTP: ${UPSTREAM_ALLOW_HTTP:-false}
+      UPSTREAM_DENIED_CIDRS: ${INGRESS_SUBNET:?Set INGRESS_SUBNET},${DATA_SUBNET:?Set DATA_SUBNET},${CONTROL_SUBNET:?Set CONTROL_SUBNET},${EDGE_SUBNET:?Set EDGE_SUBNET},${EGRESS_SUBNET:?Set EGRESS_SUBNET},${IDENTITY_SUBNET:?Set IDENTITY_SUBNET}${UPSTREAM_DENIED_CIDRS:+,}${UPSTREAM_DENIED_CIDRS:-}
+      UPSTREAM_PROTECTED_HOSTS: ${UPSTREAM_PROTECTED_HOSTS:-}
     secrets:
       - {source: db_gateway, target: db_connection}
       - {source: redis_password, target: redis_connection}
-      - upstream_targets
+      - upstream_master_key
+      - upstream_control_token
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
       auth: {condition: service_started}
-    networks: {ingress: {}, data: {}, egress: {}}
+    networks:
+      ingress: {}
+      data: {}
+      control: {aliases: [gateway-control]}
+      egress: {gw_priority: 1}
   edge:
     image: sonaops/openapi-edge:${RELEASE_TAG:-local}
     build:
@@ -154,13 +179,28 @@ services:
     logging: *logging
 
 networks:
-  edge: {}
+  edge:
+    ipam:
+      config: [{subnet: "${EDGE_SUBNET:?Set EDGE_SUBNET}"}]
   ingress:
     internal: true
     ipam:
       config: [{subnet: "${INGRESS_SUBNET:?Set INGRESS_SUBNET}"}]
-  data: {internal: true}
-  egress: {}
+  data:
+    internal: true
+    ipam:
+      config: [{subnet: "${DATA_SUBNET:?Set DATA_SUBNET}"}]
+  control:
+    internal: true
+    ipam:
+      config: [{subnet: "${CONTROL_SUBNET:?Set CONTROL_SUBNET}"}]
+  identity:
+    internal: true
+    ipam:
+      config: [{subnet: "${IDENTITY_SUBNET:?Set IDENTITY_SUBNET}"}]
+  egress:
+    ipam:
+      config: [{subnet: "${EGRESS_SUBNET:?Set EGRESS_SUBNET}"}]
 
 volumes:
   pgdata: {}
@@ -173,4 +213,6 @@ secrets:
   db_auth: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_auth"}
   db_gateway: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/db_gateway"}
   redis_password: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/redis_password"}
-  upstream_targets: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/gateway/targets.json"}
+  upstream_master_key: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/upstream_master_key"}
+  upstream_control_token: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/upstream_control_token"}
+  identity_control_token: {file: "${CONFIG_DIR:?Set CONFIG_DIR}/secrets/identity_control_token"}

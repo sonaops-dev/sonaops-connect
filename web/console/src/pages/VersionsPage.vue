@@ -47,7 +47,7 @@ function save() {
         <DataTable
           v-if="versions.length"
           :rows="versions"
-          :columns="['Release', 'Time / Notes', 'Published by', 'Routes', 'Status', 'Actions']"
+          :columns="['Release', 'Time / Notes', 'Published by', 'Routes', 'Upstreams', 'Status', 'Actions']"
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
@@ -58,17 +58,18 @@ function save() {
             >
             <template v-if="column === 2">{{ r.actor }}</template>
             <template v-if="column === 3">{{ r.route_count }}</template>
-            <template v-if="column === 4"
+            <template v-if="column === 4">{{ r.upstream_count }}</template>
+            <template v-if="column === 5"
               ><span class="pill" :class="r.active ? 'good' : ''">{{
                 r.active ? 'Active release' : 'Previous release'
               }}</span></template
             >
-            <template v-if="column === 5"
+            <template v-if="column === 6"
               ><Button v-if="!r.active" type="text" @click="openRelease(r.id)">Roll back to this release</Button></template
             >
           </template>
         </DataTable>
-        <EmptyState v-else title="No releases yet" detail="Publish the drafts to activate their configuration on the gateway." />
+        <EmptyState v-else title="No releases yet" detail="Publish an upstream or publish the enabled API drafts to create a release." />
       </div>
     </section>
     <template #dialogs>
@@ -84,8 +85,8 @@ function save() {
         <p class="muted">
           {{
             record.id
-              ? 'Restore this release’s routes and mappings. Revoked access remains revoked.'
-              : 'Create a release from the enabled drafts.'
+              ? 'Restore this release’s routes and upstreams. Current grants, availability, and signing keys still apply.'
+              : 'Publish the enabled API drafts using the currently published upstreams.'
           }}
         </p>
         <label>Notes<textarea v-model="record.note" rows="3" maxlength="500"></textarea></label>

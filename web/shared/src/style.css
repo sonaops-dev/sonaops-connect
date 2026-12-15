@@ -672,19 +672,6 @@ legend {
   align-items: center;
   margin-top: 25px;
 }
-.link-button {
-  display: inline-flex;
-  color: var(--accent-dark);
-  background: transparent;
-  border: 0;
-  padding: 6px 0;
-  font-size: 13px;
-  font-weight: 650;
-}
-.link-button:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 .landing-flow {
   background: #17352b;
   color: #e9f7ef;
@@ -739,19 +726,6 @@ legend {
   border-top: 1px solid #dce7e1;
   color: #59746a;
   font-size: 12px;
-}
-.access-form {
-  display: grid;
-  gap: 12px;
-  padding: 19px;
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  margin-top: 17px;
-  max-width: 430px;
-}
-.access-form h2 {
-  font-size: 16px;
 }
 .landing-copy .error-notice {
   margin-top: 14px;

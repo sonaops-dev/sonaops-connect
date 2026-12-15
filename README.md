@@ -1,6 +1,6 @@
 # Sonaops Open API
 
-面向第三方开发者的 HTTP/JSON API 管理平台。运营员注册受信上游、配置 API 和发布版本。开发者创建应用、申请单个 API 的权限、轮换应用凭证并使用在线调试台。三个 Go 服务和两个 Vue 3 + TypeScript + Vite + Arco Design Vue 应用分别构建，通过 Docker Compose 部署。应用 Edge 使用回环 HTTP 端口，正式 HTTPS 由宿主机代理管理。
+面向第三方开发者的 HTTP/JSON API 管理平台。运营员注册受信上游、配置 API 和发布版本。管理员开通开发者账号并直接分配 API。开发者在授权范围内配置应用、轮换应用凭证并使用在线调试台。三个 Go 服务和两个 Vue 3 + TypeScript + Vite + Arco Design Vue 应用分别构建，通过 Docker Compose 部署。应用 Edge 使用回环 HTTP 端口，正式 HTTPS 由宿主机代理管理。
 
 - [架构与公开协议](docs/ARCHITECTURE.md)
 - [Docker Compose 部署与运维](docs/DEPLOYMENT.md)
@@ -11,14 +11,14 @@
 | 角色 | 操作指南 |
 | --- | --- |
 | 上游开发与运维 | [准备 HTTP 接口、验证网关身份、登记连接目标](docs/UPSTREAM.md) |
-| 平台运营 | [配置字段映射、发布版本、审批应用、联调和回滚](docs/PUBLISHING.md) |
+| 平台运营 | [配置字段映射、发布版本、开通开发者和授权、联调及回滚](docs/PUBLISHING.md) |
 | 下游开发者 | [开通应用、获取令牌、调用 API、排障和轮换凭证](docs/DEVELOPER.md) |
 
 三份指南使用同一个协议回显示例。空白部署从登记上游开始，已有授权的开发者可直接查看下游指南。
 
 ## 本地预览
 
-需要 Docker Engine 或 Docker Desktop、Docker Compose v2.24.4 及以上和 OpenSSL。在项目根目录运行。
+需要 Docker Engine 或 Docker Desktop、Docker Compose v2.33.1 及以上和 OpenSSL。在项目根目录运行。
 
 ```sh
 ./scripts/preview.sh up -d --build --wait
@@ -27,16 +27,16 @@
 
 | 入口 | 地址 |
 | --- | --- |
-| 运营后台 | <http://127.0.0.1:28401> |
-| 开发者门户 | <http://127.0.0.1:28402> |
-| API 与认证 | <http://127.0.0.1:28403> |
+| 运营后台 | <http://127.0.0.1:28404> |
+| 开发者门户 | <http://127.0.0.1:28405> |
+| API 与认证 | <http://127.0.0.1:28406> |
 
-首次启动时，认证服务创建管理员 `admin@sonaops.local`。在受限终端运行 `./scripts/preview.sh logs auth` 获取初始密码，然后打开运营后台登录并修改密码。完成后即可创建开发者邀请和配置 API。
+首次启动时，认证服务创建管理员 `admin@sonaops.local`。在受限终端运行 `./scripts/preview.sh logs auth` 获取初始密码，然后打开运营后台登录并修改密码。完成后即可创建开发者账号和注册上游。预览默认关闭上游出站。依据接入目标，在 `.local/dynamic-preview.env` 设置批准的网段和端口，然后应用部署配置。 [上游接入指南](docs/UPSTREAM.md)
 
-已有预览可按[端口迁移步骤](docs/DEPLOYMENT.md#升级回滚与恢复)更新 origin，继续使用原有卷和凭证。
+本地预览使用独立的 `sonaops-dynamic-preview` 项目、配置和卷。动态上游基线需要新数据库。 [部署与恢复](docs/DEPLOYMENT.md#升级回滚与恢复)
 
 ```sh
-curl -i http://127.0.0.1:28403/openapi/unknown
+curl -i http://127.0.0.1:28406/openapi/unknown
 ./scripts/preview.sh stop
 ./scripts/preview.sh start
 ```

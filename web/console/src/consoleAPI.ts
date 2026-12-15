@@ -1,4 +1,5 @@
 import { manageAPI } from '../../shared/src/pageData'
+import type { Application } from '../../shared/src/api'
 
 export const admin = manageAPI('/manage/admin')
 
@@ -7,19 +8,71 @@ export interface Group {
   name: string
   description: string
 }
-export interface Upstream {
-  id: string
+export interface UpstreamConfig {
   name: string
-  target: string
-  enabled: boolean
+  identifier: string
+  description: string
+  scheme: 'http' | 'https'
+  host: string
+  port: number
+  allow_cidrs: string[]
+  timeout_ms: number
+  health_path: string
+  breaker_failures: number
+  breaker_cooldown_ms: number
 }
-export interface Developer {
+export interface Upstream extends UpstreamConfig {
   id: string
-  name: string
-  email: string
-  kind: string
   enabled: boolean
-  invite_pending: boolean
+  published: boolean
+  published_config: UpstreamConfig | null
+  referenced_apis: { id: string; name: string; published: boolean; draft: boolean }[] | null
+  has_active_credential: boolean
+  active_credential_id?: string
+  pending_credential_id?: string
+}
+export interface UpstreamVersion {
+  id: number
+  created_at: string
+  note: string
+  active: boolean
+  config: UpstreamConfig
+}
+export interface GatewayStatus {
+  instance_id: string
+  release_id: number
+  generation: number
+  schema_version: number
+  attempted_generation: number
+  desired_generation?: number
+  error?: string
+}
+export interface DeveloperProfile {
+  name: string
+  kind: 'individual' | 'organization'
+  contact: string
+  phone: string
+  note: string
+}
+export interface Developer extends DeveloperProfile {
+  id: string
+  email: string
+  enabled: boolean
+  account_enabled: boolean
+  must_change_password: boolean
+  temporary_password_expires_at?: string
+  created_at: string
+  api_ids: string[]
+  application_count: number
+}
+export interface DeveloperDetail extends Developer {
+  applications: Application[]
+}
+export interface TemporaryLogin {
+  id: string
+  email: string
+  initial_password: string
+  expires_at: string
 }
 export interface Version {
   id: number
@@ -27,6 +80,7 @@ export interface Version {
   actor: string
   note: string
   route_count: number
+  upstream_count: number
   created_at: string
 }
 export interface Audit {

@@ -17,8 +17,8 @@ const {
 } = usePageData(() => portal.get<Overview>('overview'), undefined)
 const metrics = computed(() => [
   { title: 'My Applications', count: overview.value?.applications, icon: Boxes },
-  { title: 'Published APIs', count: overview.value?.apis, icon: BookOpen },
-  { title: 'Pending requests', count: overview.value?.pending, icon: ShieldCheck },
+  { title: 'Available APIs', count: overview.value?.apis, icon: BookOpen },
+  { title: 'Request errors', count: overview.value?.errors, icon: ShieldCheck },
   { title: 'Requests', count: overview.value?.calls, icon: Activity },
 ])
 </script>
@@ -34,7 +34,7 @@ const metrics = computed(() => [
     <div class="dashboard-banner">
       <div>
         <h2>Connect your first application</h2>
-        <p>Create an application, request access, then call the API with a short-lived token.</p>
+        <p>Create an application, choose from your available APIs, and call the gateway with a short-lived token.</p>
       </div>
       <a href="#applications" @click.prevent="setPage('applications')"
         >Open My Applications <ArrowRight :size="16"
@@ -54,8 +54,8 @@ const metrics = computed(() => [
           <p>Generate your first credentials and store the AppSecret securely.</p>
         </div>
         <div class="step">
-          <ShieldCheck :size="18" /><a href="#catalog" @click.prevent="setPage('catalog')">Request API access</a>
-          <p>Choose an API from the documentation and submit an access request.</p>
+          <ShieldCheck :size="18" /><a href="#catalog" @click.prevent="setPage('catalog')">Browse available APIs</a>
+          <p>Review the documentation for the APIs granted to your developer account.</p>
         </div>
         <div class="step">
           <Cable :size="18" /><a href="#debug" @click.prevent="setPage('debug')">Debug a request</a>

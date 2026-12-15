@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { chromium } from 'playwright'
 
 if (!process.argv[2]) throw new Error('Usage: pnpm test:browser <isolated acceptance settings.env>')
@@ -14,7 +15,9 @@ const settings = Object.fromEntries(
       return [line.slice(0, separator), line.slice(separator + 1)]
     }),
 )
-assert.equal(settings.UPSTREAM_NAMES, 'fixture', 'Use an isolated acceptance stack')
+assert.match(settings.FIXTURE_IP, /^172\.30\.\d+\.26$/, 'Use an isolated acceptance fixture')
+assert.match(settings.FIXTURE_SECONDARY_IP, /^172\.30\.\d+\.27$/, 'Use an isolated secondary fixture')
+assert.ok(settings.FIXTURE_KEYS_DIR, 'Use an isolated fixture key directory')
 for (const name of ['CONSOLE_ORIGIN', 'PORTAL_ORIGIN', 'AUTH_ISSUER']) {
   assert.equal(new URL(settings[name]).hostname, '127.0.0.1')
 }
@@ -61,6 +64,18 @@ async function login(page, email, secret = password) {
   await locator(page, 'heading', 'Overview').waitFor()
 }
 
+async function completeInitialLogin(page, email, temporaryPassword, nextPassword = password) {
+  await page.getByLabel('Email', { exact: true }).fill(email)
+  await page.getByLabel('Password', { exact: true }).fill(temporaryPassword)
+  await button(page, 'Sign in')
+  await locator(page, 'heading', 'Change initial password').waitFor()
+  await page.getByLabel('Initial password', { exact: true }).fill(temporaryPassword)
+  await page.getByLabel('New password (at least 15 characters)', { exact: true }).fill(nextPassword)
+  await page.getByLabel('Confirm new password', { exact: true }).fill(nextPassword)
+  await button(page, 'Change password and sign in')
+  await locator(page, 'heading', 'Overview').waitFor()
+}
+
 async function row(page, name) {
   const value = page.getByRole('row').filter({ hasText: name }).first()
   await value.waitFor()
@@ -87,20 +102,42 @@ async function requestField(page, index, from, to, type) {
   await page.locator('.map-row').nth(index).getByLabel('Required').check()
 }
 
+async function activateSigningKey(id) {
+  await button(admin, 'Signing credentials')
+  const issued = await (
+    await submit(admin, '/manage/admin/upstreams/' + id + '/credentials', 'Generate signing key', 201)
+  ).json()
+  assert.ok(/^[a-f0-9-]{36}$/.test(issued.id), 'Expected a credential ID')
+  assert.ok(/^[a-zA-Z0-9_-]{43}$/.test(issued.secret), 'Expected a one-time HS256 key')
+  await admin.getByText('This signing secret is shown only once.', { exact: true }).waitFor()
+  await writeFile(join(settings.FIXTURE_KEYS_DIR, issued.id), issued.secret, { mode: 0o600, flag: 'wx' })
+  await button(admin, 'Hide saved secret')
+  await admin.getByText(issued.secret, { exact: true }).waitFor({ state: 'detached' })
+  await button(admin, 'Activate key')
+  await submit(admin, '/manage/admin/upstreams/' + id + '/credentials/' + issued.id + '/activate', 'Confirm activation', 204)
+  await locator(admin.getByRole('dialog'), 'button', 'Close').click()
+}
+
+async function publishUpstream(id, note) {
+  await button(admin, 'Preview release')
+  await admin.getByLabel('Notes').fill(note)
+  const response = await submit(admin, '/manage/admin/upstreams/' + id + '/publish', 'Publish upstream')
+  const release = await response.json()
+  await waitForGateway(release)
+  return release
+}
+
+async function waitForGateway(release) {
+  assert.ok(release.version_id > 0 && release.generation > 0, 'Expected a committed release')
+  await admin.getByText('Loaded release #' + release.version_id, { exact: false }).waitFor()
+}
+
 try {
   await admin.goto(consoleOrigin)
   await portal.goto(portalOrigin)
   await locator(portal, 'link', 'Sign in to Developer Portal').waitFor()
   await link(admin, 'Sign in to Admin Console')
-  await admin.getByLabel('Email', { exact: true }).fill(operator)
-  await admin.getByLabel('Password', { exact: true }).fill(initialPassword)
-  await button(admin, 'Sign in')
-  await locator(admin, 'heading', 'Change initial password').waitFor()
-  await admin.getByLabel('Initial password', { exact: true }).fill(initialPassword)
-  await admin.getByLabel('New password (14–72 bytes)', { exact: true }).fill(password)
-  await admin.getByLabel('Confirm new password', { exact: true }).fill(password)
-  await button(admin, 'Change password and sign in')
-  await locator(admin, 'heading', 'Overview').waitFor()
+  await completeInitialLogin(admin, operator, initialPassword)
   await link(admin, 'APIs')
   await admin.getByText('No APIs configured', { exact: true }).waitFor()
 
@@ -110,11 +147,22 @@ try {
   await submit(admin, '/manage/admin/groups', 'Save', 201)
   await row(admin, 'Browser Protocol')
   await link(admin, 'Upstreams')
+  await admin.getByText('No upstreams registered', { exact: true }).waitFor()
   await button(admin, 'Register upstream')
   await admin.getByLabel('Upstream name').fill('Browser Fixture')
-  await admin.getByLabel('Deployment target').selectOption('fixture')
-  await submit(admin, '/manage/admin/upstreams', 'Register', 201)
-  await row(admin, 'Browser Fixture')
+  await admin.getByLabel('JWT audience').fill('fixture')
+  await admin.getByLabel('Protocol', { exact: true }).selectOption('http')
+  await admin.getByLabel('Host', { exact: true }).fill('fixture')
+  await admin.getByLabel('Port', { exact: true }).fill('8080')
+  await admin.getByLabel('Allowed CIDRs').fill(settings.FIXTURE_IP + '/32')
+  await admin.getByLabel('Health check path').fill('/health')
+  const upstream = await (await submit(admin, '/manage/admin/upstreams', 'Register', 201)).json()
+  await locator(admin, 'heading', 'Browser Fixture').waitFor()
+  await submit(admin, '/manage/admin/upstreams/' + upstream.id + '/test', 'Test connection')
+  await admin.getByText('Connection succeeded', { exact: true }).waitFor()
+  await locator(admin.getByRole('dialog'), 'button', 'Close').click()
+  await activateSigningKey(upstream.id)
+  const originalUpstreamRelease = await publishUpstream(upstream.id, 'Original browser upstream')
 
   await link(admin, 'APIs')
   await button(admin, 'New API')
@@ -141,24 +189,29 @@ try {
   await row(admin, 'Browser acceptance release')
 
   await link(admin, 'Developers')
-  await button(admin, 'Invite developer')
+  await button(admin, 'Create developer')
   await admin.getByLabel('Name', { exact: true }).fill('Browser Developer')
-  await admin.getByLabel('Email', { exact: true }).fill(developer)
-  await submit(admin, '/manage/admin/developers', 'Generate invitation', 201)
-  const inviteDialog = admin.getByRole('dialog')
-  await inviteDialog.getByText('Shown only once.', { exact: false }).waitFor()
-  const invitation = (await inviteDialog.locator('code').textContent()).trim()
-  await locator(inviteDialog, 'button', 'Close').click()
+  await admin.getByLabel('Sign-in email', { exact: true }).fill(developer)
+  await admin.getByLabel('Contact', { exact: true }).fill('Browser Operator')
+  const developerAccount = await (await submit(admin, '/manage/admin/developers', 'Create and generate password', 201)).json()
+  await admin.getByText(developerAccount.initial_password, { exact: true }).waitFor()
+  await locator(admin.getByRole('dialog'), 'button', 'Close').click()
+  await admin.getByText(developerAccount.initial_password, { exact: true }).waitFor({ state: 'detached' })
+  await link(portal, 'Sign in to Developer Portal')
+  await completeInitialLogin(portal, developer, developerAccount.initial_password)
+  await link(portal, 'API documentation')
+  await portal.getByText('No available APIs', { exact: true }).waitFor()
 
-  await button(portal, 'I have an invitation')
-  await portal.getByLabel('Invitation token').fill(invitation)
-  await portal.getByLabel('Password', { exact: true }).fill(password)
-  await button(portal, 'Activate account')
-  await login(portal, developer)
+  await (await row(admin, 'Browser Developer')).getByRole('button', { name: 'Manage developer' }).click()
+  await button(admin, 'Edit API grants')
+  await locator(admin, 'checkbox', 'Browser Echo').check()
+  const grantPath = '/manage/admin/developers/' + developerAccount.id + '/apis'
+  await submit(admin, grantPath, 'Save grants', 204)
   await link(portal, 'My Applications')
   await portal.getByText('No applications yet', { exact: true }).waitFor()
   await button(portal, 'Create application')
   await portal.getByLabel('Application name').fill('Browser Application')
+  await locator(portal, 'checkbox', 'Browser Echo').check()
   const app = await (await submit(portal, '/manage/portal/applications', 'Save application', 201)).json()
   await row(portal, 'Browser Application')
   await button(portal, 'Application credentials')
@@ -178,14 +231,7 @@ try {
   const file = await download
   const specification = JSON.parse(await readFile(await file.path(), 'utf8'))
   assert.ok(specification.paths['/openapi/v1/browser/{segment}'].post)
-  await locator(portal.getByRole('dialog'), 'button', 'Request access').click()
-  await portal.getByLabel('Application', { exact: true }).selectOption({ label: 'Browser Application' })
-  await submit(portal, '/manage/portal/permissions', 'Submit request', 201)
-  await link(admin, 'Access requests')
-  assert.match(await (await row(admin, 'Browser Application')).innerText(), /Pending/)
-  await button(admin, 'Grant')
-  await submit(admin, '/manage/admin/permissions', 'Confirm')
-  await (await row(admin, 'Browser Application')).getByText('Granted', { exact: true }).waitFor()
+  await locator(portal.getByRole('dialog'), 'button', 'Close').click()
 
   const tokenResponse = await fetch(settings.AUTH_ISSUER + '/oauth/token', {
     method: 'POST',
@@ -209,14 +255,48 @@ try {
   assert.deepEqual(envelope.data, { value: 12 })
   assert.ok(envelope.request_id)
 
-  await button(admin, 'Revoke')
-  await submit(admin, '/manage/admin/permissions', 'Confirm')
+  await link(admin, 'Upstreams')
+  await (await row(admin, 'Browser Fixture')).getByRole('button', { name: 'Manage' }).click()
+  await (await row(admin, 'Browser Echo')).getByText('Published', { exact: true }).waitFor()
+  await button(admin, 'Edit draft')
+  await admin.getByLabel('Host', { exact: true }).fill('fixture-secondary')
+  await admin.getByLabel('Allowed CIDRs').fill(settings.FIXTURE_SECONDARY_IP + '/32')
+  await submit(admin, '/manage/admin/upstreams/' + upstream.id, 'Save draft')
+  await submit(admin, '/manage/admin/upstreams/' + upstream.id + '/test', 'Test connection')
+  await admin.getByText('Connection succeeded', { exact: true }).waitFor()
+  await locator(admin.getByRole('dialog'), 'button', 'Close').click()
+  await publishUpstream(upstream.id, 'Change browser upstream address')
+  await activateSigningKey(upstream.id)
+  await submit(portal, '/openapi/v1/browser/browser', 'Send request')
+  await button(admin, 'Roll back upstream')
+  await admin.getByLabel('Previous release').selectOption(String(originalUpstreamRelease.version_id))
+  const rollback = await submit(admin, '/manage/admin/upstreams/' + upstream.id + '/rollback', 'Confirm rollback')
+  await waitForGateway(await rollback.json())
+  await submit(portal, '/openapi/v1/browser/browser', 'Send request')
+
+  await link(admin, 'Developers')
+  await (await row(admin, 'Browser Developer')).getByRole('button', { name: 'Manage developer' }).click()
+  await button(admin, 'Edit API grants')
+  await locator(admin, 'checkbox', 'Browser Echo').uncheck()
+  await admin.getByRole('dialog').getByText('Browser Application', { exact: true }).waitFor()
+  await submit(admin, grantPath, 'Save grants', 204)
   await submit(portal, '/openapi/v1/browser/browser', 'Send request', 403)
   await portal.getByText('HTTP 403', { exact: true }).waitFor()
   await button(portal, 'Clear token')
   assert.equal(await portal.getByLabel('Bearer token').inputValue(), '')
-  await link(portal, 'Access history')
-  await (await row(portal, 'Browser Echo')).getByText('Revoked', { exact: true }).waitFor()
+  await link(portal, 'API documentation')
+  await portal.getByText('No available APIs', { exact: true }).waitFor()
+  await link(portal, 'Account')
+  await portal.getByLabel('Current password', { exact: true }).fill(password)
+  const nextDeveloperPassword = randomBytes(24).toString('base64url')
+  await portal.getByLabel('New password', { exact: true }).fill(nextDeveloperPassword)
+  await portal.getByLabel('Confirm new password', { exact: true }).fill(nextDeveloperPassword)
+  await submit(portal, '/auth/account', 'Change password', 204)
+  await login(portal, developer, nextDeveloperPassword)
+  await link(portal, 'Account')
+  await button(portal, 'Sign out on all devices')
+  await submit(portal, '/auth/logout-all', 'Confirm sign-out', 204)
+  await login(portal, developer, nextDeveloperPassword)
   await portal.setViewportSize({ width: 390, height: 844 })
   await button(portal, 'Open navigation')
   await link(portal, 'Getting started')
@@ -232,7 +312,7 @@ try {
   await login(admin, updatedOperator, updatedPassword)
   assert.deepEqual(errors, [])
   console.log(
-    'PASS Chromium browser console and portal: automatic admin, initial password change, later account edit, publish, invitation, credentials, approval and mobile navigation',
+    'PASS Chromium console and portal: administrator setup, first upstream registration and probe, API publication, direct developer grants, first sign-in, scoped application, mapped request, address change, key rotation, rollback, revocation, account editing and mobile navigation',
   )
 } catch (error) {
   console.error(progress.slice(-16).join('\n'))

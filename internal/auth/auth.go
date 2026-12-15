@@ -3,10 +3,10 @@ package auth
 import (
 	"context"
 	"encoding/hex"
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"os"
 	"time"
@@ -14,7 +14,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-openapi/internal/platform"
-	"golang.org/x/crypto/bcrypt"
 )
 
 const (
@@ -41,11 +40,13 @@ type account struct {
 
 type service struct {
 	*platform.Resources
-	issuer  string
-	console client
-	portal  client
-	keys    keySource
-	dummy   []byte
+	issuer       string
+	console      client
+	portal       client
+	keys         keySource
+	dummy        []byte
+	controlCIDR  netip.Prefix
+	controlToken string
 }
 
 func New(ctx context.Context, resources *platform.Resources) http.Handler {
@@ -55,13 +56,23 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 		portal:  client{portal, platform.Origin(platform.Required("PORTAL_ORIGIN")).String(), "developer"},
 		keys:    keySource{path: platform.Required("JWT_KEY_FILE")},
 	}
-	s.dummy, _ = bcrypt.GenerateFromPassword([]byte(platform.Secret()), bcrypt.DefaultCost)
+	control, err := loadIdentityControl()
+	if err != nil {
+		slog.Error("identity control configuration failed", "error", err)
+		os.Exit(1)
+	}
+	s.controlCIDR, s.controlToken = control.cidr, control.token
+	s.dummy, err = passwordHash(platform.Secret())
+	if err != nil {
+		slog.Error("authentication initialization failed", "error", err)
+		os.Exit(1)
+	}
 	if _, err := s.keys.read(); err != nil {
 		slog.Error("signing key load failed", "error", err)
 		os.Exit(1)
 	}
 	initialize, cancel := context.WithTimeout(ctx, 15*time.Second)
-	err := initializeAdmin(initialize, s.DB, s.console.Origin, os.Stdout)
+	err = initializeAdmin(initialize, s.DB, s.console.Origin, os.Stdout)
 	cancel()
 	if err != nil {
 		slog.Error("admin initialization failed", "error", err)
@@ -79,12 +90,17 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 	r.Post("/oauth/revoke", s.revoke)
 	r.Get("/oauth/userinfo", s.userinfo)
 	r.Post("/oauth/userinfo", s.userinfo)
+	r.Route("/internal/developers", func(r chi.Router) {
+		r.Use(s.identityControl)
+		r.Post("/", s.provisionDeveloper)
+		r.Post("/{id}/account", s.controlDeveloperAccount)
+	})
 	r.Route("/auth", func(r chi.Router) {
 		r.Get("/login", s.start)
 		r.Get("/return", s.complete)
 		r.Post("/logout", s.logout)
-		r.Patch("/account", s.updateAdminAccount)
-		r.Post("/invite", s.redeemInvite)
+		r.Patch("/account", s.updateAccount)
+		r.Post("/logout-all", s.logoutAll)
 		r.Get("/apps/{id}/credentials", s.credentials)
 		r.Post("/apps/{id}/credentials", s.rotate)
 		r.Delete("/apps/{id}/credentials/{credential}", s.revokeCredential)
@@ -151,58 +167,6 @@ func (s *service) consumeLimit(w http.ResponseWriter, r *http.Request, category,
 func validEmail(email string) bool {
 	address, err := mail.ParseAddress(email)
 	return err == nil && address.Address == email && len(email) <= 254
-}
-
-func passwordHash(password string) ([]byte, error) {
-	if len(password) < 14 || len(password) > 72 {
-		return nil, errors.New("Password must be 14–72 bytes")
-	}
-	return bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-}
-
-func (s *service) redeemInvite(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.browserClient(r)
-	if !ok || c.ID != portal || !platform.SameOrigin(r, c.Origin) {
-		platform.Problem(w, 403, "Invalid request origin")
-		return
-	}
-	if !s.consumeLimit(w, r, "invite", platform.RemoteIP(r), 12, time.Minute) {
-		return
-	}
-	var in struct {
-		Token    string `json:"token"`
-		Email    string `json:"email"`
-		Password string `json:"password"`
-	}
-	if platform.ReadJSON(w, r, &in, 4096) != nil || len(in.Token) != 43 || in.Email != "" {
-		platform.Problem(w, 400, "Invalid invitation or form")
-		return
-	}
-	hash, err := passwordHash(in.Password)
-	if err != nil {
-		platform.Problem(w, 400, err.Error())
-		return
-	}
-	tx, err := s.DB.Begin(r.Context())
-	if err != nil {
-		platform.Problem(w, 503, "Service temporarily unavailable")
-		return
-	}
-	defer tx.Rollback(r.Context())
-	var id, email string
-	err = tx.QueryRow(r.Context(), "UPDATE management.developers SET invite_digest=NULL,invite_expires=NULL WHERE invite_digest=$1 AND invite_expires>now() AND enabled RETURNING id::text,email", platform.Digest(in.Token)).Scan(&id, &email)
-	if errors.Is(err, pgx.ErrNoRows) {
-		platform.Problem(w, 400, "Invalid, expired, or already used invitation")
-		return
-	}
-	if err == nil {
-		_, err = tx.Exec(r.Context(), "INSERT INTO auth.accounts(email,password_hash,role,developer_id) VALUES($1,$2,'developer',$3)", email, string(hash), id)
-	}
-	if err != nil || authAudit(r.Context(), tx, id, "identity.invite.redeemed", id) != nil || tx.Commit(r.Context()) != nil {
-		platform.Problem(w, 503, "Service temporarily unavailable")
-		return
-	}
-	w.WriteHeader(204)
 }
 
 func authAudit(ctx context.Context, tx pgx.Tx, actor, action, subject string) error {

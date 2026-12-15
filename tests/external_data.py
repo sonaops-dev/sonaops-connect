@@ -8,7 +8,9 @@ import acceptance
 
 
 def provision(state: Path):
-    admin, developer, anonymous, _ = acceptance.setup()
+    admin, developer, anonymous = acceptance.setup()
+    owner = acceptance.provision(admin)
+    acceptance.activate(developer, owner)
     app = developer.post(acceptance.portal, "/manage/portal/applications",
                          {"name": "External data fixture", "description": "Persistence probe"}, 201)
     credential = developer.post(acceptance.portal, f"/auth/apps/{app['id']}/credentials", {}, 201)

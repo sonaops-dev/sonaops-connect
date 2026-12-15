@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -18,41 +21,113 @@ import (
 )
 
 type Service struct {
-	resources *platform.Resources
-	queries   *store.Queries
-	targets   map[string]*target
-	release   atomic.Pointer[snapshot]
-	verifier  *verifier
-	logger    *callLogger
-	metrics   metrics
+	resources    *platform.Resources
+	queries      *store.Queries
+	egress       egressPolicy
+	controlToken string
+	controlCIDR  netip.Prefix
+	portalHost   string
+	publicHost   string
+	portalCookie string
+	masterKey    []byte
+	probes       chan struct{}
+	watchDone    chan struct{}
+	cancelWatch  context.CancelFunc
+	releaseMu    sync.Mutex
+	status       controlStatus
+	release      atomic.Pointer[snapshot]
+	verifier     *verifier
+	logger       *callLogger
+	metrics      metrics
 }
 
-func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL, upstreamFile string) (*Service, error) {
-	targets, err := readTargets(upstreamFile)
-	if err != nil {
-		return nil, err
+type Config struct {
+	Egress         EgressConfig
+	MasterKey      []byte
+	ControlToken   string
+	ControlCIDR    string
+	PortalOrigin   string
+	ProtectedHosts string
+}
+
+func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL string, config Config) (*Service, error) {
+	if len(config.MasterKey) != 32 || len(config.ControlToken) != 64 {
+		return nil, errors.New("invalid upstream control credentials")
+	}
+	controlCIDRs, err := parseCIDRs(config.ControlCIDR)
+	if err != nil || len(controlCIDRs) != 1 {
+		return nil, errors.New("invalid gateway control CIDR")
 	}
 	keys, err := newVerifier(issuer, jwksURL)
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{
-		resources: resources, queries: store.New(resources.DB), targets: targets,
-		verifier: keys, logger: newCallLogger(resources),
+	jwks, err := url.Parse(jwksURL)
+	if err != nil {
+		return nil, errors.New("invalid JWKS endpoint")
 	}
-	go s.watchReleases(ctx)
-	go s.verifier.watch(ctx)
+	pg := resources.DB.Config().ConnConfig
+	redisHost, _, err := net.SplitHostPort(resources.Redis.Options().Addr)
+	if err != nil {
+		return nil, errors.New("invalid Redis endpoint")
+	}
+	identityOrigin, err := url.Parse(issuer)
+	if err != nil || identityOrigin.Hostname() == "" {
+		return nil, errors.New("invalid identity issuer")
+	}
+	portalOrigin, err := url.Parse(config.PortalOrigin)
+	if err != nil || portalOrigin.Hostname() == "" || strings.EqualFold(identityOrigin.Host, portalOrigin.Host) {
+		return nil, errors.New("invalid developer portal origin")
+	}
+	endpoints := []string{pg.Host, redisHost, jwks.Hostname(), identityOrigin.Hostname(), portalOrigin.Hostname()}
+	for _, fallback := range pg.Fallbacks {
+		endpoints = append(endpoints, fallback.Host)
+	}
+	endpoints = append(endpoints, delimited(config.ProtectedHosts)...)
+	protected := []string{"auth", "edge", "gateway", "gateway-control", "postgres", "redis", "server",
+		"metadata", "metadata.google.internal", "host.docker.internal", "gateway.docker.internal"}
+	policy, err := newEgressPolicy(config.Egress, protected, endpoints)
+	if err != nil {
+		return nil, err
+	}
+	policy.denied = append(policy.denied, controlCIDRs[0])
+	watchContext, cancelWatch := context.WithCancel(ctx)
+	s := &Service{
+		resources: resources, queries: store.New(resources.DB), egress: policy,
+		verifier: keys, logger: newCallLogger(resources), masterKey: config.MasterKey,
+		controlToken: config.ControlToken, controlCIDR: controlCIDRs[0], probes: make(chan struct{}, 4),
+		publicHost: identityOrigin.Host, portalHost: portalOrigin.Host,
+		portalCookie: platform.BrowserCookieName(config.PortalOrigin, "sonaops_session_sonaops-portal"),
+		watchDone:    make(chan struct{}), cancelWatch: cancelWatch, status: controlStatus{InstanceID: instanceID()},
+	}
+	go s.watchReleases(watchContext)
+	go s.verifier.watch(watchContext)
 	return s, nil
 }
 
 func (s *Service) Close() {
+	s.cancelWatch()
+	<-s.watchDone
 	s.logger.close()
-	for _, t := range s.targets {
-		t.http.CloseIdleConnections()
+	if current := s.release.Swap(nil); current != nil {
+		current.retire()
+	}
+}
+
+func (s *Service) acquireRelease() *snapshot {
+	for {
+		current := s.release.Load()
+		if current == nil || current.acquire() {
+			return current
+		}
 	}
 }
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/internal/upstreams/") {
+		s.serveControl(w, r)
+		return
+	}
 	if r.Method == http.MethodGet {
 		switch r.URL.Path {
 		case "/readyz":
@@ -93,11 +168,17 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		s.logger.record(record)
 	}()
 
-	current := s.release.Load()
+	fromPortal := s.portalHost != "" && strings.EqualFold(r.Host, s.portalHost)
+	if s.publicHost != "" && !fromPortal && !strings.EqualFold(r.Host, s.publicHost) {
+		record.respond(w, 404, "API_NOT_FOUND", "API not found", nil, nil)
+		return
+	}
+	current := s.acquireRelease()
 	if current == nil {
 		record.respond(w, 503, "SERVICE_UNAVAILABLE", "Gateway configuration unavailable", nil, nil)
 		return
 	}
+	defer current.release()
 	route, fields := current.match(r)
 	if route == nil {
 		record.respond(w, 404, "API_NOT_FOUND", "API not found", nil, nil)
@@ -120,6 +201,10 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	credentialID, _ := platform.ParseUUID(claims.Credential)
 	tokenID, _ := platform.ParseUUID(claims.ID)
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	if fromPortal && !s.authorizePortalCall(ctx, w, r, &record, claims.DeveloperID) {
+		return
+	}
 	networks, err := s.queries.CheckAccess(ctx, store.CheckAccessParams{
 		ApplicationID: applicationID, ApiID: route.id, UpstreamID: route.upstreamID,
 		CredentialID: credentialID, TokenID: tokenID,
@@ -157,7 +242,21 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		record.respond(w, inputErr.status, inputErr.code, inputErr.message, nil, details)
 		return
 	}
-	output := route.send(r.Context(), mapped, claims, record.requestID)
+	keyCtx, cancelKey := context.WithTimeout(r.Context(), 3*time.Second)
+	credential, err := s.queries.GetUpstreamCredential(keyCtx, route.upstreamID)
+	cancelKey()
+	if err != nil {
+		record.respond(w, 503, "UPSTREAM_UNAVAILABLE", "Upstream identity unavailable", nil, nil)
+		return
+	}
+	keyID := credential.ID.String()
+	secret, err := platform.OpenUpstreamKey(s.masterKey, route.spec.UpstreamID, keyID, credential.Ciphertext)
+	if err != nil || len(secret) != 32 {
+		record.respond(w, 503, "UPSTREAM_UNAVAILABLE", "Upstream identity unavailable", nil, nil)
+		return
+	}
+	defer clear(secret)
+	output := route.send(r.Context(), mapped, claims, record.requestID, signingKey{id: keyID, secret: secret})
 	record.respond(w, output.status, output.code, output.message, output.data, nil)
 }
 
@@ -193,6 +292,7 @@ func knownMethod(method string) string {
 }
 
 func (s *Service) watchReleases(ctx context.Context) {
+	defer close(s.watchDone)
 	subscription := s.resources.Redis.Subscribe(ctx, contract.VersionChannel)
 	defer subscription.Close()
 	updates := subscription.Channel()
@@ -200,7 +300,7 @@ func (s *Service) watchReleases(ctx context.Context) {
 	defer poll.Stop()
 	for {
 		if err := s.loadRelease(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("gateway release refresh failed", "error", err.Error())
+			slog.Warn("gateway release refresh failed", "instance_id", s.status.InstanceID, "error", err.Error())
 		}
 		select {
 		case <-ctx.Done():
@@ -222,29 +322,55 @@ func (s *Service) loadRelease(parent context.Context) error {
 		var generation int64
 		err := s.resources.DB.QueryRow(ctx, "SELECT generation FROM gateway.active WHERE singleton").Scan(&generation)
 		if err != nil {
-			return fmt.Errorf("read active generation: %w", err)
+			s.setLoadError("Could not read active release generation")
+			return errors.New("could not read active release generation")
 		}
 		if generation <= current.generation {
-			return nil
+			if generation == current.generation {
+				s.setLoadError("")
+				return nil
+			}
+			s.setLoadError("Active release generation moved backwards")
+			return errors.New("active release generation moved backwards")
 		}
 	}
 	row, err := s.queries.ActiveVersion(ctx)
 	if err != nil {
-		return fmt.Errorf("read active release: %w", err)
+		s.setLoadError("Could not read active release")
+		return errors.New("could not read active release")
 	}
 	return s.applyRelease(row)
 }
 
 func (s *Service) applyRelease(row store.ActiveVersionRow) error {
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
 	current := s.release.Load()
 	if current != nil && current.generation >= row.Generation {
 		return nil
 	}
-	candidate, err := compileSnapshot(row.Generation, row.VersionID.Int64, row.Snapshot, s.targets)
+	s.status.AttemptedGeneration = row.Generation
+	candidate, err := compileSnapshot(row.Generation, row.VersionID.Int64, row.Snapshot, s.egress)
 	if err != nil {
 		s.metrics.releaseFailures.Add(1)
+		s.status.Error = err.Error()
 		return fmt.Errorf("validate release %d: %w", row.VersionID.Int64, err)
 	}
 	s.release.Store(candidate)
+	s.status.Generation = candidate.generation
+	s.status.ReleaseID = candidate.version
+	s.status.SchemaVersion = candidate.schema
+	s.status.Error = ""
+	slog.Info("gateway loaded release", "instance_id", s.status.InstanceID,
+		"release_id", candidate.version, "generation", candidate.generation, "schema_version", candidate.schema)
+	if current != nil {
+		current.retire()
+	}
 	return nil
+}
+
+func (s *Service) setLoadError(message string) {
+	s.releaseMu.Lock()
+	s.status.Error = message
+	s.releaseMu.Unlock()
 }

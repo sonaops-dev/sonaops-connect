@@ -34,7 +34,7 @@ docker compose -p sonaops-openapi -f compose.yaml stop
 | `external_db_gateway` | `sona_gateway` |
 | `external_redis` | 平台专属 Redis 账号或有认证的实例连接 |
 
-生产 PostgreSQL URI 使用 `postgresql://账号:密码@主机:5432/数据库?sslmode=verify-full`，Redis URI 使用 `rediss://账号:密码@主机:6379/0`。连接 URI 中的保留字符需要百分号编码。连接文件应与应用签名密钥、上游配置一起纳入加密备份。外部部署的边缘代理与域名配置参见 [部署运维](DEPLOYMENT.md)。
+生产 PostgreSQL URI 使用 `postgresql://账号:密码@主机:5432/数据库?sslmode=verify-full`，Redis URI 使用 `rediss://账号:密码@主机:6379/0`。连接 URI 中的保留字符需要百分号编码。连接文件应与应用签名密钥和上游主密钥一起纳入加密备份。外部部署的边缘代理与域名配置参见 [部署运维](DEPLOYMENT.md)。
 
 ```sh
 docker compose -p sonaops-openapi -f compose.yaml -f deploy/compose.external-data.yaml config --services
@@ -45,6 +45,6 @@ docker compose -p sonaops-openapi -f compose.yaml -f deploy/compose.external-dat
 
 后续查日志、重启和停止都使用同一个项目名和同一组 Compose 文件。运行 `./tests/external-data.sh` 可在独立 Compose 项目中验证外部拓扑、空库迁移、登录与 OAuth、重启和数据持久化。该验证使用本机隔离容器的连接，生产 TLS 连接仍需在实际部署时验收。
 
-## 迁移现有部署
+## 同一数据库基线的数据源迁移
 
 安排维护窗口并停止写入。先备份 PostgreSQL，再在已准备好角色的外部数据库演练恢复。使用原 Compose 文件执行 `down` 并保留原命名卷。更新连接文件和 Compose 参数，部署后核对管理员、发布版本、组件就绪状态及 OAuth 凭证。外部 PostgreSQL 由 DBA 或托管服务执行备份和恢复。外部 Redis 可从空实例开始，限流计数和登录事务随新请求建立。

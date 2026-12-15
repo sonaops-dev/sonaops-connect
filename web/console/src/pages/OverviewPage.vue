@@ -14,7 +14,7 @@ const { data: overview, busy, error, refresh } = usePageData(() => admin.get<Ove
 const metrics = computed(() => [
   { title: 'Published APIs', count: overview.value?.apis, icon: BookOpen },
   { title: 'Developer applications', count: overview.value?.applications, icon: Boxes },
-  { title: 'Pending requests', count: overview.value?.pending, icon: ShieldCheck },
+  { title: 'Developers', count: overview.value?.developers, icon: ShieldCheck },
   { title: 'Requests', count: overview.value?.calls, icon: Activity },
 ])
 </script>
@@ -34,7 +34,7 @@ const metrics = computed(() => [
             overview?.active_version ? 'Active release #' + overview.active_version : 'Configure your first API'
           }}
         </h2>
-        <p>Register an upstream, configure an API, and publish it before granting application access.</p>
+        <p>Register an upstream, publish an API, and grant developers access.</p>
       </div>
       <a href="#apis" @click.prevent="setPage('apis')">Open APIs <ArrowRight :size="16" /></a>
     </div>
@@ -52,17 +52,17 @@ const metrics = computed(() => [
       <div class="steps">
         <div class="step">
           <Cable :size="18" /><a href="#upstreams" @click.prevent="setPage('upstreams')">Register upstream</a>
-          <p>Choose an upstream target from the deployment configuration.</p>
+          <p>Set the service address, test its connection, and publish it to the gateway.</p>
         </div>
         <div class="step">
           <GitBranch :size="18" /><a href="#versions" @click.prevent="setPage('versions')">Publish release</a>
           <p>Publish API drafts for the gateway to use.</p>
         </div>
         <div class="step">
-          <ShieldCheck :size="18" /><a href="#permissions" @click.prevent="setPage('permissions')"
-            >Manage application access</a
+          <ShieldCheck :size="18" /><a href="#developers" @click.prevent="setPage('developers')"
+            >Manage developer access</a
           >
-          <p>Review requests or grant access to a specific application.</p>
+          <p>Create a developer account and grant its available APIs.</p>
         </div>
       </div>
     </section>

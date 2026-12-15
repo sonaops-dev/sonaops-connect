@@ -8,28 +8,38 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 )
 
 const (
-	SnapshotSchemaVersion = 1
+	SnapshotSchemaVersion = 2
 	maxSnapshotSize       = 32 << 20
 	maxSnapshotDepth      = 16
 )
 
+type Snapshot struct {
+	Upstreams []Upstream `json:"upstreams"`
+	Routes    []Route    `json:"routes"`
+}
+
 type snapshotDocument struct {
 	SchemaVersion int             `json:"schema_version"`
 	PayloadHash   string          `json:"payload_hash"`
-	Routes        json.RawMessage `json:"routes"`
+	Payload       json.RawMessage `json:"payload"`
 }
 
-// EncodeSnapshot writes the current release format. Its digest covers the entire
-// routes value, including array order and explicitly present fields.
-func EncodeSnapshot(routes []Route) ([]byte, error) {
-	if routes == nil {
-		routes = []Route{}
+func EncodeSnapshot(snapshot Snapshot) ([]byte, error) {
+	if snapshot.Routes == nil {
+		snapshot.Routes = []Route{}
 	}
-	raw, err := json.Marshal(routes)
+	if snapshot.Upstreams == nil {
+		snapshot.Upstreams = []Upstream{}
+	}
+	if err := snapshot.validate(); err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(snapshot)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +52,7 @@ func EncodeSnapshot(routes []Route) ([]byte, error) {
 		return nil, err
 	}
 	document, err := json.Marshal(snapshotDocument{
-		SchemaVersion: SnapshotSchemaVersion, PayloadHash: hashSnapshotPayload(payload), Routes: payload,
+		SchemaVersion: SnapshotSchemaVersion, PayloadHash: hashSnapshotPayload(payload), Payload: payload,
 	})
 	if err == nil && len(document) > maxSnapshotSize {
 		return nil, errors.New("release exceeds snapshot size limit")
@@ -50,58 +60,81 @@ func EncodeSnapshot(routes []Route) ([]byte, error) {
 	return document, err
 }
 
-// DecodeSnapshot accepts historical route arrays and verifies current documents.
-func DecodeSnapshot(data []byte) ([]Route, error) {
+func DecodeSnapshot(data []byte) (Snapshot, error) {
 	tree, err := parseSnapshotJSON(data)
 	if err != nil {
-		return nil, err
+		return Snapshot{}, err
 	}
-	var (
-		routes []any
-		hash   string
-		verify bool
-	)
-	switch document := tree.(type) {
-	case []any:
-		routes = document
-	case map[string]any:
-		if len(document) != 3 {
-			return nil, errors.New("release snapshot fields are missing or unknown")
-		}
-		version, ok := document["schema_version"].(json.Number)
-		if !ok || version != json.Number("1") {
-			return nil, errors.New("unsupported release snapshot schema version")
-		}
-		var hashOK, routesOK bool
-		hash, hashOK = document["payload_hash"].(string)
-		routes, routesOK = document["routes"].([]any)
-		if !hashOK || !routesOK {
-			return nil, errors.New("invalid release snapshot payload")
-		}
-		verify = true
-	default:
-		return nil, errors.New("release snapshot must contain a route array or versioned document")
+	document, ok := tree.(map[string]any)
+	if !ok || len(document) != 3 {
+		return Snapshot{}, errors.New("release snapshot fields are missing or unknown")
 	}
-	for _, route := range routes {
-		if _, ok := route.(map[string]any); !ok {
-			return nil, errors.New("release route must be an object")
+	if document["schema_version"] != json.Number(strconv.Itoa(SnapshotSchemaVersion)) {
+		return Snapshot{}, errors.New("unsupported release snapshot schema version")
+	}
+	hash, hashOK := document["payload_hash"].(string)
+	payloadObject, payloadOK := document["payload"].(map[string]any)
+	if !hashOK || !payloadOK || len(payloadObject) != 2 {
+		return Snapshot{}, errors.New("invalid release snapshot payload")
+	}
+	for _, key := range []string{"routes", "upstreams"} {
+		entries, ok := payloadObject[key].([]any)
+		if !ok {
+			return Snapshot{}, errors.New("release snapshot collections must be arrays")
+		}
+		for _, entry := range entries {
+			if _, ok := entry.(map[string]any); !ok {
+				return Snapshot{}, errors.New("release snapshot entries must be objects")
+			}
 		}
 	}
-
-	payload, err := json.Marshal(routes)
+	payload, err := json.Marshal(payloadObject)
 	if err != nil {
-		return nil, err
+		return Snapshot{}, err
 	}
-	if verify && hashSnapshotPayload(payload) != hash {
-		return nil, errors.New("release snapshot payload hash mismatch")
+	if hashSnapshotPayload(payload) != hash {
+		return Snapshot{}, errors.New("release snapshot payload hash mismatch")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
-	var result []Route
-	if err := decoder.Decode(&result); err != nil {
-		return nil, fmt.Errorf("decode release routes: %w", err)
+	var snapshot Snapshot
+	if err := decoder.Decode(&snapshot); err != nil {
+		return Snapshot{}, fmt.Errorf("decode release payload: %w", err)
 	}
-	return result, nil
+	return snapshot, snapshot.validate()
+}
+
+func (snapshot Snapshot) validate() error {
+	upstreams := make(map[string]bool, len(snapshot.Upstreams))
+	audiences := make(map[string]bool, len(snapshot.Upstreams))
+	for _, upstream := range snapshot.Upstreams {
+		if upstream.ID == "" || upstreams[upstream.ID] || audiences[upstream.Identifier] {
+			return errors.New("missing or duplicate upstream identity")
+		}
+		if err := upstream.Validate(); err != nil {
+			return err
+		}
+		upstreams[upstream.ID] = true
+		audiences[upstream.Identifier] = true
+	}
+	routes := make(map[string]bool, len(snapshot.Routes))
+	shapes := make(map[string]bool, len(snapshot.Routes))
+	for _, route := range snapshot.Routes {
+		if !uuidPattern.MatchString(route.ID) || !uuidPattern.MatchString(route.GroupID) ||
+			routes[route.ID] || !upstreams[route.UpstreamID] {
+			return errors.New("invalid route identity or upstream reference")
+		}
+		if err := Validate(route); err != nil {
+			return err
+		}
+		shape := Shape(route)
+		if shapes[shape] {
+			return errors.New("duplicate public route")
+		}
+		routes[route.ID] = true
+		shapes[shape] = true
+	}
+	return nil
 }
 
 func hashSnapshotPayload(data []byte) string {

@@ -5,9 +5,11 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +22,7 @@ import (
 )
 
 func TestEmptyReleaseReturnsEnvelope(t *testing.T) {
-	release, err := compileSnapshot(0, 0, []byte("[]"), nil)
+	release, err := compileSnapshot(0, 0, nil, egressPolicy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +50,9 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 	application := platform.UUID()
 	developer := platform.UUID()
 	id := platform.UUID()
+	keyID := platform.UUID()
 	spec := contract.Route{
-		ID: id, Name: "Protocol mapping", GroupID: platform.UUID(), UpstreamID: platform.UUID(), Target: "fixture",
+		ID: id, Name: "Protocol mapping", GroupID: platform.UUID(), UpstreamID: platform.UUID(),
 		Method: "POST", Path: "/openapi/fixture/{id}", UpstreamMethod: "PUT", UpstreamPath: "/target/{identifier}",
 		TimeoutMS: 1000, RatePerMinute: 60,
 		Request: []contract.Field{
@@ -68,7 +71,12 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 		}
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		var claims upstreamIdentity
-		_, err := jwt.ParseWithClaims(token, &claims, func(token *jwt.Token) (any, error) { return key, nil },
+		_, err := jwt.ParseWithClaims(token, &claims, func(token *jwt.Token) (any, error) {
+			if token.Header["kid"] != keyID || token.Header["typ"] != "sonaops-upstream+jwt" {
+				t.Error("unexpected signed upstream identity metadata")
+			}
+			return key, nil
+		},
 			jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer("sonaops-gateway"),
 			jwt.WithAudience("fixture"), jwt.WithExpirationRequired())
 		if err != nil || claims.Subject != application || claims.DeveloperID != developer || claims.APIID != id || claims.RequestID != requestID {
@@ -82,15 +90,25 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 		_, _ = io.WriteString(w, `{"result":{"safe":"yes","internal":"hidden"},"private":"hidden"}`)
 	}))
 	defer upstream.Close()
-	configuredTarget, err := makeTarget("fixture", targetConfig{upstream.URL, base64.RawURLEncoding.EncodeToString(key), []string{"127.0.0.1/32"}})
+	raw, err := contract.EncodeSnapshot(contract.Snapshot{
+		Routes: []contract.Route{spec}, Upstreams: []contract.Upstream{fixtureUpstream(spec.UpstreamID)},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal([]contract.Route{spec})
-	release, err := compileSnapshot(5, 8, raw, map[string]*target{"fixture": configuredTarget})
+	release, err := compileSnapshot(5, 8, raw, fixturePolicy(t))
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The wire-mapping test supplies its own in-process transport. Production
+	// policy is covered separately and permanently rejects loopback addresses.
+	transport := release.upstreams[spec.UpstreamID]
+	origin, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport.origin = *origin
+	transport.http.Transport = upstream.Client().Transport
 	request := httptest.NewRequest(http.MethodPost, "/openapi/fixture/%C3%A9?count=12&arbitrary=never", strings.NewReader(`{"ticket":"mapped","arbitrary":"never"}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer malicious")
@@ -106,7 +124,7 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 	}
 	output := matched.send(context.Background(), mapped, contract.ApplicationClaims{
 		DeveloperID: developer, RegisteredClaims: jwt.RegisteredClaims{Subject: application},
-	}, requestID)
+	}, requestID, signingKey{id: keyID, secret: key})
 	data, _ := json.Marshal(output.data)
 	if output.status != 200 || string(data) != `{"value":"yes"}` {
 		t.Fatalf("unexpected upstream result: %+v", output)
@@ -162,7 +180,7 @@ func TestApplicationVerifierSeparatesTokenKinds(t *testing.T) {
 }
 
 func TestCircuitRecoversAfterSuccessfulProbe(t *testing.T) {
-	var c circuit
+	c := circuit{threshold: 5, cooldown: 15 * time.Second}
 	at := time.Now()
 	for i := 0; i < 5; i++ {
 		epoch, admitted := c.allow(at)
@@ -188,27 +206,38 @@ func TestCircuitRecoversAfterSuccessfulProbe(t *testing.T) {
 	}
 }
 
-func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
-	s := &Service{
-		targets: map[string]*target{"fixture": {}},
-		logger:  &callLogger{queue: make(chan callRecord, 1)},
+func fixtureUpstream(id string) contract.Upstream {
+	return contract.Upstream{
+		ID: id, Name: "Fixture", Identifier: "fixture", Scheme: "http", Host: "fixture", Port: 8080,
+		AllowCIDRs: []string{"198.51.100.4/32"}, TimeoutMS: 1000, HealthPath: "/health",
+		BreakerFailures: 5, BreakerCooldownMS: 15000,
 	}
-	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(),
-		Name: "Prior", Target: "fixture", Method: "GET", Path: "/openapi/fixture",
-		UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 100, RatePerMinute: 60}
-	legacy, err := json.Marshal([]contract.Route{spec})
+}
+
+func fixturePolicy(t *testing.T) egressPolicy {
+	t.Helper()
+	policy, err := newEgressPolicy(EgressConfig{
+		AllowedCIDRs: "198.51.100.0/24", DeniedCIDRs: "198.51.100.128/25", AllowedPorts: "8080", AllowHTTP: true,
+	}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := contract.EncodeSnapshot([]contract.Route{spec})
+	return policy
+}
+
+func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
+	s := &Service{egress: fixturePolicy(t), logger: &callLogger{queue: make(chan callRecord, 1)}}
+	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(),
+		Name: "Prior", Method: "GET", Path: "/openapi/fixture",
+		UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 100, RatePerMinute: 60}
+	current, err := contract.EncodeSnapshot(contract.Snapshot{
+		Routes: []contract.Route{spec}, Upstreams: []contract.Upstream{fixtureUpstream(spec.UpstreamID)},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	row := func(generation, id int64, raw []byte) store.ActiveVersionRow {
 		return store.ActiveVersionRow{Generation: generation, VersionID: pgtype.Int8{Int64: id, Valid: true}, Snapshot: raw}
-	}
-	if err := s.applyRelease(row(1, 7, legacy)); err != nil || s.release.Load().schema != 0 {
-		t.Fatalf("could not load legacy release: %v", err)
 	}
 	if err := s.applyRelease(row(2, 8, current)); err != nil || s.release.Load().schema != contract.SnapshotSchemaVersion {
 		t.Fatalf("could not load current release: %v", err)
@@ -223,12 +252,15 @@ func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
 	if activeRoute == nil || activeRoute.spec.Name != "Prior" {
 		t.Fatal("previous release is no longer serving routes")
 	}
+	if s.status.Generation != 2 || s.status.AttemptedGeneration != 3 || s.status.Error == "" {
+		t.Fatalf("unexpected load status: %+v", s.status)
+	}
 	metrics := httptest.NewRecorder()
 	s.writeMetrics(metrics)
 	for _, line := range []string{
 		"sonaops_gateway_release_version 8\n",
 		"sonaops_gateway_release_generation 2\n",
-		"sonaops_gateway_release_schema_version 1\n",
+		fmt.Sprintf("sonaops_gateway_release_schema_version %d\n", contract.SnapshotSchemaVersion),
 		"sonaops_gateway_release_load_failures_total 1\n",
 	} {
 		if !strings.Contains(metrics.Body.String(), line) {

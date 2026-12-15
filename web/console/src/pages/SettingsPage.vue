@@ -37,6 +37,10 @@ async function saveAccount() {
     accountError.value = 'New passwords do not match'
     return
   }
+  if (newPassword.value && ([...newPassword.value].length < 15 || new TextEncoder().encode(newPassword.value).length > 1024)) {
+    accountError.value = 'Use at least 15 characters and at most 1024 UTF-8 bytes.'
+    return
+  }
   savingAccount.value = true
   try {
     await request('/auth/account', 'PATCH', {

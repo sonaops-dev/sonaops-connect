@@ -8,10 +8,25 @@ import (
 	"testing"
 )
 
+func snapshotFixture() Snapshot {
+	upstream := Upstream{
+		ID: "00000000-0000-4000-8000-000000000001", Name: "Fixture", Identifier: "fixture",
+		Scheme: "https", Host: "provider.example.invalid", Port: 443, HealthPath: "/health",
+		AllowCIDRs: []string{"192.0.2.10/32"}, TimeoutMS: 500, BreakerFailures: 2, BreakerCooldownMS: 1000,
+	}
+	return Snapshot{
+		Upstreams: []Upstream{upstream},
+		Routes: []Route{{
+			ID: "00000000-0000-4000-8000-000000000002", GroupID: "00000000-0000-4000-8000-000000000003",
+			UpstreamID: upstream.ID, Name: "café & <label>", Method: "GET", Path: "/openapi/v1/fixture",
+			UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 500, RatePerMinute: 60,
+		}},
+	}
+}
+
 func TestSnapshotHashSurvivesReorderedJSON(t *testing.T) {
-	routes := []Route{{ID: "first", Name: "café & <label>", TimeoutMS: 500, RatePerMinute: 60,
-		Request: []Field{{From: "path.id", To: "path.id", Required: true}}}}
-	raw, err := EncodeSnapshot(routes)
+	want := snapshotFixture()
+	raw, err := EncodeSnapshot(want)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,36 +34,38 @@ func TestSnapshotHashSurvivesReorderedJSON(t *testing.T) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	canonical := string(doc.Routes)
-	route := strings.Replace(canonical, `{"errors":null,"group_id":"","id":"first","method":"","name":"café \u0026 \u003clabel\u003e",`,
-		`{"id": "first", "name": "caf\u00e9 & <label>", "group_id":"", "errors":null,"method":"",`, 1)
-	if route == canonical {
-		t.Fatal("test did not reorder payload")
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(doc.Payload, &fields); err != nil {
+		t.Fatal(err)
 	}
-	reordered := fmt.Sprintf(`{ "routes": %s, "schema_version": 1, "payload_hash": %q }`, route, doc.PayloadHash)
+	reordered := fmt.Sprintf(`{"payload":{"upstreams":%s,"routes":%s},"schema_version":%d,"payload_hash":%q}`,
+		fields["upstreams"], fields["routes"], SnapshotSchemaVersion, doc.PayloadHash)
+	reordered = strings.Replace(reordered, `café \u0026 \u003clabel\u003e`, `caf\u00e9 & <label>`, 1)
 	got, err := DecodeSnapshot([]byte(reordered))
-	if err != nil || !reflect.DeepEqual(got, routes) {
-		t.Fatalf("decoded route mismatch: %+v %v", got, err)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded snapshot mismatch: %+v %v", got, err)
 	}
 }
 
 func TestSnapshotRejectsCorruptionAndAmbiguity(t *testing.T) {
-	encoded, err := EncodeSnapshot([]Route{{Name: "Before"}})
+	encoded, err := EncodeSnapshot(snapshotFixture())
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw := string(encoded)
-	unknownField := `[{"name":"Route","unknown":true}]`
+	version := fmt.Sprintf(`"schema_version":%d`, SnapshotSchemaVersion)
+	unknown := `{"routes":[],"upstreams":[{"unknown":true}]}`
 	for name, input := range map[string]string{
-		"changed payload":        strings.Replace(raw, "Before", "After", 1),
-		"unknown version":        strings.Replace(raw, `"schema_version":1`, `"schema_version":2`, 1),
-		"case alias":             strings.Replace(raw, `"schema_version"`, `"SCHEMA_VERSION"`, 1),
-		"duplicate version":      strings.Replace(raw, `"schema_version":1`, `"schema_version":1,"schema_version":1`, 1),
-		"duplicate nested field": strings.Replace(raw, `"name":"Before"`, `"name":"Before","name":"Before"`, 1),
-		"trailing object":        raw + "{}",
-		"unknown root field":     strings.Replace(raw, `{`, `{"extra":null,`, 1),
-		"unknown route field":    fmt.Sprintf(`{"schema_version":1,"payload_hash":%q,"routes":%s}`, hashSnapshotPayload([]byte(unknownField)), unknownField),
-		"null route":             "[null]",
+		"changed upstream":        strings.Replace(raw, "provider.example.invalid", "other.example.invalid", 1),
+		"unknown version":         strings.Replace(raw, version, `"schema_version":999`, 1),
+		"case alias":              strings.Replace(raw, "schema_version", "SCHEMA_VERSION", 1),
+		"duplicate version":       strings.Replace(raw, version, version+","+version, 1),
+		"duplicate nested field":  strings.Replace(raw, `"name":"Fixture"`, `"name":"Fixture","name":"Fixture"`, 1),
+		"trailing object":         raw + "{}",
+		"unknown root field":      strings.Replace(raw, "{", `{"extra":null,`, 1),
+		"unknown upstream field":  fmt.Sprintf(`{"schema_version":%d,"payload_hash":%q,"payload":%s}`, SnapshotSchemaVersion, hashSnapshotPayload([]byte(unknown)), unknown),
+		"unversioned route array": "[]",
+		"old release":             `{"schema_version":1,"payload_hash":"unused","routes":[]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := DecodeSnapshot([]byte(input)); err == nil {
@@ -58,17 +75,18 @@ func TestSnapshotRejectsCorruptionAndAmbiguity(t *testing.T) {
 	}
 }
 
-func TestSnapshotReadsLegacyAndUsesEmptyArrays(t *testing.T) {
-	legacy, err := DecodeSnapshot([]byte(`[{"name":"Prior","request":null}]`))
-	if err != nil || len(legacy) != 1 || legacy[0].Name != "Prior" {
-		t.Fatalf("could not read legacy routes: %+v %v", legacy, err)
+func TestSnapshotRejectsDanglingReferenceAndUsesEmptyArrays(t *testing.T) {
+	missing := snapshotFixture()
+	missing.Upstreams = nil
+	if _, err := EncodeSnapshot(missing); err == nil {
+		t.Fatal("accepted missing upstream")
 	}
-	current, err := EncodeSnapshot(nil)
-	if err != nil || !strings.Contains(string(current), `"routes":[]`) {
-		t.Fatalf("invalid current empty snapshot: %s %v", current, err)
+	raw, err := EncodeSnapshot(Snapshot{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	empty, err := DecodeSnapshot(current)
-	if err != nil || empty == nil || len(empty) != 0 {
+	empty, err := DecodeSnapshot(raw)
+	if err != nil || empty.Routes == nil || empty.Upstreams == nil || len(empty.Routes)+len(empty.Upstreams) != 0 {
 		t.Fatalf("invalid decoded empty snapshot: %+v %v", empty, err)
 	}
 }

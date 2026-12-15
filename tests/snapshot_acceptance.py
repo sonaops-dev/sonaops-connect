@@ -1,4 +1,4 @@
-"""Release compatibility and integrity checks for the disposable Compose stack."""
+"""Release integrity and polling checks for the disposable Compose stack."""
 
 import time
 
@@ -49,7 +49,7 @@ def _inject_release(sql, original, snapshot_expression):
             INSERT INTO gateway.versions(snapshot, actor, note)
             SELECT {snapshot_expression}, actor, 'Isolated snapshot acceptance'
             FROM gateway.versions
-            WHERE id = {original} AND snapshot->>'schema_version' = '1'
+            WHERE id = {original} AND snapshot->>'schema_version' = '2'
             RETURNING id
         ), activated AS (
             UPDATE gateway.active AS current
@@ -63,48 +63,45 @@ def _inject_release(sql, original, snapshot_expression):
     return tuple(map(int, chosen.stdout.strip().split("|")))
 
 
-def check_snapshot_compatibility(sql, compose, call, anon, token, release_id):
+def check_snapshot_integrity(sql, compose, call, anon, token, release_id, read_status=None):
     original = int(release_id)
     baseline = sql(f"""
         SELECT current.generation
         FROM gateway.active AS current
         JOIN gateway.versions AS version ON version.id = current.version_id
         WHERE current.singleton AND version.id = {original}
-        AND version.snapshot->>'schema_version' = '1'
+        AND version.snapshot->>'schema_version' = '2'
     """).stdout.strip()
-    assert baseline, f"published V1 release {original} must be active before this check"
-    _wait_for_release(compose, original, int(baseline), 1)
+    assert baseline
+    _wait_for_release(compose, original, int(baseline), 2)
     expected = call(anon, token)
-    inserted = []
 
-    def assert_call_still_served():
-        response = call(anon, token)
-        assert (response["code"], response["data"]) == (expected["code"], expected["data"])
+    # Activate an otherwise equivalent release permanently without any Redis notification.
+    equivalent, generation = _inject_release(sql, original, "snapshot")
+    loaded = _wait_for_release(compose, equivalent, generation, 2)
 
     try:
-        legacy, legacy_generation = _inject_release(sql, original, "snapshot->'routes'")
-        inserted.append(legacy)
-        loaded = _wait_for_release(compose, legacy, legacy_generation, 0)
-        assert_call_still_served()
-
-        damaged, damaged_generation = _inject_release(
-            sql, original,
-            """jsonb_set(snapshot, '{payload_hash}', to_jsonb(
-                CASE WHEN snapshot->>'payload_hash' = repeat('0', 64)
-                     THEN repeat('f', 64) ELSE repeat('0', 64) END
-            ))""",
+        _, rejected = _inject_release(sql, original, "jsonb_set(snapshot, '{schema_version}', '1')")
+        rejected_metrics = _wait_for_metrics(
+            compose, lambda metrics: metrics[FAILURES] > loaded[FAILURES],
+            "a rejected schema version",
         )
-        inserted.append(damaged)
-        assert damaged_generation > legacy_generation
+        if read_status:
+            assert read_status()["attempted_generation"] == rejected
+            assert read_status()["error"]
+        _, damaged = _inject_release(
+            sql, original, "jsonb_set(snapshot, '{payload_hash}', to_jsonb(repeat('g', 64)))",
+        )
         retained = _wait_for_metrics(
-            compose,
-            lambda metrics: metrics[FAILURES] > loaded[FAILURES],
-            "a rejected snapshot recorded by the gateway",
+            compose, lambda metrics: metrics[FAILURES] > rejected_metrics[FAILURES],
+            "a rejected snapshot digest",
         )
-        assert (retained[VERSION], retained[GENERATION], retained[SCHEMA]) == (
-            legacy, legacy_generation, 0,
-        ), f"gateway switched away from the last valid snapshot: {retained}"
-        assert_call_still_served()
+        assert (retained[VERSION], retained[GENERATION], retained[SCHEMA]) == (equivalent, generation, 2)
+        if read_status:
+            assert read_status()["attempted_generation"] == damaged
+            assert read_status()["error"]
+        response = call(anon, token)
+        assert (response["code"], response["data"]) == (expected["code"], expected["data"])
     finally:
         restored = sql(f"""
             WITH activated AS (
@@ -115,10 +112,7 @@ def check_snapshot_compatibility(sql, compose, call, anon, token, release_id):
             )
             SELECT generation FROM activated
         """)
-        _wait_for_release(compose, original, int(restored.stdout.strip()), 1)
-        if inserted:
-            ids = ", ".join(str(version_id) for version_id in inserted)
-            sql(f"DELETE FROM gateway.versions WHERE id IN ({ids})")
+        _wait_for_release(compose, original, int(restored.stdout.strip()), 2)
 
-    assert_call_still_served()
-    print("PASS snapshot polling, legacy compatibility, damaged V1 retention and recovery", flush=True)
+    assert call(anon, token)["data"] == expected["data"]
+    print("PASS polling without notification, rejected schema and digest, last valid snapshot retention", flush=True)

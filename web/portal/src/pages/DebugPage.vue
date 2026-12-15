@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
+import EmptyState from '../../../shared/src/EmptyState.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading; selected: string }>()
 import DebugPanel from '../DebugPanel.vue'
@@ -10,7 +11,10 @@ const { data: apis, busy, error, refresh } = usePageData(() => portal.list<APIRo
 </script>
 
 <template>
-  <PageView :title="props.heading.title" :description="props.heading.description" :busy="busy" :error="error">
-    <DebugPanel :catalog="apis" :selected="props.selected" />
+  <PageView :title="props.heading.title" :description="props.heading.description" :busy="busy" :error="error" :reload="refresh">
+    <DebugPanel v-if="apis.length" :catalog="apis" :selected="props.selected" />
+    <section v-else class="panel">
+      <EmptyState title="No available APIs" detail="Contact your platform administrator to grant access before debugging." />
+    </section>
   </PageView>
 </template>

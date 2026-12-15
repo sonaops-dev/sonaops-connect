@@ -67,7 +67,7 @@ async function run() {
       method: active.method,
       body: data,
       headers,
-      credentials: 'omit',
+      credentials: 'same-origin',
       redirect: 'error',
       cache: 'no-store',
       signal: AbortSignal.timeout(15_000),

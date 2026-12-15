@@ -2,6 +2,10 @@ services:
   edge:
     networks:
       proxy_test: {}
+  gateway:
+    extra_hosts:
+      api.sonaops.fixture.invalid: "${EDGE_TRUSTED_PROXY:?Set EDGE_TRUSTED_PROXY}"
+      developers.sonaops.fixture.invalid: "${EDGE_TRUSTED_PROXY:?Set EDGE_TRUSTED_PROXY}"
   tls_proxy:
     image: nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     depends_on:

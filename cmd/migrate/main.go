@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"flag"
 	"log"
 	"os"
 
@@ -13,9 +12,7 @@ import (
 )
 
 func main() {
-	target := flag.Int64("to", 0, "migrate up to this version (default: latest)")
-	flag.Parse()
-	if *target < 0 || flag.NArg() != 0 {
+	if len(os.Args) != 1 {
 		log.Fatal("invalid migration arguments")
 	}
 	dsn := os.Getenv("DATABASE_URL")
@@ -31,12 +28,21 @@ func main() {
 	if err := goose.SetDialect("postgres"); err != nil {
 		log.Fatal(err)
 	}
-	if *target != 0 {
-		err = goose.UpToContext(context.Background(), conn, "migrations", *target)
-	} else {
-		err = goose.UpContext(context.Background(), conn, "migrations")
-	}
+	ctx := context.Background()
+	var existing, current bool
+	err = conn.QueryRowContext(ctx, `SELECT
+		to_regnamespace('management') IS NOT NULL OR
+		to_regnamespace('auth') IS NOT NULL OR
+		to_regnamespace('gateway') IS NOT NULL OR
+		to_regnamespace('audit') IS NOT NULL,
+		to_regclass('gateway.configuration_baseline') IS NOT NULL`).Scan(&existing, &current)
 	if err != nil {
+		log.Fatal(err)
+	}
+	if existing && !current {
+		log.Fatal("database contains a different Sonaops baseline. Configure a new database for this release")
+	}
+	if err := goose.UpContext(ctx, conn, "migrations"); err != nil {
 		log.Fatal(err)
 	}
 }

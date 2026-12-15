@@ -1,25 +1,30 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Button } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
+import APISelection from '../../../shared/src/APISelection.vue'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import { timestamp } from '../../../shared/src/api'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading }>()
 import CredentialsDialog from '../CredentialsDialog.vue'
-import type { Application } from '../../../shared/src/api'
+import type { APIRoute, Application } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
 const {
-  data: applications,
+  data,
   busy,
   error,
   refresh,
-} = usePageData(() => portal.list<Application>('applications'), [])
+} = usePageData(async () => {
+  const [applications, apis] = await Promise.all([portal.list<Application>('applications'), portal.list<APIRoute>('catalog')])
+  return { applications, apis }
+}, { applications: [], apis: [] })
+const apiNames = computed(() => new Map(data.value.apis.map((api) => [api.id, api.name])))
 const { busy: saving, error: actionError, run } = useAction()
-const draft = ref<{ id?: string; name: string; description: string; ip: string }>()
+const draft = ref<{ id?: string; name: string; description: string; ip: string; api_ids: string[] }>()
 const credentialApp = ref<Application>()
 function openApplication(application?: Application) {
   actionError.value = ''
@@ -28,6 +33,7 @@ function openApplication(application?: Application) {
     name: application?.name ?? '',
     description: application?.description ?? '',
     ip: (application?.ip_allowlist ?? []).join('\n'),
+    api_ids: [...(application?.api_ids ?? [])],
   }
 }
 function showCredentials(application: Application) {
@@ -41,8 +47,9 @@ function save() {
       name: values.name,
       description: values.description,
       ip_allowlist: values.ip.split(/[\s,]+/).filter(Boolean),
+      api_ids: values.api_ids,
     }
-    await portal.send('applications' + (values.id ? '/' + values.id : ''), values.id ? 'PATCH' : 'POST', data)
+    await portal.send('applications' + (values.id ? '/' + values.id : ''), values.id ? 'PUT' : 'POST', data)
     draft.value = undefined
     void refresh()
   }, 'Changes saved')
@@ -61,14 +68,17 @@ function save() {
       <Button type="primary" @click="openApplication()">Create application</Button>
     </template>
     <section class="panel">
+      <div v-if="!data.apis.length" class="panel-title" role="status">
+        <p>No APIs are currently available. Contact your platform administrator to grant access.</p>
+      </div>
       <EmptyState
-        v-if="!applications.length"
+        v-if="!data.applications.length"
         title="No applications yet"
-        detail="Create an application to issue credentials, configure an IP allowlist, and request API access."
+        detail="Create an application to issue credentials, choose available APIs, and configure an IP allowlist."
         ><Button type="primary" @click="openApplication()">Create application</Button></EmptyState
       >
       <div v-else class="table-wrap">
-        <DataTable :rows="applications" :columns="['Application / AppKey', 'Status', 'IP allowlist', 'Created', 'Actions']">
+        <DataTable :rows="data.applications" :columns="['Application', 'Status', 'Selected APIs', 'IP allowlist', 'Created', 'Actions']">
           <template #default="{ row, column }">
             <template v-if="column === 0"
               ><strong>{{ row.name }}</strong
@@ -81,11 +91,12 @@ function save() {
                 row.enabled ? 'Enabled' : 'Disabled'
               }}</span></template
             >
-            <template v-if="column === 2">{{
+            <template v-if="column === 2">{{ row.api_ids.map((id) => apiNames.get(id)).filter(Boolean).join(', ') || '—' }}</template>
+            <template v-if="column === 3">{{
               row.ip_allowlist?.length ? row.ip_allowlist.join(', ') : 'Unrestricted'
             }}</template>
-            <template v-if="column === 3">{{ timestamp(row.created_at) }}</template>
-            <template v-if="column === 4"
+            <template v-if="column === 4">{{ timestamp(row.created_at) }}</template>
+            <template v-if="column === 5"
               ><div class="table-actions">
                 <Button type="text" @click="showCredentials(row)">Application credentials</Button
                 ><Button type="text" @click="openApplication(row)">Edit</Button>
@@ -103,6 +114,7 @@ function save() {
         submit="Save application"
         :busy="saving"
         :error="actionError"
+        wide
         @close="draft = undefined"
         @submit="save"
       >
@@ -110,8 +122,9 @@ function save() {
         <label>Application description<textarea v-model="draft.description" rows="3" maxlength="2000"></textarea></label>
         <label
           >IP allowlist<textarea v-model="draft.ip" rows="3" placeholder="One CIDR range per line"></textarea
-          ><small>Leave blank to allow requests from any IP address.</small></label
-        > </Modal
+          ><small>Leave blank to allow requests from any IP address.</small></label>
+        <APISelection v-model="draft.api_ids" :apis="data.apis" legend="Application API scope" empty="Your developer account has no available APIs." />
+      </Modal
       ><CredentialsDialog
         v-if="credentialApp"
         :application="credentialApp"

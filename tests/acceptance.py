@@ -14,11 +14,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from snapshot_acceptance import check_snapshot_compatibility
+from snapshot_acceptance import check_snapshot_integrity
 
 
 env = Path(sys.argv[1])
@@ -113,7 +114,8 @@ class Browser:
         if new_password is not None:
             page, headers = self.send(public, "/oauth/authorize", method="POST", form=fields)
             assert "Change initial password" in page.decode() and "Location" not in headers
-            self.json(console, "/manage/session", status=401)
+            callbacks = urllib.parse.parse_qs(urllib.parse.urlsplit(authorize_url).query)
+            self.json(callbacks["redirect_uri"][0].removesuffix("/auth/return"), "/manage/session", status=401)
             fields.update(new_password=new_password, confirm_password=new_password)
         _, headers = self.send(public, "/oauth/authorize", status=status, method="POST", form=fields)
         return headers.get("Location")
@@ -197,15 +199,42 @@ def setup():
         for name in (session_name, old_port_name):
             anon.json(console, "/manage/session", status=401, headers={"Cookie": f"{name}={current.value}"})
     assert admin.json(console, "/manage/admin/apis") == []
-    owner = admin.post(console, "/manage/admin/developers",
-                       {"name": "Protocol Fixture", "email": developer_email, "kind": "organization"}, 201)
-    invite = {"token": owner["invite_token"], "password": password}
-    dev.post(portal, "/auth/invite", invite, 204)
-    dev.post(portal, "/auth/invite", invite, 400)
-    assert dev.login(portal, developer_email)["role"] == "developer"
+    assert admin.json(console, "/manage/admin/developers") == []
     dev.json(portal, "/manage/admin/settings", status=404)
     admin.json(console, "/manage/portal/settings", status=404)
-    return admin, dev, anon, owner
+    return admin, dev, anon
+
+
+def provision(admin, email=developer_email, api_ids=(), *, name="Protocol Fixture", status=201):
+    return admin.post(console, "/manage/admin/developers", {
+        "name": name, "email": email, "kind": "organization", "contact": "Protocol operator",
+        "phone": "", "note": "Isolated test", "api_ids": list(api_ids),
+    }, status)
+
+
+def developer_action(admin, owner, action, status=204, **fields):
+    return admin.post(console, f"/manage/admin/developers/{owner['id']}/account",
+                      {"action": action, **fields}, status)
+
+
+def set_grants(admin, owner, *apis):
+    return admin.json(console, f"/manage/admin/developers/{owner['id']}/apis", method="PUT",
+                      payload={"api_ids": [api["id"] for api in apis]}, status=204)
+
+
+def app_spec(name, *apis):
+    return {"name": name, "description": "", "ip_allowlist": [], "api_ids": [api["id"] for api in apis]}
+
+
+def set_app_scope(dev, app, *apis, status=200):
+    return dev.json(portal, f"/manage/portal/applications/{app['id']}", method="PUT",
+                    payload=app_spec(app["name"], *apis), status=status)
+
+
+def activate(dev, owner, new_password=password):
+    identity = dev.login(portal, owner["email"], secret=owner["initial_password"], new_password=new_password)
+    assert identity["role"] == "developer"
+    return identity
 
 
 def check_oidc():
@@ -240,11 +269,36 @@ def check_oidc():
     return response
 
 
-def add_api(admin, dev):
+def upstream_draft(host="fixture", address=None):
+    return {
+        "name": "Fixture", "identifier": "fixture", "description": "Protocol fixture",
+        "scheme": "http", "host": host, "port": 8080,
+        "allow_cidrs": [(address or settings["FIXTURE_IP"]) + "/32"],
+        "timeout_ms": 3000, "health_path": "/health",
+        "breaker_failures": 5, "breaker_cooldown_ms": 5000,
+    }
+
+
+def upstream_action(admin, upstream, action, value, status=200):
+    return admin.post(console, f"/manage/admin/upstreams/{upstream['id']}/{action}", value, status)
+
+
+def issue_upstream_key(admin, upstream):
+    result = upstream_action(admin, upstream, "credentials", {}, 201)
+    file = Path(settings["FIXTURE_KEYS_DIR"]) / str(UUID(result["id"]))
+    file.write_text(result["secret"] + "\n")
+    file.chmod(0o600)
+    upstream_action(admin, upstream, f"credentials/{result['id']}/activate", {}, 204)
+    return file
+
+
+def add_api(admin):
     group = admin.post(console, "/manage/admin/groups", {"name": "Protocol", "description": ""}, 201)
-    upstream = admin.post(console, "/manage/admin/upstreams", {"name": "Fixture", "target": "fixture"}, 201)
-    app = dev.post(portal, "/manage/portal/applications",
-                   {"name": "Protocol Client", "description": "", "ip_allowlist": []}, 201)
+    upstream = admin.post(console, "/manage/admin/upstreams", upstream_draft(), 201)
+    diagnostic = upstream_action(admin, upstream, "test", {})
+    assert diagnostic["code"] == "ok", diagnostic
+    issue_upstream_key(admin, upstream)
+    upstream_action(admin, upstream, "publish", {"note": "Publish first upstream"})
     spec = {
         "name": "Protocol Echo", "group_id": group["id"], "upstream_id": upstream["id"],
         "method": "POST", "path": path + "/{type}", "upstream_method": "POST",
@@ -259,9 +313,7 @@ def add_api(admin, dev):
     }
     api = admin.post(console, "/manage/admin/apis", spec, 201)
     release = admin.post(console, "/manage/admin/publish", {"note": "Initial protocol release"}, 200)
-    doc = dev.json(portal, f"/manage/portal/catalog/{api['id']}/openapi.json")
-    assert spec["path"] in doc["paths"] and doc["servers"][0]["url"] == public
-    return app, api, upstream, release, spec
+    return api, upstream, release, spec
 
 
 def assert_request_id(body, headers):
@@ -282,13 +334,6 @@ def call(browser, token, *, origin=public, expected=200, variant="plain", payloa
     return body
 
 
-def options(app, api, state=None):
-    payload = {"application_id": app["id"], "api_id": api["id"]}
-    if state is not None:
-        payload["state"] = state
-    return payload
-
-
 def token_for(browser, credential):
     raw = f"{credential['app_key']}:{credential['app_secret']}".encode()
     basic = base64.b64encode(raw).decode()
@@ -302,23 +347,43 @@ def patch(admin, segment, value):
 
 
 def main():
-    admin, dev, anon, owner = setup()
+    admin, dev, anon = setup()
+    api, upstream, release, spec = add_api(admin)
+    owner = provision(admin, api_ids=[api["id"]])
+    assert "initial_password" not in admin.json(console, f"/manage/admin/developers/{owner['id']}")
+    provision(admin, name="Duplicate Developer", status=409)
+    assert sql("SELECT count(*) FROM management.developers").stdout.strip() == "1"
+    activate(dev, owner)
     oidc = check_oidc()
-    print("PASS empty stack, automatic admin and password change, OIDC PKCE, one-time code and invitation", flush=True)
-    app, api, upstream, release, spec = add_api(admin, dev)
+    other = Browser()
+    no_grants = provision(admin, "empty@fixture.invalid", name="Empty grants")
+    activate(other, no_grants)
+    assert other.json(portal, "/manage/portal/catalog") == []
+    other.json(portal, f"/manage/portal/catalog/{api['id']}/openapi.json", status=404)
+    other.post(portal, "/manage/portal/applications", app_spec("Overscoped app", api), 409)
+    doc = dev.json(portal, f"/manage/portal/catalog/{api['id']}/openapi.json")
+    assert spec["path"] in doc["paths"] and doc["servers"][0]["url"] == public
+    print("PASS direct account with initial grants, empty grants, duplicate atomicity, password change and OIDC PKCE", flush=True)
+
+    app = dev.post(portal, "/manage/portal/applications", app_spec("Protocol Client", api), 201)
+    second_app = dev.post(portal, "/manage/portal/applications", app_spec("Isolated Client"), 201)
+    other.json(portal, f"/manage/portal/applications/{app['id']}", method="PUT",
+               payload=app_spec("Cross owner"), status=404)
     credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
+    second_app_credential = dev.post(portal, f"/auth/apps/{second_app['id']}/credentials", {}, 201)
     token, basic = token_for(anon, credential)
-    eventually(lambda: call(anon, token, expected=403))
+    second_token, _ = token_for(anon, second_app_credential)
+    eventually(lambda: call(anon, second_token, expected=403))
     call(anon, oidc["access_token"], expected=401)
     call(anon, oidc["id_token"], expected=401)
-    dev.post(portal, "/manage/portal/permissions", options(app, api), 201)
-    admin.post(console, "/manage/admin/permissions", options(app, api, "granted"), 200)
     forged_id = "07070707-0707-4707-8707-070707070707"
     response = call(anon, token, headers={"X-Request-ID": forged_id})
     assert response["request_id"] != forged_id
     assert response["data"] == {"type": "plain", "value": 12, "query": "protocol",
                                 "application": app["id"], "developer": owner["id"]}
-    assert call(anon, token, origin=portal)["data"] == response["data"]
+    assert call(dev, token, origin=portal)["data"] == response["data"]
+    call(anon, token, origin=portal, expected=401)
+    call(other, token, origin=portal, expected=403)
     assert call(anon, token, expected=422, variant="conflict")["code"] == "FIXTURE_CONFLICT"
     assert call(anon, token, expected=400, payload={"input": "invalid"})["data"] is None
 
@@ -332,40 +397,99 @@ def main():
         assert request_id in rows and forged_id not in rows
     print("PASS request ID links Edge, Gateway audit, response and signed upstream request", flush=True)
 
+    added = admin.post(console, "/manage/admin/apis",
+                       dict(spec, name="New API", path="/openapi/v1/new/{type}"), 201)
+    admin.post(console, "/manage/admin/publish", {"note": "Publish another API"})
+    dev.json(portal, f"/manage/portal/catalog/{added['id']}/openapi.json", status=404)
+    set_grants(admin, owner, api, added)
+    assert added["id"] not in next(item["api_ids"] for item in dev.json(portal, "/manage/portal/applications")
+                                   if item["id"] == app["id"])
+    set_grants(admin, owner, api)
     updated = dict(spec, description="Second durable revision")
     admin.json(console, f"/manage/admin/apis/{api['id']}", method="PUT", payload=updated)
-    second = admin.post(console, "/manage/admin/publish", {"note": "Second release"})
-    assert second["generation"] > release["generation"]
+    ids_before = compose("ps", "-q", "gateway", "server", capture=True).stdout
+    denied_destination = dict(upstream_draft(), host="127.0.0.1")
+    upstream_path = f"/manage/admin/upstreams/{upstream['id']}"
+    admin.json(console, upstream_path, method="PUT", payload=denied_destination)
+    assert upstream_action(admin, upstream, "test", {})["code"] == "egress_denied"
+    upstream_action(admin, upstream, "publish", {"note": "Reject loopback"}, 409)
+    call(anon, token)
 
-    for segment in (f"applications/{app['id']}", f"developers/{owner['id']}",
+    admin.json(console, upstream_path, method="PUT",
+               payload=upstream_draft("fixture-secondary", settings["FIXTURE_SECONDARY_IP"]))
+    diagnostic = upstream_action(admin, upstream, "test", {})
+    assert diagnostic["code"] == "ok", diagnostic
+    second = upstream_action(admin, upstream, "publish", {"note": "Change upstream address"})
+    assert second["generation"] > release["generation"]
+    published = sql(f"""SELECT route->>'description' FROM gateway.versions,
+      jsonb_array_elements(snapshot->'payload'->'routes') route
+      WHERE id={int(second["version_id"])} AND route->>'id'='{UUID(api["id"])}'""").stdout.strip()
+    assert published != updated["description"]
+
+    def wait_for_destination(service):
+        response = call(anon, token)
+        logs = compose("logs", "--no-color", "--no-log-prefix", service, capture=True).stdout
+        assert response["request_id"] in logs
+    eventually(lambda: wait_for_destination("fixture-secondary"))
+    active_key = issue_upstream_key(admin, upstream)
+    eventually(lambda: wait_for_destination("fixture-secondary"))
+    for file in active_key.parent.iterdir():
+        if file != active_key:
+            file.unlink()
+    call(anon, token)
+    assert ids_before == compose("ps", "-q", "gateway", "server", capture=True).stdout
+    print("PASS egress denial, scoped release, live destination change and signing key rotation", flush=True)
+
+    for segment in (f"applications/{app['id']}",
                     f"apis/{api['id']}", f"upstreams/{upstream['id']}"):
         patch(admin, segment, {"enabled": False})
         call(anon, token, expected=403)
         patch(admin, segment, {"enabled": True})
         call(anon, token)
+    check_developer_account(admin, dev, anon, owner, credential, token)
+    patch(admin, f"developers/{owner['id']}", {"enabled": False})
+    dev.json(portal, "/manage/session", status=401)
+    assert anon.app_oauth(basic, status=401, grant_type="client_credentials")["error"] == "invalid_client"
+    call(anon, token, expected=403)
+    patch(admin, f"developers/{owner['id']}", {"enabled": True})
+    dev.json(portal, "/manage/session", status=401)
+    dev.login(portal, developer_email)
+    call(anon, token)
     denied = sql("SET ROLE sona_gateway; SELECT enabled FROM management.applications", check=False)
     assert denied.returncode and "permission denied" in denied.stderr
     denied = sql("SET ROLE sona_server; SELECT password_hash FROM auth.accounts", check=False)
     assert denied.returncode and "permission denied" in denied.stderr
     denied = sql("SET ROLE sona_auth; UPDATE gateway.active SET generation=9", check=False)
     assert denied.returncode and "permission denied" in denied.stderr
-    print("PASS published API, approval, signed upstream identity, projection, errors and database boundaries", flush=True)
+    for role in ("sona_gateway", "sona_auth", "sona_server"):
+        denied = sql(f"SET ROLE {role}; SELECT ciphertext FROM management.upstream_credentials", check=False)
+        assert denied.returncode and "permission denied" in denied.stderr
+    print("PASS published API, direct grants, application isolation, signed upstream identity, projection, errors and database boundaries", flush=True)
 
     compose("stop", "server")
     compose("up", "-d", "--no-deps", "--force-recreate", "--wait", "edge")
     anon.json(console, "/manage/session", status=502)
     token, basic = token_for(anon, credential)
     call(anon, token)
+    compose("up", "-d", "--no-deps", "--force-recreate", "--wait", "gateway")
+    token, basic = token_for(anon, credential)
+    call(anon, token)
     compose("up", "-d", "--wait", "server")
     eventually(lambda: admin.json(console, "/manage/session"))
-    admin.post(console, "/manage/admin/permissions", options(app, api, "revoked"))
+    set_grants(admin, owner)
+    dev.json(portal, f"/manage/portal/catalog/{api['id']}/openapi.json", status=404)
+    call(dev, token, origin=portal, expected=403)
     call(anon, token, expected=403)
     rolled_back = admin.post(console, f"/manage/admin/versions/{release['version_id']}/rollback", {"note": "Restore initial"})
-    assert rolled_back["version_id"] == release["version_id"] and rolled_back["generation"] > second["generation"]
+    assert rolled_back["version_id"] > second["version_id"] and rolled_back["generation"] > second["generation"]
     call(anon, token, expected=403)
-    admin.post(console, "/manage/admin/permissions", options(app, api, "granted"))
+    set_grants(admin, owner, api)
+    call(anon, token, expected=403)
+    set_app_scope(dev, app, api)
     call(anon, token)
-    check_snapshot_compatibility(sql, compose, call, anon, token, release["version_id"])
+    eventually(lambda: wait_for_destination("fixture"))
+    check_snapshot_integrity(sql, compose, call, anon, token, rolled_back["version_id"],
+                             lambda: admin.json(console, "/manage/admin/gateway-status"))
     anon.app_oauth(basic, path="/oauth/revoke", token=token)
     call(anon, token, expected=403)
     previous, _ = token_for(anon, credential)
@@ -384,12 +508,66 @@ def main():
     compose("up", "-d", "--wait")
     assert_no_admin_password_since(restart_time)
     versions = admin.json(console, "/manage/admin/versions")
-    assert any(v["id"] == release["version_id"] and v["active"] for v in versions)
+    assert any(v["id"] == rolled_back["version_id"] and v["active"] for v in versions)
     token, _ = token_for(anon, next_credential)
     call(anon, token)
     print("PASS Compose restart preserves sessions, release, permissions and credentials", flush=True)
-    check_restore(release["version_id"], app["id"], api["id"])
+    check_restore(rolled_back["version_id"], app["id"], api["id"])
     check_admin_account_update_and_reset(admin)
+
+
+def check_developer_account(admin, dev, anon, owner, credential, token):
+    developer_action(admin, owner, "set_enabled", enabled=False)
+    dev.json(portal, "/manage/session", status=401)
+    call(anon, token)
+    token_for(anon, credential)
+    developer_action(admin, owner, "set_enabled", enabled=True)
+    dev.json(portal, "/manage/session", status=401)
+    dev.login(portal, developer_email)
+
+    pending = Browser()
+    _, headers = pending.send(portal, "/auth/login", status=303)
+    callback = pending.login_form(headers["Location"], developer_email)
+    developer_action(admin, owner, "revoke_sessions")
+    dev.json(portal, "/manage/session", status=401)
+    pending.send(callback, status=401)
+    call(anon, token)
+
+    temporary = developer_action(admin, owner, "reset_password", 200)
+    sql(f"""UPDATE auth.accounts SET temporary_password_expires_at=now()-interval '1 hour'
+            WHERE developer_id='{UUID(owner["id"])}'""")
+    _, headers = pending.send(portal, "/auth/login", status=303)
+    pending.login_form(headers["Location"], developer_email, secret=temporary["initial_password"], status=401)
+    next_password = developer_action(admin, owner, "reset_password", 200)
+    assert temporary["initial_password"] != next_password["initial_password"]
+
+    def change():
+        browser = Browser()
+        _, headers = browser.send(portal, "/auth/login", status=303)
+        url = headers["Location"]
+        page = browser.json(url).decode()
+        nonce = re.search(r'name="flow" value="([A-Za-z0-9_-]+)"', page)[1]
+        fields = {"flow": nonce, "email": developer_email, "password": next_password["initial_password"],
+                  "new_password": password, "confirm_password": password, "intent": "change"}
+        encoded = urllib.parse.urlencode(fields).encode()
+        req = urllib.request.Request(public + "/oauth/authorize", data=encoded,
+                                     headers={"Content-Type": "application/x-www-form-urlencoded", "Origin": public})
+        try:
+            response = browser.opener.open(req, timeout=20)
+        except urllib.error.HTTPError as err:
+            response = err
+        with response:
+            return response.status, response.headers.get("Location")
+
+    # Both requests carry the same valid initial credential and distinct OIDC flows.
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(executor.map(lambda _: change(), range(2)))
+    successful = [location for status, location in outcomes if status == 303 and location and "/auth/return?" in location]
+    assert len(successful) == 1, [status for status, _ in outcomes]
+    dev.login(portal, developer_email)
+    token_for(anon, credential)
+    call(anon, token)
+    print("PASS account-only suspension, session revocation, expired temporary credential and atomic concurrent password change", flush=True)
 
 
 def check_admin_account_update_and_reset(admin):
@@ -445,6 +623,9 @@ def check_edge_errors(browser):
     unavailable, headers = browser.send(public, "/metrics", status=404)
     assert unavailable["code"] == "API_NOT_FOUND"
     assert_request_id(unavailable, headers)
+    private, headers = browser.send(public, "/internal/upstreams/status", status=404)
+    assert private["code"] == "API_NOT_FOUND"
+    assert_request_id(private, headers)
 
     compose("pause", "gateway")
     try:
@@ -463,17 +644,19 @@ def check_edge_errors(browser):
 
 
 def check_tls_proxy():
-    admin, dev, anon, _ = setup()
-    check_oidc()
+    admin, dev, anon = setup()
     origin_url = urllib.parse.urlsplit(public)
     _, headers = anon.send("http://" + origin_url.netloc, "/openapi/unknown", status=308)
     assert headers["Location"] == public + "/openapi/unknown"
     _, headers = anon.send(public, "/.well-known/openid-configuration")
     assert headers["Strict-Transport-Security"] == "max-age=31536000"
-    app, api, _, _, _ = add_api(admin, dev)
+    api, _, _, _ = add_api(admin)
+    owner = provision(admin, api_ids=[api["id"]])
+    activate(dev, owner)
+    check_oidc()
+    app = dev.post(portal, "/manage/portal/applications", app_spec("Protocol Client", api), 201)
     credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     token, _ = token_for(anon, credential)
-    admin.post(console, "/manage/admin/permissions", options(app, api, "granted"))
     response = eventually(lambda: call(anon, token, headers={
         "X-Real-IP": "192.0.2.90", "X-Forwarded-For": "192.0.2.90",
         "X-Forwarded-Proto": "http", "X-Forwarded-Host": "unknown.fixture.invalid",
@@ -503,15 +686,16 @@ def check_restore(release_id, app_id, api_id):
         subprocess.run([*base, "exec", "-T", "postgres", "pg_dump", "-U", "sona_admin",
                         "-Fc", "sonaops"], stdout=file, check=True)
 
-    compose("-p", project, "up", "-d", "--wait", "postgres")
+    base.extend(["-f", str(env.parent / "restore.yaml")])
+    compose("-p", project, "-f", str(env.parent / "restore.yaml"), "up", "-d", "--wait", "postgres")
     with dump.open("rb") as file:
         subprocess.run([*base, "-p", project, "exec", "-T", "postgres", "pg_restore",
                         "-U", "sona_admin", "-d", "sonaops", "--exit-on-error",
                         "--single-transaction"], stdin=file, check=True)
     predicates = f"""
 SELECT a.version_id = {release_id}
-  AND EXISTS (SELECT 1 FROM management.permissions p
-    WHERE p.application_id = '{app_id}' AND p.api_id = '{api_id}' AND p.state = 'granted')
+  AND EXISTS (SELECT 1 FROM management.application_apis p
+    WHERE p.application_id = '{app_id}' AND p.api_id = '{api_id}')
   AND EXISTS (SELECT 1 FROM auth.accounts WHERE role = 'admin')
   AND EXISTS (SELECT 1 FROM auth.credentials
     WHERE application_id = '{app_id}' AND revoked_at IS NULL)

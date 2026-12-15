@@ -44,7 +44,6 @@ type Route struct {
 	GroupID        string      `json:"group_id"`
 	Group          string      `json:"group,omitempty"`
 	UpstreamID     string      `json:"upstream_id"`
-	Target         string      `json:"target,omitempty"`
 	Method         string      `json:"method"`
 	Path           string      `json:"path"`
 	UpstreamMethod string      `json:"upstream_method"`

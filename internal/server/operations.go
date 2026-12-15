@@ -12,111 +12,6 @@ import (
 	"github.com/sonaops/sonaops-openapi/internal/platform"
 )
 
-type permission struct {
-	ApplicationID   string    `json:"application_id"`
-	ApplicationName string    `json:"application_name"`
-	DeveloperName   string    `json:"developer_name"`
-	APIID           string    `json:"api_id"`
-	APIName         string    `json:"api_name"`
-	State           string    `json:"state"`
-	Note            string    `json:"note"`
-	Updated         time.Time `json:"updated_at"`
-}
-
-func (s *service) permissions(w http.ResponseWriter, r *http.Request) {
-	list[permission](w, r, s, `SELECT p.application_id::text,a.name,d.name,p.api_id::text,api.name,p.state,p.note,p.updated_at
-FROM management.permissions p
-JOIN management.applications a ON a.id=p.application_id
-JOIN management.developers d ON d.id=a.developer_id
-JOIN management.apis api ON api.id=p.api_id
-WHERE ($1='' OR a.developer_id::text=$1) ORDER BY p.updated_at DESC`, actor(r.Context()).DeveloperID)
-}
-
-type permissionInput struct {
-	ApplicationID string `json:"application_id"`
-	APIID         string `json:"api_id"`
-	State         string `json:"state"`
-	Note          string `json:"note"`
-}
-
-func permissionForm(w http.ResponseWriter, r *http.Request) (permissionInput, bool) {
-	var in permissionInput
-	if !decode(w, r, &in) {
-		return in, false
-	}
-	in.Note = strings.TrimSpace(in.Note)
-	if !platform.IsUUID(in.ApplicationID) || !platform.IsUUID(in.APIID) || len(in.Note) > 500 {
-		platform.Problem(w, 400, "Invalid application, API, or description")
-		return in, false
-	}
-	return in, true
-}
-
-func (s *service) requestPermission(w http.ResponseWriter, r *http.Request) {
-	in, ok := permissionForm(w, r)
-	if !ok {
-		return
-	}
-	if in.State != "" && in.State != "pending" {
-		platform.Problem(w, 400, "Developers can only request API access")
-		return
-	}
-	ctx := r.Context()
-	a := actor(ctx)
-	if s.change(w, r, func(tx pgx.Tx) error {
-		err := changed(tx.Exec(ctx, `INSERT INTO management.permissions(application_id,api_id,state,note)
-SELECT app.id,api.id,'pending',$4 FROM management.applications app
-JOIN management.apis api ON api.id=$2 AND api.enabled
-JOIN gateway.active active ON active.version_id IS NOT NULL
-JOIN gateway.versions v ON v.id=active.version_id
-WHERE app.id=$1 AND app.developer_id=$3 AND app.enabled
-AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE jsonb_typeof(v.snapshot) WHEN 'array' THEN v.snapshot ELSE v.snapshot->'routes' END) route JOIN management.upstreams u
-    ON u.id=(route->>'upstream_id')::uuid AND u.enabled WHERE route->>'id'=api.id::text)
-ON CONFLICT(application_id,api_id) DO UPDATE SET state='pending',note=excluded.note,updated_at=now()
-WHERE management.permissions.state IN ('rejected','revoked')`,
-			in.ApplicationID, in.APIID, a.DeveloperID, in.Note))
-		if err != nil {
-			return err
-		}
-		return audit(ctx, tx, "permission.requested", in.ApplicationID+"/"+in.APIID)
-	}) {
-		platform.JSON(w, 201, map[string]string{"state": "pending"})
-	}
-}
-
-func (s *service) decidePermission(w http.ResponseWriter, r *http.Request) {
-	in, ok := permissionForm(w, r)
-	if !ok {
-		return
-	}
-	if in.State != "granted" && in.State != "revoked" && in.State != "rejected" {
-		platform.Problem(w, 400, "Select grant, revoke, or reject")
-		return
-	}
-	ctx := r.Context()
-	if s.change(w, r, func(tx pgx.Tx) error {
-		var err error
-		if in.State == "granted" {
-			err = changed(tx.Exec(ctx, `INSERT INTO management.permissions(application_id,api_id,state,note)
-SELECT app.id,api.id,'granted',$3 FROM management.applications app
-JOIN management.developers d ON d.id=app.developer_id AND d.enabled
-JOIN management.apis api ON api.id=$2 AND api.enabled WHERE app.id=$1 AND app.enabled
-ON CONFLICT (application_id,api_id) DO UPDATE SET state='granted',note=excluded.note,updated_at=now()
-WHERE management.permissions.state<>'granted'`, in.ApplicationID, in.APIID, in.Note))
-		} else {
-			err = changed(tx.Exec(ctx, `UPDATE management.permissions SET state=$3,note=$4,updated_at=now()
-WHERE application_id=$1 AND api_id=$2 AND (($3='revoked' AND state='granted') OR ($3='rejected' AND state='pending'))`,
-				in.ApplicationID, in.APIID, in.State, in.Note))
-		}
-		if err != nil {
-			return err
-		}
-		return audit(ctx, tx, "permission."+in.State, in.ApplicationID+"/"+in.APIID)
-	}) {
-		platform.JSON(w, 200, map[string]string{"state": in.State})
-	}
-}
-
 type call struct {
 	OccurredAt time.Time `json:"occurred_at"`
 	RequestID  string    `json:"request_id"`
@@ -176,7 +71,6 @@ type dashboard struct {
 	Developers    int64  `json:"developers"`
 	Applications  int64  `json:"applications"`
 	APIs          int64  `json:"apis"`
-	Pending       int64  `json:"pending"`
 	Calls         int64  `json:"calls"`
 	Errors        int64  `json:"errors"`
 	ActiveVersion *int64 `json:"active_version"`
@@ -195,16 +89,15 @@ func (s *service) overview(w http.ResponseWriter, r *http.Request) {
 SELECT
 	CASE WHEN $1='' THEN (SELECT count(*) FROM management.developers) ELSE 0 END,
 	(SELECT count(*) FROM own_apps),
-	(SELECT count(*) FROM management.permissions p WHERE p.state='pending' AND p.application_id IN (SELECT id FROM own_apps)),
 	total,failures,
 	CASE WHEN $1='' THEN (SELECT version_id FROM gateway.active) ELSE NULL END
-FROM calls`, a.DeveloperID).Scan(&out.Developers, &out.Applications, &out.Pending, &out.Calls, &out.Errors, &out.ActiveVersion)
+FROM calls`, a.DeveloperID).Scan(&out.Developers, &out.Applications, &out.Calls, &out.Errors, &out.ActiveVersion)
 	if err == nil {
 		if a.Role == "admin" {
 			err = s.DB.QueryRow(ctx, "SELECT count(*) FROM management.apis").Scan(&out.APIs)
 		} else {
 			var routes int
-			catalog, readErr := s.publicRoutes(ctx)
+			catalog, readErr := s.publicRoutes(ctx, a.DeveloperID)
 			if readErr == nil {
 				routes = len(catalog)
 			}

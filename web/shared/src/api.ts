@@ -50,6 +50,7 @@ export interface Application {
   description: string
   enabled: boolean
   ip_allowlist: string[]
+  api_ids: string[]
   created_at: string
 }
 
@@ -74,7 +75,6 @@ export interface APIRoute {
   group_id: string
   group?: string
   upstream_id: string
-  target?: string
   method: string
   path: string
   upstream_method: string
@@ -88,21 +88,10 @@ export interface APIRoute {
   published?: boolean
 }
 
-export interface Permission {
-  application_id: string
-  application_name?: string
-  api_id: string
-  api_name?: string
-  state: string
-  note: string
-  updated_at: string
-}
-
 export interface Overview {
   developers?: number
   applications: number
   apis: number
-  pending: number
   calls: number
   errors: number
   active_version?: number | null
@@ -117,11 +106,4 @@ export interface CallLog {
   code: string
   latency_ms: number
   occurred_at: string
-}
-
-export const permissionLabels: Record<string, string> = {
-  pending: 'Pending',
-  granted: 'Granted',
-  rejected: 'Rejected',
-  revoked: 'Revoked',
 }

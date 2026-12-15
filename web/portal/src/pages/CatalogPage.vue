@@ -8,7 +8,6 @@ import { usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading }>()
-import PermissionDialog from '../PermissionDialog.vue'
 import type { APIRoute } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
 
@@ -16,21 +15,12 @@ const emit = defineEmits<{ debug: [id: string] }>()
 const { data: apis, busy, error, refresh } = usePageData(() => portal.list<APIRoute>('catalog'), [])
 const search = ref('')
 const selectedApi = ref<APIRoute>()
-const requestAPI = ref<APIRoute>()
-function permissionSaved() {
-  requestAPI.value = undefined
-  void refresh()
-}
 const matching = computed(() =>
   apis.value.filter((api) => {
     const query = search.value.trim().toLocaleLowerCase()
     return [api.name, api.path, api.group].some((value) => value?.toLocaleLowerCase().includes(query))
   }),
 )
-function openPermission(api: APIRoute) {
-  selectedApi.value = undefined
-  requestAPI.value = api
-}
 function debug(api: APIRoute) {
   emit('debug', api.id ?? '')
 }
@@ -55,8 +45,8 @@ function debug(api: APIRoute) {
       </div>
       <EmptyState
         v-if="!matching.length"
-        :title="search ? 'No matching APIs' : 'No published APIs'"
-        detail="Published APIs appear here with documentation, access requests, and debugging tools."
+        :title="search ? 'No matching APIs' : 'No available APIs'"
+        :detail="search ? 'Try a different name, path, or group.' : 'Contact your platform administrator to grant access to APIs.'"
       />
       <div v-else class="table-wrap">
         <DataTable :rows="matching" :columns="['API / Route', 'Group', 'Actions']">
@@ -72,7 +62,6 @@ function debug(api: APIRoute) {
             <template v-if="column === 2"
               ><div class="table-actions">
                 <Button type="text" @click="selectedApi = row">View documentation</Button
-                ><Button type="text" @click="openPermission(row)">Request access</Button
                 ><Button type="text" @click="debug(row)">Debug</Button>
               </div></template
             >
@@ -124,19 +113,9 @@ function debug(api: APIRoute) {
           download="openapi.json"
           >Download OpenAPI</a
         >
-        <Button @click="openPermission(selectedApi)">Request access</Button>
         <Button @click="debug(selectedApi)">Open debugger</Button>
       </div>
     </Modal>
 
-    <template #dialogs>
-      <PermissionDialog
-        v-if="requestAPI"
-        :api="requestAPI"
-        :apis="apis"
-        @close="requestAPI = undefined"
-        @saved="permissionSaved"
-      />
-    </template>
   </PageView>
 </template>

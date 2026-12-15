@@ -5,14 +5,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sonaops/sonaops-openapi/internal/contract"
 	"github.com/sonaops/sonaops-openapi/internal/platform"
 	"github.com/sonaops/sonaops-openapi/internal/platform/store"
 )
@@ -36,8 +34,9 @@ type service struct {
 	*platform.Resources
 	store    *store.Queries
 	browsers map[string]browser
-	targets  map[string]bool
-	issuer   string
+	upstreamControl
+	identityControl controlClient
+	issuer          string
 }
 
 func New(ctx context.Context, resources *platform.Resources) http.Handler {
@@ -50,13 +49,9 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 			console.Host: {console.String(), "admin", "sonaops-console"},
 			portal.Host:  {portal.String(), "developer", "sonaops-portal"},
 		},
-		targets: map[string]bool{},
-		issuer:  platform.Origin(platform.Required("AUTH_ISSUER")).String(),
-	}
-	for _, name := range strings.Split(platform.Env("UPSTREAM_NAMES", ""), ",") {
-		if name = strings.TrimSpace(name); contract.Identifier(name) {
-			s.targets[name] = true
-		}
+		upstreamControl: loadUpstreamControl(),
+		identityControl: loadControlClient("AUTH_CONTROL_URL", "IDENTITY_CONTROL_TOKEN_FILE"),
+		issuer:          platform.Origin(platform.Required("AUTH_ISSUER")).String(),
 	}
 	go s.retain(ctx)
 	r := platform.Router()
@@ -71,8 +66,11 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 			r.Get("/overview", s.overview)
 			r.Get("/developers", s.developers)
 			r.Post("/developers", s.createDeveloper)
-			r.Patch("/developers/{id}", s.updateDeveloper)
-			r.Post("/developers/{id}/invite", s.reissueInvite)
+			r.Get("/developers/{id}", s.developerDetails)
+			r.Put("/developers/{id}", s.updateDeveloper)
+			r.Patch("/developers/{id}", s.enableDeveloper)
+			r.Put("/developers/{id}/apis", s.setDeveloperAPIs)
+			r.Post("/developers/{id}/account", s.manageDeveloperAccount)
 			r.Get("/applications", s.applications)
 			r.Patch("/applications/{id}", s.updateApplication)
 			r.Get("/groups", s.groups)
@@ -80,8 +78,16 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 			r.Put("/groups/{id}", s.updateGroup)
 			r.Get("/upstreams", s.upstreams)
 			r.Post("/upstreams", s.createUpstream)
-			r.Patch("/upstreams/{id}", s.updateUpstream)
-			r.Get("/targets", s.targetNames)
+			r.Put("/upstreams/{id}", s.updateUpstream)
+			r.Patch("/upstreams/{id}", s.enableUpstream)
+			r.Post("/upstreams/{id}/test", s.testUpstream)
+			r.Post("/upstreams/{id}/publish", s.publishUpstream)
+			r.Post("/upstreams/{id}/rollback", s.rollbackUpstream)
+			r.Get("/upstreams/{id}/versions", s.upstreamVersions)
+			r.Post("/upstreams/{id}/credentials", s.createUpstreamCredential)
+			r.Post("/upstreams/{id}/credentials/{credentialID}/activate", s.activateUpstreamCredential)
+			r.Post("/upstreams/{id}/credentials/{credentialID}/discard", s.discardUpstreamCredential)
+			r.Get("/gateway-status", s.gatewayStatus)
 			r.Get("/apis", s.apis)
 			r.Post("/apis", s.createAPI)
 			r.Put("/apis/{id}", s.updateAPI)
@@ -90,8 +96,6 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 			r.Post("/publish", s.publish)
 			r.Get("/versions", s.versions)
 			r.Post("/versions/{id}/rollback", s.rollback)
-			r.Get("/permissions", s.permissions)
-			r.Post("/permissions", s.decidePermission)
 			r.Get("/logs", s.calls)
 			r.Get("/audit", s.events)
 			r.Get("/settings", s.settings)
@@ -102,12 +106,10 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 			r.Get("/overview", s.overview)
 			r.Get("/applications", s.applications)
 			r.Post("/applications", s.createApplication)
-			r.Patch("/applications/{id}", s.updateApplication)
+			r.Put("/applications/{id}", s.updateApplication)
 			r.Get("/catalog", s.catalog)
 			r.Get("/openapi.json", s.openAPI)
 			r.Get("/catalog/{id}/openapi.json", s.openAPI)
-			r.Get("/permissions", s.permissions)
-			r.Post("/permissions", s.requestPermission)
 			r.Get("/logs", s.calls)
 			r.Get("/settings", s.settings)
 		})
@@ -160,7 +162,10 @@ func require(role string) func(http.Handler) http.Handler {
 
 func (s *service) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var pgErr *pgconn.PgError
+	var conflict releaseFault
 	switch {
+	case errors.As(err, &conflict):
+		platform.Problem(w, 409, conflict.Error())
 	case errors.Is(err, pgx.ErrNoRows):
 		platform.Problem(w, 404, "Record not found")
 	case errors.As(err, &pgErr) && pgErr.Code == "23505":
@@ -248,15 +253,6 @@ func changed(tag pgconn.CommandTag, err error) error {
 func trimmed(value string, max int) (string, bool) {
 	value = strings.TrimSpace(value)
 	return value, value != "" && len(value) <= max
-}
-
-func (s *service) targetNames(w http.ResponseWriter, r *http.Request) {
-	names := make([]string, 0, len(s.targets))
-	for name := range s.targets {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	platform.JSON(w, 200, names)
 }
 
 func (s *service) retain(ctx context.Context) {

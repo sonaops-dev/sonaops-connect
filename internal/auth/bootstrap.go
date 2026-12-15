@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -44,8 +45,8 @@ EXISTS (SELECT 1 FROM auth.accounts WHERE role='admin')`).Scan(&initialized, &ha
 			return err
 		}
 		var id string
-		err = tx.QueryRow(ctx, `INSERT INTO auth.accounts(email,password_hash,role,must_change_password)
-VALUES ($1,$2,'admin',true) ON CONFLICT (email) DO NOTHING RETURNING id::text`, defaultAdminEmail, string(hash)).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO auth.accounts(email,password_hash,role,must_change_password,temporary_password_expires_at)
+VALUES ($1,$2,'admin',true,$3) ON CONFLICT (email) DO NOTHING RETURNING id::text`, defaultAdminEmail, string(hash), time.Now().Add(temporaryPasswordTTL)).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("default administrator email %s is already in use", defaultAdminEmail)
 		}
@@ -80,8 +81,8 @@ func ResetAdminPassword(ctx context.Context, db *pgxpool.Pool, consoleOrigin str
 	}
 	defer tx.Rollback(ctx)
 	var id, email string
-	err = tx.QueryRow(ctx, `UPDATE auth.accounts SET password_hash=$1,must_change_password=true,credential_version=credential_version+1
-WHERE role='admin' RETURNING id::text,email`, string(hash)).Scan(&id, &email)
+	err = tx.QueryRow(ctx, `UPDATE auth.accounts SET password_hash=$1,must_change_password=true,temporary_password_expires_at=$2,credential_version=credential_version+1
+WHERE role='admin' RETURNING id::text,email`, string(hash), time.Now().Add(temporaryPasswordTTL)).Scan(&id, &email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errors.New("administrator account not found")
 	}
@@ -109,7 +110,7 @@ func revokeAccountSessions(ctx context.Context, tx pgx.Tx, id string) error {
 }
 
 func printAdminCredentials(output io.Writer, heading, origin, email, password string) error {
-	_, err := fmt.Fprintf(output, "\n%s\n  Console URL    %s\n  Username      %s\n  Initial password    %s\n\nChange the password on first sign-in. Keep this output secure.\n\n",
+	_, err := fmt.Fprintf(output, "\n%s\n  Console URL    %s\n  Username      %s\n  Initial password    %s\n\nChange the password on first sign-in within 24 hours. Keep this output secure.\n\n",
 		heading, origin, email, password)
 	if err != nil {
 		return errors.New("could not print administrator credentials; run reset-admin-password to generate a new password")

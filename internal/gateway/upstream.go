@@ -3,17 +3,13 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
-	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,117 +19,41 @@ import (
 	"github.com/sonaops/sonaops-openapi/internal/platform"
 )
 
-type targetConfig struct {
-	URL         string   `json:"url"`
-	IdentityKey string   `json:"identity_key"`
-	CIDRs       []string `json:"cidrs"`
+const (
+	upstreamDialTimeout = 3 * time.Second
+	upstreamKeepAlive   = 30 * time.Second
+	upstreamIdleTimeout = 60 * time.Second
+)
+
+type signingKey struct {
+	id     string
+	secret []byte
 }
 
-type target struct {
-	name    string
+type upstream struct {
+	spec    contract.Upstream
 	origin  url.URL
-	key     []byte
 	http    *http.Client
 	breaker circuit
 }
 
-func readTargets(path string) (map[string]*target, error) {
-	file, err := os.Open(path)
+func newUpstream(spec contract.Upstream, policy egressPolicy) (*upstream, error) {
+	if err := spec.Validate(); err != nil {
+		return nil, err
+	}
+	cidrs, err := policy.upstreamCIDRs(spec)
 	if err != nil {
-		return nil, errors.New("could not open upstream configuration")
+		return nil, err
 	}
-	defer file.Close()
-	decoder := json.NewDecoder(io.LimitReader(file, 1<<20))
-	decoder.DisallowUnknownFields()
-	var definitions map[string]targetConfig
-	if err := decoder.Decode(&definitions); err != nil || definitions == nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
-		return nil, errors.New("invalid upstream configuration")
+	origin := url.URL{Scheme: spec.Scheme, Host: net.JoinHostPort(spec.Host, strconv.Itoa(spec.Port))}
+	client := &http.Client{
+		Transport:     policy.transport(origin, cidrs),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	result := map[string]*target{}
-	usedKeys := map[[32]byte]bool{}
-	for name, config := range definitions {
-		if !contract.Identifier(name) {
-			return nil, errors.New("invalid deployment target name")
-		}
-		t, err := makeTarget(name, config)
-		if err != nil {
-			return nil, fmt.Errorf("deployment target %q: %w", name, err)
-		}
-		fingerprint := sha256.Sum256(t.key)
-		if usedKeys[fingerprint] {
-			return nil, errors.New("deployment targets must use distinct identity keys")
-		}
-		result[name], usedKeys[fingerprint] = t, true
-	}
-	return result, nil
-}
-
-func makeTarget(name string, config targetConfig) (*target, error) {
-	origin, err := url.Parse(config.URL)
-	if err != nil || !httpOrigin(origin) {
-		return nil, errors.New("url must be an HTTP(S) origin")
-	}
-	key, err := base64.RawURLEncoding.DecodeString(config.IdentityKey)
-	if err != nil || len(key) < 32 || len(key) > 128 {
-		return nil, errors.New("identity key must be 32-128 base64url-encoded bytes")
-	}
-	cidrs := make([]netip.Prefix, 0, len(config.CIDRs))
-	for _, value := range config.CIDRs {
-		p, err := netip.ParsePrefix(value)
-		if err != nil || p.Bits() < 1 || p.Addr().Is4In6() {
-			return nil, errors.New("invalid egress CIDR")
-		}
-		cidrs = append(cidrs, p)
-	}
-	if len(cidrs) == 0 {
-		return nil, errors.New("an egress CIDR is required")
-	}
-	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(address)
-			if err != nil || !strings.EqualFold(host, origin.Hostname()) {
-				return nil, errors.New("unexpected upstream authority")
-			}
-			addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-			if err != nil {
-				return nil, err
-			}
-			for _, address := range addresses {
-				for _, prefix := range cidrs {
-					if eligibleAddress(address, prefix) {
-						conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(address.String(), port))
-						if err == nil {
-							return conn, nil
-						}
-						if ctx.Err() != nil {
-							return nil, ctx.Err()
-						}
-						break
-					}
-				}
-			}
-			return nil, errors.New("upstream address unavailable or outside permitted networks")
-		},
-		ForceAttemptHTTP2: true, IdleConnTimeout: 60 * time.Second, MaxIdleConns: 32,
-		MaxIdleConnsPerHost: 16, MaxConnsPerHost: 64, TLSHandshakeTimeout: 3 * time.Second,
-		MaxResponseHeaderBytes: 32 << 10,
-	}
-	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
-	return &target{name: name, origin: *origin, key: key, http: client}, nil
-}
-
-func httpOrigin(u *url.URL) bool {
-	return u != nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" &&
-		u.User == nil && u.Opaque == "" && (u.Path == "" || u.Path == "/") &&
-		u.RawPath == "" && !u.ForceQuery && u.RawQuery == "" && u.Fragment == ""
-}
-
-func eligibleAddress(a netip.Addr, p netip.Prefix) bool {
-	a = a.Unmap()
-	return a.IsValid() && !a.IsUnspecified() && !a.IsMulticast() && !a.IsLinkLocalUnicast() && p.Contains(a)
+	return &upstream{
+		spec: spec, origin: origin, http: client,
+		breaker: circuit{threshold: spec.BreakerFailures, cooldown: time.Duration(spec.BreakerCooldownMS) * time.Millisecond},
+	}, nil
 }
 
 type upstreamIdentity struct {
@@ -143,18 +63,19 @@ type upstreamIdentity struct {
 	jwt.RegisteredClaims
 }
 
-func (t *target) authorize(req *http.Request, client contract.ApplicationClaims, apiID, requestID string) error {
+func (t *upstream) authorize(req *http.Request, client contract.ApplicationClaims, apiID, requestID string, key signingKey) error {
 	now := time.Now().UTC()
 	identity := upstreamIdentity{
 		DeveloperID: client.DeveloperID, APIID: apiID, RequestID: requestID,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer: "sonaops-gateway", Subject: client.Subject, Audience: jwt.ClaimStrings{t.name},
+			Issuer: "sonaops-gateway", Subject: client.Subject, Audience: jwt.ClaimStrings{t.spec.Identifier},
 			ID: platform.UUID(), IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(30 * time.Second)),
 		},
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, identity)
 	token.Header["typ"] = "sonaops-upstream+jwt"
-	signed, err := token.SignedString(t.key)
+	token.Header["kid"] = key.id
+	signed, err := token.SignedString(key.secret)
 	if err == nil {
 		req.Header.Set("Authorization", "Bearer "+signed)
 		req.Header.Set("X-Request-ID", requestID)
@@ -169,8 +90,8 @@ type upstreamResult struct {
 	data    any
 }
 
-func (item *route) send(parent context.Context, mapped mappedRequest, claims contract.ApplicationClaims, requestID string) upstreamResult {
-	t := item.target
+func (item *route) send(parent context.Context, mapped mappedRequest, claims contract.ApplicationClaims, requestID string, key signingKey) upstreamResult {
+	t := item.upstream
 	epoch, admitted := t.breaker.allow(time.Now())
 	if !admitted {
 		return upstreamResult{503, "UPSTREAM_UNAVAILABLE", "Upstream temporarily unavailable", nil}
@@ -178,7 +99,7 @@ func (item *route) send(parent context.Context, mapped mappedRequest, claims con
 	failure := false
 	defer func() { t.breaker.record(epoch, time.Now(), failure) }()
 
-	ctx, cancel := context.WithTimeout(parent, time.Duration(item.spec.TimeoutMS)*time.Millisecond)
+	ctx, cancel := context.WithTimeout(parent, time.Duration(min(item.spec.TimeoutMS, t.spec.TimeoutMS))*time.Millisecond)
 	defer cancel()
 	destination := t.origin
 	segments := strings.Split(item.spec.UpstreamPath, "/")
@@ -199,7 +120,7 @@ func (item *route) send(parent context.Context, mapped mappedRequest, claims con
 		body = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, item.spec.UpstreamMethod, destination.String(), body)
-	if err != nil || t.authorize(req, claims, item.spec.ID, requestID) != nil {
+	if err != nil || t.authorize(req, claims, item.spec.ID, requestID, key) != nil {
 		return upstreamResult{500, "INTERNAL_ERROR", "Internal server error", nil}
 	}
 	req.Header.Set("Accept", "application/json")
@@ -255,6 +176,8 @@ func upstreamFailure(ctxErr, err error) upstreamResult {
 }
 
 type circuit struct {
+	threshold int
+	cooldown  time.Duration
 	mu        sync.Mutex
 	failures  int
 	openUntil time.Time
@@ -287,8 +210,8 @@ func (c *circuit) record(epoch int, now time.Time, failure bool) {
 		return
 	}
 	c.failures++
-	if c.probe || c.failures >= 5 {
-		c.openUntil = now.Add(15 * time.Second)
+	if c.probe || c.failures >= c.threshold {
+		c.openUntil = now.Add(c.cooldown)
 		c.probe = false
 		c.epoch++
 	}

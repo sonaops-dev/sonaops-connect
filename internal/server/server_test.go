@@ -3,9 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/sonaops/sonaops-openapi/internal/contract"
@@ -111,18 +115,109 @@ components:
 }
 
 func TestReleaseRejectsEquivalentRouteShapes(t *testing.T) {
-	s := service{targets: map[string]bool{"fixture": true}}
+	upstreamID := platform.UUID()
+	upstreams := []contract.Upstream{{ID: upstreamID}}
 	route := contract.Route{
-		Name: "Lookup", GroupID: platform.UUID(), UpstreamID: platform.UUID(), Method: http.MethodGet,
+		Name: "Lookup", GroupID: platform.UUID(), UpstreamID: upstreamID, Method: http.MethodGet,
 		Path: "/openapi/fixture/{id}", UpstreamMethod: http.MethodGet, UpstreamPath: "/fixture",
-		Target: "fixture", RatePerMinute: 10, TimeoutMS: 1000,
+		RatePerMinute: 10, TimeoutMS: 1000,
 	}
-	if err := s.validateRelease([]contract.Route{route}); err != nil {
+	if err := validateReleaseRoutes([]contract.Route{route}, upstreams); err != nil {
 		t.Fatal(err)
+	}
+	if err := validateReleaseRoutes([]contract.Route{route}, nil); err == nil {
+		t.Fatal("a route must not publish until its upstream has an active configuration")
 	}
 	conflict := route
 	conflict.Name, conflict.Path = "Lookup by key", "/openapi/fixture/{key}"
-	if err := s.validateRelease([]contract.Route{route, conflict}); err == nil {
+	if err := validateReleaseRoutes([]contract.Route{route, conflict}, upstreams); err == nil {
 		t.Fatal("equivalent runtime routes must fail validation before release")
+	}
+}
+
+func TestGatewayPolicyReportsOnlySanitizedDenial(t *testing.T) {
+	upstream := contract.Upstream{ID: platform.UUID()}
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/internal/upstreams/validate" {
+			t.Errorf("unexpected control operation: %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer control-test" {
+			t.Error("control request lacks the service credential")
+		}
+		var body contract.Upstream
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID != upstream.ID {
+			t.Errorf("unexpected upstream control payload: %v", err)
+		}
+		http.Error(w, "transport diagnostics with private address", http.StatusUnprocessableEntity)
+	}))
+	defer gateway.Close()
+	s := service{upstreamControl: upstreamControl{controlClient: controlClient{
+		origin: gateway.URL, controlKey: "control-test", http: gateway.Client(),
+	}}}
+	err := s.validateUpstreamPolicy(context.Background(), upstream)
+	var failed releaseFault
+	if !errors.As(err, &failed) || err.Error() != "The upstream configuration is outside the deployment egress policy" {
+		t.Fatalf("expected a sanitized release conflict, got %v", err)
+	}
+}
+
+func TestDeveloperProvisioningUsesAuthenticatedActorAndNoStore(t *testing.T) {
+	admin, developer, apiID := platform.UUID(), platform.UUID(), platform.UUID()
+	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/internal/developers" || r.Header.Get("Authorization") != "Bearer internal-test" {
+			t.Error("provisioning request must use the private identity operation")
+		}
+		var input contract.DeveloperProvisionRequest
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Error(err)
+		}
+		if input.ActorID != admin || !slices.Equal(input.APIIDs, []string{apiID}) {
+			t.Errorf("unexpected provisioning actor or API IDs: %s %+v", input.ActorID, input.APIIDs)
+		}
+		platform.JSON(w, 201, contract.DeveloperProvisionResult{
+			ID: developer, Email: "fixture@example.invalid", InitialPassword: "fixture-result", ExpiresAt: time.Now().Add(time.Hour),
+		})
+	}))
+	defer auth.Close()
+	s := service{identityControl: controlClient{origin: auth.URL, controlKey: "internal-test", http: auth.Client()}}
+	router := platform.Router()
+	router.Post("/developers", s.createDeveloper)
+	makeRequest := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/developers", strings.NewReader(body))
+		ctx := context.WithValue(r.Context(), identityKey{}, identity{ID: admin, Role: "admin"})
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, r.WithContext(ctx))
+		return recorder
+	}
+	create := makeRequest(`{"api_ids":["` + apiID + `"]}`)
+	if create.Code != 201 || create.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("provisioning response must be created and non-cacheable, got %d", create.Code)
+	}
+	var result contract.DeveloperProvisionResult
+	if err := json.NewDecoder(create.Body).Decode(&result); err != nil ||
+		result.ID != developer || result.InitialPassword != "fixture-result" {
+		t.Fatal("provisioning response must deliver the initial credential")
+	}
+	override := makeRequest(`{"actor_id":"` + developer + `"}`)
+	if override.Code != 400 {
+		t.Fatalf("caller-supplied actor must be rejected, got %d", override.Code)
+	}
+}
+
+func TestApplicationScopeFormRejectsDuplicatesAndAdminOverride(t *testing.T) {
+	name := "Fixture app"
+	id := platform.UUID()
+	ids := []string{id}
+	input := applicationInput{Name: &name, APIIDs: &ids}
+	if !applicationForm(&input, true, true) || applicationForm(&input, false, false) {
+		t.Fatal("only portal developers may select application scope")
+	}
+	ids = []string{id, id}
+	if applicationForm(&input, true, true) {
+		t.Fatal("duplicate API IDs must be rejected")
+	}
+	ids = []string{}
+	if !applicationForm(&input, true, true) {
+		t.Fatal("empty scope is valid")
 	}
 }

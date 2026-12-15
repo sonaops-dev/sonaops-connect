@@ -15,7 +15,7 @@ def base64url(value):
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
-key = base64url(json.loads(Path("/run/secrets/upstream_targets").read_text())["fixture"]["identity_key"])
+keys = Path("/run/fixture-keys")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -29,11 +29,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def claims(self):
         header, payload, signature = self.headers["Authorization"].removeprefix("Bearer ").split(".")
+        metadata = json.loads(base64url(header))
+        if metadata["alg"] != "HS256" or metadata["typ"] != "sonaops-upstream+jwt":
+            raise ValueError("unexpected token type or algorithm")
+        kid = metadata["kid"]
+        if not re.fullmatch(r"[0-9a-f-]{36}", kid):
+            raise ValueError("unexpected key ID")
+        key = base64url((keys / kid).read_text().strip())
         expected = hmac.digest(key, f"{header}.{payload}".encode(), hashlib.sha256)
         if not hmac.compare_digest(expected, base64url(signature)):
             raise ValueError("unexpected signature")
-        if json.loads(base64url(header))["alg"] != "HS256":
-            raise ValueError("unexpected algorithm")
         claims = json.loads(base64url(payload))
         audience = claims["aud"]
         if (audience != "fixture" and audience != ["fixture"]) or claims["iss"] != "sonaops-gateway":
@@ -41,6 +46,10 @@ class Handler(BaseHTTPRequestHandler):
         if claims["exp"] <= time.time() or claims["request_id"] != self.headers["X-Request-ID"]:
             raise ValueError("expired identity or request mismatch")
         return claims
+
+    def do_HEAD(self):
+        self.send_response(204 if self.path == "/health" else 404)
+        self.end_headers()
 
     def do_POST(self):
         path = urlsplit(self.path)
@@ -61,7 +70,7 @@ class Handler(BaseHTTPRequestHandler):
                 "application": claims["sub"],
                 "developer": claims["developer_id"],
             }
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, OSError, TypeError, ValueError):
             self.send_json(400, {"private": "not exposed"})
             return
         print(f"verified request_id={claims['request_id']}", flush=True)

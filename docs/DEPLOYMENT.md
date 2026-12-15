@@ -2,14 +2,14 @@
 
 ## 主机与配置
 
-使用 Docker Engine、BuildKit、Docker Compose v2.24.4 或更新版本，以及 OpenSSL。Go 1.27.5、Node.js 24 LTS、PostgreSQL 18.7、Redis 8.12.2 和 Nginx 1.30.9 的镜像固定 OCI 摘要。生产和测试使用各自独立的主机、网络、DNS、TLS 证书、签名密钥、数据库、Redis、上游和日志。
+使用 Docker Engine、BuildKit、Docker Compose v2.33.1 或更新版本，以及 OpenSSL。Go 1.27.5、Node.js 24 LTS、PostgreSQL 18.7、Redis 8.12.2 和 Nginx 1.30.9 的镜像固定 OCI 摘要。生产和测试使用各自独立的主机、网络、DNS、TLS 证书、签名密钥、数据库、Redis、上游和日志。
 
 ```sh
 cp .env.example .env
 ./scripts/init-config.sh /srv/sonaops-openapi/config
 ```
 
-编辑 `.env`，填写三个 HTTPS origin、独立的内部服务子网及 Edge 在该子网的固定地址 `PROXY_IP`。Origin 使用小写域名，省略末尾斜线。配置目录由部署帐号管理。运行进程通过 Docker 只读挂载读取各自的连接凭证和密钥。
+编辑 `.env`，填写三个 HTTPS origin、六个互不重叠的 Compose 网络子网及 Edge 在 ingress 网络中的固定地址 `PROXY_IP`。这些子网全部禁止作为上游。Origin 使用小写域名，省略末尾斜线。配置目录由部署帐号管理。运行进程通过 Docker 只读挂载读取各自的连接凭证和密钥。
 
 ## 部署前选择数据源
 
@@ -47,7 +47,18 @@ location / {
 
 浏览器使用公开 HTTPS origin、Issuer 和安全 Cookie。三个 Go 容器在 Compose 网络内使用 `server:28410`、`auth:28410` 和 `gateway:28410`。Edge 探针为容器内 `127.0.0.1:28409/edge-ready`，Go 探针为各容器内 `127.0.0.1:28410/readyz`。内置 PostgreSQL 和 Redis 分别在私网使用 `5432` 和 `6379`，外置端口由连接 URI 指定。容器内数据库和上游连接各自按目标服务的 TLS 配置运行。真实地址处理参考 [NGINX Real IP 模块](https://nginx.org/en/docs/http/ngx_http_realip_module.html)。
 
-上游为空时保留 `gateway/targets.json` 的 `{}` 和空的 `UPSTREAM_NAMES`。接入时由部署人员更新这两处配置，再重建网关和管理服务容器。在网关文件中为每个上游填入固定的 HTTPS origin、独立的 base64url 无填充随机密钥及目标 CIDR。上游须验证网关签名、受众、有效期和应用身份，并在该身份下执行自身数据权限。实际配置不得包含通配目标。网关在 `egress` 网络出站，主机防火墙只开放批准的上游地址，证书由系统信任根校验。
+上游通过运营后台注册。部署固定各套基础设施的网络边界，并在宿主机防火墙上限制网关出站。
+
+| 参数 | 用途 |
+| --- | --- |
+| `UPSTREAM_EGRESS_CIDRS` | 批准的上游网段，逗号分隔，默认空表示拒绝所有上游出站 |
+| `UPSTREAM_EGRESS_PORTS` | 批准的 TCP 端口，逗号分隔，默认 443 |
+| `UPSTREAM_ALLOW_HTTP` | 默认 false。隔离的本地夹具可设置 true |
+| `UPSTREAM_DENIED_CIDRS` | 额外禁用的基础设施网段 |
+| `UPSTREAM_PROTECTED_HOSTS` | 额外受保护主机名，逗号分隔 |
+
+正式上游使用 HTTPS，证书链由容器系统信任根验证。网关须能解析公开 Issuer、开发者门户、外部数据源和配置的受保护主机名，以便出站检查排除这些目标的实际地址。配置脚本生成 `upstream_master_key` 和 `upstream_control_token`，分别用于库外加密主密钥和 Server 到 Gateway 私网调用认证。两个文件只挂载到管理和网关容器。账号管理使用独立私网及 `identity_control_token`，只挂载到管理和认证容器。数据库中存有配置及加密密钥。 [上游接入](UPSTREAM.md)
+
 
 ## 安装和验收
 
@@ -68,7 +79,7 @@ Goose 迁移成功退出后，Compose 启动三个常驻 Go 服务。Edge 可单
 docker compose -p sonaops-openapi logs auth
 ```
 
-打开 `CONSOLE_ORIGIN` 登录。按页面提示再次输入初始密码并设置 14 至 72 字节的新密码。登录后可以创建开发者邀请，开发者通过门户接受邀请并创建应用。
+打开 `CONSOLE_ORIGIN` 登录。在 24 小时内按提示再次输入初始密码并设置至少 15 个字符的新密码。管理员在后台开通开发者账号并直接分配 API，开发者进入门户后配置各应用使用的范围。 [账号开通和授权](PUBLISHING.md)
 
 在运营后台的「Settings → Administrator account」可修改登录邮箱或密码。保存时须输入当前密码。保存后使用更新后的凭据重新登录，已有会话和未使用的授权码同时失效。
 
@@ -102,13 +113,9 @@ docker compose -p sonaops-openapi start
 
 ## 升级、回滚与恢复
 
-管理员初始化结构已纳入初始迁移。使用此前代码创建的本地预览数据库需要通过新卷部署，因为 Goose 按版本记录已执行的迁移。
+动态上游版本直接采用新的初始迁移。在空白数据库和独立 Redis 实例上部署，并使用新配置目录和 Compose 项目名。新迁移遇到此前的 Sonaops 数据库会退出。现有部署可用其原版本和卷继续运行。
 
-从宿主机端口 `42185/42186/9201` 迁移时，在同一次部署更新 Edge 和全部 Go 容器，并将正式代理的 HTTP 目标改为 `28401/28402/28403`。正式域名、Issuer 和回调地址保持原值。本地预览修改 `.local/preview.env` 中的三个 origin 和已有的端口覆盖，再用原项目运行 `./scripts/preview.sh up -d --build --wait`。保留原有卷和配置目录。浏览器需重新登录，应用使用原凭证向新的本地 Issuer 换取令牌。
-
-从旧版项目内终止 TLS 的部署升级时，先准备宿主机代理的证书与三个域名路由，再在维护窗口将 80/443 从旧 Edge 移交给宿主机代理。移除旧的 `TLS_DIR` 与 `PUBLIC_BIND` 配置。预览与正式部署均使用 `compose.yaml` 的 HTTP 入口配置。
-
-升级前保留旧 Git 版本和镜像标记，完成 PostgreSQL 和配置备份。从新版本设置唯一的 `RELEASE_TAG`，运行 `config --quiet`、`build`、`up -d --wait`，检查迁移代码与数据库版本，再执行入口和授权验收。每次发布将 Git 提交、镜像标签和 `docker compose -p sonaops-openapi images --format json` 的镜像标识存入运维记录。升级依赖时更新对应的版本和 digest，先在物理隔离的测试设施跑回归。已发布 API 的配置回滚通过后台选择历史版本。快照格式升级先部署支持新旧格式的读取方，确认网关指标后再升级写入方。升级 PostgreSQL schema 使用后向兼容的新增迁移和后续收紧，在维护窗口内完成互不兼容的改动。服务镜像回滚要求旧程序与当前 schema 和活动快照兼容。需要恢复不兼容 schema 时，在维护窗口恢复升级前备份并回到对应代码和镜像，恢复演练使用另一个独立空栈。
+部署前保留 Git 版本及镜像标签，完成 PostgreSQL 和配置备份，使用唯一的 `RELEASE_TAG`。运行 `config --quiet`、`build`、`up -d --wait`，然后执行入口和上游验收。登记 Git 提交、镜像标签和 `docker compose -p sonaops-openapi images --format json` 的镜像标识。应用镜像和数据库备份以同一基线为单位保管。发布快照回滚从运营后台执行，实时权限和签名密钥继续按当前状态生效。
 
 ```sh
 umask 077
@@ -116,7 +123,7 @@ docker compose -p sonaops-openapi exec -T postgres pg_dump -U sona_admin -Fc son
 docker compose -p sonaops-openapi exec -T postgres pg_restore --list < sonaops.dump
 ```
 
-同时保存 `.env`、`CONFIG_DIR`、证书或证书自动化所需配置和明确的 Git / 镜像标记。密钥和备份应在独立介质加密保存。恢复时先用原始角色凭证在新空卷初始化 PostgreSQL 角色，保持目标应用停止并执行恢复。
+同时保存 `.env`、`CONFIG_DIR`（尤其是当前加密主密钥和签名密钥）、证书或证书自动化所需配置和明确的 Git / 镜像标记。密钥和备份应在独立介质加密保存。恢复时先用原始角色凭证在新空卷初始化 PostgreSQL 角色，保持目标应用停止并执行恢复。
 
 ```sh
 docker compose -p sonaops-openapi up -d --wait postgres

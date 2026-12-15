@@ -12,7 +12,7 @@ import (
 )
 
 const activeVersion = `-- name: ActiveVersion :one
-SELECT a.generation, a.version_id, coalesce(v.snapshot, '[]'::jsonb)::jsonb AS snapshot
+SELECT a.generation, a.version_id, v.snapshot
 FROM gateway.active a LEFT JOIN gateway.versions v ON v.id = a.version_id
 `
 
@@ -87,5 +87,32 @@ func (q *Queries) GetBrowserSession(ctx context.Context, arg GetBrowserSessionPa
 		&i.Role,
 		&i.DeveloperID,
 	)
+	return i, err
+}
+
+const getPortalSessionDeveloper = `-- name: GetPortalSessionDeveloper :one
+SELECT developer_id::uuid FROM gateway.portal_session_developer($1::bytea)
+`
+
+func (q *Queries) GetPortalSessionDeveloper(ctx context.Context, digest []byte) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getPortalSessionDeveloper, digest)
+	var developer_id pgtype.UUID
+	err := row.Scan(&developer_id)
+	return developer_id, err
+}
+
+const getUpstreamCredential = `-- name: GetUpstreamCredential :one
+SELECT id::uuid, ciphertext::bytea FROM gateway.upstream_credential($1::uuid)
+`
+
+type GetUpstreamCredentialRow struct {
+	ID         pgtype.UUID
+	Ciphertext []byte
+}
+
+func (q *Queries) GetUpstreamCredential(ctx context.Context, upstreamID pgtype.UUID) (GetUpstreamCredentialRow, error) {
+	row := q.db.QueryRow(ctx, getUpstreamCredential, upstreamID)
+	var i GetUpstreamCredentialRow
+	err := row.Scan(&i.ID, &i.Ciphertext)
 	return i, err
 }

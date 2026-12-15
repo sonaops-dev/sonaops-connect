@@ -1,144 +1,97 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Button } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
+import APISelection from '../../../shared/src/APISelection.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
+import type { APIRoute } from '../../../shared/src/api'
 import type { PageHeading } from '../../../shared/src/pageData'
-const props = defineProps<{ heading: PageHeading }>()
-import EnableDialog from '../EnableDialog.vue'
-import { useEnable } from '../useEnable'
+import DeveloperForm from '../DeveloperForm.vue'
+import DeveloperDetails from '../DeveloperDetails.vue'
+import TemporaryLoginDialog from '../TemporaryLogin.vue'
 import { admin } from '../consoleAPI'
-import type { Developer } from '../consoleAPI'
-const { data: developers, busy, error, refresh } = usePageData(() => admin.list<Developer>('developers'), [])
+import type { Developer, DeveloperProfile, TemporaryLogin } from '../consoleAPI'
+
+defineProps<{ heading: PageHeading }>()
+const { data, busy, error, refresh } = usePageData(async () => {
+  const [developers, apis] = await Promise.all([admin.list<Developer>('developers'), admin.list<APIRoute>('apis')])
+  return { developers, apis }
+}, { developers: [], apis: [] })
+const { search, matches } = useSearch()
+const filtered = computed(() => data.value.developers.filter((developer) => matches([developer.name, developer.email])))
+const selection = ref('')
+const draft = ref<DeveloperProfile & { email: string; api_ids: string[] }>()
+const login = ref<TemporaryLogin>()
 const { busy: saving, error: actionError, run } = useAction()
-const record = ref<{ name: string; email: string; kind: string }>()
-const reinvite = ref<Developer>()
-const secret = ref('')
+
 function openDeveloper() {
   actionError.value = ''
-  record.value = { name: '', email: '', kind: 'individual' }
+  draft.value = { name: '', email: '', kind: 'individual', contact: '', phone: '', note: '', api_ids: [] }
 }
-function openInvite(row: Developer) {
-  actionError.value = ''
-  reinvite.value = row
-}
-function save() {
-  const entry = record.value
-  const existing = reinvite.value
-  if (!entry && !existing) return
+
+function create() {
+  if (!draft.value) return
   return run(async () => {
-    const invite = existing
-      ? await admin.send<{ invite_token: string }>('developers/' + existing.id + '/invite', 'POST')
-      : await admin.send<{ invite_token: string }>('developers', 'POST', entry)
-    record.value = undefined
-    reinvite.value = undefined
-    secret.value = invite.invite_token
-    void refresh()
-  }, 'Changes saved')
+    login.value = await admin.send('developers', 'POST', draft.value)
+    draft.value = undefined
+    await refresh()
+  }, 'Developer created')
 }
-
-const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
-
-const { search, matches } = useSearch()
 </script>
 
 <template>
-  <PageView
-    :title="props.heading.title"
-    :description="props.heading.description"
-    :busy="busy"
-    :error="error"
-    :reload="refresh"
-  >
-    <template #actions>
-      <Button type="primary" @click="openDeveloper">Invite developer</Button>
-    </template>
+  <DeveloperDetails
+    v-if="selection"
+    :id="selection"
+    :apis="data.apis"
+    @back="selection = ''; refresh()"
+  />
+  <PageView v-else :title="heading.title" :description="heading.description" :busy="busy" :error="error" :reload="refresh">
+    <template #actions><Button type="primary" @click="openDeveloper">Create developer</Button></template>
     <section class="panel">
-      <div class="toolbar">
+      <div v-if="data.developers.length" class="toolbar">
         <input v-model="search" type="search" placeholder="Filter this list" aria-label="Filter this list" />
       </div>
-      <div class="table-wrap">
-        <DataTable
-          v-if="developers.filter((r) => matches([r.name, r.email])).length"
-          :rows="developers.filter((r) => matches([r.name, r.email]))"
-          :columns="['Name / Email', 'Type', 'Status', 'Actions']"
-        >
-          <template #default="{ row: r, column }">
-            <template v-if="column === 0"
-              ><strong>{{ r.name }}</strong
-              ><small>{{ r.email }}</small></template
-            >
-            <template v-if="column === 1">{{ r.kind === 'organization' ? 'Organization' : 'Individual' }}</template>
-            <template v-if="column === 2"
-              ><span class="pill" :class="r.enabled ? 'good' : ''">{{
-                r.enabled ? 'Enabled' : 'Disabled'
-              }}</span></template
-            >
-            <template v-if="column === 3"
-              ><div class="table-actions">
-                <Button v-if="r.invite_pending && r.enabled" type="text" @click="openInvite(r)"
-                  >Invite again</Button
-                ><Button type="text" @click="toggle(r.id, r.name, r.enabled)">{{
-                  r.enabled ? 'Disable' : 'Enable'
-                }}</Button>
-              </div></template
-            >
-          </template>
-        </DataTable>
-        <EmptyState
-          v-else
-          :title="search ? 'No matching developers' : 'No developers yet'"
-          detail="Invite individuals or organizations to the Developer Portal."
-        />
-      </div>
+      <DataTable v-if="filtered.length" :rows="filtered" :columns="['Name / Email', 'Type', 'Status', 'APIs', 'Applications', 'Actions']">
+        <template #default="{ row, column }">
+          <template v-if="column === 0"><strong>{{ row.name }}</strong><small>{{ row.email }}</small></template>
+          <template v-if="column === 1">{{ row.kind === 'organization' ? 'Organization' : 'Individual' }}</template>
+          <div v-if="column === 2" class="action-row">
+            <span class="pill" :class="row.enabled ? 'good' : 'danger'">{{ row.enabled ? 'Developer enabled' : 'Developer disabled' }}</span>
+            <span v-if="!row.account_enabled" class="pill danger">Login disabled</span>
+            <span v-else-if="row.must_change_password" class="pill warn">Temporary password</span>
+          </div>
+          <template v-if="column === 3">{{ row.api_ids.length }}</template>
+          <template v-if="column === 4">{{ row.application_count }}</template>
+          <Button v-if="column === 5" type="text" @click="selection = row.id">Manage developer</Button>
+        </template>
+      </DataTable>
+      <EmptyState
+        v-else
+        :title="search ? 'No matching developers' : 'No developers yet'"
+        :detail="search ? 'Try a different name or email.' : 'Create a developer identity and choose the APIs available to its applications.'"
+      />
     </section>
     <template #dialogs>
       <Modal
-        v-if="record"
-        :title="'Invite developer'"
-        submit="Generate invitation"
+        v-if="draft"
+        title="Create developer"
+        submit="Create and generate password"
         :busy="saving"
         :error="actionError"
-        @close="record = undefined"
-        @submit="save"
+        wide
+        @close="draft = undefined"
+        @submit="create"
       >
-        <label>Name<input v-model="record.name" required maxlength="120" /></label>
-        <label>Email<input v-model="record.email" required type="email" /></label>
-        <label
-          >Type<select v-model="record.kind">
-            <option value="individual">Individual</option>
-            <option value="organization">Organization</option>
-          </select></label
-        > </Modal
-      ><Modal
-        v-if="reinvite"
-        :title="'Reissue invitation'"
-        submit="Generate invitation"
-        :busy="saving"
-        :error="actionError"
-        @close="reinvite = undefined"
-        @submit="save"
-      >
-        <p>
-          Generate a new invitation token for <strong>{{ reinvite.email }}</strong>. They can redeem it and sign in to their account.
-        </p>
+        <DeveloperForm :profile="draft" />
+        <label>Sign-in email<input v-model.trim="draft.email" type="email" autocomplete="off" required /></label>
+        <APISelection v-model="draft.api_ids" :apis="data.apis" legend="Direct API grants" empty="Create APIs before assigning grants." />
       </Modal>
-      <Modal v-if="secret" title="Developer invitation token" :busy="false" @close="secret = ''">
-        <div class="secret-values">
-          <p>Shown only once. Share the token securely. The developer can redeem it from the portal.</p>
-          <code class="code-block">{{ secret }}</code>
-        </div> </Modal
-      ><EnableDialog
-        v-if="pendingStatus"
-        entity="developers"
-        :item="pendingStatus"
-        @close="pendingStatus = undefined"
-        @saved="statusSaved"
-      />
+      <TemporaryLoginDialog v-if="login" :login="login" @close="login = undefined" />
     </template>
   </PageView>
 </template>

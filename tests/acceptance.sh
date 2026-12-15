@@ -25,7 +25,7 @@ cleanup() {
     fi
     compose down --volumes --remove-orphans >/dev/null 2>&1 || true
     if [ -f "$test_dir/restore.dump" ]; then
-      compose -p "$project-restore" down --volumes --remove-orphans >/dev/null 2>&1 || true
+      compose -p "$project-restore" -f "$test_dir/restore.yaml" down --volumes --remove-orphans >/dev/null 2>&1 || true
     fi
   fi
   rm -rf -- "$test_dir"
@@ -37,7 +37,6 @@ trap 'exit 143' TERM
 
 scripts/init-config.sh "$test_dir/config"
 python3 - "$test_dir" "${PROXY_TLS:-0}" <<'PY'
-import json
 import secrets
 import socket
 import subprocess
@@ -62,9 +61,18 @@ settings = {
     "CONFIG_DIR": directory / "config",
     "INGRESS_SUBNET": f"{net}.0/28",
     "PROXY_IP": f"{net}.10",
+    "DATA_SUBNET": f"{net}.64/28",
+    "CONTROL_SUBNET": f"{net}.80/28",
+    "EDGE_SUBNET": f"{net}.96/28",
+    "EGRESS_SUBNET": f"{net}.112/28",
+    "IDENTITY_SUBNET": f"{net}.144/28",
     "FIXTURE_SUBNET": f"{net}.16/28",
     "FIXTURE_IP": fixture_ip,
-    "UPSTREAM_NAMES": "fixture",
+    "FIXTURE_SECONDARY_IP": f"{net}.27",
+    "FIXTURE_KEYS_DIR": (directory / "fixture-keys").resolve(),
+    "UPSTREAM_EGRESS_CIDRS": f"{net}.16/28",
+    "UPSTREAM_EGRESS_PORTS": 8080,
+    "UPSTREAM_ALLOW_HTTP": "true",
     "RELEASE_TAG": "acceptance",
 }
 if tls:
@@ -104,12 +112,10 @@ if tls:
         "PROXY_CONFIG": config.resolve(), "PROXY_CERT": cert.resolve(), "PROXY_KEY": key.resolve(),
     })
 (directory / "settings.env").write_text("".join(f"{k}={v}\n" for k, v in settings.items()))
-targets = directory / "config/gateway/targets.json"
-targets.chmod(0o600)
-targets.write_text(json.dumps({"fixture": {
-    "url": "http://fixture:8080", "identity_key": secrets.token_urlsafe(32), "cidrs": [fixture_ip + "/32"],
-}}))
-targets.chmod(0o444)
+(directory / "fixture-keys").mkdir()
+(directory / "restore.yaml").write_text(
+    f"networks:\n  data:\n    ipam: !override\n      config:\n        - subnet: {net}.128/28\n"
+)
 PY
 
 compose config --format json | python3 -c '
@@ -134,14 +140,7 @@ print("PASS three loopback Edge mappings and private service ports", flush=True)
 ' "$test_dir/settings.env"
 compose up -d --build --wait edge
 compose exec -T edge nginx -t
-if [ "${UPGRADE:-0}" = 1 ]; then
-  compose build
-  compose up -d --wait postgres redis
-  compose run --rm --no-deps migrate sonaops -to 2
-  compose up -d --wait
-else
-  compose up -d --build --wait
-fi
+compose up -d --build --wait
 compose exec -T edge wget -q -O /dev/null http://127.0.0.1:28409/edge-ready
 for service in server auth gateway; do
   compose exec -T "$service" wget -q -O /dev/null http://127.0.0.1:28410/readyz

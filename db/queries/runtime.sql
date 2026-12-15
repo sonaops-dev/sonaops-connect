@@ -1,5 +1,5 @@
 -- name: ActiveVersion :one
-SELECT a.generation, a.version_id, coalesce(v.snapshot, '[]'::jsonb)::jsonb AS snapshot
+SELECT a.generation, a.version_id, v.snapshot
 FROM gateway.active a LEFT JOIN gateway.versions v ON v.id = a.version_id;
 
 -- name: CheckAccess :one
@@ -11,7 +11,13 @@ SELECT ip_allowlist::text[] FROM gateway.check_access(
   sqlc.arg(token_id)::uuid
 );
 
+-- name: GetUpstreamCredential :one
+SELECT id::uuid, ciphertext::bytea FROM gateway.upstream_credential(sqlc.arg(upstream_id)::uuid);
+
 -- name: GetBrowserSession :one
 SELECT account_id, email, role, developer_id
 FROM auth.browser_sessions
 WHERE digest = sqlc.arg(digest) AND client_id = sqlc.arg(client_id) AND expires_at > now();
+
+-- name: GetPortalSessionDeveloper :one
+SELECT developer_id::uuid FROM gateway.portal_session_developer(sqlc.arg(digest)::bytea);

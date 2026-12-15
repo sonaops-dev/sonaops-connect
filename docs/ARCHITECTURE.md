@@ -21,7 +21,9 @@ flowchart LR
     Auth --> R[("Redis")]
     Server --> R
     Gateway --> R
-    Gateway --> Upstream["部署时登记的上游"]
+    Server -->|"私网探测与状态"| Gateway
+    Server -->|"私网账号管理"| Auth
+    Gateway --> Upstream["后台注册的上游"]
 ```
 
 | 服务 | 职责 | 进程停止后的影响 |
@@ -35,15 +37,28 @@ flowchart LR
 
 ## 数据与发布
 
-开发者是个人或组织。应用归属开发者，直接申请单个 API。API 属于分组并绑定受控上游。权限使用应用和 API 的复合唯一键，支持待审、授权、拒绝、撤销。应用、开发者、API、上游与凭证均可禁用。
+开发者是个人或组织，关联一个登录账号和多个应用。管理员创建开发者时可以直接选择具体 API。开发者在自己的授权集合内为各应用独立选择 API，默认空集合。应用范围通过复合外键绑定应用归属与主体授权。撤销主体授权时同一事务级联删除应用范围，后续重新授权时由开发者重新勾选。分组仅用于展示和查找。API 属于分组并引用受控上游。
 
-PostgreSQL 使用 `management`、`auth`、`gateway`、`audit` 四个 schema。独立登录角色提供最小权限，sqlc 生成运行时授权、会话查询和版本读取。网关访问判定使用窄接口 `gateway.check_access`，由固定 search_path 的数据库函数读取授权状态，只返回允许的来源网段。网关角色仅能执行该函数、读取版本及追加调用日志。数据库无法判定权限时以 503 拒绝调用。每次发布原子地将草稿固化为独立 JSON 快照并切换生效指针，活动代数单调递增。版本 ID 表示不可变发布记录，公开 API 版本由路径显式声明（例如 `/openapi/v1/…`），服务版本由各部署镜像标识。快照信封的 `schema_version` 独立演进，V1 使用规范 JSON 计算 SHA-256。读取方兼容旧数组，升级时先部署兼容读取方，再切换到 V1 写入。网关内部指标暴露实例加载的发布版本、代数、快照格式和失败次数。旧数组没有摘要，V1 校验可检测损坏和格式错误。滚动发布信号经过 Redis Pub/Sub，网关也定期从 PostgreSQL读取活动代数。网关完整校验快照后原子替换本地路由。一份无法验证的快照保留此前已加载的版本。回滚重新指向已保存的快照，权限、凭证及停用状态仍按当前数据库状态实时执行。
+Server 管理主体资料和授权，Auth 生成初始密码、写入口令哈希并管理登录会话。开户通过受限事务写入主体、账号、API 授权和审计。邮箱由 Auth 唯一持有，Server 读取限定字段的视图。初始密码 24 小时到期，一次性交付，首次使用需改密。登录账号单独停用、改密和强制退出会清理会话及授权码，应用凭证与调用继续按主体状态工作。主体停用会同时阻止登录、应用换令牌与调用。
+
+PostgreSQL 使用 `management`、`auth`、`gateway`、`audit` 四个 schema。sqlc 生成实时权限、会话和版本查询。网关通过固定 `search_path` 的窄权限数据库函数检查应用授权及启停状态，另取当前有效的上游加密签名密钥。网关只能读取发布表、调用窄查询及追加调用日志。授权查询异常时以 503 拒绝。
+
+上游是可复用的管理实体，API 通过 UUID 引用。稳定标识是上游身份令牌的 audience。PostgreSQL 存放草稿、发布版本、运行指针和 AES-256-GCM 加密的签名密钥。库外主密钥绑定上游和密钥 UUID，发布快照只引用上游的密钥集合。签名密钥分阶段生成和启用。发布、撤权和轮换有审计记录。
+
+上游发布在事务中把指定草稿和当前已发布路由组合成完整快照。API 全量发布应用 API 草稿与指定的已发布上游。快照保存发布 ID、活动代次和独立的 `schema_version`。当前格式 2 封装上游和路由，使用规范 JSON 的 SHA-256 检验一致性。Redis 发布通知，PostgreSQL 定期检查补足漏通知。网关核对快照，构造好所需路由和连接池，再原子切换。未通过校验时，已加载的有效代次继续服务，实例通过内部状态接口及指标报告加载结果。冷启动从 PostgreSQL 加载活动快照，如有损坏则等待修复。
+
+历史回滚也写入新的不可变发布记录及更高活动代次。禁用、授权、令牌和签名密钥状态由运行时数据库决定。上游地址回滚只替换该实体的已发布配置，API 继续使用稳定引用。
+
+运维限定批准的网段、端口和协议。每个上游进一步收窄 CIDR。探针和转发共享网关出站策略，连接前验证所有解析地址，再直连已验证的地址。HTTPS 校验原 Host 的证书，网关禁止跟随重定向并阻断平台和保留地址。探针固定为无凭证、无正文的短时 HEAD，诊断只含结果代码、耗时和可用的状态码。
+
+可复用上游、熔断和动态分发的设计参考 [Azure APIM Backends](https://learn.microsoft.com/en-us/azure/api-management/backends) · [Apigee Target Servers](https://docs.cloud.google.com/apigee/docs/api-platform/deploy/load-balancing-across-backend-servers) · [Kong Gateway Hybrid Mode](https://developer.konghq.com/gateway/hybrid-mode/) · [OWASP SSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)。
+
 
 ## 认证与调用
 
-- 登录使用 OIDC 授权码及 S256 PKCE，浏览器状态绑定一次性事务，并检查 state、nonce、issuer 和注册回调。浏览器使用 HttpOnly 会话 cookie。开发者通过一次性邀请建立账号。
+- 登录使用 OIDC 授权码及 S256 PKCE，浏览器状态绑定一次性事务，并检查 state、nonce、issuer 和注册回调。浏览器使用 HttpOnly 会话 cookie。开发者使用管理员交付的初始密码登录并设置正式密码。密码采用 Argon2id 存储。 [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) · [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html)
 - 应用通过 HTTP Basic 在 `POST /oauth/token` 使用 `grant_type=client_credentials`。访问令牌使用 Ed25519 签名，有效期五分钟。每应用最多保留两套有效凭证以便轮换，AppSecret 仅在生成时返回。
-- 网关以公钥本地验证应用 JWT，使用 PostgreSQL 检查令牌、凭证及权限状态。随后执行应用 IP 白名单、Redis 限流、JSON 校验和字段映射。网关从部署配置选择固定上游，并用独立上游密钥签发短期应用身份。上游校验签名和受众，再基于验证后的开发者和应用执行数据权限。
+- 网关以公钥本地验证应用 JWT，使用 PostgreSQL 检查令牌、凭证及权限状态。随后执行应用 IP 白名单、Redis 限流、JSON 校验和字段映射。网关根据活动快照选择上游，并用当前有效的独立密钥签发短期应用身份。上游校验签名和受众，再基于验证后的开发者和应用执行数据权限。
 - API 支持显式配置 path、query、body 来源和目标字段。JSON 响应通过白名单映射，失败使用配置过的安全错误信息。主动防护包括出站 CIDR、禁跟随重定向、超时及熔断。
 - 调用审计异步批量写入，存储请求 ID、应用、API、HTTP 方法、响应码和耗时。边缘入口生成 UUIDv4，网关仅从可信 Edge 接受该值，并将同一个 ID 用于响应头、JSON、调用审计和签名后的上游请求。直接到网关的请求由网关生成 ID。凭证、Cookie、查询参数和原始请求、响应主体不入日志。
 
@@ -59,7 +74,7 @@ PostgreSQL 使用 `management`、`auth`、`gateway`、`audit` 四个 schema。�
 }
 ```
 
-公开 API 保留有意义的 HTTP 状态，在需要时附加结构化 `details`。OAuth、OIDC 和 JWKS 使用其标准协议。管理后台和门户支持发布后的 OpenAPI 文档，在线调试用开发者提供的短期应用令牌调用同一网关路径。
+公开 API 保留有意义的 HTTP 状态，在需要时附加结构化 `details`。OAuth、OIDC 和 JWKS 使用其标准协议。门户文档按主体授权、活动快照和启停状态过滤。在线调试使用同一网关路径，并同时核对门户会话和应用令牌的开发者归属。
 
 OIDC 目前面向两个固定的一方客户端，登录端点适配本项目账号和权限库。JWT 使用 jwt/v5 和标准库 Ed25519，OAuth/OIDC 协议端点参加项目回归测试。OpenID Foundation 一致性套件和认证尚未执行。
 

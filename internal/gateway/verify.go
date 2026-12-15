@@ -38,9 +38,9 @@ func newVerifier(issuer, jwksURL string) (*verifier, error) {
 	if err != nil || endpoint.Path != "/.well-known/jwks.json" {
 		return nil, errors.New("invalid JWKS URL")
 	}
-	origin := *endpoint
-	origin.Path = ""
-	if !httpOrigin(&origin) {
+	if (endpoint.Scheme != "https" && endpoint.Scheme != "http") || endpoint.Hostname() == "" ||
+		endpoint.User != nil || endpoint.Opaque != "" || endpoint.RawPath != "" ||
+		endpoint.ForceQuery || endpoint.RawQuery != "" || endpoint.Fragment != "" {
 		return nil, errors.New("invalid JWKS origin")
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()

@@ -1,0 +1,178 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+type resolverResponses map[string][]netip.Addr
+
+func (stub resolverResponses) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
+	return stub[host], nil
+}
+
+func TestEgressRequiresPortSchemeAndNarrowedCIDR(t *testing.T) {
+	policy := fixturePolicy(t)
+	spec := fixtureUpstream("")
+	if _, err := newUpstream(spec, policy); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name   string
+		scheme string
+		port   int
+		cidr   string
+	}{
+		{"unapproved port", "http", 443, "198.51.100.0/25"},
+		{"broader CIDR", "http", 8080, "198.51.0.0/16"},
+		{"empty CIDR", "http", 8080, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			candidate := spec
+			candidate.Scheme, candidate.Port = test.scheme, test.port
+			candidate.AllowCIDRs = []string{test.cidr}
+			if _, err := newUpstream(candidate, policy); err == nil {
+				t.Fatal("destination outside policy was admitted")
+			}
+		})
+	}
+	policy.allowHTTP = false
+	if _, err := newUpstream(spec, policy); !errors.Is(err, errEgressDenied) {
+		t.Fatalf("plain HTTP was admitted by TLS-only policy: %v", err)
+	}
+}
+
+func TestEgressRejectsProtectedAndMixedDNSAnswers(t *testing.T) {
+	policy, err := newEgressPolicy(EgressConfig{
+		AllowedCIDRs: "198.51.100.0/24", DeniedCIDRs: "198.51.100.128/25", AllowedPorts: "443",
+	}, []string{"metadata"}, []string{"db.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cidrs := []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}
+	approved := netip.MustParseAddr("198.51.100.4")
+	infrastructure := netip.MustParseAddr("198.51.100.8")
+	blocked := []string{"127.0.0.1", "::1", "0.0.0.0", "::ffff:127.0.0.1", "169.254.169.254", "fd00:ec2::254",
+		"100.100.100.200", "168.63.129.16", "198.51.100.155", "198.51.100.8", "192.0.2.4"}
+	for _, invalid := range blocked {
+		t.Run(invalid, func(t *testing.T) {
+			resolver := resolverResponses{
+				"fixture.example": {approved, netip.MustParseAddr(invalid)},
+				"db.example":      {infrastructure},
+			}
+			if _, err := policy.resolve(context.Background(), resolver, "fixture.example", cidrs); !errors.Is(err, errEgressDenied) {
+				t.Fatalf("mixed DNS answer should be denied: %v", err)
+			}
+		})
+	}
+	resolver := resolverResponses{"fixture.example": {approved}, "db.example": {infrastructure}}
+	addresses, err := policy.resolve(context.Background(), resolver, "fixture.example", cidrs)
+	if err != nil || len(addresses) != 1 || addresses[0] != approved {
+		t.Fatalf("approved DNS answer was refused: %v", err)
+	}
+}
+
+func TestControlAuthenticationAndProbeRedaction(t *testing.T) {
+	policy := fixturePolicy(t)
+	service := &Service{
+		egress: policy, controlToken: strings.Repeat("a", 64), controlCIDR: netip.MustParsePrefix("127.0.0.1/32"), probes: make(chan struct{}, 1),
+		status: controlStatus{InstanceID: "gateway-fixture"},
+	}
+	request := func(method, path, auth, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Authorization", auth)
+		r.RemoteAddr = "127.0.0.1:54321"
+		w := httptest.NewRecorder()
+		service.ServeHTTP(w, r)
+		return w
+	}
+	for _, auth := range []string{"", service.controlToken, "Bearer invalid"} {
+		result := request(http.MethodGet, "/internal/upstreams/status", auth, "")
+		if result.Code != http.StatusNotFound || strings.Contains(result.Body.String(), "gateway-fixture") {
+			t.Fatalf("unauthenticated control request returned %d %q", result.Code, result.Body.String())
+		}
+	}
+	token := "Bearer " + service.controlToken
+	untrusted := httptest.NewRequest(http.MethodGet, "/internal/upstreams/status", nil)
+	untrusted.RemoteAddr = "198.51.100.10:54321"
+	untrusted.Header.Set("Authorization", token)
+	untrusted.Header.Set("X-Real-IP", "127.0.0.1")
+	w := httptest.NewRecorder()
+	service.ServeHTTP(w, untrusted)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("untrusted control peer returned %d", w.Code)
+	}
+	result := request(http.MethodGet, "/internal/upstreams/status", token, "")
+	if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "gateway-fixture") {
+		t.Fatalf("authenticated control request returned %d %q", result.Code, result.Body.String())
+	}
+	spec := fixtureUpstream("")
+	spec.Host = "127.0.0.1"
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected := request(http.MethodPost, "/internal/upstreams/validate", token, string(raw))
+	if rejected.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("validation admitted a prohibited address: %d", rejected.Code)
+	}
+	result = request(http.MethodPost, "/internal/upstreams/probe", token, string(raw))
+	if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "egress_denied") ||
+		strings.Contains(result.Body.String(), spec.Host) {
+		t.Fatalf("unexpected probe result %d %q", result.Code, result.Body.String())
+	}
+	spec.Host = "198.51.100.4"
+	raw, err = json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved := request(http.MethodPost, "/internal/upstreams/validate", token, string(raw))
+	if approved.Code != http.StatusNoContent {
+		t.Fatalf("validation declined an approved address: %d", approved.Code)
+	}
+}
+
+func TestProbeUsesHeadAndRefusesRedirect(t *testing.T) {
+	redirected := make(chan struct{}, 1)
+	moved := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirected <- struct{}{}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer moved.Close()
+	health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead || r.URL.Path != "/health" ||
+			r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+			t.Error("probe sent unexpected request data")
+		}
+		http.Redirect(w, r, moved.URL, http.StatusTemporaryRedirect)
+	}))
+	defer health.Close()
+
+	u, err := newUpstream(fixtureUpstream(""), fixturePolicy(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, err := url.Parse(health.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Supply the fixture transport independently of the production network guard.
+	u.origin = *origin
+	u.http.Transport = health.Client().Transport
+	result := probe(context.Background(), u)
+	if result.Status != http.StatusTemporaryRedirect || result.Code != "unexpected_status" {
+		t.Fatalf("unexpected probe result: %+v", result)
+	}
+	select {
+	case <-redirected:
+		t.Fatal("probe followed the redirect")
+	default:
+	}
+}

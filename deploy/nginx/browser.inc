@@ -6,7 +6,7 @@ location = /manage/session {
     set $backend http://server:28410;
     proxy_pass $backend;
 }
-location ~ ^/(readyz|metrics|manage)(/|$) { return 404; }
+location ~ ^/(readyz|metrics|manage|internal)(/|$) { return 404; }
 location /auth/ {
     set $backend http://auth:28410;
     proxy_pass $backend;

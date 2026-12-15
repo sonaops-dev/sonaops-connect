@@ -61,7 +61,11 @@ settings = {
     "INGRESS_SUBNET": f"{net}.0/28",
     "PROXY_IP": f"{net}.10",
     "RELEASE_TAG": "acceptance",
-    "UPSTREAM_NAMES": "",
+    "DATA_SUBNET": f"{net}.16/28",
+    "CONTROL_SUBNET": f"{net}.32/28",
+    "EDGE_SUBNET": f"{net}.48/28",
+    "EGRESS_SUBNET": f"{net}.64/28",
+    "IDENTITY_SUBNET": f"{net}.80/28",
 }
 
 for profile in ("fixtures", "app"):
@@ -84,7 +88,7 @@ for name in ("db_admin", "db_migrate", "db_auth", "db_server", "db_gateway", "re
     (app_secrets / name).unlink()
 
 (directory / "fixture-network.yaml").write_text(
-    f"networks:\n  data:\n    external: true\n    name: {project}-fixtures_data\n"
+    f"networks:\n  data:\n    external: true\n    internal: !reset null\n    ipam: !reset null\n    name: {project}-fixtures_data\n"
 )
 PY
 
@@ -95,7 +99,7 @@ assert set(model["services"]) == {"migrate", "auth", "server", "gateway", "edge"
 assert not model.get("volumes")
 assert set(model["secrets"]) == {
     "external_db_migrate", "external_db_auth", "external_db_server",
-    "external_db_gateway", "external_redis", "upstream_targets"
+    "external_db_gateway", "external_redis", "upstream_master_key", "upstream_control_token", "identity_control_token"
 }
 for service in ["migrate", "auth", "server", "gateway"]:
     definition = model["services"][service]

@@ -1,0 +1,288 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/sonaops/sonaops-openapi/internal/contract"
+	"github.com/sonaops/sonaops-openapi/internal/platform"
+)
+
+type developer struct {
+	ID                    string     `json:"id"`
+	Name                  string     `json:"name"`
+	Email                 string     `json:"email"`
+	Kind                  string     `json:"kind"`
+	Contact               string     `json:"contact"`
+	Phone                 string     `json:"phone"`
+	Note                  string     `json:"note"`
+	Enabled               bool       `json:"enabled"`
+	AccountEnabled        bool       `json:"account_enabled"`
+	MustChangePassword    bool       `json:"must_change_password"`
+	TemporaryPasswordEnds *time.Time `json:"temporary_password_expires_at,omitempty"`
+	CreatedAt             time.Time  `json:"created_at"`
+	APIIDs                []string   `json:"api_ids"`
+	ApplicationCount      int64      `json:"application_count"`
+}
+
+const developerRows = `SELECT d.id::text,d.name,a.email,d.kind,d.contact,d.phone,d.note,d.enabled,a.enabled,
+a.must_change_password,a.temporary_password_expires_at,d.created_at,
+ARRAY(SELECT p.api_id::text FROM management.developer_api_permissions p WHERE p.developer_id=d.id ORDER BY p.api_id),
+(SELECT count(*) FROM management.applications app WHERE app.developer_id=d.id)
+FROM management.developers d JOIN auth.developer_accounts a ON a.developer_id=d.id`
+
+func (s *service) developers(w http.ResponseWriter, r *http.Request) {
+	list[developer](w, r, s, developerRows+" ORDER BY d.created_at DESC,d.id")
+}
+
+func (s *service) developerDetails(w http.ResponseWriter, r *http.Request) {
+	id := entityID(w, r)
+	if id == "" {
+		return
+	}
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, developerRows+" WHERE d.id=$1", id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	record, err := pgx.CollectOneRow(rows, pgx.RowToStructByPos[developer])
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	rows, err = tx.Query(ctx, "SELECT "+applicationColumns+applicationJoins+" WHERE a.developer_id=$1 ORDER BY a.created_at DESC,a.id", id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	applications, err := pgx.AppendRows([]application{}, rows, pgx.RowToStructByPos[application])
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	platform.JSON(w, 200, struct {
+		developer
+		Applications []application `json:"applications"`
+	}{record, applications})
+}
+
+type developerProfile struct {
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Contact string `json:"contact"`
+	Phone   string `json:"phone"`
+	Note    string `json:"note"`
+}
+
+func (profile *developerProfile) valid() bool {
+	profile.Name = strings.TrimSpace(profile.Name)
+	profile.Contact = strings.TrimSpace(profile.Contact)
+	profile.Phone = strings.TrimSpace(profile.Phone)
+	profile.Note = strings.TrimSpace(profile.Note)
+	return profile.Name != "" && len(profile.Name) <= 120 && len(profile.Contact) <= 120 &&
+		len(profile.Phone) <= 40 && len(profile.Note) <= 4000 &&
+		(profile.Kind == "individual" || profile.Kind == "organization")
+}
+
+func (s *service) updateDeveloper(w http.ResponseWriter, r *http.Request) {
+	id := entityID(w, r)
+	if id == "" {
+		return
+	}
+	var in developerProfile
+	if !decode(w, r, &in) {
+		return
+	}
+	if !in.valid() {
+		platform.Problem(w, 400, "Invalid developer profile")
+		return
+	}
+	ctx := r.Context()
+	if s.change(w, r, func(tx pgx.Tx) error {
+		if err := changed(tx.Exec(ctx, "UPDATE management.developers SET name=$2,kind=$3,contact=$4,phone=$5,note=$6 WHERE id=$1",
+			id, in.Name, in.Kind, in.Contact, in.Phone, in.Note)); err != nil {
+			return err
+		}
+		return audit(ctx, tx, "developer.updated", id)
+	}) {
+		w.WriteHeader(204)
+	}
+}
+
+func (s *service) enableDeveloper(w http.ResponseWriter, r *http.Request) {
+	id := entityID(w, r)
+	var in enabledInput
+	if id == "" || !decode(w, r, &in) {
+		return
+	}
+	if in.Enabled == nil {
+		platform.Problem(w, 400, "Select a developer status")
+		return
+	}
+	ctx := r.Context()
+	var found bool
+	if err := s.DB.QueryRow(ctx, "SELECT management.set_developer_enabled($1,$2,$3)", id, *in.Enabled, actor(ctx).ID).Scan(&found); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !found {
+		platform.Problem(w, 404, "Developer not found")
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func validAPIIDs(ids []string) bool {
+	if len(ids) > 2000 {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !platform.IsUUID(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
+func lockDeveloper(ctx context.Context, tx pgx.Tx, id string, requireEnabled bool) error {
+	var enabled bool
+	if err := tx.QueryRow(ctx, "SELECT enabled FROM management.developers WHERE id=$1 FOR UPDATE", id).Scan(&enabled); err != nil {
+		return err
+	}
+	if requireEnabled && !enabled {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+func (s *service) setDeveloperAPIs(w http.ResponseWriter, r *http.Request) {
+	id := entityID(w, r)
+	var in struct {
+		APIIDs *[]string `json:"api_ids"`
+	}
+	if id == "" || !decode(w, r, &in) {
+		return
+	}
+	if in.APIIDs == nil || !validAPIIDs(*in.APIIDs) {
+		platform.Problem(w, 400, "Select valid API IDs")
+		return
+	}
+	ctx := r.Context()
+	ids := *in.APIIDs
+	if s.change(w, r, func(tx pgx.Tx) error {
+		if err := lockDeveloper(ctx, tx, id, false); err != nil {
+			return err
+		}
+		// Keep existing grants so their timestamps and app selections survive
+		// additions to the permission set. The foreign key cascades withdrawals.
+		if _, err := tx.Exec(ctx, `WITH revoked AS (
+  DELETE FROM management.developer_api_permissions
+  WHERE developer_id=$1 AND NOT (api_id=ANY($2::text[]::uuid[]))
+  RETURNING api_id
+)
+INSERT INTO audit.events(actor,action,subject)
+SELECT $3::uuid::text,'developer.api_revoked',$1::uuid::text || '/' || api_id::text FROM revoked`, id, ids, actor(ctx).ID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `WITH granted AS (
+  INSERT INTO management.developer_api_permissions(developer_id,api_id,granted_by)
+  SELECT $1, api_id, $3 FROM unnest($2::text[]::uuid[]) AS ids(api_id)
+  ON CONFLICT (developer_id,api_id) DO NOTHING
+  RETURNING api_id
+)
+INSERT INTO audit.events(actor,action,subject)
+SELECT $3::uuid::text,'developer.api_granted',$1::uuid::text || '/' || api_id::text FROM granted`, id, ids, actor(ctx).ID)
+		return err
+	}) {
+		w.WriteHeader(204)
+	}
+}
+
+func (s *service) createDeveloper(w http.ResponseWriter, r *http.Request) {
+	var in contract.DeveloperCreate
+	if !decode(w, r, &in) {
+		return
+	}
+	if !validAPIIDs(in.APIIDs) {
+		platform.Problem(w, 400, "Select valid API IDs")
+		return
+	}
+	s.developerControl(w, r, "/internal/developers", contract.DeveloperProvisionRequest{
+		DeveloperCreate: in, ActorID: actor(r.Context()).ID,
+	}, 201)
+}
+
+func (s *service) manageDeveloperAccount(w http.ResponseWriter, r *http.Request) {
+	id := entityID(w, r)
+	var in struct {
+		Action  string  `json:"action"`
+		Email   *string `json:"email,omitempty"`
+		Enabled *bool   `json:"enabled,omitempty"`
+	}
+	if id == "" || !decode(w, r, &in) {
+		return
+	}
+	expected := 204
+	switch in.Action {
+	case "reset_password":
+		expected = 200
+	case "revoke_sessions", "set_enabled", "set_email":
+	default:
+		platform.Problem(w, 400, "Select an account action")
+		return
+	}
+	if (in.Action == "set_enabled") != (in.Enabled != nil) ||
+		(in.Action == "set_email") != (in.Email != nil) {
+		platform.Problem(w, 400, "Invalid account action")
+		return
+	}
+	controlInput := contract.DeveloperAccountAction{
+		Action: in.Action, Enabled: in.Enabled, ActorID: actor(r.Context()).ID,
+	}
+	if in.Email != nil {
+		controlInput.Email = *in.Email
+	}
+	s.developerControl(w, r, "/internal/developers/"+id+"/account", controlInput, expected)
+}
+
+func (s *service) developerControl(w http.ResponseWriter, r *http.Request, path string, input any, expected int) {
+	var out contract.DeveloperProvisionResult
+	status, err := s.identityControl.request(r.Context(), http.MethodPost, path, input, &out)
+	switch {
+	case err != nil:
+		platform.Problem(w, 503, "Identity service is temporarily unavailable")
+	case status == expected:
+		if status == 204 {
+			w.WriteHeader(status)
+		} else if !platform.IsUUID(out.ID) || out.InitialPassword == "" || out.Email == "" || out.ExpiresAt.IsZero() {
+			platform.Problem(w, 503, "Identity service returned an incomplete credential")
+		} else {
+			platform.JSON(w, status, out)
+		}
+	case status == 400:
+		platform.Problem(w, 400, "Invalid developer profile or account action")
+	case status == 404:
+		platform.Problem(w, 404, "Developer account not found")
+	case status == 409:
+		platform.Problem(w, 409, "Developer account conflicts with an existing record")
+	case status == 429:
+		platform.Problem(w, 429, "Too many account requests")
+	default:
+		platform.Problem(w, 503, "Identity service is temporarily unavailable")
+	}
+}

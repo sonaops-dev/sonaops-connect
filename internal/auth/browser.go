@@ -13,7 +13,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-openapi/internal/platform"
-	"golang.org/x/crypto/bcrypt"
 )
 
 func cookie(w http.ResponseWriter, name, value, origin string, age int) {
@@ -74,7 +73,7 @@ button{width:100%;border:0;border-radius:8px;background:#145c50;color:white;padd
 {{if .Email}}
 <input type="hidden" name="email" value="{{.Email}}">
 <label>Initial password<input type="password" name="password" autocomplete="current-password" required></label>
-<label>New password (14–72 bytes)<input type="password" name="new_password" autocomplete="new-password" required></label>
+<label>New password (at least 15 characters)<input type="password" name="new_password" autocomplete="new-password" required></label>
 <label>Confirm new password<input type="password" name="confirm_password" autocomplete="new-password" required></label>
 <button>Change password and sign in</button>
 {{else}}
@@ -140,10 +139,7 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 	c, _ := s.clientByID(query.Get("client_id"))
 	a, hash, mustChangePassword, err := s.accountByEmail(r, email, c.Role)
 	password := r.PostForm.Get("password")
-	if len(password) > 72 {
-		password = ""
-	}
-	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || err != nil {
+	if !checkPassword(hash, password) || err != nil {
 		showLogin(w, 401, id, c.Origin, "Incorrect email or password", "")
 		return
 	}
@@ -194,13 +190,17 @@ func (s *service) issueCode(r *http.Request, a account, c client, code string, q
 	}
 	defer tx.Rollback(ctx)
 	if newHash != nil {
-		tag, err := tx.Exec(ctx, `UPDATE auth.accounts SET password_hash=$3,must_change_password=false,credential_version=credential_version+1
-WHERE id=$1 AND credential_version=$2 AND must_change_password`, a.ID, a.CredentialVersion, string(newHash))
+		tag, err := tx.Exec(ctx, `UPDATE auth.accounts SET password_hash=$3,must_change_password=false,temporary_password_expires_at=NULL,credential_version=credential_version+1
+WHERE id=$1 AND enabled AND credential_version=$2 AND must_change_password
+AND temporary_password_expires_at > clock_timestamp()`, a.ID, a.CredentialVersion, string(newHash))
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
 			return pgx.ErrNoRows
+		}
+		if err := revokeAccountSessions(ctx, tx, a.ID); err != nil {
+			return err
 		}
 		if err := authAudit(ctx, tx, a.ID, "identity.password.changed", a.ID); err != nil {
 			return err
@@ -208,9 +208,9 @@ WHERE id=$1 AND credential_version=$2 AND must_change_password`, a.ID, a.Credent
 		a.CredentialVersion++
 	}
 	// Lock the account while inserting so a concurrent reset also revokes this code.
-	tag, err := tx.Exec(ctx, `INSERT INTO auth.codes(digest,account_id,client_id,redirect_uri,challenge,nonce,expires_at)
-SELECT $1,id,$3,$4,$5,$6,now()+interval '90 seconds' FROM auth.accounts
-WHERE id=$2 AND credential_version=$7 AND NOT must_change_password FOR SHARE`,
+	tag, err := tx.Exec(ctx, `INSERT INTO auth.codes(digest,account_id,client_id,redirect_uri,challenge,nonce,expires_at,credential_version)
+SELECT $1,id,$3,$4,$5,$6,now()+interval '90 seconds',credential_version FROM auth.accounts
+WHERE id=$2 AND enabled AND credential_version=$7 AND NOT must_change_password FOR SHARE`,
 		platform.Digest(code), a.ID, c.ID, c.redirect(), query.Get("code_challenge"), query.Get("nonce"), a.CredentialVersion)
 	if err != nil {
 		return err
@@ -227,7 +227,8 @@ func (s *service) accountByEmail(r *http.Request, email, role string) (account, 
 	var mustChangePassword bool
 	err := s.DB.QueryRow(r.Context(), `SELECT a.id::text,a.email,a.role,coalesce(a.developer_id::text,''),a.password_hash,a.must_change_password,a.credential_version
 FROM auth.accounts a LEFT JOIN management.developers d ON d.id=a.developer_id
-WHERE a.email=$1 AND a.role=$2 AND (a.role='admin' OR d.enabled)`, email, role).
+WHERE a.email=$1 AND a.role=$2 AND a.enabled AND (a.role='admin' OR d.enabled)
+AND (NOT a.must_change_password OR a.temporary_password_expires_at > now())`, email, role).
 		Scan(&a.ID, &a.Email, &a.Role, &a.DeveloperID, &hash, &mustChangePassword, &a.CredentialVersion)
 	if err != nil {
 		return a, s.dummy, false, err
@@ -236,7 +237,7 @@ WHERE a.email=$1 AND a.role=$2 AND (a.role='admin' OR d.enabled)`, email, role).
 }
 
 func readForm(w http.ResponseWriter, r *http.Request) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	return strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") && r.ParseForm() == nil
 }
 
@@ -249,7 +250,7 @@ func (s *service) redeemCode(r *http.Request, c client, code, verifier string) (
 	challenge := base64.RawURLEncoding.EncodeToString(platform.Digest(verifier))
 	err := s.DB.QueryRow(r.Context(), `DELETE FROM auth.codes code USING auth.accounts a
 WHERE code.digest=$1 AND code.client_id=$2 AND code.redirect_uri=$3 AND code.challenge=$4 AND code.expires_at>now()
-AND a.id=code.account_id AND NOT a.must_change_password
+AND a.id=code.account_id AND a.enabled AND a.credential_version=code.credential_version AND NOT a.must_change_password
 AND (a.role='admin' OR EXISTS(SELECT 1 FROM management.developers d WHERE d.id=a.developer_id AND d.enabled))
 RETURNING a.id::text,a.email,a.role,coalesce(a.developer_id::text,''),code.nonce,a.credential_version`,
 		platform.Digest(code), c.ID, c.redirect(), challenge).Scan(&a.ID, &a.Email, &a.Role, &a.DeveloperID, &nonce, &a.CredentialVersion)
@@ -284,7 +285,7 @@ func (s *service) complete(w http.ResponseWriter, r *http.Request) {
 	}
 	session := platform.Secret()
 	tag, err := s.DB.Exec(r.Context(), `INSERT INTO auth.sessions(digest,account_id,client_id,expires_at)
-SELECT $1,id,$3,$4 FROM auth.accounts WHERE id=$2 AND credential_version=$5 AND NOT must_change_password FOR SHARE`,
+SELECT $1,id,$3,$4 FROM auth.accounts WHERE id=$2 AND enabled AND credential_version=$5 AND NOT must_change_password FOR SHARE`,
 		platform.Digest(session), a.ID, c.ID, time.Now().Add(sessionDuration), a.CredentialVersion)
 	if err != nil {
 		platform.Problem(w, 503, "Authentication service temporarily unavailable")

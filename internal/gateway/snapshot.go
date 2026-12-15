@@ -1,12 +1,12 @@
 package gateway
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/sonaops/sonaops-openapi/internal/contract"
@@ -18,45 +18,58 @@ type snapshot struct {
 	version    int64
 	schema     int
 	routes     map[string][]*route
+	upstreams  map[string]*upstream
+	mu         sync.Mutex
+	retired    bool
+	inUse      int
 }
 
 type route struct {
 	spec        contract.Route
 	id          pgtype.UUID
 	upstreamID  pgtype.UUID
-	target      *target
+	upstream    *upstream
 	specificity int
 }
 
-func compileSnapshot(generation, version int64, raw []byte, targets map[string]*target) (*snapshot, error) {
-	items, err := contract.DecodeSnapshot(raw)
-	if err != nil {
-		return nil, err
+func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy) (*snapshot, error) {
+	var contents contract.Snapshot
+	if generation == 0 && version == 0 && len(raw) == 0 {
+		// The singleton has no release until the first publication.
+	} else {
+		if generation < 1 || version < 1 {
+			return nil, errors.New("invalid release identity")
+		}
+		var err error
+		contents, err = contract.DecodeSnapshot(raw)
+		if err != nil {
+			return nil, err
+		}
 	}
-	result := &snapshot{generation: generation, version: version, routes: map[string][]*route{}}
-	if bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
-		result.schema = contract.SnapshotSchemaVersion
+	result := &snapshot{
+		generation: generation, version: version, schema: contract.SnapshotSchemaVersion,
+		routes: map[string][]*route{}, upstreams: map[string]*upstream{},
 	}
-	shapes := map[string]bool{}
-	ids := map[string]bool{}
-	for _, item := range items {
+	for _, spec := range contents.Upstreams {
+		upstream, err := newUpstream(spec, policy)
+		if err != nil {
+			return nil, fmt.Errorf("upstream validation failed: %w", err)
+		}
+		result.upstreams[spec.ID] = upstream
+	}
+	for _, item := range contents.Routes {
 		id, ok := platform.ParseUUID(item.ID)
 		upstreamID, validUpstream := platform.ParseUUID(item.UpstreamID)
-		if err := contract.Validate(item); err != nil || !ok || !platform.IsUUID(item.GroupID) || !validUpstream {
-			return nil, errors.New("invalid route definition")
+		if !ok || !validUpstream {
+			return nil, errors.New("invalid route or upstream identity")
 		}
-		shape := contract.Shape(item)
-		if shapes[shape] || ids[item.ID] {
-			return nil, errors.New("duplicate route identity or path template")
+		upstream := result.upstreams[item.UpstreamID]
+		if upstream == nil {
+			return nil, errors.New("route references an unavailable upstream")
 		}
-		t := targets[item.Target]
-		if t == nil {
-			return nil, fmt.Errorf("deployment target %q is unavailable", item.Target)
-		}
-		ids[item.ID], shapes[shape] = true, true
 		specificity := strings.Count(item.Path, "/") - strings.Count(item.Path, "{")
 		result.routes[item.Method] = append(result.routes[item.Method], &route{
-			spec: item, id: id, upstreamID: upstreamID, target: t, specificity: specificity,
+			spec: item, id: id, upstreamID: upstreamID, upstream: upstream, specificity: specificity,
 		})
 	}
 	for _, routes := range result.routes {
@@ -78,4 +91,38 @@ func (s *snapshot) match(r *http.Request) (*route, map[string]string) {
 		}
 	}
 	return nil, nil
+}
+
+// Retire and acquire serialize the handoff. Requests that already acquired an
+// earlier snapshot can finish before its transports are closed.
+func (s *snapshot) acquire() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.retired {
+		return false
+	}
+	s.inUse++
+	return true
+}
+
+func (s *snapshot) release() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inUse--
+	s.closeIfIdle()
+}
+
+func (s *snapshot) retire() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retired = true
+	s.closeIfIdle()
+}
+
+func (s *snapshot) closeIfIdle() {
+	if s.retired && s.inUse == 0 {
+		for _, upstream := range s.upstreams {
+			upstream.http.CloseIdleConnections()
+		}
+	}
 }

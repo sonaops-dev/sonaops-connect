@@ -13,14 +13,13 @@ if [ -n "$(ls -A "$directory")" ]; then
   exit 2
 fi
 chmod 0700 "$directory"
-mkdir "$directory/secrets" "$directory/auth" "$directory/gateway"
+mkdir "$directory/secrets" "$directory/auth"
 chmod 0755 "$directory/auth"
-for name in db_admin db_migrate db_server db_auth db_gateway redis_password; do
+for name in db_admin db_migrate db_server db_auth db_gateway redis_password upstream_master_key upstream_control_token identity_control_token; do
   openssl rand -hex 32 > "$directory/secrets/$name"
   chmod 0444 "$directory/secrets/$name"
 done
 seed=$(openssl rand -base64 32 | tr '/+' '_-' | tr -d '=\n')
 kid=$(openssl rand -hex 12)
 printf '{"active":"%s","seed":"%s","public":{}}\n' "$kid" "$seed" > "$directory/auth/signing.json"
-printf '{}\n' > "$directory/gateway/targets.json"
-chmod 0444 "$directory/auth/signing.json" "$directory/gateway/targets.json"
+chmod 0444 "$directory/auth/signing.json"

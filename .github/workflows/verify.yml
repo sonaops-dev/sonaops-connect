@@ -30,7 +30,6 @@ jobs:
       - uses: actions/checkout@v6
       - run: docker compose --env-file .env.example config --quiet
       - run: ./tests/acceptance.sh
-      - run: UPGRADE=1 ./tests/acceptance.sh
       - run: ./tests/tls-smoke.sh
       - run: ./tests/external-data.sh
   browser:

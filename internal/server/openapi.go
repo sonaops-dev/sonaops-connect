@@ -207,7 +207,7 @@ func appendSchemaFields(out *[]contract.Field, ref *openapi3.SchemaRef, path str
 }
 
 func (s *service) openAPI(w http.ResponseWriter, r *http.Request) {
-	routes, err := s.publicRoutes(r.Context())
+	routes, err := s.publicRoutes(r.Context(), actor(r.Context()).DeveloperID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
