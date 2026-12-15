@@ -39,6 +39,23 @@ curl -fsS https://api.openapi.example.invalid/.well-known/jwks.json
 
 首个管理员创建后初始化入口关闭。配置管理员、开发者和应用凭证时使用密码保管系统。上线前按 [测试与验收](VERIFICATION.md) 跑完整调用和停机检查。
 
+## 统一选择 PostgreSQL 和 Redis 的部署方式
+
+默认由 `compose.yaml` 同时部署 PostgreSQL 和 Redis。已有数据服务时，叠加一份配置同时切换两者。后续的 `config`、`up`、`logs` 等命令使用同一组配置文件。
+
+| 数据源 | Compose 参数 |
+| --- | --- |
+| 两者均内置 | `-f compose.yaml` |
+| 两者均外置 | `-f compose.yaml -f deploy/compose.external-data.yaml` |
+
+外置模式将两个内置服务放入默认停用的 `bundled-data` 配置档。按表中参数启动即可。迁移容器仍会执行，常驻服务的就绪检查仍检查实际连接的 PostgreSQL 和 Redis。
+
+外部 PostgreSQL 使用专属数据库和四个独立账号 `sona_migrate`、`sona_server`、`sona_auth`、`sona_gateway`。在目标专属数据库首次部署前，由 DBA 参照 `deploy/postgres-init.sh` 建立角色和权限。该脚本支持传入 `POSTGRES_USER`、`POSTGRES_DB` 和 `SONAOPS_DB_SECRETS_DIR`，并使用标准 libpq 环境变量连接。角色已存在时由 DBA 检查并补齐所需授权。运行时连接账号仅获得相应服务权限，数据库管理账号由运维保管。
+
+在 `CONFIG_DIR/secrets/` 下为外部 PostgreSQL 创建 `external_db_migrate`、`external_db_server`、`external_db_auth`、`external_db_gateway` 文件，每个文件写入对应账号的一行连接 URI。生产使用 `postgresql://账号:凭证@主机:5432/数据库?sslmode=verify-full`，数据库证书应由容器信任的 CA 签发。外部 Redis 在同一目录建立 `external_redis`，使用 `rediss://账号:凭证@主机:端口/0` 连接受保护的实例。URI 中的保留字符需百分号编码。每个文件应位于受保护的配置目录，并可由容器内 UID 10001 读取。为每个物理环境分配独立的 Redis 实例，确认 Redis 支持普通单主连接、限流脚本和配置通知命令。
+
+切换模式时安排维护窗口，停止写入后完成 PostgreSQL 备份并恢复到已准备好角色的目标库。用原配置执行 `docker compose down` 保留旧命名卷，再用相同项目名和新的配置文件执行 `up -d --build --wait` 并验收。旧卷保留到回滚窗口结束。Redis 可以从空实例开始，限流计数和 Redis 中的短期状态会重新建立。外部 PostgreSQL 使用 DBA 工具或托管服务备份恢复，以下容器内备份命令仅用于内置模式。
+
 ## 运行、排错与停止
 
 ```sh

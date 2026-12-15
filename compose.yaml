@@ -65,10 +65,10 @@ services:
     healthcheck: {disable: true}
     environment: {DB_USER: sona_migrate}
     secrets:
-      - {source: db_migrate, target: db_password}
+      - {source: db_migrate, target: db_connection}
     depends_on:
       postgres: {condition: service_healthy}
-    networks: [data]
+    networks: {data: {}}
   auth:
     <<: *go
     image: sonaops/openapi-auth:${RELEASE_TAG:-local}
@@ -81,15 +81,15 @@ services:
       DB_USER: sona_auth
       JWT_KEY_FILE: /run/sonaops-keys/signing.json
     secrets:
-      - {source: db_auth, target: db_password}
-      - redis_password
+      - {source: db_auth, target: db_connection}
+      - {source: redis_password, target: redis_connection}
       - bootstrap_token
     volumes:
       - ${CONFIG_DIR:?Set CONFIG_DIR}/auth:/run/sonaops-keys:ro
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
-    networks: [ingress, data]
+    networks: {ingress: {}, data: {}}
   server:
     <<: *go
     image: sonaops/openapi-server:${RELEASE_TAG:-local}
@@ -102,12 +102,12 @@ services:
       DB_USER: sona_server
       UPSTREAM_NAMES: ${UPSTREAM_NAMES:-}
     secrets:
-      - {source: db_server, target: db_password}
-      - redis_password
+      - {source: db_server, target: db_connection}
+      - {source: redis_password, target: redis_connection}
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
-    networks: [ingress, data]
+    networks: {ingress: {}, data: {}}
   gateway:
     <<: *go
     image: sonaops/openapi-gateway:${RELEASE_TAG:-local}
@@ -121,14 +121,14 @@ services:
       JWKS_URL: http://auth:9201/.well-known/jwks.json
       UPSTREAM_FILE: /run/secrets/upstream_targets
     secrets:
-      - {source: db_gateway, target: db_password}
-      - redis_password
+      - {source: db_gateway, target: db_connection}
+      - {source: redis_password, target: redis_connection}
       - upstream_targets
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
       auth: {condition: service_started}
-    networks: [ingress, data, egress]
+    networks: {ingress: {}, data: {}, egress: {}}
   edge:
     image: sonaops/openapi-edge:${RELEASE_TAG:-local}
     build:
