@@ -1,11 +1,14 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -17,10 +20,11 @@ import (
 )
 
 type testInput struct {
-	Path    map[string]string `json:"path"`
-	Query   url.Values        `json:"query"`
-	Headers http.Header       `json:"headers"`
-	Body    json.RawMessage   `json:"body"`
+	Raw     *contract.RawSample `json:"raw,omitempty"`
+	Path    map[string]string   `json:"path"`
+	Query   url.Values          `json:"query"`
+	Headers http.Header         `json:"headers"`
+	Body    json.RawMessage     `json:"body"`
 }
 
 type fixtureEvent struct {
@@ -29,9 +33,10 @@ type fixtureEvent struct {
 }
 
 type fixtureResponse struct {
-	Events []fixtureEvent  `json:"events,omitempty"`
-	Status int             `json:"status"`
-	Body   json.RawMessage `json:"body"`
+	Raw    *contract.RawSample `json:"raw,omitempty"`
+	Events []fixtureEvent      `json:"events,omitempty"`
+	Status int                 `json:"status"`
+	Body   json.RawMessage     `json:"body"`
 }
 
 type apiTest struct {
@@ -58,11 +63,12 @@ type apiTestResult struct {
 }
 
 type testPreview struct {
-	Method  string      `json:"method"`
-	Path    string      `json:"path"`
-	Query   url.Values  `json:"query"`
-	Headers http.Header `json:"headers"`
-	Body    *any        `json:"body,omitempty"`
+	Raw     *contract.RawSummary `json:"raw,omitempty"`
+	Method  string               `json:"method"`
+	Path    string               `json:"path"`
+	Query   url.Values           `json:"query"`
+	Headers http.Header          `json:"headers"`
+	Body    *any                 `json:"body,omitempty"`
 }
 
 type testResult struct {
@@ -129,7 +135,7 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, http.StatusUnprocessableEntity, "Invalid API contract")
 		return
 	}
-	input, inputErr := request.Input.values()
+	input, inputErr := request.Input.values(request.Route.PublicRequest)
 	policy := s.testPolicy()
 	result := apiTestResult{Mode: request.Mode, RequestID: platform.RequestID(r), PolicyDigest: testPolicyDigest(policy)}
 	w.Header().Set("X-Request-ID", result.RequestID)
@@ -206,6 +212,10 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result.Upstream = mappedPreview(item, mapped, credential)
+	if item.plan.IsTransfer() && !item.plan.IsStream() {
+		s.captureTransferTest(w, r, &result, item, mapped, credential)
+		return
+	}
 	diagnostic := &upstreamDiagnostic{}
 	result.setResponse(item.sendWithDiagnostics(r.Context(), mapped, result.RequestID, credential, diagnostic))
 	if diagnostic.Status != 0 {
@@ -231,7 +241,7 @@ func writeTestResult(w http.ResponseWriter, result apiTestResult) {
 	_, _ = w.Write(append(payload, '\n'))
 }
 
-func (input testInput) values() (contract.RequestValues, *inputError) {
+func (input testInput) values(spec contract.RequestSpec) (contract.RequestValues, *inputError) {
 	result := contract.RequestValues{
 		Path: input.Path, Query: input.Query, Headers: http.Header{}, HasBody: len(input.Body) > 0,
 	}
@@ -247,6 +257,17 @@ func (input testInput) values() (contract.RequestValues, *inputError) {
 			return result, &inputError{400, "INVALID_FIELD", "Duplicate API parameter header", "header." + name}
 		}
 		result.Headers[key] = values
+	}
+	if input.Raw != nil {
+		if result.HasBody {
+			return result, &inputError{400, "INVALID_BODY", "Raw and JSON samples are mutually exclusive", "body"}
+		}
+		raw, err := input.Raw.Decode(spec.Raw)
+		if err != nil {
+			return result, &inputError{400, "INVALID_BODY", err.Error(), "body"}
+		}
+		summary := contract.SummarizeRaw(input.Raw.ContentType, raw)
+		result.Raw = &contract.RawPayload{Reader: io.NopCloser(bytes.NewReader(raw)), ContentType: input.Raw.ContentType, Length: int64(len(raw)), Summary: &summary}
 	}
 	if result.HasBody {
 		if len(input.Body) > maxPayload {
@@ -282,6 +303,23 @@ func (response *apiTestResult) simulate(item *route, input contract.RequestValue
 		return
 	}
 	if fixture == nil {
+		return
+	}
+	if item.plan.IsRawResponse() {
+		if len(fixture.Body) > 0 || len(fixture.Events) > 0 {
+			response.setProblem(&inputError{400, "INVALID_FIXTURE", "Raw response fixtures cannot contain JSON or events", ""})
+			return
+		}
+		output, err := item.plan.RawSampleResult(fixture.Status, fixture.Raw)
+		if err != nil {
+			response.setProblem(&inputError{400, "INVALID_FIXTURE", err.Error(), ""})
+			return
+		}
+		response.setResponse(output)
+		return
+	}
+	if fixture.Raw != nil {
+		response.setProblem(&inputError{400, "INVALID_FIXTURE", "Raw fixture requires a raw response", ""})
 		return
 	}
 	if len(fixture.Events) > 0 {
@@ -337,6 +375,9 @@ func mappedPreview(item *route, mapped contract.BuiltRequest, credential string)
 				result.Headers.Add(key, redact(value, credential))
 			}
 		}
+	}
+	if mapped.Raw != nil {
+		result.Raw = mapped.Raw.Summary
 	}
 	if mapped.HasBody {
 		body := redactValue(mapped.Body, credential)
@@ -406,7 +447,7 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 429, "Gateway test capacity is busy")
 		return
 	}
-	input, inputErr := request.Input.values()
+	input, inputErr := request.Input.values(request.Route.PublicRequest)
 	if inputErr != nil {
 		platform.Problem(w, 400, "Invalid public input")
 		return
@@ -463,7 +504,18 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Sonaops-Test-Policy-Digest", testPolicyDigest(policy))
 	w.Header().Add("Trailer", "X-Sonaops-Test-Passed")
 	w.Header().Add("Trailer", "X-Sonaops-Test-Outcome")
-	item.sendStream(w, r.WithContext(ctx), &record, mapped, token, nil)
+	streamRequest := r.WithContext(ctx)
+	if plan.IsTransfer() {
+		var finish func()
+		streamRequest, finish = beginTransfer(w, streamRequest, item, &mapped, func(ctx context.Context) error {
+			if item.auth != nil {
+				return item.auth.check(ctx)
+			}
+			return nil
+		}, nil)
+		defer finish()
+	}
+	item.sendStream(w, streamRequest, &record, mapped, token, nil)
 	passed := record.code == "OK"
 	outcome := record.code
 	if bounded.Kind == "subscription" && record.events > 0 && (record.code == "STREAM_CLOSED" || (ctx.Err() == context.DeadlineExceeded && r.Context().Err() == nil)) {
@@ -495,7 +547,7 @@ func (response *apiTestResult) simulateEvents(item *route, fixture *fixtureRespo
 	invalid := func() {
 		response.setProblem(&inputError{400, "INVALID_EVENT_FIXTURE", "Event fixture violates stream contract", ""})
 	}
-	if fixture == nil || fixture.Status != 200 || len(fixture.Body) > 0 || len(fixture.Events) == 0 || len(fixture.Events) > 256 {
+	if fixture == nil || fixture.Status != 200 || fixture.Raw != nil || len(fixture.Body) > 0 || len(fixture.Events) == 0 || len(fixture.Events) > 256 {
 		invalid()
 		return
 	}
@@ -537,4 +589,50 @@ func (response *apiTestResult) simulateEvents(item *route, fixture *fixtureRespo
 		return
 	}
 	response.Response = &testResult{Status: 200, Code: "OK", Message: "Event simulation completed", Data: map[string]any{"events": projected}}
+}
+
+// Raw live tests return only bounded byte metadata, never an upstream file body.
+func (s *Service) captureTransferTest(w http.ResponseWriter, r *http.Request, result *apiTestResult, item *route, mapped contract.BuiltRequest, identity string) {
+	capture := httptest.NewRecorder()
+	item.governance.MaxStreamBytes = min(item.governance.MaxStreamBytes, int64(contract.MaxRawSampleBytes))
+	if item.governance.MaxStreamBytes <= 0 {
+		item.governance.MaxStreamBytes = contract.MaxRawSampleBytes
+	}
+	checks := make(chan struct{}, 1)
+	s.activeChecks.Store(result.RequestID, checks)
+	defer s.activeChecks.Delete(result.RequestID)
+	request, finish := beginTransfer(capture, r, item, &mapped, func(ctx context.Context) error {
+		if item.auth != nil {
+			return item.auth.check(ctx)
+		}
+		return nil
+	}, checks)
+	defer finish()
+	record := callRecord{occurred: time.Now().UTC(), requestID: result.RequestID, status: 500, code: "INTERNAL_ERROR"}
+	aborted := false
+	func() {
+		defer func() {
+			if err := recover(); err != nil {
+				if err == http.ErrAbortHandler {
+					aborted = true
+				} else {
+					panic(err)
+				}
+			}
+		}()
+		item.sendTransfer(capture, request, &record, mapped, identity)
+	}()
+	if aborted {
+		result.setProblem(&inputError{502, record.code, "Raw live test did not complete within its response budget", ""})
+	} else if item.plan.IsRawResponse() && record.code == "OK" {
+		result.setResponse(contract.Result{Status: record.status, Code: "OK", Message: "Success", Data: contract.SummarizeRaw(capture.Header().Get("Content-Type"), capture.Body.Bytes())})
+	} else {
+		var envelope contract.Envelope
+		if err := json.Unmarshal(capture.Body.Bytes(), &envelope); err != nil {
+			result.setProblem(&inputError{502, "INVALID_TEST_RESULT", "Could not read live result", ""})
+		} else {
+			result.setResponse(contract.Result{Status: capture.Code, Code: envelope.Code, Message: envelope.Message, Data: envelope.Data})
+		}
+	}
+	writeTestResult(w, *result)
 }

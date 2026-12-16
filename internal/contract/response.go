@@ -11,9 +11,11 @@ import (
 )
 
 type Plan struct {
-	request  requestPlan
-	response responsePlan
-	events   *eventPlan
+	rawResponse *RawBodySpec
+	transfer    *TransferPolicy
+	request     requestPlan
+	response    responsePlan
+	events      *eventPlan
 }
 
 func Compile(route Route) (*Plan, error) {
@@ -23,6 +25,9 @@ func Compile(route Route) (*Plan, error) {
 	}
 	route = expanded
 	if err := validateRoute(route); err != nil {
+		return nil, err
+	}
+	if err := validateRawTransfer(route); err != nil {
 		return nil, err
 	}
 	request, err := compileRequest(route)
@@ -38,13 +43,13 @@ func Compile(route Route) (*Plan, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &Plan{request: request, events: events, response: handshake}, nil
+		return &Plan{request: request, events: events, response: handshake, transfer: route.TransferPolicy}, nil
 	}
 	response, err := compileResponse(route.PublicResponse, route.Outcome)
 	if err != nil {
 		return nil, err
 	}
-	return &Plan{request: request, response: response}, nil
+	return &Plan{request: request, response: response, rawResponse: route.PublicResponse.Raw, transfer: route.TransferPolicy}, nil
 }
 
 type conversionPlan struct {

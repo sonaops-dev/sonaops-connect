@@ -9,6 +9,7 @@ import (
 )
 
 type RequestSpec struct {
+	Raw          *RawBodySpec         `json:"raw,omitempty"`
 	Format       string               `json:"format"`
 	Path         map[string]Parameter `json:"path,omitempty"`
 	Query        map[string]Parameter `json:"query,omitempty"`
@@ -149,6 +150,7 @@ type Source struct {
 }
 
 type ResponseSpec struct {
+	Raw     *RawBodySpec         `json:"raw,omitempty"`
 	Mode    string               `json:"mode"`
 	Format  string               `json:"format"`
 	Events  map[string]EventSpec `json:"events,omitempty"`
@@ -192,6 +194,7 @@ type Outcome struct {
 }
 
 type PublicResponse struct {
+	Raw    *RawBodySpec           `json:"raw,omitempty"`
 	Mode   string                 `json:"mode"`
 	Format string                 `json:"format"`
 	Events map[string]PublicEvent `json:"events,omitempty"`
@@ -213,6 +216,7 @@ type PublicStreamPolicy struct {
 }
 
 type PublicAPI struct {
+	TransferPolicy *TransferPolicy     `json:"transfer_policy,omitempty"`
 	CallPolicy     *PublicCallPolicy   `json:"call_policy,omitempty"`
 	StreamPolicy   *PublicStreamPolicy `json:"stream_policy,omitempty"`
 	ID             string              `json:"id"`
@@ -236,7 +240,8 @@ func (r Route) PublicAPI() (PublicAPI, error) {
 	api := PublicAPI{
 		ID: r.ID, Name: r.Name, Description: r.Description, GroupID: r.GroupID, Group: r.Group,
 		Method: r.Method, Path: r.Path, PublicRequest: r.PublicRequest,
-		PublicResponse: PublicResponse{Mode: r.PublicResponse.Mode, Format: r.PublicResponse.Format, Status: r.PublicResponse.Status, Schema: r.PublicResponse.Schema, Events: publicEvents(r.PublicResponse.Events)},
+		TransferPolicy: r.TransferPolicy,
+		PublicResponse: PublicResponse{Raw: r.PublicResponse.Raw, Mode: r.PublicResponse.Mode, Format: r.PublicResponse.Format, Status: r.PublicResponse.Status, Schema: r.PublicResponse.Schema, Events: publicEvents(r.PublicResponse.Events)},
 		ErrorResponses: []PublicError{},
 	}
 	if r.CallPolicy != nil {

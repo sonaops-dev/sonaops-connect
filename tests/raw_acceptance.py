@@ -1,0 +1,355 @@
+"""Real opaque form/file transfer, mapping, release evidence and documentation."""
+
+from copy import deepcopy
+import base64
+import hashlib
+import http.client
+import json
+import secrets
+import time
+import os
+import subprocess
+from pathlib import Path
+import urllib.error
+import urllib.request
+
+from raw_fixture import PDF
+
+
+def summary(content_type, body):
+    return {
+        "content_type": content_type,
+        "bytes": len(body),
+        "sha256": "sha256:" + hashlib.sha256(body).hexdigest(),
+    }
+
+
+def sample(content_type, body):
+    return {"content_type": content_type, "base64": base64.b64encode(body).decode()}
+
+
+def check_raw(a):
+    admin, _, _ = a.setup()
+    base, upstream, _, _ = a.add_api(admin)
+    suffix = secrets.token_hex(4)
+    prefix = "/manage/admin"
+    media = ["application/pdf", "multipart/form-data", "application/x-www-form-urlencoded"]
+    raw_spec = {"media_types": media, "max_bytes": 524288}
+    identity = a.published_upstream(admin, upstream)["revision"]
+    rows = []
+    cases = {}
+    for mode in (
+        "inspect",
+        "download",
+        "echo",
+        "wrong-type",
+        "error",
+        "too-large",
+        "slow",
+        "events",
+    ):
+        upload = mode in ("inspect", "echo", "events")
+        request_spec = (
+            {"format": "raw", "raw": deepcopy(raw_spec), "body_required": True}
+            if upload
+            else {"format": "none"}
+        )
+        response_spec = {
+            "mode": "single",
+            "format": "raw",
+            "status": 200,
+            "raw": {"media_types": ["application/pdf"], "max_bytes": 524288},
+        }
+        if mode == "too-large":
+            response_spec["raw"]["max_bytes"] = 1024
+        if mode == "inspect":
+            response_spec = {
+                "mode": "single",
+                "format": "json",
+                "status": 200,
+                "schema": a.object_schema(
+                    {
+                        "bytes": {"type": "integer"},
+                        "sha256": {"type": "string"},
+                        "content_type": {"type": "string"},
+                    },
+                    "bytes",
+                    "sha256",
+                    "content_type",
+                ),
+                "mapping": {
+                    "properties": {
+                        name: {"from": name} for name in ("bytes", "sha256", "content_type")
+                    }
+                },
+            }
+        spec = {
+            "key": "raw-" + mode + "-" + suffix,
+            "name": "Opaque " + mode,
+            "group_id": base["group_id"],
+            "upstream_id": upstream["id"],
+            "upstream_revision": identity,
+            "method": "POST" if upload else "GET",
+            "path": "/api/opaque/" + suffix + "/" + mode,
+            "upstream_method": "POST" if upload else "GET",
+            "upstream_path": "/raw/" + mode,
+            "timeout_ms": 3000,
+            "rate_per_minute": 1000,
+            "public_request": request_spec,
+            "upstream_request": deepcopy(request_spec),
+            "bindings": [],
+            "public_response": response_spec,
+            "outcome": {
+                "success_statuses": [200],
+                "errors": [
+                    {"upstream_status": 403, "status": 403, "code": "DENIED", "message": "Denied"}
+                ],
+            },
+            "transfer_policy": {
+                "max_duration_ms": 30000,
+                "idle_timeout_ms": 3000,
+                "write_timeout_ms": 1000,
+            },
+        }
+        if mode == "events":
+            event_schema = a.object_schema({"text": {"type": "string"}}, "text")
+            spec["public_response"] = {
+                "mode": "events",
+                "format": "sse",
+                "status": 200,
+                "events": {
+                    "delta": {
+                        "from": "token",
+                        "schema": event_schema,
+                        "mapping": {"properties": {"text": {"from": "content"}}},
+                    },
+                    "done": {
+                        "from": "finish",
+                        "schema": event_schema,
+                        "mapping": {"properties": {"text": {"from": "content"}}},
+                    },
+                },
+            }
+            spec["stream_policy"] = {
+                "kind": "finite",
+                "resume": "none",
+                "completion_event": "done",
+                "error_event": "stream_error",
+                "first_event_timeout_ms": 5000,
+                "idle_timeout_ms": 10000,
+                "heartbeat_interval_ms": 1000,
+                "max_duration_ms": 30000,
+                "max_event_bytes": 4096,
+                "max_events": 100,
+                "max_bytes": 1048576,
+            }
+        row = admin.post(a.console, prefix + "/apis", spec, 201)
+        rows.append(row)
+        cases[row["id"]] = (mode, upload)
+    preview = admin.post(
+        a.console, prefix + "/publish/plan", {"api_ids": [row["id"] for row in rows]}, 201
+    )
+    assert any(
+        "Raw response bytes" in " ".join(row.get("warnings", [])) for row in preview["added"]
+    )
+    for candidate in preview["candidates"]:
+        mode, upload = cases[candidate["api_id"]]
+        body = PDF
+        expected = summary("application/pdf", body)
+        fixture = {"status": 200, "raw": sample("application/pdf", body)}
+        if mode == "inspect":
+            fixture = {"status": 200, "body": {**expected, "private": "hidden"}}
+        elif mode == "events":
+            fixture = {
+                "status": 200,
+                "events": [
+                    {"event": "token", "data": {"content": "uploaded", "private": "hidden"}},
+                    {"event": "finish", "data": {"content": "complete"}},
+                ],
+            }
+            expected = {
+                "events": [
+                    {"event": "delta", "data": {"text": "uploaded"}},
+                    {"event": "done", "data": {"text": "complete"}},
+                ]
+            }
+        mapped = {"path": {}, "query": {}, "headers": {}, "has_body": upload}
+        if upload:
+            mapped["raw"] = summary("application/pdf", body)
+        assertion = {
+            "api_id": candidate["api_id"],
+            "input": {"raw": sample("application/pdf", body)} if upload else {},
+            "fixture": fixture,
+            "expected_upstream": mapped,
+            "expected": {"status": 200, "code": "OK", "data": expected},
+        }
+        result = admin.post(a.console, prefix + f"/change-sets/{preview['id']}/test", assertion)
+        assert result["passed"], result
+    reviewed = admin.post(
+        a.console,
+        prefix + f"/change-sets/{preview['id']}/review",
+        {"revision": preview["revision"]},
+        201,
+    )
+    published = admin.post(
+        a.console,
+        prefix + f"/change-sets/{preview['id']}/publish",
+        {"revision": reviewed["revision"], "note": "Opaque body acceptance"},
+    )
+
+    def loaded():
+        status = admin.json(a.console, prefix + "/gateway-status")
+        assert (
+            status["release_id"] == published["version_id"]
+            and status["generation"] == published["generation"]
+        )
+
+    a.eventually(loaded)
+    owner = a.provision(admin, api_ids=[r["id"] for r in rows])
+    developer, anonymous = a.Browser(), a.Browser()
+    a.activate(developer, owner)
+    app = developer.post(
+        a.portal, "/manage/portal/applications", a.app_spec("Opaque client", *rows), 201
+    )
+    credential = developer.post(a.portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
+    token, _ = a.token_for(anonymous, credential)
+    by_mode = {cases[row["id"]][0]: row for row in rows}
+
+    def open_response(mode, body=None, content_type=None, expected=200, extra=None):
+        row = by_mode[mode]
+        headers = {"Authorization": "Bearer " + token, "Accept": "*/*", **(extra or {})}
+        if content_type:
+            headers["Content-Type"] = content_type
+        request = urllib.request.Request(
+            a.public + row["path"], data=body, method=row["method"], headers=headers
+        )
+        try:
+            response = anonymous.opener.open(request, timeout=10)
+        except urllib.error.HTTPError as error:
+            response = error
+        assert response.status == expected, (mode, response.status, response.read())
+        return response
+
+    form = b"name=%E4%BD%A0%E5%A5%BD&enabled=false&count=0"
+    multipart = (
+        b'--sonaops-boundary\r\nContent-Disposition: form-data; name="file"; filename="report.pdf"\r\nContent-Type: application/pdf\r\n\r\n'
+        + PDF
+        + b"\r\n--sonaops-boundary--\r\n"
+    )
+    for content_type, body in [
+        ("application/x-www-form-urlencoded; charset=UTF-8", form),
+        ("multipart/form-data; boundary=sonaops-boundary", multipart),
+        ("application/pdf", PDF * 8000),
+    ]:
+        with open_response(
+            "inspect", body, content_type, extra={"Cookie": "forged=blocked"}
+        ) as response:
+            result = json.load(response)
+        assert result["data"] == summary(content_type, body), result
+        assert "private" not in result["data"]
+    with open_response("echo", PDF, "application/pdf") as response:
+        assert response.read() == PDF
+        assert response.headers["Content-Disposition"] == "attachment; filename=report.pdf"
+        assert (
+            response.headers.get("Set-Cookie") is None and response.headers.get("X-Private") is None
+        )
+    with open_response("download") as response:
+        assert response.read() == PDF
+    with open_response("wrong-type", expected=502) as response:
+        assert json.load(response)["code"] == "UPSTREAM_RESPONSE_INVALID"
+    with open_response("error", expected=403) as response:
+        assert json.load(response)["code"] == "DENIED"
+    with open_response("inspect", b"x" * 524289, "application/pdf", expected=413) as response:
+        assert json.load(response)["code"] == "PAYLOAD_TOO_LARGE"
+    with open_response("inspect", b"x", "text/html", expected=415) as response:
+        assert json.load(response)["code"] == "UNSUPPORTED_MEDIA_TYPE"
+    with open_response(
+        "inspect", iter([b"x" * 300000, b"y" * 300000]), "application/pdf", expected=413
+    ) as response:
+        assert json.load(response)["code"] in ("TRANSFER_BUDGET_EXCEEDED", "PAYLOAD_TOO_LARGE")
+    with open_response("too-large") as response:
+        try:
+            response.read()
+        except (http.client.IncompleteRead, ConnectionResetError):
+            pass
+        else:
+            raise AssertionError("oversized unknown-length download completed successfully")
+    response = open_response("slow")
+    assert response.read(len(PDF)) == PDF
+    response.close()
+
+    def released():
+        output = a.compose(
+            "exec", "-T", "gateway", "wget", "-qO-", "http://127.0.0.1:28410/metrics", capture=True
+        ).stdout
+        assert "sonaops_gateway_requests_active 0" in output
+
+    a.eventually(released, timeout=10)
+    with open_response("events", PDF, "application/pdf") as response:
+        events = response.read().decode()
+        assert "event: delta" in events and "event: done" in events and "private" not in events
+    print(
+        "PASS M9 actual form, multipart and large upload bytes, mixed JSON/raw/SSE, safe download headers, limits, error mapping and cancellation",
+        flush=True,
+    )
+
+    live = admin.post(
+        a.console,
+        prefix + f"/apis/{by_mode['download']['id']}/test",
+        {"mode": "live", "confirm_live": True, "path": {}, "query": {}, "headers": {}},
+    )
+    assert live["response"]["data"] == summary("application/pdf", PDF), live
+    upload_live = admin.post(
+        a.console,
+        prefix + f"/apis/{by_mode['inspect']['id']}/test",
+        {"mode": "live", "confirm_live": True, "raw": sample("application/pdf", PDF)},
+    )
+    assert upload_live["response"]["data"] == summary("application/pdf", PDF), upload_live
+    document = developer.json(a.portal, "/manage/portal/openapi.json")
+    download_doc = document["paths"][by_mode["download"]["path"]]["get"]["responses"]["200"]
+    assert "application/pdf" in download_doc["content"]
+    request_doc = document["paths"][by_mode["inspect"]["path"]]["post"]["requestBody"]
+    assert "multipart/form-data" in request_doc["content"]
+    bundle = admin.post(
+        a.console,
+        prefix + "/bundles/export",
+        {"name": "raw-transfer-" + suffix, "api_keys": [r["key"] for r in rows]},
+    )
+    assert bundle["api_version"] == "sonaops.io/v3"
+    assert all("transfer_policy" in r["definition"] for r in bundle["apis"])
+    assert credential["app_secret"] not in json.dumps(bundle)
+    print(
+        "PASS M9 reviewed opaque exposure, byte-metadata test evidence, live control tests, authorized OpenAPI and portable contracts",
+        flush=True,
+    )
+    if os.getenv("SONAOPS_RAW_BROWSER") == "1":
+        artifact = Path(a.env).parent / "raw-browser.json"
+        artifact.write_text(
+            json.dumps(
+                {
+                    "admin_email": a.admin_email,
+                    "admin_password": a.password,
+                    "developer_email": owner["email"],
+                    "developer_password": a.password,
+                    "token": token,
+                    "routes": by_mode,
+                }
+            )
+        )
+        finished = False
+        try:
+            subprocess.run(
+                [
+                    "pnpm",
+                    "exec",
+                    "node",
+                    "web/raw-browser-acceptance.mjs",
+                    str(a.env),
+                    str(artifact),
+                ],
+                check=True,
+            )
+            finished = True
+        finally:
+            if finished or os.getenv("KEEP_FAILED_ACCEPTANCE") != "1":
+                artifact.unlink(missing_ok=True)

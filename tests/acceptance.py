@@ -1306,7 +1306,8 @@ def check_edge_errors(browser):
         "/api/unknown",
         method="POST",
         status=413,
-        payload={"input": "a" * (2 << 20)},
+        payload={"input": "edge-size-probe"},
+        headers={"Content-Length": str((1 << 30) + 1)},
     )
     assert oversized["code"] == "PAYLOAD_TOO_LARGE"
     assert_request_id(oversized, headers)
@@ -1512,7 +1513,11 @@ def check_bundle_transfer(phase, bundle_path):
 if __name__ == "__main__":
     phase = os.getenv("SONAOPS_BUNDLE_TRANSFER")
     m7_phase = os.getenv("SONAOPS_M7_BUNDLE_TRANSFER")
-    if os.getenv("SONAOPS_METRICS_ONLY") == "1":
+    if os.getenv("SONAOPS_RAW_ONLY") == "1":
+        from raw_acceptance import check_raw
+
+        check_raw(sys.modules[__name__])
+    elif os.getenv("SONAOPS_METRICS_ONLY") == "1":
         from metrics_acceptance import check_metrics
 
         check_metrics(sys.modules[__name__])

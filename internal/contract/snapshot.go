@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	SnapshotSchemaVersion = 5
+	SnapshotSchemaVersion = 6
 	maxSnapshotSize       = 32 << 20
 	maxSnapshotValues     = 2_000_000
 )

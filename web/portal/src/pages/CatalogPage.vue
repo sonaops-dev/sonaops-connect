@@ -1,7 +1,22 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
 import { computed, ref, watch } from 'vue'
-import { Button, Card, Collapse, CollapseItem, Empty, InputSearch, Menu, MenuItem, MenuItemGroup, Table, TabPane, Tabs, Tag, Tree } from '@arco-design/web-vue'
+import {
+  Button,
+  Card,
+  Collapse,
+  CollapseItem,
+  Empty,
+  InputSearch,
+  Menu,
+  MenuItem,
+  MenuItemGroup,
+  Table,
+  TabPane,
+  Tabs,
+  Tag,
+  Tree,
+} from '@arco-design/web-vue'
 import { usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
@@ -10,12 +25,21 @@ import { portal } from '../portalAPI'
 
 const props = defineProps<{ heading: PageHeading }>()
 const emit = defineEmits<{ debug: [id: string] }>()
-const { data: apis, busy, error, refresh } = usePageData(() => portal.list<PublicAPI>('catalog'), [])
+const {
+  data: apis,
+  busy,
+  error,
+  refresh,
+} = usePageData(() => portal.list<PublicAPI>('catalog'), [])
 const search = ref('')
 const selectedID = ref('')
 const matching = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
-  return apis.value.filter((api) => [api.name, api.path, api.group, api.method].some((value) => value?.toLocaleLowerCase().includes(query)))
+  return apis.value.filter((api) =>
+    [api.name, api.path, api.group, api.method].some((value) =>
+      value?.toLocaleLowerCase().includes(query),
+    ),
+  )
 })
 const grouped = computed(() => {
   const groups = new Map<string, PublicAPI[]>()
@@ -25,124 +49,403 @@ const grouped = computed(() => {
   }
   return [...groups.entries()]
 })
-const selectedApi = computed(() => matching.value.find((api) => api.id === selectedID.value) ?? matching.value[0])
-watch(selectedApi, (api) => { selectedID.value = api?.id ?? '' }, { immediate: true })
+const selectedApi = computed(
+  () => matching.value.find((api) => api.id === selectedID.value) ?? matching.value[0],
+)
+watch(
+  selectedApi,
+  (api) => {
+    selectedID.value = api?.id ?? ''
+  },
+  { immediate: true },
+)
 const parameters = computed(() => {
   const request = selectedApi.value?.public_request
   if (!request) return []
   return (['path', 'query', 'headers'] as const).flatMap((location) =>
     Object.entries(request[location] ?? {}).map(([name, parameter]) => ({
-      key: `${location}:${name}`, name, location, type: Array.isArray(parameter.schema.type) ? parameter.schema.type.join(' | ') : parameter.schema.type,
-      required: !!parameter.required, description: parameter.schema.description || '—', parameter,
+      key: `${location}:${name}`,
+      name,
+      location,
+      type: Array.isArray(parameter.schema.type)
+        ? parameter.schema.type.join(' | ')
+        : parameter.schema.type,
+      required: !!parameter.required,
+      description: parameter.schema.description || '—',
+      parameter,
     })),
   )
 })
-interface SchemaNode { key: string; title: string; children?: SchemaNode[] }
-function schemaNodes(schema: Schema, name = 'root', path: string[] = [], required = false): SchemaNode {
+interface SchemaNode {
+  key: string
+  title: string
+  children?: SchemaNode[]
+}
+function schemaNodes(
+  schema: Schema,
+  name = 'root',
+  path: string[] = [],
+  required = false,
+): SchemaNode {
   const type = Array.isArray(schema.type) ? schema.type.join(' | ') : schema.type
   const children = Object.entries(schema.properties ?? {}).map(([key, value]) =>
     schemaNodes(value, key, [...path, 'properties', key], schema.required?.includes(key) ?? false),
   )
   if (schema.items) children.push(schemaNodes(schema.items, 'items', [...path, 'items']))
-  const details = [type, required ? 'required' : '', schema.format || '', schema.description || ''].filter(Boolean)
+  const details = [
+    type,
+    required ? 'required' : '',
+    schema.format || '',
+    schema.description || '',
+  ].filter(Boolean)
   return { key: JSON.stringify(path), title: `${name} · ${details.join(' · ')}`, children }
 }
 const parameterColumns = computed(() => [
-  { title: t('common.name'), dataIndex: 'name' }, { title: t('catalog.location'), dataIndex: 'location' },
-  { title: t('common.type'), dataIndex: 'type' }, { title: t('common.required'), slotName: 'required' },
+  { title: t('common.name'), dataIndex: 'name' },
+  { title: t('catalog.location'), dataIndex: 'location' },
+  { title: t('common.type'), dataIndex: 'type' },
+  { title: t('common.required'), slotName: 'required' },
   { title: t('common.description'), dataIndex: 'description' },
 ])
-const errorColumns = computed(() => [{ title: t('catalog.httpStatus'), dataIndex: 'status' }, { title: t('catalog.code'), dataIndex: 'code' }, { title: t('routeForm.message'), dataIndex: 'message' }])
+const errorColumns = computed(() => [
+  { title: t('catalog.httpStatus'), dataIndex: 'status' },
+  { title: t('catalog.code'), dataIndex: 'code' },
+  { title: t('routeForm.message'), dataIndex: 'message' },
+])
 </script>
 
 <template>
-  <PageView :title="props.heading.title" :description="props.heading.description" :busy="busy" :error="error" :reload="refresh">
+  <PageView
+    :title="props.heading.title"
+    :description="props.heading.description"
+    :busy="busy"
+    :error="error"
+    :reload="refresh"
+  >
     <template #actions>
-      <Button v-if="apis.length" href="/manage/portal/openapi.json" download="openapi.json">{{ t('catalog.downloadAllDocumentation') }}</Button>
+      <Button
+        v-if="apis.length"
+        href="/manage/portal/openapi.json"
+        download="openapi.json"
+        >{{ t('catalog.downloadAllDocumentation') }}</Button
+      >
     </template>
-    <Card :bordered="false" class="catalog-workspace">
+    <Card
+      :bordered="false"
+      class="catalog-workspace"
+    >
       <div class="catalog-layout">
-        <aside class="catalog-sidebar" :aria-label="t('catalog.apiDocumentationNavigation')">
-          <InputSearch v-model="search" allow-clear :placeholder="t('catalog.searchApis')" :input-attrs="{ 'aria-label': t('catalog.searchApis') }" />
-          <Menu v-if="matching.length" :selected-keys="[selectedID]" @menu-item-click="(key: string) => selectedID = String(key)">
-            <MenuItemGroup v-for="[group, entries] in grouped" :key="group" :title="group">
-              <MenuItem v-for="api in entries" :key="api.id" :title="api.name">
-                <span class="catalog-menu-item"><Tag size="small" :color="api.method === 'GET' ? 'green' : 'arcoblue'">{{ api.method }}</Tag> {{ api.name }}</span>
+        <aside
+          class="catalog-sidebar"
+          :aria-label="t('catalog.apiDocumentationNavigation')"
+        >
+          <InputSearch
+            v-model="search"
+            allow-clear
+            :placeholder="t('catalog.searchApis')"
+            :input-attrs="{ 'aria-label': t('catalog.searchApis') }"
+          />
+          <Menu
+            v-if="matching.length"
+            :selected-keys="[selectedID]"
+            @menu-item-click="(key: string) => (selectedID = String(key))"
+          >
+            <MenuItemGroup
+              v-for="[group, entries] in grouped"
+              :key="group"
+              :title="group"
+            >
+              <MenuItem
+                v-for="api in entries"
+                :key="api.id"
+                :title="api.name"
+              >
+                <span class="catalog-menu-item"
+                  ><Tag
+                    size="small"
+                    :color="api.method === 'GET' ? 'green' : 'arcoblue'"
+                    >{{ api.method }}</Tag
+                  >
+                  {{ api.name }}</span
+                >
               </MenuItem>
             </MenuItemGroup>
           </Menu>
-          <Empty v-else :description="search ? t('apIs.noMatchingApis') : t('catalog.noAvailableApis')" />
+          <Empty
+            v-else
+            :description="search ? t('apIs.noMatchingApis') : t('catalog.noAvailableApis')"
+          />
         </aside>
-        <article v-if="selectedApi" class="catalog-document">
+        <article
+          v-if="selectedApi"
+          class="catalog-document"
+        >
           <div class="document-heading">
-            <div><h2>{{ selectedApi.name }}</h2><p v-if="selectedApi.group">{{ selectedApi.group }}</p></div>
+            <div>
+              <h2>{{ selectedApi.name }}</h2>
+              <p v-if="selectedApi.group">{{ selectedApi.group }}</p>
+            </div>
             <div class="document-actions">
-              <Button :href="'/manage/portal/catalog/' + selectedApi.id + '/openapi.json'" download="openapi.json">{{ t('catalog.downloadOpenapi') }}</Button>
-              <Button type="primary" @click="emit('debug', selectedApi.id ?? '')">{{ t('catalog.openDebugger') }}</Button>
+              <Button
+                :href="'/manage/portal/catalog/' + selectedApi.id + '/openapi.json'"
+                download="openapi.json"
+                >{{ t('catalog.downloadOpenapi') }}</Button
+              >
+              <Button
+                type="primary"
+                @click="emit('debug', selectedApi.id ?? '')"
+                >{{ t('catalog.openDebugger') }}</Button
+              >
             </div>
           </div>
-          <p class="endpoint"><Tag :color="selectedApi.method === 'GET' ? 'green' : 'arcoblue'">{{ selectedApi.method }}</Tag><code>{{ selectedApi.path }}</code></p>
+          <p class="endpoint">
+            <Tag :color="selectedApi.method === 'GET' ? 'green' : 'arcoblue'">{{
+              selectedApi.method
+            }}</Tag
+            ><code>{{ selectedApi.path }}</code>
+          </p>
           <p v-if="selectedApi.description">{{ selectedApi.description }}</p>
           <h3>{{ t('catalog.requestParameters') }}</h3>
-          <Table v-if="parameters.length" :columns="parameterColumns" :data="parameters" row-key="key" :scroll="{ x: 640 }" :bordered="false" :pagination="false" size="small">
-            <template #required="{ record }"><Tag :color="record.required ? 'orangered' : 'gray'">{{ record.required ? t('common.required') : t('catalog.optional') }}</Tag></template>
+          <Table
+            v-if="parameters.length"
+            :columns="parameterColumns"
+            :data="parameters"
+            row-key="key"
+            :scroll="{ x: 640 }"
+            :bordered="false"
+            :pagination="false"
+            size="small"
+          >
+            <template #required="{ record }"
+              ><Tag :color="record.required ? 'orangered' : 'gray'">{{
+                record.required ? t('common.required') : t('catalog.optional')
+              }}</Tag></template
+            >
           </Table>
-          <Empty v-else :description="t('catalog.noRequestParameters')" />
-          <Collapse v-if="parameters.length" class="request-schema">
-            <CollapseItem v-for="parameter in parameters" :key="parameter.key" :header="parameter.location + ' · ' + parameter.name + ' schema'">
-              <Tree :data="[schemaNodes(parameter.parameter.schema, parameter.name)]" default-expand-all />
+          <Empty
+            v-else
+            :description="t('catalog.noRequestParameters')"
+          />
+          <Collapse
+            v-if="parameters.length"
+            class="request-schema"
+          >
+            <CollapseItem
+              v-for="parameter in parameters"
+              :key="parameter.key"
+              :header="parameter.location + ' · ' + parameter.name + ' schema'"
+            >
+              <Tree
+                :data="[schemaNodes(parameter.parameter.schema, parameter.name)]"
+                default-expand-all
+              />
               <p class="schema-note">{{ t('catalog.completeParameterDefinition') }}</p>
               <pre class="code-block">{{ JSON.stringify(parameter.parameter, null, 2) }}</pre>
             </CollapseItem>
           </Collapse>
+          <section v-if="selectedApi.public_request.raw">
+            <h3>{{ t('raw.pass') }}</h3>
+            <p>{{ t('raw.requestBoundary') }}</p>
+            <p>{{ t('raw.uploadLimit', { bytes: selectedApi.public_request.raw.max_bytes }) }}</p>
+            <Tag
+              v-for="media in selectedApi.public_request.raw.media_types"
+              :key="media"
+              >{{ media }}</Tag
+            >
+          </section>
           <template v-if="selectedApi.public_request.body">
-            <h3>{{ t('catalog.requestBody') }} <Tag>{{ selectedApi.public_request.body_required ? t('common.required') : t('catalog.optional') }}</Tag></h3>
-            <Tabs :key="selectedApi.id" default-active-key="schema">
-              <TabPane key="schema" :title="t('catalog.schema')"><Tree :data="[schemaNodes(selectedApi.public_request.body)]" default-expand-all /></TabPane>
-              <TabPane key="json" :title="t('catalog.jsonSchema')"><pre class="code-block">{{ JSON.stringify(selectedApi.public_request.body, null, 2) }}</pre></TabPane>
+            <h3>
+              {{ t('catalog.requestBody') }}
+              <Tag>{{
+                selectedApi.public_request.body_required
+                  ? t('common.required')
+                  : t('catalog.optional')
+              }}</Tag>
+            </h3>
+            <Tabs
+              :key="selectedApi.id"
+              default-active-key="schema"
+            >
+              <TabPane
+                key="schema"
+                :title="t('catalog.schema')"
+                ><Tree
+                  :data="[schemaNodes(selectedApi.public_request.body)]"
+                  default-expand-all
+              /></TabPane>
+              <TabPane
+                key="json"
+                :title="t('catalog.jsonSchema')"
+              >
+                <pre class="code-block">{{
+                  JSON.stringify(selectedApi.public_request.body, null, 2)
+                }}</pre>
+              </TabPane>
             </Tabs>
           </template>
-          <Collapse class="request-schema"><CollapseItem key="request" :header="t('catalog.completeRequestSchema')"><pre class="code-block">{{ JSON.stringify(selectedApi.public_request, null, 2) }}</pre></CollapseItem></Collapse>
+          <Collapse class="request-schema"
+            ><CollapseItem
+              key="request"
+              :header="t('catalog.completeRequestSchema')"
+            >
+              <pre class="code-block">{{
+                JSON.stringify(selectedApi.public_request, null, 2)
+              }}</pre>
+            </CollapseItem></Collapse
+          >
           <h3>{{ t('catalog.responseHttp') }} {{ selectedApi.public_response.status }}</h3>
           <template v-if="selectedApi.public_response.mode === 'events'">
             <Tag>text/event-stream</Tag>
             <p>{{ t('catalog.streamHelp') }}</p>
-            <p>{{ t('stream.kind') }} {{ selectedApi.stream_policy?.kind === 'finite' ? t('stream.finite') : t('stream.subscription') }}</p>
-            <p v-if="selectedApi.stream_policy?.completion_event">{{ t('stream.completion') }} <code>{{ selectedApi.stream_policy.completion_event }}</code></p>
-            <p v-if="selectedApi.stream_policy?.error_event">{{ t('stream.errorEvent') }} <code>{{ selectedApi.stream_policy.error_event }}</code></p>
+            <p>
+              {{ t('stream.kind') }}
+              {{
+                selectedApi.stream_policy?.kind === 'finite'
+                  ? t('stream.finite')
+                  : t('stream.subscription')
+              }}
+            </p>
+            <p v-if="selectedApi.stream_policy?.completion_event">
+              {{ t('stream.completion') }}
+              <code>{{ selectedApi.stream_policy.completion_event }}</code>
+            </p>
+            <p v-if="selectedApi.stream_policy?.error_event">
+              {{ t('stream.errorEvent') }} <code>{{ selectedApi.stream_policy.error_event }}</code>
+            </p>
             <Collapse>
-              <CollapseItem v-for="(event, name) in selectedApi.public_response.events" :key="name" :header="name">
-                <Tree :data="[schemaNodes(event.schema)]" default-expand-all />
+              <CollapseItem
+                v-for="(event, name) in selectedApi.public_response.events"
+                :key="name"
+                :header="name"
+              >
+                <Tree
+                  :data="[schemaNodes(event.schema)]"
+                  default-expand-all
+                />
                 <pre class="code-block">{{ JSON.stringify(event.schema, null, 2) }}</pre>
               </CollapseItem>
             </Collapse>
           </template>
-          <Tabs v-else-if="selectedApi.public_response.schema" default-active-key="schema">
-            <TabPane key="schema" :title="t('catalog.schema')"><Tree :key="selectedApi.id" :data="[schemaNodes(selectedApi.public_response.schema)]" default-expand-all /></TabPane>
-            <TabPane key="json" :title="t('catalog.jsonSchema')"><pre class="code-block">{{ JSON.stringify(selectedApi.public_response.schema, null, 2) }}</pre></TabPane>
+          <section v-else-if="selectedApi.public_response.raw">
+            <p>{{ t('raw.responseBoundary') }}</p>
+            <p>{{ t('raw.uploadLimit', { bytes: selectedApi.public_response.raw.max_bytes }) }}</p>
+            <Tag
+              v-for="media in selectedApi.public_response.raw.media_types"
+              :key="media"
+              >{{ media }}</Tag
+            >
+          </section>
+          <Tabs
+            v-else-if="selectedApi.public_response.schema"
+            default-active-key="schema"
+          >
+            <TabPane
+              key="schema"
+              :title="t('catalog.schema')"
+              ><Tree
+                :key="selectedApi.id"
+                :data="[schemaNodes(selectedApi.public_response.schema)]"
+                default-expand-all
+            /></TabPane>
+            <TabPane
+              key="json"
+              :title="t('catalog.jsonSchema')"
+            >
+              <pre class="code-block">{{
+                JSON.stringify(selectedApi.public_response.schema, null, 2)
+              }}</pre>
+            </TabPane>
           </Tabs>
           <p v-else>{{ t('catalog.theSuccessEnvelopeHasANullDataValue') }}</p>
-          <template v-if="selectedApi.error_responses?.length"><h3>{{ t('catalog.errorCodes') }}</h3><Table :columns="errorColumns" :data="selectedApi.error_responses" :scroll="{ x: 480 }" :bordered="false" :pagination="false" size="small" /></template>
+          <template v-if="selectedApi.error_responses?.length"
+            ><h3>{{ t('catalog.errorCodes') }}</h3>
+            <Table
+              :columns="errorColumns"
+              :data="selectedApi.error_responses"
+              :scroll="{ x: 480 }"
+              :bordered="false"
+              :pagination="false"
+              size="small"
+          /></template>
         </article>
-        <Empty v-else :description="search ? t('catalog.tryADifferentNamePathOrGroup') : t('catalog.contactYourPlatformAdministratorToGrantAccessTo')" />
+        <Empty
+          v-else
+          :description="
+            search
+              ? t('catalog.tryADifferentNamePathOrGroup')
+              : t('catalog.contactYourPlatformAdministratorToGrantAccessTo')
+          "
+        />
       </div>
     </Card>
   </PageView>
 </template>
 
 <style scoped>
-.catalog-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 24px; }
-.catalog-sidebar { min-width: 0; border-right: 1px solid var(--color-border-2); padding-right: 16px; }
-.catalog-sidebar :deep(.arco-menu) { margin-top: 12px; }
-.catalog-menu-item { display: inline-flex; vertical-align: middle; gap: 8px; align-items: center; overflow: hidden; }
-.catalog-document { min-width: 0; }
-.document-heading, .document-actions, .endpoint { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.document-heading { justify-content: space-between; }
-.document-heading h2 { margin: 0; font-size: 20px; }
-.document-heading p { color: var(--color-text-3); margin: 4px 0 0; }
-.catalog-document h3 { margin: 24px 0 12px; font-size: 16px; }
-.endpoint { margin: 16px 0; }
-.request-schema { margin-top: 20px; }
-.schema-note { color: var(--color-text-2); margin: 12px 0 8px; }
-@media (max-width: 760px) { .catalog-layout { grid-template-columns: 1fr; } .catalog-sidebar { border-right: 0; border-bottom: 1px solid var(--color-border-2); padding: 0 0 16px; } }
+.catalog-layout {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 24px;
+}
+.catalog-sidebar {
+  min-width: 0;
+  border-right: 1px solid var(--color-border-2);
+  padding-right: 16px;
+}
+.catalog-sidebar :deep(.arco-menu) {
+  margin-top: 12px;
+}
+.catalog-menu-item {
+  display: inline-flex;
+  vertical-align: middle;
+  gap: 8px;
+  align-items: center;
+  overflow: hidden;
+}
+.catalog-document {
+  min-width: 0;
+}
+.document-heading,
+.document-actions,
+.endpoint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.document-heading {
+  justify-content: space-between;
+}
+.document-heading h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.document-heading p {
+  color: var(--color-text-3);
+  margin: 4px 0 0;
+}
+.catalog-document h3 {
+  margin: 24px 0 12px;
+  font-size: 16px;
+}
+.endpoint {
+  margin: 16px 0;
+}
+.request-schema {
+  margin-top: 20px;
+}
+.schema-note {
+  color: var(--color-text-2);
+  margin: 12px 0 8px;
+}
+@media (max-width: 760px) {
+  .catalog-layout {
+    grid-template-columns: 1fr;
+  }
+  .catalog-sidebar {
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border-2);
+    padding: 0 0 16px;
+  }
+}
 </style>

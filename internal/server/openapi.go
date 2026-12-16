@@ -73,6 +73,12 @@ func publicOperation(route contract.PublicAPI, path string) jsonObject {
 	if body := route.PublicRequest.Body; body != nil {
 		out["requestBody"] = jsonObject{"required": route.PublicRequest.BodyRequired, "content": jsonContent(body)}
 	}
+	if route.PublicRequest.Raw != nil {
+		out["requestBody"] = jsonObject{"required": route.PublicRequest.BodyRequired, "content": rawContent(route.PublicRequest.Raw)}
+	}
+	if route.TransferPolicy != nil {
+		out["x-sonaops-transfer-policy"] = route.TransferPolicy
+	}
 	out["responses"] = documentResponses(route)
 	return out
 }
@@ -118,6 +124,12 @@ func documentResponses(route contract.PublicAPI) jsonObject {
 	responses := jsonObject{
 		strconv.Itoa(successStatus): documentResponse("Successful response", successData, []string{"OK"}),
 		"default":                   documentResponse("Error response", jsonObject{"type": "null"}, nil),
+	}
+	if route.PublicResponse.Raw != nil {
+		responses[strconv.Itoa(successStatus)] = jsonObject{"description": "Opaque streamed body; upstream defines its public data boundary", "content": rawContent(route.PublicResponse.Raw), "headers": jsonObject{
+			"Content-Disposition": jsonObject{"schema": jsonObject{"type": "string"}},
+			"X-Request-ID":        jsonObject{"schema": jsonObject{"type": "string"}},
+		}}
 	}
 	if route.PublicResponse.Mode == "events" {
 		events := []any{}
@@ -169,4 +181,12 @@ func documentResponse(description string, data any, codes []string) jsonObject {
 
 func jsonContent(schema any) jsonObject {
 	return jsonObject{"application/json": jsonObject{"schema": schema}}
+}
+
+func rawContent(spec *contract.RawBodySpec) jsonObject {
+	content := jsonObject{}
+	for _, media := range spec.MediaTypes {
+		content[media] = jsonObject{"schema": jsonObject{"type": "string", "format": "binary"}, "x-sonaops-max-bytes": spec.MaxBytes}
+	}
+	return content
 }

@@ -151,6 +151,9 @@ func (item *route) streamRequest(ctx context.Context, mapped contract.BuiltReque
 		return nil, errors.New("query too large")
 	}
 	var body io.Reader
+	if mapped.Raw != nil {
+		body = mapped.Raw.Reader
+	}
 	if mapped.HasBody {
 		raw, err := json.Marshal(mapped.Body)
 		if err != nil || len(raw) > maxPayload {
@@ -178,6 +181,11 @@ func (item *route) streamRequest(ctx context.Context, mapped contract.BuiltReque
 	}
 	if mapped.HasBody {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if mapped.Raw != nil {
+		req.Header.Set("Content-Type", mapped.Raw.ContentType)
+		req.ContentLength = mapped.Raw.Length
+		req.GetBody = nil
 	}
 	return req, nil
 }
@@ -216,11 +224,19 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 		return
 	}
 	// Header timeout ends only the handshake, not the lifetime of an accepted stream.
-	handshake := time.AfterFunc(time.Duration(item.spec.TimeoutMS)*time.Millisecond, cancel)
+	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, cancel)
+	defer stopHeaders()
 	req, wrote := attachWriteTrace(req)
 	response, err := item.outboundClient().Do(req)
-	stopped := handshake.Stop()
+	stopped := stopHeaders()
 	if err != nil || !stopped {
+		if item.plan.IsTransfer() && (transferCause(r.Context()) || errors.Is(context.Cause(r.Context()), errRawTooLarge) || errors.Is(context.Cause(r.Context()), errTransferIdle)) {
+			if response != nil {
+				response.Body.Close()
+			}
+			item.respondTransferFailure(w, record, context.Cause(r.Context()), false)
+			return
+		}
 		if errors.Is(context.Cause(r.Context()), errStreamTokenExpired) {
 			if response != nil {
 				response.Body.Close()
@@ -300,6 +316,9 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 		defer finish()
 	}
 	units := make(chan sseUnit)
+	if state, ok := ctx.Value(transferContextKey{}).(*transferState); ok {
+		response.Body = &budgetReadCloser{ReadCloser: response.Body, state: state}
+	}
 	go readSSE(ctx, response.Body, p.MaxEventBytes, p.MaxBytes, units)
 	idle := time.NewTimer(time.Duration(p.IdleTimeoutMS) * time.Millisecond)
 	defer idle.Stop()
@@ -331,7 +350,11 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 		}
 	}
 	finishCancellation := func() {
-		if errors.Is(context.Cause(r.Context()), errStreamTokenExpired) {
+		if transferCause(r.Context()) {
+			fail("STREAM_AUTHORIZATION_LOST")
+		} else if errors.Is(context.Cause(r.Context()), errRawTooLarge) {
+			fail("STREAM_BUDGET_EXCEEDED")
+		} else if errors.Is(context.Cause(r.Context()), errStreamTokenExpired) {
 			fail("STREAM_TOKEN_EXPIRED")
 		} else if r.Context().Err() != nil {
 			record.code = "CLIENT_CANCELLED"

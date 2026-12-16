@@ -7,6 +7,7 @@ VERSION = "sonaops_gateway_release_version"
 GENERATION = "sonaops_gateway_release_generation"
 SCHEMA = "sonaops_gateway_release_schema_version"
 FAILURES = "sonaops_gateway_release_load_failures_total"
+CURRENT_SCHEMA = 6
 
 
 def _release_metrics(compose):
@@ -54,7 +55,7 @@ def _inject_release(sql, original, snapshot_expression):
             INSERT INTO gateway.versions(snapshot, actor, note)
             SELECT {snapshot_expression}, actor, 'Isolated snapshot acceptance'
             FROM gateway.versions
-            WHERE id = {original} AND snapshot->>'schema_version' = '5'
+            WHERE id = {original} AND snapshot->>'schema_version' = '{CURRENT_SCHEMA}'
             RETURNING id
         ), activated AS (
             UPDATE gateway.active AS current
@@ -77,15 +78,15 @@ def check_snapshot_integrity(
         FROM gateway.active AS current
         JOIN gateway.versions AS version ON version.id = current.version_id
         WHERE current.singleton AND version.id = {original}
-        AND version.snapshot->>'schema_version' = '5'
+        AND version.snapshot->>'schema_version' = '{CURRENT_SCHEMA}'
     """).stdout.strip()
     assert baseline
-    _wait_for_release(compose, original, int(baseline), 5)
+    _wait_for_release(compose, original, int(baseline), CURRENT_SCHEMA)
     expected = call(anon, token)
 
     # Activate an otherwise equivalent release permanently without any Redis notification.
     equivalent, generation = _inject_release(sql, original, "snapshot")
-    loaded = _wait_for_release(compose, equivalent, generation, 5)
+    loaded = _wait_for_release(compose, equivalent, generation, CURRENT_SCHEMA)
 
     try:
         _, rejected = _inject_release(sql, original, "jsonb_set(snapshot, '{schema_version}', '1')")
@@ -110,7 +111,7 @@ def check_snapshot_integrity(
         assert (retained[VERSION], retained[GENERATION], retained[SCHEMA]) == (
             equivalent,
             generation,
-            5,
+            CURRENT_SCHEMA,
         )
         if read_status:
             assert read_status()["attempted_generation"] == damaged
@@ -175,7 +176,7 @@ def check_snapshot_integrity(
             )
             SELECT generation FROM activated
         """)
-        _wait_for_release(compose, original, int(restored.stdout.strip()), 5)
+        _wait_for_release(compose, original, int(restored.stdout.strip()), CURRENT_SCHEMA)
 
     assert call(anon, token)["data"] == expected["data"]
     print(

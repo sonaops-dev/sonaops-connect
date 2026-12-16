@@ -1,12 +1,26 @@
 <script setup lang="ts">
 import { t } from '../../shared/src/locale'
-import { Button, Collapse, CollapseItem, Input, Select, TabPane, Tabs, Textarea } from '@arco-design/web-vue'
+import {
+  Button,
+  Collapse,
+  CollapseItem,
+  Input,
+  Select,
+  TabPane,
+  Tabs,
+  Textarea,
+} from '@arco-design/web-vue'
 import { computed, watch } from 'vue'
 import GovernanceEditor from '../../shared/src/GovernanceEditor.vue'
 import CallPolicyEditor from './api/CallPolicyEditor.vue'
 import OptionalNumber from '../../shared/src/OptionalNumber.vue'
 import type { APIRoute, Projection, RequestSpec, Schema } from '../../shared/src/api'
-import { inferPathParameters, matchBindings, missingUpstreamTargets, requestPaths } from './api/editor'
+import {
+  inferPathParameters,
+  matchBindings,
+  missingUpstreamTargets,
+  requestPaths,
+} from './api/editor'
 import RequestEditor from './api/RequestEditor.vue'
 import RequestSelection from './api/RequestSelection.vue'
 import SchemaEditor from './api/SchemaEditor.vue'
@@ -15,34 +29,64 @@ import ProjectionEditor from './api/ProjectionEditor.vue'
 import ResponseSelection from './api/ResponseSelection.vue'
 import StreamEditor from './api/StreamEditor.vue'
 import PredicateEditor from './api/PredicateEditor.vue'
+import RawBodyEditor from './api/RawBodyEditor.vue'
 
 const props = defineProps<{
   route: APIRoute
   groups: { id: string; name: string }[]
-  upstreams: { id: string; name: string; enabled: boolean; published_config?: {revision?: string} | null }[]
+  upstreams: {
+    id: string
+    name: string
+    enabled: boolean
+    published_config?: { revision?: string } | null
+  }[]
   importedResponse?: { schema: Schema; mapping: Projection }
   importedRequest?: { request: RequestSpec; bindings: APIRoute['bindings'] }
 }>()
-watch(() => [props.route.path, props.route.upstream_path], () => {inferPathParameters(props.route);matchBindings(props.route)})
-watch(() => props.route.upstream_id, (id, previous) => {
-  if (id && (previous !== undefined || !props.route.upstream_revision)) props.route.upstream_revision = props.upstreams.find(u=>u.id===id)?.published_config?.revision
-}, {immediate:true})
-const upstreamRevisionOptions=computed(()=>{
-  const current=props.upstreams.find(u=>u.id===props.route.upstream_id)?.published_config?.revision
-  const choices:{value:string;label:string}[]=[]
-  if(props.route.upstream_revision)choices.push({value:props.route.upstream_revision,label:t('workspace.boundRevision')+' · '+props.route.upstream_revision})
-  if(current && current!==props.route.upstream_revision)choices.push({value:current,label:t('workspace.latestRevision')+' · '+current})
+watch(
+  () => [props.route.path, props.route.upstream_path],
+  () => {
+    inferPathParameters(props.route)
+    matchBindings(props.route)
+  },
+)
+watch(
+  () => props.route.upstream_id,
+  (id, previous) => {
+    if (id && (previous !== undefined || !props.route.upstream_revision))
+      props.route.upstream_revision = props.upstreams.find(
+        (u) => u.id === id,
+      )?.published_config?.revision
+  },
+  { immediate: true },
+)
+const upstreamRevisionOptions = computed(() => {
+  const current = props.upstreams.find((u) => u.id === props.route.upstream_id)?.published_config
+    ?.revision
+  const choices: { value: string; label: string }[] = []
+  if (props.route.upstream_revision)
+    choices.push({
+      value: props.route.upstream_revision,
+      label: t('workspace.boundRevision') + ' · ' + props.route.upstream_revision,
+    })
+  if (current && current !== props.route.upstream_revision)
+    choices.push({ value: current, label: t('workspace.latestRevision') + ' · ' + current })
   return choices
 })
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 const publicPaths = computed(() => requestPaths(props.route.public_request))
 const upstreamPaths = computed(() => requestPaths(props.route.upstream_request))
-const missingPublicPath = computed(() => Array.from(props.route.path.matchAll(/\{([^}]+)\}/g), (match) => match[1])
-  .filter((name) => !Object.hasOwn(props.route.public_request.path ?? {}, name)))
-const missingBindings = computed(() => missingUpstreamTargets(
-  props.route.upstream_request,
-  new Set(props.route.bindings.map((binding) => binding.target)),
-))
+const missingPublicPath = computed(() =>
+  Array.from(props.route.path.matchAll(/\{([^}]+)\}/g), (match) => match[1]).filter(
+    (name) => !Object.hasOwn(props.route.public_request.path ?? {}, name),
+  ),
+)
+const missingBindings = computed(() =>
+  missingUpstreamTargets(
+    props.route.upstream_request,
+    new Set(props.route.bindings.map((binding) => binding.target)),
+  ),
+)
 const bodyAllowed = (method: string) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
 const sections = computed(() => [
   { id: 'api-base', title: t('routeForm.endpoint') },
@@ -50,17 +94,82 @@ const sections = computed(() => [
   { id: 'api-response', title: t('workspace.response') },
   { id: 'api-test', title: t('workspace.test') },
 ])
-function responseMode(mode: 'single' | 'events') {
-  if(mode === 'events' && props.route.call_policy) delete props.route.call_policy.retry
-  props.route.public_response = mode === 'single'
-    ? {mode:'single',format:'json',status:200}
-    : {mode:'events',format:'sse',status:200,events:{}}
-  props.route.stream_policy = mode === 'events' ? {
-    kind:'finite', completion_event:'done', error_event:'stream_error',resume:'none',
-    first_event_timeout_ms:30000,idle_timeout_ms:45000,heartbeat_interval_ms:15000,
-    max_duration_ms:300000,max_event_bytes:262144,max_events:10000,max_bytes:16777216,
-  } : undefined
+function responseMode(format: 'json' | 'raw' | 'sse') {
+  if ((format !== 'json' || props.route.public_request.format === 'raw') && props.route.call_policy)
+    delete props.route.call_policy.retry
+  props.route.public_response =
+    format === 'sse'
+      ? { mode: 'events', format: 'sse', status: 200, events: {} }
+      : format === 'raw'
+        ? {
+            mode: 'single',
+            format: 'raw',
+            status: 200,
+            raw: { media_types: ['application/octet-stream'], max_bytes: 16777216 },
+          }
+        : { mode: 'single', format: 'json', status: 200 }
+  props.route.stream_policy =
+    format === 'sse'
+      ? {
+          kind: 'finite',
+          completion_event: 'done',
+          error_event: 'stream_error',
+          resume: 'none',
+          first_event_timeout_ms: 30000,
+          idle_timeout_ms: 45000,
+          heartbeat_interval_ms: 15000,
+          max_duration_ms: 300000,
+          max_event_bytes: 262144,
+          max_events: 10000,
+          max_bytes: 16777216,
+        }
+      : undefined
+  if (format === 'raw') {
+    delete props.route.outcome.success
+    for (const rule of props.route.outcome.errors) delete rule.business
+  }
 }
+function requestFormat(direction: 'public' | 'upstream', format: RequestSpec['format']) {
+  const source = direction === 'public' ? props.route.public_request : props.route.upstream_request
+  const target = direction === 'public' ? props.route.upstream_request : props.route.public_request
+  if (format === 'raw') {
+    target.format = 'raw'
+    target.raw = source.raw
+      ? JSON.parse(JSON.stringify(source.raw))
+      : { media_types: ['application/octet-stream'], max_bytes: 16777216 }
+    target.body_required = source.body_required
+    delete target.body
+    props.route.bindings = props.route.bindings.filter(
+      (binding) =>
+        !binding.target.startsWith('body') &&
+        !(binding.source.kind === 'public' && binding.source.ref?.startsWith('body')),
+    )
+    if (props.route.call_policy) {
+      delete props.route.call_policy.retry
+      delete props.route.call_policy.idempotency
+    }
+  } else if (target.format === 'raw') {
+    target.format = 'none'
+    delete target.raw
+    delete target.body_required
+  }
+}
+watch(
+  () => [props.route.public_request.format, props.route.public_response.format],
+  () => {
+    if (
+      props.route.public_request.format === 'raw' ||
+      props.route.public_response.format === 'raw'
+    ) {
+      props.route.transfer_policy ||= {
+        max_duration_ms: 300000,
+        idle_timeout_ms: 30000,
+        write_timeout_ms: 15000,
+      }
+    } else delete props.route.transfer_policy
+  },
+  { immediate: true },
+)
 const activeSection = defineModel<string>('section', { default: 'api-base' })
 const expandedAdvanced = defineModel<string[]>('expandedAdvanced', { default: () => [] })
 
@@ -86,12 +195,16 @@ function syncResponseMapping() {
     const fields = { from: previous?.from, when: previous?.when, expression: previous?.expression }
     const kind = Array.isArray(node.type) ? node.type[0] : node.type
     if (kind === 'object') {
-      const mappings = Object.fromEntries(Object.entries(node.properties ?? {}).map(([name, property]) =>
-        [name, build(property, previous?.properties?.[name])],
-      ))
+      const mappings = Object.fromEntries(
+        Object.entries(node.properties ?? {}).map(([name, property]) => [
+          name,
+          build(property, previous?.properties?.[name]),
+        ]),
+      )
       return { ...fields, properties: mappings }
     }
-    if (kind === 'array' && node.items) return { ...fields, items: build(node.items, previous?.items) }
+    if (kind === 'array' && node.items)
+      return { ...fields, items: build(node.items, previous?.items) }
     return { ...fields, conversion: previous?.conversion }
   }
   props.route.public_response.mapping = build(schema, props.route.public_response.mapping)
@@ -99,122 +212,468 @@ function syncResponseMapping() {
 
 function setSuccessStatuses(event: Event) {
   const field = event.target as HTMLInputElement
-  const values = field.value.split(/[\s,]+/).filter(Boolean).map(Number)
-  const valid = values.length > 0 && values.every((value) => Number.isInteger(value) && value >= 200 && value < 300)
+  const values = field.value
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map(Number)
+  const valid =
+    values.length > 0 &&
+    values.every((value) => Number.isInteger(value) && value >= 200 && value < 300)
   field.setCustomValidity(valid ? '' : t('routeForm.enterOneOrMore2xxStatuses'))
   if (valid) props.route.outcome.success_statuses = [...new Set(values)]
 }
 </script>
 
 <template>
-  <nav class="api-sections" :aria-label="t('routeForm.apiEditorSections')">
+  <nav
+    class="api-sections"
+    :aria-label="t('routeForm.apiEditorSections')"
+  >
     <Tabs v-model:active-key="activeSection">
-      <TabPane v-for="section in sections" :key="section.id" :title="section.title" />
+      <TabPane
+        v-for="section in sections"
+        :key="section.id"
+        :title="section.title"
+      />
     </Tabs>
   </nav>
 
-  <section v-show="activeSection === 'api-base'" id="api-base" class="panel padded editor-section">
+  <section
+    v-show="activeSection === 'api-base'"
+    id="api-base"
+    class="panel padded editor-section"
+  >
     <h2>{{ t('routeForm.endpoint') }}</h2>
     <div class="form-grid">
-      <label>{{ t('routeForm.apiName') }}<Input v-model.trim="route.name" :placeholder="t('routeForm.nameExample')" :input-attrs="{ 'aria-label': t('routeForm.apiName'), required: true }" :max-length="120" /></label>
-      <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('routeForm.apiGroup') }}</span><Select v-model="route.group_id" :aria-label="t('routeForm.apiGroup')" :placeholder="t('routeForm.selectGroup')" :options="groups.map(row => ({ label: row.name, value: row.id }))" /></div>
-      <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('routeForm.publicMethod') }}</span><Select v-model="route.method" :aria-label="t('routeForm.publicMethod')" :options="methods" /></div>
-      <label>{{ t('routeForm.publicPath') }}<Input v-model.trim="route.path" :input-attrs="{ 'aria-label': t('routeForm.publicPath'), required: true }" placeholder="/api/v1/…" /></label>
-      <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('routeForm.upstream') }}</span><Select v-model="route.upstream_id" :aria-label="t('routeForm.upstream')" :placeholder="t('routeForm.selectUpstream')" :options="upstreams.map(row => ({ label: row.name, value: row.id, disabled: !row.enabled }))" /></div>
-      <div class="select-field"><span>{{ t('workspace.upstreamRevision') }}</span><Select v-model="route.upstream_revision" :aria-label="t('workspace.upstreamRevision')" :options="upstreamRevisionOptions" /></div>
-      <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('routeForm.upstreamMethod') }}</span><Select v-model="route.upstream_method" :aria-label="t('routeForm.upstreamMethod')" :options="methods" /></div>
-      <label class="full">{{ t('routeForm.upstreamPath') }}<Input v-model.trim="route.upstream_path" :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }" placeholder="/…" /></label>
-      <div class="select-field"><span>{{ t('workspace.responseMode') }}</span><Select :model-value="route.public_response.mode" :options="[{value:'single',label:'JSON'},{value:'events',label:'SSE'}]" @change="mode => responseMode(mode as 'single'|'events')" /></div>
-      <label class="full">{{ t('routeForm.apiDescription') }}<Textarea v-model.trim="route.description" :placeholder="t('routeForm.descriptionExample')" :textarea-attrs="{'aria-label':t('routeForm.apiDescription')}" :auto-size="{ minRows: 2 }" :max-length="4000" /></label>
-    </div>
-    <Collapse v-model:active-key="expandedAdvanced" class="advanced-settings"><CollapseItem key="advanced" :header="t('routeForm.advancedSettings')">
-      <div class="form-grid">
-        <label>{{ t('routeForm.requestTimeoutMs') }}<OptionalNumber v-model="route.timeout_ms" :min="100" :max="10000" /></label>
-        <label>{{ t('routeForm.rateLimitPerApplicationRequestsMin') }}<OptionalNumber v-model="route.rate_per_minute" :min="1" :max="60000" /></label>
+      <label
+        >{{ t('routeForm.apiName')
+        }}<Input
+          v-model.trim="route.name"
+          :placeholder="t('routeForm.nameExample')"
+          :input-attrs="{ 'aria-label': t('routeForm.apiName'), required: true }"
+          :max-length="120"
+      /></label>
+      <div style="display: grid; gap: 6px; font-size: 13px">
+        <span>{{ t('routeForm.apiGroup') }}</span
+        ><Select
+          v-model="route.group_id"
+          :aria-label="t('routeForm.apiGroup')"
+          :placeholder="t('routeForm.selectGroup')"
+          :options="groups.map((row) => ({ label: row.name, value: row.id }))"
+        />
       </div>
-      <GovernanceEditor v-model="route.governance" />
-      <CallPolicyEditor v-model="route.call_policy" :streaming="route.public_response.mode === 'events'" />
-    </CollapseItem></Collapse>
+      <div style="display: grid; gap: 6px; font-size: 13px">
+        <span>{{ t('routeForm.publicMethod') }}</span
+        ><Select
+          v-model="route.method"
+          :aria-label="t('routeForm.publicMethod')"
+          :options="methods"
+        />
+      </div>
+      <label
+        >{{ t('routeForm.publicPath')
+        }}<Input
+          v-model.trim="route.path"
+          :input-attrs="{ 'aria-label': t('routeForm.publicPath'), required: true }"
+          placeholder="/api/v1/…"
+      /></label>
+      <div style="display: grid; gap: 6px; font-size: 13px">
+        <span>{{ t('routeForm.upstream') }}</span
+        ><Select
+          v-model="route.upstream_id"
+          :aria-label="t('routeForm.upstream')"
+          :placeholder="t('routeForm.selectUpstream')"
+          :options="
+            upstreams.map((row) => ({ label: row.name, value: row.id, disabled: !row.enabled }))
+          "
+        />
+      </div>
+      <div class="select-field">
+        <span>{{ t('workspace.upstreamRevision') }}</span
+        ><Select
+          v-model="route.upstream_revision"
+          :aria-label="t('workspace.upstreamRevision')"
+          :options="upstreamRevisionOptions"
+        />
+      </div>
+      <div style="display: grid; gap: 6px; font-size: 13px">
+        <span>{{ t('routeForm.upstreamMethod') }}</span
+        ><Select
+          v-model="route.upstream_method"
+          :aria-label="t('routeForm.upstreamMethod')"
+          :options="methods"
+        />
+      </div>
+      <label class="full"
+        >{{ t('routeForm.upstreamPath')
+        }}<Input
+          v-model.trim="route.upstream_path"
+          :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
+          placeholder="/…"
+      /></label>
+      <div class="select-field">
+        <span>{{ t('workspace.responseMode') }}</span
+        ><Select
+          :model-value="route.public_response.format"
+          :options="[
+            { value: 'json', label: 'JSON' },
+            { value: 'raw', label: t('raw.pass') },
+            { value: 'sse', label: 'SSE' },
+          ]"
+          @change="(format) => responseMode(format as 'json' | 'raw' | 'sse')"
+        />
+      </div>
+      <label class="full"
+        >{{ t('routeForm.apiDescription')
+        }}<Textarea
+          v-model.trim="route.description"
+          :placeholder="t('routeForm.descriptionExample')"
+          :textarea-attrs="{ 'aria-label': t('routeForm.apiDescription') }"
+          :auto-size="{ minRows: 2 }"
+          :max-length="4000"
+      /></label>
+    </div>
+    <Collapse
+      v-model:active-key="expandedAdvanced"
+      class="advanced-settings"
+      ><CollapseItem
+        key="advanced"
+        :header="t('routeForm.advancedSettings')"
+      >
+        <div class="form-grid">
+          <label
+            >{{ t('routeForm.requestTimeoutMs')
+            }}<OptionalNumber
+              v-model="route.timeout_ms"
+              :min="100"
+              :max="10000"
+          /></label>
+          <label
+            >{{ t('routeForm.rateLimitPerApplicationRequestsMin')
+            }}<OptionalNumber
+              v-model="route.rate_per_minute"
+              :min="1"
+              :max="60000"
+          /></label>
+        </div>
+        <GovernanceEditor v-model="route.governance" />
+        <div
+          v-if="route.transfer_policy"
+          class="form-grid"
+        >
+          <label
+            >{{ t('raw.duration')
+            }}<input
+              v-model.number="route.transfer_policy.max_duration_ms"
+              type="number"
+              min="100"
+              max="3600000"
+              required
+          /></label>
+          <label
+            >{{ t('raw.idle')
+            }}<input
+              v-model.number="route.transfer_policy.idle_timeout_ms"
+              type="number"
+              min="100"
+              max="300000"
+              required
+          /></label>
+          <label
+            >{{ t('raw.write')
+            }}<input
+              v-model.number="route.transfer_policy.write_timeout_ms"
+              type="number"
+              min="100"
+              max="30000"
+              required
+          /></label>
+        </div>
+        <CallPolicyEditor
+          v-model="route.call_policy"
+          :streaming="route.public_response.mode === 'events'"
+        /> </CollapseItem
+    ></Collapse>
   </section>
 
-  <section v-show="activeSection === 'api-request'" id="api-request-public" class="panel padded editor-section">
+  <section
+    v-show="activeSection === 'api-request'"
+    id="api-request-public"
+    class="panel padded editor-section"
+  >
     <h2>{{ t('routeForm.publicRequest') }}</h2>
-    <RequestSelection v-if="importedRequest" :route="route" :candidate="importedRequest" />
-    <RequestEditor :spec="route.public_request" :title="t('routeForm.publicRequest')" :body-allowed="bodyAllowed(route.method)" public-input />
-    <p v-if="missingPublicPath.length" role="status">
+    <RequestSelection
+      v-if="importedRequest"
+      :route="route"
+      :candidate="importedRequest"
+    />
+    <RequestEditor
+      :spec="route.public_request"
+      :title="t('routeForm.publicRequest')"
+      :body-allowed="bodyAllowed(route.method)"
+      public-input
+      @format="(value) => requestFormat('public', value)"
+    />
+    <p
+      v-if="missingPublicPath.length"
+      role="status"
+    >
       {{ t('routeForm.selectOrDeclareThesePublicPathParametersOr') }}
-      <code>{{ missingPublicPath.join(', ') }}</code>.
+      <code>{{ missingPublicPath.join(', ') }}</code
+      >.
     </p>
   </section>
 
-  <section v-show="activeSection === 'api-request'" id="api-request-upstream" class="panel padded editor-section">
+  <section
+    v-show="activeSection === 'api-request'"
+    id="api-request-upstream"
+    class="panel padded editor-section"
+  >
     <h2>{{ t('routeForm.upstreamRequest') }}</h2>
-    <RequestEditor :spec="route.upstream_request" :title="t('routeForm.upstreamRequest')" :body-allowed="bodyAllowed(route.upstream_method)" />
+    <RequestEditor
+      :spec="route.upstream_request"
+      :title="t('routeForm.upstreamRequest')"
+      :body-allowed="bodyAllowed(route.upstream_method)"
+      @format="(value) => requestFormat('upstream', value)"
+    />
   </section>
 
-  <section v-show="activeSection === 'api-request'" id="api-bindings" class="panel padded editor-section">
+  <section
+    v-show="activeSection === 'api-request'"
+    id="api-bindings"
+    class="panel padded editor-section"
+  >
     <h2>{{ t('routeForm.requestBindings') }}</h2>
     <Button @click="matchBindings(route)">{{ t('workspace.matchBindings') }}</Button>
     <p>{{ t('routeForm.targetDeclaredFieldsWithPathIdQueryId') }}</p>
-    <div v-if="missingBindings.length" role="status" class="editor-section">
+    <div
+      v-if="missingBindings.length"
+      role="status"
+      class="editor-section"
+    >
       <p>{{ t('routeForm.addBindingsForRequiredUpstreamFields') }}</p>
-      <div v-for="field in missingBindings" :key="field" class="action-row">
+      <div
+        v-for="field in missingBindings"
+        :key="field"
+        class="action-row"
+      >
         <code>{{ field }}</code>
-        <Button v-if="upstreamPaths.includes(field)" type="text" @click="route.bindings.push({ target: field, source: { kind: 'public' } })">{{ t('routeForm.bind') }} {{ field }}</Button>
+        <Button
+          v-if="upstreamPaths.includes(field)"
+          type="text"
+          @click="route.bindings.push({ target: field, source: { kind: 'public' } })"
+          >{{ t('routeForm.bind') }} {{ field }}</Button
+        >
       </div>
     </div>
-    <datalist id="api-upstream-fields"><option v-for="path in upstreamPaths" :key="path" :value="path" /></datalist>
-    <datalist id="api-public-fields"><option v-for="path in publicPaths" :key="path" :value="path" /></datalist>
-    <fieldset v-for="(binding, index) in route.bindings" :key="index" class="editor-section">
+    <datalist id="api-upstream-fields">
+      <option
+        v-for="path in upstreamPaths"
+        :key="path"
+        :value="path"
+      />
+    </datalist>
+    <datalist id="api-public-fields">
+      <option
+        v-for="path in publicPaths"
+        :key="path"
+        :value="path"
+      />
+    </datalist>
+    <fieldset
+      v-for="(binding, index) in route.bindings"
+      :key="index"
+      class="editor-section"
+    >
       <legend>{{ t('routeForm.binding') }} {{ index + 1 }}</legend>
       <div class="binding-columns">
-        <label>{{ t('routeForm.upstreamTarget') }}<Input v-model.trim="binding.target" :input-attrs="{ list: 'api-upstream-fields', 'aria-label': t('routeForm.bindingTarget'), required: true }" placeholder="body.field" /></label>
-        <SourceEditor :source="binding.source" field-list="api-public-fields" />
+        <label
+          >{{ t('routeForm.upstreamTarget')
+          }}<Input
+            v-model.trim="binding.target"
+            :input-attrs="{
+              list: 'api-upstream-fields',
+              'aria-label': t('routeForm.bindingTarget'),
+              required: true,
+            }"
+            placeholder="body.field"
+        /></label>
+        <SourceEditor
+          :source="binding.source"
+          field-list="api-public-fields"
+        />
       </div>
-      <Button type="text" status="danger" @click="route.bindings.splice(index, 1)">{{ t('routeForm.removeBinding') }}</Button>
+      <Button
+        type="text"
+        status="danger"
+        @click="route.bindings.splice(index, 1)"
+        >{{ t('routeForm.removeBinding') }}</Button
+      >
     </fieldset>
-    <Button size="small" @click="route.bindings.push({ target: '', source: { kind: 'public' } })">{{ t('routeForm.addBinding') }}</Button>
+    <Button
+      size="small"
+      @click="route.bindings.push({ target: '', source: { kind: 'public' } })"
+      >{{ t('routeForm.addBinding') }}</Button
+    >
   </section>
 
-  <section v-show="activeSection === 'api-response'" id="api-response" class="panel padded editor-section">
+  <section
+    v-show="activeSection === 'api-response'"
+    id="api-response"
+    class="panel padded editor-section"
+  >
     <h2>{{ t('routeForm.publicResponse') }}</h2>
-    <StreamEditor v-if="route.public_response.mode === 'events'" :route="route" />
+    <RawBodyEditor
+      v-if="route.public_response.format === 'raw' && route.public_response.raw"
+      :spec="route.public_response.raw"
+      response
+    />
+    <StreamEditor
+      v-else-if="route.public_response.mode === 'events'"
+      :route="route"
+    />
     <template v-else>
-    <ResponseSelection v-if="importedResponse" :candidate="importedResponse" @select="applySelectedResponse" />
-    <div class="form-grid">
-      <label>{{ t('routeForm.publicSuccessStatus') }}<input v-model.number="route.public_response.status" type="number" min="200" max="299" required /></label>
-      <label class="api-checkbox"><input type="checkbox" :checked="!!route.public_response.schema" @change="toggleResponse" /> {{ t('routeForm.defineResponseData') }}</label>
-    </div>
-    <div v-if="route.public_response.schema && route.public_response.mapping" class="response-editors">
-      <SchemaEditor :schema="route.public_response.schema" :label="t('routeForm.dataSchema')" />
-      <ProjectionEditor :projection="route.public_response.mapping" :label="t('routeForm.dataMapping')" />
-    </div>
-    <Button v-if="route.public_response.schema" size="small" @click="syncResponseMapping">{{ t('routeForm.matchMappingToSchema') }}</Button>
+      <ResponseSelection
+        v-if="importedResponse"
+        :candidate="importedResponse"
+        @select="applySelectedResponse"
+      />
+      <div class="form-grid">
+        <label
+          >{{ t('routeForm.publicSuccessStatus')
+          }}<input
+            v-model.number="route.public_response.status"
+            type="number"
+            min="200"
+            max="299"
+            required
+        /></label>
+        <label class="api-checkbox"
+          ><input
+            type="checkbox"
+            :checked="!!route.public_response.schema"
+            @change="toggleResponse"
+          />
+          {{ t('routeForm.defineResponseData') }}</label
+        >
+      </div>
+      <div
+        v-if="route.public_response.schema && route.public_response.mapping"
+        class="response-editors"
+      >
+        <SchemaEditor
+          :schema="route.public_response.schema"
+          :label="t('routeForm.dataSchema')"
+        />
+        <ProjectionEditor
+          :projection="route.public_response.mapping"
+          :label="t('routeForm.dataMapping')"
+        />
+      </div>
+      <Button
+        v-if="route.public_response.schema"
+        size="small"
+        @click="syncResponseMapping"
+        >{{ t('routeForm.matchMappingToSchema') }}</Button
+      >
     </template>
   </section>
 
-  <section v-show="activeSection === 'api-response' && route.public_response.mode === 'single'" id="api-outcomes" class="panel padded editor-section">
+  <section
+    v-show="activeSection === 'api-response' && route.public_response.mode === 'single'"
+    id="api-outcomes"
+    class="panel padded editor-section"
+  >
     <h2>{{ t('routeForm.upstreamOutcomes') }}</h2>
-    <label>{{ t('routeForm.upstreamSuccessStatuses') }}<input :value="route.outcome.success_statuses.join(', ')" placeholder="200, 201" required @change="setSuccessStatuses" /></label>
-    <PredicateEditor v-model="route.outcome.success" :label="t('routeForm.useABusinessSuccessCondition')" />
-    <fieldset v-for="(rule, index) in route.outcome.errors" :key="index" class="editor-section">
+    <label
+      >{{ t('routeForm.upstreamSuccessStatuses')
+      }}<input
+        :value="route.outcome.success_statuses.join(', ')"
+        placeholder="200, 201"
+        required
+        @change="setSuccessStatuses"
+    /></label>
+    <PredicateEditor
+      v-if="route.public_response.format !== 'raw'"
+      v-model="route.outcome.success"
+      :label="t('routeForm.useABusinessSuccessCondition')"
+    />
+    <fieldset
+      v-for="(rule, index) in route.outcome.errors"
+      :key="index"
+      class="editor-section"
+    >
       <legend>{{ t('routeForm.errorMapping') }} {{ index + 1 }}</legend>
       <div class="form-grid">
-        <label>{{ t('routeForm.upstreamStatus') }}<input v-model.number="rule.upstream_status" type="number" min="100" max="599" required /></label>
-        <label>{{ t('routeForm.publicStatus') }}<input v-model.number="rule.status" type="number" min="400" max="599" required /></label>
-        <label>{{ t('routeForm.errorCode') }}<input v-model.trim="rule.code" placeholder="ORDER_NOT_FOUND" required pattern="[A-Z][A-Z0-9_]{1,63}" /></label>
-        <label>{{ t('routeForm.message') }}<input v-model.trim="rule.message" :placeholder="t('routeForm.errorMessageExample')" required maxlength="200" /></label>
+        <label
+          >{{ t('routeForm.upstreamStatus')
+          }}<input
+            v-model.number="rule.upstream_status"
+            type="number"
+            min="100"
+            max="599"
+            required
+        /></label>
+        <label
+          >{{ t('routeForm.publicStatus')
+          }}<input
+            v-model.number="rule.status"
+            type="number"
+            min="400"
+            max="599"
+            required
+        /></label>
+        <label
+          >{{ t('routeForm.errorCode')
+          }}<input
+            v-model.trim="rule.code"
+            placeholder="ORDER_NOT_FOUND"
+            required
+            pattern="[A-Z][A-Z0-9_]{1,63}"
+        /></label>
+        <label
+          >{{ t('routeForm.message')
+          }}<input
+            v-model.trim="rule.message"
+            :placeholder="t('routeForm.errorMessageExample')"
+            required
+            maxlength="200"
+        /></label>
       </div>
-      <PredicateEditor v-model="rule.business" :label="t('routeForm.useABusinessErrorCondition')" />
-      <Button type="text" status="danger" @click="route.outcome.errors.splice(index, 1)">{{ t('routeForm.removeErrorMapping') }}</Button>
+      <PredicateEditor
+        v-if="route.public_response.format !== 'raw'"
+        v-model="rule.business"
+        :label="t('routeForm.useABusinessErrorCondition')"
+      />
+      <Button
+        type="text"
+        status="danger"
+        @click="route.outcome.errors.splice(index, 1)"
+        >{{ t('routeForm.removeErrorMapping') }}</Button
+      >
     </fieldset>
-    <Button size="small" @click="route.outcome.errors.push({ upstream_status: 400, status: 400, code: '', message: '' })">{{ t('routeForm.addErrorMapping') }}</Button>
+    <Button
+      size="small"
+      @click="
+        route.outcome.errors.push({ upstream_status: 400, status: 400, code: '', message: '' })
+      "
+      >{{ t('routeForm.addErrorMapping') }}</Button
+    >
   </section>
-  <section v-show="activeSection === 'api-test'" id="api-test" class="panel padded editor-section"><slot name="test" /></section>
+  <section
+    v-show="activeSection === 'api-test'"
+    id="api-test"
+    class="panel padded editor-section"
+  >
+    <slot name="test" />
+  </section>
 </template>
 
 <style scoped>
-.select-field{display:grid;gap:6px}
+.select-field {
+  display: grid;
+  gap: 6px;
+}
 .api-sections {
   position: sticky;
   top: 0;
@@ -227,8 +686,12 @@ function setSuccessStatuses(event: Event) {
   border: 1px solid var(--line);
   border-radius: 10px;
 }
-.api-sections :deep(.arco-tabs) { width: 100%; }
-.api-sections :deep(.arco-tabs-nav) { margin: 0; }
+.api-sections :deep(.arco-tabs) {
+  width: 100%;
+}
+.api-sections :deep(.arco-tabs-nav) {
+  margin: 0;
+}
 .editor-section {
   display: grid;
   gap: 12px;
@@ -253,7 +716,9 @@ function setSuccessStatuses(event: Event) {
   .response-editors {
     grid-template-columns: 1fr;
   }
-  .binding-columns { grid-template-columns: 1fr; }
+  .binding-columns {
+    grid-template-columns: 1fr;
+  }
 }
 .editor-section :deep(.api-checkbox) {
   display: flex;

@@ -101,7 +101,7 @@ if tls:
             '  add_header Strict-Transport-Security "max-age=31536000" always;\n'
             f"  location / {{ proxy_pass http://edge:{port}; proxy_set_header Host $http_host;\n"
             '    proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Real-IP $remote_addr;\n'
-            '    proxy_buffering off; proxy_read_timeout 60s; gzip off;\n'
+            '    client_max_body_size 1g; proxy_request_buffering off; proxy_buffering off; proxy_read_timeout 60s; gzip off;\n'
             '    proxy_set_header X-Forwarded-For ""; proxy_set_header Forwarded ""; }\n}\n'
             for hostname, port in zip(hosts, (28401, 28402, 28403, 28404), strict=True)
         )

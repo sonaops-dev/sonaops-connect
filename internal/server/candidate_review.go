@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -26,9 +28,10 @@ type sampleEvent struct {
 }
 
 type candidateFixture struct {
-	Status int             `json:"status"`
-	Body   json.RawMessage `json:"body,omitempty"`
-	Events []sampleEvent   `json:"events,omitempty"`
+	Raw    *contract.RawSample `json:"raw,omitempty"`
+	Status int                 `json:"status"`
+	Body   json.RawMessage     `json:"body,omitempty"`
+	Events []sampleEvent       `json:"events,omitempty"`
 }
 
 type sampleResponse struct {
@@ -38,11 +41,12 @@ type sampleResponse struct {
 }
 
 type sampleUpstream struct {
-	Path    map[string]string   `json:"path"`
-	Query   map[string][]string `json:"query"`
-	Headers map[string][]string `json:"headers"`
-	Body    json.RawMessage     `json:"body,omitempty"`
-	HasBody bool                `json:"has_body"`
+	Raw     *contract.RawSummary `json:"raw,omitempty"`
+	Path    map[string]string    `json:"path"`
+	Query   map[string][]string  `json:"query"`
+	Headers map[string][]string  `json:"headers"`
+	Body    json.RawMessage      `json:"body,omitempty"`
+	HasBody bool                 `json:"has_body"`
 }
 
 type sampleValidation struct {
@@ -258,6 +262,17 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 		return nil, err
 	}
 	values := contract.RequestValues{Path: in.Input.Path, Query: url.Values(in.Input.Query), Headers: http.Header(in.Input.Headers), HasBody: len(in.Input.Body) > 0}
+	if in.Input.Raw != nil {
+		if values.HasBody {
+			return nil, errors.New("Raw and JSON sample bodies are mutually exclusive")
+		}
+		raw, e := in.Input.Raw.Decode(route.PublicRequest.Raw)
+		if e != nil {
+			return nil, e
+		}
+		summary := contract.SummarizeRaw(in.Input.Raw.ContentType, raw)
+		values.Raw = &contract.RawPayload{Reader: io.NopCloser(bytes.NewReader(raw)), ContentType: in.Input.Raw.ContentType, Length: int64(len(raw)), Summary: &summary}
+	}
 	if values.HasBody {
 		values.Body, err = contract.DecodeJSON(in.Input.Body)
 		if err != nil {
@@ -285,6 +300,10 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 		return &sampleActual{}, errors.New("Expected request validation failure did not occur")
 	}
 	actual := &sampleActual{Upstream: sampleUpstream{Path: built.Path, Query: built.Query, Headers: built.Headers, HasBody: built.HasBody}}
+	if built.Raw != nil {
+		actual.Upstream.Raw = built.Raw.Summary
+		actual.Upstream.HasBody = true
+	}
 	if built.HasBody {
 		actual.Upstream.Body, err = json.Marshal(built.Body)
 		if err != nil {
@@ -299,7 +318,15 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 		return actual, errors.New("Mapped upstream request does not match expected request")
 	}
 	var result contract.Result
-	if plan.IsStream() && in.Fixture.Status == 200 {
+	if plan.IsRawResponse() {
+		if len(in.Fixture.Body) > 0 || len(in.Fixture.Events) > 0 {
+			return actual, errors.New("Raw fixtures cannot contain JSON or events")
+		}
+		result, err = plan.RawSampleResult(in.Fixture.Status, in.Fixture.Raw)
+		if err != nil {
+			return actual, err
+		}
+	} else if plan.IsStream() && in.Fixture.Status == 200 {
 		events := []map[string]any{}
 		complete := false
 		var total int64
@@ -323,6 +350,9 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 		}
 		result = contract.Result{Status: 200, Code: "OK", Data: map[string]any{"events": events}}
 	} else {
+		if in.Fixture.Raw != nil {
+			return actual, errors.New("JSON fixture cannot contain raw bytes")
+		}
 		if len(in.Fixture.Events) > 0 {
 			return actual, errors.New("Non-stream fixture cannot contain events")
 		}

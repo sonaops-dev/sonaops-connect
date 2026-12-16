@@ -237,7 +237,7 @@ func resolveBundleAPI(ctx context.Context, tx pgx.Tx, planID string, item contra
 	route.UpstreamRevision = upstreamRevision
 	route.Group = group.Name
 	target := bundleAPITarget{Key: item.Key, Route: route, Live: true,
-		Change: bundleChange{Key: item.Key, Action: "create", Method: route.Method, Path: route.Path}}
+		Change: bundleChange{Warnings: rawExposureWarnings(route), Key: item.Key, Action: "create", Method: route.Method, Path: route.Path}}
 	var raw []byte
 	var lastBundleRevision string
 	err := tx.QueryRow(ctx, "SELECT id::text,enabled,draft,last_bundle_draft_revision FROM management.apis WHERE key=$1 FOR SHARE", item.Key).

@@ -6,6 +6,7 @@ services:
     command: [python, /fixture.py]
     volumes:
       - ./tests/fixture.py:/fixture.py:ro
+      - ./tests/raw_fixture.py:/raw_fixture.py:ro
       - "${FIXTURE_KEYS_DIR:?Set FIXTURE_KEYS_DIR}:/run/fixture-keys:ro"
     networks:
       fixture:

@@ -37,24 +37,27 @@ func (values *parameterValues) UnmarshalJSON(raw []byte) error {
 }
 
 type draftTestForm struct {
-	UpstreamTarget string            `json:"upstream_target,omitempty"`
-	UpstreamEvents []draftTestEvent  `json:"upstream_events,omitempty"`
-	IdempotencyKey string            `json:"idempotency_key,omitempty"`
-	Mode           string            `json:"mode"`
-	ConfirmLive    bool              `json:"confirm_live"`
-	Path           map[string]string `json:"path"`
-	Query          parameterValues   `json:"query"`
-	Headers        parameterValues   `json:"headers"`
-	Body           json.RawMessage   `json:"body"`
-	UpstreamStatus int               `json:"upstream_status"`
-	UpstreamBody   json.RawMessage   `json:"upstream_body"`
+	Raw            *contract.RawSample `json:"raw,omitempty"`
+	UpstreamRaw    *contract.RawSample `json:"upstream_raw,omitempty"`
+	UpstreamTarget string              `json:"upstream_target,omitempty"`
+	UpstreamEvents []draftTestEvent    `json:"upstream_events,omitempty"`
+	IdempotencyKey string              `json:"idempotency_key,omitempty"`
+	Mode           string              `json:"mode"`
+	ConfirmLive    bool                `json:"confirm_live"`
+	Path           map[string]string   `json:"path"`
+	Query          parameterValues     `json:"query"`
+	Headers        parameterValues     `json:"headers"`
+	Body           json.RawMessage     `json:"body"`
+	UpstreamStatus int                 `json:"upstream_status"`
+	UpstreamBody   json.RawMessage     `json:"upstream_body"`
 }
 
 type draftTestInput struct {
-	Path    map[string]string `json:"path,omitempty"`
-	Query   parameterValues   `json:"query,omitempty"`
-	Headers parameterValues   `json:"headers,omitempty"`
-	Body    json.RawMessage   `json:"body,omitempty"`
+	Raw     *contract.RawSample `json:"raw,omitempty"`
+	Path    map[string]string   `json:"path,omitempty"`
+	Query   parameterValues     `json:"query,omitempty"`
+	Headers parameterValues     `json:"headers,omitempty"`
+	Body    json.RawMessage     `json:"body,omitempty"`
 }
 
 type draftTestEvent struct {
@@ -63,9 +66,10 @@ type draftTestEvent struct {
 }
 
 type draftTestFixture struct {
-	Events []draftTestEvent `json:"events,omitempty"`
-	Status int              `json:"status"`
-	Body   json.RawMessage  `json:"body,omitempty"`
+	Raw    *contract.RawSample `json:"raw,omitempty"`
+	Events []draftTestEvent    `json:"events,omitempty"`
+	Status int                 `json:"status"`
+	Body   json.RawMessage     `json:"body,omitempty"`
 }
 
 type gatewayDraftTest struct {
@@ -160,7 +164,7 @@ func (s *service) runDraftTest(ctx context.Context, target draftTestTarget, clie
 			return result, draftTestProblem{400, "Select an upstream fixture status between 200 and 599"}
 		}
 	case "live":
-		if !form.ConfirmLive || form.UpstreamStatus != 0 || len(form.UpstreamBody) != 0 || len(form.UpstreamEvents) > 0 {
+		if !form.ConfirmLive || form.UpstreamStatus != 0 || len(form.UpstreamBody) != 0 || len(form.UpstreamEvents) > 0 || form.UpstreamRaw != nil {
 			return result, draftTestProblem{400, "Confirm the live test and remove any simulated upstream response"}
 		}
 	default:
@@ -210,14 +214,14 @@ func (s *service) runDraftTest(ctx context.Context, target draftTestTarget, clie
 	input := gatewayDraftTest{
 		Schemas:        route.SchemaCatalog,
 		IdempotencyKey: form.IdempotencyKey, Mode: form.Mode, Route: route, Upstream: upstream, ActorID: actor(ctx).ID, ClientIP: clientIP, ConfirmLive: form.ConfirmLive,
-		Input: draftTestInput{Path: form.Path, Query: form.Query, Headers: form.Headers, Body: form.Body},
+		Input: draftTestInput{Raw: form.Raw, Path: form.Path, Query: form.Query, Headers: form.Headers, Body: form.Body},
 	}
-	if form.Mode == "simulate" && (form.UpstreamStatus != 0 || len(form.UpstreamBody) != 0 || len(form.UpstreamEvents) > 0) {
+	if form.Mode == "simulate" && (form.UpstreamStatus != 0 || len(form.UpstreamBody) != 0 || len(form.UpstreamEvents) > 0 || form.UpstreamRaw != nil) {
 		status := form.UpstreamStatus
 		if status == 0 {
 			status = 200
 		}
-		input.Fixture = &draftTestFixture{Events: form.UpstreamEvents, Status: status, Body: form.UpstreamBody}
+		input.Fixture = &draftTestFixture{Raw: form.UpstreamRaw, Events: form.UpstreamEvents, Status: status, Body: form.UpstreamBody}
 	}
 	if form.Mode == "live" {
 		if err := s.writeManagementAudit(ctx, "api.test.live", route.ID); err != nil {

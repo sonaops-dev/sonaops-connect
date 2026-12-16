@@ -64,7 +64,7 @@ func CompilerDigest() string {
 		Dependencies []string
 		Types        map[string][]string
 		Limits       map[string]uint64
-	}{"sonaops-contract-v1-typed-cel-events-governance-idempotency-snapshot-identity-order-pinned-schema", dependencies, types, map[string]uint64{
+	}{"sonaops-contract-v1-typed-cel-events-governance-idempotency-snapshot-identity-order-pinned-schema-raw-transfer", dependencies, types, map[string]uint64{
 		"request_evaluation_cost": RequestEvaluationCostLimit, "stream_evaluation_cost": StreamEvaluationCostLimit, "request_evaluation_time_ns": uint64(RequestEvaluationTimeLimit), "stream_evaluation_time_ns": uint64(StreamEvaluationTimeLimit),
 		"expression_cost": ExpressionCostLimit, "expression_bytes": ExpressionMaxBytes, "expression_timeout_ms": 20, "expression_inputs": 32,
 		"schema_depth": maxSchemaDepth, "schema_nodes": maxSchemaNodes, "array_items": maxArrayItems, "value_depth": maxValueDepth, "value_nodes": maxValueNodes,

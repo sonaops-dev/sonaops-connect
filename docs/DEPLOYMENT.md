@@ -42,6 +42,8 @@ location / {
     proxy_pass http://127.0.0.1:28403;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
+    client_max_body_size 1g;
+    proxy_request_buffering off;
     proxy_buffering off;
     proxy_read_timeout 60s;
     proxy_next_upstream off;

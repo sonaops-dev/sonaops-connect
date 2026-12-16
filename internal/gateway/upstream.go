@@ -189,7 +189,11 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 	failure := false
 	defer func() { t.breaker.record(epoch, time.Now(), failure) }()
 
-	ctx, cancel := context.WithTimeout(parent, time.Duration(item.spec.TimeoutMS)*time.Millisecond)
+	duration := time.Duration(item.spec.TimeoutMS) * time.Millisecond
+	if item.plan.IsTransfer() {
+		duration = time.Duration(item.plan.TransferPolicy().MaxDurationMS) * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(parent, duration)
 	defer cancel()
 	destination := t.origin
 	path, valid := item.destinationPath(mapped.Path)
@@ -203,6 +207,9 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 	}
 
 	var body io.Reader
+	if mapped.Raw != nil {
+		body = mapped.Raw.Reader
+	}
 	if mapped.HasBody {
 		raw, err := json.Marshal(mapped.Body)
 		if err != nil || len(raw) > maxPayload {
@@ -231,9 +238,22 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 	if mapped.HasBody {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if mapped.Raw != nil {
+		req.Header.Set("Content-Type", mapped.Raw.ContentType)
+		req.ContentLength = mapped.Raw.Length
+		req.GetBody = nil
+	}
 
 	req, wrote := attachWriteTrace(req)
+	var stopHeaders func() bool
+	if item.plan.IsTransfer() {
+		stopHeaders = responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, cancel)
+		defer stopHeaders()
+	}
 	response, err := retryCall(ctx, item, req)
+	if stopHeaders != nil {
+		stopHeaders()
+	}
 	if err != nil {
 		failure = parent.Err() == nil
 		if uncertainWrite(item) && !wrote.Load() {
@@ -245,6 +265,14 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 		return upstreamFailure(ctx.Err(), err)
 	}
 	defer response.Body.Close()
+	if item.plan.IsTransfer() {
+		if state, ok := ctx.Value(transferContextKey{}).(*transferState); ok {
+			idle := time.Duration(item.plan.TransferPolicy().IdleTimeoutMS) * time.Millisecond
+			timer := time.AfterFunc(idle, func() { state.cancel(errTransferIdle) })
+			defer timer.Stop()
+			response.Body = &transferReadCloser{Reader: &transferReader{reader: response.Body, state: state, timer: timer, idle: idle, remaining: maxPayload}, Closer: response.Body}
+		}
+	}
 	failure = response.StatusCode >= 500
 	if diagnostic != nil {
 		diagnostic.Status, diagnostic.Body = response.StatusCode, "not inspected"

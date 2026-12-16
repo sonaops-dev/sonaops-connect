@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"io"
 	"mime"
@@ -78,4 +79,47 @@ func mappingError(err error) *inputError {
 
 func businessHeader(name string) bool {
 	return strings.HasPrefix(strings.ToLower(name), "x-api-param-") && len(name) > len("x-api-param-")
+}
+
+// readAPIRequest keeps opaque byte readers outside JSON parsing and expressions.
+func readAPIRequest(w http.ResponseWriter, r *http.Request, fields map[string]string, item *route) (contract.RequestValues, *inputError) {
+	if item.spec.PublicRequest.Format != "raw" {
+		return readRequest(w, r, fields)
+	}
+	metadata := r.Clone(r.Context())
+	metadata.Body = nil
+	input, invalid := readRequest(w, metadata, fields)
+	if invalid != nil {
+		return input, invalid
+	}
+	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
+		if item.spec.PublicRequest.BodyRequired {
+			return input, &inputError{400, "INVALID_BODY", "Required raw body is missing", "body"}
+		}
+		return input, nil
+	}
+	if encoding := r.Header.Get("Content-Encoding"); encoding != "" && encoding != "identity" {
+		return input, &inputError{415, "UNSUPPORTED_MEDIA_TYPE", "Encoded request bodies are not supported", "body"}
+	}
+	if len(r.Header.Values("Content-Type")) != 1 {
+		return input, &inputError{415, "UNSUPPORTED_MEDIA_TYPE", "One Content-Type is required", "body"}
+	}
+	limit := item.spec.PublicRequest.Raw.MaxBytes
+	if item.governance.MaxStreamBytes > 0 {
+		limit = min(limit, item.governance.MaxStreamBytes)
+	}
+	if r.ContentLength > limit {
+		return input, &inputError{413, "PAYLOAD_TOO_LARGE", "Raw request body is too large", "body"}
+	}
+	if err := item.spec.PublicRequest.Raw.Accepts(r.Header.Get("Content-Type"), r.ContentLength); err != nil {
+		return input, &inputError{415, "UNSUPPORTED_MEDIA_TYPE", err.Error(), "body"}
+	}
+	input.Raw = &contract.RawPayload{Reader: r.Body, ContentType: r.Header.Get("Content-Type"), Length: r.ContentLength}
+	return input, nil
+}
+
+var errTransferAuthorizationLost = errors.New("transfer authorization unavailable")
+
+func transferCause(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errTransferAuthorizationLost)
 }

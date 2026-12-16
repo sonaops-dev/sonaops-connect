@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	BundleVersion  = "sonaops.io/v2"
+	BundleVersion  = "sonaops.io/v3"
 	BundleKind     = "ApiBundle"
 	MaxBundleBytes = 4 << 20
 	MaxBundleAPIs  = 200
@@ -23,6 +23,7 @@ func ResourceKey(key string) bool { return resourceKey.MatchString(key) }
 // APIDefinition contains portable route settings. Database IDs and live switches
 // belong to the target deployment.
 type APIDefinition struct {
+	TransferPolicy  *TransferPolicy   `json:"transfer_policy,omitempty"`
 	StreamPolicy    *StreamPolicy     `json:"stream_policy,omitempty"`
 	Governance      *GovernanceLimits `json:"governance,omitempty"`
 	CallPolicy      *CallPolicy       `json:"call_policy,omitempty"`
@@ -42,7 +43,7 @@ type APIDefinition struct {
 }
 
 func DefinitionOf(r Route) APIDefinition {
-	return APIDefinition{StreamPolicy: r.StreamPolicy, Governance: r.Governance, CallPolicy: r.CallPolicy,
+	return APIDefinition{TransferPolicy: r.TransferPolicy, StreamPolicy: r.StreamPolicy, Governance: r.Governance, CallPolicy: r.CallPolicy,
 		Name: r.Name, Description: r.Description, Method: r.Method, Path: r.Path,
 		UpstreamMethod: r.UpstreamMethod, UpstreamPath: r.UpstreamPath,
 		TimeoutMS: r.TimeoutMS, RatePerMinute: r.RatePerMinute,
@@ -52,7 +53,7 @@ func DefinitionOf(r Route) APIDefinition {
 }
 
 func (d APIDefinition) Route(groupID, upstreamID string) Route {
-	return Route{StreamPolicy: d.StreamPolicy, Governance: d.Governance, CallPolicy: d.CallPolicy,
+	return Route{TransferPolicy: d.TransferPolicy, StreamPolicy: d.StreamPolicy, Governance: d.Governance, CallPolicy: d.CallPolicy,
 		Name: d.Name, Description: d.Description, Method: d.Method, Path: d.Path,
 		GroupID: groupID, UpstreamID: upstreamID,
 		UpstreamMethod: d.UpstreamMethod, UpstreamPath: d.UpstreamPath,

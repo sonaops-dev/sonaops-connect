@@ -39,6 +39,8 @@ export async function request<T>(path: string, method = 'GET', data?: unknown): 
 }
 
 export function message(error: unknown) {
+  if (error instanceof Error && error.message.startsWith('raw.'))
+    return t(error.message as MessageKey)
   if (error instanceof APIError && error.code)
     return problemMessages.get(error.code) || error.message
   return error instanceof Error ? error.message : 'common.requestFailed'
@@ -130,8 +132,24 @@ export interface Parameter {
   default?: unknown
 }
 
+export interface RawBodySpec {
+  media_types: string[]
+  max_bytes: number
+  filename?: string
+}
+export interface TransferPolicy {
+  max_duration_ms: number
+  idle_timeout_ms: number
+  write_timeout_ms: number
+}
+export interface RawSample {
+  content_type: string
+  base64: string
+}
+
 export interface RequestSpec {
-  format: 'none' | 'json'
+  raw?: RawBodySpec
+  format: 'none' | 'json' | 'raw'
   path?: Record<string, Parameter>
   query?: Record<string, Parameter>
   headers?: Record<string, Parameter>
@@ -197,11 +215,13 @@ export interface APIIdentity {
 }
 
 export interface PublicAPI extends APIIdentity {
+  transfer_policy?: TransferPolicy
   stream_policy?: Pick<StreamPolicy, 'kind' | 'completion_event' | 'error_event' | 'resume'>
   public_request: RequestSpec
   public_response: {
     mode: 'single' | 'events'
-    format: 'json' | 'sse'
+    format: 'json' | 'sse' | 'raw'
+    raw?: RawBodySpec
     status: number
     schema?: Schema
     events?: Record<string, { schema: Schema }>
@@ -239,6 +259,7 @@ export interface TestEvidence {
 }
 
 export interface APIRoute extends APIIdentity {
+  transfer_policy?: TransferPolicy
   governance?: GovernanceLimits
   call_policy?: CallPolicy
   test_evidence?: TestEvidence | null
@@ -256,7 +277,8 @@ export interface APIRoute extends APIIdentity {
   bindings: { target: string; source: Source }[]
   public_response: {
     mode: 'single' | 'events'
-    format: 'json' | 'sse'
+    format: 'json' | 'sse' | 'raw'
+    raw?: RawBodySpec
     status: number
     schema?: Schema
     mapping?: Projection

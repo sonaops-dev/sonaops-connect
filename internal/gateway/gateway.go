@@ -174,7 +174,8 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	defer func() {
-		if recover() != nil {
+		failure := recover()
+		if failure != nil && failure != http.ErrAbortHandler {
 			slog.Error("gateway request failed unexpectedly", "request_id", record.requestID)
 			record.respond(w, 500, "INTERNAL_ERROR", "Internal server error", nil, nil)
 		}
@@ -185,6 +186,9 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		s.metrics.observe(record.status)
 		s.metrics.streams.observe(record, time.Now())
 		s.logger.record(record)
+		if failure == http.ErrAbortHandler {
+			panic(failure)
+		}
 	}()
 
 	fromPortal := s.portalHost != "" && strings.EqualFold(r.Host, s.portalHost)
@@ -210,6 +214,9 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	}
 	record.apiID = route.spec.ID
 	record.format = route.spec.PublicResponse.Format
+	if route.plan.IsTransfer() {
+		record.format = "raw"
+	}
 	if route.plan.IsStream() {
 		record.streamKind = route.plan.StreamPolicy().Kind
 		s.metrics.streams.start(record.streamKind)
@@ -302,11 +309,18 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	if route.plan.IsStream() {
 		mediaType = "text/event-stream"
 	}
-	if !acceptsResponse(r.Header.Get("Accept"), mediaType) {
+	accepted := acceptsResponse(r.Header.Get("Accept"), mediaType)
+	if route.plan.IsRawResponse() {
+		accepted = false
+		for _, media := range route.spec.PublicResponse.Raw.MediaTypes {
+			accepted = accepted || acceptsResponse(r.Header.Get("Accept"), media)
+		}
+	}
+	if !accepted {
 		record.respond(w, 406, "NOT_ACCEPTABLE", "Requested response media type is unavailable", nil, nil)
 		return
 	}
-	input, inputErr := readRequest(w, r, fields)
+	input, inputErr := readAPIRequest(w, r, fields, route)
 	if inputErr != nil {
 		respondInputError(w, &record, inputErr)
 		return
@@ -331,18 +345,18 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		respondInputError(w, &record, mappingError(err))
 		return
 	}
-	if route.plan.IsStream() {
-		if r.Header.Get("Last-Event-ID") != "" {
+	if route.plan.IsStream() || route.plan.IsTransfer() {
+		if route.plan.IsStream() && r.Header.Get("Last-Event-ID") != "" {
 			record.respond(w, 400, "RESUME_NOT_SUPPORTED", "This stream does not support resume", nil, nil)
 			return
 		}
 		lease, admitted, err := s.acquireStream(r.Context(), route, claims.Subject)
 		if err != nil {
-			record.respond(w, 503, "STREAM_QUOTA_UNAVAILABLE", "Stream quota unavailable", nil, nil)
+			record.respond(w, 503, "STREAM_QUOTA_UNAVAILABLE", "Continuous request quota unavailable", nil, nil)
 			return
 		}
 		if !admitted {
-			record.respond(w, 429, "STREAM_LIMIT_EXCEEDED", "Stream concurrency limit exceeded", nil, nil)
+			record.respond(w, 429, "STREAM_LIMIT_EXCEEDED", "Continuous request concurrency limit exceeded", nil, nil)
 			return
 		}
 		defer lease.release()
@@ -350,13 +364,12 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			respondInputError(w, &record, mappingError(err))
 			return
 		}
-
 		checks := make(chan struct{}, 1)
 		s.activeChecks.Store(record.requestID, checks)
 		defer s.activeChecks.Delete(record.requestID)
-		streamContext, cancelStream := context.WithDeadlineCause(r.Context(), claims.ExpiresAt.Time, errStreamTokenExpired)
-		defer cancelStream()
-		route.sendStream(w, r.WithContext(streamContext), &record, mapped, token, func(parent context.Context) error {
+		continuousContext, cancelContinuous := context.WithDeadlineCause(r.Context(), claims.ExpiresAt.Time, errStreamTokenExpired)
+		defer cancelContinuous()
+		check := func(parent context.Context) error {
 			if route.auth != nil {
 				if err := route.auth.check(parent); err != nil {
 					return err
@@ -391,7 +404,18 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 				return errors.New("governance restriction changed")
 			}
 			return nil
-		}, checks)
+		}
+		if route.plan.IsTransfer() {
+			transferRequest, finish := beginTransfer(w, r.WithContext(continuousContext), route, &mapped, check, checks)
+			defer finish()
+			if route.plan.IsStream() {
+				route.sendStream(w, transferRequest, &record, mapped, token, nil)
+			} else {
+				route.sendTransfer(w, transferRequest, &record, mapped, token)
+			}
+		} else {
+			route.sendStream(w, r.WithContext(continuousContext), &record, mapped, token, check, checks)
+		}
 		return
 	}
 	if err := s.prepareBackendAuth(r.Context(), route, token); err != nil {

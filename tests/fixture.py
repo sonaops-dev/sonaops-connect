@@ -13,6 +13,7 @@ from pathlib import Path
 from threading import Event, Lock
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
+from raw_fixture import raw_route
 
 
 def base64url(value):
@@ -34,9 +35,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def claims(self):
-        header, payload, signature = self.headers["Authorization"].removeprefix("Bearer ").split(".")
+        header, payload, signature = (
+            self.headers["Authorization"].removeprefix("Bearer ").split(".")
+        )
         metadata = json.loads(base64url(header))
-        if metadata["alg"] != "HS256" or metadata["typ"] not in {"sonaops-upstream+jwt", "sonaops-upstream-test+jwt"}:
+        if metadata["alg"] != "HS256" or metadata["typ"] not in {
+            "sonaops-upstream+jwt",
+            "sonaops-upstream-test+jwt",
+        }:
             raise ValueError("unexpected token type or algorithm")
         kid = metadata["kid"]
         if not re.fullmatch(r"[0-9a-f-]{36}", kid):
@@ -48,7 +54,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("unexpected signature")
         claims = json.loads(base64url(payload))
         audience = claims["aud"]
-        if (audience != credential["audience"] and audience != [credential["audience"]]) or claims["iss"] != "sonaops-gateway":
+        if (audience != credential["audience"] and audience != [credential["audience"]]) or claims[
+            "iss"
+        ] != "sonaops-gateway":
             raise ValueError("unexpected audience or issuer")
         if claims["exp"] <= time.time() or claims["request_id"] != self.headers["X-Request-ID"]:
             raise ValueError("expired identity or request mismatch")
@@ -74,12 +82,23 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
+
         def event(name, content):
-            self.wfile.write(("event: " + name + "\ndata: " + json.dumps({"content": content, "private": "must-not-leak"}) + "\n\n").encode())
+            self.wfile.write(
+                (
+                    "event: "
+                    + name
+                    + "\ndata: "
+                    + json.dumps({"content": content, "private": "must-not-leak"})
+                    + "\n\n"
+                ).encode()
+            )
             self.wfile.flush()
+
         def heartbeat():
             self.wfile.write(b": upstream-alive\n\n")
             self.wfile.flush()
+
         try:
             if mode == "finite":
                 event("token", "first")
@@ -123,9 +142,14 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
             namespace = claims["developer_id"] + "/" + claims["sub"]
             with sqlite3.connect("/tmp/sonaops-fixture-idempotency.db", timeout=10) as db:
-                db.execute("CREATE TABLE IF NOT EXISTS operations(namespace TEXT, key TEXT, digest TEXT, result TEXT, PRIMARY KEY(namespace,key))")
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS operations(namespace TEXT, key TEXT, digest TEXT, result TEXT, PRIMARY KEY(namespace,key))"
+                )
                 db.execute("BEGIN IMMEDIATE")
-                row = db.execute("SELECT digest,result FROM operations WHERE namespace=? AND key=?", (namespace, key)).fetchone()
+                row = db.execute(
+                    "SELECT digest,result FROM operations WHERE namespace=? AND key=?",
+                    (namespace, key),
+                ).fetchone()
                 if row:
                     if row[0] != digest:
                         self.send_json(409, {"private": "digest mismatch"})
@@ -133,7 +157,10 @@ class Handler(BaseHTTPRequestHandler):
                     result = json.loads(row[1])
                 else:
                     result = {"value": body["value"], "executions": 1}
-                    db.execute("INSERT INTO operations VALUES(?,?,?,?)", (namespace, key, digest, json.dumps(result)))
+                    db.execute(
+                        "INSERT INTO operations VALUES(?,?,?,?)",
+                        (namespace, key, digest, json.dumps(result)),
+                    )
                 db.commit()
             if row is None:
                 # Commit durable state, then lose the response on purpose.
@@ -149,18 +176,24 @@ class Handler(BaseHTTPRequestHandler):
             claims = self.claims()
             developer, application = claims["developer_id"], claims["sub"]
             with sqlite3.connect("/tmp/sonaops-fixture-tasks.db", timeout=10) as db:
-                db.execute("CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,developer TEXT,application TEXT,value INTEGER)")
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,developer TEXT,application TEXT,value INTEGER)"
+                )
                 if create:
                     body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
                     task = str(uuid4())
                     value = body["value"]
-                    db.execute("INSERT INTO tasks VALUES(?,?,?,?)", (task, developer, application, value))
+                    db.execute(
+                        "INSERT INTO tasks VALUES(?,?,?,?)", (task, developer, application, value)
+                    )
                     db.commit()
                     self.send_json(201, {"id": task, "value": value, "private": "task-internal"})
                     return
                 parts = path.path.split("/")
                 task = parts[3]
-                row = db.execute("SELECT developer,application,value FROM tasks WHERE id=?", (task,)).fetchone()
+                row = db.execute(
+                    "SELECT developer,application,value FROM tasks WHERE id=?", (task,)
+                ).fetchone()
             if row is None or row[0] != developer or row[1] != application:
                 self.send_json(403, {"private": "object ownership rejected"})
                 return
@@ -175,8 +208,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
-                for event, data in (("token", {"content": "own task", "cursor": task + ":1"}), ("finish", {"content": "complete"})):
-                    self.wfile.write(("event: " + event + "\ndata: " + json.dumps(data) + "\n\n").encode())
+                for event, data in (
+                    ("token", {"content": "own task", "cursor": task + ":1"}),
+                    ("finish", {"content": "complete"}),
+                ):
+                    self.wfile.write(
+                        ("event: " + event + "\ndata: " + json.dumps(data) + "\n\n").encode()
+                    )
                     self.wfile.flush()
             else:
                 self.send_json(200, {"id": task, "value": row[2], "private": "task-internal"})
@@ -185,6 +223,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path)
+        if raw_route(self, path):
+            return
         if path.path.startswith("/tenant/tasks/"):
             self.tenant_task(path)
             return
@@ -194,14 +234,22 @@ class Handler(BaseHTTPRequestHandler):
                 namespace = claims["developer_id"] + "/" + claims["sub"]
                 key = path.path.rsplit("/", 1)[1]
                 with sqlite3.connect("/tmp/sonaops-fixture-idempotency.db") as db:
-                    row = db.execute("SELECT result FROM operations WHERE namespace=? AND key=?", (namespace, key)).fetchone()
-                self.send_json(200, json.loads(row[0])) if row else self.send_json(404, {"private": "not found"})
+                    row = db.execute(
+                        "SELECT result FROM operations WHERE namespace=? AND key=?",
+                        (namespace, key),
+                    ).fetchone()
+                self.send_json(200, json.loads(row[0])) if row else self.send_json(
+                    404, {"private": "not found"}
+                )
             except (KeyError, OSError, TypeError, ValueError, sqlite3.Error):
                 self.send_json(403, {"private": "identity rejected"})
             return
         if path.path == "/sse-control/state":
             with stream_lock:
-                state = {key: {"active": value["active"], "mode": value["mode"]} for key, value in streams.items()}
+                state = {
+                    key: {"active": value["active"], "mode": value["mode"]}
+                    for key, value in streams.items()
+                }
             self.send_json(200, state)
             return
         if path.path.startswith("/sse/"):
@@ -220,6 +268,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path)
+        if raw_route(self, path):
+            return
         if path.path == "/tenant/tasks":
             self.tenant_task(path, create=True)
             return
@@ -241,10 +291,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(404, {"private": "not exposed"})
             return
         if match[1] == "business":
-            self.send_json(200, {"ok": False, "error": {"code": "business-conflict", "private": "raw upstream error"}})
+            self.send_json(
+                200,
+                {
+                    "ok": False,
+                    "error": {"code": "business-conflict", "private": "raw upstream error"},
+                },
+            )
             return
         if match[1] == "unrecognized":
-            self.send_json(200, {"ok": False, "error": {"code": "other", "private": "raw upstream error"}})
+            self.send_json(
+                200, {"ok": False, "error": {"code": "other", "private": "raw upstream error"}}
+            )
             return
         if match[1] == "conflict":
             self.send_json(409, {"private": "not exposed"})
@@ -265,7 +323,10 @@ class Handler(BaseHTTPRequestHandler):
             if "provider" in body:
                 assert body["provider"] == "internal-fixture-value"
                 assert self.headers["X-Api-Param-Context"] == result["application"]
-                assert self.headers["Authorization"] == "Bearer " + self.headers["X-Api-Param-Credential"]
+                assert (
+                    self.headers["Authorization"]
+                    == "Bearer " + self.headers["X-Api-Param-Credential"]
+                )
                 result["flag"] = body["flag"]
                 for key in ("comment", "tags"):
                     if key in body:

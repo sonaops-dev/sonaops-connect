@@ -51,7 +51,7 @@ func publicEvents(events map[string]EventSpec) map[string]PublicEvent {
 }
 func compileEvents(route Route) (*eventPlan, error) {
 	r := route.PublicResponse
-	if r.Mode == "single" && r.Format == "json" {
+	if r.Mode == "single" && (r.Format == "json" || r.Format == "raw") {
 		if len(r.Events) > 0 || route.StreamPolicy != nil {
 			return nil, errors.New("single JSON response cannot declare stream configuration")
 		}

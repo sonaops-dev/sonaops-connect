@@ -141,6 +141,13 @@ func operationCandidate(in importInput, item *openapi3.PathItem, op *openapi3.Op
 		body := op.RequestBody.Value
 		if schema, ok := importedSchema(jsonSchema(body.Content), true, 0, &candidate.Warnings); ok {
 			candidate.setBody(schema, body.Required)
+		} else if media := importedRawMedia(body.Content); len(media) > 0 {
+			spec := &contract.RawBodySpec{MediaTypes: media, MaxBytes: 16 << 20}
+			candidate.Route.PublicRequest.Format, candidate.Route.UpstreamRequest.Format = "raw", "raw"
+			candidate.Route.PublicRequest.Raw, candidate.Route.UpstreamRequest.Raw = spec, spec
+			candidate.Route.PublicRequest.BodyRequired, candidate.Route.UpstreamRequest.BodyRequired = body.Required, body.Required
+			candidate.Route.TransferPolicy = defaultTransferPolicy()
+			candidate.warn("Opaque request bytes require upstream form/file validation. Review the proposed media and 16 MiB body limit.")
 		} else {
 			candidate.warn("The request body needs a supported application/json schema.")
 		}
@@ -383,12 +390,24 @@ func importSuccessfulResponse(c *importCandidate, responses *openapi3.Responses)
 			if schema, ok := importedSchema(jsonSchema(success.Value.Content), false, 0, &c.Warnings); ok {
 				c.setResponse(schema)
 				mapped = true
+			} else if media := importedRawMedia(success.Value.Content); len(media) > 0 {
+				c.Route.PublicResponse.Format = "raw"
+				c.Route.PublicResponse.Raw = &contract.RawBodySpec{MediaTypes: media, MaxBytes: 16 << 20}
+				c.Route.TransferPolicy = defaultTransferPolicy()
+				c.warn("The whole opaque response body will be public. Review the upstream boundary and proposed 16 MiB body limit.")
+				mapped = true
 			}
 		}
 	}
 	if len(accepted) > 0 {
 		if mapped {
-			accepted = slices.DeleteFunc(accepted, func(code int) bool { return code == 204 || code == 205 })
+			accepted = slices.DeleteFunc(accepted, func(code int) bool {
+				return code == 204 || code == 205 || c.Route.PublicResponse.Raw != nil && code == 206
+			})
+		}
+		if len(accepted) == 0 {
+			c.warn("No complete-body success status was imported. Configure the upstream outcome explicitly.")
+			return
 		}
 		primary := accepted[0]
 		if primary != 204 && primary != 205 && primary != 206 {
@@ -539,4 +558,25 @@ func annotateCandidate(c *importCandidate) {
 	if err := validateDraft(c.Route); err != nil {
 		c.warn("Adjust this candidate before saving. " + err.Error())
 	}
+}
+
+func defaultTransferPolicy() *contract.TransferPolicy {
+	return &contract.TransferPolicy{MaxDurationMS: 300000, IdleTimeoutMS: 30000, WriteTimeoutMS: 15000}
+}
+
+func importedRawMedia(content openapi3.Content) []string {
+	media := []string{}
+	for _, kind := range slices.Sorted(maps.Keys(content)) {
+		if kind == "application/json" || strings.HasSuffix(kind, "+json") || kind == "text/event-stream" {
+			continue
+		}
+		spec := &contract.RawBodySpec{MediaTypes: []string{kind}, MaxBytes: 16 << 20}
+		if spec.Validate(false) == nil {
+			media = append(media, kind)
+		}
+		if len(media) == 16 {
+			break
+		}
+	}
+	return media
 }

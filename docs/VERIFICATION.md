@@ -76,3 +76,7 @@ uvx --from ruff==0.17.7 ruff format --check path/to/file.py
 ```
 
 M7 验收映射见 [交付说明](M7_IMPLEMENTATION.md)。本机日志保存在 .local 下，不包含在 Git 提交中。
+
+## M9 正文传输
+
+[正文传输说明](RAW_BODIES.md) 记录格式、边界和三个专项命令。私网指标专项使用 `SONAOPS_METRICS_ONLY=1 BROWSER=0 ./tests/acceptance.sh`。项目不部署外部监控组件。

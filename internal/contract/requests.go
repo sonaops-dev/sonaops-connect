@@ -13,6 +13,7 @@ import (
 const maxBindings = 128
 
 type RequestValues struct {
+	Raw     *RawPayload
 	Path    map[string]string
 	Query   url.Values
 	Headers http.Header
@@ -30,6 +31,7 @@ type Invocation struct {
 }
 
 type BuiltRequest struct {
+	Raw            *RawPayload
 	IdempotencyKey string
 	RequestDigest  string
 	Path           map[string]string
@@ -91,7 +93,17 @@ func businessHeader(name string) bool {
 }
 
 func checkRequest(spec RequestSpec, segments []string, public bool) error {
-	if spec.Format != "none" && spec.Format != "json" {
+	if spec.Format == "raw" {
+		if spec.Body != nil {
+			return errors.New("raw request cannot declare a JSON body")
+		}
+		if err := spec.Raw.Validate(true); err != nil {
+			return err
+		}
+	} else if spec.Raw != nil {
+		return errors.New("raw request configuration requires raw format")
+	}
+	if spec.Format != "none" && spec.Format != "json" && spec.Format != "raw" {
 		return errors.New("explicit request format none or json required")
 	}
 	if spec.Format == "none" && (spec.Body != nil || spec.BodyRequired) {
@@ -142,7 +154,7 @@ func checkRequest(spec RequestSpec, segments []string, public bool) error {
 		}
 	}
 	if spec.Body == nil {
-		if spec.BodyRequired {
+		if spec.BodyRequired && spec.Format != "raw" {
 			return errors.New("required request body must have a schema")
 		}
 		return nil
@@ -528,6 +540,22 @@ func (plan requestPlan) read(input RequestValues) (map[string]any, error) {
 			}
 		}
 	}
+	if plan.public.Format == "raw" {
+		if input.HasBody {
+			return nil, &ValidationError{"body", "raw request cannot contain a JSON value"}
+		}
+		if input.Raw == nil {
+			if plan.public.BodyRequired {
+				return nil, &ValidationError{"body", "required raw body is missing"}
+			}
+		} else if err := plan.public.Raw.Accepts(input.Raw.ContentType, input.Raw.Length); err != nil {
+			return nil, &ValidationError{"body", err.Error()}
+		}
+		return inputs, nil
+	}
+	if input.Raw != nil {
+		return nil, &ValidationError{"body", "raw body is not declared"}
+	}
 	if plan.public.Body == nil {
 		if input.HasBody {
 			return nil, &ValidationError{"body", "request body is not declared"}
@@ -646,7 +674,7 @@ func (plan *Plan) Build(input RequestValues, invocation Invocation) (BuiltReques
 }
 func (plan *Plan) BuildWithBudget(input RequestValues, invocation Invocation, evaluation *EvaluationBudget) (BuiltRequest, error) {
 	evaluation = evaluationBudget([]*EvaluationBudget{evaluation})
-	out := BuiltRequest{Path: map[string]string{}, Query: url.Values{}, Headers: http.Header{}}
+	out := BuiltRequest{Raw: input.Raw, Path: map[string]string{}, Query: url.Values{}, Headers: http.Header{}}
 	inputs, err := plan.request.read(input)
 	if err != nil {
 		return out, err

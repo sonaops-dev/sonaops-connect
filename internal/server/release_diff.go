@@ -17,6 +17,7 @@ import (
 )
 
 type routeChange struct {
+	Warnings      []string `json:"warnings,omitempty"`
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
 	Method        string   `json:"method"`
@@ -123,7 +124,7 @@ func diffRoutes(current, desired []contract.Route) (releaseComparison, error) {
 		remaining[route.ID] = route
 	}
 	for _, route := range desired {
-		summary := routeChange{ID: route.ID, Name: route.Name, Method: route.Method, Path: route.Path}
+		summary := routeChange{ID: route.ID, Name: route.Name, Method: route.Method, Path: route.Path, Warnings: rawExposureWarnings(route)}
 		previous, ok := remaining[route.ID]
 		if !ok {
 			summary.ExposedFields = newlyExposedFields(nil, route.PublicResponse.Schema)
@@ -217,4 +218,15 @@ func collectResponseFields(schema *contract.Schema, path string, names map[strin
 	default:
 		names[path] = struct{}{}
 	}
+}
+
+func rawExposureWarnings(route contract.Route) []string {
+	warnings := []string{}
+	if route.PublicRequest.Raw != nil {
+		warnings = append(warnings, "Raw request bytes bypass field filtering; verify upstream parsing and business validation.")
+	}
+	if route.PublicResponse.Raw != nil {
+		warnings = append(warnings, "Raw response bytes bypass the public field whitelist; approve the entire upstream response boundary.")
+	}
+	return warnings
 }
