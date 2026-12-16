@@ -110,13 +110,20 @@ export interface Conversion {
   values?: Record<string, unknown>
 }
 
+export interface Expression {
+  code: string
+  inputs: Record<string, { ref: string; schema: Schema }>
+}
+
 export interface Predicate {
-  path: string
-  equals: unknown
+  path?: string
+  equals?: unknown
+  expression?: Expression
 }
 
 export interface Source {
-  kind: 'public' | 'fixed' | 'context' | 'credential' | 'concat'
+  kind: 'public' | 'fixed' | 'context' | 'credential' | 'concat' | 'expression'
+  expression?: Expression
   ref?: string
   value?: unknown
   parts?: Source[]
@@ -124,6 +131,7 @@ export interface Source {
 }
 
 export interface Projection {
+  expression?: Expression
   from?: string
   properties?: Record<string, Projection>
   items?: Projection
@@ -148,14 +156,30 @@ export interface APIIdentity {
   description?: string
   group_id: string
   group?: string
+  upstream_id?: string
+  upstream?: string
   method: string
   path: string
 }
 
 export interface PublicAPI extends APIIdentity {
   public_request: RequestSpec
-  public_response: { status: number; schema?: Schema }
+  public_response: { mode: 'single' | 'events'; format: 'json' | 'sse'; status: number; schema?: Schema; events?: Record<string, {schema: Schema}> }
   error_responses: PublicError[]
+}
+
+export interface StreamPolicy {
+  kind: 'finite' | 'subscription'
+  completion_event?: string
+  error_event?: string
+  resume: 'none'
+  first_event_timeout_ms: number
+  idle_timeout_ms: number
+  heartbeat_interval_ms: number
+  max_duration_ms: number
+  max_event_bytes: number
+  max_events: number
+  max_bytes: number
 }
 
 export interface APIRoute extends APIIdentity {
@@ -170,7 +194,11 @@ export interface APIRoute extends APIIdentity {
   public_request: RequestSpec
   upstream_request: RequestSpec
   bindings: { target: string; source: Source }[]
-  public_response: { status: number; schema?: Schema; mapping?: Projection }
+  public_response: { mode: 'single' | 'events'; format: 'json' | 'sse'; status: number; schema?: Schema; mapping?: Projection; events?: Record<string, {from: string; schema: Schema; mapping: Projection}> }
+  stream_policy?: StreamPolicy
+  generation?: number
+  publication_status?: 'draft' | 'published' | 'unpublished_changes'
+  validation_error?: string
   outcome: { success_statuses: number[]; success?: Predicate; errors: ErrorRule[] }
   enabled?: boolean
   published?: boolean

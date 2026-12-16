@@ -1,4 +1,4 @@
-import type { RequestSpec, Schema } from '../../../shared/src/api'
+import type { APIRoute, RequestSpec, Schema } from '../../../shared/src/api'
 
 export function newKey<T>(records: Record<string, T>, base: string) {
   let i = 1
@@ -57,4 +57,32 @@ export function missingUpstreamTargets(spec: RequestSpec, assigned: Set<string>)
   }
   if (spec.body) walk(spec.body, 'body', Boolean(spec.body_required))
   return missing
+}
+
+
+// Infer only undeclared template parameters. Existing declarations and bindings always win.
+export function inferPathParameters(route: APIRoute) {
+  for (const [template, spec] of [[route.path,route.public_request],[route.upstream_path,route.upstream_request]] as const) {
+    for (const match of template.matchAll(/\{([-_A-Za-z0-9]+)\}/g)) {
+      spec.path ??= {}
+      spec.path[match[1]] ??= {schema:{type:'string'},required:true}
+    }
+  }
+}
+
+export function matchBindings(route: APIRoute) {
+  const schemaAt = (spec: RequestSpec, field: string): Schema | undefined => {
+    const [location,...parts] = field.split('.')
+    if (location !== 'body') return spec[location === 'header' ? 'headers' : location as 'path'|'query']?.[parts[0]]?.schema
+    let node = spec.body
+    for (const part of parts) node = node?.properties?.[part]
+    return node
+  }
+  const publicFields = new Set(requestPaths(route.public_request))
+  const existing = new Set(route.bindings.map(binding=>binding.target))
+  for (const target of requestPaths(route.upstream_request)) {
+    if (!publicFields.has(target) || existing.has(target)) continue
+    if (JSON.stringify(schemaAt(route.public_request,target)) !== JSON.stringify(schemaAt(route.upstream_request,target))) continue
+    route.bindings.push({target,source:{kind:'public',ref:target}})
+  }
 }

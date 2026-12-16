@@ -2,6 +2,7 @@
 import { t } from '../../../shared/src/locale'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Badge, Button, Doption, Dropdown, Input, Select, Table, Tag } from '@arco-design/web-vue'
+import Modal from '../../../shared/src/Modal.vue'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import PageView from '../../../shared/src/PageView.vue'
@@ -38,12 +39,30 @@ const { search, matches } = useSearch()
 const method = ref('')
 const group = ref('')
 const publication = ref('')
+const selected = ref<string[]>([])
+const plan = ref<{id:string;revision:string;active_version:number;added:unknown[];changed:unknown[];removed:unknown[];validation_error?:string;expires_at:string}>()
+const releaseNote = ref('')
+function preview(ids: string[]) {
+  return run(async () => {plan.value = await admin.send('publish/plan','POST',{api_ids:ids});releaseNote.value = ''})
+}
+function publish() {
+  if (!plan.value || plan.value.validation_error) return
+  return run(async () => {
+    await admin.send('api-change-sets/' + plan.value!.id + '/publish','POST',{revision:plan.value!.revision,note:releaseNote.value})
+    plan.value = undefined;selected.value = [];await refresh()
+  })
+}
+function copy(row: APIRoute) {
+  open(row); routeID.value = ''; if (!route.value) return
+  delete route.value.key; delete route.value.revision; delete route.value.generation
+  route.value.name += ' (copy)'; initialRoute.value = ''
+}
 const currentPage = ref(1)
 const entries = computed(() => data.value.apis.filter((row) =>
   matches([row.name, row.path, row.group, row.method]) &&
   (!method.value || row.method === method.value) &&
   (!group.value || row.group_id === group.value) &&
-  (!publication.value || (publication.value === 'published') === !!row.published),
+  (!publication.value || row.publication_status === publication.value),
 ))
 watch([search, method, group, publication], () => { currentPage.value = 1 })
 const columns = computed(() => [
@@ -97,7 +116,7 @@ function newRoute(): APIRoute {
     method: 'GET', path: '/api/', upstream_method: 'GET', upstream_path: '/',
     timeout_ms: 0, rate_per_minute: 0,
     public_request: {}, upstream_request: {}, bindings: [],
-    public_response: { status: 200 }, outcome: { success_statuses: [200], errors: [] },
+    public_response: { mode:'single',format:'json',status:200 }, outcome: { success_statuses: [200], errors: [] },
   }
 }
 
@@ -114,7 +133,7 @@ function open(row?: APIRoute) {
     initialRoute.value = JSON.stringify(route.value)
     return
   }
-  const { id: _id, enabled: _enabled, published: _published, group: _group, group_key: _groupKey, ...spec } = row
+  const { id: _id, enabled: _enabled, published: _published, publication_status: _status, validation_error: _validation, group: _group, group_key: _groupKey, ...spec } = row
   route.value = {
     ...newRoute(),
     ...JSON.parse(JSON.stringify(spec)),
@@ -136,12 +155,12 @@ function review(candidate: APIRoute, notices: string[]) {
   const response = imported.public_response
   if (response?.schema && response.mapping) {
     importedResponse.value = { schema: response.schema, mapping: response.mapping }
-    imported.public_response = { status: response.status }
+    imported.public_response = {mode:'single',format:'json', status: response.status }
   }
   initialRoute.value = JSON.stringify(route.value)
 }
 
-function save() {
+function save(stay = false) {
   if (!route.value) return
   if (!route.value.group_id || !route.value.upstream_id) {
     actionError.value = t('apIs.selectAnApiGroupAndUpstreamBeforeSaving')
@@ -151,8 +170,9 @@ function save() {
   }
   return run(async () => {
     const id = routeID.value
-    await admin.send(id ? 'apis/' + id : 'apis', id ? 'PUT' : 'POST', route.value)
-    route.value = undefined
+    const saved = await admin.send<APIRoute>(id ? 'apis/' + id : 'apis', id ? 'PUT' : 'POST', route.value)
+    if (stay) { open(saved); activeSection.value = 'api-test' }
+    else route.value = undefined
     await refresh()
   }, t('apIs.apiDraftSaved'))
 }
@@ -165,7 +185,7 @@ function save() {
       <h2>{{ t('apIs.reviewImportedFields') }}</h2>
       <ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
     </section>
-    <form class="dialog-form" @submit.prevent="save" @invalid.capture="focusInvalid">
+    <form class="dialog-form" novalidate @submit.prevent="save(false)" @invalid.capture="focusInvalid">
       <section class="panel padded">
         <label>{{ t('apIs.stableApiKey') }}<Input v-model="route.key" :readonly="Boolean(routeID)" :max-length="80" placeholder="orders.get-detail" /></label>
       </section>
@@ -177,7 +197,13 @@ function save() {
         :upstreams="data.upstreams"
         :imported-response="importedResponse"
         :imported-request="importedRequest"
-      />
+      >
+        <template #test>
+          <p>{{ t('workspace.saveBeforeTest') }}</p>
+          <Button :loading="saving" @click="save(true)">{{ t('workspace.saveAndTest') }}</Button>
+          <TestWorkbench v-if="routeID && !dirty" :route="{...route,id:routeID}" embedded />
+        </template>
+      </RouteForm>
       <div class="editor-actions">
         <p v-if="actionError" class="error-notice" role="alert">{{ actionError }}</p>
         <Button :disabled="saving" @click="closeEditor">{{ t('common.cancel') }}</Button>
@@ -199,6 +225,7 @@ function save() {
 
   <PageView v-else-if="!route" :title="heading.title" :description="heading.description" :busy="busy" :error="error" :reload="refresh">
     <template #actions>
+      <Button v-if="selected.length" @click="preview(selected)">{{ t('workspace.publishSelected') }} ({{ selected.length }})</Button>
       <Button @click="importOpen = true">{{ t('apIs.importApi') }}</Button>
       <Button type="primary" @click="open()"><template #icon><IconPlus /></template>{{ t('apIs.newApi') }}</Button>
     </template>
@@ -207,16 +234,16 @@ function save() {
         <Input v-model="search" allow-clear :placeholder="t('common.filterList')" :input-attrs="{ 'aria-label': t('common.filterList') }" style="max-width: 280px" />
         <Select v-model="method" allow-clear :placeholder="t('apIs.allMethods')" :aria-label="t('apIs.filterByMethod')" :options="['GET', 'POST', 'PUT', 'PATCH', 'DELETE']" style="width: 150px" />
         <Select v-model="group" allow-clear :placeholder="t('apIs.allGroups')" :aria-label="t('apIs.filterByGroup')" :options="data.groups.map(row => ({ label: row.name, value: row.id }))" style="width: 170px" />
-        <Select v-model="publication" allow-clear :placeholder="t('apIs.allReleases')" :aria-label="t('apIs.filterByRelease')" :options="[{label: t('upstreamChanges.published'), value: 'published'}, {label: t('upstreamRelease.draft'), value: 'draft'}]" style="width: 160px" />
+        <Select v-model="publication" allow-clear :placeholder="t('apIs.allReleases')" :aria-label="t('apIs.filterByRelease')" :options="[{label: t('upstreamChanges.published'), value: 'published'}, {label: t('upstreamRelease.draft'), value: 'draft'}, {label:t('workspace.unpublished'),value:'unpublished_changes'}]" style="width: 160px" />
       </div>
       <div class="table-wrap">
-        <Table v-if="entries.length" :data="entries" :columns="columns" row-key="id" :bordered="false" column-resizable :scroll="{ x: 1070 }" :pagination="{ current: currentPage, pageSize: 10, showTotal: true }" @page-change="currentPage = $event">
+        <Table v-if="entries.length" v-model:selected-keys="selected" :row-selection="{type:'checkbox',showCheckedAll:true,onlyCurrent:false}" :data="entries" :columns="columns" row-key="id" :bordered="false" column-resizable :scroll="{ x: 1070 }" :pagination="{ current: currentPage, pageSize: 10, showTotal: true }" @page-change="currentPage = $event">
           <template #route="{ record: row }">
               <strong>{{ row.name }}</strong>
               <small class="path"><Tag :color="row.method === 'GET' ? 'green' : row.method === 'POST' ? 'arcoblue' : 'orange'" size="small">{{ row.method }}</Tag><code>{{ row.path }}</code></small>
           </template>
           <template #group="{ record: row }">{{ row.group || '—' }}</template>
-          <template #release="{ record: row }"><Tag :color="row.published ? 'arcoblue' : 'orange'">{{ row.published ? t('upstreamChanges.published') : t('upstreamRelease.draft') }}</Tag></template>
+          <template #release="{ record: row }"><Tag :color="row.published ? 'arcoblue' : 'orange'">{{ row.publication_status === 'unpublished_changes' ? t('workspace.unpublished') : row.published ? t('upstreamChanges.published') : t('upstreamRelease.draft') }}</Tag></template>
           <template #availability="{ record: row }"><Badge :status="row.enabled ? 'success' : 'normal'" :text="row.enabled ? t('common.enabled') : t('common.disabled')" /></template>
           <template #rate="{ record: row }">{{ row.rate_per_minute ? row.rate_per_minute + ' / min' : t('upstreamChanges.platformDefault') }}</template>
           <template #actions="{ record: row }"><div class="table-actions">
@@ -224,7 +251,7 @@ function save() {
               <Button type="text" @click="testing = row">{{ t('apIs.testApi') }}</Button>
               <Dropdown trigger="click" position="br">
                 <Button type="text" :aria-label="t('apIs.moreActionsFor', { name: row.name })">{{ t('apIs.more') }}</Button>
-                <template #content><Doption><Button type="text" @click="toggle(row.id, row.name, !!row.enabled)">{{ row.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button></Doption></template>
+                <template #content><Doption @click="copy(row)">{{ t('workspace.copy') }}</Doption><Doption @click="preview([row.id])">{{ t('workspace.publish') }}</Doption><Doption><Button type="text" @click="toggle(row.id, row.name, !!row.enabled)">{{ row.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button></Doption></template>
               </Dropdown>
             </div></template>
         </Table>
@@ -236,6 +263,12 @@ function save() {
       </div>
     </section>
     <template #dialogs>
+      <Modal v-if="plan" :title="t('workspace.publish')" :submit="plan.validation_error ? undefined : t('workspace.publish')" :busy="saving" :error="plan.validation_error || actionError" @close="plan = undefined" @submit="publish">
+        <p>{{ t('workspace.selectedOnly') }}</p>
+        <p>{{ t('workspace.baseRelease') }} {{ plan.active_version }}</p>
+        <pre class="code-block">{{ JSON.stringify({added:plan.added,changed:plan.changed,removed:plan.removed},null,2) }}</pre>
+        <label>{{ t('workspace.releaseNote') }}<Input v-model="releaseNote" /></label>
+      </Modal>
       <EnableDialog v-if="pendingStatus" entity="apis" :item="pendingStatus" @close="pendingStatus = undefined" @saved="statusSaved" />
     </template>
   </PageView>

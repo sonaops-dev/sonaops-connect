@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { t } from '../../../shared/src/locale'
 import { Button, Input, Select } from '@arco-design/web-vue'
 import type { Source } from '../../../shared/src/api'
+import ExpressionEditor from './ExpressionEditor.vue'
 import ConversionEditor from './ConversionEditor.vue'
 import JSONValue from './JSONValue.vue'
 
@@ -13,15 +14,18 @@ const kinds = computed<{ id: Source['kind']; label: string }[]>(() => [
   { id: 'context', label: t('sourceEditor.requestContext') },
   { id: 'credential', label: t('sourceEditor.upstreamIdentity') },
   { id: 'concat', label: t('sourceEditor.concatenate') },
+  { id: 'expression', label: 'CEL' },
 ])
 const context = ['application_id', 'developer_id', 'api_id', 'request_id', 'client_ip']
 
 function switchKind(kind: Source['kind']) {
+  delete props.source.expression
   delete props.source.ref
   delete props.source.value
   delete props.source.parts
   delete props.source.conversion
   props.source.kind = kind
+  if (kind === 'expression') props.source.expression = {code:'',inputs:{}}
   if (kind === 'fixed') props.source.value = ''
   if (kind === 'context') props.source.ref = context[0]
   if (kind === 'credential') props.source.ref = 'upstream_identity'
@@ -37,6 +41,7 @@ function switchKind(kind: Source['kind']) {
       <JSONValue v-if="source.kind === 'fixed'" v-model="source.value" :label="t('sourceEditor.fixedValueJson')" :fallback="null" />
       <div v-if="source.kind === 'context'" style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('sourceEditor.contextValue') }}</span><Select v-model="source.ref" :aria-label="t('sourceEditor.contextValue')" :placeholder="t('sourceEditor.selectAContextValue')" :options="context" /></div>
       <p v-if="source.kind === 'credential'" class="muted">{{ t('sourceEditor.bindTheUpstreamIdentityToAnAllowedUpstream') }}</p>
+      <ExpressionEditor v-if="source.kind === 'expression' && source.expression" v-model="source.expression" />
       <ConversionEditor v-if="source.kind !== 'credential'" v-model="source.conversion" :label="t('sourceEditor.sourceConversion')" />
     </div>
     <div v-if="source.kind === 'concat' && source.parts" class="source-editor">

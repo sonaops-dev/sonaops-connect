@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { t } from '../../shared/src/locale'
 import { Alert, Button, Card, Checkbox, Form, FormItem, Input, InputPassword, Select, TabPane, Table, Tabs, Tag, Textarea } from '@arco-design/web-vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { readEvents } from '../../shared/src/sse'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import { message } from '../../shared/src/api'
 import type { PublicAPI } from '../../shared/src/api'
@@ -16,6 +17,12 @@ const sendHeaders = ref<Record<string, boolean>>({})
 const body = ref('')
 const token = ref('')
 const busy = ref(false)
+let controller: AbortController | undefined
+const events = ref<{ event: string; data: string; id: string; ms: number }[]>([])
+const firstEvent = ref<number>()
+const stopped = ref(false)
+function stop() { stopped.value = true; controller?.abort() }
+onBeforeUnmount(stop)
 const error = ref('')
 const result = ref<{ status: number; requestID: string; ms: number; payload: string; headers: { name: string; value: string }[] }>()
 const supportedHeaders = computed(() => Object.entries(route.value?.public_request.headers ?? {}).filter(([name]) => /^X-Api-Param-/i.test(name)))
@@ -24,6 +31,8 @@ const placeholders = computed(() =>
   Array.from(route.value?.path.matchAll(/\{([-_A-Za-z0-9]+)\}/g) ?? [], (entry) => entry[1]),
 )
 watch(apiID, () => {
+  stop()
+  events.value = []
   parameters.value = {}
   query.value = ''
   headerValues.value = {}
@@ -43,6 +52,9 @@ async function run() {
   if (!active || busy.value) return
   error.value = ''
   result.value = undefined
+  events.value = []
+  firstEvent.value = undefined
+  stopped.value = false
   if (!token.value.trim()) { error.value = t('debugPanel.enterABearerToken'); return }
   if (active.public_request.body_required && !body.value.trim()) { error.value = t('debugPanel.enterAJsonBody'); return }
   busy.value = true
@@ -59,7 +71,8 @@ async function run() {
     if (url.origin !== location.origin || !url.pathname.startsWith('/api/'))
       throw new Error(t('debugPanel.invalidApiPath'))
     url.search = new URLSearchParams(query.value.trim()).toString()
-    const headers = new Headers({ Accept: 'application/json', Authorization: 'Bearer ' + token.value.trim() })
+    const streaming = active.public_response.mode === 'events'
+    const headers = new Headers({ Accept: streaming ? 'text/event-stream' : 'application/json', Authorization: 'Bearer ' + token.value.trim() })
     for (const [name, parameter] of Object.entries(active.public_request.headers ?? {})) {
       if (!/^X-Api-Param-/i.test(name)) continue
       if (parameter.required || sendHeaders.value[name]) headers.set(name, headerValues.value[name] ?? '')
@@ -75,6 +88,7 @@ async function run() {
       headers.set('Content-Type', 'application/json')
     }
     const start = performance.now()
+    controller = new AbortController()
     const response = await fetch(url, {
       method: active.method,
       body: data,
@@ -82,8 +96,21 @@ async function run() {
       credentials: 'same-origin',
       redirect: 'error',
       cache: 'no-store',
-      signal: AbortSignal.timeout(15_000),
+      signal: streaming ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
     })
+    if (streaming && response.ok) {
+      if (response.headers.get('Content-Type')?.split(';')[0].trim() !== 'text/event-stream' || !response.body)
+        throw new Error(t('stream.invalidResponse'))
+      result.value = {status: response.status, requestID: response.headers.get('X-Request-ID') ?? '', ms: 0, payload: '', headers: [...response.headers.entries()].map(([name,value])=>({name,value}))}
+      await readEvents(response.body, event => {
+        const ms = Math.round(performance.now() - start)
+        firstEvent.value ??= ms
+        events.value.push({...event,ms})
+        if (events.value.length > 200) events.value.shift()
+        if (result.value) result.value.ms = ms
+      }, controller.signal)
+      return
+    }
     const payload = await response.text()
     let formatted = payload
     let requestID = response.headers.get('X-Request-Id') ?? ''
@@ -102,7 +129,7 @@ async function run() {
       ms: Math.round(performance.now() - start),
     }
   } catch (err) {
-    error.value = message(err)
+    if (!stopped.value) error.value = message(err)
   } finally {
     busy.value = false
   }
@@ -146,7 +173,7 @@ async function run() {
             <Button :disabled="!token" @click="token = ''">{{ t('debugPanel.clearToken') }}</Button>
           </TabPane>
         </Tabs>
-        <div class="action-row"><Button type="primary" html-type="submit" :loading="busy" :disabled="!route">{{ t('debugPanel.sendRequest') }}</Button></div>
+        <div class="action-row"><Button type="primary" html-type="submit" :loading="busy" :disabled="!route">{{ t('debugPanel.sendRequest') }}</Button><Button v-if="busy" @click="stop">{{ t('stream.stop') }}</Button></div>
       </Form>
       <div class="debug-response" aria-live="polite">
         <h2>{{ t('debugPanel.response') }}</h2>
@@ -154,7 +181,12 @@ async function run() {
         <template v-else-if="result">
           <div class="action-row"><Tag :color="result.status < 400 ? 'green' : 'red'">HTTP {{ result.status }}</Tag><span class="muted">{{ result.ms }} ms</span></div>
           <p v-if="result.requestID">{{ t('audit.requestId') }} <code>{{ result.requestID }}</code></p>
-          <Tabs default-active-key="body">
+          <template v-if="route?.public_response.mode === 'events'">
+            <p>{{ busy ? t('stream.connected') : stopped ? t('stream.stopped') : t('stream.ended') }} · {{ t('stream.firstEvent') }} {{ firstEvent === undefined ? '—' : firstEvent + ' ms' }}</p>
+            <small>{{ t('stream.displayLimit') }}</small>
+            <pre class="code-block">{{ events.map(e => e.ms + ' ms  ' + e.event + (e.id ? ' [' + e.id + ']' : '') + '\n' + e.data).join('\n\n') }}</pre>
+          </template>
+          <Tabs v-else default-active-key="body">
             <TabPane key="body" :title="t('debugPanel.responseBody')"><pre class="code-block">{{ result.payload || t('debugPanel.emptyResponseBody') }}</pre></TabPane>
             <TabPane key="headers" :title="t('debugPanel.responseHeaders')">
               <Table v-if="result.headers.length" :data="result.headers" :columns="[{ title: t('requestEditor.header'), dataIndex: 'name' }, { title: t('projectionEditor.value'), dataIndex: 'value' }]" row-key="name" :bordered="false" :pagination="false" size="small" />

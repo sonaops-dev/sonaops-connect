@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { Button, Checkbox, Select, Textarea } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
+import { readEvents } from '../../../shared/src/sse'
 import { admin } from '../consoleAPI'
 
-const props = defineProps<{ route: APIRoute }>()
+const props = defineProps<{ route: APIRoute; embedded?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const mode = ref<'simulate' | 'live'>('simulate')
 const input = ref('{}')
@@ -25,6 +26,10 @@ const result = ref<{
   validation?: { code: string; message: string; field?: string }
 }>()
 const selected = ref('public-response')
+const events = ref<{event:string;data:string;id:string;ms:number}[]>([])
+const firstEvent = ref<number>()
+let controller: AbortController | undefined
+onBeforeUnmount(()=>controller?.abort())
 const { busy, error, run } = useAction()
 const tabs = computed(() => [
   { id: 'public-input', label: t('testWorkbench.publicInput'), value: submitted.value },
@@ -60,6 +65,26 @@ function test() {
       : { upstream_status: fixtureStatus.value, upstream_body: fixture.value.trim() ? parse(fixture.value, t('testWorkbench.upstreamFixture')) : undefined }
     submitted.value = publicInput
     if (mode.value === 'simulate') simulatedResponse.value = { status: fixtureStatus.value, body: test.upstream_body }
+    if (mode.value === 'live' && props.route.public_response.mode === 'events') {
+      controller = new AbortController()
+      events.value = []; firstEvent.value = undefined
+      const start = performance.now()
+      const response = await fetch('/manage/admin/apis/' + props.route.id + '/test/stream', {
+        method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',
+        headers:{Accept:'text/event-stream','Content-Type':'application/json'},
+        body:JSON.stringify({...publicInput,...test,mode:'live'}),signal:controller.signal,
+      })
+      if (!response.ok) {const error = await response.json();throw new Error(error.message || 'Request failed')}
+      if (!response.body || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) throw new Error(t('stream.invalidResponse'))
+      result.value = {mode:'live',request_id:response.headers.get('X-Request-ID') ?? ''}
+      await readEvents(response.body,event => {
+        const ms = Math.round(performance.now()-start)
+        firstEvent.value ??= ms
+        events.value.push({...event,ms});if(events.value.length>200)events.value.shift()
+      },controller.signal)
+      liveConfirmation.value = false
+      return
+    }
     result.value = await admin.send('apis/' + props.route.id + '/test', 'POST', { ...publicInput, ...test, mode: mode.value })
     liveConfirmation.value = false
   })
@@ -68,9 +93,9 @@ function test() {
 
 <template>
   <PageView :title="t('testWorkbench.testRoute', { name: route.name })" :description="route.method + ' ' + route.path">
-    <template #actions><Button @click="emit('close')">{{ t('importCandidates.backToApis') }}</Button></template>
+    <template v-if="!embedded" #actions><Button @click="emit('close')">{{ t('importCandidates.backToApis') }}</Button></template>
     <section class="panel padded">
-      <form class="dialog-form" @submit.prevent="test">
+      <component :is="embedded ? 'div' : 'form'" class="dialog-form" @submit.prevent="test">
         <div class="form-grid">
           <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('testWorkbench.testMode') }}</span><Select v-model="mode" :aria-label="t('testWorkbench.testMode')" :options="[{label: t('testWorkbench.simulateWithAJsonFixture'), value: 'simulate'}, {label: t('testWorkbench.invokeTheRegisteredUpstream'), value: 'live'}]" /></div>
           <label v-if="mode === 'simulate'">{{ t('testWorkbench.upstreamFixtureStatus') }}<input v-model.number="fixtureStatus" type="number" min="200" max="599" required /></label>
@@ -86,8 +111,8 @@ function test() {
         </label>
         <Checkbox v-else v-model="liveConfirmation">{{ t('testWorkbench.confirmLiveRequest', { method: route.upstream_method }) }}</Checkbox>
         <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
-        <div><Button type="primary" html-type="submit" :loading="busy" :disabled="mode === 'live' && !liveConfirmation">{{ mode === 'live' ? t('testWorkbench.sendLiveRequest') : t('testWorkbench.runSimulation') }}</Button></div>
-      </form>
+        <div><Button type="primary" :html-type="embedded ? 'button' : 'submit'" :loading="busy" @click="embedded && test()" :disabled="mode === 'live' && !liveConfirmation">{{ mode === 'live' ? t('testWorkbench.sendLiveRequest') : t('testWorkbench.runSimulation') }}</Button><Button v-if="busy" @click="controller?.abort()">{{ t('stream.stop') }}</Button></div>
+      </component>
     </section>
     <section v-if="result" class="panel padded">
       <div class="action-row"><h2>{{ t('testWorkbench.testResult') }}</h2><code>{{ result.request_id }}</code></div>
@@ -95,6 +120,11 @@ function test() {
         {{ result.validation.code }} · {{ result.validation.message }}
         <code v-if="result.validation.field">{{ result.validation.field }}</code>
       </p>
+      <template v-if="route.public_response.mode === 'events' && mode === 'live'">
+        <p>{{ t('stream.firstEvent') }} {{ firstEvent === undefined ? '—' : firstEvent + ' ms' }}</p>
+        <small>{{ t('stream.displayLimit') }}</small>
+        <pre class="code-block">{{ events.map(e => e.ms + ' ms ' + e.event + '\n' + e.data).join('\n\n') }}</pre>
+      </template>
       <div class="action-row result-views" role="group" :aria-label="t('testWorkbench.testResultViews')">
         <Button v-for="tab in tabs" :key="tab.id" :aria-pressed="selected === tab.id" :type="selected === tab.id ? 'primary' : 'outline'" @click="selected = tab.id">
           {{ tab.label }}

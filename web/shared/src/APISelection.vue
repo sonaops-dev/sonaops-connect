@@ -1,18 +1,26 @@
 <script setup lang="ts">
 import { t } from './locale'
 import { computed, ref } from 'vue'
-import { Checkbox, CheckboxGroup, Input } from '@arco-design/web-vue'
+import { Checkbox, CheckboxGroup, Input, Select, Button } from '@arco-design/web-vue'
 import type { APIIdentity } from './api'
 
 const props = defineProps<{ apis: APIIdentity[]; legend: string; empty: string }>()
 const selection = defineModel<string[]>({ required: true })
 const filter = ref('')
+const group = ref('')
+const upstream = ref('')
+const groups = computed(() => [...new Map(props.apis.filter(a => a.group_id).map(a => [a.group_id,{value:a.group_id,label:a.group || a.group_id}])).values()])
+const upstreams = computed(() => [...new Map(props.apis.filter(a => a.upstream_id).map(a => [a.upstream_id!,{value:a.upstream_id!,label:a.upstream || a.upstream_id!}])).values()])
+function selectVisible(include: boolean) {
+  const ids = new Set(options.value.map(a => a.id))
+  selection.value = include ? [...new Set([...selection.value,...ids])] : selection.value.filter(id=>!ids.has(id))
+}
 const options = computed(() => {
   const search = filter.value.toLowerCase().trim()
   const available = props.apis.flatMap((api) =>
-    api.id ? [{ id: api.id, name: api.name, path: api.method + ' ' + api.path }] : [],
+    api.id && (!group.value || api.group_id === group.value) && (!upstream.value || api.upstream_id === upstream.value) ? [{ id: api.id, name: api.name, path: api.method + ' ' + api.path }] : [],
   )
-  const listed = new Set(available.map((api) => api.id))
+  const listed = new Set(props.apis.map(api => api.id))
   const retained = selection.value.filter((id) => !listed.has(id)).map((id) => ({ id, name: t('apiSelection.unavailableApi'), path: id }))
   return [...available, ...retained].filter((api) => (api.name + ' ' + api.path).toLowerCase().includes(search))
 })
@@ -22,6 +30,15 @@ const options = computed(() => {
   <fieldset class="api-selection">
     <legend>{{ legend }}</legend>
     <label v-if="apis.length > 5">{{ t('apiSelection.filterApis') }}<Input v-model="filter" :placeholder="t('apiSelection.searchByApiNameOrPath')" allow-clear /></label>
+    <div class="form-grid">
+      <Select v-if="groups.length" v-model="group" allow-clear :placeholder="t('selection.group')" :options="groups" :aria-label="t('selection.group')" />
+      <Select v-if="upstreams.length" v-model="upstream" allow-clear :placeholder="t('selection.upstream')" :options="upstreams" :aria-label="t('selection.upstream')" />
+    </div>
+    <div class="action-row">
+      <Button size="small" @click="selectVisible(true)">{{ t('selection.addVisible') }}</Button>
+      <Button size="small" @click="selectVisible(false)">{{ t('selection.removeVisible') }}</Button>
+      <span>{{ t('selection.count') }} {{ selection.length }}</span>
+    </div>
     <CheckboxGroup v-if="options.length" v-model="selection" class="api-options">
       <Checkbox v-for="api in options" :key="api.id" :value="api.id" :aria-label="api.name" class="api-option">
         <span>{{ api.name }} <small>{{ api.path }}</small></span>

@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import { Button, Input, Select } from '@arco-design/web-vue'
 import type { Projection } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
+import ExpressionEditor from './ExpressionEditor.vue'
 import ConversionEditor from './ConversionEditor.vue'
 import PredicateEditor from './PredicateEditor.vue'
 
@@ -17,6 +18,7 @@ function mappingKey(projection: Projection) {
 const shape = computed({
   get: () => props.projection.properties ? 'object' : props.projection.items ? 'array' : 'value',
   set: (next: string) => {
+    delete props.projection.expression
     delete props.projection.properties
     delete props.projection.items
     if (next === 'object') props.projection.properties = {}
@@ -43,9 +45,11 @@ function change(name: string, event: Event) {
     <legend>{{ label }}</legend>
     <div class="form-grid">
       <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('projectionEditor.outputKind') }}</span><Select v-model="shape" :aria-label="t('projectionEditor.fieldOutputKind', { field: label })" :options="[{label: t('projectionEditor.value'), value: 'value'}, {label: t('projectionEditor.object'), value: 'object'}, {label: t('projectionEditor.array'), value: 'array'}]" /></div>
-      <label>{{ t('projectionEditor.upstreamSourcePath') }}<Input v-model.trim="projection.from" :input-attrs="{ 'aria-label': t('projectionEditor.fieldSourcePath', { field: label }) }" placeholder="$" /></label>
+      <label v-if="!projection.expression">{{ t('projectionEditor.upstreamSourcePath') }}<Input v-model.trim="projection.from" :input-attrs="{ 'aria-label': t('projectionEditor.fieldSourcePath', { field: label }) }" placeholder="$" /></label>
       <ConversionEditor v-if="shape === 'value'" v-model="projection.conversion" :label="t('projectionEditor.responseConversion')" />
     </div>
+    <label v-if="shape === 'value'"><input type="checkbox" :checked="!!projection.expression" @change="projection.expression = ($event.target as HTMLInputElement).checked ? {code:'',inputs:{}} : undefined; delete projection.from; delete projection.conversion" /> CEL</label>
+    <ExpressionEditor v-if="projection.expression" v-model="projection.expression" />
     <PredicateEditor v-model="projection.when" :label="t('projectionEditor.conditionalField')" />
     <template v-if="shape === 'object' && projection.properties">
       <section v-for="(child, name) in projection.properties" :key="mappingKey(child)" class="projection">
