@@ -22,27 +22,29 @@ import (
 )
 
 type Service struct {
-	backendAuth  backendAuthState
-	activeChecks sync.Map
-	pendingSince time.Time
-	resources    *platform.Resources
-	queries      *store.Queries
-	egress       egressPolicy
-	controlToken string
-	controlCIDR  netip.Prefix
-	portalHost   string
-	publicHost   string
-	portalCookie string
-	masterKey    []byte
-	probes       chan struct{}
-	watchDone    chan struct{}
-	cancelWatch  context.CancelFunc
-	releaseMu    sync.Mutex
-	status       controlStatus
-	release      atomic.Pointer[snapshot]
-	verifier     *verifier
-	logger       *callLogger
-	metrics      metrics
+	backendAuth      backendAuthState
+	activeChecks     sync.Map
+	pendingSince     time.Time
+	resources        *platform.Resources
+	queries          *store.Queries
+	egress           egressPolicy
+	controlToken     string
+	controlCIDR      netip.Prefix
+	portalHost       string
+	publicHost       string
+	portalCookie     string
+	masterKey        []byte
+	probes           chan struct{}
+	webhookAdmission chan struct{}
+	watchDone        chan struct{}
+	cancelWatch      context.CancelFunc
+	lifecycle        context.Context
+	releaseMu        sync.Mutex
+	status           controlStatus
+	release          atomic.Pointer[snapshot]
+	verifier         *verifier
+	logger           *callLogger
+	metrics          metrics
 }
 
 type Config struct {
@@ -108,12 +110,14 @@ func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL str
 		resources: resources, queries: store.New(resources.DB), egress: policy,
 		verifier: keys, logger: newCallLogger(resources), masterKey: config.MasterKey,
 		controlToken: config.ControlToken, controlCIDR: controlCIDRs[0], probes: make(chan struct{}, 4),
-		publicHost: identityOrigin.Host, portalHost: portalOrigin.Host,
+		webhookAdmission: make(chan struct{}, 16),
+		publicHost:       identityOrigin.Host, portalHost: portalOrigin.Host,
 		portalCookie: platform.BrowserCookieName(config.PortalOrigin, "sonaops_session_sonaops-portal"),
-		watchDone:    make(chan struct{}), cancelWatch: cancelWatch, status: controlStatus{InstanceID: instanceID()},
+		watchDone:    make(chan struct{}), cancelWatch: cancelWatch, lifecycle: watchContext, status: controlStatus{InstanceID: instanceID()},
 	}
 	go s.watchReleases(watchContext)
 	go s.verifier.Watch(watchContext)
+	go s.pruneWebhookReceipts(watchContext)
 	return s, nil
 }
 
@@ -230,6 +234,15 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	if route.plan.IsStream() {
 		record.streamKind = route.plan.StreamPolicy().Kind
 	}
+	if route.spec.InboundWebhook != nil {
+		if fromPortal {
+			record.terminate(reasonRequestRejected)
+			record.respond(w, 404, "API_NOT_FOUND", "API not found", nil, nil)
+			return
+		}
+		s.serveInboundWebhook(w, r, route, current, &record)
+		return
+	}
 
 	scheme, auth, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
@@ -328,7 +341,18 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !route.negotiateResponse(w, r, &record) {
+	if route.plan.IsWebSocket() {
+		if failure := validateWebSocketHandshake(r, route.plan.WebSocketLimits()); failure != nil {
+			if failure.status == http.StatusUpgradeRequired {
+				w.Header().Set("Upgrade", "websocket")
+			}
+			record.fail(w, *failure)
+			return
+		}
+	} else if r.Header.Get("Upgrade") != "" {
+		record.fail(w, executionFailure{reasonRequestRejected, 400, "UPGRADE_NOT_SUPPORTED", "This API does not support protocol upgrades"})
+		return
+	} else if !route.negotiateResponse(w, r, &record) {
 		return
 	}
 	tokenContext, stopToken := context.WithDeadlineCause(r.Context(), claims.ExpiresAt.Time, errStreamTokenExpired)
@@ -368,7 +392,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		respondInputError(w, &record, mappingError(err))
 		return
 	}
-	if route.plan.IsStream() || route.plan.IsTransfer() {
+	if route.plan.IsStream() || route.plan.IsTransfer() || route.plan.IsWebSocket() {
 		lease, admitted, err := s.acquireStream(r.Context(), route, claims.Subject)
 		if tokenContext.Err() != nil {
 			lease.release()
@@ -431,7 +455,9 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		}
-		if route.plan.IsTransfer() {
+		if route.plan.IsWebSocket() {
+			route.sendWebSocket(w, r, &record, mapped, token, check, checks, s.lifecycle)
+		} else if route.plan.IsTransfer() {
 			transferRequest, finish := beginTransfer(w, r, route, &mapped, check, checks)
 			defer finish()
 			if err := requireRawByte(transferRequest, route, mapped); err != nil {

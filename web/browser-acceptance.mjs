@@ -980,7 +980,7 @@ try {
     'name',
     'schemas',
   ])
-  assert.equal(exported.api_version, 'sonaops.io/v6')
+  assert.equal(exported.api_version, 'sonaops.io/v7')
   assert.deepEqual(exported.schemas, [])
   await submit(
     admin,

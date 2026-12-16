@@ -29,11 +29,17 @@ type sampleEvent struct {
 }
 
 type candidateFixture struct {
-	Raw     *contract.RawSample `json:"raw,omitempty"`
-	Status  int                 `json:"status"`
-	Body    json.RawMessage     `json:"body,omitempty"`
-	Events  []sampleEvent       `json:"events,omitempty"`
-	Records *[]json.RawMessage  `json:"records,omitempty"`
+	Messages []webSocketSampleMessage `json:"messages,omitempty"`
+	Raw      *contract.RawSample      `json:"raw,omitempty"`
+	Status   int                      `json:"status"`
+	Body     json.RawMessage          `json:"body,omitempty"`
+	Events   []sampleEvent            `json:"events,omitempty"`
+	Records  *[]json.RawMessage       `json:"records,omitempty"`
+}
+
+type webSocketSampleMessage struct {
+	Direction string          `json:"direction"`
+	Data      json.RawMessage `json:"data"`
 }
 
 type sampleResponse struct {
@@ -181,7 +187,8 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	if err := s.requireResource(ctx, "apis:simulate", "change_set", id); err != nil {
 		return out, err
 	}
-	if !platform.IsUUID(in.APIID) || (in.ExpectedValidation == nil && (in.ExpectedUpstream == nil || in.Expected.Status < 200 || in.Expected.Status > 599 || in.Expected.Code == "" || len(in.Expected.Data) == 0)) || (in.ExpectedValidation != nil && in.ExpectedUpstream != nil) {
+	validStatus := in.Expected.Status == http.StatusSwitchingProtocols || in.Expected.Status >= 200 && in.Expected.Status <= 599
+	if !platform.IsUUID(in.APIID) || (in.ExpectedValidation == nil && (in.ExpectedUpstream == nil || !validStatus || in.Expected.Code == "" || len(in.Expected.Data) == 0)) || (in.ExpectedValidation != nil && in.ExpectedUpstream != nil) {
 		return out, bundleInputError("Supply candidate, expected upstream request and complete expected public result")
 	}
 	tx, err := s.DB.Begin(ctx)
@@ -203,6 +210,9 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	}
 	if route.ID == "" {
 		return out, bundleInputError("Select a changed candidate in this preview")
+	}
+	if in.Expected.Status == http.StatusSwitchingProtocols && route.WebSocketPolicy == nil {
+		return out, bundleInputError("HTTP 101 is reserved for WebSocket fixtures")
 	}
 	var exists bool
 	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM management.apis WHERE id=$1)", route.ID).Scan(&exists); err != nil {
@@ -252,10 +262,12 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	if upstreamDigest == "" {
 		return out, releaseFault{"Candidate upstream revision is missing"}
 	}
-	evidence := &testEvidenceView{UpstreamTarget: "published", UpstreamDigest: upstreamDigest, Asserted: true, CaseKey: in.CaseKey, ChangeSetID: id, SuccessfulCase: in.ExpectedValidation == nil && in.Expected.Code == "OK" && in.Expected.Status >= 200 && in.Expected.Status < 300, APIDigest: digest, UpstreamRevisionID: route.UpstreamRevision, UpstreamRevision: route.UpstreamRevision, CompilerDigest: contract.CompilerDigest(), PolicyDigest: policy, Mode: "simulate", Passed: out.Passed}
+	successful := in.ExpectedValidation == nil && in.Expected.Code == "OK" &&
+		(in.Expected.Status >= 200 && in.Expected.Status < 300 || route.WebSocketPolicy != nil && in.Expected.Status == 101)
+	evidence := &testEvidenceView{UpstreamTarget: "published", UpstreamDigest: upstreamDigest, Asserted: true, CaseKey: in.CaseKey, ChangeSetID: id, SuccessfulCase: successful, APIDigest: digest, UpstreamRevisionID: route.UpstreamRevision, UpstreamRevision: route.UpstreamRevision, CompilerDigest: contract.CompilerDigest(), PolicyDigest: policy, Mode: "simulate", Passed: out.Passed}
 	err = tx.QueryRow(ctx, `INSERT INTO management.test_evidence(candidate_digest,change_set_id,candidate_api_id,upstream_revision_id,policy_digest,compiler_digest,input_digest,result_digest,mode,passed,asserted,successful_case,actor_id,case_key,upstream_target,upstream_digest)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,'simulate',$9,true,$10,$11,$12,'published',$13) RETURNING id::text,created_at`,
-		digest, id, in.APIID, route.UpstreamRevision, policy, contract.CompilerDigest(), inputDigest, resultDigest, out.Passed, in.ExpectedValidation == nil && in.Expected.Code == "OK" && in.Expected.Status >= 200 && in.Expected.Status < 300, actor(ctx).ID, in.CaseKey, upstreamDigest).Scan(&evidence.ID, &evidence.CreatedAt)
+		digest, id, in.APIID, route.UpstreamRevision, policy, contract.CompilerDigest(), inputDigest, resultDigest, out.Passed, successful, actor(ctx).ID, in.CaseKey, upstreamDigest).Scan(&evidence.ID, &evidence.CreatedAt)
 	if err != nil {
 		return out, err
 	}
@@ -328,7 +340,14 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 		return actual, errors.New("Mapped upstream request does not match expected request")
 	}
 	var result contract.Result
-	if plan.IsRawResponse() {
+	if plan.IsWebSocket() {
+		result, err = simulateWebSocketSample(plan, in.Fixture, budget)
+		if err != nil {
+			return actual, err
+		}
+	} else if len(in.Fixture.Messages) != 0 {
+		return actual, errors.New("Messages require a WebSocket session fixture")
+	} else if plan.IsRawResponse() {
 		if len(in.Fixture.Body) > 0 || len(in.Fixture.Events) > 0 || in.Fixture.Records != nil {
 			return actual, errors.New("Raw fixtures cannot contain JSON or events")
 		}

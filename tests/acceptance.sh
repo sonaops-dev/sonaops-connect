@@ -97,6 +97,7 @@ if tls:
         return (
             f"  location / {{ proxy_pass http://edge:{port}; proxy_set_header Host $http_host;\n"
             f"    proxy_set_header X-Forwarded-Proto {scheme}; proxy_set_header X-Real-IP $remote_addr;\n"
+            '    proxy_http_version 1.1; proxy_set_header Upgrade $fixture_upgrade; proxy_set_header Connection $fixture_connection;\n'
             '    client_max_body_size 1g; proxy_request_buffering off; proxy_buffering off; proxy_read_timeout 60s; gzip off;\n'
             '    proxy_set_header X-Forwarded-For ""; proxy_set_header Forwarded ""; }\n'
         )
@@ -107,6 +108,9 @@ if tls:
         if compare else ""
     )
     config.write_text(
+        'map $http_connection $fixture_upgrade_requested { default 0; ~*(^|,)[[:space:]]*upgrade[[:space:]]*(,|$) 1; }\n'
+        'map "$fixture_upgrade_requested:$http_upgrade" $fixture_upgrade { default ""; ~*^1:websocket$ websocket; }\n'
+        'map $fixture_upgrade $fixture_connection { default ""; websocket upgrade; }\n'
         "server { listen 80 default_server; return 421; }\n"
         f"server {{ listen 80; server_name {redirect_hosts}; return 308 https://$host$request_uri; }}\n"
         + plaintext_api

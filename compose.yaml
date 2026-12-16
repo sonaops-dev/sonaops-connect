@@ -115,6 +115,7 @@ services:
       IDENTITY_CONTROL_TOKEN_FILE: /run/secrets/identity_control_token
       UPSTREAM_MASTER_KEY_FILE: /run/secrets/upstream_master_key
       UPSTREAM_CONTROL_TOKEN_FILE: /run/secrets/upstream_control_token
+      PLATFORM_NETWORK_CIDRS: ${PLATFORM_NETWORK_CIDRS:?Run scripts/compose.sh}
     secrets:
       - {source: db_server, target: db_connection}
       - {source: redis_password, target: redis_connection}
@@ -124,7 +125,12 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
-    networks: {ingress: {}, data: {}, control: {}, identity: {}}
+    networks:
+      ingress: {}
+      data: {}
+      control: {}
+      identity: {}
+      egress: {gw_priority: 1}
   gateway:
     <<: *go
     build:

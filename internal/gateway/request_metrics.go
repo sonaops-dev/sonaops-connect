@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-var requestFormats = [...]string{"json", "sse", "raw", "unmatched"}
+var requestFormats = [...]string{"json", "sse", "raw", "websocket", "unmatched"}
 var executionReasons = [...]executionReason{
 	reasonCompleted, reasonStreamClosed, reasonRequestRejected, reasonBusinessRejected, reasonAuthentication, reasonAuthorization,
 	reasonRate, reasonConcurrency, reasonCancelled, reasonDisconnected, reasonRevoked, reasonExpired,
@@ -126,6 +126,8 @@ func (w *metricResponseWriter) Write(p []byte) (int, error) {
 }
 
 func (w *metricResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *metricResponseWriter) addSocketBytes(n int64) { w.bytes += n }
 
 func (w *metricResponseWriter) FlushError() error {
 	err := http.NewResponseController(w.ResponseWriter).Flush()

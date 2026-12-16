@@ -92,6 +92,16 @@ const requestExample = computed(() => {
   for (const [name, parameter] of Object.entries(request.query ?? {})) {
     if (parameter.required) query.set(name, 'VALUE')
   }
+  if (api.websocket_policy) {
+    const headers = Object.entries(request.headers ?? {})
+      .filter(([, field]) => field.required)
+      .map(([name]) => '-H ' + shellWord(name + ': VALUE'))
+    return [
+      'websocat -t -H "Authorization: Bearer $ACCESS_TOKEN"',
+      ...headers,
+      '"$WEBSOCKET_ORIGIN"' + shellWord(path + (query.size ? '?' + query : '')),
+    ].join(' \\\n  ')
+  }
   const records = api.public_response.mode === 'records'
   const streaming = api.public_response.mode !== 'single'
   const accept = records
@@ -308,12 +318,30 @@ const errorColumns = computed(() => [
                 >{{ t('catalog.downloadOpenapi') }}</Button
               >
               <Button
+                v-if="!selectedApi.websocket_policy"
                 type="primary"
                 @click="emit('debug', selectedApi.id ?? '')"
                 >{{ t('catalog.openDebugger') }}</Button
               >
             </div>
           </div>
+          <section v-if="selectedApi.websocket_policy">
+            <h3>WebSocket</h3>
+            <p>{{ t('workspace.websocket.credentials') }}</p>
+            <p>{{ t('workspace.websocket.protocol') }}</p>
+            <details>
+              <summary>{{ t('workspace.websocket.client') }}</summary>
+              <pre class="code-block">{{
+                JSON.stringify(selectedApi.websocket_policy.client_message, null, 2)
+              }}</pre>
+            </details>
+            <details>
+              <summary>{{ t('workspace.websocket.server') }}</summary>
+              <pre class="code-block">{{
+                JSON.stringify(selectedApi.websocket_policy.server_message, null, 2)
+              }}</pre>
+            </details>
+          </section>
           <section v-if="selectedApi.consumer_version">
             <h3>{{ t('apiVersion.title') }}</h3>
             <p>

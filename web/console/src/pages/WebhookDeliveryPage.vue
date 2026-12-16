@@ -1,0 +1,429 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { Alert, Button, Input, InputPassword, Tag, Textarea } from '@arco-design/web-vue'
+import { message, timestamp } from '../../../shared/src/api'
+import EmptyState from '../../../shared/src/EmptyState.vue'
+import Modal from '../../../shared/src/Modal.vue'
+import PageView from '../../../shared/src/PageView.vue'
+import { t } from '../../../shared/src/locale'
+import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
+import { useConsoleAccess } from '../access'
+import { admin } from '../consoleAPI'
+
+defineProps<{ heading: PageHeading }>()
+
+interface Target {
+  id: string
+  key: string
+  url: string
+  enabled: boolean
+  rotated_at: string
+}
+interface Credential {
+  target: Target
+  secret: string
+}
+interface Delivery {
+  id: string
+  event_id: string
+  state: 'pending' | 'sending' | 'succeeded' | 'failed'
+  attempts: number
+  replays: number
+  last_reason?: string
+  last_status?: number
+  next_attempt_at: string
+}
+interface Attempt {
+  number: number
+  started_at: string
+  finished_at?: string
+  outcome: 'sending' | 'succeeded' | 'retry' | 'failed' | 'lease_expired'
+  reason?: string
+  status?: number
+}
+interface EventReceipt {
+  id: string
+  replayed: boolean
+}
+
+const area = 'webhook-delivery'
+const access = useConsoleAccess()
+const {
+  data: targets,
+  busy,
+  error,
+  refresh,
+} = usePageData(() => admin.list<Target>(area + '/targets'), [])
+const selectedKey = ref('')
+const target = computed(() => targets.value.find((item) => item.key === selectedKey.value))
+const allow = (scope: string) =>
+  !!target.value && access.can(scope, 'webhook_target', target.value.id)
+const deliveries = ref<Delivery[]>([])
+const loadError = ref('')
+let deliveryLoad = 0
+const createOpen = ref(false)
+const newTarget = ref({ key: '', url: '' })
+const credential = ref<Credential>()
+const event = ref({ id: '', payload: '' })
+const receipt = ref<EventReceipt>()
+const viewing = ref<Delivery>()
+const attempts = ref<Attempt[]>([])
+let attemptLoad = 0
+const { busy: working, error: actionError, run } = useAction()
+const statuses = {
+  pending: 'webhookDelivery.pending',
+  sending: 'webhookDelivery.sending',
+  succeeded: 'webhookDelivery.succeeded',
+  failed: 'webhookDelivery.failed',
+  retry: 'webhookDelivery.retry',
+  lease_expired: 'webhookDelivery.leaseExpired',
+} as const
+
+async function refreshDeliveries() {
+  const key = selectedKey.value
+  const request = ++deliveryLoad
+  loadError.value = ''
+  if (!key) return
+  try {
+    const next = await admin.list<Delivery>(area + '/targets/' + key + '/deliveries')
+    if (request === deliveryLoad) deliveries.value = next
+  } catch (err) {
+    if (request === deliveryLoad) loadError.value = message(err)
+  }
+}
+watch(selectedKey, () => {
+  deliveries.value = []
+  viewing.value = undefined
+  receipt.value = undefined
+  event.value = { id: '', payload: '' }
+  void refreshDeliveries()
+})
+watch(targets, (rows) => {
+  if (!rows.some((row) => row.key === selectedKey.value)) selectedKey.value = rows[0]?.key || ''
+})
+
+function createTarget() {
+  return run(async () => {
+    const issued = await admin.send<Credential>(area + '/targets', 'POST', newTarget.value)
+    createOpen.value = false
+    newTarget.value = { key: '', url: '' }
+    await refresh()
+    selectedKey.value = issued.target.key
+    credential.value = issued
+  })
+}
+
+function rotateTarget() {
+  const current = target.value
+  if (!current || !window.confirm(t('webhookDelivery.confirmRotate'))) return
+  return run(async () => {
+    credential.value = await admin.send<Credential>(
+      area + '/targets/' + current.key + '/rotate',
+      'POST',
+      {},
+    )
+    await refresh()
+  })
+}
+
+function disableTarget() {
+  const current = target.value
+  if (!current || !window.confirm(t('webhookDelivery.confirmDisable'))) return
+  return run(async () => {
+    await admin.send(area + '/targets/' + current.key + '/disable', 'POST', {})
+    await refresh()
+    await refreshDeliveries()
+  })
+}
+
+function scheduleEvent() {
+  const current = target.value
+  if (!current) return
+  return run(async () => {
+    let payload: unknown
+    try {
+      payload = JSON.parse(event.value.payload)
+    } catch {
+      throw new Error(t('debugPanel.requestBodyMustContainValidJson'))
+    }
+    receipt.value = await admin.send<EventReceipt>(area + '/events', 'POST', {
+      id: event.value.id,
+      targets: [current.key],
+      payload,
+    })
+    await refreshDeliveries()
+  })
+}
+
+async function showAttempts(delivery: Delivery) {
+  attempts.value = []
+  viewing.value = delivery
+  const request = ++attemptLoad
+  try {
+    const rows = await admin.list<Attempt>(area + '/deliveries/' + delivery.id + '/attempts')
+    if (request === attemptLoad && viewing.value?.id === delivery.id) attempts.value = rows
+  } catch (err) {
+    if (request === attemptLoad && viewing.value?.id === delivery.id) loadError.value = message(err)
+  }
+}
+
+function replay(delivery: Delivery) {
+  if (!window.confirm(t('webhookDelivery.confirmReplay'))) return
+  return run(async () => {
+    await admin.send(area + '/deliveries/' + delivery.id + '/replay', 'POST', {})
+    await refreshDeliveries()
+    if (viewing.value?.id === delivery.id) await showAttempts(delivery)
+  })
+}
+</script>
+
+<template>
+  <PageView
+    :title="heading.title"
+    :description="heading.description"
+    :busy="busy"
+    :error="error"
+    :reload="refresh"
+  >
+    <template #actions>
+      <Button
+        v-if="access.isAdmin()"
+        type="primary"
+        @click="createOpen = true"
+        >{{ t('webhookDelivery.addTarget') }}</Button
+      >
+    </template>
+    <section
+      v-if="targets.length"
+      class="panel padded"
+    >
+      <div class="action-row">
+        <label
+          >{{ t('webhookDelivery.target') }}
+          <select
+            v-model="selectedKey"
+            :aria-label="t('webhookDelivery.target')"
+            :disabled="working"
+          >
+            <option
+              v-for="item in targets"
+              :key="item.id"
+              :value="item.key"
+            >
+              {{ item.key }}
+            </option>
+          </select>
+        </label>
+        <Tag
+          v-if="target"
+          :color="target.enabled ? 'green' : 'gray'"
+        >
+          {{ t(target.enabled ? 'common.enabled' : 'common.disabled') }}
+        </Tag>
+        <code v-if="target">{{ target.url }}</code>
+        <template v-if="target?.enabled && allow('webhooks:targets')">
+          <Button
+            :disabled="working"
+            @click="rotateTarget"
+            >{{ t('webhookDelivery.rotate') }}</Button
+          >
+          <Button
+            :disabled="working"
+            status="danger"
+            @click="disableTarget"
+            >{{ t('enableDialog.disable') }}</Button
+          >
+        </template>
+      </div>
+    </section>
+    <section
+      v-else-if="!busy"
+      class="panel padded"
+    >
+      <EmptyState :title="t('webhookDelivery.noTargets')" />
+    </section>
+    <Alert
+      v-if="actionError || loadError"
+      type="error"
+      role="alert"
+      >{{ actionError || loadError }}</Alert
+    >
+    <section
+      v-if="target?.enabled && allow('webhooks:send')"
+      class="panel padded"
+    >
+      <h2>{{ t('webhookDelivery.queue') }}</h2>
+      <form
+        class="dialog-form"
+        @submit.prevent="scheduleEvent"
+      >
+        <label
+          >{{ t('webhookDelivery.eventID') }}
+          <input
+            v-model="event.id"
+            :aria-label="t('webhookDelivery.eventID')"
+            required
+            pattern="[A-Za-z0-9_\-]{1,128}"
+          />
+        </label>
+        <label
+          >{{ t('webhookDelivery.payload') }}
+          <Textarea
+            v-model="event.payload"
+            :max-length="65536"
+            :textarea-attrs="{
+              'aria-label': t('webhookDelivery.payload'),
+              required: true,
+              rows: 4,
+              spellcheck: false,
+            }"
+          />
+        </label>
+        <div>
+          <Button
+            type="primary"
+            html-type="submit"
+            :loading="working"
+            >{{ t('webhookDelivery.queue') }}</Button
+          >
+        </div>
+      </form>
+      <p
+        v-if="receipt"
+        role="status"
+      >
+        {{ t(receipt.replayed ? 'webhookDelivery.existingEvent' : 'webhookDelivery.eventQueued') }}
+        <code>{{ receipt.id }}</code>
+      </p>
+    </section>
+    <section
+      v-if="target"
+      class="panel padded"
+    >
+      <div class="action-row">
+        <h2>{{ t('webhookDelivery.history') }}</h2>
+        <Button
+          :disabled="working"
+          @click="refreshDeliveries"
+          >{{ t('pageView.refresh') }}</Button
+        >
+      </div>
+      <div
+        v-if="deliveries.length"
+        class="table-wrap"
+      >
+        <table>
+          <thead>
+            <tr>
+              <th>{{ t('webhookDelivery.eventID') }}</th>
+              <th>{{ t('common.status') }}</th>
+              <th>{{ t('webhookDelivery.attempts') }}</th>
+              <th>{{ t('common.actions') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="delivery in deliveries"
+              :key="delivery.id"
+            >
+              <td>
+                <code>{{ delivery.event_id }}</code>
+              </td>
+              <td>
+                {{ t(statuses[delivery.state]) }}
+                <span v-if="delivery.last_status">HTTP {{ delivery.last_status }}</span>
+                <code v-if="delivery.last_reason">{{ delivery.last_reason }}</code>
+                <time
+                  v-if="delivery.state === 'pending'"
+                  :datetime="delivery.next_attempt_at"
+                  >{{ timestamp(delivery.next_attempt_at) }}</time
+                >
+              </td>
+              <td>{{ delivery.attempts }}</td>
+              <td>
+                <Button @click="showAttempts(delivery)">{{ t('webhookDelivery.attempts') }}</Button>
+                <Button
+                  v-if="
+                    target.enabled &&
+                    delivery.state === 'failed' &&
+                    delivery.replays < 3 &&
+                    allow('webhooks:replay')
+                  "
+                  :loading="working"
+                  @click="replay(delivery)"
+                  >{{ t('webhookDelivery.replay') }}</Button
+                >
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <EmptyState
+        v-else
+        :title="t('webhookDelivery.noDeliveries')"
+      />
+    </section>
+    <Modal
+      v-if="createOpen"
+      :title="t('webhookDelivery.addTarget')"
+      :busy="working"
+      :error="actionError"
+      :submit="t('webhookDelivery.addTarget')"
+      @close="createOpen = false"
+      @submit="createTarget"
+    >
+      <label
+        >{{ t('webhookDelivery.targetKey') }}
+        <input
+          v-model.trim="newTarget.key"
+          :aria-label="t('webhookDelivery.targetKey')"
+          required
+          pattern="[a-z][a-z0-9._\-]{0,64}"
+        />
+      </label>
+      <label
+        >{{ t('webhookDelivery.url') }}
+        <Input
+          v-model.trim="newTarget.url"
+          placeholder="https://example.com/webhooks"
+          :input-attrs="{ 'aria-label': t('webhookDelivery.url'), required: true, type: 'url' }"
+        />
+      </label>
+    </Modal>
+    <Modal
+      v-if="credential"
+      :title="t('webhookDelivery.credential')"
+      :busy="false"
+      @close="credential = undefined"
+    >
+      <p>{{ t('webhookDelivery.storeCredential') }}</p>
+      <label
+        >{{ t('webhookDelivery.credential') }}
+        <InputPassword
+          :model-value="credential.secret"
+          readonly
+          :input-attrs="{ 'aria-label': t('webhookDelivery.credential'), autocomplete: 'off' }"
+        />
+      </label>
+    </Modal>
+    <Modal
+      v-if="viewing"
+      :title="t('webhookDelivery.attempts')"
+      :busy="false"
+      :error="loadError"
+      @close="viewing = undefined"
+    >
+      <ol v-if="attempts.length">
+        <li
+          v-for="attempt in attempts"
+          :key="attempt.number"
+        >
+          {{ timestamp(attempt.started_at) }} · {{ t(statuses[attempt.outcome]) }}
+          <span v-if="attempt.status">HTTP {{ attempt.status }}</span>
+          <code v-if="attempt.reason">{{ attempt.reason }}</code>
+        </li>
+      </ol>
+      <p v-else>{{ t('webhookDelivery.noAttempts') }}</p>
+    </Modal>
+  </PageView>
+</template>

@@ -138,6 +138,9 @@ func publicOperation(route contract.PublicAPI, path string) jsonObject {
 	if route.StreamPolicy != nil {
 		out["x-sonaops-stream"] = route.StreamPolicy
 	}
+	if route.WebSocketPolicy != nil {
+		out["x-sonaops-websocket"] = route.WebSocketPolicy
+	}
 	out["responses"] = documentResponses(route)
 	return out
 }
@@ -202,6 +205,12 @@ func documentResponses(route contract.PublicAPI) jsonObject {
 			"Content-Disposition": jsonObject{"schema": jsonObject{"type": "string"}},
 			"X-Request-ID":        jsonObject{"schema": jsonObject{"type": "string"}},
 		}}
+	}
+	if route.WebSocketPolicy != nil {
+		responses["101"] = jsonObject{
+			"description": "WebSocket session. Authenticate the HTTP upgrade with a Bearer token and send JSON text messages.",
+			"headers":     jsonObject{"Upgrade": jsonObject{"schema": jsonObject{"type": "string", "const": "websocket"}}},
+		}
 	}
 	if route.PublicResponse.Mode == "events" {
 		events := make([]jsonObject, 0, len(route.PublicResponse.Events))

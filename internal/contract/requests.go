@@ -23,15 +23,17 @@ type RequestValues struct {
 }
 
 type Invocation struct {
-	ApplicationID string
-	DeveloperID   string
-	APIID         string
-	RequestID     string
-	ClientIP      string
-	Credential    func(ref string) (string, error)
+	WebhookEventID string
+	ApplicationID  string
+	DeveloperID    string
+	APIID          string
+	RequestID      string
+	ClientIP       string
+	Credential     func(ref string) (string, error)
 }
 
 type BuiltRequest struct {
+	WebhookEventID string
 	PublicPath     map[string]string
 	Raw            *RawPayload
 	IdempotencyKey string

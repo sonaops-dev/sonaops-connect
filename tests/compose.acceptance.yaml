@@ -1,6 +1,9 @@
 services:
   auth:
     scale: 2
+  server:
+    extra_hosts:
+      - "restricted-webhook.fixture.test:127.0.0.1"
   fixture: &fixture
     image: python:3.14-alpine
     command: [python, /fixture.py]
@@ -8,6 +11,7 @@ services:
       - ./tests/fixture.py:/fixture.py:ro
       - ./tests/raw_fixture.py:/raw_fixture.py:ro
       - ./tests/task_fixture.py:/task_fixture.py:ro
+      - ./tests/websocket_fixture.py:/websocket_fixture.py:ro
       - "${FIXTURE_KEYS_DIR:?Set FIXTURE_KEYS_DIR}:/run/fixture-keys:ro"
     networks:
       fixture:

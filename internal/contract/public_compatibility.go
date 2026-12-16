@@ -45,12 +45,35 @@ func ComparePublic(previous, desired PublicAPI) PublicComparison {
 	diff.compareRequest(previous.PublicRequest, desired.PublicRequest)
 	diff.compareResponse(previous.PublicResponse, desired.PublicResponse)
 	diff.compareStream(previous.StreamPolicy, desired.StreamPolicy)
+	diff.compareWebSocket(previous.WebSocketPolicy, desired.WebSocketPolicy)
 	diff.compareCall(previous.CallPolicy, desired.CallPolicy)
 	diff.compareTask(previous.Task, desired.Task)
 	diff.compareTransfer(previous.TransferPolicy, desired.TransferPolicy)
 	diff.compareErrors(previous.ErrorResponses, desired.ErrorResponses)
 	slices.SortStableFunc(diff.Changes, func(a, b PublicChange) int { return cmp.Compare(a.Path, b.Path) })
 	return diff
+}
+
+func (diff *PublicComparison) compareWebSocket(before, after *PublicWebSocketPolicy) {
+	base := "/websocket_policy"
+	if before == nil || after == nil {
+		diff.changed(base, PublicBreaking, "WebSocket session support changed", before, after)
+		return
+	}
+	diff.compareSchema(base+"/client_message", &before.ClientMessage, &after.ClientMessage, requestDirection)
+	diff.compareSchema(base+"/server_message", &before.ServerMessage, &after.ServerMessage, responseDirection)
+	for _, origin := range before.AllowedOrigins {
+		if !slices.Contains(after.AllowedOrigins, origin) {
+			diff.add(base+"/allowed_origins", PublicBreaking, "allowed WebSocket origin removed", origin, nil)
+		}
+	}
+	diff.changed(base+"/max_message_bytes", PublicBreaking, "WebSocket message limit changed", before.MaxMessageBytes, after.MaxMessageBytes)
+	diff.changed(base+"/max_messages", PublicBreaking, "WebSocket message count limit changed", before.MaxMessages, after.MaxMessages)
+	diff.changed(base+"/max_bytes", PublicBreaking, "WebSocket byte limit changed", before.MaxBytes, after.MaxBytes)
+	diff.changed(base+"/max_duration_ms", PublicBreaking, "WebSocket session lifetime changed", before.MaxDurationMS, after.MaxDurationMS)
+	diff.changed(base+"/idle_timeout_ms", PublicReviewRequired, "WebSocket inactivity handling changed", before.IdleTimeoutMS, after.IdleTimeoutMS)
+	diff.changed(base+"/heartbeat_interval_ms", PublicReviewRequired, "WebSocket heartbeat interval changed", before.HeartbeatIntervalMS, after.HeartbeatIntervalMS)
+	diff.changed(base+"/write_timeout_ms", PublicReviewRequired, "WebSocket write deadline changed", before.WriteTimeoutMS, after.WriteTimeoutMS)
 }
 
 func (diff *PublicComparison) add(path string, classification CompatibilityLevel, reason string, before, after any) {

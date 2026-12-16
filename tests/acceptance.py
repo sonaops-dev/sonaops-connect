@@ -1516,10 +1516,23 @@ def check_bundle_transfer(phase, bundle_path):
 if __name__ == "__main__":
     phase = os.getenv("SONAOPS_BUNDLE_TRANSFER")
     m7_phase = os.getenv("SONAOPS_M7_BUNDLE_TRANSFER")
+    if os.getenv("SONAOPS_WEBSOCKET_ONLY") == "1":
+        from websocket_acceptance import check_websocket
+
+        check_websocket(sys.modules[__name__])
+        sys.exit(0)
     if os.getenv("SONAOPS_MOCK_ONLY") == "1":
         from mock_acceptance import check_mock
 
         check_mock(sys.modules[__name__])
+    elif os.getenv("SONAOPS_INBOUND_WEBHOOK_ONLY") == "1":
+        from inbound_webhook_acceptance import check_inbound_webhook
+
+        check_inbound_webhook(sys.modules[__name__])
+    elif os.getenv("SONAOPS_WEBHOOK_DELIVERY_ONLY") == "1":
+        from webhook_delivery_acceptance import check_webhook_delivery
+
+        check_webhook_delivery(sys.modules[__name__])
     elif os.getenv("SONAOPS_TASKS_ONLY") == "1":
         from task_acceptance import check_tasks
 

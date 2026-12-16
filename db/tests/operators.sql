@@ -14,7 +14,8 @@ DECLARE
         'logs:read', 'overview:read', 'releases:publish', 'releases:read',
         'releases:review', 'releases:rollback', 'schemas:read', 'schemas:write',
         'schemas:publish', 'settings:read', 'settings:write', 'upstreams:publish',
-        'upstreams:read', 'upstreams:rollback', 'upstreams:test', 'upstreams:write'
+        'upstreams:read', 'upstreams:rollback', 'upstreams:test', 'upstreams:write',
+        'webhooks:read', 'webhooks:replay', 'webhooks:send', 'webhooks:targets'
       ];
   before_version bigint; chosen_scopes text[]:=ARRAY['apis:read','developers:write','grants:write'];
   access_context jsonb;

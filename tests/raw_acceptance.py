@@ -510,7 +510,7 @@ def check_raw(a):
         prefix + "/bundles/export",
         {"name": "raw-transfer-" + suffix, "api_keys": [r["key"] for r in rows]},
     )
-    assert bundle["api_version"] == "sonaops.io/v6"
+    assert bundle["api_version"] == "sonaops.io/v7"
     assert all("transfer_policy" in r["definition"] for r in bundle["apis"])
     assert credential["app_secret"] not in json.dumps(bundle)
     print(

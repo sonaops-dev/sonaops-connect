@@ -376,7 +376,7 @@ def check_tasks(a):
         prefix + "/bundles/export",
         {"name": "tasks-" + suffix, "api_keys": [row["key"] for row in rows]},
     )
-    assert bundle["api_version"] == "sonaops.io/v6" and len(bundle["apis"]) == 6
+    assert bundle["api_version"] == "sonaops.io/v7" and len(bundle["apis"]) == 6
     assert all(row["definition"]["task"]["family"] == form["key"] for row in bundle["apis"])
     individual_doc = developer.json(
         a.portal, f"/manage/portal/catalog/{by_role['submit']['id']}/openapi.json"

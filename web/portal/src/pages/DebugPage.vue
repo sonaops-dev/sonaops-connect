@@ -14,7 +14,7 @@ const { data, busy, error, refresh } = usePageData(
       portal.list<PublicAPI>('catalog'),
       portal.list<Application>('applications'),
     ])
-    return { catalog, applications }
+    return { catalog: catalog.filter((api) => !api.websocket_policy), applications }
   },
   { catalog: [], applications: [] },
 )

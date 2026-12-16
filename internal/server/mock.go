@@ -95,7 +95,7 @@ WHERE change_set_id=$1 AND plan_digest=$2 AND digest=$3 AND expires_at>now()`,
 	if err := s.requireResource(ctx, "apis:simulate", "api", route.ID); err != nil {
 		return output, err
 	}
-	if route.PublicResponse.Format == "raw" ||
+	if route.PublicResponse.Format == "raw" || route.WebSocketPolicy != nil || route.InboundWebhook != nil ||
 		len(input.Samples) > 1 && (route.Task == nil || route.Task.Role != "status") {
 		return output, bundleInputError("Mocks support JSON, SSE and NDJSON, with multiple samples allowed for task status")
 	}

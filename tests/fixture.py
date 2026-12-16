@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 from raw_fixture import raw_route
 from task_fixture import start_task_fixture, task_route
+from websocket_fixture import socket_route
 
 
 def base64url(value):
@@ -36,15 +37,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def claims(self):
+    def claims(self, webhook=False):
         header, payload, signature = (
             self.headers["Authorization"].removeprefix("Bearer ").split(".")
         )
         metadata = json.loads(base64url(header))
-        if metadata["alg"] != "HS256" or metadata["typ"] not in {
-            "sonaops-upstream+jwt",
-            "sonaops-upstream-test+jwt",
-        }:
+        accepted_types = (
+            {"sonaops-upstream-webhook+jwt"}
+            if webhook
+            else {
+                "sonaops-upstream+jwt",
+                "sonaops-upstream-test+jwt",
+            }
+        )
+        if metadata["alg"] != "HS256" or metadata["typ"] not in accepted_types:
             raise ValueError("unexpected token type or algorithm")
         kid = metadata["kid"]
         if not re.fullmatch(r"[0-9a-f-]{36}", kid):
@@ -65,6 +71,37 @@ class Handler(BaseHTTPRequestHandler):
         if (metadata["typ"] == "sonaops-upstream-test+jwt") != claims.get("test", False):
             raise ValueError("wrong identity type")
         return claims
+
+    def receive_webhook(self):
+        try:
+            claims = self.claims(webhook=True)
+            event = self.headers["X-Sonaops-Webhook-ID"]
+            assert claims["webhook_event_id"] == self.headers["Idempotency-Key"] == event
+            data = self.rfile.read(int(self.headers["Content-Length"]))
+            mode = json.loads(data)["event"]
+            assert self.headers.get("Webhook-Signature") is None
+        except (AssertionError, KeyError, OSError, TypeError, ValueError):
+            self.send_json(403, {})
+            return
+        with sqlite3.connect("/tmp/sonaops-inbound-webhooks.db", timeout=5) as db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS applied (api TEXT, event TEXT, attempts INTEGER, PRIMARY KEY(api,event))"
+            )
+            created = db.execute(
+                "INSERT OR IGNORE INTO applied VALUES (?,?,0)", (claims["api_id"], event)
+            ).rowcount
+            db.execute(
+                "UPDATE applied SET attempts=attempts+1 WHERE api=? AND event=?",
+                (claims["api_id"], event),
+            )
+        if created and mode == "unknown":
+            self.connection.shutdown(socket.SHUT_RDWR)
+            self.connection.close()
+            return
+        if created and mode == "slow":
+            time.sleep(1.4)
+        self.send_response(204)
+        self.end_headers()
 
     def do_HEAD(self):
         self.send_response(204 if self.path == "/health" else 404)
@@ -267,6 +304,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path)
+        if path.path == "/fixture-websocket":
+            socket_route(self)
+            return
         if task_route(self, path):
             return
         if raw_route(self, path):
@@ -344,6 +384,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path)
+        if path.path == "/inbound-webhooks":
+            self.receive_webhook()
+            return
         if task_route(self, path):
             return
         if raw_route(self, path):

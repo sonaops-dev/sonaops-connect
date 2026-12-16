@@ -221,6 +221,8 @@ type PublicStreamPolicy struct {
 }
 
 type PublicAPI struct {
+	InboundWebhook  *PublicInboundWebhook  `json:"inbound_webhook,omitempty"`
+	WebSocketPolicy *PublicWebSocketPolicy `json:"websocket_policy,omitempty"`
 	ConsumerVersion *PublicConsumerVersion `json:"consumer_version,omitempty"`
 	Task            *PublicTaskOperation   `json:"task,omitempty"`
 	TransferPolicy  *TransferPolicy        `json:"transfer_policy,omitempty"`
@@ -261,6 +263,16 @@ func (r Route) PublicAPI() (PublicAPI, error) {
 	}
 	if r.ConsumerVersion != nil {
 		api.ConsumerVersion = r.ConsumerVersion.public()
+	}
+	if r.InboundWebhook != nil {
+		api.InboundWebhook = r.InboundWebhook.public()
+	}
+	if p := r.WebSocketPolicy; p != nil {
+		api.WebSocketPolicy = &PublicWebSocketPolicy{
+			WebSocketLimits: p.WebSocketLimits,
+			ClientMessage:   p.ClientToUpstream.Input,
+			ServerMessage:   p.UpstreamToClient.Output,
+		}
 	}
 	if r.CallPolicy != nil {
 		api.CallPolicy = &PublicCallPolicy{Semantics: r.CallPolicy.PublicSemantics, Idempotency: r.CallPolicy.Idempotency}

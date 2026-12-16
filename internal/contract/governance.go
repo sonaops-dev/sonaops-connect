@@ -158,5 +158,10 @@ func ResolveGovernance(platform RuntimePolicy, upstream Upstream, api Route, app
 			return out, err
 		}
 	}
+	if p := api.WebSocketPolicy; p != nil {
+		if err := apply("api", &GovernanceLimits{MaxStreamBytes: p.MaxBytes, MaxStreamDurationMS: p.MaxDurationMS}); err != nil {
+			return out, err
+		}
+	}
 	return out, nil
 }

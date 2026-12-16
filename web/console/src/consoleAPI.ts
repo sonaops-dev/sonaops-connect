@@ -41,6 +41,13 @@ export interface AuthProfile {
   pending_credential_id?: string
   credentials?: { id: string; state: string; created_at: string }[]
 }
+export interface InboundWebhookProfile {
+  id: string
+  key: string
+  name: string
+  enabled: boolean
+  versions: { id: string; state: string; expires_at?: string }[]
+}
 export interface UpstreamConfig {
   authentication: BackendAuthentication
   caller_identity: { type: 'signed_jwt' | 'none' }

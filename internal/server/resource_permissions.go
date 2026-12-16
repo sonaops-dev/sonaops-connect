@@ -118,6 +118,7 @@ func (s *service) setResourcePermissions(w http.ResponseWriter, r *http.Request)
 		"schema": "management.schemas", "api": "management.apis", "api_group": "management.api_groups",
 		"upstream": "management.upstreams", "developer": "management.developers",
 		"application": "management.applications", "change_set": "management.change_sets",
+		"webhook_target": "management.webhook_delivery_targets",
 	}
 	seen := map[resourcePermission]bool{}
 	for _, p := range in.Permissions {

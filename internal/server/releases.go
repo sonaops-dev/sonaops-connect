@@ -332,7 +332,7 @@ JOIN management.developers d ON d.id=p.developer_id AND d.enabled`, apiIDs, upst
 	}
 	out := make([]contract.PublicAPI, 0, len(ids))
 	for _, route := range routes {
-		if eligible[route.ID] {
+		if eligible[route.ID] && route.InboundWebhook == nil {
 			api, err := route.PublicAPI()
 			if err != nil {
 				return nil, err

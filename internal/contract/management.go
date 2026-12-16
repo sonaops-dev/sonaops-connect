@@ -41,6 +41,7 @@ var managementScopes = []string{
 	"schemas:read", "schemas:write", "schemas:publish",
 	"settings:read", "settings:write",
 	"upstreams:publish", "upstreams:read", "upstreams:rollback", "upstreams:test", "upstreams:write",
+	"webhooks:read", "webhooks:replay", "webhooks:send", "webhooks:targets",
 }
 
 func ManagementScopes() []string {

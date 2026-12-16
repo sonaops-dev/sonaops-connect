@@ -12,6 +12,7 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	managementmcp "github.com/sonaops/sonaops-connect/internal/mcp"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/webhook"
 )
 
 type openAPIOperation struct {
@@ -56,31 +57,45 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /schemas/{id}/publish": {"200", managementSchema[struct {
 			Generation int64 `json:"generation"`
 		}](), managementSchema[contract.SchemaRevision]()},
-		"GET /schemas/{id}/versions":         {"200", nil, managementSchema[[]contract.SchemaRevision]()},
-		"GET /schemas/{id}/impact":           {"200", nil, managementSchema[map[string][]string]()},
-		"GET /overview":                      {"200", nil, managementSchema[dashboard]()},
-		"GET /developers":                    {"200", nil, managementSchema[[]developer]()},
-		"POST /developers":                   {"201", managementSchema[contract.DeveloperCreate](), managementSchema[contract.DeveloperProvisionResult]()},
-		"GET /developers/{id}":               {"200", nil, managementSchema[developerDetailsResponse]()},
-		"PUT /developers/{id}":               {"204", managementSchema[developerProfile](), nil},
-		"PATCH /developers/{id}":             {"204", enabled, nil},
-		"POST /developers/{id}/apis/preview": {"201", managementSchema[grantPreviewInput](), managementSchema[grantPreview]()},
-		"PUT /developers/{id}/apis":          {"204", managementSchema[developerGrantForm](), nil},
-		"POST /developers/{id}/account":      {"200", managementSchema[developerAccountForm](), managementSchema[contract.DeveloperProvisionResult]()},
-		"GET /applications":                  {"200", nil, managementSchema[[]application]()},
-		"PATCH /applications/{id}":           {"200", managementSchema[applicationInput](), managementSchema[application]()},
-		"GET /groups":                        {"200", nil, managementSchema[[]group]()},
-		"POST /groups":                       {"201", groupForm, groupSchema},
-		"PUT /groups/{id}":                   {"200", groupForm, groupSchema},
-		"GET /upstreams":                     {"200", nil, managementSchema[[]upstreamView]()},
-		"POST /upstreams":                    {"201", upstream, managementSchema[upstreamRegistration]()},
-		"PUT /upstreams/{id}":                {"200", upstream, managementSchema[contract.Upstream]()},
-		"PATCH /upstreams/{id}":              {"204", enabled, nil},
-		"POST /upstreams/{id}/test":          {"200", nil, managementSchema[upstreamProbe]()},
-		"POST /upstreams/{id}/publish":       {"200", releaseRequest, release},
-		"POST /upstreams/{id}/rollback":      {"200", releaseRequest, release},
-		"GET /upstreams/{id}/versions":       {"200", nil, managementSchema[[]upstreamVersion]()},
-		"GET /upstreams/{id}/auth-profiles":  {"200", nil, managementSchema[[]authProfileView]()},
+		"GET /schemas/{id}/versions":                         {"200", nil, managementSchema[[]contract.SchemaRevision]()},
+		"GET /schemas/{id}/impact":                           {"200", nil, managementSchema[map[string][]string]()},
+		"GET /overview":                                      {"200", nil, managementSchema[dashboard]()},
+		"GET /developers":                                    {"200", nil, managementSchema[[]developer]()},
+		"POST /developers":                                   {"201", managementSchema[contract.DeveloperCreate](), managementSchema[contract.DeveloperProvisionResult]()},
+		"GET /developers/{id}":                               {"200", nil, managementSchema[developerDetailsResponse]()},
+		"PUT /developers/{id}":                               {"204", managementSchema[developerProfile](), nil},
+		"PATCH /developers/{id}":                             {"204", enabled, nil},
+		"POST /developers/{id}/apis/preview":                 {"201", managementSchema[grantPreviewInput](), managementSchema[grantPreview]()},
+		"PUT /developers/{id}/apis":                          {"204", managementSchema[developerGrantForm](), nil},
+		"POST /developers/{id}/account":                      {"200", managementSchema[developerAccountForm](), managementSchema[contract.DeveloperProvisionResult]()},
+		"GET /applications":                                  {"200", nil, managementSchema[[]application]()},
+		"PATCH /applications/{id}":                           {"200", managementSchema[applicationInput](), managementSchema[application]()},
+		"GET /groups":                                        {"200", nil, managementSchema[[]group]()},
+		"POST /groups":                                       {"201", groupForm, groupSchema},
+		"PUT /groups/{id}":                                   {"200", groupForm, groupSchema},
+		"GET /upstreams":                                     {"200", nil, managementSchema[[]upstreamView]()},
+		"POST /upstreams":                                    {"201", upstream, managementSchema[upstreamRegistration]()},
+		"PUT /upstreams/{id}":                                {"200", upstream, managementSchema[contract.Upstream]()},
+		"PATCH /upstreams/{id}":                              {"204", enabled, nil},
+		"POST /upstreams/{id}/test":                          {"200", nil, managementSchema[upstreamProbe]()},
+		"POST /upstreams/{id}/publish":                       {"200", releaseRequest, release},
+		"POST /upstreams/{id}/rollback":                      {"200", releaseRequest, release},
+		"GET /upstreams/{id}/versions":                       {"200", nil, managementSchema[[]upstreamVersion]()},
+		"GET /upstreams/{id}/auth-profiles":                  {"200", nil, managementSchema[[]authProfileView]()},
+		"GET /upstreams/{id}/webhook-profiles":               {"200", nil, managementSchema[[]webhookProfileView]()},
+		"POST /upstreams/{id}/webhook-profiles":              {"201", managementSchema[webhookProfileInput](), managementSchema[webhookProfileView]()},
+		"PATCH /upstreams/{id}/webhook-profiles/{profileID}": {"204", enabled, nil},
+		"POST /upstreams/{id}/webhook-profiles/{profileID}/credentials":                         {"201", managementSchema[webhookCredentialInput](), managementSchema[webhookCredentialView]()},
+		"POST /upstreams/{id}/webhook-profiles/{profileID}/credentials/{credentialID}/activate": {"204", managementSchema[webhookCredentialActivation](), nil},
+		"POST /upstreams/{id}/webhook-profiles/{profileID}/credentials/{credentialID}/revoke":   {"204", managementSchema[struct{}](), nil},
+		"GET /webhook-delivery/targets":                  {"200", nil, managementSchema[[]webhook.Target]()},
+		"POST /webhook-delivery/targets":                 {"201", managementSchema[webhook.TargetInput](), managementSchema[webhook.TargetCredential]()},
+		"POST /webhook-delivery/targets/{key}/rotate":    {"201", managementSchema[struct{}](), managementSchema[webhook.TargetCredential]()},
+		"POST /webhook-delivery/targets/{key}/disable":   {"204", managementSchema[struct{}](), nil},
+		"POST /webhook-delivery/events":                  {"202", managementSchema[webhook.EventInput](), managementSchema[webhook.EventReceipt]()},
+		"GET /webhook-delivery/targets/{key}/deliveries": {"200", nil, managementSchema[[]webhook.Delivery]()},
+		"GET /webhook-delivery/deliveries/{id}/attempts": {"200", nil, managementSchema[[]webhook.Attempt]()},
+		"POST /webhook-delivery/deliveries/{id}/replay":  {"202", managementSchema[struct{}](), managementSchema[webhook.Delivery]()},
 		"PATCH /upstreams/{id}/auth-profiles/{profileID}": {"204", managementSchema[struct {
 			Enabled bool `json:"enabled"`
 		}](), nil},
@@ -238,6 +253,9 @@ func managementParameters(path string) []map[string]any {
 	var parameters []map[string]any
 	for _, match := range managementPathParam.FindAllStringSubmatch(path, -1) {
 		schema := map[string]string{"type": "string", "format": "uuid"}
+		if match[1] == "key" {
+			schema = map[string]string{"type": "string", "pattern": "^[a-z][a-z0-9._-]{0,79}$"}
+		}
 		if strings.HasPrefix(path, "/versions/") {
 			schema = map[string]string{"type": "integer", "format": "int64"}
 		}

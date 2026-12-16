@@ -24,17 +24,27 @@ interface Operator {
 }
 const { data, busy, error, refresh } = usePageData(
   async () => {
-    const [accounts, scopes, apis, groups, upstreams, developers, applications, schemas] =
-      await Promise.all([
-        admin.list<Operator>('operator-accounts'),
-        admin.list<string>('management-scopes'),
-        admin.list<APIRoute>('apis'),
-        admin.list<{ id: string; name: string }>('groups'),
-        admin.list<{ id: string; name: string }>('upstreams'),
-        admin.list<{ id: string; name: string }>('developers'),
-        admin.list<{ id: string; name: string }>('applications'),
-        admin.list<{ id: string; name: string }>('schemas'),
-      ])
+    const [
+      accounts,
+      scopes,
+      apis,
+      groups,
+      upstreams,
+      developers,
+      applications,
+      schemas,
+      webhookTargets,
+    ] = await Promise.all([
+      admin.list<Operator>('operator-accounts'),
+      admin.list<string>('management-scopes'),
+      admin.list<APIRoute>('apis'),
+      admin.list<{ id: string; name: string }>('groups'),
+      admin.list<{ id: string; name: string }>('upstreams'),
+      admin.list<{ id: string; name: string }>('developers'),
+      admin.list<{ id: string; name: string }>('applications'),
+      admin.list<{ id: string; name: string }>('schemas'),
+      admin.list<{ id: string; key: string }>('webhook-delivery/targets'),
+    ])
     return {
       accounts,
       scopes,
@@ -45,13 +55,22 @@ const { data, busy, error, refresh } = usePageData(
         developer: developers,
         application: applications,
         schema: schemas,
+        webhook_target: webhookTargets.map((target) => ({ id: target.id, name: target.key })),
       },
     }
   },
   {
     accounts: [],
     scopes: [],
-    resources: { api: [], api_group: [], upstream: [], developer: [], application: [], schema: [] },
+    resources: {
+      api: [],
+      api_group: [],
+      upstream: [],
+      developer: [],
+      application: [],
+      schema: [],
+      webhook_target: [],
+    },
   },
 )
 const { busy: saving, error: actionError, run } = useAction()

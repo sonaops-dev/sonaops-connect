@@ -11,6 +11,7 @@ import (
 )
 
 type Plan struct {
+	webSocket   *webSocketPlan
 	task        *TaskOperation
 	rawResponse *RawBodySpec
 	transfer    *TransferPolicy
@@ -36,6 +37,19 @@ func Compile(route Route) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	socket, err := compileWebSocket(route)
+	if err != nil {
+		return nil, err
+	}
+	if socket != nil {
+		handshakeOutcome := route.Outcome
+		handshakeOutcome.SuccessStatuses = []int{200}
+		handshake, err := compileResponse(ResponseSpec{Mode: "single", Format: "json", Status: 200}, handshakeOutcome, false)
+		if err != nil {
+			return nil, err
+		}
+		return &Plan{webSocket: socket, request: request, response: handshake}, nil
+	}
 	events, err := compileEvents(route)
 	if err != nil {
 		return nil, err
@@ -45,13 +59,13 @@ func Compile(route Route) (*Plan, error) {
 		return nil, err
 	}
 	if events != nil || records != nil {
-		handshake, err := compileResponse(ResponseSpec{Mode: "single", Format: "json", Status: 200}, route.Outcome)
+		handshake, err := compileResponse(ResponseSpec{Mode: "single", Format: "json", Status: 200}, route.Outcome, false)
 		if err != nil {
 			return nil, err
 		}
 		return &Plan{task: route.Task, request: request, events: events, records: records, response: handshake, transfer: route.TransferPolicy}, nil
 	}
-	response, err := compileResponse(route.PublicResponse, route.Outcome)
+	response, err := compileResponse(route.PublicResponse, route.Outcome, route.InboundWebhook != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -379,8 +393,8 @@ type responsePlan struct {
 	fallbackErr    map[int]Result
 }
 
-func compileResponse(spec ResponseSpec, outcome Outcome) (responsePlan, error) {
-	if spec.Status < 200 || spec.Status > 299 || spec.Status == 204 || spec.Status == 205 || spec.Status == 206 ||
+func compileResponse(spec ResponseSpec, outcome Outcome, allowAcknowledgement bool) (responsePlan, error) {
+	if spec.Status < 200 || spec.Status > 299 || spec.Status == 204 && !allowAcknowledgement || spec.Status == 205 || spec.Status == 206 ||
 		(spec.Schema == nil) != (spec.Mapping == nil) {
 		return responsePlan{}, errors.New("public response needs a success status that supports the JSON envelope and a matching schema/mapping pair")
 	}

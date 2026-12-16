@@ -15,6 +15,7 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	managementmcp "github.com/sonaops/sonaops-connect/internal/mcp"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/webhook"
 )
 
 type mcpAPIKey struct {
@@ -144,6 +145,32 @@ func (s *service) managementMCP(resource string) http.Handler {
 		managementmcp.BuildTool("list_upstreams", "Find registered upstreams by identifier. Returns identifiers and labels.", []string{"upstreams:read"}, true,
 			func(ctx context.Context, _ struct{}) (mcpItems[mcpResource], error) {
 				return s.mcpResources(ctx, "SELECT id::text, identifier, name FROM management.upstreams WHERE enabled ORDER BY identifier LIMIT 200")
+			}),
+		managementmcp.BuildTool("list_webhook_targets", "List authorized outbound webhook destinations.", []string{"webhooks:read"}, true,
+			func(ctx context.Context, _ struct{}) (mcpItems[webhook.Target], error) {
+				if s.webhooks == nil {
+					return mcpItems[webhook.Target]{}, mcpWebhookError(errors.New("delivery unavailable"))
+				}
+				out, err := s.deliveryTargets(ctx)
+				return mcpItems[webhook.Target]{Items: out}, mcpWebhookError(err)
+			}),
+		managementmcp.BuildTool("enqueue_webhook_event", "Persist an event for explicit webhook destinations and return the queued deliveries.", []string{"webhooks:send"}, false,
+			func(ctx context.Context, in webhook.EventInput) (webhook.EventReceipt, error) {
+				if s.webhooks == nil {
+					return webhook.EventReceipt{}, mcpWebhookError(errors.New("delivery unavailable"))
+				}
+				out, err := s.stageDeliveryEvent(ctx, in)
+				return out, mcpWebhookError(err)
+			}),
+		managementmcp.BuildTool("replay_webhook_delivery", "Queue an authorized failed delivery with its original event identity.", []string{"webhooks:replay"}, false,
+			func(ctx context.Context, in struct {
+				ID string `json:"id"`
+			}) (webhook.Delivery, error) {
+				if s.webhooks == nil {
+					return webhook.Delivery{}, mcpWebhookError(errors.New("delivery unavailable"))
+				}
+				out, err := s.replayWebhookDelivery(ctx, in.ID)
+				return out, mcpWebhookError(err)
 			}),
 		managementmcp.BuildTool("plan_task_template", "Preview a durable upstream task family before creating drafts.", []string{"apis:write"}, true, func(ctx context.Context, in taskTemplateInput) (taskTemplatePlan, error) {
 			out, err := s.planTaskTemplate(ctx, in)

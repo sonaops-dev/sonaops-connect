@@ -16,6 +16,7 @@ import UpstreamChanges from '../UpstreamChanges.vue'
 import UpstreamCredentials from '../UpstreamCredentials.vue'
 import UpstreamForm from '../UpstreamForm.vue'
 import AuthProfiles from '../AuthProfiles.vue'
+import InboundWebhookProfiles from '../InboundWebhookProfiles.vue'
 import UpstreamRelease from '../UpstreamRelease.vue'
 import { useEnable } from '../useEnable'
 import { admin } from '../consoleAPI'
@@ -71,7 +72,9 @@ const registration = ref<{
   pending_credential_id: string
 }>()
 const signingUpstream = computed(() => selected.value ?? registration.value)
-const dialog = ref<'publish' | 'rollback' | 'credentials' | 'probe' | 'auth-profiles'>()
+const dialog = ref<
+  'publish' | 'rollback' | 'credentials' | 'probe' | 'auth-profiles' | 'webhook-profiles'
+>()
 interface ProbeResult {
   code: string
   latency_ms: number
@@ -309,6 +312,11 @@ function releaseSaved() {
             >{{ t('backendAuth.profiles') }}</Button
           >
           <Button
+            v-if="access.can('upstreams:read', 'upstream', selected.id)"
+            @click="dialog = 'webhook-profiles'"
+            >{{ t('workspace.webhook.profiles') }}</Button
+          >
+          <Button
             v-if="
               selected.caller_identity.type === 'signed_jwt' &&
               access.can('credentials:rotate', 'upstream', selected.id)
@@ -540,6 +548,13 @@ function releaseSaved() {
       <AuthProfiles
         v-if="selected && dialog === 'auth-profiles'"
         :upstream-id="selected.id"
+        @close="dialog = undefined"
+      />
+      <InboundWebhookProfiles
+        v-if="selected && dialog === 'webhook-profiles'"
+        :upstream-id="selected.id"
+        :can-write="access.can('upstreams:write', 'upstream', selected.id)"
+        :can-rotate="access.can('credentials:rotate', 'upstream', selected.id)"
         @close="dialog = undefined"
       />
       <UpstreamCredentials

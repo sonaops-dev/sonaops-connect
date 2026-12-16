@@ -41,6 +41,12 @@ func (s *service) managementRoutes() []managementRoute {
 		{"PUT", "/groups/{id}", "groups:write", s.updateGroup},
 		{"GET", "/upstreams", "upstreams:read", s.upstreams},
 		{"GET", "/upstreams/{id}/auth-profiles", "upstreams:read", s.authProfiles},
+		{"GET", "/upstreams/{id}/webhook-profiles", "upstreams:read", s.listWebhookProfiles},
+		{"POST", "/upstreams/{id}/webhook-profiles", "upstreams:write", s.createWebhookProfile},
+		{"PATCH", "/upstreams/{id}/webhook-profiles/{profileID}", "credentials:rotate", s.setWebhookProfileEnabled},
+		{"POST", "/upstreams/{id}/webhook-profiles/{profileID}/credentials", "credentials:rotate", s.stageWebhookCredential},
+		{"POST", "/upstreams/{id}/webhook-profiles/{profileID}/credentials/{credentialID}/activate", "credentials:rotate", s.activateWebhookCredential},
+		{"POST", "/upstreams/{id}/webhook-profiles/{profileID}/credentials/{credentialID}/revoke", "credentials:rotate", s.revokeWebhookCredential},
 		{"PATCH", "/upstreams/{id}/auth-profiles/{profileID}", "credentials:rotate", s.updateAuthProfile},
 		{"POST", "/upstreams/{id}/auth-profiles", "credentials:rotate", s.createAuthProfile},
 		{"POST", "/upstreams/{id}/auth-profiles/{profileID}/credentials", "credentials:rotate", s.stageAuthCredential},
@@ -86,11 +92,18 @@ func (s *service) managementRoutes() []managementRoute {
 		{"POST", "/change-sets/{id}/review", "releases:review", s.reviewChangeSet},
 		{"POST", "/change-sets/{id}/mock", "releases:review", s.issueMock},
 		{"POST", "/change-sets/{id}/publish", "releases:publish", s.publishAPIChanges},
+		{"GET", "/webhook-delivery/targets", "webhooks:read", s.webhookAvailable(s.listDeliveryTargets)},
+		{"POST", "/webhook-delivery/targets", "webhooks:targets", s.webhookAvailable(s.createDeliveryTarget)},
+		{"POST", "/webhook-delivery/targets/{key}/rotate", "webhooks:targets", s.webhookAvailable(s.rotateDeliveryTarget)},
+		{"POST", "/webhook-delivery/targets/{key}/disable", "webhooks:targets", s.webhookAvailable(s.disableDeliveryTarget)},
+		{"POST", "/webhook-delivery/events", "webhooks:send", s.webhookAvailable(s.acceptDeliveryEvent)},
+		{"GET", "/webhook-delivery/targets/{key}/deliveries", "webhooks:read", s.webhookAvailable(s.listTargetDeliveries)},
+		{"GET", "/webhook-delivery/deliveries/{id}/attempts", "webhooks:read", s.webhookAvailable(s.listDeliveryAttempts)},
+		{"POST", "/webhook-delivery/deliveries/{id}/replay", "webhooks:replay", s.webhookAvailable(s.replayDelivery)},
 	}
 }
 
 func (s *service) mountManagementRoutes(r chi.Router) {
-
 	for _, item := range s.managementRoutes() {
 		target := r
 		if item.scope != "" {

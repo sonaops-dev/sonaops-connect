@@ -14,6 +14,7 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 	"github.com/sonaops/sonaops-connect/internal/platform/store"
+	"github.com/sonaops/sonaops-connect/internal/webhook"
 )
 
 type identity struct {
@@ -42,6 +43,7 @@ type service struct {
 	managementOrigin           string
 	managementVerifier         *platform.JWTVerifier
 	managementOperatorProvider *managementOperatorProvider
+	webhooks                   *webhook.Service
 }
 
 func New(ctx context.Context, resources *platform.Resources) http.Handler {
@@ -62,10 +64,11 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 	}
 	s.managementVerifier = loadManagementVerifier(ctx, s.managementOrigin, s.identityControl.origin)
 	s.managementOperatorProvider = loadManagementOperatorProvider(ctx, s.managementOrigin)
+	s.startWebhookDelivery(ctx)
 	go s.retain(ctx)
 	r := platform.Router()
 	r.Get("/readyz", s.Ready)
-	r.Get("/metrics", resources.Metrics("server", func() bool { _, ok := s.policy.Current(); return ok }))
+	r.Get("/metrics", s.metrics)
 	r.Get("/platform", s.platformInfo)
 	r.Route("/manage", func(r chi.Router) {
 		r.Use(s.authenticate)

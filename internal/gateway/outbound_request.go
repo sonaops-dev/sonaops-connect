@@ -48,6 +48,9 @@ func (item *route) buildUpstreamRequest(ctx context.Context, mapped contract.Bui
 	}
 	item.applyBackendAuth(req, token)
 	req.Header.Set("X-Request-ID", requestID)
+	if mapped.WebhookEventID != "" {
+		req.Header.Set("X-Sonaops-Webhook-ID", mapped.WebhookEventID)
+	}
 	if mapped.IdempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", mapped.IdempotencyKey)
 		req.Header.Set("X-Sonaops-Request-Digest", mapped.RequestDigest)

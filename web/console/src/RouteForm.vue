@@ -14,7 +14,13 @@ import { computed, ref, watch } from 'vue'
 import GovernanceEditor from '../../shared/src/GovernanceEditor.vue'
 import CallPolicyEditor from './api/CallPolicyEditor.vue'
 import OptionalNumber from '../../shared/src/OptionalNumber.vue'
-import type { APIRoute, Projection, RequestSpec, Schema } from '../../shared/src/api'
+import type {
+  APIRoute,
+  Projection,
+  RequestSpec,
+  Schema,
+  WebSocketMessage,
+} from '../../shared/src/api'
 import { inferPathParameters, matchBindings } from './api/editor'
 import RequestBindings from './api/RequestBindings.vue'
 import RequestEditor from './api/RequestEditor.vue'
@@ -26,6 +32,8 @@ import StreamEditor from './api/StreamEditor.vue'
 import PredicateEditor from './api/PredicateEditor.vue'
 import RawBodyEditor from './api/RawBodyEditor.vue'
 import ConsumerVersionEditor from './api/ConsumerVersionEditor.vue'
+import WebSocketEditor from './api/WebSocketEditor.vue'
+import WebhookIngressEditor from './api/WebhookIngressEditor.vue'
 
 const props = defineProps<{
   route: APIRoute
@@ -84,6 +92,42 @@ const sections = computed(() => [
   { id: 'api-test', title: t('workspace.test') },
 ])
 function responseMode(format: APIRoute['public_response']['format']) {
+  if (format === 'websocket') {
+    const message = (): WebSocketMessage => ({
+      input: { type: 'object', properties: {} },
+      output: { type: 'object', properties: {} },
+      mapping: { from: '$', properties: {} },
+    })
+    const route = props.route
+    route.method = 'GET'
+    route.upstream_method = 'GET'
+    route.public_request = { format: 'none' }
+    route.upstream_request = { format: 'none' }
+    route.bindings = []
+    route.public_response = { mode: 'session', format, status: 101 }
+    route.outcome = { success_statuses: [101], errors: [] }
+    route.websocket_policy = {
+      client_to_upstream: message(),
+      upstream_to_client: message(),
+      max_message_bytes: 65536,
+      max_messages: 10000,
+      max_bytes: 16777216,
+      max_duration_ms: 300000,
+      idle_timeout_ms: 30000,
+      heartbeat_interval_ms: 10000,
+      write_timeout_ms: 5000,
+    }
+    delete route.inbound_webhook
+    delete route.call_policy
+    delete route.task
+    delete route.transfer_policy
+    delete route.stream_policy
+    return
+  }
+  if (props.route.websocket_policy) {
+    delete props.route.websocket_policy
+    props.route.outcome.success_statuses = [200]
+  }
   if ((format !== 'json' || props.route.public_request.format === 'raw') && props.route.call_policy)
     delete props.route.call_policy.retry
   props.route.public_response =
@@ -367,8 +411,10 @@ function setSuccessStatuses(event: Event) {
             { value: 'raw', label: t('raw.pass') },
             { value: 'sse', label: 'SSE' },
             { value: 'ndjson', label: 'NDJSON' },
+            { value: 'websocket', label: 'WebSocket' },
           ]"
-          @change="(format) => responseMode(format as 'json' | 'raw' | 'sse')"
+          :disabled="!!route.inbound_webhook"
+          @change="(format) => responseMode(format as APIRoute['public_response']['format'])"
         />
       </div>
       <label class="full"
@@ -381,6 +427,10 @@ function setSuccessStatuses(event: Event) {
           :max-length="4000"
       /></label>
     </div>
+    <WebhookIngressEditor
+      v-if="!route.websocket_policy"
+      :route="route"
+    />
     <Collapse
       v-model:active-key="expandedAdvanced"
       class="advanced-settings"
@@ -502,6 +552,11 @@ function setSuccessStatuses(event: Event) {
       :spec="route.public_response.raw"
       response
     />
+    <WebSocketEditor
+      v-else-if="route.websocket_policy"
+      :policy="route.websocket_policy"
+    />
+    <p v-else-if="route.inbound_webhook">{{ t('workspace.webhook.response') }}</p>
     <StreamEditor
       v-else-if="route.public_response.mode !== 'single'"
       :route="route"

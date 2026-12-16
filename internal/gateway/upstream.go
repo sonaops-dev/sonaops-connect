@@ -68,14 +68,15 @@ func newUpstream(spec contract.Upstream, policy egressPolicy, defaults contract.
 }
 
 type upstreamIdentity struct {
-	DeveloperID string `json:"developer_id,omitempty"`
-	APIID       string `json:"api_id"`
-	RequestID   string `json:"request_id"`
-	Test        bool   `json:"test,omitempty"`
+	WebhookEventID string `json:"webhook_event_id,omitempty"`
+	DeveloperID    string `json:"developer_id,omitempty"`
+	APIID          string `json:"api_id"`
+	RequestID      string `json:"request_id"`
+	Test           bool   `json:"test,omitempty"`
 	jwt.RegisteredClaims
 }
 
-func (t *upstream) signIdentity(subject, developerID, apiID, requestID string, test bool, key signingKey) (string, error) {
+func (t *upstream) signIdentity(subject, developerID, apiID, requestID string, test bool, key signingKey, webhookEvent ...string) (string, error) {
 	now := time.Now().UTC()
 	identity := upstreamIdentity{
 		DeveloperID: developerID, APIID: apiID, RequestID: requestID, Test: test,
@@ -84,10 +85,16 @@ func (t *upstream) signIdentity(subject, developerID, apiID, requestID string, t
 			ID: platform.UUID(), IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(30 * time.Second)),
 		},
 	}
+	if len(webhookEvent) > 0 {
+		identity.WebhookEventID = webhookEvent[0]
+	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, identity)
 	token.Header["typ"] = "sonaops-upstream+jwt"
 	if test {
 		token.Header["typ"] = "sonaops-upstream-test+jwt"
+	}
+	if identity.WebhookEventID != "" {
+		token.Header["typ"] = "sonaops-upstream-webhook+jwt"
 	}
 	token.Header["kid"] = key.id
 	return token.SignedString(key.secret)
@@ -118,7 +125,7 @@ func (s *Service) identityFor(ctx context.Context, item *route, invocation contr
 				developerID = ""
 			}
 			token, err := item.upstream.signIdentity(subject, developerID, invocation.APIID,
-				invocation.RequestID, testActor != "", signingKey{id: keyID, secret: secret})
+				invocation.RequestID, testActor != "", signingKey{id: keyID, secret: secret}, invocation.WebhookEventID)
 			if err != nil {
 				return "", errUpstreamAuthUnavailable
 			}

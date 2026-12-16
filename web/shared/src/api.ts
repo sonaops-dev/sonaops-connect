@@ -248,6 +248,7 @@ export interface ConsumerVersion extends Omit<PublicConsumerVersion, 'replacemen
 }
 
 export interface PublicAPI extends APIIdentity {
+  websocket_policy?: PublicWebSocketPolicy
   consumer_version?: PublicConsumerVersion
   call_policy?: {
     semantics: string
@@ -269,14 +270,49 @@ export interface PublicAPI extends APIIdentity {
   >
   public_request: RequestSpec
   public_response: {
-    mode: 'single' | 'events' | 'records'
-    format: 'json' | 'sse' | 'raw' | 'ndjson'
+    mode: 'single' | 'events' | 'records' | 'session'
+    format: 'json' | 'sse' | 'raw' | 'ndjson' | 'websocket'
     raw?: RawBodySpec
     status: number
     schema?: Schema
     events?: Record<string, { schema: Schema }>
   }
   error_responses: PublicError[]
+}
+
+export interface WebSocketLimits {
+  allowed_origins?: string[]
+  max_message_bytes: number
+  max_messages: number
+  max_bytes: number
+  max_duration_ms: number
+  idle_timeout_ms: number
+  heartbeat_interval_ms: number
+  write_timeout_ms: number
+}
+
+export interface PublicWebSocketPolicy extends WebSocketLimits {
+  client_message: Schema
+  server_message: Schema
+}
+
+export interface WebSocketMessage {
+  input: Schema
+  output: Schema
+  mapping: Projection
+}
+
+export interface WebSocketPolicy extends WebSocketLimits {
+  client_to_upstream: WebSocketMessage
+  upstream_to_client: WebSocketMessage
+}
+
+export interface InboundWebhookPolicy {
+  protocol: 'standard_webhooks'
+  profile_key: string
+  tolerance_seconds: number
+  retention_seconds: number
+  max_body_bytes: number
 }
 
 export interface StreamPolicy {
@@ -314,6 +350,8 @@ export interface TestEvidence {
 }
 
 export interface APIRoute extends APIIdentity {
+  websocket_policy?: WebSocketPolicy
+  inbound_webhook?: InboundWebhookPolicy
   consumer_version?: ConsumerVersion
   task?: TaskOperation
   transfer_policy?: TransferPolicy
@@ -333,8 +371,8 @@ export interface APIRoute extends APIIdentity {
   upstream_request: RequestSpec
   bindings: { target: string; source: Source }[]
   public_response: {
-    mode: 'single' | 'events' | 'records'
-    format: 'json' | 'sse' | 'raw' | 'ndjson'
+    mode: 'single' | 'events' | 'records' | 'session'
+    format: 'json' | 'sse' | 'raw' | 'ndjson' | 'websocket'
     raw?: RawBodySpec
     status: number
     schema?: Schema
