@@ -16,6 +16,7 @@ import (
 const auditBatchSize = 100
 
 type callRecord struct {
+	format          string
 	streamKind      string
 	streamHandshake bool
 	handshakeAt     time.Time
@@ -144,6 +145,7 @@ SELECT * FROM unnest($1::timestamptz[], $2::text[], $3::text[], $4::text[], $5::
 }
 
 type metrics struct {
+	requests        requestMetrics
 	streams         streamMetrics
 	responses       [6]atomic.Uint64
 	releaseFailures atomic.Uint64
@@ -159,6 +161,8 @@ func (m *metrics) observe(status int) {
 func (s *Service) writeMetrics(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	w.Header().Set("Cache-Control", "no-store")
+	s.metrics.requests.write(w)
+	s.writeOperationalMetrics(w)
 	s.writeStreamMetrics(w)
 	_, _ = fmt.Fprintln(w, "# TYPE sonaops_gateway_responses_total counter")
 	for status := 2; status <= 5; status++ {

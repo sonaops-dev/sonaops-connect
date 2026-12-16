@@ -1,0 +1,40 @@
+package gateway
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"time"
+)
+
+func (s *Service) writeOperationalMetrics(w io.Writer) {
+	ready := s.release.Load() != nil && s.verifier != nil && s.verifier.Ready() && s.instanceReady()
+	s.resources.WriteHealthMetrics(w, "gateway", ready)
+	s.releaseMu.Lock()
+	desired := s.status.AttemptedGeneration
+	pending := s.pendingSince
+	s.releaseMu.Unlock()
+	pendingSeconds := 0.0
+	if !pending.IsZero() {
+		pendingSeconds = max(0, time.Since(pending).Seconds())
+	}
+	fmt.Fprintf(w, "# TYPE sonaops_gateway_desired_generation gauge\nsonaops_gateway_desired_generation %d\n", desired)
+	fmt.Fprintf(w, "# TYPE sonaops_gateway_release_pending_seconds gauge\nsonaops_gateway_release_pending_seconds %.3f\n", pendingSeconds)
+	var certificates, expired int64
+	var earliest *time.Time
+	available := 0
+	if s.resources != nil && s.resources.DB != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		err := s.resources.DB.QueryRow(ctx, "SELECT active_certificates, expired_certificates, earliest_expiry FROM gateway.certificate_health").Scan(&certificates, &expired, &earliest)
+		cancel()
+		if err == nil {
+			available = 1
+		}
+	}
+	fmt.Fprintf(w, "# TYPE sonaops_gateway_certificate_health_available gauge\nsonaops_gateway_certificate_health_available %d\n", available)
+	fmt.Fprintf(w, "# TYPE sonaops_gateway_certificates_active gauge\nsonaops_gateway_certificates_active %d\n", certificates)
+	fmt.Fprintf(w, "# TYPE sonaops_gateway_certificates_expired gauge\nsonaops_gateway_certificates_expired %d\n", expired)
+	if earliest != nil {
+		fmt.Fprintf(w, "# TYPE sonaops_gateway_certificate_earliest_expiry_timestamp_seconds gauge\nsonaops_gateway_certificate_earliest_expiry_timestamp_seconds %d\n", earliest.Unix())
+	}
+}

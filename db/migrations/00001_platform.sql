@@ -877,6 +877,17 @@ $function$;
 REVOKE ALL ON FUNCTION gateway.backend_credential(uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gateway.backend_credential(uuid, uuid) TO sona_gateway;
 
+-- Only aggregate certificate metadata crosses the operational boundary.
+CREATE VIEW gateway.certificate_health AS
+SELECT count(*) AS active_certificates,
+  count(*) FILTER (WHERE c.expires_at <= now()) AS expired_certificates,
+  min(c.expires_at) AS earliest_expiry
+FROM management.upstream_auth_credentials c
+JOIN management.upstream_auth_profiles p ON p.id = c.profile_id
+JOIN management.upstreams u ON u.id = p.upstream_id
+WHERE c.state = 'active' AND p.kind = 'client_certificate' AND p.enabled AND u.enabled;
+GRANT SELECT ON gateway.certificate_health TO sona_gateway;
+
 -- Reusable schema definitions have stable keys and immutable content revisions.
 CREATE TABLE management.schemas (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

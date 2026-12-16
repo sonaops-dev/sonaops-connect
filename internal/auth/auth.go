@@ -91,6 +91,7 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 		}
 		s.Ready(w, r)
 	})
+	r.Get("/metrics", resources.Metrics("auth", func() bool { _, ok := s.policy.Current(); return ok }))
 	r.Get("/.well-known/openid-configuration", s.discovery)
 	r.Get("/.well-known/oauth-authorization-server", s.authorizationServer)
 	r.Get("/.well-known/jwks.json", s.jwks)

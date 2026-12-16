@@ -1,0 +1,76 @@
+# 运行指标 API
+
+平台仅提供自身指标 API。仓库不包含外部监控、看板、告警规则、告警通知服务或其部署。指标可供部署方的系统采集、展示和判断告警。
+
+## 访问与隔离
+
+Auth、Server、Gateway 的内部监听地址均提供 `GET /metrics`，返回 `text/plain; version=0.0.4`，并设置 `Cache-Control: no-store`。使用部署内部网络访问，示例：
+
+```sh
+./scripts/compose.sh exec gateway wget -qO- http://127.0.0.1:28410/metrics
+./scripts/compose.sh exec server wget -qO- http://127.0.0.1:28410/metrics
+./scripts/compose.sh exec auth wget -qO- http://127.0.0.1:28410/metrics
+```
+
+这些地址不经 Edge 对外路由。不要将内部 Go 端口直接发布到公网。每个实例提供自己的计数，采集方负责区分实例。Counter 在进程重启后归零，不能用相邻原值差直接判断失败量。
+
+标签只使用固定服务、格式、认证类型、结果和错误分类。应用、开发者、请求 ID、路由、上游地址、令牌和正文不进入指标。需要定位具体请求时，使用有资源权限约束的审计查询。
+
+## 三个服务共用的指标
+
+| 指标 | 类型与含义 |
+| --- | --- |
+| sonaops_service_ready | Gauge，1 表示依赖和本服务配置均满足就绪要求 |
+| sonaops_dependency_up | Gauge，按 service 和 postgres/redis 分类；1 为连通 |
+| sonaops_process_heap_bytes | Gauge，Go 堆已分配字节 |
+| sonaops_process_goroutines | Gauge，当前 Go 协程数量 |
+
+依赖探测并发执行，总时限为一秒。依赖故障时指标 API 仍返回 200 并报告 0，避免丢失故障原因；业务请求仍遵循既定拒绝策略。不要把指标端点的 HTTP 200 当作业务服务就绪。
+
+## Gateway 请求与认证
+
+| 指标 | 类型与含义 |
+| --- | --- |
+| sonaops_gateway_requests_active | Gauge，在途业务请求数量 |
+| sonaops_gateway_requests_total | Counter，按 json/sse/raw/unmatched 分类 |
+| sonaops_gateway_request_results_total | Counter，按固定格式与结果原因分类 |
+| sonaops_gateway_request_duration_seconds | Histogram，完整请求时长；流包含其连接寿命 |
+| sonaops_gateway_response_bytes_total | Counter，实际写给下游的字节数 |
+| sonaops_gateway_backend_authentication_total | Counter，六种认证的成功与失败次数，包含受控联调和探针 |
+| sonaops_gateway_oauth_fetches_total | Counter，实际令牌获取成功/失败次数，缓存命中不算获取 |
+| sonaops_gateway_oauth_cache_hits_total | Counter，令牌缓存命中次数 |
+
+结果原因固定为 none、authentication、authorization、capacity、upstream_authentication、upstream、contract、dependency、other。SSE 握手成功后发生的协议失败会记为失败，不能仅按 HTTP 200 统计成功率。
+
+Histogram 的 bucket 为累积计数，单位为秒，包含 +Inf、count 与 sum。普通 JSON 延迟应单独选择 json；不要把长订阅寿命合并为 JSON 请求延迟。
+
+## 发布、证书和审计
+
+| 指标 | 含义 |
+| --- | --- |
+| sonaops_gateway_desired_generation | 实例已观察到的目标代次，不代表已成功加载 |
+| sonaops_gateway_release_generation | 已加载代次 |
+| sonaops_gateway_release_pending_seconds | 处于加载失败或等待收敛状态的时间，正常为 0 |
+| sonaops_gateway_release_load_failures_total | 快照校验或编译失败次数 |
+| sonaops_gateway_certificate_health_available | 是否成功读取证书汇总；为 0 时，其余证书指标不可据此判定健康 |
+| sonaops_gateway_certificates_active | 已启用上游与配置中处于 active 状态的客户端证书数 |
+| sonaops_gateway_certificates_expired | 上述 active 证书中已经过期的数量 |
+| sonaops_gateway_certificate_earliest_expiry_timestamp_seconds | 最早证书失效时间的 Unix 秒数；没有 active 证书时不返回该序列 |
+| sonaops_gateway_audit_written_total | 成功写入数据库的调用记录数 |
+| sonaops_gateway_audit_dropped_total | 队列满、关闭或数据库写入失败导致的丢弃数量 |
+| sonaops_gateway_audit_queued | 等待写入的记录数 |
+
+证书汇总视图只提供数量与时间，不暴露配置 ID、密文或证书私钥。证书指标表示凭证状态，业务回滚不会恢复已撤销的秘密。
+
+部署方可根据依赖为 0、持续不就绪、发布未收敛、证书到期、认证失败、审计丢弃及容量拒绝等信号实现告警。具体阈值应以业务服务目标、采集间隔和实际负载为依据。
+
+SSE 的握手、终态、首事件、连接寿命、事件数、流量、活跃连接及旧代次连接指标继续保留，见 [部署和流式排障](DEPLOYMENT.md)。
+
+## 验证
+
+```sh
+go test -race ./internal/gateway ./internal/platform
+SONAOPS_METRICS_ONLY=1 BROWSER=0 ./tests/acceptance.sh
+```
+
+专项从空库启动真实服务，验证三个服务的指标、实际请求计数与耗时、内部端点隔离、数据库和 Redis 失效时的可观察性及恢复，不部署任何外部监控组件。

@@ -65,6 +65,7 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 	go s.retain(ctx)
 	r := platform.Router()
 	r.Get("/readyz", s.Ready)
+	r.Get("/metrics", resources.Metrics("server", func() bool { _, ok := s.policy.Current(); return ok }))
 	r.Get("/platform", s.platformInfo)
 	r.Route("/manage", func(r chi.Router) {
 		r.Use(s.authenticate)

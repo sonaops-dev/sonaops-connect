@@ -1512,7 +1512,11 @@ def check_bundle_transfer(phase, bundle_path):
 if __name__ == "__main__":
     phase = os.getenv("SONAOPS_BUNDLE_TRANSFER")
     m7_phase = os.getenv("SONAOPS_M7_BUNDLE_TRANSFER")
-    if m7_phase:
+    if os.getenv("SONAOPS_METRICS_ONLY") == "1":
+        from metrics_acceptance import check_metrics
+
+        check_metrics(sys.modules[__name__])
+    elif m7_phase:
         check_m7_bundle_transfer(
             sys.modules[__name__], m7_phase, Path(os.environ["SONAOPS_M7_BUNDLE_FILE"])
         )

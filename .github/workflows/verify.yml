@@ -37,6 +37,7 @@ jobs:
       - run: |
           ./scripts/compose.sh -p sonaops-compose-model --env-file .env.example config --quiet
           ./scripts/compose.sh -p sonaops-compose-model remove-networks
+      - run: SONAOPS_METRICS_ONLY=1 BROWSER=0 ./tests/acceptance.sh
       - run: ./tests/minimal-deploy.sh
       - run: ./tests/acceptance.sh
       - run: ./tests/tls-smoke.sh

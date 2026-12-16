@@ -163,6 +163,9 @@ func (s *Service) ready(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	writer := &metricResponseWriter{ResponseWriter: w}
+	w = writer
+	s.metrics.requests.active.Add(1)
 	record := callRecord{
 		occurred: start.UTC(), requestID: platform.RequestID(r), method: knownMethod(r.Method),
 		status: 500, code: "INTERNAL_ERROR",
@@ -176,6 +179,9 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			record.respond(w, 500, "INTERNAL_ERROR", "Internal server error", nil, nil)
 		}
 		record.latency = int32(time.Since(start).Milliseconds())
+		record.bytes = writer.bytes
+		s.metrics.requests.active.Add(-1)
+		s.metrics.requests.observe(record, time.Since(start), writer.bytes)
 		s.metrics.observe(record.status)
 		s.metrics.streams.observe(record, time.Now())
 		s.logger.record(record)
@@ -203,6 +209,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record.apiID = route.spec.ID
+	record.format = route.spec.PublicResponse.Format
 	if route.plan.IsStream() {
 		record.streamKind = route.plan.StreamPolicy().Kind
 		s.metrics.streams.start(record.streamKind)

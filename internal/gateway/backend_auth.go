@@ -288,14 +288,26 @@ func (s *Service) backendAccessToken(ctx context.Context, item *route, a contrac
 	}
 }
 
-func (s *Service) fetchBackendAccessToken(ctx context.Context, item *route, a contract.UpstreamAuthentication, version string, secret contract.AuthSecret) (string, error) {
+func (s *Service) fetchBackendAccessToken(ctx context.Context, item *route, a contract.UpstreamAuthentication, version string, secret contract.AuthSecret) (token string, result error) {
+	fetched := false
+	defer func() {
+		if fetched {
+			outcome := 0
+			if result != nil {
+				outcome = 1
+			}
+			s.metrics.requests.oauthFetches[outcome].Add(1)
+		}
+	}()
 	key := a.ProfileID + "/" + version + "/" + a.TokenEndpoint + "/" + a.ClientAuthentication + "/" + strings.Join(a.Scopes, " ") + tlsCacheKey(item)
 	s.backendAuth.mu.Lock()
 	if entry, ok := s.backendAuth.oauth[key]; ok && time.Now().Before(entry.expires) {
 		s.backendAuth.mu.Unlock()
+		s.metrics.requests.oauthCacheHits.Add(1)
 		return entry.token, nil
 	}
 	s.backendAuth.mu.Unlock()
+	fetched = true
 	endpoint, e := url.Parse(a.TokenEndpoint)
 	if e != nil {
 		return "", errUpstreamAuthUnavailable
@@ -406,7 +418,19 @@ func tlsCacheKey(item *route) string {
 	return "/tls/" + p + "/" + item.auth.versions[p]
 }
 
-func (s *Service) prepareBackendAuth(ctx context.Context, item *route, identity string) error {
+func (s *Service) prepareBackendAuth(ctx context.Context, item *route, identity string) (result error) {
+	defer func() {
+		for i, kind := range backendAuthenticationKinds {
+			if kind == item.upstream.spec.Authentication.Type {
+				outcome := 0
+				if result != nil {
+					outcome = 1
+				}
+				s.metrics.requests.authentication[i][outcome].Add(1)
+				break
+			}
+		}
+	}()
 	auth, err := s.resolveBackendAuth(ctx, item, identity)
 	if err != nil {
 		return errUpstreamAuthUnavailable
