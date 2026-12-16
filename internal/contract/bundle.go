@@ -118,7 +118,13 @@ func (b APIBundle) Validate() error {
 	}
 	routes := []Route{}
 	for _, api := range b.APIs {
-		routes = append(routes, api.Definition.Route("", ""))
+		route := api.Definition.Route("", api.UpstreamKey)
+		route.SchemaCatalog = b.Schemas
+		routes = append(routes, route)
+	}
+	// Portable subsets may omit peers; the merged desired release must be complete.
+	if err := validateTaskFamilies(routes, false); err != nil {
+		return err
 	}
 	closure, err := SchemaClosure(routes, b.Schemas)
 	if err != nil {

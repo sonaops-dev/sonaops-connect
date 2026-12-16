@@ -123,10 +123,10 @@ func (p *Plan) StreamPolicy() StreamPolicy {
 	}
 	return p.events.policy
 }
-func (p *Plan) ProjectEvent(name string, data []byte) (string, any, bool, error) {
-	return p.ProjectEventWithBudget(name, data, NewEvaluationBudget(RequestEvaluationCostLimit))
+func (p *Plan) ProjectEvent(name string, data []byte, publicPath map[string]string) (string, any, bool, error) {
+	return p.ProjectEventWithBudget(name, data, NewEvaluationBudget(RequestEvaluationCostLimit), publicPath)
 }
-func (p *Plan) ProjectEventWithBudget(name string, data []byte, evaluation *EvaluationBudget) (string, any, bool, error) {
+func (p *Plan) ProjectEventWithBudget(name string, data []byte, evaluation *EvaluationBudget, publicPath map[string]string) (string, any, bool, error) {
 	evaluation = evaluationBudget([]*EvaluationBudget{evaluation})
 	if !p.IsStream() {
 		return "", nil, false, errors.New("not an event plan")
@@ -154,7 +154,7 @@ func (p *Plan) ProjectEventWithBudget(name string, data []byte, evaluation *Eval
 	if p.task != nil {
 		task := *p.task
 		task.Role = "status"
-		if _, err := TaskHeaders(&task, Result{Code: "OK", Data: value}); err != nil {
+		if _, err := TaskHeaders(&task, Result{Code: "OK", Data: value}, publicPath); err != nil {
 			return "", nil, false, err
 		}
 		state := value.(map[string]any)["state"]

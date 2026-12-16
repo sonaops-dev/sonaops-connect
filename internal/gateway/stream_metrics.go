@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-var streamOutcomeLabels = [...]string{"completed", "closed", "cancelled", "disconnected", "authorization_lost", "lifetime_exceeded", "first_event_timeout", "idle_timeout", "invalid_response", "resource_limit", "evaluation_limit", "rejected", "other", "token_expired"}
+var streamOutcomeLabels = [...]string{"completed", "closed", "cancelled", "disconnected", "authorization_lost", "lifetime_exceeded", "first_event_timeout", "idle_timeout", "invalid_response", "resource_limit", "evaluation_limit", "rejected", "other", "token_expired", "dependency_failure"}
 var streamRejectionLabels = [...]string{"authentication", "authorization", "request", "rate", "concurrency", "availability", "upstream", "downstream", "other"}
 var firstEventBounds = [...]float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}
 var streamDurationBounds = [...]float64{1, 5, 15, 30, 60, 120, 300, 900, 3600}
@@ -71,6 +71,8 @@ func streamOutcome(code string, handshake bool) int {
 		return 10
 	case "STREAM_TOKEN_EXPIRED":
 		return 13
+	case "STREAM_DEPENDENCY_UNAVAILABLE":
+		return 14
 	default:
 		return 12
 	}

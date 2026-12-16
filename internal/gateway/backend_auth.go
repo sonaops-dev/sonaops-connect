@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 	"golang.org/x/sync/singleflight"
@@ -244,15 +245,27 @@ func (a *outboundAuth) check(ctx context.Context) error {
 	if a.identityVersion != "" {
 		var id string
 		err := a.service.resources.DB.QueryRow(ctx, "SELECT id::text FROM gateway.upstream_credential($1)", a.upstreamID).Scan(&id)
-		if err != nil || id != a.identityVersion {
-			return errUpstreamAuthUnavailable
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errTransferAuthorizationLost
+			}
+			return errors.Join(errLiveDependency, err)
+		}
+		if id != a.identityVersion {
+			return errTransferAuthorizationLost
 		}
 	}
 	for profile, version := range a.versions {
 		var id string
 		e := a.service.resources.DB.QueryRow(ctx, "SELECT id::text FROM gateway.backend_credential($1,$2)", a.upstreamID, profile).Scan(&id)
-		if e != nil || id != version {
-			return errUpstreamAuthUnavailable
+		if e != nil {
+			if errors.Is(e, pgx.ErrNoRows) {
+				return errTransferAuthorizationLost
+			}
+			return errors.Join(errLiveDependency, e)
+		}
+		if id != version {
+			return errTransferAuthorizationLost
 		}
 	}
 	return nil

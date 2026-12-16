@@ -83,6 +83,7 @@ func validateTask(r Route) error {
 		r.CallPolicy.PublicSemantics != "idempotent" ||
 		r.CallPolicy.UpstreamSemantics != "idempotent" ||
 		r.CallPolicy.Idempotency == nil ||
+		!r.CallPolicy.Idempotency.Required ||
 		r.CallPolicy.Idempotency.ResultPath != t.BasePath+"/requests/{key}/task" ||
 		r.PublicResponse.Status != 202 || r.PublicRequest.Format != "json") {
 		return errors.New("task submission requires JSON, durable idempotency, local recovery and status 202")
@@ -129,6 +130,10 @@ func validateTaskSchema(schema *Schema) error {
 // ValidateTaskFamilies runs against the complete desired release, including
 // unchanged routes. It prevents publishing dangling or ambiguous relationships.
 func ValidateTaskFamilies(routes []Route) error {
+	return validateTaskFamilies(routes, true)
+}
+
+func validateTaskFamilies(routes []Route, requireComplete bool) error {
 	families := map[string]map[string]Route{}
 	for _, r := range routes {
 		if r.Task == nil {
@@ -154,11 +159,14 @@ func ValidateTaskFamilies(routes []Route) error {
 			a, b := *peer.Task, *t
 			a.Role = ""
 			b.Role = ""
-			if !reflect.DeepEqual(a, b) || peer.UpstreamID != r.UpstreamID {
-				return errors.New("task family settings and upstream must agree")
+			if !reflect.DeepEqual(a, b) || peer.UpstreamID != r.UpstreamID || peer.UpstreamRevision != r.UpstreamRevision {
+				return fmt.Errorf("task family %s: %s (%s@%s) conflicts with %s (%s@%s); publish all affected family members with the same upstream revision, base path and polling contract", t.Family, peer.Task.Role, peer.UpstreamID, peer.UpstreamRevision, t.Role, r.UpstreamID, r.UpstreamRevision)
 			}
 		}
 		members[t.Role] = r
+	}
+	if !requireComplete {
+		return nil
 	}
 	for key, members := range families {
 		for _, role := range []string{"submit", "status", "lookup", "cancel", "result"} {
@@ -171,26 +179,17 @@ func ValidateTaskFamilies(routes []Route) error {
 }
 
 // TaskHeaders derives links exclusively from validated local paths and IDs.
-func TaskHeaders(t *TaskOperation, result Result) (http.Header, error) {
+func TaskHeaders(t *TaskOperation, result Result, publicPath map[string]string) (http.Header, error) {
 	headers := http.Header{}
 	if t == nil || result.Code != "OK" || t.Role == "result" || t.Role == "events" {
 		return headers, nil
 	}
-	data, ok := result.Data.(map[string]any)
-	if !ok {
-		return nil, errors.New("invalid task representation")
+	id, state, err := taskRepresentation(result.Data)
+	if err != nil {
+		return nil, err
 	}
-	id, ok := data["task_id"].(string)
-	if !ok || !Segment(id) {
-		return nil, errors.New("invalid task identifier")
-	}
-	state, ok := data["state"].(string)
-	valid := false
-	for _, allowed := range TaskStates {
-		valid = valid || state == allowed
-	}
-	if !ok || !valid {
-		return nil, errors.New("invalid task state")
+	if err := ValidateTaskIdentity(t, result.Data, publicPath); err != nil {
+		return nil, err
 	}
 	headers.Set("Location", t.BasePath+"/"+url.PathEscape(id))
 	headers.Set("Cache-Control", "no-store")
@@ -198,4 +197,48 @@ func TaskHeaders(t *TaskOperation, result Result) (http.Header, error) {
 		headers.Set("Retry-After", strconv.Itoa(t.RetryAfterSeconds))
 	}
 	return headers, nil
+}
+
+func taskRepresentation(value any) (string, string, error) {
+	data, ok := value.(map[string]any)
+	if !ok {
+		return "", "", errors.New("invalid task representation")
+	}
+	id, ok := data["task_id"].(string)
+	if !ok || !Segment(id) {
+		return "", "", errors.New("invalid task identifier")
+	}
+	state, ok := data["state"].(string)
+	valid := false
+	for _, allowed := range TaskStates {
+		valid = valid || state == allowed
+	}
+	if !ok || !valid {
+		return "", "", errors.New("invalid task state")
+	}
+	return id, state, nil
+}
+
+// ValidateTaskIdentity binds every visible representation to the original public
+// path. Upstream path bindings may rename or transform IDs and are not trusted
+// as the public identity. A lookup key identifies a request, never a task ID.
+func ValidateTaskIdentity(t *TaskOperation, value any, publicPath map[string]string) error {
+	if t == nil || t.Role == "result" {
+		return nil
+	}
+	id, _, err := taskRepresentation(value)
+	if err != nil {
+		return err
+	}
+	switch t.Role {
+	case "status", "cancel", "events":
+		if !Segment(publicPath["id"]) || publicPath["id"] != id {
+			return errors.New("returned task_id does not match the public request path id")
+		}
+	case "lookup":
+		if !Segment(publicPath["key"]) {
+			return errors.New("task lookup requires a valid public request key")
+		}
+	}
+	return nil
 }

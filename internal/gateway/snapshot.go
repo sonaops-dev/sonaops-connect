@@ -28,6 +28,8 @@ type snapshot struct {
 }
 
 type route struct {
+	call                  *callRecord
+	execution             *executionResult
 	identityCredentialID  string
 	auth                  *outboundAuth
 	metrics               *metrics

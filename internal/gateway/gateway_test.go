@@ -191,7 +191,7 @@ func TestCircuitRecoversAfterSuccessfulProbe(t *testing.T) {
 		if !admitted {
 			t.Fatal("circuit opened early")
 		}
-		c.record(epoch, at, true)
+		c.record(epoch, at, circuitFailure)
 	}
 	if _, admitted := c.allow(at); admitted {
 		t.Fatal("open circuit admitted a request")
@@ -204,7 +204,7 @@ func TestCircuitRecoversAfterSuccessfulProbe(t *testing.T) {
 	if _, admitted := c.allow(later); admitted {
 		t.Fatal("simultaneous probe was admitted")
 	}
-	c.record(epoch, later, false)
+	c.record(epoch, later, circuitSuccess)
 	if _, admitted := c.allow(later); !admitted {
 		t.Fatal("successful probe did not close circuit")
 	}

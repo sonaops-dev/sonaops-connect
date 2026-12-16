@@ -45,3 +45,9 @@ SONAOPS_TASKS_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
 实际持久上游夹具覆盖提交、状态、幂等冲突、丢失响应恢复、SSE 断开后继续、进程重启、取消、终态、PDF 结果及跨主体隔离。数据库生命周期专项验证受限身份的原子创建和权限不扩张。网关不拥有任何任务队列或文件存储表。
 
 设计参考 [Azure 异步请求应答模式](https://learn.microsoft.com/en-us/azure/architecture/patterns/asynchronous-request-reply) 和 [HTTP 202 语义](https://www.rfc-editor.org/rfc/rfc9110#section-15.3.3)。当前唯一快照格式 schema 7，唯一配置包格式 sonaops.io/v4。
+
+## 固定修订与公开任务身份
+
+同组全部操作固定相同 UpstreamID 和 UpstreamRevision，并保持基础路径、角色、轮询和恢复约定一致。单成员实现变更可独立发布；修订切换须同步受影响成员。完整候选校验适用于发布、Bundle 合并、回滚和快照。status/cancel 的 task_id 必须与公开路径 id 一致，每一条事件也如此；lookup 用请求键关联上游任务，不把 key 当作 task_id。运行、模拟、联调及发布证据共用同一校验。
+
+完整规则与回归映射见 [运行一致性定稿](RUNTIME_CONSISTENCY.md)。

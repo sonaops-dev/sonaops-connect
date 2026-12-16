@@ -21,7 +21,7 @@ func TestStreamContractProjectsAndCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name, value, done, err := p.ProjectEvent("token", []byte(`{"content":"hello","secret":"hidden"}`))
+	name, value, done, err := p.ProjectEvent("token", []byte(`{"content":"hello","secret":"hidden"}`), nil)
 	if err != nil || name != "delta" || done {
 		t.Fatal(name, value, done, err)
 	}
@@ -29,11 +29,11 @@ func TestStreamContractProjectsAndCompletes(t *testing.T) {
 	if string(raw) != `{"text":"hello"}` {
 		t.Fatal(string(raw))
 	}
-	_, _, done, err = p.ProjectEvent("finish", []byte(`{"ok":true}`))
+	_, _, done, err = p.ProjectEvent("finish", []byte(`{"ok":true}`), nil)
 	if !done || err != nil {
 		t.Fatal(done, err)
 	}
-	if _, _, _, err = p.ProjectEvent("unknown", []byte("{}")); err == nil {
+	if _, _, _, err = p.ProjectEvent("unknown", []byte("{}"), nil); err == nil {
 		t.Fatal("unknown event accepted")
 	}
 	r.StreamPolicy.Kind = "subscription"
@@ -156,10 +156,10 @@ func TestStreamHandshakeErrorsUseDeclaredMappings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result := p.Respond(429, nil, false); result.Status != 503 || result.Code != "MODEL_BUSY" {
+	if result := p.Respond(429, nil, false, nil); result.Status != 503 || result.Code != "MODEL_BUSY" {
 		t.Fatalf("%+v", result)
 	}
-	if result := p.Respond(500, nil, false); result.Status != 502 {
+	if result := p.Respond(500, nil, false, nil); result.Status != 502 {
 		t.Fatalf("%+v", result)
 	}
 	r.Outcome.Errors[0].UpstreamStatus = 200

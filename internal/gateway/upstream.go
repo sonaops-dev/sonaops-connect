@@ -1,9 +1,7 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -180,14 +178,14 @@ func (item *route) send(parent context.Context, mapped contract.BuiltRequest, re
 	return item.sendWithDiagnostics(parent, mapped, requestID, token, nil)
 }
 
-func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.BuiltRequest, requestID, token string, diagnostic *upstreamDiagnostic) contract.Result {
+func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.BuiltRequest, requestID, token string, diagnostic *upstreamDiagnostic) (output contract.Result) {
 	t := item.upstream
 	epoch, admitted := t.breaker.allow(time.Now())
 	if !admitted {
 		return result(503, "UPSTREAM_UNAVAILABLE", "Upstream temporarily unavailable")
 	}
-	failure := false
-	defer func() { t.breaker.record(epoch, time.Now(), failure) }()
+	observation := circuitIgnore
+	defer func() { item.finishExecution(epoch, parent, output.Code, output.Status, observation) }()
 
 	duration := time.Duration(item.spec.TimeoutMS) * time.Millisecond
 	if item.plan.IsTransfer() {
@@ -195,55 +193,11 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 	}
 	ctx, cancel := context.WithTimeout(parent, duration)
 	defer cancel()
-	destination := t.origin
-	path, valid := item.destinationPath(mapped.Path)
-	if !valid {
-		return result(500, "INTERNAL_ERROR", "Invalid outbound request path")
-	}
-	destination.Path = path
-	destination.RawQuery = mapped.Query.Encode()
-	if len(destination.RawQuery) > maxQuery {
-		return result(500, "INTERNAL_ERROR", "Invalid outbound request query")
-	}
-
-	var body io.Reader
-	if mapped.Raw != nil {
-		body = mapped.Raw.Reader
-	}
-	if mapped.HasBody {
-		raw, err := json.Marshal(mapped.Body)
-		if err != nil || len(raw) > maxPayload {
-			return result(500, "INTERNAL_ERROR", "Invalid outbound request body")
-		}
-		body = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequestWithContext(ctx, item.spec.UpstreamMethod, destination.String(), body)
+	req, err := item.buildUpstreamRequest(ctx, mapped, requestID, token)
 	if err != nil {
 		return result(500, "INTERNAL_ERROR", "Invalid outbound request")
 	}
-	for name, values := range mapped.Headers {
-		if businessHeader(name) {
-			for _, value := range values {
-				req.Header.Add(name, value)
-			}
-		}
-	}
-	item.applyBackendAuth(req, token)
-	req.Header.Set("X-Request-ID", requestID)
 	req.Header.Set("Accept", "application/json")
-	if mapped.IdempotencyKey != "" {
-		req.Header.Set("Idempotency-Key", mapped.IdempotencyKey)
-		req.Header.Set("X-Sonaops-Request-Digest", mapped.RequestDigest)
-	}
-	if mapped.HasBody {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if mapped.Raw != nil {
-		req.Header.Set("Content-Type", mapped.Raw.ContentType)
-		req.ContentLength = mapped.Raw.Length
-		req.GetBody = nil
-	}
-
 	req, wrote := attachWriteTrace(req)
 	var stopHeaders func() bool
 	if item.plan.IsTransfer() {
@@ -255,7 +209,11 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 		stopHeaders()
 	}
 	if err != nil {
-		failure = parent.Err() == nil
+		observation = circuitFailure
+		if parent.Err() != nil && (!uncertainWrite(item) || !wrote.Load()) {
+			status, code, message := cancellationResponse(executionCause(parent))
+			return result(status, code, message)
+		}
 		if uncertainWrite(item) && !wrote.Load() {
 			return result(503, "UPSTREAM_UNAVAILABLE", "Upstream request was not sent")
 		}
@@ -273,7 +231,7 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 			response.Body = &transferReadCloser{Reader: &transferReader{reader: response.Body, state: state, timer: timer, idle: idle, remaining: maxPayload}, Closer: response.Body}
 		}
 	}
-	failure = response.StatusCode >= 500
+	observation = httpObservation(response.StatusCode)
 	if diagnostic != nil {
 		diagnostic.Status, diagnostic.Body = response.StatusCode, "not inspected"
 	}
@@ -285,21 +243,25 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 		}
 		raw, err := io.ReadAll(io.LimitReader(response.Body, maxPayload+1))
 		if err != nil {
-			failure = parent.Err() == nil
+			observation = circuitFailure
 			if uncertainWrite(item) {
 				return outcomeUnknown(item)
+			}
+			if parent.Err() != nil {
+				status, code, message := cancellationResponse(executionCause(parent))
+				return result(status, code, message)
 			}
 			return upstreamFailure(ctx.Err(), err)
 		}
 		hasBody = len(raw) != 0
 		if hasBody {
 			if len(raw) > maxPayload || !jsonContentType(response.Header.Get("Content-Type")) {
-				failure = true
+				observation = circuitFailure
 				return invalidUpstreamResponse()
 			}
 			decoded, err = contract.DecodeJSON(raw)
 			if err != nil {
-				failure = true
+				observation = circuitFailure
 				return invalidUpstreamResponse()
 			}
 		}
@@ -309,14 +271,20 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 	} else {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 8192))
 	}
-	public := item.plan.RespondWithBudget(response.StatusCode, decoded, hasBody, item.evaluation)
+	if item.plan.IsTransfer() {
+		if err := awaitUpload(ctx, mapped); err != nil {
+			status, code, message := cancellationResponse(err)
+			return result(status, code, message)
+		}
+	}
+	public := item.plan.RespondWithBudget(response.StatusCode, decoded, hasBody, item.evaluation, mapped.PublicPath)
 	public.Data = item.redactBackend(public.Data, token)
-	if public.Code == "OK" && item.plan.ValidatePublicData(public.Data) != nil {
-		failure = true
+	if public.Code == "OK" && (item.plan.ValidatePublicData(public.Data) != nil || contract.ValidateTaskIdentity(item.spec.Task, public.Data, mapped.PublicPath) != nil) {
+		observation = circuitFailure
 		return invalidUpstreamResponse()
 	}
 	if public.Code == "UPSTREAM_RESPONSE_INVALID" {
-		failure = true
+		observation = circuitFailure
 	}
 	return public
 }
@@ -359,13 +327,17 @@ func (c *circuit) allow(now time.Time) (int, bool) {
 	return c.epoch, true
 }
 
-func (c *circuit) record(epoch int, now time.Time, failure bool) {
+func (c *circuit) record(epoch int, now time.Time, observation circuitObservation) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if epoch != c.epoch {
 		return
 	}
-	if !failure {
+	if observation == circuitIgnore {
+		c.probe = false
+		return
+	}
+	if observation == circuitSuccess {
 		c.failures = 0
 		c.openUntil = time.Time{}
 		c.probe = false

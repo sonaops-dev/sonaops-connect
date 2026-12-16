@@ -339,7 +339,7 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 			if total > route.StreamPolicy.MaxBytes || len(events) >= route.StreamPolicy.MaxEvents {
 				return actual, errors.New("Fixture exceeds stream resource budget")
 			}
-			name, value, done, err := plan.ProjectEventWithBudget(event.Event, event.Data, budget)
+			name, value, done, err := plan.ProjectEventWithBudget(event.Event, event.Data, budget, values.Path)
 			if err != nil {
 				return actual, err
 			}
@@ -365,13 +365,13 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 				return actual, err
 			}
 		}
-		result = plan.RespondWithBudget(in.Fixture.Status, body, hasBody, budget)
+		result = plan.RespondWithBudget(in.Fixture.Status, body, hasBody, budget, values.Path)
 	}
 	data, err := json.Marshal(result.Data)
 	if err != nil {
 		return actual, err
 	}
-	headers, err := contract.TaskHeaders(route.Task, result)
+	headers, err := contract.TaskHeaders(route.Task, result, values.Path)
 	if err != nil {
 		return actual, err
 	}

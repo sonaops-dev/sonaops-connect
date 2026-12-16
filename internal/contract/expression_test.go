@@ -54,10 +54,10 @@ func TestExpressionPredicateFailureCannotBecomeSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := plan.Respond(200, map[string]any{"number": "wrong"}, true); r.Status != 502 {
+	if r := plan.Respond(200, map[string]any{"number": "wrong"}, true, nil); r.Status != 502 {
 		t.Fatalf("%#v", r)
 	}
-	if r := plan.Respond(200, map[string]any{"number": json.Number("1")}, true); r.Status != 200 {
+	if r := plan.Respond(200, map[string]any{"number": json.Number("1")}, true, nil); r.Status != 200 {
 		t.Fatalf("%#v", r)
 	}
 	route.Outcome.Success = nil
@@ -67,7 +67,7 @@ func TestExpressionPredicateFailureCannotBecomeSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := plan.Respond(200, map[string]any{"public_name": "Alice", "secret": "hidden"}, true); r.Data != "Alice!" {
+	if r := plan.Respond(200, map[string]any{"public_name": "Alice", "secret": "hidden"}, true, nil); r.Data != "Alice!" {
 		t.Fatalf("%#v", r)
 	}
 }

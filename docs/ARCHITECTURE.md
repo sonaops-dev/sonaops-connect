@@ -71,3 +71,9 @@ NDJSON、Webhook 投递在有实际业务需求时独立交付。WebSocket、gRP
 ## 参考
 
 [Azure APIM SSE](https://learn.microsoft.com/en-us/azure/api-management/how-to-server-sent-events)、[AWS 响应流](https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html)、[CEL](https://cel.dev/overview/cel-overview)、[OpenAPI 3.2](https://spec.openapis.org/oas/v3.2.0.html)、[WHATWG SSE](https://html.spec.whatwg.org/multipage/server-sent-events.html)。
+
+## M8–M10 运行一致性
+
+任务组全部成员固定同一技术上游和同一上游修订，公开任务身份在运行与发布证据中统一校验。Raw 提交成功前确认完整上传并按双向剩余额度检查已知下载。媒体协商先取交集；HTTP 提交状态与终态分别记录。JSON/SSE/Raw 共用出站构建、三态熔断和执行结果，保留各自处理器。
+
+完整规则与回归映射见 [运行一致性定稿](RUNTIME_CONSISTENCY.md)。

@@ -57,7 +57,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		if _, err = writer.Exec(ctx, "INSERT INTO management.applications(id,developer_id,name) VALUES($1,$2,$3)", application, developer, application); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = writer.Exec(ctx, "INSERT INTO audit.calls(request_id,app_id,api_id,method,status,code,latency_ms) VALUES($1,$2,$3,'GET',200,'OK',1)", platform.UUID(), application, api); err != nil {
+		if _, err = writer.Exec(ctx, "INSERT INTO audit.calls(request_id,app_id,api_id,method,status,code,latency_ms,outcome,upstream_observation) VALUES($1,$2,$3,'GET',200,'OK',1,'success','success')", platform.UUID(), application, api); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = writer.Exec(ctx, "INSERT INTO audit.events(actor,action,subject) VALUES($1,'api.updated',$2)", actor(ctx).ID, api); err != nil {

@@ -14,7 +14,7 @@ macOS 27.0.1 arm64，10 个逻辑 CPU；Docker Linux aarch64，10 CPU、24,898,4
 | 请求错误 | 0 |
 | 取消后上游与租约释放 | 不超过 15 秒 |
 
-## 本轮结果
+## 首轮 M8–M10 结果（历史）
 
 | 指标 | HTTP | HTTPS |
 | --- | --- | --- |
@@ -38,3 +38,17 @@ SONAOPS_CAPACITY_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
 ```
 
 报告保存于 Git 排除的 .local/capacity-http.json 和 .local/capacity-https.json。完整 SSE 流程另验证 61 秒有限流、91 秒静默订阅、断流、撤权、排空、租约丢失和依赖恢复。
+
+## 运行一致性修订复验（2026-12-16）
+
+本次保持原容量门槛和负载，不放宽 p95 或释放时限。最新结果：
+
+| 指标 | HTTP | HTTPS |
+| --- | --- | --- |
+| SSE 首事件 p95 / p99（ms） | 34.39 / 34.97 | 36.45 / 36.75 |
+| JSON 基线 p95 / p99（ms） | 715.73 / 771.21 | 16.00 / 20.09 |
+| 混合 JSON p95 / p99（ms） | 526.14 / 590.74 | 15.32 / 17.94 |
+| 错误 | 0 | 0 |
+| 资源释放（秒） | 0.90 | 0.78 |
+
+Raw 专项另在 HTTP、HTTPS 分别运行 JSON/raw/SSE 三种响应的 36 次请求、并发 6，错误均为零，并核验审计终态。记录为 .local/capacity-http.json、capacity-https.json、runtime-mixed-http.json、runtime-mixed-https.json。本地固定负载不证明生产峰值或长期容量。

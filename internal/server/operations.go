@@ -13,17 +13,19 @@ import (
 )
 
 type call struct {
-	EventCount    int64     `json:"event_count"`
-	ResponseBytes int64     `json:"response_bytes"`
-	FirstEventMS  int64     `json:"first_event_ms"`
-	OccurredAt    time.Time `json:"occurred_at"`
-	RequestID     string    `json:"request_id"`
-	AppID         string    `json:"app_id"`
-	APIID         string    `json:"api_id"`
-	Method        string    `json:"method"`
-	Status        int       `json:"status"`
-	Code          string    `json:"code"`
-	LatencyMS     int       `json:"latency_ms"`
+	Outcome             string    `json:"outcome"`
+	UpstreamObservation string    `json:"upstream_observation"`
+	EventCount          int64     `json:"event_count"`
+	ResponseBytes       int64     `json:"response_bytes"`
+	FirstEventMS        int64     `json:"first_event_ms"`
+	OccurredAt          time.Time `json:"occurred_at"`
+	RequestID           string    `json:"request_id"`
+	AppID               string    `json:"app_id"`
+	APIID               string    `json:"api_id"`
+	Method              string    `json:"method"`
+	Status              int       `json:"status"`
+	Code                string    `json:"code"`
+	LatencyMS           int       `json:"latency_ms"`
 }
 
 func (s *service) calls(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +38,7 @@ func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, "Invalid log filters")
 		return
 	}
-	list[call](w, r, s, `SELECT c.event_count,c.response_bytes,c.first_event_ms,c.occurred_at,c.request_id,c.app_id,c.api_id,c.method,c.status,c.code,c.latency_ms
+	list[call](w, r, s, `SELECT c.outcome,c.upstream_observation,c.event_count,c.response_bytes,c.first_event_ms,c.occurred_at,c.request_id,c.app_id,c.api_id,c.method,c.status,c.code,c.latency_ms
 FROM audit.calls c
 WHERE ($1='' OR EXISTS(SELECT 1 FROM management.applications a WHERE a.id::text=c.app_id AND a.developer_id::text=$1))
 AND ($2='' OR c.app_id=$2) AND ($3='' OR c.api_id=$3) AND ($4=0 OR c.status=$4)
@@ -113,7 +115,7 @@ func (s *service) overview(w http.ResponseWriter, r *http.Request) {
  OR ($1<>'' AND app.developer_id::text=$1)
  OR ($1='' AND EXISTS(SELECT 1 FROM permitted p WHERE p.resource_kind='application' AND p.resource_id=app.id))
 ), calls AS (
- SELECT count(*) AS total,count(*) FILTER(WHERE status>=400) AS failures FROM audit.calls c
+ SELECT count(*) AS total,count(*) FILTER(WHERE outcome<>'success') AS failures FROM audit.calls c
  WHERE occurred_at>now()-interval '24 hours' AND ($2::boolean
  OR ($1<>'' AND c.app_id IN(SELECT id::text FROM own_apps))
  OR ($1='' AND EXISTS(SELECT 1 FROM permitted p WHERE

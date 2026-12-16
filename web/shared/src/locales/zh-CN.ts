@@ -1043,6 +1043,8 @@ export default {
   'callLogs.completed': '已完成',
   'callLogs.failed': '失败',
   'callLogs.closed': '已关闭或取消',
+  'callLogs.termination': '执行结果',
+  'callLogs.upstreamObservation': '上游健康判定',
   'callLogs.terminalOutcome': '最终结果',
   'callLogs.firstEvent': '首业务事件耗时',
   'callLogs.eventCount': '业务事件数',

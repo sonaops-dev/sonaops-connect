@@ -442,7 +442,9 @@ CREATE TABLE audit.calls (
   latency_ms int NOT NULL,
   event_count bigint NOT NULL DEFAULT 0 CHECK (event_count >= 0),
   response_bytes bigint NOT NULL DEFAULT 0 CHECK (response_bytes >= 0),
-  first_event_ms bigint NOT NULL DEFAULT 0 CHECK (first_event_ms >= 0)
+  first_event_ms bigint NOT NULL DEFAULT 0 CHECK (first_event_ms >= 0),
+  outcome text NOT NULL CHECK (outcome IN ('success','rejected','cancelled','disconnected','revoked','expired','resource_limit','upstream_failure','dependency_failure','internal_failure')),
+  upstream_observation text NOT NULL CHECK (upstream_observation IN ('success','failure','ignored'))
 );
 CREATE INDEX calls_time ON audit.calls(occurred_at);
 CREATE INDEX app_calls_time ON audit.calls(app_id, occurred_at DESC);

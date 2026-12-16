@@ -1,17 +1,18 @@
 """Real opaque form/file transfer, mapping, release evidence and documentation."""
 
-from copy import deepcopy
 import base64
 import hashlib
 import http.client
 import json
-import secrets
-import time
 import os
+import secrets
 import subprocess
-from pathlib import Path
+import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from pathlib import Path
 
 from raw_fixture import PDF
 
@@ -267,6 +268,12 @@ def check_raw(a):
         "inspect", iter([b"x" * 300000, b"y" * 300000]), "application/pdf", expected=413
     ) as response:
         assert json.load(response)["code"] in ("TRANSFER_BUDGET_EXCEEDED", "PAYLOAD_TOO_LARGE")
+    with open_response("inspect", iter([]), "application/pdf", expected=400) as response:
+        assert json.load(response)["code"] == "INVALID_BODY"
+    with open_response(
+        "download", extra={"Accept": "application/pdf;q=0,*/*;q=1"}, expected=406
+    ) as response:
+        assert json.load(response)["code"] == "NOT_ACCEPTABLE"
     with open_response("too-large") as response:
         try:
             response.read()
@@ -288,6 +295,96 @@ def check_raw(a):
     with open_response("events", PDF, "application/pdf") as response:
         events = response.read().decode()
         assert "event: delta" in events and "event: done" in events and "private" not in events
+
+    def set_budget(limit):
+        developer.json(
+            a.portal,
+            f"/manage/portal/applications/{app['id']}",
+            method="PUT",
+            payload={"governance": {"max_stream_bytes": limit} if limit else {}},
+        )
+
+    set_budget(len(PDF) - 1)
+    with open_response("download", expected=413) as response:
+        assert json.load(response)["code"] == "TRANSFER_BUDGET_EXCEEDED"
+    set_budget(2 * len(PDF) - 1)
+    with open_response("echo", PDF, "application/pdf", expected=413) as response:
+        assert json.load(response)["code"] == "TRANSFER_BUDGET_EXCEEDED"
+    set_budget(2 * len(PDF))
+    with open_response("echo", PDF, "application/pdf") as response:
+        assert response.read() == PDF
+    set_budget(0)
+    print(
+        "PASS R05/R06 actual application byte budgets, combined upload/download and exact equality",
+        flush=True,
+    )
+
+    def mixed_request(index):
+        started = time.monotonic()
+        mode = ("inspect", "download", "events")[index % 3]
+        with open_response(
+            mode,
+            PDF if mode != "download" else None,
+            "application/pdf" if mode != "download" else None,
+        ) as response:
+            payload = response.read()
+        if mode == "inspect":
+            assert json.loads(payload)["data"] == summary("application/pdf", PDF)
+        elif mode == "download":
+            assert payload == PDF
+        else:
+            assert b"event: done" in payload
+        return {
+            "format": ("json", "raw", "sse")[index % 3],
+            "latency_ms": round((time.monotonic() - started) * 1000, 3),
+        }
+
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        mixed_results = list(executor.map(mixed_request, range(36)))
+    Path(
+        ".local/runtime-mixed-" + ("https" if a.public.startswith("https:") else "http") + ".json"
+    ).write_text(
+        json.dumps(
+            {
+                "concurrency": 6,
+                "requests": len(mixed_results),
+                "errors": 0,
+                "results": mixed_results,
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+
+    def terminal_logs():
+        for mode in ("inspect", "download", "events"):
+            records = developer.json(a.portal, "/manage/portal/logs?api_id=" + by_mode[mode]["id"])
+            assert any(
+                row["code"] == "OK"
+                and row["outcome"] == "success"
+                and row["upstream_observation"] == "success"
+                and row["response_bytes"] > 0
+                for row in records
+            ), (mode, records)
+        records = developer.json(
+            a.portal, "/manage/portal/logs?api_id=" + by_mode["download"]["id"]
+        )
+        assert any(
+            row["code"] == "TRANSFER_BUDGET_EXCEEDED"
+            and row["outcome"] == "resource_limit"
+            and row["upstream_observation"] == "ignored"
+            for row in records
+        ), records
+
+    a.eventually(terminal_logs)
+    print(
+        "PASS unified actual JSON/raw/SSE audit terminal results and ignored application budget failures",
+        flush=True,
+    )
+    print(
+        "PASS R14 actual JSON/raw/SSE mixed load: 36 requests, concurrency 6, zero errors",
+        flush=True,
+    )
     print(
         "PASS M9 actual form, multipart and large upload bytes, mixed JSON/raw/SSE, safe download headers, limits, error mapping and cancellation",
         flush=True,

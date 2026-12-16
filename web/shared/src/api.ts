@@ -316,6 +316,18 @@ export interface Overview {
 
 export interface CallLog {
   event_count: number
+  outcome:
+    | 'success'
+    | 'rejected'
+    | 'cancelled'
+    | 'disconnected'
+    | 'revoked'
+    | 'expired'
+    | 'resource_limit'
+    | 'upstream_failure'
+    | 'dependency_failure'
+    | 'internal_failure'
+  upstream_observation: 'success' | 'failure' | 'ignored'
   response_bytes: number
   first_event_ms: number
   request_id: string

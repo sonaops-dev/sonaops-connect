@@ -42,12 +42,12 @@ func TestProjectionRootArrayConversionsAndCondition(t *testing.T) {
 	got := plan.Respond(200, parseFixture(t, `[
 		{"value":"42","created":"2026-01-01T23:30:00-02:00","show":true,"state":1,"identifier":"secret","new":"private"},
 		{"value":"43","created":"2026-01-03","show":false,"identifier":"secret"}
-	]`), true)
+	]`), true, nil)
 	want := parseFixture(t, `[{"amount":42,"day":"2026-01-02","label":"ready","redacted":"***"},{"amount":43,"day":"2026-01-03","redacted":"***"}]`)
 	if got.Status != 200 || !reflect.DeepEqual(got.Data, want) {
 		t.Fatalf("mapped response mismatch: %#v", got)
 	}
-	got = plan.Respond(200, parseFixture(t, `[{"value":"1.5","created":"2026-01-03","identifier":"secret"}]`), true)
+	got = plan.Respond(200, parseFixture(t, `[{"value":"1.5","created":"2026-01-03","identifier":"secret"}]`), true, nil)
 	if got.Status != 502 || got.Data != nil {
 		t.Fatalf("type drift must fail safely: %#v", got)
 	}

@@ -85,3 +85,14 @@ func TestRawSamplesEnforceEncodingMediaAndBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestRequiredRawSamplesRejectKnownEmptyBodies(t *testing.T) {
+	plan, err := Compile(rawFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := RequestValues{Raw: &RawPayload{Reader: io.NopCloser(bytes.NewReader(nil)), ContentType: "application/pdf", Length: 0}}
+	if _, err := plan.Build(input, Invocation{}); err == nil {
+		t.Fatal("required empty raw sample accepted while runtime rejects it")
+	}
+}

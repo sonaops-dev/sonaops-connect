@@ -153,7 +153,7 @@ func TestReferencedCELInputsAndTargetsCompileWithPinnedTypes(t *testing.T) {
 			map[string]any{"name": "public", "publish": true, "secret": "hidden"},
 			map[string]any{"name": "excluded", "publish": false},
 		},
-	}, true)
+	}, true, nil)
 	if result.Code != "OK" || !reflect.DeepEqual(result.Data, []any{"public"}) {
 		t.Fatalf("referenced expression did not filter typed input: %+v", result)
 	}

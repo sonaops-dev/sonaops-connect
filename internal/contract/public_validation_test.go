@@ -13,7 +13,7 @@ func TestFinalPublicValueValidationIncludesEnums(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := plan.Respond(200, map[string]any{"value": "declared"}, true)
+	result := plan.Respond(200, map[string]any{"value": "declared"}, true, nil)
 	if result.Code != "OK" || plan.ValidatePublicData(result.Data) != nil {
 		t.Fatal(result)
 	}

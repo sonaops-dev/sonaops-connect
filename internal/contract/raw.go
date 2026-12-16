@@ -179,7 +179,7 @@ func (p *Plan) RawSampleResult(status int, sample *RawSample) (Result, error) {
 		return Result{}, errors.New("raw response is not declared")
 	}
 	if !p.IsSuccessStatus(status) {
-		return p.Respond(status, nil, false), nil
+		return p.Respond(status, nil, false, nil), nil
 	}
 	if sample == nil {
 		return Result{}, errors.New("raw response fixture is required")

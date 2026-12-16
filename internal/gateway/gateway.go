@@ -163,6 +163,7 @@ func (s *Service) ready(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	incomingContext := r.Context()
 	writer := &metricResponseWriter{ResponseWriter: w}
 	w = writer
 	s.metrics.requests.active.Add(1)
@@ -178,9 +179,10 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		if failure != nil && failure != http.ErrAbortHandler {
 			slog.Error("gateway request failed unexpectedly", "request_id", record.requestID)
 			record.respond(w, 500, "INTERNAL_ERROR", "Internal server error", nil, nil)
+			record.code = "INTERNAL_ERROR"
 		}
 		record.latency = int32(time.Since(start).Milliseconds())
-		record.bytes = writer.bytes
+		record.finish(incomingContext, writer)
 		s.metrics.requests.active.Add(-1)
 		s.metrics.requests.observe(record, time.Since(start), writer.bytes)
 		s.metrics.observe(record.status)
@@ -270,6 +272,8 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	}
 	scoped := *route
 	route = &scoped
+	route.call = &record
+	route.execution = &record.execution
 	route.metrics = &s.metrics
 	route.release = current
 	route.evaluation = contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit)
@@ -305,20 +309,14 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	mediaType := "application/json"
-	if route.plan.IsStream() {
-		mediaType = "text/event-stream"
-	}
-	accepted := acceptsResponse(r.Header.Get("Accept"), mediaType)
-	if route.plan.IsRawResponse() {
-		accepted = false
-		for _, media := range route.spec.PublicResponse.Raw.MediaTypes {
-			accepted = accepted || acceptsResponse(r.Header.Get("Accept"), media)
-		}
-	}
-	if !accepted {
+	if len(negotiateResponse(route, r.Header.Get("Accept"))) == 0 {
 		record.respond(w, 406, "NOT_ACCEPTABLE", "Requested response media type is unavailable", nil, nil)
 		return
+	}
+	if route.plan.IsStream() || route.plan.IsTransfer() {
+		ctx, stop := context.WithDeadlineCause(r.Context(), claims.ExpiresAt.Time, errStreamTokenExpired)
+		defer stop()
+		r = r.WithContext(ctx)
 	}
 	input, inputErr := readAPIRequest(w, r, fields, route)
 	if inputErr != nil {
@@ -376,20 +374,23 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if err := lease.renew(parent); err != nil {
-				return err
+				return errors.Join(errLiveDependency, err)
 			}
 			checkContext, stop := context.WithTimeout(parent, 3*time.Second)
 			defer stop()
 			networks, err := s.queries.CheckAccess(checkContext, store.CheckAccessParams{ApplicationID: applicationID, ApiID: route.id, UpstreamID: route.upstreamID, CredentialID: credentialID, TokenID: tokenID})
 			if err != nil {
-				return err
+				if errors.Is(err, pgx.ErrNoRows) {
+					return errTransferAuthorizationLost
+				}
+				return errors.Join(errLiveDependency, err)
 			}
 			if !allowedIP(platform.RemoteIP(r), networks.IpAllowlist) {
-				return errors.New("source denied")
+				return errTransferAuthorizationLost
 			}
 			var latestApplication contract.GovernanceLimits
 			if err := contract.DecodeDocument(networks.Governance, &latestApplication); err != nil {
-				return err
+				return errors.Join(errLiveDependency, err)
 			}
 			policy := current.policy
 			if latest := s.release.Load(); latest != nil {
@@ -397,11 +398,11 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			}
 			latest, err := contract.ResolveGovernance(policy, route.upstream.governanceSpec(), route.governanceSpec(), &latestApplication)
 			if err != nil {
-				return err
+				return errors.Join(errLiveDependency, err)
 			}
 			old, new := route.governance, latest.Limits
 			if new.ApplicationRatePerMinute < old.ApplicationRatePerMinute || new.APIRatePerMinute < old.APIRatePerMinute || new.UpstreamRatePerMinute < old.UpstreamRatePerMinute || new.InstanceRatePerMinute < old.InstanceRatePerMinute || new.RatePerMinute < old.RatePerMinute || new.TimeoutMS < old.TimeoutMS || new.MaxStreamBytes < old.MaxStreamBytes || new.MaxStreamDurationMS < old.MaxStreamDurationMS || new.MaxStreamsPerApplication < old.MaxStreamsPerApplication || new.MaxStreamsPerAPI < old.MaxStreamsPerAPI || new.MaxStreamsPerUpstream < old.MaxStreamsPerUpstream || new.MaxStreamsPerInstance < old.MaxStreamsPerInstance {
-				return errors.New("governance restriction changed")
+				return errTransferAuthorizationLost
 			}
 			return nil
 		}
@@ -423,7 +424,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	output := route.send(r.Context(), mapped, record.requestID, token)
-	headers, err := contract.TaskHeaders(route.spec.Task, output)
+	headers, err := contract.TaskHeaders(route.spec.Task, output, fields)
 	if err != nil {
 		output = invalidUpstreamResponse()
 	}

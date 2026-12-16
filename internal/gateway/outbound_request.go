@@ -1,0 +1,65 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+
+	"github.com/sonaops/sonaops-connect/internal/contract"
+)
+
+// buildUpstreamRequest is shared by JSON, SSE and raw execution. Only declared
+// business headers, gateway credentials and trusted identity enter the request.
+func (item *route) buildUpstreamRequest(ctx context.Context, mapped contract.BuiltRequest, requestID, token string) (*http.Request, error) {
+	destination := item.upstream.origin
+	path, ok := item.destinationPath(mapped.Path)
+	if !ok {
+		return nil, errors.New("invalid destination")
+	}
+	destination.Path = path
+	destination.RawQuery = mapped.Query.Encode()
+	if len(destination.RawQuery) > maxQuery {
+		return nil, errors.New("query too large")
+	}
+	var body io.Reader
+	if mapped.Raw != nil {
+		body = mapped.Raw.Reader
+	}
+	if mapped.HasBody {
+		raw, err := json.Marshal(mapped.Body)
+		if err != nil || len(raw) > maxPayload {
+			return nil, errors.New("body too large")
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, item.spec.UpstreamMethod, destination.String(), body)
+	if err != nil {
+		return nil, err
+	}
+	for name, values := range mapped.Headers {
+		if businessHeader(name) {
+			for _, v := range values {
+				req.Header.Add(name, v)
+			}
+		}
+	}
+	item.applyBackendAuth(req, token)
+	req.Header.Set("X-Request-ID", requestID)
+	req.Header.Set("Accept", "text/event-stream")
+	if mapped.IdempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", mapped.IdempotencyKey)
+		req.Header.Set("X-Sonaops-Request-Digest", mapped.RequestDigest)
+	}
+	if mapped.HasBody {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if mapped.Raw != nil {
+		req.Header.Set("Content-Type", mapped.Raw.ContentType)
+		req.ContentLength = mapped.Raw.Length
+		req.GetBody = nil
+	}
+	return req, nil
+}

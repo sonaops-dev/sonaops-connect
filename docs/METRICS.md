@@ -74,3 +74,9 @@ SONAOPS_METRICS_ONLY=1 BROWSER=0 ./tests/acceptance.sh
 ```
 
 专项从空库启动真实服务，验证三个服务的指标、实际请求计数与耗时、内部端点隔离、数据库和 Redis 失效时的可观察性及恢复，不部署任何外部监控组件。
+
+## 传输终态与上游观察
+
+`sonaops_gateway_execution_outcomes_total{format,outcome}` 与 `sonaops_gateway_upstream_observations_total{format,result}` 使用固定枚举标签。前者区分完成、拒绝、取消、断开、撤权、过期、资源限制、上游/依赖/内部故障；后者仅 success、failure、ignored。JSON、SSE、Raw 共享执行分类，在公开响应写出结束后记录。实际成功写出的响应字节与 HTTP 提交状态分别统计。审计 API 增加必填 outcome 与 upstream_observation，界面和概览使用终态。取消、下游写失败、撤权、过期、资源限制及依赖故障不清空也不累加上游失败数，半开探测忽略后可重新探测。
+
+完整规则与回归映射见 [运行一致性定稿](RUNTIME_CONSISTENCY.md)。

@@ -1098,6 +1098,8 @@ export default {
   'callLogs.completed': 'Completed',
   'callLogs.failed': 'Failed',
   'callLogs.closed': 'Closed or cancelled',
+  'callLogs.termination': 'Execution result',
+  'callLogs.upstreamObservation': 'Upstream health observation',
   'callLogs.terminalOutcome': 'Terminal outcome',
   'callLogs.firstEvent': 'First business event',
   'callLogs.eventCount': 'Business event count',

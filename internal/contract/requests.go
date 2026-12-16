@@ -31,6 +31,7 @@ type Invocation struct {
 }
 
 type BuiltRequest struct {
+	PublicPath     map[string]string
 	Raw            *RawPayload
 	IdempotencyKey string
 	RequestDigest  string
@@ -544,12 +545,13 @@ func (plan requestPlan) read(input RequestValues) (map[string]any, error) {
 		if input.HasBody {
 			return nil, &ValidationError{"body", "raw request cannot contain a JSON value"}
 		}
-		if input.Raw == nil {
-			if plan.public.BodyRequired {
-				return nil, &ValidationError{"body", "required raw body is missing"}
+		if plan.public.BodyRequired && (input.Raw == nil || input.Raw.Length == 0) {
+			return nil, &ValidationError{"body", "required raw body is missing"}
+		}
+		if input.Raw != nil {
+			if err := plan.public.Raw.Accepts(input.Raw.ContentType, input.Raw.Length); err != nil {
+				return nil, &ValidationError{"body", err.Error()}
 			}
-		} else if err := plan.public.Raw.Accepts(input.Raw.ContentType, input.Raw.Length); err != nil {
-			return nil, &ValidationError{"body", err.Error()}
 		}
 		return inputs, nil
 	}
@@ -674,7 +676,7 @@ func (plan *Plan) Build(input RequestValues, invocation Invocation) (BuiltReques
 }
 func (plan *Plan) BuildWithBudget(input RequestValues, invocation Invocation, evaluation *EvaluationBudget) (BuiltRequest, error) {
 	evaluation = evaluationBudget([]*EvaluationBudget{evaluation})
-	out := BuiltRequest{Raw: input.Raw, Path: map[string]string{}, Query: url.Values{}, Headers: http.Header{}}
+	out := BuiltRequest{PublicPath: input.Path, Raw: input.Raw, Path: map[string]string{}, Query: url.Values{}, Headers: http.Header{}}
 	inputs, err := plan.request.read(input)
 	if err != nil {
 		return out, err

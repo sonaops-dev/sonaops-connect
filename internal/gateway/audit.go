@@ -16,6 +16,8 @@ import (
 const auditBatchSize = 100
 
 type callRecord struct {
+	sample          *circuitSample
+	execution       executionResult
 	format          string
 	streamKind      string
 	streamHandshake bool
@@ -126,16 +128,19 @@ func (l *callLogger) write(batch []callRecord) {
 	events := make([]int64, len(batch))
 	bytes := make([]int64, len(batch))
 	first := make([]int64, len(batch))
+	outcomes := make([]string, len(batch))
+	observations := make([]string, len(batch))
 	for i, call := range batch {
 		at[i], requestIDs[i], appIDs[i], apiIDs[i] = call.occurred, call.requestID, call.appID, call.apiID
 		methods[i], statuses[i], codes[i], latencies[i] = call.method, int32(call.status), call.code, call.latency
 		events[i], bytes[i], first[i] = call.events, call.bytes, call.firstEventMS
+		outcomes[i], observations[i] = call.execution.outcome, call.execution.upstream.String()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_, err := l.resources.DB.Exec(ctx, `INSERT INTO audit.calls(occurred_at, request_id, app_id, api_id, method, status, code, latency_ms, event_count, response_bytes, first_event_ms)
-SELECT * FROM unnest($1::timestamptz[], $2::text[], $3::text[], $4::text[], $5::text[], $6::int[], $7::text[], $8::int[], $9::bigint[], $10::bigint[], $11::bigint[])`,
-		at, requestIDs, appIDs, apiIDs, methods, statuses, codes, latencies, events, bytes, first)
+	_, err := l.resources.DB.Exec(ctx, `INSERT INTO audit.calls(occurred_at, request_id, app_id, api_id, method, status, code, latency_ms, event_count, response_bytes, first_event_ms, outcome, upstream_observation)
+SELECT * FROM unnest($1::timestamptz[], $2::text[], $3::text[], $4::text[], $5::text[], $6::int[], $7::text[], $8::int[], $9::bigint[], $10::bigint[], $11::bigint[], $12::text[], $13::text[])`,
+		at, requestIDs, appIDs, apiIDs, methods, statuses, codes, latencies, events, bytes, first, outcomes, observations)
 	if err != nil {
 		l.dropped.Add(uint64(len(batch)))
 		slog.Warn("gateway call audit batch unavailable", "count", len(batch))

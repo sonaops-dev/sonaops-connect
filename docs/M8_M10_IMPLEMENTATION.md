@@ -18,7 +18,7 @@
 | --- | --- |
 | Go | go test -race ./...、go vet ./...；契约、流、中断、权限、响应头和任务终态 |
 | 数据库 | tests/release-lifecycle.sh，四项强制真实 SQL 场景；新增受限任务模板的中途冲突回滚及权限交集 |
-| 前端 | 16 项单元测试、全项目 typecheck/build；Go、Prettier、Ruff 格式 |
+| 前端 | 15 项单元测试、全项目 typecheck/build；Go、Prettier、Ruff 格式 |
 | 指标 | SONAOPS_METRICS_ONLY=1，真实请求、内部路由、PostgreSQL/Redis 故障及恢复 |
 | 正文 | SONAOPS_RAW_ONLY=1，表单、Multipart、二进制、JSON/raw/SSE 混合、错误、大小、取消和敏感头 |
 | 任务 | SONAOPS_TASKS_ONLY=1，REST/MCP Scope 和资源权、原子创建、样例审核、完整关联、持久化重启、幂等丢失恢复、终态与跨开发者/应用拒绝 |
@@ -26,3 +26,9 @@
 | 完整部署 | 常规 HTTP、外层 TLS、JSON/SSE、容量、依赖故障、发布收敛、数据备份恢复、管理 REST/MCP 和原浏览器流程 |
 
 运行命令见 [测试与验收](VERIFICATION.md)。日志和临时账号位于 Git 排除的 .local，成功验收清理临时部署；项目不包含外部监控栈。既有用户预览不作为空库验收数据源。
+
+## 运行一致性优化里程碑
+
+七项静态评审修正收敛为同一执行模型，包含 JSON 下游写出失败的延后健康观察。设计、实现边界和 R01–R14 回归见 [定稿](RUNTIME_CONSISTENCY.md)。继续直接维护唯一空库基线，不增加兼容读取或数据迁移补丁。
+
+本轮七项修正、R01–R14 及网络超时复验均完成，最终 HTTP/TLS、SQL、Chromium 和固定容量验收通过。证据、一次退出时序未复现情况及生产容量边界见 [最终验收记录](RUNTIME_CONSISTENCY.md#最终验收结果2026-12-16)。

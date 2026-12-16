@@ -218,7 +218,7 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	diagnostic := &upstreamDiagnostic{}
-	result.setTaskResponse(item.spec.Task, item.sendWithDiagnostics(r.Context(), mapped, result.RequestID, credential, diagnostic))
+	result.setTaskResponse(item.spec.Task, item.sendWithDiagnostics(r.Context(), mapped, result.RequestID, credential, diagnostic), mapped.PublicPath)
 	if diagnostic.Status != 0 {
 		result.Diagnostic = diagnostic
 	}
@@ -300,7 +300,7 @@ func (response *apiTestResult) simulate(item *route, input contract.RequestValue
 	}
 	response.Upstream = mappedPreview(item, mapped, testCredential)
 	if item.plan.IsStream() {
-		response.simulateEvents(item, fixture)
+		response.simulateEvents(item, fixture, input.Path)
 		return
 	}
 	if fixture == nil {
@@ -340,7 +340,7 @@ func (response *apiTestResult) simulate(item *route, input contract.RequestValue
 			return
 		}
 	}
-	public := item.plan.RespondWithBudget(fixture.Status, body, hasBody, item.evaluation)
+	public := item.plan.RespondWithBudget(fixture.Status, body, hasBody, item.evaluation, input.Path)
 	diagnostic := &upstreamDiagnostic{Status: fixture.Status}
 	diagnostic.observe(body, hasBody)
 	response.Diagnostic = diagnostic
@@ -348,7 +348,7 @@ func (response *apiTestResult) simulate(item *route, input contract.RequestValue
 	if public.Code == "OK" && item.plan.ValidatePublicData(public.Data) != nil {
 		public = invalidUpstreamResponse()
 	}
-	response.setTaskResponse(item.spec.Task, public)
+	response.setTaskResponse(item.spec.Task, public, input.Path)
 }
 
 func (response *apiTestResult) setProblem(err *inputError) {
@@ -544,7 +544,7 @@ func testPolicyDigest(policy contract.RuntimePolicy) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func (response *apiTestResult) simulateEvents(item *route, fixture *fixtureResponse) {
+func (response *apiTestResult) simulateEvents(item *route, fixture *fixtureResponse, publicPath map[string]string) {
 	invalid := func() {
 		response.setProblem(&inputError{400, "INVALID_EVENT_FIXTURE", "Event fixture violates stream contract", ""})
 	}
@@ -566,7 +566,7 @@ func (response *apiTestResult) simulateEvents(item *route, fixture *fixtureRespo
 			invalid()
 			return
 		}
-		name, data, done, err := item.plan.ProjectEventWithBudget(event.Event, event.Data, evaluation)
+		name, data, done, err := item.plan.ProjectEventWithBudget(event.Event, event.Data, evaluation, publicPath)
 		if err != nil || completed {
 			invalid()
 			return
@@ -638,8 +638,8 @@ func (s *Service) captureTransferTest(w http.ResponseWriter, r *http.Request, re
 	writeTestResult(w, *result)
 }
 
-func (response *apiTestResult) setTaskResponse(task *contract.TaskOperation, result contract.Result) {
-	headers, err := contract.TaskHeaders(task, result)
+func (response *apiTestResult) setTaskResponse(task *contract.TaskOperation, result contract.Result, publicPath map[string]string) {
+	headers, err := contract.TaskHeaders(task, result, publicPath)
 	if err != nil {
 		result = invalidUpstreamResponse()
 	}

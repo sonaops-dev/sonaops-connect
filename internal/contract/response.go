@@ -423,11 +423,11 @@ func (plan *Plan) NeedsResponseBody(status int) bool {
 	return len(p.conditionalErr[status]) > 0 || p.success[status] && (p.predicate != nil || p.projection != nil)
 }
 
-func (plan *Plan) Respond(status int, body any, hasBody bool) Result {
-	return plan.RespondWithBudget(status, body, hasBody, NewEvaluationBudget(RequestEvaluationCostLimit))
+func (plan *Plan) Respond(status int, body any, hasBody bool, publicPath map[string]string) Result {
+	return plan.RespondWithBudget(status, body, hasBody, NewEvaluationBudget(RequestEvaluationCostLimit), publicPath)
 }
 
-func (plan *Plan) RespondWithBudget(status int, body any, hasBody bool, evaluation *EvaluationBudget) Result {
+func (plan *Plan) RespondWithBudget(status int, body any, hasBody bool, evaluation *EvaluationBudget, publicPath map[string]string) Result {
 	evaluation = evaluationBudget([]*EvaluationBudget{evaluation})
 	p := plan.response
 	failure := Result{502, "UPSTREAM_RESPONSE_INVALID", "Upstream response does not match the API contract", nil}
@@ -477,7 +477,7 @@ func (plan *Plan) RespondWithBudget(status int, body any, hasBody bool, evaluati
 		}
 		output.Data = value
 	}
-	if _, err := TaskHeaders(plan.task, output); err != nil {
+	if _, err := TaskHeaders(plan.task, output, publicPath); err != nil {
 		return failure
 	}
 	return output
