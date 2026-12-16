@@ -91,6 +91,37 @@ SONAOPS_TASKS_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
 SONAOPS_TASKS_ONLY=1 SONAOPS_TASKS_BROWSER=1 ./tests/acceptance.sh
 ```
 
+## 消费者契约和结构化流专项
+
+以下专项使用独立 Compose 测试栈。Chromium 专项使用默认 HTTP 测试入口。TLS 专项使用临时证书验证协议调用。
+
+```sh
+SONAOPS_CURSOR_ONLY=1 ./tests/acceptance.sh
+PROXY_TLS=1 SONAOPS_NDJSON_ONLY=1 ./tests/acceptance.sh
+SONAOPS_NDJSON_ONLY=1 SONAOPS_NDJSON_BROWSER=1 ./tests/acceptance.sh
+PROXY_TLS=1 SONAOPS_TASKS_ONLY=1 SONAOPS_FILE_TASKS=1 ./tests/acceptance.sh
+SONAOPS_MOCK_ONLY=1 ./tests/acceptance.sh
+```
+
+[消费者契约与联调](CONSUMER_CONTRACTS.md)
+
+## M11–M16 同版验收记录
+
+以下验证使用提交 `a16d863` 的独立源码归档、临时数据库和 Compose 部署。工具版本为 Go 1.27.5、Node 25.8.2、pnpm 10.33.0 和 Docker 29.1.3。日志保存在 `.local/m16-a16d863/`。
+
+| 验收内容 | 结果 | 证据 |
+| --- | --- | --- |
+| Go race、vet、sqlc 生成一致性、空库 SQL 生命周期 | 通过。四个集成场景均执行 | `go-sql.log` |
+| 前端安装、21 项单测、类型检查、生产构建 | 通过 | `web.log` |
+| 完整 HTTP、TLS 和 Chromium | 通过 | `full-http.log`、`full-tls.log`、`chromium.log` |
+| SSE 跨实例续传，跨作用域、过期和撤权 | 通过 | `cursor-http.log` |
+| NDJSON 增量、终止记录、错误与截断 | TLS 协议和 HTTP Chromium 通过 | `ndjson-tls-protocol.log`、`ndjson-chromium-http.log` |
+| 任务恢复、PDF 结果、文件摘要、去重 | TLS 协议和 HTTP Chromium 通过 | `tasks-file-tls.log`、`tasks-chromium-http.log` |
+| 私有指标、Raw 媒体和字节传输 | 通过 | `metrics-http.log`、`raw-http.log` |
+| 同栈容量、分段计时与进程退出 | 详见容量报告 | `paired-capacity-drain.log` |
+
+TLS 和 Chromium 的联合 NDJSON 专项首次在浏览器解析临时域名时失败，记录保留在 `ndjson-tls.log`。随后使用同版源码分别执行 TLS 协议验收和 HTTP 浏览器验收。真实客户环境的证书与 DNS、生产峰值和长时持续负载留到目标环境验收。 [容量与退出记录](CAPACITY.md)
+
 任务专项覆盖 REST/MCP 权限、原子创建、完整关系、不可绕过的测试审核、持久化及文件结果。Chromium 验证模板预览和创建、门户幂等提交、带入任务 ID 的状态查询和 PDF 下载。受限资源创建的整体回滚与不扩权包含于四项强制 SQL 生命周期场景。
 
 重启场景先断开 SSE，再重启上游测试服务，查询同一任务并验证重复取消。该场景使用仅在收到取消请求时才结束的测试任务，避免容器重启耗时影响断言。
