@@ -225,6 +225,11 @@ func TestDeveloperProvisioningUsesAuthenticatedActorAndNoStore(t *testing.T) {
 	if override.Code != 400 {
 		t.Fatalf("caller-supplied actor must be rejected, got %d", override.Code)
 	}
+	for _, field := range []string{"contact", "phone"} {
+		if response := makeRequest(`{"` + field + `":"not a creation field"}`); response.Code != 400 {
+			t.Errorf("creation must reject %q, got %d", field, response.Code)
+		}
+	}
 }
 
 func TestApplicationScopeFormRejectsDuplicatesAndAdminOverride(t *testing.T) {

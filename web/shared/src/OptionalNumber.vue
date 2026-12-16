@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './locale'
 defineProps<{ min: number; max: number }>()
 const value = defineModel<number>({ required: true })
 
@@ -9,5 +10,5 @@ function update(event: Event) {
 </script>
 
 <template>
-  <input :value="value || ''" type="number" :min="min" :max="max" placeholder="Use platform default" @input="update" />
+  <input :value="value || ''" type="number" :min="min" :max="max" :placeholder="t('optionalNumber.usePlatformDefault')" @input="update" />
 </template>

@@ -1,5 +1,6 @@
 import { onMounted, onUnmounted, ref, watchEffect } from 'vue'
 import { request } from './api'
+import { t } from './locale'
 
 export interface PlatformBrand {
   title: string
@@ -8,10 +9,10 @@ export interface PlatformBrand {
 
 const defaultBrand: PlatformBrand = { title: 'Sonaops Connect', support_email: '' }
 
-export function usePlatform(workspaceTitle: string) {
+export function usePlatform(workspaceTitle: 'common.adminConsole' | 'common.developerPortal') {
   const platform = ref(defaultBrand)
   watchEffect(() => {
-    document.title = workspaceTitle + ' · ' + platform.value.title
+    document.title = t(workspaceTitle) + ' · ' + platform.value.title
   })
   async function refreshPlatform() {
     try {

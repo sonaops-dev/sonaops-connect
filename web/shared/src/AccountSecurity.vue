@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './locale'
 import { ref } from 'vue'
 import { Button, Input, InputPassword } from '@arco-design/web-vue'
 import Modal from './Modal.vue'
@@ -25,11 +26,11 @@ function save() {
   if (busy.value) return
   if (action.value === 'password') {
     if ([...newPassword.value].length < minimum) {
-      error.value = `Use at least ${minimum} characters.`
+      error.value = t('accountSecurity.passwordMinimum', { minimum })
       return
     }
     if (new TextEncoder().encode(newPassword.value).length > 1024) {
-      error.value = 'This password is too long. Try a shorter one.'
+      error.value = t('accountSecurity.thisPasswordIsTooLongTryAShorter')
       return
     }
   }
@@ -53,38 +54,38 @@ function save() {
 <template>
   <div class="security-rows">
     <section class="security-row">
-      <div><h3>Sign-in email</h3><p>{{ props.email }}</p></div>
-      <Button v-if="canEditEmail" @click="open('email')">Change email</Button>
+      <div><h3>{{ t('common.signInEmail') }}</h3><p>{{ props.email }}</p></div>
+      <Button v-if="canEditEmail" @click="open('email')">{{ t('developerDetails.changeEmail') }}</Button>
     </section>
     <section class="security-row">
-      <div><h3>Password</h3><p>Changing your password signs you out on every device.</p></div>
-      <Button @click="open('password')">Change password</Button>
+      <div><h3>{{ t('accountSecurity.password') }}</h3><p>{{ t('accountSecurity.changingYourPasswordSignsYouOutOnEvery') }}</p></div>
+      <Button @click="open('password')">{{ t('accountSecurity.changePassword') }}</Button>
     </section>
     <section class="security-row">
-      <div><h3>Sessions</h3><p>End all active sessions for this account.</p></div>
-      <Button @click="open('sessions')">Sign out on all devices</Button>
+      <div><h3>{{ t('accountSecurity.sessions') }}</h3><p>{{ t('accountSecurity.endAllActiveSessionsForThisAccount') }}</p></div>
+      <Button @click="open('sessions')">{{ t('accountSecurity.signOutOnAllDevices') }}</Button>
     </section>
   </div>
   <Modal v-if="action === 'email' || action === 'password'"
-    :title="action === 'email' ? 'Change sign-in email' : 'Change password'"
-    :submit="action === 'email' ? 'Save email' : 'Save password'"
+    :title="action === 'email' ? t('developerDetails.changeSignInEmail') : t('accountSecurity.changePassword')"
+    :submit="action === 'email' ? t('developerDetails.saveEmail') : t('accountSecurity.savePassword')"
     :busy="busy" :error="error" @close="action = undefined" @submit="save">
-    <p>You’ll be signed out on all devices after saving.</p>
+    <p>{{ t('accountSecurity.youLlBeSignedOutOnAllDevices') }}</p>
     <input type="hidden" autocomplete="username" :value="props.email">
-    <label v-if="action === 'email'">New sign-in email
-      <Input v-model.trim="email" :input-attrs="{ type: 'email', 'aria-label': 'New sign-in email', autocomplete: 'email', required: true }" :max-length="254" />
+    <label v-if="action === 'email'">{{ t('accountSecurity.newSignInEmail') }}
+      <Input v-model.trim="email" placeholder="developer@example.com" :input-attrs="{ type: 'email', 'aria-label': t('accountSecurity.newSignInEmail'), autocomplete: 'email', required: true }" :max-length="254" />
     </label>
-    <label>Current password
-      <InputPassword v-model="currentPassword" :input-attrs="{ 'aria-label': 'Current password', autocomplete: 'current-password', required: true }" />
+    <label>{{ t('accountSecurity.currentPassword') }}
+      <InputPassword v-model="currentPassword" :input-attrs="{ 'aria-label': t('accountSecurity.currentPassword'), autocomplete: 'current-password', required: true }" />
     </label>
-    <label v-if="action === 'password'">New password
-      <InputPassword v-model="newPassword" :input-attrs="{ 'aria-label': 'New password', autocomplete: 'new-password', 'aria-describedby': 'account-password-hint', required: true }" />
-      <span id="account-password-hint" class="security-hint">Use at least {{ minimum }} characters. Spaces are welcome.</span>
+    <label v-if="action === 'password'">{{ t('accountSecurity.newPassword') }}
+      <InputPassword v-model="newPassword" :input-attrs="{ 'aria-label': t('accountSecurity.newPassword'), autocomplete: 'new-password', 'aria-describedby': 'account-password-hint', required: true }" />
+      <span id="account-password-hint" class="security-hint">{{ t('accountSecurity.passwordHint', { minimum }) }}</span>
     </label>
   </Modal>
-  <Modal v-else-if="action === 'sessions'" title="Sign out on all devices" submit="Confirm sign-out"
+  <Modal v-else-if="action === 'sessions'" :title="t('accountSecurity.signOutOnAllDevices')" :submit="t('accountSecurity.confirmSignOut')"
     :busy="busy" :error="error" @close="action = undefined" @submit="save">
-    <p>This ends your sessions on all devices, including this one.</p>
+    <p>{{ t('accountSecurity.thisEndsYourSessionsOnAllDevicesIncluding') }}</p>
   </Modal>
 </template>
 

@@ -9,6 +9,7 @@ function schemaNodeKey(schema: SchemaNode) {
 </script>
 
 <script setup lang="ts">
+import { t } from '../../../shared/src/locale'
 import { computed, useId } from 'vue'
 import { Button, Checkbox, Input, InputNumber, Select, Tree } from '@arco-design/web-vue'
 import type { Schema, SchemaType } from '../../../shared/src/api'
@@ -23,7 +24,7 @@ interface NavigationNode { key: string; title: string; children: NavigationNode[
 function navigationNode(schema: Schema, name: string): NavigationNode {
   const kind = Array.isArray(schema.type) ? schema.type.join(' | ') : schema.type
   const children = Object.entries(schema.properties ?? {}).map(([key, child]) => navigationNode(child, key))
-  if (schema.items) children.push(navigationNode(schema.items, 'Array item'))
+  if (schema.items) children.push(navigationNode(schema.items, t('schemaEditor.arrayItem')))
   return { key: `${treeRoot}-${schemaNodeKey(schema)}`, title: `${name} · ${kind}`, children }
 }
 const navigation = computed(() => [navigationNode(props.schema, props.label)])
@@ -101,42 +102,42 @@ function setNumber(key: 'minimum' | 'maximum' | 'minLength' | 'maxLength' | 'min
   <fieldset :id="`schema-node-${treeRoot}-${schemaNodeKey(schema)}`" class="schema-node">
     <legend>{{ label }}</legend>
     <div class="form-grid">
-      <div style="display: grid; gap: 6px; font-size: 13px"><span>Type</span><Select v-model="type" :aria-label="label + ' type'" :options="props.types ?? types" /></div>
-      <Checkbox v-if="type !== 'null' && canBeNull !== false" v-model="nullable">Allows null</Checkbox>
-      <label class="full">Description<Input v-model.trim="schema.description" :input-attrs="{ 'aria-label': 'Description' }" /></label>
+      <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('common.type') }}</span><Select v-model="type" :aria-label="t('schemaEditor.fieldType', { field: label })" :options="props.types ?? types" /></div>
+      <Checkbox v-if="type !== 'null' && canBeNull !== false" v-model="nullable">{{ t('schemaEditor.allowsNull') }}</Checkbox>
+      <label class="full">{{ t('common.description') }}<Input v-model.trim="schema.description" :placeholder="t('schemaEditor.descriptionExample')" :input-attrs="{ 'aria-label': t('common.description') }" /></label>
       <template v-if="type === 'string'">
-        <label>Min length<InputNumber :model-value="schema.minLength" :min="0" :precision="0" :input-attrs="{ 'aria-label': 'Min length' }" @change="value => setNumber('minLength', value)" /></label>
-        <label>Max length<InputNumber :model-value="schema.maxLength" :min="0" :precision="0" :input-attrs="{ 'aria-label': 'Max length' }" @change="value => setNumber('maxLength', value)" /></label>
-        <label>Format<Input v-model.trim="schema.format" :input-attrs="{ 'aria-label': 'Format' }" placeholder="date-time" /></label>
+        <label>{{ t('schemaEditor.minLength') }}<InputNumber :model-value="schema.minLength" :min="0" :precision="0" :input-attrs="{ 'aria-label': t('schemaEditor.minLength') }" @change="value => setNumber('minLength', value)" /></label>
+        <label>{{ t('schemaEditor.maxLength') }}<InputNumber :model-value="schema.maxLength" :min="0" :precision="0" :input-attrs="{ 'aria-label': t('schemaEditor.maxLength') }" @change="value => setNumber('maxLength', value)" /></label>
+        <label>{{ t('importCandidates.format') }}<Input v-model.trim="schema.format" :input-attrs="{ 'aria-label': t('importCandidates.format') }" placeholder="date-time" /></label>
       </template>
       <template v-if="type === 'number' || type === 'integer'">
-        <label>Minimum<InputNumber :model-value="schema.minimum" :input-attrs="{ 'aria-label': 'Minimum' }" @change="value => setNumber('minimum', value)" /></label>
-        <label>Maximum<InputNumber :model-value="schema.maximum" :input-attrs="{ 'aria-label': 'Maximum' }" @change="value => setNumber('maximum', value)" /></label>
+        <label>{{ t('schemaEditor.minimum') }}<InputNumber :model-value="schema.minimum" :input-attrs="{ 'aria-label': t('schemaEditor.minimum') }" @change="value => setNumber('minimum', value)" /></label>
+        <label>{{ t('schemaEditor.maximum') }}<InputNumber :model-value="schema.maximum" :input-attrs="{ 'aria-label': t('schemaEditor.maximum') }" @change="value => setNumber('maximum', value)" /></label>
       </template>
       <template v-if="type === 'array'">
-        <label>Minimum items<InputNumber :model-value="schema.minItems" :min="0" :precision="0" :input-attrs="{ 'aria-label': 'Minimum items' }" @change="value => setNumber('minItems', value)" /></label>
-        <label>Maximum items<InputNumber :model-value="schema.maxItems" :min="0" :precision="0" :input-attrs="{ 'aria-label': 'Maximum items' }" @change="value => setNumber('maxItems', value)" /></label>
+        <label>{{ t('schemaEditor.minimumItems') }}<InputNumber :model-value="schema.minItems" :min="0" :precision="0" :input-attrs="{ 'aria-label': t('schemaEditor.minimumItems') }" @change="value => setNumber('minItems', value)" /></label>
+        <label>{{ t('schemaEditor.maximumItems') }}<InputNumber :model-value="schema.maxItems" :min="0" :precision="0" :input-attrs="{ 'aria-label': t('schemaEditor.maximumItems') }" @change="value => setNumber('maxItems', value)" /></label>
       </template>
       <JSONValue
         v-if="type !== 'object' && type !== 'array'"
         :model-value="schema.enum"
-        label="Allowed values (JSON array)"
+        :label="t('schemaEditor.allowedValuesJsonArray')"
         @update:model-value="schema.enum = $event as unknown[] | undefined"
       />
-      <JSONValue v-if="optionalPublicBody" v-model="schema.default" label="Default value (JSON)" />
+      <JSONValue v-if="optionalPublicBody" v-model="schema.default" :label="t('requestEditor.defaultValueJson')" />
     </div>
     <div v-if="type === 'object'" class="schema-children">
       <section v-for="(child, key) in schema.properties" :key="propertyKey(child)">
         <div class="named-row">
-          <label>Property name<input :value="key" aria-label="Schema property name" required @change="changeProperty(key, $event)" /></label>
-          <Checkbox :model-value="schema.required?.includes(key)" @change="value => setRequired(key, !!value)">Required</Checkbox>
-          <Button type="text" status="danger" @click="removeProperty(key)">Remove property</Button>
+          <label>{{ t('schemaEditor.propertyName') }}<input :value="key" :aria-label="t('schemaEditor.schemaPropertyName')" placeholder="order_id" required @change="changeProperty(key, $event)" /></label>
+          <Checkbox :model-value="schema.required?.includes(key)" @change="value => setRequired(key, !!value)">{{ t('common.required') }}</Checkbox>
+          <Button type="text" status="danger" @click="removeProperty(key)">{{ t('schemaEditor.removeProperty') }}</Button>
         </div>
         <SchemaEditor :schema="child" :label="key" :tree-root="treeRoot" :public-body="publicBody" :optional-public-body="publicBody && !schema.required?.includes(key)" />
       </section>
-      <Button size="small" @click="addProperty">Add property</Button>
+      <Button size="small" @click="addProperty">{{ t('schemaEditor.addProperty') }}</Button>
     </div>
-    <SchemaEditor v-if="type === 'array' && schema.items" :schema="schema.items" label="Array item" :tree-root="treeRoot" :public-body="publicBody"
+    <SchemaEditor v-if="type === 'array' && schema.items" :schema="schema.items" :label="t('schemaEditor.arrayItem')" :tree-root="treeRoot" :public-body="publicBody"
       :types="props.types?.filter((type) => type !== 'array')" :can-be-null="canBeNull" />
   </fieldset>
 </template>

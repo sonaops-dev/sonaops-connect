@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { t } from '../../../shared/src/locale'
+import { computed, ref, watch } from 'vue'
 import { Alert, Button, Card, Form, FormItem, Input, Menu, MenuItem, Tag } from '@arco-design/web-vue'
 import AccountSecurity from '../../../shared/src/AccountSecurity.vue'
 import { useAction, usePageData } from '../../../shared/src/pageData'
@@ -27,37 +28,37 @@ type SettingField = {
   min: number
   max: number
 }
-const sections: { id: string; title: string; detail: string; fields: SettingField[] }[] = [
+const sections = computed<{ id: string; title: string; detail: string; fields: SettingField[] }[]>(() => [
   {
     id: 'credentials',
-    title: 'Credential lifetimes',
-    detail: 'Changes apply to newly issued browser sessions and application access tokens.',
+    title: t('settings.credentialLifetimes'),
+    detail: t('settings.changesApplyToNewlyIssuedBrowserSessionsAnd'),
     fields: [
-      { key: 'session_minutes', label: 'Browser session lifetime (minutes)', min: 15, max: 1440 },
-      { key: 'token_seconds', label: 'Application token lifetime (seconds)', min: 60, max: 900 },
+      { key: 'session_minutes', label: t('settings.browserSessionLifetimeMinutes'), min: 15, max: 1440 },
+      { key: 'token_seconds', label: t('settings.applicationTokenLifetimeSeconds'), min: 60, max: 900 },
     ],
   },
   {
     id: 'defaults',
-    title: 'API and upstream defaults',
-    detail: 'These values apply to published APIs and upstreams whose corresponding overrides are blank.',
+    title: t('settings.apiAndUpstreamDefaults'),
+    detail: t('settings.theseValuesApplyToPublishedApisAndUpstreams'),
     fields: [
-      { key: 'default_timeout_ms', label: 'Default request timeout (ms)', min: 100, max: 10000 },
-      { key: 'default_rate_per_minute', label: 'Default rate limit per application (requests/min)', min: 1, max: 60000 },
-      { key: 'default_breaker_failures', label: 'Default circuit breaker failures', min: 1, max: 100 },
-      { key: 'default_breaker_cooldown_ms', label: 'Default circuit breaker cooldown (ms)', min: 1000, max: 300000 },
+      { key: 'default_timeout_ms', label: t('settings.defaultRequestTimeoutMs'), min: 100, max: 10000 },
+      { key: 'default_rate_per_minute', label: t('settings.defaultRateLimitPerApplicationRequestsMin'), min: 1, max: 60000 },
+      { key: 'default_breaker_failures', label: t('settings.defaultCircuitBreakerFailures'), min: 1, max: 100 },
+      { key: 'default_breaker_cooldown_ms', label: t('settings.defaultCircuitBreakerCooldownMs'), min: 1000, max: 300000 },
     ],
   },
   {
     id: 'retention',
-    title: 'Log retention',
-    detail: 'Scheduled cleanup removes records older than these limits.',
+    title: t('settings.logRetention'),
+    detail: t('settings.scheduledCleanupRemovesRecordsOlderThanTheseLimits'),
     fields: [
-      { key: 'call_retention_days', label: 'Request log retention (days)', min: 1, max: 365 },
-      { key: 'audit_retention_days', label: 'Audit log retention (days)', min: 1, max: 365 },
+      { key: 'call_retention_days', label: t('settings.requestLogRetentionDays'), min: 1, max: 365 },
+      { key: 'audit_retention_days', label: t('settings.auditLogRetentionDays'), min: 1, max: 365 },
     ],
   },
-]
+])
 
 function setNumericSetting(key: SettingField['key'], value: string) {
   if (setting.value) setting.value[key] = value === '' ? Number.NaN : Number(value)
@@ -69,7 +70,7 @@ function saveSettings() {
   return run(async () => {
     data.value = await admin.send<SettingsData>('settings', 'PATCH', changes)
     await Promise.all([props.refreshPlatform(), gateway.refresh()])
-  }, 'Settings saved')
+  }, t('settings.settingsSaved'))
 }
 
 function reload() {
@@ -87,24 +88,24 @@ function reload() {
     :reload="reload"
   >
     <div class="settings-shell">
-      <aside class="settings-navigation" aria-label="Settings sections">
+      <aside class="settings-navigation" :aria-label="t('settings.settingsSections')">
         <Menu :selected-keys="[selectedSection]" @menu-item-click="(key: string) => goToSection(key)">
-          <MenuItem key="platform"><a href="#settings-platform" @click.prevent.stop="goToSection('platform')">Platform details</a></MenuItem>
+          <MenuItem key="platform"><a href="#settings-platform" @click.prevent.stop="goToSection('platform')">{{ t('settings.platformDetails') }}</a></MenuItem>
           <MenuItem v-for="section in sections" :key="section.id"><a :href="'#settings-' + section.id" @click.prevent.stop="goToSection(section.id)">{{ section.title }}</a></MenuItem>
-          <MenuItem key="gateway"><a href="#settings-gateway" @click.prevent.stop="goToSection('gateway')">Gateway status</a></MenuItem>
-          <MenuItem key="account"><a href="#settings-account" @click.prevent.stop="goToSection('account')">Administrator account</a></MenuItem>
+          <MenuItem key="gateway"><a href="#settings-gateway" @click.prevent.stop="goToSection('gateway')">{{ t('settings.gatewayStatus') }}</a></MenuItem>
+          <MenuItem key="account"><a href="#settings-account" @click.prevent.stop="goToSection('account')">{{ t('settings.administratorAccount') }}</a></MenuItem>
         </Menu>
       </aside>
       <div class="settings-content">
     <template v-if="setting">
       <Form :model="setting" layout="vertical" class="settings-layout" @submit="({ errors }) => { if (!errors) saveSettings() }">
-        <Card id="settings-platform" title="Platform details">
+        <Card id="settings-platform" :title="t('settings.platformDetails')">
           <div class="form-grid">
-            <FormItem field="title" label="Platform name" required :rules="[{ required: true, message: 'Platform name is required' }]">
-              <Input v-model.trim="setting.title" :input-attrs="{ 'aria-label': 'Platform name' }" :max-length="120" required />
+            <FormItem field="title" :label="t('settings.platformName')" required :rules="[{ required: true, message: t('settings.platformNameIsRequired') }]">
+              <Input v-model.trim="setting.title" placeholder="Sonaops Connect" :input-attrs="{ 'aria-label': t('settings.platformName') }" :max-length="120" required />
             </FormItem>
-            <FormItem field="support_email" label="Support email" :rules="[{ type: 'email', message: 'Enter a valid email address' }]">
-              <Input v-model.trim="setting.support_email" :input-attrs="{ type: 'email', 'aria-label': 'Support email' }" :max-length="254" />
+            <FormItem field="support_email" :label="t('settings.supportEmail')" :rules="[{ type: 'email', message: t('settings.enterAValidEmailAddress') }]">
+              <Input v-model.trim="setting.support_email" placeholder="support@example.com" :input-attrs="{ type: 'email', 'aria-label': t('settings.supportEmail') }" :max-length="254" />
             </FormItem>
           </div>
         </Card>
@@ -112,27 +113,27 @@ function reload() {
           <p class="section-description">{{ section.detail }}</p>
           <div class="form-grid">
             <FormItem v-for="field in section.fields" :key="field.key" :field="field.key" :label="field.label" required
-              :rules="[{ required: true, type: 'number', min: field.min, max: field.max, message: `Enter a value from ${field.min} to ${field.max}` }]">
+              :rules="[{ required: true, type: 'number', min: field.min, max: field.max, message: t('settings.numericRange', { min: field.min, max: field.max }) }]">
               <Input :model-value="Number.isNaN(setting[field.key]) ? '' : String(setting[field.key])" :input-attrs="{ type: 'number', 'aria-label': field.label, min: field.min, max: field.max, step: 1, required: true }" @update:model-value="value => setNumericSetting(field.key, value)" />
             </FormItem>
           </div>
         </Card>
-        <div><Button type="primary" html-type="submit" :loading="saving">Save settings</Button></div>
+        <div><Button type="primary" html-type="submit" :loading="saving">{{ t('settings.saveSettings') }}</Button></div>
       </Form>
     </template>
-    <Card id="settings-gateway" title="Gateway status" class="account-panel">
+    <Card id="settings-gateway" :title="t('settings.gatewayStatus')" class="account-panel">
       <Alert v-if="gateway.error.value" type="error">{{ gateway.error.value }}</Alert>
-      <p v-else-if="gateway.busy.value && !gateway.data.value" role="status">Checking gateway…</p>
+      <p v-else-if="gateway.busy.value && !gateway.data.value" role="status">{{ t('settings.checkingGateway') }}</p>
       <template v-else-if="gateway.data.value">
-        <p>Gateway instance <code>{{ gateway.data.value.instance_id }}</code></p>
+        <p>{{ t('settings.gatewayInstance') }} <code>{{ gateway.data.value.instance_id }}</code></p>
         <p v-if="gateway.data.value.release_id">
-          <Tag color="green">Loaded</Tag> Release #{{ gateway.data.value.release_id }} · Generation {{ gateway.data.value.generation }}
+          <Tag color="green">{{ t('settings.loaded') }}</Tag> {{ t('settings.releaseNumber', { id: gateway.data.value.release_id }) }} · {{ t('upstreams.generation') }} {{ gateway.data.value.generation }}
         </p>
-        <p v-else><Tag>No published release loaded</Tag></p>
+        <p v-else><Tag>{{ t('settings.noPublishedReleaseLoaded') }}</Tag></p>
         <Alert v-if="gateway.data.value.error" type="error" role="alert">{{ gateway.data.value.error }}</Alert>
       </template>
     </Card>
-    <Card id="settings-account" title="Administrator account" class="account-panel">
+    <Card id="settings-account" :title="t('settings.administratorAccount')" class="account-panel">
       <AccountSecurity :email="accountEmail" can-edit-email />
     </Card>
       </div>

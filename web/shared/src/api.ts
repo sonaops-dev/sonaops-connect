@@ -1,7 +1,17 @@
+import { locale, t } from './locale'
+import type { MessageKey } from './locale'
+
+const problemMessages = new Map<string, MessageKey>([
+  ['DEVELOPER_ACCOUNT_CONFLICT', 'errors.developerAccountConflict'],
+  ['DEVELOPER_INPUT_INVALID', 'errors.developerInputInvalid'],
+  ['IDENTITY_UNAVAILABLE', 'errors.identityUnavailable'],
+])
+
 export class APIError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
   ) {
     super(message)
   }
@@ -23,17 +33,24 @@ export async function request<T>(path: string, method = 'GET', data?: unknown): 
   })
   if (!response.ok) {
     const value = await response.json().catch(() => null)
-    throw new APIError(response.status, value?.message || 'Request failed (HTTP ' + response.status + ')')
+    throw new APIError(response.status, value?.message || 'common.requestFailed', value?.code)
   }
   return (response.status === 204 ? undefined : await response.json()) as T
 }
 
 export function message(error: unknown) {
-  return error instanceof Error ? error.message : 'Request failed. Try again.'
+  if (error instanceof APIError && error.code) return problemMessages.get(error.code) || error.message
+  return error instanceof Error ? error.message : 'common.requestFailed'
+}
+
+const localizedErrors = new Set<string>(['common.sessionExpired', 'common.requestFailed', ...problemMessages.values()])
+
+export function uiMessage(error: string) {
+  return localizedErrors.has(error) ? t(error as MessageKey) : error
 }
 
 export function timestamp(value?: string) {
-  return value ? new Date(value).toLocaleString('en', { hour12: false }) : '—'
+  return value ? new Date(value).toLocaleString(locale.value, { hour12: false }) : '—'
 }
 
 export interface Session {

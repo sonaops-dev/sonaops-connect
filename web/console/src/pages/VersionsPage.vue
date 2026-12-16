@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../../shared/src/locale'
 import { ref } from 'vue'
 import { Button, Card, Collapse, CollapseItem, Spin, Tag, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -40,7 +41,7 @@ function save() {
     })
     record.value = undefined
     void refresh()
-  }, 'Changes saved')
+  }, t('enableDialog.changesSaved'))
 }
 </script>
 
@@ -53,14 +54,14 @@ function save() {
     :reload="refresh"
   >
     <template #actions>
-      <Button type="primary" @click="openRelease()">Publish release</Button>
+      <Button type="primary" @click="openRelease()">{{ t('console.publishRelease') }}</Button>
     </template>
-    <Card title="Release history" :body-style="{ padding: 0 }">
+    <Card :title="t('versions.releaseHistory')" :body-style="{ padding: 0 }">
       <div class="table-wrap">
         <DataTable
           v-if="versions.length"
           :rows="versions"
-          :columns="['Release', 'Time / Notes', 'Published by', 'Routes', 'Upstreams', 'Status', 'Actions']"
+          :columns="[t('apIs.release'), t('versions.timeNotes'), t('versions.publishedBy'), t('versions.routes'), t('console.upstreams'), t('common.status'), t('common.actions')]"
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
@@ -73,21 +74,21 @@ function save() {
             <template v-if="column === 3">{{ r.route_count }}</template>
             <template v-if="column === 4">{{ r.upstream_count }}</template>
             <template v-if="column === 5"
-              ><Tag :color="r.active ? 'green' : undefined">{{ r.active ? 'Active release' : 'Previous release' }}</Tag></template
+              ><Tag :color="r.active ? 'green' : undefined">{{ r.active ? t('versions.activeRelease') : t('upstreamRelease.previousRelease') }}</Tag></template
             >
             <template v-if="column === 6"
-              ><Button v-if="!r.active" type="text" @click="openRelease(r.id)">Roll back to this release</Button></template
+              ><Button v-if="!r.active" type="text" @click="openRelease(r.id)">{{ t('versions.rollBackToThisRelease') }}</Button></template
             >
           </template>
         </DataTable>
-        <EmptyState v-else title="No releases yet" detail="Publish an upstream or publish the enabled API drafts to create a release." />
+        <EmptyState v-else :title="t('versions.noReleasesYet')" :detail="t('versions.publishAnUpstreamOrPublishTheEnabledApi')" />
       </div>
     </Card>
     <template #dialogs>
       <Modal
         v-if="record"
-        :title="record.id ? 'Roll back to release #' + record.id : 'Publish a release'"
-        :submit="diff && !diff.validation_error ? (record.id ? 'Confirm rollback' : 'Publish release') : undefined"
+        :title="record.id ? t('versions.rollbackTo', { id: record.id }) : t('versions.publishARelease')"
+        :submit="diff && !diff.validation_error ? (record.id ? t('upstreamRelease.confirmRollback') : t('console.publishRelease')) : undefined"
         :busy="saving"
         :error="actionError || diff?.validation_error"
         wide
@@ -97,23 +98,23 @@ function save() {
         <p class="muted">
           {{
             record.id
-              ? 'Restore this release’s routes and upstreams. Current grants, availability, and signing keys still apply.'
-              : 'Publish the enabled API drafts using the currently published upstreams.'
+              ? t('versions.restoreThisReleaseSRoutesAndUpstreamsCurrent')
+              : t('versions.publishTheEnabledApiDraftsUsingTheCurrently')
           }}
         </p>
-        <div v-if="saving && !diff" class="diff-loading" role="status"><Spin /> Loading release changes…</div>
+        <div v-if="saving && !diff" class="diff-loading" role="status"><Spin /> {{ t('versions.loadingReleaseChanges') }}</div>
         <template v-if="diff">
-          <p>Comparing against {{ diff.active_version ? 'active release #' + diff.active_version : 'an empty release' }}.</p>
-          <Collapse :default-active-key="['Added', 'Changed', 'Removed']">
-          <CollapseItem v-for="(rows, label) in { Added: diff.added, Changed: diff.changed, Removed: diff.removed }" :key="label" :header="`${label} · ${rows.length}`" class="diff-group">
-            <p v-if="!rows.length" class="muted">None</p>
+          <p>{{ diff.active_version ? t('versions.compareToActive', { id: diff.active_version }) : t('versions.compareToEmpty') }}</p>
+          <Collapse :default-active-key="['added', 'changed', 'removed']">
+          <CollapseItem v-for="(rows, label) in { added: diff.added, changed: diff.changed, removed: diff.removed }" :key="label" :header="`${t(label === 'added' ? 'versions.added' : label === 'changed' ? 'versions.changed' : 'versions.removed')} · ${rows.length}`" class="diff-group">
+            <p v-if="!rows.length" class="muted">{{ t('versions.none') }}</p>
             <ul v-else>
               <li v-for="row in rows" :key="row.id">
                 <strong>{{ row.name }}</strong>
                 <code>{{ row.method }} {{ row.path }}</code>
                 <small v-if="row.fields?.length">{{ row.fields.join(', ') }}</small>
                 <div v-if="row.exposed_fields?.length" class="action-row">
-                  <Tag color="orange">New public response fields</Tag>
+                  <Tag color="orange">{{ t('versions.newPublicResponseFields') }}</Tag>
                   <code v-for="field in row.exposed_fields" :key="field">{{ field }}</code>
                 </div>
               </li>
@@ -121,7 +122,7 @@ function save() {
           </CollapseItem>
           </Collapse>
         </template>
-        <label>Notes<Textarea v-model="record.note" :auto-size="{ minRows: 3 }" :max-length="500" :textarea-attrs="{ 'aria-label': 'Notes' }" /></label>
+        <label>{{ t('common.notes') }}<Textarea v-model="record.note" :placeholder="t('apiBundles.releaseNoteExample')" :auto-size="{ minRows: 3 }" :max-length="500" :textarea-attrs="{ 'aria-label': t('common.notes') }" /></label>
       </Modal>
     </template>
   </PageView>

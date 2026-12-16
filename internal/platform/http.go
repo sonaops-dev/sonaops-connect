@@ -92,6 +92,10 @@ func Problem(w http.ResponseWriter, status int, message string) {
 	JSON(w, status, map[string]string{"message": message})
 }
 
+func ProblemCode(w http.ResponseWriter, status int, code, message string) {
+	JSON(w, status, map[string]string{"code": code, "message": message})
+}
+
 func ReadJSON(w http.ResponseWriter, r *http.Request, value any, max int64) error {
 	r.Body = http.MaxBytesReader(w, r.Body, max)
 	decoder := json.NewDecoder(r.Body)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../../shared/src/locale'
 import { computed, ref } from 'vue'
 import { Alert, Button, Checkbox, CheckboxGroup, Input, Select, Step, Steps, Tag, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -80,14 +81,14 @@ function loadFile(file?: File) {
   upstreamBindings.value = {}
   if (!file) return
   return run(async () => {
-    if (file.size > 4 * 1024 * 1024) throw new Error('Select a bundle smaller than 4 MiB.')
+    if (file.size > 4 * 1024 * 1024) throw new Error(t('apiBundles.selectABundleSmallerThan4Mib'))
     let document
     try {
       document = JSON.parse(await file.text())
     } catch {
-      throw new Error('Select a valid Sonaops JSON bundle.')
+      throw new Error(t('apiBundles.selectAValidSonaopsJsonBundle'))
     }
-    if (!Array.isArray(document?.apis)) throw new Error('The bundle must contain an API list.')
+    if (!Array.isArray(document?.apis)) throw new Error(t('apiBundles.theBundleMustContainAnApiList'))
     bundleDocument.value = document
     sourceUpstreams.value = [...new Set<string>(document.apis.map((api: { upstream_key?: string }) => api?.upstream_key)
       .filter((key: unknown) => typeof key === 'string'))].sort()
@@ -115,7 +116,7 @@ function publish() {
     focused.value = undefined
     importPublished.value = true
     await refresh()
-  }, 'Change set published')
+  }, t('apiBundles.changeSetPublished'))
 }
 function openExport() {
   actionError.value = ''
@@ -127,7 +128,7 @@ function openExport() {
 }
 function download() {
   return run(async () => {
-    if (!selectedKeys.value.length) throw new Error('Select at least one API.')
+    if (!selectedKeys.value.length) throw new Error(t('apiBundles.selectAtLeastOneApi'))
     const bundle = await admin.send('bundles/export', 'POST', {
       name: bundleName.value, version_id: versionID.value, api_keys: selectedKeys.value,
     })
@@ -144,69 +145,69 @@ function download() {
 
 <template>
   <PageView :title="heading.title" :description="heading.description" :busy="busy" :error="error" :reload="refresh">
-    <template #actions><Button type="primary" :disabled="!data.releases.length" @click="openExport">Export APIs</Button></template>
+    <template #actions><Button type="primary" :disabled="!data.releases.length" @click="openExport">{{ t('apiBundles.exportApis') }}</Button></template>
     <section class="panel padded">
-      <h2>Import a configuration bundle</h2>
+      <h2>{{ t('apiBundles.importAConfigurationBundle') }}</h2>
       <Steps :current="focused?.status === 'published' || importPublished ? 3 : focused ? 2 : 1" size="small" class="import-steps">
-        <Step title="Choose bundle" />
-        <Step title="Review changes" />
-        <Step title="Publish" />
+        <Step :title="t('apiBundles.chooseBundle')" />
+        <Step :title="t('apiBundles.reviewChanges')" />
+        <Step :title="t('apiBundles.publish')" />
       </Steps>
       <div class="action-row">
-        <label>Bundle file<input type="file" accept=".json,application/json" @change="loadFile(($event.target as HTMLInputElement).files?.[0])" /></label>
-        <Button :disabled="!bundleDocument" :loading="working" @click="inspect">Preview import</Button>
+        <label>{{ t('apiBundles.bundleFile') }}<input type="file" accept=".json,application/json" @change="loadFile(($event.target as HTMLInputElement).files?.[0])" /></label>
+        <Button :disabled="!bundleDocument" :loading="working" @click="inspect">{{ t('importCandidates.previewImport') }}</Button>
       </div>
       <fieldset v-if="sourceUpstreams.length">
-        <legend>Target upstreams</legend>
-        <div v-for="source in sourceUpstreams" :key="source" style="display: grid; gap: 6px; font-size: 13px"><span><code>{{ source }}</code></span><Select v-model="upstreamBindings[source]" :aria-label="'Target upstream for ' + source" allow-clear placeholder="Match by identifier" :options="publishedUpstreams.map(entry => ({ label: entry.name + ' · ' + entry.identifier, value: entry.identifier }))" /></div>
+        <legend>{{ t('apiBundles.targetUpstreams') }}</legend>
+        <div v-for="source in sourceUpstreams" :key="source" style="display: grid; gap: 6px; font-size: 13px"><span><code>{{ source }}</code></span><Select v-model="upstreamBindings[source]" :aria-label="t('apiBundles.targetFor', { name: source })" allow-clear :placeholder="t('apiBundles.matchByIdentifier')" :options="publishedUpstreams.map(entry => ({ label: entry.name + ' · ' + entry.identifier, value: entry.identifier }))" /></div>
       </fieldset>
       <Alert v-if="actionError && !focused && !exportDialog" type="error">{{ actionError }}</Alert>
     </section>
     <section class="panel padded">
-      <h2>Change sets</h2>
+      <h2>{{ t('apiBundles.changeSets') }}</h2>
       <div v-if="data.changeSets.length" class="table-wrap">
-        <DataTable :rows="data.changeSets" :columns="['Bundle', 'Status', 'Target base', 'Actions']">
+        <DataTable :rows="data.changeSets" :columns="[t('apiBundles.bundle'), t('common.status'), t('apiBundles.targetBase'), t('common.actions')]">
           <template #default="{ row, column }">
             <strong v-if="column === 0">{{ row.name }}</strong>
             <Tag v-else-if="column === 1" :color="row.status === 'published' ? 'green' : 'orange'">{{ row.status }}</Tag>
             <template v-else-if="column === 2">#{{ row.base_version_id }}</template>
-            <Button v-else type="text" @click="openPlan(row)">Review</Button>
+            <Button v-else type="text" @click="openPlan(row)">{{ t('apiBundles.review') }}</Button>
           </template>
         </DataTable>
       </div>
-      <EmptyState v-else title="No imports to review" detail="Choose a bundle to preview its changes." />
+      <EmptyState v-else :title="t('apiBundles.noImportsToReview')" :detail="t('apiBundles.chooseABundleToPreviewItsChanges')" />
     </section>
     <template #dialogs>
-      <Modal v-if="focused" :title="'Review ' + focused.name" :busy="working"
-        :error="actionError" :submit="focused.status === 'planned' ? 'Publish changes' : undefined"
+      <Modal v-if="focused" :title="t('apiBundles.reviewBundle', { name: focused.name })" :busy="working"
+        :error="actionError" :submit="focused.status === 'planned' ? t('apiBundles.publishChanges') : undefined"
         wide @close="focused = undefined" @submit="publish">
-        <p>Target base #{{ focused.base_version_id }} · {{ focused.status }}</p>
-        <p v-if="focused.published_version_id">Published as release #{{ focused.published_version_id }}.</p>
-        <p v-else>Review by {{ timestamp(focused.expires_at) }}.</p>
+        <p>{{ t('apiBundles.targetBaseRelease', { id: focused.base_version_id }) }} · {{ focused.status }}</p>
+        <p v-if="focused.published_version_id">{{ t('apiBundles.publishedRelease', { id: focused.published_version_id }) }}.</p>
+        <p v-else>{{ t('apiBundles.reviewBy', { time: timestamp(focused.expires_at) }) }}.</p>
         <ul class="changes">
           <li v-for="change in focused.changes" :key="change.key">
             <strong>{{ change.key }}</strong> · {{ change.action }} · <code>{{ change.method }} {{ change.path }}</code>
-            <p v-if="change.changed_fields?.length">Changed configuration · {{ change.changed_fields.join(', ') }}</p>
-            <p v-if="change.exposed_fields?.length">New public fields · {{ change.exposed_fields.join(', ') }}</p>
+            <p v-if="change.changed_fields?.length">{{ t('apiBundles.changedConfiguration', { fields: change.changed_fields.join(', ') }) }}</p>
+            <p v-if="change.exposed_fields?.length">{{ t('apiBundles.newPublicFields', { fields: change.exposed_fields.join(', ') }) }}</p>
             <p v-if="change.source_upstream && change.source_upstream !== change.target_upstream">
-              Upstream · {{ change.source_upstream }} → {{ change.target_upstream }}
+              {{ t('apiBundles.upstream', { name: change.source_upstream + ' → ' + change.target_upstream }) }}
             </p>
             <p v-if="change.affected_developers || change.affected_applications">
-              Impact · {{ change.affected_developers ?? 0 }} developers and {{ change.affected_applications ?? 0 }} applications
+              {{ t('apiBundles.impact', { developers: change.affected_developers ?? 0, applications: change.affected_applications ?? 0 }) }}
             </p>
-            <p v-if="change.overwritten_draft_fields?.length">Replaces prior published draft fields · {{ change.overwritten_draft_fields.join(', ') }}</p>
+            <p v-if="change.overwritten_draft_fields?.length">{{ t('apiBundles.replacesDraft', { fields: change.overwritten_draft_fields.join(', ') }) }}</p>
             <p v-for="warning in change.warnings" :key="warning">{{ warning }}</p>
           </li>
         </ul>
-        <label v-if="focused.status === 'planned'">Release note<Textarea v-model="note" :auto-size="{ minRows: 2 }" :max-length="500" :textarea-attrs="{ 'aria-label': 'Release note' }" /></label>
+        <label v-if="focused.status === 'planned'">{{ t('apiBundles.releaseNote') }}<Textarea v-model="note" :placeholder="t('apiBundles.releaseNoteExample')" :auto-size="{ minRows: 2 }" :max-length="500" :textarea-attrs="{ 'aria-label': t('apiBundles.releaseNote') }" /></label>
       </Modal>
-      <Modal v-if="exportDialog" title="Export published APIs" submit="Download bundle" :busy="working"
+      <Modal v-if="exportDialog" :title="t('apiBundles.exportPublishedApis')" :submit="t('apiBundles.downloadBundle')" :busy="working"
         :error="actionError" wide @close="exportDialog = false" @submit="download">
-        <div style="display: grid; gap: 6px; font-size: 13px"><span>Source release</span><Select v-model="versionID" :disabled="working" aria-label="Source release" :options="data.releases.map(release => ({ value: release.id, label: '#' + release.id + (release.active ? ' · Active' : '') }))" @change="loadReleasedAPIs" /></div>
-        <label>Bundle name<Input v-model="bundleName" :max-length="80" :input-attrs="{ 'aria-label': 'Bundle name', required: true, pattern: '[a-z](?:[a-z0-9.]|_|-)*' }" placeholder="orders-v1" /></label>
+        <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('apiBundles.sourceRelease') }}</span><Select v-model="versionID" :placeholder="t('upstreamRelease.selectARelease')" :disabled="working" :aria-label="t('apiBundles.sourceRelease')" :options="data.releases.map(release => ({ value: release.id, label: '#' + release.id + (release.active ? ' · ' + t('credentialsDialog.active') : '') }))" @change="loadReleasedAPIs" /></div>
+        <label>{{ t('apiBundles.bundleName') }}<Input v-model="bundleName" :max-length="80" :input-attrs="{ 'aria-label': t('apiBundles.bundleName'), required: true, pattern: '[a-z](?:[a-z0-9.]|_|-)*' }" placeholder="orders-v1" /></label>
         <fieldset>
-          <legend>APIs</legend>
-          <p v-if="!working && !releasedAPIs.length" class="muted">This release has no APIs.</p>
+          <legend>{{ t('console.apis') }}</legend>
+          <p v-if="!working && !releasedAPIs.length" class="muted">{{ t('apiBundles.thisReleaseHasNoApis') }}</p>
           <CheckboxGroup v-model="selectedKeys" direction="vertical">
             <Checkbox v-for="entry in releasedAPIs" :key="entry.key" :value="entry.key">{{ entry.name }} · <code>{{ entry.method }} {{ entry.path }}</code></Checkbox>
           </CheckboxGroup>

@@ -59,12 +59,18 @@ export interface GatewayStatus {
   desired_generation?: number
   error?: string
 }
-export interface DeveloperProfile {
+export interface DeveloperIdentity {
   name: string
   kind: 'individual' | 'organization'
+  note: string
+}
+export interface CreateDeveloper extends DeveloperIdentity {
+  email: string
+  api_ids: string[]
+}
+export interface DeveloperProfile extends DeveloperIdentity {
   contact: string
   phone: string
-  note: string
 }
 export interface Developer extends DeveloperProfile {
   id: string

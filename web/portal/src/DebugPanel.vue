@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../shared/src/locale'
 import { Alert, Button, Card, Checkbox, Form, FormItem, Input, InputPassword, Select, TabPane, Table, Tabs, Tag, Textarea } from '@arco-design/web-vue'
 import { computed, ref, watch } from 'vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
@@ -42,21 +43,21 @@ async function run() {
   if (!active || busy.value) return
   error.value = ''
   result.value = undefined
-  if (!token.value.trim()) { error.value = 'Enter a bearer token.'; return }
-  if (active.public_request.body_required && !body.value.trim()) { error.value = 'Enter a JSON body.'; return }
+  if (!token.value.trim()) { error.value = t('debugPanel.enterABearerToken'); return }
+  if (active.public_request.body_required && !body.value.trim()) { error.value = t('debugPanel.enterAJsonBody'); return }
   busy.value = true
   try {
     const path = active.path.replace(/\{([-_A-Za-z0-9]+)\}/g, (_match, key: string) => {
       const value = parameters.value[key]
       if (!value || value === '.' || value === '..' || /[/\\\x00\r\n]/.test(value))
-        throw new Error('Enter a valid path parameter for ' + key)
+        throw new Error(t('debugPanel.invalidPathParameter', { name: key }))
       return encodeURIComponent(value)
     })
     if (!path.startsWith('/api/') || path.includes('\\') || path.split('/').some((part) => part === '.' || part === '..'))
-      throw new Error('Invalid API path')
+      throw new Error(t('debugPanel.invalidApiPath'))
     const url = new URL(path, location.origin)
     if (url.origin !== location.origin || !url.pathname.startsWith('/api/'))
-      throw new Error('Invalid API path')
+      throw new Error(t('debugPanel.invalidApiPath'))
     url.search = new URLSearchParams(query.value.trim()).toString()
     const headers = new Headers({ Accept: 'application/json', Authorization: 'Bearer ' + token.value.trim() })
     for (const [name, parameter] of Object.entries(active.public_request.headers ?? {})) {
@@ -69,7 +70,7 @@ async function run() {
         JSON.parse(body.value)
         data = body.value
       } catch {
-        throw new Error('Request body must contain valid JSON')
+        throw new Error(t('debugPanel.requestBodyMustContainValidJson'))
       }
       headers.set('Content-Type', 'application/json')
     }
@@ -110,58 +111,58 @@ async function run() {
 
 <template>
   <Card :bordered="false">
-    <EmptyState v-if="!catalog.length" title="No APIs to debug" detail="Published APIs appear here. Use an authorized application token to make a request." />
+    <EmptyState v-if="!catalog.length" :title="t('debugPanel.noApisToDebug')" :detail="t('debugPanel.publishedApisAppearHereUseAnAuthorizedApplication')" />
     <div v-else class="debug-grid">
       <Form :model="{}" layout="vertical" @submit="run">
-        <h2>Request</h2>
+        <h2>{{ t('audit.request') }}</h2>
         <FormItem label="API" required>
-          <Select v-model="apiID" :disabled="busy" aria-label="API" placeholder="Select a published API" :options="catalog.map(item => ({ value: item.id ?? '', label: item.method + ' ' + item.path }))" />
+          <Select v-model="apiID" :disabled="busy" aria-label="API" :placeholder="t('debugPanel.selectAPublishedApi')" :options="catalog.map(item => ({ value: item.id ?? '', label: item.method + ' ' + item.path }))" />
         </FormItem>
         <Tabs default-active-key="parameters" class="request-tabs">
-          <TabPane key="parameters" title="Parameters">
-            <FormItem v-for="parameter in placeholders" :key="parameter" :label="'Path parameter ' + parameter" required>
-              <Input v-model="parameters[parameter]" :input-attrs="{ 'aria-label': 'Path parameter ' + parameter }" />
+          <TabPane key="parameters" :title="t('debugPanel.parameters')">
+            <FormItem v-for="parameter in placeholders" :key="parameter" :label="t('debugPanel.pathParameter', { name: parameter })" required>
+              <Input v-model="parameters[parameter]" :placeholder="t('debugPanel.enterAPathValue')" :input-attrs="{ 'aria-label': t('debugPanel.pathParameter', { name: parameter }) }" />
             </FormItem>
-            <FormItem label="Query parameters"><Input v-model="query" placeholder="key=value&limit=10" :input-attrs="{ 'aria-label': 'Query parameters' }" /></FormItem>
+            <FormItem :label="t('debugPanel.queryParameters')"><Input v-model="query" placeholder="key=value&limit=10" :input-attrs="{ 'aria-label': t('debugPanel.queryParameters') }" /></FormItem>
           </TabPane>
-          <TabPane key="headers" title="Headers">
-            <Alert v-if="unsupportedHeaders.length" type="warning">The debugger cannot send these headers: {{ unsupportedHeaders.join(', ') }}.</Alert>
-            <p v-if="!supportedHeaders.length" class="request-help">This API has no configurable request headers.</p>
+          <TabPane key="headers" :title="t('debugPanel.headers')">
+            <Alert v-if="unsupportedHeaders.length" type="warning">{{ t('debugPanel.blockedHeaders', { names: unsupportedHeaders.join(', ') }) }}.</Alert>
+            <p v-if="!supportedHeaders.length" class="request-help">{{ t('debugPanel.thisApiHasNoConfigurableRequestHeaders') }}</p>
             <div v-for="[name, header] in supportedHeaders" :key="name" class="header-parameter">
-              <Checkbox v-if="!header.required" v-model="sendHeaders[name]">Include {{ name }}</Checkbox>
-              <FormItem v-if="header.required || sendHeaders[name]" :label="String(name)" :required="header.required"><Input v-model="headerValues[name]" :input-attrs="{ 'aria-label': String(name) }" /></FormItem>
+              <Checkbox v-if="!header.required" v-model="sendHeaders[name]">{{ t('debugPanel.include') }} {{ name }}</Checkbox>
+              <FormItem v-if="header.required || sendHeaders[name]" :label="String(name)" :required="header.required"><Input v-model="headerValues[name]" :placeholder="t('debugPanel.enterAHeaderValue')" :input-attrs="{ 'aria-label': String(name) }" /></FormItem>
             </div>
           </TabPane>
-          <TabPane key="body" title="Body">
-            <FormItem v-if="route?.public_request.body" label="JSON body" :required="route.public_request.body_required">
-              <Textarea v-model="body" :auto-size="{ minRows: 6 }" placeholder="{}" :textarea-attrs="{ 'aria-label': 'JSON body', spellcheck: false }" />
+          <TabPane key="body" :title="t('debugPanel.body')">
+            <FormItem v-if="route?.public_request.body" :label="t('requestEditor.jsonBody')" :required="route.public_request.body_required">
+              <Textarea v-model="body" :auto-size="{ minRows: 6 }" placeholder="{}" :textarea-attrs="{ 'aria-label': t('requestEditor.jsonBody'), spellcheck: false }" />
             </FormItem>
-            <p v-else class="request-help">This API does not accept a request body.</p>
+            <p v-else class="request-help">{{ t('debugPanel.thisApiDoesNotAcceptARequestBody') }}</p>
           </TabPane>
-          <TabPane key="authentication" title="Authentication">
-            <FormItem label="Bearer token" required help="Use the Client Credentials grant to get a short-lived token for an authorized application.">
-              <InputPassword v-model="token" :input-attrs="{ 'aria-label': 'Bearer token', autocomplete: 'off' }" />
+          <TabPane key="authentication" :title="t('debugPanel.authentication')">
+            <FormItem :label="t('debugPanel.bearerToken')" required :help="t('debugPanel.useTheClientCredentialsGrantToGetA')">
+              <InputPassword v-model="token" :input-attrs="{ 'aria-label': t('debugPanel.bearerToken'), autocomplete: 'off' }" />
             </FormItem>
-            <Button :disabled="!token" @click="token = ''">Clear token</Button>
+            <Button :disabled="!token" @click="token = ''">{{ t('debugPanel.clearToken') }}</Button>
           </TabPane>
         </Tabs>
-        <div class="action-row"><Button type="primary" html-type="submit" :loading="busy" :disabled="!route">Send request</Button></div>
+        <div class="action-row"><Button type="primary" html-type="submit" :loading="busy" :disabled="!route">{{ t('debugPanel.sendRequest') }}</Button></div>
       </Form>
       <div class="debug-response" aria-live="polite">
-        <h2>Response</h2>
+        <h2>{{ t('debugPanel.response') }}</h2>
         <Alert v-if="error" type="error" role="alert">{{ error }}</Alert>
         <template v-else-if="result">
           <div class="action-row"><Tag :color="result.status < 400 ? 'green' : 'red'">HTTP {{ result.status }}</Tag><span class="muted">{{ result.ms }} ms</span></div>
-          <p v-if="result.requestID">Request ID <code>{{ result.requestID }}</code></p>
+          <p v-if="result.requestID">{{ t('audit.requestId') }} <code>{{ result.requestID }}</code></p>
           <Tabs default-active-key="body">
-            <TabPane key="body" title="Response body"><pre class="code-block">{{ result.payload || 'Empty response body' }}</pre></TabPane>
-            <TabPane key="headers" title="Response headers">
-              <Table v-if="result.headers.length" :data="result.headers" :columns="[{ title: 'Header', dataIndex: 'name' }, { title: 'Value', dataIndex: 'value' }]" row-key="name" :bordered="false" :pagination="false" size="small" />
-              <p v-else>No response headers available.</p>
+            <TabPane key="body" :title="t('debugPanel.responseBody')"><pre class="code-block">{{ result.payload || t('debugPanel.emptyResponseBody') }}</pre></TabPane>
+            <TabPane key="headers" :title="t('debugPanel.responseHeaders')">
+              <Table v-if="result.headers.length" :data="result.headers" :columns="[{ title: t('requestEditor.header'), dataIndex: 'name' }, { title: t('projectionEditor.value'), dataIndex: 'value' }]" row-key="name" :bordered="false" :pagination="false" size="small" />
+              <p v-else>{{ t('debugPanel.noResponseHeadersAvailable') }}</p>
             </TabPane>
           </Tabs>
         </template>
-        <EmptyState v-else title="No response yet" detail="Send a request to see its HTTP status, request ID, and response body." />
+        <EmptyState v-else :title="t('debugPanel.noResponseYet')" :detail="t('debugPanel.sendARequestToSeeItsHttpStatus')" />
       </div>
     </div>
   </Card>

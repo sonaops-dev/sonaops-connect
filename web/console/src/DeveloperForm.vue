@@ -1,20 +1,62 @@
 <script setup lang="ts">
-import { FormItem, Input, Textarea, Select, Option } from '@arco-design/web-vue'
-import type { DeveloperProfile } from './consoleAPI'
-defineProps<{ profile: DeveloperProfile }>()
+import { t } from '../../shared/src/locale'
+import { FormItem, Input, Textarea } from '@arco-design/web-vue'
+import type { InputInstance } from '@arco-design/web-vue'
+import { computed, nextTick, ref, useId, useTemplateRef } from 'vue'
+import type { DeveloperIdentity } from './consoleAPI'
+import { countCodePoints, sliceCodePoints } from './developerText'
+
+const props = defineProps<{ profile: DeveloperIdentity }>()
+const id = useId()
+const nameField = useTemplateRef<InputInstance>('nameField')
+const submitted = ref(false)
+const missingName = computed(() => submitted.value && !props.profile.name.trim())
+
+function validate() {
+  submitted.value = true
+  if (!missingName.value) return true
+  void nextTick(() => nameField.value?.focus())
+  return false
+}
+
+defineExpose({ validate })
 </script>
 
 <template>
   <div class="form-grid">
-    <FormItem label="Name" required><Input v-model.trim="profile.name" :input-attrs="{ required: true, 'aria-label': 'Name' }" :max-length="120" /></FormItem>
-    <FormItem label="Type">
-      <Select v-model="profile.kind" aria-label="Type">
-        <Option value="individual">Individual</Option>
-        <Option value="organization">Organization</Option>
-      </Select>
+    <FormItem :label="t('common.type')" :label-attrs="{ for: id + '-type' }">
+      <select :id="id + '-type'" v-model="profile.kind">
+        <option value="individual">{{ t('developerDetails.individual') }}</option>
+        <option value="organization">{{ t('developerDetails.organization') }}</option>
+      </select>
     </FormItem>
-    <FormItem label="Contact"><Input v-model.trim="profile.contact" :input-attrs="{ 'aria-label': 'Contact' }" :max-length="120" /></FormItem>
-    <FormItem label="Phone"><Input v-model.trim="profile.phone" :max-length="40" :input-attrs="{ inputmode: 'tel', 'aria-label': 'Phone' }" /></FormItem>
-    <FormItem label="Notes" class="full"><Textarea v-model.trim="profile.note" :auto-size="{ minRows: 3 }" :max-length="4000" :textarea-attrs="{ 'aria-label': 'Notes' }" /></FormItem>
+    <FormItem :label="t('common.name')" :label-attrs="{ for: id + '-name' }" :validate-status="missingName ? 'error' : undefined" required>
+      <Input
+        ref="nameField"
+        v-model.trim="profile.name"
+        :placeholder="profile.kind === 'organization' ? t('developerForm.organizationExample') : t('developerForm.individualExample')"
+        :input-attrs="{ id: id + '-name', required: true, 'aria-invalid': missingName || undefined, 'aria-describedby': missingName ? id + '-name-error' : undefined }"
+        :max-length="120"
+        :word-length="countCodePoints"
+        :word-slice="sliceCodePoints"
+      />
+      <template v-if="missingName" #help><span :id="id + '-name-error'" role="alert">{{ t('developerForm.nameRequired') }}</span></template>
+    </FormItem>
+    <slot />
+    <FormItem :label="t('developerForm.optionalNotes')" :label-attrs="{ for: id + '-notes' }" class="full">
+      <Textarea
+        v-model.trim="profile.note"
+        :placeholder="t('developerForm.notesExample')"
+        :auto-size="{ minRows: 2 }"
+        :max-length="4000"
+        :word-length="countCodePoints"
+        :word-slice="sliceCodePoints"
+        :textarea-attrs="{ id: id + '-notes', 'aria-label': t('common.notes') }"
+      />
+    </FormItem>
   </div>
 </template>
+
+<style scoped>
+select { width: 100%; }
+</style>

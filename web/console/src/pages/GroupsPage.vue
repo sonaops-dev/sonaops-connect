@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../../shared/src/locale'
 import { ref } from 'vue'
 import { Button, Input, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -29,7 +30,7 @@ function save() {
     })
     record.value = undefined
     void refresh()
-  }, 'Changes saved')
+  }, t('enableDialog.changesSaved'))
 }
 
 const { search, matches } = useSearch()
@@ -44,46 +45,46 @@ const { search, matches } = useSearch()
     :reload="refresh"
   >
     <template #actions>
-      <Button type="primary" @click="openGroup()">New group</Button>
+      <Button type="primary" @click="openGroup()">{{ t('groups.newGroup') }}</Button>
     </template>
     <section class="panel">
       <div class="toolbar">
-        <Input v-model="search" placeholder="Filter this list" :input-attrs="{ 'aria-label': 'Filter this list' }" allow-clear />
+        <Input v-model="search" :placeholder="t('common.filterList')" :input-attrs="{ 'aria-label': t('common.filterList') }" allow-clear />
       </div>
       <div class="table-wrap">
         <DataTable
           v-if="groups.filter((r) => matches([r.name, r.description])).length"
           :rows="groups.filter((r) => matches([r.name, r.description]))"
-          :columns="['Group name', 'Description', 'Actions']"
+          :columns="[t('groups.groupName'), t('common.description'), t('common.actions')]"
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
               ><strong>{{ r.name }}</strong><small v-if="r.key"><code>{{ r.key }}</code></small></template
             >
             <template v-if="column === 1">{{ r.description || '—' }}</template>
-            <template v-if="column === 2"><Button type="text" @click="openGroup(r)">Edit</Button></template>
+            <template v-if="column === 2"><Button type="text" @click="openGroup(r)">{{ t('apIs.edit') }}</Button></template>
           </template>
         </DataTable>
         <EmptyState
           v-else
-          :title="search ? 'No matching groups' : 'No API groups yet'"
-          detail="Create an API group before assigning APIs to it."
+          :title="search ? t('groups.noMatchingGroups') : t('groups.noApiGroupsYet')"
+          :detail="t('groups.createAnApiGroupBeforeAssigningApisTo')"
         />
       </div>
     </section>
     <template #dialogs>
       <Modal
         v-if="record"
-        :title="record.id ? 'Edit API group' : 'New API group'"
-        submit="Save"
+        :title="record.id ? t('groups.editApiGroup') : t('groups.newApiGroup')"
+        :submit="t('common.save')"
         :busy="saving"
         :error="actionError"
         @close="record = undefined"
         @submit="save"
       >
-        <label>Name<Input v-model="record.name" :input-attrs="{ required: true }" :max-length="120" /></label>
-        <label>Stable group key<Input v-model="record.key" :readonly="Boolean(record.id)" :max-length="80" placeholder="orders" /></label>
-        <label>Description<Textarea v-model="record.description" :auto-size="{ minRows: 3 }" /></label>
+        <label>{{ t('common.name') }}<Input v-model="record.name" :placeholder="t('groups.nameExample')" :input-attrs="{ required: true }" :max-length="120" /></label>
+        <label>{{ t('groups.stableGroupKey') }}<Input v-model="record.key" :readonly="Boolean(record.id)" :max-length="80" placeholder="orders" /></label>
+        <label>{{ t('common.description') }}<Textarea v-model="record.description" :placeholder="t('groups.descriptionExample')" :auto-size="{ minRows: 3 }" /></label>
       </Modal>
     </template>
   </PageView>

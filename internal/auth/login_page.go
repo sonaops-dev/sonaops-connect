@@ -18,18 +18,50 @@ var loginForm = template.Must(template.New("login").Parse(loginHTML))
 type loginPage struct {
 	Client                                          client
 	Flow, Email, ReturnPage, Message, PasswordError string
+	Locale, Preference                              string
 	Setup, Updated                                  bool
 }
 
-func (s *service) showLogin(w http.ResponseWriter, status int, page loginPage) {
-	restart := page.Client.Origin + "/auth/login"
-	if workspacePage.MatchString(page.ReturnPage) {
-		restart += "?" + url.Values{"page": {page.ReturnPage}}.Encode()
+func localizedLoginPage(r *http.Request, c client, requested string) loginPage {
+	preference := preferredUILocale(r, c, requested)
+	locale := preference
+	if locale == "" {
+		locale = browserUILocale(r)
 	}
-	title := "Admin Console"
+	return loginPage{Client: c, Locale: locale, Preference: preference}
+}
+
+func (page loginPage) Text(key string) string {
+	message := loginMessages[key]
+	if page.Locale == "zh-CN" {
+		return message.ZhCN
+	}
+	return message.En
+}
+
+func (s *service) showLogin(w http.ResponseWriter, status int, page loginPage) {
+	if !validUILocale(page.Locale) {
+		page.Locale = "en"
+	}
+	restart := page.Client.Origin + "/auth/login"
+	query := url.Values{}
+	if workspacePage.MatchString(page.ReturnPage) {
+		query.Set("page", page.ReturnPage)
+	}
+	if page.Preference != "" {
+		query.Set("ui_locales", page.Preference)
+	}
+	if len(query) != 0 {
+		restart += "?" + query.Encode()
+	}
+	title := "adminConsole"
 	isPortal := page.Client.ID == portal
 	if isPortal {
-		title = "Developer Portal"
+		title = "developerPortal"
+	}
+	heading, action := title, "signIn"
+	if page.Flow != "" && page.Setup {
+		heading, action = "createPassword", "createPassword"
 	}
 	name, support := "Sonaops Connect", ""
 	if policy, ok := s.policy.Current(); ok {
@@ -37,16 +69,18 @@ func (s *service) showLogin(w http.ResponseWriter, status int, page loginPage) {
 	}
 	nonce := platform.Secret()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Language", page.Locale)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; form-action 'self' "+page.Client.Origin+"; frame-ancestors 'none'; base-uri 'none'")
 	w.WriteHeader(status)
 	_ = loginForm.Execute(w, struct {
 		loginPage
-		Title, Brand, Support, Restart, Nonce string
-		Portal                                bool
-		Minimum                               int
-	}{page, title, name, support, restart, nonce, isPortal, passwordMin})
+		Title, Heading, Action, Brand, Support, Restart, Nonce string
+		Portal                                                 bool
+		CookieName                                             string
+		Messages                                               map[string]loginTranslation
+	}{page, title, heading, action, name, support, restart, nonce, isPortal, localeCookieName(page.Client), loginMessages})
 }
 
 func (s *service) allowSignIn(w http.ResponseWriter, r *http.Request, page loginPage) bool {
@@ -65,13 +99,13 @@ func (s *service) allowSignIn(w http.ResponseWriter, r *http.Request, page login
 	for _, limit := range limits {
 		allowed, err := s.allow(r.Context(), limit.category, limit.key, limit.count, time.Minute)
 		if err != nil {
-			page.Message = "Sign-in is temporarily unavailable. Try again."
+			page.Message = signInUnavailable
 			s.showLogin(w, 503, page)
 			return false
 		}
 		if !allowed {
 			w.Header().Set("Retry-After", "60")
-			page.Message = "Too many attempts. Try again in a minute."
+			page.Message = signInRateLimited
 			s.showLogin(w, 429, page)
 			return false
 		}

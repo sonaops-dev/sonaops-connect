@@ -230,8 +230,8 @@ def setup():
 
 def provision(admin, email=developer_email, api_ids=(), *, name="Protocol Fixture", status=201):
     return admin.post(console, "/manage/admin/developers", {
-        "name": name, "email": email, "kind": "organization", "contact": "Protocol operator",
-        "phone": "", "note": "Isolated test", "api_ids": list(api_ids),
+        "name": name, "email": email, "kind": "organization",
+        "note": "Isolated test", "api_ids": list(api_ids),
     }, status)
 
 

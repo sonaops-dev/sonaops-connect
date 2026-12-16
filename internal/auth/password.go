@@ -25,16 +25,21 @@ const (
 	temporaryPasswordTTL = 24 * time.Hour
 )
 
-var passwordWorkers = make(chan struct{}, 4)
+var (
+	passwordWorkers     = make(chan struct{}, 4)
+	errPasswordTooLong  = errors.New("This password is too long. Try a shorter one.")
+	errPasswordInvalid  = errors.New("Enter a valid password.")
+	errPasswordTooShort = errors.New("Use at least " + strconv.Itoa(passwordMin) + " characters.")
+)
 
 func validatePassword(password string) error {
 	switch {
 	case len(password) > passwordMax:
-		return errors.New("This password is too long. Try a shorter one.")
+		return errPasswordTooLong
 	case !utf8.ValidString(password):
-		return errors.New("Enter a valid password.")
+		return errPasswordInvalid
 	case utf8.RuneCountInString(password) < passwordMin:
-		return errors.New("Use at least " + strconv.Itoa(passwordMin) + " characters.")
+		return errPasswordTooShort
 	}
 	return nil
 }

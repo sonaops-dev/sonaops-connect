@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import LanguageSelect from '../../../shared/src/LanguageSelect.vue'
+import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Alert, Badge, Button, Drawer, Form, Input, Tag } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -100,7 +102,7 @@ function save() {
     }
     form.value = undefined
     await refresh()
-  }, entry.id ? 'Draft saved' : 'Upstream registered')
+  }, entry.id ? t('upstreams.draftSaved') : t('upstreams.upstreamRegistered'))
 }
 
 function closeCredentials() {
@@ -121,15 +123,15 @@ function test(row: Upstream) {
   })
 }
 
-const probeMessages: Record<string, string> = {
-  ok: 'Connection succeeded',
-  egress_denied: 'Destination denied by the gateway network policy',
-  dns_failed: 'The gateway could not resolve the hostname',
-  timeout: 'The health check timed out',
-  connection_failed: 'The gateway could not connect',
-  tls_failed: 'TLS verification failed',
-  unexpected_status: 'The health check returned an unexpected HTTP status',
-}
+const probeMessages = computed<Record<string, string>>(() => ({
+  ok: t('upstreams.connectionSucceeded'),
+  egress_denied: t('upstreams.destinationDeniedByTheGatewayNetworkPolicy'),
+  dns_failed: t('upstreams.theGatewayCouldNotResolveTheHostname'),
+  timeout: t('upstreams.theHealthCheckTimedOut'),
+  connection_failed: t('upstreams.theGatewayCouldNotConnect'),
+  tls_failed: t('upstreams.tlsVerificationFailed'),
+  unexpected_status: t('upstreams.theHealthCheckReturnedAnUnexpectedHttpStatus'),
+}))
 
 function releaseSaved() {
   dialog.value = undefined
@@ -146,20 +148,20 @@ function releaseSaved() {
     :reload="reload"
   >
     <template #actions>
-      <Button v-if="selected" @click="selectedID = ''">All upstreams</Button>
-      <Button v-else type="primary" @click="openForm()">Register upstream</Button>
+      <Button v-if="selected" @click="selectedID = ''">{{ t('upstreams.allUpstreams') }}</Button>
+      <Button v-else type="primary" @click="openForm()">{{ t('overview.registerUpstream') }}</Button>
     </template>
     <section class="panel padded">
       <div class="action-row">
-        <h2>Gateway configuration</h2>
-        <Tag v-if="runtime.data.value?.error" color="red">Load failed</Tag>
-        <Tag v-else-if="runtime.data.value?.desired_generation && runtime.data.value.generation !== runtime.data.value.desired_generation" color="orange">Applying release</Tag>
+        <h2>{{ t('upstreams.gatewayConfiguration') }}</h2>
+        <Tag v-if="runtime.data.value?.error" color="red">{{ t('upstreams.loadFailed') }}</Tag>
+        <Tag v-else-if="runtime.data.value?.desired_generation && runtime.data.value.generation !== runtime.data.value.desired_generation" color="orange">{{ t('upstreams.applyingRelease') }}</Tag>
       </div>
       <Alert v-if="runtime.error.value" type="error">{{ runtime.error.value }}</Alert>
-      <p v-else-if="!runtime.data.value && runtime.busy.value" role="status">Checking gateway…</p>
+      <p v-else-if="!runtime.data.value && runtime.busy.value" role="status">{{ t('settings.checkingGateway') }}</p>
       <template v-else-if="runtime.data.value">
         <p>
-          Instance <code>{{ runtime.data.value.instance_id }}</code>
+          {{ t('upstreams.instance') }} <code>{{ runtime.data.value.instance_id }}</code>
           <template v-if="runtime.data.value.release_id">
             · Loaded release #{{ runtime.data.value.release_id }}
             · Generation {{ runtime.data.value.generation }}
@@ -168,7 +170,7 @@ function releaseSaved() {
           <template v-else> · No published release loaded</template>
         </p>
         <p v-if="runtime.data.value.error" role="alert">
-          Generation {{ runtime.data.value.attempted_generation }}: {{ runtime.data.value.error }}
+          {{ t('upstreams.generation') }} {{ runtime.data.value.attempted_generation }}: {{ runtime.data.value.error }}
         </p>
       </template>
     </section>
@@ -179,84 +181,84 @@ function releaseSaved() {
           <div>
             <div class="action-row">
               <h2>{{ selected.name }}</h2>
-              <Badge :status="selected.enabled ? 'success' : 'normal'" :text="selected.enabled ? 'Enabled' : 'Disabled'" />
-              <Tag :color="selected.published ? 'arcoblue' : 'orange'">{{ selected.published ? 'Published' : 'Draft only' }}</Tag>
+              <Badge :status="selected.enabled ? 'success' : 'normal'" :text="selected.enabled ? t('common.enabled') : t('common.disabled')" />
+              <Tag :color="selected.published ? 'arcoblue' : 'orange'">{{ selected.published ? t('upstreamChanges.published') : t('upstreams.draftOnly') }}</Tag>
             </div>
-            <p>JWT audience <code>{{ selected.identifier }}</code></p>
+            <p>{{ t('upstreamChanges.jwtAudience') }} <code>{{ selected.identifier }}</code></p>
             <p v-if="selected.description">{{ selected.description }}</p>
           </div>
           <div class="action-row">
-            <Button @click="openForm(selected)">Edit draft</Button>
-            <Button @click="test(selected)">Test connection</Button>
-            <Button type="primary" @click="dialog = 'publish'">Preview release</Button>
+            <Button @click="openForm(selected)">{{ t('upstreams.editDraft') }}</Button>
+            <Button @click="test(selected)">{{ t('upstreams.testConnection') }}</Button>
+            <Button type="primary" @click="dialog = 'publish'">{{ t('upstreams.previewRelease') }}</Button>
           </div>
         </div>
         <div class="upstream-detail">
           <div>
-            <h3>Draft address</h3>
+            <h3>{{ t('upstreams.draftAddress') }}</h3>
             <code>{{ endpoint(selected) }}</code>
           </div>
           <div>
-            <h3>Published address</h3>
+            <h3>{{ t('upstreams.publishedAddress') }}</h3>
             <code>{{ selected.published_config ? endpoint(selected.published_config) : '—' }}</code>
           </div>
           <div>
-            <h3>Signing key</h3>
-            <Tag :color="selected.has_active_credential ? 'green' : 'orange'">{{ selected.has_active_credential ? 'Active key' : 'No active key' }}</Tag>
+            <h3>{{ t('upstreams.signingKey') }}</h3>
+            <Tag :color="selected.has_active_credential ? 'green' : 'orange'">{{ selected.has_active_credential ? t('upstreams.activeKey') : t('upstreams.noActiveKey') }}</Tag>
           </div>
         </div>
         <div class="upstream-detail-actions action-row">
-          <Button @click="dialog = 'credentials'">Signing credentials</Button>
-          <Button :disabled="!selected.published" @click="dialog = 'rollback'">Roll back upstream</Button>
+          <Button @click="dialog = 'credentials'">{{ t('upstreamCredentials.signingCredentials') }}</Button>
+          <Button :disabled="!selected.published" @click="dialog = 'rollback'">{{ t('upstreamRelease.rollBackUpstream') }}</Button>
           <Button :status="selected.enabled ? 'danger' : 'normal'" @click="toggle(selected.id, selected.name, selected.enabled)">
-            {{ selected.enabled ? 'Disable upstream' : 'Enable upstream' }}
+            {{ selected.enabled ? t('upstreams.disableUpstream') : t('upstreams.enableUpstream') }}
           </Button>
-          <a href="#audit">Audit log</a>
+          <a href="#audit">{{ t('console.auditLog') }}</a>
         </div>
       </section>
       <section class="panel">
-        <div class="panel-title"><h2>Draft changes</h2></div>
+        <div class="panel-title"><h2>{{ t('upstreams.draftChanges') }}</h2></div>
         <div class="upstream-content">
           <UpstreamChanges :current="selected.published_config" :next="selected" next-label="Draft" />
         </div>
       </section>
       <section class="panel">
-        <div class="panel-title"><h2>Referenced APIs</h2><a href="#apis">Manage APIs</a></div>
+        <div class="panel-title"><h2>{{ t('upstreams.referencedApis') }}</h2><a href="#apis">{{ t('overview.manageApis') }}</a></div>
         <div v-if="selected.referenced_apis?.length" class="table-wrap">
-          <DataTable :rows="selected.referenced_apis" :columns="['API', 'References']">
+          <DataTable :rows="selected.referenced_apis" :columns="['API', t('upstreams.references')]">
             <template #default="{ row, column }">
               <strong v-if="column === 0">{{ row.name }}</strong>
               <div v-else class="action-row">
-                <Tag v-if="row.draft" color="orange">Draft</Tag>
-                <Tag v-if="row.published" color="arcoblue">Published</Tag>
+                <Tag v-if="row.draft" color="orange">{{ t('upstreamRelease.draft') }}</Tag>
+                <Tag v-if="row.published" color="arcoblue">{{ t('upstreamChanges.published') }}</Tag>
               </div>
             </template>
           </DataTable>
         </div>
-        <EmptyState v-else title="No API references" detail="Select this upstream when defining an API." />
+        <EmptyState v-else :title="t('upstreams.noApiReferences')" :detail="t('upstreams.selectThisUpstreamWhenDefiningAnApi')" />
       </section>
     </template>
 
     <section v-else class="panel">
       <div v-if="upstreams.length" class="toolbar">
-        <Input v-model="search" placeholder="Filter this list" :input-attrs="{ 'aria-label': 'Filter this list' }" allow-clear />
+        <Input v-model="search" :placeholder="t('common.filterList')" :input-attrs="{ 'aria-label': t('common.filterList') }" allow-clear />
       </div>
       <div class="table-wrap">
-        <DataTable v-if="filtered.length" :rows="filtered" :columns="['Upstream', 'Draft address', 'Status', 'Actions']">
+        <DataTable v-if="filtered.length" :rows="filtered" :columns="[t('routeForm.upstream'), t('upstreams.draftAddress'), t('common.status'), t('common.actions')]">
           <template #default="{ row, column }">
             <template v-if="column === 0"><strong>{{ row.name }}</strong><small>{{ row.identifier }}</small></template>
             <code v-if="column === 1">{{ endpoint(row) }}</code>
             <div v-if="column === 2" class="action-row">
-              <Tag :color="row.published ? 'arcoblue' : 'orange'">{{ row.published ? 'Published' : 'Draft only' }}</Tag>
-              <Tag v-if="!row.enabled" color="red">Disabled</Tag>
+              <Tag :color="row.published ? 'arcoblue' : 'orange'">{{ row.published ? t('upstreamChanges.published') : t('upstreams.draftOnly') }}</Tag>
+              <Tag v-if="!row.enabled" color="red">{{ t('common.disabled') }}</Tag>
             </div>
-            <Button v-if="column === 3" type="text" @click="selectedID = row.id">Manage</Button>
+            <Button v-if="column === 3" type="text" @click="selectedID = row.id">{{ t('upstreams.manage') }}</Button>
           </template>
         </DataTable>
         <EmptyState
           v-else
-          :title="search ? 'No matching upstreams' : 'No upstreams registered'"
-          :detail="search ? 'Try a different name, audience, or host.' : 'Register your first upstream, test its connection, then publish its configuration.'"
+          :title="search ? t('upstreams.noMatchingUpstreams') : t('upstreams.noUpstreamsRegistered')"
+          :detail="search ? t('upstreams.tryADifferentNameAudienceOrHost') : t('upstreams.registerYourFirstUpstreamTestItsConnectionThen')"
         />
       </div>
     </section>
@@ -265,7 +267,7 @@ function releaseSaved() {
       <Drawer
         v-if="form"
         :visible="true"
-        :title="form.id ? 'Edit upstream draft' : 'Register upstream'"
+        :title="form.id ? t('upstreams.editUpstreamDraft') : t('overview.registerUpstream')"
         :width="'min(760px, 100vw)'"
         :footer="false"
         :closable="!saving"
@@ -273,28 +275,28 @@ function releaseSaved() {
         :mask-closable="false"
         @cancel="form = undefined"
       >
-        <section role="dialog" aria-modal="true" :aria-label="form.id ? 'Edit upstream draft' : 'Register upstream'">
+        <section role="dialog" aria-modal="true" :aria-label="form.id ? t('upstreams.editUpstreamDraft') : t('overview.registerUpstream')">
           <Form :model="{}" layout="vertical" class="dialog-form" @submit="save">
             <UpstreamForm v-model:networks="networks" :draft="form.draft" :editing="Boolean(form.id)" />
             <Alert v-if="actionError" type="error" role="alert">{{ actionError }}</Alert>
-            <div class="upstream-form-actions">
-              <Button :disabled="saving" @click="form = undefined">Cancel</Button>
-              <Button type="primary" html-type="submit" :loading="saving">{{ form.id ? 'Save draft' : 'Register' }}</Button>
+            <div class="upstream-form-actions"><LanguageSelect v-if="!saving" class="form-language-select" />
+              <Button :disabled="saving" @click="form = undefined">{{ t('common.cancel') }}</Button>
+              <Button type="primary" html-type="submit" :loading="saving">{{ form.id ? t('apIs.saveDraft') : t('upstreams.register') }}</Button>
             </div>
           </Form>
         </section>
       </Drawer>
       <Modal
         v-if="dialog === 'probe'"
-        title="Connection test"
+        :title="t('upstreams.connectionTest')"
         :busy="saving"
         :error="actionError"
         @close="dialog = undefined"
       >
-        <p class="muted">The gateway tests the draft address or configured health check path.</p>
-        <p v-if="saving" role="status">Testing connection…</p>
+        <p class="muted">{{ t('upstreams.theGatewayTestsTheDraftAddressOrConfigured') }}</p>
+        <p v-if="saving" role="status">{{ t('upstreams.testingConnection') }}</p>
         <template v-else-if="result">
-          <strong role="status">{{ probeMessages[result.code] || 'Connection test failed' }}</strong>
+          <strong role="status">{{ probeMessages[result.code] || t('upstreams.connectionTestFailed') }}</strong>
           <p>{{ result.latency_ms }} ms<span v-if="result.status"> · HTTP {{ result.status }}</span></p>
         </template>
       </Modal>

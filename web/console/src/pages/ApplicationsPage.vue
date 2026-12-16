@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import LanguageSelect from '../../../shared/src/LanguageSelect.vue'
+import { t } from '../../../shared/src/locale'
 import { ref } from 'vue'
 import { Alert, Button, Descriptions, DescriptionsItem, Divider, Drawer, Form, FormItem, Input, Tag, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -34,7 +36,7 @@ function openApplication(row: Application & { developer_name?: string }) {
 function save() {
   const entry = record.value
   if (!entry) return
-  if (!entry.name.trim()) { actionError.value = 'Enter an application name.'; return }
+  if (!entry.name.trim()) { actionError.value = t('applications.enterAnApplicationName'); return }
   return run(async () => {
     await admin.send('applications/' + entry.id, 'PATCH', {
       name: entry.name.trim(),
@@ -43,7 +45,7 @@ function save() {
     })
     record.value = undefined
     void refresh()
-  }, 'Changes saved')
+  }, t('enableDialog.changesSaved'))
 }
 
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
@@ -61,13 +63,13 @@ const { search, matches } = useSearch()
   >
     <section class="panel">
       <div class="toolbar">
-        <Input v-model="search" placeholder="Filter this list" :input-attrs="{ 'aria-label': 'Filter this list' }" allow-clear />
+        <Input v-model="search" :placeholder="t('common.filterList')" :input-attrs="{ 'aria-label': t('common.filterList') }" allow-clear />
       </div>
       <div class="table-wrap">
         <DataTable
           v-if="applications.filter((r) => matches([r.name, r.id, r.developer_name])).length"
           :rows="applications.filter((r) => matches([r.name, r.id, r.developer_name]))"
-          :columns="['Application / AppKey', 'Developer', 'Status', 'IP allowlist', 'Actions']"
+          :columns="[t('applications.applicationAppkey'), t('developerDetails.developer'), t('common.status'), t('applications.ipAllowlist'), t('common.actions')]"
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
@@ -78,16 +80,16 @@ const { search, matches } = useSearch()
             >
             <template v-if="column === 1">{{ r.developer_name || r.developer_id }}</template>
             <template v-if="column === 2"
-              ><Tag :color="r.enabled ? 'green' : 'gray'">{{ r.enabled ? 'Enabled' : 'Disabled' }}</Tag></template
+              ><Tag :color="r.enabled ? 'green' : 'gray'">{{ r.enabled ? t('common.enabled') : t('common.disabled') }}</Tag></template
             >
             <template v-if="column === 3">{{
-              r.ip_allowlist?.length ? r.ip_allowlist.join(', ') : 'Unrestricted'
+              r.ip_allowlist?.length ? r.ip_allowlist.join(', ') : t('common.unrestricted')
             }}</template>
             <template v-if="column === 4"
               ><div class="table-actions">
-                <Button type="text" @click="openApplication(r)">Edit</Button
+                <Button type="text" @click="openApplication(r)">{{ t('apIs.edit') }}</Button
                 ><Button type="text" @click="toggle(r.id, r.name, r.enabled)">{{
-                  r.enabled ? 'Disable' : 'Enable'
+                  r.enabled ? t('enableDialog.disable') : t('enableDialog.enable')
                 }}</Button>
               </div></template
             >
@@ -95,15 +97,15 @@ const { search, matches } = useSearch()
         </DataTable>
         <EmptyState
           v-else
-          :title="search ? 'No matching applications' : 'No applications yet'"
-          detail="Developers can create applications in the portal."
+          :title="search ? t('applications.noMatchingApplications') : t('developerDetails.noApplicationsYet')"
+          :detail="t('applications.developersCanCreateApplicationsInThePortal')"
         />
       </div>
     </section>
     <template #dialogs>
       <Drawer
         :visible="!!record"
-        title="Edit application"
+        :title="t('applications.editApplication')"
         :width="'min(640px, 100vw)'"
         :footer="false"
         :closable="!saving"
@@ -112,23 +114,23 @@ const { search, matches } = useSearch()
         unmount-on-close
         @cancel="record = undefined"
       >
-        <section v-if="record" role="dialog" aria-modal="true" aria-label="Edit application">
+        <section v-if="record" role="dialog" aria-modal="true" :aria-label="t('applications.editApplication')">
           <Descriptions :column="1" size="small" class="application-summary">
-            <DescriptionsItem label="Application ID"><code>{{ record.id }}</code></DescriptionsItem>
-            <DescriptionsItem label="Developer">{{ record.developer }}</DescriptionsItem>
-            <DescriptionsItem label="Status"><Tag :color="record.enabled ? 'green' : 'gray'">{{ record.enabled ? 'Enabled' : 'Disabled' }}</Tag></DescriptionsItem>
+            <DescriptionsItem :label="t('applications.applicationId')"><code>{{ record.id }}</code></DescriptionsItem>
+            <DescriptionsItem :label="t('developerDetails.developer')">{{ record.developer }}</DescriptionsItem>
+            <DescriptionsItem :label="t('common.status')"><Tag :color="record.enabled ? 'green' : 'gray'">{{ record.enabled ? t('common.enabled') : t('common.disabled') }}</Tag></DescriptionsItem>
           </Descriptions>
           <Form :model="record" layout="vertical" @submit="save">
-            <h3>Details</h3>
-            <FormItem label="Name" required><Input v-model="record.name" :input-attrs="{ 'aria-label': 'Name', required: true }" :max-length="120" /></FormItem>
-            <FormItem label="Description"><Textarea v-model="record.description" :auto-size="{ minRows: 3 }" :textarea-attrs="{ 'aria-label': 'Description' }" /></FormItem>
+            <h3>{{ t('applications.details') }}</h3>
+            <FormItem :label="t('common.name')" required><Input v-model="record.name" :placeholder="t('applications.nameExample')" :input-attrs="{ 'aria-label': t('common.name'), required: true }" :max-length="120" /></FormItem>
+            <FormItem :label="t('common.description')"><Textarea v-model="record.description" :placeholder="t('applications.descriptionExample')" :auto-size="{ minRows: 3 }" :textarea-attrs="{ 'aria-label': t('common.description') }" /></FormItem>
             <Divider />
-            <h3>Security</h3>
-            <FormItem label="IP allowlist" help="Leave blank to allow requests from any source IP address.">
-              <Textarea v-model="record.ip" :auto-size="{ minRows: 3 }" placeholder="One CIDR range per line" :textarea-attrs="{ 'aria-label': 'IP allowlist' }" />
+            <h3>{{ t('applications.security') }}</h3>
+            <FormItem :label="t('applications.ipAllowlist')" :help="t('applications.leaveBlankToAllowRequestsFromAnySource')">
+              <Textarea v-model="record.ip" :auto-size="{ minRows: 3 }" :placeholder="t('applications.oneCidrRangePerLine')" :textarea-attrs="{ 'aria-label': t('applications.ipAllowlist') }" />
             </FormItem>
             <Alert v-if="actionError" type="error" role="alert">{{ actionError }}</Alert>
-            <div class="application-actions"><Button :disabled="saving" @click="record = undefined">Cancel</Button><Button type="primary" html-type="submit" :loading="saving">Save</Button></div>
+            <div class="application-actions"><LanguageSelect v-if="!saving" class="form-language-select" /><Button :disabled="saving" @click="record = undefined">{{ t('common.cancel') }}</Button><Button type="primary" html-type="submit" :loading="saving">{{ t('common.save') }}</Button></div>
           </Form>
         </section>
       </Drawer>

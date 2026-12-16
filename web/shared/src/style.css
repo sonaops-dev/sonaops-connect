@@ -536,7 +536,10 @@ legend {
 }
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
   padding-top: 10px;
 }
 .toolbar {
@@ -806,6 +809,33 @@ body[arco-theme="dark"] { --app-background: var(--color-bg-1); }
 .sidebar .arco-menu-item { font-size: 13px; }
 .topbar { height: 60px; min-height: 60px; padding: 0 20px; justify-content: flex-start; background: var(--color-bg-2); }
 .topbar-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.language-select {
+  min-height: 32px;
+  max-width: 100%;
+  padding: 0 6px;
+  background: var(--color-bg-2);
+  color: var(--color-text-1);
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-small);
+}
+body[arco-theme="dark"] .language-select { color-scheme: dark; }
+.form-language-select {
+  flex: none;
+  margin-inline-end: auto;
+}
+@media (max-width: 420px) {
+  .dialog-actions .form-language-select { width: 100%; }
+}
+.language-select:focus-visible { outline: 2px solid rgb(var(--primary-6)); outline-offset: 2px; }
+.workspace input::placeholder,
+.workspace textarea::placeholder,
+.arco-modal input::placeholder,
+.arco-modal textarea::placeholder,
+.arco-drawer input::placeholder,
+.arco-drawer textarea::placeholder {
+  color: var(--color-text-2);
+  opacity: 1;
+}
 .account-button { gap: 8px; }
 .mobile-toggle { display: none; }
 .content { padding: 20px 20px 48px; }

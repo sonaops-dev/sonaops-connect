@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../shared/src/locale'
 import { computed, ref } from 'vue'
 import { Alert, Select, Textarea } from '@arco-design/web-vue'
 import { timestamp } from '../../shared/src/api'
@@ -31,14 +32,14 @@ function save() {
       await admin.send(path + '/publish', 'POST', { note: note.value })
     }
     emit('released')
-  }, props.rollback ? 'Upstream rolled back' : 'Upstream published')
+  }, props.rollback ? t('upstreamRelease.upstreamRolledBack') : t('upstreamRelease.upstreamPublished'))
 }
 </script>
 
 <template>
   <Modal
-    :title="rollback ? 'Roll back upstream' : 'Preview upstream release'"
-    :submit="candidate && (rollback || upstream.has_active_credential) ? (rollback ? 'Confirm rollback' : 'Publish upstream') : undefined"
+    :title="rollback ? t('upstreamRelease.rollBackUpstream') : t('upstreamRelease.previewUpstreamRelease')"
+    :submit="candidate && (rollback || upstream.has_active_credential) ? (rollback ? t('upstreamRelease.confirmRollback') : t('upstreamRelease.publishUpstream')) : undefined"
     :busy="busy"
     :error="error || versionsError"
     wide
@@ -47,21 +48,21 @@ function save() {
   >
     <strong>{{ upstream.name }}</strong>
     <p v-if="rollback" class="muted">
-      Copy the selected upstream configuration into a new release. Current signing keys and availability still apply.
+      {{ t('upstreamRelease.copyTheSelectedUpstreamConfigurationIntoANew') }}
     </p>
-    <p v-else class="muted">Publish this upstream draft and retain the currently published API routes.</p>
-    <Alert v-if="!rollback && !upstream.has_active_credential" type="warning">Activate a signing key before publishing.</Alert>
+    <p v-else class="muted">{{ t('upstreamRelease.publishThisUpstreamDraftAndRetainTheCurrently') }}</p>
+    <Alert v-if="!rollback && !upstream.has_active_credential" type="warning">{{ t('upstreamRelease.activateASigningKeyBeforePublishing') }}</Alert>
     <template v-if="rollback">
-      <p v-if="loading" role="status">Loading upstream releases…</p>
-      <p v-else-if="!versions.length && !versionsError" class="muted">No earlier configuration is available.</p>
-      <div v-else-if="versions.length" style="display: grid; gap: 6px; font-size: 13px"><span>Previous release</span><Select v-model="versionID" aria-label="Previous release" placeholder="Select a release" :options="versions.map(version => ({value: version.id, label: '#' + version.id + ' · ' + timestamp(version.created_at) + (version.note ? ' · ' + version.note : '')}))" /></div>
+      <p v-if="loading" role="status">{{ t('upstreamRelease.loadingUpstreamReleases') }}</p>
+      <p v-else-if="!versions.length && !versionsError" class="muted">{{ t('upstreamRelease.noEarlierConfigurationIsAvailable') }}</p>
+      <div v-else-if="versions.length" style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('upstreamRelease.previousRelease') }}</span><Select v-model="versionID" :aria-label="t('upstreamRelease.previousRelease')" :placeholder="t('upstreamRelease.selectARelease')" :options="versions.map(version => ({value: version.id, label: '#' + version.id + ' · ' + timestamp(version.created_at) + (version.note ? ' · ' + version.note : '')}))" /></div>
     </template>
     <UpstreamChanges
       v-if="candidate"
       :current="upstream.published_config"
       :next="candidate"
-      :next-label="rollback ? 'Selected release' : 'Draft'"
+      :next-label="rollback ? t('upstreamRelease.selectedRelease') : t('upstreamRelease.draft')"
     />
-    <label v-if="candidate">Notes<Textarea v-model.trim="note" :max-length="500" :textarea-attrs="{ 'aria-label': 'Notes', rows: 2 }" /></label>
+    <label v-if="candidate">{{ t('common.notes') }}<Textarea v-model.trim="note" :placeholder="t('upstreamRelease.noteExample')" :max-length="500" :textarea-attrs="{ 'aria-label': t('common.notes'), rows: 2 }" /></label>
   </Modal>
 </template>

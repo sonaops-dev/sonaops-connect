@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/contract"
@@ -104,9 +105,8 @@ func (profile *developerProfile) valid() bool {
 	profile.Contact = strings.TrimSpace(profile.Contact)
 	profile.Phone = strings.TrimSpace(profile.Phone)
 	profile.Note = strings.TrimSpace(profile.Note)
-	return profile.Name != "" && len(profile.Name) <= 120 && len(profile.Contact) <= 120 &&
-		len(profile.Phone) <= 40 && len(profile.Note) <= 4000 &&
-		(profile.Kind == "individual" || profile.Kind == "organization")
+	return contract.ValidDeveloperIdentity(profile.Name, profile.Kind, profile.Note) &&
+		utf8.RuneCountInString(profile.Contact) <= 120 && len(profile.Phone) <= 40
 }
 
 func (s *service) updateDeveloper(w http.ResponseWriter, r *http.Request) {
@@ -287,26 +287,26 @@ func (s *service) developerControl(w http.ResponseWriter, r *http.Request, path 
 	status, err := s.identityControl.request(r.Context(), http.MethodPost, path, input, &out)
 	switch {
 	case err != nil:
-		platform.Problem(w, 503, "Identity service is temporarily unavailable")
+		platform.ProblemCode(w, 503, "IDENTITY_UNAVAILABLE", "Identity service is temporarily unavailable")
 	case status == expected:
 		if status == 204 {
 			w.WriteHeader(status)
 		} else if !platform.IsUUID(out.ID) || out.InitialPassword == "" || out.Email == "" || out.ExpiresAt.IsZero() {
-			platform.Problem(w, 503, "Identity service returned an incomplete credential")
+			platform.ProblemCode(w, 503, "IDENTITY_UNAVAILABLE", "Identity service returned an incomplete credential")
 		} else {
 			platform.JSON(w, status, out)
 		}
 	case status == 400:
-		platform.Problem(w, 400, "Invalid developer profile or account action")
+		platform.ProblemCode(w, 400, "DEVELOPER_INPUT_INVALID", "Invalid developer profile or account action")
 	case status == 403:
 		platform.Problem(w, 403, "Access denied")
 	case status == 404:
 		platform.Problem(w, 404, "Developer account not found")
 	case status == 409:
-		platform.Problem(w, 409, "Developer account conflicts with an existing record")
+		platform.ProblemCode(w, 409, "DEVELOPER_ACCOUNT_CONFLICT", "Developer account conflicts with an existing record")
 	case status == 429:
 		platform.Problem(w, 429, "Too many account requests")
 	default:
-		platform.Problem(w, 503, "Identity service is temporarily unavailable")
+		platform.ProblemCode(w, 503, "IDENTITY_UNAVAILABLE", "Identity service is temporarily unavailable")
 	}
 }

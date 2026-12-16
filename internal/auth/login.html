@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{.Locale}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{if .Setup}}Create your password{{else}}Sign in{{end}} · {{.Title}} · {{.Brand}}</title>
+  <title>{{.Text .Action}} · {{.Text .Title}} · {{.Brand}}</title>
   <style nonce="{{.Nonce}}">
     :root {
       color-scheme: light dark;
@@ -45,6 +45,9 @@
       margin: 0 0 26px;
       overflow-wrap: anywhere;
     }
+    .login-tools { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+    .language { font: inherit; font-size: .875rem; min-height: 32px; flex: none; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: var(--ink); }
+    input::placeholder { color: var(--muted); opacity: 1; }
     .brand svg { color: var(--blue); flex: none; }
     h1 { font-size: clamp(23px, 5vw, 27px); line-height: 1.2; letter-spacing: -.02em; margin: 0; }
     p { margin: 8px 0 0; }
@@ -113,67 +116,112 @@
 <body>
   <main>
     <section aria-labelledby="sign-in-title">
-      <div class="brand">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 2 3 7l9 5 9-5-9-5Z M3 12l9 5 9-5 M3 17l9 5 9-5"/>
-        </svg>
-        <span>{{.Brand}}</span>
+      <div class="login-tools">
+        <div class="brand">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2 3 7l9 5 9-5-9-5Z M3 12l9 5 9-5 M3 17l9 5 9-5"/>
+          </svg>
+          <span>{{.Brand}}</span>
+        </div>
+        <select class="language" aria-label="{{.Text "language"}}" hidden>
+          <option lang="en" value="en" {{if eq .Locale "en"}}selected{{end}}>English</option>
+          <option lang="zh-CN" value="zh-CN" {{if eq .Locale "zh-CN"}}selected{{end}}>简体中文</option>
+        </select>
       </div>
-      <h1 id="sign-in-title">{{if and .Flow .Setup}}Create your password{{else}}{{.Title}}{{end}}</h1>
+      <h1 id="sign-in-title" data-text="{{.Heading}}">{{.Text .Heading}}</h1>
       {{if .Flow}}
-        <p class="intro">{{if .Setup}}Set a password for <strong>{{.Email}}</strong>.{{else if .Portal}}Sign in to access your APIs and applications.{{else}}Sign in to manage your API platform.{{end}}</p>
+        <p class="intro">{{if .Setup}}<span data-text="accountPassword">{{.Text "accountPassword"}}</span> <strong>{{.Email}}</strong>.{{else if .Portal}}<span data-text="portalIntro">{{.Text "portalIntro"}}</span>{{else}}<span data-text="adminIntro">{{.Text "adminIntro"}}</span>{{end}}</p>
       {{end}}
       {{if .Message}}
-        <p class="alert" role="alert">{{.Message}}</p>
+        <p class="alert" role="alert" data-text="{{.Message}}">{{.Text .Message}}</p>
       {{else if .Updated}}
-        <p class="notice" role="status">Account updated. Sign in again with your updated credentials.</p>
+        <p class="notice" role="status"><span data-text="accountUpdated">{{.Text "accountUpdated"}}</span></p>
       {{end}}
       {{if .Flow}}
         <form method="post" action="/oauth/authorize">
           <input type="hidden" name="flow" value="{{.Flow}}">
           <input type="hidden" name="client" value="{{.Client.ID}}">
+          <input type="hidden" name="ui_locales" value="{{.Preference}}">
           <input type="hidden" name="page" value="{{.ReturnPage}}">
           {{if .Setup}}
             <input type="hidden" autocomplete="username" value="{{.Email}}">
           {{else}}
-            <label for="email">Email</label>
-            <input type="email" id="email" name="email" value="{{.Email}}" autocomplete="username" autocapitalize="none" maxlength="254" required>
+            <label for="email"><span data-text="email">{{.Text "email"}}</span></label>
+            <input type="email" id="email" name="email" value="{{.Email}}" placeholder="developer@example.com" autocomplete="username" autocapitalize="none" maxlength="254" required>
           {{end}}
-          <label for="password">{{if .Setup}}New password{{else}}Password{{end}}</label>
+          <label for="password">{{if .Setup}}<span data-text="newPassword">{{.Text "newPassword"}}</span>{{else}}<span data-text="password">{{.Text "password"}}</span>{{end}}</label>
           <div class="password">
             <input type="password" id="password" name="{{if .Setup}}new_password{{else}}password{{end}}" autocomplete="{{if .Setup}}new-password{{else}}current-password{{end}}" {{if .Setup}}aria-describedby="password-hint{{if .PasswordError}} password-error{{end}}" autofocus{{end}} {{if .PasswordError}}aria-invalid="true"{{end}} required>
-            <button class="visibility" type="button" aria-label="Show password" aria-controls="password" hidden>Show</button>
+            <button class="visibility" type="button" aria-label="{{.Text "showPassword"}}" aria-controls="password" hidden>{{.Text "show"}}</button>
           </div>
           {{if .Setup}}
-            <p id="password-hint" class="hint">Use at least {{.Minimum}} characters. Spaces are welcome.</p>
+            <p id="password-hint" class="hint" data-text="passwordHint">{{.Text "passwordHint"}}</p>
           {{end}}
           {{if .PasswordError}}
-            <p id="password-error" class="field-error" role="alert">{{.PasswordError}}</p>
+            <p id="password-error" class="field-error" role="alert" data-text="{{.PasswordError}}">{{.Text .PasswordError}}</p>
           {{end}}
-          <button class="primary" type="submit">{{if .Setup}}Save and sign in{{else}}Sign in{{end}}</button>
+          <button class="primary" type="submit" data-text="{{if .Setup}}saveAndSignIn{{else}}signIn{{end}}">{{if .Setup}}{{.Text "saveAndSignIn"}}{{else}}{{.Text "signIn"}}{{end}}</button>
         </form>
-        {{if .Setup}}<a class="back" href="{{.Restart}}">Back to sign in</a>{{end}}
+        {{if .Setup}}<a class="back" data-restart href="{{.Restart}}"><span data-text="backToSignIn">{{.Text "backToSignIn"}}</span></a>{{end}}
       {{else}}
-        <a class="primary" href="{{.Restart}}">Try signing in again</a>
+        <a class="primary" data-restart href="{{.Restart}}"><span data-text="retry">{{.Text "retry"}}</span></a>
       {{end}}
     </section>
     {{if .Portal}}
-      <footer>{{if .Support}}<a href="mailto:{{.Support}}">Contact support</a>{{else}}Need access? Contact your platform administrator.{{end}}</footer>
+      <footer>{{if .Support}}<a href="mailto:{{.Support}}"><span data-text="contactSupport">{{.Text "contactSupport"}}</span></a>{{else}}<span data-text="accessHelp">{{.Text "accessHelp"}}</span>{{end}}</footer>
     {{end}}
   </main>
   <script nonce="{{.Nonce}}">
+    const messages = {{.Messages}}
+    const picker = document.querySelector('.language')
     const form = document.querySelector('form')
+    const password = document.getElementById('password')
+    const toggle = form?.querySelector('.visibility')
+    function text(key) {
+      return messages[key]?.[picker.value] ?? ''
+    }
+    function updateVisibilityLabel() {
+      if (!toggle) return
+      const visible = password.type === 'text'
+      toggle.textContent = text(visible ? 'hide' : 'show')
+      toggle.setAttribute('aria-label', text(visible ? 'hidePassword' : 'showPassword'))
+    }
+    function updateRestart(locale) {
+      if (!locale) return
+      for (const restart of document.querySelectorAll('[data-restart]')) {
+        const url = new URL(restart.href)
+        url.searchParams.set('ui_locales', locale)
+        restart.href = url.href
+      }
+    }
+    picker.hidden = false
+    picker.addEventListener('change', () => {
+      const locale = picker.value
+      document.documentElement.lang = locale
+      picker.setAttribute('aria-label', text('language'))
+      document.title = [text({{.Action}}), text({{.Title}}), {{.Brand}}].join(' · ')
+      for (const element of document.querySelectorAll('[data-text]')) {
+        element.textContent = text(element.dataset.text)
+      }
+      if (form) form.elements.ui_locales.value = locale
+      const secure = location.protocol === 'https:' ? '; Secure' : ''
+      document.cookie = {{.CookieName}} + '=' + locale + '; Path=/; Max-Age=31536000; SameSite=Lax' + secure
+      const url = new URL(location.href)
+      if (url.searchParams.has('client_id')) {
+        url.searchParams.set('ui_locales', locale)
+        history.replaceState(null, '', url)
+      }
+      updateRestart(locale)
+      updateVisibilityLabel()
+    })
     if (form) {
-      const password = document.getElementById('password')
-      const toggle = form.querySelector('.visibility')
       const submit = form.querySelector('[type=submit]')
-      const submitLabel = submit.textContent
+      const submitMessage = submit.dataset.text
       toggle.hidden = false
       toggle.addEventListener('click', () => {
         const show = password.type === 'password'
         password.type = show ? 'text' : 'password'
-        toggle.textContent = show ? 'Hide' : 'Show'
-        toggle.setAttribute('aria-label', show ? 'Hide password' : 'Show password')
+        updateVisibilityLabel()
       })
       form.addEventListener('submit', event => {
         if (submit.disabled) {
@@ -181,11 +229,11 @@
           return
         }
         submit.disabled = true
-        submit.textContent = password.name === 'new_password' ? 'Saving…' : 'Signing in…'
+        submit.textContent = text(password.name === 'new_password' ? 'saving' : 'signingIn')
       })
       window.addEventListener('pageshow', () => {
         submit.disabled = false
-        submit.textContent = submitLabel
+        submit.textContent = text(submitMessage)
       })
     }
   </script>

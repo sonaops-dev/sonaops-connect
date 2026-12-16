@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { t } from '../../../shared/src/locale'
 import { Button, Checkbox, Table } from '@arco-design/web-vue'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { Parameter, RequestSpec, SchemaType } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
 import JSONValue from './JSONValue.vue'
@@ -10,17 +11,17 @@ const props = defineProps<{ spec: RequestSpec; title: string; bodyAllowed: boole
 const scalars: SchemaType[] = ['string', 'integer', 'number', 'boolean']
 const queryTypes: SchemaType[] = [...scalars, 'array']
 const sections = [
-  { key: 'path', label: 'Path' },
-  { key: 'query', label: 'Query' },
-  { key: 'headers', label: 'Header' },
+  { key: 'path', legend: 'requestEditor.pathLegend', name: 'requestEditor.pathName', schema: 'requestEditor.pathSchema', add: 'requestEditor.addPath' },
+  { key: 'query', legend: 'requestEditor.queryLegend', name: 'requestEditor.queryName', schema: 'requestEditor.querySchema', add: 'requestEditor.addQuery' },
+  { key: 'headers', legend: 'requestEditor.headerLegend', name: 'requestEditor.headerName', schema: 'requestEditor.headerSchema', add: 'requestEditor.addHeader' },
 ] as const
 type Location = (typeof sections)[number]['key']
-const parameterColumns = [
-  { title: 'Name', slotName: 'name', width: 180 },
-  { title: 'Required', slotName: 'required', width: 110 },
-  { title: 'Schema and default', slotName: 'schema', width: 420 },
-  { title: 'Actions', slotName: 'actions', width: 120 },
-]
+const parameterColumns = computed(() => [
+  { title: t('common.name'), slotName: 'name', width: 180 },
+  { title: t('common.required'), slotName: 'required', width: 110 },
+  { title: t('requestEditor.schemaAndDefault'), slotName: 'schema', width: 420 },
+  { title: t('common.actions'), slotName: 'actions', width: 120 },
+])
 const parameterKeys = new WeakMap<Parameter, number>()
 let nextParameterKey = 0
 const draftNames = ref<Record<number, string>>({})
@@ -69,29 +70,29 @@ function toggleBody(checked: boolean) {
 
 <template>
   <div class="request-editor">
-    <fieldset v-for="{ key, label } in sections" :key="key">
-      <legend>{{ label }} parameters</legend>
-      <p v-if="key === 'path'" class="muted">Declare each placeholder in the URL template.</p>
+    <fieldset v-for="{ key, legend, name, schema, add: addParameter } in sections" :key="key">
+      <legend>{{ t(legend) }}</legend>
+      <p v-if="key === 'path'" class="muted">{{ t('requestEditor.declareEachPlaceholderInTheUrlTemplate') }}</p>
       <Table v-if="parameterRows(key).length" class="parameter-table" :data="parameterRows(key)" :columns="parameterColumns" row-key="id" :pagination="false" :bordered="false" :scroll="{ x: 830 }">
-        <template #name="{ record }"><input :value="draftNames[record.id] ?? record.name" :aria-label="title + ' ' + label + ' name'" required @input="change(key, record.name, record.id, $event)" @change="change(key, record.name, record.id, $event, true)" /></template>
-        <template #required="{ record }"><Checkbox v-model="record.parameter.required" :disabled="key === 'path'" @change="record.parameter.required && delete record.parameter.default">Required</Checkbox></template>
+        <template #name="{ record }"><input :value="draftNames[record.id] ?? record.name" :placeholder="t('requestEditor.parameterNameExample')" :aria-label="t(name, { title })" required @input="change(key, record.name, record.id, $event)" @change="change(key, record.name, record.id, $event, true)" /></template>
+        <template #required="{ record }"><Checkbox v-model="record.parameter.required" :disabled="key === 'path'" @change="record.parameter.required && delete record.parameter.default">{{ t('common.required') }}</Checkbox></template>
         <template #schema="{ record }">
           <div class="parameter-schema">
-            <JSONValue v-if="publicInput && !record.parameter.required" v-model="record.parameter.default" label="Default value (JSON)" />
-            <SchemaEditor :schema="record.parameter.schema" :label="label + ' schema'" :types="key === 'query' ? queryTypes : scalars" :can-be-null="false" />
+            <JSONValue v-if="publicInput && !record.parameter.required" v-model="record.parameter.default" :label="t('requestEditor.defaultValueJson')" />
+            <SchemaEditor :schema="record.parameter.schema" :label="t(schema)" :types="key === 'query' ? queryTypes : scalars" :can-be-null="false" />
           </div>
         </template>
-        <template #actions="{ record }"><Button type="text" status="danger" @click="delete spec[key]?.[record.name]">Remove parameter</Button></template>
+        <template #actions="{ record }"><Button type="text" status="danger" @click="delete spec[key]?.[record.name]">{{ t('requestEditor.removeParameter') }}</Button></template>
       </Table>
-      <Button size="small" @click="add(key)">Add {{ label.toLowerCase() }} parameter</Button>
+      <Button size="small" @click="add(key)">{{ t(addParameter) }}</Button>
     </fieldset>
     <fieldset>
-      <legend>JSON body</legend>
-      <Checkbox :model-value="!!spec.body" :disabled="!bodyAllowed && !spec.body" :aria-label="'Define ' + title.toLowerCase() + ' body'" @change="value => toggleBody(!!value)">Define body schema</Checkbox>
-      <p v-if="!bodyAllowed" class="muted">Select a method that accepts a request body.</p>
+      <legend>{{ t('requestEditor.jsonBody') }}</legend>
+      <Checkbox :model-value="!!spec.body" :disabled="!bodyAllowed && !spec.body" :aria-label="t('requestEditor.defineBody', { title: title.toLowerCase() })" @change="value => toggleBody(!!value)">{{ t('requestEditor.defineBodySchema') }}</Checkbox>
+      <p v-if="!bodyAllowed" class="muted">{{ t('requestEditor.selectAMethodThatAcceptsARequestBody') }}</p>
       <template v-if="spec.body">
-        <Checkbox v-model="spec.body_required" @change="spec.body_required && spec.body && delete spec.body.default">Require body</Checkbox>
-        <SchemaEditor :schema="spec.body" label="Body schema" :public-body="publicInput" :optional-public-body="publicInput && !spec.body_required" />
+        <Checkbox v-model="spec.body_required" @change="spec.body_required && spec.body && delete spec.body.default">{{ t('requestEditor.requireBody') }}</Checkbox>
+        <SchemaEditor :schema="spec.body" :label="t('requestEditor.bodySchema')" :public-body="publicInput" :optional-public-body="publicInput && !spec.body_required" />
       </template>
     </fieldset>
   </div>

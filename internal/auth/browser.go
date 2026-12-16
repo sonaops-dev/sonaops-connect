@@ -16,7 +16,11 @@ import (
 )
 
 func cookie(w http.ResponseWriter, name, value, origin string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: platform.BrowserCookieName(origin, name), Value: value, Path: "/", HttpOnly: true,
+	writeCookie(w, platform.BrowserCookieName(origin, name), value, origin, age)
+}
+
+func writeCookie(w http.ResponseWriter, name, value, origin string, age int) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, Secure: strings.HasPrefix(origin, "https:"), MaxAge: age})
 }
 
@@ -30,6 +34,30 @@ func cookieValue(r *http.Request, name string) string {
 func (c client) redirect() string { return c.Origin + "/auth/return" }
 
 var workspacePage = regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}$`)
+var browserToken = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+
+func workspaceFlowCookiePrefix(c client) string {
+	return platform.BrowserCookieName(c.Origin, "sonaops_flow_"+c.ID) + "_"
+}
+
+func (s *service) authorizationCookiePrefix() string {
+	return platform.BrowserCookieName(s.issuer, "sonaops_login") + "_"
+}
+
+// Leave room for a new transaction while keeping abandoned cookies from growing
+// the request headers. Browsers normally send the oldest same-path cookies first.
+func limitTransactionCookies(w http.ResponseWriter, r *http.Request, prefix, origin string) {
+	const maxTransactions = 8
+	var names []string
+	for _, existing := range r.Cookies() {
+		if suffix, ok := strings.CutPrefix(existing.Name, prefix); ok && browserToken.MatchString(suffix) {
+			names = append(names, existing.Name)
+		}
+	}
+	for _, name := range names[:max(0, len(names)-maxTransactions+1)] {
+		writeCookie(w, name, "", origin, -1)
+	}
+}
 
 type browserFlow struct {
 	State    string
@@ -57,7 +85,10 @@ func (s *service) start(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return
 	}
-	cookie(w, "sonaops_flow_"+c.ID, flowID, c.Origin, 600)
+	// Each attempt has its own cookie so another tab cannot replace it.
+	prefix := workspaceFlowCookiePrefix(c)
+	limitTransactionCookies(w, r, prefix, c.Origin)
+	writeCookie(w, prefix+flow.State, flowID, c.Origin, 600)
 	query := url.Values{
 		"client_id": {c.ID}, "response_type": {"code"}, "redirect_uri": {c.redirect()},
 		"scope": {"openid email"}, "nonce": {flow.Nonce}, "state": {flow.State},
@@ -65,8 +96,14 @@ func (s *service) start(w http.ResponseWriter, r *http.Request) {
 		"code_challenge_method": {"S256"},
 		"code_challenge":        {base64.RawURLEncoding.EncodeToString(platform.Digest(flow.Verifier))},
 	}
+	if preferred := preferredUILocale(r, c, r.URL.Query().Get("ui_locales")); preferred != "" {
+		query.Set("ui_locales", preferred)
+	}
 	if r.URL.Query().Get("updated") == "1" {
 		query.Set("account_updated", "1")
+	}
+	if r.URL.Query().Get("expired") == "1" {
+		query.Set("signin_expired", "1")
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, s.issuer+"/oauth/authorize?"+query.Encode(), 303)
@@ -78,15 +115,13 @@ type authorizationFlow struct {
 	Setup    *account
 }
 
-const signInExpired = "Your sign-in session expired. Sign in again."
-
 func (s *service) saveAuthorization(w http.ResponseWriter, r *http.Request, flow authorizationFlow, ttl time.Duration) (string, bool) {
 	id := platform.Secret()
 	data, _ := json.Marshal(flow)
 	if err := s.Redis.Set(r.Context(), "sonaops:login:"+id, data, ttl).Err(); err != nil {
 		return "", false
 	}
-	cookie(w, "sonaops_login", id, s.issuer, int(ttl.Seconds()))
+	writeCookie(w, s.authorizationCookiePrefix()+id, id, s.issuer, int(ttl.Seconds()))
 	return id, true
 }
 
@@ -104,14 +139,21 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, "Invalid sign-in request")
 		return
 	}
-	page := loginPage{Client: c, ReturnPage: r.PostForm.Get("page")}
+	requestedLocale := r.PostForm.Get("ui_locales")
+	page := localizedLoginPage(r, c, requestedLocale)
+	page.ReturnPage = r.PostForm.Get("page")
 	expired := func() {
 		page.Flow = ""
 		page.Message = signInExpired
 		s.showLogin(w, 400, page)
 	}
 	id := r.PostForm.Get("flow")
-	if len(id) != 43 || subtle.ConstantTimeCompare([]byte(id), []byte(cookieValue(r, platform.BrowserCookieName(s.issuer, "sonaops_login")))) != 1 {
+	if !browserToken.MatchString(id) {
+		expired()
+		return
+	}
+	cookieKey := s.authorizationCookiePrefix() + id
+	if subtle.ConstantTimeCompare([]byte(id), []byte(cookieValue(r, cookieKey))) != 1 {
 		expired()
 		return
 	}
@@ -128,6 +170,9 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, "Invalid sign-in request")
 		return
 	}
+	if !validUILocale(requestedLocale) {
+		page = localizedLoginPage(r, c, requestedUILocale(query.Get("ui_locales")))
+	}
 	page.Flow = id
 	page.ReturnPage = query.Get("workspace_page")
 	page.Email = strings.ToLower(strings.TrimSpace(r.PostForm.Get("email")))
@@ -140,7 +185,7 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	a, hash, mustChange, err := s.accountByEmail(r, page.Email, c.Role)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		page.Message = "Sign-in is temporarily unavailable. Try again."
+		page.Message = signInUnavailable
 		s.showLogin(w, 503, page)
 		return
 	}
@@ -152,34 +197,35 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 		}
 		if a.TemporaryPasswordExpired {
 			page.Flow = ""
-			page.Message = "Your temporary password expired. Contact your administrator for a new one."
+			page.Message = temporaryPasswordExpired
 			s.showLogin(w, 401, page)
 			return
 		}
 		password := r.PostForm.Get("new_password")
 		validation := validatePassword(password)
-		if validation == nil && checkPassword(hash, password) {
-			validation = errors.New("Choose a password different from your temporary password.")
-		}
 		if validation != nil {
-			page.PasswordError = validation.Error()
+			page.PasswordError = passwordValidationMessage(validation)
+		} else if checkPassword(hash, password) {
+			page.PasswordError = passwordUnchanged
+		}
+		if page.PasswordError != "" {
 			s.showLogin(w, 400, page)
 			return
 		}
 		newHash, err = passwordHash(password)
 		if err != nil {
-			page.Message = "Sign-in is temporarily unavailable. Try again."
+			page.Message = signInUnavailable
 			s.showLogin(w, 503, page)
 			return
 		}
 	} else {
 		if !checkPassword(hash, r.PostForm.Get("password")) || err != nil {
-			page.Message = "Incorrect email or password."
+			page.Message = invalidSignIn
 			s.showLogin(w, 401, page)
 			return
 		}
 		if a.TemporaryPasswordExpired {
-			page.Message = "Your temporary password expired. Contact your administrator for a new one."
+			page.Message = temporaryPasswordExpired
 			s.showLogin(w, 401, page)
 			return
 		}
@@ -188,6 +234,7 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 		expired()
 		return
 	}
+	writeCookie(w, cookieKey, "", s.issuer, -1)
 	if mustChange && !page.Setup {
 		// Rotate the browser-bound flow once the temporary password has been verified.
 		ttl := min(5*time.Minute, time.Until(flow.Deadline))
@@ -199,7 +246,7 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 		page.Flow, ok = s.saveAuthorization(w, r, flow, ttl)
 		page.Setup = true
 		if !ok {
-			page.Message = "Sign-in is temporarily unavailable. Try again."
+			page.Message = signInUnavailable
 			s.showLogin(w, 503, page)
 			return
 		}
@@ -213,13 +260,16 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		page.Flow = ""
-		page.Message = "Sign-in is temporarily unavailable. Try again."
+		page.Message = signInUnavailable
 		s.showLogin(w, 503, page)
 		return
 	}
-	cookie(w, "sonaops_login", "", s.issuer, -1)
 	u, _ := url.Parse(c.redirect())
-	u.RawQuery = url.Values{"state": {query.Get("state")}, "code": {code}, "iss": {s.issuer}}.Encode()
+	result := url.Values{"state": {query.Get("state")}, "code": {code}, "iss": {s.issuer}}
+	if page.Preference != "" {
+		result.Set("locale", page.Preference)
+	}
+	u.RawQuery = result.Encode()
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, u.String(), 303)
 }
@@ -241,12 +291,19 @@ func (s *service) beginAuthorization(w http.ResponseWriter, r *http.Request) {
 	}
 	const ttl = 10 * time.Minute
 	id, ok := s.saveAuthorization(w, r, authorizationFlow{Query: query.Encode(), Deadline: time.Now().Add(ttl)}, ttl)
-	page := loginPage{Client: c, Flow: id, ReturnPage: query.Get("workspace_page"), Updated: query.Get("account_updated") == "1"}
+	page := localizedLoginPage(r, c, requestedUILocale(query.Get("ui_locales")))
+	page.Flow = id
+	page.ReturnPage = query.Get("workspace_page")
+	page.Updated = query.Get("account_updated") == "1"
+	if query.Get("signin_expired") == "1" {
+		page.Message = signInExpired
+	}
 	if !ok {
-		page.Message = "Sign-in is temporarily unavailable. Try again."
+		page.Message = signInUnavailable
 		s.showLogin(w, 503, page)
 		return
 	}
+	limitTransactionCookies(w, r, s.authorizationCookiePrefix(), s.issuer)
 	s.showLogin(w, 200, page)
 }
 
@@ -332,18 +389,26 @@ func (s *service) complete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	cookieKey := "sonaops_flow_" + c.ID
-	id := cookieValue(r, platform.BrowserCookieName(c.Origin, cookieKey))
-	cookie(w, cookieKey, "", c.Origin, -1)
-	if len(id) != 43 || q.Get("iss") != s.issuer {
-		platform.Problem(w, 400, "Sign-in session expired")
+	state := q.Get("state")
+	expired := func() {
+		http.Redirect(w, r, c.Origin+"/auth/login?expired=1", http.StatusSeeOther)
+	}
+	if !browserToken.MatchString(state) || q.Get("iss") != s.issuer {
+		expired()
 		return
 	}
+	cookieKey := workspaceFlowCookiePrefix(c) + state
+	id := cookieValue(r, cookieKey)
+	if !browserToken.MatchString(id) {
+		expired()
+		return
+	}
+	writeCookie(w, cookieKey, "", c.Origin, -1)
 	raw, err := s.Redis.GetDel(r.Context(), "sonaops:flow:"+id).Bytes()
 	var flow browserFlow
 	if err != nil || json.Unmarshal(raw, &flow) != nil ||
-		subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(flow.State)) != 1 {
-		platform.Problem(w, 400, "Sign-in session expired")
+		subtle.ConstantTimeCompare([]byte(state), []byte(flow.State)) != 1 {
+		expired()
 		return
 	}
 	a, nonce, err := s.redeemCode(r, c, q.Get("code"), flow.Verifier)
@@ -370,6 +435,9 @@ SELECT $1,id,$3,$4 FROM auth.accounts WHERE id=$2 AND enabled AND credential_ver
 		return
 	}
 	cookie(w, sessionName+"_"+c.ID, session, c.Origin, int(sessionDuration.Seconds()))
+	if locale := q.Get("locale"); validUILocale(locale) {
+		saveWorkspaceLocale(w, c, locale)
+	}
 	target := c.Origin + "/"
 	if workspacePage.MatchString(flow.Page) {
 		target += "#" + flow.Page

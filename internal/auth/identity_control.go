@@ -63,9 +63,7 @@ func (s *service) provisionDeveloper(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
 	in.Name = strings.TrimSpace(in.Name)
-	if !validEmail(in.Email) || in.Name == "" || len(in.Name) > 120 ||
-		(in.Kind != "individual" && in.Kind != "organization") ||
-		len(in.Contact) > 120 || len(in.Phone) > 64 || len(in.Note) > 4000 || len(in.APIIDs) > 500 {
+	if !validEmail(in.Email) || !contract.ValidDeveloperIdentity(in.Name, in.Kind, in.Note) || len(in.APIIDs) > 500 {
 		platform.Problem(w, http.StatusBadRequest, "Invalid developer details")
 		return
 	}
@@ -92,8 +90,8 @@ func (s *service) provisionDeveloper(w http.ResponseWriter, r *http.Request) {
 	expires := time.Now().UTC().Add(temporaryPasswordTTL).Truncate(time.Second)
 	var id string
 	err = s.DB.QueryRow(r.Context(), `SELECT auth.provision_developer(
-  $1, $2, $3, $4, $5, $6, $7::uuid[], $8::uuid, $9, $10, $11::jsonb
-)::text`, in.Name, in.Email, in.Kind, in.Contact, in.Phone, in.Note, apiIDs, in.ActorID, string(hash), expires, in.Access).Scan(&id)
+  $1, $2, $3, $4, $5::uuid[], $6::uuid, $7, $8, $9::jsonb
+)::text`, in.Name, in.Email, in.Kind, in.Note, apiIDs, in.ActorID, string(hash), expires, in.Access).Scan(&id)
 	if err != nil {
 		writeIdentityControlError(w, err)
 		return

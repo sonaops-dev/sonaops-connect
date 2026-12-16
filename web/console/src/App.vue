@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { IconDashboard, IconCode, IconApps, IconCloud, IconFile, IconImport, IconStorage, IconBranch, IconLock, IconSettings, IconUserGroup } from '@arco-design/web-vue/es/icon'
 import { computed, defineAsyncComponent, ref } from 'vue'
+import { ConfigProvider } from '@arco-design/web-vue'
+import { arcoLocale, t } from '../../shared/src/locale'
+import { uiMessage } from '../../shared/src/api'
 import AppFrame from '../../shared/src/AppFrame.vue'
 import Gate from '../../shared/src/Gate.vue'
 import { usePlatform } from '../../shared/src/usePlatform'
@@ -20,68 +23,70 @@ const pages: Record<string, ReturnType<typeof defineAsyncComponent>> = {
   settings: defineAsyncComponent(() => import('./pages/SettingsPage.vue')),
 }
 
-const navigation = [
-  { name: 'overview', title: 'Overview', icon: IconDashboard, group: 'Workspace' },
-  { name: 'apis', title: 'APIs', icon: IconCode, group: 'API management' },
-  { name: 'groups', title: 'API groups', icon: IconApps, group: 'API management' },
-  { name: 'upstreams', title: 'Upstreams', icon: IconCloud, group: 'API management' },
-  { name: 'bundles', title: 'API bundles', icon: IconImport, group: 'API management' },
-  { name: 'versions', title: 'Publish release', icon: IconBranch, group: 'Release management' },
-  { name: 'developers', title: 'Developers', icon: IconUserGroup, group: 'Access management' },
-  { name: 'applications', title: 'Applications', icon: IconStorage, group: 'Access management' },
-  { name: 'management-clients', title: 'Management applications', icon: IconLock, group: 'Access management' },
-  { name: 'logs', title: 'Request logs', icon: IconFile, group: 'Monitoring and audit' },
-  { name: 'audit', title: 'Audit log', icon: IconFile, group: 'Monitoring and audit' },
-  { name: 'settings', title: 'Settings', icon: IconSettings, group: 'System' },
-]
-const details: Record<string, string> = {
-  overview: 'Track releases, application onboarding, and request metrics.',
-  apis: 'Define public routes, request and response mappings, and errors.',
-  groups: 'Group APIs by purpose so developers can find them in the portal.',
-  upstreams: 'Manage upstream connections, published configuration, and signing credentials.',
-  bundles: 'Transfer API configuration between deployments and review the changes before publication.',
-  'management-clients': 'Issue service credentials and choose permissions for REST and MCP.',
-  versions: 'Publish configuration snapshots or restore a previous release. Access changes take effect separately.',
-  developers: 'Create developer accounts and manage their direct API grants.',
-  applications: 'Review developer applications and manage their access and IP allowlists.',
-  logs: 'Filter redacted request logs by application, API, or HTTP status.',
-  audit: 'Review audit events for API grants, credentials, and configuration.',
-  settings: 'Manage platform details, credential lifetimes, API defaults, and log retention.',
-}
+const navigation = computed(() => [
+  { name: 'overview', title: t('common.overview'), icon: IconDashboard, group: t('common.workspace') },
+  { name: 'apis', title: t('console.apis'), icon: IconCode, group: t('console.apiManagement') },
+  { name: 'groups', title: t('console.apiGroups'), icon: IconApps, group: t('console.apiManagement') },
+  { name: 'upstreams', title: t('console.upstreams'), icon: IconCloud, group: t('console.apiManagement') },
+  { name: 'bundles', title: t('console.apiBundles'), icon: IconImport, group: t('console.apiManagement') },
+  { name: 'versions', title: t('console.publishRelease'), icon: IconBranch, group: t('console.releaseManagement') },
+  { name: 'developers', title: t('common.developers'), icon: IconUserGroup, group: t('console.accessManagement') },
+  { name: 'applications', title: t('common.applications'), icon: IconStorage, group: t('console.accessManagement') },
+  { name: 'management-clients', title: t('console.managementApplications'), icon: IconLock, group: t('console.accessManagement') },
+  { name: 'logs', title: t('common.requestLogs'), icon: IconFile, group: t('console.monitoringAndAudit') },
+  { name: 'audit', title: t('console.auditLog'), icon: IconFile, group: t('console.monitoringAndAudit') },
+  { name: 'settings', title: t('console.settings'), icon: IconSettings, group: t('console.system') },
+])
+const details = computed<Record<string, string>>(() => ({
+  overview: t('console.trackReleasesApplicationOnboardingAndRequestMetrics'),
+  apis: t('console.definePublicRoutesRequestAndResponseMappingsAnd'),
+  groups: t('console.groupApisByPurposeSoDevelopersCanFind'),
+  upstreams: t('console.manageUpstreamConnectionsPublishedConfigurationAndSigningCredentials'),
+  bundles: t('console.transferApiConfigurationBetweenDeploymentsAndReviewThe'),
+  'management-clients': t('console.issueServiceCredentialsAndChoosePermissionsForRest'),
+  versions: t('console.publishConfigurationSnapshotsOrRestoreAPreviousRelease'),
+  developers: t('console.createDeveloperAccountsAndManageTheirDirectApi'),
+  applications: t('console.reviewDeveloperApplicationsAndManageTheirAccessAnd'),
+  logs: t('console.filterRedactedRequestLogsByApplicationApiOr'),
+  audit: t('console.reviewAuditEventsForApiGrantsCredentialsAnd'),
+  settings: t('console.managePlatformDetailsCredentialLifetimesApiDefaultsAnd'),
+}))
 
 const currentPage = ref<{ canLeave?: () => boolean }>()
 const { page, session, loading, error, setPage, logout, signIn } = useWorkspace(
-  navigation.map((item) => item.name),
+  navigation.value.map((item) => item.name),
   () => currentPage.value?.canLeave?.() ?? true,
 )
-const { platform, refreshPlatform } = usePlatform('Admin Console')
+const { platform, refreshPlatform } = usePlatform('common.adminConsole')
 const heading = computed(() => ({
-  title: navigation.find((item) => item.name === page.value)?.title ?? '',
-  description: details[page.value],
+  title: navigation.value.find((item) => item.name === page.value)?.title ?? '',
+  description: details.value[page.value],
 }))
 </script>
 
 <template>
-  <div v-if="loading" class="loading" role="status">Connecting to Admin Console…</div>
-  <Gate v-else-if="!session" mode="console" :error="error" :platform="platform" @retry="signIn" />
-  <AppFrame
-    v-else
-    mode="console"
-    :page="page"
-    :session="session"
-    :navigation="navigation"
-    :platform="platform"
-    @page="setPage"
-    @logout="logout"
-  >
-    <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
-    <component
-      ref="currentPage"
-      :is="pages[page]"
-      :key="page"
-      :heading="heading"
-      v-bind="page === 'settings' ? { accountEmail: session.email, refreshPlatform } : {}"
-      v-on="page === 'overview' ? { navigate: setPage } : {}"
-    />
-  </AppFrame>
+  <ConfigProvider :locale="arcoLocale">
+    <div v-if="loading" class="loading" role="status">{{ t('console.connectingToAdminConsole') }}</div>
+    <Gate v-else-if="!session" mode="console" :error="error" :platform="platform" @retry="signIn" />
+    <AppFrame
+      v-else
+      mode="console"
+      :page="page"
+      :session="session"
+      :navigation="navigation"
+      :platform="platform"
+      @page="setPage"
+      @logout="logout"
+    >
+      <p v-if="error" class="error-notice" role="alert">{{ uiMessage(error) }}</p>
+      <component
+        ref="currentPage"
+        :is="pages[page]"
+        :key="page"
+        :heading="heading"
+        v-bind="page === 'settings' ? { accountEmail: session.email, refreshPlatform } : {}"
+        v-on="page === 'overview' ? { navigate: setPage } : {}"
+      />
+    </AppFrame>
+  </ConfigProvider>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../../shared/src/locale'
 import { computed, ref, watch } from 'vue'
 import { Button, Card, Collapse, CollapseItem, Empty, InputSearch, Menu, MenuItem, MenuItemGroup, Table, TabPane, Tabs, Tag, Tree } from '@arco-design/web-vue'
 import { usePageData } from '../../../shared/src/pageData'
@@ -19,7 +20,7 @@ const matching = computed(() => {
 const grouped = computed(() => {
   const groups = new Map<string, PublicAPI[]>()
   for (const api of matching.value) {
-    const group = api.group || 'Other APIs'
+    const group = api.group || t('catalog.otherApis')
     groups.set(group, [...(groups.get(group) ?? []), api])
   }
   return [...groups.entries()]
@@ -46,23 +47,23 @@ function schemaNodes(schema: Schema, name = 'root', path: string[] = [], require
   const details = [type, required ? 'required' : '', schema.format || '', schema.description || ''].filter(Boolean)
   return { key: JSON.stringify(path), title: `${name} · ${details.join(' · ')}`, children }
 }
-const parameterColumns = [
-  { title: 'Name', dataIndex: 'name' }, { title: 'Location', dataIndex: 'location' },
-  { title: 'Type', dataIndex: 'type' }, { title: 'Required', slotName: 'required' },
-  { title: 'Description', dataIndex: 'description' },
-]
-const errorColumns = [{ title: 'HTTP status', dataIndex: 'status' }, { title: 'Code', dataIndex: 'code' }, { title: 'Message', dataIndex: 'message' }]
+const parameterColumns = computed(() => [
+  { title: t('common.name'), dataIndex: 'name' }, { title: t('catalog.location'), dataIndex: 'location' },
+  { title: t('common.type'), dataIndex: 'type' }, { title: t('common.required'), slotName: 'required' },
+  { title: t('common.description'), dataIndex: 'description' },
+])
+const errorColumns = computed(() => [{ title: t('catalog.httpStatus'), dataIndex: 'status' }, { title: t('catalog.code'), dataIndex: 'code' }, { title: t('routeForm.message'), dataIndex: 'message' }])
 </script>
 
 <template>
   <PageView :title="props.heading.title" :description="props.heading.description" :busy="busy" :error="error" :reload="refresh">
     <template #actions>
-      <Button v-if="apis.length" href="/manage/portal/openapi.json" download="openapi.json">Download all documentation</Button>
+      <Button v-if="apis.length" href="/manage/portal/openapi.json" download="openapi.json">{{ t('catalog.downloadAllDocumentation') }}</Button>
     </template>
     <Card :bordered="false" class="catalog-workspace">
       <div class="catalog-layout">
-        <aside class="catalog-sidebar" aria-label="API documentation navigation">
-          <InputSearch v-model="search" allow-clear placeholder="Search APIs" :input-attrs="{ 'aria-label': 'Search APIs' }" />
+        <aside class="catalog-sidebar" :aria-label="t('catalog.apiDocumentationNavigation')">
+          <InputSearch v-model="search" allow-clear :placeholder="t('catalog.searchApis')" :input-attrs="{ 'aria-label': t('catalog.searchApis') }" />
           <Menu v-if="matching.length" :selected-keys="[selectedID]" @menu-item-click="(key: string) => selectedID = String(key)">
             <MenuItemGroup v-for="[group, entries] in grouped" :key="group" :title="group">
               <MenuItem v-for="api in entries" :key="api.id" :title="api.name">
@@ -70,47 +71,47 @@ const errorColumns = [{ title: 'HTTP status', dataIndex: 'status' }, { title: 'C
               </MenuItem>
             </MenuItemGroup>
           </Menu>
-          <Empty v-else :description="search ? 'No matching APIs' : 'No available APIs'" />
+          <Empty v-else :description="search ? t('apIs.noMatchingApis') : t('catalog.noAvailableApis')" />
         </aside>
         <article v-if="selectedApi" class="catalog-document">
           <div class="document-heading">
             <div><h2>{{ selectedApi.name }}</h2><p v-if="selectedApi.group">{{ selectedApi.group }}</p></div>
             <div class="document-actions">
-              <Button :href="'/manage/portal/catalog/' + selectedApi.id + '/openapi.json'" download="openapi.json">Download OpenAPI</Button>
-              <Button type="primary" @click="emit('debug', selectedApi.id ?? '')">Open debugger</Button>
+              <Button :href="'/manage/portal/catalog/' + selectedApi.id + '/openapi.json'" download="openapi.json">{{ t('catalog.downloadOpenapi') }}</Button>
+              <Button type="primary" @click="emit('debug', selectedApi.id ?? '')">{{ t('catalog.openDebugger') }}</Button>
             </div>
           </div>
           <p class="endpoint"><Tag :color="selectedApi.method === 'GET' ? 'green' : 'arcoblue'">{{ selectedApi.method }}</Tag><code>{{ selectedApi.path }}</code></p>
           <p v-if="selectedApi.description">{{ selectedApi.description }}</p>
-          <h3>Request parameters</h3>
+          <h3>{{ t('catalog.requestParameters') }}</h3>
           <Table v-if="parameters.length" :columns="parameterColumns" :data="parameters" row-key="key" :scroll="{ x: 640 }" :bordered="false" :pagination="false" size="small">
-            <template #required="{ record }"><Tag :color="record.required ? 'orangered' : 'gray'">{{ record.required ? 'Required' : 'Optional' }}</Tag></template>
+            <template #required="{ record }"><Tag :color="record.required ? 'orangered' : 'gray'">{{ record.required ? t('common.required') : t('catalog.optional') }}</Tag></template>
           </Table>
-          <Empty v-else description="No request parameters" />
+          <Empty v-else :description="t('catalog.noRequestParameters')" />
           <Collapse v-if="parameters.length" class="request-schema">
             <CollapseItem v-for="parameter in parameters" :key="parameter.key" :header="parameter.location + ' · ' + parameter.name + ' schema'">
               <Tree :data="[schemaNodes(parameter.parameter.schema, parameter.name)]" default-expand-all />
-              <p class="schema-note">Complete parameter definition</p>
+              <p class="schema-note">{{ t('catalog.completeParameterDefinition') }}</p>
               <pre class="code-block">{{ JSON.stringify(parameter.parameter, null, 2) }}</pre>
             </CollapseItem>
           </Collapse>
           <template v-if="selectedApi.public_request.body">
-            <h3>Request body <Tag>{{ selectedApi.public_request.body_required ? 'Required' : 'Optional' }}</Tag></h3>
+            <h3>{{ t('catalog.requestBody') }} <Tag>{{ selectedApi.public_request.body_required ? t('common.required') : t('catalog.optional') }}</Tag></h3>
             <Tabs :key="selectedApi.id" default-active-key="schema">
-              <TabPane key="schema" title="Schema"><Tree :data="[schemaNodes(selectedApi.public_request.body)]" default-expand-all /></TabPane>
-              <TabPane key="json" title="JSON schema"><pre class="code-block">{{ JSON.stringify(selectedApi.public_request.body, null, 2) }}</pre></TabPane>
+              <TabPane key="schema" :title="t('catalog.schema')"><Tree :data="[schemaNodes(selectedApi.public_request.body)]" default-expand-all /></TabPane>
+              <TabPane key="json" :title="t('catalog.jsonSchema')"><pre class="code-block">{{ JSON.stringify(selectedApi.public_request.body, null, 2) }}</pre></TabPane>
             </Tabs>
           </template>
-          <Collapse class="request-schema"><CollapseItem key="request" header="Complete request schema"><pre class="code-block">{{ JSON.stringify(selectedApi.public_request, null, 2) }}</pre></CollapseItem></Collapse>
-          <h3>Response · HTTP {{ selectedApi.public_response.status }}</h3>
+          <Collapse class="request-schema"><CollapseItem key="request" :header="t('catalog.completeRequestSchema')"><pre class="code-block">{{ JSON.stringify(selectedApi.public_request, null, 2) }}</pre></CollapseItem></Collapse>
+          <h3>{{ t('catalog.responseHttp') }} {{ selectedApi.public_response.status }}</h3>
           <Tabs v-if="selectedApi.public_response.schema" default-active-key="schema">
-            <TabPane key="schema" title="Schema"><Tree :key="selectedApi.id" :data="[schemaNodes(selectedApi.public_response.schema)]" default-expand-all /></TabPane>
-            <TabPane key="json" title="JSON schema"><pre class="code-block">{{ JSON.stringify(selectedApi.public_response.schema, null, 2) }}</pre></TabPane>
+            <TabPane key="schema" :title="t('catalog.schema')"><Tree :key="selectedApi.id" :data="[schemaNodes(selectedApi.public_response.schema)]" default-expand-all /></TabPane>
+            <TabPane key="json" :title="t('catalog.jsonSchema')"><pre class="code-block">{{ JSON.stringify(selectedApi.public_response.schema, null, 2) }}</pre></TabPane>
           </Tabs>
-          <p v-else>The success envelope has a null data value.</p>
-          <template v-if="selectedApi.error_responses?.length"><h3>Error codes</h3><Table :columns="errorColumns" :data="selectedApi.error_responses" :scroll="{ x: 480 }" :bordered="false" :pagination="false" size="small" /></template>
+          <p v-else>{{ t('catalog.theSuccessEnvelopeHasANullDataValue') }}</p>
+          <template v-if="selectedApi.error_responses?.length"><h3>{{ t('catalog.errorCodes') }}</h3><Table :columns="errorColumns" :data="selectedApi.error_responses" :scroll="{ x: 480 }" :bordered="false" :pagination="false" size="small" /></template>
         </article>
-        <Empty v-else :description="search ? 'Try a different name, path, or group.' : 'Contact your platform administrator to grant access to APIs.'" />
+        <Empty v-else :description="search ? t('catalog.tryADifferentNamePathOrGroup') : t('catalog.contactYourPlatformAdministratorToGrantAccessTo')" />
       </div>
     </Card>
   </PageView>

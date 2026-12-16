@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../shared/src/locale'
 import { Alert, Button, Tag } from '@arco-design/web-vue'
 import { computed, ref } from 'vue'
 import { useAction } from '../../shared/src/pageData'
@@ -43,52 +44,49 @@ function apply() {
     await admin.send(path.value + '/' + pending.id + '/' + pending.action, 'POST', {})
     confirmation.value = undefined
     emit('changed')
-  }, pending.action === 'activate' ? 'Signing key activated' : 'Staged signing key discarded')
+  }, pending.action === 'activate' ? t('upstreamCredentials.signingKeyActivated') : t('upstreamCredentials.stagedSigningKeyDiscarded'))
 }
 </script>
 
 <template>
   <Modal
     v-if="confirmation"
-    :title="confirmation.action === 'activate' ? 'Activate signing key' : 'Discard staged signing key'"
-    :submit="confirmation.action === 'activate' ? 'Confirm activation' : 'Confirm discard'"
+    :title="confirmation.action === 'activate' ? t('upstreamCredentials.activateSigningKey') : t('upstreamCredentials.discardStagedSigningKey')"
+    :submit="confirmation.action === 'activate' ? t('upstreamCredentials.confirmActivation') : t('upstreamCredentials.confirmDiscard')"
     :busy="busy"
     :error="error"
     @close="confirmation = undefined"
     @submit="apply"
   >
     <p v-if="confirmation.action === 'activate'">
-      Confirm that the upstream accepts tokens signed by the staged key. Keep the previous key available
-      at the upstream until tokens it signed expire.
+      {{ t('upstreamCredentials.confirmThatTheUpstreamAcceptsTokensSignedBy') }}
     </p>
-    <p v-else>Discard the staged key and generate a replacement when ready.</p>
+    <p v-else>{{ t('upstreamCredentials.discardTheStagedKeyAndGenerateAReplacement') }}</p>
     <code>{{ confirmation.id }}</code>
   </Modal>
-  <Modal v-else title="Signing credentials" :busy="busy" :error="error" wide @close="emit('close')">
+  <Modal v-else :title="t('upstreamCredentials.signingCredentials')" :busy="busy" :error="error" wide @close="emit('close')">
     <div class="action-row">
       <strong>{{ upstream.name }}</strong>
-      <Tag :color="upstream.has_active_credential ? 'green' : 'orange'">{{ upstream.has_active_credential ? 'Active signing key' : 'No active signing key' }}</Tag>
+      <Tag :color="upstream.has_active_credential ? 'green' : 'orange'">{{ upstream.has_active_credential ? t('upstreamCredentials.activeSigningKey') : t('upstreamCredentials.noActiveSigningKey') }}</Tag>
       <code v-if="upstream.active_credential_id">{{ upstream.active_credential_id }}</code>
     </div>
     <p>
-      Configure the upstream to look up the key by <code>kid</code> and decode the base64url secret
-      before HS256 verification. Require issuer <code>sonaops-gateway</code>, audience
-      <code>{{ upstream.identifier }}</code>, and a current expiry.
+      {{ t('upstreamCredentials.verification', { key: 'kid', issuer: 'sonaops-gateway', audience: upstream.identifier }) }}
     </p>
     <div v-if="issued" class="secret-values">
-      <Alert type="warning"><strong>This signing secret is shown only once.</strong> Save it securely before closing.</Alert>
-      <label>Key ID<code class="code-block">{{ issued.id }}</code></label>
-      <label>Signing secret<code class="code-block">{{ issued.secret }}</code></label>
-      <div class="action-row"><Button @click="hideKey">Hide saved secret</Button></div>
+      <Alert type="warning"><strong>{{ t('upstreamCredentials.thisSigningSecretIsShownOnlyOnce') }}</strong> {{ t('upstreamCredentials.saveItSecurelyBeforeClosing') }}</Alert>
+      <label>{{ t('upstreamCredentials.keyId') }}<code class="code-block">{{ issued.id }}</code></label>
+      <label>{{ t('upstreamCredentials.signingSecret') }}<code class="code-block">{{ issued.secret }}</code></label>
+      <div class="action-row"><Button @click="hideKey">{{ t('upstreamCredentials.hideSavedSecret') }}</Button></div>
     </div>
     <div v-if="pendingID" class="action-row">
-      <Tag color="orange">Staged key</Tag>
+      <Tag color="orange">{{ t('upstreamCredentials.stagedKey') }}</Tag>
       <code>{{ pendingID }}</code>
-      <Button type="primary" :disabled="busy" @click="confirm('activate')">Activate key</Button>
-      <Button status="danger" :disabled="busy" @click="confirm('discard')">Discard staged key</Button>
+      <Button type="primary" :disabled="busy" @click="confirm('activate')">{{ t('upstreamCredentials.activateKey') }}</Button>
+      <Button status="danger" :disabled="busy" @click="confirm('discard')">{{ t('upstreamCredentials.discardStagedKey') }}</Button>
     </div>
     <div v-else class="action-row">
-      <Button type="primary" :loading="busy" @click="generate">Generate signing key</Button>
+      <Button type="primary" :loading="busy" @click="generate">{{ t('upstreamCredentials.generateSigningKey') }}</Button>
     </div>
   </Modal>
 </template>

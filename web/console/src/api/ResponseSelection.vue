@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../../shared/src/locale'
 import { Checkbox } from '@arco-design/web-vue'
 import { computed, ref } from 'vue'
 import type { Projection, Schema } from '../../../shared/src/api'
@@ -70,12 +71,12 @@ function toggle(path: string, checkedValue: boolean) {
 <template>
   <div class="selection">
     <fieldset>
-      <legend>Imported upstream response fields</legend>
-      <Checkbox v-for="field in fields" :key="field.path" class="field-option" :model-value="checked.includes(field.path)" :aria-label="'Expose ' + (field.path || 'root response')" @change="value => toggle(field.path, !!value)"><code>{{ field.path || '$' }}</code></Checkbox>
+      <legend>{{ t('responseSelection.importedUpstreamResponseFields') }}</legend>
+      <Checkbox v-for="field in fields" :key="field.path" class="field-option" :model-value="checked.includes(field.path)" :aria-label="t('responseSelection.expose', { field: field.path || t('responseSelection.rootResponse') })" @change="value => toggle(field.path, !!value)"><code>{{ field.path || '$' }}</code></Checkbox>
     </fieldset>
     <fieldset>
-      <legend>Public response data</legend>
-      <p v-if="!selected.length">No imported fields selected. Success returns a null data value.</p>
+      <legend>{{ t('responseSelection.publicResponseData') }}</legend>
+      <p v-if="!selected.length">{{ t('responseSelection.noImportedFieldsSelectedSuccessReturnsANull') }}</p>
       <ul v-else>
         <li v-for="field in selected" :key="field.path">
           <code>{{ field.path.startsWith('[') ? 'data' + field.path : field.path ? 'data.' + field.path : 'data' }}</code>

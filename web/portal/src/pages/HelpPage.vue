@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../../shared/src/locale'
 import { computed } from 'vue'
 import { usePageData } from '../../../shared/src/pageData'
 import { request } from '../../../shared/src/api'
@@ -35,19 +36,18 @@ const command = computed(
     :reload="refresh"
   >
     <section class="panel padded guide">
-      <h2>1. Get an application token</h2>
+      <h2>{{ t('help.1GetAnApplicationToken') }}</h2>
       <p>
-        Use your AppKey and AppSecret with HTTP Basic authentication. Submit the form field
-        <code>grant_type=client_credentials</code>. The response contains a short-lived <code>access_token</code>.
+        {{ t('help.clientCredentials', { grant: 'grant_type=client_credentials', token: 'access_token' }) }}
       </p>
       <pre class="code-block">{{ command }}</pre>
-      <h2>2. Call an authorized API</h2>
-      <p>Add the header below with your access token. Open the debugger from the API documentation.</p>
+      <h2>{{ t('help.2CallAnAuthorizedApi') }}</h2>
+      <p>{{ t('help.addTheHeaderBelowWithYourAccessToken') }}</p>
       <pre class="code-block">Authorization: Bearer ACCESS_TOKEN</pre>
-      <h2>3. Troubleshoot requests</h2>
-      <p>Use the response’s <code>request_id</code> to find its HTTP status and duration in the request logs.</p>
+      <h2>{{ t('help.3TroubleshootRequests') }}</h2>
+      <p>{{ t('help.troubleshooting', { header: 'request_id' }) }}</p>
       <p v-if="settings.support_email">
-        Support email <a :href="'mailto:' + settings.support_email">{{ settings.support_email }}</a>
+        {{ t('settings.supportEmail') }} <a :href="'mailto:' + settings.support_email">{{ settings.support_email }}</a>
       </p>
     </section>
   </PageView>

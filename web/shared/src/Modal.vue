@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import LanguageSelect from './LanguageSelect.vue'
+import { uiMessage } from './api'
+import { t } from './locale'
 import { Button, Form, Modal as ArcoModal } from '@arco-design/web-vue'
-defineProps<{ title: string; busy: boolean; error?: string; submit?: string; wide?: boolean }>()
+defineProps<{ title: string; busy: boolean; error?: string; submit?: string; wide?: boolean; novalidate?: boolean }>()
 const emit = defineEmits<{ close: []; submit: [] }>()
 </script>
 
@@ -16,11 +19,11 @@ const emit = defineEmits<{ close: []; submit: [] }>()
     @cancel="emit('close')"
   >
     <section role="dialog" aria-modal="true" :aria-label="title">
-      <Form class="dialog-form" :model="{}" layout="vertical" @submit="emit('submit')">
+      <Form class="dialog-form" :model="{}" layout="vertical" :novalidate="novalidate" @submit="emit('submit')">
         <slot />
-        <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
-        <div class="dialog-actions">
-          <Button :disabled="busy" @click="emit('close')">{{ submit ? 'Cancel' : 'Close' }}</Button>
+        <p v-if="error" class="error-notice" role="alert">{{ uiMessage(error) }}</p>
+        <div class="dialog-actions"><LanguageSelect v-if="!busy" class="form-language-select" />
+          <Button :disabled="busy" @click="emit('close')">{{ submit ? t('common.cancel') : t('common.close') }}</Button>
           <Button v-if="submit" type="primary" html-type="submit" :loading="busy">{{ submit }}</Button>
         </div>
       </Form>

@@ -328,7 +328,7 @@ REVOKE ALL ON FUNCTION management.has_operator_permission(uuid, jsonb, text[]) F
 
 -- +goose StatementBegin
 CREATE FUNCTION auth.provision_developer(
-  developer_name text, login_email text, developer_kind text, contact_name text, contact_phone text, internal_note text,
+  developer_name text, login_email text, developer_kind text, internal_note text,
   api_ids uuid[], actor_id uuid, new_password_hash text, expires_at timestamptz,
   access_context jsonb
 ) RETURNS uuid
@@ -341,8 +341,8 @@ BEGIN
       THEN ARRAY['developers:write'] ELSE ARRAY['developers:write', 'grants:write'] END) THEN
     RAISE insufficient_privilege USING MESSAGE = 'The actor cannot provision developers';
   END IF;
-  INSERT INTO management.developers(name, kind, contact, phone, note)
-  VALUES (developer_name, developer_kind, contact_name, contact_phone, internal_note)
+  INSERT INTO management.developers(name, kind, note)
+  VALUES (developer_name, developer_kind, internal_note)
   RETURNING id INTO subject_id;
   INSERT INTO auth.accounts(email, password_hash, role, developer_id, must_change_password, temporary_password_expires_at)
   VALUES (login_email, new_password_hash, 'developer', subject_id, true, expires_at);
@@ -364,8 +364,8 @@ BEGIN
 END
 $function$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION auth.provision_developer(text, text, text, text, text, text, uuid[], uuid, text, timestamptz, jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION auth.provision_developer(text, text, text, text, text, text, uuid[], uuid, text, timestamptz, jsonb) TO sona_auth;
+REVOKE ALL ON FUNCTION auth.provision_developer(text, text, text, text, uuid[], uuid, text, timestamptz, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION auth.provision_developer(text, text, text, text, uuid[], uuid, text, timestamptz, jsonb) TO sona_auth;
 
 -- +goose StatementBegin
 CREATE FUNCTION auth.control_developer_account(

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../../shared/src/locale'
 import { computed, ref } from 'vue'
 import { Button, Checkbox, CheckboxGroup, Input, Textarea, Tag, Alert } from '@arco-design/web-vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -56,7 +57,7 @@ const revokeTarget = ref<Credential>()
 const scopeGroups = computed(() => {
   const groups: Record<string, string[]> = {}
   for (const scope of data.value.scopes) {
-    const group = scope.split(':')[0] || 'Other'
+    const group = scope.split(':')[0] || t('managementClients.other')
     const entries = groups[group] ?? []
     entries.push(scope)
     groups[group] = entries
@@ -90,7 +91,7 @@ function save() {
     await admin.send(entry.id ? 'management-clients/' + entry.id : 'management-clients', entry.id ? 'PUT' : 'POST', entry.policy)
     editor.value = undefined
     await refresh()
-  }, 'Management application saved')
+  }, t('managementClients.managementApplicationSaved'))
 }
 function credentialPath(client: ManagementClient) {
   return 'management-clients/' + client.id + '/credentials'
@@ -119,67 +120,72 @@ function revoke() {
     await admin.send(credentialPath(client) + '/' + credential.id, 'DELETE')
     revokeTarget.value = undefined
     credentials.value = await admin.list<Credential>(credentialPath(client))
-  }, 'Credential revoked')
+  }, t('managementClients.credentialRevoked'))
 }
 </script>
 
 <template>
   <PageView :title="heading.title" :description="heading.description" :busy="busy" :error="error" :reload="refresh">
-    <template #actions><Button type="primary" @click="edit()">New management application</Button></template>
+    <template #actions><Button type="primary" @click="edit()">{{ t('managementClients.newManagementApplication') }}</Button></template>
     <section class="panel padded">
-      <p v-if="data.origin"><strong>Management origin</strong> <code>{{ data.origin }}</code></p>
-      <p v-else class="muted">Set MANAGEMENT_ORIGIN in the deployment to enable remote REST and MCP access.</p>
+      <p v-if="data.origin"><strong>{{ t('managementClients.managementOrigin') }}</strong> <code>{{ data.origin }}</code></p>
+      <p v-else class="muted">{{ t('managementClients.setManagementOriginInTheDeploymentToEnable') }}</p>
       <div class="table-wrap">
-        <DataTable v-if="data.clients.length" :rows="data.clients" :columns="['Application', 'Client ID', 'Access', 'Status', 'Actions']">
+        <DataTable v-if="data.clients.length" :rows="data.clients" :columns="[t('common.application'), t('managementClients.clientId'), t('managementClients.access'), t('common.status'), t('common.actions')]">
           <template #default="{ row: client, column }">
             <template v-if="column === 0"><strong>{{ client.name }}</strong><small v-if="client.description">{{ client.description }}</small></template>
             <code v-else-if="column === 1">{{ client.client_id }}</code>
             <template v-else-if="column === 2">{{ [client.allow_rest && 'REST', client.allow_mcp && 'MCP'].filter(Boolean).join(', ') }} · {{ client.scopes.length }} scopes</template>
-            <Tag v-else-if="column === 3" :color="client.enabled ? 'green' : 'gray'">{{ client.enabled ? 'Enabled' : 'Disabled' }}</Tag>
-            <template v-else><Button type="text" @click="edit(client)">Edit</Button><Button type="text" @click="openCredentials(client)">Credentials</Button></template>
+            <Tag v-else-if="column === 3" :color="client.enabled ? 'green' : 'gray'">{{ client.enabled ? t('common.enabled') : t('common.disabled') }}</Tag>
+            <template v-else><Button type="text" @click="edit(client)">{{ t('apIs.edit') }}</Button><Button type="text" @click="openCredentials(client)">{{ t('managementClients.credentials') }}</Button></template>
           </template>
         </DataTable>
-        <EmptyState v-else title="No management applications yet" detail="Create an application to grant management access." />
+        <EmptyState v-else :title="t('managementClients.noManagementApplicationsYet')" :detail="t('managementClients.createAnApplicationToGrantManagementAccess')" />
       </div>
     </section>
     <template #dialogs>
-      <Modal v-if="editor" :title="editor.id ? 'Edit management application' : 'New management application'"
-        :busy="saving" :error="actionError" submit="Save application" wide @close="editor = undefined" @submit="save">
-        <label>Name<Input v-model="editor.policy.name" :max-length="120" :input-attrs="{ required: true }" /></label>
-        <label>Description<Textarea v-model="editor.policy.description" :auto-size="{ minRows: 2 }" maxlength="2000" /></label>
+      <Modal v-if="editor" :title="editor.id ? t('managementClients.editManagementApplication') : t('managementClients.newManagementApplication')"
+        :busy="saving" :error="actionError" :submit="t('managementClients.saveApplication')" wide @close="editor = undefined" @submit="save">
+        <label>{{ t('common.name') }}<Input v-model="editor.policy.name" :placeholder="t('managementClients.nameExample')" :max-length="120" :input-attrs="{ required: true }" /></label>
+        <label>{{ t('common.description') }}<Textarea v-model="editor.policy.description" :placeholder="t('managementClients.descriptionExample')" :auto-size="{ minRows: 2 }" maxlength="2000" /></label>
         <fieldset>
-          <legend>Access</legend>
-          <Checkbox v-model="editor.policy.enabled">Enabled</Checkbox>
-          <Checkbox v-model="editor.policy.allow_rest">Management REST API</Checkbox>
+          <legend>{{ t('managementClients.access') }}</legend>
+          <Checkbox v-model="editor.policy.enabled">{{ t('common.enabled') }}</Checkbox>
+          <Checkbox v-model="editor.policy.allow_rest">{{ t('managementClients.managementRestApi') }}</Checkbox>
           <Checkbox v-model="editor.policy.allow_mcp">MCP</Checkbox>
         </fieldset>
-        <label>Allowed source CIDRs<Textarea v-model="cidrs" :auto-size="{ minRows: 2 }" placeholder="One CIDR per line. Leave empty to allow any source." /></label>
-        <label>Requests per minute<input v-model.number="editor.policy.requests_per_minute" type="number" min="1" max="60000" required /></label>
+        <label>
+          {{ t('managementClients.allowedSourceCidrs') }}
+          <Textarea v-model="cidrs" :auto-size="{ minRows: 2 }" placeholder="192.0.2.0/24"
+            :textarea-attrs="{ 'aria-describedby': 'management-client-cidr-help' }" />
+        </label>
+        <small class="muted" id="management-client-cidr-help">{{ t('managementClients.cidrHelp') }}</small>
+        <label>{{ t('managementClients.requestsPerMinute') }}<input v-model.number="editor.policy.requests_per_minute" type="number" min="1" max="60000" required /></label>
         <fieldset v-for="(scopes, group) in scopeGroups" :key="group" class="scope-list">
           <legend>{{ group }}</legend>
           <CheckboxGroup v-model="editor.policy.scopes"><Checkbox v-for="scope in scopes" :key="scope" :value="scope">{{ scope }}</Checkbox></CheckboxGroup>
         </fieldset>
       </Modal>
-      <Modal v-if="selected && !revokeTarget" :title="'Credentials for ' + selected.name" :busy="saving" :error="actionError"
+      <Modal v-if="selected && !revokeTarget" :title="t('managementClients.credentialsFor', { name: selected.name })" :busy="saving" :error="actionError"
         wide @close="selected = undefined; issued = undefined">
         <section v-if="issued" class="notice" aria-live="polite">
-          <Alert type="warning">Save the client secret in your backend secret store. It is shown only here.</Alert>
-          <label>Client ID<input :value="issued.client_id" readonly /></label>
-          <label>Client secret<input :value="issued.client_secret" readonly autocomplete="off" spellcheck="false" /></label>
-          <p>Expires {{ timestamp(issued.expires_at) }}</p>
+          <Alert type="warning">{{ t('managementClients.saveTheClientSecretInYourBackendSecret') }}</Alert>
+          <label>{{ t('managementClients.clientId') }}<input :value="issued.client_id" readonly /></label>
+          <label>{{ t('managementClients.clientSecret') }}<input :value="issued.client_secret" readonly autocomplete="off" spellcheck="false" /></label>
+          <p>{{ t('temporaryLogin.expires') }} {{ timestamp(issued.expires_at) }}</p>
         </section>
         <ul v-if="credentials.length">
           <li v-for="credential in credentials" :key="credential.id">
-            <code>{{ credential.id }}</code> · <span>{{ credential.revoked_at ? 'Revoked' : 'Expires ' + timestamp(credential.expires_at) }}</span>
-            <Button v-if="!credential.revoked_at" type="text" status="danger" :disabled="saving" @click="revokeTarget = credential">Revoke</Button>
+            <code>{{ credential.id }}</code> · <span>{{ credential.revoked_at ? t('managementClients.revoked') : t('managementClients.expiresAt', { time: timestamp(credential.expires_at) }) }}</span>
+            <Button v-if="!credential.revoked_at" type="text" status="danger" :disabled="saving" @click="revokeTarget = credential">{{ t('managementClients.revoke') }}</Button>
           </li>
         </ul>
-        <label>New credential lifetime in days<input v-model.number="expiresInDays" type="number" min="1" max="365" /></label>
-        <Button type="primary" :disabled="saving || expiresInDays < 1 || expiresInDays > 365" @click="issueCredential">Issue credential</Button>
+        <label>{{ t('managementClients.newCredentialLifetimeInDays') }}<input v-model.number="expiresInDays" type="number" min="1" max="365" /></label>
+        <Button type="primary" :disabled="saving || expiresInDays < 1 || expiresInDays > 365" @click="issueCredential">{{ t('managementClients.issueCredential') }}</Button>
       </Modal>
-      <Modal v-if="revokeTarget" title="Revoke management credential" submit="Revoke credential" :busy="saving" :error="actionError"
+      <Modal v-if="revokeTarget" :title="t('managementClients.revokeManagementCredential')" :submit="t('managementClients.revokeCredential')" :busy="saving" :error="actionError"
         @close="revokeTarget = undefined" @submit="revoke">
-        <p>Requests using tokens issued from this credential will be rejected immediately.</p>
+        <p>{{ t('managementClients.requestsUsingTokensIssuedFromThisCredentialWill') }}</p>
         <code>{{ revokeTarget.id }}</code>
       </Modal>
     </template>

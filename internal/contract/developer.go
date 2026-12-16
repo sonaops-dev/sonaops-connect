@@ -1,15 +1,21 @@
 package contract
 
-import "time"
+import (
+	"time"
+	"unicode/utf8"
+)
+
+func ValidDeveloperIdentity(name, kind, note string) bool {
+	return name != "" && (kind == "individual" || kind == "organization") &&
+		utf8.RuneCountInString(name) <= 120 && utf8.RuneCountInString(note) <= 4000
+}
 
 type DeveloperCreate struct {
-	Name    string   `json:"name"`
-	Email   string   `json:"email"`
-	Kind    string   `json:"kind"`
-	Contact string   `json:"contact"`
-	Phone   string   `json:"phone"`
-	Note    string   `json:"note"`
-	APIIDs  []string `json:"api_ids"`
+	Name   string   `json:"name"`
+	Email  string   `json:"email"`
+	Kind   string   `json:"kind"`
+	Note   string   `json:"note"`
+	APIIDs []string `json:"api_ids"`
 }
 
 type DeveloperProvisionRequest struct {

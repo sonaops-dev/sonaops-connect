@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../../shared/src/locale'
 import { Checkbox } from '@arco-design/web-vue'
 import { computed } from 'vue'
 import type { APIRoute, RequestSpec, Schema } from '../../../shared/src/api'
@@ -72,12 +73,12 @@ function toggle(field: string, include: boolean) {
 <template>
   <div v-if="fields.length" class="selection">
     <fieldset>
-      <legend>Imported request fields</legend>
-      <Checkbox v-for="field in fields" :key="field" class="field-option" :model-value="declared.has(field)" :aria-label="'Include ' + field" @change="value => toggle(field, !!value)"><code>{{ field }}</code></Checkbox>
+      <legend>{{ t('requestSelection.importedRequestFields') }}</legend>
+      <Checkbox v-for="field in fields" :key="field" class="field-option" :model-value="declared.has(field)" :aria-label="t('requestSelection.include', { field })" @change="value => toggle(field, !!value)"><code>{{ field }}</code></Checkbox>
     </fieldset>
     <fieldset>
-      <legend>Public request fields from import</legend>
-      <p v-if="!selected.length">Choose the request fields that callers may send.</p>
+      <legend>{{ t('requestSelection.publicRequestFieldsFromImport') }}</legend>
+      <p v-if="!selected.length">{{ t('requestSelection.chooseTheRequestFieldsThatCallersMaySend') }}</p>
       <ul v-else>
         <li v-for="field in selected" :key="field"><code>{{ field }}</code></li>
       </ul>

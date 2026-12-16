@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../../shared/src/locale'
 import { computed } from 'vue'
 import { Button, Card, Col, Row, Statistic, Steps, Step } from '@arco-design/web-vue'
 import { usePageData } from '../../../shared/src/pageData'
@@ -11,11 +12,11 @@ const props = defineProps<{ heading: PageHeading }>()
 const emit = defineEmits<{ navigate: [name: string] }>()
 const { data: overview, busy, error, refresh } = usePageData(() => admin.get<Overview>('overview'), undefined)
 const metrics = computed(() => [
-  { title: 'Published APIs', count: overview.value?.apis },
-  { title: 'Developer applications', count: overview.value?.applications },
-  { title: 'Developers', count: overview.value?.developers },
-  { title: 'Requests', count: overview.value?.calls },
-  { title: 'Request errors', count: overview.value?.errors },
+  { title: t('overview.publishedApis'), count: overview.value?.apis },
+  { title: t('overview.developerApplications'), count: overview.value?.applications },
+  { title: t('common.developers'), count: overview.value?.developers },
+  { title: t('overview.requests'), count: overview.value?.calls },
+  { title: t('overview.requestErrors'), count: overview.value?.errors },
 ])
 </script>
 
@@ -26,23 +27,23 @@ const metrics = computed(() => [
         <Card><Statistic v-if="metric.count != null" :title="metric.title" :value="metric.count" /><Statistic v-else :title="metric.title"><template #value>—</template></Statistic></Card>
       </Col>
     </Row>
-    <Card title="Current release" class="overview-section">
-      <p>{{ overview?.active_version ? 'Active release #' + overview.active_version : 'No release published yet' }}</p>
-      <Button type="primary" @click="emit('navigate', 'versions')">Manage releases</Button>
+    <Card :title="t('overview.currentRelease')" class="overview-section">
+      <p>{{ overview?.active_version ? t('overview.activeReleaseNumber', { id: overview.active_version }) : t('overview.noReleasePublishedYet') }}</p>
+      <Button type="primary" @click="emit('navigate', 'versions')">{{ t('overview.manageReleases') }}</Button>
     </Card>
-    <Card title="Quick actions" class="overview-section">
+    <Card :title="t('overview.quickActions')" class="overview-section">
       <div class="action-row">
-        <Button type="primary" @click="emit('navigate', 'apis')">Manage APIs</Button>
-        <Button @click="emit('navigate', 'bundles')">Import APIs</Button>
-        <Button @click="emit('navigate', 'upstreams')">Register upstream</Button>
-        <Button @click="emit('navigate', 'developers')">Manage access</Button>
+        <Button type="primary" @click="emit('navigate', 'apis')">{{ t('overview.manageApis') }}</Button>
+        <Button @click="emit('navigate', 'bundles')">{{ t('overview.importApis') }}</Button>
+        <Button @click="emit('navigate', 'upstreams')">{{ t('overview.registerUpstream') }}</Button>
+        <Button @click="emit('navigate', 'developers')">{{ t('overview.manageAccess') }}</Button>
       </div>
     </Card>
-    <Card v-if="!overview?.active_version" title="Get started" class="overview-section">
+    <Card v-if="!overview?.active_version" :title="t('overview.getStarted')" class="overview-section">
       <Steps :current="1" size="small">
-        <Step title="Register an upstream" description="Configure and test the service connection." />
-        <Step title="Create an API" description="Define the public contract and mappings." />
-        <Step title="Publish and grant access" description="Release the API and grant developer access." />
+        <Step :title="t('overview.registerAnUpstream')" :description="t('overview.configureAndTestTheServiceConnection')" />
+        <Step :title="t('overview.createAnApi')" :description="t('overview.defineThePublicContractAndMappings')" />
+        <Step :title="t('overview.publishAndGrantAccess')" :description="t('overview.releaseTheApiAndGrantDeveloperAccess')" />
       </Steps>
     </Card>
   </PageView>

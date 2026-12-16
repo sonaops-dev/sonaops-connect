@@ -1,17 +1,19 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { t } from '../../../shared/src/locale'
 import { Button, Input, Select } from '@arco-design/web-vue'
 import type { Source } from '../../../shared/src/api'
 import ConversionEditor from './ConversionEditor.vue'
 import JSONValue from './JSONValue.vue'
 
 const props = defineProps<{ source: Source; part?: boolean; fieldList?: string }>()
-const kinds: { id: Source['kind']; label: string }[] = [
-  { id: 'public', label: 'Public request field' },
-  { id: 'fixed', label: 'Fixed JSON value' },
-  { id: 'context', label: 'Request context' },
-  { id: 'credential', label: 'Upstream identity' },
-  { id: 'concat', label: 'Concatenate' },
-]
+const kinds = computed<{ id: Source['kind']; label: string }[]>(() => [
+  { id: 'public', label: t('sourceEditor.publicRequestField') },
+  { id: 'fixed', label: t('sourceEditor.fixedJsonValue') },
+  { id: 'context', label: t('sourceEditor.requestContext') },
+  { id: 'credential', label: t('sourceEditor.upstreamIdentity') },
+  { id: 'concat', label: t('sourceEditor.concatenate') },
+])
 const context = ['application_id', 'developer_id', 'api_id', 'request_id', 'client_ip']
 
 function switchKind(kind: Source['kind']) {
@@ -30,20 +32,20 @@ function switchKind(kind: Source['kind']) {
 <template>
   <div class="source-editor">
     <div class="form-grid">
-      <div style="display: grid; gap: 6px; font-size: 13px"><span>Source</span><Select :model-value="source.kind" aria-label="Binding source kind" :options="kinds.filter(kind => !part || !['credential', 'concat'].includes(kind.id)).map(kind => ({label: kind.label, value: kind.id}))" @change="value => switchKind(value as Source['kind'])" /></div>
-      <label v-if="source.kind === 'public'">Public field<Input v-model.trim="source.ref" :input-attrs="{ list: fieldList, 'aria-label': 'Binding source field', required: true }" placeholder="query.id" /></label>
-      <JSONValue v-if="source.kind === 'fixed'" v-model="source.value" label="Fixed value (JSON)" :fallback="null" />
-      <div v-if="source.kind === 'context'" style="display: grid; gap: 6px; font-size: 13px"><span>Context value</span><Select v-model="source.ref" aria-label="Context value" :options="context" /></div>
-      <p v-if="source.kind === 'credential'" class="muted">Bind the upstream identity to an allowed upstream header.</p>
-      <ConversionEditor v-if="source.kind !== 'credential'" v-model="source.conversion" label="Source conversion" />
+      <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('sourceEditor.source') }}</span><Select :model-value="source.kind" :aria-label="t('sourceEditor.bindingSourceKind')" :options="kinds.filter(kind => !part || !['credential', 'concat'].includes(kind.id)).map(kind => ({label: kind.label, value: kind.id}))" @change="value => switchKind(value as Source['kind'])" /></div>
+      <label v-if="source.kind === 'public'">{{ t('sourceEditor.publicField') }}<Input v-model.trim="source.ref" :input-attrs="{ list: fieldList, 'aria-label': t('sourceEditor.bindingSourceField'), required: true }" placeholder="query.id" /></label>
+      <JSONValue v-if="source.kind === 'fixed'" v-model="source.value" :label="t('sourceEditor.fixedValueJson')" :fallback="null" />
+      <div v-if="source.kind === 'context'" style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('sourceEditor.contextValue') }}</span><Select v-model="source.ref" :aria-label="t('sourceEditor.contextValue')" :placeholder="t('sourceEditor.selectAContextValue')" :options="context" /></div>
+      <p v-if="source.kind === 'credential'" class="muted">{{ t('sourceEditor.bindTheUpstreamIdentityToAnAllowedUpstream') }}</p>
+      <ConversionEditor v-if="source.kind !== 'credential'" v-model="source.conversion" :label="t('sourceEditor.sourceConversion')" />
     </div>
     <div v-if="source.kind === 'concat' && source.parts" class="source-editor">
       <fieldset v-for="(item, index) in source.parts" :key="index">
-        <legend>Part {{ index + 1 }}</legend>
+        <legend>{{ t('sourceEditor.part') }} {{ index + 1 }}</legend>
         <SourceEditor :source="item" :field-list="fieldList" part />
-        <Button type="text" status="danger" @click="source.parts.splice(index, 1)">Remove part</Button>
+        <Button type="text" status="danger" @click="source.parts.splice(index, 1)">{{ t('sourceEditor.removePart') }}</Button>
       </fieldset>
-      <Button size="small" @click="source.parts.push({ kind: 'fixed', value: '' })">Add part</Button>
+      <Button size="small" @click="source.parts.push({ kind: 'fixed', value: '' })">{{ t('sourceEditor.addPart') }}</Button>
     </div>
   </div>
 </template>

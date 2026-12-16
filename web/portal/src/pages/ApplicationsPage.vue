@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import LanguageSelect from '../../../shared/src/LanguageSelect.vue'
+import { t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Alert, Button, Descriptions, DescriptionsItem, Drawer, Form, FormItem, Input, TabPane, Tabs, Tag, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -28,7 +30,7 @@ const credentialApp = ref<Application>()
 const activeTab = ref('details')
 const initialDraft = ref('')
 const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== initialDraft.value)
-function canLeave() { return !dirty.value || window.confirm('Discard unsaved application changes?') }
+function canLeave() { return !dirty.value || window.confirm(t('applications.discardUnsavedApplicationChanges')) }
 defineExpose({ canLeave })
 function closeApplication() { if (!credentialApp.value && canLeave()) draft.value = undefined }
 function beforeUnload(event: BeforeUnloadEvent) {
@@ -57,7 +59,7 @@ function save() {
   if (!values) return
   if (!values.name.trim()) {
     activeTab.value = 'details'
-    actionError.value = 'Enter an application name.'
+    actionError.value = t('applications.enterAnApplicationName')
     return
   }
   return run(async () => {
@@ -70,7 +72,7 @@ function save() {
     await portal.send('applications' + (values.id ? '/' + values.id : ''), values.id ? 'PUT' : 'POST', data)
     draft.value = undefined
     void refresh()
-  }, 'Changes saved')
+  }, t('enableDialog.changesSaved'))
 }
 </script>
 
@@ -83,18 +85,18 @@ function save() {
     :reload="refresh"
   >
     <template #actions>
-      <Button type="primary" @click="openApplication()">Create application</Button>
+      <Button type="primary" @click="openApplication()">{{ t('applications.createApplication') }}</Button>
     </template>
     <section class="panel">
-      <Alert v-if="!data.apis.length" type="info">No APIs are currently available. Contact your platform administrator to grant access.</Alert>
+      <Alert v-if="!data.apis.length" type="info">{{ t('applications.noApisAreCurrentlyAvailableContactYourPlatform') }}</Alert>
       <EmptyState
         v-if="!data.applications.length"
-        title="No applications yet"
-        detail="Create an application to issue credentials, choose available APIs, and configure an IP allowlist."
-        ><Button type="primary" @click="openApplication()">Create application</Button></EmptyState
+        :title="t('developerDetails.noApplicationsYet')"
+        :detail="t('applications.createAnApplicationToIssueCredentialsChooseAvailable')"
+        ><Button type="primary" @click="openApplication()">{{ t('applications.createApplication') }}</Button></EmptyState
       >
       <div v-else class="table-wrap">
-        <DataTable :rows="data.applications" :columns="['Application', 'Status', 'Selected APIs', 'IP allowlist', 'Created', 'Actions']">
+        <DataTable :rows="data.applications" :columns="[t('common.application'), t('common.status'), t('developerDetails.selectedApis'), t('applications.ipAllowlist'), t('common.created'), t('common.actions')]">
           <template #default="{ row, column }">
             <template v-if="column === 0"
               ><strong>{{ row.name }}</strong
@@ -103,17 +105,17 @@ function save() {
               ><small v-if="row.description">{{ row.description }}</small></template
             >
             <template v-if="column === 1"
-              ><Tag :color="row.enabled ? 'green' : 'gray'">{{ row.enabled ? 'Enabled' : 'Disabled' }}</Tag></template
+              ><Tag :color="row.enabled ? 'green' : 'gray'">{{ row.enabled ? t('common.enabled') : t('common.disabled') }}</Tag></template
             >
             <template v-if="column === 2">{{ row.api_ids.map((id) => apiNames.get(id)).filter(Boolean).join(', ') || '—' }}</template>
             <template v-if="column === 3">{{
-              row.ip_allowlist?.length ? row.ip_allowlist.join(', ') : 'Unrestricted'
+              row.ip_allowlist?.length ? row.ip_allowlist.join(', ') : t('common.unrestricted')
             }}</template>
             <template v-if="column === 4">{{ timestamp(row.created_at) }}</template>
             <template v-if="column === 5"
               ><div class="table-actions">
-                <Button type="text" @click="showCredentials(row)">Application credentials</Button
-                ><Button type="text" @click="openApplication(row)">Edit</Button>
+                <Button type="text" @click="showCredentials(row)">{{ t('credentialsDialog.applicationCredentials') }}</Button
+                ><Button type="text" @click="openApplication(row)">{{ t('apIs.edit') }}</Button>
               </div></template
             >
           </template>
@@ -124,7 +126,7 @@ function save() {
     <template #dialogs>
       <Drawer
         :visible="!!draft"
-        :title="draft?.id ? 'Edit application' : 'Create application'"
+        :title="draft?.id ? t('applications.editApplication') : t('applications.createApplication')"
         :width="'min(640px, 100vw)'"
         :footer="false"
         :mask-closable="false"
@@ -133,38 +135,38 @@ function save() {
         unmount-on-close
         @cancel="closeApplication"
       >
-        <section v-if="draft" role="dialog" aria-modal="true" :aria-label="draft.id ? 'Edit application' : 'Create application'">
+        <section v-if="draft" role="dialog" aria-modal="true" :aria-label="draft.id ? t('applications.editApplication') : t('applications.createApplication')">
         <Form :model="draft" layout="vertical" @submit="save">
           <Tabs v-model:active-key="activeTab" lazy-load>
-            <TabPane key="details" title="Details">
+            <TabPane key="details" :title="t('applications.details')">
               <Descriptions v-if="editingApplication" :column="1" size="small" class="application-summary">
-                <DescriptionsItem label="Application ID"><code>{{ editingApplication.id }}</code></DescriptionsItem>
-                <DescriptionsItem label="Status"><Tag :color="editingApplication.enabled ? 'green' : 'gray'">{{ editingApplication.enabled ? 'Enabled' : 'Disabled' }}</Tag></DescriptionsItem>
-                <DescriptionsItem label="Created">{{ timestamp(editingApplication.created_at) }}</DescriptionsItem>
+                <DescriptionsItem :label="t('applications.applicationId')"><code>{{ editingApplication.id }}</code></DescriptionsItem>
+                <DescriptionsItem :label="t('common.status')"><Tag :color="editingApplication.enabled ? 'green' : 'gray'">{{ editingApplication.enabled ? t('common.enabled') : t('common.disabled') }}</Tag></DescriptionsItem>
+                <DescriptionsItem :label="t('common.created')">{{ timestamp(editingApplication.created_at) }}</DescriptionsItem>
               </Descriptions>
-              <FormItem label="Application name" required>
-                <Input v-model="draft.name" :max-length="120" :input-attrs="{ 'aria-label': 'Application name', required: activeTab === 'details' }" />
+              <FormItem :label="t('applications.applicationName')" required>
+                <Input v-model="draft.name" :placeholder="t('applications.nameExample')" :max-length="120" :input-attrs="{ 'aria-label': t('applications.applicationName'), required: activeTab === 'details' }" />
               </FormItem>
-              <FormItem label="Application description">
-                <Textarea v-model="draft.description" :auto-size="{ minRows: 3 }" :max-length="2000" :textarea-attrs="{ 'aria-label': 'Application description' }" />
-              </FormItem>
-            </TabPane>
-            <TabPane key="scope" title="API scope">
-              <p class="application-help">Select the APIs this application can call. Its scope is limited to APIs available to your account.</p>
-              <APISelection v-model="draft.api_ids" :apis="data.apis" legend="Application API scope" empty="Your developer account has no available APIs." />
-            </TabPane>
-            <TabPane key="security" title="Security">
-              <FormItem label="IP allowlist" help="Leave blank to allow requests from any source IP address.">
-                <Textarea v-model="draft.ip" :auto-size="{ minRows: 4 }" placeholder="One CIDR range per line" :textarea-attrs="{ 'aria-label': 'IP allowlist' }" />
+              <FormItem :label="t('applications.applicationDescription')">
+                <Textarea v-model="draft.description" :placeholder="t('applications.descriptionExample')" :auto-size="{ minRows: 3 }" :max-length="2000" :textarea-attrs="{ 'aria-label': t('applications.applicationDescription') }" />
               </FormItem>
             </TabPane>
-            <TabPane v-if="draft.id" key="credentials" title="Credentials">
-              <p class="application-help">Create and revoke application credentials. Revoking a credential invalidates its access tokens.</p>
-              <Button :disabled="!editingApplication || saving" @click="editingApplication && showCredentials(editingApplication)">Application credentials</Button>
+            <TabPane key="scope" :title="t('applications.apiScope')">
+              <p class="application-help">{{ t('applications.selectTheApisThisApplicationCanCallIts') }}</p>
+              <APISelection v-model="draft.api_ids" :apis="data.apis" :legend="t('applications.applicationApiScope')" :empty="t('applications.yourDeveloperAccountHasNoAvailableApis')" />
+            </TabPane>
+            <TabPane key="security" :title="t('applications.security')">
+              <FormItem :label="t('applications.ipAllowlist')" :help="t('applications.leaveBlankToAllowRequestsFromAnySource')">
+                <Textarea v-model="draft.ip" :auto-size="{ minRows: 4 }" :placeholder="t('applications.oneCidrRangePerLine')" :textarea-attrs="{ 'aria-label': t('applications.ipAllowlist') }" />
+              </FormItem>
+            </TabPane>
+            <TabPane v-if="draft.id" key="credentials" :title="t('managementClients.credentials')">
+              <p class="application-help">{{ t('applications.createAndRevokeApplicationCredentialsRevokingACredential') }}</p>
+              <Button :disabled="!editingApplication || saving" @click="editingApplication && showCredentials(editingApplication)">{{ t('credentialsDialog.applicationCredentials') }}</Button>
             </TabPane>
           </Tabs>
           <Alert v-if="actionError" type="error" role="alert">{{ actionError }}</Alert>
-          <div class="application-actions"><Button :disabled="saving" @click="closeApplication">Cancel</Button><Button type="primary" html-type="submit" :loading="saving">Save application</Button></div>
+          <div class="application-actions"><LanguageSelect v-if="!saving" class="form-language-select" /><Button :disabled="saving" @click="closeApplication">{{ t('common.cancel') }}</Button><Button type="primary" html-type="submit" :loading="saving">{{ t('managementClients.saveApplication') }}</Button></div>
         </Form>
         </section>
       </Drawer>

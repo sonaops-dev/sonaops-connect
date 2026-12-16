@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../shared/src/locale'
 import { Input, Textarea, Collapse, CollapseItem } from '@arco-design/web-vue'
 import OptionalNumber from '../../shared/src/OptionalNumber.vue'
 import type { UpstreamInput } from './consoleAPI'
@@ -9,35 +10,35 @@ const networks = defineModel<string>('networks', { required: true })
 
 <template>
   <div class="form-grid">
-    <label class="full">Upstream name<Input v-model.trim="draft.name" :input-attrs="{ required: true }" :max-length="120" /></label>
-    <label class="full">Upstream identifier
+    <label class="full">{{ t('upstreamForm.upstreamName') }}<Input v-model.trim="draft.name" :placeholder="t('upstreamForm.nameExample')" :input-attrs="{ required: true }" :max-length="120" /></label>
+    <label class="full">{{ t('upstreamForm.upstreamIdentifier') }}
       <Input v-model.trim="draft.identifier" :readonly="editing" :max-length="63" :input-attrs="{ pattern: '[a-z](?:[a-z0-9]|-)*' }" placeholder="orders-service" />
-      <small>Use the same identifier in each deployment to transfer API bundles. It also identifies the JWT audience.</small>
+      <small>{{ t('upstreamForm.useTheSameIdentifierInEachDeploymentTo') }}</small>
     </label>
     <div class="full">
       <label>
-        Service address
-        <Input v-model.trim="draft.address" :input-attrs="{ type: 'url', required: true, maxlength: 2048, 'aria-label': 'Service address', 'aria-describedby': 'upstream-address-help' }" placeholder="https://service.example.com" />
+        {{ t('upstreamForm.serviceAddress') }}
+        <Input v-model.trim="draft.address" :input-attrs="{ type: 'url', required: true, maxlength: 2048, 'aria-label': t('upstreamForm.serviceAddress'), 'aria-describedby': 'upstream-address-help' }" placeholder="https://service.example.com" />
       </label>
-      <small id="upstream-address-help" class="muted">Use HTTP or HTTPS with an optional port. Set API paths when defining routes.</small>
+      <small id="upstream-address-help" class="muted">{{ t('upstreamForm.useHttpOrHttpsWithAnOptionalPort') }}</small>
     </div>
-    <label class="full">Description <span class="muted">(optional)</span><Textarea v-model.trim="draft.description" :max-length="4000" :textarea-attrs="{ 'aria-label': 'Description' }" :auto-size="{ minRows: 2 }" /></label>
+    <label class="full">{{ t('upstreamForm.optionalDescription') }}<Textarea v-model.trim="draft.description" :placeholder="t('upstreamForm.descriptionExample')" :max-length="4000" :textarea-attrs="{ 'aria-label': t('common.description') }" :auto-size="{ minRows: 2 }" /></label>
   </div>
-  <Collapse class="advanced-settings"><CollapseItem header="Advanced settings" key="advanced">
+  <Collapse class="advanced-settings"><CollapseItem :header="t('routeForm.advancedSettings')" key="advanced">
     <div class="form-grid">
       <label class="full">
-        Allowed CIDRs
-        <Textarea v-model="networks" :textarea-attrs="{ 'aria-label': 'Allowed CIDRs' }" :auto-size="{ minRows: 2 }" placeholder="10.40.20.0/24" />
-        <small>Leave blank to allow any eligible network. To narrow access, enter up to 32 CIDRs.</small>
+        {{ t('upstreamChanges.allowedCidrs') }}
+        <Textarea v-model="networks" :textarea-attrs="{ 'aria-label': t('upstreamChanges.allowedCidrs') }" :auto-size="{ minRows: 2 }" placeholder="10.40.20.0/24" />
+        <small>{{ t('upstreamForm.leaveBlankToAllowAnyEligibleNetworkTo') }}</small>
       </label>
-      <label>Request timeout (ms)<OptionalNumber v-model="draft.timeout_ms" :min="100" :max="10000" /></label>
+      <label>{{ t('routeForm.requestTimeoutMs') }}<OptionalNumber v-model="draft.timeout_ms" :min="100" :max="10000" /></label>
       <label>
-        Health check path
-        <Input v-model.trim="draft.health_path" :input-attrs="{ 'aria-label': 'Health check path' }" placeholder="/" />
-        <small>Leave blank to test the service address.</small>
+        {{ t('upstreamChanges.healthCheckPath') }}
+        <Input v-model.trim="draft.health_path" :input-attrs="{ 'aria-label': t('upstreamChanges.healthCheckPath') }" placeholder="/" />
+        <small>{{ t('upstreamForm.leaveBlankToTestTheServiceAddress') }}</small>
       </label>
-      <label>Circuit breaker failures<OptionalNumber v-model="draft.breaker_failures" :min="1" :max="100" /></label>
-      <label>Circuit breaker cooldown (ms)<OptionalNumber v-model="draft.breaker_cooldown_ms" :min="1000" :max="300000" /></label>
+      <label>{{ t('upstreamForm.circuitBreakerFailures') }}<OptionalNumber v-model="draft.breaker_failures" :min="1" :max="100" /></label>
+      <label>{{ t('upstreamForm.circuitBreakerCooldownMs') }}<OptionalNumber v-model="draft.breaker_cooldown_ms" :min="1000" :max="300000" /></label>
     </div>
   </CollapseItem></Collapse>
 </template>

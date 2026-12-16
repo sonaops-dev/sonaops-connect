@@ -22,7 +22,7 @@ export function usePageData<T>(load: () => Promise<T>, initial: T) {
     } catch (err) {
       if (requestID === nextRequest) {
         error.value =
-          err instanceof APIError && err.status === 401 ? 'Session expired. Sign in again.' : message(err)
+          err instanceof APIError && err.status === 401 ? 'common.sessionExpired' : message(err)
       }
     } finally {
       if (requestID === nextRequest) busy.value = false

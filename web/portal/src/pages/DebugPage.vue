@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../../shared/src/locale'
 import { usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -14,7 +15,7 @@ const { data: apis, busy, error, refresh } = usePageData(() => portal.list<Publi
   <PageView :title="props.heading.title" :description="props.heading.description" :busy="busy" :error="error" :reload="refresh">
     <DebugPanel v-if="apis.length" :catalog="apis" :selected="props.selected" />
     <section v-else class="panel">
-      <EmptyState title="No available APIs" detail="Contact your platform administrator to grant access before debugging." />
+      <EmptyState :title="t('catalog.noAvailableApis')" :detail="t('debug.contactYourPlatformAdministratorToGrantAccessBefore')" />
     </section>
   </PageView>
 </template>
