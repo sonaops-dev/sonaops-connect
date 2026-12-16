@@ -29,6 +29,9 @@ func (s *service) updateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
+	if c.ID == console && email == "" && in.NewPassword != "" {
+		email = session.Email
+	}
 	if c.ID == console {
 		if !validEmail(email) {
 			platform.Problem(w, 400, "Enter a valid email address")

@@ -79,12 +79,14 @@ services:
       <<: *app-env
       DB_USER: sona_auth
       JWT_KEY_FILE: /run/sonaops-keys/signing.json
+      ADMIN_PASSWORD_FILE: /run/secrets/admin_password
       IDENTITY_CONTROL_TOKEN_FILE: /run/secrets/identity_control_token
       IDENTITY_CONTROL_CIDR: ${IDENTITY_SUBNET:?Run scripts/compose.sh}
     secrets:
       - {source: db_auth, target: db_connection}
       - {source: redis_password, target: redis_connection}
       - identity_control_token
+      - admin_password
     volumes:
       - ${CONFIG_DIR:?Run scripts/compose.sh}/auth:/run/sonaops-keys:ro
     depends_on:
@@ -200,3 +202,4 @@ secrets:
   upstream_master_key: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/upstream_master_key"}
   upstream_control_token: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/upstream_control_token"}
   identity_control_token: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/identity_control_token"}
+  admin_password: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/admin_password"}

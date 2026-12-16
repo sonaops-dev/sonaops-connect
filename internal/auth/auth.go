@@ -30,11 +30,12 @@ type client struct {
 }
 
 type account struct {
-	ID                string
-	Email             string
-	Role              string
-	DeveloperID       string
-	CredentialVersion int64
+	ID                       string
+	Email                    string
+	Role                     string
+	DeveloperID              string
+	CredentialVersion        int64
+	TemporaryPasswordExpired bool
 }
 
 type service struct {
@@ -74,7 +75,7 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 		os.Exit(1)
 	}
 	initialize, cancel := context.WithTimeout(ctx, 15*time.Second)
-	err = initializeAdmin(initialize, s.DB, s.console.Origin, os.Stdout)
+	err = initializeAdmin(initialize, s.DB, os.Getenv("ADMIN_PASSWORD_FILE"))
 	cancel()
 	if err != nil {
 		slog.Error("admin initialization failed", "error", err)
@@ -161,8 +162,7 @@ func (s *service) browserClient(r *http.Request) (client, bool) {
 }
 
 func (s *service) consumeLimit(w http.ResponseWriter, r *http.Request, category, key string, count int, window time.Duration) bool {
-	hash := hex.EncodeToString(platform.Digest(key))
-	allowed, err := platform.Allow(r.Context(), s.Redis, "sonaops:auth:"+category+":"+hash, count, window)
+	allowed, err := s.allow(r.Context(), category, key, count, window)
 	if err != nil {
 		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return false
@@ -172,6 +172,11 @@ func (s *service) consumeLimit(w http.ResponseWriter, r *http.Request, category,
 		platform.Problem(w, 429, "Too many requests. Try again later.")
 	}
 	return allowed
+}
+
+func (s *service) allow(ctx context.Context, category, key string, count int, window time.Duration) (bool, error) {
+	hash := hex.EncodeToString(platform.Digest(key))
+	return platform.Allow(ctx, s.Redis, "sonaops:auth:"+category+":"+hash, count, window)
 }
 
 func validEmail(email string) bool {

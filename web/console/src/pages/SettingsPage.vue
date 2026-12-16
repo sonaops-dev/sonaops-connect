@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { Alert, Button, Card, Form, FormItem, Input, InputPassword, Menu, MenuItem, Tag } from '@arco-design/web-vue'
-import { message, request } from '../../../shared/src/api'
+import { Alert, Button, Card, Form, FormItem, Input, Menu, MenuItem, Tag } from '@arco-design/web-vue'
+import AccountSecurity from '../../../shared/src/AccountSecurity.vue'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
@@ -76,36 +76,6 @@ function reload() {
   return Promise.all([refresh(), gateway.refresh()])
 }
 
-const email = ref(props.accountEmail)
-const currentPassword = ref('')
-const newPassword = ref('')
-const confirmPassword = ref('')
-const savingAccount = ref(false)
-const accountError = ref('')
-
-async function saveAccount() {
-  accountError.value = ''
-  if (newPassword.value !== confirmPassword.value) {
-    accountError.value = 'New passwords do not match'
-    return
-  }
-  if (newPassword.value && ([...newPassword.value].length < 15 || new TextEncoder().encode(newPassword.value).length > 1024)) {
-    accountError.value = 'Use at least 15 characters and at most 1024 UTF-8 bytes.'
-    return
-  }
-  savingAccount.value = true
-  try {
-    await request('/auth/account', 'PATCH', {
-      email: email.value,
-      current_password: currentPassword.value,
-      new_password: newPassword.value,
-    })
-    location.assign('/auth/login')
-  } catch (error) {
-    accountError.value = message(error)
-    savingAccount.value = false
-  }
-}
 </script>
 
 <template>
@@ -163,24 +133,7 @@ async function saveAccount() {
       </template>
     </Card>
     <Card id="settings-account" title="Administrator account" class="account-panel">
-      <p class="section-description">Sign in again after changing your email or password.</p>
-      <Form :model="{ email, currentPassword, newPassword, confirmPassword }" layout="vertical" class="settings-form"
-        @submit="({ errors }) => { if (!errors) saveAccount() }">
-        <FormItem field="email" label="Sign-in email" required :rules="[{ required: true, type: 'email', message: 'Enter a valid email address' }]">
-          <Input v-model="email" :input-attrs="{ type: 'email', 'aria-label': 'Sign-in email', autocomplete: 'username' }" :max-length="254" required />
-        </FormItem>
-        <FormItem field="currentPassword" label="Current password" required :rules="[{ required: true, message: 'Enter your current password' }]">
-          <InputPassword v-model="currentPassword" :input-attrs="{ 'aria-label': 'Current password', autocomplete: 'current-password' }" required />
-        </FormItem>
-        <FormItem field="newPassword" label="New password (optional)">
-          <InputPassword v-model="newPassword" :input-attrs="{ 'aria-label': 'New password (optional)', autocomplete: 'new-password' }" />
-        </FormItem>
-        <FormItem v-if="newPassword" field="confirmPassword" label="Confirm new password" required :rules="[{ required: true, message: 'Confirm your new password' }]">
-          <InputPassword v-model="confirmPassword" :input-attrs="{ 'aria-label': 'Confirm new password', autocomplete: 'new-password' }" required />
-        </FormItem>
-        <Alert v-if="accountError" type="error" role="alert" class="account-error">{{ accountError }}</Alert>
-        <Button type="primary" html-type="submit" :loading="savingAccount">Save account</Button>
-      </Form>
+      <AccountSecurity :email="accountEmail" can-edit-email />
     </Card>
       </div>
     </div>
@@ -198,10 +151,6 @@ async function saveAccount() {
 }
 .settings-layout { display: grid; gap: 16px; }
 .section-description { color: var(--color-text-3); margin: 0 0 16px; }
-.account-error { margin-bottom: 16px; }
-.settings-form {
-  max-width: 480px;
-}
 .account-panel {
   margin-top: 16px;
 }

@@ -838,18 +838,6 @@ legend { color: var(--color-text-2); }
 fieldset, .advanced-settings { border-color: var(--line); border-radius: 4px; }
 .primary-link { background: rgb(var(--primary-6)); color: #fff; border-radius: 2px; }
 .primary-link:hover { background: rgb(var(--primary-5)); }
-.gate { min-height: 100vh; display: flex; flex-direction: column; background: var(--app-background); }
-.gate-header { height: 60px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 32px; background: var(--color-bg-2); border-bottom: 1px solid var(--line); }
-.gate-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.gate-brand svg { color: rgb(var(--primary-6)); font-size: 24px; }
-.gate-brand strong { font-size: 16px; }
-.gate-brand span { color: var(--color-text-3); font-size: 13px; border-left: 1px solid var(--line); padding-left: 10px; }
-.gate-main { flex: 1; width: min(1080px, calc(100% - 48px)); margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 64px; align-items: center; padding: 48px 0; }
-.gate-copy { display: grid; gap: 18px; justify-items: start; }
-.gate-copy h1 { font-size: clamp(28px, 4vw, 42px); line-height: 1.2; font-weight: 600; }
-.gate-copy p { color: var(--color-text-2); line-height: 1.7; max-width: 520px; }
-.gate-copy .gate-eyebrow { color: rgb(var(--primary-6)); font-weight: 600; }
-.gate-footer { padding: 20px 32px; color: var(--color-text-3); }
 @media (max-width: 700px) {
   .workspace, .workspace-collapsed { grid-template-columns: 1fr; }
   .sidebar.sidebar-open { width: min(260px, 85vw); background: var(--color-bg-2); }
@@ -858,9 +846,6 @@ fieldset, .advanced-settings { border-color: var(--line); border-radius: 4px; }
   .mobile-toggle { display: inline-flex; }
   .account-button span { display: none; }
   .content { padding: 16px; }
-  .gate-main { grid-template-columns: 1fr; gap: 28px; }
-  .gate-header { padding: 0 16px; }
-  .gate-brand span { display: none; }
 }
 
 .sidebar .arco-menu-item a { color: inherit; display: inline-block; min-width: 0; }

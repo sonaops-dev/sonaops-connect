@@ -5,9 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"html/template"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -29,10 +29,13 @@ func cookieValue(r *http.Request, name string) string {
 
 func (c client) redirect() string { return c.Origin + "/auth/return" }
 
+var workspacePage = regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}$`)
+
 type browserFlow struct {
 	State    string
 	Verifier string
 	Nonce    string
+	Page     string
 }
 
 func (s *service) start(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +48,10 @@ func (s *service) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	flowID := platform.Secret()
-	flow := browserFlow{platform.Secret(), platform.Secret(), platform.Secret()}
+	flow := browserFlow{State: platform.Secret(), Verifier: platform.Secret(), Nonce: platform.Secret()}
+	if page := r.URL.Query().Get("page"); workspacePage.MatchString(page) {
+		flow.Page = page
+	}
 	b, _ := json.Marshal(flow)
 	if err := s.Redis.Set(r.Context(), "sonaops:flow:"+flowID, b, 10*time.Minute).Err(); err != nil {
 		platform.Problem(w, 503, "Authentication service temporarily unavailable")
@@ -55,147 +61,193 @@ func (s *service) start(w http.ResponseWriter, r *http.Request) {
 	query := url.Values{
 		"client_id": {c.ID}, "response_type": {"code"}, "redirect_uri": {c.redirect()},
 		"scope": {"openid email"}, "nonce": {flow.Nonce}, "state": {flow.State},
+		"workspace_page":        {flow.Page},
 		"code_challenge_method": {"S256"},
 		"code_challenge":        {base64.RawURLEncoding.EncodeToString(platform.Digest(flow.Verifier))},
 	}
+	if r.URL.Query().Get("updated") == "1" {
+		query.Set("account_updated", "1")
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, s.issuer+"/oauth/authorize?"+query.Encode(), 303)
 }
 
-var loginForm = template.Must(template.New("login").Parse(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in | Sonaops Connect</title><style>
-:root{color-scheme:light dark;--page:#f2f3f5;--surface:#fff;--text:#1d2129;--secondary:#4e5969;--border:#e5e6eb;--field:#f2f3f5;--blue:#165dff;--blue-hover:#4080ff;--error-bg:#ffece8;--error-text:#cb2634}
-@media(prefers-color-scheme:dark){:root{--page:#17171a;--surface:#232324;--text:#f6f6f6;--secondary:#c5c5c5;--border:#484849;--field:#313132;--blue:#3c7eff;--blue-hover:#659dff;--error-bg:#4d1d20;--error-text:#ffb3ad}}
-*{box-sizing:border-box}
-body{background:var(--page);color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;min-height:100vh;margin:0;display:flex;flex-direction:column}
-.site-header{height:60px;display:flex;align-items:center;padding:0 32px;background:var(--surface);border-bottom:1px solid var(--border)}
-.brand{display:flex;align-items:center;gap:10px;color:var(--text);font-size:16px;font-weight:600;letter-spacing:-.02em}
-.brand-icon{width:24px;height:24px;color:var(--blue);flex:none}
-.page{flex:1;display:flex;justify-content:center;align-items:center;padding:40px 20px}
-main{width:100%;max-width:440px;background:var(--surface);padding:32px;border:1px solid var(--border);border-radius:4px;box-shadow:0 4px 16px rgba(29,33,41,.04)}
-h1{font-size:24px;line-height:1.3;font-weight:600;margin:0 0 8px}
-.intro{color:var(--secondary);margin:0 0 24px}
-label{display:block;font-weight:500;margin:0 0 18px}
-input:not([type=hidden]){font:inherit;color:var(--text);width:100%;height:40px;display:block;margin-top:6px;padding:0 12px;background:var(--field);border:1px solid transparent;border-radius:2px;outline:none}
-input:not([type=hidden]):hover{border-color:var(--border)}
-input:not([type=hidden]):focus-visible{border-color:var(--blue);box-shadow:0 0 0 2px rgba(22,93,255,.22)}
-button{font:inherit;font-weight:500;color:#fff;width:100%;height:40px;border:0;border-radius:2px;background:var(--blue);cursor:pointer}
-button:hover{background:var(--blue-hover)}
-button:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
-.error{background:var(--error-bg);color:var(--error-text);padding:10px 12px;border-radius:2px;margin:0 0 18px}
-@media(max-width:480px){.site-header{padding:0 20px}.page{align-items:flex-start;padding:24px 16px}main{padding:24px}}
-</style></head><body><header class="site-header"><div class="brand"><svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 3 7l9 5 9-5-9-5Z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></svg><span>Sonaops Connect</span></div></header><div class="page"><main><h1>{{if .Email}}Change initial password{{else}}Sign in{{end}}</h1><p class="intro">{{if .Email}}Set a new password to continue.{{else}}Sign in to your Sonaops account.{{end}}</p>{{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}
-<form method="post" action="/oauth/authorize"><input type="hidden" name="flow" value="{{.Flow}}">
-{{if .Email}}
-<input type="hidden" name="email" value="{{.Email}}">
-<label>Initial password<input type="password" name="password" autocomplete="current-password" required></label>
-<label>New password (at least 15 characters)<input type="password" name="new_password" autocomplete="new-password" required></label>
-<label>Confirm new password<input type="password" name="confirm_password" autocomplete="new-password" required></label>
-<button>Change password and sign in</button>
-{{else}}
-<label>Email<input type="email" name="email" autocomplete="username" required></label>
-<label>Password<input type="password" name="password" autocomplete="current-password" required></label>
-<button>Sign in</button>
-{{end}}</form></main></div></body></html>`))
+type authorizationFlow struct {
+	Query    string
+	Deadline time.Time
+	Setup    *account
+}
 
-func showLogin(w http.ResponseWriter, status int, flow, callbackOrigin, message, changePasswordEmail string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "same-origin")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' "+callbackOrigin+"; frame-ancestors 'none'")
-	w.WriteHeader(status)
-	_ = loginForm.Execute(w, map[string]string{"Flow": flow, "Message": message, "Email": changePasswordEmail})
+const signInExpired = "Your sign-in session expired. Sign in again."
+
+func (s *service) saveAuthorization(w http.ResponseWriter, r *http.Request, flow authorizationFlow, ttl time.Duration) (string, bool) {
+	id := platform.Secret()
+	data, _ := json.Marshal(flow)
+	if err := s.Redis.Set(r.Context(), "sonaops:login:"+id, data, ttl).Err(); err != nil {
+		return "", false
+	}
+	cookie(w, "sonaops_login", id, s.issuer, int(ttl.Seconds()))
+	return id, true
 }
 
 func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		query := r.URL.Query()
-		c, ok := s.clientByID(query.Get("client_id"))
-		challenge, err := base64.RawURLEncoding.DecodeString(query.Get("code_challenge"))
-		if !ok || query.Get("redirect_uri") != c.redirect() || query.Get("response_type") != "code" ||
-			query.Get("code_challenge_method") != "S256" || err != nil || len(challenge) != 32 ||
-			!strings.Contains(" "+query.Get("scope")+" ", " openid ") ||
-			len(query.Get("nonce")) < 16 || len(query.Get("nonce")) > 128 ||
-			len(query.Get("state")) < 16 || len(query.Get("state")) > 128 || len(r.URL.RawQuery) > 2048 {
-			platform.Problem(w, 400, "Invalid authorization request")
-			return
-		}
-		if !s.consumeLimit(w, r, "authorize", platform.RemoteIP(r), 60, time.Minute) {
-			return
-		}
-		id := platform.Secret()
-		if err := s.Redis.Set(r.Context(), "sonaops:login:"+id, query.Encode(), 10*time.Minute).Err(); err != nil {
-			platform.Problem(w, 503, "Authentication service temporarily unavailable")
-			return
-		}
-		cookie(w, "sonaops_login", id, s.issuer, 600)
-		showLogin(w, 200, id, c.Origin, "", "")
+		s.beginAuthorization(w, r)
 		return
 	}
 	if !platform.SameOrigin(r, s.issuer) || !readForm(w, r) {
-		platform.Problem(w, 403, "Invalid request origin")
+		platform.Problem(w, 403, "Invalid sign-in request")
 		return
+	}
+	c, ok := s.clientByID(r.PostForm.Get("client"))
+	if !ok {
+		platform.Problem(w, 400, "Invalid sign-in request")
+		return
+	}
+	page := loginPage{Client: c, ReturnPage: r.PostForm.Get("page")}
+	expired := func() {
+		page.Flow = ""
+		page.Message = signInExpired
+		s.showLogin(w, 400, page)
 	}
 	id := r.PostForm.Get("flow")
 	if len(id) != 43 || subtle.ConstantTimeCompare([]byte(id), []byte(cookieValue(r, platform.BrowserCookieName(s.issuer, "sonaops_login")))) != 1 {
-		platform.Problem(w, 400, "Sign-in session expired")
+		expired()
 		return
 	}
-	email := strings.ToLower(strings.TrimSpace(r.PostForm.Get("email")))
-	if !s.consumeLimit(w, r, "login_ip", platform.RemoteIP(r), 30, time.Minute) ||
-		!s.consumeLimit(w, r, "login_account", email, 10, time.Minute) {
+	ctx := r.Context()
+	key := "sonaops:login:" + id
+	raw, err := s.Redis.Get(ctx, key).Bytes()
+	var flow authorizationFlow
+	if err != nil || json.Unmarshal(raw, &flow) != nil {
+		expired()
 		return
 	}
-	raw, err := s.Redis.Get(r.Context(), "sonaops:login:"+id).Result()
-	if err != nil {
-		platform.Problem(w, 400, "Sign-in session expired")
+	query, _ := url.ParseQuery(flow.Query)
+	if c.ID != query.Get("client_id") {
+		platform.Problem(w, 400, "Invalid sign-in request")
 		return
 	}
-	query, _ := url.ParseQuery(raw)
-	c, _ := s.clientByID(query.Get("client_id"))
-	a, hash, mustChangePassword, err := s.accountByEmail(r, email, c.Role)
-	password := r.PostForm.Get("password")
-	if !checkPassword(hash, password) || err != nil {
-		showLogin(w, 401, id, c.Origin, "Incorrect email or password", "")
+	page.Flow = id
+	page.ReturnPage = query.Get("workspace_page")
+	page.Email = strings.ToLower(strings.TrimSpace(r.PostForm.Get("email")))
+	page.Setup = flow.Setup != nil
+	if page.Setup {
+		page.Email = flow.Setup.Email
+	}
+	if !s.allowSignIn(w, r, page) {
+		return
+	}
+	a, hash, mustChange, err := s.accountByEmail(r, page.Email, c.Role)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		page.Message = "Sign-in is temporarily unavailable. Try again."
+		s.showLogin(w, 503, page)
 		return
 	}
 	var newHash []byte
-	if mustChangePassword {
-		newPassword := r.PostForm.Get("new_password")
-		switch {
-		case !r.PostForm.Has("new_password"):
-			showLogin(w, 200, id, c.Origin, "", a.Email)
-			return
-		case newPassword == password:
-			showLogin(w, 400, id, c.Origin, "Use a password different from your initial password", a.Email)
-			return
-		case newPassword != r.PostForm.Get("confirm_password"):
-			showLogin(w, 400, id, c.Origin, "New passwords do not match", a.Email)
+	if page.Setup {
+		if err != nil || a.ID != flow.Setup.ID || a.CredentialVersion != flow.Setup.CredentialVersion || !mustChange {
+			expired()
 			return
 		}
-		newHash, err = passwordHash(newPassword)
+		if a.TemporaryPasswordExpired {
+			page.Flow = ""
+			page.Message = "Your temporary password expired. Contact your administrator for a new one."
+			s.showLogin(w, 401, page)
+			return
+		}
+		password := r.PostForm.Get("new_password")
+		validation := validatePassword(password)
+		if validation == nil && checkPassword(hash, password) {
+			validation = errors.New("Choose a password different from your temporary password.")
+		}
+		if validation != nil {
+			page.PasswordError = validation.Error()
+			s.showLogin(w, 400, page)
+			return
+		}
+		newHash, err = passwordHash(password)
 		if err != nil {
-			showLogin(w, 400, id, c.Origin, err.Error(), a.Email)
+			page.Message = "Sign-in is temporarily unavailable. Try again."
+			s.showLogin(w, 503, page)
+			return
+		}
+	} else {
+		if !checkPassword(hash, r.PostForm.Get("password")) || err != nil {
+			page.Message = "Incorrect email or password."
+			s.showLogin(w, 401, page)
+			return
+		}
+		if a.TemporaryPasswordExpired {
+			page.Message = "Your temporary password expired. Contact your administrator for a new one."
+			s.showLogin(w, 401, page)
 			return
 		}
 	}
-	if err = s.Redis.GetDel(r.Context(), "sonaops:login:"+id).Err(); err != nil {
-		platform.Problem(w, 400, "Sign-in session expired")
+	if err := s.Redis.GetDel(ctx, key).Err(); err != nil {
+		expired()
+		return
+	}
+	if mustChange && !page.Setup {
+		// Rotate the browser-bound flow once the temporary password has been verified.
+		ttl := min(5*time.Minute, time.Until(flow.Deadline))
+		if ttl < time.Second {
+			expired()
+			return
+		}
+		flow.Setup = &a
+		page.Flow, ok = s.saveAuthorization(w, r, flow, ttl)
+		page.Setup = true
+		if !ok {
+			page.Message = "Sign-in is temporarily unavailable. Try again."
+			s.showLogin(w, 503, page)
+			return
+		}
+		s.showLogin(w, 200, page)
 		return
 	}
 	code := platform.Secret()
 	if err := s.issueCode(r, a, c, code, query, newHash); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			platform.Problem(w, 401, "Account credentials changed. Sign in again.")
+			expired()
 			return
 		}
-		platform.Problem(w, 503, "Authentication service temporarily unavailable")
+		page.Flow = ""
+		page.Message = "Sign-in is temporarily unavailable. Try again."
+		s.showLogin(w, 503, page)
 		return
 	}
 	cookie(w, "sonaops_login", "", s.issuer, -1)
 	u, _ := url.Parse(c.redirect())
 	u.RawQuery = url.Values{"state": {query.Get("state")}, "code": {code}, "iss": {s.issuer}}.Encode()
+	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, u.String(), 303)
+}
+
+func (s *service) beginAuthorization(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	c, ok := s.clientByID(query.Get("client_id"))
+	challenge, err := base64.RawURLEncoding.DecodeString(query.Get("code_challenge"))
+	if !ok || query.Get("redirect_uri") != c.redirect() || query.Get("response_type") != "code" ||
+		query.Get("code_challenge_method") != "S256" || err != nil || len(challenge) != 32 ||
+		!strings.Contains(" "+query.Get("scope")+" ", " openid ") ||
+		len(query.Get("nonce")) < 16 || len(query.Get("nonce")) > 128 ||
+		len(query.Get("state")) < 16 || len(query.Get("state")) > 128 || len(r.URL.RawQuery) > 2048 {
+		platform.Problem(w, 400, "Invalid authorization request")
+		return
+	}
+	if !s.consumeLimit(w, r, "authorize", platform.RemoteIP(r), 60, time.Minute) {
+		return
+	}
+	const ttl = 10 * time.Minute
+	id, ok := s.saveAuthorization(w, r, authorizationFlow{Query: query.Encode(), Deadline: time.Now().Add(ttl)}, ttl)
+	page := loginPage{Client: c, Flow: id, ReturnPage: query.Get("workspace_page"), Updated: query.Get("account_updated") == "1"}
+	if !ok {
+		page.Message = "Sign-in is temporarily unavailable. Try again."
+		s.showLogin(w, 503, page)
+		return
+	}
+	s.showLogin(w, 200, page)
 }
 
 func (s *service) issueCode(r *http.Request, a account, c client, code string, query url.Values, newHash []byte) error {
@@ -241,11 +293,11 @@ func (s *service) accountByEmail(r *http.Request, email, role string) (account, 
 	var a account
 	var hash string
 	var mustChangePassword bool
-	err := s.DB.QueryRow(r.Context(), `SELECT a.id::text,a.email,a.role,coalesce(a.developer_id::text,''),a.password_hash,a.must_change_password,a.credential_version
+	err := s.DB.QueryRow(r.Context(), `SELECT a.id::text,a.email,a.role,coalesce(a.developer_id::text,''),a.password_hash,a.must_change_password,a.credential_version,
+COALESCE(a.temporary_password_expires_at <= now(), false)
 FROM auth.accounts a LEFT JOIN management.developers d ON d.id=a.developer_id
-WHERE a.email=$1 AND a.role=$2 AND a.enabled AND (a.role='admin' OR d.enabled)
-AND (NOT a.must_change_password OR a.temporary_password_expires_at > now())`, email, role).
-		Scan(&a.ID, &a.Email, &a.Role, &a.DeveloperID, &hash, &mustChangePassword, &a.CredentialVersion)
+WHERE a.email=$1 AND a.role=$2 AND a.enabled AND (a.role='admin' OR d.enabled)`, email, role).
+		Scan(&a.ID, &a.Email, &a.Role, &a.DeveloperID, &hash, &mustChangePassword, &a.CredentialVersion, &a.TemporaryPasswordExpired)
 	if err != nil {
 		return a, s.dummy, false, err
 	}
@@ -318,7 +370,11 @@ SELECT $1,id,$3,$4 FROM auth.accounts WHERE id=$2 AND enabled AND credential_ver
 		return
 	}
 	cookie(w, sessionName+"_"+c.ID, session, c.Origin, int(sessionDuration.Seconds()))
-	http.Redirect(w, r, c.Origin+"/", 303)
+	target := c.Origin + "/"
+	if workspacePage.MatchString(flow.Page) {
+		target += "#" + flow.Page
+	}
+	http.Redirect(w, r, target, 303)
 }
 
 func (s *service) logout(w http.ResponseWriter, r *http.Request) {

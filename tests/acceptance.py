@@ -18,6 +18,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Barrier
 from uuid import UUID
 
 from bundle_acceptance import check_bundle_source, check_bundle_target, check_bundles
@@ -111,26 +112,38 @@ class Browser:
     def post(self, origin, path, payload, status=200):
         return self.json(origin, path, method="POST", payload=payload, status=status)
 
-    def login_form(self, authorize_url, email, *, secret=None, new_password=None, status=303):
+    def sign_in_fields(self, authorize_url, email, secret):
         form = self.json(authorize_url).decode()
-        nonce = re.search(r'name="flow" value="([A-Za-z0-9_-]+)"', form)[1]
-        fields = {"flow": nonce, "email": email, "password": secret or password}
+        return dict(re.findall(r'name="(flow|client|page)" value="([^"]*)"', form),
+                    email=email, password=secret)
+
+    def setup_password_fields(self, fields, status=200):
+        page, headers = self.send(public, "/oauth/authorize", method="POST", form=fields, status=status)
+        assert "Location" not in headers
+        if status == 200:
+            assert "Create your password" in page.decode()
+            assert 'name="password"' not in page.decode()
+        return dict(re.findall(r'name="(flow|client|page)" value="([^"]*)"', page.decode()))
+
+    def login_form(self, authorize_url, email, *, secret=None, new_password=None, status=303):
+        fields = self.sign_in_fields(authorize_url, email, secret or password)
         if new_password is not None:
-            page, headers = self.send(public, "/oauth/authorize", method="POST", form=fields)
-            assert "Change initial password" in page.decode() and "Location" not in headers
+            fields = self.setup_password_fields(fields)
             callbacks = urllib.parse.parse_qs(urllib.parse.urlsplit(authorize_url).query)
             self.json(callbacks["redirect_uri"][0].removesuffix("/auth/return"), "/manage/session", status=401)
-            fields.update(new_password=new_password, confirm_password=new_password)
+            fields.update(new_password=new_password)
         _, headers = self.send(public, "/oauth/authorize", status=status, method="POST", form=fields)
         return headers.get("Location")
 
-    def login(self, origin, email, **credentials):
-        _, headers = self.send(origin, "/auth/login", status=303)
+    def login(self, origin, email, *, page="", **credentials):
+        start = "/auth/login" + ("?" + urllib.parse.urlencode({"page": page}) if page else "")
+        _, headers = self.send(origin, start, status=303)
         if tls_proxy:
             assert "__Host-sonaops_flow_" in headers["Set-Cookie"] and "Secure" in headers["Set-Cookie"]
         returned = self.login_form(headers["Location"], email, **credentials)
         assert returned.startswith(origin + "/auth/return?")
         _, headers = self.send(returned, status=303)
+        assert headers["Location"] == origin + "/" + ("#" + page if page else "")
         if tls_proxy:
             assert any("__Host-sonaops_session_" in cookie and "Secure" in cookie
                        for cookie in headers.get_all("Set-Cookie"))
@@ -152,7 +165,7 @@ def eventually(check, timeout=25):
             time.sleep(0.35)
 
 
-admin_password_line = re.compile(r"^[ \t]*Initial password[ \t]+([A-Za-z0-9_-]{24})[ \t]*$", re.MULTILINE)
+admin_password_line = re.compile(r"^[ \t]*Password[ \t]+([A-Za-z0-9_-]{24})[ \t]*$", re.MULTILINE)
 
 
 def admin_password_from_output(output):
@@ -191,8 +204,10 @@ def setup():
     anon.json(unknown_origin, "/", status=421, headers={"Host": "unknown.fixture.invalid"})
     anon.json(console, "/auth/bootstrap", status=404)
     anon.post(console, "/auth/bootstrap", {}, 404)
-    initial_password = admin_password_from_output(sys.stdin.read())
-    assert admin.login(console, admin_email, secret=initial_password, new_password=password)["role"] == "admin"
+    initial_password = Path(os.environ["CONFIG_DIR"], "secrets", "admin_password").read_text().rstrip("\r\n")
+    assert admin.login(console, admin_email, secret=initial_password, page="settings")["role"] == "admin"
+    admin.json(console, "/auth/account", method="PATCH",
+               payload={"current_password": initial_password, "new_password": password}, status=204)
     _, headers = anon.send(console, "/auth/login", status=303)
     assert anon.login_form(headers["Location"], admin_email, secret=initial_password, status=401) is None
     assert admin.login(console, admin_email)["role"] == "admin"
@@ -685,18 +700,22 @@ def check_developer_account(admin, dev, anon, owner, credential, token):
     sql(f"""UPDATE auth.accounts SET temporary_password_expires_at=now()-interval '1 hour'
             WHERE developer_id='{UUID(owner["id"])}'""")
     _, headers = pending.send(portal, "/auth/login", status=303)
-    pending.login_form(headers["Location"], developer_email, secret=temporary["initial_password"], status=401)
+    fields = pending.sign_in_fields(headers["Location"], developer_email, temporary["initial_password"])
+    expired, _ = pending.send(public, "/oauth/authorize", method="POST", form=fields, status=401)
+    assert b"Your temporary password expired." in expired
     next_password = developer_action(admin, owner, "reset_password", 200)
     assert temporary["initial_password"] != next_password["initial_password"]
+
+    start_change = Barrier(2, timeout=10)
 
     def change():
         browser = Browser()
         _, headers = browser.send(portal, "/auth/login", status=303)
         url = headers["Location"]
-        page = browser.json(url).decode()
-        nonce = re.search(r'name="flow" value="([A-Za-z0-9_-]+)"', page)[1]
-        fields = {"flow": nonce, "email": developer_email, "password": next_password["initial_password"],
-                  "new_password": password, "confirm_password": password, "intent": "change"}
+        fields = browser.sign_in_fields(url, developer_email, next_password["initial_password"])
+        fields = browser.setup_password_fields(fields)
+        fields.update(new_password=password)
+        start_change.wait()
         encoded = urllib.parse.urlencode(fields).encode()
         req = urllib.request.Request(public + "/oauth/authorize", data=encoded,
                                      headers={"Content-Type": "application/x-www-form-urlencoded", "Origin": public})
@@ -753,8 +772,8 @@ def check_admin_account_update_and_reset(admin):
     fresh = Browser()
     _, headers = fresh.send(console, "/auth/login", status=303)
     assert fresh.login_form(headers["Location"], updated_email, secret=updated_password, status=401) is None
-    assert fresh.login(console, updated_email, secret=temporary, new_password=secrets.token_urlsafe(26))["id"] == original_id
-    print("PASS admin password reset revokes sessions and unused codes and requires a password change", flush=True)
+    assert fresh.login(console, updated_email, secret=temporary)["id"] == original_id
+    print("PASS admin password reset revokes sessions and unused codes and allows immediate sign-in", flush=True)
 
 
 def assert_no_admin_password_since(timestamp):

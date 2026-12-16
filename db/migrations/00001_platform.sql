@@ -132,6 +132,7 @@ CREATE TABLE auth.accounts (
   role text NOT NULL CHECK (role IN ('admin', 'developer')),
   developer_id uuid UNIQUE REFERENCES management.developers,
   CHECK ((role = 'developer') = (developer_id IS NOT NULL)),
+  CHECK (role = 'developer' OR NOT must_change_password),
   CHECK (must_change_password = (temporary_password_expires_at IS NOT NULL))
 );
 CREATE UNIQUE INDEX first_admin ON auth.accounts(role) WHERE role = 'admin';

@@ -30,6 +30,8 @@ for name in $data_files upstream_master_key upstream_control_token identity_cont
   openssl rand -hex 32 > "$directory/secrets/$name"
   chmod 0444 "$directory/secrets/$name"
 done
+openssl rand -hex 12 > "$directory/secrets/admin_password"
+chmod 0444 "$directory/secrets/admin_password"
 seed=$(openssl rand -base64 32 | tr '/+' '_-' | tr -d '=\n')
 kid=$(openssl rand -hex 12)
 printf '{"active":"%s","seed":"%s","public":{}}\n' "$kid" "$seed" > "$directory/auth/signing.json"

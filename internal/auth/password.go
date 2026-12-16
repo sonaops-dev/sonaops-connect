@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,7 +14,7 @@ import (
 )
 
 const (
-	passwordMin          = 15
+	passwordMin          = 8
 	passwordMax          = 1024
 	passwordMemory       = 19 * 1024
 	passwordIterations   = 2
@@ -26,9 +27,21 @@ const (
 
 var passwordWorkers = make(chan struct{}, 4)
 
+func validatePassword(password string) error {
+	switch {
+	case len(password) > passwordMax:
+		return errors.New("This password is too long. Try a shorter one.")
+	case !utf8.ValidString(password):
+		return errors.New("Enter a valid password.")
+	case utf8.RuneCountInString(password) < passwordMin:
+		return errors.New("Use at least " + strconv.Itoa(passwordMin) + " characters.")
+	}
+	return nil
+}
+
 func passwordHash(password string) ([]byte, error) {
-	if len(password) > passwordMax || !utf8.ValidString(password) || utf8.RuneCountInString(password) < passwordMin {
-		return nil, errors.New("Password must be at least 15 characters and at most 1024 UTF-8 bytes")
+	if err := validatePassword(password); err != nil {
+		return nil, err
 	}
 	salt := make([]byte, passwordSaltSize)
 	if _, err := rand.Read(salt); err != nil {

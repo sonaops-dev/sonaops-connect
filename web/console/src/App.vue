@@ -50,7 +50,7 @@ const details: Record<string, string> = {
 }
 
 const currentPage = ref<{ canLeave?: () => boolean }>()
-const { page, session, loading, error, setPage, logout } = useWorkspace(
+const { page, session, loading, error, setPage, logout, signIn } = useWorkspace(
   navigation.map((item) => item.name),
   () => currentPage.value?.canLeave?.() ?? true,
 )
@@ -63,7 +63,7 @@ const heading = computed(() => ({
 
 <template>
   <div v-if="loading" class="loading" role="status">Connecting to Admin Console…</div>
-  <Gate v-else-if="!session" mode="console" :error="error" :platform="platform" />
+  <Gate v-else-if="!session" mode="console" :error="error" :platform="platform" @retry="signIn" />
   <AppFrame
     v-else
     mode="console"

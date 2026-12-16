@@ -7,7 +7,7 @@ import (
 )
 
 func TestPasswordHashUsesArgon2idAndUniqueSalt(t *testing.T) {
-	password := strings.Repeat("汉", 15)
+	password := "松石海岛 春风蓝"
 	first, err := passwordHash(password)
 	if err != nil {
 		t.Fatal(err)
@@ -23,8 +23,11 @@ func TestPasswordHashUsesArgon2idAndUniqueSalt(t *testing.T) {
 		checkPassword(first, password+"a") || checkPassword(first[:len(first)-2], password) {
 		t.Fatal("password verification returned an unexpected result")
 	}
-	if _, err := passwordHash(strings.Repeat("汉", 14)); err == nil {
-		t.Fatal("accepted a password under 15 characters")
+	if _, err := passwordHash(strings.Repeat("汉", 7)); err == nil {
+		t.Fatal("accepted a password under eight characters")
+	}
+	if err := validatePassword("12345678"); err != nil {
+		t.Fatalf("rejected an eight-character numeric password: %v", err)
 	}
 	if _, err := passwordHash(strings.Repeat("x", 1025)); err == nil {
 		t.Fatal("accepted a password over 1024 bytes")

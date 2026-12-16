@@ -21,7 +21,7 @@ cleanup() {
     if [ "$status" -ne 0 ]; then
       app ps -a >&2 || true
       app logs --tail=24 migrate server gateway edge >&2 || true
-      app logs --tail=24 auth | sed '/Initial password/d' >&2 || true
+      app logs --tail=24 auth >&2 || true
       fixtures ps -a >&2 || true
     fi
     app down --remove-orphans --rmi local >/dev/null 2>&1 || true
@@ -45,7 +45,7 @@ import sys
 from pathlib import Path
 
 directory = Path(sys.argv[1])
-sockets = [socket.socket() for _ in range(3)]
+sockets = [socket.socket() for _ in range(4)]
 for sock in sockets:
     sock.bind(("127.0.0.1", 0))
 ports = [sock.getsockname()[1] for sock in sockets]
@@ -53,9 +53,11 @@ settings = {
     "CONSOLE_ORIGIN": f"http://127.0.0.1:{ports[0]}",
     "PORTAL_ORIGIN": f"http://127.0.0.1:{ports[1]}",
     "AUTH_ISSUER": f"http://127.0.0.1:{ports[2]}",
+    "MANAGEMENT_ORIGIN": f"http://127.0.0.1:{ports[3]}",
     "CONSOLE_PORT": ports[0],
     "PORTAL_PORT": ports[1],
     "API_PORT": ports[2],
+    "MANAGEMENT_PORT": ports[3],
 }
 
 (directory / "settings.env").write_text("".join(f"{key}={value}\n" for key, value in settings.items()))
@@ -83,7 +85,7 @@ assert set(model["services"]) == {"migrate", "auth", "server", "gateway", "edge"
 assert not model.get("volumes")
 assert set(model["secrets"]) == {
     "external_db_migrate", "external_db_auth", "external_db_server",
-    "external_db_gateway", "external_redis", "upstream_master_key", "upstream_control_token", "identity_control_token"
+    "external_db_gateway", "external_redis", "upstream_master_key", "upstream_control_token", "identity_control_token", "admin_password"
 }
 for service in ["migrate", "auth", "server", "gateway"]:
     definition = model["services"][service]
@@ -95,7 +97,7 @@ app up -d --build --wait
 migration_count=$(fixtures exec -T postgres psql -X -U sona_admin -d sonaops -Atc \
   'SELECT count(*) FROM public.goose_db_version WHERE version_id>0 AND is_applied')
 test "$migration_count" -ge 1
-app logs --no-color --no-log-prefix auth | python3 tests/external_data.py "$test_dir/settings.env" "$project"
+CONFIG_DIR="$test_dir/app" python3 tests/external_data.py "$test_dir/settings.env" "$project"
 
 app down --remove-orphans
 fixtures restart postgres redis

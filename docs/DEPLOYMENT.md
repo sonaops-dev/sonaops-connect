@@ -73,6 +73,8 @@ location / {
 
 以下命令以默认内置模式为例。外置模式在每条命令中传入 `--external-data`。 [数据源部署](DATA-SERVICES.md)
 
+新版登录流程由初始迁移创建数据库约束。重新部署时请使用全新数据库和配置目录。
+
 ```sh
 ./scripts/compose.sh config --quiet
 ./scripts/compose.sh up -d --build --wait
@@ -82,15 +84,11 @@ location / {
 
 Goose 迁移成功退出后，Compose 启动三个常驻 Go 服务。Edge 可单独启动，通过 Docker DNS 动态发现各服务。管理服务不可用时，Auth 和 Gateway 继续签发令牌和处理已发布 API。各服务均有健康检查及自动重启，内置 Redis 和 PostgreSQL 使用独立命名卷。Docker 日志按容器轮转，业务调用日志和审计由 PostgreSQL 保留策略清理。
 
-初始化新数据库时，认证服务自动创建 `admin@sonaops.local`，并将随机初始密码输出一次。使用有权限的终端查看输出。
+初始化新数据库时，认证服务自动创建 `admin@sonaops.local`。启动器生成 24 字符的随机密码，保存在配置目录下的 `secrets/admin_password`（默认 `.local/sonaops-connect/config/secrets/admin_password`）。在受限终端读取该文件，然后打开 `CONSOLE_ORIGIN` 直接登录。开发者使用 24 小时有效的临时密码登录门户并设置自己的密码。 [账号开通和授权](PUBLISHING.md)
 
-```sh
-./scripts/compose.sh logs auth
-```
+首次启动前如需指定密码，可先运行 `./scripts/init-config.sh .local/sonaops-connect/config`（外置数据源模式加 `--external-data`），然后在受限终端将 `secrets/admin_password` 替换为一行密码。密码至少 8 个字符，凭据文件须对容器内 UID 10001 可读，配置目录须限制宿主机访问。这个文件只用于创建初始账号。
 
-打开 `CONSOLE_ORIGIN` 登录。在 24 小时内按提示再次输入初始密码并设置至少 15 个字符的新密码。管理员在后台开通开发者账号并直接分配 API，开发者进入门户后配置各应用使用的范围。 [账号开通和授权](PUBLISHING.md)
-
-在运营后台的「Settings → Administrator account」可修改登录邮箱或密码。保存时须输入当前密码。保存后使用更新后的凭据重新登录，已有会话和未使用的授权码同时失效。
+在运营后台的「Settings → Administrator account」可单独修改登录邮箱或密码，也可以退出所有设备。保存修改后，已有会话和未使用的授权码同时失效，请用更新后的凭据重新登录。
 
 ```sh
 curl -i https://api.connect.example.invalid/api/unknown
@@ -98,9 +96,9 @@ curl -fsS https://api.connect.example.invalid/.well-known/openid-configuration
 curl -fsS https://api.connect.example.invalid/.well-known/jwks.json
 ```
 
-容器日志包含初始密码。限制日志的访问权限，并在转发到集中日志系统前过滤密码输出行。上线前按测试与验收指南跑完整调用和停机检查。[测试与验收](VERIFICATION.md)
+启动过程通过受限的凭据文件交付管理员密码。上线前按测试与验收指南跑完整调用和停机检查。[测试与验收](VERIFICATION.md)
 
-如果错过初始输出或遗忘管理员密码，在受限终端执行重置命令。命令会撤销已有的管理员浏览器会话和未使用的授权码，并在当前终端输出新的临时密码。下次登录时需要再次改密。
+如果遗忘管理员密码，在受限终端执行重置命令。命令会撤销已有的管理员浏览器会话和未使用的授权码，并在当前终端输出可直接登录的新密码。
 
 ```sh
 ./scripts/compose.sh exec auth /usr/local/bin/go-entrypoint sonaops reset-admin-password

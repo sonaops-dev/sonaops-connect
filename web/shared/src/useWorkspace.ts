@@ -10,6 +10,10 @@ export function useWorkspace(pages: string[], canLeave: () => boolean = () => tr
   const session = ref<Session>()
   const loading = ref(true)
   const error = ref('')
+  function signIn() {
+    const query = page.value === 'overview' ? '' : '?' + new URLSearchParams({ page: page.value })
+    location.replace('/auth/login' + query)
+  }
   function setPage(name: string) {
     if (!pages.includes(name) || page.value === name || !canLeave()) return
     history.pushState(null, '', '#' + name)
@@ -27,9 +31,7 @@ export function useWorkspace(pages: string[], canLeave: () => boolean = () => tr
     if (!canLeave()) return
     try {
       await request('/auth/logout', 'POST')
-      session.value = undefined
-      history.replaceState(null, '', '/')
-      page.value = 'overview'
+      location.replace('/auth/login')
     } catch (err) {
       error.value = message(err)
     }
@@ -39,11 +41,15 @@ export function useWorkspace(pages: string[], canLeave: () => boolean = () => tr
     try {
       session.value = await request('/manage/session')
     } catch (err) {
-      if (!(err instanceof APIError && [401, 403].includes(err.status))) error.value = message(err)
+      if (err instanceof APIError && [401, 403].includes(err.status)) {
+        signIn()
+        return
+      }
+      error.value = message(err)
     } finally {
       loading.value = false
     }
   })
   onUnmounted(() => window.removeEventListener('hashchange', updatePage))
-  return { page, session, loading, error, setPage, logout }
+  return { page, session, loading, error, setPage, logout, signIn }
 }

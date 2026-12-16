@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
@@ -21,14 +20,12 @@ assert.ok(settings.FIXTURE_KEYS_DIR, 'Use an isolated fixture key directory')
 for (const name of ['CONSOLE_ORIGIN', 'PORTAL_ORIGIN', 'AUTH_ISSUER']) {
   assert.equal(new URL(settings[name]).hostname, '127.0.0.1')
 }
-const initialPasswords = [...readFileSync(0, 'utf8').matchAll(/^\s*Initial password[ \t]+([A-Za-z0-9_-]{24})\s*$/gm)]
-assert.equal(initialPasswords.length, 1, 'Expected one administrator password in console output')
-const initialPassword = initialPasswords[0][1]
+const initialPassword = (await readFile(join(process.env.CONFIG_DIR, 'secrets/admin_password'), 'utf8')).trimEnd()
+assert.match(initialPassword, /^[0-9a-f]{24}$/, 'Expected a generated administrator password')
 const consoleOrigin = settings.CONSOLE_ORIGIN
 const portalOrigin = settings.PORTAL_ORIGIN
 const operator = 'admin@sonaops.local'
 const developer = 'browser-developer@fixture.invalid'
-const password = randomBytes(24).toString('base64url')
 const browser = await chromium.launch({ channel: 'chromium' })
 const admin = await browser.newPage({ viewport: { width: 1360, height: 900 }, acceptDownloads: true })
 const portal = await browser.newPage({ viewport: { width: 1200, height: 830 }, acceptDownloads: true })
@@ -62,22 +59,27 @@ async function setArcoCheckbox(checkbox, checked = true) {
   assert.equal(await checkbox.isChecked(), checked)
 }
 
-async function login(page, email, secret = password) {
+async function login(page, email, secret) {
   await page.getByLabel('Email', { exact: true }).fill(email)
   await page.getByLabel('Password', { exact: true }).fill(secret)
   await button(page, 'Sign in')
   await locator(page, 'heading', 'Overview').waitFor()
 }
 
-async function completeInitialLogin(page, email, temporaryPassword, nextPassword = password) {
+async function completeInitialLogin(page, email, temporaryPassword, nextPassword) {
   await page.getByLabel('Email', { exact: true }).fill(email)
   await page.getByLabel('Password', { exact: true }).fill(temporaryPassword)
   await button(page, 'Sign in')
-  await locator(page, 'heading', 'Change initial password').waitFor()
-  await page.getByLabel('Initial password', { exact: true }).fill(temporaryPassword)
-  await page.getByLabel('New password (at least 15 characters)', { exact: true }).fill(nextPassword)
-  await page.getByLabel('Confirm new password', { exact: true }).fill(nextPassword)
-  await button(page, 'Change password and sign in')
+  await locator(page, 'heading', 'Create your password').waitFor()
+  assert.equal(await page.locator('[name="password"]').count(), 0)
+  await page.getByLabel('New password', { exact: true }).fill('1234567')
+  await button(page, 'Save and sign in')
+  await page.getByRole('alert').getByText('Use at least 8 characters.', { exact: true }).waitFor()
+  await page.getByLabel('New password', { exact: true }).fill(nextPassword)
+  await button(page, 'Show password')
+  assert.equal(await page.getByLabel('New password', { exact: true }).getAttribute('type'), 'text')
+  await button(page, 'Hide password')
+  await button(page, 'Save and sign in')
   await locator(page, 'heading', 'Overview').waitFor()
 }
 
@@ -171,9 +173,8 @@ async function waitForGateway(release) {
 try {
   await admin.goto(consoleOrigin)
   await portal.goto(portalOrigin)
-  await locator(portal, 'link', 'Sign in to Developer Portal').waitFor()
-  await link(admin, 'Sign in to Admin Console')
-  await completeInitialLogin(admin, operator, initialPassword)
+  await locator(portal, 'heading', 'Developer Portal').waitFor()
+  await login(admin, operator, initialPassword)
   await admin.setViewportSize({ width: 1920, height: 1080 })
   const wideLayout = await admin.evaluate(() => {
     const workspace = document.querySelector('.work-body')?.getBoundingClientRect()
@@ -194,7 +195,7 @@ try {
   await submit(admin, '/manage/admin/settings', 'Save settings')
   await admin.locator('.side-brand').getByText('Browser Test Open API', { exact: true }).waitFor()
   await portal.reload()
-  await portal.locator('.gate-brand').getByText('Browser Test Open API', { exact: true }).waitFor()
+  await portal.locator('.brand').getByText('Browser Test Open API', { exact: true }).waitFor()
   assert.equal(await locator(portal, 'link', 'Contact support').getAttribute('href'), 'mailto:support@fixture.invalid')
 
   await link(admin, 'APIs')
@@ -396,8 +397,8 @@ try {
   await admin.getByText(developerAccount.initial_password, { exact: true }).waitFor()
   await locator(admin.getByRole('dialog'), 'button', 'Close').click()
   await admin.getByText(developerAccount.initial_password, { exact: true }).waitFor({ state: 'detached' })
-  await link(portal, 'Sign in to Developer Portal')
-  await completeInitialLogin(portal, developer, developerAccount.initial_password)
+  const developerPassword = '12345678'
+  await completeInitialLogin(portal, developer, developerAccount.initial_password, developerPassword)
   await link(portal, 'API documentation')
   await portal.getByText('No available APIs', { exact: true }).waitFor()
 
@@ -510,11 +511,11 @@ try {
   await link(portal, 'API documentation')
   await portal.getByText('No available APIs', { exact: true }).waitFor()
   await link(portal, 'Account')
-  await portal.getByLabel('Current password', { exact: true }).fill(password)
+  await button(portal, 'Change password')
+  await portal.getByLabel('Current password', { exact: true }).fill(developerPassword)
   const nextDeveloperPassword = randomBytes(24).toString('base64url')
   await portal.getByLabel('New password', { exact: true }).fill(nextDeveloperPassword)
-  await portal.getByLabel('Confirm new password', { exact: true }).fill(nextDeveloperPassword)
-  await submit(portal, '/auth/account', 'Change password', 204)
+  await submit(portal, '/auth/account', 'Save password', 204)
   await login(portal, developer, nextDeveloperPassword)
   await link(portal, 'Account')
   await button(portal, 'Sign out on all devices')
@@ -527,11 +528,16 @@ try {
   await link(admin, 'Settings')
   const updatedOperator = 'new-operator@fixture.invalid'
   const updatedPassword = randomBytes(24).toString('base64url')
-  await admin.getByLabel('Sign-in email', { exact: true }).fill(updatedOperator)
-  await admin.getByLabel('Current password', { exact: true }).fill(password)
-  await admin.getByLabel('New password (optional)', { exact: true }).fill(updatedPassword)
-  await admin.getByLabel('Confirm new password', { exact: true }).fill(updatedPassword)
-  await submit(admin, '/auth/account', 'Save account', 204)
+  await button(admin, 'Change email')
+  await admin.getByLabel('New sign-in email', { exact: true }).fill(updatedOperator)
+  await admin.getByLabel('Current password', { exact: true }).fill(initialPassword)
+  await submit(admin, '/auth/account', 'Save email', 204)
+  await login(admin, updatedOperator, initialPassword)
+  await link(admin, 'Settings')
+  await button(admin, 'Change password')
+  await admin.getByLabel('Current password', { exact: true }).fill(initialPassword)
+  await admin.getByLabel('New password', { exact: true }).fill(updatedPassword)
+  await submit(admin, '/auth/account', 'Save password', 204)
   await login(admin, updatedOperator, updatedPassword)
   assert.deepEqual(errors, [])
   console.log(
