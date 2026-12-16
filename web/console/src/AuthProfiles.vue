@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, onBeforeUnmount } from 'vue'
 import { Button, Input, Textarea, Select, Alert, Tag } from '@arco-design/web-vue'
 import Modal from '../../shared/src/Modal.vue'
 import { useAction, usePageData } from '../../shared/src/pageData'
 import { admin, type AuthProfile } from './consoleAPI'
 import { t } from '../../shared/src/locale'
 const props = defineProps<{ upstreamId: string }>()
-defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: [] }>()
 const path = 'upstreams/' + props.upstreamId + '/auth-profiles'
 const { data, busy, error, refresh } = usePageData(() => admin.list<AuthProfile>(path), [])
 const { busy: saving, error: actionError, run } = useAction()
@@ -16,6 +16,34 @@ const name = ref(''),
   message = ref('')
 const selected = computed(() => data.value.find((p) => p.id === selectedID.value))
 const fields = ref<Record<string, string>>({})
+const initialKind = ref('basic')
+const selectKey = ref(0)
+function hasCredentialInput() {
+  return Object.values(fields.value).some((value) => value.length > 0)
+}
+function hasWork() {
+  return !!name.value.trim() || kind.value !== initialKind.value || hasCredentialInput()
+}
+function isBusy() {
+  return saving.value
+}
+function canLeave() {
+  return !saving.value && (!hasWork() || window.confirm(t('profileDraft.discard')))
+}
+defineExpose({ canLeave, hasWork, isBusy })
+function close() {
+  if (canLeave()) emit('close')
+}
+function selectProfile(value: unknown) {
+  if (typeof value !== 'string' || value === selectedID.value) return
+  if (hasCredentialInput() && !window.confirm(t('profileDraft.discardCredential'))) {
+    selectKey.value++
+    return
+  }
+  selectedID.value = value
+  fields.value = {}
+  message.value = ''
+}
 const pending = ref<{
   action: 'disable' | 'activate' | 'revoke'
   profileId: string
@@ -59,28 +87,28 @@ const fieldNames = computed(() =>
           ? ['token']
           : ['value'],
 )
-watch(selectedID, () => {
-  fields.value = {}
-  message.value = ''
-})
 onBeforeUnmount(() => {
   fields.value = {}
 })
 function create() {
+  if (hasCredentialInput() && !window.confirm(t('profileDraft.discardCredential'))) return
   return run(async () => {
     const result = await admin.send<AuthProfile>(path, 'POST', {
       name: name.value,
       kind: kind.value,
     })
     name.value = ''
+    initialKind.value = kind.value
+    fields.value = {}
     await refresh()
     selectedID.value = result.id
   })
 }
-function stage() {
+async function stage() {
   const profile = selected.value
   if (!profile) return
-  return run(async () => {
+  message.value = ''
+  await run(async () => {
     try {
       await admin.send(path + '/' + profile.id + '/credentials', 'POST', {
         secret: { ...fields.value },
@@ -92,6 +120,7 @@ function stage() {
       fields.value = {}
     }
   })
+  if (actionError.value) message.value = t('profileDraft.secretCleared')
 }
 function enable() {
   const p = selected.value
@@ -129,19 +158,21 @@ function confirmControl() {
     :title="t('backendAuth.profiles')"
     :busy="saving"
     :error="actionError || error"
-    @close="$emit('close')"
+    @close="close"
     ><Alert>{{ t('backendAuth.secretHelp') }}</Alert>
     <div class="form-grid">
       <label
         >{{ t('common.name')
         }}<Input
           v-model="name"
+          :disabled="saving"
           :input-attrs="{ 'aria-label': t('common.name') }"
       /></label>
       <div>
         <span>{{ t('backendAuth.kind') }}</span
         ><Select
           v-model="kind"
+          :disabled="saving"
           :options="[
             'basic',
             'bearer',
@@ -161,7 +192,10 @@ function confirmControl() {
     <div>
       <span>{{ t('backendAuth.profile') }}</span
       ><Select
-        v-model="selectedID"
+        :key="selectKey"
+        :model-value="selectedID"
+        :disabled="saving"
+        @change="selectProfile"
         :options="data.map((p) => ({ value: p.id, label: p.name + ' · ' + p.kind }))"
         :aria-label="t('backendAuth.profile')"
       />
@@ -188,10 +222,12 @@ function confirmControl() {
           }}<Textarea
             v-if="field.endsWith('_pem')"
             v-model="fields[field]"
+            :disabled="saving"
             :textarea-attrs="{ 'aria-label': field, autocomplete: 'off', spellcheck: false }"
             :auto-size="{ minRows: 4, maxRows: 8 }" /><Input
             v-else
             v-model="fields[field]"
+            :disabled="saving"
             :input-attrs="{
               'aria-label': field,
               type: ['username', 'client_id'].includes(field) ? 'text' : 'password',
@@ -203,6 +239,7 @@ function confirmControl() {
       <label v-if="selected.kind === 'client_certificate'"
         >ca_pem (optional)<Textarea
           v-model="fields.ca_pem"
+          :disabled="saving"
           :textarea-attrs="{ 'aria-label': 'ca_pem', autocomplete: 'off' }" /></label
       ><Button
         :loading="saving"

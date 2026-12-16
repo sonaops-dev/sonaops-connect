@@ -17,6 +17,7 @@ import { checkCallLogs } from './call-logs-browser.mjs'
 import { checkCatalogLinks } from './catalog-links-browser.mjs'
 import { checkPortalOnboarding } from './portal-onboarding-browser.mjs'
 import { checkNativeTable } from './native-table-browser.mjs'
+import { checkValidationContrast } from './validation-contrast-browser.mjs'
 import { checkSigningSecret } from './signing-secret-browser.mjs'
 import { randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -1855,6 +1856,7 @@ try {
   await checkCatalogLinks(browser, portalOrigin)
   await checkPortalOnboarding(browser, portalOrigin)
   await checkNativeTable(browser, consoleOrigin)
+  await checkValidationContrast(browser, consoleOrigin)
   await checkSigningSecret(browser, consoleOrigin)
   assert.deepEqual(errors, [])
   console.log(

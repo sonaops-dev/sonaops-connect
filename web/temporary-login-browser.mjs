@@ -9,6 +9,18 @@ export async function checkTemporaryLogin(browser, origin) {
       notifyStarted = resolve
     })
     try {
+      await page.addInitScript(() => {
+        window.testClipboard = { writes: [], deny: false }
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: {
+            async writeText(value) {
+              if (window.testClipboard.deny) throw new Error('Clipboard denied')
+              window.testClipboard.writes.push(value)
+            },
+          },
+        })
+      })
       await page.route('**/manage/**', async (route) => {
         const req = route.request()
         const path = new URL(req.url()).pathname
@@ -77,6 +89,42 @@ export async function checkTemporaryLogin(browser, origin) {
           kind === 'developer' ? 'Temporary developer credentials' : 'Initial operator credentials',
         exact: true,
       })
+      assert.deepEqual(await page.evaluate(() => window.testClipboard.writes), [])
+      await dialog.getByRole('button', { name: 'Copy Temporary password', exact: true }).click()
+      await dialog.getByRole('status').getByText('Copied.', { exact: true }).waitFor()
+      assert.deepEqual(await page.evaluate(() => window.testClipboard.writes), [
+        'temporary-test-secret',
+      ])
+      await page.evaluate(() => {
+        window.testClipboard.deny = true
+      })
+      await dialog.getByRole('button', { name: 'Copy Temporary password', exact: true }).click()
+      await dialog
+        .getByRole('status')
+        .getByText('Copy unavailable. Focus the field below and use your copy shortcut.')
+        .waitFor()
+      await page.keyboard.press('Tab')
+      const manual = dialog.getByLabel('Temporary password for manual copying')
+      assert.equal(await manual.evaluate((input) => document.activeElement === input), true)
+      assert.deepEqual(
+        await manual.evaluate((input) => [input.selectionStart, input.selectionEnd]),
+        [0, 'temporary-test-secret'.length],
+      )
+      assert.deepEqual(await page.evaluate(() => window.testClipboard.writes), [
+        'temporary-test-secret',
+      ])
+      await page.getByText('temporary-test-secret', { exact: true }).waitFor()
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+      })
+      await dialog.getByRole('button', { name: 'Copy Temporary password', exact: true }).click()
+      await dialog
+        .getByRole('status')
+        .getByText('Copy unavailable. Focus the field below and use your copy shortcut.')
+        .waitFor()
+      assert.deepEqual(await page.evaluate(() => window.testClipboard.writes), [
+        'temporary-test-secret',
+      ])
       await dialog.getByRole('button', { name: 'Close', exact: true }).click()
       await page
         .getByRole('dialog', { name: 'Leave the temporary password?' })

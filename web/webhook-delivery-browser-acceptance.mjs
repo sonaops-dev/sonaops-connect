@@ -34,6 +34,31 @@ try {
   const credential = page.getByRole('dialog', { name: 'Webhook signing secret', exact: true })
   const secret = credential.getByLabel('Webhook signing secret', { exact: true })
   assert.equal(await secret.getAttribute('type'), 'password')
+  const reveal = credential.getByRole('button', { name: 'Show signing secret', exact: true })
+  await reveal.focus()
+  await page.keyboard.press('Enter')
+  assert.equal(await secret.getAttribute('type'), 'text')
+  const hide = credential.getByRole('button', { name: 'Hide signing secret', exact: true })
+  await hide.focus()
+  await page.keyboard.press('Enter')
+  assert.equal(await secret.getAttribute('type'), 'password')
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+  })
+  const copy = credential.getByRole('button', { name: 'Copy Webhook signing secret', exact: true })
+  await copy.focus()
+  await page.keyboard.press('Enter')
+  const manual = credential.getByLabel('Webhook signing secret for manual copying')
+  await manual.waitFor()
+  assert.equal(await manual.getAttribute('type'), 'password')
+  await page.keyboard.press('Tab')
+  assert.equal(await manual.evaluate((input) => document.activeElement === input), true)
+  assert.equal(
+    await manual.evaluate(
+      (input) => input.selectionStart === 0 && input.selectionEnd === input.value.length,
+    ),
+    true,
+  )
   await credential.getByRole('button', { name: 'Close', exact: true }).click()
   await page
     .getByRole('dialog', { name: 'Leave the new secret?', exact: true })

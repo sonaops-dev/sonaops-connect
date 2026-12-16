@@ -64,11 +64,16 @@ const formDirty = computed(
   () => !!form.value && JSON.stringify([form.value, networks.value]) !== initialForm.value,
 )
 const credentialDialog = ref<{ canLeave: () => boolean }>()
+type ProfileEditor = { canLeave: () => boolean; hasWork: () => boolean; isBusy: () => boolean }
+const authProfileDialog = ref<ProfileEditor>()
+const webhookProfileDialog = ref<ProfileEditor>()
 function canLeave() {
   return (
     !saving.value &&
     (!formDirty.value || window.confirm(t('draftGuard.upstream'))) &&
-    (credentialDialog.value?.canLeave() ?? true)
+    (credentialDialog.value?.canLeave() ?? true) &&
+    (authProfileDialog.value?.canLeave() ?? true) &&
+    (webhookProfileDialog.value?.canLeave() ?? true)
   )
 }
 defineExpose({ canLeave })
@@ -76,7 +81,14 @@ function closeForm() {
   if (canLeave()) form.value = undefined
 }
 function beforeUnload(event: BeforeUnloadEvent) {
-  if (formDirty.value || saving.value) {
+  if (
+    formDirty.value ||
+    saving.value ||
+    authProfileDialog.value?.hasWork() ||
+    authProfileDialog.value?.isBusy() ||
+    webhookProfileDialog.value?.hasWork() ||
+    webhookProfileDialog.value?.isBusy()
+  ) {
     event.preventDefault()
     event.returnValue = ''
   }
@@ -584,11 +596,13 @@ function releaseSaved() {
       />
       <AuthProfiles
         v-if="selected && dialog === 'auth-profiles'"
+        ref="authProfileDialog"
         :upstream-id="selected.id"
         @close="dialog = undefined"
       />
       <InboundWebhookProfiles
         v-if="selected && dialog === 'webhook-profiles'"
+        ref="webhookProfileDialog"
         :upstream-id="selected.id"
         :can-write="access.can('upstreams:write', 'upstream', selected.id)"
         :can-rotate="access.can('credentials:rotate', 'upstream', selected.id)"

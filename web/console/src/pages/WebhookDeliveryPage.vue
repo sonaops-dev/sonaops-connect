@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Alert, Button, Input, InputPassword, Tag, Textarea } from '@arco-design/web-vue'
+import { Alert, Button, Input, Tag, Textarea } from '@arco-design/web-vue'
 import { message, timestamp } from '../../../shared/src/api'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
+import CopyButton from '../../../shared/src/CopyButton.vue'
 import { vScrollableRegion } from '../../../shared/src/scrollableRegion'
 import PageView from '../../../shared/src/PageView.vue'
 import { t } from '../../../shared/src/locale'
@@ -65,6 +66,10 @@ let deliveryLoad = 0
 const createOpen = ref(false)
 const newTarget = ref({ key: '', url: '' })
 const credential = ref<Credential>()
+const showSigningSecret = ref(false)
+watch(credential, () => {
+  showSigningSecret.value = false
+})
 const event = ref({ id: '', payload: '' })
 const sentEvent = ref(JSON.stringify(event.value))
 const targetDirty = computed(
@@ -477,12 +482,29 @@ async function showAttempts(delivery: Delivery) {
       <p>{{ t('webhookDelivery.storeCredential') }}</p>
       <label
         >{{ t('webhookDelivery.credential') }}
-        <InputPassword
+        <Input
           :model-value="credential.secret"
+          :type="showSigningSecret ? 'text' : 'password'"
           readonly
-          :input-attrs="{ 'aria-label': t('webhookDelivery.credential'), autocomplete: 'off' }"
+          :input-attrs="{
+            id: 'webhook-signing-secret',
+            'aria-label': t('webhookDelivery.credential'),
+            autocomplete: 'off',
+          }"
         />
       </label>
+      <Button
+        type="text"
+        aria-controls="webhook-signing-secret"
+        @click="showSigningSecret = !showSigningSecret"
+      >
+        {{ t(showSigningSecret ? 'copyValue.hideSecret' : 'copyValue.showSecret') }}
+      </Button>
+      <CopyButton
+        :value="credential.secret"
+        :name="t('webhookDelivery.credential')"
+        :masked="!showSigningSecret"
+      />
     </Modal>
     <Modal
       v-if="secretCloseConfirm"

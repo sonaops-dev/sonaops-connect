@@ -4,6 +4,7 @@ import { Alert, Button, Tag } from '@arco-design/web-vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useAction } from '../../shared/src/pageData'
 import Modal from '../../shared/src/Modal.vue'
+import CopyButton from '../../shared/src/CopyButton.vue'
 import { admin } from './consoleAPI'
 import type { Upstream, UpstreamCredential } from './consoleAPI'
 
@@ -148,13 +149,22 @@ function apply() {
         ><strong>{{ t('upstreamCredentials.thisSigningSecretIsShownOnlyOnce') }}</strong>
         {{ t('upstreamCredentials.saveItSecurelyBeforeClosing') }}</Alert
       >
-      <label
-        >{{ t('upstreamCredentials.keyId') }}<code class="code-block">{{ issued.id }}</code></label
-      >
-      <label
-        >{{ t('upstreamCredentials.signingSecret')
-        }}<code class="code-block">{{ issued.secret }}</code></label
-      >
+      <div>
+        <span>{{ t('upstreamCredentials.keyId') }}</span>
+        <code class="code-block">{{ issued.id }}</code>
+        <CopyButton
+          :value="issued.id"
+          :name="t('upstreamCredentials.keyId')"
+        />
+      </div>
+      <div>
+        <span>{{ t('upstreamCredentials.signingSecret') }}</span>
+        <code class="code-block">{{ issued.secret }}</code>
+        <CopyButton
+          :value="issued.secret"
+          :name="t('upstreamCredentials.signingSecret')"
+        />
+      </div>
       <div class="action-row">
         <Button @click="hideKey">{{ t('upstreamCredentials.hideSavedSecret') }}</Button>
       </div>

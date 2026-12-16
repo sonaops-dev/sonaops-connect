@@ -3,6 +3,7 @@ import { t } from '../../shared/src/locale'
 import { timestamp } from '../../shared/src/api'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import Modal from '../../shared/src/Modal.vue'
+import CopyButton from '../../shared/src/CopyButton.vue'
 import type { TemporaryLogin } from './consoleAPI'
 
 defineProps<{ login: TemporaryLogin; title?: string }>()
@@ -28,13 +29,22 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
   >
     <div class="secret-values">
       <p>{{ t('temporaryLogin.shareTheseSignInDetailsSecurelyTheTemporary') }}</p>
-      <label
-        >{{ t('common.signInEmail') }}<code class="code-block">{{ login.email }}</code></label
-      >
-      <label
-        >{{ t('developerDetails.temporaryPassword')
-        }}<code class="code-block">{{ login.initial_password }}</code></label
-      >
+      <div>
+        <span>{{ t('common.signInEmail') }}</span>
+        <code class="code-block">{{ login.email }}</code>
+        <CopyButton
+          :value="login.email"
+          :name="t('common.signInEmail')"
+        />
+      </div>
+      <div>
+        <span>{{ t('developerDetails.temporaryPassword') }}</span>
+        <code class="code-block">{{ login.initial_password }}</code>
+        <CopyButton
+          :value="login.initial_password"
+          :name="t('developerDetails.temporaryPassword')"
+        />
+      </div>
       <p>{{ t('temporaryLogin.expires') }} {{ timestamp(login.expires_at) }}</p>
     </div>
   </Modal>

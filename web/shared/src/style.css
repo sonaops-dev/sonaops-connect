@@ -9,6 +9,7 @@
   box-sizing: border-box;
 }
 body {
+  --error-text: #a92c2c;
   margin: 0;
   min-width: 320px;
 }
@@ -847,6 +848,7 @@ body {
   background: var(--app-background);
 }
 body[arco-theme='dark'] {
+  --error-text: #ffb3b0;
   --primary-1: 20, 51, 53;
   --primary-2: 27, 70, 71;
   --primary-3: 35, 95, 95;
@@ -1196,13 +1198,17 @@ table:not(.arco-table-element) th {
   border-radius: 8px;
 }
 .error-notice {
-  color: rgb(var(--danger-6));
+  color: var(--error-text);
   background: var(--color-danger-light-1);
   border-color: var(--color-danger-light-2);
   border-radius: 7px;
 }
 .panel p.error-notice {
-  color: rgb(var(--danger-6));
+  color: var(--error-text);
+}
+.arco-form-item-status-error .arco-form-item-message,
+.arco-form-item-status-error .arco-form-item-message-help {
+  color: var(--error-text);
 }
 label:not([class*='arco-']) {
   color: var(--color-text-2);

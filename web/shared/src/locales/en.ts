@@ -56,6 +56,10 @@ export default {
     'The new credential takes effect immediately. Any active credential is revoked and cannot be restored.',
   'profileConfirm.authRevoke': 'This credential cannot be restored. Calls using it may fail.',
   'profileConfirm.webhookDisable': 'New webhook requests using this profile will be rejected.',
+  'profileDraft.discard': 'Discard unsaved profile and credential inputs?',
+  'profileDraft.discardCredential': 'Discard the current credential inputs?',
+  'profileDraft.secretCleared':
+    'The credential inputs were cleared after submission. Re-enter them to retry.',
   'profileConfirm.webhookActivate':
     'The new credential takes effect immediately. The previous credential remains valid only for the overlap period.',
   'profileConfirm.webhookRevoke':
@@ -451,6 +455,13 @@ export default {
   'common.application': 'Application',
   'common.applications': 'Applications',
   'common.cancel': 'Cancel',
+  'copyValue.copy': 'Copy',
+  'copyValue.named': 'Copy {name}',
+  'copyValue.copied': 'Copied.',
+  'copyValue.failed': 'Copy unavailable. Focus the field below and use your copy shortcut.',
+  'copyValue.manual': '{name} for manual copying',
+  'copyValue.showSecret': 'Show signing secret',
+  'copyValue.hideSecret': 'Hide signing secret',
   'common.close': 'Close',
   'common.created': 'Created',
   'common.description': 'Description',
@@ -1436,6 +1447,10 @@ export default {
   'credentialsSafety.leaveWarning':
     'The AppSecret is shown only once. Make sure you have saved it before leaving.',
   'credentialsSafety.confirm': 'Continue',
+  'credentialRecovery.createUnknown':
+    'The request may have created a credential, but its secret cannot be shown again. Check the credential list and revoke any credential you cannot account for before generating another.',
+  'credentialRecovery.revokeUnknown':
+    'The revocation result is unknown. Check the credential list before trying again.',
   'credentialsSafety.signingWarning':
     'This signing secret is shown only once. Save it securely before leaving.',
   'temporarySafety.title': 'Leave the temporary password?',

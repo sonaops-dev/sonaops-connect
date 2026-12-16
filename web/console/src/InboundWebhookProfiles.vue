@@ -20,6 +20,20 @@ const key = ref('')
 const selected = ref('')
 const secret = ref('')
 const overlap = ref(300)
+const stageMessage = ref('')
+function hasWork() {
+  return !!name.value || !!key.value || !!secret.value || overlap.value !== 300
+}
+function isBusy() {
+  return busy.value
+}
+function canLeave() {
+  return !busy.value && (!hasWork() || window.confirm(t('profileDraft.discard')))
+}
+defineExpose({ canLeave, hasWork, isBusy })
+function close() {
+  if (canLeave()) emit('close')
+}
 const pending = ref<{
   action: 'disable' | 'activate' | 'revoke'
   profileId: string
@@ -44,8 +58,11 @@ const confirmationDetail = computed(() =>
 )
 
 function selectProfile(id: string) {
+  if (id !== selected.value && secret.value && !window.confirm(t('profileDraft.discardCredential')))
+    return
   selected.value = id
   secret.value = ''
+  stageMessage.value = ''
 }
 
 async function create() {
@@ -60,11 +77,13 @@ async function create() {
 async function stage(profile: string) {
   const value = secret.value
   secret.value = ''
+  stageMessage.value = ''
   await run(async () => {
     await admin.send(`${path}/${profile}/credentials`, 'POST', { secret: value })
     selected.value = ''
     await refresh()
   })
+  if (error.value) stageMessage.value = t('profileDraft.secretCleared')
 }
 
 async function toggle(profile: InboundWebhookProfile) {
@@ -101,6 +120,7 @@ async function confirmControl() {
         action.action === 'activate' ? { overlap_seconds: action.overlapSeconds } : {},
       )
     pending.value = undefined
+    if (action.action === 'activate') overlap.value = 300
     await refresh()
   })
 }
@@ -112,7 +132,7 @@ async function confirmControl() {
     :error="error || loadError"
     :busy="busy"
     wide
-    @close="emit('close')"
+    @close="close"
   >
     <div
       v-if="canWrite"
@@ -122,12 +142,14 @@ async function confirmControl() {
         >{{ t('common.name')
         }}<input
           v-model.trim="name"
+          :disabled="busy"
           maxlength="120"
       /></label>
       <label
         >{{ t('workspace.webhook.key')
         }}<input
           v-model.trim="key"
+          :disabled="busy"
           maxlength="80"
       /></label>
       <Button
@@ -161,9 +183,16 @@ async function confirmControl() {
           >{{ t('workspace.webhook.secret')
           }}<input
             v-model="secret"
+            :disabled="busy"
             type="password"
             autocomplete="off"
         /></label>
+        <p
+          v-if="stageMessage"
+          role="status"
+        >
+          {{ stageMessage }}
+        </p>
         <Button
           html-type="button"
           :disabled="busy || !secret"
@@ -184,6 +213,7 @@ async function confirmControl() {
         {{ t('workspace.webhook.overlap') }}
         <input
           v-model.number="overlap"
+          :disabled="busy"
           type="number"
           min="0"
           max="3600"

@@ -10,6 +10,17 @@ export async function checkPortalCredentials(browser, origin) {
     notifyStarted = resolve
   })
   try {
+    await page.addInitScript(() => {
+      window.testClipboard = []
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          async writeText(value) {
+            window.testClipboard.push(value)
+          },
+        },
+      })
+    })
     await page.route('**/manage/**', (route) => {
       const path = new URL(route.request().url()).pathname
       const data =
@@ -75,6 +86,11 @@ export async function checkPortalCredentials(browser, origin) {
     )
     completeGeneration()
     await page.getByText('secret-123', { exact: true }).waitFor()
+    assert.deepEqual(await page.evaluate(() => window.testClipboard), [])
+    await credentials.getByRole('button', { name: 'Copy AppSecret', exact: true }).click()
+    await credentials.getByRole('status').getByText('Copied.', { exact: true }).waitFor()
+    assert.deepEqual(await page.evaluate(() => window.testClipboard), ['secret-123'])
+    await page.getByText('secret-123', { exact: true }).waitFor()
     await credentials.getByRole('button', { name: 'Close', exact: true }).click()
     await page
       .getByRole('dialog', { name: 'Leave the new secret?' })
@@ -93,6 +109,90 @@ export async function checkPortalCredentials(browser, origin) {
       .click()
     assert.equal(await page.getByText('secret-123', { exact: true }).count(), 0)
     console.log('PASS portal credential recovery and one-time secret protection')
+  } finally {
+    await page.context().close()
+  }
+  await checkUnknownCredentialOutcomes(browser, origin)
+}
+
+async function checkUnknownCredentialOutcomes(browser, origin) {
+  const page = await browser.newPage({ locale: 'en-US' })
+  page.setDefaultTimeout(10000)
+  let records = []
+  let createCount = 0
+  try {
+    await page.route('**/manage/**', (route) => {
+      const path = new URL(route.request().url()).pathname
+      const data =
+        path === '/manage/session'
+          ? { id: 'dev', email: 'dev@example.test', role: 'developer' }
+          : path.endsWith('/applications')
+            ? [
+                {
+                  id: 'app-1',
+                  developer_id: 'dev',
+                  name: 'Example',
+                  enabled: true,
+                  api_ids: [],
+                  ip_allowlist: [],
+                  created_at: '2025-01-01T00:00:00Z',
+                },
+              ]
+            : []
+      return route.fulfill({ json: data })
+    })
+    await page.route('**/auth/apps/**', (route) => {
+      const method = route.request().method()
+      if (method === 'POST') {
+        createCount++
+        if (createCount === 1) {
+          records = [{ id: 'unknown-credential', created_at: '2025-01-01T00:00:00Z' }]
+          return route.abort('failed')
+        }
+        return route.fulfill({ status: 409, json: { message: 'Known conflict' } })
+      }
+      if (method === 'DELETE') {
+        records = [{ ...records[0], revoked_at: '2025-01-02T00:00:00Z' }]
+        return route.fulfill({ status: 503, json: { message: 'Gateway unavailable' } })
+      }
+      return route.fulfill({ json: records })
+    })
+    await page.goto(origin + '/#applications')
+    await page.getByRole('button', { name: 'Application credentials', exact: true }).click()
+    const credentials = page.getByRole('dialog', { name: 'Application credentials', exact: true })
+    await credentials.getByRole('button', { name: 'Generate credential', exact: true }).click()
+    await credentials
+      .getByText(
+        'The request may have created a credential, but its secret cannot be shown again.',
+        { exact: false },
+      )
+      .waitFor()
+    const row = credentials.getByRole('row').filter({ hasText: 'unknown-credential' })
+    await row.getByRole('button', { name: 'Revoke', exact: true }).click()
+    await page
+      .getByRole('dialog', { name: 'Revoke application credential', exact: true })
+      .getByRole('button', { name: 'Confirm revocation', exact: true })
+      .click()
+    await credentials
+      .getByText(
+        'The revocation result is unknown. Check the credential list before trying again.',
+        { exact: true },
+      )
+      .waitFor()
+    await row.getByText('Revoked', { exact: true }).waitFor()
+    await credentials.getByRole('button', { name: 'Generate credential', exact: true }).click()
+    await credentials.getByText('Known conflict', { exact: true }).waitFor()
+    assert.equal(
+      await credentials
+        .getByText('The request may have created a credential', { exact: false })
+        .count(),
+      0,
+    )
+    assert.equal(
+      await credentials.getByText('The revocation result is unknown', { exact: false }).count(),
+      0,
+    )
+    console.log('PASS portal credential unknown outcome recovery')
   } finally {
     await page.context().close()
   }

@@ -3,9 +3,10 @@ import { t } from '../../shared/src/locale'
 import { Alert, Button, Tag } from '@arco-design/web-vue'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Application } from '../../shared/src/api'
-import { request, timestamp } from '../../shared/src/api'
+import { APIError, request, timestamp } from '../../shared/src/api'
 import { useAction, usePageData } from '../../shared/src/pageData'
 import Modal from '../../shared/src/Modal.vue'
+import CopyButton from '../../shared/src/CopyButton.vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import DataTable from '../../shared/src/DataTable.vue'
 
@@ -31,6 +32,7 @@ const {
 } = usePageData(async () => (await request<Credential[]>(base)) ?? [], [])
 const { busy: mutationBusy, error, run } = useAction()
 const issued = ref<Issued>()
+const unknownOutcome = ref<'create' | 'revoke'>()
 const pending = ref<Credential>()
 const pendingSecretAction = ref<{ kind: 'close' | 'create' | 'revoke'; credential?: Credential }>()
 function canLeave() {
@@ -62,8 +64,17 @@ function performAction(kind: 'close' | 'create' | 'revoke', credential?: Credent
 }
 function createCredential() {
   issued.value = undefined
+  unknownOutcome.value = undefined
   return run(async () => {
-    issued.value = await request<Issued>(base, 'POST')
+    try {
+      issued.value = await request<Issued>(base, 'POST')
+    } catch (err) {
+      if (!(err instanceof APIError) || err.status >= 500) {
+        unknownOutcome.value = 'create'
+        await refresh()
+      }
+      throw err
+    }
     await refresh()
   })
 }
@@ -75,8 +86,18 @@ function confirmRevoke(row: Credential) {
 function revoke() {
   const entry = pending.value
   if (!entry) return
+  unknownOutcome.value = undefined
   return run(async () => {
-    await request(base + '/' + entry.id, 'DELETE')
+    try {
+      await request(base + '/' + entry.id, 'DELETE')
+    } catch (err) {
+      if (!(err instanceof APIError) || err.status >= 500) {
+        unknownOutcome.value = 'revoke'
+        pending.value = undefined
+        await refresh()
+      }
+      throw err
+    }
     pending.value = undefined
     await refresh()
   }, t('managementClients.credentialRevoked'))
@@ -121,16 +142,47 @@ function revoke() {
       >
     </div>
     <p>{{ t('credentialsDialog.keepUpToTwoActiveCredentialsRevokeThe') }}</p>
+    <Alert
+      v-if="unknownOutcome"
+      type="warning"
+      role="alert"
+    >
+      {{
+        t(
+          unknownOutcome === 'create'
+            ? 'credentialRecovery.createUnknown'
+            : 'credentialRecovery.revokeUnknown',
+        )
+      }}
+    </Alert>
+    <Alert
+      v-if="listError && error"
+      type="error"
+      role="alert"
+      >{{ listError }}</Alert
+    >
     <div
       v-if="issued"
       class="secret-values"
     >
       <Alert type="warning">{{ t('credentialsDialog.theAppsecretIsShownOnlyOnceStoreIt') }}</Alert>
-      <label
-        >AppKey<code class="code-block">{{ issued.app_key }}</code></label
-      ><label
-        >AppSecret<code class="code-block">{{ issued.app_secret }}</code></label
-      ><Button @click="issued = undefined">{{ t('upstreamCredentials.hideSavedSecret') }}</Button>
+      <div>
+        <span>AppKey</span>
+        <code class="code-block">{{ issued.app_key }}</code>
+        <CopyButton
+          :value="issued.app_key"
+          name="AppKey"
+        />
+      </div>
+      <div>
+        <span>AppSecret</span>
+        <code class="code-block">{{ issued.app_secret }}</code>
+        <CopyButton
+          :value="issued.app_secret"
+          name="AppSecret"
+        />
+      </div>
+      <Button @click="issued = undefined">{{ t('upstreamCredentials.hideSavedSecret') }}</Button>
     </div>
     <p
       v-if="credentialsLoading"

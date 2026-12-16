@@ -3,6 +3,7 @@ import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Button, Checkbox, CheckboxGroup, Input, Textarea, Tag, Alert } from '@arco-design/web-vue'
 import Modal from '../../../shared/src/Modal.vue'
+import CopyButton from '../../../shared/src/CopyButton.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import PageView from '../../../shared/src/PageView.vue'
@@ -347,6 +348,10 @@ function revoke() {
               :aria-label="t('managementClients.clientId')"
               readonly
           /></label>
+          <CopyButton
+            :value="issued.client_id"
+            :name="t('managementClients.clientId')"
+          />
           <label
             >{{ t('managementClients.clientSecret')
             }}<input
@@ -356,6 +361,10 @@ function revoke() {
               autocomplete="off"
               spellcheck="false"
           /></label>
+          <CopyButton
+            :value="issued.client_secret"
+            :name="t('managementClients.clientSecret')"
+          />
           <p>{{ t('temporaryLogin.expires') }} {{ timestamp(issued.expires_at) }}</p>
         </section>
         <ul v-if="credentials.length">
