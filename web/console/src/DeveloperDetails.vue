@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../shared/src/locale'
-import { computed, ref, useId, useTemplateRef } from 'vue'
+import { computed, ref, watch, useId, useTemplateRef } from 'vue'
 import { Alert, Button, Card, FormItem, Input, Tag } from '@arco-design/web-vue'
 import APISelection from '../../shared/src/APISelection.vue'
 import DataTable from '../../shared/src/DataTable.vue'
@@ -30,6 +30,8 @@ const profileFields = useTemplateRef('profileFields')
 const emailField = useTemplateRef('emailField')
 const id = useId()
 const apiIDs = ref<string[]>()
+const grantPreview = ref<{api_ids:string[];added:string[];removed:string[];affected_applications:string[];generation:number;revision:string;expires_at:string}>()
+watch(apiIDs,()=>{grantPreview.value=undefined},{deep:true})
 const login = ref<TemporaryLogin>()
 type AccountAction = 'set_email' | 'set_enabled' | 'reset_password' | 'revoke_sessions'
 const account = ref<{ action: AccountAction; enabled: boolean; email: string }>()
@@ -59,6 +61,7 @@ function editProfile() {
 
 function editGrants() {
   actionError.value = ''
+  grantPreview.value = undefined
   apiIDs.value = [...(developer.value?.api_ids ?? [])]
 }
 
@@ -80,7 +83,15 @@ function saveProfile() {
 
 function saveGrants() {
   return run(async () => {
-    await admin.send(path + '/apis', 'PUT', { api_ids: apiIDs.value })
+    if (!grantPreview.value) {
+      const requested = [...(apiIDs.value ?? [])].sort()
+      const preview = await admin.send<NonNullable<typeof grantPreview.value>>(path + '/apis/preview','POST',{api_ids:requested})
+      if (JSON.stringify([...(apiIDs.value ?? [])].sort()) !== JSON.stringify(requested)) throw new Error(t('workspace.selectionChange'))
+      grantPreview.value = preview
+      return
+    }
+    const {api_ids,generation,revision,expires_at}=grantPreview.value
+    await admin.send(path + '/apis', 'PUT', {api_ids,generation,revision,expires_at})
     apiIDs.value = undefined
     await refresh()
   }, t('developerDetails.directGrantsUpdated'))
@@ -176,8 +187,18 @@ function saveAccount() {
           </FormItem>
         </DeveloperForm>
       </Modal>
-      <Modal v-if="apiIDs" :title="t('developerDetails.editApiGrants')" :submit="t('developerDetails.saveGrants')" :busy="saving" :error="actionError" wide @close="apiIDs = undefined" @submit="saveGrants">
+      <Modal v-if="apiIDs" :title="t('developerDetails.editApiGrants')" :submit="t(grantPreview ? 'developerDetails.saveGrants' : 'workspace.preview')" :busy="saving" :error="actionError" wide @close="apiIDs = undefined" @submit="saveGrants">
         <APISelection v-model="apiIDs" :apis="apis" :legend="t('developerDetails.directApiGrants')" :empty="t('developerDetails.createApisBeforeAssigningGrants')" />
+        <template v-if="grantPreview">
+          <p>{{ t('grants.review') }} {{ grantPreview.api_ids.length }}</p>
+          <h3>{{ t('grants.added') }}</h3>
+          <ul><li v-for="api in grantPreview.added" :key="api">{{ apiNames.get(api) || api }}</li></ul>
+          <h3>{{ t('grants.removed') }}</h3>
+          <ul><li v-for="api in grantPreview.removed" :key="api">{{ apiNames.get(api) || api }}</li></ul>
+          <ul v-if="grantPreview.affected_applications.length"><li v-for="app in grantPreview.affected_applications" :key="app">{{ developer?.applications.find(item => item.id === app)?.name || app }}</li></ul>
+          <p>{{ t('grants.expiry') }} {{ timestamp(grantPreview.expires_at) }}</p>
+          <Button @click="grantPreview = undefined">{{ t('grants.reviewAgain') }}</Button>
+        </template>
         <template v-if="affected.length">
           <Alert type="warning">{{ t(affected.length === 1 ? 'developerDetails.removeGrantFromApplication' : 'developerDetails.removeGrantFromApplications') }}</Alert>
           <ul class="developer-list"><li v-for="app in affected" :key="app.id">{{ app.name }}</li></ul>

@@ -85,6 +85,7 @@ export interface Developer extends DeveloperProfile {
   application_count: number
 }
 export interface DeveloperDetail extends Developer {
+  grant_generation: number
   applications: Application[]
 }
 export interface TemporaryLogin {
@@ -115,6 +116,10 @@ export interface Audit {
   occurred_at: string
 }
 export interface SettingsData extends PlatformBrand {
+  max_streams_per_application: number
+  max_streams_per_api: number
+  max_streams_per_upstream: number
+  max_streams_per_instance: number
   session_minutes: number
   token_seconds: number
   default_timeout_ms: number

@@ -50,6 +50,17 @@ const sections = computed<{ id: string; title: string; detail: string; fields: S
     ],
   },
   {
+    id: 'streams',
+    title: t('settings.streams'),
+    detail: t('settings.streamsHelp'),
+    fields: [
+      {key:'max_streams_per_application',label:t('settings.applicationStreams'),min:1,max:100000},
+      {key:'max_streams_per_api',label:t('settings.apiStreams'),min:1,max:100000},
+      {key:'max_streams_per_upstream',label:t('settings.upstreamStreams'),min:1,max:100000},
+      {key:'max_streams_per_instance',label:t('settings.instanceStreams'),min:1,max:100000},
+    ],
+  },
+  {
     id: 'retention',
     title: t('settings.logRetention'),
     detail: t('settings.scheduledCleanupRemovesRecordsOlderThanTheseLimits'),

@@ -462,6 +462,7 @@ try {
   await button(admin, 'Edit API grants')
   await setArcoCheckbox(locator(admin, 'checkbox', 'Browser Echo'))
   const grantPath = '/manage/admin/developers/' + developerAccount.id + '/apis'
+  await submit(admin, grantPath + '/preview', 'Preview changes')
   await submit(admin, grantPath, 'Save grants', 204)
   await link(portal, 'My Applications')
   await portal.getByText('No applications yet', { exact: true }).waitFor()
@@ -558,6 +559,7 @@ try {
   await button(admin, 'Edit API grants')
   await setArcoCheckbox(locator(admin, 'checkbox', 'Browser Echo'), false)
   await admin.getByRole('dialog').getByText('Browser Application', { exact: true }).waitFor()
+  await submit(admin, grantPath + '/preview', 'Preview changes')
   await submit(admin, grantPath, 'Save grants', 204)
   await submit(portal, '/api/v1/browser/browser', 'Send request', 403)
   await portal.getByText('HTTP 403', { exact: true }).waitFor()
