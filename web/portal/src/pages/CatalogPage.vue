@@ -107,6 +107,9 @@ const errorColumns = computed(() => [{ title: t('catalog.httpStatus'), dataIndex
           <template v-if="selectedApi.public_response.mode === 'events'">
             <Tag>text/event-stream</Tag>
             <p>{{ t('catalog.streamHelp') }}</p>
+            <p>{{ t('stream.kind') }} {{ selectedApi.stream_policy?.kind === 'finite' ? t('stream.finite') : t('stream.subscription') }}</p>
+            <p v-if="selectedApi.stream_policy?.completion_event">{{ t('stream.completion') }} <code>{{ selectedApi.stream_policy.completion_event }}</code></p>
+            <p v-if="selectedApi.stream_policy?.error_event">{{ t('stream.errorEvent') }} <code>{{ selectedApi.stream_policy.error_event }}</code></p>
             <Collapse>
               <CollapseItem v-for="(event, name) in selectedApi.public_response.events" :key="name" :header="name">
                 <Tree :data="[schemaNodes(event.schema)]" default-expand-all />

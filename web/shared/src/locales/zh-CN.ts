@@ -878,4 +878,5 @@ export default {
   "settings.apiStreams": "每 API 最大流数",
   "settings.upstreamStreams": "每上游最大流数",
   "settings.instanceStreams": "每网关实例最大流数",
+  "stream.incomplete": "流发生错误，或在声明的完成事件到达前结束。",
 } satisfies typeof en

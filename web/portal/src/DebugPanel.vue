@@ -102,13 +102,18 @@ async function run() {
       if (response.headers.get('Content-Type')?.split(';')[0].trim() !== 'text/event-stream' || !response.body)
         throw new Error(t('stream.invalidResponse'))
       result.value = {status: response.status, requestID: response.headers.get('X-Request-ID') ?? '', ms: 0, payload: '', headers: [...response.headers.entries()].map(([name,value])=>({name,value}))}
+      let completed = false
+      let streamError = false
       await readEvents(response.body, event => {
         const ms = Math.round(performance.now() - start)
+        if (event.event === active.stream_policy?.completion_event) completed = true
+        if (event.event === active.stream_policy?.error_event) streamError = true
         firstEvent.value ??= ms
         events.value.push({...event,ms})
         if (events.value.length > 200) events.value.shift()
         if (result.value) result.value.ms = ms
       }, controller.signal)
+      if (!stopped.value && (streamError || active.stream_policy?.kind === 'finite' && !completed)) throw new Error(t('stream.incomplete'))
       return
     }
     const payload = await response.text()
@@ -178,7 +183,7 @@ async function run() {
       <div class="debug-response" aria-live="polite">
         <h2>{{ t('debugPanel.response') }}</h2>
         <Alert v-if="error" type="error" role="alert">{{ error }}</Alert>
-        <template v-else-if="result">
+        <template v-if="result">
           <div class="action-row"><Tag :color="result.status < 400 ? 'green' : 'red'">HTTP {{ result.status }}</Tag><span class="muted">{{ result.ms }} ms</span></div>
           <p v-if="result.requestID">{{ t('audit.requestId') }} <code>{{ result.requestID }}</code></p>
           <template v-if="route?.public_response.mode === 'events'">

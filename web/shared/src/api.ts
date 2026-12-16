@@ -163,6 +163,7 @@ export interface APIIdentity {
 }
 
 export interface PublicAPI extends APIIdentity {
+  stream_policy?: Pick<StreamPolicy, 'kind'|'completion_event'|'error_event'|'resume'>
   public_request: RequestSpec
   public_response: { mode: 'single' | 'events'; format: 'json' | 'sse'; status: number; schema?: Schema; events?: Record<string, {schema: Schema}> }
   error_responses: PublicError[]

@@ -877,4 +877,5 @@ export default {
   "settings.apiStreams": "Maximum streams per API",
   "settings.upstreamStreams": "Maximum streams per upstream",
   "settings.instanceStreams": "Maximum streams per gateway instance",
+  "stream.incomplete": "The stream ended with an error or before the declared completion event.",
 }
