@@ -197,6 +197,12 @@ func (r Route) PublicAPI() PublicAPI {
 		PublicResponse: PublicResponse{Mode: r.PublicResponse.Mode, Format: r.PublicResponse.Format, Status: r.PublicResponse.Status, Schema: r.PublicResponse.Schema, Events: publicEvents(r.PublicResponse.Events)},
 		ErrorResponses: []PublicError{},
 	}
+	if r.StreamPolicy != nil && r.StreamPolicy.ErrorEvent != "" {
+		if api.PublicResponse.Events == nil {
+			api.PublicResponse.Events = map[string]PublicEvent{}
+		}
+		api.PublicResponse.Events[r.StreamPolicy.ErrorEvent] = PublicEvent{Schema: StreamErrorSchema()}
+	}
 	for _, rule := range r.Outcome.Errors {
 		response := PublicError{rule.Status, rule.Code, rule.Message}
 		duplicate := false

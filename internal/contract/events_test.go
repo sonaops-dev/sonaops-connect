@@ -95,3 +95,21 @@ func TestStrictDocumentRejectsDuplicateKeys(t *testing.T) {
 		t.Fatal("unstable compiler identity")
 	}
 }
+func TestGeneratedStreamErrorContract(t *testing.T) {
+	r := streamFixture()
+	r.StreamPolicy.ErrorEvent = "stream_error"
+	if _, err := Compile(r); err != nil {
+		t.Fatal(err)
+	}
+	schema := r.PublicAPI().PublicResponse.Events["stream_error"].Schema
+	if err := validateValue(schema, map[string]any{"code": "UPSTREAM_FAILED", "request_id": "request"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateValue(schema, map[string]any{"code": "UPSTREAM_FAILED", "request_id": "request", "secret": "hidden"}); err == nil {
+		t.Fatal("undeclared error field accepted")
+	}
+	r.StreamPolicy.ErrorEvent = "delta"
+	if _, err := Compile(r); err == nil {
+		t.Fatal("error event collision accepted")
+	}
+}

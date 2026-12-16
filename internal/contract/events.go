@@ -97,6 +97,11 @@ func compileEvents(route Route) (*eventPlan, error) {
 			return nil, errors.New("completion event must be declared")
 		}
 	}
+	if p.ErrorEvent != "" {
+		if _, exists := r.Events[p.ErrorEvent]; exists {
+			return nil, errors.New("gateway error event name must not shadow an upstream event")
+		}
+	}
 	if p.ErrorEvent != "" && !Identifier(p.ErrorEvent) {
 		return nil, errors.New("invalid public error event")
 	}
@@ -130,4 +135,9 @@ func (p *Plan) ProjectEvent(name string, data []byte) (string, any, bool, error)
 		return "", nil, false, errors.New("event does not satisfy public contract")
 	}
 	return output.name, value, output.name == p.events.policy.CompletionEvent, nil
+}
+
+// StreamErrorSchema is fixed by the gateway and never reads upstream data.
+func StreamErrorSchema() Schema {
+	return Schema{Type: "object", Properties: map[string]Schema{"code": {Type: "string"}, "request_id": {Type: "string"}}, Required: []string{"code", "request_id"}}
 }
