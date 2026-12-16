@@ -104,7 +104,17 @@ const errorColumns = computed(() => [{ title: t('catalog.httpStatus'), dataIndex
           </template>
           <Collapse class="request-schema"><CollapseItem key="request" :header="t('catalog.completeRequestSchema')"><pre class="code-block">{{ JSON.stringify(selectedApi.public_request, null, 2) }}</pre></CollapseItem></Collapse>
           <h3>{{ t('catalog.responseHttp') }} {{ selectedApi.public_response.status }}</h3>
-          <Tabs v-if="selectedApi.public_response.schema" default-active-key="schema">
+          <template v-if="selectedApi.public_response.mode === 'events'">
+            <Tag>text/event-stream</Tag>
+            <p>{{ t('catalog.streamHelp') }}</p>
+            <Collapse>
+              <CollapseItem v-for="(event, name) in selectedApi.public_response.events" :key="name" :header="name">
+                <Tree :data="[schemaNodes(event.schema)]" default-expand-all />
+                <pre class="code-block">{{ JSON.stringify(event.schema, null, 2) }}</pre>
+              </CollapseItem>
+            </Collapse>
+          </template>
+          <Tabs v-else-if="selectedApi.public_response.schema" default-active-key="schema">
             <TabPane key="schema" :title="t('catalog.schema')"><Tree :key="selectedApi.id" :data="[schemaNodes(selectedApi.public_response.schema)]" default-expand-all /></TabPane>
             <TabPane key="json" :title="t('catalog.jsonSchema')"><pre class="code-block">{{ JSON.stringify(selectedApi.public_response.schema, null, 2) }}</pre></TabPane>
           </Tabs>

@@ -17,11 +17,14 @@ import PredicateEditor from './api/PredicateEditor.vue'
 const props = defineProps<{
   route: APIRoute
   groups: { id: string; name: string }[]
-  upstreams: { id: string; name: string; enabled: boolean }[]
+  upstreams: { id: string; name: string; enabled: boolean; published_config?: {revision?: string} | null }[]
   importedResponse?: { schema: Schema; mapping: Projection }
   importedRequest?: { request: RequestSpec; bindings: APIRoute['bindings'] }
 }>()
 watch(() => [props.route.path, props.route.upstream_path], () => {inferPathParameters(props.route);matchBindings(props.route)})
+watch(() => props.route.upstream_id, (id, previous) => {
+  if (id && (previous !== undefined || !props.route.upstream_revision)) props.route.upstream_revision = props.upstreams.find(u=>u.id===id)?.published_config?.revision
+}, {immediate:true})
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 const publicPaths = computed(() => requestPaths(props.route.public_request))
 const upstreamPaths = computed(() => requestPaths(props.route.upstream_request))
@@ -108,6 +111,7 @@ function setSuccessStatuses(event: Event) {
       <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('routeForm.publicMethod') }}</span><Select v-model="route.method" :aria-label="t('routeForm.publicMethod')" :options="methods" /></div>
       <label>{{ t('routeForm.publicPath') }}<Input v-model.trim="route.path" :input-attrs="{ 'aria-label': t('routeForm.publicPath'), required: true }" placeholder="/api/v1/…" /></label>
       <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('routeForm.upstream') }}</span><Select v-model="route.upstream_id" :aria-label="t('routeForm.upstream')" :placeholder="t('routeForm.selectUpstream')" :options="upstreams.map(row => ({ label: row.name, value: row.id, disabled: !row.enabled }))" /></div>
+      <p v-if="route.upstream_revision"><span>{{ t('workspace.upstreamRevision') }}</span> <code>{{ route.upstream_revision }}</code></p>
       <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('routeForm.upstreamMethod') }}</span><Select v-model="route.upstream_method" :aria-label="t('routeForm.upstreamMethod')" :options="methods" /></div>
       <label class="full">{{ t('routeForm.upstreamPath') }}<Input v-model.trim="route.upstream_path" :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }" placeholder="/…" /></label>
       <label>{{ t('workspace.responseMode') }}<Select :model-value="route.public_response.mode" :options="[{value:'single',label:'JSON'},{value:'events',label:'SSE'}]" @change="mode => responseMode(mode as 'single'|'events')" /></label>

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Button, Card, Collapse, CollapseItem, Spin, Tag, Textarea } from '@arco-design/web-vue'
+import APISelection from '../../../shared/src/APISelection.vue'
+import type { APIRoute } from '../../../shared/src/api'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -24,21 +26,27 @@ interface ReleaseDiff {
   removed: RouteChange[]
   validation_error?: string
 }
-const diff = ref<ReleaseDiff>()
+const diff = ref<ReleaseDiff & {id?:string;revision?:string}>()
+const apis = ref<APIRoute[]>([])
+const selected = ref<string[]>([])
+watch(selected,()=>{if(!record.value?.id)diff.value=undefined})
+function previewSelected() {
+  return run(async()=> {diff.value=await admin.send('publish/plan','POST',{api_ids:selected.value})})
+}
 function openRelease(id?: number) {
   diff.value = undefined
   record.value = { id, note: '' }
   return run(async () => {
-    diff.value = await admin.get(id ? 'versions/' + id + '/diff' : 'publish/diff')
+    if (id) diff.value = await admin.get('versions/' + id + '/diff')
+    else { apis.value = await admin.list<APIRoute>('apis'); selected.value = [] }
   })
 }
 function save() {
   const entry = record.value
   if (!entry || !diff.value || diff.value.validation_error) return
   return run(async () => {
-    await admin.send(entry.id ? 'versions/' + entry.id + '/rollback' : 'publish', 'POST', {
-      note: entry.note,
-    })
+    if (entry.id) await admin.send('versions/' + entry.id + '/rollback','POST',{note:entry.note})
+    else await admin.send('api-change-sets/' + diff.value!.id + '/publish','POST',{revision:diff.value!.revision,note:entry.note})
     record.value = undefined
     void refresh()
   }, t('enableDialog.changesSaved'))
@@ -99,9 +107,14 @@ function save() {
           {{
             record.id
               ? t('versions.restoreThisReleaseSRoutesAndUpstreamsCurrent')
-              : t('versions.publishTheEnabledApiDraftsUsingTheCurrently')
+              : t('workspace.selectedOnly')
           }}
         </p>
+        <template v-if="!record.id">
+          <APISelection v-model="selected" :apis="apis" :legend="t('workspace.publishSelected')" :empty="t('apIs.noApisConfigured')" />
+          <Button :disabled="!selected.length" :loading="saving" @click="previewSelected">{{ t('workspace.preview') }}</Button>
+          <p v-if="diff">{{ t('workspace.selectionChange') }}</p>
+        </template>
         <div v-if="saving && !diff" class="diff-loading" role="status"><Spin /> {{ t('versions.loadingReleaseChanges') }}</div>
         <template v-if="diff">
           <p>{{ diff.active_version ? t('versions.compareToActive', { id: diff.active_version }) : t('versions.compareToEmpty') }}</p>

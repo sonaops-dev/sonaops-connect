@@ -863,4 +863,8 @@ export default {
   "selection.removeVisible": "取消可见 API",
   "selection.count": "已选 API",
   "workspace.matchBindings": "匹配同名同类型字段",
+  "catalog.streamHelp": "事件逐条到达。调试台支持携带 Bearer 令牌的 GET 或 POST。重连需要重新鉴权，仅在契约明确声明时支持续传。",
+  "workspace.preview": "预览变更",
+  "workspace.selectionChange": "修改选择后需要重新预览。",
+  "workspace.upstreamRevision": "已绑定上游修订",
 } satisfies typeof en

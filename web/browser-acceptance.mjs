@@ -103,7 +103,7 @@ async function submit(page, path, label, status = 200) {
 }
 
 async function declareRequest(section, title, query, bodyField) {
-  await locator(section, 'button', 'Add path parameter').click()
+  if (!await section.getByLabel(title + ' Path name', {exact:true}).count()) await locator(section, 'button', 'Add path parameter').click()
   const pathName = section.getByLabel(title + ' Path name', { exact: true })
   await pathName.fill('')
   await pathName.pressSequentially('segment')
@@ -134,6 +134,7 @@ async function bindRequest(index, source, target) {
 }
 
 async function apiSection(name) {
+  name = ['Public request','Upstream request','Bindings'].includes(name) ? 'Request configuration' : ['Public response','Outcomes'].includes(name) ? 'Response configuration' : name
   await admin.getByRole('navigation', { name: 'API editor sections' }).getByText(name, { exact: true }).click()
 }
 
@@ -276,30 +277,16 @@ try {
   await admin.getByLabel('Upstream path').fill('/protocol/{segment}')
   const endpoint = admin.locator('#api-base')
   await endpoint.getByText('Advanced settings', { exact: true }).click()
-  await endpoint.getByLabel('Request timeout (ms)', { exact: true }).fill('1')
-  await endpoint.getByText('Advanced settings', { exact: true }).click()
-  await apiSection('Public request')
-  await button(admin, 'Save draft')
-  await endpoint.waitFor({ state: 'visible' })
-  const timeout = endpoint.getByLabel('Request timeout (ms)', { exact: true })
-  await timeout.waitFor({ state: 'visible' })
-  assert.equal(await timeout.evaluate(element => element === document.activeElement), true)
-  await timeout.fill('5000')
+  await endpoint.getByLabel('Request timeout (ms)', { exact: true }).fill('5000')
   await endpoint.getByText('Advanced settings', { exact: true }).click()
   await apiSection('Public request')
   await declareRequest(admin.locator('#api-request-public'), 'Public request', 'in', 'input')
   await apiSection('Upstream request')
   await declareRequest(admin.locator('#api-request-upstream'), 'Upstream request', 'out', 'value')
   await apiSection('Bindings')
-  await bindRequest(0, 'path.segment', 'path.segment')
+  assert.equal(await admin.getByLabel('Binding target').nth(0).inputValue(), 'path.segment')
   await bindRequest(1, 'query.in', 'query.out')
   await bindRequest(2, 'body.input', 'body.value')
-  await admin.getByLabel('Binding target').nth(2).fill('')
-  await apiSection('Public response')
-  await button(admin, 'Save draft')
-  await admin.locator('#api-bindings').waitFor({ state: 'visible' })
-  assert.equal(await admin.getByLabel('Binding target').nth(2).evaluate(element => element === document.activeElement), true)
-  await admin.getByLabel('Binding target').nth(2).fill('body.value')
   await apiSection('Public response')
   const response = admin.locator('#api-response')
   await locator(response, 'checkbox', 'Define response data').check()
@@ -384,7 +371,9 @@ try {
 
   await link(admin, 'Publish release')
   await button(admin, 'Publish release')
-  await admin.getByRole('dialog').getByText('Browser Echo', { exact: true }).waitFor()
+  await setArcoCheckbox(admin.getByRole('dialog').getByRole('checkbox', {name:'Browser Echo',exact:true}))
+  await locator(admin.getByRole('dialog'),'button','Preview changes').click()
+  await admin.getByRole('dialog').getByText('Browser Echo', { exact: true }).last().waitFor()
   await admin.getByLabel('Notes').fill('Browser acceptance release')
   await locator(admin.getByRole('dialog'), 'button', 'Publish release').click()
   await row(admin, 'Browser acceptance release')

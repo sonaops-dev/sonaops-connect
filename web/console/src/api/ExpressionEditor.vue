@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import type { Expression, Schema } from '../../../shared/src/api'
+import type { Expression } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
-import { Button, Input, Select, Textarea } from '@arco-design/web-vue'
+import { Button, Input, Textarea } from '@arco-design/web-vue'
+import SchemaEditor from './SchemaEditor.vue'
 const expression = defineModel<Expression>({ required: true })
 function add() {
   let n = 1
@@ -22,7 +23,7 @@ function rename(key: string, event: Event) {
     <div v-for="(input, alias) in expression.inputs" :key="alias" class="form-grid">
       <label>{{ t('expression.alias') }}<Input :model-value="alias" @change="value => rename(alias, {target:{value}} as unknown as Event)" /></label>
       <label>{{ t('expression.field') }}<Input v-model="input.ref" placeholder="body.page" /></label>
-      <Select v-model="input.schema.type" :options="['string','integer','number','boolean']" :aria-label="t('expression.type')" />
+      <SchemaEditor :schema="input.schema" :label="t('expression.type')" />
       <Button status="danger" type="text" @click="delete expression.inputs[alias]">{{ t('common.remove') }}</Button>
     </div>
     <Button @click="add">{{ t('expression.add') }}</Button>

@@ -42,7 +42,7 @@ function switchKind(kind: Source['kind']) {
       <div v-if="source.kind === 'context'" style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('sourceEditor.contextValue') }}</span><Select v-model="source.ref" :aria-label="t('sourceEditor.contextValue')" :placeholder="t('sourceEditor.selectAContextValue')" :options="context" /></div>
       <p v-if="source.kind === 'credential'" class="muted">{{ t('sourceEditor.bindTheUpstreamIdentityToAnAllowedUpstream') }}</p>
       <ExpressionEditor v-if="source.kind === 'expression' && source.expression" v-model="source.expression" />
-      <ConversionEditor v-if="source.kind !== 'credential'" v-model="source.conversion" :label="t('sourceEditor.sourceConversion')" />
+      <ConversionEditor v-if="!['credential','expression'].includes(source.kind)" v-model="source.conversion" :label="t('sourceEditor.sourceConversion')" />
     </div>
     <div v-if="source.kind === 'concat' && source.parts" class="source-editor">
       <fieldset v-for="(item, index) in source.parts" :key="index">

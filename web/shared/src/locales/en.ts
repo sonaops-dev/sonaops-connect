@@ -862,4 +862,8 @@ export default {
   "selection.removeVisible": "Deselect visible APIs",
   "selection.count": "Selected APIs",
   "workspace.matchBindings": "Match identical fields",
+  "catalog.streamHelp": "Events arrive incrementally. Use the debugger to send GET or POST with a Bearer token. Reconnection requires a fresh authorized request and only supports resume when explicitly documented.",
+  "workspace.preview": "Preview changes",
+  "workspace.selectionChange": "Changing the selection requires a new preview.",
+  "workspace.upstreamRevision": "Pinned upstream revision",
 }

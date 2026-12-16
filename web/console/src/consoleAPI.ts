@@ -11,6 +11,7 @@ export interface Group {
   description: string
 }
 export interface UpstreamConfig {
+  revision?: string
   name: string
   identifier: string
   description: string

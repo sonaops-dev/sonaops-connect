@@ -46,7 +46,7 @@ function change(name: string, event: Event) {
     <div class="form-grid">
       <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('projectionEditor.outputKind') }}</span><Select v-model="shape" :aria-label="t('projectionEditor.fieldOutputKind', { field: label })" :options="[{label: t('projectionEditor.value'), value: 'value'}, {label: t('projectionEditor.object'), value: 'object'}, {label: t('projectionEditor.array'), value: 'array'}]" /></div>
       <label v-if="!projection.expression">{{ t('projectionEditor.upstreamSourcePath') }}<Input v-model.trim="projection.from" :input-attrs="{ 'aria-label': t('projectionEditor.fieldSourcePath', { field: label }) }" placeholder="$" /></label>
-      <ConversionEditor v-if="shape === 'value'" v-model="projection.conversion" :label="t('projectionEditor.responseConversion')" />
+      <ConversionEditor v-if="shape === 'value' && !projection.expression" v-model="projection.conversion" :label="t('projectionEditor.responseConversion')" />
     </div>
     <label v-if="shape === 'value'"><input type="checkbox" :checked="!!projection.expression" @change="projection.expression = ($event.target as HTMLInputElement).checked ? {code:'',inputs:{}} : undefined; delete projection.from; delete projection.conversion" /> CEL</label>
     <ExpressionEditor v-if="projection.expression" v-model="projection.expression" />
