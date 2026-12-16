@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {useConsoleAccess} from '../access'
+import { useConsoleAccess } from '../access'
 import LanguageSelect from '../../../shared/src/LanguageSelect.vue'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
@@ -15,28 +15,53 @@ import EnableDialog from '../EnableDialog.vue'
 import UpstreamChanges from '../UpstreamChanges.vue'
 import UpstreamCredentials from '../UpstreamCredentials.vue'
 import UpstreamForm from '../UpstreamForm.vue'
+import AuthProfiles from '../AuthProfiles.vue'
 import UpstreamRelease from '../UpstreamRelease.vue'
 import { useEnable } from '../useEnable'
 import { admin } from '../consoleAPI'
-import type { GatewayStatus, Upstream, UpstreamConfig, UpstreamCredential, UpstreamInput, UpstreamRegistration } from '../consoleAPI'
+import type {
+  GatewayStatus,
+  Upstream,
+  UpstreamConfig,
+  UpstreamCredential,
+  UpstreamInput,
+  UpstreamRegistration,
+  AuthProfile,
+} from '../consoleAPI'
 
-const access=useConsoleAccess()
+const access = useConsoleAccess()
 const props = defineProps<{ heading: PageHeading }>()
-const { data: upstreams, busy, error, refresh } = usePageData(() => admin.list<Upstream>('upstreams'), [])
-const runtime = usePageData(() => access.can('gateway:read') ? admin.get<GatewayStatus>('gateway-status') : Promise.resolve(null), null)
+const {
+  data: upstreams,
+  busy,
+  error,
+  refresh,
+} = usePageData(() => admin.list<Upstream>('upstreams'), [])
+const runtime = usePageData(
+  () =>
+    access.can('gateway:read') ? admin.get<GatewayStatus>('gateway-status') : Promise.resolve(null),
+  null,
+)
 let statusTimer: ReturnType<typeof setInterval>
 onMounted(() => {
   statusTimer = setInterval(() => {
-    if (access.can('gateway:read') && !runtime.busy.value && document.visibilityState === 'visible') void runtime.refresh()
+    if (access.can('gateway:read') && !runtime.busy.value && document.visibilityState === 'visible')
+      void runtime.refresh()
   }, 5000)
 })
 onUnmounted(() => clearInterval(statusTimer))
 const { search, matches } = useSearch()
-const filtered = computed(() => upstreams.value.filter((row) => matches([row.name, row.identifier, row.host])))
+const filtered = computed(() =>
+  upstreams.value.filter((row) => matches([row.name, row.identifier, row.host])),
+)
 const selectedID = ref('')
 const selected = computed(() => upstreams.value.find((row) => row.id === selectedID.value))
 const form = ref<{ id: string; draft: UpstreamInput }>()
 const networks = ref('')
+const profiles = ref<AuthProfile[]>([])
+async function loadProfiles(id: string) {
+  profiles.value = await admin.list<AuthProfile>('upstreams/' + id + '/auth-profiles')
+}
 const registrationKey = ref<UpstreamCredential>()
 const registration = ref<{
   id: string
@@ -46,7 +71,7 @@ const registration = ref<{
   pending_credential_id: string
 }>()
 const signingUpstream = computed(() => selected.value ?? registration.value)
-const dialog = ref<'publish' | 'rollback' | 'credentials' | 'probe'>()
+const dialog = ref<'publish' | 'rollback' | 'credentials' | 'probe' | 'auth-profiles'>()
 interface ProbeResult {
   code: string
   latency_ms: number
@@ -64,11 +89,20 @@ function endpoint(config: UpstreamConfig) {
 
 function openForm(row?: Upstream) {
   actionError.value = ''
+  profiles.value = []
+  if (row) void run(() => loadProfiles(row.id))
   networks.value = row?.allow_cidrs?.join('\n') ?? ''
   form.value = {
     id: row?.id ?? '',
     draft: {
       identifier: row?.identifier,
+      authentication: row
+        ? JSON.parse(JSON.stringify(row.authentication))
+        : { type: 'signed_identity' },
+      caller_identity: row
+        ? JSON.parse(JSON.stringify(row.caller_identity))
+        : { type: 'signed_jwt' },
+      client_tls: row?.client_tls ? JSON.parse(JSON.stringify(row.client_tls)) : undefined,
       governance: row?.governance ? JSON.parse(JSON.stringify(row.governance)) : undefined,
       name: row?.name ?? '',
       address: row ? endpoint(row) : '',
@@ -87,25 +121,29 @@ function save() {
   if (!entry) return
   const draft = { ...entry.draft, allow_cidrs: networks.value.split(/[\s,]+/).filter(Boolean) }
   const path = entry.id ? 'upstreams/' + entry.id : 'upstreams'
-  return run(async () => {
-    if (entry.id) {
-      await admin.send(path, 'PUT', draft)
-    } else {
-      const registered = await admin.send<UpstreamRegistration>(path, 'POST', draft)
-      selectedID.value = registered.id
-      registrationKey.value = registered.credential
-      registration.value = {
-        id: registered.id,
-        name: draft.name,
-        identifier: registered.identifier,
-        has_active_credential: false,
-        pending_credential_id: registered.credential.id,
+  return run(
+    async () => {
+      if (entry.id) {
+        await admin.send(path, 'PUT', draft)
+      } else {
+        const registered = await admin.send<UpstreamRegistration>(path, 'POST', draft)
+        selectedID.value = registered.id
+        registrationKey.value = registered.credential
+        if (registered.credential)
+          registration.value = {
+            id: registered.id,
+            name: draft.name,
+            identifier: registered.identifier,
+            has_active_credential: false,
+            pending_credential_id: registered.credential.id,
+          }
+        if (registered.credential) dialog.value = 'credentials'
       }
-      dialog.value = 'credentials'
-    }
-    form.value = undefined
-    await refresh()
-  }, entry.id ? t('upstreams.draftSaved') : t('upstreams.upstreamRegistered'))
+      form.value = undefined
+      await refresh()
+    },
+    entry.id ? t('upstreams.draftSaved') : t('upstreams.upstreamRegistered'),
+  )
 }
 
 function closeCredentials() {
@@ -151,29 +189,61 @@ function releaseSaved() {
     :reload="reload"
   >
     <template #actions>
-      <Button v-if="selected" @click="selectedID = ''">{{ t('upstreams.allUpstreams') }}</Button>
-      <Button v-else-if="access.isAdmin()" type="primary" @click="openForm()">{{ t('overview.registerUpstream') }}</Button>
+      <Button
+        v-if="selected"
+        @click="selectedID = ''"
+        >{{ t('upstreams.allUpstreams') }}</Button
+      >
+      <Button
+        v-else-if="access.isAdmin()"
+        type="primary"
+        @click="openForm()"
+        >{{ t('overview.registerUpstream') }}</Button
+      >
     </template>
     <section class="panel padded">
       <div class="action-row">
         <h2>{{ t('upstreams.gatewayConfiguration') }}</h2>
-        <Tag v-if="runtime.data.value?.error" color="red">{{ t('upstreams.loadFailed') }}</Tag>
-        <Tag v-else-if="runtime.data.value?.desired_generation && runtime.data.value.generation !== runtime.data.value.desired_generation" color="orange">{{ t('upstreams.applyingRelease') }}</Tag>
+        <Tag
+          v-if="runtime.data.value?.error"
+          color="red"
+          >{{ t('upstreams.loadFailed') }}</Tag
+        >
+        <Tag
+          v-else-if="
+            runtime.data.value?.desired_generation &&
+            runtime.data.value.generation !== runtime.data.value.desired_generation
+          "
+          color="orange"
+          >{{ t('upstreams.applyingRelease') }}</Tag
+        >
       </div>
-      <Alert v-if="runtime.error.value" type="error">{{ runtime.error.value }}</Alert>
-      <p v-else-if="!runtime.data.value && runtime.busy.value" role="status">{{ t('settings.checkingGateway') }}</p>
+      <Alert
+        v-if="runtime.error.value"
+        type="error"
+        >{{ runtime.error.value }}</Alert
+      >
+      <p
+        v-else-if="!runtime.data.value && runtime.busy.value"
+        role="status"
+      >
+        {{ t('settings.checkingGateway') }}
+      </p>
       <template v-else-if="runtime.data.value">
         <p>
           {{ t('upstreams.instance') }} <code>{{ runtime.data.value.instance_id }}</code>
           <template v-if="runtime.data.value.release_id">
-            · Loaded release #{{ runtime.data.value.release_id }}
-            · Generation {{ runtime.data.value.generation }}
-            · Format {{ runtime.data.value.schema_version }}
+            · Loaded release #{{ runtime.data.value.release_id }} · Generation
+            {{ runtime.data.value.generation }} · Format {{ runtime.data.value.schema_version }}
           </template>
           <template v-else> · No published release loaded</template>
         </p>
-        <p v-if="runtime.data.value.error" role="alert">
-          {{ t('upstreams.generation') }} {{ runtime.data.value.attempted_generation }}: {{ runtime.data.value.error }}
+        <p
+          v-if="runtime.data.value.error"
+          role="alert"
+        >
+          {{ t('upstreams.generation') }} {{ runtime.data.value.attempted_generation }}:
+          {{ runtime.data.value.error }}
         </p>
       </template>
     </section>
@@ -184,16 +254,36 @@ function releaseSaved() {
           <div>
             <div class="action-row">
               <h2>{{ selected.name }}</h2>
-              <Badge :status="selected.enabled ? 'success' : 'normal'" :text="selected.enabled ? t('common.enabled') : t('common.disabled')" />
-              <Tag :color="selected.published ? 'arcoblue' : 'orange'">{{ selected.published ? t('upstreamChanges.published') : t('upstreams.draftOnly') }}</Tag>
+              <Badge
+                :status="selected.enabled ? 'success' : 'normal'"
+                :text="selected.enabled ? t('common.enabled') : t('common.disabled')"
+              />
+              <Tag :color="selected.published ? 'arcoblue' : 'orange'">{{
+                selected.published ? t('upstreamChanges.published') : t('upstreams.draftOnly')
+              }}</Tag>
             </div>
-            <p>{{ t('upstreamChanges.jwtAudience') }} <code>{{ selected.identifier }}</code></p>
+            <p v-if="selected.caller_identity.type === 'signed_jwt'">
+              {{ t('upstreamChanges.jwtAudience') }} <code>{{ selected.identifier }}</code>
+            </p>
             <p v-if="selected.description">{{ selected.description }}</p>
           </div>
           <div class="action-row">
-            <Button v-if="access.can('upstreams:write','upstream',selected.id)" @click="openForm(selected)">{{ t('upstreams.editDraft') }}</Button>
-            <Button v-if="access.can('upstreams:test','upstream',selected.id)" @click="test(selected)">{{ t('upstreams.testConnection') }}</Button>
-            <Button v-if="access.can('upstreams:publish','upstream',selected.id)" type="primary" @click="dialog = 'publish'">{{ t('upstreams.previewRelease') }}</Button>
+            <Button
+              v-if="access.can('upstreams:write', 'upstream', selected.id)"
+              @click="openForm(selected)"
+              >{{ t('upstreams.editDraft') }}</Button
+            >
+            <Button
+              v-if="access.can('upstreams:test', 'upstream', selected.id)"
+              @click="test(selected)"
+              >{{ t('upstreams.testConnection') }}</Button
+            >
+            <Button
+              v-if="access.can('upstreams:publish', 'upstream', selected.id)"
+              type="primary"
+              @click="dialog = 'publish'"
+              >{{ t('upstreams.previewRelease') }}</Button
+            >
           </div>
         </div>
         <div class="upstream-detail">
@@ -205,63 +295,159 @@ function releaseSaved() {
             <h3>{{ t('upstreams.publishedAddress') }}</h3>
             <code>{{ selected.published_config ? endpoint(selected.published_config) : '—' }}</code>
           </div>
-          <div>
+          <div v-if="selected.caller_identity.type === 'signed_jwt'">
             <h3>{{ t('upstreams.signingKey') }}</h3>
-            <Tag :color="selected.has_active_credential ? 'green' : 'orange'">{{ selected.has_active_credential ? t('upstreams.activeKey') : t('upstreams.noActiveKey') }}</Tag>
+            <Tag :color="selected.has_active_credential ? 'green' : 'orange'">{{
+              selected.has_active_credential ? t('upstreams.activeKey') : t('upstreams.noActiveKey')
+            }}</Tag>
           </div>
         </div>
         <div class="upstream-detail-actions action-row">
-          <Button v-if="access.can('credentials:rotate','upstream',selected.id)" @click="dialog = 'credentials'">{{ t('upstreamCredentials.signingCredentials') }}</Button>
-          <Button v-if="access.can('upstreams:rollback','upstream',selected.id)" :disabled="!selected.published" @click="dialog = 'rollback'">{{ t('upstreamRelease.rollBackUpstream') }}</Button>
-          <Button v-if="access.can('upstreams:write','upstream',selected.id)" :status="selected.enabled ? 'danger' : 'normal'" @click="toggle(selected.id, selected.name, selected.enabled)">
+          <Button
+            v-if="access.can('credentials:rotate', 'upstream', selected.id)"
+            @click="dialog = 'auth-profiles'"
+            >{{ t('backendAuth.profiles') }}</Button
+          >
+          <Button
+            v-if="
+              selected.caller_identity.type === 'signed_jwt' &&
+              access.can('credentials:rotate', 'upstream', selected.id)
+            "
+            @click="dialog = 'credentials'"
+            >{{ t('upstreamCredentials.signingCredentials') }}</Button
+          >
+          <Button
+            v-if="access.can('upstreams:rollback', 'upstream', selected.id)"
+            :disabled="!selected.published"
+            @click="dialog = 'rollback'"
+            >{{ t('upstreamRelease.rollBackUpstream') }}</Button
+          >
+          <Button
+            v-if="access.can('upstreams:write', 'upstream', selected.id)"
+            :status="selected.enabled ? 'danger' : 'normal'"
+            @click="toggle(selected.id, selected.name, selected.enabled)"
+          >
             {{ selected.enabled ? t('upstreams.disableUpstream') : t('upstreams.enableUpstream') }}
           </Button>
           <a href="#audit">{{ t('console.auditLog') }}</a>
         </div>
       </section>
       <section class="panel">
-        <div class="panel-title"><h2>{{ t('upstreams.draftChanges') }}</h2></div>
+        <div class="panel-title">
+          <h2>{{ t('upstreams.draftChanges') }}</h2>
+        </div>
         <div class="upstream-content">
-          <UpstreamChanges :current="selected.published_config" :next="selected" next-label="Draft" />
+          <UpstreamChanges
+            :current="selected.published_config"
+            :next="selected"
+            next-label="Draft"
+          />
         </div>
       </section>
       <section class="panel">
-        <div class="panel-title"><h2>{{ t('upstreams.referencedApis') }}</h2><a href="#apis">{{ t('overview.manageApis') }}</a></div>
-        <div v-if="selected.referenced_apis?.length" class="table-wrap">
-          <DataTable :rows="selected.referenced_apis" :columns="['API', t('upstreams.references')]">
+        <div class="panel-title">
+          <h2>{{ t('upstreams.referencedApis') }}</h2>
+          <a href="#apis">{{ t('overview.manageApis') }}</a>
+        </div>
+        <div
+          v-if="selected.referenced_apis?.length"
+          class="table-wrap"
+        >
+          <DataTable
+            :rows="selected.referenced_apis"
+            :columns="['API', t('upstreams.references')]"
+          >
             <template #default="{ row, column }">
               <strong v-if="column === 0">{{ row.name }}</strong>
-              <div v-else class="action-row">
-                <Tag v-if="row.draft" color="orange">{{ t('upstreamRelease.draft') }}</Tag>
-                <Tag v-if="row.published" color="arcoblue">{{ t('upstreamChanges.published') }}</Tag>
+              <div
+                v-else
+                class="action-row"
+              >
+                <Tag
+                  v-if="row.draft"
+                  color="orange"
+                  >{{ t('upstreamRelease.draft') }}</Tag
+                >
+                <Tag
+                  v-if="row.published"
+                  color="arcoblue"
+                  >{{ t('upstreamChanges.published') }}</Tag
+                >
               </div>
             </template>
           </DataTable>
         </div>
-        <EmptyState v-else :title="t('upstreams.noApiReferences')" :detail="t('upstreams.selectThisUpstreamWhenDefiningAnApi')" />
+        <EmptyState
+          v-else
+          :title="t('upstreams.noApiReferences')"
+          :detail="t('upstreams.selectThisUpstreamWhenDefiningAnApi')"
+        />
       </section>
     </template>
 
-    <section v-else class="panel">
-      <div v-if="upstreams.length" class="toolbar">
-        <Input v-model="search" :placeholder="t('common.filterList')" :input-attrs="{ 'aria-label': t('common.filterList') }" allow-clear />
+    <section
+      v-else
+      class="panel"
+    >
+      <div
+        v-if="upstreams.length"
+        class="toolbar"
+      >
+        <Input
+          v-model="search"
+          :placeholder="t('common.filterList')"
+          :input-attrs="{ 'aria-label': t('common.filterList') }"
+          allow-clear
+        />
       </div>
       <div class="table-wrap">
-        <DataTable v-if="filtered.length" :rows="filtered" :columns="[t('routeForm.upstream'), t('upstreams.draftAddress'), t('common.status'), t('common.actions')]">
+        <DataTable
+          v-if="filtered.length"
+          :rows="filtered"
+          :columns="[
+            t('routeForm.upstream'),
+            t('upstreams.draftAddress'),
+            t('common.status'),
+            t('common.actions'),
+          ]"
+        >
           <template #default="{ row, column }">
-            <template v-if="column === 0"><strong>{{ row.name }}</strong><small>{{ row.identifier }}</small></template>
+            <template v-if="column === 0"
+              ><strong>{{ row.name }}</strong
+              ><small>{{ row.identifier }}</small></template
+            >
             <code v-if="column === 1">{{ endpoint(row) }}</code>
-            <div v-if="column === 2" class="action-row">
-              <Tag :color="row.published ? 'arcoblue' : 'orange'">{{ row.published ? t('upstreamChanges.published') : t('upstreams.draftOnly') }}</Tag>
-              <Tag v-if="!row.enabled" color="red">{{ t('common.disabled') }}</Tag>
+            <div
+              v-if="column === 2"
+              class="action-row"
+            >
+              <Tag :color="row.published ? 'arcoblue' : 'orange'">{{
+                row.published ? t('upstreamChanges.published') : t('upstreams.draftOnly')
+              }}</Tag>
+              <Tag
+                v-if="!row.enabled"
+                color="red"
+                >{{ t('common.disabled') }}</Tag
+              >
             </div>
-            <Button v-if="column === 3" type="text" @click="selectedID = row.id">{{ t('upstreams.manage') }}</Button>
+            <Button
+              v-if="column === 3"
+              type="text"
+              @click="selectedID = row.id"
+              >{{ t('upstreams.manage') }}</Button
+            >
           </template>
         </DataTable>
         <EmptyState
           v-else
-          :title="search ? t('upstreams.noMatchingUpstreams') : t('upstreams.noUpstreamsRegistered')"
-          :detail="search ? t('upstreams.tryADifferentNameAudienceOrHost') : t('upstreams.registerYourFirstUpstreamTestItsConnectionThen')"
+          :title="
+            search ? t('upstreams.noMatchingUpstreams') : t('upstreams.noUpstreamsRegistered')
+          "
+          :detail="
+            search
+              ? t('upstreams.tryADifferentNameAudienceOrHost')
+              : t('upstreams.registerYourFirstUpstreamTestItsConnectionThen')
+          "
         />
       </div>
     </section>
@@ -278,13 +464,45 @@ function releaseSaved() {
         :mask-closable="false"
         @cancel="form = undefined"
       >
-        <section role="dialog" aria-modal="true" :aria-label="form.id ? t('upstreams.editUpstreamDraft') : t('overview.registerUpstream')">
-          <Form :model="{}" layout="vertical" class="dialog-form" @submit="save">
-            <UpstreamForm v-model:networks="networks" :draft="form.draft" :editing="Boolean(form.id)" />
-            <Alert v-if="actionError" type="error" role="alert">{{ actionError }}</Alert>
-            <div class="upstream-form-actions"><LanguageSelect v-if="!saving" class="form-language-select" />
-              <Button :disabled="saving" @click="form = undefined">{{ t('common.cancel') }}</Button>
-              <Button type="primary" html-type="submit" :loading="saving">{{ form.id ? t('apIs.saveDraft') : t('upstreams.register') }}</Button>
+        <section
+          role="dialog"
+          aria-modal="true"
+          :aria-label="form.id ? t('upstreams.editUpstreamDraft') : t('overview.registerUpstream')"
+        >
+          <Form
+            :model="{}"
+            layout="vertical"
+            class="dialog-form"
+            @submit="save"
+          >
+            <UpstreamForm
+              v-model:networks="networks"
+              :draft="form.draft"
+              :editing="Boolean(form.id)"
+              :profiles="profiles"
+            />
+            <Alert
+              v-if="actionError"
+              type="error"
+              role="alert"
+              >{{ actionError }}</Alert
+            >
+            <div class="upstream-form-actions">
+              <LanguageSelect
+                v-if="!saving"
+                class="form-language-select"
+              />
+              <Button
+                :disabled="saving"
+                @click="form = undefined"
+                >{{ t('common.cancel') }}</Button
+              >
+              <Button
+                type="primary"
+                html-type="submit"
+                :loading="saving"
+                >{{ form.id ? t('apIs.saveDraft') : t('upstreams.register') }}</Button
+              >
             </div>
           </Form>
         </section>
@@ -297,10 +515,19 @@ function releaseSaved() {
         @close="dialog = undefined"
       >
         <p class="muted">{{ t('upstreams.theGatewayTestsTheDraftAddressOrConfigured') }}</p>
-        <p v-if="saving" role="status">{{ t('upstreams.testingConnection') }}</p>
+        <p
+          v-if="saving"
+          role="status"
+        >
+          {{ t('upstreams.testingConnection') }}
+        </p>
         <template v-else-if="result">
-          <strong role="status">{{ probeMessages[result.code] || t('upstreams.connectionTestFailed') }}</strong>
-          <p>{{ result.latency_ms }} ms<span v-if="result.status"> · HTTP {{ result.status }}</span></p>
+          <strong role="status">{{
+            probeMessages[result.code] || t('upstreams.connectionTestFailed')
+          }}</strong>
+          <p>
+            {{ result.latency_ms }} ms<span v-if="result.status"> · HTTP {{ result.status }}</span>
+          </p>
         </template>
       </Modal>
       <UpstreamRelease
@@ -309,6 +536,11 @@ function releaseSaved() {
         :rollback="dialog === 'rollback'"
         @close="dialog = undefined"
         @released="releaseSaved"
+      />
+      <AuthProfiles
+        v-if="selected && dialog === 'auth-profiles'"
+        :upstream-id="selected.id"
+        @close="dialog = undefined"
       />
       <UpstreamCredentials
         v-if="signingUpstream && dialog === 'credentials'"
@@ -330,7 +562,12 @@ function releaseSaved() {
 </template>
 
 <style scoped>
-.upstream-form-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px; }
+.upstream-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 12px;
+}
 .upstream-content,
 .upstream-detail,
 .upstream-detail-actions {

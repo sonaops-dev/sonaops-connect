@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
@@ -14,10 +15,12 @@ type bundlePlanInput struct {
 	Bundle           contract.APIBundle `json:"bundle"`
 	UpstreamBindings map[string]string  `json:"upstream_bindings,omitempty"`
 }
+
 type bundlePublishInput struct {
 	Revision string `json:"revision"`
 	Note     string `json:"note"`
 }
+
 type bundleChangeDocument struct {
 	Input          bundlePlanInput `json:"input"`
 	TargetRevision string          `json:"target_revision"`
@@ -71,6 +74,7 @@ func (s *service) planBundleImport(ctx context.Context, in bundlePlanInput) (bun
 	}
 	return out, tx.Commit(ctx)
 }
+
 func validateBundleBindings(bundle contract.APIBundle, bindings map[string]string) error {
 	dependencies := map[string]bool{}
 	for _, item := range bundle.APIs {
@@ -83,7 +87,48 @@ func validateBundleBindings(bundle contract.APIBundle, bindings map[string]strin
 	}
 	return nil
 }
+
 func (s *service) authorizeBundleTarget(ctx context.Context, target bundleTarget, scope string) error {
+	schemaRoutes := []contract.Route{}
+	for _, v := range target.APIs {
+		schemaRoutes = append(schemaRoutes, v.Route)
+	}
+	closure, err := contract.SchemaClosure(schemaRoutes, target.Snapshot.Schemas)
+	if err != nil {
+		return err
+	}
+	for _, v := range closure {
+		if actor(ctx).Role == "admin" {
+			continue
+		}
+		var schemaID string
+		if err = s.DB.QueryRow(ctx, `SELECT id::text
+FROM management.schemas
+WHERE key=$1`, v.Key).Scan(&schemaID); err != nil {
+			return bundleInputError("Create target shared schemas before importing with a restricted actor")
+		}
+		if !hasManagementScopes(ctx, "schemas:read") {
+			return &pgconn.PgError{Code: "42501", Message: "Schema read permission is required"}
+		}
+		if err = s.requireResource(ctx, "schemas:read", "schema", schemaID); err != nil {
+			return err
+		}
+		var exists bool
+		if err = s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1
+FROM management.schema_revisions
+WHERE schema_id=$1
+  AND revision=$2)`, schemaID, v.Revision).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			if !hasManagementScopes(ctx, "schemas:publish") {
+				return &pgconn.PgError{Code: "42501", Message: "Schema publication permission is required"}
+			}
+			if err = s.requireResource(ctx, "schemas:publish", "schema", schemaID); err != nil {
+				return err
+			}
+		}
+	}
 	for _, group := range target.Groups {
 		if group.Create {
 			if actor(ctx).Role != "admin" {
@@ -107,6 +152,7 @@ func (s *service) authorizeBundleTarget(ctx context.Context, target bundleTarget
 	}
 	return nil
 }
+
 func (s *service) prepareBundleCommit(ctx context.Context, tx pgx.Tx, meta *bundleChangeDocument, id string, base int64) ([]apiSelection, error) {
 	digest, err := meta.Input.Bundle.ContentDigest()
 	if err != nil {
@@ -154,15 +200,19 @@ func (s *service) prepareBundleCommit(ctx context.Context, tx pgx.Tx, meta *bund
 	}
 	return selections, nil
 }
+
 func (s *service) publishBundleChangeSet(ctx context.Context, id string, in bundlePublishInput) (releaseResult, error) {
 	return s.commitAPIChanges(ctx, id, in)
 }
+
 func (s *service) getBundleChangeSet(ctx context.Context, id string) (bundleImportPlan, error) {
 	return s.getAPIChangeSet(ctx, id)
 }
+
 func (s *service) listBundleChangeSets(ctx context.Context) ([]bundleImportPlan, error) {
 	return s.listAPIChangeSets(ctx)
 }
+
 func (s *service) getAPIChangeSet(ctx context.Context, id string) (apiChangePreview, error) {
 	var out apiChangePreview
 	if !platform.IsUUID(id) {
@@ -178,6 +228,7 @@ func (s *service) getAPIChangeSet(ctx context.Context, id string) (apiChangePrev
 	out.Status, out.PublishedVersionID = status, published
 	return out, err
 }
+
 func (s *service) listAPIChangeSets(ctx context.Context) ([]apiChangePreview, error) {
 	rows, err := s.DB.Query(ctx, `SELECT preview,status,coalesce(published_version_id,0) FROM management.change_sets
  WHERE (status='published' OR expires_at>now()) AND ($1::boolean OR actor_id=$2::uuid OR EXISTS(
@@ -195,7 +246,28 @@ func (s *service) listAPIChangeSets(ctx context.Context) ([]apiChangePreview, er
 		return doc.Preview, err
 	})
 }
+
 func writeBundleConfiguration(ctx context.Context, tx pgx.Tx, target bundleTarget) (bool, error) {
+	for _, schema := range target.Snapshot.Schemas {
+		var id string
+		err := tx.QueryRow(ctx, `SELECT id::text
+FROM management.schemas
+WHERE key=$1`, schema.Key).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			id = platform.UUID()
+			if _, err = tx.Exec(ctx, `INSERT INTO management.schemas(id,key,name,definition)
+VALUES($1,$2,$2,$3)`, id, schema.Key, schema.Definition); err != nil {
+				return false, err
+			}
+		} else if err != nil {
+			return false, err
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO management.schema_revisions(schema_id,revision,definition,actor_id)
+VALUES($1,$2,$3,$4)
+ON CONFLICT DO NOTHING`, id, schema.Revision, schema.Definition, actor(ctx).ID); err != nil {
+			return false, err
+		}
+	}
 	for _, group := range target.Groups {
 		if group.Create {
 			if _, err := tx.Exec(ctx, "INSERT INTO management.api_groups(id,key,name) VALUES ($1,$2,$3)", group.ID, group.Key, group.Name); err != nil {

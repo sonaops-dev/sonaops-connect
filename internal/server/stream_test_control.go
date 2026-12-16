@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
@@ -38,6 +39,11 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	draft.Route, err = s.schemaRoute(r.Context(), draft.Route)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	if err = validateDraft(draft.Route); err != nil {
 		platform.Problem(w, 400, err.Error())
 		return
@@ -47,11 +53,15 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	if err = contract.ValidateRouteUpstream(draft.Route, upstream); err != nil {
+		platform.Problem(w, 400, err.Error())
+		return
+	}
 	if draft.StreamPolicy == nil {
 		platform.Problem(w, 400, "Select an SSE API")
 		return
 	}
-	input := gatewayDraftTest{IdempotencyKey: form.IdempotencyKey, Mode: "live", Route: draft.Route, Upstream: upstream, ActorID: actor(r.Context()).ID, ClientIP: platform.RemoteIP(r), ConfirmLive: true,
+	input := gatewayDraftTest{Schemas: draft.SchemaCatalog, IdempotencyKey: form.IdempotencyKey, Mode: "live", Route: draft.Route, Upstream: upstream, ActorID: actor(r.Context()).ID, ClientIP: platform.RemoteIP(r), ConfirmLive: true,
 		Input: draftTestInput{Path: form.Path, Query: form.Query, Headers: form.Headers, Body: form.Body}}
 	if err = s.writeManagementAudit(r.Context(), "api.test.stream.live", id); err != nil {
 		s.fail(w, r, err)

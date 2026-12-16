@@ -211,7 +211,7 @@ func TestCircuitRecoversAfterSuccessfulProbe(t *testing.T) {
 }
 
 func fixtureUpstream(id string) contract.Upstream {
-	return contract.Upstream{Revision: "r1",
+	return contract.Upstream{Authentication: contract.UpstreamAuthentication{Type: "signed_identity"}, CallerIdentity: contract.CallerIdentity{Type: "signed_jwt"}, Revision: "r1",
 		ID: id, Name: "Fixture", Identifier: "fixture", Scheme: "http", Host: "fixture", Port: 8080,
 		AllowCIDRs: []string{"198.51.100.4/32"}, TimeoutMS: 1000, HealthPath: "/health",
 		BreakerFailures: 5, BreakerCooldownMS: 15000,

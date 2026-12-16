@@ -25,6 +25,7 @@ func TestSelectionPreservesUnselectedRoutes(t *testing.T) {
 		t.Fatal("selection mutated source")
 	}
 }
+
 func TestWorkingDraftAllowsIncompleteContract(t *testing.T) {
 	route := contract.Route{GroupID: platform.UUID(), UpstreamID: platform.UUID()}
 	if err := validateWorkingDraft(route); err != nil {
@@ -34,6 +35,7 @@ func TestWorkingDraftAllowsIncompleteContract(t *testing.T) {
 		t.Fatal("incomplete draft became publishable")
 	}
 }
+
 func TestSelectedReleaseLifecycle(t *testing.T) {
 	url := os.Getenv("SONAOPS_TEST_LIFECYCLE_DB")
 	if url == "" {
@@ -210,4 +212,5 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if _, err = s.commitAPIChanges(ctx, newer.ID, bundlePublishInput{Revision: newerReview}); err == nil {
 		t.Fatal("disabled API published")
 	}
+	verifySharedSchemaLifecycle(t, ctx, s)
 }

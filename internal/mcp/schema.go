@@ -45,11 +45,28 @@ func managementDefinitions() map[string]*jsonschema.Schema {
 	primitiveType := func() *jsonschema.Schema {
 		return &jsonschema.Schema{
 			Type: "string",
-			Enum: []any{"object", "array", "string", "integer", "number", "boolean"},
+			Enum: []any{"object", "array", "string", "integer", "number", "boolean", "null"},
 		}
 	}
 	return map[string]*jsonschema.Schema{
 		"schema": {
+			AnyOf: []*jsonschema.Schema{
+				definitionRef("inline_schema"),
+				{
+					Type: "object", Required: []string{"reference"}, AdditionalProperties: falseSchema(),
+					Properties: map[string]*jsonschema.Schema{
+						"reference": {
+							Type: "object", Required: []string{"key", "revision"}, AdditionalProperties: falseSchema(),
+							Properties: map[string]*jsonschema.Schema{
+								"key":      stringField(),
+								"revision": {Type: "string", Pattern: "^sha256:[0-9a-f]{64}$"},
+							},
+						},
+					},
+				},
+			},
+		},
+		"inline_schema": {
 			Type: "object", Required: []string{"type"}, AdditionalProperties: falseSchema(),
 			Properties: map[string]*jsonschema.Schema{
 				"type": {AnyOf: []*jsonschema.Schema{

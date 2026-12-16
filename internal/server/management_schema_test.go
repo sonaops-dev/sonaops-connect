@@ -26,6 +26,7 @@ func validateWire(t *testing.T, schema *jsonschema.Schema, value any) {
 		t.Fatalf("wire schema rejected %s: %v", raw, err)
 	}
 }
+
 func TestManagementSchemasDescribeTransformationAndRuntimeContracts(t *testing.T) {
 	route := fixtureBundle().APIs[0].Definition.Route("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002")
 	route.Governance = &contract.GovernanceLimits{MaxStreamsPerApplication: 10}
@@ -40,9 +41,14 @@ func TestManagementSchemasDescribeTransformationAndRuntimeContracts(t *testing.T
 	validateWire(t, managementSchema[mcpDraftInput](), mcpDraftInput{Key: "schema.events", Route: route, Generation: 3})
 	validateWire(t, managementSchema[apiDraftForm](), apiDraftForm{Route: route, Generation: 3})
 	validateWire(t, managementSchema[api](), api{Route: route, Generation: 3})
-	validateWire(t, managementSchema[contract.PublicAPI](), route.PublicAPI())
+	public, err := route.PublicAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	validateWire(t, managementSchema[contract.PublicAPI](), public)
 	validateWire(t, managementSchema[grantPreview](), grantPreview{APIIDs: []string{}, Added: []string{}, Removed: []string{}, AffectedApplications: []string{}})
 }
+
 func TestPredicateExpressionSurvivesWireRoundTrip(t *testing.T) {
 	p := contract.Predicate{Expression: &contract.Expression{Code: "true", Inputs: map[string]contract.ExpressionInput{}}}
 	raw, err := json.Marshal(p)

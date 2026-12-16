@@ -34,9 +34,9 @@ type upstreamReference struct {
 }
 
 type upstreamRegistration struct {
-	ID         string            `json:"id"`
-	Identifier string            `json:"identifier"`
-	Credential issuedUpstreamKey `json:"credential"`
+	ID         string             `json:"id"`
+	Identifier string             `json:"identifier"`
+	Credential *issuedUpstreamKey `json:"credential,omitempty"`
 }
 
 func (s *service) upstreams(w http.ResponseWriter, r *http.Request) {
@@ -151,6 +151,7 @@ func readUpstreamReferences(ctx context.Context, tx pgx.Tx, published []contract
 }
 
 func (s *service) createUpstream(w http.ResponseWriter, r *http.Request) { s.saveUpstream(w, r, true) }
+
 func (s *service) updateUpstream(w http.ResponseWriter, r *http.Request) { s.saveUpstream(w, r, false) }
 
 func (s *service) enableUpstream(w http.ResponseWriter, r *http.Request) {
@@ -158,16 +159,19 @@ func (s *service) enableUpstream(w http.ResponseWriter, r *http.Request) {
 }
 
 type upstreamInput struct {
-	Governance        *contract.GovernanceLimits `json:"governance,omitempty"`
-	Identifier        string                     `json:"identifier,omitempty"`
-	Name              string                     `json:"name"`
-	Address           string                     `json:"address"`
-	Description       string                     `json:"description"`
-	AllowCIDRs        []string                   `json:"allow_cidrs"`
-	TimeoutMS         int                        `json:"timeout_ms"`
-	HealthPath        string                     `json:"health_path"`
-	BreakerFailures   int                        `json:"breaker_failures"`
-	BreakerCooldownMS int                        `json:"breaker_cooldown_ms"`
+	Authentication    contract.UpstreamAuthentication `json:"authentication"`
+	CallerIdentity    contract.CallerIdentity         `json:"caller_identity"`
+	ClientTLS         *contract.ClientTLS             `json:"client_tls,omitempty"`
+	Governance        *contract.GovernanceLimits      `json:"governance,omitempty"`
+	Identifier        string                          `json:"identifier,omitempty"`
+	Name              string                          `json:"name"`
+	Address           string                          `json:"address"`
+	Description       string                          `json:"description"`
+	AllowCIDRs        []string                        `json:"allow_cidrs"`
+	TimeoutMS         int                             `json:"timeout_ms"`
+	HealthPath        string                          `json:"health_path"`
+	BreakerFailures   int                             `json:"breaker_failures"`
+	BreakerCooldownMS int                             `json:"breaker_cooldown_ms"`
 }
 
 func (in upstreamInput) spec() (contract.Upstream, bool) {
@@ -198,7 +202,7 @@ func (in upstreamInput) spec() (contract.Upstream, bool) {
 		cidrs = []string{}
 	}
 	return contract.Upstream{
-		Governance: in.Governance, Name: strings.TrimSpace(in.Name), Description: strings.TrimSpace(in.Description),
+		Authentication: in.Authentication, CallerIdentity: in.CallerIdentity, ClientTLS: in.ClientTLS, Governance: in.Governance, Name: strings.TrimSpace(in.Name), Description: strings.TrimSpace(in.Description),
 		Scheme: address.Scheme, Host: strings.ToLower(address.Hostname()), Port: port,
 		AllowCIDRs: cidrs, TimeoutMS: in.TimeoutMS, HealthPath: strings.TrimSpace(in.HealthPath),
 		BreakerFailures: in.BreakerFailures, BreakerCooldownMS: in.BreakerCooldownMS,
@@ -220,6 +224,10 @@ func (s *service) saveUpstream(w http.ResponseWriter, r *http.Request, create bo
 		platform.Problem(w, 400, "Enter an HTTP or HTTPS service address with a host and optional port")
 		return
 	}
+	if create && in.CallerIdentity.Type == "signed_jwt" && actor(r.Context()).Role != "admin" && !hasManagementScopes(r.Context(), "credentials:rotate") {
+		platform.Problem(w, 403, "Creating caller signing credentials requires credentials:rotate")
+		return
+	}
 	input.Identifier = strings.TrimSpace(input.Identifier)
 	if create {
 		in.ID = platform.UUID()
@@ -235,7 +243,7 @@ func (s *service) saveUpstream(w http.ResponseWriter, r *http.Request, create bo
 		return
 	}
 	ctx := r.Context()
-	var credential issuedUpstreamKey
+	var credential *issuedUpstreamKey
 	if !s.change(w, r, func(tx pgx.Tx) error {
 		if create {
 			if _, err := tx.Exec(ctx, "INSERT INTO management.upstreams(id,name,identifier,description,draft) VALUES($1,$2,$3,$4,$5)",
@@ -246,7 +254,11 @@ func (s *service) saveUpstream(w http.ResponseWriter, r *http.Request, create bo
 				return err
 			}
 			var err error
-			credential, err = s.stageUpstreamKey(ctx, tx, in.ID)
+			if in.CallerIdentity.Type == "signed_jwt" {
+				value, e := s.stageUpstreamKey(ctx, tx, in.ID)
+				err = e
+				credential = &value
+			}
 			return err
 		}
 		if err := tx.QueryRow(ctx, "SELECT identifier FROM management.upstreams WHERE id=$1 FOR UPDATE", in.ID).Scan(&in.Identifier); err != nil {

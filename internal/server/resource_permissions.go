@@ -18,6 +18,7 @@ type resourcePermission struct {
 	Kind  string `json:"resource_kind"`
 	ID    string `json:"resource_id"`
 }
+
 type resourcePermissionForm struct {
 	ActorType   string               `json:"actor_type"`
 	ActorKey    string               `json:"actor_key"`
@@ -26,6 +27,8 @@ type resourcePermissionForm struct {
 
 func resourceKind(path string) string {
 	switch strings.Split(strings.TrimPrefix(path, "/"), "/")[0] {
+	case "schemas":
+		return "schema"
 	case "apis":
 		return "api"
 	case "upstreams":
@@ -41,6 +44,7 @@ func resourceKind(path string) string {
 	}
 	return ""
 }
+
 func (s *service) requireResource(ctx context.Context, scope, kind, id string) error {
 	if actor(ctx).Role == "admin" {
 		return nil
@@ -69,6 +73,7 @@ func (s *service) requireResource(ctx context.Context, scope, kind, id string) e
 	}
 	return nil
 }
+
 func (s *service) resourceMiddleware(scope, path string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +90,7 @@ func (s *service) resourceMiddleware(scope, path string) func(http.Handler) http
 		})
 	}
 }
+
 func (s *service) setResourcePermissions(w http.ResponseWriter, r *http.Request) {
 	if actor(r.Context()).Role != "admin" {
 		platform.Problem(w, 403, "Administrator required")
@@ -98,7 +104,11 @@ func (s *service) setResourcePermissions(w http.ResponseWriter, r *http.Request)
 		platform.Problem(w, 400, "Supply an actor and explicit resource permissions")
 		return
 	}
-	tables := map[string]string{"api": "management.apis", "api_group": "management.api_groups", "upstream": "management.upstreams", "developer": "management.developers", "application": "management.applications", "change_set": "management.change_sets"}
+	tables := map[string]string{
+		"schema": "management.schemas", "api": "management.apis", "api_group": "management.api_groups",
+		"upstream": "management.upstreams", "developer": "management.developers",
+		"application": "management.applications", "change_set": "management.change_sets",
+	}
 	seen := map[resourcePermission]bool{}
 	for _, p := range in.Permissions {
 		if tables[p.Kind] == "" || !platform.IsUUID(p.ID) || !contract.ValidManagementScopes([]string{p.Scope}) || seen[p] {

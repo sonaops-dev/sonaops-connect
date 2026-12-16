@@ -25,6 +25,7 @@ type Envelope struct {
 }
 
 type Route struct {
+	SchemaCatalog    []SchemaRevision  `json:"-"`
 	Governance       *GovernanceLimits `json:"governance,omitempty"`
 	CallPolicy       *CallPolicy       `json:"call_policy,omitempty"`
 	UpstreamRevision string            `json:"upstream_revision"`

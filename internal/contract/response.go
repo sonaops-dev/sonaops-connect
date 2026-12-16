@@ -17,6 +17,11 @@ type Plan struct {
 }
 
 func Compile(route Route) (*Plan, error) {
+	expanded, err := ResolveRouteSchemas(route, route.SchemaCatalog)
+	if err != nil {
+		return nil, err
+	}
+	route = expanded
 	if err := validateRoute(route); err != nil {
 		return nil, err
 	}
@@ -415,6 +420,7 @@ func (plan *Plan) NeedsResponseBody(status int) bool {
 func (plan *Plan) Respond(status int, body any, hasBody bool) Result {
 	return plan.RespondWithBudget(status, body, hasBody, NewEvaluationBudget(RequestEvaluationCostLimit))
 }
+
 func (plan *Plan) RespondWithBudget(status int, body any, hasBody bool, evaluation *EvaluationBudget) Result {
 	evaluation = evaluationBudget([]*EvaluationBudget{evaluation})
 	p := plan.response

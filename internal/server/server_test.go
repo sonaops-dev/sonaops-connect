@@ -49,7 +49,11 @@ func TestGeneratedOpenAPIHasValidSchemaAndClientCredentials(t *testing.T) {
 		},
 		Outcome: contract.Outcome{Errors: []contract.ErrorRule{{UpstreamStatus: 503, Status: 422, Code: "PUBLIC_ERROR", Message: "Public message"}}},
 	}
-	raw, err := json.Marshal(publicDocument([]contract.PublicAPI{route.PublicAPI()}, "https://api.example.test"))
+	public, err := route.PublicAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(publicDocument([]contract.PublicAPI{public}, "https://api.example.test"))
 	if err != nil {
 		t.Fatal(err)
 	}

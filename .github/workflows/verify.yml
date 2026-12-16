@@ -42,6 +42,7 @@ jobs:
       - run: ./tests/tls-smoke.sh
       - run: SONAOPS_MULTI_GATEWAY_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
       - run: ./tests/bundle-transfer.sh
+      - run: ./tests/m7-bundle-transfer.sh
       - run: ./tests/external-data.sh
   browser:
     runs-on: ubuntu-latest

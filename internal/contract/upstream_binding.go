@@ -1,0 +1,43 @@
+package contract
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+)
+
+// ValidateRouteUpstream checks the contract against the exact pinned backend.
+// Credential material remains outside the authored request and expression data.
+func ValidateRouteUpstream(route Route, upstream Upstream) error {
+	var usesIdentity func(Source) bool
+	usesIdentity = func(source Source) bool {
+		if source.Kind == "credential" && source.Ref == "upstream_identity" {
+			return true
+		}
+		for _, part := range source.Parts {
+			if usesIdentity(part) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, binding := range route.Bindings {
+		if upstream.CallerIdentity.Type == "none" && usesIdentity(binding.Source) {
+			return errors.New("upstream_identity binding requires signed_jwt caller identity")
+		}
+	}
+	if upstream.Authentication.Type == "api_key" {
+		reserved := http.CanonicalHeaderKey(upstream.Authentication.Header)
+		for name := range route.UpstreamRequest.Headers {
+			if http.CanonicalHeaderKey(name) == reserved {
+				return errors.New("upstream authentication header cannot be declared as an API request field")
+			}
+		}
+		for _, binding := range route.Bindings {
+			if strings.HasPrefix(binding.Target, "header.") && http.CanonicalHeaderKey(strings.TrimPrefix(binding.Target, "header.")) == reserved {
+				return errors.New("upstream authentication header cannot be supplied by API bindings")
+			}
+		}
+	}
+	return nil
+}

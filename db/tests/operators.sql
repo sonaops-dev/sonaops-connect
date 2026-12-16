@@ -5,7 +5,17 @@ DO $$
 DECLARE
   administrator uuid:=gen_random_uuid(); operator_key uuid; subject_id uuid;
   group_key uuid:=gen_random_uuid(); upstream_key uuid:=gen_random_uuid(); api_key uuid:=gen_random_uuid();
-  full_catalog text[]:=ARRAY['accounts:manage','apis:read','apis:simulate','apis:status','apis:test','apis:write','applications:read','applications:write','audit:read','bundles:export','bundles:import','bundles:read','credentials:rotate','developers:read','developers:status','developers:write','gateway:read','grants:write','groups:read','groups:write','logs:read','overview:read','releases:publish','releases:read','releases:review','releases:rollback','settings:read','settings:write','upstreams:publish','upstreams:read','upstreams:rollback','upstreams:test','upstreams:write'];
+  full_catalog text[]:=ARRAY[
+        'accounts:manage', 'apis:read', 'apis:simulate', 'apis:status',
+        'apis:test', 'apis:write', 'applications:read', 'applications:write',
+        'audit:read', 'bundles:export', 'bundles:import', 'bundles:read',
+        'credentials:rotate', 'developers:read', 'developers:status', 'developers:write',
+        'gateway:read', 'grants:write', 'groups:read', 'groups:write',
+        'logs:read', 'overview:read', 'releases:publish', 'releases:read',
+        'releases:review', 'releases:rollback', 'schemas:read', 'schemas:write',
+        'schemas:publish', 'settings:read', 'settings:write', 'upstreams:publish',
+        'upstreams:read', 'upstreams:rollback', 'upstreams:test', 'upstreams:write'
+      ];
   before_version bigint; chosen_scopes text[]:=ARRAY['apis:read','developers:write','grants:write'];
   access_context jsonb;
 BEGIN

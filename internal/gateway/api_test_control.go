@@ -27,6 +27,7 @@ type fixtureEvent struct {
 	Event string          `json:"event"`
 	Data  json.RawMessage `json:"data"`
 }
+
 type fixtureResponse struct {
 	Events []fixtureEvent  `json:"events,omitempty"`
 	Status int             `json:"status"`
@@ -34,15 +35,16 @@ type fixtureResponse struct {
 }
 
 type apiTest struct {
-	IdempotencyKey string            `json:"idempotency_key"`
-	Mode           string            `json:"mode"`
-	Route          contract.Route    `json:"route"`
-	Upstream       contract.Upstream `json:"upstream"`
-	Input          testInput         `json:"input"`
-	Fixture        *fixtureResponse  `json:"fixture"`
-	ActorID        string            `json:"actor_id"`
-	ConfirmLive    bool              `json:"confirm_live"`
-	ClientIP       string            `json:"client_ip"`
+	Schemas        []contract.SchemaRevision `json:"schemas"`
+	IdempotencyKey string                    `json:"idempotency_key"`
+	Mode           string                    `json:"mode"`
+	Route          contract.Route            `json:"route"`
+	Upstream       contract.Upstream         `json:"upstream"`
+	Input          testInput                 `json:"input"`
+	Fixture        *fixtureResponse          `json:"fixture"`
+	ActorID        string                    `json:"actor_id"`
+	ConfirmLive    bool                      `json:"confirm_live"`
+	ClientIP       string                    `json:"client_ip"`
 }
 
 type apiTestResult struct {
@@ -76,6 +78,9 @@ type testProblem struct {
 	Field   string `json:"field,omitempty"`
 }
 
+// Private control requests include an authored route and its bounded 4 MiB Schema closure.
+const maxAPITestControlBytes = 8 << 20
+
 const hiddenCredential = "[redacted]"
 const testCredential = "test-credential-placeholder"
 const testApplicationID = "00000000-0000-4000-8000-000000000001"
@@ -85,10 +90,16 @@ const testClientIP = "192.0.2.1"
 
 func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 	var request apiTest
-	if err := platform.ReadJSON(w, r, &request, 3*maxPayload); err != nil {
+	if err := platform.ReadJSON(w, r, &request, maxAPITestControlBytes); err != nil {
 		platform.Problem(w, http.StatusBadRequest, "Invalid API test request")
 		return
 	}
+	expanded, resolveErr := contract.ResolveRouteSchemas(request.Route, request.Schemas)
+	if resolveErr != nil {
+		platform.Problem(w, 422, "Invalid API schema references")
+		return
+	}
+	request.Route = expanded
 	live := request.Mode == "live"
 	if !live && request.Route.ID == "" {
 		request.Route.ID = testAPIID
@@ -108,6 +119,10 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		request.ClientIP = addr.Unmap().String()
+	}
+	if err := contract.ValidateRouteUpstream(request.Route, request.Upstream); err != nil {
+		platform.Problem(w, http.StatusUnprocessableEntity, "Invalid API upstream authentication binding")
+		return
 	}
 	plan, err := contract.Compile(request.Route)
 	if err != nil {
@@ -162,6 +177,7 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 	item.governance = effective.Limits
 	item.spec.TimeoutMS = effective.Limits.TimeoutMS
 	defer item.upstream.http.CloseIdleConnections()
+	defer item.upstream.closeAuthClients()
 	token := s.identityFor(r.Context(), item, invocation, request.ActorID)
 	invocation.Credential = credentialResolver(token)
 	mapped, err := plan.BuildWithBudget(input, invocation, item.evaluation)
@@ -182,6 +198,11 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := bindIdempotency(idempotencyRequest, item, input, &mapped); err != nil {
 		platform.Problem(w, 400, "Invalid idempotency key for live test")
+		return
+	}
+	if err := s.prepareBackendAuth(r.Context(), item, credential); err != nil {
+		result.setProblem(mappingError(err))
+		writeTestResult(w, result)
 		return
 	}
 	result.Upstream = mappedPreview(item, mapped, credential)
@@ -355,8 +376,22 @@ func redactValue(value any, credential string) any {
 // testAPIStream uses the same executor as public traffic with a separate test identity.
 func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	var request apiTest
-	if err := platform.ReadJSON(w, r, &request, 3*maxPayload); err != nil || request.Mode != "live" || !request.ConfirmLive || request.Fixture != nil || !platform.IsUUID(request.ActorID) || request.Route.UpstreamID != request.Upstream.ID || request.Route.UpstreamRevision != request.Upstream.Revision {
+	if err := platform.ReadJSON(w, r, &request, maxAPITestControlBytes); err != nil ||
+		request.Mode != "live" || !request.ConfirmLive || request.Fixture != nil ||
+		!platform.IsUUID(request.ActorID) || request.Upstream.Validate() != nil ||
+		request.Route.UpstreamID != request.Upstream.ID ||
+		request.Route.UpstreamRevision != request.Upstream.Revision {
 		platform.Problem(w, 400, "Confirmed live stream test configuration required")
+		return
+	}
+	expanded, resolveErr := contract.ResolveRouteSchemas(request.Route, request.Schemas)
+	if resolveErr != nil {
+		platform.Problem(w, 422, "Invalid API schema references")
+		return
+	}
+	request.Route = expanded
+	if err := contract.ValidateRouteUpstream(request.Route, request.Upstream); err != nil {
+		platform.Problem(w, http.StatusUnprocessableEntity, "Invalid API upstream authentication binding")
 		return
 	}
 	plan, err := contract.Compile(request.Route)
@@ -383,6 +418,7 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer target.http.CloseIdleConnections()
+	defer target.closeAuthClients()
 	item := &route{spec: request.Route, upstream: target, plan: plan, evaluation: contract.NewStreamEvaluationBudget()}
 	item.id, _ = platform.ParseUUID(request.Route.ID)
 	item.upstreamID, _ = platform.ParseUUID(request.Upstream.ID)
@@ -403,7 +439,7 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := identity()
 	if err != nil {
-		platform.Problem(w, 503, "Upstream identity unavailable")
+		platform.Problem(w, 503, "Upstream authentication unavailable")
 		return
 	}
 	idempotencyRequest := &http.Request{Header: make(http.Header)}
@@ -412,6 +448,10 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := bindIdempotency(idempotencyRequest, item, input, &mapped); err != nil {
 		platform.Problem(w, 400, "Invalid idempotency key for live test")
+		return
+	}
+	if err := s.prepareBackendAuth(r.Context(), item, token); err != nil {
+		platform.ProblemCode(w, 503, "UPSTREAM_AUTH_UNAVAILABLE", "Upstream authentication unavailable")
 		return
 	}
 	record := callRecord{requestID: invocation.RequestID}
@@ -441,6 +481,7 @@ func (s *Service) testPolicy() contract.RuntimePolicy {
 	}
 	return policy
 }
+
 func testPolicyDigest(policy contract.RuntimePolicy) string {
 	raw, err := contract.CanonicalConfigJSON(policy)
 	if err != nil {

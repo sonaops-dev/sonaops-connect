@@ -99,6 +99,40 @@ func (s *service) managementMCP(resource string) http.Handler {
 	live := managementmcp.BuildTool("test_api_live", "Send a live GET request through the gateway. The persisted draft must use GET for both public and upstream methods.", []string{"apis:read", "apis:test"}, false, s.testMCPDraftLive)
 	live.InputSchema = mcpTestSchema[mcpLiveTestInput]()
 	tools := []managementmcp.Tool{
+		managementmcp.BuildTool("get_schema_impact", "Preview authorized API and schema dependents without changing their pins.", []string{"schemas:read"}, true, func(ctx context.Context, in struct {
+			ID string `json:"id"`
+		}) (map[string][]string, error) {
+			out, err := s.sharedSchemaImpact(ctx, in.ID)
+			return out, mcpServiceError(err)
+		}),
+		managementmcp.BuildTool("list_schemas", "List reusable schema working drafts within the granted resource range.", []string{"schemas:read"}, true, func(ctx context.Context, _ struct{}) ([]sharedSchemaView, error) {
+			out, err := s.listSharedSchemas(ctx)
+			return out, mcpServiceError(err)
+		}),
+		managementmcp.BuildTool("create_schema", "Create a reusable schema draft with a stable key.", []string{"schemas:write"}, false, func(ctx context.Context, in sharedSchemaInput) (sharedSchemaView, error) {
+			out, err := s.createSharedSchema(ctx, in)
+			return out, mcpServiceError(err)
+		}),
+		managementmcp.BuildTool("update_schema", "Save a schema draft using its current generation.", []string{"schemas:write"}, false, func(ctx context.Context, in struct {
+			ID    string            `json:"id"`
+			Draft sharedSchemaInput `json:"draft"`
+		}) (sharedSchemaView, error) {
+			out, err := s.updateSharedSchema(ctx, in.ID, in.Draft)
+			return out, mcpServiceError(err)
+		}),
+		managementmcp.BuildTool("publish_schema", "Freeze a reusable schema revision without changing any API pin.", []string{"schemas:publish"}, false, func(ctx context.Context, in struct {
+			ID         string `json:"id"`
+			Generation int64  `json:"generation"`
+		}) (contract.SchemaRevision, error) {
+			out, err := s.publishSharedSchema(ctx, in.ID, in.Generation)
+			return out, mcpServiceError(err)
+		}),
+		managementmcp.BuildTool("list_schema_versions", "List immutable revisions of an authorized reusable schema.", []string{"schemas:read"}, true, func(ctx context.Context, in struct {
+			ID string `json:"id"`
+		}) ([]contract.SchemaRevision, error) {
+			out, err := s.sharedSchemaVersions(ctx, in.ID)
+			return out, mcpServiceError(err)
+		}),
 		managementmcp.BuildTool("get_capabilities", "Get the current MCP resource URL and granted scopes.", nil, true,
 			func(ctx context.Context, _ struct{}) (mcpScopeList, error) {
 				return mcpScopeList{Scopes: managementScopes(ctx), Resource: resource}, nil
@@ -239,10 +273,16 @@ func (s *service) mcpDraft(ctx context.Context, key string) (api, error) {
 	if err = s.requireResource(ctx, "apis:read", "api", drafts[0].ID); err != nil {
 		return api{}, err
 	}
-	return drafts[0], nil
+	drafts[0].Route, err = s.schemaRoute(ctx, drafts[0].Route)
+	return drafts[0], err
 }
 
 func (s *service) planMCPDraft(ctx context.Context, in mcpDraftInput) (mcpDraftPlan, error) {
+	resolved, resolveErr := s.schemaRoute(ctx, in.Route)
+	if resolveErr != nil {
+		return mcpDraftPlan{}, resolveErr
+	}
+	in.Route = resolved
 	in.Route.Name = strings.TrimSpace(in.Route.Name)
 	if err := validateDraft(in.Route); err != nil {
 		return mcpDraftPlan{}, managementmcp.ToolError{Code: "INVALID_API", Message: err.Error(), Field: "route"}

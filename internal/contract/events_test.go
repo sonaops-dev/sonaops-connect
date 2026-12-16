@@ -14,6 +14,7 @@ func streamFixture() Route {
 	r.StreamPolicy = &StreamPolicy{Kind: "finite", CompletionEvent: "done", Resume: "none", FirstEventTimeoutMS: 30000, IdleTimeoutMS: 45000, HeartbeatIntervalMS: 15000, MaxDurationMS: 300000, MaxEventBytes: 262144, MaxEvents: 10000, MaxBytes: 16777216}
 	return r
 }
+
 func TestStreamContractProjectsAndCompletes(t *testing.T) {
 	r := streamFixture()
 	p, err := Compile(r)
@@ -45,11 +46,16 @@ func TestStreamContractProjectsAndCompletes(t *testing.T) {
 	if _, err := Compile(r); err == nil {
 		t.Fatal("subscription first-event deadline accepted")
 	}
-	public, _ := json.Marshal(r.PublicAPI())
+	projected, err := r.PublicAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, _ := json.Marshal(projected)
 	if string(public) == "" {
 		t.Fatal("empty public API")
 	}
 }
+
 func TestStrictResponseModeAndStreamBounds(t *testing.T) {
 	r := snapshotFixture().Routes[0]
 	r.PublicResponse.Mode = ""
@@ -89,6 +95,7 @@ func TestSubscriptionHeartbeatStaysWithinProxyReadTimeout(t *testing.T) {
 		}
 	}
 }
+
 func TestSnapshotAllowsPinnedUpstreamRevisions(t *testing.T) {
 	s := snapshotFixture()
 	u := s.Upstreams[0]
@@ -108,6 +115,7 @@ func TestSnapshotAllowsPinnedUpstreamRevisions(t *testing.T) {
 		t.Fatal("dangling upstream revision accepted")
 	}
 }
+
 func TestStrictDocumentRejectsDuplicateKeys(t *testing.T) {
 	var spec ResponseSpec
 	if err := DecodeDocument([]byte(`{"mode":"single","mode":"events","format":"json","status":200}`), &spec); err == nil {
@@ -117,13 +125,18 @@ func TestStrictDocumentRejectsDuplicateKeys(t *testing.T) {
 		t.Fatal("unstable compiler identity")
 	}
 }
+
 func TestGeneratedStreamErrorContract(t *testing.T) {
 	r := streamFixture()
 	r.StreamPolicy.ErrorEvent = "stream_error"
 	if _, err := Compile(r); err != nil {
 		t.Fatal(err)
 	}
-	schema := r.PublicAPI().PublicResponse.Events["stream_error"].Schema
+	public, err := r.PublicAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := public.PublicResponse.Events["stream_error"].Schema
 	if err := validateValue(schema, map[string]any{"code": "UPSTREAM_FAILED", "request_id": "request"}); err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +148,7 @@ func TestGeneratedStreamErrorContract(t *testing.T) {
 		t.Fatal("error event collision accepted")
 	}
 }
+
 func TestStreamHandshakeErrorsUseDeclaredMappings(t *testing.T) {
 	r := streamFixture()
 	r.Outcome.Errors = []ErrorRule{{UpstreamStatus: 429, Status: 503, Code: "MODEL_BUSY", Message: "Try later"}}

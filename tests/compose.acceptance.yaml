@@ -18,6 +18,34 @@ services:
   gateway:
     networks:
       fixture: {}
+  m7-auth:
+    image: python:3.14-alpine
+    command: [python, /m7_auth_fixture.py]
+    volumes:
+      - ./tests/m7_auth_fixture.py:/m7_auth_fixture.py:ro
+      - "${M7_AUTH_DIR:?Set M7_AUTH_DIR}:/run/m7-auth:ro"
+      - "${FIXTURE_KEYS_DIR:?Set FIXTURE_KEYS_DIR}:/run/fixture-keys:ro"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import ssl
+          import urllib.request
+
+          context = ssl.create_default_context(cafile="/run/m7-auth/ca.pem")
+          with urllib.request.urlopen(
+              "https://m7-auth:8443/health", context=context, timeout=2
+          ) as response:
+              response.read()
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    networks:
+      fixture:
+        ipv4_address: "${M7_AUTH_IP:?Set M7_AUTH_IP}"
+        aliases: [m7-wrong-host]
 networks:
   fixture:
     internal: true

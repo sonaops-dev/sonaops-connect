@@ -170,7 +170,12 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 
 func seedBundleDeployment(t *testing.T, ctx context.Context, s *service, host, upstreamKey, groupKey string) (contract.Upstream, string) {
 	t.Helper()
-	upstream := contract.Upstream{ID: platform.UUID(), Revision: platform.UUID(), Name: "Order Service", Identifier: upstreamKey, Scheme: "https", Host: host, Port: 443}
+	upstream := contract.Upstream{
+		Authentication: contract.UpstreamAuthentication{Type: "signed_identity"},
+		CallerIdentity: contract.CallerIdentity{Type: "signed_jwt"},
+		ID:             platform.UUID(), Revision: platform.UUID(), Name: "Order Service",
+		Identifier: upstreamKey, Scheme: "https", Host: host, Port: 443,
+	}
 	var groupID string
 	if err := s.DB.QueryRow(ctx, "INSERT INTO management.api_groups(key,name) VALUES ($1,'Orders') RETURNING id::text", groupKey).Scan(&groupID); err != nil {
 		t.Fatal(err)
@@ -183,6 +188,17 @@ func seedBundleDeployment(t *testing.T, ctx context.Context, s *service, host, u
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
+	if len(s.masterKey) == 0 {
+		s.masterKey = make([]byte, 32)
+	}
+	keyID := platform.UUID()
+	ciphertext, sealErr := platform.SealUpstreamKey(s.masterKey, upstream.ID, keyID, make([]byte, 32))
+	if sealErr != nil {
+		t.Fatal(sealErr)
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO management.upstream_credentials(id,upstream_id,ciphertext,state) VALUES($1,$2,$3,'active')", keyID, upstream.ID, ciphertext); err != nil {
+		t.Fatal(err)
+	}
 	stored := upstream
 	stored.Revision = ""
 	digest, _ := configDigest(stored)

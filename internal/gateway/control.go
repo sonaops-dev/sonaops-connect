@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 
@@ -72,6 +73,23 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/internal/upstreams/validate" {
+		if spec.Authentication.Type == "oauth2_client_credentials" {
+			endpoint, _ := url.Parse(spec.Authentication.TokenEndpoint)
+			authSpec := spec
+			authSpec.Host = endpoint.Hostname()
+			authSpec.AllowCIDRs = spec.Authentication.TokenAllowCIDRs
+			cidrs, err := s.egress.upstreamCIDRs(authSpec)
+			if err == nil {
+				ctx, cancel := context.WithTimeout(r.Context(), upstreamDialTimeout)
+				_, err = s.egress.resolve(ctx, net.DefaultResolver, authSpec.Host, cidrs)
+				cancel()
+			}
+			if err != nil {
+				platform.Problem(w, http.StatusUnprocessableEntity, "OAuth token endpoint is unavailable or restricted")
+				return
+			}
+		}
+
 		cidrs, err := s.egress.upstreamCIDRs(spec)
 		if err == nil {
 			ctx, cancel := context.WithTimeout(r.Context(), upstreamDialTimeout)
@@ -99,10 +117,28 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer upstream.http.CloseIdleConnections()
-	platform.JSON(w, http.StatusOK, probe(r.Context(), upstream))
+	defer upstream.closeAuthClients()
+	var auth *outboundAuth
+	if spec.HealthPath != "" || spec.Authentication.Type != "signed_identity" {
+		item := &route{spec: contract.Route{ID: platform.UUID(), UpstreamID: spec.ID}, upstream: upstream}
+		item.upstreamID, _ = platform.ParseUUID(spec.ID)
+		identity := s.identityFor(r.Context(), item, contract.Invocation{APIID: item.spec.ID, RequestID: platform.RequestID(r)}, platform.UUID())
+		token, err := identity()
+		if err == nil {
+			err = s.prepareBackendAuth(r.Context(), item, token)
+		}
+		if err != nil {
+			platform.JSON(w, 200, probeResult{Code: "credential_unavailable"})
+			return
+		}
+		auth = item.auth
+	}
+	platform.JSON(w, http.StatusOK, probeWithAuth(r.Context(), upstream, auth))
 }
 
-func probe(parent context.Context, u *upstream) probeResult {
+func probe(parent context.Context, u *upstream) probeResult { return probeWithAuth(parent, u, nil) }
+
+func probeWithAuth(parent context.Context, u *upstream, auth *outboundAuth) probeResult {
 	start := time.Now()
 	timeout := min(5*time.Second, time.Duration(u.spec.TimeoutMS)*time.Millisecond)
 	ctx, cancel := context.WithTimeout(parent, timeout)
@@ -116,7 +152,11 @@ func probe(parent context.Context, u *upstream) probeResult {
 	if err != nil {
 		return probeResult{Code: "egress_denied"}
 	}
-	response, err := u.http.Do(req)
+	item := &route{upstream: u, auth: auth}
+	if auth != nil {
+		item.applyBackendAuth(req, auth.identity)
+	}
+	response, err := item.outboundClient().Do(req)
 	result := probeResult{Code: "ok", LatencyMS: time.Since(start).Milliseconds()}
 	if err != nil {
 		var certErr *tls.CertificateVerificationError

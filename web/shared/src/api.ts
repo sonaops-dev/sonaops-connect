@@ -39,11 +39,16 @@ export async function request<T>(path: string, method = 'GET', data?: unknown): 
 }
 
 export function message(error: unknown) {
-  if (error instanceof APIError && error.code) return problemMessages.get(error.code) || error.message
+  if (error instanceof APIError && error.code)
+    return problemMessages.get(error.code) || error.message
   return error instanceof Error ? error.message : 'common.requestFailed'
 }
 
-const localizedErrors = new Set<string>(['common.sessionExpired', 'common.requestFailed', ...problemMessages.values()])
+const localizedErrors = new Set<string>([
+  'common.sessionExpired',
+  'common.requestFailed',
+  ...problemMessages.values(),
+])
 
 export function uiMessage(error: string) {
   return localizedErrors.has(error) ? t(error as MessageKey) : error
@@ -54,8 +59,8 @@ export function timestamp(value?: string) {
 }
 
 export interface Session {
-  scopes?:string[]
-  permissions?:{scope:string;resource_kind:string;resource_id:string}[]
+  scopes?: string[]
+  permissions?: { scope: string; resource_kind: string; resource_id: string }[]
   id: string
   email: string
   role: string
@@ -63,31 +68,31 @@ export interface Session {
 }
 
 export interface GovernanceLimits {
-  application_rate_per_minute?:number
-  api_rate_per_minute?:number
-  upstream_rate_per_minute?:number
-  instance_rate_per_minute?:number
-  rate_per_minute?:number
-  timeout_ms?:number
-  max_streams_per_application?:number
-  max_streams_per_api?:number
-  max_streams_per_upstream?:number
-  max_streams_per_instance?:number
-  max_stream_bytes?:number
-  max_stream_duration_ms?:number
+  application_rate_per_minute?: number
+  api_rate_per_minute?: number
+  upstream_rate_per_minute?: number
+  instance_rate_per_minute?: number
+  rate_per_minute?: number
+  timeout_ms?: number
+  max_streams_per_application?: number
+  max_streams_per_api?: number
+  max_streams_per_upstream?: number
+  max_streams_per_instance?: number
+  max_stream_bytes?: number
+  max_stream_duration_ms?: number
 }
 export interface EffectiveGovernance {
-  limits:GovernanceLimits
-  sources:Record<string,'platform'|'upstream'|'api'|'application'>
+  limits: GovernanceLimits
+  sources: Record<string, 'platform' | 'upstream' | 'api' | 'application'>
 }
 export interface CallPolicy {
-  public_semantics:'safe'|'idempotent'|'write'
-  upstream_semantics:'safe'|'idempotent'|'write'
-  idempotency?:{required:true;retention_seconds:number;result_path:string}
-  retry?:{max_attempts:number;backoff_ms:number;budget_ms:number}
+  public_semantics: 'safe' | 'idempotent' | 'write'
+  upstream_semantics: 'safe' | 'idempotent' | 'write'
+  idempotency?: { required: true; retention_seconds: number; result_path: string }
+  retry?: { max_attempts: number; backoff_ms: number; budget_ms: number }
 }
 export interface Application {
-  governance?:GovernanceLimits
+  governance?: GovernanceLimits
   id: string
   developer_id: string
   name: string
@@ -101,7 +106,8 @@ export interface Application {
 export type SchemaType = 'string' | 'integer' | 'number' | 'boolean' | 'object' | 'array' | 'null'
 
 export interface Schema {
-  type: SchemaType | [SchemaType, 'null']
+  reference?: { key: string; revision: string }
+  type?: SchemaType | [SchemaType, 'null']
   properties?: Record<string, Schema>
   required?: string[]
   items?: Schema
@@ -125,7 +131,7 @@ export interface Parameter {
 }
 
 export interface RequestSpec {
-  format: 'none'|'json'
+  format: 'none' | 'json'
   path?: Record<string, Parameter>
   query?: Record<string, Parameter>
   headers?: Record<string, Parameter>
@@ -191,9 +197,15 @@ export interface APIIdentity {
 }
 
 export interface PublicAPI extends APIIdentity {
-  stream_policy?: Pick<StreamPolicy, 'kind'|'completion_event'|'error_event'|'resume'>
+  stream_policy?: Pick<StreamPolicy, 'kind' | 'completion_event' | 'error_event' | 'resume'>
   public_request: RequestSpec
-  public_response: { mode: 'single' | 'events'; format: 'json' | 'sse'; status: number; schema?: Schema; events?: Record<string, {schema: Schema}> }
+  public_response: {
+    mode: 'single' | 'events'
+    format: 'json' | 'sse'
+    status: number
+    schema?: Schema
+    events?: Record<string, { schema: Schema }>
+  }
   error_responses: PublicError[]
 }
 
@@ -212,7 +224,7 @@ export interface StreamPolicy {
 }
 
 export interface TestEvidence {
-  upstream_target?: 'published'|'draft'
+  upstream_target?: 'published' | 'draft'
   upstream_digest?: string
   id: string
   api_revision_id: string
@@ -227,8 +239,8 @@ export interface TestEvidence {
 }
 
 export interface APIRoute extends APIIdentity {
-  governance?:GovernanceLimits
-  call_policy?:CallPolicy
+  governance?: GovernanceLimits
+  call_policy?: CallPolicy
   test_evidence?: TestEvidence | null
   key?: string
   revision?: string
@@ -242,7 +254,14 @@ export interface APIRoute extends APIIdentity {
   public_request: RequestSpec
   upstream_request: RequestSpec
   bindings: { target: string; source: Source }[]
-  public_response: { mode: 'single' | 'events'; format: 'json' | 'sse'; status: number; schema?: Schema; mapping?: Projection; events?: Record<string, {from: string; schema: Schema; mapping: Projection}> }
+  public_response: {
+    mode: 'single' | 'events'
+    format: 'json' | 'sse'
+    status: number
+    schema?: Schema
+    mapping?: Projection
+    events?: Record<string, { from: string; schema: Schema; mapping: Projection }>
+  }
   stream_policy?: StreamPolicy
   generation?: number
   publication_status?: 'draft' | 'published' | 'unpublished_changes'
@@ -253,9 +272,9 @@ export interface APIRoute extends APIIdentity {
 }
 
 export interface ReviewablePlan {
-  id:string
-  revision:string
-  candidates:{api_id:string;name:string;definition:APIRoute}[]
+  id: string
+  revision: string
+  candidates: { api_id: string; name: string; definition: APIRoute }[]
 }
 
 export interface Overview {

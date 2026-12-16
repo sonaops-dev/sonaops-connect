@@ -15,21 +15,49 @@ import { Button, Checkbox, Input, InputNumber, Select, Tree } from '@arco-design
 import type { Schema, SchemaType } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
 import JSONValue from './JSONValue.vue'
+import SchemaReferencePicker from './SchemaReferencePicker.vue'
+import { replaceWithReference } from './schemaReference'
+import { useConsoleAccess } from '../access'
+const access = useConsoleAccess()
+function referenceMode() {
+  replaceWithReference(props.schema, { key: '', revision: '' })
+}
+function inlineMode() {
+  delete props.schema.reference
+  props.schema.type = 'string'
+}
 
-const props = defineProps<{ schema: Schema; label: string; types?: SchemaType[]; canBeNull?: boolean; optionalPublicBody?: boolean; publicBody?: boolean; treeRoot?: string }>()
+const props = defineProps<{
+  schema: Schema
+  label: string
+  types?: SchemaType[]
+  canBeNull?: boolean
+  optionalPublicBody?: boolean
+  publicBody?: boolean
+  treeRoot?: string
+}>()
 const instanceID = useId()
 const treeRoot = props.treeRoot ?? instanceID
 const treeRootIsNested = !!props.treeRoot
-interface NavigationNode { key: string; title: string; children: NavigationNode[] }
+interface NavigationNode {
+  key: string
+  title: string
+  children: NavigationNode[]
+}
 function navigationNode(schema: Schema, name: string): NavigationNode {
-  const kind = Array.isArray(schema.type) ? schema.type.join(' | ') : schema.type
-  const children = Object.entries(schema.properties ?? {}).map(([key, child]) => navigationNode(child, key))
+  const kind = Array.isArray(schema.type) ? schema.type.join(' | ') : (schema.type ?? 'reference')
+  const children = Object.entries(schema.properties ?? {}).map(([key, child]) =>
+    navigationNode(child, key),
+  )
   if (schema.items) children.push(navigationNode(schema.items, t('schemaEditor.arrayItem')))
   return { key: `${treeRoot}-${schemaNodeKey(schema)}`, title: `${name} · ${kind}`, children }
 }
 const navigation = computed(() => [navigationNode(props.schema, props.label)])
 function navigateToNode(keys: (string | number)[]) {
-  if (keys.length) document.getElementById(`schema-node-${keys[0]}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  if (keys.length)
+    document
+      .getElementById(`schema-node-${keys[0]}`)
+      ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }
 const types: SchemaType[] = ['string', 'integer', 'number', 'boolean', 'object', 'array', 'null']
 const propertyKeys = new WeakMap<Schema, number>()
@@ -39,11 +67,26 @@ function propertyKey(schema: Schema) {
   return propertyKeys.get(schema)!
 }
 const type = computed({
-  get: () => Array.isArray(props.schema.type) ? props.schema.type[0] : props.schema.type,
+  get: () =>
+    Array.isArray(props.schema.type) ? props.schema.type[0] : (props.schema.type ?? 'string'),
   set: (value: SchemaType) => {
     const schema = props.schema
     schema.type = value
-    for (const key of ['properties', 'required', 'items', 'format', 'minLength', 'maxLength', 'minimum', 'maximum', 'minItems', 'maxItems', 'enum', 'default', 'additionalProperties'] as const) {
+    for (const key of [
+      'properties',
+      'required',
+      'items',
+      'format',
+      'minLength',
+      'maxLength',
+      'minimum',
+      'maximum',
+      'minItems',
+      'maxItems',
+      'enum',
+      'default',
+      'additionalProperties',
+    ] as const) {
       delete schema[key]
     }
     if (value === 'object') schema.properties = {}
@@ -52,7 +95,9 @@ const type = computed({
 })
 const nullable = computed({
   get: () => Array.isArray(props.schema.type),
-  set: (value: boolean) => { props.schema.type = value ? [type.value, 'null'] : type.value },
+  set: (value: boolean) => {
+    props.schema.type = value ? [type.value, 'null'] : type.value
+  },
 })
 
 function addProperty() {
@@ -71,7 +116,7 @@ function changeProperty(key: string, event: Event) {
     return
   }
   props.schema.properties = updated
-  props.schema.required = props.schema.required?.map((name) => name === key ? newName : name)
+  props.schema.required = props.schema.required?.map((name) => (name === key ? newName : name))
 }
 
 function removeProperty(key: string) {
@@ -88,35 +133,136 @@ function setRequired(key: string, checked: boolean) {
   props.schema.required = names
 }
 
-function setNumber(key: 'minimum' | 'maximum' | 'minLength' | 'maxLength' | 'minItems' | 'maxItems', value: number | undefined) {
+function setNumber(
+  key: 'minimum' | 'maximum' | 'minLength' | 'maxLength' | 'minItems' | 'maxItems',
+  value: number | undefined,
+) {
   if (value !== undefined && Number.isFinite(value)) props.schema[key] = value
   else delete props.schema[key]
 }
 </script>
 
 <template>
-  <div v-if="!treeRootIsNested && (type === 'object' || type === 'array')" class="schema-navigation">
+  <div
+    v-if="!treeRootIsNested && (type === 'object' || type === 'array')"
+    class="schema-navigation"
+  >
     <span class="schema-navigation-title">{{ label }} structure</span>
-    <Tree :data="navigation" default-expand-all block-node @select="navigateToNode" />
+    <Tree
+      :data="navigation"
+      default-expand-all
+      block-node
+      @select="navigateToNode"
+    />
   </div>
-  <fieldset :id="`schema-node-${treeRoot}-${schemaNodeKey(schema)}`" class="schema-node">
+  <fieldset
+    :id="`schema-node-${treeRoot}-${schemaNodeKey(schema)}`"
+    class="schema-node"
+  >
     <legend>{{ label }}</legend>
-    <div class="form-grid">
-      <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('common.type') }}</span><Select v-model="type" :aria-label="t('schemaEditor.fieldType', { field: label })" :options="props.types ?? types" /></div>
-      <Checkbox v-if="type !== 'null' && canBeNull !== false" v-model="nullable">{{ t('schemaEditor.allowsNull') }}</Checkbox>
-      <label class="full">{{ t('common.description') }}<Input v-model.trim="schema.description" :placeholder="t('schemaEditor.descriptionExample')" :input-attrs="{ 'aria-label': t('common.description') }" /></label>
+    <div class="action-row">
+      <Button
+        v-if="!schema.reference && access.can('schemas:read')"
+        @click="referenceMode"
+        >{{ t('schemas.useShared') }}</Button
+      ><Button
+        v-if="schema.reference"
+        @click="inlineMode"
+        >{{ t('schemas.useInline') }}</Button
+      >
+    </div>
+    <SchemaReferencePicker
+      v-if="schema.reference && access.can('schemas:read')"
+      :schema="schema"
+    /><code v-else-if="schema.reference"
+      >{{ schema.reference.key }} @ {{ schema.reference.revision }}</code
+    >
+    <div
+      v-else
+      class="form-grid"
+    >
+      <div style="display: grid; gap: 6px; font-size: 13px">
+        <span>{{ t('common.type') }}</span
+        ><Select
+          v-model="type"
+          :aria-label="t('schemaEditor.fieldType', { field: label })"
+          :options="props.types ?? types"
+        />
+      </div>
+      <Checkbox
+        v-if="type !== 'null' && canBeNull !== false"
+        v-model="nullable"
+        >{{ t('schemaEditor.allowsNull') }}</Checkbox
+      >
+      <label class="full"
+        >{{ t('common.description')
+        }}<Input
+          v-model.trim="schema.description"
+          :placeholder="t('schemaEditor.descriptionExample')"
+          :input-attrs="{ 'aria-label': t('common.description') }"
+      /></label>
       <template v-if="type === 'string'">
-        <label>{{ t('schemaEditor.minLength') }}<InputNumber :model-value="schema.minLength" :min="0" :precision="0" :input-attrs="{ 'aria-label': t('schemaEditor.minLength') }" @change="value => setNumber('minLength', value)" /></label>
-        <label>{{ t('schemaEditor.maxLength') }}<InputNumber :model-value="schema.maxLength" :min="0" :precision="0" :input-attrs="{ 'aria-label': t('schemaEditor.maxLength') }" @change="value => setNumber('maxLength', value)" /></label>
-        <label>{{ t('importCandidates.format') }}<Input v-model.trim="schema.format" :input-attrs="{ 'aria-label': t('importCandidates.format') }" placeholder="date-time" /></label>
+        <label
+          >{{ t('schemaEditor.minLength')
+          }}<InputNumber
+            :model-value="schema.minLength"
+            :min="0"
+            :precision="0"
+            :input-attrs="{ 'aria-label': t('schemaEditor.minLength') }"
+            @change="(value) => setNumber('minLength', value)"
+        /></label>
+        <label
+          >{{ t('schemaEditor.maxLength')
+          }}<InputNumber
+            :model-value="schema.maxLength"
+            :min="0"
+            :precision="0"
+            :input-attrs="{ 'aria-label': t('schemaEditor.maxLength') }"
+            @change="(value) => setNumber('maxLength', value)"
+        /></label>
+        <label
+          >{{ t('importCandidates.format')
+          }}<Input
+            v-model.trim="schema.format"
+            :input-attrs="{ 'aria-label': t('importCandidates.format') }"
+            placeholder="date-time"
+        /></label>
       </template>
       <template v-if="type === 'number' || type === 'integer'">
-        <label>{{ t('schemaEditor.minimum') }}<InputNumber :model-value="schema.minimum" :input-attrs="{ 'aria-label': t('schemaEditor.minimum') }" @change="value => setNumber('minimum', value)" /></label>
-        <label>{{ t('schemaEditor.maximum') }}<InputNumber :model-value="schema.maximum" :input-attrs="{ 'aria-label': t('schemaEditor.maximum') }" @change="value => setNumber('maximum', value)" /></label>
+        <label
+          >{{ t('schemaEditor.minimum')
+          }}<InputNumber
+            :model-value="schema.minimum"
+            :input-attrs="{ 'aria-label': t('schemaEditor.minimum') }"
+            @change="(value) => setNumber('minimum', value)"
+        /></label>
+        <label
+          >{{ t('schemaEditor.maximum')
+          }}<InputNumber
+            :model-value="schema.maximum"
+            :input-attrs="{ 'aria-label': t('schemaEditor.maximum') }"
+            @change="(value) => setNumber('maximum', value)"
+        /></label>
       </template>
       <template v-if="type === 'array'">
-        <label>{{ t('schemaEditor.minimumItems') }}<InputNumber :model-value="schema.minItems" :min="0" :precision="0" :input-attrs="{ 'aria-label': t('schemaEditor.minimumItems') }" @change="value => setNumber('minItems', value)" /></label>
-        <label>{{ t('schemaEditor.maximumItems') }}<InputNumber :model-value="schema.maxItems" :min="0" :precision="0" :input-attrs="{ 'aria-label': t('schemaEditor.maximumItems') }" @change="value => setNumber('maxItems', value)" /></label>
+        <label
+          >{{ t('schemaEditor.minimumItems')
+          }}<InputNumber
+            :model-value="schema.minItems"
+            :min="0"
+            :precision="0"
+            :input-attrs="{ 'aria-label': t('schemaEditor.minimumItems') }"
+            @change="(value) => setNumber('minItems', value)"
+        /></label>
+        <label
+          >{{ t('schemaEditor.maximumItems')
+          }}<InputNumber
+            :model-value="schema.maxItems"
+            :min="0"
+            :precision="0"
+            :input-attrs="{ 'aria-label': t('schemaEditor.maximumItems') }"
+            @change="(value) => setNumber('maxItems', value)"
+        /></label>
       </template>
       <JSONValue
         v-if="type !== 'object' && type !== 'array'"
@@ -124,28 +270,79 @@ function setNumber(key: 'minimum' | 'maximum' | 'minLength' | 'maxLength' | 'min
         :label="t('schemaEditor.allowedValuesJsonArray')"
         @update:model-value="schema.enum = $event as unknown[] | undefined"
       />
-      <JSONValue v-if="optionalPublicBody" v-model="schema.default" :label="t('requestEditor.defaultValueJson')" />
+      <JSONValue
+        v-if="optionalPublicBody"
+        v-model="schema.default"
+        :label="t('requestEditor.defaultValueJson')"
+      />
     </div>
-    <div v-if="type === 'object'" class="schema-children">
-      <section v-for="(child, key) in schema.properties" :key="propertyKey(child)">
+    <div
+      v-if="type === 'object'"
+      class="schema-children"
+    >
+      <section
+        v-for="(child, key) in schema.properties"
+        :key="propertyKey(child)"
+      >
         <div class="named-row">
-          <label>{{ t('schemaEditor.propertyName') }}<input :value="key" :aria-label="t('schemaEditor.schemaPropertyName')" placeholder="order_id" required @change="changeProperty(key, $event)" /></label>
-          <Checkbox :model-value="schema.required?.includes(key)" @change="value => setRequired(key, !!value)">{{ t('common.required') }}</Checkbox>
-          <Button type="text" status="danger" @click="removeProperty(key)">{{ t('schemaEditor.removeProperty') }}</Button>
+          <label
+            >{{ t('schemaEditor.propertyName')
+            }}<input
+              :value="key"
+              :aria-label="t('schemaEditor.schemaPropertyName')"
+              placeholder="order_id"
+              required
+              @change="changeProperty(key, $event)"
+          /></label>
+          <Checkbox
+            :model-value="schema.required?.includes(key)"
+            @change="(value) => setRequired(key, !!value)"
+            >{{ t('common.required') }}</Checkbox
+          >
+          <Button
+            type="text"
+            status="danger"
+            @click="removeProperty(key)"
+            >{{ t('schemaEditor.removeProperty') }}</Button
+          >
         </div>
-        <SchemaEditor :schema="child" :label="key" :tree-root="treeRoot" :public-body="publicBody" :optional-public-body="publicBody && !schema.required?.includes(key)" />
+        <SchemaEditor
+          :schema="child"
+          :label="key"
+          :tree-root="treeRoot"
+          :public-body="publicBody"
+          :optional-public-body="publicBody && !schema.required?.includes(key)"
+        />
       </section>
-      <Button size="small" @click="addProperty">{{ t('schemaEditor.addProperty') }}</Button>
+      <Button
+        size="small"
+        @click="addProperty"
+        >{{ t('schemaEditor.addProperty') }}</Button
+      >
     </div>
-    <SchemaEditor v-if="type === 'array' && schema.items" :schema="schema.items" :label="t('schemaEditor.arrayItem')" :tree-root="treeRoot" :public-body="publicBody"
-      :types="props.types?.filter((type) => type !== 'array')" :can-be-null="canBeNull" />
+    <SchemaEditor
+      v-if="type === 'array' && schema.items"
+      :schema="schema.items"
+      :label="t('schemaEditor.arrayItem')"
+      :tree-root="treeRoot"
+      :public-body="publicBody"
+      :types="props.types?.filter((type) => type !== 'array')"
+      :can-be-null="canBeNull"
+    />
   </fieldset>
 </template>
 
 <style scoped>
-.schema-navigation { margin-bottom: 12px; }
-.schema-navigation-title { color: var(--color-text-2); font-size: 13px; font-weight: 500; }
-.schema-node, .schema-children {
+.schema-navigation {
+  margin-bottom: 12px;
+}
+.schema-navigation-title {
+  color: var(--color-text-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+.schema-node,
+.schema-children {
   display: grid;
   gap: 10px;
 }

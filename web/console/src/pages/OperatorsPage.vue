@@ -1,92 +1,275 @@
 <script setup lang="ts">
-import {ref} from 'vue'
-import {Button,Checkbox,CheckboxGroup,Input,Select,Tag} from '@arco-design/web-vue'
+import { ref } from 'vue'
+import { Button, Checkbox, CheckboxGroup, Input, Select, Tag } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import Modal from '../../../shared/src/Modal.vue'
-import {timestamp,type APIRoute} from '../../../shared/src/api'
-import {t} from '../../../shared/src/locale'
-import {useAction,usePageData,type PageHeading} from '../../../shared/src/pageData'
-import {admin,type TemporaryLogin} from '../consoleAPI'
-defineProps<{heading:PageHeading}>()
-interface Permission {scope:string;resource_kind:string;resource_id:string}
-interface Operator {id:string;email:string;enabled:boolean;scopes:string[];permissions:Permission[];must_change_password:boolean}
-const {data,busy,error,refresh}=usePageData(async()=>{
-  const [accounts,scopes,apis,groups,upstreams,developers,applications]=await Promise.all([
-    admin.list<Operator>('operator-accounts'),admin.list<string>('management-scopes'),
-    admin.list<APIRoute>('apis'),admin.list<{id:string;name:string}>('groups'),
-    admin.list<{id:string;name:string}>('upstreams'),admin.list<{id:string;name:string}>('developers'),
-    admin.list<{id:string;name:string}>('applications'),
-  ])
-  return {accounts,scopes,resources:{api:apis.map(a=>({id:a.id!,name:a.name+' · '+a.method+' '+a.path})),api_group:groups,upstream:upstreams,developer:developers,application:applications}}
-},{accounts:[],scopes:[],resources:{api:[],api_group:[],upstream:[],developer:[],application:[]}})
-const {busy:saving,error:actionError,run}=useAction()
-const editor=ref<{id?:string;email:string;scopes:string[]}>()
-const permissions=ref<{account:Operator;items:Permission[]}>()
-const issued=ref<TemporaryLogin>()
-function edit(account?:Operator) {editor.value={id:account?.id,email:account?.email??'',scopes:[...(account?.scopes??[])]}}
-function save() {
-  if(!editor.value)return
-  return run(async()=>{
-    const entry=editor.value!
-    if(entry.id)await admin.send('operator-accounts/'+entry.id+'/account','POST',{action:'set_scopes',scopes:entry.scopes})
-    else issued.value=await admin.send('operator-accounts','POST',{email:entry.email,scopes:entry.scopes})
-    editor.value=undefined;await refresh()
-  })
+import { timestamp, type APIRoute } from '../../../shared/src/api'
+import { t } from '../../../shared/src/locale'
+import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
+import { admin, type TemporaryLogin } from '../consoleAPI'
+defineProps<{ heading: PageHeading }>()
+interface Permission {
+  scope: string
+  resource_kind: string
+  resource_id: string
 }
-function accountAction(account:Operator,action:string) {
-  return run(async()=>{
-    const value=await admin.send<TemporaryLogin|undefined>('operator-accounts/'+account.id+'/account','POST',{action,...(action==='set_enabled'?{enabled:!account.enabled}:{})})
-    if(value)issued.value=value
+interface Operator {
+  id: string
+  email: string
+  enabled: boolean
+  scopes: string[]
+  permissions: Permission[]
+  must_change_password: boolean
+}
+const { data, busy, error, refresh } = usePageData(
+  async () => {
+    const [accounts, scopes, apis, groups, upstreams, developers, applications, schemas] =
+      await Promise.all([
+        admin.list<Operator>('operator-accounts'),
+        admin.list<string>('management-scopes'),
+        admin.list<APIRoute>('apis'),
+        admin.list<{ id: string; name: string }>('groups'),
+        admin.list<{ id: string; name: string }>('upstreams'),
+        admin.list<{ id: string; name: string }>('developers'),
+        admin.list<{ id: string; name: string }>('applications'),
+        admin.list<{ id: string; name: string }>('schemas'),
+      ])
+    return {
+      accounts,
+      scopes,
+      resources: {
+        api: apis.map((a) => ({ id: a.id!, name: a.name + ' · ' + a.method + ' ' + a.path })),
+        api_group: groups,
+        upstream: upstreams,
+        developer: developers,
+        application: applications,
+        schema: schemas,
+      },
+    }
+  },
+  {
+    accounts: [],
+    scopes: [],
+    resources: { api: [], api_group: [], upstream: [], developer: [], application: [], schema: [] },
+  },
+)
+const { busy: saving, error: actionError, run } = useAction()
+const editor = ref<{ id?: string; email: string; scopes: string[] }>()
+const permissions = ref<{ account: Operator; items: Permission[] }>()
+const issued = ref<TemporaryLogin>()
+function edit(account?: Operator) {
+  editor.value = {
+    id: account?.id,
+    email: account?.email ?? '',
+    scopes: [...(account?.scopes ?? [])],
+  }
+}
+function save() {
+  if (!editor.value) return
+  return run(async () => {
+    const entry = editor.value!
+    if (entry.id)
+      await admin.send('operator-accounts/' + entry.id + '/account', 'POST', {
+        action: 'set_scopes',
+        scopes: entry.scopes,
+      })
+    else
+      issued.value = await admin.send('operator-accounts', 'POST', {
+        email: entry.email,
+        scopes: entry.scopes,
+      })
+    editor.value = undefined
     await refresh()
   })
 }
-function editPermissions(account:Operator) {permissions.value={account,items:JSON.parse(JSON.stringify(account.permissions))}}
-function savePermissions() {
-  if(!permissions.value)return
-  return run(async()=>{
-    await admin.send('resource-permissions','PUT',{actor_type:'operator_account',actor_key:permissions.value!.account.id,permissions:permissions.value!.items})
-    permissions.value=undefined;await refresh()
+function accountAction(account: Operator, action: string) {
+  return run(async () => {
+    const value = await admin.send<TemporaryLogin | undefined>(
+      'operator-accounts/' + account.id + '/account',
+      'POST',
+      { action, ...(action === 'set_enabled' ? { enabled: !account.enabled } : {}) },
+    )
+    if (value) issued.value = value
+    await refresh()
   })
 }
-function resources(kind:string) {return data.value.resources[kind as keyof typeof data.value.resources]??[]}
+function editPermissions(account: Operator) {
+  permissions.value = { account, items: JSON.parse(JSON.stringify(account.permissions)) }
+}
+function savePermissions() {
+  if (!permissions.value) return
+  return run(async () => {
+    await admin.send('resource-permissions', 'PUT', {
+      actor_type: 'operator_account',
+      actor_key: permissions.value!.account.id,
+      permissions: permissions.value!.items,
+    })
+    permissions.value = undefined
+    await refresh()
+  })
+}
+function resources(kind: string) {
+  return data.value.resources[kind as keyof typeof data.value.resources] ?? []
+}
 </script>
 <template>
-  <PageView :title="heading.title" :description="heading.description" :busy="busy" :error="error" :reload="refresh">
-    <template #actions><Button type="primary" @click="edit()">{{ t('operators.create') }}</Button></template>
-    <DataTable :rows="data.accounts" :columns="[t('common.signInEmail'),t('common.status'),t('operators.scopes'),t('common.actions')]">
-      <template #default="{row,column}">
-        <span v-if="column===0">{{ row.email }}</span>
-        <Tag v-if="column===1" :color="row.enabled?'green':'gray'">{{ row.enabled?t('common.enabled'):t('common.disabled') }}</Tag>
-        <span v-if="column===2">{{ row.scopes.join(', ') }}</span>
-        <div v-if="column===3" class="action-row">
-          <Button type="text" @click="edit(row)">{{ t('operators.editScopes') }}</Button>
-          <Button type="text" @click="editPermissions(row)">{{ t('operators.permissions') }}</Button>
-          <Button type="text" @click="accountAction(row,'set_enabled')">{{ row.enabled?t('enableDialog.disable'):t('enableDialog.enable') }}</Button>
-          <Button type="text" @click="accountAction(row,'reset_password')">{{ t('developerDetails.resetPassword') }}</Button>
-          <Button type="text" @click="accountAction(row,'revoke_sessions')">{{ t('operators.revoke') }}</Button>
+  <PageView
+    :title="heading.title"
+    :description="heading.description"
+    :busy="busy"
+    :error="error"
+    :reload="refresh"
+  >
+    <template #actions
+      ><Button
+        type="primary"
+        @click="edit()"
+        >{{ t('operators.create') }}</Button
+      ></template
+    >
+    <DataTable
+      :rows="data.accounts"
+      :columns="[
+        t('common.signInEmail'),
+        t('common.status'),
+        t('operators.scopes'),
+        t('common.actions'),
+      ]"
+    >
+      <template #default="{ row, column }">
+        <span v-if="column === 0">{{ row.email }}</span>
+        <Tag
+          v-if="column === 1"
+          :color="row.enabled ? 'green' : 'gray'"
+          >{{ row.enabled ? t('common.enabled') : t('common.disabled') }}</Tag
+        >
+        <span v-if="column === 2">{{ row.scopes.join(', ') }}</span>
+        <div
+          v-if="column === 3"
+          class="action-row"
+        >
+          <Button
+            type="text"
+            @click="edit(row)"
+            >{{ t('operators.editScopes') }}</Button
+          >
+          <Button
+            type="text"
+            @click="editPermissions(row)"
+            >{{ t('operators.permissions') }}</Button
+          >
+          <Button
+            type="text"
+            @click="accountAction(row, 'set_enabled')"
+            >{{ row.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button
+          >
+          <Button
+            type="text"
+            @click="accountAction(row, 'reset_password')"
+            >{{ t('developerDetails.resetPassword') }}</Button
+          >
+          <Button
+            type="text"
+            @click="accountAction(row, 'revoke_sessions')"
+            >{{ t('operators.revoke') }}</Button
+          >
         </div>
       </template>
     </DataTable>
-    <p v-if="actionError" class="error-notice">{{ actionError }}</p>
+    <p
+      v-if="actionError"
+      class="error-notice"
+    >
+      {{ actionError }}
+    </p>
     <template #dialogs>
-      <Modal v-if="editor" :title="editor.id?t('operators.editScopes'):t('operators.create')" :submit="t('common.save')" :busy="saving" :error="actionError" @close="editor=undefined" @submit="save">
-        <label>{{ t('common.signInEmail') }}<Input v-model="editor.email" :readonly="!!editor.id" :input-attrs="{type:'email','aria-label':t('common.signInEmail')}" /></label>
+      <Modal
+        v-if="editor"
+        :title="editor.id ? t('operators.editScopes') : t('operators.create')"
+        :submit="t('common.save')"
+        :busy="saving"
+        :error="actionError"
+        @close="editor = undefined"
+        @submit="save"
+      >
+        <label
+          >{{ t('common.signInEmail')
+          }}<Input
+            v-model="editor.email"
+            :readonly="!!editor.id"
+            :input-attrs="{ type: 'email', 'aria-label': t('common.signInEmail') }"
+        /></label>
         <p>{{ t('operators.scopeHelp') }}</p>
-        <CheckboxGroup v-model="editor.scopes"><Checkbox v-for="scope in data.scopes" :key="scope" :value="scope" :aria-label="scope">{{ scope }}</Checkbox></CheckboxGroup>
+        <CheckboxGroup v-model="editor.scopes"
+          ><Checkbox
+            v-for="scope in data.scopes"
+            :key="scope"
+            :value="scope"
+            :aria-label="scope"
+            >{{ scope }}</Checkbox
+          ></CheckboxGroup
+        >
       </Modal>
-      <Modal v-if="permissions" :title="t('operators.permissions')" :submit="t('common.save')" :busy="saving" :error="actionError" wide @close="permissions=undefined" @submit="savePermissions">
-        <p>{{ permissions.account.email }}</p><p>{{ t('operators.resourceHelp') }}</p>
-        <div v-for="(item,index) in permissions.items" :key="index" class="form-grid">
-          <Select v-model="item.scope" :options="permissions.account.scopes" :aria-label="t('operators.permissionScope')" />
-          <Select v-model="item.resource_kind" :options="Object.keys(data.resources)" :aria-label="t('operators.resourceKind')" @change="item.resource_id=''" />
-          <Select v-model="item.resource_id" :options="resources(item.resource_kind).map(r=>({value:r.id,label:r.name}))" :aria-label="t('operators.resource')" />
-          <Button status="danger" @click="permissions.items.splice(index,1)">{{ t('common.remove') }}</Button>
+      <Modal
+        v-if="permissions"
+        :title="t('operators.permissions')"
+        :submit="t('common.save')"
+        :busy="saving"
+        :error="actionError"
+        wide
+        @close="permissions = undefined"
+        @submit="savePermissions"
+      >
+        <p>{{ permissions.account.email }}</p>
+        <p>{{ t('operators.resourceHelp') }}</p>
+        <div
+          v-for="(item, index) in permissions.items"
+          :key="index"
+          class="form-grid"
+        >
+          <Select
+            v-model="item.scope"
+            :options="permissions.account.scopes"
+            :aria-label="t('operators.permissionScope')"
+          />
+          <Select
+            v-model="item.resource_kind"
+            :options="Object.keys(data.resources)"
+            :aria-label="t('operators.resourceKind')"
+            @change="item.resource_id = ''"
+          />
+          <Select
+            v-model="item.resource_id"
+            :options="resources(item.resource_kind).map((r) => ({ value: r.id, label: r.name }))"
+            :aria-label="t('operators.resource')"
+          />
+          <Button
+            status="danger"
+            @click="permissions.items.splice(index, 1)"
+            >{{ t('common.remove') }}</Button
+          >
         </div>
-        <Button @click="permissions.items.push({scope:permissions.account.scopes[0]??'',resource_kind:'api',resource_id:''})">{{ t('operators.addPermission') }}</Button>
+        <Button
+          @click="
+            permissions.items.push({
+              scope: permissions.account.scopes[0] ?? '',
+              resource_kind: 'api',
+              resource_id: '',
+            })
+          "
+          >{{ t('operators.addPermission') }}</Button
+        >
       </Modal>
-      <Modal v-if="issued" :title="t('operators.credentials')" :busy="false" @close="issued=undefined">
-        <p>{{ issued.email }}</p><code class="code-block">{{ issued.initial_password }}</code><p>{{ timestamp(issued.expires_at) }}</p>
+      <Modal
+        v-if="issued"
+        :title="t('operators.credentials')"
+        :busy="false"
+        @close="issued = undefined"
+      >
+        <p>{{ issued.email }}</p>
+        <code class="code-block">{{ issued.initial_password }}</code>
+        <p>{{ timestamp(issued.expires_at) }}</p>
       </Modal>
     </template>
   </PageView>

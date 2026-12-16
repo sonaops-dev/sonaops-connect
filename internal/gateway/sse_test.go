@@ -20,6 +20,7 @@ import (
 type oneByte struct{ io.Reader }
 
 func (r oneByte) Read(b []byte) (int, error) { return r.Reader.Read(b[:1]) }
+
 func TestSSEParserFramingAndBounds(t *testing.T) {
 	for _, tt := range []struct {
 		name, input string
@@ -56,10 +57,34 @@ func TestSSEParserFramingAndBounds(t *testing.T) {
 		})
 	}
 }
+
 func streamFixture(t *testing.T, kind string, handler http.HandlerFunc) *route {
 	t.Helper()
 	object := contract.Schema{Type: "object", Properties: map[string]contract.Schema{"text": {Type: "string"}}, Required: []string{"text"}}
-	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(), UpstreamRevision: "r1", Name: "Events", Method: "GET", Path: "/api/events", UpstreamMethod: "GET", UpstreamPath: "/events", TimeoutMS: 1000, PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"}, PublicResponse: contract.ResponseSpec{Mode: "events", Format: "sse", Status: 200, Events: map[string]contract.EventSpec{"delta": {From: "token", Schema: object, Mapping: contract.Projection{Properties: map[string]contract.Projection{"text": {From: "content"}}}}, "done": {From: "finish", Schema: object, Mapping: contract.Projection{Properties: map[string]contract.Projection{"text": {From: "content"}}}}}}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}, StreamPolicy: &contract.StreamPolicy{Kind: kind, Resume: "none", IdleTimeoutMS: 500, HeartbeatIntervalMS: 100, MaxDurationMS: 2000, MaxEventBytes: 4096, MaxEvents: 100, MaxBytes: 65536}}
+	spec := contract.Route{
+		ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(), UpstreamRevision: "r1",
+		Name: "Events", Method: "GET", Path: "/api/events", UpstreamMethod: "GET", UpstreamPath: "/events",
+		TimeoutMS:     1000,
+		PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"},
+		PublicResponse: contract.ResponseSpec{
+			Mode: "events", Format: "sse", Status: 200,
+			Events: map[string]contract.EventSpec{
+				"delta": {
+					From: "token", Schema: object,
+					Mapping: contract.Projection{Properties: map[string]contract.Projection{"text": {From: "content"}}},
+				},
+				"done": {
+					From: "finish", Schema: object,
+					Mapping: contract.Projection{Properties: map[string]contract.Projection{"text": {From: "content"}}},
+				},
+			},
+		},
+		Outcome: contract.Outcome{SuccessStatuses: []int{200}},
+		StreamPolicy: &contract.StreamPolicy{
+			Kind: kind, Resume: "none", IdleTimeoutMS: 500, HeartbeatIntervalMS: 100,
+			MaxDurationMS: 2000, MaxEventBytes: 4096, MaxEvents: 100, MaxBytes: 65536,
+		},
+	}
 	if kind == "finite" {
 		spec.StreamPolicy.CompletionEvent = "done"
 		spec.StreamPolicy.FirstEventTimeoutMS = 100
@@ -71,8 +96,18 @@ func streamFixture(t *testing.T, kind string, handler http.HandlerFunc) *route {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	origin, _ := url.Parse(server.URL)
-	return &route{spec: spec, plan: plan, upstream: &upstream{origin: *origin, http: server.Client(), spec: contract.Upstream{TimeoutMS: 1000}}}
+	return &route{
+		spec: spec, plan: plan,
+		upstream: &upstream{
+			origin: *origin, http: server.Client(),
+			spec: contract.Upstream{
+				Authentication: contract.UpstreamAuthentication{Type: "signed_identity"},
+				CallerIdentity: contract.CallerIdentity{Type: "signed_jwt"}, TimeoutMS: 1000,
+			},
+		},
+	}
 }
+
 func TestSSEStreamsBeforeCompletionAndProjects(t *testing.T) {
 	release := make(chan struct{})
 	target := streamFixture(t, "finite", func(w http.ResponseWriter, r *http.Request) {
@@ -187,6 +222,7 @@ func TestSlowStreamReaderHitsWriteDeadlineAndCancelsUpstream(t *testing.T) {
 		t.Fatal("slow reader did not cancel upstream")
 	}
 }
+
 func TestSubscriptionAllowsSilentBusinessAndFiniteTimesOut(t *testing.T) {
 	for _, kind := range []string{"finite", "subscription"} {
 		t.Run(kind, func(t *testing.T) {

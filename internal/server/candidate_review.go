@@ -19,20 +19,24 @@ type changeCandidate struct {
 	Name       string         `json:"name"`
 	Definition contract.Route `json:"definition"`
 }
+
 type sampleEvent struct {
 	Event string          `json:"event"`
 	Data  json.RawMessage `json:"data"`
 }
+
 type candidateFixture struct {
 	Status int             `json:"status"`
 	Body   json.RawMessage `json:"body,omitempty"`
 	Events []sampleEvent   `json:"events,omitempty"`
 }
+
 type sampleResponse struct {
 	Status int             `json:"status"`
 	Code   string          `json:"code"`
 	Data   json.RawMessage `json:"data"`
 }
+
 type sampleUpstream struct {
 	Path    map[string]string   `json:"path"`
 	Query   map[string][]string `json:"query"`
@@ -40,10 +44,12 @@ type sampleUpstream struct {
 	Body    json.RawMessage     `json:"body,omitempty"`
 	HasBody bool                `json:"has_body"`
 }
+
 type sampleValidation struct {
 	Field   string `json:"field"`
 	Message string `json:"message"`
 }
+
 type candidateSample struct {
 	ExpectedValidation *sampleValidation `json:"expected_validation,omitempty"`
 	CaseKey            string            `json:"case_key,omitempty"`
@@ -53,20 +59,24 @@ type candidateSample struct {
 	Expected           sampleResponse    `json:"expected"`
 	ExpectedUpstream   *sampleUpstream   `json:"expected_upstream"`
 }
+
 type sampleActual struct {
 	Validation *sampleValidation `json:"validation,omitempty"`
 	Upstream   sampleUpstream    `json:"upstream"`
 	Response   sampleResponse    `json:"response"`
 }
+
 type candidateTestResult struct {
 	Passed     bool              `json:"passed"`
 	Evidence   *testEvidenceView `json:"evidence,omitempty"`
 	Actual     *sampleActual     `json:"actual,omitempty"`
 	Validation string            `json:"validation,omitempty"`
 }
+
 type candidateReviewInput struct {
 	Revision string `json:"revision"`
 }
+
 type candidateReview struct {
 	ID          string    `json:"id"`
 	ChangeSetID string    `json:"change_set_id"`
@@ -118,6 +128,7 @@ func (s *service) changeCandidates(ctx context.Context, tx pgx.Tx, id string, ba
 	})
 	return out, nil
 }
+
 func readCandidateDocument(ctx context.Context, tx pgx.Tx, id string) (apiChangeDocument, string, error) {
 	var doc apiChangeDocument
 	var digest string
@@ -131,6 +142,7 @@ func readCandidateDocument(ctx context.Context, tx pgx.Tx, id string) (apiChange
 	}
 	return doc, digest, nil
 }
+
 func (s *service) testChangeCandidate(w http.ResponseWriter, r *http.Request) {
 	id := entityID(w, r)
 	if id == "" {
@@ -143,6 +155,7 @@ func (s *service) testChangeCandidate(w http.ResponseWriter, r *http.Request) {
 	out, err := s.runCandidateSample(r.Context(), id, in)
 	s.writeBundleResult(w, r, out, 200, err)
 }
+
 func (s *service) runCandidateSample(ctx context.Context, id string, in candidateSample) (candidateTestResult, error) {
 	var out candidateTestResult
 	if in.CaseKey == "" {
@@ -170,6 +183,7 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	for _, candidate := range doc.Preview.Candidates {
 		if candidate.APIID == in.APIID {
 			route = candidate.Definition
+			route.SchemaCatalog = doc.Snapshot.Schemas
 			break
 		}
 	}
@@ -237,6 +251,7 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	out.Evidence = evidence
 	return out, nil
 }
+
 func executeCandidateSample(route contract.Route, in candidateSample) (*sampleActual, error) {
 	plan, err := contract.Compile(route)
 	if err != nil {
@@ -333,6 +348,7 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 	}
 	return actual, nil
 }
+
 func normalizeSampleUpstream(request *sampleUpstream) {
 	if request.Path == nil {
 		request.Path = map[string]string{}
@@ -385,6 +401,7 @@ func candidateEvidence(ctx context.Context, tx pgx.Tx, id string, doc apiChangeD
 	slices.Sort(ids)
 	return ids, nil
 }
+
 func (s *service) reviewChangeSet(w http.ResponseWriter, r *http.Request) {
 	id := entityID(w, r)
 	if id == "" {
@@ -397,6 +414,7 @@ func (s *service) reviewChangeSet(w http.ResponseWriter, r *http.Request) {
 	out, err := s.reviewCandidates(r.Context(), id, in.Revision)
 	s.writeBundleResult(w, r, out, 201, err)
 }
+
 func (s *service) reviewCandidates(ctx context.Context, id, revision string) (candidateReview, error) {
 	var out candidateReview
 	if err := s.requireResource(ctx, "releases:review", "change_set", id); err != nil {
@@ -469,6 +487,7 @@ func (s *service) reviewCandidates(ctx context.Context, id, revision string) (ca
 	}
 	return out, tx.Commit(ctx)
 }
+
 func (s *service) verifyCandidateReview(ctx context.Context, tx pgx.Tx, id, planDigest, reviewDigest string, doc apiChangeDocument) error {
 	var evidence []string
 	var active bool

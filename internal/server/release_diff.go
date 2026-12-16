@@ -94,6 +94,29 @@ func (s *service) compareReleases(ctx context.Context, candidate int64) (release
 }
 
 func diffRoutes(current, desired []contract.Route) (releaseComparison, error) {
+	rawFields := map[string][]string{}
+	before := map[string]contract.Route{}
+	for _, r := range current {
+		before[r.ID] = r
+	}
+	for _, r := range desired {
+		if prior, ok := before[r.ID]; ok {
+			fields, e := changedRouteFields(prior, r)
+			if e != nil {
+				return releaseComparison{}, e
+			}
+			rawFields[r.ID] = fields
+		}
+	}
+	var err error
+	current, err = expandedSchemaRoutes(current)
+	if err != nil {
+		return releaseComparison{}, err
+	}
+	desired, err = expandedSchemaRoutes(desired)
+	if err != nil {
+		return releaseComparison{}, err
+	}
 	out := releaseComparison{Added: []routeChange{}, Changed: []routeChange{}, Removed: []routeChange{}}
 	remaining := make(map[string]contract.Route, len(current))
 	for _, route := range current {
@@ -111,6 +134,11 @@ func diffRoutes(current, desired []contract.Route) (releaseComparison, error) {
 		fields, err := changedRouteFields(previous, route)
 		if err != nil {
 			return releaseComparison{}, err
+		}
+		for _, f := range rawFields[route.ID] {
+			if !slices.Contains(fields, f) {
+				fields = append(fields, f)
+			}
 		}
 		if len(fields) != 0 {
 			summary.Fields = fields

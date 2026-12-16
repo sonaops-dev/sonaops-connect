@@ -70,7 +70,7 @@ func (s *service) testUpstream(w http.ResponseWriter, r *http.Request) {
 	// The Gateway reports a fixed code rather than the target URL, response
 	// body, headers or raw transport error.
 	switch result.Code {
-	case "ok", "egress_denied", "dns_failed", "timeout", "connection_failed", "tls_failed", "unexpected_status":
+	case "ok", "egress_denied", "dns_failed", "timeout", "connection_failed", "tls_failed", "unexpected_status", "credential_unavailable":
 	default:
 		platform.Problem(w, 503, "Gateway connection test returned an invalid result")
 		return

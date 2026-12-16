@@ -62,15 +62,15 @@ func jsonContentType(s string) bool {
 		(strings.HasPrefix(kind, "application/") && strings.HasSuffix(kind, "+json")))
 }
 
-var errIdentityUnavailable = errors.New("upstream identity unavailable")
+var errUpstreamAuthUnavailable = errors.New("upstream authentication unavailable")
 
 func mappingError(err error) *inputError {
 	var validation *contract.ValidationError
 	switch {
 	case errors.As(err, &validation):
 		return &inputError{400, "INVALID_FIELD", validation.Message, validation.Field}
-	case errors.Is(err, errIdentityUnavailable):
-		return &inputError{503, "UPSTREAM_UNAVAILABLE", "Upstream identity unavailable", ""}
+	case errors.Is(err, errUpstreamAuthUnavailable):
+		return &inputError{503, "UPSTREAM_AUTH_UNAVAILABLE", "Upstream authentication unavailable", ""}
 	default:
 		return &inputError{500, "INTERNAL_ERROR", "Could not build mapped request", ""}
 	}

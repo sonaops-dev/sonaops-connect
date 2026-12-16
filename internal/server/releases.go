@@ -119,7 +119,9 @@ func (s *service) apis(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *service) createAPI(w http.ResponseWriter, r *http.Request) { s.saveAPI(w, r, true) }
+
 func (s *service) updateAPI(w http.ResponseWriter, r *http.Request) { s.saveAPI(w, r, false) }
+
 func (s *service) enableAPI(w http.ResponseWriter, r *http.Request) {
 	s.enable(w, r, "UPDATE management.apis SET enabled=$2 WHERE id=$1", "api")
 }
@@ -170,6 +172,10 @@ func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id,
 		return out, err
 	}
 	if err := s.requireResource(ctx, "apis:write", "upstream", route.UpstreamID); err != nil {
+		return out, err
+	}
+	route, err := s.schemaRoute(ctx, route)
+	if err != nil {
 		return out, err
 	}
 	route.Name = strings.TrimSpace(route.Name)
@@ -270,7 +276,10 @@ func (s *service) activeRoutes(ctx context.Context) ([]contract.Route, error) {
 		return nil, nil
 	}
 	snapshot, err := contract.DecodeSnapshot(row.Snapshot)
-	return snapshot.Routes, err
+	if err != nil {
+		return nil, err
+	}
+	return expandedSchemaRoutes(snapshot.Routes)
 }
 
 func (s *service) publicRoutes(ctx context.Context, developerID string) ([]contract.PublicAPI, error) {
@@ -303,7 +312,11 @@ JOIN management.developers d ON d.id=p.developer_id AND d.enabled`, apiIDs, upst
 	out := make([]contract.PublicAPI, 0, len(ids))
 	for _, route := range routes {
 		if eligible[route.ID] {
-			out = append(out, route.PublicAPI())
+			api, err := route.PublicAPI()
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, api)
 		}
 	}
 	return out, nil
@@ -379,6 +392,7 @@ func (f releaseFault) Error() string { return f.string }
 func (s *service) publishUpstream(w http.ResponseWriter, r *http.Request) {
 	s.upstreamRelease(w, r, false)
 }
+
 func (s *service) rollbackUpstream(w http.ResponseWriter, r *http.Request) {
 	s.upstreamRelease(w, r, true)
 }
@@ -502,8 +516,10 @@ func validateReleaseRoutes(routes []contract.Route, upstreams []contract.Upstrea
 		return releaseFault{"A release can contain up to 2,000 APIs"}
 	}
 	published := make(map[string]bool, len(upstreams))
+	targets := make(map[string]contract.Upstream, len(upstreams))
 	for _, upstream := range upstreams {
 		published[contract.UpstreamKey(upstream.ID, upstream.Revision)] = true
+		targets[contract.UpstreamKey(upstream.ID, upstream.Revision)] = upstream
 	}
 	candidates := make(map[string][]contract.Route)
 	for _, route := range routes {
@@ -512,6 +528,9 @@ func validateReleaseRoutes(routes []contract.Route, upstreams []contract.Upstrea
 		}
 		if !published[contract.UpstreamKey(route.UpstreamID, route.UpstreamRevision)] {
 			return releaseFault{fmt.Sprintf("Publish the upstream for API %s first", route.Name)}
+		}
+		if err := contract.ValidateRouteUpstream(route, targets[contract.UpstreamKey(route.UpstreamID, route.UpstreamRevision)]); err != nil {
+			return releaseFault{err.Error()}
 		}
 		for _, previous := range candidates[route.Method] {
 			if contract.Overlaps(previous, route) {
@@ -539,14 +558,10 @@ func (s *service) replaceUpstream(ctx context.Context, tx pgx.Tx, snapshot *cont
 		}
 		upstream = previous.Upstreams[idx]
 	}
-	var hasKey bool
-	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM management.upstream_credentials WHERE upstream_id=$1 AND state='active')", id).
-		Scan(&hasKey); err != nil {
+	if err := validateUpstreamCredentials(ctx, tx, upstream); err != nil {
 		return err
 	}
-	if !hasKey {
-		return releaseFault{"Activate an upstream identity key before publishing"}
-	}
+
 	if err := s.validateUpstreamPolicy(ctx, upstream); err != nil {
 		return err
 	}

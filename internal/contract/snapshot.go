@@ -14,15 +14,16 @@ import (
 )
 
 const (
-	SnapshotSchemaVersion = 4
+	SnapshotSchemaVersion = 5
 	maxSnapshotSize       = 32 << 20
 	maxSnapshotValues     = 2_000_000
 )
 
 type Snapshot struct {
-	Upstreams []Upstream    `json:"upstreams"`
-	Routes    []Route       `json:"routes"`
-	Policy    RuntimePolicy `json:"policy"`
+	Schemas   []SchemaRevision `json:"schemas"`
+	Upstreams []Upstream       `json:"upstreams"`
+	Routes    []Route          `json:"routes"`
+	Policy    RuntimePolicy    `json:"policy"`
 }
 
 type snapshotDocument struct {
@@ -38,6 +39,11 @@ type snapshotDocument struct {
 // upstream revision keeps its identity. Clone both slices before sorting so
 // normalization never changes a caller's working snapshot.
 func NormalizeSnapshot(snapshot Snapshot) Snapshot {
+	snapshot.Schemas = slices.Clone(snapshot.Schemas)
+	if snapshot.Schemas == nil {
+		snapshot.Schemas = []SchemaRevision{}
+	}
+	slices.SortFunc(snapshot.Schemas, func(a, b SchemaRevision) int { return strings.Compare(a.Key+"@"+a.Revision, b.Key+"@"+b.Revision) })
 	snapshot.Routes = append([]Route{}, snapshot.Routes...)
 	snapshot.Upstreams = append([]Upstream{}, snapshot.Upstreams...)
 	slices.SortFunc(snapshot.Routes, func(a, b Route) int { return strings.Compare(a.ID, b.ID) })
@@ -47,6 +53,9 @@ func NormalizeSnapshot(snapshot Snapshot) Snapshot {
 		}
 		return strings.Compare(a.Revision, b.Revision)
 	})
+	for i := range snapshot.Routes {
+		snapshot.Routes[i].SchemaCatalog = snapshot.Schemas
+	}
 	return snapshot
 }
 
@@ -98,10 +107,10 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	}
 	hash, hashOK := document["payload_hash"].(string)
 	payloadObject, payloadOK := document["payload"].(map[string]any)
-	if !hashOK || !payloadOK || len(payloadObject) != 3 {
+	if !hashOK || !payloadOK || len(payloadObject) != 4 {
 		return Snapshot{}, errors.New("invalid release snapshot payload")
 	}
-	for _, key := range []string{"routes", "upstreams"} {
+	for _, key := range []string{"routes", "upstreams", "schemas"} {
 		entries, ok := payloadObject[key].([]any)
 		if !ok {
 			return Snapshot{}, errors.New("release snapshot collections must be arrays")
@@ -148,10 +157,18 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	if err != nil || !bytes.Equal(canonical, payload) {
 		return Snapshot{}, errors.New("release payload differs from the current format")
 	}
-	return NormalizeSnapshot(snapshot), snapshot.validate()
+	snapshot = NormalizeSnapshot(snapshot)
+	return snapshot, snapshot.validate()
 }
 
 func (snapshot Snapshot) validate() error {
+	closure, err := SchemaClosure(snapshot.Routes, snapshot.Schemas)
+	if err != nil {
+		return err
+	}
+	if len(closure) != len(snapshot.Schemas) {
+		return errors.New("snapshot contains unused or duplicate schema revisions")
+	}
 	if err := snapshot.Policy.Validate(); err != nil {
 		return err
 	}

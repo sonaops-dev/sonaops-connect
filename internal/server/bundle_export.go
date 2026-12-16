@@ -105,6 +105,14 @@ func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contr
 	}
 	slices.SortFunc(bundle.APIs, func(a, b contract.BundleAPI) int { return strings.Compare(a.Key, b.Key) })
 	slices.SortFunc(bundle.Groups, func(a, b contract.BundleGroup) int { return strings.Compare(a.Key, b.Key) })
+	selectedRoutes := []contract.Route{}
+	for _, api := range bundle.APIs {
+		selectedRoutes = append(selectedRoutes, api.Definition.Route("", ""))
+	}
+	bundle.Schemas, err = contract.SchemaClosure(selectedRoutes, snapshot.Schemas)
+	if err != nil {
+		return bundle, err
+	}
 	if err := bundle.Validate(); err != nil {
 		return bundle, bundleInputError(err.Error())
 	}

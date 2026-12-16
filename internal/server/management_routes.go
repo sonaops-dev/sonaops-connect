@@ -19,6 +19,12 @@ type managementRoute struct {
 
 func (s *service) managementRoutes() []managementRoute {
 	return []managementRoute{
+		{"GET", "/schemas", "schemas:read", s.schemas},
+		{"POST", "/schemas", "schemas:write", s.createSchema},
+		{"PUT", "/schemas/{id}", "schemas:write", s.updateSchema},
+		{"POST", "/schemas/{id}/publish", "schemas:publish", s.publishSchema},
+		{"GET", "/schemas/{id}/versions", "schemas:read", s.schemaVersions},
+		{"GET", "/schemas/{id}/impact", "schemas:read", s.schemaImpact},
 		{"GET", "/overview", "overview:read", s.overview},
 		{"GET", "/developers", "developers:read", s.developers},
 		{"POST", "/developers", "developers:write", s.createDeveloper},
@@ -34,6 +40,12 @@ func (s *service) managementRoutes() []managementRoute {
 		{"POST", "/groups", "groups:write", s.createGroup},
 		{"PUT", "/groups/{id}", "groups:write", s.updateGroup},
 		{"GET", "/upstreams", "upstreams:read", s.upstreams},
+		{"GET", "/upstreams/{id}/auth-profiles", "upstreams:read", s.authProfiles},
+		{"PATCH", "/upstreams/{id}/auth-profiles/{profileID}", "credentials:rotate", s.updateAuthProfile},
+		{"POST", "/upstreams/{id}/auth-profiles", "credentials:rotate", s.createAuthProfile},
+		{"POST", "/upstreams/{id}/auth-profiles/{profileID}/credentials", "credentials:rotate", s.stageAuthCredential},
+		{"POST", "/upstreams/{id}/auth-profiles/{profileID}/credentials/{credentialID}/activate", "credentials:rotate", s.activateAuthCredential},
+		{"POST", "/upstreams/{id}/auth-profiles/{profileID}/credentials/{credentialID}/revoke", "credentials:rotate", s.revokeAuthCredential},
 		{"POST", "/upstreams", "upstreams:write", s.createUpstream},
 		{"PUT", "/upstreams/{id}", "upstreams:write", s.updateUpstream},
 		{"PATCH", "/upstreams/{id}", "upstreams:write", s.enableUpstream},
@@ -78,9 +90,6 @@ func (s *service) mountManagementRoutes(r chi.Router) {
 		target := r
 		if item.scope != "" {
 			target = r.With(requireManagementScopes(item.scope))
-			if item.path == "/upstreams" && item.method == "POST" {
-				target = target.With(requireManagementScopes("credentials:rotate"))
-			}
 		}
 		if item.scope != "" {
 			target = target.With(s.resourceMiddleware(item.scope, item.path))

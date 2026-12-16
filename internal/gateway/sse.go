@@ -37,6 +37,7 @@ type sseEvent struct {
 	name string
 	data []byte
 }
+
 type sseUnit struct {
 	event *sseEvent
 	err   error
@@ -115,6 +116,7 @@ func readSSE(ctx context.Context, body io.Reader, maxEvent int, maxBytes int64, 
 		send(sseUnit{err: errors.New("incomplete event at EOF")})
 	}
 }
+
 func splitSSELine(data []byte, atEOF bool) (int, []byte, error) {
 	for i, c := range data {
 		if c == '\n' {
@@ -167,7 +169,7 @@ func (item *route) streamRequest(ctx context.Context, mapped contract.BuiltReque
 			}
 		}
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	item.applyBackendAuth(req, token)
 	req.Header.Set("X-Request-ID", requestID)
 	req.Header.Set("Accept", "text/event-stream")
 	if mapped.IdempotencyKey != "" {
@@ -216,7 +218,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	// Header timeout ends only the handshake, not the lifetime of an accepted stream.
 	handshake := time.AfterFunc(time.Duration(item.spec.TimeoutMS)*time.Millisecond, cancel)
 	req, wrote := attachWriteTrace(req)
-	response, err := item.upstream.http.Do(req)
+	response, err := item.outboundClient().Do(req)
 	stopped := handshake.Stop()
 	if err != nil || !stopped {
 		if errors.Is(context.Cause(r.Context()), errStreamTokenExpired) {
@@ -429,7 +431,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 				fail("UPSTREAM_RESPONSE_INVALID")
 				return
 			}
-			value = redactValue(value, token)
+			value = item.redactBackend(value, token)
 			if item.plan.ValidatePublicEvent(name, value) != nil {
 				failure = true
 				fail("UPSTREAM_RESPONSE_INVALID")

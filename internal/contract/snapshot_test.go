@@ -9,7 +9,7 @@ import (
 )
 
 func snapshotFixture() Snapshot {
-	upstream := Upstream{Revision: "test-revision",
+	upstream := Upstream{Authentication: UpstreamAuthentication{Type: "signed_identity"}, CallerIdentity: CallerIdentity{Type: "signed_jwt"}, Revision: "test-revision",
 		ID: "00000000-0000-4000-8000-000000000001", Name: "Fixture", Identifier: "fixture",
 		Scheme: "https", Host: "provider.example.invalid", Port: 443, HealthPath: "/health",
 		AllowCIDRs: []string{"192.0.2.10/32"}, TimeoutMS: 500, BreakerFailures: 2, BreakerCooldownMS: 1000,
@@ -27,7 +27,7 @@ func snapshotFixture() Snapshot {
 }
 
 func TestSnapshotHashSurvivesReorderedJSON(t *testing.T) {
-	want := snapshotFixture()
+	want := NormalizeSnapshot(snapshotFixture())
 	raw, err := EncodeSnapshot(want)
 	if err != nil {
 		t.Fatal(err)
@@ -40,8 +40,8 @@ func TestSnapshotHashSurvivesReorderedJSON(t *testing.T) {
 	if err := json.Unmarshal(doc.Payload, &fields); err != nil {
 		t.Fatal(err)
 	}
-	reordered := fmt.Sprintf(`{"payload":{"upstreams":%s,"routes":%s,"policy":%s},"schema_version":%d,"policy_hash":%q,"payload_hash":%q,"compiler_digest":%q}`,
-		fields["upstreams"], fields["routes"], fields["policy"], SnapshotSchemaVersion, doc.PolicyHash, doc.PayloadHash, CompilerDigest())
+	reordered := fmt.Sprintf(`{"payload":{"schemas":%s,"upstreams":%s,"routes":%s,"policy":%s},"schema_version":%d,"policy_hash":%q,"payload_hash":%q,"compiler_digest":%q}`,
+		fields["schemas"], fields["upstreams"], fields["routes"], fields["policy"], SnapshotSchemaVersion, doc.PolicyHash, doc.PayloadHash, CompilerDigest())
 	reordered = strings.Replace(reordered, `café \u0026 \u003clabel\u003e`, `caf\u00e9 & <label>`, 1)
 	got, err := DecodeSnapshot([]byte(reordered))
 	if err != nil || !reflect.DeepEqual(got, want) {
@@ -151,6 +151,7 @@ func TestSnapshotCollectionPermutationHasOneEncodingWithoutMutation(t *testing.T
 	if err = json.Unmarshal(encoded, &doc); err != nil {
 		t.Fatal(err)
 	}
+	permuted.Schemas = []SchemaRevision{}
 	rawPermutation, err := json.Marshal(permuted)
 	if err != nil {
 		t.Fatal(err)

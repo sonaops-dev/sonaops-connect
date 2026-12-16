@@ -38,6 +38,7 @@ done
 docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d lifecycle < db/tests/lifecycle.sql
 printf '%s\n' 'PASS fresh baseline SQL invariants, immutable evidence and review records, and service privileges'
 docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d lifecycle < db/tests/operators.sql
+docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d lifecycle < db/tests/upstream_auth.sql
 printf '%s\n' 'PASS limited operator identity, live scopes, resource boundaries, and account lifecycle SQL invariants'
 docker cp "$release_test_dir/server.test" "$release_test_container:/tmp/server.test" >/dev/null
 if ! docker exec   -e "SONAOPS_TEST_LIFECYCLE_DB=postgresql://sona_server@/lifecycle?host=/var/run/postgresql&sslmode=disable"   -e "SONAOPS_TEST_BUNDLE_SOURCE_DB=postgresql://sona_server@/source?host=/var/run/postgresql&sslmode=disable"   -e "SONAOPS_TEST_BUNDLE_TARGET_DB=postgresql://sona_server@/target?host=/var/run/postgresql&sslmode=disable"   -e "SONAOPS_TEST_DEPLOYMENT_DB=postgresql://sona_server@/deployment?host=/var/run/postgresql&sslmode=disable"   -e "SONAOPS_TEST_DEPLOYMENT_FIXTURE_DB=postgresql://sona_migrate@/deployment?host=/var/run/postgresql&sslmode=disable"   "$release_test_container" /tmp/server.test -test.v   -test.run 'TestSelectedReleaseLifecycle|TestPortableBundleAcrossDatabases|TestDeploymentAcknowledgementAcrossInstances|TestRestrictedOperationalViews' > "$release_test_dir/integration.log" 2>&1; then

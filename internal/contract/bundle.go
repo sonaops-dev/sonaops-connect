@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	BundleVersion  = "sonaops.io/v1"
+	BundleVersion  = "sonaops.io/v2"
 	BundleKind     = "ApiBundle"
 	MaxBundleBytes = 4 << 20
 	MaxBundleAPIs  = 200
@@ -75,19 +75,35 @@ type BundleGroup struct {
 }
 
 type APIBundle struct {
-	APIVersion string        `json:"api_version"`
-	Kind       string        `json:"kind"`
-	Name       string        `json:"name"`
-	Groups     []BundleGroup `json:"groups"`
-	APIs       []BundleAPI   `json:"apis"`
+	Schemas    []SchemaRevision `json:"schemas"`
+	APIVersion string           `json:"api_version"`
+	Kind       string           `json:"kind"`
+	Name       string           `json:"name"`
+	Groups     []BundleGroup    `json:"groups"`
+	APIs       []BundleAPI      `json:"apis"`
+}
+
+func (b APIBundle) MarshalJSON() ([]byte, error) {
+	type document APIBundle
+	b.Schemas = append([]SchemaRevision{}, b.Schemas...)
+	slices.SortFunc(b.Schemas, func(a, b SchemaRevision) int { return strings.Compare(a.Key+"@"+a.Revision, b.Key+"@"+b.Revision) })
+	return json.Marshal(document(b))
 }
 
 func (b *APIBundle) UnmarshalJSON(raw []byte) error {
 	if len(raw) > MaxBundleBytes+4096 {
 		return errors.New("API bundle exceeds permitted size")
 	}
-	if _, err := parseSnapshotJSON(raw); err != nil {
+	tree, err := parseSnapshotJSON(raw)
+	if err != nil {
 		return fmt.Errorf("invalid API bundle JSON: %w", err)
+	}
+	object, ok := tree.(map[string]any)
+	if !ok {
+		return errors.New("bundle must be an object")
+	}
+	if _, ok = object["schemas"].([]any); !ok {
+		return errors.New("bundle schemas must be an explicit array")
 	}
 	type bundleDocument APIBundle
 	return DecodeDocument(raw, (*bundleDocument)(b))
@@ -97,6 +113,22 @@ func (b APIBundle) Validate() error {
 	if b.APIVersion != BundleVersion || b.Kind != BundleKind ||
 		!ResourceKey(b.Name) || len(b.APIs) < 1 || len(b.APIs) > MaxBundleAPIs || len(b.Groups) > len(b.APIs) {
 		return errors.New("invalid API bundle header or item limits")
+	}
+	routes := []Route{}
+	for _, api := range b.APIs {
+		routes = append(routes, api.Definition.Route("", ""))
+	}
+	closure, err := SchemaClosure(routes, b.Schemas)
+	if err != nil {
+		return err
+	}
+	if len(closure) != len(b.Schemas) {
+		return errors.New("bundle includes unused schema revisions")
+	}
+	for _, schema := range closure {
+		if schemaHasCredentialLiteral(schema.Definition, false) {
+			return fmt.Errorf("credential literal in reusable schema %q", schema.Key)
+		}
 	}
 	groups := make(map[string]bool, len(b.Groups))
 	groupNames := make(map[string]bool, len(b.Groups))
@@ -114,10 +146,16 @@ func (b APIBundle) Validate() error {
 		if !ResourceKey(api.Key) || apis[api.Key].Key != "" || !groups[api.GroupKey] || !UpstreamIdentifier(api.UpstreamKey) {
 			return fmt.Errorf("invalid key or dependency for API %q", api.Key)
 		}
-		if err := Validate(api.Definition.Route("", "")); err != nil {
+		route := api.Definition.Route("", "")
+		route.SchemaCatalog = b.Schemas
+		if err := Validate(route); err != nil {
 			return fmt.Errorf("invalid definition for API %q: %w", api.Key, err)
 		}
-		if err := validatePortableLiterals(api.Definition); err != nil {
+		expanded, err := ResolveRouteSchemas(route, b.Schemas)
+		if err != nil {
+			return err
+		}
+		if err := validatePortableLiterals(DefinitionOf(expanded)); err != nil {
 			return fmt.Errorf("invalid portable configuration for API %q: %w", api.Key, err)
 		}
 		identity := [2]string{api.Definition.Method, api.Definition.Path}

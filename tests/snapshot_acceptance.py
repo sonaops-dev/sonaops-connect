@@ -11,7 +11,12 @@ FAILURES = "sonaops_gateway_release_load_failures_total"
 
 def _release_metrics(compose):
     result = compose(
-        "exec", "-T", "gateway", "wget", "-qO-", "http://127.0.0.1:28410/metrics",
+        "exec",
+        "-T",
+        "gateway",
+        "wget",
+        "-qO-",
+        "http://127.0.0.1:28410/metrics",
         capture=True,
     )
     keys = {VERSION, GENERATION, SCHEMA, FAILURES}
@@ -49,7 +54,7 @@ def _inject_release(sql, original, snapshot_expression):
             INSERT INTO gateway.versions(snapshot, actor, note)
             SELECT {snapshot_expression}, actor, 'Isolated snapshot acceptance'
             FROM gateway.versions
-            WHERE id = {original} AND snapshot->>'schema_version' = '4'
+            WHERE id = {original} AND snapshot->>'schema_version' = '5'
             RETURNING id
         ), activated AS (
             UPDATE gateway.active AS current
@@ -63,48 +68,61 @@ def _inject_release(sql, original, snapshot_expression):
     return tuple(map(int, chosen.stdout.strip().split("|")))
 
 
-def check_snapshot_integrity(sql, compose, call, anon, token, release_id, read_status=None, assert_policy=None):
+def check_snapshot_integrity(
+    sql, compose, call, anon, token, release_id, read_status=None, assert_policy=None
+):
     original = int(release_id)
     baseline = sql(f"""
         SELECT current.generation
         FROM gateway.active AS current
         JOIN gateway.versions AS version ON version.id = current.version_id
         WHERE current.singleton AND version.id = {original}
-        AND version.snapshot->>'schema_version' = '4'
+        AND version.snapshot->>'schema_version' = '5'
     """).stdout.strip()
     assert baseline
-    _wait_for_release(compose, original, int(baseline), 4)
+    _wait_for_release(compose, original, int(baseline), 5)
     expected = call(anon, token)
 
     # Activate an otherwise equivalent release permanently without any Redis notification.
     equivalent, generation = _inject_release(sql, original, "snapshot")
-    loaded = _wait_for_release(compose, equivalent, generation, 4)
+    loaded = _wait_for_release(compose, equivalent, generation, 5)
 
     try:
         _, rejected = _inject_release(sql, original, "jsonb_set(snapshot, '{schema_version}', '1')")
         rejected_metrics = _wait_for_metrics(
-            compose, lambda metrics: metrics[FAILURES] > loaded[FAILURES],
+            compose,
+            lambda metrics: metrics[FAILURES] > loaded[FAILURES],
             "a rejected schema version",
         )
         if read_status:
             assert read_status()["attempted_generation"] == rejected
             assert read_status()["error"]
         _, damaged = _inject_release(
-            sql, original, "jsonb_set(snapshot, '{payload_hash}', to_jsonb(repeat('g', 64)))",
+            sql,
+            original,
+            "jsonb_set(snapshot, '{payload_hash}', to_jsonb(repeat('g', 64)))",
         )
         retained = _wait_for_metrics(
-            compose, lambda metrics: metrics[FAILURES] > rejected_metrics[FAILURES],
+            compose,
+            lambda metrics: metrics[FAILURES] > rejected_metrics[FAILURES],
             "a rejected snapshot digest",
         )
-        assert (retained[VERSION], retained[GENERATION], retained[SCHEMA]) == (equivalent, generation, 4)
+        assert (retained[VERSION], retained[GENERATION], retained[SCHEMA]) == (
+            equivalent,
+            generation,
+            5,
+        )
         if read_status:
             assert read_status()["attempted_generation"] == damaged
             assert read_status()["error"]
         _, bad_policy = _inject_release(
-            sql, original, "jsonb_set(snapshot, '{payload,policy,token_seconds}', '777')",
+            sql,
+            original,
+            "jsonb_set(snapshot, '{payload,policy,token_seconds}', '777')",
         )
         _wait_for_metrics(
-            compose, lambda metrics: metrics[FAILURES] > retained[FAILURES],
+            compose,
+            lambda metrics: metrics[FAILURES] > retained[FAILURES],
             "a rejected policy digest",
         )
         if read_status:
@@ -116,8 +134,20 @@ def check_snapshot_integrity(sql, compose, call, anon, token, release_id, read_s
         # A running peer must withdraw readiness immediately, then stop serving
         # its retained plan after the convergence grace period. Repeated polls
         # and different invalid generations must not reset that deadline.
-        not_ready = compose("exec", "-T", "gateway", "wget", "-q", "-T", "3", "-O", "-",
-                            "http://127.0.0.1:28410/readyz", capture=True, check=False)
+        not_ready = compose(
+            "exec",
+            "-T",
+            "gateway",
+            "wget",
+            "-q",
+            "-T",
+            "3",
+            "-O",
+            "-",
+            "http://127.0.0.1:28410/readyz",
+            capture=True,
+            check=False,
+        )
         assert not_ready.returncode != 0
         deadline = time.monotonic() + 35
         while True:
@@ -131,7 +161,10 @@ def check_snapshot_integrity(sql, compose, call, anon, token, release_id, read_s
                 time.sleep(0.5)
         retained = _release_metrics(compose)
         assert (retained[VERSION], retained[GENERATION]) == (equivalent, generation)
-        print("PASS live invalid-load Gateway withdraws readiness and fences calls after bounded convergence grace", flush=True)
+        print(
+            "PASS live invalid-load Gateway withdraws readiness and fences calls after bounded convergence grace",
+            flush=True,
+        )
     finally:
         restored = sql(f"""
             WITH activated AS (
@@ -142,7 +175,10 @@ def check_snapshot_integrity(sql, compose, call, anon, token, release_id, read_s
             )
             SELECT generation FROM activated
         """)
-        _wait_for_release(compose, original, int(restored.stdout.strip()), 4)
+        _wait_for_release(compose, original, int(restored.stdout.strip()), 5)
 
     assert call(anon, token)["data"] == expected["data"]
-    print("PASS polling without notification, rejected schema and digest, last valid snapshot retention", flush=True)
+    print(
+        "PASS polling without notification, rejected schema and digest, last valid snapshot retention",
+        flush=True,
+    )

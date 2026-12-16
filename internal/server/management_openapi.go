@@ -50,6 +50,14 @@ func managementShapes() map[string]openAPIOperation {
 	groupSchema := managementSchema[group]()
 	groupForm := managementSchema[groupInput]()
 	return map[string]openAPIOperation{
+		"GET /schemas":      {"200", nil, managementSchema[[]sharedSchemaView]()},
+		"POST /schemas":     {"201", managementSchema[sharedSchemaInput](), managementSchema[sharedSchemaView]()},
+		"PUT /schemas/{id}": {"200", managementSchema[sharedSchemaInput](), managementSchema[sharedSchemaView]()},
+		"POST /schemas/{id}/publish": {"200", managementSchema[struct {
+			Generation int64 `json:"generation"`
+		}](), managementSchema[contract.SchemaRevision]()},
+		"GET /schemas/{id}/versions":         {"200", nil, managementSchema[[]contract.SchemaRevision]()},
+		"GET /schemas/{id}/impact":           {"200", nil, managementSchema[map[string][]string]()},
 		"GET /overview":                      {"200", nil, managementSchema[dashboard]()},
 		"GET /developers":                    {"200", nil, managementSchema[[]developer]()},
 		"POST /developers":                   {"201", managementSchema[contract.DeveloperCreate](), managementSchema[contract.DeveloperProvisionResult]()},
@@ -72,9 +80,24 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /upstreams/{id}/publish":       {"200", releaseRequest, release},
 		"POST /upstreams/{id}/rollback":      {"200", releaseRequest, release},
 		"GET /upstreams/{id}/versions":       {"200", nil, managementSchema[[]upstreamVersion]()},
-		"POST /upstreams/{id}/credentials":   {"201", nil, managementSchema[issuedUpstreamKey]()},
-		"POST /upstreams/{id}/credentials/{credentialID}/activate": {"204", nil, nil},
-		"POST /upstreams/{id}/credentials/{credentialID}/discard":  {"204", nil, nil},
+		"GET /upstreams/{id}/auth-profiles":  {"200", nil, managementSchema[[]authProfileView]()},
+		"PATCH /upstreams/{id}/auth-profiles/{profileID}": {"204", managementSchema[struct {
+			Enabled bool `json:"enabled"`
+		}](), nil},
+		"POST /upstreams/{id}/auth-profiles": {"201", managementSchema[struct {
+			Kind string `json:"kind"`
+			Name string `json:"name"`
+		}](), managementSchema[authProfileView]()},
+		"POST /upstreams/{id}/auth-profiles/{profileID}/credentials": {"201", managementSchema[struct {
+			Secret contract.AuthSecret `json:"secret"`
+		}](), managementSchema[struct {
+			ID string `json:"id"`
+		}]()},
+		"POST /upstreams/{id}/auth-profiles/{profileID}/credentials/{credentialID}/activate": {"204", managementSchema[struct{}](), nil},
+		"POST /upstreams/{id}/auth-profiles/{profileID}/credentials/{credentialID}/revoke":   {"204", managementSchema[struct{}](), nil},
+		"POST /upstreams/{id}/credentials":                                                   {"201", nil, managementSchema[issuedUpstreamKey]()},
+		"POST /upstreams/{id}/credentials/{credentialID}/activate":                           {"204", nil, nil},
+		"POST /upstreams/{id}/credentials/{credentialID}/discard":                            {"204", nil, nil},
 		"GET /gateway-status":         {"200", nil, managementSchema[gatewayStatusView]()},
 		"GET /apis":                   {"200", nil, managementSchema[[]api]()},
 		"GET /apis/{id}":              {"200", nil, apiSchema},
@@ -143,9 +166,6 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 		scopes := []string{}
 		if route.scope != "" {
 			scopes = append(scopes, route.scope)
-		}
-		if route.method == http.MethodPost && route.path == "/upstreams" {
-			scopes = append(scopes, "credentials:rotate")
 		}
 		responses := map[string]any{
 			shape.status: managementResponse(http.StatusText(parseStatus(shape.status)), shape.response, schemas),

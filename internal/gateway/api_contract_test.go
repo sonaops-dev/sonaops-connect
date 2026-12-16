@@ -143,3 +143,48 @@ func TestLiveTestIdentityDoesNotClaimApplication(t *testing.T) {
 		t.Fatalf("unexpected test identity: %+v, %v", claims, err)
 	}
 }
+
+func TestAPIControlRejectsAuthenticationOwnedBindings(t *testing.T) {
+	for _, endpoint := range []string{"/internal/apis/test", "/internal/apis/test/stream"} {
+		for _, kind := range []string{"unsigned_identity", "authentication_header"} {
+			t.Run(endpoint+"/"+kind, func(t *testing.T) {
+				spec := wireRoute(t)
+				backend := fixtureUpstream(spec.UpstreamID)
+				backend.Authentication.Type = "none"
+				backend.CallerIdentity.Type = "none"
+				header := "X-Api-Param-Identity"
+				source := contract.Source{Kind: "credential", Ref: "upstream_identity"}
+				if kind == "authentication_header" {
+					backend.Scheme = "https"
+					backend.Authentication = contract.UpstreamAuthentication{
+						Type: "api_key", Header: "X-Backend-Key", ProfileID: platform.UUID(),
+					}
+					header = "X-Backend-Key"
+					source = contract.Source{Kind: "fixed", Value: json.RawMessage(`"forged"`)}
+				}
+				spec.UpstreamRequest.Headers[header] = contract.Parameter{Schema: contract.Schema{Type: "string"}}
+				spec.Bindings = append(spec.Bindings, contract.Binding{Target: "header." + header, Source: source})
+				payload := apiTest{
+					Mode: "live", ConfirmLive: true, Route: spec, Upstream: backend, ActorID: platform.UUID(),
+				}
+				raw, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				request := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(string(raw)))
+				request.Header.Set("Content-Type", "application/json")
+				response := httptest.NewRecorder()
+				service := &Service{}
+				if strings.HasSuffix(endpoint, "/stream") {
+					service.testAPIStream(response, request)
+				} else {
+					service.testAPI(response, request)
+				}
+				if response.Code != http.StatusUnprocessableEntity ||
+					!strings.Contains(response.Body.String(), "authentication binding") {
+					t.Fatalf("unsafe binding accepted: %d %s", response.Code, response.Body)
+				}
+			})
+		}
+	}
+}

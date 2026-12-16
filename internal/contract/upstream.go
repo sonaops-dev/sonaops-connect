@@ -8,20 +8,23 @@ import (
 )
 
 type Upstream struct {
-	Governance        *GovernanceLimits `json:"governance,omitempty"`
-	Revision          string            `json:"revision"`
-	ID                string            `json:"id"`
-	Name              string            `json:"name"`
-	Identifier        string            `json:"identifier"`
-	Description       string            `json:"description"`
-	Scheme            string            `json:"scheme"`
-	Host              string            `json:"host"`
-	Port              int               `json:"port"`
-	AllowCIDRs        []string          `json:"allow_cidrs"`
-	TimeoutMS         int               `json:"timeout_ms"`
-	HealthPath        string            `json:"health_path"`
-	BreakerFailures   int               `json:"breaker_failures"`
-	BreakerCooldownMS int               `json:"breaker_cooldown_ms"`
+	Authentication    UpstreamAuthentication `json:"authentication"`
+	CallerIdentity    CallerIdentity         `json:"caller_identity"`
+	ClientTLS         *ClientTLS             `json:"client_tls,omitempty"`
+	Governance        *GovernanceLimits      `json:"governance,omitempty"`
+	Revision          string                 `json:"revision"`
+	ID                string                 `json:"id"`
+	Name              string                 `json:"name"`
+	Identifier        string                 `json:"identifier"`
+	Description       string                 `json:"description"`
+	Scheme            string                 `json:"scheme"`
+	Host              string                 `json:"host"`
+	Port              int                    `json:"port"`
+	AllowCIDRs        []string               `json:"allow_cidrs"`
+	TimeoutMS         int                    `json:"timeout_ms"`
+	HealthPath        string                 `json:"health_path"`
+	BreakerFailures   int                    `json:"breaker_failures"`
+	BreakerCooldownMS int                    `json:"breaker_cooldown_ms"`
 }
 
 var (
@@ -33,6 +36,9 @@ var (
 func UpstreamIdentifier(value string) bool { return upstreamIdentifier.MatchString(value) }
 
 func (u Upstream) Validate() error {
+	if err := u.ValidateAuthentication(); err != nil {
+		return err
+	}
 	if err := u.Governance.Validate(); err != nil {
 		return err
 	}

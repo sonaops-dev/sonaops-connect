@@ -31,6 +31,8 @@ type signingKey struct {
 }
 
 type upstream struct {
+	authMu            sync.Mutex
+	tlsPools          []tlsPoolEntry
 	declaredTimeoutMS int
 	spec              contract.Upstream
 	origin            url.URL
@@ -95,38 +97,43 @@ func (t *upstream) signIdentity(subject, developerID, apiID, requestID string, t
 
 func (s *Service) identityFor(ctx context.Context, item *route, invocation contract.Invocation, testActor string) func() (string, error) {
 	return sync.OnceValues(func() (string, error) {
-		keyCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		credential, err := s.queries.GetUpstreamCredential(keyCtx, item.upstreamID)
-		if err != nil {
-			return "", errIdentityUnavailable
+		identity := ""
+		if item.upstream.spec.CallerIdentity.Type == "signed_jwt" {
+			keyCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			credential, err := s.queries.GetUpstreamCredential(keyCtx, item.upstreamID)
+			if err != nil {
+				return "", errUpstreamAuthUnavailable
+			}
+			keyID := credential.ID.String()
+			item.identityCredentialID = keyID
+			secret, err := platform.OpenUpstreamKey(s.masterKey, item.spec.UpstreamID, keyID, credential.Ciphertext)
+			if err != nil || len(secret) != 32 {
+				clear(secret)
+				return "", errUpstreamAuthUnavailable
+			}
+			defer clear(secret)
+			subject := invocation.ApplicationID
+			developerID := invocation.DeveloperID
+			if testActor != "" {
+				subject = testActor
+				developerID = ""
+			}
+			token, err := item.upstream.signIdentity(subject, developerID, invocation.APIID,
+				invocation.RequestID, testActor != "", signingKey{id: keyID, secret: secret})
+			if err != nil {
+				return "", errUpstreamAuthUnavailable
+			}
+			identity = token
 		}
-		keyID := credential.ID.String()
-		secret, err := platform.OpenUpstreamKey(s.masterKey, item.spec.UpstreamID, keyID, credential.Ciphertext)
-		if err != nil || len(secret) != 32 {
-			clear(secret)
-			return "", errIdentityUnavailable
-		}
-		defer clear(secret)
-		subject := invocation.ApplicationID
-		developerID := invocation.DeveloperID
-		if testActor != "" {
-			subject = testActor
-			developerID = ""
-		}
-		token, err := item.upstream.signIdentity(subject, developerID, invocation.APIID,
-			invocation.RequestID, testActor != "", signingKey{id: keyID, secret: secret})
-		if err != nil {
-			return "", errIdentityUnavailable
-		}
-		return token, nil
+		return identity, nil
 	})
 }
 
 func credentialResolver(identity func() (string, error)) func(string) (string, error) {
 	return func(ref string) (string, error) {
 		if ref != "upstream_identity" {
-			return "", errIdentityUnavailable
+			return "", errUpstreamAuthUnavailable
 		}
 		return identity()
 	}
@@ -214,7 +221,7 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 			}
 		}
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	item.applyBackendAuth(req, token)
 	req.Header.Set("X-Request-ID", requestID)
 	req.Header.Set("Accept", "application/json")
 	if mapped.IdempotencyKey != "" {
@@ -275,7 +282,7 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 8192))
 	}
 	public := item.plan.RespondWithBudget(response.StatusCode, decoded, hasBody, item.evaluation)
-	public.Data = redactValue(public.Data, token)
+	public.Data = item.redactBackend(public.Data, token)
 	if public.Code == "OK" && item.plan.ValidatePublicData(public.Data) != nil {
 		failure = true
 		return invalidUpstreamResponse()
@@ -348,4 +355,13 @@ func (t *upstream) governanceSpec() contract.Upstream {
 	spec := t.spec
 	spec.TimeoutMS = t.declaredTimeoutMS
 	return spec
+}
+
+func (u *upstream) closeAuthClients() {
+	u.authMu.Lock()
+	defer u.authMu.Unlock()
+	for _, e := range u.tlsPools {
+		e.client.CloseIdleConnections()
+	}
+	u.tlsPools = nil
 }

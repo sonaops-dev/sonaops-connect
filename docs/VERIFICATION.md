@@ -27,6 +27,7 @@ BROWSER=1 ./tests/acceptance.sh
 ./tests/tls-smoke.sh
 SONAOPS_MULTI_GATEWAY_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
 ./tests/bundle-transfer.sh
+./tests/m7-bundle-transfer.sh
 ./tests/external-data.sh
 ```
 
@@ -53,3 +54,25 @@ CI 定义见 `.github/workflows/verify.yml`。OpenID Foundation 一致性认证�
 运营配置验收检查越界值拒绝、名称和支持邮箱更新、浏览器会话与应用令牌新旧有效期、API 默认值继承，以及配置摘要损坏时保留可用版本。
 
 结构化契约验收覆盖公开 `/api` 路由、旧路径和相邻前缀返回 404、未知请求字段及伪造上下文、默认值和零值、数组逐项白名单、HTTP 200 中的业务错误、上游字段漂移、门户 OpenAPI 与目录隔离，以及运营模拟和真实调用的响应一致性。
+
+## M7 专项与代码格式
+
+常规 HTTP 和 TLS 验收包含真实六模式认证、OAuth、mTLS 和 Schema JSON/SSE。跨部署专项验证嵌套闭包、目标本地凭证、导入后实际调用与重复导入。
+
+```sh
+SONAOPS_M7_AUTH_ONLY=1 BROWSER=0 ./tests/acceptance.sh
+SONAOPS_M7_SCHEMA_ONLY=1 BROWSER=0 ./tests/acceptance.sh
+./tests/m7-bundle-transfer.sh
+```
+
+Go 使用 gofmt。前端格式配置为 .prettierrc.json，Python 配置为 ruff.toml。修改文件后使用固定版本格式化并检查，保持代码、模板和 SQL 的分行结构。
+
+```sh
+gofmt -w path/to/file.go
+pnpm dlx prettier@3.6.2 --write path/to/file.vue
+pnpm dlx prettier@3.6.2 --check path/to/file.vue
+uvx --from ruff==0.17.7 ruff format path/to/file.py
+uvx --from ruff==0.17.7 ruff format --check path/to/file.py
+```
+
+M7 验收映射见 [交付说明](M7_IMPLEMENTATION.md)。本机日志保存在 .local 下，不包含在 Git 提交中。

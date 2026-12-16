@@ -24,6 +24,9 @@ from uuid import UUID
 from bundle_acceptance import check_bundle_source, check_bundle_target, check_bundles
 from sse_acceptance import check_sse
 from sample_fixtures import review_change_set
+from m7_schema_acceptance import check_m7_schemas
+from m7_auth_acceptance import check_m7_auth
+from m7_bundle_acceptance import check_m7_bundle_transfer
 from authz_target_acceptance import check_authz_targets
 from tenant_acceptance import check_tenant_isolation
 from idempotency_acceptance import check_idempotency
@@ -45,7 +48,9 @@ tls_context = None
 if tls_proxy:
     compose_files += ["-f", "tests/compose.tls.yaml"]
     tls_context = ssl.create_default_context(cafile=settings["PROXY_CERT"])
-    public_hosts = {urllib.parse.urlsplit(origin).hostname for origin in (console, portal, public, management)}
+    public_hosts = {
+        urllib.parse.urlsplit(origin).hostname for origin in (console, portal, public, management)
+    }
     open_socket = socket.create_connection
 
     def open_fixture_connection(address, *args, **kwargs):
@@ -64,16 +69,31 @@ path = "/api/v1/protocol"
 
 def compose(*args, check=True, capture=False):
     return subprocess.run(
-        ["./scripts/compose.sh", "-p", sys.argv[2], "--env-file", str(env),
-         *compose_files, *args],
-        check=check, capture_output=capture, text=True,
+        ["./scripts/compose.sh", "-p", sys.argv[2], "--env-file", str(env), *compose_files, *args],
+        check=check,
+        capture_output=capture,
+        text=True,
     )
 
 
 def sql(statement, check=True):
-    return compose("exec", "-T", "postgres", "psql", "-X", "-v", "ON_ERROR_STOP=1",
-                   "-U", "sona_admin", "-d", "sonaops", "-Atc", statement,
-                   check=check, capture=True)
+    return compose(
+        "exec",
+        "-T",
+        "postgres",
+        "psql",
+        "-X",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-U",
+        "sona_admin",
+        "-d",
+        "sonaops",
+        "-Atc",
+        statement,
+        check=check,
+        capture=True,
+    )
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -86,11 +106,11 @@ def explicit_request_formats(value):
     if isinstance(value, dict):
         if "upstream_method" in value and "public_response" in value:
             for key in ("public_request", "upstream_request"):
-                request=value.setdefault(key,{})
-                request.setdefault("format","json" if request.get("body") is not None else "none")
+                request = value.setdefault(key, {})
+                request.setdefault("format", "json" if request.get("body") is not None else "none")
         for child in value.values():
             explicit_request_formats(child)
-    elif isinstance(value,list):
+    elif isinstance(value, list):
         for child in value:
             explicit_request_formats(child)
 
@@ -98,11 +118,24 @@ def explicit_request_formats(value):
 class Browser:
     def __init__(self):
         self.opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=tls_context),
-            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), NoRedirect(),
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=tls_context),
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+            NoRedirect(),
         )
 
-    def send(self, origin, path="", *, status=200, method="GET", payload=None, form=None, headers=None, timeout_seconds=22):
+    def send(
+        self,
+        origin,
+        path="",
+        *,
+        status=200,
+        method="GET",
+        payload=None,
+        form=None,
+        headers=None,
+        timeout_seconds=22,
+    ):
         data = None
         headers = dict(headers or {})
         if payload is not None:
@@ -122,8 +155,10 @@ class Browser:
         with response:
             raw = response.read()
             if response.status != status:
-                raise AssertionError(f"{method} {req.full_url.partition('?')[0]}: "
-                                     f"expected {status}, got {response.status}: {raw[:350]!r}")
+                raise AssertionError(
+                    f"{method} {req.full_url.partition('?')[0]}: "
+                    f"expected {status}, got {response.status}: {raw[:350]!r}"
+                )
             if raw and response.headers.get_content_type() == "application/json":
                 raw = json.loads(raw)
             return raw, response.headers
@@ -136,11 +171,16 @@ class Browser:
 
     def sign_in_fields(self, authorize_url, email, secret):
         form = self.json(authorize_url).decode()
-        return dict(re.findall(r'name="(flow|client|page)" value="([^"]*)"', form),
-                    email=email, password=secret)
+        return dict(
+            re.findall(r'name="(flow|client|page)" value="([^"]*)"', form),
+            email=email,
+            password=secret,
+        )
 
     def setup_password_fields(self, fields, status=200):
-        page, headers = self.send(public, "/oauth/authorize", method="POST", form=fields, status=status)
+        page, headers = self.send(
+            public, "/oauth/authorize", method="POST", form=fields, status=status
+        )
         assert "Location" not in headers
         if status == 200:
             assert "Create your password" in page.decode()
@@ -152,28 +192,45 @@ class Browser:
         if new_password is not None:
             fields = self.setup_password_fields(fields)
             callbacks = urllib.parse.parse_qs(urllib.parse.urlsplit(authorize_url).query)
-            self.json(callbacks["redirect_uri"][0].removesuffix("/auth/return"), "/manage/session", status=401)
+            self.json(
+                callbacks["redirect_uri"][0].removesuffix("/auth/return"),
+                "/manage/session",
+                status=401,
+            )
             fields.update(new_password=new_password)
-        _, headers = self.send(public, "/oauth/authorize", status=status, method="POST", form=fields)
+        _, headers = self.send(
+            public, "/oauth/authorize", status=status, method="POST", form=fields
+        )
         return headers.get("Location")
 
     def login(self, origin, email, *, page="", **credentials):
         start = "/auth/login" + ("?" + urllib.parse.urlencode({"page": page}) if page else "")
         _, headers = self.send(origin, start, status=303)
         if tls_proxy:
-            assert "__Host-sonaops_flow_" in headers["Set-Cookie"] and "Secure" in headers["Set-Cookie"]
+            assert (
+                "__Host-sonaops_flow_" in headers["Set-Cookie"]
+                and "Secure" in headers["Set-Cookie"]
+            )
         returned = self.login_form(headers["Location"], email, **credentials)
         assert returned.startswith(origin + "/auth/return?")
         _, headers = self.send(returned, status=303)
         assert headers["Location"] == origin + "/" + ("#" + page if page else "")
         if tls_proxy:
-            assert any("__Host-sonaops_session_" in cookie and "Secure" in cookie
-                       for cookie in headers.get_all("Set-Cookie"))
+            assert any(
+                "__Host-sonaops_session_" in cookie and "Secure" in cookie
+                for cookie in headers.get_all("Set-Cookie")
+            )
         return self.json(origin, "/manage/session")
 
     def app_oauth(self, auth, path="/oauth/token", status=200, **form):
-        return self.json(public, path, method="POST", form=form,
-                         headers={"Authorization": "Basic " + auth}, status=status)
+        return self.json(
+            public,
+            path,
+            method="POST",
+            form=form,
+            headers={"Authorization": "Basic " + auth},
+            status=status,
+        )
 
 
 def eventually(check, timeout=25):
@@ -207,7 +264,12 @@ def setup():
     empty = anon.json(public, "/api/unknown", status=404)
     assert {"code", "message", "data", "timestamp", "request_id"} <= empty.keys()
     assert empty["data"] is None and empty["timestamp"].endswith("Z")
-    for obsolete in ("/openapi/v1/protocol/plain", "/apix/v1/protocol/plain", "/api", "/api/api/v1/protocol/plain"):
+    for obsolete in (
+        "/openapi/v1/protocol/plain",
+        "/apix/v1/protocol/plain",
+        "/api",
+        "/api/api/v1/protocol/plain",
+    ):
         result, headers = anon.send(public, obsolete, status=404)
         assert result["code"] == "API_NOT_FOUND" and headers.get("Location") is None
     assert anon.json(portal, "/openapi/v1/protocol/plain", status=404)["code"] == "API_NOT_FOUND"
@@ -221,28 +283,53 @@ def setup():
     if tls_proxy:
         # Explicit API Host on the console's port must still be rejected.
         wrong_port = "http://127.0.0.1:" + settings["CONSOLE_PORT"]
-        anon.json(wrong_port, "/.well-known/openid-configuration", status=421,
-                  headers={"Host": urllib.parse.urlsplit(public).netloc})
+        anon.json(
+            wrong_port,
+            "/.well-known/openid-configuration",
+            status=421,
+            headers={"Host": urllib.parse.urlsplit(public).netloc},
+        )
     anon.json(unknown_origin, "/", status=421, headers={"Host": "unknown.fixture.invalid"})
     anon.json(console, "/auth/bootstrap", status=404)
     anon.post(console, "/auth/bootstrap", {}, 404)
-    initial_password = Path(os.environ["CONFIG_DIR"], "secrets", "admin_password").read_text().rstrip("\r\n")
-    assert admin.login(console, admin_email, secret=initial_password, page="settings")["role"] == "admin"
-    admin.json(console, "/auth/account", method="PATCH",
-               payload={"current_password": initial_password, "new_password": password}, status=204)
+    initial_password = (
+        Path(os.environ["CONFIG_DIR"], "secrets", "admin_password").read_text().rstrip("\r\n")
+    )
+    assert (
+        admin.login(console, admin_email, secret=initial_password, page="settings")["role"]
+        == "admin"
+    )
+    admin.json(
+        console,
+        "/auth/account",
+        method="PATCH",
+        payload={"current_password": initial_password, "new_password": password},
+        status=204,
+    )
     _, headers = anon.send(console, "/auth/login", status=303)
-    assert anon.login_form(headers["Location"], admin_email, secret=initial_password, status=401) is None
+    assert (
+        anon.login_form(headers["Location"], admin_email, secret=initial_password, status=401)
+        is None
+    )
     assert admin.login(console, admin_email)["role"] == "admin"
     if not tls_proxy:
         session_name = "sonaops_session_sonaops-console"
         current_name = session_name + "_" + settings["CONSOLE_PORT"]
         old_port = "42185" if settings["CONSOLE_PORT"] != "42185" else "42186"
         old_port_name = session_name + "_" + old_port
-        jar = next(handler.cookiejar for handler in admin.opener.handlers
-                   if isinstance(handler, urllib.request.HTTPCookieProcessor))
+        jar = next(
+            handler.cookiejar
+            for handler in admin.opener.handlers
+            if isinstance(handler, urllib.request.HTTPCookieProcessor)
+        )
         current = next(cookie for cookie in jar if cookie.name == current_name)
         for name in (session_name, old_port_name):
-            anon.json(console, "/manage/session", status=401, headers={"Cookie": f"{name}={current.value}"})
+            anon.json(
+                console,
+                "/manage/session",
+                status=401,
+                headers={"Cookie": f"{name}={current.value}"},
+            )
     assert admin.json(console, "/manage/admin/apis") == []
     assert admin.json(console, "/manage/admin/developers") == []
     dev.json(portal, "/manage/admin/settings", status=404)
@@ -251,35 +338,66 @@ def setup():
 
 
 def provision(admin, email=developer_email, api_ids=(), *, name="Protocol Fixture", status=201):
-    return admin.post(console, "/manage/admin/developers", {
-        "name": name, "email": email, "kind": "organization",
-        "note": "Isolated test", "api_ids": list(api_ids),
-    }, status)
+    return admin.post(
+        console,
+        "/manage/admin/developers",
+        {
+            "name": name,
+            "email": email,
+            "kind": "organization",
+            "note": "Isolated test",
+            "api_ids": list(api_ids),
+        },
+        status,
+    )
 
 
 def developer_action(admin, owner, action, status=204, **fields):
-    return admin.post(console, f"/manage/admin/developers/{owner['id']}/account",
-                      {"action": action, **fields}, status)
+    return admin.post(
+        console,
+        f"/manage/admin/developers/{owner['id']}/account",
+        {"action": action, **fields},
+        status,
+    )
 
 
 def set_grants(admin, owner, *apis):
     endpoint = f"/manage/admin/developers/{owner['id']}/apis"
-    preview = admin.post(console, endpoint + "/preview", {"api_ids": [api["id"] for api in apis]}, 201)
-    return admin.json(console, endpoint, method="PUT",
-                      payload={key: preview[key] for key in ("api_ids", "generation", "revision", "expires_at")}, status=204)
+    preview = admin.post(
+        console, endpoint + "/preview", {"api_ids": [api["id"] for api in apis]}, 201
+    )
+    return admin.json(
+        console,
+        endpoint,
+        method="PUT",
+        payload={key: preview[key] for key in ("api_ids", "generation", "revision", "expires_at")},
+        status=204,
+    )
 
 
 def app_spec(name, *apis):
-    return {"name": name, "description": "", "ip_allowlist": [], "api_ids": [api["id"] for api in apis]}
+    return {
+        "name": name,
+        "description": "",
+        "ip_allowlist": [],
+        "api_ids": [api["id"] for api in apis],
+    }
 
 
 def set_app_scope(dev, app, *apis, status=200):
-    return dev.json(portal, f"/manage/portal/applications/{app['id']}", method="PUT",
-                    payload=app_spec(app["name"], *apis), status=status)
+    return dev.json(
+        portal,
+        f"/manage/portal/applications/{app['id']}",
+        method="PUT",
+        payload=app_spec(app["name"], *apis),
+        status=status,
+    )
 
 
 def activate(dev, owner, new_password=password):
-    identity = dev.login(portal, owner["email"], secret=owner["initial_password"], new_password=new_password)
+    identity = dev.login(
+        portal, owner["email"], secret=owner["initial_password"], new_password=new_password
+    )
     assert identity["role"] == "developer"
     return identity
 
@@ -287,37 +405,66 @@ def activate(dev, owner, new_password=password):
 def check_oidc():
     browser = Browser()
     verifier = secrets.token_urlsafe(40)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    )
     callback = portal + "/auth/return"
     nonce = secrets.token_urlsafe(32)
     state = secrets.token_urlsafe(32)
     options = {
-        "client_id": "sonaops-portal", "redirect_uri": callback, "response_type": "code",
-        "scope": "openid email", "state": state, "nonce": nonce,
-        "code_challenge_method": "S256", "code_challenge": challenge,
+        "client_id": "sonaops-portal",
+        "redirect_uri": callback,
+        "response_type": "code",
+        "scope": "openid email",
+        "state": state,
+        "nonce": nonce,
+        "code_challenge_method": "S256",
+        "code_challenge": challenge,
     }
     bad_options = dict(options, redirect_uri=console + "/auth/return")
     browser.json(public, "/oauth/authorize?" + urllib.parse.urlencode(bad_options), status=400)
     returned = urllib.parse.urlsplit(
-        browser.login_form(public + "/oauth/authorize?" + urllib.parse.urlencode(options), developer_email))
+        browser.login_form(
+            public + "/oauth/authorize?" + urllib.parse.urlencode(options), developer_email
+        )
+    )
     returned_query = urllib.parse.parse_qs(returned.query)
     assert returned_query["iss"] == [public] and returned_query["state"] == [state]
-    form = {"client_id": "sonaops-portal", "redirect_uri": callback, "grant_type": "authorization_code",
-            "code": returned_query["code"][0], "code_verifier": verifier}
+    form = {
+        "client_id": "sonaops-portal",
+        "redirect_uri": callback,
+        "grant_type": "authorization_code",
+        "code": returned_query["code"][0],
+        "code_verifier": verifier,
+    }
     bad = dict(form, code_verifier=secrets.token_urlsafe(40))
-    assert browser.json(public, "/oauth/token", method="POST", status=400, form=bad)["error"] == "invalid_grant"
+    assert (
+        browser.json(public, "/oauth/token", method="POST", status=400, form=bad)["error"]
+        == "invalid_grant"
+    )
     response = browser.json(public, "/oauth/token", method="POST", form=form)
-    assert browser.json(public, "/oauth/token", method="POST", status=400, form=form)["error"] == "invalid_grant"
+    assert (
+        browser.json(public, "/oauth/token", method="POST", status=400, form=form)["error"]
+        == "invalid_grant"
+    )
     encoded_claims = response["id_token"].split(".")[1]
     claims = json.loads(base64.urlsafe_b64decode(encoded_claims + "=" * (-len(encoded_claims) % 4)))
-    assert claims["iss"] == public and claims["aud"] == ["sonaops-portal"] and claims["nonce"] == nonce
+    assert (
+        claims["iss"] == public and claims["aud"] == ["sonaops-portal"] and claims["nonce"] == nonce
+    )
     auth = {"Authorization": "Bearer " + response["access_token"]}
     assert browser.json(public, "/oauth/userinfo", headers=auth)["email"] == developer_email
     return response
 
 
 def upstream_draft(host="fixture", address=None):
-    result = {"name": "Fixture", "address": f"http://{host}:8080", "description": "Protocol fixture"}
+    result = {
+        "name": "Fixture",
+        "address": f"http://{host}:8080",
+        "description": "Protocol fixture",
+        "authentication": {"type": "signed_identity"},
+        "caller_identity": {"type": "signed_jwt"},
+    }
     if address is not None:
         result["allow_cidrs"] = [address + "/32"]
     return result
@@ -327,36 +474,54 @@ def upstream_action(admin, upstream, action, value, status=200):
     return admin.post(console, f"/manage/admin/upstreams/{upstream['id']}/{action}", value, status)
 
 
-
 def published_upstream(admin, upstream):
-    current = next(item for item in admin.json(console, "/manage/admin/upstreams") if item["id"] == upstream["id"])
+    current = next(
+        item
+        for item in admin.json(console, "/manage/admin/upstreams")
+        if item["id"] == upstream["id"]
+    )
     assert current["published_config"]["revision"]
     return current["published_config"]
 
 
 def publish_apis(admin, apis, note):
-    preview = admin.post(console, "/manage/admin/publish/plan",
-                         {"api_ids": [item["id"] for item in apis]}, 201)
+    preview = admin.post(
+        console, "/manage/admin/publish/plan", {"api_ids": [item["id"] for item in apis]}, 201
+    )
     review = review_change_set(admin, console, preview)
-    return admin.post(console, f"/manage/admin/change-sets/{preview['id']}/publish",
-                      {"revision": review["revision"], "note": note})
+    return admin.post(
+        console,
+        f"/manage/admin/change-sets/{preview['id']}/publish",
+        {"revision": review["revision"], "note": note},
+    )
 
 
 def update_api(admin, api, spec):
-    current = next(item for item in admin.json(console, "/manage/admin/apis") if item["id"] == api["id"])
-    return admin.json(console, f"/manage/admin/apis/{api['id']}", method="PUT",
-                      payload={**spec, "generation": current["generation"]})
+    current = next(
+        item for item in admin.json(console, "/manage/admin/apis") if item["id"] == api["id"]
+    )
+    return admin.json(
+        console,
+        f"/manage/admin/apis/{api['id']}",
+        method="PUT",
+        payload={**spec, "generation": current["generation"]},
+    )
+
 
 def install_upstream_key(admin, upstream, credential):
     file = Path(settings["FIXTURE_KEYS_DIR"]) / str(UUID(credential["id"]))
-    file.write_text(json.dumps({"secret": credential["secret"], "audience": upstream["identifier"]}))
+    file.write_text(
+        json.dumps({"secret": credential["secret"], "audience": upstream["identifier"]})
+    )
     file.chmod(0o600)
     upstream_action(admin, upstream, f"credentials/{credential['id']}/activate", {}, 204)
     return file
 
 
 def issue_upstream_key(admin, upstream):
-    return install_upstream_key(admin, upstream, upstream_action(admin, upstream, "credentials", {}, 201))
+    return install_upstream_key(
+        admin, upstream, upstream_action(admin, upstream, "credentials", {}, 201)
+    )
 
 
 def parameter(kind, **options):
@@ -371,7 +536,9 @@ def binding(target, kind, **values):
     return {"target": target, "source": {"kind": kind, **values}}
 
 
-def add_api(admin, *, group_key=None, api_key=None, upstream_identifier=None, upstream_host="fixture"):
+def add_api(
+    admin, *, group_key=None, api_key=None, upstream_identifier=None, upstream_host="fixture"
+):
     group_spec = {"name": "Protocol", "description": ""}
     if group_key is not None:
         group_spec["key"] = group_key
@@ -385,20 +552,29 @@ def add_api(admin, *, group_key=None, api_key=None, upstream_identifier=None, up
     install_upstream_key(admin, upstream, upstream["credential"])
     upstream_action(admin, upstream, "publish", {"note": "Publish first upstream"})
     spec = {
-        "name": "Protocol Echo", "group_id": group["id"], "upstream_id": upstream["id"],
+        "name": "Protocol Echo",
+        "group_id": group["id"],
+        "upstream_id": upstream["id"],
         "upstream_revision": published_upstream(admin, upstream)["revision"],
-        "method": "POST", "path": path + "/{type}", "upstream_method": "POST",
-        "upstream_path": "/protocol/{segment}", "timeout_ms": 3000, "rate_per_minute": 100,
+        "method": "POST",
+        "path": path + "/{type}",
+        "upstream_method": "POST",
+        "upstream_path": "/protocol/{segment}",
+        "timeout_ms": 3000,
+        "rate_per_minute": 100,
         "public_request": {
             "path": {"type": parameter("string", required=True)},
             "query": {"in": parameter("string", default="protocol")},
             "body_required": True,
-            "body": object_schema({
-                "input": {"type": "integer", "minimum": 0},
-                "flag": {"type": "boolean", "default": True},
-                "comment": {"type": ["string", "null"]},
-                "tags": {"type": "array", "items": {"type": "string"}},
-            }, "input"),
+            "body": object_schema(
+                {
+                    "input": {"type": "integer", "minimum": 0},
+                    "flag": {"type": "boolean", "default": True},
+                    "comment": {"type": ["string", "null"]},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                },
+                "input",
+            ),
         },
         "upstream_request": {
             "path": {"segment": parameter("string", required=True)},
@@ -408,12 +584,18 @@ def add_api(admin, *, group_key=None, api_key=None, upstream_identifier=None, up
                 "X-Api-Param-Credential": parameter("string", required=True),
             },
             "body_required": True,
-            "body": object_schema({
-                "value": {"type": "integer"}, "flag": {"type": "boolean"},
-                "comment": {"type": ["string", "null"]},
-                "tags": {"type": "array", "items": {"type": "string"}},
-                "provider": {"type": "string"},
-            }, "value", "flag", "provider"),
+            "body": object_schema(
+                {
+                    "value": {"type": "integer"},
+                    "flag": {"type": "boolean"},
+                    "comment": {"type": ["string", "null"]},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "provider": {"type": "string"},
+                },
+                "value",
+                "flag",
+                "provider",
+            ),
         },
         "bindings": [
             binding("path.segment", "public", ref="path.type"),
@@ -426,27 +608,73 @@ def add_api(admin, *, group_key=None, api_key=None, upstream_identifier=None, up
             binding("header.X-Api-Param-Context", "context", ref="application_id"),
             binding("header.X-Api-Param-Credential", "credential", ref="upstream_identity"),
         ],
-        "public_response": {"mode": "single", "format": "json",
+        "public_response": {
+            "mode": "single",
+            "format": "json",
             "status": 200,
-            "schema": object_schema({
-                "type": {"type": "string"}, "value": {"type": "integer"}, "query": {"type": "string"},
-                "application": {"type": "string"}, "developer": {"type": "string"},
-                "flag": {"type": "boolean"}, "comment": {"type": ["string", "null"]},
-                "tags": {"type": "array", "items": {"type": "string"}},
-                "items": {"type": "array", "items": object_schema({"label": {"type": "string"}}, "label")},
-            }, "type", "value", "query", "application", "developer", "flag", "items"),
-            "mapping": {"from": "result", "properties": {
-                **{key: {"from": key} for key in ("type", "value", "query", "application", "developer", "flag", "comment")},
-                "tags": {"from": "tags", "items": {}},
-                "items": {"from": "items", "items": {"properties": {"label": {"from": "name"}}}},
-            }},
+            "schema": object_schema(
+                {
+                    "type": {"type": "string"},
+                    "value": {"type": "integer"},
+                    "query": {"type": "string"},
+                    "application": {"type": "string"},
+                    "developer": {"type": "string"},
+                    "flag": {"type": "boolean"},
+                    "comment": {"type": ["string", "null"]},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "items": {
+                        "type": "array",
+                        "items": object_schema({"label": {"type": "string"}}, "label"),
+                    },
+                },
+                "type",
+                "value",
+                "query",
+                "application",
+                "developer",
+                "flag",
+                "items",
+            ),
+            "mapping": {
+                "from": "result",
+                "properties": {
+                    **{
+                        key: {"from": key}
+                        for key in (
+                            "type",
+                            "value",
+                            "query",
+                            "application",
+                            "developer",
+                            "flag",
+                            "comment",
+                        )
+                    },
+                    "tags": {"from": "tags", "items": {}},
+                    "items": {
+                        "from": "items",
+                        "items": {"properties": {"label": {"from": "name"}}},
+                    },
+                },
+            },
         },
         "outcome": {
-            "success_statuses": [200], "success": {"path": "ok", "equals": True},
+            "success_statuses": [200],
+            "success": {"path": "ok", "equals": True},
             "errors": [
-                {"upstream_status": 409, "status": 422, "code": "FIXTURE_CONFLICT", "message": "Conflict"},
-                {"upstream_status": 200, "business": {"path": "error.code", "equals": "business-conflict"},
-                 "status": 422, "code": "FIXTURE_BUSINESS_CONFLICT", "message": "Business conflict"},
+                {
+                    "upstream_status": 409,
+                    "status": 422,
+                    "code": "FIXTURE_CONFLICT",
+                    "message": "Conflict",
+                },
+                {
+                    "upstream_status": 200,
+                    "business": {"path": "error.code", "equals": "business-conflict"},
+                    "status": 422,
+                    "code": "FIXTURE_BUSINESS_CONFLICT",
+                    "message": "Business conflict",
+                },
             ],
         },
     }
@@ -465,11 +693,25 @@ def assert_request_id(body, headers):
     return request_id
 
 
-def call(browser, token, *, origin=public, expected=200, variant="plain", payload=None, headers=None, query="?in=protocol"):
+def call(
+    browser,
+    token,
+    *,
+    origin=public,
+    expected=200,
+    variant="plain",
+    payload=None,
+    headers=None,
+    query="?in=protocol",
+):
     auth = {"Authorization": "Bearer " + token, **(headers or {})}
     body, response_headers = browser.send(
-        origin, path + "/" + variant + query, status=expected, method="POST",
-        headers=auth, payload={"input": 12} if payload is None else payload,
+        origin,
+        path + "/" + variant + query,
+        status=expected,
+        method="POST",
+        headers=auth,
+        payload={"input": 12} if payload is None else payload,
     )
     assert_request_id(body, response_headers)
     return body
@@ -484,7 +726,13 @@ def token_for(browser, credential, expires_in=300):
 
 
 def patch(admin, segment, value):
-    admin.json(console, "/manage/admin/" + segment, method="PATCH", payload=value, status=200 if segment.startswith("applications/") else 204)
+    admin.json(
+        console,
+        "/manage/admin/" + segment,
+        method="PATCH",
+        payload=value,
+        status=200 if segment.startswith("applications/") else 204,
+    )
 
 
 def main():
@@ -506,36 +754,71 @@ def main():
     assert spec["path"] in doc["paths"] and doc["servers"][0]["url"] == public
     assert doc["openapi"].startswith("3.2.")
     public_data = dev.json(portal, "/manage/portal/catalog")
-    for hidden in ("upstream_request", "upstream_identity", "internal-fixture-value", "X-Api-Param-Context", "business-conflict"):
+    for hidden in (
+        "upstream_request",
+        "upstream_identity",
+        "internal-fixture-value",
+        "X-Api-Param-Context",
+        "business-conflict",
+    ):
         assert hidden not in json.dumps(doc) and hidden not in json.dumps(public_data), hidden
     draft_target = f"/manage/admin/apis/{api['id']}/test"
     test_input = {"path": {"type": "plain"}, "body": {"input": 12, "flag": False}}
-    fixture_data = {"ok": True, "result": {
-        "type": "plain", "value": 12, "query": "protocol",
-        "application": "00000000-0000-4000-8000-000000000001",
-        "developer": "00000000-0000-4000-8000-000000000002", "flag": False,
-        "items": [{"name": "listed", "sensitive": "rotated value"}],
-    }, "private": "raw debug fixture"}
-    test_route = {"mode": "simulate", **test_input, "upstream_status": 200, "upstream_body": fixture_data}
+    fixture_data = {
+        "ok": True,
+        "result": {
+            "type": "plain",
+            "value": 12,
+            "query": "protocol",
+            "application": "00000000-0000-4000-8000-000000000001",
+            "developer": "00000000-0000-4000-8000-000000000002",
+            "flag": False,
+            "items": [{"name": "listed", "sensitive": "rotated value"}],
+        },
+        "private": "raw debug fixture",
+    }
+    test_route = {
+        "mode": "simulate",
+        **test_input,
+        "upstream_status": 200,
+        "upstream_body": fixture_data,
+    }
     sim = admin.post(console, draft_target, test_route, 200)
-    live = admin.post(console, draft_target, {"mode": "live", **test_input, "confirm_live": True}, 200)
+    live = admin.post(
+        console, draft_target, {"mode": "live", **test_input, "confirm_live": True}, 200
+    )
     assert sim["response"] == live["response"], (sim, live)
     assert sim["upstream_request"]["body"]["flag"] is False
     assert live["response"]["data"]["items"] == [{"label": "listed"}]
     assert "rotated value" not in json.dumps(live) and "raw debug fixture" not in json.dumps(live)
     other.post(portal, draft_target, test_route, 404)
-    print("PASS OpenAPI 3.2 and catalog projection, admin simulation/live parity and redacted test output", flush=True)
-    print("PASS direct account with initial grants, empty grants, duplicate atomicity, password change and OIDC PKCE", flush=True)
+    print(
+        "PASS OpenAPI 3.2 and catalog projection, admin simulation/live parity and redacted test output",
+        flush=True,
+    )
+    print(
+        "PASS direct account with initial grants, empty grants, duplicate atomicity, password change and OIDC PKCE",
+        flush=True,
+    )
 
     app = dev.post(portal, "/manage/portal/applications", app_spec("Protocol Client", api), 201)
     second_app = dev.post(portal, "/manage/portal/applications", app_spec("Isolated Client"), 201)
-    other.json(portal, f"/manage/portal/applications/{app['id']}", method="PUT",
-               payload=app_spec("Cross owner"), status=404)
+    other.json(
+        portal,
+        f"/manage/portal/applications/{app['id']}",
+        method="PUT",
+        payload=app_spec("Cross owner"),
+        status=404,
+    )
     credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     second_app_credential = dev.post(portal, f"/auth/apps/{second_app['id']}/credentials", {}, 201)
     token, basic = token_for(anon, credential)
     check_management(admin, anon, console, management, public, portal, api, spec, token)
-    check_authz_targets(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec)
+    check_authz_targets(
+        a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec
+    )
+    check_m7_auth(sys.modules[__name__], admin, api, upstream, spec)
+    check_m7_schemas(sys.modules[__name__], admin, api, upstream, spec)
     second_token, _ = token_for(anon, second_app_credential)
     eventually(lambda: call(anon, second_token, expected=403))
     call(anon, oidc["access_token"], expected=401)
@@ -543,46 +826,85 @@ def main():
     forged_id = "07070707-0707-4707-8707-070707070707"
     response = call(anon, token, headers={"X-Request-ID": forged_id})
     assert response["request_id"] != forged_id
-    assert response["data"] == {"type": "plain", "value": 12, "query": "protocol",
-                                "application": app["id"], "developer": owner["id"],
-                                "flag": True, "items": [{"label": "listed"}]}
+    assert response["data"] == {
+        "type": "plain",
+        "value": 12,
+        "query": "protocol",
+        "application": app["id"],
+        "developer": owner["id"],
+        "flag": True,
+        "items": [{"label": "listed"}],
+    }
     assert call(dev, token, origin=portal)["data"] == response["data"]
     call(anon, token, origin=portal, expected=401)
     call(other, token, origin=portal, expected=403)
     assert call(anon, token, expected=422, variant="conflict")["code"] == "FIXTURE_CONFLICT"
     assert call(anon, token, expected=400, payload={"input": "invalid"})["data"] is None
-    assert call(anon, token, expected=422, variant="business")["code"] == "FIXTURE_BUSINESS_CONFLICT"
+    assert (
+        call(anon, token, expected=422, variant="business")["code"] == "FIXTURE_BUSINESS_CONFLICT"
+    )
     assert call(anon, token, expected=502, variant="drift")["code"] == "UPSTREAM_RESPONSE_INVALID"
-    assert call(anon, token, expected=502, variant="unrecognized")["code"] == "UPSTREAM_RESPONSE_INVALID"
-    zero = call(anon, token, payload={"input": 0, "flag": False, "comment": "", "tags": []}, query="")["data"]
-    assert zero["value"] == 0 and zero["flag"] is False and zero["comment"] == "" and zero["tags"] == []
+    assert (
+        call(anon, token, expected=502, variant="unrecognized")["code"]
+        == "UPSTREAM_RESPONSE_INVALID"
+    )
+    zero = call(
+        anon, token, payload={"input": 0, "flag": False, "comment": "", "tags": []}, query=""
+    )["data"]
+    assert (
+        zero["value"] == 0
+        and zero["flag"] is False
+        and zero["comment"] == ""
+        and zero["tags"] == []
+    )
     assert call(anon, token, payload={"input": 1, "comment": None})["data"]["comment"] is None
     assert "comment" not in call(anon, token)["data"]
-    for bad in ({"input": 12, "provider": "overridden"}, {"input": None}, {"input": 1, "tags": [{"unknown": True}]}):
+    for bad in (
+        {"input": 12, "provider": "overridden"},
+        {"input": None},
+        {"input": 1, "tags": [{"unknown": True}]},
+    ):
         call(anon, token, expected=400, payload=bad)
     call(anon, token, expected=400, query="?in=one&in=two")
     call(anon, token, expected=400, headers={"X-Api-Param-Context": "forged"})
-    assert call(anon, token, headers={"X-Forwarded-For": "192.0.2.110", "X-Developer-Id": "forged"})["data"]["developer"] == owner["id"]
-    print("PASS /api boundary, typed defaults and zero values, restricted inputs, business errors and nested safe output", flush=True)
+    assert (
+        call(anon, token, headers={"X-Forwarded-For": "192.0.2.110", "X-Developer-Id": "forged"})[
+            "data"
+        ]["developer"]
+        == owner["id"]
+    )
+    print(
+        "PASS /api boundary, typed defaults and zero values, restricted inputs, business errors and nested safe output",
+        flush=True,
+    )
 
     request_id = response["request_id"]
+
     def check_log():
         calls = dev.json(portal, "/manage/portal/logs")
         assert any(item["request_id"] == request_id and item["status"] == 200 for item in calls)
+
     eventually(check_log)
     for service in ("edge", "fixture"):
         rows = compose("logs", "--no-color", "--no-log-prefix", service, capture=True).stdout
         assert request_id in rows and forged_id not in rows
-    print("PASS request ID links Edge, Gateway audit, response and signed upstream request", flush=True)
+    print(
+        "PASS request ID links Edge, Gateway audit, response and signed upstream request",
+        flush=True,
+    )
     check_operating_settings(admin, other, anon, credential, token)
 
-    added = admin.post(console, "/manage/admin/apis",
-                       dict(spec, name="New API", path="/api/v1/new/{type}"), 201)
+    added = admin.post(
+        console, "/manage/admin/apis", dict(spec, name="New API", path="/api/v1/new/{type}"), 201
+    )
     publish_apis(admin, [added], "Publish another API")
     dev.json(portal, f"/manage/portal/catalog/{added['id']}/openapi.json", status=404)
     set_grants(admin, owner, api, added)
-    assert added["id"] not in next(item["api_ids"] for item in dev.json(portal, "/manage/portal/applications")
-                                   if item["id"] == app["id"])
+    assert added["id"] not in next(
+        item["api_ids"]
+        for item in dev.json(portal, "/manage/portal/applications")
+        if item["id"] == app["id"]
+    )
     set_grants(admin, owner, api)
     # Keep a second operation at the original upstream revision throughout
     # the selected switch, credential rotation and emergency stop checks.
@@ -600,11 +922,19 @@ def main():
 
     admin.json(console, upstream_path, method="PUT", payload=upstream_draft("postgres"))
     assert upstream_action(admin, upstream, "test", {})["code"] == "egress_denied"
-    admin.json(console, upstream_path, method="PUT",
-               payload=upstream_draft("fixture-secondary", settings["FIXTURE_IP"]))
+    admin.json(
+        console,
+        upstream_path,
+        method="PUT",
+        payload=upstream_draft("fixture-secondary", settings["FIXTURE_IP"]),
+    )
     assert upstream_action(admin, upstream, "test", {})["code"] == "egress_denied"
-    admin.json(console, upstream_path, method="PUT",
-               payload=upstream_draft("fixture-secondary", settings["FIXTURE_SECONDARY_IP"]))
+    admin.json(
+        console,
+        upstream_path,
+        method="PUT",
+        payload=upstream_draft("fixture-secondary", settings["FIXTURE_SECONDARY_IP"]),
+    )
     diagnostic = upstream_action(admin, upstream, "test", {})
     assert diagnostic["code"] == "ok", diagnostic
     second = upstream_action(admin, upstream, "publish", {"note": "Change upstream address"})
@@ -616,13 +946,18 @@ def main():
 
     def wait_for_destination(service, pinned=False):
         if pinned:
-            response, _ = anon.send(public, added["path"].replace("{type}", "plain") + "?in=pinned",
-                                    method="POST", payload={"input": 12},
-                                    headers={"Authorization": "Bearer " + token})
+            response, _ = anon.send(
+                public,
+                added["path"].replace("{type}", "plain") + "?in=pinned",
+                method="POST",
+                payload={"input": 12},
+                headers={"Authorization": "Bearer " + token},
+            )
         else:
             response = call(anon, token)
         logs = compose("logs", "--no-color", "--no-log-prefix", service, capture=True).stdout
         assert response["request_id"] in logs
+
     # Publishing a new upstream revision leaves every pinned API at its target.
     eventually(lambda: wait_for_destination("fixture"))
     new_target = published_upstream(admin, upstream)["revision"]
@@ -640,18 +975,30 @@ def main():
     call(anon, token)
     wait_for_destination("fixture", pinned=True)
     patch(admin, f"upstreams/{upstream['id']}", {"enabled": False})
-    anon.send(public, added["path"].replace("{type}", "plain"), method="POST", payload={"input": 12},
-              headers={"Authorization": "Bearer " + token}, status=403)
+    anon.send(
+        public,
+        added["path"].replace("{type}", "plain"),
+        method="POST",
+        payload={"input": 12},
+        headers={"Authorization": "Bearer " + token},
+        status=403,
+    )
     call(anon, token, expected=403)
     patch(admin, f"upstreams/{upstream['id']}", {"enabled": True})
     eventually(lambda: wait_for_destination("fixture-secondary"))
     eventually(lambda: wait_for_destination("fixture", pinned=True))
     set_grants(admin, owner, api)
     assert ids_before == compose("ps", "-q", "gateway", "server", capture=True).stdout
-    print("PASS egress denial, scoped release, live destination change and signing key rotation", flush=True)
+    print(
+        "PASS egress denial, scoped release, live destination change and signing key rotation",
+        flush=True,
+    )
 
-    for segment in (f"applications/{app['id']}",
-                    f"apis/{api['id']}", f"upstreams/{upstream['id']}"):
+    for segment in (
+        f"applications/{app['id']}",
+        f"apis/{api['id']}",
+        f"upstreams/{upstream['id']}",
+    ):
         patch(admin, segment, {"enabled": False})
         call(anon, token, expected=403)
         patch(admin, segment, {"enabled": True})
@@ -659,7 +1006,10 @@ def main():
     check_developer_account(admin, dev, anon, owner, credential, token)
     patch(admin, f"developers/{owner['id']}", {"enabled": False})
     dev.json(portal, "/manage/session", status=401)
-    assert anon.app_oauth(basic, status=401, grant_type="client_credentials")["error"] == "invalid_client"
+    assert (
+        anon.app_oauth(basic, status=401, grant_type="client_credentials")["error"]
+        == "invalid_client"
+    )
     call(anon, token, expected=403)
     patch(admin, f"developers/{owner['id']}", {"enabled": True})
     dev.json(portal, "/manage/session", status=401)
@@ -672,9 +1022,14 @@ def main():
     denied = sql("SET ROLE sona_auth; UPDATE gateway.active SET generation=9", check=False)
     assert denied.returncode and "permission denied" in denied.stderr
     for role in ("sona_gateway", "sona_auth", "sona_server"):
-        denied = sql(f"SET ROLE {role}; SELECT ciphertext FROM management.upstream_credentials", check=False)
+        denied = sql(
+            f"SET ROLE {role}; SELECT ciphertext FROM management.upstream_credentials", check=False
+        )
         assert denied.returncode and "permission denied" in denied.stderr
-    print("PASS published API, direct grants, application isolation, signed upstream identity, projection, errors and database boundaries", flush=True)
+    print(
+        "PASS published API, direct grants, application isolation, signed upstream identity, projection, errors and database boundaries",
+        flush=True,
+    )
 
     compose("stop", "server")
     compose("up", "-d", "--no-deps", "--force-recreate", "--wait", "edge")
@@ -691,29 +1046,52 @@ def main():
     call(dev, token, origin=portal, expected=403)
     call(anon, token, expected=403)
     preview = admin.post(console, f"/manage/admin/versions/{release['version_id']}/plan", {}, 201)
-    reviewed=review_change_set(admin,console,preview)
-    rolled_back=admin.post(console,f"/manage/admin/change-sets/{preview['id']}/publish",{"revision":reviewed["revision"],"note":"Restore initial"})
-    assert rolled_back["version_id"] > second["version_id"] and rolled_back["generation"] > second["generation"]
+    reviewed = review_change_set(admin, console, preview)
+    rolled_back = admin.post(
+        console,
+        f"/manage/admin/change-sets/{preview['id']}/publish",
+        {"revision": reviewed["revision"], "note": "Restore initial"},
+    )
+    assert (
+        rolled_back["version_id"] > second["version_id"]
+        and rolled_back["generation"] > second["generation"]
+    )
     call(anon, token, expected=403)
     set_grants(admin, owner, api)
     call(anon, token, expected=403)
     set_app_scope(dev, app, api)
     call(anon, token)
     eventually(lambda: wait_for_destination("fixture"))
-    check_snapshot_integrity(sql, compose, call, anon, token, rolled_back["version_id"],
-                             lambda: admin.json(console, "/manage/admin/gateway-status"),
-                             lambda: token_for(anon, credential))
+    check_snapshot_integrity(
+        sql,
+        compose,
+        call,
+        anon,
+        token,
+        rolled_back["version_id"],
+        lambda: admin.json(console, "/manage/admin/gateway-status"),
+        lambda: token_for(anon, credential),
+    )
     anon.app_oauth(basic, path="/oauth/revoke", token=token)
     call(anon, token, expected=403)
     previous, _ = token_for(anon, credential)
     next_credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     replacement, _ = token_for(anon, next_credential)
     call(anon, replacement)
-    dev.json(portal, f"/auth/apps/{app['id']}/credentials/{credential['credential_id']}",
-             method="DELETE", status=204)
+    dev.json(
+        portal,
+        f"/auth/apps/{app['id']}/credentials/{credential['credential_id']}",
+        method="DELETE",
+        status=204,
+    )
     call(anon, previous, expected=403)
-    assert anon.app_oauth(basic, status=401, grant_type="client_credentials")["error"] == "invalid_client"
-    print("PASS Edge cold start during Server outage, recovery, revocation and rollback", flush=True)
+    assert (
+        anon.app_oauth(basic, status=401, grant_type="client_credentials")["error"]
+        == "invalid_client"
+    )
+    print(
+        "PASS Edge cold start during Server outage, recovery, revocation and rollback", flush=True
+    )
     check_edge_errors(anon)
 
     restart_time = datetime.now(timezone.utc).isoformat()
@@ -724,7 +1102,9 @@ def main():
     assert any(v["id"] == rolled_back["version_id"] and v["active"] for v in versions)
     token, _ = token_for(anon, next_credential)
     call(anon, token)
-    print("PASS Compose restart preserves sessions, release, permissions and credentials", flush=True)
+    print(
+        "PASS Compose restart preserves sessions, release, permissions and credentials", flush=True
+    )
     check_restore(rolled_back["version_id"], app["id"], api["id"])
     check_bundles(admin, console, api, spec, release, sql)
     check_tenant_isolation(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
@@ -737,24 +1117,43 @@ def main():
 def check_operating_settings(admin, dev, anon, credential, previous_token):
     endpoint = "/manage/admin/settings"
     original = admin.json(console, endpoint)
-    updated = dict(original, title="Protocol Open API", support_email="help@fixture.invalid",
-                   token_seconds=900, session_minutes=45, default_rate_per_minute=31)
+    updated = dict(
+        original,
+        title="Protocol Open API",
+        support_email="help@fixture.invalid",
+        token_seconds=900,
+        session_minutes=45,
+        default_rate_per_minute=31,
+    )
     status_before = admin.json(console, "/manage/admin/gateway-status")["desired_generation"]
-    admin.json(console, endpoint, method="PATCH", payload=dict(updated, token_seconds=901), status=400)
-    assert admin.json(console, "/manage/admin/gateway-status")["desired_generation"] == status_before
+    admin.json(
+        console, endpoint, method="PATCH", payload=dict(updated, token_seconds=901), status=400
+    )
+    assert (
+        admin.json(console, "/manage/admin/gateway-status")["desired_generation"] == status_before
+    )
     assert admin.json(console, endpoint, method="PATCH", payload=updated) == updated
-    assert anon.json(portal, "/platform") == {"title": updated["title"], "support_email": updated["support_email"]}
+    assert anon.json(portal, "/platform") == {
+        "title": updated["title"],
+        "support_email": updated["support_email"],
+    }
     assert anon.json(console, "/platform") == anon.json(portal, "/platform")
     new_token, _ = eventually(lambda: token_for(anon, credential, expires_in=900))
     call(anon, new_token)
     call(anon, previous_token)
     dev.login(portal, "empty@fixture.invalid")
-    assert sql("""SELECT count(*) FROM auth.sessions WHERE client_id='sonaops-portal'
-      AND extract(epoch FROM expires_at-now()) BETWEEN 2600 AND 2700""").stdout.strip() != "0"
+    assert (
+        sql("""SELECT count(*) FROM auth.sessions WHERE client_id='sonaops-portal'
+      AND extract(epoch FROM expires_at-now()) BETWEEN 2600 AND 2700""").stdout.strip()
+        != "0"
+    )
     admin.json(console, endpoint, method="PATCH", payload=original)
     eventually(lambda: token_for(anon, credential))
     call(anon, new_token)
-    print("PASS settings validation, live branding, new session and token lifetimes, existing JWTs remain valid", flush=True)
+    print(
+        "PASS settings validation, live branding, new session and token lifetimes, existing JWTs remain valid",
+        flush=True,
+    )
 
 
 def check_developer_account(admin, dev, anon, owner, credential, token):
@@ -778,7 +1177,9 @@ def check_developer_account(admin, dev, anon, owner, credential, token):
     sql(f"""UPDATE auth.accounts SET temporary_password_expires_at=now()-interval '1 hour'
             WHERE developer_id='{UUID(owner["id"])}'""")
     _, headers = pending.send(portal, "/auth/login", status=303)
-    fields = pending.sign_in_fields(headers["Location"], developer_email, temporary["initial_password"])
+    fields = pending.sign_in_fields(
+        headers["Location"], developer_email, temporary["initial_password"]
+    )
     expired, _ = pending.send(public, "/oauth/authorize", method="POST", form=fields, status=401)
     assert b"Your temporary password expired." in expired
     next_password = developer_action(admin, owner, "reset_password", 200)
@@ -795,8 +1196,11 @@ def check_developer_account(admin, dev, anon, owner, credential, token):
         fields.update(new_password=password)
         start_change.wait()
         encoded = urllib.parse.urlencode(fields).encode()
-        req = urllib.request.Request(public + "/oauth/authorize", data=encoded,
-                                     headers={"Content-Type": "application/x-www-form-urlencoded", "Origin": public})
+        req = urllib.request.Request(
+            public + "/oauth/authorize",
+            data=encoded,
+            headers={"Content-Type": "application/x-www-form-urlencoded", "Origin": public},
+        )
         try:
             response = browser.opener.open(req, timeout=20)
         except urllib.error.HTTPError as err:
@@ -807,12 +1211,19 @@ def check_developer_account(admin, dev, anon, owner, credential, token):
     # Both requests carry the same valid initial credential and distinct OIDC flows.
     with ThreadPoolExecutor(max_workers=2) as executor:
         outcomes = list(executor.map(lambda _: change(), range(2)))
-    successful = [location for status, location in outcomes if status == 303 and location and "/auth/return?" in location]
+    successful = [
+        location
+        for status, location in outcomes
+        if status == 303 and location and "/auth/return?" in location
+    ]
     assert len(successful) == 1, [status for status, _ in outcomes]
     dev.login(portal, developer_email)
     token_for(anon, credential)
     call(anon, token)
-    print("PASS account-only suspension, session revocation, expired temporary credential and atomic concurrent password change", flush=True)
+    print(
+        "PASS account-only suspension, session revocation, expired temporary credential and atomic concurrent password change",
+        flush=True,
+    )
 
 
 def check_admin_account_update_and_reset(admin):
@@ -824,8 +1235,20 @@ def check_admin_account_update_and_reset(admin):
     updated_password = secrets.token_urlsafe(26)
     edit = {"email": updated_email, "current_password": password, "new_password": updated_password}
     Browser().json(console, "/auth/account", method="PATCH", payload=edit, status=401)
-    admin.json(console, "/auth/account", method="PATCH", payload=dict(edit, current_password="wrong"), status=403)
-    admin.json(console, "/auth/account", method="PATCH", payload=dict(edit, email=developer_email), status=409)
+    admin.json(
+        console,
+        "/auth/account",
+        method="PATCH",
+        payload=dict(edit, current_password="wrong"),
+        status=403,
+    )
+    admin.json(
+        console,
+        "/auth/account",
+        method="PATCH",
+        payload=dict(edit, email=developer_email),
+        status=409,
+    )
     admin.json(console, "/auth/account", method="PATCH", payload=edit, status=204)
     admin.json(console, "/manage/session", status=401)
     pending.send(callback, status=401)
@@ -837,31 +1260,53 @@ def check_admin_account_update_and_reset(admin):
     compose("up", "-d", "--no-deps", "--wait", "auth")
     assert admin.json(console, "/manage/session")["email"] == updated_email
     assert_no_admin_password_since(restart_time)
-    print("PASS administrator can change email and password, keeps their identity and invalidates old credentials", flush=True)
+    print(
+        "PASS administrator can change email and password, keeps their identity and invalidates old credentials",
+        flush=True,
+    )
 
     _, headers = pending.send(console, "/auth/login", status=303)
     callback = pending.login_form(headers["Location"], updated_email, secret=updated_password)
-    result = compose("exec", "-T", "auth", "/usr/local/bin/go-entrypoint", "sonaops",
-                     "reset-admin-password", capture=True)
+    result = compose(
+        "exec",
+        "-T",
+        "auth",
+        "/usr/local/bin/go-entrypoint",
+        "sonaops",
+        "reset-admin-password",
+        capture=True,
+    )
     temporary = admin_password_from_output(result.stdout)
     assert temporary != updated_password
     admin.json(console, "/manage/session", status=401)
     pending.send(callback, status=401)
     fresh = Browser()
     _, headers = fresh.send(console, "/auth/login", status=303)
-    assert fresh.login_form(headers["Location"], updated_email, secret=updated_password, status=401) is None
+    assert (
+        fresh.login_form(headers["Location"], updated_email, secret=updated_password, status=401)
+        is None
+    )
     assert fresh.login(console, updated_email, secret=temporary)["id"] == original_id
-    print("PASS admin password reset revokes sessions and unused codes and allows immediate sign-in", flush=True)
+    print(
+        "PASS admin password reset revokes sessions and unused codes and allows immediate sign-in",
+        flush=True,
+    )
 
 
 def assert_no_admin_password_since(timestamp):
-    output = compose("logs", "--no-color", "--no-log-prefix", "--since", timestamp, "auth", capture=True).stdout
+    output = compose(
+        "logs", "--no-color", "--no-log-prefix", "--since", timestamp, "auth", capture=True
+    ).stdout
     assert not admin_password_line.search(output), "administrator password was printed again"
 
 
 def check_edge_errors(browser):
     oversized, headers = browser.send(
-        public, "/api/unknown", method="POST", status=413, payload={"input": "a" * (2 << 20)},
+        public,
+        "/api/unknown",
+        method="POST",
+        status=413,
+        payload={"input": "a" * (2 << 20)},
     )
     assert oversized["code"] == "PAYLOAD_TOO_LARGE"
     assert_request_id(oversized, headers)
@@ -885,7 +1330,10 @@ def check_edge_errors(browser):
     assert bad_gateway["code"] == "BAD_GATEWAY"
     assert_request_id(bad_gateway, headers)
     compose("up", "-d", "--wait", "gateway")
-    print("PASS Edge 404, 413, 502 and 504 use the public envelope and a matching request ID", flush=True)
+    print(
+        "PASS Edge 404, 413, 502 and 504 use the public envelope and a matching request ID",
+        flush=True,
+    )
 
 
 def check_tls_proxy():
@@ -902,7 +1350,9 @@ def check_tls_proxy():
     check_dependencies(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
     # The preceding load test publishes its declared rate budget. Management
     # no-op checks must compare against that current reviewed contract.
-    current = next(row for row in admin.json(console, "/manage/admin/apis") if row["id"] == api["id"])
+    current = next(
+        row for row in admin.json(console, "/manage/admin/apis") if row["id"] == api["id"]
+    )
     spec = {key: current[key] for key in spec}
     owner = provision(admin, api_ids=[api["id"]])
     activate(dev, owner)
@@ -911,24 +1361,53 @@ def check_tls_proxy():
     credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     token, _ = token_for(anon, credential)
     check_management(admin, anon, console, management, public, portal, api, spec, token)
-    check_authz_targets(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec)
-    response = eventually(lambda: call(anon, token, headers={
-        "X-Real-IP": "192.0.2.90", "X-Forwarded-For": "192.0.2.90",
-        "X-Forwarded-Proto": "http", "X-Forwarded-Host": "unknown.fixture.invalid",
-    }))
+    check_authz_targets(
+        a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec
+    )
+    check_m7_auth(sys.modules[__name__], admin, api, upstream, spec)
+    check_m7_schemas(sys.modules[__name__], admin, api, upstream, spec)
+    response = eventually(
+        lambda: call(
+            anon,
+            token,
+            headers={
+                "X-Real-IP": "192.0.2.90",
+                "X-Forwarded-For": "192.0.2.90",
+                "X-Forwarded-Proto": "http",
+                "X-Forwarded-Host": "unknown.fixture.invalid",
+            },
+        )
+    )
     logs = compose("logs", "--no-color", "--no-log-prefix", "edge", capture=True).stdout
-    observed = next(row.split()[0] for row in logs.splitlines() if row.endswith(response["request_id"]))
+    observed = next(
+        row.split()[0] for row in logs.splitlines() if row.endswith(response["request_id"])
+    )
     assert observed != settings["EDGE_TRUSTED_PROXY"] and observed != "192.0.2.90"
-    assert observed in compose("logs", "--no-color", "--no-log-prefix", "tls_proxy", capture=True).stdout
+    assert (
+        observed
+        in compose("logs", "--no-color", "--no-log-prefix", "tls_proxy", capture=True).stdout
+    )
     segment = f"applications/{app['id']}"
     prefix = "/128" if ":" in observed else "/32"
     patch(admin, segment, {"ip_allowlist": [observed + prefix]})
     call(anon, token, headers={"X-Real-IP": "192.0.2.90"})
     patch(admin, segment, {"ip_allowlist": ["192.0.2.90/32"]})
-    assert call(anon, token, expected=403, headers={
-        "X-Real-IP": "192.0.2.90", "X-Forwarded-For": "192.0.2.90",
-    })["code"] == "IP_NOT_ALLOWED"
-    print("PASS TLS proxy, full HTTPS OIDC callback, secure cookies, route and Host isolation, trusted client IP", flush=True)
+    assert (
+        call(
+            anon,
+            token,
+            expected=403,
+            headers={
+                "X-Real-IP": "192.0.2.90",
+                "X-Forwarded-For": "192.0.2.90",
+            },
+        )["code"]
+        == "IP_NOT_ALLOWED"
+    )
+    print(
+        "PASS TLS proxy, full HTTPS OIDC callback, secure cookies, route and Host isolation, trusted client IP",
+        flush=True,
+    )
 
 
 def check_restore(release_id, app_id, api_id):
@@ -937,14 +1416,31 @@ def check_restore(release_id, app_id, api_id):
     base = ["./scripts/compose.sh", "-p", sys.argv[2], "--env-file", str(env), *compose_files]
     restore = ["./scripts/compose.sh", "-p", project, "--env-file", str(env)]
     with dump.open("wb") as file:
-        subprocess.run([*base, "exec", "-T", "postgres", "pg_dump", "-U", "sona_admin",
-                        "-Fc", "sonaops"], stdout=file, check=True)
+        subprocess.run(
+            [*base, "exec", "-T", "postgres", "pg_dump", "-U", "sona_admin", "-Fc", "sonaops"],
+            stdout=file,
+            check=True,
+        )
 
     subprocess.run([*restore, "up", "-d", "--wait", "postgres"], check=True)
     with dump.open("rb") as file:
-        subprocess.run([*restore, "exec", "-T", "postgres", "pg_restore",
-                        "-U", "sona_admin", "-d", "sonaops", "--exit-on-error",
-                        "--single-transaction"], stdin=file, check=True)
+        subprocess.run(
+            [
+                *restore,
+                "exec",
+                "-T",
+                "postgres",
+                "pg_restore",
+                "-U",
+                "sona_admin",
+                "-d",
+                "sonaops",
+                "--exit-on-error",
+                "--single-transaction",
+            ],
+            stdin=file,
+            check=True,
+        )
     predicates = f"""
 SELECT a.version_id = {release_id}
   AND EXISTS (SELECT 1 FROM management.application_apis p
@@ -954,8 +1450,25 @@ SELECT a.version_id = {release_id}
     WHERE application_id = '{app_id}' AND revoked_at IS NULL)
 FROM gateway.active a;
 """
-    result = subprocess.run([*restore, "exec", "-T", "postgres", "psql", "-X", "-Atc", predicates,
-                             "-U", "sona_admin", "-d", "sonaops"], check=True, capture_output=True, text=True)
+    result = subprocess.run(
+        [
+            *restore,
+            "exec",
+            "-T",
+            "postgres",
+            "psql",
+            "-X",
+            "-Atc",
+            predicates,
+            "-U",
+            "sona_admin",
+            "-d",
+            "sonaops",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     assert result.stdout.strip() == "t"
     print("PASS PostgreSQL backup restored into independent Compose volume", flush=True)
 
@@ -965,29 +1478,60 @@ def check_bundle_transfer(phase, bundle_path):
     fixture = {"group_key": "protocol-fixture", "api_key": "protocol-echo"}
     if phase == "source":
         api, upstream, release, _ = add_api(admin, **fixture, upstream_identifier="protocol-source")
-        check_bundle_source(admin, anonymous, console, management, api, upstream, release, bundle_path)
+        check_bundle_source(
+            admin, anonymous, console, management, api, upstream, release, bundle_path
+        )
         return
     if phase != "target":
         raise ValueError("unknown bundle transfer phase")
-    api, upstream, release, _ = add_api(admin, **fixture, upstream_identifier="protocol-target",
-                                       upstream_host="fixture-secondary")
+    api, upstream, release, _ = add_api(
+        admin, **fixture, upstream_identifier="protocol-target", upstream_host="fixture-secondary"
+    )
     owner = provision(admin, api_ids=[api["id"]])
     activate(dev, owner)
-    app = dev.post(portal, "/manage/portal/applications", app_spec("Bundle transfer fixture", api), 201)
+    app = dev.post(
+        portal, "/manage/portal/applications", app_spec("Bundle transfer fixture", api), 201
+    )
     credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     token, _ = token_for(anonymous, credential)
-    check_bundle_target(admin, anonymous, console, management, api, upstream, release, bundle_path,
-                        gateway_call=lambda: call(anonymous, token, query=""), eventually=eventually, sql=sql)
+    check_bundle_target(
+        admin,
+        anonymous,
+        console,
+        management,
+        api,
+        upstream,
+        release,
+        bundle_path,
+        gateway_call=lambda: call(anonymous, token, query=""),
+        eventually=eventually,
+        sql=sql,
+    )
 
 
 if __name__ == "__main__":
     phase = os.getenv("SONAOPS_BUNDLE_TRANSFER")
-    if phase:
+    m7_phase = os.getenv("SONAOPS_M7_BUNDLE_TRANSFER")
+    if m7_phase:
+        check_m7_bundle_transfer(
+            sys.modules[__name__], m7_phase, Path(os.environ["SONAOPS_M7_BUNDLE_FILE"])
+        )
+    elif phase:
         check_bundle_transfer(phase, Path(os.environ["SONAOPS_BUNDLE_FILE"]))
+    elif os.getenv("SONAOPS_M7_AUTH_ONLY") == "1":
+        admin, _, _ = setup()
+        api, upstream, _, spec = add_api(admin)
+        check_m7_auth(sys.modules[__name__], admin, api, upstream, spec)
+    elif os.getenv("SONAOPS_M7_SCHEMA_ONLY") == "1":
+        admin, _, _ = setup()
+        api, upstream, _, spec = add_api(admin)
+        check_m7_schemas(sys.modules[__name__], admin, api, upstream, spec)
     elif os.getenv("SONAOPS_AUTHZ_ONLY") == "1":
         admin, _, _ = setup()
         api, upstream, _, spec = add_api(admin)
-        check_authz_targets(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec)
+        check_authz_targets(
+            a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec
+        )
     elif os.getenv("SONAOPS_DEPENDENCY_ONLY") == "1":
         admin, _, _ = setup()
         api, upstream, _, _ = add_api(admin)
@@ -1003,8 +1547,14 @@ if __name__ == "__main__":
     elif os.getenv("SONAOPS_TENANT_ONLY") == "1":
         admin, _, _ = setup()
         api, upstream, _, _ = add_api(admin)
-        check_tenant_isolation(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
-    elif os.getenv("SONAOPS_SSE_ONLY") == "1" or os.getenv("SONAOPS_CAPACITY_ONLY") == "1" or os.getenv("SONAOPS_DRAIN_ONLY") == "1":
+        check_tenant_isolation(
+            a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream
+        )
+    elif (
+        os.getenv("SONAOPS_SSE_ONLY") == "1"
+        or os.getenv("SONAOPS_CAPACITY_ONLY") == "1"
+        or os.getenv("SONAOPS_DRAIN_ONLY") == "1"
+    ):
         admin, _, _ = setup()
         api, upstream, _, _ = add_api(admin)
         check_sse(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)

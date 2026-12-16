@@ -49,6 +49,7 @@ func bindIdempotency(r *http.Request, item *route, input contract.RequestValues,
 	mapped.RequestDigest = "sha256:" + hex.EncodeToString(digest[:])
 	return nil
 }
+
 func uncertainWrite(item *route) bool {
 	if p := item.spec.CallPolicy; p != nil {
 		return p.PublicSemantics != "safe" || p.UpstreamSemantics != "safe"
@@ -64,6 +65,7 @@ type cancellingBody struct {
 }
 
 func (b *cancellingBody) Close() error { err := b.ReadCloser.Close(); b.cancel(); return err }
+
 func retryCall(ctx context.Context, item *route, request *http.Request) (finalResponse *http.Response, finalError error) {
 	if trace := httptrace.ContextClientTrace(request.Context()); trace != nil {
 		ctx = httptrace.WithClientTrace(ctx, trace)
@@ -94,7 +96,7 @@ func retryCall(ctx context.Context, item *route, request *http.Request) (finalRe
 		// transparent body replay on reused connections.
 		outgoing := request.Clone(ctx)
 		outgoing.GetBody = nil
-		response, err := item.upstream.http.Do(outgoing)
+		response, err := item.outboundClient().Do(outgoing)
 		if attempt+1 >= attempts || ctx.Err() != nil {
 			return response, err
 		}

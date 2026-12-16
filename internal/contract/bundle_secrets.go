@@ -19,6 +19,11 @@ func validatePortableLiterals(def APIDefinition) error {
 	if def.PublicResponse.Schema != nil && schemaHasCredentialLiteral(*def.PublicResponse.Schema, false) {
 		return fmt.Errorf("credential literal in response schema")
 	}
+	for _, event := range def.PublicResponse.Events {
+		if schemaHasCredentialLiteral(event.Schema, false) {
+			return fmt.Errorf("credential literal in event schema")
+		}
+	}
 	return nil
 }
 

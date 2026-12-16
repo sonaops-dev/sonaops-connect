@@ -17,6 +17,10 @@ compose() {
 cleanup() {
   status=$?
   trap - EXIT
+  if [ "$status" -ne 0 ] && [ "${KEEP_FAILED_ACCEPTANCE:-0}" = 1 ]; then
+    echo "Retained failed test project $project; settings: $test_dir/settings.env" >&2
+    exit "$status"
+  fi
   if [ -f "$test_dir/settings.env" ]; then
     if [ "$status" -ne 0 ]; then
       compose ps -a >&2 || true
@@ -67,6 +71,8 @@ settings = {
     "FIXTURE_IP": fixture_ip,
     "FIXTURE_SECONDARY_IP": f"{net}.27",
     "FIXTURE_KEYS_DIR": (directory / "fixture-keys").resolve(),
+    "M7_AUTH_IP": f"{net}.28",
+    "M7_AUTH_DIR": (directory / "m7-auth").resolve(),
 }
 if tls:
     hosts = ["console.sonaops.fixture.invalid", "developers.sonaops.fixture.invalid",
@@ -109,6 +115,10 @@ if tls:
     })
 (directory / "settings.env").write_text("".join(f"{k}={v}\n" for k, v in settings.items()))
 (directory / "fixture-keys").mkdir()
+subprocess.run(
+    [sys.executable, "tests/prepare_m7_auth.py", str(directory / "m7-auth"), settings["M7_AUTH_IP"]],
+    check=True,
+)
 PY
 
 compose config --format json | python3 -c '

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"reflect"
 )
 
 type RequestSpec struct {
@@ -23,6 +24,7 @@ type Parameter struct {
 }
 
 type Schema struct {
+	Reference   *SchemaReference  `json:"reference,omitempty"`
 	Type        string            `json:"-"`
 	Nullable    bool              `json:"-"`
 	Properties  map[string]Schema `json:"properties,omitempty"`
@@ -44,6 +46,19 @@ type schemaFields Schema
 
 // Objects in the supported subset always have a closed list of properties.
 func (s Schema) MarshalJSON() ([]byte, error) {
+	if s.Reference != nil {
+		if err := s.Reference.Validate(); err != nil {
+			return nil, err
+		}
+		copy := s
+		copy.Reference = nil
+		if !reflect.DeepEqual(copy, Schema{}) {
+			return nil, errors.New("schema reference cannot contain inline fields")
+		}
+		return json.Marshal(struct {
+			Reference *SchemaReference `json:"reference"`
+		}{s.Reference})
+	}
 	var kind any = s.Type
 	if s.Nullable {
 		kind = []string{s.Type, "null"}
@@ -68,6 +83,18 @@ func (s *Schema) UnmarshalJSON(raw []byte) error {
 	}
 	if err := DecodeDocument(raw, &doc); err != nil {
 		return err
+	}
+	if doc.Reference != nil {
+		copy := Schema(doc.schemaFields)
+		copy.Reference = nil
+		if len(doc.Type) > 0 || len(doc.Additional) > 0 || !reflect.DeepEqual(copy, Schema{}) {
+			return errors.New("schema reference cannot contain inline fields")
+		}
+		if err := doc.Reference.Validate(); err != nil {
+			return err
+		}
+		*s = Schema{Reference: doc.Reference}
+		return nil
 	}
 	var kind string
 	nullable := false
@@ -184,6 +211,7 @@ type PublicStreamPolicy struct {
 	ErrorEvent      string `json:"error_event,omitempty"`
 	Resume          string `json:"resume"`
 }
+
 type PublicAPI struct {
 	CallPolicy     *PublicCallPolicy   `json:"call_policy,omitempty"`
 	StreamPolicy   *PublicStreamPolicy `json:"stream_policy,omitempty"`
@@ -199,7 +227,12 @@ type PublicAPI struct {
 	ErrorResponses []PublicError       `json:"error_responses"`
 }
 
-func (r Route) PublicAPI() PublicAPI {
+func (r Route) PublicAPI() (PublicAPI, error) {
+	expanded, err := ResolveRouteSchemas(r, r.SchemaCatalog)
+	if err != nil {
+		return PublicAPI{}, err
+	}
+	r = expanded
 	api := PublicAPI{
 		ID: r.ID, Name: r.Name, Description: r.Description, GroupID: r.GroupID, Group: r.Group,
 		Method: r.Method, Path: r.Path, PublicRequest: r.PublicRequest,
@@ -228,5 +261,5 @@ func (r Route) PublicAPI() PublicAPI {
 			api.ErrorResponses = append(api.ErrorResponses, response)
 		}
 	}
-	return api
+	return api, nil
 }

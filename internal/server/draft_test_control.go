@@ -61,6 +61,7 @@ type draftTestEvent struct {
 	Event string          `json:"event"`
 	Data  json.RawMessage `json:"data"`
 }
+
 type draftTestFixture struct {
 	Events []draftTestEvent `json:"events,omitempty"`
 	Status int              `json:"status"`
@@ -68,15 +69,16 @@ type draftTestFixture struct {
 }
 
 type gatewayDraftTest struct {
-	IdempotencyKey string            `json:"idempotency_key,omitempty"`
-	Mode           string            `json:"mode"`
-	Route          contract.Route    `json:"route"`
-	Upstream       contract.Upstream `json:"upstream"`
-	Input          draftTestInput    `json:"input"`
-	Fixture        *draftTestFixture `json:"fixture,omitempty"`
-	ActorID        string            `json:"actor_id"`
-	ClientIP       string            `json:"client_ip,omitempty"`
-	ConfirmLive    bool              `json:"confirm_live,omitempty"`
+	Schemas        []contract.SchemaRevision `json:"schemas"`
+	IdempotencyKey string                    `json:"idempotency_key,omitempty"`
+	Mode           string                    `json:"mode"`
+	Route          contract.Route            `json:"route"`
+	Upstream       contract.Upstream         `json:"upstream"`
+	Input          draftTestInput            `json:"input"`
+	Fixture        *draftTestFixture         `json:"fixture,omitempty"`
+	ActorID        string                    `json:"actor_id"`
+	ClientIP       string                    `json:"client_ip,omitempty"`
+	ConfirmLive    bool                      `json:"confirm_live,omitempty"`
 }
 
 type testTargetInfo struct {
@@ -86,6 +88,7 @@ type testTargetInfo struct {
 	Digest          string `json:"digest"`
 	DraftGeneration int64  `json:"draft_generation,omitempty"`
 }
+
 type draftTestResult struct {
 	Target           *testTargetInfo   `json:"target"`
 	PolicyDigest     string            `json:"policy_digest"`
@@ -179,6 +182,10 @@ func (s *service) runDraftTest(ctx context.Context, target draftTestTarget, clie
 		return result, err
 	}
 	route := drafts[0].Route
+	route, err = s.schemaRoute(ctx, route)
+	if err != nil {
+		return result, err
+	}
 	scope := "apis:simulate"
 	if form.Mode == "live" {
 		scope = "apis:test"
@@ -197,7 +204,11 @@ func (s *service) runDraftTest(ctx context.Context, target draftTestTarget, clie
 	if err != nil {
 		return result, err
 	}
+	if err = contract.ValidateRouteUpstream(route, upstream); err != nil {
+		return result, draftTestProblem{400, err.Error()}
+	}
 	input := gatewayDraftTest{
+		Schemas:        route.SchemaCatalog,
 		IdempotencyKey: form.IdempotencyKey, Mode: form.Mode, Route: route, Upstream: upstream, ActorID: actor(ctx).ID, ClientIP: clientIP, ConfirmLive: form.ConfirmLive,
 		Input: draftTestInput{Path: form.Path, Query: form.Query, Headers: form.Headers, Body: form.Body},
 	}

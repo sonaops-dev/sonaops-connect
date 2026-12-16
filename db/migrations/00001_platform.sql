@@ -194,7 +194,7 @@ CREATE TABLE management.resource_permissions (
   actor_type text NOT NULL CHECK (actor_type IN ('operator_account', 'management_client', 'external_operator')),
   actor_key text NOT NULL CHECK (length(actor_key) BETWEEN 1 AND 512),
   scope text NOT NULL CHECK (length(scope) BETWEEN 1 AND 80),
-  resource_kind text NOT NULL CHECK (resource_kind IN ('upstream', 'api_group', 'api', 'developer', 'application', 'change_set')),
+  resource_kind text NOT NULL CHECK (resource_kind IN ('upstream', 'api_group', 'api', 'developer', 'application', 'change_set', 'schema')),
   resource_id uuid NOT NULL,
   granted_by uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -209,7 +209,17 @@ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $function$
     AND coalesce(array_ndims(candidate),1)=1
     AND cardinality(candidate)=(SELECT count(DISTINCT scope) FROM unnest(candidate) AS scope)
     AND NOT EXISTS(SELECT 1 FROM unnest(candidate) AS scope
-      WHERE scope IS NULL OR scope <> ALL(ARRAY['accounts:manage','apis:read','apis:simulate','apis:status','apis:test','apis:write','applications:read','applications:write','audit:read','bundles:export','bundles:import','bundles:read','credentials:rotate','developers:read','developers:status','developers:write','gateway:read','grants:write','groups:read','groups:write','logs:read','overview:read','releases:publish','releases:read','releases:review','releases:rollback','settings:read','settings:write','upstreams:publish','upstreams:read','upstreams:rollback','upstreams:test','upstreams:write']::text[]));
+      WHERE scope IS NULL OR scope <> ALL(ARRAY[
+        'accounts:manage', 'apis:read', 'apis:simulate', 'apis:status',
+        'apis:test', 'apis:write', 'applications:read', 'applications:write',
+        'audit:read', 'bundles:export', 'bundles:import', 'bundles:read',
+        'credentials:rotate', 'developers:read', 'developers:status', 'developers:write',
+        'gateway:read', 'grants:write', 'groups:read', 'groups:write',
+        'logs:read', 'overview:read', 'releases:publish', 'releases:read',
+        'releases:review', 'releases:rollback', 'schemas:read', 'schemas:write',
+        'schemas:publish', 'settings:read', 'settings:write', 'upstreams:publish',
+        'upstreams:read', 'upstreams:rollback', 'upstreams:test', 'upstreams:write'
+      ]::text[]));
 $function$;
 -- +goose StatementEnd
 REVOKE ALL ON FUNCTION auth.valid_operator_scopes(text[]) FROM PUBLIC;
@@ -590,7 +600,9 @@ DECLARE
   target_account_id uuid;
   target_account_email text;
 BEGIN
-  IF NOT management.has_operator_permission(actor_id, access_context, ARRAY['accounts:manage']) THEN
+  IF NOT management.has_operator_permission(actor_id, access_context, ARRAY[
+        'accounts:manage'
+      ]) THEN
     RAISE insufficient_privilege USING MESSAGE = 'The actor cannot manage developer accounts';
   END IF;
   PERFORM d.id FROM management.developers d WHERE d.id = developer FOR UPDATE;
@@ -796,6 +808,107 @@ $function$;
 -- +goose StatementEnd
 REVOKE ALL ON FUNCTION auth.control_operator_account(uuid,text,bool,text,uuid,text,timestamptz,text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION auth.control_operator_account(uuid,text,bool,text,uuid,text,timestamptz,text[]) TO sona_auth;
+
+-- Backend authentication profiles have immutable kinds; only Gateway decrypts secrets.
+CREATE TABLE management.upstream_auth_profiles (
+  id uuid PRIMARY KEY,
+  upstream_id uuid NOT NULL REFERENCES management.upstreams,
+  kind text NOT NULL CHECK (kind IN (
+    'basic', 'bearer', 'api_key', 'oauth2_client_credentials', 'client_certificate'
+  )),
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  enabled boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (id, upstream_id)
+);
+
+CREATE TABLE management.upstream_auth_credentials (
+  id uuid PRIMARY KEY,
+  profile_id uuid NOT NULL REFERENCES management.upstream_auth_profiles,
+  ciphertext bytea NOT NULL CHECK (octet_length(ciphertext) BETWEEN 29 AND 65564),
+  state text NOT NULL CHECK (state IN ('pending', 'active', 'revoked')),
+  expires_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- +goose StatementBegin
+CREATE FUNCTION management.auth_credential_transition()
+RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog
+AS $function$
+BEGIN
+  IF OLD.state <> NEW.state AND (OLD.state = 'revoked' OR NEW.state = 'pending') THEN
+    RAISE check_violation USING MESSAGE = 'Invalid credential lifecycle transition';
+  END IF;
+  RETURN NEW;
+END;
+$function$;
+-- +goose StatementEnd
+REVOKE ALL ON FUNCTION management.auth_credential_transition() FROM PUBLIC;
+CREATE TRIGGER auth_credential_transition
+  BEFORE UPDATE ON management.upstream_auth_credentials
+  FOR EACH ROW EXECUTE FUNCTION management.auth_credential_transition();
+
+CREATE UNIQUE INDEX upstream_auth_one_active
+  ON management.upstream_auth_credentials(profile_id) WHERE state = 'active';
+CREATE UNIQUE INDEX upstream_auth_one_pending
+  ON management.upstream_auth_credentials(profile_id) WHERE state = 'pending';
+
+GRANT SELECT, INSERT ON management.upstream_auth_profiles TO sona_server;
+GRANT UPDATE (enabled, name) ON management.upstream_auth_profiles TO sona_server;
+GRANT SELECT (id, profile_id, state, expires_at, created_at),
+  INSERT (id, profile_id, ciphertext, state, expires_at), UPDATE (state)
+  ON management.upstream_auth_credentials TO sona_server;
+
+-- +goose StatementBegin
+CREATE FUNCTION gateway.backend_credential(upstream_key uuid, profile_key uuid)
+RETURNS TABLE (id uuid, kind text, ciphertext bytea)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+  SELECT c.id, p.kind, c.ciphertext
+  FROM management.upstream_auth_profiles p
+  JOIN management.upstream_auth_credentials c ON c.profile_id = p.id
+  JOIN management.upstreams u ON u.id = p.upstream_id
+  WHERE p.id = profile_key AND p.upstream_id = upstream_key
+    AND p.enabled AND u.enabled AND c.state = 'active'
+    AND (c.expires_at IS NULL OR c.expires_at > now());
+$function$;
+-- +goose StatementEnd
+REVOKE ALL ON FUNCTION gateway.backend_credential(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION gateway.backend_credential(uuid, uuid) TO sona_gateway;
+
+-- Reusable schema definitions have stable keys and immutable content revisions.
+CREATE TABLE management.schemas (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  key text NOT NULL UNIQUE CHECK (key ~ '^[a-z][a-z0-9._-]{0,79}$'),
+  name text NOT NULL,
+  description text NOT NULL DEFAULT '',
+  definition jsonb NOT NULL,
+  generation bigint NOT NULL DEFAULT 1 CHECK (generation > 0),
+  published_revision text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TRIGGER immutable_schema_key
+BEFORE UPDATE OF key ON management.schemas
+FOR EACH ROW EXECUTE FUNCTION management.keep_api_resource_key();
+
+CREATE TABLE management.schema_revisions (
+  schema_id uuid NOT NULL REFERENCES management.schemas,
+  revision text NOT NULL CHECK (revision ~ '^sha256:[0-9a-f]{64}$'),
+  definition jsonb NOT NULL,
+  actor_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (schema_id, revision)
+);
+ALTER TABLE management.schemas
+ADD FOREIGN KEY (id, published_revision)
+REFERENCES management.schema_revisions(schema_id, revision);
+CREATE TRIGGER immutable_schema_revision
+BEFORE UPDATE OR DELETE ON management.schema_revisions
+FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
+
+GRANT SELECT, INSERT, UPDATE ON management.schemas TO sona_server;
+GRANT SELECT, INSERT ON management.schema_revisions TO sona_server;
 
 -- +goose Down
 DROP SCHEMA audit CASCADE;

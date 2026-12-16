@@ -10,6 +10,9 @@ const props = defineProps<{
   nextLabel: string
 }>()
 const fields = computed<{ key: keyof UpstreamConfig; label: string }[]>(() => [
+  { key: 'authentication', label: t('backendAuth.title') },
+  { key: 'caller_identity', label: t('backendAuth.identity') },
+  { key: 'client_tls', label: t('backendAuth.tls') },
   { key: 'name', label: t('common.name') },
   { key: 'identifier', label: t('upstreamChanges.jwtAudience') },
   { key: 'description', label: t('common.description') },
@@ -26,28 +29,51 @@ const fields = computed<{ key: keyof UpstreamConfig; label: string }[]>(() => [
 function display(config: UpstreamConfig | null, key: keyof UpstreamConfig) {
   const value = config?.[key]
   if (!config) return '—'
-  if (key === 'allow_cidrs') return config.allow_cidrs?.length ? [...config.allow_cidrs].sort().join(', ') : t('common.unrestricted')
+  if (key === 'allow_cidrs')
+    return config.allow_cidrs?.length
+      ? [...config.allow_cidrs].sort().join(', ')
+      : t('common.unrestricted')
+  if (value && typeof value === 'object') return JSON.stringify(value)
   if (value === 0) return t('upstreamChanges.platformDefault')
   return String(value ?? '—') || '—'
 }
 
 const changes = computed(() =>
   fields.value
-    .map(({ key, label }) => ({ label, current: display(props.current, key), next: display(props.next, key) }))
+    .map(({ key, label }) => ({
+      label,
+      current: display(props.current, key),
+      next: display(props.next, key),
+    }))
     .filter((field) => field.current !== field.next),
 )
 </script>
 
 <template>
-  <div v-if="changes.length" class="table-wrap">
-    <DataTable :rows="changes" :columns="[t('upstreamChanges.setting'), t('upstreamChanges.published'), nextLabel]">
+  <div
+    v-if="changes.length"
+    class="table-wrap"
+  >
+    <DataTable
+      :rows="changes"
+      :columns="[t('upstreamChanges.setting'), t('upstreamChanges.published'), nextLabel]"
+    >
       <template #default="{ row, column }">
         <strong v-if="column === 0">{{ row.label }}</strong>
-        <span v-else class="setting-value">{{ column === 1 ? row.current : row.next }}</span>
+        <span
+          v-else
+          class="setting-value"
+          >{{ column === 1 ? row.current : row.next }}</span
+        >
       </template>
     </DataTable>
   </div>
-  <p v-else class="muted">{{ t('upstreamChanges.noConfigurationDifferences') }}</p>
+  <p
+    v-else
+    class="muted"
+  >
+    {{ t('upstreamChanges.noConfigurationDifferences') }}
+  </p>
 </template>
 
 <style scoped>

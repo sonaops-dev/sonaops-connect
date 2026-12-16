@@ -11,12 +11,40 @@ export interface Group {
   description: string
 }
 export interface UpstreamChoice {
-  id:string
-  name:string
-  enabled:boolean
-  published_config?:{revision?:string}|null
+  id: string
+  name: string
+  enabled: boolean
+  published_config?: { revision?: string } | null
+}
+export type BackendAuthType =
+  | 'signed_identity'
+  | 'none'
+  | 'basic'
+  | 'bearer'
+  | 'api_key'
+  | 'oauth2_client_credentials'
+export interface BackendAuthentication {
+  type: BackendAuthType
+  profile_id?: string
+  header?: string
+  token_endpoint?: string
+  token_allow_cidrs?: string[]
+  client_authentication?: 'client_secret_basic' | 'client_secret_post'
+  scopes?: string[]
+}
+export interface AuthProfile {
+  id: string
+  kind: string
+  name: string
+  enabled: boolean
+  active_credential_id?: string
+  pending_credential_id?: string
+  credentials?: { id: string; state: string; created_at: string }[]
 }
 export interface UpstreamConfig {
+  authentication: BackendAuthentication
+  caller_identity: { type: 'signed_jwt' | 'none' }
+  client_tls?: { profile_id: string }
   governance?: GovernanceLimits
   revision?: string
   name: string
@@ -31,7 +59,10 @@ export interface UpstreamConfig {
   breaker_failures: number
   breaker_cooldown_ms: number
 }
-export type UpstreamInput = Omit<UpstreamConfig, 'identifier' | 'scheme' | 'host' | 'port'> & { address: string; identifier?: string }
+export type UpstreamInput = Omit<UpstreamConfig, 'identifier' | 'scheme' | 'host' | 'port'> & {
+  address: string
+  identifier?: string
+}
 export interface UpstreamCredential {
   id: string
   secret: string
@@ -39,7 +70,7 @@ export interface UpstreamCredential {
 export interface UpstreamRegistration {
   id: string
   identifier: string
-  credential: UpstreamCredential
+  credential?: UpstreamCredential
 }
 export interface Upstream extends UpstreamConfig {
   id: string
@@ -102,8 +133,16 @@ export interface TemporaryLogin {
   expires_at: string
 }
 export interface Deployment {
-  status: 'submitted'|'deploying'|'effective'|'partially_failed'
-  instances: {id:string;required_generation:number;loaded_generation:number;ready:boolean;last_seen?:string;deadline:string;error?:string}[]
+  status: 'submitted' | 'deploying' | 'effective' | 'partially_failed'
+  instances: {
+    id: string
+    required_generation: number
+    loaded_generation: number
+    ready: boolean
+    last_seen?: string
+    deadline: string
+    error?: string
+  }[]
 }
 export interface Version {
   deployment: Deployment
@@ -140,4 +179,19 @@ export interface SettingsData extends PlatformBrand {
   default_breaker_cooldown_ms: number
   call_retention_days: number
   audit_retention_days: number
+}
+
+export interface SharedSchemaRevision {
+  key: string
+  revision: string
+  definition: import('../../shared/src/api').Schema
+}
+export interface SharedSchema {
+  id: string
+  key: string
+  name: string
+  description: string
+  generation: number
+  definition: import('../../shared/src/api').Schema
+  published_revision?: string | null
 }

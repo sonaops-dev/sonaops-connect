@@ -22,6 +22,7 @@ import (
 )
 
 type Service struct {
+	backendAuth  backendAuthState
 	activeChecks sync.Map
 	pendingSince time.Time
 	resources    *platform.Resources
@@ -338,12 +339,22 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer lease.release()
+		if err := s.prepareBackendAuth(r.Context(), route, token); err != nil {
+			respondInputError(w, &record, mappingError(err))
+			return
+		}
+
 		checks := make(chan struct{}, 1)
 		s.activeChecks.Store(record.requestID, checks)
 		defer s.activeChecks.Delete(record.requestID)
 		streamContext, cancelStream := context.WithDeadlineCause(r.Context(), claims.ExpiresAt.Time, errStreamTokenExpired)
 		defer cancelStream()
 		route.sendStream(w, r.WithContext(streamContext), &record, mapped, token, func(parent context.Context) error {
+			if route.auth != nil {
+				if err := route.auth.check(parent); err != nil {
+					return err
+				}
+			}
 			if err := lease.renew(parent); err != nil {
 				return err
 			}
@@ -374,6 +385,10 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		}, checks)
+		return
+	}
+	if err := s.prepareBackendAuth(r.Context(), route, token); err != nil {
+		respondInputError(w, &record, mappingError(err))
 		return
 	}
 	output := route.send(r.Context(), mapped, record.requestID, token)
@@ -529,6 +544,7 @@ func (s *Service) instanceReady() bool {
 	defer s.releaseMu.Unlock()
 	return s.status.Error == "" && s.status.Generation == s.status.AttemptedGeneration
 }
+
 func (s *Service) reportInstance(parent context.Context) {
 	s.releaseMu.Lock()
 	status := s.status

@@ -21,6 +21,7 @@ type apiSelection struct {
 	RevisionID string         `json:"revision_id"`
 	Route      contract.Route `json:"route"`
 }
+
 type apiChangePreview struct {
 	Candidates          []changeCandidate                       `json:"candidates"`
 	EffectiveGovernance map[string]contract.EffectiveGovernance `json:"effective_governance"`
@@ -35,6 +36,7 @@ type apiChangePreview struct {
 	Revision  string    `json:"revision"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
+
 type apiChangeDocument struct {
 	Kind     string                `json:"kind"`
 	Bundle   *bundleChangeDocument `json:"bundle,omitempty"`
@@ -50,6 +52,7 @@ func configDigest(value any) (string, error) {
 	sum := sha256.Sum256(raw)
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
+
 func (s *service) planAPIChanges(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		APIIDs []string `json:"api_ids"`
@@ -60,6 +63,7 @@ func (s *service) planAPIChanges(w http.ResponseWriter, r *http.Request) {
 	out, err := s.planSelectedAPIs(r.Context(), in.APIIDs)
 	s.writeBundleResult(w, r, out, http.StatusCreated, err)
 }
+
 func mergeSelectedAPIs(current []contract.Route, selections []apiSelection) []contract.Route {
 	byID := map[string]contract.Route{}
 	for _, item := range current {
@@ -75,6 +79,7 @@ func mergeSelectedAPIs(current []contract.Route, selections []apiSelection) []co
 
 	return contract.NormalizeSnapshot(contract.Snapshot{Routes: out}).Routes
 }
+
 func (s *service) planSelectedAPIs(ctx context.Context, ids []string) (apiChangePreview, error) {
 	var out apiChangePreview
 	if len(ids) == 0 || len(ids) > 2000 {
@@ -119,6 +124,10 @@ func (s *service) planSelectedAPIs(ctx context.Context, ids []string) (apiChange
 	compilerDigest := contract.CompilerDigest()
 	for _, draft := range drafts {
 		route := draft.Route
+		route, err = s.schemaRoute(ctx, route)
+		if err != nil {
+			return out, err
+		}
 		if err = validateDraft(route); err != nil {
 			return out, bundleInputError(err.Error())
 		}
@@ -153,6 +162,14 @@ VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text`, draft.ID, draft.Generation, diges
 }
 
 func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, base int64, snapshot contract.Snapshot, selections []apiSelection, kind string, bundle *bundleChangeDocument) (apiChangePreview, error) {
+	catalog, catalogErr := loadSchemaCatalog(ctx, tx, snapshot.Routes...)
+	if catalogErr != nil {
+		return apiChangePreview{}, catalogErr
+	}
+	snapshot.Schemas, catalogErr = contract.SchemaClosure(snapshot.Routes, appendCatalog(snapshot.Schemas, catalog))
+	if catalogErr != nil {
+		return apiChangePreview{}, catalogErr
+	}
 	snapshot = contract.NormalizeSnapshot(snapshot)
 	var out apiChangePreview
 	if err := validateReleaseRoutes(snapshot.Routes, snapshot.Upstreams); err != nil {
@@ -228,6 +245,7 @@ func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, 
 VALUES($1,$2,nullif($3,0),$4,$5,$6,$7)`, id, actor(ctx).ID, base, out.Revision, selections, doc, out.ExpiresAt)
 	return out, err
 }
+
 func (s *service) publishAPIChanges(w http.ResponseWriter, r *http.Request) {
 	id := entityID(w, r)
 	if id == "" {
@@ -240,6 +258,7 @@ func (s *service) publishAPIChanges(w http.ResponseWriter, r *http.Request) {
 	out, err := s.commitAPIChanges(r.Context(), id, in)
 	s.writeBundleResult(w, r, out, http.StatusOK, err)
 }
+
 func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePublishInput) (releaseResult, error) {
 	var out releaseResult
 	if err := s.requireResource(ctx, "releases:publish", "change_set", id); err != nil {
@@ -278,6 +297,7 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 	if err = json.Unmarshal(docRaw, &doc); err != nil {
 		return out, err
 	}
+	doc.Snapshot = contract.NormalizeSnapshot(doc.Snapshot)
 	if err = json.Unmarshal(selectionRaw, &selections); err != nil {
 		return out, err
 	}
@@ -301,6 +321,23 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 		selections, err = s.prepareBundleCommit(ctx, tx, doc.Bundle, id, base)
 		if err != nil {
 			return out, err
+		}
+	}
+	selectedTargets := map[string]bool{}
+	remaining := map[string]bool{}
+	for _, route := range doc.Snapshot.Routes {
+		remaining[route.ID] = true
+	}
+	for _, selection := range selections {
+		if remaining[selection.APIID] {
+			selectedTargets[contract.UpstreamKey(selection.Route.UpstreamID, selection.Route.UpstreamRevision)] = true
+		}
+	}
+	for _, upstream := range doc.Snapshot.Upstreams {
+		if selectedTargets[contract.UpstreamKey(upstream.ID, upstream.Revision)] {
+			if err = validateUpstreamCredentials(ctx, tx, upstream); err != nil {
+				return out, err
+			}
 		}
 	}
 	for _, item := range selections {

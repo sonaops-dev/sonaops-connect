@@ -28,6 +28,8 @@ type snapshot struct {
 }
 
 type route struct {
+	identityCredentialID  string
+	auth                  *outboundAuth
 	metrics               *metrics
 	release               *snapshot
 	evaluation            *contract.EvaluationBudget
@@ -68,6 +70,11 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		result.upstreams[contract.UpstreamKey(spec.ID, spec.Revision)] = upstream
 	}
 	for _, item := range contents.Routes {
+		expanded, resolveErr := contract.ResolveRouteSchemas(item, contents.Schemas)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		item = expanded
 		id, ok := platform.ParseUUID(item.ID)
 		upstreamID, validUpstream := platform.ParseUUID(item.UpstreamID)
 		if !ok || !validUpstream {
@@ -76,6 +83,9 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		upstream := result.upstreams[contract.UpstreamKey(item.UpstreamID, item.UpstreamRevision)]
 		if upstream == nil {
 			return nil, errors.New("route references an unavailable upstream")
+		}
+		if err := contract.ValidateRouteUpstream(item, upstream.spec); err != nil {
+			return nil, err
 		}
 		declaredTimeout, declaredRate := item.TimeoutMS, item.RatePerMinute
 		if item.TimeoutMS == 0 {
@@ -143,6 +153,7 @@ func (s *snapshot) retire() {
 func (s *snapshot) closeIfIdle() {
 	if s.retired && s.inUse == 0 {
 		for _, upstream := range s.upstreams {
+			upstream.closeAuthClients()
 			upstream.http.CloseIdleConnections()
 		}
 	}

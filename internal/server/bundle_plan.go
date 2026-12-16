@@ -96,6 +96,7 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, bundle c
 	if err != nil {
 		return target, err
 	}
+	target.Snapshot.Schemas = appendCatalog(target.Snapshot.Schemas, bundle.Schemas)
 	target.Groups, err = resolveBundleGroups(ctx, tx, planID, bundle.Groups)
 	if err != nil {
 		return target, err
@@ -130,7 +131,7 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, bundle c
 		if err := ensureSnapshotUpstream(ctx, tx, &target.Snapshot, upstream, upstreamRevision); err != nil {
 			return target, err
 		}
-		api, err := resolveBundleAPI(ctx, tx, planID, item, groups[item.GroupKey], upstream, upstreamRevision, active)
+		api, err := resolveBundleAPI(ctx, tx, planID, item, groups[item.GroupKey], upstream, upstreamRevision, active, bundle.Schemas)
 		if err != nil {
 			return target, err
 		}
@@ -144,6 +145,11 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, bundle c
 		target.APIs = append(target.APIs, api)
 	}
 	target.Snapshot.Routes = mergeBundleRoutes(target.Snapshot.Routes, target.APIs)
+	target.Snapshot.Schemas, err = contract.SchemaClosure(target.Snapshot.Routes, target.Snapshot.Schemas)
+	if err != nil {
+		return target, err
+	}
+	target.Snapshot = contract.NormalizeSnapshot(target.Snapshot)
 	if err := validateReleaseRoutes(target.Snapshot.Routes, target.Snapshot.Upstreams); err != nil {
 		return target, err
 	}
@@ -225,8 +231,9 @@ func ensureSnapshotUpstream(ctx context.Context, tx pgx.Tx, snapshot *contract.S
 	return nil
 }
 
-func resolveBundleAPI(ctx context.Context, tx pgx.Tx, planID string, item contract.BundleAPI, group bundleGroupTarget, upstreamID, upstreamRevision string, active map[string]contract.Route) (bundleAPITarget, error) {
+func resolveBundleAPI(ctx context.Context, tx pgx.Tx, planID string, item contract.BundleAPI, group bundleGroupTarget, upstreamID, upstreamRevision string, active map[string]contract.Route, catalog []contract.SchemaRevision) (bundleAPITarget, error) {
 	route := item.Definition.Route(group.ID, upstreamID)
+	route.SchemaCatalog = catalog
 	route.UpstreamRevision = upstreamRevision
 	route.Group = group.Name
 	target := bundleAPITarget{Key: item.Key, Route: route, Live: true,
