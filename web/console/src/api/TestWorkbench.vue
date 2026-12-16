@@ -3,9 +3,10 @@ import { t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { Button, Checkbox, Select, Textarea } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
-import type { APIRoute } from '../../../shared/src/api'
+import type { APIRoute, TestEvidence as EvidenceRecord } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
 import { readEvents } from '../../../shared/src/sse'
+import TestEvidence from './TestEvidence.vue'
 import { admin } from '../consoleAPI'
 
 const props = defineProps<{ route: APIRoute; embedded?: boolean }>()
@@ -19,6 +20,7 @@ const submitted = ref<unknown>()
 const simulatedResponse = ref<{ status: number; body?: unknown }>()
 const result = ref<{
   mode: string
+  test_evidence?: EvidenceRecord | null
   request_id: string
   upstream_request?: unknown
   upstream_response?: unknown
@@ -116,6 +118,7 @@ function test() {
     </section>
     <section v-if="result" class="panel padded">
       <div class="action-row"><h2>{{ t('testWorkbench.testResult') }}</h2><code>{{ result.request_id }}</code></div>
+      <TestEvidence :evidence="result.test_evidence" :revision="route.revision" :upstream-revision="route.upstream_revision" />
       <p v-if="result.validation" class="error-notice" role="alert">
         {{ result.validation.code }} · {{ result.validation.message }}
         <code v-if="result.validation.field">{{ result.validation.field }}</code>

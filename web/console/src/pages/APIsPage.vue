@@ -13,6 +13,7 @@ import { useSearch } from '../../../shared/src/useSearch'
 import EnableDialog from '../EnableDialog.vue'
 import RouteForm from '../RouteForm.vue'
 import ImportCandidates from '../api/ImportCandidates.vue'
+import TestEvidence from '../api/TestEvidence.vue'
 import TestWorkbench from '../api/TestWorkbench.vue'
 import { admin } from '../consoleAPI'
 import type { Group, Upstream } from '../consoleAPI'
@@ -133,7 +134,7 @@ function open(row?: APIRoute) {
     initialRoute.value = JSON.stringify(route.value)
     return
   }
-  const { id: _id, enabled: _enabled, published: _published, publication_status: _status, validation_error: _validation, group: _group, group_key: _groupKey, ...spec } = row
+  const { id: _id, enabled: _enabled, published: _published, publication_status: _status, validation_error: _validation, test_evidence: _evidence, group: _group, group_key: _groupKey, ...spec } = row
   route.value = {
     ...newRoute(),
     ...JSON.parse(JSON.stringify(spec)),
@@ -199,6 +200,7 @@ function save(stay = false) {
         :imported-request="importedRequest"
       >
         <template #test>
+          <TestEvidence :evidence="data.apis.find(a=>a.id===routeID)?.test_evidence" :revision="dirty ? undefined : route.revision" :upstream-revision="route.upstream_revision" />
           <p>{{ t('workspace.saveBeforeTest') }}</p>
           <Button :loading="saving" @click="save(true)">{{ t('workspace.saveAndTest') }}</Button>
           <TestWorkbench v-if="routeID && !dirty" :route="{...route,id:routeID}" embedded />

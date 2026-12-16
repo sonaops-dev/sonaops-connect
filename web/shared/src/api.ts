@@ -183,7 +183,21 @@ export interface StreamPolicy {
   max_bytes: number
 }
 
+export interface TestEvidence {
+  id: string
+  api_revision_id: string
+  upstream_revision_id: string
+  api_digest?: string
+  upstream_revision?: string
+  compiler_digest: string
+  policy_digest: string
+  created_at: string
+  mode: string
+  passed: boolean
+}
+
 export interface APIRoute extends APIIdentity {
+  test_evidence?: TestEvidence | null
   key?: string
   revision?: string
   group_key?: string

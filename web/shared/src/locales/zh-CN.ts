@@ -879,4 +879,13 @@ export default {
   "settings.upstreamStreams": "每上游最大流数",
   "settings.instanceStreams": "每网关实例最大流数",
   "stream.incomplete": "流发生错误，或在声明的完成事件到达前结束。",
+  "evidence.passed": "已记录测试通过",
+  "evidence.failed": "已记录测试失败",
+  "evidence.matches": "API 与上游内容一致",
+  "evidence.verifyTarget": "需核对已记录的测试目标",
+  "evidence.target": "测试目标与依赖",
+  "evidence.apiRevision": "API 修订",
+  "evidence.compiler": "编译环境摘要",
+  "evidence.policy": "运行策略摘要",
+  "evidence.none": "当前配置尚无已记录的测试证据。",
 } satisfies typeof en

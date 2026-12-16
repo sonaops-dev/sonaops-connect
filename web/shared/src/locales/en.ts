@@ -878,4 +878,13 @@ export default {
   "settings.upstreamStreams": "Maximum streams per upstream",
   "settings.instanceStreams": "Maximum streams per gateway instance",
   "stream.incomplete": "The stream ended with an error or before the declared completion event.",
+  "evidence.passed": "Recorded test passed",
+  "evidence.failed": "Recorded test failed",
+  "evidence.matches": "API and upstream content match",
+  "evidence.verifyTarget": "Verify recorded target",
+  "evidence.target": "Test target and dependencies",
+  "evidence.apiRevision": "API revision",
+  "evidence.compiler": "Compiler environment digest",
+  "evidence.policy": "Runtime policy digest",
+  "evidence.none": "No recorded test evidence for this configuration.",
 }
