@@ -25,6 +25,7 @@ type Envelope struct {
 }
 
 type Route struct {
+	Task             *TaskOperation    `json:"task,omitempty"`
 	TransferPolicy   *TransferPolicy   `json:"transfer_policy,omitempty"`
 	SchemaCatalog    []SchemaRevision  `json:"-"`
 	Governance       *GovernanceLimits `json:"governance,omitempty"`
@@ -86,6 +87,9 @@ func pattern(s string) ([]string, error) {
 }
 
 func validateRoute(r Route) error {
+	if err := validateTask(r); err != nil {
+		return err
+	}
 	if err := r.Governance.Validate(); err != nil {
 		return err
 	}

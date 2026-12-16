@@ -145,6 +145,14 @@ func (s *service) managementMCP(resource string) http.Handler {
 			func(ctx context.Context, _ struct{}) (mcpItems[mcpResource], error) {
 				return s.mcpResources(ctx, "SELECT id::text, identifier, name FROM management.upstreams WHERE enabled ORDER BY identifier LIMIT 200")
 			}),
+		managementmcp.BuildTool("plan_task_template", "Preview a durable upstream task family before creating drafts.", []string{"apis:write"}, true, func(ctx context.Context, in taskTemplateInput) (taskTemplatePlan, error) {
+			out, err := s.planTaskTemplate(ctx, in)
+			return out, mcpServiceError(err)
+		}),
+		managementmcp.BuildTool("create_task_template", "Atomically create the exact previewed task family as drafts. Does not publish or grant access.", []string{"apis:write"}, false, func(ctx context.Context, in taskTemplateApply) (mcpItems[api], error) {
+			out, err := s.createTaskTemplate(ctx, in)
+			return mcpItems[api]{Items: out}, mcpServiceError(err)
+		}),
 		managementmcp.BuildTool("list_apis", "List API drafts by stable key, with optional search and pagination.", []string{"apis:read"}, true, s.listMCPAPIs),
 		managementmcp.BuildTool("get_api", "Read the full API draft and its current revision by stable key.", []string{"apis:read"}, true,
 			func(ctx context.Context, in mcpAPIKey) (api, error) {

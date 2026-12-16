@@ -103,6 +103,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	if err != nil || found.ID != created.ID {
 		t.Fatalf("created API unavailable through MCP read: %+v %v", found, err)
 	}
+	verifyTaskTemplateDrafts(t, s, writeCtx, group, up.ID)
 	forbidden := writable
 	forbidden.GroupID = platform.UUID()
 	forbidden.Path = "/api/operations/forbidden"
@@ -315,5 +316,49 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		if afterRollback != beforeRollback || state != "planned" {
 			t.Fatalf("rejected rollback mutatedactive/status: %d %s", afterRollback, state)
 		}
+	}
+}
+
+// Verify atomic family creation and permission inheritance through the same
+// service used by HTTP and MCP, against the actual restricted database role.
+func verifyTaskTemplateDrafts(t *testing.T, s *service, ctx context.Context, group, upstream string) {
+	t.Helper()
+	input := taskTemplateInput{Name: "Atomic jobs", Key: "atomic.jobs", GroupID: group, UpstreamID: upstream, PublicBasePath: "/api/atomic-jobs", UpstreamBasePath: "/jobs", IncludeEvents: true, ResultFormat: "raw"}
+	plan, err := s.planTaskTemplate(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := plan.APIs[len(plan.APIs)-1]
+	if _, err = s.persistAPIDraft(ctx, last.Route, "", last.Key, "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.createTaskTemplate(ctx, taskTemplateApply{Input: input, Revision: plan.Revision}); err == nil {
+		t.Fatal("late family collision was accepted")
+	}
+	var count int
+	if err = s.DB.QueryRow(ctx, "SELECT count(*) FROM management.apis WHERE key LIKE 'atomic.jobs.%'").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("partial family persisted: %d %v", count, err)
+	}
+	input.Key = "allowed.jobs"
+	input.PublicBasePath = "/api/allowed-jobs"
+	plan, err = s.planTaskTemplate(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.createTaskTemplate(ctx, taskTemplateApply{Input: input, Revision: plan.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if err = s.requireResource(ctx, "apis:read", "api", row.ID); err != nil {
+			t.Fatal("creator cannot read family", err)
+		}
+		if err = s.requireResource(ctx, "apis:status", "api", row.ID); err == nil {
+			t.Fatal("template escalated absent scope")
+		}
+	}
+	input.GroupID = platform.UUID()
+	if _, err = s.planTaskTemplate(ctx, input); err == nil {
+		t.Fatal("cross-group task template accepted")
 	}
 }

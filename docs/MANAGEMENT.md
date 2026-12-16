@@ -60,7 +60,7 @@ curl --fail-with-body --silent --show-error \
 
 REST 使用 `POST /v1/bundles/plan` 提交 `{"bundle": {...}}`，可选附带 `upstream_bindings`。对有变化的候选先提交断言样例并验证通过，再调用 `POST /v1/change-sets/{id}/review` 绑定预览摘要与测试证据。最后将审核返回的 `revision` 交给 `POST /v1/change-sets/{id}/publish`，请求体为 `{"revision": "...", "note": "..."}`。MCP 对应 `plan_bundle_import`、`test_change_set_candidate`、`review_change_set` 和 `publish_change_set`。预览、测试、审核、发布分别需要 `bundles:import`、`apis:simulate`、`releases:review`、`releases:publish`，并逐项验证目标资源权限。
 
-可移植文件使用 `api_version`、`kind`、`name`、`groups`、`schemas` 和 `apis`。api_version 固定为 sonaops.io/v3，schemas 必填（无依赖时为空数组），每项包含稳定 key、sha256 修订和定义。结构定义见管理 OpenAPI 的导入请求模型。服务端从导入内容和目标状态计算校验摘要。保存的预览可重复提交。同样内容再次导入时，服务端会报告无变化并返回当前发布版本。
+可移植文件使用 `api_version`、`kind`、`name`、`groups`、`schemas` 和 `apis`。api_version 固定为 sonaops.io/v4，schemas 必填（无依赖时为空数组），每项包含稳定 key、sha256 修订和定义。结构定义见管理 OpenAPI 的导入请求模型。服务端从导入内容和目标状态计算校验摘要。保存的预览可重复提交。同样内容再次导入时，服务端会报告无变化并返回当前发布版本。
 
 本版本使用唯一的 PostgreSQL 空库初始化基线。使用独立的 Compose 项目和数据库部署测试与生产环境。
 
@@ -90,3 +90,14 @@ GET /v1/upstreams/{id}/auth-profiles 需要 upstreams:read，仅返回元数据�
 - POST /v1/upstreams/{id}/auth-profiles/{profileID}/credentials/{credentialID}/revoke：撤销。
 
 秘密写入后不能读取。签名调用身份继续使用专用签名密钥操作，不能把服务凭证当作身份密钥。运行修订绑定配置引用，激活、撤销与停用即时影响执行，业务回滚不恢复旧秘密。
+
+## 异步任务模板
+
+| 操作 | REST | Scope | MCP |
+| --- | --- | --- | --- |
+| 预览确切模板 | POST /v1/task-templates/plan | apis:write | plan_task_template |
+| 原子创建草稿 | POST /v1/task-templates | apis:write | create_task_template |
+
+预览输入包括 name、key、group_id、upstream_id、public_base_path、upstream_base_path、include_events 和 result_format（json/raw）。返回 revision 和全部草稿定义；创建传入原 input 与 revision。MCP 创建返回 items，REST 返回 API 数组。摘要绑定上游修订与编译器，内容变化时需重新预览。
+
+Scope 和对应分组/上游资源权都必须满足。创建继承权限交集，冲突整体回滚，不发布或扩大调用权。随后沿用普通变更集的样例测试、审核及发布。模板协议、错误和持久化责任见 [异步任务](ASYNC_TASKS.md)。

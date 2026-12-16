@@ -9,6 +9,9 @@ import (
 // ValidateRouteUpstream checks the contract against the exact pinned backend.
 // Credential material remains outside the authored request and expression data.
 func ValidateRouteUpstream(route Route, upstream Upstream) error {
+	if route.Task != nil && upstream.CallerIdentity.Type != "signed_jwt" {
+		return errors.New("task APIs require signed_jwt caller identity for upstream ownership checks")
+	}
 	var usesIdentity func(Source) bool
 	usesIdentity = func(source Source) bool {
 		if source.Kind == "credential" && source.Ref == "upstream_identity" {

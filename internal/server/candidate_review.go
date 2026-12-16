@@ -35,9 +35,10 @@ type candidateFixture struct {
 }
 
 type sampleResponse struct {
-	Status int             `json:"status"`
-	Code   string          `json:"code"`
-	Data   json.RawMessage `json:"data"`
+	Headers http.Header     `json:"headers,omitempty"`
+	Status  int             `json:"status"`
+	Code    string          `json:"code"`
+	Data    json.RawMessage `json:"data"`
 }
 
 type sampleUpstream struct {
@@ -370,7 +371,11 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 	if err != nil {
 		return actual, err
 	}
-	actual.Response = sampleResponse{Status: result.Status, Code: result.Code, Data: data}
+	headers, err := contract.TaskHeaders(route.Task, result)
+	if err != nil {
+		return actual, err
+	}
+	actual.Response = sampleResponse{Headers: headers, Status: result.Status, Code: result.Code, Data: data}
 	got, _ = configDigest(actual.Response)
 	want, _ = configDigest(in.Expected)
 	if got != want {

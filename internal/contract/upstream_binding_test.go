@@ -22,3 +22,15 @@ func TestBackendAuthenticationOwnsItsHeaderAndIdentityBindings(t *testing.T) {
 		t.Fatal("public request could declare protected authentication field")
 	}
 }
+
+func TestTaskOperationsRequireTrustedCallerIdentity(t *testing.T) {
+	route := Route{Task: &TaskOperation{Family: "jobs", Role: "status"}}
+	backend := Upstream{Authentication: UpstreamAuthentication{Type: "bearer"}, CallerIdentity: CallerIdentity{Type: "none"}}
+	if err := ValidateRouteUpstream(route, backend); err == nil {
+		t.Fatal("shared service authentication cannot identify the task owner")
+	}
+	backend.CallerIdentity.Type = "signed_jwt"
+	if err := ValidateRouteUpstream(route, backend); err != nil {
+		t.Fatal(err)
+	}
+}

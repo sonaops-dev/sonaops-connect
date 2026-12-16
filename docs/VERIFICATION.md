@@ -80,3 +80,17 @@ M7 验收映射见 [交付说明](M7_IMPLEMENTATION.md)。本机日志保存在 
 ## M9 正文传输
 
 [正文传输说明](RAW_BODIES.md) 记录格式、边界和三个专项命令。私网指标专项使用 `SONAOPS_METRICS_ONLY=1 BROWSER=0 ./tests/acceptance.sh`。项目不部署外部监控组件。
+
+## M10 异步任务
+
+[异步任务模板](ASYNC_TASKS.md) 记录持久化责任和协议。专项入口：
+
+```sh
+SONAOPS_TASKS_ONLY=1 BROWSER=0 ./tests/acceptance.sh
+SONAOPS_TASKS_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
+SONAOPS_TASKS_ONLY=1 SONAOPS_TASKS_BROWSER=1 ./tests/acceptance.sh
+```
+
+任务专项覆盖 REST/MCP 权限、原子创建、完整关系、不可绕过的测试审核、持久化及文件结果。Chromium 验证模板预览和创建、门户幂等提交、带入任务 ID 的状态查询和 PDF 下载。受限资源创建的整体回滚与不扩权包含于四项强制 SQL 生命周期场景。
+
+M8–M10 的实现和验收映射见 [阶段交付](M8_M10_IMPLEMENTATION.md)。

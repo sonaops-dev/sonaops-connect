@@ -1,4 +1,25 @@
 export default {
+  'task.edit': 'Edit settings',
+  'task.keyRequired': 'Enter the original durable idempotency key before submitting.',
+  'task.template': 'Async task template',
+  'task.createDrafts': 'Create draft APIs',
+  'task.boundary':
+    'Tasks and results are persisted by the upstream. Every operation must check trusted developer and application ownership. Disconnecting does not cancel a task.',
+  'task.key': 'Task family key',
+  'task.group': 'API group',
+  'task.upstream': 'Published upstream',
+  'task.publicBase': 'Public task base path',
+  'task.upstreamBase': 'Upstream task base path',
+  'task.resultFormat': 'Result format',
+  'task.includeEvents': 'Include SSE progress and completion',
+  'task.reviewDrafts':
+    'Creates drafts only. Adapt input and result fields to the upstream, test every operation, then review and publish the family together.',
+  'task.lifecycle': 'Task lifecycle',
+  'task.semantics':
+    'Submit with a durable Idempotency-Key. On an unknown outcome, query with the same key. Poll queued/running tasks using Retry-After; succeeded, failed and cancelled are terminal. Cancellation requires an explicit DELETE request.',
+  'task.operation': 'Operation',
+  'task.related': 'Authorized task operations',
+
   'raw.format': 'Body format',
   'raw.contract': 'JSON contract',
   'raw.none': 'No body',

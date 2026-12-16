@@ -72,10 +72,11 @@ type testPreview struct {
 }
 
 type testResult struct {
-	Status  int    `json:"status"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Data    any    `json:"data"`
+	Headers http.Header `json:"headers,omitempty"`
+	Status  int         `json:"status"`
+	Code    string      `json:"code"`
+	Message string      `json:"message"`
+	Data    any         `json:"data"`
 }
 
 type testProblem struct {
@@ -217,7 +218,7 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	diagnostic := &upstreamDiagnostic{}
-	result.setResponse(item.sendWithDiagnostics(r.Context(), mapped, result.RequestID, credential, diagnostic))
+	result.setTaskResponse(item.spec.Task, item.sendWithDiagnostics(r.Context(), mapped, result.RequestID, credential, diagnostic))
 	if diagnostic.Status != 0 {
 		result.Diagnostic = diagnostic
 	}
@@ -347,7 +348,7 @@ func (response *apiTestResult) simulate(item *route, input contract.RequestValue
 	if public.Code == "OK" && item.plan.ValidatePublicData(public.Data) != nil {
 		public = invalidUpstreamResponse()
 	}
-	response.setResponse(public)
+	response.setTaskResponse(item.spec.Task, public)
 }
 
 func (response *apiTestResult) setProblem(err *inputError) {
@@ -635,4 +636,13 @@ func (s *Service) captureTransferTest(w http.ResponseWriter, r *http.Request, re
 		}
 	}
 	writeTestResult(w, *result)
+}
+
+func (response *apiTestResult) setTaskResponse(task *contract.TaskOperation, result contract.Result) {
+	headers, err := contract.TaskHeaders(task, result)
+	if err != nil {
+		result = invalidUpstreamResponse()
+	}
+	response.setResponse(result)
+	response.Response.Headers = headers
 }

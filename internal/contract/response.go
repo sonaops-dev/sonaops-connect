@@ -11,6 +11,7 @@ import (
 )
 
 type Plan struct {
+	task        *TaskOperation
 	rawResponse *RawBodySpec
 	transfer    *TransferPolicy
 	request     requestPlan
@@ -43,13 +44,13 @@ func Compile(route Route) (*Plan, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &Plan{request: request, events: events, response: handshake, transfer: route.TransferPolicy}, nil
+		return &Plan{task: route.Task, request: request, events: events, response: handshake, transfer: route.TransferPolicy}, nil
 	}
 	response, err := compileResponse(route.PublicResponse, route.Outcome)
 	if err != nil {
 		return nil, err
 	}
-	return &Plan{request: request, response: response, rawResponse: route.PublicResponse.Raw, transfer: route.TransferPolicy}, nil
+	return &Plan{task: route.Task, request: request, response: response, rawResponse: route.PublicResponse.Raw, transfer: route.TransferPolicy}, nil
 }
 
 type conversionPlan struct {
@@ -475,6 +476,9 @@ func (plan *Plan) RespondWithBudget(status int, body any, hasBody bool, evaluati
 			return failure
 		}
 		output.Data = value
+	}
+	if _, err := TaskHeaders(plan.task, output); err != nil {
+		return failure
 	}
 	return output
 }

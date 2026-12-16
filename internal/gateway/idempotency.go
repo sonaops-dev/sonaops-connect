@@ -57,6 +57,16 @@ func uncertainWrite(item *route) bool {
 	return item.spec.Method != "GET" || item.spec.UpstreamMethod != "GET"
 }
 
+func outcomeUnknown(item *route) contract.Result {
+	message := "Upstream write result is unknown; query the operation state before retrying"
+	if task := item.spec.Task; task != nil && task.Role == "cancel" {
+		message = "Task cancellation result is unknown; query the same task status before repeating cancellation"
+	} else if policy := item.spec.CallPolicy; policy != nil && policy.Idempotency != nil {
+		message = "Upstream write result is unknown; query with the same idempotency key before retrying"
+	}
+	return result(504, "OUTCOME_UNKNOWN", message)
+}
+
 // retryCall shares the operation deadline. Every retry reuses the exact buffered
 // payload, idempotency key, digest and verified identity, before any public output.
 type cancellingBody struct {

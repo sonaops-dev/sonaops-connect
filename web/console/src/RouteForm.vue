@@ -244,6 +244,23 @@ function setSuccessStatuses(event: Event) {
     class="panel padded editor-section"
   >
     <h2>{{ t('routeForm.endpoint') }}</h2>
+    <fieldset v-if="route.task">
+      <legend>{{ t('task.lifecycle') }}</legend>
+      <p>{{ t('task.boundary') }}</p>
+      <label
+        >{{ t('task.key')
+        }}<input
+          v-model="route.task.family"
+          :aria-label="t('task.key')"
+      /></label>
+      <label
+        >{{ t('task.publicBase')
+        }}<input
+          v-model="route.task.base_path"
+          :aria-label="t('task.publicBase')"
+      /></label>
+      <p>{{ t('task.operation') }}: {{ route.task.role }}</p>
+    </fieldset>
     <div class="form-grid">
       <label
         >{{ t('routeForm.apiName')

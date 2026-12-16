@@ -1,0 +1,201 @@
+package contract
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strconv"
+	"strings"
+)
+
+// TaskOperation declares a local HTTP task family, not a gateway-owned job.
+type TaskOperation struct {
+	Family            string `json:"family"`
+	Role              string `json:"role"`
+	BasePath          string `json:"base_path"`
+	RetryAfterSeconds int    `json:"retry_after_seconds"`
+}
+
+type PublicTaskOperation struct {
+	Family            string `json:"family"`
+	Role              string `json:"role"`
+	RetryAfterSeconds int    `json:"retry_after_seconds"`
+}
+
+var TaskStates = []string{"queued", "running", "succeeded", "failed", "cancelled"}
+
+func TaskPath(base, role string) (string, string) {
+	switch role {
+	case "submit":
+		return http.MethodPost, base
+	case "status":
+		return http.MethodGet, base + "/{id}"
+	case "lookup":
+		return http.MethodGet, base + "/requests/{key}/task"
+	case "cancel":
+		return http.MethodDelete, base + "/{id}"
+	case "result":
+		return http.MethodGet, base + "/{id}/result"
+	case "events":
+		return http.MethodGet, base + "/{id}/events"
+	default:
+		return "", ""
+	}
+}
+
+func validateTask(r Route) error {
+	t := r.Task
+	if t == nil {
+		return nil
+	}
+	if !ResourceKey(t.Family) || t.RetryAfterSeconds < 1 || t.RetryAfterSeconds > 300 {
+		return errors.New("invalid task family or polling interval")
+	}
+	parts, err := pattern(t.BasePath)
+	if err != nil || len(parts) < 2 || parts[0] != "api" || strings.ContainsAny(t.BasePath, "{}") {
+		return errors.New("task base must be a literal public API path")
+	}
+	method, path := TaskPath(t.BasePath, t.Role)
+	if method == "" || r.Method != method || r.Path != path {
+		return errors.New("task operation does not match its declared family path")
+	}
+	if t.Role != "submit" && r.PublicRequest.Format != "none" {
+		return errors.New("task reads and cancellation must not contain a body")
+	}
+	if t.Role == "events" {
+		if r.StreamPolicy == nil || r.StreamPolicy.Kind != "finite" || r.StreamPolicy.CompletionEvent != "done" {
+			return errors.New("task events require a finite stream with done completion")
+		}
+		for _, name := range []string{"progress", "done"} {
+			event, ok := r.PublicResponse.Events[name]
+			if !ok {
+				return errors.New("task stream requires progress and done events")
+			}
+			if err := validateTaskSchema(&event.Schema); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if t.Role == "submit" && (r.CallPolicy == nil ||
+		r.CallPolicy.PublicSemantics != "idempotent" ||
+		r.CallPolicy.UpstreamSemantics != "idempotent" ||
+		r.CallPolicy.Idempotency == nil ||
+		r.CallPolicy.Idempotency.ResultPath != t.BasePath+"/requests/{key}/task" ||
+		r.PublicResponse.Status != 202 || r.PublicRequest.Format != "json") {
+		return errors.New("task submission requires JSON, durable idempotency, local recovery and status 202")
+	}
+	if t.Role == "cancel" && (r.CallPolicy == nil || r.CallPolicy.PublicSemantics != "idempotent" || r.CallPolicy.UpstreamSemantics != "idempotent") {
+		return errors.New("task cancellation requires idempotent semantics on both sides")
+	}
+	if t.Role == "result" {
+		return nil
+	}
+	if r.PublicResponse.Format != "json" {
+		return errors.New("task operation requires a JSON task representation")
+	}
+	return validateTaskSchema(r.PublicResponse.Schema)
+}
+
+func validateTaskSchema(schema *Schema) error {
+	if schema == nil || schema.Type != "object" {
+		return errors.New("task operation requires a JSON task representation")
+	}
+	for _, name := range []string{"task_id", "state"} {
+		field, ok := schema.Properties[name]
+		required := false
+		for _, n := range schema.Required {
+			required = required || n == name
+		}
+		if !ok || !required || field.Type != "string" || field.Nullable {
+			return errors.New("task_id and state must be required non-null strings")
+		}
+		if name == "state" {
+			if len(field.Enum) != len(TaskStates) {
+				return errors.New("task state must declare the five standard states")
+			}
+			for i, state := range TaskStates {
+				if string(field.Enum[i]) != strconv.Quote(state) {
+					return errors.New("task state enum must use standard lifecycle order")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// ValidateTaskFamilies runs against the complete desired release, including
+// unchanged routes. It prevents publishing dangling or ambiguous relationships.
+func ValidateTaskFamilies(routes []Route) error {
+	families := map[string]map[string]Route{}
+	for _, r := range routes {
+		if r.Task == nil {
+			continue
+		}
+		resolved, err := ResolveRouteSchemas(r, r.SchemaCatalog)
+		if err != nil {
+			return err
+		}
+		r = resolved
+		if err := validateTask(r); err != nil {
+			return err
+		}
+		t := r.Task
+		if families[t.Family] == nil {
+			families[t.Family] = map[string]Route{}
+		}
+		members := families[t.Family]
+		if _, exists := members[t.Role]; exists {
+			return errors.New("duplicate task family role")
+		}
+		for _, peer := range members {
+			a, b := *peer.Task, *t
+			a.Role = ""
+			b.Role = ""
+			if !reflect.DeepEqual(a, b) || peer.UpstreamID != r.UpstreamID {
+				return errors.New("task family settings and upstream must agree")
+			}
+		}
+		members[t.Role] = r
+	}
+	for key, members := range families {
+		for _, role := range []string{"submit", "status", "lookup", "cancel", "result"} {
+			if _, ok := members[role]; !ok {
+				return fmt.Errorf("task family %s is missing %s", key, role)
+			}
+		}
+	}
+	return nil
+}
+
+// TaskHeaders derives links exclusively from validated local paths and IDs.
+func TaskHeaders(t *TaskOperation, result Result) (http.Header, error) {
+	headers := http.Header{}
+	if t == nil || result.Code != "OK" || t.Role == "result" || t.Role == "events" {
+		return headers, nil
+	}
+	data, ok := result.Data.(map[string]any)
+	if !ok {
+		return nil, errors.New("invalid task representation")
+	}
+	id, ok := data["task_id"].(string)
+	if !ok || !Segment(id) {
+		return nil, errors.New("invalid task identifier")
+	}
+	state, ok := data["state"].(string)
+	valid := false
+	for _, allowed := range TaskStates {
+		valid = valid || state == allowed
+	}
+	if !ok || !valid {
+		return nil, errors.New("invalid task state")
+	}
+	headers.Set("Location", t.BasePath+"/"+url.PathEscape(id))
+	headers.Set("Cache-Control", "no-store")
+	if state == "queued" || state == "running" {
+		headers.Set("Retry-After", strconv.Itoa(t.RetryAfterSeconds))
+	}
+	return headers, nil
+}

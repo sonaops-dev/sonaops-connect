@@ -106,6 +106,8 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /apis/{id}/test/stream": {"200", managementSchema[draftTestForm](), nil},
 		"POST /apis/{id}/test":        {"200", managementSchema[draftTestForm](), managementSchema[draftTestResult]()},
 		"PATCH /apis/{id}":            {"204", enabled, nil},
+		"POST /task-templates/plan":   {"200", managementSchema[taskTemplateInput](), managementSchema[taskTemplatePlan]()},
+		"POST /task-templates":        {"201", managementSchema[taskTemplateApply](), managementSchema[[]api]()},
 		"POST /import":                {"200", managementSchema[importInput](), managementSchema[analyzeResponse]()},
 		"POST /publish/plan": {"201", managementSchema[struct {
 			APIIDs []string `json:"api_ids"`

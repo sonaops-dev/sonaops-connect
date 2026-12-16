@@ -180,6 +180,28 @@ const errorColumns = computed(() => [
           v-if="selectedApi"
           class="catalog-document"
         >
+          <section v-if="selectedApi.task">
+            <h3>{{ t('task.lifecycle') }}</h3>
+            <p>{{ t('task.boundary') }}</p>
+            <p>{{ t('task.semantics') }}</p>
+            <p>
+              {{ t('task.operation') }}: <code>{{ selectedApi.task.role }}</code>
+            </p>
+            <h4>{{ t('task.related') }}</h4>
+            <ul>
+              <li
+                v-for="peer in apis.filter((a) => a.task?.family === selectedApi.task?.family)"
+                :key="peer.id"
+              >
+                <button
+                  type="button"
+                  @click="selectedID = peer.id || ''"
+                >
+                  {{ peer.method }} {{ peer.path }}
+                </button>
+              </li>
+            </ul>
+          </section>
           <div class="document-heading">
             <div>
               <h2>{{ selectedApi.name }}</h2>

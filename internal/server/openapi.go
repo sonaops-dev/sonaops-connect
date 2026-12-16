@@ -48,7 +48,24 @@ func publicDocument(routes []contract.PublicAPI, issuer string) jsonObject {
 			documentPath[shape] = path
 			paths[path] = jsonObject{}
 		}
-		paths[path][strings.ToLower(route.Method)] = publicOperation(route, path)
+		operation := publicOperation(route, path)
+		if route.Task != nil {
+			links := map[string]string{}
+			for _, peer := range routes {
+				if peer.Task != nil && peer.Task.Family == route.Task.Family {
+					links[peer.Task.Role] = peer.Path
+				}
+			}
+			operation["x-sonaops-task"] = jsonObject{
+				"family":              route.Task.Family,
+				"role":                route.Task.Role,
+				"retry_after_seconds": route.Task.RetryAfterSeconds,
+				"operations":          links,
+				"states":              contract.TaskStates,
+				"ownership":           "upstream validates trusted developer and application identity",
+			}
+		}
+		paths[path][strings.ToLower(route.Method)] = operation
 	}
 	return jsonObject{
 		"openapi": "3.2.0", "info": jsonObject{"title": "Sonaops Connect", "version": "1.0.0"},
@@ -67,7 +84,16 @@ func publicOperation(route contract.PublicAPI, path string) jsonObject {
 	if route.Group != "" {
 		out["tags"] = []string{route.Group}
 	}
-	if parameters := documentParameters(route.PublicRequest, route.Path, path); len(parameters) > 0 {
+	parameters := documentParameters(route.PublicRequest, route.Path, path)
+	if route.CallPolicy != nil && route.CallPolicy.Idempotency != nil {
+		parameters = append(parameters, jsonObject{
+			"name": "Idempotency-Key", "in": "header", "required": true,
+			"description": "Original durable key; after an unknown outcome query the declared recovery operation before retrying.",
+			"schema":      jsonObject{"type": "string", "minLength": 8, "maxLength": 128},
+		})
+		out["x-sonaops-idempotency"] = route.CallPolicy.Idempotency
+	}
+	if len(parameters) > 0 {
 		out["parameters"] = parameters
 	}
 	if body := route.PublicRequest.Body; body != nil {
@@ -124,6 +150,19 @@ func documentResponses(route contract.PublicAPI) jsonObject {
 	responses := jsonObject{
 		strconv.Itoa(successStatus): documentResponse("Successful response", successData, []string{"OK"}),
 		"default":                   documentResponse("Error response", jsonObject{"type": "null"}, nil),
+	}
+	if route.Task != nil && route.Task.Role != "events" && route.Task.Role != "result" {
+		success := responses[strconv.Itoa(successStatus)].(jsonObject)
+		headers := success["headers"].(jsonObject)
+		headers["Location"] = jsonObject{
+			"description": "Local public task status URL",
+			"schema":      jsonObject{"type": "string", "format": "uri-reference"},
+		}
+		headers["Retry-After"] = jsonObject{
+			"description": "Polling delay in seconds, present only while queued or running",
+			"schema":      jsonObject{"type": "integer", "minimum": 1, "maximum": 300},
+		}
+		headers["Cache-Control"] = jsonObject{"schema": jsonObject{"type": "string", "const": "no-store"}}
 	}
 	if route.PublicResponse.Raw != nil {
 		responses[strconv.Itoa(successStatus)] = jsonObject{"description": "Opaque streamed body; upstream defines its public data boundary", "content": rawContent(route.PublicResponse.Raw), "headers": jsonObject{

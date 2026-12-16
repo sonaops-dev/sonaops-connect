@@ -216,19 +216,20 @@ type PublicStreamPolicy struct {
 }
 
 type PublicAPI struct {
-	TransferPolicy *TransferPolicy     `json:"transfer_policy,omitempty"`
-	CallPolicy     *PublicCallPolicy   `json:"call_policy,omitempty"`
-	StreamPolicy   *PublicStreamPolicy `json:"stream_policy,omitempty"`
-	ID             string              `json:"id"`
-	Name           string              `json:"name"`
-	Description    string              `json:"description,omitempty"`
-	GroupID        string              `json:"group_id"`
-	Group          string              `json:"group,omitempty"`
-	Method         string              `json:"method"`
-	Path           string              `json:"path"`
-	PublicRequest  RequestSpec         `json:"public_request"`
-	PublicResponse PublicResponse      `json:"public_response"`
-	ErrorResponses []PublicError       `json:"error_responses"`
+	Task           *PublicTaskOperation `json:"task,omitempty"`
+	TransferPolicy *TransferPolicy      `json:"transfer_policy,omitempty"`
+	CallPolicy     *PublicCallPolicy    `json:"call_policy,omitempty"`
+	StreamPolicy   *PublicStreamPolicy  `json:"stream_policy,omitempty"`
+	ID             string               `json:"id"`
+	Name           string               `json:"name"`
+	Description    string               `json:"description,omitempty"`
+	GroupID        string               `json:"group_id"`
+	Group          string               `json:"group,omitempty"`
+	Method         string               `json:"method"`
+	Path           string               `json:"path"`
+	PublicRequest  RequestSpec          `json:"public_request"`
+	PublicResponse PublicResponse       `json:"public_response"`
+	ErrorResponses []PublicError        `json:"error_responses"`
 }
 
 func (r Route) PublicAPI() (PublicAPI, error) {
@@ -243,6 +244,9 @@ func (r Route) PublicAPI() (PublicAPI, error) {
 		TransferPolicy: r.TransferPolicy,
 		PublicResponse: PublicResponse{Raw: r.PublicResponse.Raw, Mode: r.PublicResponse.Mode, Format: r.PublicResponse.Format, Status: r.PublicResponse.Status, Schema: r.PublicResponse.Schema, Events: publicEvents(r.PublicResponse.Events)},
 		ErrorResponses: []PublicError{},
+	}
+	if r.Task != nil {
+		api.Task = &PublicTaskOperation{Family: r.Task.Family, Role: r.Task.Role, RetryAfterSeconds: r.Task.RetryAfterSeconds}
 	}
 	if r.CallPolicy != nil {
 		api.CallPolicy = &PublicCallPolicy{Semantics: r.CallPolicy.PublicSemantics, Idempotency: r.CallPolicy.Idempotency}

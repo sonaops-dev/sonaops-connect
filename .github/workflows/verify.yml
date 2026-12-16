@@ -39,6 +39,7 @@ jobs:
           ./scripts/compose.sh -p sonaops-compose-model remove-networks
       - run: SONAOPS_METRICS_ONLY=1 BROWSER=0 ./tests/acceptance.sh
       - run: SONAOPS_RAW_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
+      - run: SONAOPS_TASKS_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
       - run: ./tests/minimal-deploy.sh
       - run: ./tests/acceptance.sh
       - run: ./tests/tls-smoke.sh
@@ -58,3 +59,4 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - run: BROWSER=1 ./tests/acceptance.sh
       - run: SONAOPS_RAW_ONLY=1 SONAOPS_RAW_BROWSER=1 ./tests/acceptance.sh
+      - run: SONAOPS_TASKS_ONLY=1 SONAOPS_TASKS_BROWSER=1 ./tests/acceptance.sh

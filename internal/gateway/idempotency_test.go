@@ -100,3 +100,24 @@ func TestWriteOutcomeDistinguishesDialFailureFromLostResponse(t *testing.T) {
 		}
 	}
 }
+
+func TestLostCancellationRequiresStatusLookupWithoutAutomaticReplay(t *testing.T) {
+	target := streamFixture(t, "finite", func(http.ResponseWriter, *http.Request) {})
+	target.spec.Method = "DELETE"
+	target.spec.UpstreamMethod = "DELETE"
+	target.spec.Task = &contract.TaskOperation{Family: "jobs", Role: "cancel", BasePath: "/api/jobs", RetryAfterSeconds: 2}
+	target.spec.CallPolicy = &contract.CallPolicy{PublicSemantics: "idempotent", UpstreamSemantics: "idempotent"}
+	calls := 0
+	target.upstream.http.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
+		calls++
+		trace := httptrace.ContextClientTrace(request.Context())
+		trace.WroteHeaders()
+		trace.WroteRequest(httptrace.WroteRequestInfo{})
+		return nil, errors.New("lost cancellation response")
+	})
+	output := target.send(context.Background(), contract.BuiltRequest{}, "request", "identity")
+	if output.Status != 504 || output.Code != "OUTCOME_UNKNOWN" || calls != 1 ||
+		!strings.Contains(output.Message, "same task status") || strings.Contains(output.Message, "idempotency key") {
+		t.Fatalf("unsafe cancellation recovery: calls=%d result=%+v", calls, output)
+	}
+}

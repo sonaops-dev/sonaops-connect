@@ -16,7 +16,7 @@ import {
   Tag,
   Textarea,
 } from '@arco-design/web-vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { readEvents } from '../../shared/src/sse'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import { message } from '../../shared/src/api'
@@ -39,6 +39,18 @@ function clearDownload() {
   download.value = undefined
 }
 const token = ref('')
+const idempotencyKey = ref('')
+const taskID = ref('')
+const taskState = ref('')
+const taskFamily = ref('')
+async function chooseTaskOperation(peer: PublicAPI) {
+  const id = taskID.value
+  const key = idempotencyKey.value
+  apiID.value = peer.id || ''
+  await nextTick()
+  parameters.value = peer.task?.role === 'lookup' ? { key } : { id }
+}
+
 const busy = ref(false)
 let controller: AbortController | undefined
 const events = ref<{ event: string; data: string; id: string; ms: number }[]>([])
@@ -143,6 +155,10 @@ async function run() {
         : active.public_response.raw?.media_types.join(', ') || 'application/json',
       Authorization: 'Bearer ' + token.value.trim(),
     })
+    if (active.call_policy?.idempotency) {
+      if (!idempotencyKey.value.trim()) throw new Error(t('task.keyRequired'))
+      headers.set('Idempotency-Key', idempotencyKey.value.trim())
+    }
     for (const [name, parameter] of Object.entries(active.public_request.headers ?? {})) {
       if (!/^X-Api-Param-/i.test(name)) continue
       if (parameter.required || sendHeaders.value[name])
@@ -236,6 +252,11 @@ async function run() {
     try {
       const value = JSON.parse(payload)
       requestID ||= value?.request_id || ''
+      if (active.task && value?.code === 'OK' && typeof value.data?.task_id === 'string') {
+        taskID.value = value.data.task_id
+        taskState.value = value.data.state
+        taskFamily.value = active.task.family
+      }
       formatted = JSON.stringify(value, null, 2)
     } catch {
       // A proxy error may be plain text. Keep it readable as text.
@@ -289,6 +310,31 @@ async function run() {
             "
           />
         </FormItem>
+        <Alert v-if="route?.task">{{ t('task.semantics') }}</Alert>
+        <FormItem
+          v-if="route?.call_policy?.idempotency"
+          label="Idempotency-Key"
+          required
+        >
+          <Input
+            v-model="idempotencyKey"
+            :input-attrs="{ 'aria-label': 'Idempotency-Key', maxlength: 128 }"
+          />
+        </FormItem>
+        <section v-if="route?.task && taskID && taskFamily === route.task.family">
+          <p>
+            <code>{{ taskID }}</code> · {{ taskState }}
+          </p>
+          <Button
+            v-for="peer in catalog.filter(
+              (a) => a.task?.family === taskFamily && a.task?.role !== 'submit',
+            )"
+            :key="peer.id"
+            :disabled="busy"
+            @click="chooseTaskOperation(peer)"
+            >{{ peer.task?.role }}</Button
+          >
+        </section>
         <Tabs
           default-active-key="parameters"
           class="request-tabs"
@@ -438,9 +484,7 @@ async function run() {
           </p>
           <template v-if="route?.public_response.mode === 'events'">
             <p>
-              {{
-                busy ? t('stream.connected') : stopped ? t('stream.stopped') : t('stream.ended')
-              }}
+              {{ busy ? t('stream.connected') : stopped ? t('stream.stopped') : t('stream.ended') }}
               · {{ t('stream.firstEvent') }}
               {{ firstEvent === undefined ? '—' : firstEvent + ' ms' }}
             </p>

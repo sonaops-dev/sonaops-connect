@@ -1,6 +1,26 @@
 import type en from './en'
 
 export default {
+  'task.edit': '修改配置',
+  'task.keyRequired': '提交前必须填写原始持久幂等键。',
+  'task.template': '异步任务模板',
+  'task.createDrafts': '创建 API 草稿',
+  'task.boundary':
+    '任务和结果由上游持久化。每个操作都必须校验可信开发者和应用的归属；客户端断线不会取消任务。',
+  'task.key': '任务系列标识',
+  'task.group': 'API 分组',
+  'task.upstream': '已发布上游',
+  'task.publicBase': '公开任务基础路径',
+  'task.upstreamBase': '上游任务基础路径',
+  'task.resultFormat': '结果格式',
+  'task.includeEvents': '包含 SSE 进度与完成事件',
+  'task.reviewDrafts': '仅创建草稿。按上游调整输入和结果字段，为每个操作测试，再成组审核发布。',
+  'task.lifecycle': '任务生命周期',
+  'task.semantics':
+    '提交必须携带持久幂等键 Idempotency-Key。结果未知时使用原键查询。按 Retry-After 轮询 queued/running；succeeded、failed、cancelled 为终态。取消必须显式发出 DELETE 请求。',
+  'task.operation': '操作',
+  'task.related': '已授权的任务接口',
+
   'raw.format': '正文格式',
   'raw.contract': 'JSON 契约',
   'raw.none': '无正文',

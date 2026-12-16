@@ -150,7 +150,20 @@ func (p *Plan) ProjectEventWithBudget(name string, data []byte, evaluation *Eval
 	if err != nil || !present || !withinJSONSize(value) || validateValue(output.projection.schema, value) != nil {
 		return "", nil, false, errors.New("event does not satisfy public contract")
 	}
-	return output.name, value, output.name == p.events.policy.CompletionEvent, nil
+	complete := output.name == p.events.policy.CompletionEvent
+	if p.task != nil {
+		task := *p.task
+		task.Role = "status"
+		if _, err := TaskHeaders(&task, Result{Code: "OK", Data: value}); err != nil {
+			return "", nil, false, err
+		}
+		state := value.(map[string]any)["state"]
+		terminal := state == "succeeded" || state == "failed" || state == "cancelled"
+		if complete != terminal {
+			return "", nil, false, errors.New("task completion event must agree with terminal state")
+		}
+	}
+	return output.name, value, complete, nil
 }
 
 // StreamErrorSchema is fixed by the gateway and never reads upstream data.

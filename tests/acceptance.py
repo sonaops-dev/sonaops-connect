@@ -1513,7 +1513,11 @@ def check_bundle_transfer(phase, bundle_path):
 if __name__ == "__main__":
     phase = os.getenv("SONAOPS_BUNDLE_TRANSFER")
     m7_phase = os.getenv("SONAOPS_M7_BUNDLE_TRANSFER")
-    if os.getenv("SONAOPS_RAW_ONLY") == "1":
+    if os.getenv("SONAOPS_TASKS_ONLY") == "1":
+        from task_acceptance import check_tasks
+
+        check_tasks(sys.modules[__name__])
+    elif os.getenv("SONAOPS_RAW_ONLY") == "1":
         from raw_acceptance import check_raw
 
         check_raw(sys.modules[__name__])

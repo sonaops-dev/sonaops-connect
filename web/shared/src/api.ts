@@ -215,6 +215,11 @@ export interface APIIdentity {
 }
 
 export interface PublicAPI extends APIIdentity {
+  call_policy?: {
+    semantics: string
+    idempotency?: { required: boolean; retention_seconds: number; result_path: string }
+  }
+  task?: { family: string; role: string; retry_after_seconds: number }
   transfer_policy?: TransferPolicy
   stream_policy?: Pick<StreamPolicy, 'kind' | 'completion_event' | 'error_event' | 'resume'>
   public_request: RequestSpec
@@ -259,6 +264,7 @@ export interface TestEvidence {
 }
 
 export interface APIRoute extends APIIdentity {
+  task?: { family: string; role: string; base_path: string; retry_after_seconds: number }
   transfer_policy?: TransferPolicy
   governance?: GovernanceLimits
   call_policy?: CallPolicy

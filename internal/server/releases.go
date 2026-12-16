@@ -190,6 +190,16 @@ func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id,
 		return out, err
 	}
 	defer tx.Rollback(ctx)
+	out, err = s.persistAPIDraftTx(ctx, tx, route, id, key, expectedRevision, generation)
+	if err != nil {
+		return out, err
+	}
+	return out, tx.Commit(ctx)
+}
+
+func (s *service) persistAPIDraftTx(ctx context.Context, tx pgx.Tx, route contract.Route, id, key, expectedRevision string, generation int64) (api, error) {
+	var out api
+	var err error
 	out.Route, out.Key = storageRoute(route), key
 	draft, err := json.Marshal(out.Route)
 	if err != nil {
@@ -264,7 +274,7 @@ VALUES ($1,$2,$3,$4,$5,$6,coalesce(nullif($7,''),'api-' || replace(gen_random_uu
 	if err := audit(ctx, tx, action, out.ID); err != nil {
 		return out, err
 	}
-	return out, tx.Commit(ctx)
+	return out, nil
 }
 
 func (s *service) activeRoutes(ctx context.Context) ([]contract.Route, error) {
@@ -512,6 +522,9 @@ SELECT $1,instance_id,$2,now()+interval '30 seconds' FROM gateway.instances WHER
 }
 
 func validateReleaseRoutes(routes []contract.Route, upstreams []contract.Upstream) error {
+	if err := contract.ValidateTaskFamilies(routes); err != nil {
+		return releaseFault{err.Error()}
+	}
 	if len(routes) > 2000 {
 		return releaseFault{"A release can contain up to 2,000 APIs"}
 	}

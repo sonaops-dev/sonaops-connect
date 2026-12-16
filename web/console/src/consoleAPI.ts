@@ -14,7 +14,7 @@ export interface UpstreamChoice {
   id: string
   name: string
   enabled: boolean
-  published_config?: { revision?: string } | null
+  published_config?: { revision?: string; caller_identity?: { type: string } } | null
 }
 export type BackendAuthType =
   | 'signed_identity'

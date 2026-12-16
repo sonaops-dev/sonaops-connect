@@ -1,0 +1,262 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/sonaops/sonaops-connect/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/platform"
+)
+
+type taskTemplateInput struct {
+	Name             string `json:"name"`
+	Key              string `json:"key"`
+	GroupID          string `json:"group_id"`
+	UpstreamID       string `json:"upstream_id"`
+	PublicBasePath   string `json:"public_base_path"`
+	UpstreamBasePath string `json:"upstream_base_path"`
+	IncludeEvents    bool   `json:"include_events"`
+	ResultFormat     string `json:"result_format"`
+}
+type taskTemplatePlan struct {
+	Input    taskTemplateInput `json:"input"`
+	Revision string            `json:"revision"`
+	APIs     []apiDraftForm    `json:"apis"`
+}
+type taskTemplateApply struct {
+	Input    taskTemplateInput `json:"input"`
+	Revision string            `json:"revision"`
+}
+
+func taskRepresentation() contract.Schema {
+	states := []json.RawMessage{}
+	for _, state := range contract.TaskStates {
+		states = append(states, json.RawMessage(`"`+state+`"`))
+	}
+	return contract.Schema{
+		Type:     "object",
+		Required: []string{"task_id", "state", "progress"},
+		Properties: map[string]contract.Schema{
+			"task_id":  {Type: "string"},
+			"state":    {Type: "string", Enum: states},
+			"progress": {Type: "integer", Minimum: taskNumber("0"), Maximum: taskNumber("100")},
+		},
+	}
+}
+
+func taskProjection(schema contract.Schema) *contract.Projection {
+	p := &contract.Projection{From: "$", Properties: map[string]contract.Projection{}}
+	for name := range schema.Properties {
+		p.Properties[name] = contract.Projection{From: name}
+	}
+	return p
+}
+
+func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
+	if !contract.ResourceKey(in.Key) || len(in.Key) > 65 ||
+		strings.TrimSpace(in.Name) == "" || len(in.Name) > 100 ||
+		!platform.IsUUID(in.GroupID) || !platform.IsUUID(in.UpstreamID) ||
+		(in.ResultFormat != "json" && in.ResultFormat != "raw") {
+		return nil, errors.New("invalid task template settings")
+	}
+	if !strings.HasPrefix(in.UpstreamBasePath, "/") || strings.ContainsAny(in.UpstreamBasePath, "{}?#%") || strings.HasSuffix(in.UpstreamBasePath, "/") {
+		return nil, errors.New("upstream task base must be a literal path without trailing slash")
+	}
+	representation := taskRepresentation()
+	roles := []string{"submit", "status", "lookup", "cancel", "result"}
+	if in.IncludeEvents {
+		roles = append(roles, "events")
+	}
+	out := []apiDraftForm{}
+	for _, role := range roles {
+		method, path := contract.TaskPath(in.PublicBasePath, role)
+		_, upPath := contract.TaskPath(in.UpstreamBasePath, role)
+		r := contract.Route{
+			Name:            in.Name + " · " + role,
+			GroupID:         in.GroupID,
+			UpstreamID:      in.UpstreamID,
+			Method:          method,
+			Path:            path,
+			UpstreamMethod:  method,
+			UpstreamPath:    upPath,
+			Task:            &contract.TaskOperation{Family: in.Key, Role: role, BasePath: in.PublicBasePath, RetryAfterSeconds: 2},
+			Description:     "Durable task owned by the upstream. Validate trusted developer/application ownership for every task, key and event. Disconnecting does not cancel the task.",
+			PublicRequest:   contract.RequestSpec{Format: "none"},
+			UpstreamRequest: contract.RequestSpec{Format: "none"},
+			Bindings:        []contract.Binding{},
+			PublicResponse:  contract.ResponseSpec{Mode: "single", Format: "json", Status: 200, Schema: &representation, Mapping: taskProjection(representation)},
+			Outcome: contract.Outcome{SuccessStatuses: []int{200}, Errors: []contract.ErrorRule{
+				{UpstreamStatus: 403, Status: 403, Code: "TASK_ACCESS_DENIED", Message: "Task access denied"},
+				{UpstreamStatus: 404, Status: 404, Code: "TASK_NOT_FOUND", Message: "Task not found"},
+				{UpstreamStatus: 409, Status: 409, Code: "TASK_CONFLICT", Message: "Task operation conflicts with its current state or idempotency key"},
+			}},
+		}
+		if role == "submit" {
+			body := contract.Schema{Type: "object", Required: []string{"input"}, Properties: map[string]contract.Schema{"input": {Type: "string"}}}
+			r.PublicRequest = contract.RequestSpec{Format: "json", Body: &body, BodyRequired: true}
+			r.UpstreamRequest = r.PublicRequest
+			r.Bindings = append(r.Bindings, contract.Binding{Target: "body.input", Source: contract.Source{Kind: "public", Ref: "body.input"}})
+			r.PublicResponse.Status = 202
+			r.Outcome.SuccessStatuses = []int{202}
+			r.CallPolicy = &contract.CallPolicy{
+				PublicSemantics:   "idempotent",
+				UpstreamSemantics: "idempotent",
+				Idempotency: &contract.IdempotencyPolicy{
+					Required:         true,
+					RetentionSeconds: 86400,
+					ResultPath:       in.PublicBasePath + "/requests/{key}/task",
+				},
+			}
+		} else {
+			name := "id"
+			if role == "lookup" {
+				name = "key"
+			}
+			parameters := map[string]contract.Parameter{name: {Schema: contract.Schema{Type: "string"}, Required: true}}
+			r.PublicRequest.Path = parameters
+			r.UpstreamRequest.Path = parameters
+			r.Bindings = append(r.Bindings, contract.Binding{Target: "path." + name, Source: contract.Source{Kind: "public", Ref: "path." + name}})
+			semantics := "safe"
+			if role == "cancel" {
+				semantics = "idempotent"
+			}
+			r.CallPolicy = &contract.CallPolicy{PublicSemantics: semantics, UpstreamSemantics: semantics}
+		}
+		if role == "result" {
+			if in.ResultFormat == "raw" {
+				r.PublicResponse = contract.ResponseSpec{
+					Mode: "single", Format: "raw", Status: 200,
+					Raw: &contract.RawBodySpec{
+						MediaTypes: []string{"application/pdf"},
+						MaxBytes:   16 << 20,
+						Filename:   "result.pdf",
+					},
+				}
+				r.TransferPolicy = &contract.TransferPolicy{MaxDurationMS: 300000, IdleTimeoutMS: 30000, WriteTimeoutMS: 10000}
+			} else {
+				schema := contract.Schema{Type: "object", Required: []string{"result"}, Properties: map[string]contract.Schema{"result": {Type: "string"}}}
+				r.PublicResponse.Schema = &schema
+				r.PublicResponse.Mapping = taskProjection(schema)
+			}
+		}
+		if role == "events" {
+			event := contract.EventSpec{Schema: representation, Mapping: *taskProjection(representation)}
+			progress, done := event, event
+			progress.From = "progress"
+			done.From = "done"
+			r.PublicResponse = contract.ResponseSpec{Mode: "events", Format: "sse", Status: 200, Events: map[string]contract.EventSpec{"progress": progress, "done": done}}
+			r.StreamPolicy = &contract.StreamPolicy{
+				Kind: "finite", CompletionEvent: "done", ErrorEvent: "error", Resume: "none",
+				FirstEventTimeoutMS: 10000,
+				IdleTimeoutMS:       30000,
+				HeartbeatIntervalMS: 10000,
+				MaxDurationMS:       300000,
+				MaxEventBytes:       65536,
+				MaxEvents:           10000,
+				MaxBytes:            16 << 20,
+			}
+		}
+		if err := contract.Validate(r); err != nil {
+			return nil, err
+		}
+		out = append(out, apiDraftForm{Route: r, Key: in.Key + "." + role})
+	}
+	return out, nil
+}
+
+func (s *service) planTaskTemplate(ctx context.Context, in taskTemplateInput) (taskTemplatePlan, error) {
+	out := taskTemplatePlan{Input: in}
+	for kind, id := range map[string]string{"api_group": in.GroupID, "upstream": in.UpstreamID} {
+		if !platform.IsUUID(id) {
+			return out, bundleInputError("Invalid group or upstream")
+		}
+		if err := s.requireResource(ctx, "apis:write", kind, id); err != nil {
+			return out, err
+		}
+	}
+	apis, err := buildTaskTemplate(in)
+	if err != nil {
+		return out, bundleInputError(err.Error())
+	}
+	var revision string
+	var upstream contract.Upstream
+	if err := s.DB.QueryRow(ctx, `SELECT u.published_revision_id::text,r.definition
+FROM management.upstreams u JOIN management.upstream_revisions r ON r.id=u.published_revision_id
+WHERE u.id=$1 AND u.enabled`, in.UpstreamID).Scan(&revision, &upstream); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return out, bundleInputError("Select a published, enabled upstream")
+		}
+		return out, err
+	}
+	for i := range apis {
+		if err := contract.ValidateRouteUpstream(apis[i].Route, upstream); err != nil {
+			return out, bundleInputError(err.Error())
+		}
+		apis[i].UpstreamRevision = revision
+	}
+	out.APIs = apis
+	out.Revision, err = configDigest(struct {
+		APIs     []apiDraftForm
+		Compiler string
+	}{apis, contract.CompilerDigest()})
+	return out, err
+}
+
+func (s *service) createTaskTemplate(ctx context.Context, in taskTemplateApply) ([]api, error) {
+	plan, err := s.planTaskTemplate(ctx, in.Input)
+	if err != nil {
+		return nil, err
+	}
+	if in.Revision != plan.Revision {
+		return nil, releaseFault{"Task template changed; preview it again"}
+	}
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	// Pin the upstream revision until the entire draft family has been created.
+	var revision string
+	if err = tx.QueryRow(ctx, "SELECT published_revision_id::text FROM management.upstreams WHERE id=$1 AND enabled FOR SHARE", in.Input.UpstreamID).Scan(&revision); err != nil {
+		return nil, err
+	}
+	if revision != plan.APIs[0].UpstreamRevision {
+		return nil, releaseFault{"Upstream revision changed; preview it again"}
+	}
+	out := []api{}
+	for _, draft := range plan.APIs {
+		item, e := s.persistAPIDraftTx(ctx, tx, draft.Route, "", draft.Key, "", 0)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, item)
+	}
+	return out, tx.Commit(ctx)
+}
+
+func (s *service) taskTemplatePreview(w http.ResponseWriter, r *http.Request) {
+	var in taskTemplateInput
+	if !decode(w, r, &in) {
+		return
+	}
+	out, err := s.planTaskTemplate(r.Context(), in)
+	s.writeBundleResult(w, r, out, 200, err)
+}
+
+func (s *service) taskTemplateCreate(w http.ResponseWriter, r *http.Request) {
+	var in taskTemplateApply
+	if !decode(w, r, &in) {
+		return
+	}
+	out, err := s.createTaskTemplate(r.Context(), in)
+	s.writeBundleResult(w, r, out, 201, err)
+}
+
+func taskNumber(value string) *json.Number {
+	n := json.Number(value)
+	return &n
+}

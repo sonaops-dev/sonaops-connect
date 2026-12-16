@@ -423,6 +423,13 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	output := route.send(r.Context(), mapped, record.requestID, token)
+	headers, err := contract.TaskHeaders(route.spec.Task, output)
+	if err != nil {
+		output = invalidUpstreamResponse()
+	}
+	for name, values := range headers {
+		w.Header()[name] = values
+	}
 	record.respond(w, output.Status, output.Code, output.Message, output.Data, nil)
 
 }

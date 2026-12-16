@@ -260,7 +260,7 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 			return result(503, "UPSTREAM_UNAVAILABLE", "Upstream request was not sent")
 		}
 		if uncertainWrite(item) {
-			return result(504, "OUTCOME_UNKNOWN", "Upstream write result is unknown; query with the same idempotency key before retrying")
+			return outcomeUnknown(item)
 		}
 		return upstreamFailure(ctx.Err(), err)
 	}
@@ -287,7 +287,7 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 		if err != nil {
 			failure = parent.Err() == nil
 			if uncertainWrite(item) {
-				return result(504, "OUTCOME_UNKNOWN", "Upstream write result is unknown; query with the same idempotency key before retrying")
+				return outcomeUnknown(item)
 			}
 			return upstreamFailure(ctx.Err(), err)
 		}

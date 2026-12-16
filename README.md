@@ -1,11 +1,14 @@
 # Sonaops Connect
 
-面向第三方开发者的非商业 API 网关，支持 HTTP/JSON 和 SSE。运营员注册受信上游、配置 API 和发布版本。管理员开通开发者账号并直接分配 API。开发者在授权范围内配置应用、轮换应用凭证并使用在线调试台。三个 Go 服务和两个 Vue 3 + TypeScript + Vite + Arco Design Vue 应用分别构建，通过 Docker Compose 部署。应用 Edge 使用回环 HTTP 端口，正式 HTTPS 由宿主机代理管理。
+面向第三方开发者的非商业 API 网关，支持 HTTP/JSON、SSE、受控表单/文件正文与上游持久异步任务模板。运营员注册受信上游、配置 API 和发布版本。管理员开通开发者账号并直接分配 API。开发者在授权范围内配置应用、轮换应用凭证并使用在线调试台。三个 Go 服务和两个 Vue 3 + TypeScript + Vite + Arco Design Vue 应用分别构建，通过 Docker Compose 部署。应用 Edge 使用回环 HTTP 端口，正式 HTTPS 由宿主机代理管理。
 
 - [架构与公开协议](docs/ARCHITECTURE.md)
 - [管理 API、MCP 与跨环境发布](docs/MANAGEMENT.md)
 - [Docker Compose 部署与运维](docs/DEPLOYMENT.md)
 - [测试与验收](docs/VERIFICATION.md)
+- [私网运行指标 API](docs/METRICS.md)
+- [表单与文件传输](docs/RAW_BODIES.md)
+- [异步任务模板](docs/ASYNC_TASKS.md)
 
 ## 从接入到开放
 

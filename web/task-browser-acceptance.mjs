@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { chromium } from 'playwright'
+const settings = Object.fromEntries(
+  (await readFile(process.argv[2], 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line) => line.split('=')),
+)
+const artifact = JSON.parse(await readFile(process.argv[3], 'utf8'))
+const browser = await chromium.launch({ channel: 'chromium' })
+const admin = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 1000 } })
+const portal = await browser.newPage({
+  locale: 'en-US',
+  acceptDownloads: true,
+  viewport: { width: 1440, height: 1000 },
+})
+const errors = []
+for (const page of [admin, portal]) {
+  page.setDefaultTimeout(15000)
+  page.on('pageerror', (err) => errors.push(err.message))
+}
+async function login(page, origin, email, password) {
+  await page.goto(origin)
+  await page.getByLabel('Email', { exact: true }).fill(email)
+  await page.getByLabel('Password', { exact: true }).fill(password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.waitForURL((url) => url.origin === origin && !url.pathname.startsWith('/auth/'))
+}
+try {
+  await login(admin, settings.CONSOLE_ORIGIN, artifact.admin_email, artifact.admin_password)
+  await admin.goto(settings.CONSOLE_ORIGIN + '/#apis')
+  await admin.getByRole('button', { name: 'Async task template', exact: true }).click()
+  const modal = admin.getByRole('dialog', { name: 'Async task template', exact: true })
+  const suffix = randomBytes(4).toString('hex')
+  await modal.getByLabel('Name', { exact: true }).fill('Browser tasks ' + suffix)
+  await modal.getByLabel('Task family key', { exact: true }).fill('browser.tasks.' + suffix)
+  await modal.getByLabel('API group', { exact: true }).selectOption(artifact.group_id)
+  await modal.getByLabel('Published upstream', { exact: true }).selectOption(artifact.upstream_id)
+  await modal
+    .getByLabel('Public task base path', { exact: true })
+    .fill('/api/browser-jobs-' + suffix)
+  await modal.getByRole('button', { name: 'Preview changes', exact: true }).click()
+  await modal.getByText('POST /api/browser-jobs-' + suffix, { exact: true }).waitFor()
+  const created = admin.waitForResponse(
+    (r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/task-templates'),
+  )
+  await modal.getByRole('button', { name: 'Create draft APIs', exact: true }).click()
+  const rows = await (await created).json()
+  assert.equal(rows.length, 6)
+  assert.equal(new Set(rows.map((r) => r.task.role)).size, 6)
+  await modal.waitFor({ state: 'hidden' })
+  await login(portal, settings.PORTAL_ORIGIN, artifact.developer_email, artifact.developer_password)
+  const credential = await portal.evaluate(
+    async (apiIDs) => {
+      const send = async (path, body) => {
+        const r = await fetch(path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        if (!r.ok) throw new Error('Fixture setup ' + r.status)
+        return r.json()
+      }
+      const app = await send('/manage/portal/applications', {
+        name: 'Task browser ' + Date.now(),
+        description: '',
+        ip_allowlist: [],
+        api_ids: apiIDs,
+      })
+      return send('/auth/apps/' + app.id + '/credentials', {})
+    },
+    Object.values(artifact.routes).map((r) => r.id),
+  )
+  const tokenResponse = await fetch(settings.AUTH_ISSUER + '/oauth/token', {
+    method: 'POST',
+    headers: {
+      Authorization:
+        'Basic ' + Buffer.from(credential.app_key + ':' + credential.app_secret).toString('base64'),
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams({ grant_type: 'client_credentials' }),
+  })
+  assert.ok(tokenResponse.ok)
+  const token = (await tokenResponse.json()).access_token
+  await portal.goto(settings.PORTAL_ORIGIN + '/#catalog')
+  await portal.getByText('Task lifecycle', { exact: true }).waitFor()
+  await portal.goto(settings.PORTAL_ORIGIN + '/#debug')
+  await portal.locator('.arco-select[aria-label="API"]').click()
+  await portal
+    .locator('.arco-select-option:visible')
+    .filter({ hasText: 'POST ' + artifact.routes.submit.path })
+    .click()
+  await portal.getByLabel('Idempotency-Key', { exact: true }).fill('browser-task-' + suffix)
+  await portal.getByText('Authentication', { exact: true }).click()
+  await portal.getByLabel('Bearer token', { exact: true }).fill(token)
+  await portal.getByText('Body', { exact: true }).click()
+  await portal.getByLabel('JSON body', { exact: true }).fill('{"input":"normal"}')
+  const submitted = portal.waitForResponse(
+    (r) =>
+      r.request().method() === 'POST' && new URL(r.url()).pathname === artifact.routes.submit.path,
+  )
+  await portal.getByRole('button', { name: 'Send request', exact: true }).click()
+  const response = await submitted
+  assert.equal(response.status(), 202)
+  const task = (await response.json()).data
+  assert.equal(response.headers()['location'], artifact.routes.submit.path + '/' + task.task_id)
+  await portal.getByRole('button', { name: 'status', exact: true }).click()
+  await portal.getByText('Parameters', { exact: true }).click()
+  assert.equal(
+    await portal.getByLabel('Path parameter id', { exact: true }).inputValue(),
+    task.task_id,
+  )
+  await new Promise((resolve) => setTimeout(resolve, 1700))
+  const status = portal.waitForResponse(
+    (r) => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith('/' + task.task_id),
+  )
+  await portal.getByRole('button', { name: 'Send request', exact: true }).click()
+  assert.equal((await (await status).json()).data.state, 'succeeded')
+  await portal.getByRole('button', { name: 'result', exact: true }).click()
+  await portal.getByRole('button', { name: 'Send request', exact: true }).click()
+  const link = portal.getByRole('link', { name: /Download received file/ })
+  await link.waitFor()
+  const downloading = portal.waitForEvent('download')
+  await link.click()
+  const downloaded = await downloading
+  assert.deepEqual(
+    await readFile(await downloaded.path()),
+    Buffer.from('%PDF-1.7\nsonaops-file\x00\xff\n%%EOF\n', 'latin1'),
+  )
+  assert.deepEqual(errors, [])
+  console.log(
+    'PASS M10 Chromium atomic template creation, lifecycle documentation, durable-key submission, task navigation, polling and PDF download',
+  )
+} finally {
+  await browser.close()
+}

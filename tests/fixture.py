@@ -14,6 +14,7 @@ from threading import Event, Lock
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 from raw_fixture import raw_route
+from task_fixture import task_route
 
 
 def base64url(value):
@@ -223,6 +224,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path)
+        if task_route(self, path):
+            return
         if raw_route(self, path):
             return
         if path.path.startswith("/tenant/tasks/"):
@@ -266,8 +269,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_json(200, {"label": requested, "private": "private MCP live fixture"})
 
+    def do_DELETE(self):
+        if not task_route(self, urlsplit(self.path)):
+            self.send_json(404, {})
+
     def do_POST(self):
         path = urlsplit(self.path)
+        if task_route(self, path):
+            return
         if raw_route(self, path):
             return
         if path.path == "/tenant/tasks":

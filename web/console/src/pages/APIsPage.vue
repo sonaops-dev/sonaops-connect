@@ -23,6 +23,7 @@ import type { PageHeading } from '../../../shared/src/pageData'
 import { useSearch } from '../../../shared/src/useSearch'
 import EnableDialog from '../EnableDialog.vue'
 import RouteForm from '../RouteForm.vue'
+import TaskTemplate from '../api/TaskTemplate.vue'
 import ImportCandidates from '../api/ImportCandidates.vue'
 import CandidateReview from '../api/CandidateReview.vue'
 import type { ReviewablePlan } from '../../../shared/src/api'
@@ -77,6 +78,7 @@ const { busy: saving, error: actionError, run } = useAction()
 const route = ref<APIRoute>()
 const routeID = ref('')
 const importOpen = ref(false)
+const taskOpen = ref(false)
 const warnings = ref<string[]>([])
 const importedResponse = ref<{ schema: Schema; mapping: Projection }>()
 const importedRequest = ref<{ request: RequestSpec; bindings: APIRoute['bindings'] }>()
@@ -102,6 +104,10 @@ const plan = ref<
   }
 >()
 const releaseNote = ref('')
+function taskCreated() {
+  taskOpen.value = false
+  return refresh()
+}
 function preview(ids: string[]) {
   return run(async () => {
     reviewRevision.value = undefined
@@ -329,6 +335,13 @@ function save(stay = false) {
 </script>
 
 <template>
+  <TaskTemplate
+    v-if="taskOpen"
+    :groups="data.groups"
+    :upstreams="data.upstreams"
+    @close="taskOpen = false"
+    @created="taskCreated"
+  />
   <PageView
     v-if="route"
     :title="routeID ? t('apIs.editApi') : t('apIs.newApi')"
@@ -446,6 +459,11 @@ function save(stay = false) {
     :reload="refresh"
   >
     <template #actions>
+      <Button
+        v-if="access.can('apis:write')"
+        @click="taskOpen = true"
+        >{{ t('task.template') }}</Button
+      >
       <Button
         v-if="selected.length && access.can('releases:publish')"
         @click="preview(selected)"
