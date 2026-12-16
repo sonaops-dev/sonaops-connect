@@ -233,6 +233,7 @@ print("PASS four loopback Edge mappings and private service ports", flush=True)
     node web/management-client-guard-browser.mjs "$test_dir/settings.env"
     node web/profile-confirm-browser.mjs "$test_dir/settings.env"
     node web/profile-draft-browser.mjs "$test_dir/settings.env"
+    node web/schema-change-browser.mjs "$test_dir/settings.env"
   else
     python3 tests/acceptance.py "$test_dir/settings.env" "$project" "$scenario" "$browser" "$file_tasks" "$@"
   fi

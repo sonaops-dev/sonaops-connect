@@ -10,8 +10,9 @@ function schemaNodeKey(schema: SchemaNode) {
 
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { computed, useId } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { Button, Checkbox, Input, InputNumber, Select, Tree } from '@arco-design/web-vue'
+import Modal from '../../../shared/src/Modal.vue'
 import type { Schema, SchemaType } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
 import JSONValue from './JSONValue.vue'
@@ -19,13 +20,6 @@ import SchemaReferencePicker from './SchemaReferencePicker.vue'
 import { replaceWithReference } from './schemaReference'
 import { useConsoleAccess } from '../access'
 const access = useConsoleAccess()
-function referenceMode() {
-  replaceWithReference(props.schema, { key: '', revision: '' })
-}
-function inlineMode() {
-  delete props.schema.reference
-  props.schema.type = 'string'
-}
 
 const props = defineProps<{
   schema: Schema
@@ -60,39 +54,106 @@ function navigateToNode(keys: (string | number)[]) {
       ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }
 const types: SchemaType[] = ['string', 'integer', 'number', 'boolean', 'object', 'array', 'null']
+const pendingChange = ref<{ mode: 'type'; next: SchemaType } | { mode: 'reference' | 'inline' }>()
+const selectKey = ref(0)
+const nodeElement = ref<HTMLFieldSetElement>()
+function hasUnparsedInput() {
+  return Array.from(nodeElement.value?.querySelectorAll('textarea:invalid') ?? []).some((input) =>
+    (input as HTMLTextAreaElement).value.trim(),
+  )
+}
+function hasTypeDetails(schema: Schema) {
+  const defaultItem =
+    schema.items &&
+    schema.items.type === 'string' &&
+    Object.keys(schema.items).every(
+      (key) => key === 'type' || (key === 'description' && !schema.items?.description),
+    )
+  return (
+    !!Object.keys(schema.properties ?? {}).length ||
+    !!schema.required?.length ||
+    (!!schema.items && !defaultItem) ||
+    !!schema.format ||
+    schema.minLength !== undefined ||
+    schema.maxLength !== undefined ||
+    schema.minimum !== undefined ||
+    schema.maximum !== undefined ||
+    schema.minItems !== undefined ||
+    schema.maxItems !== undefined ||
+    schema.enum !== undefined ||
+    schema.default !== undefined ||
+    schema.additionalProperties !== undefined
+  )
+}
+function applyType(value: SchemaType) {
+  const schema = props.schema
+  schema.type = Array.isArray(schema.type) && value !== 'null' ? [value, 'null'] : value
+  for (const key of [
+    'properties',
+    'required',
+    'items',
+    'format',
+    'minLength',
+    'maxLength',
+    'minimum',
+    'maximum',
+    'minItems',
+    'maxItems',
+    'enum',
+    'default',
+    'additionalProperties',
+  ] as const)
+    delete schema[key]
+  if (value === 'object') schema.properties = {}
+  if (value === 'array') schema.items = { type: 'string' }
+}
+function changeType(value: unknown) {
+  if (typeof value !== 'string' || !types.includes(value as SchemaType) || value === type.value)
+    return
+  if (hasTypeDetails(props.schema) || hasUnparsedInput()) {
+    selectKey.value++
+    pendingChange.value = { mode: 'type', next: value as SchemaType }
+  } else applyType(value as SchemaType)
+}
+function referenceMode() {
+  const schema = props.schema
+  if (
+    hasTypeDetails(schema) ||
+    hasUnparsedInput() ||
+    !!schema.description?.trim() ||
+    Array.isArray(schema.type) ||
+    (schema.type && !['string', 'object'].includes(schema.type))
+  )
+    pendingChange.value = { mode: 'reference' }
+  else replaceWithReference(schema, { key: '', revision: '' })
+}
+function inlineMode() {
+  if (props.schema.reference?.key || props.schema.reference?.revision)
+    pendingChange.value = { mode: 'inline' }
+  else applyInline()
+}
+function applyInline() {
+  delete props.schema.reference
+  props.schema.type = 'string'
+}
+function confirmChange() {
+  const change = pendingChange.value
+  if (!change) return
+  if (change.mode === 'type') applyType(change.next)
+  else if (change.mode === 'reference')
+    replaceWithReference(props.schema, { key: '', revision: '' })
+  else applyInline()
+  pendingChange.value = undefined
+}
 const propertyKeys = new WeakMap<Schema, number>()
 let nextPropertyKey = 0
 function propertyKey(schema: Schema) {
   if (!propertyKeys.has(schema)) propertyKeys.set(schema, ++nextPropertyKey)
   return propertyKeys.get(schema)!
 }
-const type = computed({
-  get: () =>
-    Array.isArray(props.schema.type) ? props.schema.type[0] : (props.schema.type ?? 'string'),
-  set: (value: SchemaType) => {
-    const schema = props.schema
-    schema.type = value
-    for (const key of [
-      'properties',
-      'required',
-      'items',
-      'format',
-      'minLength',
-      'maxLength',
-      'minimum',
-      'maximum',
-      'minItems',
-      'maxItems',
-      'enum',
-      'default',
-      'additionalProperties',
-    ] as const) {
-      delete schema[key]
-    }
-    if (value === 'object') schema.properties = {}
-    if (value === 'array') schema.items = { type: 'string' }
-  },
-})
+const type = computed(() =>
+  Array.isArray(props.schema.type) ? props.schema.type[0] : (props.schema.type ?? 'string'),
+)
 const nullable = computed({
   get: () => Array.isArray(props.schema.type),
   set: (value: boolean) => {
@@ -156,6 +217,7 @@ function setNumber(
     />
   </div>
   <fieldset
+    ref="nodeElement"
     :id="`schema-node-${treeRoot}-${schemaNodeKey(schema)}`"
     class="schema-node"
   >
@@ -184,9 +246,11 @@ function setNumber(
       <div style="display: grid; gap: 6px; font-size: 13px">
         <span>{{ t('common.type') }}</span
         ><Select
-          v-model="type"
+          :key="selectKey"
+          :model-value="type"
           :aria-label="t('schemaEditor.fieldType', { field: label })"
           :options="props.types ?? types"
+          @change="changeType"
         />
       </div>
       <Checkbox
@@ -330,6 +394,27 @@ function setNumber(
       :can-be-null="canBeNull"
     />
   </fieldset>
+  <Modal
+    v-if="pendingChange"
+    :title="t('schemaChange.title')"
+    :submit="t('schemaChange.confirm')"
+    :busy="false"
+    @close="pendingChange = undefined"
+    @submit="confirmChange"
+  >
+    <p>
+      {{
+        t(
+          pendingChange.mode === 'type'
+            ? 'schemaChange.typeLoss'
+            : pendingChange.mode === 'reference'
+              ? 'schemaChange.referenceLoss'
+              : 'schemaChange.inlineLoss',
+          { field: label },
+        )
+      }}
+    </p>
+  </Modal>
 </template>
 
 <style scoped>

@@ -52,7 +52,7 @@ export async function checkPortalDebugDrafts(browser, origin) {
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
     await page.getByText('Catalog unavailable', { exact: true }).waitFor({ state: 'detached' })
     await page.getByText('Authentication', { exact: true }).click()
-    await page.getByLabel('Bearer token').fill('example-token')
+    await page.getByLabel('Bearer token', { exact: true }).fill('example-token')
     await page.getByText('Parameters', { exact: true }).click()
     await page.getByLabel('Query parameters').fill('q=first')
     holdCatalog = true
@@ -132,7 +132,10 @@ export async function checkPortalDebugDrafts(browser, origin) {
     assert.match(await page.getByLabel('API', { exact: true }).first().innerText(), /\/api\/two/)
     assert.equal(await page.getByLabel('Query parameters').inputValue(), '')
     await page.getByText('Authentication', { exact: true }).click()
-    assert.equal(await page.getByLabel('Bearer token').inputValue(), 'example-token')
+    assert.equal(
+      await page.getByLabel('Bearer token', { exact: true }).inputValue(),
+      'example-token',
+    )
     console.log('PASS portal debugger draft and running request protection')
   } finally {
     await page.context().close()
@@ -198,9 +201,9 @@ export async function checkPortalDebugTaskContext(browser, origin) {
     await page.goto(origin + '/#debug?api=task')
     await page.getByText('Authentication', { exact: true }).click()
     await page
-      .getByLabel('Bearer token')
+      .getByLabel('Bearer token', { exact: true })
       .fill('x.' + Buffer.from(JSON.stringify({ sub: 'app1' })).toString('base64url') + '.x')
-    const bearer = await page.getByLabel('Bearer token').inputValue()
+    const bearer = await page.getByLabel('Bearer token', { exact: true }).inputValue()
     required = true
     const refreshed = page.waitForResponse((response) =>
       new URL(response.url()).pathname.endsWith('/catalog'),
@@ -211,7 +214,7 @@ export async function checkPortalDebugTaskContext(browser, origin) {
       () => !document.querySelector('button[aria-label="Refresh"].arco-btn-loading'),
     )
     assert.equal(await page.getByText('This API has changed.', { exact: false }).count(), 0)
-    assert.equal(await page.getByLabel('Bearer token').inputValue(), bearer)
+    assert.equal(await page.getByLabel('Bearer token', { exact: true }).inputValue(), bearer)
     assert.equal(
       await page.getByRole('button', { name: 'Send request', exact: true }).isDisabled(),
       false,
@@ -221,7 +224,7 @@ export async function checkPortalDebugTaskContext(browser, origin) {
       location.hash = '#catalog'
     })
     await page.waitForFunction(() => location.hash === '#debug?api=task')
-    assert.equal(await page.getByLabel('Bearer token').inputValue(), bearer)
+    assert.equal(await page.getByLabel('Bearer token', { exact: true }).inputValue(), bearer)
     required = false
     const restored = page.waitForResponse((response) =>
       new URL(response.url()).pathname.endsWith('/catalog'),
@@ -324,7 +327,7 @@ export async function checkPortalDebugHistory(browser, origin) {
     })
     await page.goto(origin + '/#debug?api=one')
     await page.getByText('Authentication', { exact: true }).click()
-    await page.getByLabel('Bearer token').fill('example-token')
+    await page.getByLabel('Bearer token', { exact: true }).fill('example-token')
     await page.evaluate(() => {
       location.hash = '#debug?api=two'
     })
@@ -384,7 +387,10 @@ export async function checkPortalDebugHistory(browser, origin) {
     await page.getByText('/api/one', { exact: true }).waitFor()
     assert.equal(await page.getByLabel('Query parameters').inputValue(), '')
     await page.getByText('Authentication', { exact: true }).click()
-    assert.equal(await page.getByLabel('Bearer token').inputValue(), 'example-token')
+    assert.equal(
+      await page.getByLabel('Bearer token', { exact: true }).inputValue(),
+      'example-token',
+    )
     console.log('PASS debugger same-page history protection')
   } finally {
     await page.context().close()

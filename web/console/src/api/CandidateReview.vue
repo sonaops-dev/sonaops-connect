@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Button, InputPassword, Textarea, Tag } from '@arco-design/web-vue'
+import { Button, Textarea, Tag } from '@arco-design/web-vue'
+import SecretInput from '../../../shared/src/SecretInput.vue'
 import { t } from '../../../shared/src/locale'
 import { timestamp, type ReviewablePlan } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
@@ -175,8 +176,9 @@ function review() {
       <legend>{{ t('review.mockCredential') }}</legend>
       <p>{{ t('review.mockUse', { expires: timestamp(mock.expires_at) }) }}</p>
       <code>{{ mock.method }} {{ mock.url }}</code>
-      <InputPassword
+      <SecretInput
         :model-value="mock.token"
+        :name="t('review.mockCredential')"
         readonly
         :input-attrs="{ 'aria-label': t('review.mockCredential'), autocomplete: 'off' }"
       />

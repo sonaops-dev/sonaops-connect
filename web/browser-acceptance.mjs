@@ -7,6 +7,7 @@ import {
 import { checkM7 } from './m7-browser-acceptance.mjs'
 import { checkFormatChanges } from './format-change-browser.mjs'
 import { checkPortalCredentials } from './portal-credentials-browser.mjs'
+import { checkPortalApplicationScope } from './portal-application-scope-browser.mjs'
 import { checkTemporaryLogin } from './temporary-login-browser.mjs'
 import { checkAdminDrafts } from './admin-drafts-browser.mjs'
 import { checkBundleDrafts } from './bundle-drafts-browser.mjs'
@@ -18,6 +19,7 @@ import { checkCatalogLinks } from './catalog-links-browser.mjs'
 import { checkPortalOnboarding } from './portal-onboarding-browser.mjs'
 import { checkNativeTable } from './native-table-browser.mjs'
 import { checkValidationContrast } from './validation-contrast-browser.mjs'
+import { checkSecretInputs } from './secret-input-browser.mjs'
 import { checkSigningSecret } from './signing-secret-browser.mjs'
 import { randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -788,6 +790,8 @@ try {
   const mock = await mockIssued.json()
   const mockToken = admin.getByLabel('Mock credential', { exact: true })
   assert.equal(await mockToken.getAttribute('type'), 'password')
+  await admin.getByRole('button', { name: 'Show Mock credential', exact: true }).click()
+  assert.equal(await mockToken.getAttribute('type'), 'text')
   const mockResponse = await fetch(mock.url, {
     method: mock.method,
     headers: { Authorization: 'Bearer ' + mock.token },
@@ -795,6 +799,18 @@ try {
   assert.equal(mockResponse.status, 200)
   assert.equal(mockResponse.headers.get('X-Sonaops-Mock'), 'true')
   assert.deepEqual((await mockResponse.json()).data, { value: 12 })
+  await admin
+    .getByRole('group', { name: 'Mock credential', exact: true })
+    .getByRole('button', { name: 'Close', exact: true })
+    .click()
+  await mockToken.waitFor({ state: 'detached' })
+  const secondMockIssue = admin.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === mockPath && response.request().method() === 'POST',
+  )
+  await button(admin, 'Issue mock credential')
+  assert.equal((await secondMockIssue).status(), 201)
+  assert.equal(await mockToken.getAttribute('type'), 'password')
   await admin
     .getByRole('group', { name: 'Mock credential', exact: true })
     .getByRole('button', { name: 'Close', exact: true })
@@ -1336,9 +1352,9 @@ try {
   )
   await portal.locator('.endpoint-preview').getByText('/api/v1/browser/{segment}').waitFor()
   await button(portal, 'Send request')
-  await portal.getByLabel('Bearer token').waitFor({ state: 'visible' })
+  await portal.getByLabel('Bearer token', { exact: true }).waitFor({ state: 'visible' })
   assert.equal(await portal.getByText('No response yet', { exact: true }).count(), 0)
-  await portal.getByLabel('Bearer token').fill(token)
+  await portal.getByLabel('Bearer token', { exact: true }).fill(token)
   await portal.getByText('Parameters', { exact: true }).click()
   await portal.getByLabel('Path parameter segment').fill('browser')
   await portal.getByLabel('Query parameters').fill('in=portal')
@@ -1565,7 +1581,7 @@ try {
   await portal.locator('.catalog-menu-item').filter({ hasText: 'Browser Finite' }).click()
   await button(portal, 'Open debugger')
   await portal.getByText('Authentication', { exact: true }).click()
-  await portal.getByLabel('Bearer token').fill(token)
+  await portal.getByLabel('Bearer token', { exact: true }).fill(token)
   await button(portal, 'Send request')
   await portal.locator('.debug-response pre').filter({ hasText: 'first' }).waitFor()
   assert.ok(!(await portal.locator('.debug-response pre').textContent()).includes('complete'))
@@ -1601,7 +1617,7 @@ try {
   await link(portal, 'API documentation')
   await button(portal, 'Open debugger')
   await portal.getByText('Authentication', { exact: true }).click()
-  await portal.getByLabel('Bearer token').fill(token)
+  await portal.getByLabel('Bearer token', { exact: true }).fill(token)
   await portal.getByText('Parameters', { exact: true }).click()
   await portal.getByLabel('Path parameter segment').fill('browser')
   await portal.getByLabel('Query parameters').fill('in=portal')
@@ -1759,7 +1775,7 @@ try {
   await portal.getByText('HTTP 403', { exact: true }).waitFor()
   await portal.getByText('Authentication', { exact: true }).click()
   await button(portal, 'Clear token')
-  assert.equal(await portal.getByLabel('Bearer token').inputValue(), '')
+  assert.equal(await portal.getByLabel('Bearer token', { exact: true }).inputValue(), '')
   await link(portal, 'API documentation')
   await portal.getByText('No available APIs', { exact: true }).waitFor()
   await link(portal, 'Account')
@@ -1844,6 +1860,7 @@ try {
   await login(admin, updatedOperator, updatedPassword)
   await checkFormatChanges(browser, consoleOrigin)
   await checkPortalCredentials(browser, portalOrigin)
+  await checkPortalApplicationScope(browser, portalOrigin)
   await checkTemporaryLogin(browser, consoleOrigin)
   await checkAdminDrafts(browser, consoleOrigin)
   await checkPortalDebugDrafts(browser, portalOrigin)
@@ -1857,6 +1874,7 @@ try {
   await checkPortalOnboarding(browser, portalOrigin)
   await checkNativeTable(browser, consoleOrigin)
   await checkValidationContrast(browser, consoleOrigin)
+  await checkSecretInputs(browser, consoleOrigin, portalOrigin)
   await checkSigningSecret(browser, consoleOrigin)
   assert.deepEqual(errors, [])
   console.log(

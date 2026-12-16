@@ -456,6 +456,10 @@ export default {
   'common.applications': 'Applications',
   'common.cancel': 'Cancel',
   'copyValue.copy': 'Copy',
+  'secretInput.show': 'Show',
+  'secretInput.hide': 'Hide',
+  'secretInput.showNamed': 'Show {name}',
+  'secretInput.hideNamed': 'Hide {name}',
   'copyValue.named': 'Copy {name}',
   'copyValue.copied': 'Copied.',
   'copyValue.failed': 'Copy unavailable. Focus the field below and use your copy shortcut.',
@@ -967,6 +971,14 @@ export default {
   'routeForm.useABusinessSuccessCondition': 'Use a business success condition',
 
   'schemaEditor.addProperty': 'Add property',
+  'schemaChange.title': 'Change schema?',
+  'schemaChange.confirm': 'Change schema',
+  'schemaChange.typeLoss':
+    'Changing the type of {field} removes its current fields, constraints and default value.',
+  'schemaChange.referenceLoss':
+    'Using a shared schema for {field} removes its current inline definition, constraints and description.',
+  'schemaChange.inlineLoss':
+    'Using an inline schema for {field} removes its selected shared schema and revision.',
   'schemaEditor.allowedValuesJsonArray': 'Allowed values (JSON array)',
   'schemaEditor.allowsNull': 'Allows null',
   'schemaEditor.arrayItem': 'Array item',

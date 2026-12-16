@@ -8,7 +8,6 @@ import {
   Form,
   FormItem,
   Input,
-  InputPassword,
   Select,
   TabPane,
   Table,
@@ -20,6 +19,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import { readEvents } from '../../shared/src/sse'
 import { readRecords } from '../../shared/src/ndjson'
 import EmptyState from '../../shared/src/EmptyState.vue'
+import SecretInput from '../../shared/src/SecretInput.vue'
 import Modal from '../../shared/src/Modal.vue'
 import { message } from '../../shared/src/api'
 import type { Application, PublicAPI } from '../../shared/src/api'
@@ -625,8 +625,9 @@ function confirmCancel() {
           label="Idempotency-Key"
           required
         >
-          <InputPassword
+          <SecretInput
             v-model="idempotencyKey"
+            name="Idempotency-Key"
             :input-attrs="{
               'aria-label': 'Idempotency-Key',
               maxlength: 128,
@@ -673,9 +674,10 @@ function confirmCancel() {
               :label="t('debugPanel.pathParameter', { name: parameter })"
               required
             >
-              <InputPassword
+              <SecretInput
                 v-if="displayRoute?.task?.role === 'lookup' && parameter === 'key'"
                 v-model="parameters[parameter]"
+                :name="t('debugPanel.pathParameter', { name: parameter })"
                 :input-attrs="{
                   'aria-label': t('debugPanel.pathParameter', { name: parameter }),
                   autocomplete: 'off',
@@ -702,8 +704,9 @@ function confirmCancel() {
               v-if="displayRoute?.stream_policy?.resume === 'upstream_cursor'"
               :label="t('stream.lastEventID')"
             >
-              <InputPassword
+              <SecretInput
                 v-model="cursor"
+                :name="t('stream.lastEventID')"
                 :input-attrs="{
                   'aria-label': t('stream.lastEventID'),
                   maxlength: 256,
@@ -818,8 +821,9 @@ function confirmCancel() {
               required
               :help="t('debugPanel.useTheClientCredentialsGrantToGetA')"
             >
-              <InputPassword
+              <SecretInput
                 v-model="token"
+                :name="t('debugPanel.bearerToken')"
                 :input-attrs="{
                   'aria-label': t('debugPanel.bearerToken'),
                   autocomplete: 'off',

@@ -235,12 +235,23 @@ function save() {
                 row.enabled ? t('common.enabled') : t('common.disabled')
               }}</Tag></template
             >
-            <template v-if="column === 2">{{
-              row.api_ids
-                .map((id) => apiNames.get(id))
-                .filter(Boolean)
-                .join(', ') || '—'
-            }}</template>
+            <template v-if="column === 2">
+              <ul
+                v-if="row.api_ids.length"
+                class="application-apis"
+              >
+                <li
+                  v-for="id in row.api_ids"
+                  :key="id"
+                >
+                  <template v-if="apiNames.has(id)">{{ apiNames.get(id) }}</template>
+                  <template v-else
+                    >{{ t('apiSelection.unavailableApi') }} <code>{{ id }}</code></template
+                  >
+                </li>
+              </ul>
+              <span v-else>—</span>
+            </template>
             <template v-if="column === 3">{{
               row.ip_allowlist?.length ? row.ip_allowlist.join(', ') : t('common.unrestricted')
             }}</template>
@@ -422,6 +433,13 @@ function save() {
 <style scoped>
 .application-summary {
   margin-bottom: 20px;
+}
+.application-apis {
+  margin: 0;
+  padding-inline-start: 18px;
+}
+.application-apis code {
+  overflow-wrap: anywhere;
 }
 .created-application {
   margin-bottom: 20px;
