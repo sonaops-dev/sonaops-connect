@@ -107,7 +107,7 @@ WHERE change_set_id=$1 AND plan_digest=$2 AND digest=$3 AND expires_at>now()`,
 		if len(sample.Fixture.Events) > 32 || sample.Fixture.Records != nil && len(*sample.Fixture.Records) > 32 {
 			return output, bundleInputError("A mock stream supports at most 32 items")
 		}
-		normalizeSampleUpstream(sample.ExpectedUpstream)
+		sample.normalize()
 		sampleDigest, err := configDigest(sample)
 		if err != nil {
 			return output, err

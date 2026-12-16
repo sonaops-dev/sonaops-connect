@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from sample_fixtures import review_change_set, sample_for
+from sample_fixtures import sample_for
 
 
 def check_mock(a):
@@ -11,7 +11,10 @@ def check_mock(a):
     route = a.update_api(admin, route, {**definition, "name": "Reviewed mock fixture"})
     preview = admin.post(a.console, "/manage/admin/publish/plan", {"api_ids": [route["id"]]}, 201)
     sample = sample_for(preview["candidates"][0])
-    review = review_change_set(admin, a.console, preview)
+    sample.pop("case_key")
+    endpoint = f"/manage/admin/change-sets/{preview['id']}"
+    assert admin.post(a.console, endpoint + "/test", sample)["passed"]
+    review = admin.post(a.console, endpoint + "/review", {"revision": preview["revision"]}, 201)
     issue = f"/manage/admin/change-sets/{preview['id']}/mock"
     changed = deepcopy(sample)
     changed["case_key"] = "unreviewed-fixture"

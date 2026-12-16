@@ -163,11 +163,18 @@ func (s *service) testChangeCandidate(w http.ResponseWriter, r *http.Request) {
 	s.writeBundleResult(w, r, out, 200, err)
 }
 
-func (s *service) runCandidateSample(ctx context.Context, id string, in candidateSample) (candidateTestResult, error) {
-	var out candidateTestResult
+func (in *candidateSample) normalize() {
 	if in.CaseKey == "" {
 		in.CaseKey = "success"
 	}
+	if in.ExpectedUpstream != nil {
+		normalizeSampleUpstream(in.ExpectedUpstream)
+	}
+}
+
+func (s *service) runCandidateSample(ctx context.Context, id string, in candidateSample) (candidateTestResult, error) {
+	var out candidateTestResult
+	in.normalize()
 	if !contract.ResourceKey(in.CaseKey) {
 		return out, bundleInputError("Invalid sample case key")
 	}

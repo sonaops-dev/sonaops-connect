@@ -117,10 +117,10 @@ for _ in range(3):
         start = time.monotonic()
         connection.connect()
         connected = time.monotonic()
-        connection.request("GET", "/health")
+        connection.request("HEAD", "/health")
         with connection.getresponse() as response:
             received = time.monotonic()
-            assert response.status == 200
+            assert response.status == 204
             response.read()
         samples.append({
             "tcp_connect_ms": (connected - start) * 1000,

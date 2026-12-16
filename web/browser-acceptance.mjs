@@ -717,14 +717,20 @@ try {
   )
   await button(admin, 'Review tested changes')
   assert.equal((await candidateReview).status(), 201)
-  const mock = await (
-    await submit(
-      admin,
-      new URL((await candidateReview).url()).pathname.replace(/\/review$/, '/mock'),
-      'Issue mock credential',
-      201,
+  const mockPath = new URL((await candidateReview).url()).pathname.replace(/\/review$/, '/mock')
+  const mockIssue = admin.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === mockPath && response.request().method() === 'POST',
+  )
+  await button(admin, 'Issue mock credential')
+  const mockIssued = await mockIssue
+  if (mockIssued.status() !== 201) {
+    const problem = await mockIssued.json().catch(() => ({}))
+    assert.fail(
+      `Mock issuance returned ${mockIssued.status()}: ${problem.code || problem.message || 'unknown error'}`,
     )
-  ).json()
+  }
+  const mock = await mockIssued.json()
   const mockToken = admin.getByLabel('Mock credential', { exact: true })
   assert.equal(await mockToken.getAttribute('type'), 'password')
   const mockResponse = await fetch(mock.url, {

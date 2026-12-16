@@ -35,18 +35,14 @@ def check_m7_schemas(a, admin, base_api, upstream, spec):
     def ref(revision):
         return {"reference": {"key": revision["key"], "revision": revision["revision"]}}
 
-    def publish(routes, note):
+    def publish(routes, note, echo_id=None):
         preview = admin.post(
             console, prefix + "/publish/plan", {"api_ids": [r["id"] for r in routes]}, 201
         )
         for candidate in preview["candidates"]:
             sample = sample_for(candidate)
             # Expected fixture is independent of the candidate compiler result.
-            if (
-                root_r2
-                and candidate["definition"]["public_response"]["mode"] == "single"
-                and candidate["api_id"] == routes[0]["id"]
-            ):
+            if candidate["api_id"] == echo_id:
                 sample["expected"]["data"]["echo"] = "plain"
             result = admin.post(console, prefix + f"/change-sets/{preview['id']}/test", sample)
             assert result["passed"], result
@@ -70,7 +66,6 @@ def check_m7_schemas(a, admin, base_api, upstream, spec):
     root_definition = deepcopy(base_schema)
     root_definition["properties"]["items"]["items"] = ref(leaf_r1)
     root, root_r1 = create_schema("schema-response-" + suffix, root_definition)
-    root_r2 = None
     _, request_r1 = create_schema(
         "schema-input-" + suffix, deepcopy(spec["public_request"]["body"])
     )
@@ -92,6 +87,12 @@ def check_m7_schemas(a, admin, base_api, upstream, spec):
         definition["public_response"]["schema"] = ref(root_r1)
         definition["public_request"]["body"] = ref(request_r1)
         definition["upstream_request"]["body"] = ref(private_request_r1)
+        if name == "a":
+            definition["consumer_version"] = {
+                "family_id": "schema-a-" + suffix,
+                "version": "v1",
+                "state": "active",
+            }
         definitions.append(definition)
         routes.append(admin.post(console, prefix + "/apis", definition, 201))
     publish(routes, "Pin both APIs to shared schema R1")
@@ -164,13 +165,27 @@ def check_m7_schemas(a, admin, base_api, upstream, spec):
         next(v["definition"] for v in versions if v["revision"] == root_r1["revision"])
         == root_r1["definition"]
     )
-    definitions[0]["public_response"]["schema"] = ref(root_r2)
-    definitions[0]["public_response"]["mapping"]["properties"]["echo"] = {"from": "type"}
-    routes[0] = a.update_api(admin, routes[0], definitions[0])
-    preview, _ = publish([routes[0]], "Selectively expose schema R2 on A")
-    changed = next(row for row in preview["changed"] if row["id"] == routes[0]["id"])
-    assert any(path.endswith("echo") for path in changed["exposed_fields"]), changed
-    a.eventually(lambda: call(0, True))
+    next_definition = deepcopy(definitions[0])
+    next_definition["public_response"]["schema"] = ref(root_r2)
+    next_definition["public_response"]["mapping"]["properties"]["echo"] = {"from": "type"}
+    a.update_api(admin, routes[0], next_definition)
+    refused = admin.post(console, prefix + "/publish/plan", {"api_ids": [routes[0]["id"]]}, 409)
+    assert "/public_response/schema/properties/echo" in refused["message"], refused
+    a.update_api(admin, routes[0], definitions[0])
+    next_definition["consumer_version"]["version"] = "v2"
+    next_definition["path"] = "/api/m7-schema-" + suffix + "/a-v2/{type}"
+    next_api = admin.post(console, prefix + "/apis", next_definition, 201)
+    preview, _ = publish([next_api], "Expose schema R2 on A v2", echo_id=next_api["id"])
+    added = next(row for row in preview["added"] if row["id"] == next_api["id"])
+    assert any(path.endswith("echo") for path in added["exposed_fields"]), added
+    developer.json(portal, f"/manage/portal/catalog/{next_api['id']}/openapi.json", status=404)
+    routes.append(next_api)
+    definitions.append(next_definition)
+    a.set_grants(admin, owner, *routes)
+    a.set_app_scope(developer, app, *routes)
+    token, _ = a.token_for(anonymous, credentials)
+    a.eventually(lambda: call(2, True))
+    call(0)
     call(1)
     impact = admin.json(console, prefix + f"/schemas/{root['id']}/impact")
     assert set(impact["api_ids"]) >= {r["id"] for r in routes}, impact
@@ -179,7 +194,7 @@ def check_m7_schemas(a, admin, base_api, upstream, spec):
     for index, route in enumerate(routes):
         document = developer.json(portal, f"/manage/portal/catalog/{route['id']}/openapi.json")
         serialized = json.dumps(document)
-        assert ('"echo"' in serialized) == (index == 0), serialized
+        assert ('"echo"' in serialized) == (index == 2), serialized
         assert (
             unrelated["key"] not in serialized
             and private_request_r1["key"] not in serialized

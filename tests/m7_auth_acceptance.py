@@ -513,6 +513,25 @@ with urllib.request.urlopen("https://m7-auth:8443/stats", context=context) as re
         status=204,
     )
     assert call("basic", 503)["code"] == "UPSTREAM_AUTH_UNAVAILABLE"
+    basic_profile, _ = profiles["basic"]
+    admin.json(
+        console,
+        endpoint + "/auth-profiles/" + basic_profile["id"],
+        method="PATCH",
+        payload={"enabled": True},
+        status=204,
+    )
+    bearer_profile, _ = profiles["bearer"]
+    activate(bearer_profile, stage(bearer_profile, {"token": credentials["bearer"]}))
+    activate(
+        oauth_profile,
+        stage(
+            oauth_profile,
+            {"client_id": credentials["client_id"], "client_secret": credentials["client_secret"]},
+        ),
+    )
+    for mode in ("basic", "bearer", "oauth2_client_credentials"):
+        a.eventually(lambda mode=mode: call(mode))
     print(
         "PASS M7 live revocation, no old credential/token fallback, profile isolation and selected publication",
         flush=True,

@@ -894,7 +894,7 @@ def main():
     added = admin.post(
         console, "/manage/admin/apis", dict(spec, name="New API", path="/api/v1/new/{type}"), 201
     )
-    publish_apis(admin, [added], "Publish another API")
+    rollback_target = publish_apis(admin, [added], "Publish another API")
     dev.json(portal, f"/manage/portal/catalog/{added['id']}/openapi.json", status=404)
     set_grants(admin, owner, api, added)
     assert added["id"] not in next(
@@ -967,7 +967,10 @@ def main():
     eventually(lambda: wait_for_destination("fixture-secondary"))
     eventually(lambda: wait_for_destination("fixture", pinned=True))
     for file in active_key.parent.iterdir():
-        if file != active_key:
+        if (
+            file != active_key
+            and json.loads(file.read_text()).get("audience") == upstream["identifier"]
+        ):
             file.unlink()
     call(anon, token)
     wait_for_destination("fixture", pinned=True)
@@ -1042,12 +1045,15 @@ def main():
     dev.json(portal, f"/manage/portal/catalog/{api['id']}/openapi.json", status=404)
     call(dev, token, origin=portal, expected=403)
     call(anon, token, expected=403)
-    preview = admin.post(console, f"/manage/admin/versions/{release['version_id']}/plan", {}, 201)
+    admin.post(console, f"/manage/admin/versions/{release['version_id']}/plan", {}, 409)
+    preview = admin.post(
+        console, f"/manage/admin/versions/{rollback_target['version_id']}/plan", {}, 201
+    )
     reviewed = review_change_set(admin, console, preview)
     rolled_back = admin.post(
         console,
         f"/manage/admin/change-sets/{preview['id']}/publish",
-        {"revision": reviewed["revision"], "note": "Restore initial"},
+        {"revision": reviewed["revision"], "note": "Restore the base API revision"},
     )
     assert (
         rolled_back["version_id"] > second["version_id"]
