@@ -3,7 +3,8 @@ import { vDialogFocus } from '../../../shared/src/dialogFocus'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Alert, Badge, Button, Drawer, Form, Input, Tag } from '@arco-design/web-vue'
+import { Alert, Badge, Button, Drawer, Form, Input, Message, Tag } from '@arco-design/web-vue'
+import { APIError, uiMessage } from '../../../shared/src/api'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -100,6 +101,7 @@ async function loadProfiles(id: string) {
   profiles.value = await admin.list<AuthProfile>('upstreams/' + id + '/auth-profiles')
 }
 const registrationKey = ref<UpstreamCredential>()
+const registrationUnknown = ref<{ name: string; identifier?: string; signing: boolean }>()
 const registration = ref<{
   id: string
   name: string
@@ -160,36 +162,47 @@ function save() {
   const entry = form.value
   if (!entry) return
   const draft = { ...entry.draft, allow_cidrs: networks.value.split(/[\s,]+/).filter(Boolean) }
+  const signing = draft.caller_identity.type === 'signed_jwt'
   const path = entry.id ? 'upstreams/' + entry.id : 'upstreams'
-  return run(
-    async () => {
-      if (entry.id) {
-        await admin.send(path, 'PUT', draft)
-      } else {
-        const registered = await admin.send<UpstreamRegistration>(path, 'POST', draft)
-        selectedID.value = registered.id
-        registrationKey.value = registered.credential
-        if (registered.credential)
-          registration.value = {
-            id: registered.id,
-            name: draft.name,
-            identifier: registered.identifier,
-            has_active_credential: false,
-            pending_credential_id: registered.credential.id,
-          }
-        if (registered.credential) dialog.value = 'credentials'
+  return run(async () => {
+    if (entry.id) {
+      await admin.send(path, 'PUT', draft)
+    } else {
+      let registered: UpstreamRegistration
+      try {
+        registered = await admin.send<UpstreamRegistration>(path, 'POST', draft)
+      } catch (err) {
+        if (err instanceof APIError && err.status < 500) throw err
+        registrationUnknown.value = { name: draft.name, identifier: draft.identifier, signing }
+        await refresh()
+        return
       }
-      form.value = undefined
-      await refresh()
-    },
-    entry.id ? t('upstreams.draftSaved') : t('upstreams.upstreamRegistered'),
-  )
+      selectedID.value = registered.id
+      registrationKey.value = registered.credential
+      if (registered.credential)
+        registration.value = {
+          id: registered.id,
+          name: draft.name,
+          identifier: registered.identifier,
+          has_active_credential: false,
+          pending_credential_id: registered.credential.id,
+        }
+      if (registered.credential) dialog.value = 'credentials'
+    }
+    form.value = undefined
+    await refresh()
+    Message.success(entry.id ? t('upstreams.draftSaved') : t('upstreams.upstreamRegistered'))
+  })
 }
 
 function closeCredentials() {
   registrationKey.value = undefined
   registration.value = undefined
   dialog.value = undefined
+}
+
+function retryRegistrationRefresh() {
+  return run(refresh)
 }
 
 function reload() {
@@ -512,6 +525,40 @@ function releaseSaved() {
     </section>
 
     <template #dialogs>
+      <Modal
+        v-if="registrationUnknown"
+        :title="t('upstreamRegistrationRecovery.title')"
+        :busy="saving"
+        @close="registrationUnknown = undefined"
+      >
+        <p>
+          <strong>{{ registrationUnknown.name }}</strong
+          ><template v-if="registrationUnknown.identifier">
+            · <code>{{ registrationUnknown.identifier }}</code></template
+          >
+        </p>
+        <p>
+          {{
+            t(
+              registrationUnknown.signing
+                ? 'upstreamRegistrationRecovery.signing'
+                : 'upstreamRegistrationRecovery.general',
+            )
+          }}
+        </p>
+        <Alert
+          v-if="error"
+          type="error"
+          role="alert"
+        >
+          {{ t('webhookRecovery.refreshFailed') }} {{ uiMessage(error) }}
+          <Button
+            :disabled="saving"
+            @click="retryRegistrationRefresh"
+            >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+          >
+        </Alert>
+      </Modal>
       <Drawer
         v-if="form"
         :visible="true"

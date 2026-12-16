@@ -7,7 +7,7 @@ import CopyButton from '../../../shared/src/CopyButton.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import PageView from '../../../shared/src/PageView.vue'
-import { timestamp } from '../../../shared/src/api'
+import { APIError, message, timestamp } from '../../../shared/src/api'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
 
@@ -57,6 +57,8 @@ const initialEditor = ref('')
 const selected = ref<ManagementClient>()
 const credentials = ref<Credential[]>([])
 const issued = ref<IssuedCredential>()
+const issueUnknown = ref(false)
+const credentialLoadError = ref('')
 const expiresInDays = ref(180)
 const revokeTarget = ref<Credential>()
 const editorDirty = computed(
@@ -143,21 +145,41 @@ function openCredentials(client: ManagementClient) {
   selected.value = client
   credentials.value = []
   issued.value = undefined
+  issueUnknown.value = false
+  credentialLoadError.value = ''
   revokeTarget.value = undefined
   expiresInDays.value = 180
-  return run(async () => {
+  return run(() => refreshCredentials(client))
+}
+function retryCredentials() {
+  const client = selected.value
+  if (client) return run(() => refreshCredentials(client))
+}
+async function refreshCredentials(client: ManagementClient) {
+  credentialLoadError.value = ''
+  try {
     credentials.value = await admin.list<Credential>(credentialPath(client))
-  })
+  } catch (err) {
+    credentialLoadError.value = message(err)
+  }
 }
 function issueCredential() {
   const client = selected.value
-  if (!client || saving.value) return
+  if (!client || saving.value || issueUnknown.value) return
   if (issued.value && !window.confirm(t('managementClients.discardIssuedSecret'))) return
+  issued.value = undefined
   return run(async () => {
-    issued.value = await admin.send<IssuedCredential>(credentialPath(client), 'POST', {
-      expires_in_days: expiresInDays.value,
-    })
-    credentials.value = await admin.list<Credential>(credentialPath(client))
+    try {
+      issued.value = await admin.send<IssuedCredential>(credentialPath(client), 'POST', {
+        expires_in_days: expiresInDays.value,
+      })
+    } catch (err) {
+      if (err instanceof APIError && err.status < 500) throw err
+      issueUnknown.value = true
+      await refreshCredentials(client)
+      return
+    }
+    await refreshCredentials(client)
   })
 }
 function revoke() {
@@ -167,7 +189,7 @@ function revoke() {
   return run(async () => {
     await admin.send(credentialPath(client) + '/' + credential.id, 'DELETE')
     revokeTarget.value = undefined
-    credentials.value = await admin.list<Credential>(credentialPath(client))
+    await refreshCredentials(client)
   }, t('managementClients.credentialRevoked'))
 }
 </script>
@@ -333,6 +355,32 @@ function revoke() {
         wide
         @close="closeCredentials"
       >
+        <Alert
+          v-if="issueUnknown"
+          type="warning"
+          role="alert"
+        >
+          {{ t('oneTimeRecovery.management') }}
+          <Button
+            :disabled="saving || !!credentialLoadError"
+            @click="issueUnknown = false"
+          >
+            {{ t('oneTimeRecovery.checked') }}
+          </Button>
+        </Alert>
+        <Alert
+          v-if="credentialLoadError"
+          type="error"
+          role="alert"
+        >
+          {{ t('oneTimeRecovery.refreshFailed') }} {{ credentialLoadError }}
+          <Button
+            :disabled="saving"
+            @click="retryCredentials"
+          >
+            {{ t('oneTimeRecovery.retryRefresh') }}
+          </Button>
+        </Alert>
         <section
           v-if="issued"
           class="notice"
@@ -398,7 +446,13 @@ function revoke() {
         /></label>
         <Button
           type="primary"
-          :disabled="saving || expiresInDays < 1 || expiresInDays > 365"
+          :disabled="
+            saving ||
+            issueUnknown ||
+            !!credentialLoadError ||
+            expiresInDays < 1 ||
+            expiresInDays > 365
+          "
           @click="issueCredential"
           >{{ t('managementClients.issueCredential') }}</Button
         >

@@ -61,7 +61,9 @@ export async function checkPortalCredentials(browser, origin) {
       })
     })
     await page.goto(origin + '/#applications')
-    await page.getByRole('button', { name: 'Application credentials', exact: true }).click()
+    await page
+      .getByRole('button', { name: 'Application credentials for Example (app-1)', exact: true })
+      .click()
     const credentials = page.getByRole('dialog', { name: 'Application credentials', exact: true })
     await page.getByText('Temporarily unavailable').waitFor()
     assert.equal(await page.getByText('No credentials yet').count(), 0)
@@ -158,7 +160,9 @@ async function checkUnknownCredentialOutcomes(browser, origin) {
       return route.fulfill({ json: records })
     })
     await page.goto(origin + '/#applications')
-    await page.getByRole('button', { name: 'Application credentials', exact: true }).click()
+    await page
+      .getByRole('button', { name: 'Application credentials for Example (app-1)', exact: true })
+      .click()
     const credentials = page.getByRole('dialog', { name: 'Application credentials', exact: true })
     await credentials.getByRole('button', { name: 'Generate credential', exact: true }).click()
     await credentials

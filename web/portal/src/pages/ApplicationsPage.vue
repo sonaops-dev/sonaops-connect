@@ -260,10 +260,14 @@ function save() {
               ><div class="table-actions">
                 <Button
                   type="text"
+                  :aria-label="
+                    t('rowActions.applicationCredentials', { name: row.name, id: row.id })
+                  "
                   @click="showCredentials(row)"
                   >{{ t('credentialsDialog.applicationCredentials') }}</Button
                 ><Button
                   type="text"
+                  :aria-label="t('rowActions.editApplication', { name: row.name, id: row.id })"
                   @click="openApplication(row)"
                   >{{ t('apIs.edit') }}</Button
                 >

@@ -183,6 +183,7 @@ function create() {
           <Button
             v-if="column === 5"
             type="text"
+            :aria-label="t('rowActions.manageDeveloper', { name: row.name, email: row.email })"
             @click="selection = row.id"
             >{{ t('developers.manageDeveloper') }}</Button
           >

@@ -104,7 +104,12 @@ export async function checkTemporaryRecovery(browser, origin) {
       assert.ok(reads >= 2)
       await recovery.getByRole('button', { name: 'Close', exact: true }).click()
       if (kind === 'developer')
-        await page.getByRole('button', { name: 'Manage developer', exact: true }).click()
+        await page
+          .getByRole('button', {
+            name: `Manage developer Example developer (${email})`,
+            exact: true,
+          })
+          .click()
       await page.getByRole('button', { name: 'Reset password', exact: true }).click()
       const reset = page.getByRole('dialog', {
         name: kind === 'developer' ? 'Reset developer password' : 'Reset password',

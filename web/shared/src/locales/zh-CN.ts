@@ -63,6 +63,16 @@ export default {
   'webhookDelivery.url': '目标 HTTPS 地址',
   'webhookDelivery.rotate': '轮换签名密钥',
   'webhookDelivery.confirmRotate': '后续投递使用新的签名密钥？',
+  'webhookRecovery.title': '请核对 Webhook 目标',
+  'webhookRecovery.create':
+    '目标可能已创建，但签名密钥无法再次显示。请先检查目标列表，再决定是否重新创建；如果目标已存在，请轮换签名密钥并更新接收方。',
+  'webhookRecovery.rotate':
+    '签名密钥可能已轮换，后续投递可能不再使用旧密钥。新密钥无法再次显示，请核对目标、再次轮换密钥并更新接收方。',
+  'webhookRecovery.refreshFailed': '无法刷新列表，请先重试刷新再继续。',
+  'upstreamRegistrationRecovery.title': '请核对上游注册结果',
+  'upstreamRegistrationRecovery.general': '上游可能已注册，请先检查上游列表，再决定是否重新注册。',
+  'upstreamRegistrationRecovery.signing':
+    '上游可能已注册，但初始签名密钥无法再次显示。请先检查上游列表，再决定是否重新注册；如果上游已存在，请丢弃无法获取的待激活密钥并重新生成。',
   'webhookDelivery.confirmDisable': '停用此目标？',
   'webhookDelivery.confirmReplay': '使用原 Webhook ID 重放此投递？',
   'webhookDelivery.noTargets': '暂无 Webhook 目标',
@@ -240,6 +250,14 @@ export default {
   'draftGuard.upstream': '放弃尚未保存的上游服务修改？',
   'draftGuard.schema': '放弃尚未保存的 Schema 修改？',
   'dataTable.scrollRegion': '可滚动表格',
+  'dataTable.moreColumns': '左右滚动可查看更多列。',
+  'dataTable.scrollBack': '向左滚动',
+  'dataTable.scrollForward': '向右滚动',
+  'dataTable.pagination': '表格分页',
+  'dataTable.pageStatus': '第 {page} 页，共 {pages} 页 · {total} 条',
+  'dataTable.rowsPerPage': '每页条数',
+  'dataTable.previous': '上一页',
+  'dataTable.next': '下一页',
   'draftGuard.webhookChanges': '丢弃未保存的 Webhook 目标或事件更改？',
   'draftGuard.webhookTarget': '丢弃新目标的配置？',
   'draftGuard.webhookEvent': '丢弃尚未发送的 Webhook 事件？',
@@ -616,6 +634,9 @@ export default {
   'developers.createDeveloper': '创建开发者',
   'developers.developerCreated': '开发者已创建',
   'developers.manageDeveloper': '管理开发者',
+  'rowActions.manageDeveloper': '管理开发者 {name}（{email}）',
+  'rowActions.applicationCredentials': '{name}（{id}）的应用凭据',
+  'rowActions.editApplication': '编辑应用 {name}（{id}）',
   'developers.nameEmail': '名称 / 邮箱',
   'developers.noApisAreAvailableToGrantYouCan': '暂无可授权的 API，可在创建开发者后补充授权。',
   'developers.noDevelopersYet': '暂无开发者',
@@ -1375,6 +1396,14 @@ export default {
   'credentialRecovery.createUnknown':
     '请求可能已创建凭证，但其密钥无法再次显示。请检查凭证列表，撤销无法确认的凭证后再生成新凭证。',
   'credentialRecovery.revokeUnknown': '撤销结果不明确。请先检查凭证列表，再决定是否重试。',
+  'oneTimeRecovery.management':
+    '凭证可能已签发，但密钥无法再次显示。请检查列表并撤销无法确认的凭证，再签发新凭证。',
+  'oneTimeRecovery.upstream':
+    '签名密钥可能已暂存，但秘密无法再次显示。请核对该上游，丢弃无法确认的暂存密钥后再生成。',
+  'oneTimeRecovery.upstreamMissing': '刷新后的列表中未找到该上游。',
+  'oneTimeRecovery.refreshFailed': '无法刷新当前状态。',
+  'oneTimeRecovery.retryRefresh': '重新刷新',
+  'oneTimeRecovery.checked': '我已核对',
   'temporaryRecovery.title': '请先核对账号',
   'temporaryRecovery.creation':
     '账号可能已创建，但临时密码无法再次显示。请先检查账号列表，再决定是否重新创建；如果账号已存在，请重置密码以获取新的临时密码。',

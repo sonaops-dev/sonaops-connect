@@ -84,6 +84,16 @@ export async function checkSharedUI(browser, origin) {
     const search = page.getByLabel('Filter this list', { exact: true })
     await search.focus()
     await page.keyboard.press('Tab')
+    assert.equal(
+      await page.evaluate(() => document.activeElement.textContent.trim()),
+      'Scroll left',
+    )
+    await page.keyboard.press('Tab')
+    assert.equal(
+      await page.evaluate(() => document.activeElement.textContent.trim()),
+      'Scroll right',
+    )
+    await page.keyboard.press('Tab')
     const region = page.getByRole('region', { name: 'Scrollable table', exact: true })
     assert.equal(await region.evaluate((element) => element === document.activeElement), true)
     await page.keyboard.press('ArrowRight')
@@ -101,7 +111,7 @@ export async function checkSharedUI(browser, origin) {
       )
     assert.deepEqual(clippedControls, [], 'Table status and action labels should remain readable')
     const actionWordLines = await page
-      .getByRole('button', { name: 'Manage developer', exact: true })
+      .getByRole('button', { name: /^Manage developer / })
       .evaluate((button) => {
         const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT)
         let text = walker.nextNode()

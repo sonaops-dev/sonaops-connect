@@ -73,6 +73,18 @@ export default {
   'webhookDelivery.url': 'Destination HTTPS URL',
   'webhookDelivery.rotate': 'Rotate signing secret',
   'webhookDelivery.confirmRotate': 'Use a new signing secret for future delivery attempts?',
+  'webhookRecovery.title': 'Check the webhook destination',
+  'webhookRecovery.create':
+    'The destination may have been created, but its signing secret cannot be shown again. Check the destination list before creating it again. If it exists, rotate the signing secret and update the receiver.',
+  'webhookRecovery.rotate':
+    'The signing secret may have been rotated, so future deliveries may no longer use the old secret. The new secret cannot be shown again. Check the destination, rotate the secret again, and update the receiver.',
+  'webhookRecovery.refreshFailed':
+    'Could not refresh the list. Retry the refresh before continuing.',
+  'upstreamRegistrationRecovery.title': 'Check the upstream registration',
+  'upstreamRegistrationRecovery.general':
+    'The upstream may have been registered. Check the upstream list before trying to register it again.',
+  'upstreamRegistrationRecovery.signing':
+    'The upstream may have been registered, but its initial signing secret cannot be shown again. Check the upstream list before trying to register it again. If it exists, discard any inaccessible pending signing key and generate a new one.',
   'webhookDelivery.confirmDisable': 'Disable this destination?',
   'webhookDelivery.confirmReplay': 'Replay this delivery with its original webhook ID?',
   'webhookDelivery.noTargets': 'No webhook destinations',
@@ -270,6 +282,14 @@ export default {
   'draftGuard.upstream': 'Discard unsaved upstream changes?',
   'draftGuard.schema': 'Discard unsaved schema changes?',
   'dataTable.scrollRegion': 'Scrollable table',
+  'dataTable.moreColumns': 'More columns are available horizontally.',
+  'dataTable.scrollBack': 'Scroll left',
+  'dataTable.scrollForward': 'Scroll right',
+  'dataTable.pagination': 'Table pagination',
+  'dataTable.pageStatus': 'Page {page} of {pages} · {total} items',
+  'dataTable.rowsPerPage': 'Rows per page',
+  'dataTable.previous': 'Previous page',
+  'dataTable.next': 'Next page',
   'draftGuard.webhookChanges': 'Discard unsaved webhook destination or event changes?',
   'draftGuard.webhookTarget': 'Discard the new destination details?',
   'draftGuard.webhookEvent': 'Discard the unsent webhook event?',
@@ -670,6 +690,9 @@ export default {
   'developers.createDeveloper': 'Create developer',
   'developers.developerCreated': 'Developer created',
   'developers.manageDeveloper': 'Manage developer',
+  'rowActions.manageDeveloper': 'Manage developer {name} ({email})',
+  'rowActions.applicationCredentials': 'Application credentials for {name} ({id})',
+  'rowActions.editApplication': 'Edit application {name} ({id})',
   'developers.nameEmail': 'Name / Email',
   'developers.noApisAreAvailableToGrantYouCan':
     'No APIs are available to grant. You can add grants after creating the developer.',
@@ -1474,6 +1497,14 @@ export default {
     'The request may have created a credential, but its secret cannot be shown again. Check the credential list and revoke any credential you cannot account for before generating another.',
   'credentialRecovery.revokeUnknown':
     'The revocation result is unknown. Check the credential list before trying again.',
+  'oneTimeRecovery.management':
+    'A credential may have been issued, but its secret cannot be shown again. Check the list and revoke any credential you cannot account for before issuing another.',
+  'oneTimeRecovery.upstream':
+    'A signing key may have been staged, but its secret cannot be shown again. Check this upstream. Discard any unaccounted staged key before generating another.',
+  'oneTimeRecovery.upstreamMissing': 'The upstream was not found in the refreshed list.',
+  'oneTimeRecovery.refreshFailed': 'Could not refresh the current state.',
+  'oneTimeRecovery.retryRefresh': 'Retry refresh',
+  'oneTimeRecovery.checked': 'I have checked',
   'temporaryRecovery.title': 'Check the account before continuing',
   'temporaryRecovery.creation':
     'The account may have been created, but its temporary password cannot be shown again. Check the account list before trying to create it again. If the account exists, reset its password to obtain a new temporary password.',

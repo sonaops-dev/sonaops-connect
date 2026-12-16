@@ -25,6 +25,10 @@ import { checkNativeTable } from './native-table-browser.mjs'
 import { checkValidationContrast } from './validation-contrast-browser.mjs'
 import { checkSecretInputs } from './secret-input-browser.mjs'
 import { checkSigningSecret } from './signing-secret-browser.mjs'
+import { checkConsoleSecretRecovery } from './console-secret-recovery-browser.mjs'
+import { checkRegistrationRecovery } from './registration-recovery-browser.mjs'
+import { checkRowActions } from './row-actions-browser.mjs'
+import { checkDataTable } from './data-table-browser.mjs'
 import { randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -1235,7 +1239,7 @@ try {
     await submit(portal, '/manage/portal/applications', 'Save application', 201)
   ).json()
   await row(portal, 'Browser Application')
-  await button(portal, 'Application credentials')
+  await button(portal, `Application credentials for Browser Application (${app.id})`)
   const credential = await (
     await submit(portal, '/auth/apps/' + app.id + '/credentials', 'Generate credential', 201)
   ).json()
@@ -1244,7 +1248,7 @@ try {
   await portal.getByText(credential.app_secret, { exact: true }).waitFor({ state: 'detached' })
   await locator(portal.getByRole('dialog'), 'button', 'Close').click()
   await (await row(portal, 'Browser Application'))
-    .getByRole('button', { name: 'Edit', exact: true })
+    .getByRole('button', { name: `Edit application Browser Application (${app.id})`, exact: true })
     .click()
   const portalApplication = portal.getByRole('dialog', { name: 'Edit application', exact: true })
   await portalApplication.getByText('Credentials', { exact: true }).click()
@@ -1884,6 +1888,10 @@ try {
   await checkValidationContrast(browser, consoleOrigin)
   await checkSecretInputs(browser, consoleOrigin, portalOrigin)
   await checkSigningSecret(browser, consoleOrigin)
+  await checkConsoleSecretRecovery(browser, consoleOrigin)
+  await checkRegistrationRecovery(browser, consoleOrigin)
+  await checkRowActions(browser, consoleOrigin, portalOrigin)
+  await checkDataTable(browser, consoleOrigin)
   assert.deepEqual(errors, [])
   console.log(
     'PASS Chromium console and portal: administrator setup, live settings, private upstream, structured API, simulation and live test, import field selection, release diff, direct grants, scoped application, mapped request, address change, key rotation, rollback, revocation, account editing and mobile navigation',

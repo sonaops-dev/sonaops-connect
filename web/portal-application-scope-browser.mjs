@@ -56,7 +56,12 @@ export async function checkPortalApplicationScope(browser, origin) {
     const unavailableRow = page.getByRole('row').filter({ hasText: 'Unavailable only' })
     await unavailableRow.getByText('Unavailable API', { exact: false }).waitFor()
     await unavailableRow.getByText(unavailable, { exact: true }).waitFor()
-    await row.getByRole('button', { name: 'Edit', exact: true }).click()
+    await row
+      .getByRole('button', {
+        name: `Edit application Example app (${application.id})`,
+        exact: true,
+      })
+      .click()
     const dialog = page.getByRole('dialog', { name: 'Edit application', exact: true })
     await dialog.getByText('API scope', { exact: true }).click()
     assert.equal(await dialog.getByRole('checkbox', { name: /^Available API / }).isChecked(), true)

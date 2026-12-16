@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Alert, Button, Input, Tag, Textarea } from '@arco-design/web-vue'
-import { message, timestamp } from '../../../shared/src/api'
+import { APIError, message, timestamp, uiMessage } from '../../../shared/src/api'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
@@ -66,6 +66,7 @@ let deliveryLoad = 0
 const createOpen = ref(false)
 const newTarget = ref({ key: '', url: '' })
 const credential = ref<Credential>()
+const secretRecovery = ref<{ action: 'create' | 'rotate'; key: string }>()
 const showSigningSecret = ref(false)
 watch(credential, () => {
   showSigningSecret.value = false
@@ -154,13 +155,37 @@ watch(targets, (rows) => {
 
 function createTarget() {
   if (eventDirty.value && !window.confirm(t('draftGuard.webhookEvent'))) return
+  const key = newTarget.value.key
   return run(async () => {
-    const issued = await admin.send<Credential>(area + '/targets', 'POST', newTarget.value)
+    let issued: Credential
+    try {
+      issued = await admin.send<Credential>(area + '/targets', 'POST', newTarget.value)
+    } catch (err) {
+      if (err instanceof APIError && err.status < 500) throw err
+      secretRecovery.value = { action: 'create', key }
+      await refresh()
+      if (!error.value && targets.value.some((item) => item.key === key)) selectedKey.value = key
+      return
+    }
     createOpen.value = false
     newTarget.value = { key: '', url: '' }
     credential.value = issued
     await refresh()
     selectedKey.value = issued.target.key
+  })
+}
+
+function retrySecretRecovery() {
+  const pending = secretRecovery.value
+  if (!pending) return
+  return run(async () => {
+    await refresh()
+    if (
+      !error.value &&
+      pending.action === 'create' &&
+      targets.value.some((item) => item.key === pending.key)
+    )
+      selectedKey.value = pending.key
   })
 }
 
@@ -184,11 +209,19 @@ function confirmAction() {
   if (!current) return
   return run(async () => {
     if (current.action === 'rotate') {
-      credential.value = await admin.send<Credential>(
-        area + '/targets/' + current.id + '/rotate',
-        'POST',
-        {},
-      )
+      try {
+        credential.value = await admin.send<Credential>(
+          area + '/targets/' + current.id + '/rotate',
+          'POST',
+          {},
+        )
+      } catch (err) {
+        if (err instanceof APIError && err.status < 500) throw err
+        secretRecovery.value = { action: 'rotate', key: current.id }
+        confirmation.value = undefined
+        await refresh()
+        return
+      }
       await refresh()
     } else if (current.action === 'disable') {
       await admin.send(area + '/targets/' + current.id + '/disable', 'POST', {})
@@ -432,108 +465,141 @@ async function showAttempts(delivery: Delivery) {
         :title="t('webhookDelivery.noDeliveries')"
       />
     </section>
-    <Modal
-      v-if="confirmation"
-      :title="confirmationTitle"
-      :busy="working"
-      :error="actionError"
-      :submit="confirmationTitle"
-      @close="confirmation = undefined"
-      @submit="confirmAction"
-    >
-      <p>{{ confirmationText }}</p>
-      <code>{{ confirmation.id }}</code>
-    </Modal>
-    <Modal
-      v-if="createOpen"
-      :title="t('webhookDelivery.addTarget')"
-      :busy="working"
-      :error="actionError"
-      :submit="t('webhookDelivery.addTarget')"
-      @close="closeTarget"
-      @submit="createTarget"
-    >
-      <label
-        >{{ t('webhookDelivery.targetKey') }}
-        <input
-          v-model.trim="newTarget.key"
-          :disabled="working"
-          :aria-label="t('webhookDelivery.targetKey')"
-          required
-          pattern="[a-z][a-z0-9._\-]{0,64}"
-        />
-      </label>
-      <label
-        >{{ t('webhookDelivery.url') }}
-        <Input
-          v-model.trim="newTarget.url"
-          :disabled="working"
-          placeholder="https://example.com/webhooks"
-          :input-attrs="{ 'aria-label': t('webhookDelivery.url'), required: true, type: 'url' }"
-        />
-      </label>
-    </Modal>
-    <Modal
-      v-if="credential"
-      :title="t('webhookDelivery.credential')"
-      :busy="working"
-      @close="secretCloseConfirm = true"
-    >
-      <p>{{ t('webhookDelivery.storeCredential') }}</p>
-      <label
-        >{{ t('webhookDelivery.credential') }}
-        <Input
-          :model-value="credential.secret"
-          :type="showSigningSecret ? 'text' : 'password'"
-          readonly
-          :input-attrs="{
-            id: 'webhook-signing-secret',
-            'aria-label': t('webhookDelivery.credential'),
-            autocomplete: 'off',
-          }"
-        />
-      </label>
-      <Button
-        type="text"
-        aria-controls="webhook-signing-secret"
-        @click="showSigningSecret = !showSigningSecret"
+    <template #dialogs>
+      <Modal
+        v-if="secretRecovery"
+        :title="t('webhookRecovery.title')"
+        :busy="working"
+        @close="secretRecovery = undefined"
       >
-        {{ t(showSigningSecret ? 'copyValue.hideSecret' : 'copyValue.showSecret') }}
-      </Button>
-      <CopyButton
-        :value="credential.secret"
-        :name="t('webhookDelivery.credential')"
-        :masked="!showSigningSecret"
-      />
-    </Modal>
-    <Modal
-      v-if="secretCloseConfirm"
-      :title="t('credentialsSafety.title')"
-      :submit="t('credentialsSafety.confirm')"
-      :busy="false"
-      @close="secretCloseConfirm = false"
-      @submit="closeSecret"
-    >
-      <p>{{ t('credentialsSafety.signingWarning') }}</p>
-    </Modal>
-    <Modal
-      v-if="viewing"
-      :title="t('webhookDelivery.attempts')"
-      :busy="false"
-      :error="loadError"
-      @close="viewing = undefined"
-    >
-      <ol v-if="attempts.length">
-        <li
-          v-for="attempt in attempts"
-          :key="attempt.number"
+        <p>
+          <code>{{ secretRecovery.key }}</code>
+        </p>
+        <p>
+          {{
+            t(
+              secretRecovery.action === 'create'
+                ? 'webhookRecovery.create'
+                : 'webhookRecovery.rotate',
+            )
+          }}
+        </p>
+        <Alert
+          v-if="error"
+          type="error"
+          role="alert"
         >
-          {{ timestamp(attempt.started_at) }} · {{ t(statuses[attempt.outcome]) }}
-          <span v-if="attempt.status">HTTP {{ attempt.status }}</span>
-          <code v-if="attempt.reason">{{ attempt.reason }}</code>
-        </li>
-      </ol>
-      <p v-else>{{ t('webhookDelivery.noAttempts') }}</p>
-    </Modal>
+          {{ t('webhookRecovery.refreshFailed') }} {{ uiMessage(error) }}
+          <Button
+            :disabled="working"
+            @click="retrySecretRecovery"
+            >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+          >
+        </Alert>
+      </Modal>
+      <Modal
+        v-if="confirmation"
+        :title="confirmationTitle"
+        :busy="working"
+        :error="actionError"
+        :submit="confirmationTitle"
+        @close="confirmation = undefined"
+        @submit="confirmAction"
+      >
+        <p>{{ confirmationText }}</p>
+        <code>{{ confirmation.id }}</code>
+      </Modal>
+      <Modal
+        v-if="createOpen"
+        :title="t('webhookDelivery.addTarget')"
+        :busy="working"
+        :error="actionError"
+        :submit="t('webhookDelivery.addTarget')"
+        @close="closeTarget"
+        @submit="createTarget"
+      >
+        <label
+          >{{ t('webhookDelivery.targetKey') }}
+          <input
+            v-model.trim="newTarget.key"
+            :disabled="working"
+            :aria-label="t('webhookDelivery.targetKey')"
+            required
+            pattern="[a-z][a-z0-9._\-]{0,64}"
+          />
+        </label>
+        <label
+          >{{ t('webhookDelivery.url') }}
+          <Input
+            v-model.trim="newTarget.url"
+            :disabled="working"
+            placeholder="https://example.com/webhooks"
+            :input-attrs="{ 'aria-label': t('webhookDelivery.url'), required: true, type: 'url' }"
+          />
+        </label>
+      </Modal>
+      <Modal
+        v-if="credential"
+        :title="t('webhookDelivery.credential')"
+        :busy="working"
+        @close="secretCloseConfirm = true"
+      >
+        <p>{{ t('webhookDelivery.storeCredential') }}</p>
+        <label
+          >{{ t('webhookDelivery.credential') }}
+          <Input
+            :model-value="credential.secret"
+            :type="showSigningSecret ? 'text' : 'password'"
+            readonly
+            :input-attrs="{
+              id: 'webhook-signing-secret',
+              'aria-label': t('webhookDelivery.credential'),
+              autocomplete: 'off',
+            }"
+          />
+        </label>
+        <Button
+          type="text"
+          aria-controls="webhook-signing-secret"
+          @click="showSigningSecret = !showSigningSecret"
+        >
+          {{ t(showSigningSecret ? 'copyValue.hideSecret' : 'copyValue.showSecret') }}
+        </Button>
+        <CopyButton
+          :value="credential.secret"
+          :name="t('webhookDelivery.credential')"
+          :masked="!showSigningSecret"
+        />
+      </Modal>
+      <Modal
+        v-if="secretCloseConfirm"
+        :title="t('credentialsSafety.title')"
+        :submit="t('credentialsSafety.confirm')"
+        :busy="false"
+        @close="secretCloseConfirm = false"
+        @submit="closeSecret"
+      >
+        <p>{{ t('credentialsSafety.signingWarning') }}</p>
+      </Modal>
+      <Modal
+        v-if="viewing"
+        :title="t('webhookDelivery.attempts')"
+        :busy="false"
+        :error="loadError"
+        @close="viewing = undefined"
+      >
+        <ol v-if="attempts.length">
+          <li
+            v-for="attempt in attempts"
+            :key="attempt.number"
+          >
+            {{ timestamp(attempt.started_at) }} · {{ t(statuses[attempt.outcome]) }}
+            <span v-if="attempt.status">HTTP {{ attempt.status }}</span>
+            <code v-if="attempt.reason">{{ attempt.reason }}</code>
+          </li>
+        </ol>
+        <p v-else>{{ t('webhookDelivery.noAttempts') }}</p>
+      </Modal>
+    </template>
   </PageView>
 </template>

@@ -5,6 +5,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useAction } from '../../shared/src/pageData'
 import Modal from '../../shared/src/Modal.vue'
 import CopyButton from '../../shared/src/CopyButton.vue'
+import { APIError, message } from '../../shared/src/api'
 import { admin } from './consoleAPI'
 import type { Upstream, UpstreamCredential } from './consoleAPI'
 
@@ -21,7 +22,14 @@ const props = defineProps<{ upstream: SigningUpstream; initialKey?: UpstreamCred
 const emit = defineEmits<{ close: []; changed: []; 'hide-key': [] }>()
 const issued = ref(props.initialKey)
 const confirmation = ref<{ action: 'activate' | 'discard'; id: string }>()
-const pendingID = computed(() => props.upstream.pending_credential_id ?? issued.value?.id)
+const recovered = ref<Upstream>()
+const recoveryUnknown = ref(false)
+const recoveryError = ref('')
+const pendingID = computed(() =>
+  recovered.value
+    ? recovered.value.pending_credential_id
+    : (props.upstream.pending_credential_id ?? issued.value?.id),
+)
 const { busy, error, run } = useAction()
 const pendingSecretAction = ref<'close' | 'activate' | 'discard'>()
 function canLeave() {
@@ -40,10 +48,35 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 const path = computed(() => 'upstreams/' + props.upstream.id + '/credentials')
 
 function generate() {
+  if (recoveryUnknown.value) return
   return run(async () => {
-    issued.value = await admin.send<UpstreamCredential>(path.value, 'POST', {})
+    try {
+      issued.value = await admin.send<UpstreamCredential>(path.value, 'POST', {})
+      recovered.value = undefined
+    } catch (err) {
+      if (err instanceof APIError && err.status < 500) throw err
+      recoveryUnknown.value = true
+      await refreshRecovery()
+      return
+    }
     emit('changed')
   })
+}
+async function refreshRecovery() {
+  recoveryError.value = ''
+  try {
+    const rows = await admin.list<Upstream>('upstreams')
+    const current = rows.find((row) => row.id === props.upstream.id)
+    if (!current) throw new Error(t('oneTimeRecovery.upstreamMissing'))
+    recovered.value = current
+    emit('changed')
+  } catch (err) {
+    recovered.value = undefined
+    recoveryError.value = message(err)
+  }
+}
+function retryRecovery() {
+  return run(refreshRecovery)
 }
 
 function hideKey() {
@@ -83,6 +116,7 @@ function apply() {
       await admin.send(path.value + '/' + pending.id + '/' + pending.action, 'POST', {})
       confirmation.value = undefined
       emit('changed')
+      if (recoveryUnknown.value) await refreshRecovery()
     },
     pending.action === 'activate'
       ? t('upstreamCredentials.signingKeyActivated')
@@ -123,6 +157,32 @@ function apply() {
     wide
     @close="requestClose"
   >
+    <Alert
+      v-if="recoveryUnknown"
+      type="warning"
+      role="alert"
+    >
+      {{ t('oneTimeRecovery.upstream') }}
+      <Button
+        v-if="recovered && !pendingID"
+        :disabled="busy"
+        @click="recoveryUnknown = false"
+      >
+        {{ t('oneTimeRecovery.checked') }}
+      </Button>
+    </Alert>
+    <Alert
+      v-if="recoveryError"
+      type="error"
+      role="alert"
+    >
+      {{ t('oneTimeRecovery.refreshFailed') }} {{ recoveryError }}
+      <Button
+        :disabled="busy"
+        @click="retryRecovery"
+        >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+      >
+    </Alert>
     <div class="action-row">
       <strong>{{ upstream.name }}</strong>
       <Tag :color="upstream.has_active_credential ? 'green' : 'orange'">{{
@@ -177,13 +237,13 @@ function apply() {
       <code>{{ pendingID }}</code>
       <Button
         type="primary"
-        :disabled="busy"
+        :disabled="busy || recoveryUnknown"
         @click="confirm('activate')"
         >{{ t('upstreamCredentials.activateKey') }}</Button
       >
       <Button
         status="danger"
-        :disabled="busy"
+        :disabled="busy || !!recoveryError"
         @click="confirm('discard')"
         >{{ t('upstreamCredentials.discardStagedKey') }}</Button
       >
@@ -195,6 +255,7 @@ function apply() {
       <Button
         type="primary"
         :loading="busy"
+        :disabled="recoveryUnknown"
         @click="generate"
         >{{ t('upstreamCredentials.generateSigningKey') }}</Button
       >
