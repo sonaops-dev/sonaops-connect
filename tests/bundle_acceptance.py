@@ -1,5 +1,6 @@
 """Check the bundle workflow with an existing API and unrelated draft."""
 from copy import deepcopy
+from acceptance import publish_apis, update_api
 
 
 def check_bundles(admin, console, api, spec, original_release, sql):
@@ -35,8 +36,8 @@ def check_bundles(admin, console, api, spec, original_release, sql):
 
     prior = active()
     changed = dict(spec, name="Protocol Echo new revision")
-    admin.json(console, root + f"/apis/{api['id']}", method="PUT", payload=changed)
-    source = admin.post(console, root + "/publish", {"note": "Create bundle source version"})
+    update_api(admin, api, changed)
+    source = publish_apis(admin, [api], "Create bundle source version")
     transferable = export(source)
     admin.post(console, root + f"/versions/{prior}/rollback", {"note": "Restore target baseline"})
     pending = admin.post(console, root + "/apis", dict(spec, key="bundle-unrelated-draft",

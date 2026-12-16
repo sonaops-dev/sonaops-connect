@@ -192,17 +192,18 @@ def check_management(admin, anonymous, console, management, public, portal, api,
     assert simulation["response"]["data"]["query"] == "from-mcp"
     assert "private fixture marker" not in json.dumps(simulation)
     assert "upstream_request" not in simulation and "upstream_response" not in simulation
-    # Keep the disposable draft outside existing whole-environment publish tests.
+    # Disable the disposable fixture after its tests.
     admin.json(console, f"/manage/admin/apis/{saved['id']}", method="PATCH", payload={"enabled": False}, status=204)
 
     live_route = {
         "name": "MCP Live Read Draft", "group_id": spec["group_id"], "upstream_id": spec["upstream_id"],
+        "upstream_revision": spec["upstream_revision"],
         "method": "GET", "path": "/api/v1/mcp-read", "upstream_method": "GET", "upstream_path": "/mcp-read",
         "timeout_ms": 3000, "rate_per_minute": 100,
         "public_request": {"query": {"label": {"schema": {"type": "string"}, "required": True}}},
         "upstream_request": {"query": {"requested": {"schema": {"type": "string"}, "required": True}}},
         "bindings": [{"target": "query.requested", "source": {"kind": "public", "ref": "query.label"}}],
-        "public_response": {"status": 200,
+        "public_response": {"mode": "single", "format": "json","status": 200,
                             "schema": {"type": "object", "properties": {"label": {"type": "string"}},
                                        "required": ["label"]},
                             "mapping": {"properties": {"label": {"from": "label"}}}},
@@ -216,7 +217,7 @@ def check_management(admin, anonymous, console, management, public, portal, api,
     assert "upstream_request" not in live and "upstream_response" not in live
     assert "private MCP live fixture" not in json.dumps(live)
     call_tool(anonymous, management, write_mcp, "apply_api_draft", {
-        "key": live_key, "revision": live_draft["revision"], "route": {**live_route, "upstream_method": "POST"},
+        "key": live_key, "revision": live_draft["revision"], "generation": live_draft["generation"], "route": {**live_route, "upstream_method": "POST"},
     })
     call_tool(anonymous, management, write_mcp, "test_api_live", live_input, error="TEST_ERROR")
     admin.json(console, f"/manage/admin/apis/{live_draft['id']}", method="PATCH",

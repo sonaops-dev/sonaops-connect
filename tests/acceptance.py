@@ -303,6 +303,25 @@ def upstream_action(admin, upstream, action, value, status=200):
     return admin.post(console, f"/manage/admin/upstreams/{upstream['id']}/{action}", value, status)
 
 
+
+def published_upstream(admin, upstream):
+    current = next(item for item in admin.json(console, "/manage/admin/upstreams") if item["id"] == upstream["id"])
+    assert current["published_config"]["revision"]
+    return current["published_config"]
+
+
+def publish_apis(admin, apis, note):
+    preview = admin.post(console, "/manage/admin/publish/plan",
+                         {"api_ids": [item["id"] for item in apis]}, 201)
+    return admin.post(console, f"/manage/admin/api-change-sets/{preview['id']}/publish",
+                      {"revision": preview["revision"], "note": note})
+
+
+def update_api(admin, api, spec):
+    current = next(item for item in admin.json(console, "/manage/admin/apis") if item["id"] == api["id"])
+    return admin.json(console, f"/manage/admin/apis/{api['id']}", method="PUT",
+                      payload={**spec, "generation": current["generation"]})
+
 def install_upstream_key(admin, upstream, credential):
     file = Path(settings["FIXTURE_KEYS_DIR"]) / str(UUID(credential["id"]))
     file.write_text(json.dumps({"secret": credential["secret"], "audience": upstream["identifier"]}))
@@ -342,6 +361,7 @@ def add_api(admin, *, group_key=None, api_key=None, upstream_identifier=None, up
     upstream_action(admin, upstream, "publish", {"note": "Publish first upstream"})
     spec = {
         "name": "Protocol Echo", "group_id": group["id"], "upstream_id": upstream["id"],
+        "upstream_revision": published_upstream(admin, upstream)["revision"],
         "method": "POST", "path": path + "/{type}", "upstream_method": "POST",
         "upstream_path": "/protocol/{segment}", "timeout_ms": 3000, "rate_per_minute": 100,
         "public_request": {
@@ -381,7 +401,7 @@ def add_api(admin, *, group_key=None, api_key=None, upstream_identifier=None, up
             binding("header.X-Api-Param-Context", "context", ref="application_id"),
             binding("header.X-Api-Param-Credential", "credential", ref="upstream_identity"),
         ],
-        "public_response": {
+        "public_response": {"mode": "single", "format": "json",
             "status": 200,
             "schema": object_schema({
                 "type": {"type": "string"}, "value": {"type": "integer"}, "query": {"type": "string"},
@@ -408,7 +428,7 @@ def add_api(admin, *, group_key=None, api_key=None, upstream_identifier=None, up
     if api_key is not None:
         spec["key"] = api_key
     api = admin.post(console, "/manage/admin/apis", spec, 201)
-    release = admin.post(console, "/manage/admin/publish", {"note": "Initial protocol release"}, 200)
+    release = publish_apis(admin, [api], "Initial protocol release")
     return api, upstream, release, spec
 
 
@@ -532,14 +552,14 @@ def main():
 
     added = admin.post(console, "/manage/admin/apis",
                        dict(spec, name="New API", path="/api/v1/new/{type}"), 201)
-    admin.post(console, "/manage/admin/publish", {"note": "Publish another API"})
+    publish_apis(admin, [added], "Publish another API")
     dev.json(portal, f"/manage/portal/catalog/{added['id']}/openapi.json", status=404)
     set_grants(admin, owner, api, added)
     assert added["id"] not in next(item["api_ids"] for item in dev.json(portal, "/manage/portal/applications")
                                    if item["id"] == app["id"])
     set_grants(admin, owner, api)
     updated = dict(spec, description="Second durable revision")
-    admin.json(console, f"/manage/admin/apis/{api['id']}", method="PUT", payload=updated)
+    update_api(admin, api, updated)
     ids_before = compose("ps", "-q", "gateway", "server", capture=True).stdout
     denied_destination = upstream_draft("127.0.0.1")
     upstream_path = f"/manage/admin/upstreams/{upstream['id']}"
@@ -568,6 +588,12 @@ def main():
         response = call(anon, token)
         logs = compose("logs", "--no-color", "--no-log-prefix", service, capture=True).stdout
         assert response["request_id"] in logs
+    # Publishing a new upstream revision leaves every pinned API at its target.
+    eventually(lambda: wait_for_destination("fixture"))
+    new_target = published_upstream(admin, upstream)["revision"]
+    assert new_target != spec["upstream_revision"]
+    revised = update_api(admin, api, dict(updated, upstream_revision=new_target))
+    publish_apis(admin, [revised], "Move selected API to the new upstream revision")
     eventually(lambda: wait_for_destination("fixture-secondary"))
     active_key = issue_upstream_key(admin, upstream)
     eventually(lambda: wait_for_destination("fixture-secondary"))

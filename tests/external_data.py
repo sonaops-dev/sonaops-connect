@@ -15,10 +15,12 @@ def provision(state: Path):
                          {"name": "External data fixture", "description": "Persistence probe"}, 201)
     credential = developer.post(acceptance.portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     acceptance.token_for(anonymous, credential)
-    release = admin.post(acceptance.console, "/manage/admin/publish", {"note": "Empty release persisted externally"})
+    settings = admin.json(acceptance.console, "/manage/admin/settings")
+    admin.json(acceptance.console, "/manage/admin/settings", method="PATCH", payload=settings)
+    release = next(item for item in admin.json(acceptance.console, "/manage/admin/versions") if item["active"])
     # The shell creates this isolated test directory and its files with umask 077.
     state.write_text(json.dumps({
-        "credential": credential, "release": release["version_id"], "password": acceptance.password,
+        "credential": credential, "release": release["id"], "password": acceptance.password,
     }))
 
 
