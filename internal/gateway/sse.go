@@ -20,20 +20,12 @@ import (
 var errStreamByteBudget = errors.New("stream byte budget exceeded")
 
 type streamReader struct {
-	reader    io.Reader
-	remaining int64
+	reader io.Reader
+	budget byteBudget
 }
 
 func (r *streamReader) Read(p []byte) (int, error) {
-	if int64(len(p)) > r.remaining+1 {
-		p = p[:r.remaining+1]
-	}
-	n, err := r.reader.Read(p)
-	r.remaining -= int64(n)
-	if r.remaining < 0 {
-		return 0, errStreamByteBudget
-	}
-	return n, err
+	return r.budget.read(r.reader, p)
 }
 
 type sseEvent struct {
@@ -50,7 +42,10 @@ type sseUnit struct {
 // Network chunks are never treated as events. The unbuffered handoff bounds read-ahead.
 func readSSE(ctx context.Context, body io.Reader, maxEvent int, maxBytes int64, out chan<- sseUnit) {
 	defer close(out)
-	reader := bufio.NewScanner(&streamReader{reader: body, remaining: maxBytes})
+	state, _ := ctx.Value(transferContextKey{}).(*transferState)
+	reader := bufio.NewScanner(&streamReader{
+		reader: body, budget: byteBudget{remaining: maxBytes, exceeded: errStreamByteBudget, transfer: state},
+	})
 	reader.Buffer(make([]byte, min(maxEvent, 4096)), maxEvent+1)
 	reader.Split(splitSSELine)
 	send := func(u sseUnit) bool {
@@ -64,15 +59,9 @@ func readSSE(ctx context.Context, body io.Reader, maxEvent int, maxBytes int64, 
 	var data bytes.Buffer
 	name := "message"
 	first := true
-	var total int64
 	eventBytes := 0
 	for reader.Scan() {
 		raw := reader.Bytes()
-		total += int64(len(raw) + 1)
-		if total > maxBytes {
-			send(sseUnit{err: errStreamByteBudget})
-			return
-		}
 		if first {
 			raw = bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})
 			first = false
@@ -145,6 +134,9 @@ func splitSSELine(data []byte, atEOF bool) (int, []byte, error) {
 // sendStream owns the response and records terminal state separately from HTTP status.
 func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *callRecord, mapped contract.BuiltRequest, token string, check func(context.Context) error, updates ...<-chan struct{}) {
 	started := time.Now()
+	if transferStart, ok := r.Context().Value(transferStartKey{}).(time.Time); ok {
+		started = transferStart
+	}
 	if errors.Is(executionCause(r.Context()), errStreamTokenExpired) {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		record.terminate(reasonExpired)
@@ -156,14 +148,22 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	if evaluation == nil {
 		evaluation = contract.NewStreamEvaluationBudget()
 	}
-	if item.governance.MaxStreamBytes > 0 {
-		p.MaxBytes = min(p.MaxBytes, item.governance.MaxStreamBytes)
+	inputBytes, outputLimit := p.MaxBytes, p.MaxBytes
+	if governed := item.governance.MaxStreamBytes; governed > 0 {
+		if !item.plan.IsTransfer() {
+			inputBytes = min(inputBytes, governed)
+		}
+		outputLimit = min(outputLimit, governed)
 	}
 	if item.governance.MaxStreamDurationMS > 0 {
 		p.MaxDurationMS = min(p.MaxDurationMS, item.governance.MaxStreamDurationMS)
 	}
-	limited, stop := context.WithTimeoutCause(r.Context(), time.Duration(p.MaxDurationMS)*time.Millisecond, errStreamLifetime)
-	defer stop()
+	limited := r.Context()
+	if !item.plan.IsTransfer() {
+		var stop context.CancelFunc
+		limited, stop = context.WithTimeoutCause(limited, time.Duration(p.MaxDurationMS)*time.Millisecond, errStreamLifetime)
+		defer stop()
+	}
 	ctx, cancel := context.WithCancelCause(limited)
 	defer cancel(nil)
 	if check != nil {
@@ -245,7 +245,11 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	record.execution.upstream = circuitSuccess
 	record.execution.writeUnknown = p.Kind == "finite" && uncertainWrite(item)
 	controller := http.NewResponseController(w)
-	_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
+	writeTimeout := 15 * time.Second
+	if transfer := item.plan.TransferPolicy(); transfer != nil {
+		writeTimeout = time.Duration(transfer.WriteTimeoutMS) * time.Millisecond
+	}
+	_ = controller.SetWriteDeadline(time.Now().Add(writeTimeout))
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -265,10 +269,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 		defer finish()
 	}
 	units := make(chan sseUnit)
-	if state, ok := ctx.Value(transferContextKey{}).(*transferState); ok {
-		response.Body = &budgetReadCloser{ReadCloser: response.Body, state: state}
-	}
-	go readSSE(ctx, response.Body, p.MaxEventBytes, p.MaxBytes, units)
+	go readSSE(ctx, response.Body, p.MaxEventBytes, inputBytes, units)
 	idle := time.NewTimer(time.Duration(p.IdleTimeoutMS) * time.Millisecond)
 	defer idle.Stop()
 	heartbeat := time.NewTicker(time.Duration(p.HeartbeatIntervalMS) * time.Millisecond)
@@ -276,13 +277,18 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	var first <-chan time.Time
 	var firstTimer *time.Timer
 	if p.Kind == "finite" {
-		firstTimer = time.NewTimer(max(time.Millisecond, time.Duration(p.FirstEventTimeoutMS)*time.Millisecond-time.Since(started)))
+		firstTimer = time.NewTimer(time.Duration(p.FirstEventTimeoutMS) * time.Millisecond)
 		defer firstTimer.Stop()
 		first = firstTimer.C
 	}
+	var outputBytes int64
 	write := func(payload []byte) error {
-		_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
-		_, err := w.Write(payload)
+		if int64(len(payload)) > outputLimit-outputBytes {
+			return errStreamByteBudget
+		}
+		_ = controller.SetWriteDeadline(time.Now().Add(writeTimeout))
+		n, err := w.Write(payload)
+		outputBytes += int64(n)
 		if err == nil {
 			err = controller.Flush()
 		}
@@ -319,7 +325,6 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 		}
 	}
 	count := 0
-	var outputBytes int64
 	for {
 		if ctx.Err() != nil {
 			finishCancellation()
@@ -337,7 +342,9 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			return
 		case <-heartbeat.C:
 			if err := write([]byte(": heartbeat\n\n")); err != nil {
-				if ctx.Err() != nil && !errors.Is(executionCause(ctx), context.Canceled) {
+				if errors.Is(err, errStreamByteBudget) {
+					fail(reasonStreamBudget, "STREAM_BUDGET_EXCEEDED")
+				} else if ctx.Err() != nil && !errors.Is(executionCause(ctx), context.Canceled) {
 					finishCancellation()
 				} else {
 					record.terminate(reasonDisconnected)
@@ -360,6 +367,10 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 				return
 			}
 			if unit.err != nil {
+				if errors.Is(unit.err, errRawTooLarge) {
+					fail(reasonTransferBudget, "STREAM_BUDGET_EXCEEDED")
+					return
+				}
 				if errors.Is(unit.err, errStreamByteBudget) {
 					fail(reasonStreamBudget, "STREAM_BUDGET_EXCEEDED")
 					return
@@ -401,13 +412,14 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			}
 			payload := []byte(fmt.Sprintf("event: %s\ndata: %s\n\n", name, raw))
 			count++
-			outputBytes += int64(len(payload))
-			if count > p.MaxEvents || outputBytes > p.MaxBytes {
+			if count > p.MaxEvents {
 				fail(reasonStreamBudget, "STREAM_BUDGET_EXCEEDED")
 				return
 			}
 			if err = write(payload); err != nil {
-				if ctx.Err() != nil && !errors.Is(executionCause(ctx), context.Canceled) {
+				if errors.Is(err, errStreamByteBudget) {
+					fail(reasonStreamBudget, "STREAM_BUDGET_EXCEEDED")
+				} else if ctx.Err() != nil && !errors.Is(executionCause(ctx), context.Canceled) {
 					finishCancellation()
 				} else {
 					record.terminate(reasonDisconnected)
@@ -418,8 +430,11 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			record.events = int64(count)
 			if record.firstEventMS == 0 {
 				record.firstEventMS = max(1, time.Since(started).Milliseconds())
+				if firstTimer != nil {
+					firstTimer.Stop()
+				}
+				first = nil
 			}
-			first = nil
 			if complete {
 				record.terminate(reasonCompleted)
 				record.code = "OK"

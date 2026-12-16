@@ -105,6 +105,9 @@ func publicOperation(route contract.PublicAPI, path string) jsonObject {
 	if route.TransferPolicy != nil {
 		out["x-sonaops-transfer-policy"] = route.TransferPolicy
 	}
+	if route.StreamPolicy != nil {
+		out["x-sonaops-stream"] = route.StreamPolicy
+	}
 	out["responses"] = documentResponses(route)
 	return out
 }
@@ -171,9 +174,22 @@ func documentResponses(route contract.PublicAPI) jsonObject {
 		}}
 	}
 	if route.PublicResponse.Mode == "events" {
-		events := []any{}
-		for name, event := range route.PublicResponse.Events {
-			events = append(events, jsonObject{"type": "object", "properties": jsonObject{"event": jsonObject{"const": name}, "data": event.Schema}, "required": []string{"event", "data"}})
+		events := make([]jsonObject, 0, len(route.PublicResponse.Events))
+		for _, name := range slices.Sorted(maps.Keys(route.PublicResponse.Events)) {
+			event := route.PublicResponse.Events[name]
+			events = append(events, jsonObject{
+				"type":                 "object",
+				"required":             []string{"event", "data"},
+				"additionalProperties": false,
+				"properties": jsonObject{
+					"event": jsonObject{"type": "string", "const": name},
+					"data": jsonObject{
+						"type":             "string",
+						"contentMediaType": "application/json",
+						"contentSchema":    event.Schema,
+					},
+				},
+			})
 		}
 		responses[strconv.Itoa(successStatus)] = jsonObject{"description": "Server-sent event stream", "content": jsonObject{"text/event-stream": jsonObject{"itemSchema": jsonObject{"oneOf": events}}}}
 	}

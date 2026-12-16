@@ -285,10 +285,19 @@ func (item *route) readUpstreamJSON(ctx context.Context, response *http.Response
 	}
 	var reader io.Reader = io.LimitReader(response.Body, maxPayload+1)
 	if transfer {
+		if response.ContentLength > maxPayload {
+			return nil, false, errUpstreamResponseLimit
+		}
+		if response.ContentLength > state.remaining() {
+			return nil, false, errRawTooLarge
+		}
 		idle := time.Duration(item.plan.TransferPolicy().IdleTimeoutMS) * time.Millisecond
 		timer := time.AfterFunc(idle, func() { state.abort(errTransferIdle) })
 		defer timer.Stop()
-		reader = &transferReader{reader: response.Body, state: state, timer: timer, idle: idle, remaining: maxPayload}
+		reader = &transferReader{
+			reader: response.Body, timer: timer, idle: idle,
+			budget: byteBudget{remaining: maxPayload, exceeded: errUpstreamResponseLimit, transfer: state},
+		}
 	}
 	raw, err := io.ReadAll(reader)
 	if err != nil {

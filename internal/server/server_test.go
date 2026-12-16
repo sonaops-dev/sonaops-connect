@@ -80,6 +80,80 @@ func TestGeneratedOpenAPIHasValidSchemaAndClientCredentials(t *testing.T) {
 	}
 }
 
+func TestGeneratedOpenAPIDescribesSSEDataAsJSONString(t *testing.T) {
+	object := contract.Schema{
+		Type:       "object",
+		Properties: map[string]contract.Schema{"text": {Type: "string"}},
+		Required:   []string{"text"},
+	}
+	route := contract.Route{
+		ID: "stream", Name: "Stream", Method: http.MethodGet, Path: "/api/stream",
+		PublicResponse: contract.ResponseSpec{
+			Mode: "events", Format: "sse", Status: 200,
+			Events: map[string]contract.EventSpec{"delta": {Schema: object}, "done": {Schema: object}},
+		},
+		StreamPolicy: &contract.StreamPolicy{
+			Kind: "finite", Resume: "none", CompletionEvent: "done", ErrorEvent: "stream_error",
+		},
+	}
+	public, err := route.PublicAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(publicDocument([]contract.PublicAPI{public}, "https://api.example.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := openapi3.NewLoader().LoadFromData(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := doc.Validate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	operation := doc.Paths.Value("/api/stream").Get
+	media := operation.Responses.Value("200").Value.Content["text/event-stream"]
+	if media.ItemSchema == nil || len(media.ItemSchema.Value.OneOf) != 3 {
+		t.Fatal("expected business, completion, and gateway error event schemas")
+	}
+	var lifecycle contract.PublicStreamPolicy
+	extension, err := json.Marshal(operation.Extensions["x-sonaops-stream"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(extension, &lifecycle); err != nil || lifecycle != *public.StreamPolicy {
+		t.Fatalf("unexpected lifecycle: %+v (%v)", lifecycle, err)
+	}
+	validation := openapi3.EnableJSONSchema2020()
+	for _, variant := range media.ItemSchema.Value.OneOf {
+		schema := variant.Value
+		data := schema.Properties["data"].Value
+		if schema.Properties["id"] != nil || data.ContentMediaType != "application/json" || data.ContentSchema == nil {
+			t.Fatalf("unexpected no-resume SSE schema for %v", schema.Properties["event"].Value.Const)
+		}
+		name := schema.Properties["event"].Value.Const.(string)
+		payload := json.RawMessage(`{"text":"escaped\nline"}`)
+		if name == "stream_error" {
+			payload = json.RawMessage(`{"code":"STREAM_TOKEN_EXPIRED","request_id":"example"}`)
+		}
+		event := map[string]any{"event": name, "data": string(payload)}
+		if err := media.ItemSchema.Value.VisitJSON(event, validation); err != nil {
+			t.Fatalf("%s is not described as a string: %v", name, err)
+		}
+		var decoded any
+		if err := json.Unmarshal(payload, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if err := data.ContentSchema.Value.VisitJSON(decoded, validation); err != nil {
+			t.Fatalf("%s embedded JSON schema: %v", name, err)
+		}
+		event["data"] = decoded
+		if err := media.ItemSchema.Value.VisitJSON(event, validation); err == nil {
+			t.Fatalf("%s incorrectly accepts an object as the event data field", name)
+		}
+	}
+}
+
 func TestOpenAPIImportUsesInlineRefsAndAllowlistedResponseFields(t *testing.T) {
 	spec := `openapi: 3.0.3
 info: {title: Protocol, version: 1.0.0}

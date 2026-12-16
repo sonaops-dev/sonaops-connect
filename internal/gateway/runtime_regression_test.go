@@ -177,8 +177,10 @@ func TestR08RawNegotiationFiltersBeforeUpstreamAndRechecksActualMedia(t *testing
 		r.Header.Set("Accept", header)
 		response := httptest.NewRecorder()
 		scoped := *item
-		scoped.media = parseAccept(r.Header.Values("Accept")).negotiate(&scoped)
-		if len(scoped.media) == 0 {
+		if !scoped.negotiateResponse(response, r, &callRecord{}) {
+			if response.Code != http.StatusNotAcceptable {
+				t.Fatal("unacceptable request was not rejected at ingress", response.Code)
+			}
 			continue
 		}
 		input, _ := readAPIRequest(response, r, nil, &scoped)

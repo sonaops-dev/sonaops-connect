@@ -1,8 +1,11 @@
 package gateway
 
 import (
+	"fmt"
 	"mime"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -39,8 +42,8 @@ func TestNegotiationOrdersClientQualityAndRejectsInvalidWeights(t *testing.T) {
 	if got := accepted.header(); got != "image/png;q=0.9, application/xml;q=0.4" {
 		t.Fatal(got)
 	}
-	for _, weight := range []string{"NaN", "Inf", "1.01", "0.9999", "0e0", ".25", "0"} {
-		if media := parseAccept([]string{"application/pdf;q=" + weight}).negotiate(item); len(media) != 0 {
+	for _, weight := range []string{"NaN", "Inf", "1.01", "0.9999", "0e0", ".25", "0", `"0.5"`} {
+		if media := parseAccept([]string{"application/pdf;q=" + weight}).negotiate(item); media.header() != "" {
 			t.Fatalf("unacceptable weight %s was admitted", weight)
 		}
 	}
@@ -71,5 +74,89 @@ func TestNegotiationRechecksExcludedVariantOfAnAllowedType(t *testing.T) {
 	}
 	if !accepted.accepts("application/pdf") || accepted.accepts(`application/pdf;profile="unwanted,a"`) {
 		t.Fatal("more specific exclusion did not override general acceptance")
+	}
+}
+
+func TestNegotiationUsesFinalWeightForEquivalentParameters(t *testing.T) {
+	item := rawTarget(t, func(http.ResponseWriter, *http.Request) {}, true)
+	item.spec.PublicResponse.Raw.MediaTypes = []string{"application/xml", "image/png"}
+	accepted := parseAccept([]string{
+		`application/xml;charset=UTF-8;q=0.9, application/xml;q=0.4, image/png;q=0.5`,
+		`application/xml;charset=utf-8;q=0`,
+	}).negotiate(item)
+	const expected = "image/png;q=0.5, application/xml;q=0.4, application/xml; charset=utf-8;q=0"
+	if got := accepted.header(); got != expected {
+		t.Fatalf("forwarded %q, want %q", got, expected)
+	}
+	if accepted.accepts("application/xml; charset=UTF-8") || !accepted.accepts("application/xml") {
+		t.Fatal("response did not honor the effective exclusion")
+	}
+
+	accepted = parseAccept([]string{
+		`application/xml;profile=Reports;q=0.9, application/xml;profile=reports;q=0`,
+	}).negotiate(item)
+	if got := accepted.header(); got != "application/xml; profile=Reports;q=0.9, application/xml; profile=reports;q=0" {
+		t.Fatalf("case-sensitive profiles changed: %q", got)
+	}
+}
+
+func TestNegotiationPreservesPrecedenceAcrossOverlappingVariants(t *testing.T) {
+	item := rawTarget(t, func(http.ResponseWriter, *http.Request) {}, true)
+	accepted := parseAccept([]string{
+		`*/*;profile=private;q=0.9, application/*;edition=nightly;q=0.8, application/pdf;mode=draft;q=0`,
+	}).negotiate(item)
+	forwarded := parseAccept([]string{accepted.header()})
+	for _, value := range []string{
+		"application/pdf; profile=private",
+		"application/pdf; edition=nightly",
+		"application/pdf; profile=private; edition=nightly",
+		"application/pdf; profile=private; mode=draft",
+		"application/pdf; profile=private; edition=nightly; mode=draft",
+	} {
+		kind, params, _ := mime.ParseMediaType(value)
+		if got, want := forwarded.preference(kind, params).quality, accepted.client.preference(kind, params).quality; got != want {
+			t.Errorf("projected %q to q=%v, want q=%v (Accept: %q)", value, got, want, accepted.header())
+		}
+	}
+}
+
+func TestNegotiationRejectsBoundsAtIngress(t *testing.T) {
+	item := rawTarget(t, func(http.ResponseWriter, *http.Request) {}, true)
+	for range 15 {
+		item.spec.PublicResponse.Raw.MediaTypes = append(item.spec.PublicResponse.Raw.MediaTypes,
+			fmt.Sprintf("application/x-fixture%d", len(item.spec.PublicResponse.Raw.MediaTypes)))
+	}
+
+	const singleMedia = "application/pdf"
+	atBytes := singleMedia + strings.Repeat(" ", maxAcceptBytes-len(singleMedia))
+	atCandidates := strings.Repeat(singleMedia+",", maxAcceptCandidates-1) + singleMedia
+	atParameters := singleMedia + strings.Repeat(";x=value", maxAcceptParameters)
+	for _, tc := range []struct {
+		name   string
+		values []string
+		status int
+	}{
+		{"bytes at limit", []string{atBytes}, http.StatusOK},
+		{"bytes over limit", []string{strings.Repeat(" ", maxAcceptBytes/2), strings.Repeat(" ", maxAcceptBytes/2)}, http.StatusRequestHeaderFieldsTooLarge},
+		{"candidates at limit", []string{atCandidates}, http.StatusOK},
+		{"candidates over limit", []string{atCandidates, singleMedia}, http.StatusRequestHeaderFieldsTooLarge},
+		{"parameters at limit", []string{atParameters}, http.StatusOK},
+		{"parameters over limit", []string{atParameters + ";x=value"}, http.StatusRequestHeaderFieldsTooLarge},
+		{"output candidates at limit", []string{"*/*;version=one,*/*;version=two,*/*;version=three,*/*;version=four"}, http.StatusOK},
+		{"output candidates over limit", []string{"*/*;version=one,*/*;version=two,*/*;version=three,*/*;version=four,*/*;version=five"}, http.StatusRequestHeaderFieldsTooLarge},
+		{"output bytes over limit", []string{"*/*;profile=" + strings.Repeat("x", 600)}, http.StatusRequestHeaderFieldsTooLarge},
+		{"equal specificity excluded on all lines", []string{"application/pdf;q=0.9", "application/pdf;q=0"}, http.StatusNotAcceptable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			request.Header["Accept"] = tc.values
+			response := httptest.NewRecorder()
+			if admitted := item.negotiateResponse(response, request, &callRecord{}); admitted != (tc.status == http.StatusOK) || response.Code != tc.status {
+				t.Fatalf("admitted=%t status=%d, want status=%d", admitted, response.Code, tc.status)
+			}
+			if tc.status == http.StatusRequestHeaderFieldsTooLarge && !strings.Contains(response.Body.String(), "ACCEPT_LIMIT_EXCEEDED") {
+				t.Fatalf("missing limit error: %s", response.Body.String())
+			}
+		})
 	}
 }

@@ -2,10 +2,17 @@ package gateway
 
 import (
 	"mime"
+	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+)
+
+const (
+	maxAcceptBytes      = 8 << 10
+	maxAcceptCandidates = 64
+	maxAcceptParameters = 16
 )
 
 var acceptQuality = regexp.MustCompile(`^(0(\.[0-9]{0,3})?|1(\.0{0,3})?)$`)
@@ -16,36 +23,52 @@ type mediaRange struct {
 	quality float64
 }
 
-type acceptHeader []mediaRange
+type acceptHeader struct {
+	ranges  []mediaRange
+	limited bool
+}
 
 func parseAccept(values []string) acceptHeader {
 	if len(values) == 0 {
-		return acceptHeader{{kind: "*/*", quality: 1}}
+		return acceptHeader{ranges: []mediaRange{{kind: "*/*", quality: 1}}}
 	}
-	var ranges acceptHeader
+	bytes := len(values) - 1
 	for _, value := range values {
-		for _, entry := range splitAccept(value) {
+		bytes += len(value)
+		if bytes > maxAcceptBytes {
+			return acceptHeader{limited: true}
+		}
+	}
+	var parsed acceptHeader
+	remaining := maxAcceptCandidates
+	for _, value := range values {
+		entries, ok := splitMediaList(value, ',', remaining)
+		if !ok {
+			return acceptHeader{limited: true}
+		}
+		remaining -= len(entries)
+		for _, entry := range entries {
+			parts, ok := splitMediaList(entry, ';', maxAcceptParameters+1)
+			if !ok {
+				return acceptHeader{limited: true}
+			}
 			kind, params, err := mime.ParseMediaType(entry)
 			major, minor, valid := strings.Cut(kind, "/")
 			if err != nil || !valid || major == "*" && minor != "*" {
 				continue
 			}
-			quality := 1.0
-			if weight, exists := params["q"]; exists {
-				quality = 0
-				if acceptQuality.MatchString(weight) {
-					quality, _ = strconv.ParseFloat(weight, 64)
-				}
-				delete(params, "q")
+			quality := mediaQuality(params, parts[1:])
+			if charset, exists := params["charset"]; exists {
+				params["charset"] = strings.ToLower(charset)
 			}
-			ranges = append(ranges, mediaRange{kind, params, quality})
+			parsed.ranges = append(parsed.ranges, mediaRange{kind, params, quality})
 		}
 	}
-	return ranges
+	return parsed
 }
 
-// A comma in a quoted media parameter belongs to the parameter value.
-func splitAccept(value string) []string {
+// Separators inside a quoted media parameter are part of its value.
+func splitMediaList(value string, separator byte, limit int) ([]string, bool) {
 	var entries []string
 	start := 0
 	quoted, escaped := false, false
@@ -57,15 +80,38 @@ func splitAccept(value string) []string {
 			escaped = true
 		case value[i] == '"':
 			quoted = !quoted
-		case !quoted && value[i] == ',':
+		case !quoted && value[i] == separator:
+			if len(entries) == limit {
+				return nil, false
+			}
 			entries = append(entries, value[start:i])
 			start = i + 1
 		}
 	}
-	if !quoted {
-		entries = append(entries, value[start:])
+	if len(entries) == limit {
+		return nil, false
 	}
-	return entries
+	return append(entries, value[start:]), true
+}
+
+func mediaQuality(params map[string]string, parts []string) float64 {
+	_, hasQuality := params["q"]
+	if !hasQuality {
+		return 1
+	}
+	delete(params, "q")
+	for _, part := range parts {
+		name, weight, ok := strings.Cut(part, "=")
+		if ok && strings.EqualFold(strings.TrimSpace(name), "q") {
+			weight = strings.TrimSpace(weight)
+			if !acceptQuality.MatchString(weight) {
+				return 0
+			}
+			quality, _ := strconv.ParseFloat(weight, 64)
+			return quality
+		}
+	}
+	return 0
 }
 
 func (r mediaRange) specificity(kind string) int {
@@ -83,8 +129,25 @@ func (r mediaRange) specificity(kind string) int {
 	}
 }
 
+func (r mediaRange) matchesParameters(params map[string]string) bool {
+	for name, want := range r.params {
+		got, exists := params[name]
+		if !exists {
+			return false
+		}
+		if name == "charset" && strings.EqualFold(want, got) {
+			continue
+		}
+		if want != got {
+			return false
+		}
+	}
+	return true
+}
+
 type mediaPreference struct {
 	value       string
+	params      map[string]string
 	quality     float64
 	specificity int
 	paramCount  int
@@ -95,113 +158,77 @@ func (p mediaPreference) moreSpecific(other mediaPreference) bool {
 		p.specificity == other.specificity && p.paramCount > other.paramCount
 }
 
-// The most specific matching range determines quality, including exclusions.
+// The most specific matching range determines quality. Equally specific
+// exclusions take precedence, then the higher positive preference wins.
 func (a acceptHeader) preference(kind string, params map[string]string) mediaPreference {
 	best := mediaPreference{specificity: -1}
-	for _, r := range a {
+	for _, r := range a.ranges {
 		specificity := r.specificity(kind)
-		if specificity < 0 {
-			continue
-		}
-		matches := true
-		for name, want := range r.params {
-			got, exists := params[name]
-			if !exists || (name == "charset" && !strings.EqualFold(want, got)) ||
-				(name != "charset" && want != got) {
-				matches = false
-				break
-			}
-		}
-		if !matches {
+		if specificity < 0 || !r.matchesParameters(params) {
 			continue
 		}
 		candidate := mediaPreference{quality: r.quality, specificity: specificity, paramCount: len(r.params)}
 		if candidate.moreSpecific(best) ||
-			(!best.moreSpecific(candidate) && betterEqualSpecificity(candidate.quality, best.quality)) {
+			(!best.moreSpecific(candidate) && (candidate.quality == 0 || best.quality != 0 && candidate.quality > best.quality)) {
 			best = candidate
 		}
 	}
 	return best
 }
 
-// Equally specific conflicting exclusions take precedence. Otherwise honor the
-// higher preference, independent of how an intermediary splits field lines.
-func betterEqualSpecificity(candidate, current float64) bool {
-	return candidate == 0 || current != 0 && candidate > current
+type responseMedia struct {
+	outbound string
+	rawKinds []string
+	client   acceptHeader
+	limited  bool
 }
 
-type negotiatedMedia struct {
-	kind        string
-	client      acceptHeader
-	preferences []mediaPreference
+func (item *route) negotiateResponse(w http.ResponseWriter, r *http.Request, record *callRecord) bool {
+	item.media = parseAccept(r.Header.Values("Accept")).negotiate(item)
+	if item.media.limited {
+		record.terminate(reasonRequestRejected)
+		record.respond(w, http.StatusRequestHeaderFieldsTooLarge, "ACCEPT_LIMIT_EXCEEDED", "Requested media preferences exceed negotiation limits", nil, nil)
+		return false
+	}
+	if item.media.header() == "" {
+		record.terminate(reasonRequestRejected)
+		record.respond(w, http.StatusNotAcceptable, "NOT_ACCEPTABLE", "Requested response media type is unavailable", nil, nil)
+		return false
+	}
+	return true
 }
-
-type responseMedia []negotiatedMedia
 
 func (a acceptHeader) negotiate(item *route) responseMedia {
-	kind := "application/json"
-	if item.plan.IsStream() {
-		kind = "text/event-stream"
+	if a.limited {
+		return responseMedia{limited: true}
 	}
 	if !item.plan.IsRawResponse() {
-		p := a.preference(kind, map[string]string{"charset": "utf-8"})
-		if p.quality == 0 {
-			return nil
+		kind := "application/json"
+		if item.plan.IsStream() {
+			kind = "text/event-stream"
 		}
-		p.value = kind
-		// The gateway renders the fixed public content type. The upstream may
-		// omit the charset parameter on the representation it sends.
-		return responseMedia{{kind: kind, preferences: []mediaPreference{p}}}
+		if a.preference(kind, map[string]string{"charset": "utf-8"}).quality == 0 {
+			return responseMedia{}
+		}
+		// The gateway generates the fixed public representation. Upstream
+		// media are set and validated independently by their protocol handlers.
+		return responseMedia{outbound: kind}
 	}
 
-	var media responseMedia
-	for _, kind := range item.spec.PublicResponse.Raw.MediaTypes {
-		candidates := map[string]mediaPreference{}
-		baseline := a.preference(kind, nil)
-		for _, r := range a {
-			specificity := r.specificity(kind)
-			if specificity < baseline.specificity || specificity < 0 || r.quality == 0 && len(r.params) == 0 {
-				continue
-			}
-			p := mediaPreference{
-				value: mime.FormatMediaType(kind, r.params), quality: r.quality,
-				specificity: specificity, paramCount: len(r.params),
-			}
-			if p.value == "" {
-				continue
-			}
-			if previous, exists := candidates[p.value]; !exists || p.moreSpecific(previous) ||
-				(!previous.moreSpecific(p) && betterEqualSpecificity(p.quality, previous.quality)) {
-				candidates[p.value] = p
-			}
-		}
-		var preferences []mediaPreference
-		available := false
-		for _, p := range candidates {
-			// A range may be completely overridden by a more specific
-			// matching range with fewer parameters.
-			_, params, _ := mime.ParseMediaType(p.value)
-			best := a.preference(kind, params)
-			if best.specificity != p.specificity || best.paramCount != p.paramCount {
-				continue
-			}
-			preferences = append(preferences, p)
-			available = available || p.quality > 0
-		}
-		if available {
-			media = append(media, negotiatedMedia{kind, a, preferences})
-		}
-	}
-	return media
-}
-
-// Only approved concrete types are forwarded. A parameter-specific exclusion
-// accompanies accepted variants of the same type to preserve their boundary.
-func (m responseMedia) header() string {
 	var preferences []mediaPreference
-	for _, choice := range m {
-		preferences = append(preferences, choice.preferences...)
+	var approved []string
+	for _, kind := range item.spec.PublicResponse.Raw.MediaTypes {
+		variants, ok := a.rawPreferences(kind, maxAcceptCandidates-len(preferences))
+		if !ok {
+			return responseMedia{limited: true}
+		}
+		if len(variants) == 0 {
+			continue
+		}
+		approved = append(approved, kind)
+		preferences = append(preferences, variants...)
 	}
+
 	slices.SortFunc(preferences, func(a, b mediaPreference) int {
 		switch {
 		case a.quality > b.quality:
@@ -216,26 +243,121 @@ func (m responseMedia) header() string {
 			return strings.Compare(a.value, b.value)
 		}
 	})
-	values := make([]string, 0, len(preferences))
+	var outbound strings.Builder
 	for _, p := range preferences {
-		value := p.value
-		if p.quality != 1 {
-			value += ";q=" + strconv.FormatFloat(p.quality, 'f', -1, 64)
+		if outbound.Len() > 0 {
+			outbound.WriteString(", ")
 		}
-		values = append(values, value)
+		outbound.WriteString(p.value)
+		if p.quality != 1 {
+			outbound.WriteString(";q=")
+			outbound.WriteString(strconv.FormatFloat(p.quality, 'f', -1, 64))
+		}
+		if outbound.Len() > maxAcceptBytes {
+			return responseMedia{limited: true}
+		}
 	}
-	return strings.Join(values, ", ")
+	return responseMedia{outbound: outbound.String(), rawKinds: approved, client: a}
+}
+
+func (a acceptHeader) rawPreferences(kind string, remaining int) ([]mediaPreference, bool) {
+	var variants []mediaPreference
+	seen := make(map[string]bool)
+	available := false
+	for _, r := range a.ranges {
+		if r.specificity(kind) < 0 {
+			continue
+		}
+		value := mime.FormatMediaType(kind, r.params)
+		if value == "" || seen[value] {
+			continue
+		}
+		p := a.preference(kind, r.params)
+		// Skip a range masked by a less constrained one, and a zero
+		// weight for a bare type that has no positive default.
+		if p.paramCount != len(r.params) || p.quality == 0 && len(r.params) == 0 {
+			continue
+		}
+		p.value, p.params = value, r.params
+		seen[value] = true
+		variants = append(variants, p)
+		available = available || p.quality > 0
+	}
+	if !available {
+		return nil, true
+	}
+	if len(variants) > remaining {
+		return nil, false
+	}
+
+	// Expanding wildcards to concrete types removes one level of precedence.
+	// On overlapping variants with different weights, emit the effective
+	// weight on their combined parameters so it remains the most specific.
+	for i := 0; i < len(variants); i++ {
+		left := variants[i]
+		for _, right := range variants[:i] {
+			if left.quality == right.quality {
+				continue
+			}
+			params := overlappingParameters(left.params, right.params)
+			if params == nil {
+				continue
+			}
+			value := mime.FormatMediaType(kind, params)
+			if seen[value] {
+				continue
+			}
+			p := a.preference(kind, params)
+			projected := right
+			if len(left.params) > len(right.params) || len(left.params) == len(right.params) && left.quality > right.quality {
+				projected = left
+			}
+			if p.quality == projected.quality {
+				continue
+			}
+			parameterCount := len(params)
+			if p.quality != 1 {
+				parameterCount++
+			}
+			if len(variants) == remaining || parameterCount > maxAcceptParameters {
+				return nil, false
+			}
+			p.value, p.params = value, params
+			seen[value] = true
+			variants = append(variants, p)
+		}
+	}
+	return variants, true
+}
+
+func overlappingParameters(left, right map[string]string) map[string]string {
+	var shared int
+	for name, value := range left {
+		if other, exists := right[name]; exists {
+			if other != value {
+				return nil
+			}
+			shared++
+		}
+	}
+	if shared == min(len(left), len(right)) {
+		return nil
+	}
+	combined := make(map[string]string, len(left)+len(right)-shared)
+	for name, value := range left {
+		combined[name] = value
+	}
+	for name, value := range right {
+		combined[name] = value
+	}
+	return combined
+}
+
+func (m responseMedia) header() string {
+	return m.outbound
 }
 
 func (m responseMedia) accepts(contentType string) bool {
 	kind, params, err := mime.ParseMediaType(contentType)
-	if err != nil {
-		return false
-	}
-	for _, choice := range m {
-		if choice.kind == kind {
-			return choice.client == nil || choice.client.preference(kind, params).quality > 0
-		}
-	}
-	return false
+	return err == nil && slices.Contains(m.rawKinds, kind) && m.client.preference(kind, params).quality > 0
 }

@@ -130,6 +130,17 @@ def check_sse(a, admin, base_api, upstream):
     credential = developer.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     anonymous = a.Browser()
     token, _ = a.token_for(anonymous, credential)
+    document = developer.json(portal, "/manage/portal/openapi.json")
+    operation = document["paths"][routes["finite"]["path"]]["post"]
+    assert operation["x-sonaops-stream"] == {
+        "kind": "finite",
+        "resume": "none",
+        "completion_event": "done",
+        "error_event": "stream_error",
+    }
+    schemas = operation["responses"]["200"]["content"]["text/event-stream"]["itemSchema"]["oneOf"]
+    finite_events = {schema["properties"]["event"]["const"]: schema for schema in schemas}
+    assert set(finite_events) == {"delta", "done", "stream_error"}
 
     def fixture(path, post=False):
         code = (
@@ -165,7 +176,7 @@ def check_sse(a, admin, base_api, upstream):
         )
         return browser.opener.open(request, timeout=110)
 
-    def event(response):
+    def event(response, validate_finite_payload=False):
         name, data = "message", []
         while True:
             line = response.readline()
@@ -174,7 +185,19 @@ def check_sse(a, admin, base_api, upstream):
             line = line.decode("utf-8").rstrip("\r\n")
             if not line:
                 if data:
-                    value = json.loads("\n".join(data))
+                    wire_data = "\n".join(data)
+                    value = json.loads(wire_data)
+                    if validate_finite_payload:
+                        properties = finite_events[name]["properties"]
+                        assert "id" not in properties
+                        declared_data = properties["data"]
+                        assert declared_data["type"] == "string"
+                        assert declared_data["contentMediaType"] == "application/json"
+                        payload = declared_data["contentSchema"]
+                        assert payload["type"] == "object"
+                        assert (
+                            set(payload["required"]) <= value.keys() <= payload["properties"].keys()
+                        )
                     assert "private" not in value and "must-not-leak" not in str(value)
                     return name, value
                 continue
@@ -296,12 +319,12 @@ def check_sse(a, admin, base_api, upstream):
         started = time.monotonic()
         with open_stream("finite") as response:
             assert response.headers.get_content_type() == "text/event-stream"
-            assert event(response) == ("delta", {"text": "first"})
+            assert event(response, validate_finite_payload=True) == ("delta", {"text": "first"})
             assert time.monotonic() - started < 10
             assert fixture("/sse-control/ack/" + response.headers["X-Request-ID"], True)[
                 "acknowledged"
             ]
-            assert event(response) == ("done", {"text": "complete"})
+            assert event(response, validate_finite_payload=True) == ("done", {"text": "complete"})
             assert time.monotonic() - started >= 60
             assert event(response) is None
         print(

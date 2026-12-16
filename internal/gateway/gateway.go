@@ -323,10 +323,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	route.media = parseAccept(r.Header.Values("Accept")).negotiate(route)
-	if len(route.media) == 0 {
-		record.terminate(reasonRequestRejected)
-		record.respond(w, 406, "NOT_ACCEPTABLE", "Requested response media type is unavailable", nil, nil)
+	if !route.negotiateResponse(w, r, &record) {
 		return
 	}
 	tokenContext, stopToken := context.WithDeadlineCause(r.Context(), claims.ExpiresAt.Time, errStreamTokenExpired)

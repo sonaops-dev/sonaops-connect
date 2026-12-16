@@ -38,16 +38,51 @@ func (s *transferState) abort(err error) {
 	s.cancel(err)
 }
 
-func (s *transferState) charge(n int) error {
+func (s *transferState) remaining() int64 {
+	return s.maxBytes - s.bytes.Load()
+}
+
+// byteBudget bounds an individual body or stream and optionally shares a
+// combined quota across the upload and upstream response.
+type byteBudget struct {
+	remaining int64
+	exceeded  error
+	transfer  *transferState
+}
+
+func (b *byteBudget) read(reader io.Reader, p []byte) (int, error) {
+	limit := b.remaining
+	if b.transfer != nil {
+		limit = min(limit, b.transfer.remaining())
+	}
+	n, err := reader.Read(p[:min(int64(len(p)), limit+1)])
+	if n == 0 {
+		return n, err
+	}
+	if b.transfer == nil {
+		if int64(n) > b.remaining {
+			n, err = int(b.remaining), b.exceeded
+		}
+		b.remaining -= int64(n)
+		return n, err
+	}
+	// An early HTTP response can still be read concurrently with an upload.
+	// Claim the bytes against the current shared balance as one operation.
 	for {
-		used := s.bytes.Load()
-		if int64(n) > s.maxBytes-used {
-			s.abort(errRawTooLarge)
-			return errRawTooLarge
+		used := b.transfer.bytes.Load()
+		shared := b.transfer.maxBytes - used
+		allowed := min(int64(n), b.remaining, shared)
+		if !b.transfer.bytes.CompareAndSwap(used, used+allowed) {
+			continue
 		}
-		if s.bytes.CompareAndSwap(used, used+int64(n)) {
-			return nil
+		if allowed < int64(n) {
+			err = b.exceeded
+			if shared < b.remaining {
+				err = errRawTooLarge
+			}
 		}
+		b.remaining -= allowed
+		return int(allowed), err
 	}
 }
 
@@ -58,7 +93,7 @@ type rawUploadReader struct {
 	state      *transferState
 	idle       time.Duration
 	lifetime   time.Time
-	limit      int64
+	budget     byteBudget
 	read       int64
 	length     int64
 	complete   atomic.Bool
@@ -73,10 +108,7 @@ func (r *rawUploadReader) Read(p []byte) (int, error) {
 	}
 	deadline, timeoutCause := transferReadDeadline(r.ctx, time.Now().Add(r.idle), r.lifetime)
 	_ = r.controller.SetReadDeadline(deadline)
-	if int64(len(p)) > r.limit-r.read+1 {
-		p = p[:r.limit-r.read+1]
-	}
-	n, err := r.ReadCloser.Read(p)
+	n, err := r.budget.read(r.ReadCloser, p)
 	var timeout net.Error
 	if errors.As(err, &timeout) && timeout.Timeout() && !time.Now().Before(deadline) &&
 		(r.ctx.Err() == nil || errors.Is(executionCause(r.ctx), context.Canceled)) {
@@ -84,15 +116,8 @@ func (r *rawUploadReader) Read(p []byte) (int, error) {
 		r.state.abort(err)
 	}
 	r.read += int64(n)
-	if r.read > r.limit {
-		err = errUploadLimit
+	if errors.Is(err, errUploadLimit) || errors.Is(err, errRawTooLarge) {
 		r.state.abort(err)
-		n = 0
-	}
-	if n > 0 {
-		if budgetErr := r.state.charge(n); budgetErr != nil {
-			n, err = 0, budgetErr
-		}
 	}
 	if err == io.EOF && r.length >= 0 && r.read != r.length {
 		r.finish(errUploadIncomplete)
@@ -174,7 +199,8 @@ func beginTransfer(w http.ResponseWriter, r *http.Request, item *route, mapped *
 	if mapped.Raw != nil {
 		mapped.Raw = &contract.RawPayload{
 			Reader: &rawUploadReader{ReadCloser: mapped.Raw.Reader, ctx: ctx, controller: controller, state: state,
-				idle: time.Duration(policy.IdleTimeoutMS) * time.Millisecond, lifetime: lifetime, limit: item.spec.PublicRequest.Raw.MaxBytes,
+				idle: time.Duration(policy.IdleTimeoutMS) * time.Millisecond, lifetime: lifetime,
+				budget: byteBudget{remaining: item.spec.PublicRequest.Raw.MaxBytes, exceeded: errUploadLimit, transfer: state},
 				length: mapped.Raw.Length, done: make(chan struct{})},
 			ContentType: mapped.Raw.ContentType, Length: mapped.Raw.Length,
 		}
@@ -217,29 +243,16 @@ func watchContinuous(ctx context.Context, interval time.Duration, check func(con
 }
 
 type transferReader struct {
-	reader    io.Reader
-	state     *transferState
-	timer     *time.Timer
-	idle      time.Duration
-	remaining int64
+	reader io.Reader
+	budget byteBudget
+	timer  *time.Timer
+	idle   time.Duration
 }
 
 func (r *transferReader) Read(p []byte) (int, error) {
-	if int64(len(p)) > r.remaining+1 {
-		p = p[:r.remaining+1]
-	}
 	r.timer.Reset(r.idle)
-	n, err := r.reader.Read(p)
+	n, err := r.budget.read(r.reader, p)
 	r.timer.Stop()
-	r.remaining -= int64(n)
-	if r.remaining < 0 {
-		return 0, errUpstreamResponseLimit
-	}
-	if n > 0 {
-		if budgetErr := r.state.charge(n); budgetErr != nil {
-			return 0, budgetErr
-		}
-	}
 	return n, err
 }
 
@@ -316,7 +329,8 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 		return
 	}
 	spec := item.spec.PublicResponse.Raw
-	if encoding := response.Header.Get("Content-Encoding"); encoding != "" && encoding != "identity" {
+	encodings := response.Header.Values("Content-Encoding")
+	if len(encodings) > 1 || (len(encodings) == 1 && !strings.EqualFold(strings.TrimSpace(encodings[0]), "identity")) {
 		fail(contract.ErrInvalidUpstreamResponse)
 		return
 	}
@@ -324,17 +338,17 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 		fail(contract.ErrInvalidUpstreamResponse)
 		return
 	}
-	confirmed = true
-	if !item.media.accepts(response.Header.Get("Content-Type")) {
-		record.fail(w, executionFailure{reasonInvalidResponse, 406, "NOT_ACCEPTABLE", "Requested response media type is unavailable"})
-		return
-	}
 	// Test the response declaration first, then the effective shared budget.
 	if response.ContentLength > spec.MaxBytes {
 		fail(errUpstreamResponseLimit)
 		return
 	}
-	if response.ContentLength > state.maxBytes-state.bytes.Load() {
+	confirmed = true
+	if !item.media.accepts(response.Header.Get("Content-Type")) {
+		record.fail(w, executionFailure{reasonInvalidResponse, 406, "NOT_ACCEPTABLE", "Requested response media type is unavailable"})
+		return
+	}
+	if response.ContentLength > state.remaining() {
 		fail(errRawTooLarge)
 		return
 	}
@@ -342,7 +356,10 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 	idle := time.Duration(policy.IdleTimeoutMS) * time.Millisecond
 	timer := time.AfterFunc(idle, func() { state.abort(errTransferIdle) })
 	defer timer.Stop()
-	reader := &transferReader{reader: response.Body, state: state, timer: timer, idle: idle, remaining: spec.MaxBytes}
+	reader := &transferReader{
+		reader: response.Body, timer: timer, idle: idle,
+		budget: byteBudget{remaining: spec.MaxBytes, exceeded: errUpstreamResponseLimit, transfer: state},
+	}
 	buffer := make([]byte, 32<<10)
 	n, readErr := reader.Read(buffer)
 	if readErr != nil && readErr != io.EOF {
@@ -421,7 +438,9 @@ func responseHeaderTimeout(ctx context.Context, mapped contract.BuiltRequest, ti
 				select {
 				case <-ctx.Done():
 				case <-upload.done:
-					arm()
+					if upload.err == nil {
+						arm()
+					}
 				}
 			}()
 		} else {
@@ -439,21 +458,6 @@ func responseHeaderTimeout(ctx context.Context, mapped contract.BuiltRequest, ti
 		}
 		return !expired
 	}
-}
-
-type budgetReadCloser struct {
-	io.ReadCloser
-	state *transferState
-}
-
-func (r *budgetReadCloser) Read(p []byte) (int, error) {
-	n, err := r.ReadCloser.Read(p)
-	if n > 0 {
-		if budgetErr := r.state.charge(n); budgetErr != nil {
-			return 0, budgetErr
-		}
-	}
-	return n, err
 }
 
 type transferReadCloser struct {

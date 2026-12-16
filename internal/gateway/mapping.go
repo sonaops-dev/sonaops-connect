@@ -131,6 +131,9 @@ func transferDeadline(r *http.Request, item *route) time.Time {
 		start = time.Now()
 	}
 	duration := item.plan.TransferPolicy().MaxDurationMS
+	if item.plan.IsStream() {
+		duration = min(duration, item.plan.StreamPolicy().MaxDurationMS)
+	}
 	if item.governance.MaxStreamDurationMS > 0 {
 		duration = min(duration, item.governance.MaxStreamDurationMS)
 	}
