@@ -36,9 +36,6 @@ from sse_acceptance import check_sse
 from tenant_acceptance import check_tenant_isolation
 
 env = Path(sys.argv[1])
-scenario = sys.argv[3]
-run_browser = sys.argv[4] == "1"
-run_file_tasks = sys.argv[5] == "1"
 settings = dict(line.split("=", 1) for line in env.read_text().splitlines())
 console = settings["CONSOLE_ORIGIN"]
 portal = settings["PORTAL_ORIGIN"]
@@ -1615,4 +1612,7 @@ def run():
 
 
 if __name__ == "__main__":
+    scenario = sys.argv[3]
+    run_browser = sys.argv[4] == "1"
+    run_file_tasks = sys.argv[5] == "1"
     run()
