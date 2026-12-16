@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t } from '../../shared/src/locale'
 import { Alert, Button, Tag } from '@arco-design/web-vue'
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Application } from '../../shared/src/api'
 import { APIError, request, timestamp } from '../../shared/src/api'
 import { useAction, usePageData } from '../../shared/src/pageData'
@@ -21,15 +21,24 @@ interface Issued {
   credential_id: string
 }
 
-const props = defineProps<{ application: Application }>()
+const props = defineProps<{
+  application: Application
+  allowMutations: boolean
+  mayViewSnapshot: boolean
+}>()
 const emit = defineEmits<{ close: [] }>()
 const base = '/auth/apps/' + props.application.id + '/credentials'
 const {
   data: credentials,
   busy: credentialsLoading,
   error: listError,
+  status: listStatus,
   refresh,
 } = usePageData(async () => (await request<Credential[]>(base)) ?? [], [])
+const canMutate = computed(() => props.allowMutations && listStatus.value === 'ready')
+const mayViewCredentials = computed(
+  () => props.mayViewSnapshot && ['ready', 'refreshing', 'stale'].includes(listStatus.value),
+)
 const { busy: mutationBusy, error, run } = useAction()
 const issued = ref<Issued>()
 const unknownOutcome = ref<'create' | 'revoke'>()
@@ -49,6 +58,7 @@ function beforeUnload(event: BeforeUnloadEvent) {
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 function requestAction(kind: 'close' | 'create' | 'revoke', credential?: Credential) {
+  if (kind !== 'close' && !canMutate.value) return
   if (issued.value) {
     pendingSecretAction.value = { kind, credential }
     return
@@ -56,6 +66,7 @@ function requestAction(kind: 'close' | 'create' | 'revoke', credential?: Credent
   performAction(kind, credential)
 }
 function performAction(kind: 'close' | 'create' | 'revoke', credential?: Credential) {
+  if (kind !== 'close' && !canMutate.value) return
   pendingSecretAction.value = undefined
   issued.value = undefined
   if (kind === 'close') emit('close')
@@ -63,6 +74,7 @@ function performAction(kind: 'close' | 'create' | 'revoke', credential?: Credent
   else if (credential) confirmRevoke(credential)
 }
 function createCredential() {
+  if (!canMutate.value) return
   issued.value = undefined
   unknownOutcome.value = undefined
   return run(async () => {
@@ -79,13 +91,14 @@ function createCredential() {
   })
 }
 function confirmRevoke(row: Credential) {
+  if (!canMutate.value) return
   issued.value = undefined
   error.value = ''
   pending.value = row
 }
 function revoke() {
   const entry = pending.value
-  if (!entry) return
+  if (!entry || !canMutate.value) return
   unknownOutcome.value = undefined
   return run(async () => {
     try {
@@ -106,9 +119,11 @@ function revoke() {
 
 <template>
   <Modal
-    v-if="pending"
+    v-if="pending && mayViewCredentials"
+    :visible="mayViewCredentials"
     :title="t('credentialsDialog.revokeApplicationCredential')"
     :submit="t('credentialsDialog.confirmRevocation')"
+    :submit-disabled="!canMutate"
     :busy="mutationBusy"
     :error="error"
     @close="pending = undefined"
@@ -117,21 +132,32 @@ function revoke() {
     <p>
       {{ t('credentialsDialog.revokeEffect', { id: pending.id }) }}
     </p>
+    <Alert
+      v-if="!canMutate"
+      type="warning"
+      >{{ t('pageView.writeUnavailable') }}</Alert
+    >
   </Modal>
   <Modal
     v-else
+    :visible="mayViewSnapshot || !!issued"
+    :allow-when-restricted="!!issued"
     :title="t('credentialsDialog.applicationCredentials')"
     :busy="mutationBusy"
     :error="error || listError"
     wide
     @close="requestAction('close')"
   >
-    <div class="action-row">
+    <div
+      v-if="mayViewSnapshot"
+      class="action-row"
+    >
       <strong>{{ application.name }}</strong
       ><Button
         type="primary"
         :disabled="
           credentialsLoading ||
+          !canMutate ||
           !!listError ||
           mutationBusy ||
           !application.enabled ||
@@ -141,9 +167,31 @@ function revoke() {
         >{{ t('credentialsDialog.generateCredential') }}</Button
       >
     </div>
-    <p>{{ t('credentialsDialog.keepUpToTwoActiveCredentialsRevokeThe') }}</p>
+    <p v-if="mayViewSnapshot">{{ t('credentialsDialog.keepUpToTwoActiveCredentialsRevokeThe') }}</p>
     <Alert
-      v-if="unknownOutcome"
+      v-if="!canMutate"
+      type="warning"
+      >{{ t('pageView.writeUnavailable') }}</Alert
+    >
+    <Alert
+      v-if="listStatus === 'stale'"
+      type="warning"
+      role="alert"
+      >{{ t('pageView.stale') }}</Alert
+    >
+    <p
+      v-if="listStatus === 'refreshing'"
+      role="status"
+    >
+      {{ t('pageView.refreshing') }}
+    </p>
+    <a
+      v-if="listStatus === 'unauthenticated'"
+      href="/auth/login"
+      >{{ t('pageView.signIn') }}</a
+    >
+    <Alert
+      v-if="unknownOutcome && mayViewSnapshot"
       type="warning"
       role="alert"
     >
@@ -156,7 +204,7 @@ function revoke() {
       }}
     </Alert>
     <Alert
-      v-if="listError && error"
+      v-if="listError && error && mayViewSnapshot"
       type="error"
       role="alert"
       >{{ listError }}</Alert
@@ -185,23 +233,24 @@ function revoke() {
       <Button @click="issued = undefined">{{ t('upstreamCredentials.hideSavedSecret') }}</Button>
     </div>
     <p
-      v-if="credentialsLoading"
+      v-if="mayViewSnapshot && listStatus === 'initial-loading'"
       class="loading"
       role="status"
     >
       {{ t('credentialsDialog.loadingCredentials') }}
     </p>
     <Button
-      v-else-if="listError"
+      v-if="mayViewSnapshot && listError"
+      :disabled="credentialsLoading"
       @click="refresh"
       >{{ t('pageView.refresh') }}</Button
     >
     <EmptyState
-      v-else-if="!credentials.length"
+      v-if="mayViewCredentials && !credentials.length"
       :title="t('credentialsDialog.noCredentialsYet')"
     />
     <div
-      v-else
+      v-else-if="mayViewCredentials"
       class="table-wrap"
     >
       <DataTable
@@ -228,6 +277,7 @@ function revoke() {
               v-if="!row.revoked_at"
               type="text"
               status="danger"
+              :disabled="!canMutate"
               @click="requestAction('revoke', row)"
               >{{ t('managementClients.revoke') }}</Button
             ></template
@@ -237,13 +287,20 @@ function revoke() {
     </div>
   </Modal>
   <Modal
-    v-if="pendingSecretAction"
+    v-if="pendingSecretAction && (mayViewCredentials || pendingSecretAction.kind === 'close')"
+    :allow-when-restricted="pendingSecretAction.kind === 'close' && !!issued"
     :title="t('credentialsSafety.title')"
     :submit="t('credentialsSafety.confirm')"
+    :submit-disabled="!canMutate && pendingSecretAction.kind !== 'close'"
     :busy="false"
     @close="pendingSecretAction = undefined"
     @submit="performAction(pendingSecretAction.kind, pendingSecretAction.credential)"
   >
     <p>{{ t('credentialsSafety.leaveWarning') }}</p>
+    <Alert
+      v-if="!canMutate && pendingSecretAction.kind !== 'close'"
+      type="warning"
+      >{{ t('pageView.writeUnavailable') }}</Alert
+    >
   </Modal>
 </template>

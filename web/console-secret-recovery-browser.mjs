@@ -78,7 +78,10 @@ export async function checkConsoleSecretRecovery(browser, origin) {
     }
     if (path === '/manage/admin/upstreams') {
       if (failUpstreamRefresh)
-        return route.fulfill({ status: 503, json: { message: 'Unavailable' } })
+        return route.fulfill({
+          status: failUpstreamRefresh === true ? 503 : failUpstreamRefresh,
+          json: { message: 'Unavailable' },
+        })
       return route.fulfill({
         json: [{ ...upstream, ...(pending ? { pending_credential_id: 'staged-key' } : {}) }],
       })
@@ -116,6 +119,9 @@ export async function checkConsoleSecretRecovery(browser, origin) {
     await dialog.getByRole('button', { name: 'Generate signing key' }).click()
     await dialog.getByText(/may have been staged/).waitFor()
     await dialog.getByText(/Could not refresh the current state/).waitFor()
+    failUpstreamRefresh = 401
+    await dialog.getByRole('button', { name: 'Retry refresh' }).click()
+    await dialog.getByText('Origin', { exact: true }).waitFor({ state: 'hidden' })
     failUpstreamRefresh = false
     await dialog.getByRole('button', { name: 'Retry refresh' }).click()
     await dialog.getByText('staged-key', { exact: true }).waitFor()

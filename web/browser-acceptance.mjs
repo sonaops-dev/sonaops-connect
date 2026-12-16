@@ -29,6 +29,31 @@ import { checkConsoleSecretRecovery } from './console-secret-recovery-browser.mj
 import { checkRegistrationRecovery } from './registration-recovery-browser.mjs'
 import { checkRowActions } from './row-actions-browser.mjs'
 import { checkDataTable } from './data-table-browser.mjs'
+import { checkGroupsRefresh } from './groups-refresh-browser.mjs'
+import { checkConsoleRefreshGuards } from './console-refresh-guard-browser.mjs'
+import { checkPortalReadonlyRefresh } from './portal-readonly-refresh-browser.mjs'
+import { checkConsoleReadonlyRefresh } from './console-readonly-refresh-browser.mjs'
+import { checkPortalRefresh } from './portal-refresh-browser.mjs'
+import { checkSettingsRefresh } from './settings-refresh-browser.mjs'
+import { checkDeveloperRefresh } from './developer-refresh-browser.mjs'
+import { checkConsoleAccessRefresh } from './console-access-refresh-browser.mjs'
+import { checkVersionsRefresh } from './versions-refresh-browser.mjs'
+import { checkBundlesRefresh } from './bundles-refresh-browser.mjs'
+import { checkAPIRefresh } from './api-refresh-browser.mjs'
+import { checkUpstreamWebhookRefresh } from './upstream-webhook-refresh-browser.mjs'
+import { checkPortalAccessLoss } from './portal-access-loss-browser.mjs'
+import { checkUpstreamPendingSecret } from './upstream-secret-pending-browser.mjs'
+import { checkCallLogsAccess } from './call-logs-access-browser.mjs'
+import { checkCredentialChildAccess } from './credential-child-access-browser.mjs'
+import { checkPortalScopeRefresh } from './portal-scope-refresh-browser.mjs'
+import { checkConsoleDialogAccess } from './console-dialog-access-browser.mjs'
+import { checkProfileRefresh } from './profile-refresh-browser.mjs'
+import { checkWebhookHistoryRefresh } from './webhook-history-refresh-browser.mjs'
+import { checkUpstreamReleaseRefresh } from './upstream-release-refresh-browser.mjs'
+import { checkUpstreamAccessRetry } from './upstream-access-retry-browser.mjs'
+import { checkUpstreamCredentialTransitions } from './upstream-credential-transition-browser.mjs'
+import { checkPageRefreshNotice } from './page-refresh-notice-browser.mjs'
+import { checkSourceChange } from './source-change-browser.mjs'
 import { randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -1843,7 +1868,11 @@ try {
   )
   await button(portal, 'Refresh')
   await portal.getByRole('alert').waitFor()
-  assert.equal(await portal.locator('.guide').count(), 0)
+  await portal.locator('.guide').waitFor()
+  await portal
+    .getByText('Refresh to get the current token endpoint before using this command.')
+    .waitFor()
+  assert.equal(await portal.locator('.guide pre').filter({ hasText: '/oauth/token' }).count(), 0)
   await portal.unroute('**/.well-known/openid-configuration')
   await button(portal, 'Refresh')
   await portal
@@ -1892,6 +1921,31 @@ try {
   await checkRegistrationRecovery(browser, consoleOrigin)
   await checkRowActions(browser, consoleOrigin, portalOrigin)
   await checkDataTable(browser, consoleOrigin)
+  await checkGroupsRefresh(browser, consoleOrigin)
+  await checkConsoleRefreshGuards(browser, consoleOrigin)
+  await checkPortalReadonlyRefresh(browser, portalOrigin)
+  await checkConsoleReadonlyRefresh(browser, consoleOrigin)
+  await checkPortalRefresh(browser, portalOrigin)
+  await checkSettingsRefresh(browser, consoleOrigin)
+  await checkDeveloperRefresh(browser, consoleOrigin)
+  await checkConsoleAccessRefresh(browser, consoleOrigin)
+  await checkVersionsRefresh(browser, consoleOrigin)
+  await checkBundlesRefresh(browser, consoleOrigin)
+  await checkAPIRefresh(browser, consoleOrigin)
+  await checkUpstreamWebhookRefresh(browser, consoleOrigin)
+  await checkPortalAccessLoss(browser, portalOrigin)
+  await checkUpstreamPendingSecret(browser, consoleOrigin)
+  await checkCallLogsAccess(browser, consoleOrigin, portalOrigin)
+  await checkCredentialChildAccess(browser, consoleOrigin, portalOrigin)
+  await checkPortalScopeRefresh(browser, portalOrigin)
+  await checkConsoleDialogAccess(browser, consoleOrigin)
+  await checkProfileRefresh(browser, consoleOrigin)
+  await checkWebhookHistoryRefresh(browser, consoleOrigin)
+  await checkUpstreamReleaseRefresh(browser, consoleOrigin)
+  await checkUpstreamAccessRetry(browser, consoleOrigin)
+  await checkUpstreamCredentialTransitions(browser, consoleOrigin)
+  await checkPageRefreshNotice(browser, consoleOrigin, portalOrigin)
+  await checkSourceChange(browser, consoleOrigin)
   assert.deepEqual(errors, [])
   console.log(
     'PASS Chromium console and portal: administrator setup, live settings, private upstream, structured API, simulation and live test, import field selection, release diff, direct grants, scoped application, mapped request, address change, key rotation, rollback, revocation, account editing and mobile navigation',

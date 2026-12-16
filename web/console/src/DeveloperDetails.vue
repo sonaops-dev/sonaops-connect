@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { providePageVisibility } from '../../shared/src/pageVisibility'
+import { apiSelectionFingerprint } from './apiSelectionFingerprint'
 import { t } from '../../shared/src/locale'
 import { computed, ref, watch, useId, useTemplateRef, onMounted, onBeforeUnmount } from 'vue'
 import { Alert, Button, Card, FormItem, Input, Tag } from '@arco-design/web-vue'
@@ -9,7 +11,7 @@ import Modal from '../../shared/src/Modal.vue'
 import PageView from '../../shared/src/PageView.vue'
 import { APIError, timestamp } from '../../shared/src/api'
 import type { APIRoute } from '../../shared/src/api'
-import { useAction, usePageData } from '../../shared/src/pageData'
+import { useAction, usePageData, type LoadStatus } from '../../shared/src/pageData'
 import DeveloperForm from './DeveloperForm.vue'
 import DeveloperSignInEmail from './DeveloperSignInEmail.vue'
 import { countCodePoints, sliceCodePoints } from './developerText'
@@ -19,13 +21,21 @@ import { admin } from './consoleAPI'
 import type { DeveloperDetail, DeveloperProfile, TemporaryLogin } from './consoleAPI'
 import { useEnable } from './useEnable'
 
-const props = defineProps<{ id: string; apis: APIRoute[] }>()
+const props = defineProps<{
+  id: string
+  apis: APIRoute[]
+  parentReady: boolean
+  parentStatus: LoadStatus
+  parentError: string
+  refreshParent: () => Promise<void>
+}>()
 const emit = defineEmits<{ back: [] }>()
 const path = 'developers/' + props.id
 const {
   data: developer,
   busy,
   error,
+  status,
   refresh,
 } = usePageData(() => admin.get<DeveloperDetail>(path), undefined)
 const { busy: saving, error: actionError, run } = useAction()
@@ -34,6 +44,50 @@ const profile = ref<DeveloperProfile>()
 const profileInitial = ref('')
 const grantsInitial = ref('')
 const accountInitial = ref('')
+const baseline = ref('')
+const baselineApis = ref<Record<string, string>>({})
+const ready = computed(() => props.parentReady && status.value === 'ready')
+const effectiveStatus = computed<LoadStatus>(() => {
+  const states = [props.parentStatus, status.value]
+  for (const state of [
+    'unauthenticated',
+    'forbidden',
+    'initial-loading',
+    'initial-error',
+    'refreshing',
+    'stale',
+  ] as const) {
+    if (states.includes(state)) return state
+  }
+  return 'ready'
+})
+providePageVisibility(effectiveStatus, refreshBoth)
+function refreshBoth() {
+  return Promise.all([props.refreshParent(), refresh()])
+}
+const recordChanged = computed(
+  () =>
+    !!baseline.value && (!developer.value || JSON.stringify(developer.value) !== baseline.value),
+)
+const grantsChanged = computed(
+  () =>
+    recordChanged.value ||
+    (!!apiIDs.value &&
+      apiIDs.value.some(
+        (id) =>
+          baselineApis.value[id] !==
+          apiSelectionFingerprint(props.apis.find((api) => api.id === id)),
+      )),
+)
+function captureBaseline() {
+  baseline.value = JSON.stringify(developer.value)
+}
+function toggleDeveloper() {
+  const row = developer.value
+  if (!row || !ready.value) return
+  captureBaseline()
+  toggle(row.id, row.name, row.enabled)
+}
 const profileFields = useTemplateRef('profileFields')
 const emailField = useTemplateRef('emailField')
 const id = useId()
@@ -49,10 +103,16 @@ const grantPreview = ref<{
 }>()
 watch(
   apiIDs,
-  () => {
+  (ids) => {
+    const next: Record<string, string> = {}
+    for (const apiId of ids ?? [])
+      next[apiId] =
+        baselineApis.value[apiId] ??
+        apiSelectionFingerprint(props.apis.find((api) => api.id === apiId))
+    baselineApis.value = next
     grantPreview.value = undefined
   },
-  { deep: true },
+  { deep: true, flush: 'sync' },
 )
 const login = ref<TemporaryLogin>()
 const unknownReset = ref('')
@@ -148,7 +208,8 @@ const affected = computed(
 
 function editProfile() {
   const row = developer.value
-  if (!row) return
+  if (!row || !ready.value) return
+  captureBaseline()
   actionError.value = ''
   profile.value = {
     name: row.name,
@@ -161,21 +222,26 @@ function editProfile() {
 }
 
 function editGrants() {
+  if (!ready.value || !developer.value) return
+  captureBaseline()
   actionError.value = ''
   grantPreview.value = undefined
+  baselineApis.value = {}
   apiIDs.value = [...(developer.value?.api_ids ?? [])]
   grantsInitial.value = JSON.stringify([...apiIDs.value].sort())
 }
 
 function openAccount(action: AccountAction) {
   const row = developer.value
-  if (!row) return
+  if (!row || !ready.value) return
+  captureBaseline()
   actionError.value = ''
   account.value = { action, email: row.email, enabled: !row.account_enabled }
   accountInitial.value = JSON.stringify(account.value)
 }
 
 function saveProfile() {
+  if (!ready.value || recordChanged.value) return
   if (!profileFields.value?.validate()) return
   return run(async () => {
     await admin.send(path, 'PUT', profile.value)
@@ -185,6 +251,7 @@ function saveProfile() {
 }
 
 function saveGrants() {
+  if (!ready.value || grantsChanged.value) return
   const committing = !!grantPreview.value
   return run(
     async () => {
@@ -211,7 +278,7 @@ function saveGrants() {
 
 function saveAccount() {
   const operation = account.value
-  if (!operation) return
+  if (!operation || !ready.value || recordChanged.value) return
   if (operation.action === 'set_email' && !emailField.value?.validate()) return
   const data =
     operation.action === 'set_email'
@@ -245,11 +312,19 @@ function saveAccount() {
 
 <template>
   <PageView
-    :title="developer?.name ?? t('developerDetails.developer')"
+    :title="
+      effectiveStatus === 'unauthenticated' ||
+      effectiveStatus === 'forbidden' ||
+      effectiveStatus === 'initial-loading' ||
+      effectiveStatus === 'initial-error'
+        ? t('developerDetails.developer')
+        : (developer?.name ?? t('developerDetails.developer'))
+    "
     :description="t('developerDetails.manageThisDeveloperSProfileAccountAndApi')"
-    :busy="busy"
-    :error="error"
-    :reload="refresh"
+    :load-status="effectiveStatus"
+    :reload-busy="busy || parentStatus === 'refreshing' || parentStatus === 'initial-loading'"
+    :load-error="effectiveStatus === status ? error : parentError"
+    :reload="refreshBoth"
   >
     <template #actions
       ><Button @click="canLeave() && emit('back')">{{
@@ -257,7 +332,14 @@ function saveAccount() {
       }}</Button></template
     >
 
-    <template v-if="developer && !error">
+    <Alert
+      v-if="!parentReady"
+      type="warning"
+      role="status"
+      >{{ t('pageView.writeUnavailable') }}</Alert
+    >
+
+    <template v-if="developer">
       <Card
         :title="t('developerDetails.developerProfile')"
         class="developer-card"
@@ -298,10 +380,15 @@ function saveAccount() {
           </div>
         </dl>
         <div class="action-row">
-          <Button @click="editProfile">{{ t('developerDetails.editDeveloper') }}</Button>
+          <Button
+            :disabled="!ready"
+            @click="editProfile"
+            >{{ t('developerDetails.editDeveloper') }}</Button
+          >
           <Button
             :status="developer.enabled ? 'danger' : 'normal'"
-            @click="toggle(developer.id, developer.name, developer.enabled)"
+            :disabled="!ready"
+            @click="toggleDeveloper"
           >
             {{
               developer.enabled
@@ -338,15 +425,24 @@ function saveAccount() {
           </div>
         </dl>
         <div class="action-row">
-          <Button @click="openAccount('set_email')">{{ t('developerDetails.changeEmail') }}</Button>
-          <Button @click="openAccount('reset_password')">{{
-            t('developerDetails.resetPassword')
-          }}</Button>
-          <Button @click="openAccount('revoke_sessions')">{{
-            t('developerDetails.revokeSessions')
-          }}</Button>
+          <Button
+            :disabled="!ready"
+            @click="openAccount('set_email')"
+            >{{ t('developerDetails.changeEmail') }}</Button
+          >
+          <Button
+            :disabled="!ready"
+            @click="openAccount('reset_password')"
+            >{{ t('developerDetails.resetPassword') }}</Button
+          >
+          <Button
+            :disabled="!ready"
+            @click="openAccount('revoke_sessions')"
+            >{{ t('developerDetails.revokeSessions') }}</Button
+          >
           <Button
             :status="developer.account_enabled ? 'danger' : 'normal'"
+            :disabled="!ready"
             @click="openAccount('set_enabled')"
           >
             {{
@@ -362,7 +458,11 @@ function saveAccount() {
         class="developer-card"
       >
         <template #extra
-          ><Button @click="editGrants">{{ t('developerDetails.editApiGrants') }}</Button></template
+          ><Button
+            :disabled="!ready"
+            @click="editGrants"
+            >{{ t('developerDetails.editApiGrants') }}</Button
+          ></template
         >
         <ul
           v-if="developer.api_ids.length"
@@ -436,14 +536,22 @@ function saveAccount() {
         :title="t('developerDetails.editDeveloper')"
         :submit="t('developerDetails.saveDeveloper')"
         :busy="saving"
+        :submit-disabled="!ready || recordChanged"
         :error="actionError"
         novalidate
         @close="closeProfile"
         @submit="saveProfile"
       >
+        <p
+          v-if="!ready || recordChanged"
+          role="status"
+        >
+          {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
+        </p>
         <DeveloperForm
           ref="profileFields"
           :profile="profile"
+          :disabled="saving"
         >
           <FormItem
             :label="t('developerDetails.contact')"
@@ -451,6 +559,7 @@ function saveAccount() {
           >
             <Input
               v-model.trim="profile.contact"
+              :disabled="saving"
               :placeholder="t('developerForm.individualExample')"
               :input-attrs="{ id: id + '-contact' }"
               :max-length="120"
@@ -464,6 +573,7 @@ function saveAccount() {
           >
             <Input
               v-model.trim="profile.phone"
+              :disabled="saving"
               placeholder="+1 202 555 0142"
               :max-length="40"
               :input-attrs="{ id: id + '-phone', type: 'tel' }"
@@ -476,13 +586,21 @@ function saveAccount() {
         :title="t('developerDetails.editApiGrants')"
         :submit="t(grantPreview ? 'developerDetails.saveGrants' : 'workspace.preview')"
         :busy="saving"
+        :submit-disabled="!ready || grantsChanged"
         :error="actionError"
         wide
         @close="closeGrants"
         @submit="saveGrants"
       >
+        <p
+          v-if="!ready || grantsChanged"
+          role="status"
+        >
+          {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
+        </p>
         <APISelection
           v-model="apiIDs"
+          :disabled="saving"
           :apis="apis"
           :legend="t('developerDetails.directApiGrants')"
           :empty="t('developerDetails.createApisBeforeAssigningGrants')"
@@ -519,7 +637,11 @@ function saveAccount() {
             </ul>
           </template>
           <p>{{ t('grants.expiry') }} {{ timestamp(grantPreview.expires_at) }}</p>
-          <Button @click="grantPreview = undefined">{{ t('grants.reviewAgain') }}</Button>
+          <Button
+            :disabled="saving"
+            @click="grantPreview = undefined"
+            >{{ t('grants.reviewAgain') }}</Button
+          >
         </template>
         <template v-if="affected.length && !grantPreview">
           <Alert type="warning">{{
@@ -544,16 +666,24 @@ function saveAccount() {
         :title="accountCopy.title"
         :submit="accountCopy.confirm"
         :busy="saving"
+        :submit-disabled="!ready || recordChanged"
         :error="actionError"
         novalidate
         @close="closeAccount"
         @submit="saveAccount"
       >
+        <p
+          v-if="!ready || recordChanged"
+          role="status"
+        >
+          {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
+        </p>
         <p>{{ accountCopy.detail }}</p>
         <DeveloperSignInEmail
           v-if="account.action === 'set_email'"
           ref="emailField"
           v-model.trim="account.email"
+          :disabled="saving"
         />
       </Modal>
       <TemporaryLoginDialog
@@ -566,6 +696,8 @@ function saveAccount() {
         v-if="pendingStatus"
         entity="developers"
         :item="pendingStatus"
+        :blocked="!ready || recordChanged"
+        :changed="ready && recordChanged"
         @close="pendingStatus = undefined"
         @saved="statusSaved"
       />

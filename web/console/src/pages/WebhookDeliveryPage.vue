@@ -6,6 +6,7 @@ import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import { vScrollableRegion } from '../../../shared/src/scrollableRegion'
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import PageView from '../../../shared/src/PageView.vue'
 import { t } from '../../../shared/src/locale'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
@@ -54,14 +55,59 @@ const {
   data: targets,
   busy,
   error,
+  status,
   refresh,
 } = usePageData(() => admin.list<Target>(area + '/targets'), [])
+providePageVisibility(status, refresh)
 const selectedKey = ref('')
 const target = computed(() => targets.value.find((item) => item.key === selectedKey.value))
+const ready = computed(() => status.value === 'ready')
+const restricted = computed(
+  () => status.value === 'unauthenticated' || status.value === 'forbidden',
+)
+const eventTargetBaseline = ref('')
+const eventTargetChanged = computed(
+  () =>
+    eventDirty.value &&
+    (!target.value || JSON.stringify(target.value) !== eventTargetBaseline.value),
+)
+const createConflict = computed(
+  () => !!newTarget.value.key && targets.value.some((item) => item.key === newTarget.value.key),
+)
+const confirmationBaseline = ref('')
+const deliveryBaseline = ref('')
+const confirmationChanged = computed(
+  () =>
+    !!confirmation.value &&
+    (!target.value ||
+      JSON.stringify(target.value) !== confirmationBaseline.value ||
+      (confirmation.value.action === 'replay' &&
+        JSON.stringify(deliveries.value.find((row) => row.id === confirmation.value?.id)) !==
+          deliveryBaseline.value)),
+)
 const allow = (scope: string) =>
   !!target.value && access.can(scope, 'webhook_target', target.value.id)
 const deliveries = ref<Delivery[]>([])
 const loadError = ref('')
+const deliveryState = ref<'loading' | 'ready' | 'stale' | 'unauthenticated' | 'forbidden'>(
+  'loading',
+)
+const deliveryPermissionLocked = ref(false)
+const deliveryRestricted = computed(
+  () =>
+    deliveryPermissionLocked.value ||
+    deliveryState.value === 'unauthenticated' ||
+    deliveryState.value === 'forbidden',
+)
+const attemptError = ref('')
+const attemptState = ref<'loading' | 'ready' | 'stale' | 'unauthenticated' | 'forbidden'>('loading')
+const attemptPermissionLocked = ref(false)
+const attemptRestricted = computed(
+  () =>
+    attemptPermissionLocked.value ||
+    attemptState.value === 'unauthenticated' ||
+    attemptState.value === 'forbidden',
+)
 let deliveryLoad = 0
 const createOpen = ref(false)
 const newTarget = ref({ key: '', url: '' })
@@ -134,11 +180,26 @@ async function refreshDeliveries() {
   const request = ++deliveryLoad
   loadError.value = ''
   if (!key) return
+  deliveryState.value = 'loading'
   try {
     const next = await admin.list<Delivery>(area + '/targets/' + key + '/deliveries')
-    if (request === deliveryLoad) deliveries.value = next
+    if (request === deliveryLoad) {
+      deliveries.value = next
+      deliveryState.value = 'ready'
+      deliveryPermissionLocked.value = false
+    }
   } catch (err) {
-    if (request === deliveryLoad) loadError.value = message(err)
+    if (request === deliveryLoad) {
+      loadError.value = message(err)
+      if (err instanceof APIError && (err.status === 401 || err.status === 403))
+        deliveryPermissionLocked.value = true
+      deliveryState.value =
+        err instanceof APIError && err.status === 401
+          ? 'unauthenticated'
+          : err instanceof APIError && err.status === 403
+            ? 'forbidden'
+            : 'stale'
+    }
   }
 }
 watch(selectedKey, () => {
@@ -147,13 +208,17 @@ watch(selectedKey, () => {
   receipt.value = undefined
   event.value = { id: '', payload: '' }
   sentEvent.value = JSON.stringify(event.value)
+  eventTargetBaseline.value = JSON.stringify(target.value) ?? ''
   void refreshDeliveries()
 })
 watch(targets, (rows) => {
-  if (!rows.some((row) => row.key === selectedKey.value)) selectedKey.value = rows[0]?.key || ''
+  if (!rows.some((row) => row.key === selectedKey.value) && !eventDirty.value)
+    selectedKey.value = rows[0]?.key || ''
+  if (!eventDirty.value) eventTargetBaseline.value = JSON.stringify(target.value) ?? ''
 })
 
 function createTarget() {
+  if (!ready.value || createConflict.value) return
   if (eventDirty.value && !window.confirm(t('draftGuard.webhookEvent'))) return
   const key = newTarget.value.key
   return run(async () => {
@@ -191,6 +256,10 @@ function retrySecretRecovery() {
 
 const confirmation = ref<{ action: 'rotate' | 'disable' | 'replay'; id: string }>()
 function requestConfirmation(action: 'rotate' | 'disable' | 'replay', id: string) {
+  if (!ready.value || !target.value || (action === 'replay' && deliveryState.value !== 'ready'))
+    return
+  confirmationBaseline.value = JSON.stringify(target.value)
+  deliveryBaseline.value = JSON.stringify(deliveries.value.find((row) => row.id === id)) ?? ''
   actionError.value = ''
   confirmation.value = { action, id }
 }
@@ -206,7 +275,13 @@ const confirmationTitle = computed(() => {
 })
 function confirmAction() {
   const current = confirmation.value
-  if (!current) return
+  if (
+    !current ||
+    !ready.value ||
+    confirmationChanged.value ||
+    (current.action === 'replay' && deliveryState.value !== 'ready')
+  )
+    return
   return run(async () => {
     if (current.action === 'rotate') {
       try {
@@ -238,7 +313,7 @@ function confirmAction() {
 
 function scheduleEvent() {
   const current = target.value
-  if (!current) return
+  if (!current || !ready.value || eventTargetChanged.value) return
   const draft = { ...event.value }
   return run(async () => {
     let payload: unknown
@@ -258,14 +333,30 @@ function scheduleEvent() {
 }
 
 async function showAttempts(delivery: Delivery) {
-  attempts.value = []
+  if (viewing.value?.id !== delivery.id) attempts.value = []
   viewing.value = delivery
   const request = ++attemptLoad
+  attemptError.value = ''
+  attemptState.value = 'loading'
   try {
     const rows = await admin.list<Attempt>(area + '/deliveries/' + delivery.id + '/attempts')
-    if (request === attemptLoad && viewing.value?.id === delivery.id) attempts.value = rows
+    if (request === attemptLoad && viewing.value?.id === delivery.id) {
+      attempts.value = rows
+      attemptState.value = 'ready'
+      attemptPermissionLocked.value = false
+    }
   } catch (err) {
-    if (request === attemptLoad && viewing.value?.id === delivery.id) loadError.value = message(err)
+    if (request === attemptLoad && viewing.value?.id === delivery.id) {
+      attemptError.value = message(err)
+      if (err instanceof APIError && (err.status === 401 || err.status === 403))
+        attemptPermissionLocked.value = true
+      attemptState.value =
+        err instanceof APIError && err.status === 401
+          ? 'unauthenticated'
+          : err instanceof APIError && err.status === 403
+            ? 'forbidden'
+            : 'stale'
+    }
   }
 }
 </script>
@@ -274,7 +365,8 @@ async function showAttempts(delivery: Delivery) {
   <PageView
     :title="heading.title"
     :description="heading.description"
-    :busy="busy"
+    :load-status="status"
+    :reload-busy="busy"
     :load-error="error"
     :reload="reload"
   >
@@ -282,6 +374,7 @@ async function showAttempts(delivery: Delivery) {
       <Button
         v-if="access.isAdmin()"
         type="primary"
+        :disabled="!ready"
         @click="createOpen = true"
         >{{ t('webhookDelivery.addTarget') }}</Button
       >
@@ -296,7 +389,7 @@ async function showAttempts(delivery: Delivery) {
           <select
             :value="selectedKey"
             :aria-label="t('webhookDelivery.target')"
-            :disabled="working"
+            :disabled="working || !ready"
             @change="
               changeTarget(
                 ($event.target as HTMLSelectElement).value,
@@ -322,12 +415,12 @@ async function showAttempts(delivery: Delivery) {
         <code v-if="target">{{ target.url }}</code>
         <template v-if="target?.enabled && allow('webhooks:targets')">
           <Button
-            :disabled="working"
+            :disabled="working || !ready"
             @click="requestConfirmation('rotate', target.key)"
             >{{ t('webhookDelivery.rotate') }}</Button
           >
           <Button
-            :disabled="working"
+            :disabled="working || !ready"
             status="danger"
             @click="requestConfirmation('disable', target.key)"
             >{{ t('enableDialog.disable') }}</Button
@@ -345,13 +438,24 @@ async function showAttempts(delivery: Delivery) {
       v-if="actionError || loadError"
       type="error"
       role="alert"
-      >{{ actionError || loadError }}</Alert
+      >{{ actionError || loadError }}
+      <a
+        v-if="deliveryState === 'unauthenticated'"
+        href="/auth/login"
+        >{{ t('pageView.signIn') }}</a
+      ></Alert
     >
     <section
-      v-if="target?.enabled && allow('webhooks:send')"
+      v-if="(target?.enabled && allow('webhooks:send')) || eventDirty"
       class="panel padded"
     >
       <h2>{{ t('webhookDelivery.queue') }}</h2>
+      <p
+        v-if="!ready || eventTargetChanged"
+        role="status"
+      >
+        {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
+      </p>
       <form
         class="dialog-form"
         @submit.prevent="scheduleEvent"
@@ -384,6 +488,7 @@ async function showAttempts(delivery: Delivery) {
           <Button
             type="primary"
             html-type="submit"
+            :disabled="!ready || eventTargetChanged || !target?.enabled"
             :loading="working"
             >{{ t('webhookDelivery.queue') }}</Button
           >
@@ -404,70 +509,88 @@ async function showAttempts(delivery: Delivery) {
       <div class="action-row">
         <h2>{{ t('webhookDelivery.history') }}</h2>
         <Button
-          :disabled="working"
+          :disabled="working || deliveryState === 'loading'"
           @click="refreshDeliveries"
           >{{ t('pageView.refresh') }}</Button
         >
       </div>
-      <div
-        v-if="deliveries.length"
-        v-scrollable-region
-        class="table-wrap"
+      <p
+        v-if="deliveryState === 'loading'"
+        role="status"
       >
-        <table>
-          <thead>
-            <tr>
-              <th>{{ t('webhookDelivery.eventID') }}</th>
-              <th>{{ t('common.status') }}</th>
-              <th>{{ t('webhookDelivery.attempts') }}</th>
-              <th>{{ t('common.actions') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="delivery in deliveries"
-              :key="delivery.id"
-            >
-              <td>
-                <code>{{ delivery.event_id }}</code>
-              </td>
-              <td>
-                {{ t(statuses[delivery.state]) }}
-                <span v-if="delivery.last_status">HTTP {{ delivery.last_status }}</span>
-                <code v-if="delivery.last_reason">{{ delivery.last_reason }}</code>
-                <time
-                  v-if="delivery.state === 'pending'"
-                  :datetime="delivery.next_attempt_at"
-                  >{{ timestamp(delivery.next_attempt_at) }}</time
-                >
-              </td>
-              <td>{{ delivery.attempts }}</td>
-              <td>
-                <Button @click="showAttempts(delivery)">{{ t('webhookDelivery.attempts') }}</Button>
-                <Button
-                  v-if="
-                    target.enabled &&
-                    delivery.state === 'failed' &&
-                    delivery.replays < 3 &&
-                    allow('webhooks:replay')
-                  "
-                  :loading="working"
-                  @click="requestConfirmation('replay', delivery.id)"
-                  >{{ t('webhookDelivery.replay') }}</Button
-                >
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        {{ t('pageView.refreshing') }}
+      </p>
+      <p
+        v-if="deliveryState === 'stale'"
+        role="status"
+      >
+        {{ t('pageView.stale') }}
+      </p>
+      <div v-show="!deliveryRestricted">
+        <div
+          v-if="deliveries.length"
+          v-scrollable-region
+          class="table-wrap"
+        >
+          <table>
+            <thead>
+              <tr>
+                <th>{{ t('webhookDelivery.eventID') }}</th>
+                <th>{{ t('common.status') }}</th>
+                <th>{{ t('webhookDelivery.attempts') }}</th>
+                <th>{{ t('common.actions') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="delivery in deliveries"
+                :key="delivery.id"
+              >
+                <td>
+                  <code>{{ delivery.event_id }}</code>
+                </td>
+                <td>
+                  {{ t(statuses[delivery.state]) }}
+                  <span v-if="delivery.last_status">HTTP {{ delivery.last_status }}</span>
+                  <code v-if="delivery.last_reason">{{ delivery.last_reason }}</code>
+                  <time
+                    v-if="delivery.state === 'pending'"
+                    :datetime="delivery.next_attempt_at"
+                    >{{ timestamp(delivery.next_attempt_at) }}</time
+                  >
+                </td>
+                <td>{{ delivery.attempts }}</td>
+                <td>
+                  <Button @click="showAttempts(delivery)">{{
+                    t('webhookDelivery.attempts')
+                  }}</Button>
+                  <Button
+                    v-if="
+                      target.enabled &&
+                      delivery.state === 'failed' &&
+                      delivery.replays < 3 &&
+                      allow('webhooks:replay')
+                    "
+                    :loading="working"
+                    :disabled="!ready || deliveryState !== 'ready'"
+                    @click="requestConfirmation('replay', delivery.id)"
+                    >{{ t('webhookDelivery.replay') }}</Button
+                  >
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <EmptyState
+          v-else-if="deliveryState === 'ready'"
+          :title="t('webhookDelivery.noDeliveries')"
+        />
       </div>
-      <EmptyState
-        v-else
-        :title="t('webhookDelivery.noDeliveries')"
-      />
     </section>
     <template #dialogs>
       <Modal
         v-if="secretRecovery"
+        :visible="!restricted"
         :title="t('webhookRecovery.title')"
         :busy="working"
         @close="secretRecovery = undefined"
@@ -499,25 +622,45 @@ async function showAttempts(delivery: Delivery) {
       </Modal>
       <Modal
         v-if="confirmation"
+        :visible="!restricted && (confirmation.action !== 'replay' || !deliveryRestricted)"
         :title="confirmationTitle"
         :busy="working"
+        :submit-disabled="
+          !ready ||
+          confirmationChanged ||
+          (confirmation.action === 'replay' && deliveryState !== 'ready')
+        "
         :error="actionError"
         :submit="confirmationTitle"
         @close="confirmation = undefined"
         @submit="confirmAction"
       >
+        <p
+          v-if="!ready || confirmationChanged"
+          role="status"
+        >
+          {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
+        </p>
         <p>{{ confirmationText }}</p>
         <code>{{ confirmation.id }}</code>
       </Modal>
       <Modal
         v-if="createOpen"
+        :visible="!restricted"
         :title="t('webhookDelivery.addTarget')"
         :busy="working"
+        :submit-disabled="!ready || createConflict"
         :error="actionError"
         :submit="t('webhookDelivery.addTarget')"
         @close="closeTarget"
         @submit="createTarget"
       >
+        <p
+          v-if="!ready || createConflict"
+          role="status"
+        >
+          {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
+        </p>
         <label
           >{{ t('webhookDelivery.targetKey') }}
           <input
@@ -540,6 +683,7 @@ async function showAttempts(delivery: Delivery) {
       </Modal>
       <Modal
         v-if="credential"
+        allow-when-restricted
         :title="t('webhookDelivery.credential')"
         :busy="working"
         @close="secretCloseConfirm = true"
@@ -573,6 +717,7 @@ async function showAttempts(delivery: Delivery) {
       </Modal>
       <Modal
         v-if="secretCloseConfirm"
+        allow-when-restricted
         :title="t('credentialsSafety.title')"
         :submit="t('credentialsSafety.confirm')"
         :busy="false"
@@ -583,12 +728,35 @@ async function showAttempts(delivery: Delivery) {
       </Modal>
       <Modal
         v-if="viewing"
+        :visible="!restricted && !deliveryRestricted"
         :title="t('webhookDelivery.attempts')"
         :busy="false"
-        :error="loadError"
+        :error="attemptError"
         @close="viewing = undefined"
       >
-        <ol v-if="attempts.length">
+        <p
+          v-if="attemptState === 'loading'"
+          role="status"
+        >
+          {{ t('pageView.refreshing') }}
+        </p>
+        <p
+          v-if="attemptState === 'stale'"
+          role="status"
+        >
+          {{ t('pageView.stale') }}
+        </p>
+        <a
+          v-if="attemptState === 'unauthenticated'"
+          href="/auth/login"
+          >{{ t('pageView.signIn') }}</a
+        >
+        <Button
+          v-if="attemptState !== 'ready' && attemptState !== 'loading'"
+          @click="showAttempts(viewing)"
+          >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+        >
+        <ol v-if="attempts.length && !attemptRestricted">
           <li
             v-for="attempt in attempts"
             :key="attempt.number"
@@ -598,7 +766,7 @@ async function showAttempts(delivery: Delivery) {
             <code v-if="attempt.reason">{{ attempt.reason }}</code>
           </li>
         </ol>
-        <p v-else>{{ t('webhookDelivery.noAttempts') }}</p>
+        <p v-else-if="attemptState === 'ready'">{{ t('webhookDelivery.noAttempts') }}</p>
       </Modal>
     </template>
   </PageView>

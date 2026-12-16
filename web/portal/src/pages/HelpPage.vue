@@ -2,12 +2,13 @@
 import { t } from '../../../shared/src/locale'
 import { computed } from 'vue'
 import { usePageData } from '../../../shared/src/pageData'
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { request } from '../../../shared/src/api'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading }>()
 import type { PlatformBrand } from '../../../shared/src/usePlatform'
-const { data, busy, error, refresh } = usePageData(
+const { data, busy, error, refresh, status } = usePageData(
   async () => {
     const settings = await request<PlatformBrand>('/platform')
     const discovery = await request<{ token_endpoint: string }>('/.well-known/openid-configuration')
@@ -18,6 +19,7 @@ const { data, busy, error, refresh } = usePageData(
   },
   { settings: { title: '', support_email: '' }, tokenEndpoint: '' },
 )
+providePageVisibility(status, refresh)
 const settings = computed(() => data.value.settings)
 const tokenEndpoint = computed(() => data.value.tokenEndpoint)
 const command = computed(() => {
@@ -30,7 +32,8 @@ const command = computed(() => {
   <PageView
     :title="props.heading.title"
     :description="props.heading.description"
-    :busy="busy"
+    :load-status="status"
+    :reload-busy="busy"
     :load-error="error"
     :reload="refresh"
   >
@@ -45,7 +48,12 @@ const command = computed(() => {
         }}
       </p>
       <p>{{ t('help.appKeyPrompt') }}</p>
-      <pre class="code-block">{{ command }}</pre>
+      <pre
+        v-if="status === 'ready'"
+        class="code-block"
+        >{{ command }}</pre
+      >
+      <p v-else>{{ t('help.waitForCurrentEndpoint') }}</p>
       <h2>{{ t('help.2CallAnAuthorizedApi') }}</h2>
       <p>{{ t('help.addTheHeaderBelowWithYourAccessToken') }}</p>
       <pre class="code-block">Authorization: Bearer ACCESS_TOKEN</pre>

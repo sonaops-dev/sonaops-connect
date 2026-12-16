@@ -1,8 +1,18 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
-import { Button, Card, Collapse, CollapseItem, Spin, Tag, Textarea } from '@arco-design/web-vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import {
+  Alert,
+  Button,
+  Card,
+  Collapse,
+  CollapseItem,
+  Spin,
+  Tag,
+  Textarea,
+} from '@arco-design/web-vue'
 import CandidateReview from '../api/CandidateReview.vue'
+import MockRecovery from '../api/MockRecovery.vue'
 import type { ReviewablePlan } from '../../../shared/src/api'
 import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
 import type { EffectiveGovernance } from '../../../shared/src/api'
@@ -12,7 +22,8 @@ import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import { useAction, usePageData } from '../../../shared/src/pageData'
-import { message, timestamp } from '../../../shared/src/api'
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
+import { timestamp } from '../../../shared/src/api'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading }>()
@@ -23,7 +34,9 @@ const {
   busy,
   error,
   refresh,
+  status,
 } = usePageData(() => admin.list<Version>('versions'), [])
+providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const viewing = ref<Version>()
 const deploymentLabels: Record<
@@ -39,38 +52,35 @@ const deploymentLabels: Record<
   partially_failed: 'deployment.partiallyFailed',
 }
 let polling: ReturnType<typeof setInterval> | undefined
-let pollingRequest = false
-let disposed = false
-const pollingError = ref('')
 onMounted(() => {
-  polling = setInterval(async () => {
+  polling = setInterval(() => {
     if (
-      pollingRequest ||
+      status.value !== 'ready' ||
       busy.value ||
       saving.value ||
+      record.value ||
+      candidateReview.value?.isBusy() ||
       !versions.value.some((v) => v.active && v.deployment.status !== 'effective')
     )
       return
-    pollingRequest = true
-    try {
-      const latest = await admin.list<Version>('versions')
-      if (!disposed && !busy.value) {
-        versions.value = latest
-        pollingError.value = ''
-      }
-    } catch (err) {
-      if (!disposed) pollingError.value = message(err)
-    } finally {
-      pollingRequest = false
-    }
+    void refresh()
   }, 3000)
 })
 onBeforeUnmount(() => {
-  disposed = true
   clearInterval(polling)
 })
 const record = ref<{ id?: number; note: string }>()
-const candidateReview = ref<{ hasWork: () => boolean; isBusy: () => boolean }>()
+const candidateReview = ref<{
+  hasWork: () => boolean
+  isBusy: () => boolean
+  getMock: () => { url: string; token: string; method: string; expires_at: string } | undefined
+  clearMock: () => void
+}>()
+const recoveryMock = ref<{ url: string; token: string; method: string; expires_at: string }>()
+function closeRecoveryMock() {
+  candidateReview.value?.clearMock()
+  recoveryMock.value = undefined
+}
 type RouteChange = {
   id: string
   name: string
@@ -90,6 +100,28 @@ interface ReleaseDiff extends ReviewablePlan {
   validation_error?: string
 }
 const diff = ref<ReleaseDiff>()
+const reviewChanged = computed(
+  () =>
+    !!diff.value && (versions.value.find((v) => v.active)?.id ?? 0) !== diff.value.active_version,
+)
+const blocked = computed(() => status.value !== 'ready' || reviewChanged.value)
+const showDialogs = computed(
+  () =>
+    status.value !== 'unauthenticated' &&
+    status.value !== 'forbidden' &&
+    status.value !== 'initial-loading' &&
+    status.value !== 'initial-error',
+)
+watch(
+  status,
+  (value) => {
+    if (value === 'unauthenticated' || value === 'forbidden') {
+      viewing.value = undefined
+      recoveryMock.value = candidateReview.value?.getMock()
+    } else if (value === 'ready') recoveryMock.value = undefined
+  },
+  { flush: 'sync' },
+)
 const reviewRevision = ref<string>()
 const apis = ref<APIRoute[]>([])
 const selected = ref<string[]>([])
@@ -130,12 +162,14 @@ watch(selected, () => {
   if (!record.value?.id) diff.value = undefined
 })
 function previewSelected() {
+  if (blocked.value) return
   return run(async () => {
     reviewRevision.value = undefined
     diff.value = await admin.send('publish/plan', 'POST', { api_ids: selected.value })
   })
 }
 function openRelease(id?: number) {
+  if (status.value !== 'ready') return
   diff.value = undefined
   reviewRevision.value = undefined
   selected.value = []
@@ -149,7 +183,14 @@ function openRelease(id?: number) {
 }
 function save() {
   const entry = record.value
-  if (!entry || !diff.value || diff.value.validation_error || !reviewRevision.value) return
+  if (
+    blocked.value ||
+    !entry ||
+    !diff.value ||
+    diff.value.validation_error ||
+    !reviewRevision.value
+  )
+    return
   return run(async () => {
     await admin.send('change-sets/' + diff.value!.id + '/publish', 'POST', {
       revision: reviewRevision.value,
@@ -165,14 +206,15 @@ function save() {
   <PageView
     :title="props.heading.title"
     :description="props.heading.description"
-    :busy="busy"
+    :load-status="status"
+    :reload-busy="busy"
     :load-error="error"
-    :error="pollingError"
     :reload="refresh"
   >
     <template #actions>
       <Button
         type="primary"
+        :disabled="status !== 'ready'"
         @click="openRelease()"
         >{{ t('console.publishRelease') }}</Button
       >
@@ -232,6 +274,7 @@ function save() {
               <Button
                 v-if="!r.active"
                 type="text"
+                :disabled="status !== 'ready'"
                 @click="openRelease(r.id)"
                 >{{ t('versions.rollBackToThisRelease') }}</Button
               ></template
@@ -239,13 +282,18 @@ function save() {
           </template>
         </DataTable>
         <EmptyState
-          v-else-if="!error"
+          v-else
           :title="t('versions.noReleasesYet')"
           :detail="t('versions.publishAnUpstreamOrPublishTheEnabledApi')"
         />
       </div>
     </Card>
     <template #dialogs>
+      <MockRecovery
+        v-if="recoveryMock"
+        :mock="recoveryMock"
+        @close="closeRecoveryMock"
+      />
       <Modal
         v-if="viewing"
         :busy="false"
@@ -289,6 +337,7 @@ function save() {
       </Modal>
       <Modal
         v-if="record"
+        :visible="showDialogs"
         :title="
           record.id ? t('versions.rollbackTo', { id: record.id }) : t('versions.publishARelease')
         "
@@ -300,11 +349,35 @@ function save() {
             : undefined
         "
         :busy="reviewBusy()"
+        :submit-disabled="blocked"
         :error="actionError || diff?.validation_error"
         wide
         @close="closeRelease"
         @submit="save"
       >
+        <Button
+          v-if="status === 'ready'"
+          :disabled="reviewBusy() || busy"
+          @click="refresh"
+          >{{ t('pageView.refresh') }}</Button
+        >
+        <Alert
+          v-if="status !== 'ready'"
+          type="warning"
+        >
+          {{ t(status === 'refreshing' ? 'pageView.refreshing' : 'pageView.stale') }}
+          <Button
+            v-if="status === 'stale'"
+            :disabled="busy || reviewBusy()"
+            @click="refresh"
+            >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+          >
+        </Alert>
+        <Alert
+          v-else-if="reviewChanged"
+          type="warning"
+          >{{ t('versions.snapshotChanged') }}</Alert
+        >
         <p class="muted">
           {{
             record.id
@@ -329,7 +402,7 @@ function save() {
           >
           <Button
             v-if="!diff"
-            :disabled="!selected.length"
+            :disabled="blocked || !selected.length"
             :loading="saving"
             @click="previewSelected"
             >{{ t('workspace.preview') }}</Button
@@ -404,6 +477,7 @@ function save() {
           :key="diff.id"
           v-model="reviewRevision"
           :plan="diff"
+          :blocked="blocked"
         />
         <EffectiveGovernanceView
           v-if="diff"

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { vDialogFocus } from '../../../shared/src/dialogFocus'
 import GovernanceEditor from '../../../shared/src/GovernanceEditor.vue'
 import { t } from '../../../shared/src/locale'
@@ -31,8 +33,10 @@ const {
   data: applications,
   busy,
   error,
+  status,
   refresh,
 } = usePageData(() => admin.list<Application & { developer_name?: string }>('applications'), [])
+providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const record = ref<{
   governance?: GovernanceLimits
@@ -44,16 +48,27 @@ const record = ref<{
   enabled: boolean
 }>()
 const initialRecord = ref('')
+const originalRow = ref('')
+const originalStatusRow = ref('')
 const dirty = computed(() => !!record.value && JSON.stringify(record.value) !== initialRecord.value)
+const ready = computed(() => status.value === 'ready')
+const recordChanged = computed(() => {
+  if (!record.value) return false
+  const current = applications.value.find((item) => item.id === record.value!.id)
+  return !current || JSON.stringify(current) !== originalRow.value
+})
 function canLeave() {
-  return !dirty.value || window.confirm(t('applications.discardUnsavedApplicationChanges'))
+  return (
+    !saving.value &&
+    (!dirty.value || window.confirm(t('applications.discardUnsavedApplicationChanges')))
+  )
 }
 defineExpose({ canLeave })
 function closeApplication() {
   if (!saving.value && canLeave()) record.value = undefined
 }
 function beforeUnload(event: BeforeUnloadEvent) {
-  if (dirty.value) {
+  if (dirty.value || saving.value) {
     event.preventDefault()
     event.returnValue = ''
   }
@@ -61,7 +76,9 @@ function beforeUnload(event: BeforeUnloadEvent) {
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 function openApplication(row: Application & { developer_name?: string }) {
+  if (!ready.value) return
   actionError.value = ''
+  originalRow.value = JSON.stringify(row)
   record.value = {
     id: row.id,
     governance: row.governance ? JSON.parse(JSON.stringify(row.governance)) : undefined,
@@ -75,7 +92,7 @@ function openApplication(row: Application & { developer_name?: string }) {
 }
 function save() {
   const entry = record.value
-  if (!entry) return
+  if (!entry || !ready.value || recordChanged.value) return
   if (!entry.name.trim()) {
     actionError.value = t('applications.enterAnApplicationName')
     return
@@ -93,6 +110,16 @@ function save() {
 }
 
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
+const statusChanged = computed(() => {
+  if (!pendingStatus.value) return false
+  const current = applications.value.find((item) => item.id === pendingStatus.value!.id)
+  return !current || JSON.stringify(current) !== originalStatusRow.value
+})
+function requestStatus(row: Application & { developer_name?: string }) {
+  if (!ready.value) return
+  originalStatusRow.value = JSON.stringify(row)
+  toggle(row.id, row.name, row.enabled)
+}
 
 const { search, matches } = useSearch()
 </script>
@@ -101,7 +128,8 @@ const { search, matches } = useSearch()
   <PageView
     :title="props.heading.title"
     :description="props.heading.description"
-    :busy="busy"
+    :load-status="status"
+    :reload-busy="busy"
     :load-error="error"
     :reload="refresh"
   >
@@ -146,11 +174,13 @@ const { search, matches } = useSearch()
               ><div class="table-actions">
                 <Button
                   type="text"
+                  :disabled="!ready"
                   @click="openApplication(r)"
                   >{{ t('apIs.edit') }}</Button
                 ><Button
                   type="text"
-                  @click="toggle(r.id, r.name, r.enabled)"
+                  :disabled="!ready"
+                  @click="requestStatus(r)"
                   >{{ r.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button
                 >
               </div></template
@@ -179,14 +209,14 @@ const { search, matches } = useSearch()
     </section>
     <template #dialogs>
       <Drawer
-        :visible="!!record"
+        :visible="!!record && ['ready', 'refreshing', 'stale'].includes(status)"
         :title="t('applications.editApplication')"
         :width="'min(640px, 100vw)'"
         :footer="false"
         :closable="!saving"
         :esc-to-close="!saving"
         :mask-closable="false"
-        unmount-on-close
+        :unmount-on-close="false"
         @cancel="closeApplication"
       >
         <section
@@ -197,6 +227,7 @@ const { search, matches } = useSearch()
           aria-modal="true"
           :aria-label="t('applications.editApplication')"
         >
+          <PageRefreshNotice :disabled="saving" />
           <Descriptions
             :column="1"
             size="small"
@@ -251,6 +282,12 @@ const { search, matches } = useSearch()
             </FormItem>
             <GovernanceEditor v-model="record.governance" />
             <Alert
+              v-if="!ready || recordChanged"
+              type="warning"
+              role="status"
+              >{{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}</Alert
+            >
+            <Alert
               v-if="actionError"
               type="error"
               role="alert"
@@ -264,6 +301,7 @@ const { search, matches } = useSearch()
               ><Button
                 type="primary"
                 html-type="submit"
+                :disabled="!ready || recordChanged"
                 :loading="saving"
                 >{{ t('common.save') }}</Button
               >
@@ -275,6 +313,8 @@ const { search, matches } = useSearch()
         v-if="pendingStatus"
         entity="applications"
         :item="pendingStatus"
+        :blocked="!ready || statusChanged"
+        :changed="ready && statusChanged"
         @close="pendingStatus = undefined"
         @saved="statusSaved"
       />

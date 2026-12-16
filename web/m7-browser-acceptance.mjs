@@ -62,6 +62,10 @@ export async function checkM7(page) {
   )
   await click('Save draft', drawer)
   assert.equal((await saved).status(), 201)
+  await page.getByRole('row').filter({ hasText: name }).waitFor()
+  await page.waitForFunction(
+    () => !document.querySelector('button[aria-label="Refresh"]')?.disabled,
+  )
   assert.equal(
     await page.evaluate(() => {
       const event = new Event('beforeunload', { cancelable: true })

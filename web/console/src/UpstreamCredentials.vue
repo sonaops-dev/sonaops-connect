@@ -18,13 +18,26 @@ type SigningUpstream = Pick<
   | 'active_credential_id'
   | 'pending_credential_id'
 >
-const props = defineProps<{ upstream: SigningUpstream; initialKey?: UpstreamCredential }>()
-const emit = defineEmits<{ close: []; changed: []; 'hide-key': [] }>()
+const props = defineProps<{
+  upstream: SigningUpstream
+  initialKey?: UpstreamCredential
+  blocked?: boolean
+  restricted?: boolean
+}>()
+const emit = defineEmits<{
+  close: []
+  changed: [change?: { action: 'activate' | 'discard'; id: string }]
+  'hide-key': []
+}>()
 const issued = ref(props.initialKey)
+const knownIssuedId = ref(props.initialKey?.id)
 const confirmation = ref<{ action: 'activate' | 'discard'; id: string }>()
 const recovered = ref<Upstream>()
 const recoveryUnknown = ref(false)
 const recoveryError = ref('')
+const recoveryRestricted = ref(false)
+const effectiveRestricted = computed(() => props.restricted || recoveryRestricted.value)
+const effectiveBlocked = computed(() => props.blocked || recoveryRestricted.value)
 const pendingID = computed(() =>
   recovered.value
     ? recovered.value.pending_credential_id
@@ -35,7 +48,14 @@ const pendingSecretAction = ref<'close' | 'activate' | 'discard'>()
 function canLeave() {
   return !busy.value && (!issued.value || window.confirm(t('credentialsSafety.signingWarning')))
 }
-defineExpose({ canLeave })
+defineExpose({
+  canLeave,
+  expectedPendingId: () =>
+    knownIssuedId.value ??
+    (recoveryUnknown.value && recovered.value && !recoveryError.value
+      ? recovered.value.pending_credential_id
+      : undefined),
+})
 function beforeUnload(event: BeforeUnloadEvent) {
   if (busy.value || issued.value) {
     event.preventDefault()
@@ -48,10 +68,12 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 const path = computed(() => 'upstreams/' + props.upstream.id + '/credentials')
 
 function generate() {
-  if (recoveryUnknown.value) return
+  if (recoveryUnknown.value || effectiveBlocked.value) return
+  knownIssuedId.value = undefined
   return run(async () => {
     try {
       issued.value = await admin.send<UpstreamCredential>(path.value, 'POST', {})
+      knownIssuedId.value = issued.value.id
       recovered.value = undefined
     } catch (err) {
       if (err instanceof APIError && err.status < 500) throw err
@@ -62,16 +84,19 @@ function generate() {
     emit('changed')
   })
 }
-async function refreshRecovery() {
+async function refreshRecovery(notify = true) {
   recoveryError.value = ''
   try {
     const rows = await admin.list<Upstream>('upstreams')
     const current = rows.find((row) => row.id === props.upstream.id)
     if (!current) throw new Error(t('oneTimeRecovery.upstreamMissing'))
     recovered.value = current
-    emit('changed')
+    recoveryRestricted.value = false
+    if (notify) emit('changed')
   } catch (err) {
     recovered.value = undefined
+    if (err instanceof APIError && (err.status === 401 || err.status === 403))
+      recoveryRestricted.value = true
     recoveryError.value = message(err)
   }
 }
@@ -85,6 +110,7 @@ function hideKey() {
 }
 
 function confirm(action: 'activate' | 'discard') {
+  if (effectiveBlocked.value) return
   if (issued.value) {
     pendingSecretAction.value = action
     return
@@ -101,6 +127,7 @@ function requestClose() {
 }
 function continueAfterSecret() {
   const action = pendingSecretAction.value
+  if (action !== 'close' && effectiveBlocked.value) return
   const id = pendingID.value
   pendingSecretAction.value = undefined
   hideKey()
@@ -109,14 +136,15 @@ function continueAfterSecret() {
 }
 
 function apply() {
+  if (effectiveBlocked.value) return
   const pending = confirmation.value
   if (!pending) return
   return run(
     async () => {
       await admin.send(path.value + '/' + pending.id + '/' + pending.action, 'POST', {})
       confirmation.value = undefined
-      emit('changed')
-      if (recoveryUnknown.value) await refreshRecovery()
+      if (recoveryUnknown.value) await refreshRecovery(false)
+      emit('changed', pending)
     },
     pending.action === 'activate'
       ? t('upstreamCredentials.signingKeyActivated')
@@ -128,6 +156,7 @@ function apply() {
 <template>
   <Modal
     v-if="confirmation"
+    :visible="!effectiveRestricted"
     :title="
       confirmation.action === 'activate'
         ? t('upstreamCredentials.activateSigningKey')
@@ -139,10 +168,17 @@ function apply() {
         : t('upstreamCredentials.confirmDiscard')
     "
     :busy="busy"
+    :submit-disabled="effectiveBlocked"
     :error="error"
     @close="confirmation = undefined"
     @submit="apply"
   >
+    <p
+      v-if="effectiveBlocked"
+      role="status"
+    >
+      {{ t('pageView.writeUnavailable') }}
+    </p>
     <p v-if="confirmation.action === 'activate'">
       {{ t('upstreamCredentials.confirmThatTheUpstreamAcceptsTokensSignedBy') }}
     </p>
@@ -151,12 +187,20 @@ function apply() {
   </Modal>
   <Modal
     v-else
+    :visible="!restricted || !!issued"
+    :allow-when-restricted="!!issued"
     :title="t('upstreamCredentials.signingCredentials')"
     :busy="busy"
     :error="error"
     wide
     @close="requestClose"
   >
+    <Alert
+      v-if="effectiveBlocked"
+      type="warning"
+      role="status"
+      >{{ t('pageView.writeUnavailable') }}</Alert
+    >
     <Alert
       v-if="recoveryUnknown"
       type="warning"
@@ -183,7 +227,10 @@ function apply() {
         >{{ t('oneTimeRecovery.retryRefresh') }}</Button
       >
     </Alert>
-    <div class="action-row">
+    <div
+      v-if="!effectiveRestricted"
+      class="action-row"
+    >
       <strong>{{ upstream.name }}</strong>
       <Tag :color="upstream.has_active_credential ? 'green' : 'orange'">{{
         upstream.has_active_credential
@@ -192,7 +239,7 @@ function apply() {
       }}</Tag>
       <code v-if="upstream.active_credential_id">{{ upstream.active_credential_id }}</code>
     </div>
-    <p>
+    <p v-if="!effectiveRestricted">
       {{
         t('upstreamCredentials.verification', {
           key: 'kid',
@@ -230,32 +277,32 @@ function apply() {
       </div>
     </div>
     <div
-      v-if="pendingID"
+      v-if="pendingID && !effectiveRestricted"
       class="action-row"
     >
       <Tag color="orange">{{ t('upstreamCredentials.stagedKey') }}</Tag>
       <code>{{ pendingID }}</code>
       <Button
         type="primary"
-        :disabled="busy || recoveryUnknown"
+        :disabled="busy || recoveryUnknown || effectiveBlocked"
         @click="confirm('activate')"
         >{{ t('upstreamCredentials.activateKey') }}</Button
       >
       <Button
         status="danger"
-        :disabled="busy || !!recoveryError"
+        :disabled="busy || !!recoveryError || effectiveBlocked"
         @click="confirm('discard')"
         >{{ t('upstreamCredentials.discardStagedKey') }}</Button
       >
     </div>
     <div
-      v-else
+      v-else-if="!effectiveRestricted"
       class="action-row"
     >
       <Button
         type="primary"
         :loading="busy"
-        :disabled="recoveryUnknown"
+        :disabled="recoveryUnknown || effectiveBlocked"
         @click="generate"
         >{{ t('upstreamCredentials.generateSigningKey') }}</Button
       >
@@ -263,12 +310,20 @@ function apply() {
   </Modal>
   <Modal
     v-if="pendingSecretAction"
+    allow-when-restricted
     :title="t('credentialsSafety.title')"
     :submit="t('credentialsSafety.confirm')"
+    :submit-disabled="effectiveBlocked && pendingSecretAction !== 'close'"
     :busy="false"
     @close="pendingSecretAction = undefined"
     @submit="continueAfterSecret"
   >
+    <p
+      v-if="effectiveBlocked && pendingSecretAction !== 'close'"
+      role="status"
+    >
+      {{ t('pageView.writeUnavailable') }}
+    </p>
     <p>{{ t('credentialsSafety.signingWarning') }}</p>
   </Modal>
 </template>

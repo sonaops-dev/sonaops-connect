@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Button, Checkbox, CheckboxGroup, Input, Textarea, Tag, Alert } from '@arco-design/web-vue'
@@ -8,7 +9,12 @@ import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import PageView from '../../../shared/src/PageView.vue'
 import { APIError, message, timestamp } from '../../../shared/src/api'
-import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
+import {
+  useAction,
+  usePageData,
+  type LoadStatus,
+  type PageHeading,
+} from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
 
 defineProps<{ heading: PageHeading }>()
@@ -39,7 +45,7 @@ interface IssuedCredential {
   expires_at: string
 }
 
-const { data, busy, error, refresh } = usePageData(
+const { data, busy, error, status, refresh } = usePageData(
   async () => {
     const [clients, scopes, endpoints] = await Promise.all([
       admin.list<ManagementClient>('management-clients'),
@@ -50,6 +56,7 @@ const { data, busy, error, refresh } = usePageData(
   },
   { clients: [], scopes: [], origin: '' },
 )
+providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const editor = ref<{ id?: string; policy: ClientPolicy }>()
 const cidrs = ref('')
@@ -59,8 +66,38 @@ const credentials = ref<Credential[]>([])
 const issued = ref<IssuedCredential>()
 const issueUnknown = ref(false)
 const credentialLoadError = ref('')
+const credentialStatus = ref<LoadStatus>('initial-loading')
+let credentialLoaded = false
 const expiresInDays = ref(180)
 const revokeTarget = ref<Credential>()
+const editorSnapshot = ref('')
+const selectedSnapshot = ref('')
+function snapshot(id?: string) {
+  return JSON.stringify([
+    id ? (data.value.clients.find((client) => client.id === id) ?? null) : null,
+    data.value.scopes,
+  ])
+}
+const editorChanged = computed(
+  () =>
+    !!editor.value &&
+    status.value === 'ready' &&
+    editorSnapshot.value !== snapshot(editor.value.id),
+)
+const selectedChanged = computed(
+  () =>
+    !!selected.value &&
+    status.value === 'ready' &&
+    selectedSnapshot.value !== snapshot(selected.value.id),
+)
+const writeBlocked = computed(() => status.value !== 'ready' || selectedChanged.value)
+const restricted = computed(() => !['ready', 'refreshing', 'stale'].includes(status.value))
+const credentialRestricted = computed(
+  () => !['ready', 'refreshing', 'stale'].includes(credentialStatus.value),
+)
+const credentialWriteBlocked = computed(
+  () => writeBlocked.value || credentialStatus.value !== 'ready',
+)
 const editorDirty = computed(
   () => !!editor.value && JSON.stringify([editor.value, cidrs.value]) !== initialEditor.value,
 )
@@ -98,6 +135,8 @@ const scopeGroups = computed(() => {
 })
 
 function edit(client?: ManagementClient) {
+  if (status.value !== 'ready' || saving.value) return
+  editorSnapshot.value = snapshot(client?.id)
   actionError.value = ''
   const policy: ClientPolicy = client
     ? {
@@ -126,7 +165,7 @@ function edit(client?: ManagementClient) {
 }
 function save() {
   const entry = editor.value
-  if (!entry) return
+  if (!entry || status.value !== 'ready' || editorChanged.value || saving.value) return
   return run(async () => {
     entry.policy.allowed_cidrs = cidrs.value.split(/\s+/).filter(Boolean)
     await admin.send(
@@ -142,30 +181,55 @@ function credentialPath(client: ManagementClient) {
   return 'management-clients/' + client.id + '/credentials'
 }
 function openCredentials(client: ManagementClient) {
+  if (status.value !== 'ready' || saving.value) return
+  selectedSnapshot.value = snapshot(client.id)
   selected.value = client
   credentials.value = []
   issued.value = undefined
   issueUnknown.value = false
   credentialLoadError.value = ''
+  credentialStatus.value = 'initial-loading'
+  credentialLoaded = false
   revokeTarget.value = undefined
   expiresInDays.value = 180
   return run(() => refreshCredentials(client))
 }
 function retryCredentials() {
   const client = selected.value
-  if (client) return run(() => refreshCredentials(client))
+  if (client && !writeBlocked.value) return run(() => refreshCredentials(client))
 }
 async function refreshCredentials(client: ManagementClient) {
   credentialLoadError.value = ''
+  credentialStatus.value = credentialLoaded ? 'refreshing' : 'initial-loading'
   try {
     credentials.value = await admin.list<Credential>(credentialPath(client))
+    credentialLoaded = true
+    credentialStatus.value = 'ready'
   } catch (err) {
-    credentialLoadError.value = message(err)
+    credentialStatus.value =
+      err instanceof APIError && err.status === 401
+        ? 'unauthenticated'
+        : err instanceof APIError && err.status === 403
+          ? 'forbidden'
+          : credentialLoaded
+            ? 'stale'
+            : 'initial-error'
+    if (credentialStatus.value === 'unauthenticated' || credentialStatus.value === 'forbidden')
+      credentialLoaded = false
+    credentialLoadError.value =
+      err instanceof APIError && err.status === 401 ? t('common.sessionExpired') : message(err)
   }
 }
 function issueCredential() {
   const client = selected.value
-  if (!client || saving.value || issueUnknown.value) return
+  if (
+    !client ||
+    saving.value ||
+    issueUnknown.value ||
+    credentialLoadError.value ||
+    credentialWriteBlocked.value
+  )
+    return
   if (issued.value && !window.confirm(t('managementClients.discardIssuedSecret'))) return
   issued.value = undefined
   return run(async () => {
@@ -185,7 +249,15 @@ function issueCredential() {
 function revoke() {
   const client = selected.value
   const credential = revokeTarget.value
-  if (!client || !credential) return
+  if (
+    !client ||
+    !credential ||
+    saving.value ||
+    credentialWriteBlocked.value ||
+    credentialLoadError.value ||
+    !credentials.value.some((entry) => entry.id === credential.id && !entry.revoked_at)
+  )
+    return
   return run(async () => {
     await admin.send(credentialPath(client) + '/' + credential.id, 'DELETE')
     revokeTarget.value = undefined
@@ -198,13 +270,15 @@ function revoke() {
   <PageView
     :title="heading.title"
     :description="heading.description"
-    :busy="busy"
+    :load-status="status"
     :load-error="error"
+    :reload-busy="busy"
     :reload="refresh"
   >
     <template #actions
       ><Button
         type="primary"
+        :disabled="status !== 'ready' || saving"
         @click="edit()"
         >{{ t('managementClients.newManagementApplication') }}</Button
       ></template
@@ -252,10 +326,12 @@ function revoke() {
             <template v-else
               ><Button
                 type="text"
+                :disabled="status !== 'ready' || saving"
                 @click="edit(client)"
                 >{{ t('apIs.edit') }}</Button
               ><Button
                 type="text"
+                :disabled="status !== 'ready' || saving"
                 @click="openCredentials(client)"
                 >{{ t('managementClients.credentials') }}</Button
               ></template
@@ -278,12 +354,25 @@ function revoke() {
             : t('managementClients.newManagementApplication')
         "
         :busy="saving"
+        :submit-disabled="status !== 'ready' || editorChanged"
         :error="actionError"
         :submit="t('managementClients.saveApplication')"
         wide
         @close="closeEditor"
         @submit="save"
       >
+        <p
+          v-if="status !== 'ready'"
+          role="status"
+        >
+          {{ t('pageView.writeUnavailable') }}
+        </p>
+        <p
+          v-else-if="editorChanged"
+          role="alert"
+        >
+          {{ t('pageView.recordChanged') }}
+        </p>
         <label
           >{{ t('common.name')
           }}<Input
@@ -348,34 +437,74 @@ function revoke() {
         </fieldset>
       </Modal>
       <Modal
-        v-if="selected && !revokeTarget"
-        :title="t('managementClients.credentialsFor', { name: selected.name })"
+        v-if="selected && (!revokeTarget || (restricted && issued) || credentialRestricted)"
+        :title="
+          restricted
+            ? t('managementClients.credentials')
+            : t('managementClients.credentialsFor', { name: selected.name })
+        "
+        :allow-when-restricted="!!issued"
         :busy="saving"
         :error="actionError"
         wide
         @close="closeCredentials"
       >
+        <p
+          v-if="status !== 'ready'"
+          role="status"
+        >
+          {{ t('pageView.writeUnavailable') }}
+        </p>
+        <p
+          v-else-if="selectedChanged"
+          role="alert"
+        >
+          {{ t('pageView.recordChanged') }}
+        </p>
+        <p
+          v-if="!restricted && credentialStatus !== 'ready'"
+          role="status"
+        >
+          {{ t('pageView.writeUnavailable') }}
+        </p>
+        <p
+          v-if="!restricted && credentialStatus === 'stale'"
+          role="alert"
+        >
+          {{ t('pageView.stale') }}
+        </p>
+        <p
+          v-if="!restricted && credentialStatus === 'forbidden'"
+          role="alert"
+        >
+          {{ t('pageView.forbidden') }}
+        </p>
+        <a
+          v-if="!restricted && credentialStatus === 'unauthenticated'"
+          href="/auth/login"
+          >{{ t('pageView.signIn') }}</a
+        >
         <Alert
-          v-if="issueUnknown"
+          v-if="issueUnknown && !restricted"
           type="warning"
           role="alert"
         >
           {{ t('oneTimeRecovery.management') }}
           <Button
-            :disabled="saving || !!credentialLoadError"
+            :disabled="saving || !!credentialLoadError || credentialWriteBlocked"
             @click="issueUnknown = false"
           >
             {{ t('oneTimeRecovery.checked') }}
           </Button>
         </Alert>
         <Alert
-          v-if="credentialLoadError"
+          v-if="credentialLoadError && !restricted"
           type="error"
           role="alert"
         >
           {{ t('oneTimeRecovery.refreshFailed') }} {{ credentialLoadError }}
           <Button
-            :disabled="saving"
+            :disabled="saving || writeBlocked"
             @click="retryCredentials"
           >
             {{ t('oneTimeRecovery.retryRefresh') }}
@@ -415,7 +544,7 @@ function revoke() {
           />
           <p>{{ t('temporaryLogin.expires') }} {{ timestamp(issued.expires_at) }}</p>
         </section>
-        <ul v-if="credentials.length">
+        <ul v-if="!restricted && !credentialRestricted && credentials.length">
           <li
             v-for="credential in credentials"
             :key="credential.id"
@@ -430,13 +559,13 @@ function revoke() {
               v-if="!credential.revoked_at"
               type="text"
               status="danger"
-              :disabled="saving"
+              :disabled="saving || credentialWriteBlocked || !!credentialLoadError"
               @click="revokeTarget = credential"
               >{{ t('managementClients.revoke') }}</Button
             >
           </li>
         </ul>
-        <label
+        <label v-if="!restricted"
           >{{ t('managementClients.newCredentialLifetimeInDays')
           }}<input
             v-model.number="expiresInDays"
@@ -445,9 +574,11 @@ function revoke() {
             max="365"
         /></label>
         <Button
+          v-if="!restricted"
           type="primary"
           :disabled="
             saving ||
+            credentialWriteBlocked ||
             issueUnknown ||
             !!credentialLoadError ||
             expiresInDays < 1 ||
@@ -458,14 +589,27 @@ function revoke() {
         >
       </Modal>
       <Modal
-        v-if="revokeTarget"
+        v-if="revokeTarget && !credentialRestricted"
         :title="t('managementClients.revokeManagementCredential')"
         :submit="t('managementClients.revokeCredential')"
         :busy="saving"
+        :submit-disabled="credentialWriteBlocked || !!credentialLoadError"
         :error="actionError"
         @close="revokeTarget = undefined"
         @submit="revoke"
       >
+        <p
+          v-if="status !== 'ready'"
+          role="status"
+        >
+          {{ t('pageView.writeUnavailable') }}
+        </p>
+        <p
+          v-else-if="selectedChanged"
+          role="alert"
+        >
+          {{ t('pageView.recordChanged') }}
+        </p>
         <p>{{ t('managementClients.requestsUsingTokensIssuedFromThisCredentialWill') }}</p>
         <code>{{ revokeTarget.id }}</code>
       </Modal>

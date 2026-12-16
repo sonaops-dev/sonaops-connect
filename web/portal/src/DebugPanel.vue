@@ -28,7 +28,12 @@ import { opaqueDraft, opaqueBody, boundedDownload, downloadName } from '../../sh
 import { taskApplication, taskPeers } from './taskOperations'
 import { debugContract } from './debugContract'
 
-const props = defineProps<{ catalog: PublicAPI[]; applications: Application[]; selected: string }>()
+const props = defineProps<{
+  catalog: PublicAPI[]
+  applications: Application[]
+  selected: string
+  dataReady: boolean
+}>()
 const emit = defineEmits<{ selectApi: [id: string] }>()
 const apiID = ref(props.selected)
 const apiSelectKey = ref(0)
@@ -291,7 +296,7 @@ watch(
 )
 async function run(confirmedCancel = false) {
   const active = route.value
-  if (!active || routeChanged.value || busy.value) return
+  if (!props.dataReady || !active || routeChanged.value || busy.value) return
   error.value = ''
   errorTarget.value = ''
   if (!token.value.trim()) {
@@ -549,7 +554,7 @@ async function run(confirmedCancel = false) {
   }
 }
 function confirmCancel() {
-  if (!cancelPath.value) return
+  if (!props.dataReady || !cancelPath.value) return
   cancelPath.value = ''
   void run(true)
 }
@@ -838,12 +843,19 @@ function confirmCancel() {
             >
           </TabPane>
         </Tabs>
+        <Alert
+          v-if="!dataReady"
+          type="warning"
+          >{{ t('pageView.writeUnavailable') }}</Alert
+        >
         <div class="action-row">
           <Button
             type="primary"
             html-type="submit"
             :loading="busy"
-            :disabled="!route || routeChanged || (!!route.task && !!token && !taskAuthorized)"
+            :disabled="
+              !dataReady || !route || routeChanged || (!!route.task && !!token && !taskAuthorized)
+            "
             >{{ t('debugPanel.sendRequest') }}</Button
           ><Button
             v-if="busy"
@@ -955,11 +967,17 @@ function confirmCancel() {
       v-if="cancelPath"
       :title="t('task.confirmCancel')"
       :submit="t('task.sendCancelRequest')"
+      :submit-disabled="!dataReady"
       :busy="false"
       @close="cancelPath = ''"
       @submit="confirmCancel"
     >
       <p>{{ t('task.cancelRequestEffect') }}</p>
+      <Alert
+        v-if="!dataReady"
+        type="warning"
+        >{{ t('pageView.writeUnavailable') }}</Alert
+      >
       <code>{{ cancelPath }}</code>
     </Modal>
   </Card>

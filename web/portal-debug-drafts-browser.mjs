@@ -51,6 +51,9 @@ export async function checkPortalDebugDrafts(browser, origin) {
     failCatalog = false
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
     await page.getByText('Catalog unavailable', { exact: true }).waitFor({ state: 'detached' })
+    await page.waitForFunction(
+      () => !document.querySelector('button[aria-label="Refresh"]')?.disabled,
+    )
     await page.getByText('Authentication', { exact: true }).click()
     await page.getByLabel('Bearer token', { exact: true }).fill('example-token')
     await page.getByText('Parameters', { exact: true }).click()
@@ -59,6 +62,10 @@ export async function checkPortalDebugDrafts(browser, origin) {
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
     await catalogStarted
     assert.equal(await page.getByLabel('Query parameters').inputValue(), 'q=first')
+    assert.equal(
+      await page.getByRole('button', { name: 'Send request', exact: true }).isDisabled(),
+      true,
+    )
     assert.equal(
       await page.getByRole('button', { name: 'Refresh', exact: true }).isDisabled(),
       true,
@@ -91,9 +98,20 @@ export async function checkPortalDebugDrafts(browser, origin) {
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
     await page.getByText('Catalog unavailable', { exact: true }).waitFor()
     assert.equal(await page.getByLabel('Query parameters').inputValue(), 'q=first')
+    assert.equal(
+      await page.getByRole('button', { name: 'Send request', exact: true }).isDisabled(),
+      true,
+    )
     failCatalog = false
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
     await page.getByText('Catalog unavailable', { exact: true }).waitFor({ state: 'detached' })
+    await page.waitForFunction(
+      () => !document.querySelector('button[aria-label="Refresh"]')?.disabled,
+    )
+    assert.equal(
+      await page.getByRole('button', { name: 'Send request', exact: true }).isEnabled(),
+      true,
+    )
     page.once('dialog', (dialog) => dialog.dismiss())
     await page.evaluate(() => {
       location.hash = '#catalog'

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { vDialogFocus } from '../../../shared/src/dialogFocus'
 import { t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -30,18 +32,17 @@ import CredentialsDialog from '../CredentialsDialog.vue'
 import GovernanceEditor from '../../../shared/src/GovernanceEditor.vue'
 import type { PublicAPI, Application, GovernanceLimits } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
-const loaded = ref(false)
-const { data, busy, error, refresh } = usePageData(
+const { data, busy, error, status, refresh } = usePageData(
   async () => {
     const [applications, apis] = await Promise.all([
       portal.list<Application>('applications'),
       portal.list<PublicAPI>('catalog'),
     ])
-    loaded.value = true
     return { applications, apis }
   },
   { applications: [], apis: [] },
 )
+providePageVisibility(status, refresh)
 const apiNames = computed(() => new Map(data.value.apis.map((api) => [api.id, api.name])))
 const { busy: saving, error: actionError, run } = useAction()
 const draft = ref<{
@@ -54,9 +55,36 @@ const draft = ref<{
 }>()
 const credentialApp = ref<Application>()
 const createdApplication = ref<Application>()
+const currentCreatedApplication = computed(() =>
+  data.value.applications.find((item) => item.id === createdApplication.value?.id),
+)
 const credentialsDialog = ref<{ canLeave: () => boolean }>()
+const currentCredentialApp = computed(() =>
+  data.value.applications.find((item) => item.id === credentialApp.value?.id),
+)
+const canManageCredentials = computed(
+  () => status.value === 'ready' && !!currentCredentialApp.value,
+)
+const mayViewSnapshot = computed(() => ['ready', 'refreshing', 'stale'].includes(status.value))
 const activeTab = ref('details')
 const initialDraft = ref('')
+const initialApplication = ref('')
+const selectedApiBaseline = ref<Record<string, string>>({})
+function apiSignature(id: string) {
+  const api = data.value.apis.find((item) => item.id === id)
+  return JSON.stringify(
+    api ? [api.id, api.name, api.method, api.path, api.group_id, api.upstream_id] : null,
+  )
+}
+watch(
+  () => draft.value?.api_ids,
+  (ids) => {
+    const next: Record<string, string> = {}
+    for (const id of ids ?? []) next[id] = selectedApiBaseline.value[id] ?? apiSignature(id)
+    selectedApiBaseline.value = next
+  },
+  { deep: true, flush: 'sync' },
+)
 const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== initialDraft.value)
 function canLeave() {
   if (saving.value) return false
@@ -83,9 +111,9 @@ onBeforeUnmount(() => {
   if (pendingCreate.value) emit('createOpened')
 })
 watch(
-  [loaded, busy, error],
+  status,
   () => {
-    if (!pendingCreate.value || !loaded.value || busy.value || error.value) return
+    if (!pendingCreate.value || status.value !== 'ready') return
     pendingCreate.value = false
     openApplication()
     emit('createOpened')
@@ -95,9 +123,17 @@ watch(
 const editingApplication = computed(() =>
   data.value.applications.find((application) => application.id === draft.value?.id),
 )
+const draftConflict = computed(
+  () =>
+    !!draft.value &&
+    (draft.value.api_ids.some((id) => selectedApiBaseline.value[id] !== apiSignature(id)) ||
+      (!!draft.value.id && JSON.stringify(editingApplication.value) !== initialApplication.value)),
+)
 function openApplication(application?: Application) {
+  if (status.value !== 'ready') return
   actionError.value = ''
   activeTab.value = 'details'
+  selectedApiBaseline.value = {}
   draft.value = {
     id: application?.id,
     governance: application?.governance
@@ -109,21 +145,21 @@ function openApplication(application?: Application) {
     api_ids: [...(application?.api_ids ?? [])],
   }
   initialDraft.value = JSON.stringify(draft.value)
+  initialApplication.value = JSON.stringify(application) ?? ''
 }
 function showCredentials(application: Application) {
-  credentialApp.value = application
+  if (status.value !== 'ready') return
+  const current = data.value.applications.find((item) => item.id === application.id)
+  if (current) credentialApp.value = current
 }
 function editCreatedScope() {
-  if (!createdApplication.value) return
-  openApplication(
-    data.value.applications.find((item) => item.id === createdApplication.value?.id) ??
-      createdApplication.value,
-  )
+  if (!currentCreatedApplication.value || status.value !== 'ready') return
+  openApplication(currentCreatedApplication.value)
   activeTab.value = 'scope'
 }
 function save() {
   const values = draft.value
-  if (!values) return
+  if (!values || status.value !== 'ready' || draftConflict.value) return
   if (!values.name.trim()) {
     activeTab.value = 'details'
     actionError.value = t('applications.enterAnApplicationName')
@@ -157,15 +193,15 @@ function save() {
   <PageView
     :title="props.heading.title"
     :description="props.heading.description"
-    :busy="busy && !loaded"
-    :load-error="loaded ? undefined : error"
-    :error="loaded ? error : undefined"
+    :load-status="status"
+    :load-error="error"
     :reload="refresh"
     :reload-busy="busy"
   >
     <template #actions>
       <Button
         type="primary"
+        :disabled="status !== 'ready'"
         @click="openApplication()"
         >{{ t('applications.createApplication') }}</Button
       >
@@ -179,14 +215,19 @@ function save() {
     >
       <p>{{ t('portalCreate.created', { name: createdApplication.name }) }}</p>
       <p v-if="!createdApplication.api_ids.length">{{ t('portalCreate.noScope') }}</p>
+      <p v-if="status === 'ready' && !currentCreatedApplication">
+        {{ t('portalCreate.missing') }}
+      </p>
       <div class="action-row">
         <Button
           type="primary"
+          :disabled="status !== 'ready' || !currentCreatedApplication"
           @click="showCredentials(createdApplication)"
           >{{ t('portalCreate.credentials') }}</Button
         >
         <Button
           v-if="!createdApplication.api_ids.length"
+          :disabled="status !== 'ready' || !currentCreatedApplication"
           @click="editCreatedScope"
           >{{ t('portalCreate.editScope') }}</Button
         >
@@ -204,6 +245,7 @@ function save() {
         :detail="t('applications.createAnApplicationToIssueCredentialsChooseAvailable')"
         ><Button
           type="primary"
+          :disabled="status !== 'ready'"
           @click="openApplication()"
           >{{ t('applications.createApplication') }}</Button
         ></EmptyState
@@ -260,6 +302,7 @@ function save() {
               ><div class="table-actions">
                 <Button
                   type="text"
+                  :disabled="status !== 'ready'"
                   :aria-label="
                     t('rowActions.applicationCredentials', { name: row.name, id: row.id })
                   "
@@ -267,6 +310,7 @@ function save() {
                   >{{ t('credentialsDialog.applicationCredentials') }}</Button
                 ><Button
                   type="text"
+                  :disabled="status !== 'ready'"
                   :aria-label="t('rowActions.editApplication', { name: row.name, id: row.id })"
                   @click="openApplication(row)"
                   >{{ t('apIs.edit') }}</Button
@@ -280,14 +324,14 @@ function save() {
 
     <template #dialogs>
       <Drawer
-        :visible="!!draft"
+        :visible="!!draft && mayViewSnapshot"
+        :unmount-on-close="false"
         :title="draft?.id ? t('applications.editApplication') : t('applications.createApplication')"
         :width="'min(640px, 100vw)'"
         :footer="false"
         :mask-closable="false"
         :closable="!saving && !credentialApp"
         :esc-to-close="!saving && !credentialApp"
-        unmount-on-close
         @cancel="closeApplication"
       >
         <section
@@ -300,6 +344,7 @@ function save() {
             draft.id ? t('applications.editApplication') : t('applications.createApplication')
           "
         >
+          <PageRefreshNotice :disabled="saving" />
           <Form
             :model="draft"
             layout="vertical"
@@ -396,13 +441,20 @@ function save() {
                     {{ t('applications.createAndRevokeApplicationCredentialsRevokingACredential') }}
                   </p>
                   <Button
-                    :disabled="!editingApplication || saving"
+                    :disabled="!editingApplication || saving || status !== 'ready'"
                     @click="editingApplication && showCredentials(editingApplication)"
                     >{{ t('credentialsDialog.applicationCredentials') }}</Button
                   >
                 </TabPane>
               </Tabs>
             </div>
+            <Alert
+              v-if="status !== 'ready' || draftConflict"
+              type="warning"
+              >{{
+                t(status !== 'ready' ? 'pageView.writeUnavailable' : 'pageView.recordChanged')
+              }}</Alert
+            >
             <Alert
               v-if="actionError"
               type="error"
@@ -418,6 +470,7 @@ function save() {
                 type="primary"
                 html-type="submit"
                 :loading="saving"
+                :disabled="status !== 'ready' || draftConflict"
                 >{{ t('managementClients.saveApplication') }}</Button
               >
             </div>
@@ -427,7 +480,9 @@ function save() {
       <CredentialsDialog
         v-if="credentialApp"
         ref="credentialsDialog"
-        :application="credentialApp"
+        :application="currentCredentialApp ?? credentialApp"
+        :allow-mutations="canManageCredentials"
+        :may-view-snapshot="mayViewSnapshot"
         @close="credentialApp = undefined"
       />
     </template>

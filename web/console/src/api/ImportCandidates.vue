@@ -5,10 +5,19 @@ import { t } from '../../../shared/src/locale'
 import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute, Projection, Schema } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
+import type { LoadStatus } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
 import type { Group, UpstreamChoice } from '../consoleAPI'
 
-const props = defineProps<{ groups: Group[]; upstreams: UpstreamChoice[] }>()
+const props = defineProps<{
+  groups: Group[]
+  upstreams: UpstreamChoice[]
+  blocked?: boolean
+  loadStatus?: LoadStatus
+  loadError?: string
+  reloadBusy?: boolean
+  reload?: () => void
+}>()
 const emit = defineEmits<{
   close: []
   created: []
@@ -47,7 +56,10 @@ function hasChanges() {
     draft.value.document || draft.value.group_id || draft.value.upstream_id || candidates.value,
   )
 }
-defineExpose({ hasChanges })
+function dependencies() {
+  return { group: draft.value.group_id, upstream: draft.value.upstream_id }
+}
+defineExpose({ hasChanges, dependencies })
 const upstreamRevision = computed(
   () =>
     props.upstreams.find((row) => row.id === draft.value.upstream_id)?.published_config?.revision,
@@ -91,6 +103,7 @@ async function readDocument(event: Event) {
 }
 
 function analyze() {
+  if (props.blocked) return
   if (!draft.value.group_id || !upstreamRevision.value) {
     error.value = t('importCandidates.selectAnApiGroupAndUpstreamBeforePreviewing')
     return
@@ -106,6 +119,7 @@ function analyze() {
 }
 
 function review(candidate: Candidate) {
+  if (props.blocked) return
   const route = reviewed.value[candidate.id] || candidate.route
   if (!route) return
   const firstReview = !reviewed.value[candidate.id]
@@ -131,6 +145,7 @@ function review(candidate: Candidate) {
 }
 
 function previewBatch() {
+  if (props.blocked) return
   const revision = upstreamRevision.value
   if (!revision || !selected.value.length) return
   return run(async () => {
@@ -157,6 +172,7 @@ function selectCandidate(id: string, checked: boolean) {
 }
 
 function createDrafts() {
+  if (props.blocked) return
   const preview = plan.value
   if (!preview) return
   return run(async () => {
@@ -204,7 +220,17 @@ function requestFields(route: APIRoute) {
   <PageView
     :title="t('importCandidates.importAnApiContract')"
     :description="t('importCandidates.batchDescription')"
+    :load-status="loadStatus"
+    :load-error="loadError"
+    :reload-busy="reloadBusy"
+    :reload="reload"
   >
+    <p
+      v-if="blocked"
+      role="status"
+    >
+      {{ t('pageView.writeUnavailable') }}
+    </p>
     <template #actions>
       <Button
         :disabled="busy"
@@ -288,7 +314,7 @@ function requestFields(route: APIRoute) {
             type="primary"
             html-type="submit"
             :loading="busy"
-            :disabled="!!plan"
+            :disabled="blocked || !!plan"
             >{{ t('importCandidates.previewImport') }}</Button
           >
         </div>
@@ -325,7 +351,7 @@ function requestFields(route: APIRoute) {
               candidate.status !== 'conflict'
             "
             type="text"
-            :disabled="busy"
+            :disabled="busy || blocked"
             @click="review(candidate)"
             >{{ t('importCandidates.reviewDraft') }}</Button
           >
@@ -357,7 +383,7 @@ function requestFields(route: APIRoute) {
       </div>
       <Button
         type="primary"
-        :disabled="!selected.length"
+        :disabled="blocked || !selected.length"
         :loading="busy"
         @click="previewBatch"
       >
@@ -425,6 +451,7 @@ function requestFields(route: APIRoute) {
         <Button
           type="primary"
           :loading="busy"
+          :disabled="blocked"
           @click="createDrafts"
           >{{ t('importCandidates.createBatch') }}</Button
         >

@@ -3,6 +3,7 @@ import { t } from '../../../shared/src/locale'
 import { computed } from 'vue'
 import { Alert, Button, Card, Col, Row, Statistic } from '@arco-design/web-vue'
 import { usePageData } from '../../../shared/src/pageData'
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 import type { Overview } from '../../../shared/src/api'
@@ -14,7 +15,9 @@ const {
   busy,
   error,
   refresh,
+  status,
 } = usePageData(() => portal.get<Overview>('overview'), undefined)
+providePageVisibility(status, refresh)
 const metrics = computed(() => [
   { title: t('portal.myApplications'), count: overview.value?.applications },
   { title: t('overview.availableApis'), count: overview.value?.apis },
@@ -26,7 +29,8 @@ const metrics = computed(() => [
   <PageView
     :title="props.heading.title"
     :description="props.heading.description"
-    :busy="busy"
+    :load-status="status"
+    :reload-busy="busy"
     :load-error="error"
     :reload="refresh"
   >

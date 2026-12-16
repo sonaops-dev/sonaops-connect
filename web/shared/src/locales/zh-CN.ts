@@ -175,6 +175,7 @@ export default {
   'review.breaking': '破坏性变更',
   'review.issueMock': '签发 Mock 凭证',
   'review.mockCredential': 'Mock 凭证',
+  'review.mockLeave': '离开此模拟凭据？如仍需使用，请先保存。',
   'review.mockUse':
     '访问 Mock 地址时，将令牌作为 Authorization: Bearer 发送。凭证有效期至 {expires}。',
 
@@ -264,6 +265,7 @@ export default {
   'draftGuard.group': '放弃尚未保存的 API 分组修改？',
   'draftGuard.release': '放弃本次发布的选择、备注和审核内容？',
   'versions.changeSelection': '更改 API 选择',
+  'versions.snapshotChanged': '当前生效版本已变化，请关闭审核并重新预览后再发布。',
   'versions.discardReview': '放弃审核样例、测试结果和当前显示的模拟凭据？',
   'versions.selectionLocked': '更改选择后需要重新预览。',
   'apIs.edit': '编辑',
@@ -289,6 +291,8 @@ export default {
   'apIs.testApi': '测试 API',
 
   'apiBundles.bundle': '配置包',
+  'apiBundles.mappingChanged': '所选上游已不可用，请检查映射后再预览。',
+  'apiBundles.snapshotChanged': '目标版本、导入计划或上游映射已变化，请关闭审核并重新预览。',
   'apiBundles.bundleFile': '配置包文件',
   'apiBundles.bundleName': '配置包名称',
   'apiBundles.changeSetPublished': '变更集已发布',
@@ -669,6 +673,7 @@ export default {
   'groups.stableGroupKey': '固定分组标识',
 
   'help.1GetAnApplicationToken': '1. 获取应用令牌',
+  'help.waitForCurrentEndpoint': '请刷新并获取当前令牌地址后再使用此命令。',
   'help.2CallAnAuthorizedApi': '2. 调用已获授权的 API',
   'help.3TroubleshootRequests': '3. 排查请求问题',
   'help.appKeyPrompt':
@@ -714,6 +719,7 @@ export default {
     '使用请求或响应对象，并在已知时填写公开请求方法和 /api/ 路径。',
 
   'jsonValue.enterValidJson': '请输入有效的 JSON。',
+  'jsonValue.required': '请输入 JSON 值，例如 null 或 ""。',
   'jsonValue.jsonValue': 'JSON 值',
 
   'managementClients.access': '访问权限',
@@ -795,6 +801,13 @@ export default {
   'overview.useAShortLivedTokenToCallThe': '使用短期令牌调用网关。',
 
   'pageView.refresh': '刷新',
+  'pageView.retryPage': '刷新页面数据',
+  'pageView.retryPageHelp': '请刷新页面数据后继续，当前输入会保留。',
+  'pageView.refreshing': '正在刷新，加载最新数据前暂不能修改。',
+  'pageView.stale': '刷新失败。当前显示上次成功加载的数据，可能已过期。请刷新后再修改。',
+  'pageView.forbidden': '你已无权查看此数据。',
+  'pageView.writeUnavailable': '数据正在更新或可能已过期，请成功刷新后再修改。',
+  'pageView.recordChanged': '此记录已变化或不存在，请关闭并重新打开后核对最新数据。',
   'pageView.sessionExpired': '会话已过期',
   'pageView.signIn': '登录',
 
@@ -951,6 +964,9 @@ export default {
   'schemaEditor.schemaPropertyName': '模式属性名',
 
   'settings.administratorAccount': '管理员账户',
+  'settings.refreshConflict':
+    '服务端设置已发生变化。你的输入已保留；请先使用最新设置，再重新修改。',
+  'settings.useLatest': '使用最新设置',
   'settings.apiAndUpstreamDefaults': 'API 和上游默认值',
   'settings.applicationTokenLifetimeSeconds': '应用令牌有效期（秒）',
   'settings.auditLogRetentionDays': '审计日志保留期限（天）',
@@ -1000,6 +1016,15 @@ export default {
   'sourceEditor.requestContext': '请求上下文',
   'sourceEditor.selectAContextValue': '选择上下文值',
   'sourceEditor.source': '来源',
+  'sourceChange.title': '更改绑定来源？',
+  'sourceChange.confirm': '更改来源',
+  'sourceChange.removeTitle': '移除此拼接项？',
+  'sourceChange.removeConfirm': '移除拼接项',
+  'sourceChange.removeLoss': '此操作会移除该拼接项及其当前输入。是否继续？',
+  'sourceChange.bindingTitle': '移除此绑定？',
+  'sourceChange.bindingConfirm': '移除绑定',
+  'sourceChange.bindingLoss': '此操作会移除该绑定及其当前输入。是否继续？',
+  'sourceChange.loss': '更改来源会移除当前值、表达式、拼接项和转换。是否继续？',
   'sourceEditor.sourceConversion': '来源转换',
   'sourceEditor.upstreamIdentity': '上游身份',
 
@@ -1426,6 +1451,7 @@ export default {
   'debugDraft.useLatest': '使用最新定义',
   'portalCreate.created': '应用 {name} 已创建。生成凭证后即可请求访问令牌。',
   'portalCreate.noScope': '此应用尚未选择 API。发送请求前请先添加 API 访问范围。',
+  'portalCreate.missing': '此应用已不在当前列表中。请刷新或联系管理员。',
   'portalCreate.credentials': '生成应用凭证',
   'portalCreate.editScope': '编辑 API 范围',
 } satisfies typeof en

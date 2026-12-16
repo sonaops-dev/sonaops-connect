@@ -6,7 +6,12 @@ import { admin } from '../consoleAPI'
 import type { APIRoute, TaskFileInput, TaskResultMode } from '../../../shared/src/api'
 import type { Group, UpstreamChoice } from '../consoleAPI'
 import { useAction } from '../../../shared/src/pageData'
-const props = defineProps<{ groups: Group[]; upstreams: UpstreamChoice[] }>()
+const props = defineProps<{
+  groups: Group[]
+  upstreams: UpstreamChoice[]
+  blocked?: boolean
+  restricted?: boolean
+}>()
 const emit = defineEmits<{ close: []; created: [rows: APIRoute[]] }>()
 const input = ref({
   name: '',
@@ -32,10 +37,14 @@ const initialInput = JSON.stringify(input.value)
 function hasChanges() {
   return JSON.stringify(input.value) !== initialInput || !!plan.value
 }
-defineExpose({ hasChanges })
+function dependencies() {
+  return { group: input.value.group_id, upstream: input.value.upstream_id }
+}
+defineExpose({ hasChanges, dependencies })
 const plan = ref<{ revision: string; apis: APIRoute[] }>()
 const { busy, error, run } = useAction()
 async function submit() {
+  if (props.blocked) return
   await run(async () => {
     const payload = {
       ...input.value,
@@ -64,14 +73,22 @@ async function submit() {
 </script>
 <template>
   <Modal
+    :visible="!restricted"
     :title="t('task.template')"
     :busy="busy"
+    :submit-disabled="blocked"
     :error="error"
     :submit="plan ? t('task.createDrafts') : t('workspace.preview')"
     wide
     @close="emit('close')"
     @submit="submit"
   >
+    <p
+      v-if="blocked"
+      role="status"
+    >
+      {{ t('pageView.writeUnavailable') }}
+    </p>
     <p>{{ t('task.boundary') }}</p>
     <template v-if="!plan">
       <label

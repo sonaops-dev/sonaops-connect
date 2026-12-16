@@ -10,6 +10,7 @@ export async function checkPortalOnboarding(browser, origin) {
   let notifyStarted
   let failRefresh = false
   let failInitial = true
+  let createdExists = false
   let holdRefresh = false
   let finishRefresh
   let notifyRefreshStarted
@@ -41,6 +42,7 @@ export async function checkPortalOnboarding(browser, origin) {
           notifyStarted()
         })
         failRefresh = true
+        createdExists = true
         return route.fulfill({ status: 201, json: created })
       }
       if (path === '/manage/portal/applications' && failInitial)
@@ -52,6 +54,8 @@ export async function checkPortalOnboarding(browser, origin) {
         })
       if (path === '/manage/portal/applications' && failRefresh)
         return route.fulfill({ status: 503, json: { message: 'Application list unavailable' } })
+      if (path === '/manage/portal/applications')
+        return route.fulfill({ json: createdExists ? [created] : [] })
       return route.fulfill({ json: [] })
     })
     await page.route('**/auth/apps/app-1/credentials', (route) => route.fulfill({ json: [] }))
@@ -111,10 +115,34 @@ export async function checkPortalOnboarding(browser, origin) {
         { exact: true },
       )
       .waitFor()
+    const credentials = page.getByRole('button', {
+      name: 'Generate application credentials',
+      exact: true,
+    })
+    assert.equal(await credentials.isDisabled(), true)
+    failRefresh = false
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
     await page
-      .getByRole('button', { name: 'Generate application credentials', exact: true })
-      .click()
-    await page.getByRole('dialog', { name: 'Application credentials', exact: true }).waitFor()
+      .getByText('Application list unavailable', { exact: true })
+      .waitFor({ state: 'detached' })
+    await credentials.click()
+    const credentialDialog = page.getByRole('dialog', {
+      name: 'Application credentials',
+      exact: true,
+    })
+    await credentialDialog.waitFor()
+    await credentialDialog.getByRole('button', { name: 'Close', exact: true }).click()
+    createdExists = false
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await page
+      .getByText(
+        'This application is no longer in the current list. Refresh or contact your administrator.',
+        {
+          exact: true,
+        },
+      )
+      .waitFor()
+    assert.equal(await credentials.isDisabled(), true)
     console.log('PASS portal application creation, pending protection and credential next step')
   } finally {
     await page.context().close()

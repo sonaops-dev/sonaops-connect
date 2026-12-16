@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
+import { apiSelectionFingerprint } from '../apiSelectionFingerprint'
 import { t } from '../../../shared/src/locale'
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { Button, Card, Input, Message, Tag } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -19,7 +21,7 @@ import { admin } from '../consoleAPI'
 import type { CreateDeveloper, Developer, TemporaryLogin } from '../consoleAPI'
 
 defineProps<{ heading: PageHeading }>()
-const { data, busy, error, refresh } = usePageData(
+const { data, busy, error, status, refresh } = usePageData(
   async () => {
     const [developers, apis] = await Promise.all([
       admin.list<Developer>('developers'),
@@ -38,11 +40,34 @@ const draft = ref<CreateDeveloper>()
 const login = ref<TemporaryLogin>()
 const unknownCreation = ref('')
 const draftInitial = ref('')
+const draftApis = ref<Record<string, string>>({})
+const ready = computed(() => status.value === 'ready')
+const apisChanged = computed(
+  () =>
+    !!draft.value &&
+    draft.value.api_ids.some(
+      (id) =>
+        draftApis.value[id] !==
+        apiSelectionFingerprint(data.value.apis.find((api) => api.id === id)),
+    ),
+)
+watch(
+  () => draft.value?.api_ids,
+  (ids) => {
+    const next: Record<string, string> = {}
+    for (const id of ids ?? [])
+      next[id] =
+        draftApis.value[id] ?? apiSelectionFingerprint(data.value.apis.find((api) => api.id === id))
+    draftApis.value = next
+  },
+  { deep: true, flush: 'sync' },
+)
 const draftDirty = computed(
   () => !!draft.value && JSON.stringify(draft.value) !== draftInitial.value,
 )
 const developerForm = useTemplateRef('developerForm')
 const signInEmail = useTemplateRef('signInEmail')
+providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const temporaryLoginDialog = useTemplateRef('temporaryLoginDialog')
 const developerDetails = useTemplateRef('developerDetails')
@@ -68,9 +93,11 @@ function returnToDevelopers() {
 }
 
 function openDeveloper() {
+  if (!ready.value) return
   actionError.value = ''
   draft.value = { name: '', email: '', kind: 'individual', note: '', api_ids: [] }
   draftInitial.value = JSON.stringify(draft.value)
+  draftApis.value = {}
 }
 function closeDeveloper() {
   if (!saving.value && (!draftDirty.value || window.confirm(t('draftSafety.discard'))))
@@ -78,7 +105,7 @@ function closeDeveloper() {
 }
 
 function create() {
-  if (!draft.value) return
+  if (!draft.value || !ready.value || apisChanged.value) return
   if (!developerForm.value?.validate() || !signInEmail.value?.validate()) return
   const email = draft.value.email
   return run(async () => {
@@ -104,19 +131,25 @@ function create() {
     ref="developerDetails"
     :id="selection"
     :apis="data.apis"
+    :parent-ready="ready"
+    :parent-status="status"
+    :parent-error="error"
+    :refresh-parent="refresh"
     @back="returnToDevelopers"
   />
   <PageView
     v-else
     :title="heading.title"
     :description="heading.description"
-    :busy="busy"
+    :load-status="status"
+    :reload-busy="busy"
     :load-error="error"
     :reload="refresh"
   >
     <template #actions
       ><Button
         type="primary"
+        :disabled="!ready"
         @click="openDeveloper"
         >{{ t('developers.createDeveloper') }}</Button
       ></template
@@ -183,6 +216,7 @@ function create() {
           <Button
             v-if="column === 5"
             type="text"
+            :disabled="!ready"
             :aria-label="t('rowActions.manageDeveloper', { name: row.name, email: row.email })"
             @click="selection = row.id"
             >{{ t('developers.manageDeveloper') }}</Button
@@ -201,6 +235,7 @@ function create() {
         <Button
           v-if="!search"
           type="primary"
+          :disabled="!ready"
           @click="openDeveloper"
           >{{ t('developers.createDeveloper') }}</Button
         >
@@ -228,12 +263,19 @@ function create() {
         :title="t('developers.createDeveloper')"
         :submit="t('developers.createAndGeneratePassword')"
         :busy="saving"
+        :submit-disabled="!ready || apisChanged"
         :error="actionError"
         wide
         novalidate
         @close="closeDeveloper"
         @submit="create"
       >
+        <p
+          v-if="!ready || apisChanged"
+          role="status"
+        >
+          {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
+        </p>
         <DeveloperForm
           ref="developerForm"
           :profile="draft"

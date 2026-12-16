@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { Button, Checkbox, CheckboxGroup, Input, Select, Tag } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
@@ -23,7 +24,7 @@ interface Operator {
   permissions: Permission[]
   must_change_password: boolean
 }
-const { data, busy, error, refresh } = usePageData(
+const { data, busy, error, status, refresh } = usePageData(
   async () => {
     const [
       accounts,
@@ -74,6 +75,7 @@ const { data, busy, error, refresh } = usePageData(
     },
   },
 )
+providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const editor = ref<{ id?: string; email: string; scopes: string[] }>()
 const permissions = ref<{ account: Operator; items: Permission[] }>()
@@ -83,6 +85,34 @@ const pendingAction = ref<{
   account: Operator
   action: 'set_enabled' | 'reset_password' | 'revoke_sessions'
 }>()
+const editorSnapshot = ref('')
+const permissionSnapshot = ref('')
+const actionSnapshot = ref('')
+function snapshot(id?: string, resources = false) {
+  return JSON.stringify([
+    id ? (data.value.accounts.find((account) => account.id === id) ?? null) : null,
+    data.value.scopes,
+    resources ? data.value.resources : null,
+  ])
+}
+const editorChanged = computed(
+  () =>
+    !!editor.value &&
+    status.value === 'ready' &&
+    editorSnapshot.value !== snapshot(editor.value.id),
+)
+const permissionChanged = computed(
+  () =>
+    !!permissions.value &&
+    status.value === 'ready' &&
+    permissionSnapshot.value !== snapshot(permissions.value.account.id, true),
+)
+const actionChanged = computed(
+  () =>
+    !!pendingAction.value &&
+    status.value === 'ready' &&
+    actionSnapshot.value !== snapshot(pendingAction.value.account.id),
+)
 const actionTitle = computed(() => {
   if (pendingAction.value?.action === 'set_enabled')
     return t(pendingAction.value.account.enabled ? 'enableDialog.disable' : 'enableDialog.enable')
@@ -125,6 +155,8 @@ function beforeUnload(event: BeforeUnloadEvent) {
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 function edit(account?: Operator) {
+  if (status.value !== 'ready' || saving.value) return
+  editorSnapshot.value = snapshot(account?.id)
   editor.value = {
     id: account?.id,
     email: account?.email ?? '',
@@ -133,7 +165,7 @@ function edit(account?: Operator) {
   editorInitial.value = JSON.stringify(editor.value)
 }
 function save() {
-  if (!editor.value) return
+  if (!editor.value || status.value !== 'ready' || editorChanged.value || saving.value) return
   return run(async () => {
     const entry = editor.value!
     if (entry.id)
@@ -164,12 +196,14 @@ function requestAccountAction(
   account: Operator,
   action: 'set_enabled' | 'reset_password' | 'revoke_sessions',
 ) {
+  if (status.value !== 'ready' || saving.value) return
+  actionSnapshot.value = snapshot(account.id)
   actionError.value = ''
   pendingAction.value = { account, action }
 }
 function accountAction() {
   const pending = pendingAction.value
-  if (!pending) return
+  if (!pending || status.value !== 'ready' || actionChanged.value || saving.value) return
   const { account, action } = pending
   return run(async () => {
     let value: TemporaryLogin | undefined
@@ -192,11 +226,14 @@ function accountAction() {
   })
 }
 function editPermissions(account: Operator) {
+  if (status.value !== 'ready' || saving.value) return
+  permissionSnapshot.value = snapshot(account.id, true)
   permissions.value = { account, items: JSON.parse(JSON.stringify(account.permissions)) }
   permissionsInitial.value = JSON.stringify(permissions.value.items)
 }
 function savePermissions() {
-  if (!permissions.value) return
+  if (!permissions.value || status.value !== 'ready' || permissionChanged.value || saving.value)
+    return
   return run(async () => {
     await admin.send('resource-permissions', 'PUT', {
       actor_type: 'operator_account',
@@ -215,13 +252,15 @@ function resources(kind: string) {
   <PageView
     :title="heading.title"
     :description="heading.description"
-    :busy="busy"
+    :load-status="status"
     :load-error="error"
+    :reload-busy="busy"
     :reload="refresh"
   >
     <template #actions
       ><Button
         type="primary"
+        :disabled="status !== 'ready' || saving"
         @click="edit()"
         >{{ t('operators.create') }}</Button
       ></template
@@ -249,29 +288,31 @@ function resources(kind: string) {
         >
           <Button
             type="text"
+            :disabled="status !== 'ready' || saving"
             @click="edit(row)"
             >{{ t('operators.editScopes') }}</Button
           >
           <Button
             type="text"
+            :disabled="status !== 'ready' || saving"
             @click="editPermissions(row)"
             >{{ t('operators.permissions') }}</Button
           >
           <Button
             type="text"
-            :disabled="saving"
+            :disabled="saving || status !== 'ready'"
             @click="requestAccountAction(row, 'set_enabled')"
             >{{ row.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button
           >
           <Button
             type="text"
-            :disabled="saving"
+            :disabled="saving || status !== 'ready'"
             @click="requestAccountAction(row, 'reset_password')"
             >{{ t('developerDetails.resetPassword') }}</Button
           >
           <Button
             type="text"
-            :disabled="saving"
+            :disabled="saving || status !== 'ready'"
             @click="requestAccountAction(row, 'revoke_sessions')"
             >{{ t('operators.revoke') }}</Button
           >
@@ -309,10 +350,23 @@ function resources(kind: string) {
         :title="actionTitle"
         :submit="actionTitle"
         :busy="saving"
+        :submit-disabled="status !== 'ready' || actionChanged"
         :error="actionError"
         @close="pendingAction = undefined"
         @submit="accountAction"
       >
+        <p
+          v-if="status !== 'ready'"
+          role="status"
+        >
+          {{ t('pageView.writeUnavailable') }}
+        </p>
+        <p
+          v-else-if="actionChanged"
+          role="alert"
+        >
+          {{ t('pageView.recordChanged') }}
+        </p>
         <p>
           <strong>{{ pendingAction.account.email }}</strong>
         </p>
@@ -326,10 +380,23 @@ function resources(kind: string) {
         :title="editor.id ? t('operators.editScopes') : t('operators.create')"
         :submit="t('common.save')"
         :busy="saving"
+        :submit-disabled="status !== 'ready' || editorChanged"
         :error="actionError"
         @close="closeEditor"
         @submit="save"
       >
+        <p
+          v-if="status !== 'ready'"
+          role="status"
+        >
+          {{ t('pageView.writeUnavailable') }}
+        </p>
+        <p
+          v-else-if="editorChanged"
+          role="alert"
+        >
+          {{ t('pageView.recordChanged') }}
+        </p>
         <label
           >{{ t('common.signInEmail')
           }}<Input
@@ -356,11 +423,24 @@ function resources(kind: string) {
         :title="t('operators.permissions')"
         :submit="t('common.save')"
         :busy="saving"
+        :submit-disabled="status !== 'ready' || permissionChanged"
         :error="actionError"
         wide
         @close="closePermissions"
         @submit="savePermissions"
       >
+        <p
+          v-if="status !== 'ready'"
+          role="status"
+        >
+          {{ t('pageView.writeUnavailable') }}
+        </p>
+        <p
+          v-else-if="permissionChanged"
+          role="alert"
+        >
+          {{ t('pageView.recordChanged') }}
+        </p>
         <p>{{ permissions.account.email }}</p>
         <p>{{ t('operators.resourceHelp') }}</p>
         <div

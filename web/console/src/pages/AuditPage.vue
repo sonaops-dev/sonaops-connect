@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { vDialogFocus } from '../../../shared/src/dialogFocus'
 import { t } from '../../../shared/src/locale'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Button, Descriptions, DescriptionsItem, Drawer } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import { usePageData } from '../../../shared/src/pageData'
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { timestamp } from '../../../shared/src/api'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
@@ -13,14 +14,29 @@ const props = defineProps<{ heading: PageHeading }>()
 import { admin } from '../consoleAPI'
 import type { Audit } from '../consoleAPI'
 const selected = ref<Audit>()
-const { data: audits, busy, error, refresh } = usePageData(() => admin.list<Audit>('audit'), [])
+const {
+  data: audits,
+  busy,
+  error,
+  refresh,
+  status,
+} = usePageData(() => admin.list<Audit>('audit'), [])
+providePageVisibility(status, refresh)
+watch(
+  status,
+  (value) => {
+    if (value === 'unauthenticated' || value === 'forbidden') selected.value = undefined
+  },
+  { flush: 'sync' },
+)
 </script>
 
 <template>
   <PageView
     :title="props.heading.title"
     :description="props.heading.description"
-    :busy="busy"
+    :load-status="status"
+    :reload-busy="busy"
     :load-error="error"
     :reload="refresh"
   >

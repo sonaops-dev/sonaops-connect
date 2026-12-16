@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { vDialogFocus } from '../../../shared/src/dialogFocus'
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
@@ -37,8 +39,10 @@ const {
   data: upstreams,
   busy,
   error,
+  status,
   refresh,
 } = usePageData(() => admin.list<Upstream>('upstreams'), [])
+providePageVisibility(status, refresh)
 const runtime = usePageData(
   () =>
     access.can('gateway:read') ? admin.get<GatewayStatus>('gateway-status') : Promise.resolve(null),
@@ -57,14 +61,66 @@ const filtered = computed(() =>
   upstreams.value.filter((row) => matches([row.name, row.identifier, row.host])),
 )
 const selectedID = ref('')
-const selected = computed(() => upstreams.value.find((row) => row.id === selectedID.value))
+const selectedSnapshot = ref<Upstream>()
+const actualSelected = computed(() => upstreams.value.find((row) => row.id === selectedID.value))
+const selected = computed(
+  () =>
+    actualSelected.value ??
+    (selectedSnapshot.value?.id === selectedID.value ? selectedSnapshot.value : undefined),
+)
+const ready = computed(() => status.value === 'ready')
+const restricted = computed(() => !['ready', 'refreshing', 'stale'].includes(status.value))
+const operationBaseline = ref('')
+const targetChanged = computed(() => {
+  if (!operationBaseline.value) return false
+  const current = actualSelected.value
+  if (!current) return true
+  if (JSON.stringify(current) === operationBaseline.value) return false
+  const issuedId = credentialDialog.value?.expectedPendingId()
+  if (dialog.value === 'credentials' && issuedId && current.pending_credential_id === issuedId) {
+    const baseline = JSON.parse(operationBaseline.value) as Upstream
+    const { pending_credential_id: _oldPending, ...oldFields } = baseline
+    const { pending_credential_id: _newPending, ...newFields } = current
+    return JSON.stringify(oldFields) !== JSON.stringify(newFields)
+  }
+  return true
+})
+const targetMissing = computed(
+  () => !!selectedID.value && !!selectedSnapshot.value && !actualSelected.value,
+)
+const blocked = computed(() => !ready.value || targetChanged.value || targetMissing.value)
+function selectUpstream(row: Upstream) {
+  selectedSnapshot.value = row
+  selectedID.value = row.id
+  operationBaseline.value = ''
+}
+function allUpstreams() {
+  selectedID.value = ''
+  selectedSnapshot.value = undefined
+  operationBaseline.value = ''
+}
+function openDialog(
+  next: 'publish' | 'rollback' | 'credentials' | 'auth-profiles' | 'webhook-profiles',
+) {
+  if (!ready.value || !actualSelected.value) return
+  operationBaseline.value = JSON.stringify(actualSelected.value)
+  dialog.value = next
+}
+function toggleSelected(row: Upstream) {
+  if (!ready.value || !actualSelected.value) return
+  operationBaseline.value = JSON.stringify(actualSelected.value)
+  toggle(row.id, row.name, row.enabled)
+}
 const form = ref<{ id: string; draft: UpstreamInput }>()
 const networks = ref('')
 const initialForm = ref('')
 const formDirty = computed(
   () => !!form.value && JSON.stringify([form.value, networks.value]) !== initialForm.value,
 )
-const credentialDialog = ref<{ canLeave: () => boolean }>()
+const credentialDialog = ref<{
+  canLeave: () => boolean
+  expectedPendingId: () => string | undefined
+}>()
 type ProfileEditor = { canLeave: () => boolean; hasWork: () => boolean; isBusy: () => boolean }
 const authProfileDialog = ref<ProfileEditor>()
 const webhookProfileDialog = ref<ProfileEditor>()
@@ -79,7 +135,10 @@ function canLeave() {
 }
 defineExpose({ canLeave })
 function closeForm() {
-  if (canLeave()) form.value = undefined
+  if (canLeave()) {
+    form.value = undefined
+    operationBaseline.value = ''
+  }
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (
@@ -129,6 +188,8 @@ function endpoint(config: UpstreamConfig) {
 }
 
 function openForm(row?: Upstream) {
+  if (!ready.value || (row && !actualSelected.value)) return
+  operationBaseline.value = row ? JSON.stringify(row) : ''
   actionError.value = ''
   profiles.value = []
   if (row) void run(() => loadProfiles(row.id))
@@ -160,7 +221,7 @@ function openForm(row?: Upstream) {
 
 function save() {
   const entry = form.value
-  if (!entry) return
+  if (!entry || blocked.value) return
   const draft = { ...entry.draft, allow_cidrs: networks.value.split(/[\s,]+/).filter(Boolean) }
   const signing = draft.caller_identity.type === 'signed_jwt'
   const path = entry.id ? 'upstreams/' + entry.id : 'upstreams'
@@ -190,6 +251,7 @@ function save() {
       if (registered.credential) dialog.value = 'credentials'
     }
     form.value = undefined
+    operationBaseline.value = ''
     await refresh()
     Message.success(entry.id ? t('upstreams.draftSaved') : t('upstreams.upstreamRegistered'))
   })
@@ -199,6 +261,58 @@ function closeCredentials() {
   registrationKey.value = undefined
   registration.value = undefined
   dialog.value = undefined
+  operationBaseline.value = ''
+}
+async function refreshCredentials(change?: { action: 'activate' | 'discard'; id: string }) {
+  const baselineText = operationBaseline.value
+  const upstreamID = selectedID.value
+  const pendingBeforeRefresh = actualSelected.value?.pending_credential_id
+  await refresh()
+  const current = actualSelected.value
+  if (
+    !change ||
+    pendingBeforeRefresh !== change.id ||
+    status.value !== 'ready' ||
+    dialog.value !== 'credentials' ||
+    !current ||
+    selectedID.value !== upstreamID ||
+    operationBaseline.value !== baselineText ||
+    !baselineText
+  )
+    return
+  const baseline = JSON.parse(baselineText) as Upstream
+  const {
+    pending_credential_id: _oldPending,
+    active_credential_id: _oldActive,
+    has_active_credential: _oldHasActive,
+    ...oldFields
+  } = baseline
+  const {
+    pending_credential_id: _newPending,
+    active_credential_id: _newActive,
+    has_active_credential: _newHasActive,
+    ...newFields
+  } = current
+  if (JSON.stringify(oldFields) !== JSON.stringify(newFields) || current.pending_credential_id)
+    return
+  const expected =
+    change.action === 'activate'
+      ? current.active_credential_id === change.id && current.has_active_credential
+      : current.active_credential_id === baseline.active_credential_id &&
+        current.has_active_credential === baseline.has_active_credential
+  if (expected) operationBaseline.value = JSON.stringify(current)
+}
+function closeDialog() {
+  dialog.value = undefined
+  operationBaseline.value = ''
+}
+function finishStatus() {
+  operationBaseline.value = ''
+  statusSaved()
+}
+function closeStatus() {
+  pendingStatus.value = undefined
+  operationBaseline.value = ''
 }
 
 function retryRegistrationRefresh() {
@@ -211,6 +325,7 @@ function reload() {
 }
 
 function test(row: Upstream) {
+  if (!ready.value || !actualSelected.value) return
   dialog.value = 'probe'
   result.value = undefined
   return run(async () => {
@@ -229,7 +344,7 @@ const probeMessages = computed<Record<string, string>>(() => ({
 }))
 
 function releaseSaved() {
-  dialog.value = undefined
+  closeDialog()
   void reload()
 }
 </script>
@@ -238,19 +353,21 @@ function releaseSaved() {
   <PageView
     :title="props.heading.title"
     :description="props.heading.description"
-    :busy="busy"
+    :load-status="status"
+    :reload-busy="busy"
     :load-error="error"
     :reload="reload"
   >
     <template #actions>
       <Button
         v-if="selected"
-        @click="selectedID = ''"
+        @click="allUpstreams"
         >{{ t('upstreams.allUpstreams') }}</Button
       >
       <Button
         v-else-if="access.isAdmin()"
         type="primary"
+        :disabled="blocked"
         @click="openForm()"
         >{{ t('overview.registerUpstream') }}</Button
       >
@@ -304,6 +421,12 @@ function releaseSaved() {
     </section>
 
     <template v-if="selected">
+      <Alert
+        v-if="targetChanged || targetMissing"
+        type="warning"
+        role="status"
+        >{{ t('pageView.recordChanged') }}</Alert
+      >
       <section class="panel">
         <div class="panel-title">
           <div>
@@ -325,18 +448,21 @@ function releaseSaved() {
           <div class="action-row">
             <Button
               v-if="access.can('upstreams:write', 'upstream', selected.id)"
+              :disabled="blocked"
               @click="openForm(selected)"
               >{{ t('upstreams.editDraft') }}</Button
             >
             <Button
               v-if="access.can('upstreams:test', 'upstream', selected.id)"
+              :disabled="blocked"
               @click="test(selected)"
               >{{ t('upstreams.testConnection') }}</Button
             >
             <Button
               v-if="access.can('upstreams:publish', 'upstream', selected.id)"
               type="primary"
-              @click="dialog = 'publish'"
+              :disabled="blocked"
+              @click="openDialog('publish')"
               >{{ t('upstreams.previewRelease') }}</Button
             >
           </div>
@@ -360,12 +486,14 @@ function releaseSaved() {
         <div class="upstream-detail-actions action-row">
           <Button
             v-if="access.can('credentials:rotate', 'upstream', selected.id)"
-            @click="dialog = 'auth-profiles'"
+            :disabled="blocked"
+            @click="openDialog('auth-profiles')"
             >{{ t('backendAuth.profiles') }}</Button
           >
           <Button
             v-if="access.can('upstreams:read', 'upstream', selected.id)"
-            @click="dialog = 'webhook-profiles'"
+            :disabled="blocked"
+            @click="openDialog('webhook-profiles')"
             >{{ t('workspace.webhook.profiles') }}</Button
           >
           <Button
@@ -373,19 +501,21 @@ function releaseSaved() {
               selected.caller_identity.type === 'signed_jwt' &&
               access.can('credentials:rotate', 'upstream', selected.id)
             "
-            @click="dialog = 'credentials'"
+            :disabled="blocked"
+            @click="openDialog('credentials')"
             >{{ t('upstreamCredentials.signingCredentials') }}</Button
           >
           <Button
             v-if="access.can('upstreams:rollback', 'upstream', selected.id)"
-            :disabled="!selected.published"
-            @click="dialog = 'rollback'"
+            :disabled="!selected.published || blocked"
+            @click="openDialog('rollback')"
             >{{ t('upstreamRelease.rollBackUpstream') }}</Button
           >
           <Button
             v-if="access.can('upstreams:write', 'upstream', selected.id)"
             :status="selected.enabled ? 'danger' : 'normal'"
-            @click="toggle(selected.id, selected.name, selected.enabled)"
+            :disabled="blocked"
+            @click="toggleSelected(selected)"
           >
             {{ selected.enabled ? t('upstreams.disableUpstream') : t('upstreams.enableUpstream') }}
           </Button>
@@ -493,7 +623,8 @@ function releaseSaved() {
             <Button
               v-if="column === 3"
               type="text"
-              @click="selectedID = row.id"
+              :disabled="blocked"
+              @click="selectUpstream(row)"
               >{{ t('upstreams.manage') }}</Button
             >
           </template>
@@ -512,6 +643,7 @@ function releaseSaved() {
           <Button
             v-if="!search && !busy && !error && access.isAdmin()"
             type="primary"
+            :disabled="blocked"
             @click="openForm()"
             >{{ t('overview.registerUpstream') }}</Button
           >
@@ -527,6 +659,7 @@ function releaseSaved() {
     <template #dialogs>
       <Modal
         v-if="registrationUnknown"
+        :visible="!restricted"
         :title="t('upstreamRegistrationRecovery.title')"
         :busy="saving"
         @close="registrationUnknown = undefined"
@@ -561,7 +694,7 @@ function releaseSaved() {
       </Modal>
       <Drawer
         v-if="form"
-        :visible="true"
+        :visible="!restricted"
         :title="form.id ? t('upstreams.editUpstreamDraft') : t('overview.registerUpstream')"
         :width="'min(760px, 100vw)'"
         :footer="false"
@@ -577,12 +710,19 @@ function releaseSaved() {
           aria-modal="true"
           :aria-label="form.id ? t('upstreams.editUpstreamDraft') : t('overview.registerUpstream')"
         >
+          <PageRefreshNotice :disabled="saving" />
           <Form
             :model="{}"
             layout="vertical"
             class="dialog-form"
             @submit="save"
           >
+            <Alert
+              v-if="blocked"
+              type="warning"
+              role="status"
+              >{{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}</Alert
+            >
             <UpstreamForm
               v-model:networks="networks"
               :draft="form.draft"
@@ -604,6 +744,7 @@ function releaseSaved() {
               <Button
                 type="primary"
                 html-type="submit"
+                :disabled="blocked"
                 :loading="saving"
                 >{{ form.id ? t('apIs.saveDraft') : t('upstreams.register') }}</Button
               >
@@ -613,10 +754,11 @@ function releaseSaved() {
       </Drawer>
       <Modal
         v-if="dialog === 'probe'"
+        :visible="!restricted"
         :title="t('upstreams.connectionTest')"
         :busy="saving"
         :error="actionError"
-        @close="dialog = undefined"
+        @close="closeDialog"
       >
         <p class="muted">{{ t('upstreams.theGatewayTestsTheDraftAddressOrConfigured') }}</p>
         <p
@@ -638,38 +780,49 @@ function releaseSaved() {
         v-if="selected && (dialog === 'publish' || dialog === 'rollback')"
         :upstream="selected"
         :rollback="dialog === 'rollback'"
-        @close="dialog = undefined"
+        :blocked="blocked"
+        :restricted="restricted"
+        @close="closeDialog"
         @released="releaseSaved"
       />
       <AuthProfiles
         v-if="selected && dialog === 'auth-profiles'"
         ref="authProfileDialog"
         :upstream-id="selected.id"
-        @close="dialog = undefined"
+        :blocked="blocked"
+        :restricted="restricted"
+        @close="closeDialog"
       />
       <InboundWebhookProfiles
         v-if="selected && dialog === 'webhook-profiles'"
         ref="webhookProfileDialog"
         :upstream-id="selected.id"
+        :blocked="blocked"
+        :restricted="restricted"
         :can-write="access.can('upstreams:write', 'upstream', selected.id)"
         :can-rotate="access.can('credentials:rotate', 'upstream', selected.id)"
-        @close="dialog = undefined"
+        @close="closeDialog"
       />
       <UpstreamCredentials
         v-if="signingUpstream && dialog === 'credentials'"
         ref="credentialDialog"
         :upstream="signingUpstream"
+        :blocked="blocked"
+        :restricted="restricted"
         :initial-key="registrationKey"
         @close="closeCredentials"
         @hide-key="registrationKey = undefined"
-        @changed="refresh"
+        @changed="refreshCredentials"
       />
       <EnableDialog
         v-if="pendingStatus"
         entity="upstreams"
         :item="pendingStatus"
-        @close="pendingStatus = undefined"
-        @saved="statusSaved"
+        :blocked="blocked"
+        :visible="!restricted"
+        :changed="ready && targetChanged"
+        @close="closeStatus"
+        @saved="finishStatus"
       />
     </template>
   </PageView>

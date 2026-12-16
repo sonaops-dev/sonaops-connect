@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -33,6 +34,7 @@ import RouteForm from '../RouteForm.vue'
 import TaskTemplate from '../api/TaskTemplate.vue'
 import ImportCandidates from '../api/ImportCandidates.vue'
 import CandidateReview from '../api/CandidateReview.vue'
+import MockRecovery from '../api/MockRecovery.vue'
 import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
 import TestEvidence from '../api/TestEvidence.vue'
 import TestWorkbench from '../api/TestWorkbench.vue'
@@ -42,7 +44,7 @@ import { useEnable } from '../useEnable'
 
 defineProps<{ heading: PageHeading }>()
 const access = useConsoleAccess()
-const { data, busy, error, refresh } = usePageData(
+const { data, busy, error, status, refresh } = usePageData(
   async () => {
     const [apis, groups, upstreams] = await Promise.all([
       admin.list<APIRoute>('apis'),
@@ -79,18 +81,24 @@ const { data, busy, error, refresh } = usePageData(
   { apis: [], groups: [], upstreams: [] },
 )
 
+providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const route = ref<APIRoute>()
 const routeID = ref('')
 const importOpen = ref(false)
 const taskOpen = ref(false)
-const importForm = ref<{ hasChanges: () => boolean }>()
-const taskForm = ref<{ hasChanges: () => boolean }>()
+type DraftForm = {
+  hasChanges: () => boolean
+  dependencies: () => { group: string; upstream: string }
+}
+const importForm = ref<DraftForm>()
+const taskForm = ref<DraftForm>()
 const warnings = ref<string[]>([])
 const saveImportReview = ref<(route: APIRoute) => void>()
 const importedResponse = ref<{ schema: Schema; mapping: Projection }>()
 const importedRequest = ref<{ request: RequestSpec; bindings: APIRoute['bindings'] }>()
 const testing = ref<APIRoute>()
+const restricted = computed(() => !['ready', 'refreshing', 'stale'].includes(status.value))
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
 const { search, matches } = useSearch()
 const method = ref('')
@@ -118,6 +126,101 @@ const plan = ref<
   }
 >()
 const releaseNote = ref('')
+const planIds = ref<string[]>([])
+const dependencySnapshot = ref<Record<string, string>>({})
+const dependencies = computed(() => {
+  const keys = new Set<string>()
+  const add = (kind: string, id?: string) => {
+    if (id) keys.add(kind + ':' + id)
+  }
+  const addRoute = (item?: APIRoute) => {
+    if (!item) return
+    add('group', item.group_id)
+    add('upstream', item.upstream_id)
+  }
+  add('api', routeID.value)
+  addRoute(route.value)
+  add('api', testing.value?.id)
+  addRoute(testing.value)
+  for (const id of planIds.value) {
+    add('api', id)
+    addRoute(data.value.apis.find((item) => item.id === id))
+  }
+  add('api', pendingStatus.value?.id)
+  for (const form of [importForm.value, taskForm.value]) {
+    const item = form?.dependencies()
+    add('group', item?.group)
+    add('upstream', item?.upstream)
+  }
+  return [...keys].sort()
+})
+function signature(key: string) {
+  const separator = key.indexOf(':')
+  const kind = key.slice(0, separator)
+  const id = key.slice(separator + 1)
+  const rows =
+    kind === 'api' ? data.value.apis : kind === 'group' ? data.value.groups : data.value.upstreams
+  return JSON.stringify(rows.find((item) => item.id === id) ?? null)
+}
+function resetDependencies() {
+  dependencySnapshot.value = Object.fromEntries(
+    dependencies.value.map((key) => [key, signature(key)]),
+  )
+}
+watch(
+  () => dependencies.value.join('\n'),
+  () => {
+    const next: Record<string, string> = {}
+    for (const key of dependencies.value)
+      next[key] = dependencySnapshot.value[key] ?? signature(key)
+    dependencySnapshot.value = next
+  },
+  { immediate: true, flush: 'sync' },
+)
+const workspaceChanged = computed(
+  () =>
+    status.value === 'ready' &&
+    dependencies.value.some((key) => dependencySnapshot.value[key] !== signature(key)),
+)
+const blocked = computed(() => status.value !== 'ready' || workspaceChanged.value)
+function startWorkspace() {
+  if (status.value !== 'ready' || saving.value) return false
+  resetDependencies()
+  return true
+}
+const reviewPanel = ref<{
+  hasWork: () => boolean
+  isBusy: () => boolean
+  getMock: () => { url: string; token: string; method: string; expires_at: string } | undefined
+  clearMock: () => void
+}>()
+const recoveryMock = ref<{ url: string; token: string; method: string; expires_at: string }>()
+watch(
+  status,
+  (value) => {
+    if (value === 'unauthenticated' || value === 'forbidden')
+      recoveryMock.value = reviewPanel.value?.getMock()
+    else if (value === 'ready') recoveryMock.value = undefined
+  },
+  { flush: 'sync' },
+)
+function canClosePlan() {
+  if (saving.value || reviewPanel.value?.isBusy()) return false
+  return (
+    (!reviewPanel.value?.hasWork() && !releaseNote.value.trim()) ||
+    window.confirm(t('versions.discardReview'))
+  )
+}
+function closePlan() {
+  if (canClosePlan()) {
+    plan.value = undefined
+    planIds.value = []
+  }
+}
+function closeRecoveryMock() {
+  reviewPanel.value?.clearMock()
+  recoveryMock.value = undefined
+}
 function taskCreated() {
   taskOpen.value = false
   return refresh()
@@ -127,6 +230,8 @@ function importCreated() {
   return refresh()
 }
 function preview(ids: string[]) {
+  if (!startWorkspace()) return
+  planIds.value = [...ids]
   return run(async () => {
     reviewRevision.value = undefined
     plan.value = await admin.send('publish/plan', 'POST', { api_ids: ids })
@@ -134,13 +239,21 @@ function preview(ids: string[]) {
   })
 }
 function publish() {
-  if (!plan.value || plan.value.validation_error || !reviewRevision.value) return
+  if (
+    blocked.value ||
+    reviewPanel.value?.isBusy() ||
+    !plan.value ||
+    plan.value.validation_error ||
+    !reviewRevision.value
+  )
+    return
   return run(async () => {
     await admin.send('change-sets/' + plan.value!.id + '/publish', 'POST', {
       revision: reviewRevision.value,
       note: releaseNote.value,
     })
     plan.value = undefined
+    planIds.value = []
     selected.value = []
     await refresh()
   })
@@ -216,6 +329,7 @@ const canTestCurrent = computed(
 )
 function canLeave() {
   if (saving.value || workbenchBusy()) return false
+  if (plan.value && !canClosePlan()) return false
   if (importForm.value?.hasChanges()) return window.confirm(t('apiDraft.discardImport'))
   if (taskForm.value?.hasChanges()) return window.confirm(t('apiDraft.discardTask'))
   return confirmEditorLeave()
@@ -238,6 +352,9 @@ function closeTask() {
 function beforeUnload(event: BeforeUnloadEvent) {
   if (
     saving.value ||
+    reviewPanel.value?.isBusy() ||
+    reviewPanel.value?.hasWork() ||
+    (plan.value && !!releaseNote.value.trim()) ||
     workbenchBusy() ||
     workbenchHasWork() ||
     dirty.value ||
@@ -294,7 +411,9 @@ function editableRoute(row: APIRoute): APIRoute {
   return draft
 }
 
-function open(row?: APIRoute, id = row?.id ?? '') {
+function open(row?: APIRoute, id = row?.id ?? '', afterSave = false) {
+  if (afterSave) resetDependencies()
+  else if (!startWorkspace()) return
   activeSection.value = 'api-base'
   actionError.value = ''
   warnings.value = []
@@ -309,6 +428,7 @@ function open(row?: APIRoute, id = row?.id ?? '') {
 
 function copy(row: APIRoute) {
   const draft = open(row, '')
+  if (!draft) return
   delete draft.key
   delete draft.revision
   delete draft.generation
@@ -322,7 +442,9 @@ function review(
   saveReview: (route: APIRoute) => void,
   firstReview: boolean,
 ) {
+  if (blocked.value) return
   const imported = open(candidate, '')
+  if (!imported) return
   saveImportReview.value = saveReview
   warnings.value = notices
   if (firstReview && !imported.public_request.raw) {
@@ -340,7 +462,18 @@ function review(
 
 function save(stay = false) {
   const draft = route.value
-  if (!draft || workbenchBusy()) return
+  if (!draft || workbenchBusy() || blocked.value) return
+  const invalidBinding = document.querySelector<HTMLTextAreaElement>(
+    '#api-bindings textarea:invalid',
+  )
+  if (invalidBinding) {
+    actionError.value = t(
+      invalidBinding.value.trim() ? 'jsonValue.enterValidJson' : 'jsonValue.required',
+    )
+    activeSection.value = 'api-request'
+    void nextTick(() => invalidBinding.reportValidity())
+    return
+  }
   if (saveImportReview.value) {
     saveImportReview.value(draft)
     saveImportReview.value = undefined
@@ -359,10 +492,11 @@ function save(stay = false) {
     const section = activeSection.value
     const saved = await admin.send<APIRoute>(id ? 'apis/' + id : 'apis', id ? 'PUT' : 'POST', draft)
     if (stay || workbenchHasWork()) {
-      open(saved)
+      open(saved, saved.id ?? '', true)
       activeSection.value = stay ? 'api-test' : section
     } else route.value = undefined
     await refresh()
+    if (status.value === 'ready') resetDependencies()
   }, t('apIs.apiDraftSaved'))
 }
 </script>
@@ -373,6 +507,8 @@ function save(stay = false) {
     ref="taskForm"
     :groups="data.groups"
     :upstreams="data.upstreams"
+    :blocked="blocked"
+    :restricted="restricted"
     @close="closeTask"
     @created="taskCreated"
   />
@@ -380,6 +516,10 @@ function save(stay = false) {
     v-if="route"
     :title="routeID ? t('apIs.editApi') : t('apIs.newApi')"
     :description="t('apIs.configureAndSaveADraftApiContract')"
+    :load-status="status"
+    :load-error="error"
+    :reload-busy="busy"
+    :reload="refresh"
   >
     <template #actions
       ><Button
@@ -387,6 +527,18 @@ function save(stay = false) {
         @click="closeEditor"
         >{{ importOpen ? t('apIs.backToCandidates') : t('importCandidates.backToApis') }}</Button
       ></template
+    >
+    <Alert
+      v-if="blocked"
+      type="warning"
+      role="status"
+      >{{ t(workspaceChanged ? 'pageView.recordChanged' : 'pageView.writeUnavailable') }}
+      <Button
+        v-if="status !== 'ready'"
+        :disabled="busy"
+        @click="refresh"
+        >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+      ></Alert
     >
     <section
       v-if="warnings.length"
@@ -441,7 +593,7 @@ function save(stay = false) {
             <Button
               v-if="!routeID || (canTestCurrent && dirty)"
               :loading="saving"
-              :disabled="workbenchBusy()"
+              :disabled="workbenchBusy() || blocked"
               @click="save(true)"
               >{{ t(routeID ? 'workspace.saveAndTest' : 'apIs.saveDraft') }}</Button
             >
@@ -452,6 +604,7 @@ function save(stay = false) {
               <TestWorkbench
                 ref="embeddedWorkbench"
                 :route="{ ...route, id: routeID }"
+                :blocked="blocked"
                 embedded
               />
             </div>
@@ -475,7 +628,7 @@ function save(stay = false) {
           type="primary"
           html-type="submit"
           :loading="saving"
-          :disabled="workbenchBusy()"
+          :disabled="workbenchBusy() || blocked"
           >{{ t(saveImportReview ? 'importCandidates.saveReview' : 'apIs.saveDraft') }}</Button
         >
       </div>
@@ -488,6 +641,11 @@ function save(stay = false) {
     ref="importForm"
     :groups="data.groups"
     :upstreams="data.upstreams"
+    :blocked="blocked"
+    :load-status="status"
+    :load-error="error"
+    :reload-busy="busy"
+    :reload="refresh"
     @review="review"
     @created="importCreated"
     @close="closeImport"
@@ -497,6 +655,11 @@ function save(stay = false) {
     v-else-if="testing"
     ref="standaloneWorkbench"
     :route="testing"
+    :blocked="blocked"
+    :load-status="status"
+    :load-error="error"
+    :reload-busy="busy"
+    :reload="refresh"
     @close="closeTest"
   />
 
@@ -504,29 +667,34 @@ function save(stay = false) {
     v-else-if="!route"
     :title="heading.title"
     :description="heading.description"
-    :busy="busy"
+    :load-status="status"
     :load-error="error"
+    :reload-busy="busy"
     :reload="refresh"
   >
     <template #actions>
       <Button
         v-if="access.can('apis:write')"
-        @click="taskOpen = true"
+        :disabled="status !== 'ready'"
+        @click="startWorkspace() && (taskOpen = true)"
         >{{ t('task.template') }}</Button
       >
       <Button
         v-if="selected.length && access.can('releases:publish')"
+        :disabled="status !== 'ready'"
         @click="preview(selected)"
         >{{ t('workspace.publishSelected') }} ({{ selected.length }})</Button
       >
       <Button
         v-if="access.isAdmin()"
-        @click="importOpen = true"
+        :disabled="status !== 'ready'"
+        @click="startWorkspace() && (importOpen = true)"
         >{{ t('apIs.importApi') }}</Button
       >
       <Button
         v-if="access.isAdmin()"
         type="primary"
+        :disabled="status !== 'ready'"
         @click="open()"
         ><template #icon><IconPlus /></template>{{ t('apIs.newApi') }}</Button
       >
@@ -637,6 +805,7 @@ function save(stay = false) {
               <Button
                 v-if="access.can('apis:write', 'api', row.id)"
                 type="text"
+                :disabled="status !== 'ready'"
                 @click="open(row)"
                 >{{ t('apIs.edit') }}</Button
               >
@@ -646,7 +815,8 @@ function save(stay = false) {
                   access.can('apis:test', 'api', row.id)
                 "
                 type="text"
-                @click="testing = row"
+                :disabled="status !== 'ready'"
+                @click="startWorkspace() && (testing = row)"
                 >{{ t('apIs.testApi') }}</Button
               >
               <Dropdown
@@ -656,6 +826,7 @@ function save(stay = false) {
               >
                 <Button
                   type="text"
+                  :disabled="status !== 'ready'"
                   :aria-label="t('apIs.moreActionsFor', { name: row.name })"
                   >{{ t('apIs.more') }}</Button
                 >
@@ -665,7 +836,8 @@ function save(stay = false) {
                   ><Doption
                     ><Button
                       type="text"
-                      @click="toggle(row.id, row.name, !!row.enabled)"
+                      :disabled="status !== 'ready'"
+                      @click="startWorkspace() && toggle(row.id, row.name, !!row.enabled)"
                       >{{
                         row.enabled ? t('enableDialog.disable') : t('enableDialog.enable')
                       }}</Button
@@ -704,6 +876,7 @@ function save(stay = false) {
             <Button
               v-else
               type="primary"
+              :disabled="status !== 'ready'"
               @click="open()"
               >{{ t('apIs.newApi') }}</Button
             >
@@ -712,15 +885,27 @@ function save(stay = false) {
       </div>
     </section>
     <template #dialogs>
+      <MockRecovery
+        v-if="recoveryMock"
+        :mock="recoveryMock"
+        @close="closeRecoveryMock"
+      />
       <Modal
         v-if="plan"
         :title="t('workspace.publish')"
         :submit="plan.validation_error || !reviewRevision ? undefined : t('workspace.publish')"
-        :busy="saving"
+        :busy="saving || !!reviewPanel?.isBusy()"
+        :submit-disabled="blocked"
         :error="plan.validation_error || actionError"
-        @close="plan = undefined"
+        @close="closePlan"
         @submit="publish"
       >
+        <p
+          v-if="blocked"
+          role="status"
+        >
+          {{ t(workspaceChanged ? 'pageView.recordChanged' : 'pageView.writeUnavailable') }}
+        </p>
         <p>{{ t('workspace.selectedOnly') }}</p>
         <template
           v-for="candidate in plan.candidates"
@@ -747,8 +932,10 @@ function save(stay = false) {
         }}</pre>
         <CandidateReview
           :key="plan.id"
+          ref="reviewPanel"
           v-model="reviewRevision"
           :plan="plan"
+          :blocked="blocked"
         />
         <EffectiveGovernanceView
           :policies="plan.effective_governance"
@@ -760,6 +947,8 @@ function save(stay = false) {
         v-if="pendingStatus"
         entity="apis"
         :item="pendingStatus"
+        :blocked="blocked"
+        :changed="workspaceChanged"
         @close="pendingStatus = undefined"
         @saved="statusSaved"
       />

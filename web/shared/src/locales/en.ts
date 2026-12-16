@@ -197,6 +197,7 @@ export default {
   'review.breaking': 'Breaking',
   'review.issueMock': 'Issue mock credential',
   'review.mockCredential': 'Mock credential',
+  'review.mockLeave': 'Leave this mock credential? Save it first if you still need it.',
   'review.mockUse':
     'Send this token as Authorization: Bearer to the mock URL. The credential expires at {expires}.',
 
@@ -296,6 +297,8 @@ export default {
   'draftGuard.group': 'Discard unsaved API group changes?',
   'draftGuard.release': 'Discard this release selection, note and review work?',
   'versions.changeSelection': 'Change API selection',
+  'versions.snapshotChanged':
+    'The active release changed. Close this review and create a new preview before publishing.',
   'versions.discardReview':
     'Discard the review samples, results and any displayed mock credential?',
   'versions.selectionLocked': 'Changing the selection requires a new preview.',
@@ -323,6 +326,10 @@ export default {
   'apIs.testApi': 'Test API',
 
   'apiBundles.bundle': 'Bundle',
+  'apiBundles.mappingChanged':
+    'A selected upstream is no longer available. Review the mappings before previewing.',
+  'apiBundles.snapshotChanged':
+    'The target release, import plan, or upstream mapping changed. Close this review and preview again.',
   'apiBundles.bundleFile': 'Bundle file',
   'apiBundles.bundleName': 'Bundle name',
   'apiBundles.changeSetPublished': 'Change set published',
@@ -727,6 +734,8 @@ export default {
   'groups.stableGroupKey': 'Stable group key',
 
   'help.1GetAnApplicationToken': '1. Get an application token',
+  'help.waitForCurrentEndpoint':
+    'Refresh to get the current token endpoint before using this command.',
   'help.2CallAnAuthorizedApi': '2. Call an authorized API',
   'help.3TroubleshootRequests': '3. Troubleshoot requests',
   'help.appKeyPrompt':
@@ -777,6 +786,7 @@ export default {
     'Use request or response objects and provide a public method and /api/ path if known.',
 
   'jsonValue.enterValidJson': 'Enter valid JSON.',
+  'jsonValue.required': 'Enter a JSON value, such as null or "".',
   'jsonValue.jsonValue': 'JSON value',
 
   'managementClients.access': 'Access',
@@ -861,6 +871,16 @@ export default {
   'overview.useAShortLivedTokenToCallThe': 'Use a short-lived token to call the gateway.',
 
   'pageView.refresh': 'Refresh',
+  'pageView.retryPage': 'Refresh page data',
+  'pageView.retryPageHelp': 'Refresh the page data to continue. Your current inputs will be kept.',
+  'pageView.refreshing': 'Refreshing. Changes are unavailable until the latest data is loaded.',
+  'pageView.stale':
+    'Refresh failed. The displayed data is from the last successful load and may be out of date. Refresh before making changes.',
+  'pageView.forbidden': 'You no longer have permission to view this data.',
+  'pageView.writeUnavailable':
+    'Data is updating or may be out of date. Refresh successfully before making changes.',
+  'pageView.recordChanged':
+    'This record changed or no longer exists. Close and reopen it to review the latest data.',
   'pageView.sessionExpired': 'Session expired',
   'pageView.signIn': 'Sign in',
 
@@ -1029,6 +1049,9 @@ export default {
   'schemaEditor.schemaPropertyName': 'Schema property name',
 
   'settings.administratorAccount': 'Administrator account',
+  'settings.refreshConflict':
+    'Settings changed on the server. Your edits are preserved; use the latest settings before making new changes.',
+  'settings.useLatest': 'Use latest settings',
   'settings.apiAndUpstreamDefaults': 'API and upstream defaults',
   'settings.applicationTokenLifetimeSeconds': 'Application token lifetime (seconds)',
   'settings.auditLogRetentionDays': 'Audit log retention (days)',
@@ -1080,6 +1103,16 @@ export default {
   'sourceEditor.requestContext': 'Request context',
   'sourceEditor.selectAContextValue': 'Select a context value',
   'sourceEditor.source': 'Source',
+  'sourceChange.title': 'Change binding source?',
+  'sourceChange.confirm': 'Change source',
+  'sourceChange.removeTitle': 'Remove this part?',
+  'sourceChange.removeConfirm': 'Remove part',
+  'sourceChange.removeLoss': 'This removes the part and its current inputs. Continue?',
+  'sourceChange.bindingTitle': 'Remove this binding?',
+  'sourceChange.bindingConfirm': 'Remove binding',
+  'sourceChange.bindingLoss': 'This removes the binding and its current inputs. Continue?',
+  'sourceChange.loss':
+    'Changing the source removes its current value, expression, parts and conversion. Continue?',
   'sourceEditor.sourceConversion': 'Source conversion',
   'sourceEditor.upstreamIdentity': 'Upstream identity',
 
@@ -1532,6 +1565,8 @@ export default {
     'Application {name} created. Generate a credential to request an access token.',
   'portalCreate.noScope':
     'No APIs are selected for this application yet. Add API access before making a request.',
+  'portalCreate.missing':
+    'This application is no longer in the current list. Refresh or contact your administrator.',
   'portalCreate.credentials': 'Generate application credentials',
   'portalCreate.editScope': 'Edit API scope',
 }

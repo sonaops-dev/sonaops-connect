@@ -14,6 +14,7 @@ import {
 } from '@arco-design/web-vue'
 import AccountSecurity from '../../../shared/src/AccountSecurity.vue'
 import { useAction, usePageData } from '../../../shared/src/pageData'
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{
@@ -24,17 +25,32 @@ const props = defineProps<{
 import { admin } from '../consoleAPI'
 import type { GatewayStatus, SettingsData } from '../consoleAPI'
 
-const { data, busy, error, refresh } = usePageData(() => admin.get<SettingsData>('settings'), null)
+const { data, busy, error, status, refresh } = usePageData(
+  () => admin.get<SettingsData>('settings'),
+  null,
+)
+providePageVisibility(status, refresh)
 const gateway = usePageData(() => admin.get<GatewayStatus>('gateway-status'), null)
 const setting = ref<SettingsData | null>(null)
+const { busy: saving, error: actionError, run } = useAction()
+const conflict = ref(false)
 watch(
   data,
-  (value) => {
-    setting.value = value ? { ...value } : null
+  (value, previous) => {
+    if (!value) return
+    const hadEdits =
+      !!previous &&
+      !!setting.value &&
+      (Object.keys(previous) as (keyof SettingsData)[]).some(
+        (key) => !Object.is(setting.value?.[key], previous[key]),
+      )
+    if (!hadEdits || saving.value) {
+      setting.value = { ...value }
+      conflict.value = false
+    } else if (JSON.stringify(value) !== JSON.stringify(previous)) conflict.value = true
   },
   { immediate: true, flush: 'sync' },
 )
-const { busy: saving, error: actionError, run } = useAction()
 const accountSecurity = ref<{ canLeave: () => boolean }>()
 const dirty = computed(() => {
   if (!setting.value || !data.value) return false
@@ -50,7 +66,7 @@ function canLeave() {
   )
 }
 function beforeAccountSubmit() {
-  if (saving.value) return false
+  if (saving.value || status.value !== 'ready' || conflict.value) return false
   if (!dirty.value) return true
   if (!window.confirm(t('settings.discardBeforeAccountChange'))) return false
   setting.value = data.value ? { ...data.value } : null
@@ -183,7 +199,7 @@ function setNumericSetting(key: SettingField['key'], value: string) {
 }
 
 function saveSettings() {
-  if (!setting.value) return
+  if (!setting.value || status.value !== 'ready' || conflict.value || saving.value) return
   const changes = { ...setting.value }
   return run(async () => {
     data.value = await admin.send<SettingsData>('settings', 'PATCH', changes)
@@ -192,8 +208,13 @@ function saveSettings() {
 }
 
 function reload() {
-  if (!canLeave()) return
+  if (saving.value || !(accountSecurity.value?.canLeave() ?? true)) return
   return Promise.all([refresh(), gateway.refresh()])
+}
+function useLatestSettings() {
+  if (!data.value || (dirty.value && !window.confirm(t('settings.discardUnsavedChanges')))) return
+  setting.value = { ...data.value }
+  conflict.value = false
 }
 </script>
 
@@ -201,10 +222,11 @@ function reload() {
   <PageView
     :title="props.heading.title"
     :description="props.heading.description"
-    :busy="busy"
+    :load-status="status"
     :load-error="error"
     :error="actionError"
     :reload="reload"
+    :reload-busy="busy || saving"
   >
     <div class="settings-shell">
       <aside
@@ -249,6 +271,13 @@ function reload() {
       </aside>
       <div class="settings-content">
         <template v-if="setting">
+          <Alert
+            v-if="conflict"
+            type="warning"
+          >
+            {{ t('settings.refreshConflict') }}
+            <Button @click="useLatestSettings">{{ t('settings.useLatest') }}</Button>
+          </Alert>
           <Form
             :model="setting"
             :disabled="saving"
@@ -339,6 +368,7 @@ function reload() {
                 type="primary"
                 html-type="submit"
                 :loading="saving"
+                :disabled="status !== 'ready' || conflict"
                 >{{ t('settings.saveSettings') }}</Button
               >
             </div>
@@ -388,7 +418,7 @@ function reload() {
           <AccountSecurity
             ref="accountSecurity"
             :email="accountEmail"
-            :disabled="saving"
+            :disabled="saving || status !== 'ready' || conflict"
             :before-submit="beforeAccountSubmit"
             can-edit-email
           />

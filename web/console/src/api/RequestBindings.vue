@@ -1,12 +1,34 @@
 <script setup lang="ts">
 import { Button, Input } from '@arco-design/web-vue'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { t } from '../../../shared/src/locale'
 import type { APIRoute } from '../../../shared/src/api'
 import SourceEditor from './SourceEditor.vue'
+import Modal from '../../../shared/src/Modal.vue'
+import { hasInvalidSourceInput, hasSourceContent } from './sourceDraft'
 import { matchBindings, missingUpstreamTargets, requestPaths } from './editor'
 
 const props = defineProps<{ route: APIRoute }>()
+const bindingKeys = new WeakMap<object, number>()
+let nextBindingKey = 0
+const pendingRemoval = ref<number>()
+function bindingKey(binding: object) {
+  if (!bindingKeys.has(binding)) bindingKeys.set(binding, ++nextBindingKey)
+  return bindingKeys.get(binding)!
+}
+function removeBinding(index: number, event: MouseEvent) {
+  const binding = props.route.bindings[index]
+  if (!binding) return
+  const fieldset = (event.target as HTMLElement).closest('fieldset')
+  if (binding.target.trim() || hasSourceContent(binding.source) || hasInvalidSourceInput(fieldset))
+    pendingRemoval.value = index
+  else props.route.bindings.splice(index, 1)
+}
+function confirmRemoval() {
+  if (pendingRemoval.value === undefined) return
+  props.route.bindings.splice(pendingRemoval.value, 1)
+  pendingRemoval.value = undefined
+}
 const publicPaths = computed(() => requestPaths(props.route.public_request))
 const upstreamPaths = computed(() => requestPaths(props.route.upstream_request))
 const missingBindings = computed(() =>
@@ -61,7 +83,7 @@ const missingBindings = computed(() =>
     </datalist>
     <fieldset
       v-for="(binding, index) in route.bindings"
-      :key="index"
+      :key="bindingKey(binding)"
       class="editor-section"
     >
       <legend>{{ t('routeForm.binding') }} {{ index + 1 }}</legend>
@@ -85,7 +107,7 @@ const missingBindings = computed(() =>
       <Button
         type="text"
         status="danger"
-        @click="route.bindings.splice(index, 1)"
+        @click="removeBinding(index, $event)"
         >{{ t('routeForm.removeBinding') }}</Button
       >
     </fieldset>
@@ -94,6 +116,19 @@ const missingBindings = computed(() =>
       @click="route.bindings.push({ target: '', source: { kind: 'public' } })"
       >{{ t('routeForm.addBinding') }}</Button
     >
+    <Modal
+      v-if="pendingRemoval !== undefined"
+      :title="t('sourceChange.bindingTitle')"
+      :submit="t('sourceChange.bindingConfirm')"
+      :busy="false"
+      @close="pendingRemoval = undefined"
+      @submit="confirmRemoval"
+    >
+      <p>{{ t('sourceChange.bindingLoss') }}</p>
+      <code v-if="route.bindings[pendingRemoval]?.target">{{
+        route.bindings[pendingRemoval].target
+      }}</code>
+    </Modal>
   </section>
 </template>
 

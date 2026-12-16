@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { vDialogFocus } from '../../../shared/src/dialogFocus'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Button, Input, Textarea, Drawer, Alert, Tag } from '@arco-design/web-vue'
@@ -11,12 +13,23 @@ import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 defineProps<{ heading: PageHeading }>()
 const access = useConsoleAccess()
-const { data, busy, error, refresh } = usePageData(() => admin.list<SharedSchema>('schemas'), [])
+const { data, busy, error, status, refresh } = usePageData(
+  () => admin.list<SharedSchema>('schemas'),
+  [],
+)
+providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const draft = ref<SharedSchema>(),
   versions = ref<SharedSchemaRevision[]>([]),
   impact = ref<{ api_ids: string[]; schema_keys: string[] }>()
 const initialDraft = ref('')
+const originalRow = ref('')
+const ready = computed(() => status.value === 'ready')
+const recordChanged = computed(() => {
+  if (!draft.value?.id) return false
+  const current = data.value.find((item) => item.id === draft.value!.id)
+  return !current || JSON.stringify(current) !== originalRow.value
+})
 const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== initialDraft.value)
 function canLeave() {
   return !saving.value && (!dirty.value || window.confirm(t('draftGuard.schema')))
@@ -26,7 +39,7 @@ function closeEditor() {
   if (canLeave()) draft.value = undefined
 }
 function beforeUnload(event: BeforeUnloadEvent) {
-  if (dirty.value) {
+  if (dirty.value || saving.value) {
     event.preventDefault()
     event.returnValue = ''
   }
@@ -34,6 +47,8 @@ function beforeUnload(event: BeforeUnloadEvent) {
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onUnmounted(() => window.removeEventListener('beforeunload', beforeUnload))
 function edit(row?: SharedSchema) {
+  if (!ready.value) return
+  originalRow.value = row ? JSON.stringify(row) : ''
   draft.value = row
     ? JSON.parse(JSON.stringify(row))
     : {
@@ -57,7 +72,7 @@ function edit(row?: SharedSchema) {
 }
 function save() {
   const value = draft.value
-  if (!value) return
+  if (!value || !ready.value || recordChanged.value) return
   return run(async () => {
     const body = {
       name: value.name,
@@ -71,6 +86,7 @@ function save() {
   })
 }
 function publish(row: SharedSchema) {
+  if (!ready.value) return
   return run(async () => {
     await admin.send('schemas/' + row.id + '/publish', 'POST', { generation: row.generation })
     await refresh()
@@ -81,13 +97,15 @@ function publish(row: SharedSchema) {
   <PageView
     :title="heading.title"
     :description="heading.description"
-    :busy="busy"
+    :load-status="status"
+    :reload-busy="busy"
     :load-error="error"
     :reload="refresh"
     ><template #actions
       ><Button
         v-if="access.can('schemas:write')"
         type="primary"
+        :disabled="!ready"
         @click="edit()"
         >{{ t('schemas.create') }}</Button
       ></template
@@ -109,9 +127,12 @@ function publish(row: SharedSchema) {
             v-if="column === 2"
             class="action-row"
           >
-            <Button @click="edit(row)">{{ t('schemas.inspect') }}</Button
+            <Button
+              :disabled="!ready"
+              @click="edit(row)"
+              >{{ t('schemas.inspect') }}</Button
             ><Button
-              :disabled="saving"
+              :disabled="saving || !ready"
               v-if="access.can('schemas:publish', 'schema', row.id)"
               @click="publish(row)"
               >{{ t('schemas.publish') }}</Button
@@ -123,7 +144,8 @@ function publish(row: SharedSchema) {
     <template #dialogs
       ><Drawer
         v-if="draft"
-        :visible="true"
+        :visible="['ready', 'refreshing', 'stale'].includes(status)"
+        :unmount-on-close="false"
         :width="'min(900px,100vw)'"
         :footer="false"
         :closable="false"
@@ -138,7 +160,15 @@ function publish(row: SharedSchema) {
           aria-modal="true"
           :aria-label="t('schemas.schema')"
         >
+          <PageRefreshNotice :disabled="saving" />
           <Alert>{{ t('schemas.pinHelp') }}</Alert>
+          <Alert
+            v-if="!ready || recordChanged"
+            type="warning"
+            role="status"
+          >
+            {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
+          </Alert>
           <fieldset :disabled="!!draft.id && !access.can('schemas:write', 'schema', draft.id)">
             <div class="form-grid">
               <label
@@ -165,6 +195,7 @@ function publish(row: SharedSchema) {
             <Button
               v-if="!draft.id || access.can('schemas:write', 'schema', draft.id)"
               :loading="saving"
+              :disabled="!ready || recordChanged"
               type="primary"
               @click="save"
               >{{ t('apIs.saveDraft') }}</Button

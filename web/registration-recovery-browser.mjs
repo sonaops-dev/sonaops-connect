@@ -57,7 +57,7 @@ export async function checkRegistrationRecovery(browser, origin) {
         await form.getByLabel('Destination HTTPS URL').fill('https://example.test/new')
         const submit = form.getByRole('button', { name: 'Add destination', exact: true })
         await submit.click()
-        await form.getByRole('alert').waitFor()
+        await form.getByRole('alert').filter({ hasText: 'Conflict' }).waitFor()
         assert.equal(
           await page.getByRole('dialog', { name: 'Check the webhook destination' }).count(),
           0,
@@ -105,7 +105,7 @@ export async function checkRegistrationRecovery(browser, origin) {
         await form.getByLabel('Service address').fill('https://example.test')
         const submit = form.getByRole('button', { name: 'Register', exact: true })
         await submit.click()
-        await form.getByRole('alert').waitFor()
+        await form.getByRole('alert').filter({ hasText: 'Conflict' }).waitFor()
         assert.equal(
           await page.getByRole('dialog', { name: 'Check the upstream registration' }).count(),
           0,

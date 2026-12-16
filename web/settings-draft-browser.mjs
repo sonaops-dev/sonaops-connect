@@ -72,8 +72,10 @@ export async function checkSettingsDraft(browser, origin) {
       ),
       false,
     )
-    page.once('dialog', (dialog) => dialog.dismiss())
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await page.waitForFunction(
+      () => !document.querySelector('button[aria-label="Refresh"]')?.disabled,
+    )
     assert.equal(await name.inputValue(), 'Unsaved')
     page.once('dialog', (dialog) => dialog.dismiss())
     await page.getByRole('link', { name: 'Overview', exact: true }).click()
@@ -88,7 +90,10 @@ export async function checkSettingsDraft(browser, origin) {
     await page.waitForFunction(
       () => document.querySelector('input[aria-label="Platform name"]')?.disabled,
     )
-    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    assert.equal(
+      await page.getByRole('button', { name: 'Refresh', exact: true }).isDisabled(),
+      true,
+    )
     assert.equal(await name.inputValue(), 'Unsaved')
     await page.getByRole('link', { name: 'Overview', exact: true }).click()
     assert.equal(new URL(page.url()).hash, '#settings')

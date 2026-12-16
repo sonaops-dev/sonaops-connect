@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import {
   Alert,
   Button,
@@ -14,6 +14,7 @@ import {
   Textarea,
 } from '@arco-design/web-vue'
 import CandidateReview from '../api/CandidateReview.vue'
+import MockRecovery from '../api/MockRecovery.vue'
 import type { ReviewablePlan } from '../../../shared/src/api'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -21,6 +22,7 @@ import Modal from '../../../shared/src/Modal.vue'
 import PageView from '../../../shared/src/PageView.vue'
 import { timestamp } from '../../../shared/src/api'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { admin, type Upstream, type Version } from '../consoleAPI'
 
 defineProps<{ heading: PageHeading }>()
@@ -51,7 +53,7 @@ interface ImportPlan extends ReviewablePlan {
   published_version_id?: number
 }
 
-const { data, busy, error, refresh } = usePageData(
+const { data, busy, error, refresh, status } = usePageData(
   async () => {
     const [changeSets, releases, upstreams] = await Promise.all([
       admin.list<ImportPlan>('change-sets'),
@@ -62,6 +64,7 @@ const { data, busy, error, refresh } = usePageData(
   },
   { changeSets: [], releases: [], upstreams: [] },
 )
+providePageVisibility(status, refresh)
 const { busy: working, error: actionError, run } = useAction()
 const bundleDocument = ref<unknown>()
 const sourceUpstreams = ref<string[]>([])
@@ -78,7 +81,62 @@ const importDirty = computed(
 const publishedUpstreams = computed(() =>
   data.value.upstreams.filter((entry) => entry.enabled && entry.published),
 )
+const mappingChanged = computed(() =>
+  Object.values(upstreamBindings.value).some(
+    (target) => target && !publishedUpstreams.value.some((entry) => entry.identifier === target),
+  ),
+)
 const focused = ref<ImportPlan>()
+const reviewUpstreams = ref('')
+function upstreamSnapshot(plan: ImportPlan, upstreams = data.value.upstreams) {
+  const keys = [
+    ...new Set(
+      plan.changes.map((change) => change.target_upstream).filter((key): key is string => !!key),
+    ),
+  ].sort()
+  const targets = keys.map((key) => {
+    const entry = upstreams.find((upstream) => upstream.identifier === key)
+    return {
+      key,
+      upstream: entry
+        ? {
+            id: entry.id,
+            enabled: entry.enabled,
+            published: entry.published,
+            config: entry.published_config,
+          }
+        : null,
+    }
+  })
+  return JSON.stringify(targets, (_key, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value,
+  )
+}
+const reviewChanged = computed(() => {
+  const plan = focused.value
+  if (!plan || plan.status !== 'planned') return false
+  const latest = data.value.changeSets.find((entry) => entry.id === plan.id)
+  return (
+    (activeVersion.value ?? 0) !== plan.base_version_id ||
+    !latest ||
+    latest.revision !== plan.revision ||
+    latest.status !== plan.status ||
+    reviewUpstreams.value !== upstreamSnapshot(plan)
+  )
+})
+const blocked = computed(() => status.value !== 'ready' || reviewChanged.value)
+const showDialogs = computed(
+  () =>
+    status.value !== 'unauthenticated' &&
+    status.value !== 'forbidden' &&
+    status.value !== 'initial-loading' &&
+    status.value !== 'initial-error',
+)
+const exportChanged = computed(
+  () => !!versionID.value && !data.value.releases.some((entry) => entry.id === versionID.value),
+)
 const reviewRevision = ref<string>()
 const importPublished = ref(false)
 const exportDialog = ref(false)
@@ -87,6 +145,20 @@ const selectedKeys = ref<string[]>([])
 const bundleName = ref('')
 const note = ref('')
 const review = useTemplateRef('review')
+const recoveryMock = ref<{ url: string; token: string; method: string; expires_at: string }>()
+function closeRecoveryMock() {
+  review.value?.clearMock()
+  recoveryMock.value = undefined
+}
+watch(
+  status,
+  (value) => {
+    if (value === 'unauthenticated' || value === 'forbidden')
+      recoveryMock.value = review.value?.getMock()
+    else if (value === 'ready') recoveryMock.value = undefined
+  },
+  { flush: 'sync' },
+)
 const initialExportVersion = ref(0)
 const versionSelectKey = ref(0)
 const reviewDirty = computed(
@@ -141,6 +213,7 @@ interface ReleasedAPI {
 const releasedAPIs = ref<ReleasedAPI[]>([])
 let releaseRequest = 0
 async function loadReleasedAPIs() {
+  if (status.value !== 'ready') return
   selectedKeys.value = []
   releasedAPIs.value = []
   const request = ++releaseRequest
@@ -197,8 +270,9 @@ function loadFile(file?: File) {
   })
 }
 function inspect() {
-  if (!bundleDocument.value) return
+  if (status.value !== 'ready' || mappingChanged.value || !bundleDocument.value) return
   importPublished.value = false
+  const snapshot = JSON.parse(JSON.stringify(data.value.upstreams)) as Upstream[]
   return run(async () => {
     const upstream_bindings = Object.fromEntries(
       Object.entries(upstreamBindings.value).filter(([, target]) => target),
@@ -209,19 +283,22 @@ function inspect() {
       bundle: bundleDocument.value,
       upstream_bindings,
     })
+    reviewUpstreams.value = upstreamSnapshot(focused.value, snapshot)
     savedImport.value = importSignature.value
     await refresh()
   })
 }
 function openPlan(plan: ImportPlan) {
+  if (status.value !== 'ready') return
   actionError.value = ''
   note.value = ''
   reviewRevision.value = undefined
   focused.value = plan
+  reviewUpstreams.value = upstreamSnapshot(plan)
 }
 function publish() {
   const plan = focused.value
-  if (!plan || plan.status !== 'planned' || !reviewRevision.value) return
+  if (blocked.value || !plan || plan.status !== 'planned' || !reviewRevision.value) return
   return run(async () => {
     await admin.send('change-sets/' + plan.id + '/publish', 'POST', {
       revision: reviewRevision.value,
@@ -233,6 +310,7 @@ function publish() {
   }, t('apiBundles.changeSetPublished'))
 }
 function openExport() {
+  if (status.value !== 'ready') return
   actionError.value = ''
   versionID.value = activeVersion.value ?? 0
   initialExportVersion.value = versionID.value
@@ -242,6 +320,7 @@ function openExport() {
   void loadReleasedAPIs()
 }
 function changeExportVersion(value: unknown) {
+  if (status.value !== 'ready') return
   if (typeof value !== 'number' || value === versionID.value) return
   if (!discardChanges(selectedKeys.value.length > 0)) {
     versionSelectKey.value++
@@ -251,6 +330,7 @@ function changeExportVersion(value: unknown) {
   void loadReleasedAPIs()
 }
 function download() {
+  if (status.value !== 'ready' || exportChanged.value) return
   return run(async () => {
     if (!selectedKeys.value.length) throw new Error(t('apiBundles.selectAtLeastOneApi'))
     const bundle = await admin.send('bundles/export', 'POST', {
@@ -275,14 +355,15 @@ function download() {
   <PageView
     :title="heading.title"
     :description="heading.description"
-    :busy="busy"
+    :load-status="status"
+    :reload-busy="busy"
     :load-error="error"
     :reload="refresh"
   >
     <template #actions
       ><Button
         type="primary"
-        :disabled="!data.releases.length"
+        :disabled="status !== 'ready' || !data.releases.length"
         @click="openExport"
         >{{ t('apiBundles.exportApis') }}</Button
       ></template
@@ -309,7 +390,7 @@ function download() {
             @change="loadFile(($event.target as HTMLInputElement).files?.[0])"
         /></label>
         <Button
-          :disabled="!bundleDocument"
+          :disabled="status !== 'ready' || mappingChanged || !bundleDocument"
           :loading="working"
           @click="inspect"
           >{{ t('importCandidates.previewImport') }}</Button
@@ -332,7 +413,7 @@ function download() {
             ><code>{{ source }}</code></span
           ><Select
             v-model="upstreamBindings[source]"
-            :disabled="working"
+            :disabled="working || status !== 'ready'"
             :aria-label="t('apiBundles.targetFor', { name: source })"
             allow-clear
             :placeholder="t('apiBundles.matchByIdentifier')"
@@ -345,6 +426,11 @@ function download() {
           />
         </div>
       </fieldset>
+      <Alert
+        v-if="mappingChanged && status === 'ready'"
+        type="warning"
+        >{{ t('apiBundles.mappingChanged') }}</Alert
+      >
       <Alert
         v-if="actionError && !focused && !exportDialog"
         type="error"
@@ -377,6 +463,7 @@ function download() {
             <Button
               v-else
               type="text"
+              :disabled="status !== 'ready'"
               @click="openPlan(row)"
               >{{ t('apiBundles.review') }}</Button
             >
@@ -390,10 +477,17 @@ function download() {
       />
     </section>
     <template #dialogs>
+      <MockRecovery
+        v-if="recoveryMock"
+        :mock="recoveryMock"
+        @close="closeRecoveryMock"
+      />
       <Modal
         v-if="focused"
+        :visible="showDialogs"
         :title="t('apiBundles.reviewBundle', { name: focused.name })"
         :busy="working || !!review?.isBusy()"
+        :submit-disabled="blocked"
         :error="actionError"
         :submit="
           focused.status === 'planned' && reviewRevision
@@ -404,6 +498,22 @@ function download() {
         @close="closeReview"
         @submit="publish"
       >
+        <Alert
+          v-if="status !== 'ready'"
+          type="warning"
+          >{{ t(status === 'refreshing' ? 'pageView.refreshing' : 'pageView.stale') }}
+          <Button
+            v-if="status === 'stale'"
+            :disabled="working"
+            @click="refresh"
+            >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+          ></Alert
+        >
+        <Alert
+          v-else-if="reviewChanged"
+          type="warning"
+          >{{ t('apiBundles.snapshotChanged') }}</Alert
+        >
         <p>
           {{ t('apiBundles.targetBaseRelease', { id: focused.base_version_id }) }} ·
           {{ focused.status }}
@@ -463,6 +573,7 @@ function download() {
           :key="focused.id"
           v-model="reviewRevision"
           :plan="focused"
+          :blocked="blocked"
         />
         <label v-if="focused.status === 'planned'"
           >{{ t('apiBundles.releaseNote')
@@ -476,14 +587,32 @@ function download() {
       </Modal>
       <Modal
         v-if="exportDialog"
+        :visible="showDialogs"
         :title="t('apiBundles.exportPublishedApis')"
         :submit="t('apiBundles.downloadBundle')"
         :busy="working"
+        :submit-disabled="status !== 'ready' || exportChanged"
         :error="actionError"
         wide
         @close="closeExport"
         @submit="download"
       >
+        <Alert
+          v-if="status !== 'ready'"
+          type="warning"
+          >{{ t(status === 'refreshing' ? 'pageView.refreshing' : 'pageView.stale') }}
+          <Button
+            v-if="status === 'stale'"
+            :disabled="working"
+            @click="refresh"
+            >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+          ></Alert
+        >
+        <Alert
+          v-else-if="exportChanged"
+          type="warning"
+          >{{ t('apiBundles.snapshotChanged') }}</Alert
+        >
         <div style="display: grid; gap: 6px; font-size: 13px">
           <span>{{ t('apiBundles.sourceRelease') }}</span
           ><Select

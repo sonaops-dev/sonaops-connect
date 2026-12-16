@@ -18,6 +18,7 @@ import {
   Tree,
 } from '@arco-design/web-vue'
 import { usePageData } from '../../../shared/src/pageData'
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 import type { PublicAPI, Schema } from '../../../shared/src/api'
@@ -32,7 +33,9 @@ const {
   busy,
   error,
   refresh,
+  status,
 } = usePageData(() => portal.list<PublicAPI>('catalog'), [])
+providePageVisibility(status, refresh)
 const search = ref('')
 const versionState = {
   active: 'apiVersion.active',
@@ -209,7 +212,8 @@ const errorColumns = computed(() => [
   <PageView
     :title="props.heading.title"
     :description="props.heading.description"
-    :busy="busy"
+    :load-status="status"
+    :reload-busy="busy"
     :load-error="error"
     :reload="refresh"
   >
@@ -222,7 +226,6 @@ const errorColumns = computed(() => [
       >
     </template>
     <Card
-      v-if="!error"
       :bordered="false"
       class="catalog-workspace"
     >

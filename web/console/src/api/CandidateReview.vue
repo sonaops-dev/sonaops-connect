@@ -6,7 +6,7 @@ import { t } from '../../../shared/src/locale'
 import { timestamp, type ReviewablePlan } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
-const props = defineProps<{ plan: ReviewablePlan }>()
+const props = defineProps<{ plan: ReviewablePlan; blocked?: boolean }>()
 const revision = defineModel<string>()
 const samples = ref<Record<string, string>>({})
 const results = ref<Record<string, { passed: boolean; actual?: unknown; validation?: string }>>({})
@@ -28,7 +28,13 @@ function hasWork() {
 function isBusy() {
   return busy.value
 }
-defineExpose({ hasWork, isBusy })
+function getMock() {
+  return mock.value
+}
+function clearMock() {
+  mock.value = undefined
+}
+defineExpose({ hasWork, isBusy, getMock, clearMock })
 watch([revision, () => props.plan.id], () => {
   mock.value = undefined
 })
@@ -38,6 +44,7 @@ function sampleChanged(api: string) {
   delete approvedSamples.value[api]
 }
 function test(api: string) {
+  if (props.blocked) return
   revision.value = undefined
   delete approvedSamples.value[api]
   return run(async () => {
@@ -59,6 +66,7 @@ function test(api: string) {
   })
 }
 function issueMock(api: string) {
+  if (props.blocked) return
   const reviewed = revision.value
   const sample = approvedSamples.value[api]
   if (!reviewed || !sample) return
@@ -73,6 +81,7 @@ function issueMock(api: string) {
   })
 }
 function review() {
+  if (props.blocked) return
   return run(async () => {
     const response = await admin.send<{ revision: string }>(
       'change-sets/' + props.plan.id + '/review',
@@ -129,7 +138,7 @@ function review() {
       /></label>
       <Button
         :loading="busy"
-        :disabled="!samples[candidate.api_id]?.trim()"
+        :disabled="blocked || !samples[candidate.api_id]?.trim()"
         @click="test(candidate.api_id)"
         >{{ t('review.test') }}</Button
       >
@@ -157,6 +166,7 @@ function review() {
           candidate.definition.public_response.format !== 'raw'
         "
         :loading="busy"
+        :disabled="blocked"
         @click="issueMock(candidate.api_id)"
         >{{ t('review.issueMock') }}</Button
       >
@@ -186,7 +196,9 @@ function review() {
     </fieldset>
     <Button
       :loading="busy"
-      :disabled="!!revision || plan.candidates.some((api) => !results[api.api_id]?.passed)"
+      :disabled="
+        blocked || !!revision || plan.candidates.some((api) => !results[api.api_id]?.passed)
+      "
       @click="review"
       >{{ t('review.confirm') }}</Button
     >

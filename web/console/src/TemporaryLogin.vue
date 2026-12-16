@@ -23,6 +23,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 <template>
   <Modal
+    allow-when-restricted
     :title="title || t('temporaryLogin.temporaryDeveloperCredentials')"
     :busy="false"
     @close="confirmClose = true"
@@ -50,6 +51,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
   </Modal>
   <Modal
     v-if="confirmClose"
+    allow-when-restricted
     :title="t('temporarySafety.title')"
     :submit="t('temporarySafety.confirm')"
     :busy="false"

@@ -4,11 +4,21 @@ import Modal from '../../shared/src/Modal.vue'
 import { useAction } from '../../shared/src/pageData'
 import { admin } from './consoleAPI'
 
-const props = defineProps<{ entity: string; item: { id: string; name: string; enabled: boolean } }>()
+const props = withDefaults(
+  defineProps<{
+    entity: string
+    item: { id: string; name: string; enabled: boolean }
+    blocked?: boolean
+    changed?: boolean
+    visible?: boolean
+  }>(),
+  { visible: true },
+)
 const emit = defineEmits<{ close: []; saved: [] }>()
 const { busy, error, run } = useAction()
 
 function save() {
+  if (props.blocked) return
   return run(async () => {
     await admin.send(props.entity + '/' + props.item.id, 'PATCH', { enabled: !props.item.enabled })
     emit('saved')
@@ -18,13 +28,23 @@ function save() {
 
 <template>
   <Modal
-    :title="t(item.enabled ? 'enableDialog.disableItem' : 'enableDialog.enableItem', { name: item.name })"
+    :visible="visible !== false"
+    :title="
+      t(item.enabled ? 'enableDialog.disableItem' : 'enableDialog.enableItem', { name: item.name })
+    "
     :submit="item.enabled ? t('enableDialog.disable') : t('enableDialog.enable')"
     :busy="busy"
+    :submit-disabled="blocked"
     :error="error"
     @close="emit('close')"
     @submit="save"
   >
+    <p
+      v-if="blocked"
+      role="status"
+    >
+      {{ t(changed ? 'pageView.recordChanged' : 'pageView.writeUnavailable') }}
+    </p>
     <p>
       {{ t('enableDialog.confirmStatusChange', { name: item.name }) }}
     </p>

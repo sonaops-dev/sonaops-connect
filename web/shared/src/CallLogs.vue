@@ -15,8 +15,9 @@ import {
 import { computed, onMounted, ref } from 'vue'
 import DataTable from './DataTable.vue'
 import EmptyState from './EmptyState.vue'
-import { message, request, timestamp, uiMessage } from './api'
+import { APIError, message, request, timestamp, uiMessage } from './api'
 import type { CallLog } from './api'
+import type { LoadStatus } from './pageData'
 
 const props = defineProps<{ endpoint: string }>()
 const filter = ref({ application_id: '', api_id: '', status: '' })
@@ -26,11 +27,13 @@ const loading = ref(false)
 const error = ref('')
 const rows = ref<CallLog[]>([])
 const hasLoaded = ref(false)
+const loadStatus = ref<LoadStatus>('initial-loading')
 const selected = ref<CallLog>()
 async function reload() {
   if (loading.value) return
   loading.value = true
   error.value = ''
+  loadStatus.value = hasLoaded.value ? 'refreshing' : 'initial-loading'
   const params = new URLSearchParams({ limit: '100' })
   for (const [key, value] of Object.entries(filter.value))
     if (value.trim()) params.set(key, value.trim())
@@ -43,8 +46,17 @@ async function reload() {
     rows.value = await request<CallLog[]>(props.endpoint + '?' + params)
     appliedFilter.value = submitted
     hasLoaded.value = true
+    loadStatus.value = 'ready'
   } catch (err) {
-    error.value = message(err)
+    if (err instanceof APIError && (err.status === 401 || err.status === 403)) {
+      loadStatus.value = err.status === 401 ? 'unauthenticated' : 'forbidden'
+      hasLoaded.value = false
+      selected.value = undefined
+      error.value = err.status === 401 ? 'common.sessionExpired' : message(err)
+    } else {
+      loadStatus.value = hasLoaded.value ? 'stale' : 'initial-error'
+      error.value = message(err)
+    }
   } finally {
     loading.value = false
   }
@@ -120,8 +132,14 @@ onMounted(reload)
       v-if="error"
       type="error"
       role="alert"
+      ><span v-if="loadStatus === 'forbidden'">{{ t('pageView.forbidden') }} </span
       >{{ uiMessage(error) }}
-      <span v-if="hasLoaded">{{ t('callLogs.previousResults') }}</span>
+      <span v-if="loadStatus === 'stale'">{{ t('callLogs.previousResults') }}</span>
+      <a
+        v-if="loadStatus === 'unauthenticated'"
+        href="/auth/login"
+        >{{ t('pageView.signIn') }}</a
+      >
       <Button
         type="text"
         @click="reload"
@@ -135,7 +153,7 @@ onMounted(reload)
     >
       <Spin /> {{ t('callLogs.loadingLogs') }}
     </div>
-    <template v-else-if="hasLoaded">
+    <template v-if="hasLoaded">
       <div
         class="results-note"
         role="status"

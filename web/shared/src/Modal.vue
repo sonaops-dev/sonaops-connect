@@ -3,20 +3,33 @@ import { vDialogFocus } from './dialogFocus'
 import { uiMessage } from './api'
 import { t } from './locale'
 import { Button, Form, Modal as ArcoModal } from '@arco-design/web-vue'
-defineProps<{
-  title: string
-  busy: boolean
-  error?: string
-  submit?: string
-  wide?: boolean
-  novalidate?: boolean
-}>()
+import { computed, inject, ref } from 'vue'
+import { pageVisibilityKey } from './pageVisibility'
+import PageRefreshNotice from './PageRefreshNotice.vue'
+const props = withDefaults(
+  defineProps<{
+    title: string
+    busy: boolean
+    error?: string
+    submit?: string
+    submitDisabled?: boolean
+    visible?: boolean
+    allowWhenRestricted?: boolean
+    wide?: boolean
+    novalidate?: boolean
+  }>(),
+  { visible: true },
+)
+const pageVisible = inject(pageVisibilityKey, ref(true))
+const modalVisible = computed(
+  () => props.visible && (pageVisible.value || props.allowWhenRestricted),
+)
 const emit = defineEmits<{ close: []; submit: [] }>()
 </script>
 
 <template>
   <ArcoModal
-    :visible="true"
+    :visible="modalVisible"
     :title="title"
     :width="wide ? 'min(760px, 94vw)' : 'min(520px, 94vw)'"
     :mask-closable="false"
@@ -39,6 +52,7 @@ const emit = defineEmits<{ close: []; submit: [] }>()
         :novalidate="novalidate"
         @submit="emit('submit')"
       >
+        <PageRefreshNotice :disabled="busy" />
         <slot />
         <p
           v-if="error"
@@ -58,6 +72,7 @@ const emit = defineEmits<{ close: []; submit: [] }>()
             type="primary"
             html-type="submit"
             :loading="busy"
+            :disabled="submitDisabled"
             >{{ submit }}</Button
           >
         </div>

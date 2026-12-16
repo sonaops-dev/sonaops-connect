@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { usePageData } from '../../../shared/src/pageData'
+import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import PageView from '../../../shared/src/PageView.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import { Alert, Button } from '@arco-design/web-vue'
@@ -11,21 +12,22 @@ const emit = defineEmits<{ navigate: [name: string]; selectApi: [id: string] }>(
 import DebugPanel from '../DebugPanel.vue'
 import type { Application, PublicAPI } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
-const loaded = ref(false)
 const hadPanel = ref(false)
-const { data, busy, error, refresh } = usePageData(
+const { data, busy, error, status, refresh } = usePageData(
   async () => {
     const [catalog, applications] = await Promise.all([
       portal.list<PublicAPI>('catalog'),
       portal.list<Application>('applications'),
     ])
     const supported = catalog.filter((api) => !api.websocket_policy)
-    loaded.value = true
-    if (supported.length) hadPanel.value = true
     return { catalog: supported, applications }
   },
   { catalog: [], applications: [] },
 )
+providePageVisibility(status, refresh)
+watch(data, (value) => {
+  if (value.catalog.length) hadPanel.value = true
+})
 const panel = useTemplateRef('panel')
 function canLeave() {
   return panel.value?.canLeave() ?? true
@@ -51,15 +53,16 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
   <PageView
     :title="props.heading.title"
     :description="props.heading.description"
-    :busy="busy && !loaded"
-    :load-error="loaded ? undefined : error"
-    :error="loaded ? error : undefined"
+    :load-status="status"
+    :load-error="error"
     :reload="refresh"
     :reload-busy="busy"
   >
     <Alert
       v-if="
-        loaded && !error && props.selected && !data.catalog.some((api) => api.id === props.selected)
+        status === 'ready' &&
+        props.selected &&
+        !data.catalog.some((api) => api.id === props.selected)
       "
       type="warning"
       class="selection-notice"
@@ -76,11 +79,12 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
       ref="panel"
       :catalog="data.catalog"
       :applications="data.applications"
+      :data-ready="status === 'ready'"
       :selected="props.selected"
       @select-api="emit('selectApi', $event)"
     />
     <section
-      v-else-if="!busy && !error"
+      v-else-if="status === 'ready'"
       class="panel"
     >
       <EmptyState

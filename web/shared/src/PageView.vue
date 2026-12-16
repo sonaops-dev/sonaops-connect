@@ -3,15 +3,35 @@ import { uiMessage } from './api'
 import { t } from './locale'
 import { Alert, Button, Spin } from '@arco-design/web-vue'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
-defineProps<{
-  title: string
-  description: string
-  busy?: boolean
-  loadError?: string
-  error?: string
-  reload?: () => void
-  reloadBusy?: boolean
-}>()
+import { computed, ref, watch } from 'vue'
+import type { LoadStatus } from './pageData'
+const props = withDefaults(
+  defineProps<{
+    title: string
+    description: string
+    loadError?: string
+    error?: string
+    reload?: () => void
+    reloadBusy?: boolean
+    loadStatus?: LoadStatus
+  }>(),
+  { loadStatus: 'ready' },
+)
+const hadSnapshot = ref(false)
+watch(
+  () => props.loadStatus,
+  (status) => {
+    if (status === 'ready' || status === 'refreshing' || status === 'stale')
+      hadSnapshot.value = true
+  },
+  { immediate: true, flush: 'sync' },
+)
+const mayShow = computed(
+  () =>
+    props.loadStatus === 'ready' ||
+    props.loadStatus === 'refreshing' ||
+    props.loadStatus === 'stale',
+)
 </script>
 
 <template>
@@ -27,24 +47,26 @@ defineProps<{
       <Button
         v-if="reload"
         :aria-label="t('pageView.refresh')"
-        :loading="reloadBusy ?? busy"
-        :disabled="reloadBusy ?? busy"
+        :loading="reloadBusy"
+        :disabled="reloadBusy"
         @click="reload"
         ><IconRefresh
       /></Button>
       <slot
-        v-if="!loadError"
+        v-if="mayShow && hadSnapshot"
         name="actions"
       />
     </div>
   </div>
   <Alert
-    v-if="loadError || error"
+    v-if="loadError || error || loadStatus === 'forbidden'"
     type="error"
     class="page-alert"
     role="alert"
   >
-    {{ uiMessage(loadError || error || '') }}
+    <span v-if="loadStatus === 'stale'">{{ t('pageView.stale') }} </span>
+    <span v-if="loadStatus === 'forbidden'">{{ t('pageView.forbidden') }} </span>
+    <span>{{ uiMessage(loadError || error || '') }}</span>
     <a
       v-if="loadError === 'common.sessionExpired' || error === 'common.sessionExpired'"
       href="/auth/login"
@@ -52,12 +74,24 @@ defineProps<{
     >
   </Alert>
   <div
-    v-if="busy"
+    v-if="loadStatus === 'refreshing'"
+    class="loading"
+    role="status"
+  >
+    <Spin /> <span>{{ t('pageView.refreshing') }}</span>
+  </div>
+  <div
+    v-if="loadStatus === 'initial-loading'"
     class="loading"
     role="status"
   >
     <Spin /> <span>{{ t('common.loading') }}</span>
   </div>
-  <slot v-else-if="!loadError" />
+  <div
+    v-if="hadSnapshot"
+    v-show="mayShow"
+  >
+    <slot />
+  </div>
   <slot name="dialogs" />
 </template>

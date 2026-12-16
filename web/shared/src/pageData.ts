@@ -6,21 +6,45 @@ export interface PageHeading {
   title: string
   description: string
 }
+export type LoadStatus =
+  | 'initial-loading'
+  | 'ready'
+  | 'refreshing'
+  | 'stale'
+  | 'initial-error'
+  | 'unauthenticated'
+  | 'forbidden'
 
 export function usePageData<T>(load: () => Promise<T>, initial: T) {
   const data = shallowRef(initial)
   const busy = ref(true)
   const error = ref('')
+  const status = ref<LoadStatus>('initial-loading')
+  let hasSnapshot = false
   let nextRequest = 0
   async function refresh() {
     const requestID = ++nextRequest
     busy.value = true
     error.value = ''
+    status.value = hasSnapshot ? 'refreshing' : 'initial-loading'
     try {
       const latest = await load()
-      if (requestID === nextRequest) data.value = latest
+      if (requestID === nextRequest) {
+        data.value = latest
+        hasSnapshot = true
+        status.value = 'ready'
+      }
     } catch (err) {
       if (requestID === nextRequest) {
+        status.value =
+          err instanceof APIError && err.status === 401
+            ? 'unauthenticated'
+            : err instanceof APIError && err.status === 403
+              ? 'forbidden'
+              : hasSnapshot
+                ? 'stale'
+                : 'initial-error'
+        if (status.value === 'unauthenticated' || status.value === 'forbidden') hasSnapshot = false
         error.value =
           err instanceof APIError && err.status === 401 ? 'common.sessionExpired' : message(err)
       }
@@ -32,7 +56,7 @@ export function usePageData<T>(load: () => Promise<T>, initial: T) {
   onScopeDispose(() => {
     nextRequest++
   })
-  return { data, busy, error, refresh }
+  return { data, busy, error, status, refresh }
 }
 
 export function useAction() {
@@ -58,6 +82,7 @@ export function manageAPI(prefix: '/manage/admin' | '/manage/portal') {
   return {
     get: <T>(path: string) => request<T>(prefix + '/' + path),
     list: async <T>(path: string) => (await request<T[]>(prefix + '/' + path)) ?? [],
-    send: <T>(path: string, method: string, data?: unknown) => request<T>(prefix + '/' + path, method, data),
+    send: <T>(path: string, method: string, data?: unknown) =>
+      request<T>(prefix + '/' + path, method, data),
   }
 }

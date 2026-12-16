@@ -33,6 +33,7 @@ export async function checkSigningSecret(browser, origin) {
         release = resolve
         markStarted()
       })
+      upstream.pending_credential_id = 'new-key'
       return route.fulfill({ json: { id: 'new-key', secret: 'sensitive-example' } })
     }
     if (path === '/manage/admin/upstreams') return route.fulfill({ json: [upstream] })
@@ -62,9 +63,8 @@ export async function checkSigningSecret(browser, origin) {
     let warning = page.getByRole('dialog', { name: 'Leave the new secret?', exact: true })
     await warning.getByRole('button', { name: 'Cancel', exact: true }).click()
     await page.getByText('sensitive-example', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Hide saved secret', exact: true }).click()
     await page.getByRole('button', { name: 'Activate key', exact: true }).click()
-    warning = page.getByRole('dialog', { name: 'Leave the new secret?', exact: true })
-    await warning.getByRole('button', { name: 'Continue', exact: true }).click()
     await page
       .getByRole('dialog', { name: 'Activate signing key', exact: true })
       .getByText('new-key', { exact: true })

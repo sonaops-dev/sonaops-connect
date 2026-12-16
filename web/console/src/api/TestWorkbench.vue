@@ -14,7 +14,15 @@ import OpaqueInput from '../../../shared/src/OpaqueInput.vue'
 import { opaqueDraft, opaqueSample } from '../../../shared/src/opaque'
 
 const access = useConsoleAccess()
-const props = defineProps<{ route: APIRoute; embedded?: boolean }>()
+const props = defineProps<{
+  route: APIRoute
+  embedded?: boolean
+  blocked?: boolean
+  loadStatus?: import('../../../shared/src/pageData').LoadStatus
+  loadError?: string
+  reloadBusy?: boolean
+  reload?: () => void
+}>()
 const emit = defineEmits<{ close: [] }>()
 const mode = ref<'simulate' | 'live'>(
   access.can('apis:simulate', 'api', props.route.id) ? 'simulate' : 'live',
@@ -118,7 +126,7 @@ function parse(raw: string, label: string) {
 }
 
 function test() {
-  if (busy.value) return
+  if (busy.value || props.blocked) return
   if (mode.value === 'live' && !liveConfirmation.value) return
   testedRevision.value = props.route.revision
   testedStream.value = streaming.value
@@ -251,6 +259,10 @@ function test() {
   <PageView
     :title="t('testWorkbench.testRoute', { name: route.name })"
     :description="route.method + ' ' + route.path"
+    :load-status="loadStatus"
+    :load-error="loadError"
+    :reload-busy="reloadBusy"
+    :reload="reload"
   >
     <template
       v-if="!embedded"
@@ -258,6 +270,12 @@ function test() {
       ><Button @click="emit('close')">{{ t('importCandidates.backToApis') }}</Button></template
     >
     <section class="panel padded">
+      <p
+        v-if="blocked"
+        role="status"
+      >
+        {{ t('pageView.writeUnavailable') }}
+      </p>
       <component
         :is="embedded ? 'div' : 'form'"
         class="dialog-form"
@@ -395,7 +413,7 @@ function test() {
             :html-type="embedded ? 'button' : 'submit'"
             :loading="busy"
             @click="embedded && test()"
-            :disabled="mode === 'live' && !liveConfirmation"
+            :disabled="blocked || (mode === 'live' && !liveConfirmation)"
             >{{
               mode === 'live'
                 ? t('testWorkbench.sendLiveRequest')
