@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -23,15 +22,10 @@ func bindIdempotency(r *http.Request, item *route, input contract.RequestValues,
 		return nil
 	}
 	keys := r.Header.Values("Idempotency-Key")
-	if len(keys) != 1 || len(keys[0]) < 8 || len(keys[0]) > 128 {
+	if len(keys) != 1 || !contract.ValidIdempotencyKey(keys[0]) {
 		return errors.New("one Idempotency-Key of 8 to 128 characters required")
 	}
 	key := keys[0]
-	for _, c := range key {
-		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || strings.ContainsRune("-_.", c)) {
-			return errors.New("invalid Idempotency-Key")
-		}
-	}
 	headers := map[string][]string{}
 	for name := range item.spec.PublicRequest.Headers {
 		headers[http.CanonicalHeaderKey(name)] = input.Headers.Values(name)
@@ -63,8 +57,11 @@ func outcomeUnknown(item *route) contract.Result {
 	if task := item.spec.Task; task != nil && task.Role == "cancel" {
 		message = "Task cancellation result is unknown; query the same task status before repeating cancellation"
 	} else if task != nil && task.Role == "submit" {
-		message = "Task submission result is unknown; query the task using the original idempotency key before retrying"
-	} else if policy := item.spec.CallPolicy; policy != nil && policy.Idempotency != nil {
+		message = "Task submission result is unknown; verify whether the task was created before retrying"
+		if policy := item.spec.CallPolicy; policy != nil && policy.Idempotency != nil && policy.Idempotency.ResultPath != "" {
+			message = "Task submission result is unknown; query the task using the original idempotency key before retrying"
+		}
+	} else if policy := item.spec.CallPolicy; policy != nil && policy.Idempotency != nil && policy.Idempotency.ResultPath != "" {
 		message = "Upstream write result is unknown; query with the same idempotency key before retrying"
 	}
 	return result(504, "OUTCOME_UNKNOWN", message)

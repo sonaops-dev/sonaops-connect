@@ -16,15 +16,16 @@ import {
   Tag,
   Textarea,
 } from '@arco-design/web-vue'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { readEvents } from '../../shared/src/sse'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import { message } from '../../shared/src/api'
-import type { PublicAPI } from '../../shared/src/api'
+import type { Application, PublicAPI } from '../../shared/src/api'
 import OpaqueInput from '../../shared/src/OpaqueInput.vue'
 import { opaqueDraft, opaqueBody, boundedDownload, downloadName } from '../../shared/src/opaque'
+import { sameTaskVersion, taskApplication, taskPeers } from './taskOperations'
 
-const props = defineProps<{ catalog: PublicAPI[]; selected: string }>()
+const props = defineProps<{ catalog: PublicAPI[]; applications: Application[]; selected: string }>()
 const apiID = ref(props.selected)
 const route = computed(() => props.catalog.find((row) => row.id === apiID.value))
 const parameters = ref<Record<string, string>>({})
@@ -40,19 +41,31 @@ function clearDownload() {
 }
 const token = ref('')
 const idempotencyKey = ref('')
-const taskID = ref('')
-const taskState = ref('')
-const taskFamily = ref('')
-async function chooseTaskOperation(peer: PublicAPI) {
-  const id = taskID.value
-  const key = idempotencyKey.value
-  apiID.value = peer.id || ''
-  await nextTick()
-  parameters.value = peer.task?.role === 'lookup' ? { key } : { id }
+const application = computed(() => taskApplication(token.value, props.applications))
+const task = ref<{ id?: string; state?: string; key?: string; unknown?: boolean }>()
+const taskAuthorized = computed(
+  () => !!route.value?.id && !!application.value?.api_ids.includes(route.value.id),
+)
+const relatedTasks = computed(() => {
+  if (!taskAuthorized.value || !task.value) return []
+  return taskPeers(props.catalog, route.value, application.value?.api_ids).filter((peer) => {
+    if (peer.task?.role === 'submit') return false
+    if (peer.task?.role === 'lookup') return !!task.value?.key
+    return !!task.value?.id
+  })
+})
+function chooseTaskOperation(peer: PublicAPI) {
+  if (!peer.id || !relatedTasks.value.includes(peer)) return
+  const context = task.value
+  apiID.value = peer.id
+  task.value = context
+  parameters.value =
+    peer.task?.role === 'lookup' ? { key: context?.key || '' } : { id: context?.id || '' }
 }
 
 const busy = ref(false)
 let controller: AbortController | undefined
+let contextGeneration = 0
 const events = ref<{ event: string; data: string; id: string; ms: number }[]>([])
 const firstEvent = ref<number>()
 const stopped = ref(false)
@@ -61,8 +74,7 @@ function stop() {
   controller?.abort()
 }
 onBeforeUnmount(() => {
-  stop()
-  clearDownload()
+  resetRequestResult()
 })
 const error = ref('')
 const result = ref<{
@@ -85,18 +97,77 @@ const unsupportedHeaders = computed(() =>
 const placeholders = computed(() =>
   Array.from(route.value?.path.matchAll(/\{([-_A-Za-z0-9]+)\}/g) ?? [], (entry) => entry[1]),
 )
-watch(apiID, () => {
+function resetRequestResult() {
+  contextGeneration++
   stop()
   events.value = []
-  parameters.value = {}
-  query.value = ''
-  headerValues.value = {}
-  sendHeaders.value = {}
-  body.value = ''
-  rawInput.value = opaqueDraft(route.value?.public_request.raw)
+  firstEvent.value = undefined
   clearDownload()
   result.value = undefined
   error.value = ''
+  task.value = undefined
+}
+watch(
+  apiID,
+  () => {
+    resetRequestResult()
+    parameters.value = {}
+    query.value = ''
+    headerValues.value = {}
+    sendHeaders.value = {}
+    body.value = ''
+    rawInput.value = opaqueDraft(route.value?.public_request.raw)
+    idempotencyKey.value = ''
+  },
+  { flush: 'sync' },
+)
+watch(
+  () => route.value?.task,
+  (current, previous) => {
+    if ((!current && !previous) || sameTaskVersion(current, previous)) return
+    resetRequestResult()
+    parameters.value = {}
+    idempotencyKey.value = ''
+  },
+  { flush: 'sync' },
+)
+watch(
+  () => application.value?.id,
+  (_current, previous) => {
+    if (!previous || !route.value?.task) return
+    resetRequestResult()
+    parameters.value = {}
+    idempotencyKey.value = ''
+  },
+  { flush: 'sync' },
+)
+watch(
+  taskAuthorized,
+  (authorized, previous) => {
+    if (authorized || !previous || !route.value?.task) return
+    resetRequestResult()
+    parameters.value = {}
+    idempotencyKey.value = ''
+  },
+  { flush: 'sync' },
+)
+watch(
+  () => parameters.value.id,
+  (id) => {
+    const role = route.value?.task?.role
+    if (role && role !== 'submit' && role !== 'lookup' && task.value?.id && task.value.id !== id)
+      task.value = undefined
+  },
+)
+watch(
+  () => parameters.value.key,
+  (key) => {
+    if (route.value?.task?.role === 'lookup' && task.value?.key !== key) task.value = undefined
+  },
+)
+watch(idempotencyKey, (key) => {
+  if (route.value?.task?.role === 'submit' && task.value?.key && task.value.key !== key.trim())
+    task.value = undefined
 })
 watch(
   () => props.selected,
@@ -115,6 +186,10 @@ async function run() {
   stopped.value = false
   if (!token.value.trim()) {
     error.value = t('debugPanel.enterABearerToken')
+    return
+  }
+  if (active.task && !taskAuthorized.value) {
+    error.value = t('task.applicationRequired')
     return
   }
   if (
@@ -155,9 +230,11 @@ async function run() {
         : active.public_response.raw?.media_types.join(', ') || 'application/json',
       Authorization: 'Bearer ' + token.value.trim(),
     })
+    let requestKey: string | undefined
     if (active.call_policy?.idempotency) {
-      if (!idempotencyKey.value.trim()) throw new Error(t('task.keyRequired'))
-      headers.set('Idempotency-Key', idempotencyKey.value.trim())
+      requestKey = idempotencyKey.value.trim()
+      if (!requestKey) throw new Error(t('task.keyRequired'))
+      headers.set('Idempotency-Key', requestKey)
     }
     for (const [name, parameter] of Object.entries(active.public_request.headers ?? {})) {
       if (!/^X-Api-Param-/i.test(name)) continue
@@ -179,6 +256,10 @@ async function run() {
       data = raw.body
       if (raw.contentType) headers.set('Content-Type', raw.contentType)
     }
+    if (active.task?.role === 'cancel' && !window.confirm(t('task.confirmCancel'))) return
+    if (active.task?.role === 'submit' || active.task?.role === 'lookup') task.value = undefined
+    if (active.task?.role === 'lookup') requestKey = parameters.value.key
+    const generation = contextGeneration
     const start = performance.now()
     controller = new AbortController()
     const response = await fetch(url, {
@@ -195,6 +276,7 @@ async function run() {
             AbortSignal.timeout(active.transfer_policy?.max_duration_ms || 15_000),
           ]),
     })
+    if (generation !== contextGeneration) return
     if (streaming && response.ok) {
       if (
         response.headers.get('Content-Type')?.split(';')[0].trim() !== 'text/event-stream' ||
@@ -213,6 +295,7 @@ async function run() {
       await readEvents(
         response.body,
         (event) => {
+          if (generation !== contextGeneration) return
           const ms = Math.round(performance.now() - start)
           if (event.event === active.stream_policy?.completion_event) completed = true
           if (event.event === active.stream_policy?.error_event) streamError = true
@@ -223,6 +306,7 @@ async function run() {
         },
         controller.signal,
       )
+      if (generation !== contextGeneration) return
       if (
         !stopped.value &&
         (streamError || (active.stream_policy?.kind === 'finite' && !completed))
@@ -232,6 +316,7 @@ async function run() {
     }
     if (response.ok && active.public_response.raw) {
       const blob = await boundedDownload(response)
+      if (generation !== contextGeneration) return
       download.value = {
         url: URL.createObjectURL(blob),
         name: downloadName(response.headers.get('Content-Disposition')),
@@ -247,15 +332,28 @@ async function run() {
       return
     }
     const payload = await response.text()
+    if (generation !== contextGeneration) return
     let formatted = payload
     let requestID = response.headers.get('X-Request-Id') ?? ''
     try {
       const value = JSON.parse(payload)
       requestID ||= value?.request_id || ''
       if (active.task && value?.code === 'OK' && typeof value.data?.task_id === 'string') {
-        taskID.value = value.data.task_id
-        taskState.value = value.data.state
-        taskFamily.value = active.task.family
+        task.value = {
+          id: value.data.task_id,
+          state: value.data.state,
+          key: requestKey ?? task.value?.key,
+        }
+      } else if (
+        active.task?.role === 'submit' &&
+        response.status === 504 &&
+        value?.code === 'OUTCOME_UNKNOWN'
+      ) {
+        const lookup = active.call_policy?.idempotency?.result_path
+        const canRecover = taskPeers(props.catalog, active, application.value?.api_ids).some(
+          (peer) => peer.task?.role === 'lookup' && peer.path === lookup,
+        )
+        task.value = { unknown: true, key: canRecover ? requestKey : undefined }
       }
       formatted = JSON.stringify(value, null, 2)
     } catch {
@@ -316,19 +414,29 @@ async function run() {
           label="Idempotency-Key"
           required
         >
-          <Input
+          <InputPassword
             v-model="idempotencyKey"
-            :input-attrs="{ 'aria-label': 'Idempotency-Key', maxlength: 128 }"
+            :input-attrs="{ 'aria-label': 'Idempotency-Key', maxlength: 128, autocomplete: 'off' }"
           />
         </FormItem>
-        <section v-if="route?.task && taskID && taskFamily === route.task.family">
-          <p>
-            <code>{{ taskID }}</code> · {{ taskState }}
+        <section v-if="task">
+          <Alert
+            v-if="task.unknown"
+            type="warning"
+          >
+            {{
+              t(
+                relatedTasks.some((peer) => peer.task?.role === 'lookup')
+                  ? 'task.recoveryRequired'
+                  : 'task.recoveryUnavailable',
+              )
+            }}
+          </Alert>
+          <p v-if="task.id">
+            <code>{{ task.id }}</code> · {{ task.state }}
           </p>
           <Button
-            v-for="peer in catalog.filter(
-              (a) => a.task?.family === taskFamily && a.task?.role !== 'submit',
-            )"
+            v-for="peer in relatedTasks"
             :key="peer.id"
             :disabled="busy"
             @click="chooseTaskOperation(peer)"
@@ -349,7 +457,16 @@ async function run() {
               :label="t('debugPanel.pathParameter', { name: parameter })"
               required
             >
+              <InputPassword
+                v-if="route?.task?.role === 'lookup' && parameter === 'key'"
+                v-model="parameters[parameter]"
+                :input-attrs="{
+                  'aria-label': t('debugPanel.pathParameter', { name: parameter }),
+                  autocomplete: 'off',
+                }"
+              />
               <Input
+                v-else
                 v-model="parameters[parameter]"
                 :placeholder="t('debugPanel.enterAPathValue')"
                 :input-attrs="{ 'aria-label': t('debugPanel.pathParameter', { name: parameter }) }"

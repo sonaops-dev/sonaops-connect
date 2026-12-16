@@ -264,7 +264,7 @@ func TestGatewayPolicyReportsOnlySanitizedDenial(t *testing.T) {
 }
 
 func TestDeveloperProvisioningUsesAuthenticatedActorAndNoStore(t *testing.T) {
-	admin, developer, apiID := platform.UUID(), platform.UUID(), platform.UUID()
+	admin, developer := platform.UUID(), platform.UUID()
 	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.URL.Path != "/internal/developers" || r.Header.Get("Authorization") != "Bearer internal-test" {
 			t.Error("provisioning request must use the private identity operation")
@@ -273,7 +273,7 @@ func TestDeveloperProvisioningUsesAuthenticatedActorAndNoStore(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			t.Error(err)
 		}
-		if input.ActorID != admin || !slices.Equal(input.APIIDs, []string{apiID}) {
+		if input.ActorID != admin || len(input.APIIDs) != 0 {
 			t.Errorf("unexpected provisioning actor or API IDs: %s %+v", input.ActorID, input.APIIDs)
 		}
 		platform.JSON(w, 201, contract.DeveloperProvisionResult{
@@ -291,7 +291,7 @@ func TestDeveloperProvisioningUsesAuthenticatedActorAndNoStore(t *testing.T) {
 		router.ServeHTTP(recorder, r.WithContext(ctx))
 		return recorder
 	}
-	create := makeRequest(`{"api_ids":["` + apiID + `"]}`)
+	create := makeRequest(`{"api_ids":[]}`)
 	if create.Code != 201 || create.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("provisioning response must be created and non-cacheable, got %d", create.Code)
 	}

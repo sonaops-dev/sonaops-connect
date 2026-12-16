@@ -681,6 +681,9 @@ func (plan *Plan) BuildWithBudget(input RequestValues, invocation Invocation, ev
 	if err != nil {
 		return out, err
 	}
+	if plan.task != nil && plan.task.Role == "lookup" && !ValidIdempotencyKey(input.Path["key"]) {
+		return out, &ValidationError{"path.key", "invalid task recovery key"}
+	}
 	var body map[string]any
 	for _, target := range plan.request.bindings {
 		value, exists, err := target.source.value(inputs, invocation, evaluation)

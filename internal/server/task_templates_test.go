@@ -11,7 +11,7 @@ import (
 func TestTaskTemplateLifecycleContract(t *testing.T) {
 	input := taskTemplateInput{
 		Name: "Export", Key: "exports", GroupID: platform.UUID(), UpstreamID: platform.UUID(),
-		PublicBasePath: "/api/exports", UpstreamBasePath: "/jobs", IncludeEvents: true, ResultFormat: "raw",
+		PublicBasePath: "/api/exports", UpstreamBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw",
 	}
 	drafts, err := buildTaskTemplate(input)
 	if err != nil {
@@ -67,7 +67,7 @@ func TestTaskTemplateLifecycleContract(t *testing.T) {
 func TestTaskFamilyPinsUpstreamRevisionAndAllowsImplementationChanges(t *testing.T) {
 	drafts, err := buildTaskTemplate(taskTemplateInput{
 		Name: "Export", Key: "exports", GroupID: platform.UUID(), UpstreamID: platform.UUID(),
-		PublicBasePath: "/api/exports", UpstreamBasePath: "/jobs", IncludeEvents: true, ResultFormat: "raw",
+		PublicBasePath: "/api/exports", UpstreamBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestTaskFamilyPinsUpstreamRevisionAndAllowsImplementationChanges(t *testing
 }
 
 func TestR03CandidateEvidenceRejectsTaskIdentityMismatch(t *testing.T) {
-	drafts, err := buildTaskTemplate(taskTemplateInput{Name: "Tasks", Key: "tasks", GroupID: platform.UUID(), UpstreamID: platform.UUID(), PublicBasePath: "/api/jobs", UpstreamBasePath: "/jobs", ResultFormat: "json", IncludeEvents: true})
+	drafts, err := buildTaskTemplate(taskTemplateInput{Name: "Tasks", Key: "tasks", GroupID: platform.UUID(), UpstreamID: platform.UUID(), PublicBasePath: "/api/jobs", UpstreamBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", ResultFormat: "json", IncludeEvents: true})
 	if err != nil {
 		t.Fatal(err)
 	}

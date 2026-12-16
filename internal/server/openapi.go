@@ -52,17 +52,21 @@ func publicDocument(routes []contract.PublicAPI, issuer string) jsonObject {
 		if route.Task != nil {
 			links := map[string]string{}
 			for _, peer := range routes {
-				if peer.Task != nil && peer.Task.Family == route.Task.Family {
+				if peer.Task != nil && peer.Task.Family == route.Task.Family && peer.Task.Version == route.Task.Version {
 					links[peer.Task.Role] = peer.Path
 				}
 			}
 			operation["x-sonaops-task"] = jsonObject{
-				"family":              route.Task.Family,
-				"role":                route.Task.Role,
-				"retry_after_seconds": route.Task.RetryAfterSeconds,
-				"operations":          links,
-				"states":              contract.TaskStates,
-				"ownership":           "upstream validates trusted developer and application identity",
+				"family":                   route.Task.Family,
+				"version":                  route.Task.Version,
+				"role":                     route.Task.Role,
+				"result_mode":              route.Task.ResultMode,
+				"status_retention_seconds": route.Task.StatusRetentionSeconds,
+				"result_retention_seconds": route.Task.ResultRetentionSeconds,
+				"retry_after_seconds":      route.Task.RetryAfterSeconds,
+				"operations":               links,
+				"states":                   contract.TaskStates,
+				"ownership":                "upstream validates trusted developer and application identity",
 			}
 		}
 		paths[path][strings.ToLower(route.Method)] = operation
@@ -86,9 +90,13 @@ func publicOperation(route contract.PublicAPI, path string) jsonObject {
 	}
 	parameters := documentParameters(route.PublicRequest, route.Path, path)
 	if route.CallPolicy != nil && route.CallPolicy.Idempotency != nil {
+		description := "Durable key bound to the caller and operation. Keep the original key until the outcome is known."
+		if route.CallPolicy.Idempotency.ResultPath != "" {
+			description = "Durable key bound to the caller and operation. After an unknown outcome, query the declared recovery operation with the original key."
+		}
 		parameters = append(parameters, jsonObject{
 			"name": "Idempotency-Key", "in": "header", "required": true,
-			"description": "Original durable key; after an unknown outcome query the declared recovery operation before retrying.",
+			"description": description,
 			"schema":      jsonObject{"type": "string", "minLength": 8, "maxLength": 128},
 		})
 		out["x-sonaops-idempotency"] = route.CallPolicy.Idempotency

@@ -319,12 +319,25 @@ JOIN management.developers d ON d.id=p.developer_id AND d.enabled`, apiIDs, upst
 	for _, id := range ids {
 		eligible[id] = true
 	}
+	visiblePaths := make(map[string]bool, len(ids))
+	for _, route := range routes {
+		if eligible[route.ID] && route.Method == http.MethodGet {
+			visiblePaths[route.Path] = true
+		}
+	}
 	out := make([]contract.PublicAPI, 0, len(ids))
 	for _, route := range routes {
 		if eligible[route.ID] {
 			api, err := route.PublicAPI()
 			if err != nil {
 				return nil, err
+			}
+			if api.CallPolicy != nil && api.CallPolicy.Idempotency != nil {
+				key := *api.CallPolicy.Idempotency
+				if !visiblePaths[key.ResultPath] {
+					key.ResultPath = ""
+				}
+				api.CallPolicy.Idempotency = &key
 			}
 			out = append(out, api)
 		}

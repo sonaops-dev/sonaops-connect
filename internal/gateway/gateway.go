@@ -250,12 +250,17 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	if fromPortal && !s.authorizePortalCall(ctx, w, r, &record, claims.DeveloperID) {
 		return
 	}
-	access, err := s.queries.CheckAccess(ctx, store.CheckAccessParams{
+	accessParams := store.CheckAccessParams{
 		ApplicationID: applicationID, ApiID: route.id, UpstreamID: route.upstreamID,
 		CredentialID: credentialID, TokenID: tokenID,
-	})
+	}
+	access, err := route.checkAccess(ctx, accessParams, s.queries.CheckAccess)
 	cancel()
 	switch {
+	case errors.Is(err, errTaskDependencyDenied):
+		record.terminate(reasonAuthorization)
+		record.respond(w, 403, "TASK_DEPENDENCY_REQUIRED", "Task submission requires access to its declared status and recovery operations", nil, nil)
+		return
 	case errors.Is(err, pgx.ErrNoRows):
 		record.terminate(reasonAuthorization)
 		record.respond(w, 403, "ACCESS_DENIED", "Application has no access to this API", nil, nil)
@@ -404,9 +409,9 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			}
 			checkContext, stop := context.WithTimeout(parent, 3*time.Second)
 			defer stop()
-			networks, err := s.queries.CheckAccess(checkContext, store.CheckAccessParams{ApplicationID: applicationID, ApiID: route.id, UpstreamID: route.upstreamID, CredentialID: credentialID, TokenID: tokenID})
+			networks, err := route.checkAccess(checkContext, accessParams, s.queries.CheckAccess)
 			if err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
+				if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errTaskDependencyDenied) {
 					return errTransferAuthorizationLost
 				}
 				return errors.Join(errLiveDependency, err)

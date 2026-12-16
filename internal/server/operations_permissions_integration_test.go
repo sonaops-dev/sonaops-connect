@@ -336,7 +336,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 // service used by HTTP and MCP, against the actual restricted database role.
 func verifyTaskTemplateDrafts(t *testing.T, s *service, ctx context.Context, group, upstream string) {
 	t.Helper()
-	input := taskTemplateInput{Name: "Atomic jobs", Key: "atomic.jobs", GroupID: group, UpstreamID: upstream, PublicBasePath: "/api/atomic-jobs", UpstreamBasePath: "/jobs", IncludeEvents: true, ResultFormat: "raw"}
+	input := taskTemplateInput{Name: "Atomic jobs", Key: "atomic.jobs", GroupID: group, UpstreamID: upstream, PublicBasePath: "/api/atomic-jobs", UpstreamBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw"}
 	plan, err := s.planTaskTemplate(ctx, input)
 	if err != nil {
 		t.Fatal(err)

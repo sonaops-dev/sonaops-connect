@@ -4,13 +4,14 @@ import json
 import os
 import secrets
 import subprocess
-import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from management_acceptance import bearer, call_tool, grant_resources, token_request
 from raw_acceptance import sample, summary
 from raw_fixture import PDF
+from task_fixture import KEY_RETENTION, RESULT_RETENTION, STATUS_RETENTION
 
 
 def check_tasks(a):
@@ -26,8 +27,15 @@ def check_tasks(a):
         "upstream_id": upstream["id"],
         "public_base_path": path,
         "upstream_base_path": "/jobs",
+        "version": "v1",
+        "recover_by_key": True,
+        "include_cancel": True,
         "include_events": True,
+        "result_mode": "resource",
         "result_format": "raw",
+        "status_retention_seconds": STATUS_RETENTION,
+        "result_retention_seconds": RESULT_RETENTION,
+        "key_retention_seconds": KEY_RETENTION,
     }
     # All management surfaces share the same template service and scope checks.
     client_form = {
@@ -78,6 +86,27 @@ def check_tasks(a):
     )
     planned = admin.post(a.console, prefix + "/task-templates/plan", form)
     assert len(planned["apis"]) == 6
+    minimal_form = {
+        **form,
+        "version": "v2",
+        "public_base_path": "/api/jobs-v2-" + suffix,
+        "recover_by_key": False,
+        "include_cancel": False,
+        "include_events": False,
+        "result_mode": "none",
+        "result_format": "",
+        "result_retention_seconds": 0,
+    }
+    minimal = admin.post(a.console, prefix + "/task-templates/plan", minimal_form)
+    assert [row["task"]["role"] for row in minimal["apis"]] == ["submit", "status"]
+    assert "result_path" not in minimal["apis"][0]["call_policy"]["idempotency"]
+    inline = admin.post(
+        a.console,
+        prefix + "/task-templates/plan",
+        {**minimal_form, "result_mode": "inline", "result_retention_seconds": 86400},
+    )
+    inline_schema = inline["apis"][1]["public_response"]["schema"]
+    assert "result" in inline_schema["properties"] and "result" not in inline_schema["required"]
     wrong = {"input": form, "revision": "sha256:" + "0" * 64}
     admin.post(a.console, prefix + "/task-templates", wrong, 409)
     rows = admin.post(
@@ -172,9 +201,24 @@ def check_tasks(a):
         assert status["generation"] == release["generation"]
 
     a.eventually(loaded)
+    by_id = {role: row["id"] for role, row in by_role.items()}
+    denied = a.provision(
+        admin,
+        email="incomplete-tasks-" + suffix + "@fixture.invalid",
+        api_ids=[by_id["submit"]],
+        status=409,
+    )
+    assert by_id["status"] in str(denied) and by_id["lookup"] in str(denied), denied
     owner = a.provision(admin, api_ids=[row["id"] for row in rows])
     developer, client = a.Browser(), a.Browser()
     a.activate(developer, owner)
+    denied = developer.post(
+        a.portal,
+        "/manage/portal/applications",
+        a.app_spec("Incomplete task client", by_role["submit"], by_role["status"]),
+        409,
+    )
+    assert by_id["lookup"] in str(denied), denied
     app = developer.post(
         a.portal, "/manage/portal/applications", a.app_spec("Task client", *rows), 201
     )
@@ -203,7 +247,17 @@ def check_tasks(a):
     repeat, _ = request("submit", payload={"input": "normal"}, status=202, key=key)
     assert repeat["data"]["task_id"] == task
     request("submit", payload={"input": "different"}, status=409, key=key)
-    request("result", task, status=409)
+
+    concurrent_key = "concurrent-" + secrets.token_hex(10)
+
+    def submit_concurrent():
+        response, _ = request("submit", payload={"input": "normal"}, status=202, key=concurrent_key)
+        return response["data"]["task_id"]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        ids = [pool.submit(submit_concurrent) for _ in range(4)]
+        assert len({future.result() for future in ids}) == 1
+
     lookup, _ = request("lookup", key)
     assert lookup["data"]["task_id"] == task
 
@@ -217,26 +271,34 @@ def check_tasks(a):
     assert result == PDF and h.get_content_type() == "application/pdf"
     request("cancel", task, status=409)
     # Both cancellation and transport disconnection leave task semantics upstream.
-    slow, _ = request(
-        "submit", payload={"input": "slow"}, status=202, key="slow-" + secrets.token_hex(10)
+    pending, _ = request(
+        "submit",
+        payload={"input": "wait-for-cancel"},
+        status=202,
+        key="cancel-" + secrets.token_hex(10),
     )
-    slow_id = slow["data"]["task_id"]
+    pending_id = pending["data"]["task_id"]
+    not_ready, _ = request("result", pending_id, status=409)
+    assert not_ready["code"] == "TASK_NOT_READY", not_ready
     stream = client.opener.open(
-        urllib.request.Request(a.public + path + "/" + slow_id + "/events", headers=headers),
+        urllib.request.Request(a.public + path + "/" + pending_id + "/events", headers=headers),
         timeout=10,
     )
     assert stream.readline().startswith(b"event: progress")
     stream.close()
-    current, _ = request("status", slow_id)
+    current, _ = request("status", pending_id)
     assert current["data"]["state"] in {"queued", "running"}
     # Fixture restart loses sockets but preserves persisted business jobs.
     a.compose("restart", "fixture")
-    a.eventually(lambda: request("status", slow_id))
-    cancelled, _ = request("cancel", slow_id)
+    current, _ = a.eventually(lambda: request("status", pending_id))
+    assert current["data"]["task_id"] == pending_id, current
+    assert current["data"]["state"] in {"queued", "running"}, current
+    cancelled, _ = request("cancel", pending_id)
     assert cancelled["data"]["state"] == "cancelled"
-    cancelled2, _ = request("cancel", slow_id)
+    cancelled2, _ = request("cancel", pending_id)
     assert cancelled2["data"] == cancelled["data"]
-    request("result", slow_id, status=409)
+    cancelled_result, _ = request("result", pending_id, status=409)
+    assert cancelled_result["code"] == "TASK_CANCELLED", cancelled_result
     unknown_key = "unknown-" + secrets.token_hex(10)
     unknown, _ = request("submit", payload={"input": "unknown"}, status=504, key=unknown_key)
     assert unknown["code"] == "OUTCOME_UNKNOWN", unknown
@@ -248,6 +310,7 @@ def check_tasks(a):
         assert row["write_outcome_unknown"] and row["termination_reason"] == "upstream_transport", (
             row
         )
+        assert unknown_key not in json.dumps(row), row
 
     a.eventually(assert_unknown_audit)
     recovered, _ = request("lookup", unknown_key)
@@ -287,6 +350,17 @@ def check_tasks(a):
         assert current["data"]["state"] == "failed"
 
     a.eventually(failed_state)
+    failed_result, _ = request("result", failure_id, status=409)
+    assert failed_result["code"] == "TASK_FAILED", failed_result
+    expired_key = "expired-" + secrets.token_hex(10)
+    expired, _ = request("submit", payload={"input": "expired-result"}, status=202, key=expired_key)
+    expired_id = expired["data"]["task_id"]
+    current, _ = request("status", expired_id)
+    assert current["data"]["state"] == "succeeded", current
+    response, _ = request("result", expired_id, status=410)
+    assert response["code"] == "TASK_EXPIRED", response
+    response, _ = request("lookup", expired_key, status=410)
+    assert response["code"] == "TASK_EXPIRED", response
     events, _ = request("events", task)
     assert b"event: done" in events and b"private" not in events
     document = developer.json(a.portal, "/manage/portal/openapi.json")
@@ -299,7 +373,7 @@ def check_tasks(a):
         prefix + "/bundles/export",
         {"name": "tasks-" + suffix, "api_keys": [row["key"] for row in rows]},
     )
-    assert bundle["api_version"] == "sonaops.io/v4" and len(bundle["apis"]) == 6
+    assert bundle["api_version"] == "sonaops.io/v5" and len(bundle["apis"]) == 6
     assert all(row["definition"]["task"]["family"] == form["key"] for row in bundle["apis"])
     individual_doc = developer.json(
         a.portal, f"/manage/portal/catalog/{by_role['submit']['id']}/openapi.json"
@@ -326,11 +400,40 @@ def check_tasks(a):
             check=True,
         )
         artifact.unlink()
+    # A retained submit grant loses its execution dependency when lookup is revoked.
+    # Existing task status remains accessible with a newly issued token.
+    selected = [row for row in rows if row["id"] != by_id["lookup"]]
+    a.set_grants(admin, owner, *selected)
+    new_token, _ = a.eventually(lambda: a.token_for(client, credential))
+    new_access = {"Authorization": "Bearer " + new_token}
+    request("status", task, access=new_access)
+    request("lookup", key, status=403, access=new_access)
+    request(
+        "submit",
+        payload={"input": "normal"},
+        status=403,
+        key="revoked-" + secrets.token_hex(10),
+        access=new_access,
+    )
+    a.set_grants(admin, owner, *rows)
+    a.set_app_scope(developer, app, *rows)
+    restored_token, _ = a.eventually(lambda: a.token_for(client, credential))
+    restored = {"Authorization": "Bearer " + restored_token}
+    recovered, _ = request("lookup", key, access=restored)
+    assert recovered["data"]["task_id"] == task
+    response, _ = request(
+        "submit",
+        payload={"input": "normal"},
+        status=202,
+        key="restored-" + secrets.token_hex(10),
+        access=restored,
+    )
+    assert response["data"]["task_id"] != task
     print(
-        "PASS M10 atomic draft templates, complete-family reviewed publication, local task headers and portable relations",
+        "PASS M12 optional task roles, atomic drafts, reviewed publication and explicit grant dependencies",
         flush=True,
     )
     print(
-        "PASS M10 durable submit, idempotency conflict/unknown recovery, polling, SSE disconnect, upstream restart, PDF results, cancellation and ownership isolation",
+        "PASS M12 concurrent durable deduplication, unknown recovery, expiry, PDF, stream lifecycle and ownership isolation",
         flush=True,
     )

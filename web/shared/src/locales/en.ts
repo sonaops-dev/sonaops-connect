@@ -11,12 +11,30 @@ export default {
   'task.publicBase': 'Public task base path',
   'task.upstreamBase': 'Upstream task base path',
   'task.resultFormat': 'Result format',
+  'task.version': 'Task version',
+  'task.resultMode': 'Task result',
+  'task.resultModeNone': 'No result',
+  'task.resultModeInline': 'Result in status response',
+  'task.resultModeResource': 'Separate result endpoint',
+  'task.includeLookup': 'Include recovery by original idempotency key',
+  'task.includeCancel': 'Include cancellation',
   'task.includeEvents': 'Include SSE progress and completion',
+  'task.statusRetention': 'Status retention (seconds)',
+  'task.resultRetention': 'Result retention (seconds)',
+  'task.keyRetention': 'Idempotency key retention (seconds)',
   'task.reviewDrafts':
     'Creates drafts only. Adapt input and result fields to the upstream, test every operation, then review and publish the family together.',
   'task.lifecycle': 'Task lifecycle',
   'task.semantics':
-    'Submit with a durable Idempotency-Key. On an unknown outcome, query with the same key. Poll queued/running tasks using Retry-After; succeeded, failed and cancelled are terminal. Cancellation requires an explicit DELETE request.',
+    'Submit with a durable Idempotency-Key. Poll queued or running tasks using Retry-After. Succeeded, failed and cancelled are terminal states.',
+  'task.recoveryAvailable': 'If a submission outcome is unknown, use lookup with the original key.',
+  'task.recoveryRequired':
+    'The submission outcome is unknown. Use lookup with the original key before submitting again.',
+  'task.recoveryUnavailable':
+    'The submission outcome is unknown. Verify its outcome with the API owner before submitting again.',
+  'task.applicationRequired':
+    'Enter a bearer token for one of your applications authorized for this operation.',
+  'task.confirmCancel': 'Cancel this task?',
   'task.operation': 'Operation',
   'task.related': 'Authorized task operations',
 

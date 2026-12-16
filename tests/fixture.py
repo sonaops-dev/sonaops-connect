@@ -14,7 +14,7 @@ from threading import Event, Lock
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 from raw_fixture import raw_route
-from task_fixture import task_route
+from task_fixture import start_task_fixture, task_route
 
 
 def base64url(value):
@@ -356,4 +356,5 @@ class FixtureServer(ThreadingHTTPServer):
     request_queue_size = 128
 
 
+start_task_fixture()
 FixtureServer(("", 8080), Handler).serve_forever()

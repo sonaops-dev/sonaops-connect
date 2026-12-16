@@ -90,7 +90,7 @@ export interface EffectiveGovernance {
 export interface CallPolicy {
   public_semantics: 'safe' | 'idempotent' | 'write'
   upstream_semantics: 'safe' | 'idempotent' | 'write'
-  idempotency?: { required: true; retention_seconds: number; result_path: string }
+  idempotency?: { required: true; retention_seconds: number; result_path?: string }
   retry?: { max_attempts: number; backoff_ms: number; budget_ms: number }
 }
 export interface Application {
@@ -214,12 +214,28 @@ export interface APIIdentity {
   path: string
 }
 
+export type TaskResultMode = 'none' | 'inline' | 'resource'
+
+export interface PublicTaskOperation {
+  family: string
+  version: string
+  role: 'submit' | 'status' | 'lookup' | 'cancel' | 'result' | 'events'
+  result_mode: TaskResultMode
+  retry_after_seconds: number
+  status_retention_seconds: number
+  result_retention_seconds?: number
+}
+
+export interface TaskOperation extends PublicTaskOperation {
+  base_path: string
+}
+
 export interface PublicAPI extends APIIdentity {
   call_policy?: {
     semantics: string
-    idempotency?: { required: boolean; retention_seconds: number; result_path: string }
+    idempotency?: { required: boolean; retention_seconds: number; result_path?: string }
   }
-  task?: { family: string; role: string; retry_after_seconds: number }
+  task?: PublicTaskOperation
   transfer_policy?: TransferPolicy
   stream_policy?: Pick<StreamPolicy, 'kind' | 'completion_event' | 'error_event' | 'resume'>
   public_request: RequestSpec
@@ -264,7 +280,7 @@ export interface TestEvidence {
 }
 
 export interface APIRoute extends APIIdentity {
-  task?: { family: string; role: string; base_path: string; retry_after_seconds: number }
+  task?: TaskOperation
   transfer_policy?: TransferPolicy
   governance?: GovernanceLimits
   call_policy?: CallPolicy

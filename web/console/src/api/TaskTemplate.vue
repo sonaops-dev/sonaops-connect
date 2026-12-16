@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import Modal from '../../../shared/src/Modal.vue'
 import { t } from '../../../shared/src/locale'
 import { admin } from '../consoleAPI'
-import type { APIRoute } from '../../../shared/src/api'
+import type { APIRoute, TaskResultMode } from '../../../shared/src/api'
 import type { Group, UpstreamChoice } from '../consoleAPI'
 import { useAction } from '../../../shared/src/pageData'
 const props = defineProps<{ groups: Group[]; upstreams: UpstreamChoice[] }>()
@@ -15,19 +15,32 @@ const input = ref({
   upstream_id: '',
   public_base_path: '/api/jobs',
   upstream_base_path: '/jobs',
+  version: 'v1',
+  recover_by_key: true,
+  include_cancel: true,
   include_events: true,
+  result_mode: 'resource' as TaskResultMode,
   result_format: 'json',
+  status_retention_seconds: 86400,
+  result_retention_seconds: 86400,
+  key_retention_seconds: 86400,
 })
 const plan = ref<{ revision: string; apis: APIRoute[] }>()
 const { busy, error, run } = useAction()
 async function submit() {
   await run(async () => {
+    const payload = {
+      ...input.value,
+      result_format: input.value.result_mode === 'resource' ? input.value.result_format : undefined,
+      result_retention_seconds:
+        input.value.result_mode === 'none' ? undefined : input.value.result_retention_seconds,
+    }
     if (!plan.value) {
-      plan.value = await admin.send('task-templates/plan', 'POST', input.value)
+      plan.value = await admin.send('task-templates/plan', 'POST', payload)
       return
     }
     const rows = await admin.send<APIRoute[]>('task-templates', 'POST', {
-      input: input.value,
+      input: payload,
       revision: plan.value.revision,
     })
     emit('created', rows)
@@ -60,7 +73,7 @@ async function submit() {
           v-model="input.key"
           :aria-label="t('task.key')"
           required
-          pattern="[a-z][a-z0-9._-]{0,64}"
+          pattern="[a-z][a-z0-9._\-]{0,64}"
       /></label>
       <label
         >{{ t('task.group')
@@ -119,7 +132,27 @@ async function submit() {
           :aria-label="t('task.upstreamBase')"
           required
       /></label>
-      <label
+      <label>
+        {{ t('task.version') }}
+        <input
+          v-model="input.version"
+          :aria-label="t('task.version')"
+          required
+          pattern="[a-z][a-z0-9._\-]{0,31}"
+        />
+      </label>
+      <label>
+        {{ t('task.resultMode') }}
+        <select
+          v-model="input.result_mode"
+          :aria-label="t('task.resultMode')"
+        >
+          <option value="none">{{ t('task.resultModeNone') }}</option>
+          <option value="inline">{{ t('task.resultModeInline') }}</option>
+          <option value="resource">{{ t('task.resultModeResource') }}</option>
+        </select>
+      </label>
+      <label v-if="input.result_mode === 'resource'"
         >{{ t('task.resultFormat')
         }}<select
           v-model="input.result_format"
@@ -131,10 +164,57 @@ async function submit() {
       >
       <label
         ><input
+          v-model="input.recover_by_key"
+          type="checkbox"
+        />{{ t('task.includeLookup') }}</label
+      >
+      <label
+        ><input
+          v-model="input.include_cancel"
+          type="checkbox"
+        />{{ t('task.includeCancel') }}</label
+      >
+      <label
+        ><input
           v-model="input.include_events"
           type="checkbox"
         />{{ t('task.includeEvents') }}</label
       >
+      <label>
+        {{ t('task.statusRetention') }}
+        <input
+          v-model.number="input.status_retention_seconds"
+          :aria-label="t('task.statusRetention')"
+          type="number"
+          required
+          :min="input.recover_by_key ? input.key_retention_seconds || 60 : 1"
+          step="1"
+        />
+      </label>
+      <label v-if="input.result_mode !== 'none'">
+        {{ t('task.resultRetention') }}
+        <input
+          v-model.number="input.result_retention_seconds"
+          :aria-label="t('task.resultRetention')"
+          type="number"
+          required
+          min="1"
+          :max="input.result_mode === 'inline' ? input.status_retention_seconds : undefined"
+          step="1"
+        />
+      </label>
+      <label>
+        {{ t('task.keyRetention') }}
+        <input
+          v-model.number="input.key_retention_seconds"
+          :aria-label="t('task.keyRetention')"
+          type="number"
+          required
+          min="60"
+          max="604800"
+          step="1"
+        />
+      </label>
     </template>
     <template v-else>
       <p>{{ t('task.reviewDrafts') }}</p>

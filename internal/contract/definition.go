@@ -246,7 +246,11 @@ func (r Route) PublicAPI() (PublicAPI, error) {
 		ErrorResponses: []PublicError{},
 	}
 	if r.Task != nil {
-		api.Task = &PublicTaskOperation{Family: r.Task.Family, Role: r.Task.Role, RetryAfterSeconds: r.Task.RetryAfterSeconds}
+		api.Task = &PublicTaskOperation{
+			Family: r.Task.Family, Version: r.Task.Version, Role: r.Task.Role, ResultMode: r.Task.ResultMode,
+			RetryAfterSeconds: r.Task.RetryAfterSeconds, StatusRetentionSeconds: r.Task.StatusRetentionSeconds,
+			ResultRetentionSeconds: r.Task.ResultRetentionSeconds,
+		}
 	}
 	if r.CallPolicy != nil {
 		api.CallPolicy = &PublicCallPolicy{Semantics: r.CallPolicy.PublicSemantics, Idempotency: r.CallPolicy.Idempotency}

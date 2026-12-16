@@ -179,6 +179,9 @@ func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, 
 	if err != nil {
 		return out, err
 	}
+	if err := validateChangedTaskGrants(ctx, tx, current.Routes, snapshot.Routes); err != nil {
+		return out, err
+	}
 	comparison, err := diffRoutes(current.Routes, snapshot.Routes)
 	if err != nil {
 		return out, err
@@ -363,6 +366,9 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 		return out, releaseFault{"Runtime policy changed; preview again"}
 	}
 	if err = validateReleaseRoutes(doc.Snapshot.Routes, doc.Snapshot.Upstreams); err != nil {
+		return out, err
+	}
+	if err = validateChangedTaskGrants(ctx, tx, live.Routes, doc.Snapshot.Routes); err != nil {
 		return out, err
 	}
 	beforeSnapshot, err := configDigest(live)

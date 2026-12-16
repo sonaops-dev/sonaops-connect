@@ -266,6 +266,20 @@ func (s *service) createDeveloper(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(in.APIIDs) > 0 {
+		tx, err := s.DB.Begin(ctx)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		defer tx.Rollback(ctx)
+		// Hold the active release lock until Auth finishes writing the
+		// account and its initial grants in its own transaction.
+		if err := checkNewTaskGrants(ctx, tx, in.APIIDs, in.APIIDs); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
 	s.developerControl(w, r, "/internal/developers", contract.DeveloperProvisionRequest{
 		DeveloperCreate: in, ActorID: actor(ctx).ID, Access: &access,
 	}, 201)

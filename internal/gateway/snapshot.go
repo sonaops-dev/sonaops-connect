@@ -42,6 +42,7 @@ type route struct {
 	upstreamID            pgtype.UUID
 	upstream              *upstream
 	plan                  *contract.Plan
+	taskDependencies      []pgtype.UUID
 	specificity           int
 }
 
@@ -70,6 +71,7 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		}
 		result.upstreams[contract.UpstreamKey(spec.ID, spec.Revision)] = upstream
 	}
+	taskDependencies := contract.TaskDependencies(contents.Routes)
 	for _, item := range contents.Routes {
 		expanded, resolveErr := contract.ResolveRouteSchemas(item, contents.Schemas)
 		if resolveErr != nil {
@@ -99,9 +101,18 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		if err != nil {
 			return nil, fmt.Errorf("compile API contract: %w", err)
 		}
+		var required []pgtype.UUID
+		for _, dependency := range taskDependencies[item.ID] {
+			dependencyID, ok := platform.ParseUUID(dependency)
+			if !ok {
+				return nil, errors.New("task references an invalid dependency identity")
+			}
+			required = append(required, dependencyID)
+		}
 		specificity := strings.Count(item.Path, "/") - strings.Count(item.Path, "{")
 		result.routes[item.Method] = append(result.routes[item.Method], &route{
 			declaredTimeoutMS: declaredTimeout, declaredRatePerMinute: declaredRate, spec: item, id: id, upstreamID: upstreamID, upstream: upstream, plan: plan, specificity: specificity,
+			taskDependencies: required,
 		})
 	}
 	for _, routes := range result.routes {

@@ -19,8 +19,15 @@ type taskTemplateInput struct {
 	UpstreamID       string `json:"upstream_id"`
 	PublicBasePath   string `json:"public_base_path"`
 	UpstreamBasePath string `json:"upstream_base_path"`
+	Version          string `json:"version"`
+	RecoverByKey     bool   `json:"recover_by_key"`
+	IncludeCancel    bool   `json:"include_cancel"`
 	IncludeEvents    bool   `json:"include_events"`
-	ResultFormat     string `json:"result_format"`
+	ResultMode       string `json:"result_mode"`
+	ResultFormat     string `json:"result_format,omitempty"`
+	StatusRetention  int    `json:"status_retention_seconds"`
+	ResultRetention  int    `json:"result_retention_seconds,omitempty"`
+	KeyRetention     int    `json:"key_retention_seconds"`
 }
 type taskTemplatePlan struct {
 	Input    taskTemplateInput `json:"input"`
@@ -39,7 +46,7 @@ func taskRepresentation() contract.Schema {
 	}
 	return contract.Schema{
 		Type:     "object",
-		Required: []string{"task_id", "state", "progress"},
+		Required: []string{"task_id", "state"},
 		Properties: map[string]contract.Schema{
 			"task_id":  {Type: "string"},
 			"state":    {Type: "string", Enum: states},
@@ -60,14 +67,26 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 	if !contract.ResourceKey(in.Key) || len(in.Key) > 65 ||
 		strings.TrimSpace(in.Name) == "" || len(in.Name) > 100 ||
 		!platform.IsUUID(in.GroupID) || !platform.IsUUID(in.UpstreamID) ||
-		(in.ResultFormat != "json" && in.ResultFormat != "raw") {
+		!contract.ResourceKey(in.Version) || len(in.Version) > 32 ||
+		(in.ResultMode != "none" && in.ResultMode != "inline" && in.ResultMode != "resource") ||
+		(in.ResultMode == "resource" && in.ResultFormat != "json" && in.ResultFormat != "raw") ||
+		(in.ResultMode != "resource" && in.ResultFormat != "") {
 		return nil, errors.New("invalid task template settings")
 	}
 	if !strings.HasPrefix(in.UpstreamBasePath, "/") || strings.ContainsAny(in.UpstreamBasePath, "{}?#%") || strings.HasSuffix(in.UpstreamBasePath, "/") {
 		return nil, errors.New("upstream task base must be a literal path without trailing slash")
 	}
 	representation := taskRepresentation()
-	roles := []string{"submit", "status", "lookup", "cancel", "result"}
+	roles := []string{"submit", "status"}
+	if in.RecoverByKey {
+		roles = append(roles, "lookup")
+	}
+	if in.IncludeCancel {
+		roles = append(roles, "cancel")
+	}
+	if in.ResultMode == "resource" {
+		roles = append(roles, "result")
+	}
 	if in.IncludeEvents {
 		roles = append(roles, "events")
 	}
@@ -76,14 +95,18 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 		method, path := contract.TaskPath(in.PublicBasePath, role)
 		_, upPath := contract.TaskPath(in.UpstreamBasePath, role)
 		r := contract.Route{
-			Name:            in.Name + " · " + role,
-			GroupID:         in.GroupID,
-			UpstreamID:      in.UpstreamID,
-			Method:          method,
-			Path:            path,
-			UpstreamMethod:  method,
-			UpstreamPath:    upPath,
-			Task:            &contract.TaskOperation{Family: in.Key, Role: role, BasePath: in.PublicBasePath, RetryAfterSeconds: 2},
+			Name:           in.Name + " · " + role,
+			GroupID:        in.GroupID,
+			UpstreamID:     in.UpstreamID,
+			Method:         method,
+			Path:           path,
+			UpstreamMethod: method,
+			UpstreamPath:   upPath,
+			Task: &contract.TaskOperation{
+				Family: in.Key, Version: in.Version, Role: role, BasePath: in.PublicBasePath,
+				RetryAfterSeconds: 2, ResultMode: in.ResultMode,
+				StatusRetentionSeconds: in.StatusRetention, ResultRetentionSeconds: in.ResultRetention,
+			},
 			Description:     "Durable task owned by the upstream. Validate trusted developer/application ownership for every task, key and event. Disconnecting does not cancel the task.",
 			PublicRequest:   contract.RequestSpec{Format: "none"},
 			UpstreamRequest: contract.RequestSpec{Format: "none"},
@@ -93,6 +116,7 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 				{UpstreamStatus: 403, Status: 403, Code: "TASK_ACCESS_DENIED", Message: "Task access denied"},
 				{UpstreamStatus: 404, Status: 404, Code: "TASK_NOT_FOUND", Message: "Task not found"},
 				{UpstreamStatus: 409, Status: 409, Code: "TASK_CONFLICT", Message: "Task operation conflicts with its current state or idempotency key"},
+				{UpstreamStatus: 410, Status: 410, Code: "TASK_EXPIRED", Message: "Task or result expired"},
 			}},
 		}
 		if role == "submit" {
@@ -107,9 +131,11 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 				UpstreamSemantics: "idempotent",
 				Idempotency: &contract.IdempotencyPolicy{
 					Required:         true,
-					RetentionSeconds: 86400,
-					ResultPath:       in.PublicBasePath + "/requests/{key}/task",
+					RetentionSeconds: in.KeyRetention,
 				},
+			}
+			if in.RecoverByKey {
+				_, r.CallPolicy.Idempotency.ResultPath = contract.TaskPath(in.PublicBasePath, "lookup")
 			}
 		} else {
 			name := "id"
@@ -126,7 +152,20 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 			}
 			r.CallPolicy = &contract.CallPolicy{PublicSemantics: semantics, UpstreamSemantics: semantics}
 		}
+		if role == "status" && in.ResultMode == "inline" {
+			schema := taskRepresentation()
+			schema.Properties["result"] = contract.Schema{Type: "string"}
+			r.PublicResponse.Schema = &schema
+			r.PublicResponse.Mapping = taskProjection(schema)
+		}
 		if role == "result" {
+			r.Outcome.Errors[2] = contract.ErrorRule{
+				UpstreamStatus: 409, Status: 409, Code: "TASK_NOT_READY", Message: "Task result is not ready",
+			}
+			r.Outcome.Errors = append(r.Outcome.Errors,
+				contract.ErrorRule{UpstreamStatus: 422, Status: 409, Code: "TASK_FAILED", Message: "Task failed"},
+				contract.ErrorRule{UpstreamStatus: 424, Status: 409, Code: "TASK_CANCELLED", Message: "Task was cancelled"},
+			)
 			if in.ResultFormat == "raw" {
 				r.PublicResponse = contract.ResponseSpec{
 					Mode: "single", Format: "raw", Status: 200,
@@ -163,7 +202,14 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 		if err := contract.Validate(r); err != nil {
 			return nil, err
 		}
-		out = append(out, apiDraftForm{Route: r, Key: in.Key + "." + role})
+		out = append(out, apiDraftForm{Route: r, Key: in.Key + "." + in.Version + "." + role})
+	}
+	routes := make([]contract.Route, 0, len(out))
+	for _, draft := range out {
+		routes = append(routes, draft.Route)
+	}
+	if err := contract.ValidateTaskFamilies(routes); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

@@ -60,7 +60,7 @@ curl --fail-with-body --silent --show-error \
 
 REST 使用 `POST /v1/bundles/plan` 提交 `{"bundle": {...}}`，可选附带 `upstream_bindings`。对有变化的候选先提交断言样例并验证通过，再调用 `POST /v1/change-sets/{id}/review` 绑定预览摘要与测试证据。最后将审核返回的 `revision` 交给 `POST /v1/change-sets/{id}/publish`，请求体为 `{"revision": "...", "note": "..."}`。MCP 对应 `plan_bundle_import`、`test_change_set_candidate`、`review_change_set` 和 `publish_change_set`。预览、测试、审核、发布分别需要 `bundles:import`、`apis:simulate`、`releases:review`、`releases:publish`，并逐项验证目标资源权限。
 
-可移植文件使用 `api_version`、`kind`、`name`、`groups`、`schemas` 和 `apis`。api_version 固定为 sonaops.io/v4，schemas 必填（无依赖时为空数组），每项包含稳定 key、sha256 修订和定义。结构定义见管理 OpenAPI 的导入请求模型。服务端从导入内容和目标状态计算校验摘要。保存的预览可重复提交。同样内容再次导入时，服务端会报告无变化并返回当前发布版本。
+可移植文件使用 `api_version`、`kind`、`name`、`groups`、`schemas` 和 `apis`。api_version 固定为 sonaops.io/v5，schemas 必填（无依赖时为空数组），每项包含稳定 key、sha256 修订和定义。结构定义见管理 OpenAPI 的导入请求模型。服务端从导入内容和目标状态计算校验摘要。保存的预览可重复提交。同样内容再次导入时，服务端会报告无变化并返回当前发布版本。
 
 本版本使用唯一的 PostgreSQL 空库初始化基线。使用独立的 Compose 项目和数据库部署测试与生产环境。
 

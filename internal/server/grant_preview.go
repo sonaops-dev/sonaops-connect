@@ -53,6 +53,9 @@ func buildGrantPreview(ctx context.Context, tx pgx.Tx, id string, ids []string, 
 	}
 	slices.Sort(p.Added)
 	slices.Sort(p.Removed)
+	if err := checkNewTaskGrants(ctx, tx, p.Added, p.APIIDs); err != nil {
+		return p, err
+	}
 	err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT DISTINCT application_id::text FROM management.application_apis
  WHERE developer_id=$1 AND api_id=ANY($2::uuid[]) ORDER BY application_id::text)`, id, p.Removed).Scan(&p.AffectedApplications)
 	if err != nil {

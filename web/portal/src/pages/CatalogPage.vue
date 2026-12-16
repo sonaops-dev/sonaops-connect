@@ -22,6 +22,7 @@ import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 import type { PublicAPI, Schema } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
+import { taskPeers } from '../taskOperations'
 
 const props = defineProps<{ heading: PageHeading }>()
 const emit = defineEmits<{ debug: [id: string] }>()
@@ -51,6 +52,9 @@ const grouped = computed(() => {
 })
 const selectedApi = computed(
   () => matching.value.find((api) => api.id === selectedID.value) ?? matching.value[0],
+)
+const relatedTasks = computed(() =>
+  taskPeers(apis.value, selectedApi.value).filter((peer) => peer.id !== selectedApi.value?.id),
 )
 watch(
   selectedApi,
@@ -184,13 +188,32 @@ const errorColumns = computed(() => [
             <h3>{{ t('task.lifecycle') }}</h3>
             <p>{{ t('task.boundary') }}</p>
             <p>{{ t('task.semantics') }}</p>
-            <p>
-              {{ t('task.operation') }}: <code>{{ selectedApi.task.role }}</code>
+            <p
+              v-if="
+                selectedApi.task.role === 'submit' &&
+                relatedTasks.some(
+                  (peer) =>
+                    peer.task?.role === 'lookup' &&
+                    peer.path === selectedApi?.call_policy?.idempotency?.result_path,
+                )
+              "
+            >
+              {{ t('task.recoveryAvailable') }}
             </p>
-            <h4>{{ t('task.related') }}</h4>
-            <ul>
+            <p>
+              {{ t('task.operation') }}: <code>{{ selectedApi.task.role }}</code> ·
+              {{ t('task.version') }} <code>{{ selectedApi.task.version }}</code>
+            </p>
+            <p>
+              {{ t('task.statusRetention') }} {{ selectedApi.task.status_retention_seconds }}
+              <template v-if="selectedApi.task.result_retention_seconds">
+                · {{ t('task.resultRetention') }} {{ selectedApi.task.result_retention_seconds }}
+              </template>
+            </p>
+            <h4 v-if="relatedTasks.length">{{ t('task.related') }}</h4>
+            <ul v-if="relatedTasks.length">
               <li
-                v-for="peer in apis.filter((a) => a.task?.family === selectedApi.task?.family)"
+                v-for="peer in relatedTasks"
                 :key="peer.id"
               >
                 <button

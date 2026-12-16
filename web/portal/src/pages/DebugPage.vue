@@ -6,16 +6,42 @@ import EmptyState from '../../../shared/src/EmptyState.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading; selected: string }>()
 import DebugPanel from '../DebugPanel.vue'
-import type { PublicAPI } from '../../../shared/src/api'
+import type { Application, PublicAPI } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
-const { data: apis, busy, error, refresh } = usePageData(() => portal.list<PublicAPI>('catalog'), [])
+const { data, busy, error, refresh } = usePageData(
+  async () => {
+    const [catalog, applications] = await Promise.all([
+      portal.list<PublicAPI>('catalog'),
+      portal.list<Application>('applications'),
+    ])
+    return { catalog, applications }
+  },
+  { catalog: [], applications: [] },
+)
 </script>
 
 <template>
-  <PageView :title="props.heading.title" :description="props.heading.description" :busy="busy" :error="error" :reload="refresh">
-    <DebugPanel v-if="apis.length" :catalog="apis" :selected="props.selected" />
-    <section v-else class="panel">
-      <EmptyState :title="t('catalog.noAvailableApis')" :detail="t('debug.contactYourPlatformAdministratorToGrantAccessBefore')" />
+  <PageView
+    :title="props.heading.title"
+    :description="props.heading.description"
+    :busy="busy"
+    :error="error"
+    :reload="refresh"
+  >
+    <DebugPanel
+      v-if="data.catalog.length"
+      :catalog="data.catalog"
+      :applications="data.applications"
+      :selected="props.selected"
+    />
+    <section
+      v-else
+      class="panel"
+    >
+      <EmptyState
+        :title="t('catalog.noAvailableApis')"
+        :detail="t('debug.contactYourPlatformAdministratorToGrantAccessBefore')"
+      />
     </section>
   </PageView>
 </template>

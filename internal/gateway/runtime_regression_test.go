@@ -313,7 +313,10 @@ func TestR04TaskStreamRejectsIdentityChangeWithoutExposingPayload(t *testing.T) 
 	}
 	schema := contract.Schema{Type: "object", Properties: map[string]contract.Schema{"task_id": {Type: "string"}, "state": {Type: "string", Enum: states}}, Required: []string{"task_id", "state"}}
 	projection := contract.Projection{Properties: map[string]contract.Projection{"task_id": {From: "task_id"}, "state": {From: "state"}}}
-	item.spec.Task = &contract.TaskOperation{Family: "jobs", Role: "events", BasePath: "/api/jobs", RetryAfterSeconds: 2}
+	item.spec.Task = &contract.TaskOperation{
+		Family: "jobs", Version: "v1", Role: "events", BasePath: "/api/jobs", ResultMode: "none",
+		RetryAfterSeconds: 2, StatusRetentionSeconds: 86400,
+	}
 	item.spec.Path = "/api/jobs/{id}/events"
 	item.spec.PublicRequest.Path = map[string]contract.Parameter{"id": {Schema: contract.Schema{Type: "string"}, Required: true}}
 	item.spec.PublicResponse.Events = map[string]contract.EventSpec{"progress": {From: "progress", Schema: schema, Mapping: projection}, "done": {From: "done", Schema: schema, Mapping: projection}}

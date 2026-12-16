@@ -130,7 +130,10 @@ func TestLostCancellationRequiresStatusLookupWithoutAutomaticReplay(t *testing.T
 	target := streamFixture(t, "finite", func(http.ResponseWriter, *http.Request) {})
 	target.spec.Method = "DELETE"
 	target.spec.UpstreamMethod = "DELETE"
-	target.spec.Task = &contract.TaskOperation{Family: "jobs", Role: "cancel", BasePath: "/api/jobs", RetryAfterSeconds: 2}
+	target.spec.Task = &contract.TaskOperation{
+		Family: "jobs", Version: "v1", Role: "cancel", BasePath: "/api/jobs", ResultMode: "none",
+		RetryAfterSeconds: 2, StatusRetentionSeconds: 86400,
+	}
 	target.spec.CallPolicy = &contract.CallPolicy{PublicSemantics: "idempotent", UpstreamSemantics: "idempotent"}
 	calls := 0
 	target.upstream.http.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
@@ -144,5 +147,34 @@ func TestLostCancellationRequiresStatusLookupWithoutAutomaticReplay(t *testing.T
 	if output.Status != 504 || output.Code != "OUTCOME_UNKNOWN" || calls != 1 ||
 		!strings.Contains(output.Message, "same task status") || strings.Contains(output.Message, "idempotency key") {
 		t.Fatalf("unsafe cancellation recovery: calls=%d result=%+v", calls, output)
+	}
+}
+
+func TestLostTaskSubmissionOnlyAdvertisesDeclaredRecovery(t *testing.T) {
+	for _, lookup := range []bool{false, true} {
+		target := streamFixture(t, "finite", func(http.ResponseWriter, *http.Request) {})
+		target.spec.Method, target.spec.UpstreamMethod = http.MethodPost, http.MethodPost
+		target.spec.Task = &contract.TaskOperation{
+			Family: "jobs", Version: "v1", Role: "submit", BasePath: "/api/jobs", ResultMode: "none",
+			RetryAfterSeconds: 2, StatusRetentionSeconds: 86400,
+		}
+		target.spec.CallPolicy = &contract.CallPolicy{
+			PublicSemantics: "idempotent", UpstreamSemantics: "idempotent",
+			Idempotency: &contract.IdempotencyPolicy{Required: true, RetentionSeconds: 600},
+		}
+		if lookup {
+			_, target.spec.CallPolicy.Idempotency.ResultPath = contract.TaskPath(target.spec.Task.BasePath, "lookup")
+		}
+		calls := 0
+		target.upstream.http.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
+			calls++
+			httptrace.ContextClientTrace(request.Context()).WroteHeaders()
+			return nil, errors.New("lost submission response")
+		})
+		output := target.send(context.Background(), contract.BuiltRequest{}, "request", "identity")
+		if output.Status != 504 || output.Code != "OUTCOME_UNKNOWN" || calls != 1 ||
+			strings.Contains(output.Message, "original idempotency key") != lookup {
+			t.Fatalf("lookup=%t calls=%d result=%+v", lookup, calls, output)
+		}
 	}
 }

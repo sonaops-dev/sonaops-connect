@@ -13,6 +13,9 @@ from raw_fixture import PDF, read_body
 
 DATABASE = "/tmp/sonaops-async-jobs.db"
 TERMINAL = {"succeeded", "failed", "cancelled"}
+KEY_RETENTION = 86400
+RESULT_RETENTION = 3 * 86400
+STATUS_RETENTION = 7 * 86400
 
 
 def connect():
@@ -21,12 +24,14 @@ def connect():
     return db
 
 
-with connect() as db:
-    db.execute("PRAGMA journal_mode=WAL")
-    db.execute("""CREATE TABLE IF NOT EXISTS jobs (
-        id TEXT PRIMARY KEY, owner TEXT NOT NULL, idem_key TEXT NOT NULL,
-        digest TEXT NOT NULL, input TEXT NOT NULL, state TEXT NOT NULL,
-        created REAL NOT NULL, finish REAL NOT NULL, UNIQUE(owner,idem_key))""")
+def start_task_fixture():
+    with connect() as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("""CREATE TABLE IF NOT EXISTS jobs (
+            id TEXT PRIMARY KEY, owner TEXT NOT NULL, idem_key TEXT NOT NULL,
+            digest TEXT NOT NULL, input TEXT NOT NULL, state TEXT NOT NULL,
+            created REAL NOT NULL, finish REAL, UNIQUE(owner,idem_key))""")
+    Thread(target=advance, daemon=True).start()
 
 
 def advance():
@@ -44,13 +49,10 @@ def advance():
         time.sleep(0.1)
 
 
-Thread(target=advance, daemon=True).start()
-
-
 def representation(row):
     state = row["state"]
     progress = 100 if state == "succeeded" else 0
-    if state == "running":
+    if state == "running" and row["finish"] is not None:
         progress = min(
             99, int(100 * (time.time() - row["created"]) / (row["finish"] - row["created"]))
         )
@@ -85,10 +87,24 @@ def task_route(handler, path):
             created = row is None
             if created:
                 now = time.time()
-                duration = 10 if payload["input"] in {"slow", "unknown"} else 1.5
+                duration = 10 if payload["input"] == "unknown" else 1.5
+                if payload["input"] == "expired-result":
+                    # Seed a completed task whose status outlives its result and key.
+                    now -= 4 * 86400
+                state = "succeeded" if payload["input"] == "expired-result" else "queued"
+                finish = None if payload["input"] == "wait-for-cancel" else now + duration
                 db.execute(
-                    "INSERT INTO jobs VALUES(?,?,?,?,?,'queued',?,?)",
-                    (str(uuid4()), owner, key, digest, payload["input"], now, now + duration),
+                    "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?)",
+                    (
+                        str(uuid4()),
+                        owner,
+                        key,
+                        digest,
+                        payload["input"],
+                        state,
+                        now,
+                        finish,
+                    ),
                 )
                 row = db.execute(
                     "SELECT * FROM jobs WHERE owner=? AND idem_key=?", (owner, key)
@@ -102,8 +118,11 @@ def task_route(handler, path):
         handler.send_json(202, {**representation(row), "private": "not public"})
         return True
     suffix = path.path.removeprefix("/jobs/")
+    lookup = suffix.startswith("requests/")
     with connect() as db:
-        if suffix.startswith("requests/"):
+        if handler.command == "DELETE":
+            db.execute("BEGIN IMMEDIATE")
+        if lookup:
             key = unquote(suffix.removeprefix("requests/").removesuffix("/task"))
             row = db.execute(
                 "SELECT * FROM jobs WHERE owner=? AND idem_key=?", (owner, key)
@@ -117,15 +136,27 @@ def task_route(handler, path):
         if not row:
             handler.send_json(404, {"private": "not found"})
             return True
+        now = time.time()
+        if (lookup and now - row["created"] >= KEY_RETENTION) or (
+            row["state"] in TERMINAL and now - row["finish"] >= STATUS_RETENTION
+        ):
+            handler.send_json(410, {"private": "task or recovery key expired"})
+            return True
         if handler.command == "DELETE":
             if row["state"] in {"succeeded", "failed"}:
                 handler.send_json(409, {"private": "terminal task cannot be cancelled"})
                 return True
-            db.execute("UPDATE jobs SET state='cancelled' WHERE id=?", (row["id"],))
-            row = db.execute("SELECT * FROM jobs WHERE id=?", (row["id"],)).fetchone()
+            if row["state"] != "cancelled":
+                db.execute(
+                    "UPDATE jobs SET state='cancelled', finish=? WHERE id=?", (now, row["id"])
+                )
+                row = db.execute("SELECT * FROM jobs WHERE id=?", (row["id"],)).fetchone()
     if suffix.endswith("/result"):
         if row["state"] != "succeeded":
-            handler.send_json(409, {"private": "task result is not ready"})
+            status = {"failed": 422, "cancelled": 424}.get(row["state"], 409)
+            handler.send_json(status, {"private": "task result unavailable"})
+        elif time.time() - row["finish"] >= RESULT_RETENTION:
+            handler.send_json(410, {"private": "result expired"})
         else:
             handler.send_response(200)
             handler.send_header("Content-Type", "application/pdf")

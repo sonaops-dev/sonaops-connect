@@ -273,6 +273,17 @@ func saveApplicationScope(ctx context.Context, tx pgx.Tx, appID, developerID str
 	if !granted {
 		return releaseFault{"Select only APIs granted to this developer"}
 	}
+	var added []string
+	if err := tx.QueryRow(ctx, `
+SELECT ARRAY(SELECT id FROM unnest($2::text[]) AS requested(id)
+  WHERE NOT EXISTS (SELECT 1 FROM management.application_apis existing
+    WHERE existing.application_id=$1 AND existing.api_id=requested.id::uuid)
+  ORDER BY id)`, appID, ids).Scan(&added); err != nil {
+		return err
+	}
+	if err := checkNewTaskGrants(ctx, tx, added, ids); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, "DELETE FROM management.application_apis WHERE application_id=$1 AND NOT (api_id=ANY($2::text[]::uuid[]))", appID, ids); err != nil {
 		return err
 	}

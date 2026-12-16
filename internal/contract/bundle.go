@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	BundleVersion  = "sonaops.io/v4"
+	BundleVersion  = "sonaops.io/v5"
 	BundleKind     = "ApiBundle"
 	MaxBundleBytes = 4 << 20
 	MaxBundleAPIs  = 200
@@ -119,6 +119,7 @@ func (b APIBundle) Validate() error {
 	routes := []Route{}
 	for _, api := range b.APIs {
 		route := api.Definition.Route("", api.UpstreamKey)
+		route.GroupID = api.GroupKey
 		route.SchemaCatalog = b.Schemas
 		routes = append(routes, route)
 	}

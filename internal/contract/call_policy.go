@@ -16,7 +16,7 @@ type CallPolicy struct {
 type IdempotencyPolicy struct {
 	Required         bool   `json:"required"`
 	RetentionSeconds int    `json:"retention_seconds"`
-	ResultPath       string `json:"result_path"`
+	ResultPath       string `json:"result_path,omitempty"`
 }
 type RetryPolicy struct {
 	MaxAttempts int `json:"max_attempts"`
@@ -40,11 +40,16 @@ func (p *CallPolicy) Validate(publicMethod, upstreamMethod string, stream bool) 
 	}
 	if p.Idempotency != nil {
 		i := p.Idempotency
-		if !i.Required || i.RetentionSeconds < 60 || i.RetentionSeconds > 604800 || !strings.HasPrefix(i.ResultPath, "/api/") || !strings.Contains(i.ResultPath, "{key}") {
-			return errors.New("durable idempotency requires key, retention and result path")
+		if !i.Required || i.RetentionSeconds < 60 || i.RetentionSeconds > 604800 {
+			return errors.New("durable idempotency requires a key and retention")
 		}
-		if _, err := pattern(i.ResultPath); err != nil {
-			return err
+		if i.ResultPath != "" {
+			if !strings.HasPrefix(i.ResultPath, "/api/") || !strings.Contains(i.ResultPath, "{key}") {
+				return errors.New("recovery requires a public path with a key parameter")
+			}
+			if _, err := pattern(i.ResultPath); err != nil {
+				return err
+			}
 		}
 	}
 	if p.Retry != nil {
@@ -59,6 +64,18 @@ func (p *CallPolicy) Validate(publicMethod, upstreamMethod string, stream bool) 
 		}
 	}
 	return nil
+}
+
+func ValidIdempotencyKey(key string) bool {
+	if len(key) < 8 || len(key) > 128 {
+		return false
+	}
+	for _, c := range key {
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || strings.ContainsRune("-_.", c)) {
+			return false
+		}
+	}
+	return true
 }
 
 // PublicCallPolicy omits all upstream details and internal retry decisions.
