@@ -704,7 +704,7 @@ function releaseSaved() {
         @cancel="closeForm"
       >
         <section
-          v-dialog-focus
+          v-dialog-focus="!restricted"
           tabindex="-1"
           role="dialog"
           aria-modal="true"

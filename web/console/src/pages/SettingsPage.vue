@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
+import { scrollBehavior } from '../../../shared/src/motion'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Alert,
@@ -85,7 +86,10 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 const selectedSection = ref('platform')
 function goToSection(id: string) {
   selectedSection.value = id
-  document.getElementById('settings-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  document.getElementById('settings-' + id)?.scrollIntoView({
+    behavior: scrollBehavior(),
+    block: 'start',
+  })
 }
 
 type SettingField = {

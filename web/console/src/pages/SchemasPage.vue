@@ -154,7 +154,7 @@ function publish(row: SharedSchema) {
         :mask-closable="false"
         @cancel="closeEditor"
         ><section
-          v-dialog-focus
+          v-dialog-focus="['ready', 'refreshing', 'stale'].includes(status)"
           tabindex="-1"
           role="dialog"
           aria-modal="true"

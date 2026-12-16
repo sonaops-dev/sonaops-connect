@@ -1,4 +1,12 @@
 export default {
+  'webhookToggle.enableTitle': 'Enable signed webhooks?',
+  'webhookToggle.enable': 'Enable signed webhooks',
+  'webhookToggle.enableWarning':
+    'This resets the request methods and path, request and response formats, non-body bindings, outcome mappings, and stream, transfer, call and task settings. Switching back will not restore them.',
+  'webhookToggle.disableTitle': 'Disable signed webhooks?',
+  'webhookToggle.disable': 'Disable signed webhooks',
+  'webhookToggle.disableWarning':
+    'This removes the inbound webhook profile and its settings. Switching back will not restore them.',
   'formatChange.title': 'Change format?',
   'formatChange.confirm': 'Change format',
   'formatChange.description':

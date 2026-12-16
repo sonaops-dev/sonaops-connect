@@ -220,7 +220,7 @@ const { search, matches } = useSearch()
         @cancel="closeApplication"
       >
         <section
-          v-dialog-focus
+          v-dialog-focus="!!record && ['ready', 'refreshing', 'stale'].includes(status)"
           tabindex="-1"
           v-if="record"
           role="dialog"

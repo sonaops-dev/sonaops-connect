@@ -131,7 +131,7 @@ const metrics = computed(() => [
 }
 .getting-started {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 36px;
   padding: 32px;
   margin-bottom: 20px;
@@ -184,7 +184,6 @@ const metrics = computed(() => [
 }
 @media (max-width: 700px) {
   .getting-started {
-    grid-template-columns: 1fr;
     padding: 24px;
     gap: 24px;
   }

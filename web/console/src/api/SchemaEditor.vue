@@ -10,6 +10,7 @@ function schemaNodeKey(schema: SchemaNode) {
 
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
+import { scrollBehavior } from '../../../shared/src/motion'
 import { computed, ref, useId } from 'vue'
 import { Button, Checkbox, Input, InputNumber, Select, Tree } from '@arco-design/web-vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -51,7 +52,7 @@ function navigateToNode(keys: (string | number)[]) {
   if (keys.length)
     document
       .getElementById(`schema-node-${keys[0]}`)
-      ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      ?.scrollIntoView({ block: 'center', behavior: scrollBehavior() })
 }
 const types: SchemaType[] = ['string', 'integer', 'number', 'boolean', 'object', 'array', 'null']
 const pendingChange = ref<{ mode: 'type'; next: SchemaType } | { mode: 'reference' | 'inline' }>()

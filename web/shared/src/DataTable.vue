@@ -2,6 +2,7 @@
 import { Table } from '@arco-design/web-vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, useId, watch } from 'vue'
 import { locale, t } from './locale'
+import { scrollBehavior } from './motion'
 
 const props = defineProps<{ rows: Row[]; columns: string[] }>()
 const container = ref<HTMLElement>()
@@ -68,7 +69,7 @@ function scroll(direction: number) {
   if ((direction < 0 && !canScrollBack.value) || (direction > 0 && !canScrollForward.value)) return
   observedContent?.scrollBy({
     left: direction * Math.max(150, observedContent.clientWidth * 0.8),
-    behavior: 'smooth',
+    behavior: scrollBehavior(),
   })
 }
 const slotColumns = computed(() =>

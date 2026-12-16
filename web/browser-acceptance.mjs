@@ -29,6 +29,10 @@ import { checkConsoleSecretRecovery } from './console-secret-recovery-browser.mj
 import { checkRegistrationRecovery } from './registration-recovery-browser.mjs'
 import { checkRowActions } from './row-actions-browser.mjs'
 import { checkDataTable } from './data-table-browser.mjs'
+import { checkReducedMotion } from './reduced-motion-browser.mjs'
+import { checkResponsiveContent } from './responsive-content-browser.mjs'
+import { checkWebhookToggle } from './webhook-toggle-browser.mjs'
+import { checkHiddenDrawerFocus, checkNestedSecretFocus } from './hidden-drawer-focus-browser.mjs'
 import { checkGroupsRefresh } from './groups-refresh-browser.mjs'
 import { checkConsoleRefreshGuards } from './console-refresh-guard-browser.mjs'
 import { checkPortalReadonlyRefresh } from './portal-readonly-refresh-browser.mjs'
@@ -1283,11 +1287,18 @@ try {
     exact: true,
   })
   await nestedCredentials.waitFor()
+  await portalApplication.waitFor({ state: 'hidden' })
   assert.equal(await portal.getByRole('dialog').count(), 1)
   await portal.keyboard.press('Shift+Tab')
   assert.equal(await nestedCredentials.evaluate((el) => el.contains(document.activeElement)), true)
   await locator(nestedCredentials, 'button', 'Close').click()
   await nestedCredentials.waitFor({ state: 'detached' })
+  await portalApplication.waitFor({ state: 'visible' })
+  await portal.waitForFunction(
+    () =>
+      document.activeElement?.matches('button') &&
+      document.activeElement.textContent?.trim() === 'Application credentials',
+  )
   assert.equal(
     await portalApplication
       .getByRole('button', { name: 'Application credentials' })
@@ -1921,6 +1932,11 @@ try {
   await checkRegistrationRecovery(browser, consoleOrigin)
   await checkRowActions(browser, consoleOrigin, portalOrigin)
   await checkDataTable(browser, consoleOrigin)
+  await checkReducedMotion(browser, consoleOrigin)
+  await checkResponsiveContent(browser, consoleOrigin, portalOrigin)
+  await checkWebhookToggle(browser, consoleOrigin)
+  await checkHiddenDrawerFocus(browser, consoleOrigin)
+  await checkNestedSecretFocus(browser, portalOrigin)
   await checkGroupsRefresh(browser, consoleOrigin)
   await checkConsoleRefreshGuards(browser, consoleOrigin)
   await checkPortalReadonlyRefresh(browser, portalOrigin)

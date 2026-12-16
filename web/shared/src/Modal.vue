@@ -39,7 +39,7 @@ const emit = defineEmits<{ close: []; submit: [] }>()
     @cancel="!busy && emit('close')"
   >
     <section
-      v-dialog-focus
+      v-dialog-focus="modalVisible"
       tabindex="-1"
       role="dialog"
       aria-modal="true"

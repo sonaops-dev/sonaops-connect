@@ -4,10 +4,12 @@ import { ref, watch } from 'vue'
 import type { APIRoute } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
 import { admin, type InboundWebhookProfile } from '../consoleAPI'
+import Modal from '../../../shared/src/Modal.vue'
 
 const props = defineProps<{ route: APIRoute }>()
 const profiles = ref<InboundWebhookProfile[]>([])
 const error = ref('')
+const pendingToggle = ref<boolean>()
 
 watch(
   () => [props.route.upstream_id, !!props.route.inbound_webhook] as const,
@@ -28,8 +30,40 @@ watch(
 )
 
 function toggle(event: Event) {
+  const input = event.target as HTMLInputElement
+  pendingToggle.value = input.checked
+  input.checked = !!props.route.inbound_webhook
   const route = props.route
-  if (!(event.target as HTMLInputElement).checked) {
+  const unchangedDefaults = input.checked
+    ? JSON.stringify(route.inbound_webhook) ===
+      JSON.stringify({
+        protocol: 'standard_webhooks',
+        profile_key: '',
+        tolerance_seconds: 300,
+        retention_seconds: 86400,
+        max_body_bytes: 262144,
+      })
+    : route.method === 'GET' &&
+      route.path === '/api/' &&
+      route.upstream_method === 'GET' &&
+      JSON.stringify(route.public_request) === JSON.stringify({ format: 'none' }) &&
+      JSON.stringify(route.upstream_request) === JSON.stringify({ format: 'none' }) &&
+      route.bindings.length === 0 &&
+      JSON.stringify(route.public_response) ===
+        JSON.stringify({ mode: 'single', format: 'json', status: 200 }) &&
+      JSON.stringify(route.outcome) === JSON.stringify({ success_statuses: [200], errors: [] }) &&
+      !route.stream_policy &&
+      !route.transfer_policy &&
+      !route.call_policy &&
+      !route.task
+  if (unchangedDefaults) confirmToggle()
+}
+
+function confirmToggle() {
+  const enabled = pendingToggle.value
+  pendingToggle.value = undefined
+  const route = props.route
+  if (!enabled) {
     delete route.inbound_webhook
     return
   }
@@ -115,4 +149,14 @@ function toggle(event: Event) {
       </label>
     </template>
   </div>
+  <Modal
+    v-if="pendingToggle !== undefined"
+    :title="t(pendingToggle ? 'webhookToggle.enableTitle' : 'webhookToggle.disableTitle')"
+    :submit="t(pendingToggle ? 'webhookToggle.enable' : 'webhookToggle.disable')"
+    :busy="false"
+    @close="pendingToggle = undefined"
+    @submit="confirmToggle"
+  >
+    <p>{{ t(pendingToggle ? 'webhookToggle.enableWarning' : 'webhookToggle.disableWarning') }}</p>
+  </Modal>
 </template>

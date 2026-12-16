@@ -54,6 +54,8 @@ const draft = ref<{
   api_ids: string[]
 }>()
 const credentialApp = ref<Application>()
+const credentialButton = ref<InstanceType<typeof Button>>()
+const restoreCredentialFocus = ref(false)
 const createdApplication = ref<Application>()
 const currentCreatedApplication = computed(() =>
   data.value.applications.find((item) => item.id === createdApplication.value?.id),
@@ -95,7 +97,10 @@ function canLeave() {
 }
 defineExpose({ canLeave })
 function closeApplication() {
-  if (!saving.value && !credentialApp.value && canLeave()) draft.value = undefined
+  if (!saving.value && !credentialApp.value && canLeave()) {
+    restoreCredentialFocus.value = false
+    draft.value = undefined
+  }
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (dirty.value || saving.value) {
@@ -131,6 +136,7 @@ const draftConflict = computed(
 )
 function openApplication(application?: Application) {
   if (status.value !== 'ready') return
+  restoreCredentialFocus.value = false
   actionError.value = ''
   activeTab.value = 'details'
   selectedApiBaseline.value = {}
@@ -151,6 +157,15 @@ function showCredentials(application: Application) {
   if (status.value !== 'ready') return
   const current = data.value.applications.find((item) => item.id === application.id)
   if (current) credentialApp.value = current
+}
+function closeCredentials() {
+  restoreCredentialFocus.value = !!draft.value
+  credentialApp.value = undefined
+}
+function onDrawerOpen() {
+  if (!restoreCredentialFocus.value) return
+  restoreCredentialFocus.value = false
+  credentialButton.value?.$el?.focus()
 }
 function editCreatedScope() {
   if (!currentCreatedApplication.value || status.value !== 'ready') return
@@ -324,7 +339,7 @@ function save() {
 
     <template #dialogs>
       <Drawer
-        :visible="!!draft && mayViewSnapshot"
+        :visible="!!draft && mayViewSnapshot && !credentialApp"
         :unmount-on-close="false"
         :title="draft?.id ? t('applications.editApplication') : t('applications.createApplication')"
         :width="'min(640px, 100vw)'"
@@ -332,10 +347,11 @@ function save() {
         :mask-closable="false"
         :closable="!saving && !credentialApp"
         :esc-to-close="!saving && !credentialApp"
+        @open="onDrawerOpen"
         @cancel="closeApplication"
       >
         <section
-          v-dialog-focus
+          v-dialog-focus="!!draft && mayViewSnapshot && !credentialApp"
           tabindex="-1"
           v-if="draft"
           role="dialog"
@@ -441,6 +457,7 @@ function save() {
                     {{ t('applications.createAndRevokeApplicationCredentialsRevokingACredential') }}
                   </p>
                   <Button
+                    ref="credentialButton"
                     :disabled="!editingApplication || saving || status !== 'ready'"
                     @click="editingApplication && showCredentials(editingApplication)"
                     >{{ t('credentialsDialog.applicationCredentials') }}</Button
@@ -483,7 +500,7 @@ function save() {
         :application="currentCredentialApp ?? credentialApp"
         :allow-mutations="canManageCredentials"
         :may-view-snapshot="mayViewSnapshot"
-        @close="credentialApp = undefined"
+        @close="closeCredentials"
       />
     </template>
   </PageView>

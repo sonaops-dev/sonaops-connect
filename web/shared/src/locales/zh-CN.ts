@@ -1,6 +1,13 @@
 import type en from './en'
 
 export default {
+  'webhookToggle.enableTitle': '启用签名 Webhook？',
+  'webhookToggle.enable': '启用签名 Webhook',
+  'webhookToggle.enableWarning':
+    '这会重置请求方法和路径、请求和响应格式、非请求体绑定、结果映射以及流、传输、调用和任务设置。切换回来不会恢复这些设置。',
+  'webhookToggle.disableTitle': '停用签名 Webhook？',
+  'webhookToggle.disable': '停用签名 Webhook',
+  'webhookToggle.disableWarning': '这会移除入站 Webhook 配置及其设置。切换回来不会恢复这些设置。',
   'formatChange.title': '更改格式？',
   'formatChange.confirm': '更改格式',
   'formatChange.description': '更改格式会替换或移除以下配置。切回原格式不会自动恢复。',

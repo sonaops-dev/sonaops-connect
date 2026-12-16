@@ -192,17 +192,12 @@ const actions = computed(() =>
 }
 .setup-steps {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 20px;
   padding-left: 24px;
 }
 .setup-steps p {
   color: var(--color-text-3);
   margin-top: 6px;
-}
-@media (max-width: 700px) {
-  .setup-steps {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

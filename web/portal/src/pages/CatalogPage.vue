@@ -633,6 +633,9 @@ const errorColumns = computed(() => [
 </template>
 
 <style scoped>
+.catalog-workspace {
+  container-type: inline-size;
+}
 .catalog-layout {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
@@ -702,7 +705,7 @@ const errorColumns = computed(() => [
   color: var(--color-text-2);
   margin: 12px 0 8px;
 }
-@media (max-width: 760px) {
+@container (max-width: 700px) {
   .catalog-layout {
     grid-template-columns: 1fr;
   }
