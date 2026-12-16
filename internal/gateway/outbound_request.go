@@ -48,10 +48,16 @@ func (item *route) buildUpstreamRequest(ctx context.Context, mapped contract.Bui
 	}
 	item.applyBackendAuth(req, token)
 	req.Header.Set("X-Request-ID", requestID)
-	req.Header.Set("Accept", "text/event-stream")
 	if mapped.IdempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", mapped.IdempotencyKey)
 		req.Header.Set("X-Sonaops-Request-Digest", mapped.RequestDigest)
+		if uncertainWrite(item) && (req.Body == nil || req.Body == http.NoBody) {
+			req.GetBody = func() (io.ReadCloser, error) {
+				return io.NopCloser(bytes.NewReader(nil)), nil
+			}
+			req.Body, _ = req.GetBody()
+			req.ContentLength = -1
+		}
 	}
 	if mapped.HasBody {
 		req.Header.Set("Content-Type", "application/json")

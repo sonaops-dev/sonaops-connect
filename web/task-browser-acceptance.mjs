@@ -129,9 +129,18 @@ try {
     await readFile(await downloaded.path()),
     Buffer.from('%PDF-1.7\nsonaops-file\x00\xff\n%%EOF\n', 'latin1'),
   )
+  await admin.goto(settings.CONSOLE_ORIGIN + '/#logs')
+  await admin.getByLabel('API ID', { exact: true }).fill(artifact.routes.submit.id)
+  await admin.getByLabel('HTTP status', { exact: true }).fill('504')
+  await admin.getByRole('button', { name: 'Search', exact: true }).click()
+  const unknown = admin.getByRole('row').filter({ hasText: artifact.unknown_request_id })
+  await unknown.getByText('Write outcome unknown', { exact: true }).waitFor()
+  await unknown.getByRole('button', { name: 'View details', exact: true }).click()
+  await admin.getByText('Termination reason', { exact: true }).waitFor()
+  await admin.getByText('OUTCOME_UNKNOWN', { exact: true }).last().waitFor()
   assert.deepEqual(errors, [])
   console.log(
-    'PASS M10 Chromium atomic template creation, lifecycle documentation, durable-key submission, task navigation, polling and PDF download',
+    'PASS M10 Chromium atomic template creation, task documentation and navigation, polling, PDF download, and unknown-write audit details',
   )
 } finally {
   await browser.close()

@@ -49,7 +49,14 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	if err = pool.QueryRow(ctx, "SELECT version_id FROM gateway.active").Scan(&base); err != nil {
 		t.Fatal(err)
 	}
-	for _, api := range []string{one.ID, two.ID} {
+	for _, sample := range []struct {
+		api, method, code, outcome, reason, observation string
+		status                                          int
+		unknown                                         bool
+	}{
+		{one.ID, "POST", "OUTCOME_UNKNOWN", "expired", "token_expired", "ignored", 504, true},
+		{two.ID, "GET", "OK", "success", "completed", "success", 200, false},
+	} {
 		developer, application := platform.UUID(), platform.UUID()
 		if _, err = writer.Exec(ctx, "INSERT INTO management.developers(id,name,kind) VALUES($1,$2,'organization')", developer, developer); err != nil {
 			t.Fatal(err)
@@ -57,10 +64,13 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		if _, err = writer.Exec(ctx, "INSERT INTO management.applications(id,developer_id,name) VALUES($1,$2,$3)", application, developer, application); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = writer.Exec(ctx, "INSERT INTO audit.calls(request_id,app_id,api_id,method,status,code,latency_ms,outcome,upstream_observation) VALUES($1,$2,$3,'GET',200,'OK',1,'success','success')", platform.UUID(), application, api); err != nil {
+		if _, err = writer.Exec(ctx, `INSERT INTO audit.calls(
+  request_id,app_id,api_id,method,status,code,latency_ms,outcome,upstream_observation,termination_reason,write_outcome_unknown
+) VALUES($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10)`, platform.UUID(), application, sample.api, sample.method, sample.status, sample.code,
+			sample.outcome, sample.observation, sample.reason, sample.unknown); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = writer.Exec(ctx, "INSERT INTO audit.events(actor,action,subject) VALUES($1,'api.updated',$2)", actor(ctx).ID, api); err != nil {
+		if _, err = writer.Exec(ctx, "INSERT INTO audit.events(actor,action,subject) VALUES($1,'api.updated',$2)", actor(ctx).ID, sample.api); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -219,13 +229,16 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	}
 	var overview dashboard
 	invoke(s.overview, &overview)
-	if overview.APIs != 1 || overview.Calls != 1 || overview.Developers != 0 || overview.Applications != 0 || overview.ActiveVersion != nil {
+	if overview.APIs != 1 || overview.Calls != 1 || overview.Errors != 1 || overview.Developers != 0 || overview.Applications != 0 || overview.ActiveVersion != nil {
 		t.Fatalf("overview exposed ungranted aggregates: %+v", overview)
 	}
 	var calls []call
 	invoke(s.calls, &calls)
 	if len(calls) != 1 || calls[0].APIID != one.ID {
 		t.Fatalf("logs exposed ungranted API: %+v", calls)
+	}
+	if got := calls[0]; got.Outcome != "expired" || got.TerminationReason != "token_expired" || !got.WriteOutcomeUnknown || got.UpstreamObservation != "ignored" {
+		t.Fatalf("logs lost execution details: %+v", got)
 	}
 	var events []event
 	invoke(s.events, &events)

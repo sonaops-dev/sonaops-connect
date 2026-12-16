@@ -1,8 +1,8 @@
 # M8–M10 运行一致性定稿
 
-本轮在 M8–M10 基础上统一任务关系、公开对象身份、传输预算、媒体协商及运行终态。平台边界保持为非商业 API 网关，Auth、Server、Gateway 三服务，五个核心实体 Upstream、API Group、API、Developer、Application。仅提供私网指标 API，不部署 Prometheus、Grafana、Alertmanager 或外部告警服务。
+M8–M10 的最终设计统一任务关系、公开对象身份、传输预算、媒体协商及运行终态。平台以分组表达业务模块，批量授权固化为明确的 API ID，应用授权始终受所属开发者约束。平台边界保持为非商业 API 网关，Auth、Server、Gateway 三服务，五个核心实体 Upstream、API Group、API、Developer、Application。仅提供私网指标 API，不部署 Prometheus、Grafana、Alertmanager 或外部告警服务。
 
-数据库直接维护唯一空库基线。快照仍只有 schema 7，ApiBundle 只有 sonaops.io/v4；解释器摘要随任务校验及必填 Raw 正文语义更新。不增加旧格式读取、双写、别名、透传降级、兼容开关或过渡迁移。真实数据和既有预览不参与空库验收或数据重置。
+数据库直接维护唯一空库基线。快照使用 schema 7，ApiBundle 使用 sonaops.io/v4。解释器摘要覆盖任务校验、必填 Raw 正文和类型化响应校验。不增加旧格式读取、双写、别名、透传降级、兼容开关或过渡迁移。真实数据和既有预览不参与空库验收或数据重置。
 
 ## 最终执行规则
 
@@ -24,7 +24,7 @@ submit 和 lookup 检查合法任务 ID 与状态；lookup 的请求 key 是幂�
 
 JSON、SSE、Raw 共用出站请求构建、可信身份和终态分类，分别保留契约投影、逐事件处理和原始字节处理器。Raw 仅对经过审核的整体公开媒体启用；路径、查询、业务头、授权、凭证注入和出站限制继续受控，正文不进入 CEL。
 
-必填 Raw 请求若长度未知，在上游调用前只探测一个字节。空 EOF 拒绝；共享契约同样拒绝长度为零的必填 Raw 样例。非空通过有界重放进入普通上传读链，只计数一次。探测遵守取消、上传空闲和剩余总时限，不缓存完整正文。总时限从进入正文读取阶段开始，探测后不会重新获得完整时限。
+必填 Raw 请求若长度未知，先取得应用、API、上游和实例的并发租约，再在上游调用前探测一个字节。探测期间持续复核授权与续约，并受请求取消、令牌期限、上传空闲及传输总时限约束。EOF 拒绝，探测到的首字节进入普通上传读链，只计数一次。契约样例也拒绝长度为零的必填正文。总时限从处理正文元数据开始计算。
 
 上游可能在上传仍进行时提前返回响应头。网关必须先确认完整上传，再提交成功响应；未接收完整上传的提前成功被拒绝。上传计量稳定后，已知响应长度必须满足：
 
@@ -33,15 +33,15 @@ response_length <= min(response_declared_max_bytes,
                        effective_bidirectional_max_bytes - consumed_upload_bytes)
 ```
 
-相等允许，超出在提交成功响应前拒绝。已知响应违反声明属于上游契约错误；应用等治理层收紧的剩余额度不足属于资源限制，不计入上游失败。未知长度继续逐块计数、有界缓冲与背压，超限中止；已经提交成功响应后不追加 JSON。每次写出前检查取消状态。上传不完整、响应截断和读写失败均不能记录为完成。原始上传和已输出流不自动重放；上游必须正确处理不完整上传。
+相等允许。客户端上传违反正文声明记为 `upload_limit`，上游下载违反响应声明记为 `upstream_response_limit`，双向治理额度耗尽记为 `transfer_budget`。未知长度使用同一归因，逐块计数、背压并在超限时中止。已提交的原始响应直接终止传输。上传不完整、响应截断和读写失败均记为未完成。上游须处理不完整的上传。
 
 ### 媒体协商
 
-调用前对客户端 Accept 与公开获准媒体取交集；严格处理质量权重、最具体匹配、类型通配符和 q=0。无交集返回 406，不调用上游。Raw 出站 Accept 仅包含交集中的具体类型，并按客户端偏好排序，不转发客户端任意头。返回时同时复核声明、实际 Content-Type 和客户端可接受性。未知或不满足的媒体参数不能靠通配符绕过具体拒绝；无效、NaN、无穷或越界权重不被接受。
+入口一次性协商完整 `Accept` 字段，合并多行，保留引号内逗号，再按媒体参数、具体度、通配符和合法 q 权重计算交集。具体的 q=0 排除优先于通配范围。无交集返回 406，且不调用上游。Raw 向上游发送规范化的获准类型、参数和偏好，并复核所选响应的实际 Content-Type。JSON 和 SSE 的公开格式由网关生成，上游类型由各自契约校验。权重与具体度依据 [RFC 9110 的 Accept 规则](https://www.rfc-editor.org/rfc/rfc9110.html#name-accept)。
 
 ### 执行终态、熔断及观测
 
-公开调用必须在下游传输结束后完成健康观察，不能在 JSON 解析成功或 HTTP 200 提交时提前记录成功。执行结果与原始 HTTP 状态分别记录；Raw、JSON、SSE 共用固定结果分类：
+公开调用在下游交付结束后定案一次。固定枚举 `termination_reason` 表示实际原因，`outcome` 用于聚合，三态 `upstream_observation` 供熔断和观测使用。配置中的公开业务错误码仅用于公开响应和诊断。编译预留 `OK` 和 `STREAM_CLOSED`，允许业务使用其他同名字符串，实际分类由契约结果类型决定。JSON 和 SSE 的 CEL 预算耗尽均记为资源限制。
 
 | outcome | 含义 |
 | --- | --- |
@@ -58,9 +58,15 @@ response_length <= min(response_declared_max_bytes,
 
 授权检查保留具体取消原因：对象/API/应用调用权撤销、来源限制或凭证版本失效属于撤权；数据库查询/Redis 租约/策略解析失败属于依赖故障。有限流与长期订阅原有首业务事件、保活及完成规则保持独立。
 
-审计记录 outcome、upstream_observation、终态 code 和实际成功写出的响应字节；控制台及门户按 outcome 展示完成结果，概览不再以 status >= 400 统计失败。指标增加固定标签的 execution_outcomes_total 与 upstream_observations_total，不带 API、应用、用户或请求 ID 标签，不存正文或凭证。HTTP 状态计数仍单独描述实际提交状态。
+审计将实际提交的 HTTP 状态、公开诊断码、终态、终止原因、上游观察及 `write_outcome_unknown` 分开记录。控制台、门户和指标直接使用同一执行结果。统一 ResponseWriter 记录实际写出字节。SSE 保留独立的握手、首事件、连接寿命、事件量、活跃连接和按流类型标注的终止计数。指标标签固定，审计只保留元数据。
 
-副作用操作响应未知仍返回 OUTCOME_UNKNOWN；任务按原幂等键恢复，取消按同一任务状态恢复，不伪造任务完成或创建重复任务。
+### 写请求确定性
+
+JSON、Raw→JSON、Raw 下载和 SSE 握手按相同规则区分未发送、已确认和可能已执行。发送证据存在且无法确认业务结果时，保留真实终止原因和 `write_outcome_unknown`。下游响应尚未提交且仍可写时返回 `504 OUTCOME_UNKNOWN`。流已提交则维持已提交的 HTTP 状态，按已声明的流协议报错或终止。JSON 以校验后的映射结果确认业务结果，Raw 以完整上传及合规的成功响应头确认业务结果，有限 SSE 以有效完成事件确认业务结果。收到并校验完成事件后，即使下游写出失败，业务结果也已经确认。
+
+提供幂等查询契约的操作使用原键恢复，任务提交查询原键对应的任务，取消查询同一任务 ID。其他写入提示先向服务核实结果。只有显式策略允许、有效请求可重建且写入已确认未发送时，才能有预算地重试写请求。安全读取可按显式预算重试。原始传输和已开始输出的流均不自动重放。
+
+治理限制在契约层共用字段定义和收紧比较。任务表示的解析供身份判断和本地响应头共享，脱敏后复核公开输出。创建 API 集中复用请求绑定编辑器和同一个草稿打开流程。
 
 ## 回归与开发完成条件
 
@@ -77,10 +83,20 @@ response_length <= min(response_declared_max_bytes,
 | R12 | 未知长度下载超限后终止，不追加 JSON，不记录完成 | Raw Go 与 HTTP/TLS 验收 |
 | R13 | 任务提交结果未知按原键找回，同键重试不创建重复任务 | tasks HTTP/TLS 持久上游验收 |
 | R14 | Raw/JSON/SSE 混合负载、字节完整、0 请求错误 | Raw 专项 36 次请求、并发 6；常规 JSON/SSE 容量门禁 |
+| R15 | 同名公开业务错误仍是业务拒绝，保留有效上游观察 | Gateway 响应归因回归 |
+| R16 | 编译拒绝保留的成功码 | 契约编译与响应测试 |
+| R17 | 完整上传后等待上游响应超时，保留结果未知和真实原因 | Gateway 响应头预算回归 |
+| R18 | JSON、Raw→JSON、Raw 下载和 SSE 统一判断写结果与令牌到期 | Gateway 写入确定性回归 |
+| R19 | JSON CEL 超预算，熔断状态不变 | 契约与 Gateway 预算回归 |
+| R20 | 首字节等待占用并发租约，拒绝不调用上游，取消时回收 | 真实 HTTP/TLS Raw 专项 |
+| R21 | 多行 Accept、带引号参数、q=0、无交集以及响应复核 | parser 回归与 HTTP/TLS |
+| R22–R23 | 未知长度违反声明和超治理额度分别归因 | 真实 HTTP/TLS Raw 专项 |
+| R24 | 同栈、同资源、预热后交替三轮对比 HTTP/TLS | [容量记录](CAPACITY.md) |
+| R25 | 每轮三条长连接，三轮 HTTP 和三轮 TLS，验证上游、租约和审计释放 | [容量记录](CAPACITY.md) |
 
 源码检查包括受影响 Go 测试、全仓库 race/vet、四项无跳过真实 SQL 生命周期、前端单元/类型/构建以及格式检查。独立空库环境执行 M8 指标、M9/M10 HTTP/TLS、两项专项 Chromium 和原有部署/浏览器流程。结果和未验证边界应记录在开发计划中；开发机混合验收不替代目标环境生产容量压测。
 
-## 最终验收结果（2026-12-16）
+## 上轮验收结果（2026-12-16）
 
 上述 R01–R14 等价回归全部通过。独立环境使用空库，保留真实预览，完成后清理临时部署。
 
@@ -109,3 +125,24 @@ Raw 混合测试在 HTTP/TLS 各执行 36 次请求、并发 6，错误均为 0�
 验收期间曾有一次整套 TLS 退出检查未在原 3 秒窗口内观察到上游释放。独立 TLS 退出复验约 12.42 秒完成宽限和退出，随后整套 TLS 复验通过；未放宽阈值。原失败记录保留为 .local/opt-tls-drain-failure.log，独立复验为 opt-drain-tls.log。首次超时根因未再次复现，不把复验通过解释为已定位其根因。
 
 未验证生产环境峰值、长期压力、目标网络及上游特定负载下的容量。初次退出超时的根因尚未定位。当前交付是本地独立空库的功能、故障和固定负载验收；不包含外部监控部署。
+
+## 本轮执行精简验收（2026-12-16）
+
+R15–R25 补充主链路和真实部署回归。保留 R01–R14。对比数据及退出时序见 [容量复验](CAPACITY.md)。
+
+| 验收 | 本地证据（.local/） |
+| --- | --- |
+| 全仓库 Go race、vet | runtime-final-race.log、runtime-final-vet.log |
+| 真实网络首字节与跨格式写超时，连续 10 轮 | runtime-final-wire-repeat.log |
+| 空库 SQL 四项生命周期，无跳过，sqlc 生成无差异 | runtime-consistency-sql.log |
+| 前端 15 项单元、类型、构建 | runtime-final-web-unit.log、runtime-final-web-types.log、runtime-final-web-build.log |
+| 完整 HTTP、TLS，及 60 秒增量 SSE、90 秒静默订阅、授权更新和进程退出 | runtime-final-full-http.log、runtime-final-full-tls.log |
+| Chromium 基线、Raw 和任务专项以及写结果未知的审计详情 | runtime-final-browser.log、runtime-final-raw-browser.log、runtime-final-task-browser.log |
+| 最终 Raw HTTP、TLS，两边各 36 次混合调用且零错误 | runtime-final-raw-http-last.log、runtime-final-raw-tls-last.log |
+| 任务 TLS、幂等恢复、文件结果、归属 | runtime-final-task-tls.log |
+| 私有指标、访问隔离、数据库和 Redis 故障恢复 | runtime-final-metrics.log |
+| HTTP/TLS 三轮同栈交替对照及六轮优雅退出 | runtime-http-tls-exclusive.json、runtime-comparison-observer-final.log |
+
+完整部署与浏览器验收先运行。最后发现的三个边界由最终代码的 Go race、vet 和 Raw HTTP/TLS 专项复验覆盖。边界分别为 SSE 已确认完成时下游断开、Raw 套接字超时的令牌归因，以及 Raw→SSE 读取错误正文的双向预算。审计和指标不重复分类。限额比较使用契约的统一字段定义，任务响应头共享任务解析，创建 API 复用请求绑定组件和草稿打开流程。
+
+原完整 HTTP 夹具对两个写入响应漂移仍断言 502。按写结果未知规范改为 504，首轮失败保留在 `.local/runtime-full-http-original-assertion.log`。任务浏览器初次审计验证受日志分页影响，修正筛选后通过。两次退出观测超门槛和历史 TLS 上游活动异常分别留存，生产峰值及长期负载尚未测量。

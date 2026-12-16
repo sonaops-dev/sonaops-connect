@@ -335,6 +335,29 @@ type Result struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Data    any    `json:"data"`
+
+	responseError error
+}
+
+var ErrInvalidUpstreamResponse = errors.New("upstream response does not match the API contract")
+
+// ResponseError reports a failure to evaluate or apply the response contract.
+// It is nil for a valid mapped response, including a declared business error.
+func (r Result) ResponseError() error { return r.responseError }
+
+func (r Result) Successful() bool { return r.Status >= 200 && r.Status < 300 }
+
+func responseFailure(err error) Result {
+	if errors.Is(err, ErrEvaluationBudget) {
+		return Result{
+			Status: 503, Code: "EVALUATION_BUDGET_EXCEEDED", Message: "Expression evaluation budget exceeded",
+			responseError: ErrEvaluationBudget,
+		}
+	}
+	return Result{
+		Status: 502, Code: "UPSTREAM_RESPONSE_INVALID", Message: "Upstream response does not match the API contract",
+		responseError: ErrInvalidUpstreamResponse,
+	}
 }
 
 type errorPlan struct {
@@ -387,11 +410,14 @@ func compileResponse(spec ResponseSpec, outcome Outcome) (responsePlan, error) {
 		result.projection = &projection
 	}
 	for _, rule := range outcome.Errors {
+		if rule.Code == "OK" || rule.Code == "STREAM_CLOSED" {
+			return responsePlan{}, fmt.Errorf("public error code %q is reserved for success", rule.Code)
+		}
 		if rule.UpstreamStatus < 200 || rule.UpstreamStatus > 599 || rule.Status < 400 || rule.Status > 599 ||
 			!code.MatchString(rule.Code) || strings.TrimSpace(rule.Message) == "" || len(rule.Message) > 200 {
 			return responsePlan{}, errors.New("invalid public error rule")
 		}
-		output := Result{rule.Status, rule.Code, rule.Message, nil}
+		output := Result{Status: rule.Status, Code: rule.Code, Message: rule.Message}
 		if rule.Business == nil {
 			if _, duplicate := result.fallbackErr[rule.UpstreamStatus]; duplicate ||
 				result.success[rule.UpstreamStatus] && result.predicate == nil {
@@ -430,13 +456,13 @@ func (plan *Plan) Respond(status int, body any, hasBody bool, publicPath map[str
 func (plan *Plan) RespondWithBudget(status int, body any, hasBody bool, evaluation *EvaluationBudget, publicPath map[string]string) Result {
 	evaluation = evaluationBudget([]*EvaluationBudget{evaluation})
 	p := plan.response
-	failure := Result{502, "UPSTREAM_RESPONSE_INVALID", "Upstream response does not match the API contract", nil}
+	failure := responseFailure(nil)
 	if hasBody {
 		var match *Result
 		for _, rule := range p.conditionalErr[status] {
 			matches, err := rule.predicate.matches(body, evaluation)
 			if err != nil {
-				return failure
+				return responseFailure(err)
 			}
 			if matches {
 				if match != nil {
@@ -455,7 +481,7 @@ func (plan *Plan) RespondWithBudget(status int, body any, hasBody bool, evaluati
 		var err error
 		matches, err = p.predicate.matches(body, evaluation)
 		if err != nil {
-			return failure
+			return responseFailure(err)
 		}
 		matches = matches && hasBody
 	}
@@ -465,19 +491,22 @@ func (plan *Plan) RespondWithBudget(status int, body any, hasBody bool, evaluati
 		}
 		return failure
 	}
-	output := Result{p.status, "OK", "Success", nil}
+	output := Result{Status: p.status, Code: "OK", Message: "Success"}
 	if p.projection != nil {
 		if !hasBody {
 			return failure
 		}
 		budget := maxValueNodes
 		value, found, err := p.projection.apply(body, &budget, evaluation)
-		if err != nil || !found || !withinJSONSize(value) || validateValue(p.projection.schema, value) != nil {
+		if err != nil {
+			return responseFailure(err)
+		}
+		if !found || !withinJSONSize(value) || validateValue(p.projection.schema, value) != nil {
 			return failure
 		}
 		output.Data = value
 	}
-	if _, err := TaskHeaders(plan.task, output, publicPath); err != nil {
+	if err := ValidateTaskIdentity(plan.task, output.Data, publicPath); err != nil {
 		return failure
 	}
 	return output

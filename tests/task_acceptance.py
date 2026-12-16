@@ -2,15 +2,15 @@
 
 import json
 import os
-import subprocess
-from pathlib import Path
-from management_acceptance import call_tool, token_request, bearer, grant_resources
 import secrets
+import subprocess
 import urllib.error
 import urllib.request
+from pathlib import Path
 
-from raw_fixture import PDF
+from management_acceptance import bearer, call_tool, grant_resources, token_request
 from raw_acceptance import sample, summary
+from raw_fixture import PDF
 
 
 def check_tasks(a):
@@ -240,6 +240,16 @@ def check_tasks(a):
     unknown_key = "unknown-" + secrets.token_hex(10)
     unknown, _ = request("submit", payload={"input": "unknown"}, status=504, key=unknown_key)
     assert unknown["code"] == "OUTCOME_UNKNOWN", unknown
+
+    def assert_unknown_audit():
+        rows = admin.json(a.console, f"{prefix}/logs?api_id={by_role['submit']['id']}&status=504")
+        row = next((row for row in rows if row["request_id"] == unknown["request_id"]), None)
+        assert row and row["code"] == "OUTCOME_UNKNOWN", rows
+        assert row["write_outcome_unknown"] and row["termination_reason"] == "upstream_transport", (
+            row
+        )
+
+    a.eventually(assert_unknown_audit)
     recovered, _ = request("lookup", unknown_key)
     recovered_id = recovered["data"]["task_id"]
     repeat, _ = request("submit", payload={"input": "unknown"}, status=202, key=unknown_key)
@@ -307,6 +317,7 @@ def check_tasks(a):
                     "routes": by_role,
                     "group_id": base["group_id"],
                     "upstream_id": upstream["id"],
+                    "unknown_request_id": unknown["request_id"],
                 }
             )
         )

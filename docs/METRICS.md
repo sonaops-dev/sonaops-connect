@@ -40,7 +40,7 @@ Auth、Server、Gateway 的内部监听地址均提供 `GET /metrics`，返回 `
 | sonaops_gateway_oauth_fetches_total | Counter，实际令牌获取成功/失败次数，缓存命中不算获取 |
 | sonaops_gateway_oauth_cache_hits_total | Counter，令牌缓存命中次数 |
 
-结果原因固定为 none、authentication、authorization、capacity、upstream_authentication、upstream、contract、dependency、other。SSE 握手成功后发生的协议失败会记为失败，不能仅按 HTTP 200 统计成功率。
+结果原因直接使用固定的 `termination_reason`，例如 `completed`、`business_rejected`、`upstream_timeout` 和 `transfer_budget`。配置的业务公开码只作诊断。SSE 握手后的失败仍记录真实原因。
 
 Histogram 的 bucket 为累积计数，单位为秒，包含 +Inf、count 与 sum。普通 JSON 延迟应单独选择 json；不要把长订阅寿命合并为 JSON 请求延迟。
 
@@ -64,7 +64,7 @@ Histogram 的 bucket 为累积计数，单位为秒，包含 +Inf、count 与 su
 
 部署方可根据依赖为 0、持续不就绪、发布未收敛、证书到期、认证失败、审计丢弃及容量拒绝等信号实现告警。具体阈值应以业务服务目标、采集间隔和实际负载为依据。
 
-SSE 的握手、终态、首事件、连接寿命、事件数、流量、活跃连接及旧代次连接指标继续保留，见 [部署和流式排障](DEPLOYMENT.md)。
+SSE 单独提供握手、按流类型标注的终止原因、首事件、连接寿命、事件数、活跃连接及旧代次连接指标。SSE 请求数与响应字节从同一套请求指标读取。详情见 [部署和流式排障](DEPLOYMENT.md)。
 
 ## 验证
 
@@ -77,6 +77,6 @@ SONAOPS_METRICS_ONLY=1 BROWSER=0 ./tests/acceptance.sh
 
 ## 传输终态与上游观察
 
-`sonaops_gateway_execution_outcomes_total{format,outcome}` 与 `sonaops_gateway_upstream_observations_total{format,result}` 使用固定枚举标签。前者区分完成、拒绝、取消、断开、撤权、过期、资源限制、上游/依赖/内部故障；后者仅 success、failure、ignored。JSON、SSE、Raw 共享执行分类，在公开响应写出结束后记录。实际成功写出的响应字节与 HTTP 提交状态分别统计。审计 API 增加必填 outcome 与 upstream_observation，界面和概览使用终态。取消、下游写失败、撤权、过期、资源限制及依赖故障不清空也不累加上游失败数，半开探测忽略后可重新探测。
+`sonaops_gateway_execution_outcomes_total{format,outcome}` 与 `sonaops_gateway_upstream_observations_total{format,result}` 使用固定枚举标签。前者区分完成、拒绝、取消、断开、撤权、过期、资源限制、上游/依赖/内部故障；后者仅 success、failure、ignored。JSON、SSE、Raw 共享执行分类，在公开响应写出结束后记录。实际成功写出的响应字节与 HTTP 提交状态分别统计。审计 API 提供必填的 `outcome`、`termination_reason`、`upstream_observation` 和 `write_outcome_unknown`，界面和概览直接读取执行结果。取消、下游写失败、撤权、过期、资源限制及依赖故障不清空也不累加上游失败数，半开探测忽略后可重新探测。
 
 完整规则与回归映射见 [运行一致性定稿](RUNTIME_CONSISTENCY.md)。

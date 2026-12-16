@@ -2,6 +2,7 @@ package contract
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -38,9 +39,13 @@ func TestExpressionRequestBindingAndOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	built, err := plan.Build(RequestValues{HasBody: true, Body: map[string]any{"a": json.Number("2"), "b": json.Number("3")}}, Invocation{})
+	input := RequestValues{HasBody: true, Body: map[string]any{"a": json.Number("2"), "b": json.Number("3")}}
+	built, err := plan.Build(input, Invocation{})
 	if err != nil || built.Body.(map[string]any)["sum"] != json.Number("5") {
 		t.Fatalf("%#v %v", built, err)
+	}
+	if _, err := plan.BuildWithBudget(input, Invocation{}, NewEvaluationBudget(0)); !errors.Is(err, ErrEvaluationBudget) {
+		t.Fatalf("request binding lost its budget error: %v", err)
 	}
 	expr.Inputs["a"] = ExpressionInput{Ref: "body.secret", Schema: Schema{Type: "integer"}}
 	if _, err := Compile(route); err == nil {
@@ -100,8 +105,8 @@ func TestExpressionRejectsCostAndInvalidRuntimeTypes(t *testing.T) {
 	for i := range list {
 		list[i] = json.Number("1")
 	}
-	if _, err := p.evaluate(func(string) (any, bool) { return list, true }); err == nil {
-		t.Fatal("cost limit not enforced")
+	if _, err := p.evaluate(func(string) (any, bool) { return list, true }); !errors.Is(err, ErrEvaluationBudget) {
+		t.Fatalf("cost limit returned wrong error: %v", err)
 	}
 	spec.Code = "xs[0]"
 	p, err = compileExpression(spec, Schema{Type: "integer"})

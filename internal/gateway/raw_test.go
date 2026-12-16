@@ -36,7 +36,9 @@ func rawTarget(t *testing.T, handler http.HandlerFunc, rawOutput bool) *route {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	origin, _ := url.Parse(server.URL)
-	return &route{spec: spec, plan: plan, evaluation: contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit), upstream: &upstream{origin: *origin, http: server.Client(), spec: fixtureUpstream(spec.UpstreamID)}}
+	item := &route{spec: spec, plan: plan, evaluation: contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit), upstream: &upstream{origin: *origin, http: server.Client(), spec: fixtureUpstream(spec.UpstreamID)}}
+	item.media = parseAccept(nil).negotiate(item)
+	return item
 }
 
 func TestRawUploadAndDownloadPreserveBytesAndIsolateHeaders(t *testing.T) {
@@ -132,7 +134,7 @@ func TestRawUnknownDownloadLimitAbortsWithoutAppendingJSON(t *testing.T) {
 		}()
 		item.sendTransfer(response, r, &record, mapped, "trusted")
 	}()
-	if !aborted || !record.committed || record.code != "TRANSFER_BUDGET_EXCEEDED" || !bytes.HasPrefix(response.Body.Bytes(), []byte("first")) || bytes.Contains(response.Body.Bytes(), []byte(`{"code"`)) {
+	if !aborted || !record.committed || record.code != "UPSTREAM_RESPONSE_INVALID" || record.execution.reason != reasonResponseLimit || !bytes.HasPrefix(response.Body.Bytes(), []byte("first")) || bytes.Contains(response.Body.Bytes(), []byte(`{"code"`)) {
 		t.Fatal("partial transfer was concealed", record.code, response.Body.Len())
 	}
 }
@@ -203,6 +205,9 @@ func TestRawHeaderBudgetStartsAfterTheUploadCompletes(t *testing.T) {
 	}
 	r, finish := beginTransfer(response, request, item, &mapped, nil, nil)
 	defer finish()
+	if err := requireRawByte(r, item, mapped); err != nil {
+		t.Fatal(err)
+	}
 	item.sendTransfer(response, r, &callRecord{occurred: time.Now()}, mapped, "trusted")
 	if response.Code != 200 {
 		t.Fatalf("upload incorrectly consumed the response-header budget: %d %s", response.Code, response.Body)

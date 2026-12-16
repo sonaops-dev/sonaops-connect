@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -146,6 +147,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	started := time.Now()
 	if errors.Is(executionCause(r.Context()), errStreamTokenExpired) {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+		record.terminate(reasonExpired)
 		record.respond(w, 401, "STREAM_TOKEN_EXPIRED", "Application access token expired", nil, nil)
 		return
 	}
@@ -164,96 +166,84 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	defer stop()
 	ctx, cancel := context.WithCancelCause(limited)
 	defer cancel(nil)
-	epoch, admitted := item.upstream.breaker.allow(time.Now())
-	if !admitted {
+	if check != nil {
+		var authorizationUpdates <-chan struct{}
+		if len(updates) > 0 {
+			authorizationUpdates = updates[0]
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			watchContinuous(ctx, 10*time.Second, check, authorizationUpdates, cancel, nil)
+		}()
+		defer func() {
+			cancel(nil)
+			<-done
+		}()
+	}
+	if !item.observeUpstream(record) {
 		record.respond(w, 503, "UPSTREAM_UNAVAILABLE", "Upstream temporarily unavailable", nil, nil)
 		return
 	}
-	observation := circuitIgnore
-	defer func() { item.finishExecution(epoch, ctx, record.code, record.status, observation) }()
 	req, err := item.buildUpstreamRequest(ctx, mapped, record.requestID, token)
 	if err != nil {
+		record.terminate(reasonInternal)
 		record.respond(w, 500, "INTERNAL_ERROR", "Invalid upstream request", nil, nil)
 		return
 	}
-	// Header timeout ends only the handshake, not the lifetime of an accepted stream.
+	req.Header.Set("Accept", "text/event-stream")
+	req.GetBody = nil
+	// Header timeout ends only the handshake, independently of stream lifetime.
 	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, func() { cancel(errUpstreamHeaderTimeout) })
 	defer stopHeaders()
 	req, wrote := attachWriteTrace(req)
 	response, err := item.outboundClient().Do(req)
 	stopped := stopHeaders()
-	if err != nil || !stopped {
-		if item.plan.IsTransfer() && r.Context().Err() != nil && !errors.Is(executionCause(r.Context()), errStreamTokenExpired) {
-			if response != nil {
-				response.Body.Close()
-			}
-			item.respondTransferFailure(w, record, executionCause(r.Context()), false)
-			return
-		}
-		if errors.Is(executionCause(r.Context()), errStreamTokenExpired) {
-			if response != nil {
-				response.Body.Close()
-			}
-			if uncertainWrite(item) && wrote.Load() {
-				record.respond(w, 504, "OUTCOME_UNKNOWN", "Upstream write result is unknown; query with the same idempotency key before retrying", nil, nil)
-				return
-			}
+	respondFailure := func(sent bool, err error) {
+		output := item.outboundFailure(record, ctx, sent, err)
+		if record.execution.reason == reasonExpired && !record.execution.writeUnknown {
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
-			record.respond(w, 401, "STREAM_TOKEN_EXPIRED", "Application access token expired", nil, nil)
-			return
+			output.Code = "STREAM_TOKEN_EXPIRED"
 		}
+		record.respondResult(w, output)
+	}
+	if err != nil || !stopped {
 		if response != nil {
 			response.Body.Close()
 		}
-		observation = circuitFailure
-		if uncertainWrite(item) && !wrote.Load() {
-			record.respond(w, 503, "UPSTREAM_UNAVAILABLE", "Upstream request was not sent", nil, nil)
-			return
-		}
-		if uncertainWrite(item) {
-			record.respond(w, 504, "OUTCOME_UNKNOWN", "Upstream write result is unknown; query with the same idempotency key before retrying", nil, nil)
-			return
-		}
-		record.respond(w, 504, "UPSTREAM_TIMEOUT", "Upstream handshake failed", nil, nil)
+		respondFailure(wrote.Load() || response != nil, err)
 		return
 	}
 	defer response.Body.Close()
-	observation = httpObservation(response.StatusCode)
-	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if response.StatusCode != 200 {
-		observation = httpObservation(response.StatusCode)
-		var decoded any
-		hasBody := false
-		if item.plan.NeedsResponseBody(response.StatusCode) {
-			stop := time.AfterFunc(3*time.Second, func() { cancel(errUpstreamHeaderTimeout) })
-			raw, readErr := io.ReadAll(io.LimitReader(response.Body, maxPayload+1))
-			stop.Stop()
-			if readErr != nil || len(raw) > maxPayload || (len(raw) > 0 && !jsonContentType(media)) {
-				record.respond(w, 502, "UPSTREAM_RESPONSE_INVALID", "Invalid upstream error response", nil, nil)
-				return
-			}
-			hasBody = len(raw) > 0
-			if hasBody {
-				decoded, err = contract.DecodeJSON(raw)
-				if err != nil {
-					record.respond(w, 502, "UPSTREAM_RESPONSE_INVALID", "Invalid upstream error response", nil, nil)
-					return
-				}
-			}
+		if !item.plan.IsTransfer() {
+			timer := time.AfterFunc(3*time.Second, func() { cancel(errTransferIdle) })
+			defer timer.Stop()
+		}
+		decoded, hasBody, err := item.readUpstreamJSON(ctx, response, nil)
+		if err != nil {
+			respondFailure(true, err)
+			return
 		}
 		output := item.plan.RespondWithBudget(response.StatusCode, decoded, hasBody, evaluation, mapped.PublicPath)
-		record.respond(w, output.Status, output.Code, output.Message, nil, nil)
+		record.respondResult(w, item.mappedResult(record, response.StatusCode, output))
 		return
 	}
-	if media != "text/event-stream" {
-		observation = circuitFailure
-		record.respond(w, 502, "UPSTREAM_RESPONSE_INVALID", "Invalid upstream event stream", nil, nil)
+	media, params, mediaErr := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if mediaErr != nil || media != "text/event-stream" || len(response.Header.Values("Content-Type")) != 1 || (params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8")) {
+		respondFailure(true, contract.ErrInvalidUpstreamResponse)
 		return
 	}
 	if err := awaitUpload(ctx, mapped); err != nil {
-		item.respondTransferFailure(w, record, err, false)
+		respondFailure(true, err)
 		return
 	}
+	if ctx.Err() != nil {
+		respondFailure(true, executionCause(ctx))
+		return
+	}
+	record.execution.upstream = circuitSuccess
+	record.execution.writeUnknown = p.Kind == "finite" && uncertainWrite(item)
 	controller := http.NewResponseController(w)
 	_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -264,6 +254,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	record.committed = true
 	w.WriteHeader(200)
 	if err = controller.Flush(); err != nil {
+		record.terminate(reasonDisconnected)
 		record.code = "CLIENT_DISCONNECTED"
 		return
 	}
@@ -282,8 +273,6 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	defer idle.Stop()
 	heartbeat := time.NewTicker(time.Duration(p.HeartbeatIntervalMS) * time.Millisecond)
 	defer heartbeat.Stop()
-	auth := time.NewTicker(10 * time.Second)
-	defer auth.Stop()
 	var first <-chan time.Time
 	var firstTimer *time.Timer
 	if p.Kind == "finite" {
@@ -293,14 +282,14 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	}
 	write := func(payload []byte) error {
 		_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
-		written, err := w.Write(payload)
-		record.bytes += int64(written)
+		_, err := w.Write(payload)
 		if err == nil {
 			err = controller.Flush()
 		}
 		return err
 	}
-	fail := func(code string) {
+	fail := func(reason executionReason, code string) {
+		record.terminate(reason)
 		record.code = code
 		if p.ErrorEvent != "" {
 			data, _ := json.Marshal(map[string]string{"code": code, "request_id": record.requestID})
@@ -308,46 +297,26 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 		}
 	}
 	finishCancellation := func() {
-		cause := executionCause(ctx)
-		switch {
-		case errors.Is(cause, errLiveDependency):
-			fail("STREAM_DEPENDENCY_UNAVAILABLE")
-		case errors.Is(cause, errTransferAuthorizationLost):
-			fail("STREAM_AUTHORIZATION_LOST")
-		case errors.Is(cause, errRawTooLarge):
-			fail("STREAM_BUDGET_EXCEEDED")
-		case errors.Is(cause, errStreamTokenExpired):
-			fail("STREAM_TOKEN_EXPIRED")
-		case errors.Is(cause, errTransferIdle):
-			fail("UPSTREAM_IDLE_TIMEOUT")
-		case errors.Is(cause, errUploadIdle):
-			fail("UPLOAD_IDLE_TIMEOUT")
-		case errors.Is(cause, errTransferLifetime), errors.Is(cause, errStreamLifetime):
-			fail("STREAM_LIFETIME_EXCEEDED")
-		default:
+		failure := failureForCause(executionCause(ctx))
+		switch failure.reason {
+		case reasonDependency:
+			fail(reasonDependency, "STREAM_DEPENDENCY_UNAVAILABLE")
+		case reasonRevoked:
+			fail(reasonRevoked, "STREAM_AUTHORIZATION_LOST")
+		case reasonTransferBudget:
+			fail(reasonTransferBudget, "STREAM_BUDGET_EXCEEDED")
+		case reasonExpired:
+			fail(reasonExpired, "STREAM_TOKEN_EXPIRED")
+		case reasonUpstreamIdle:
+			fail(reasonUpstreamIdle, "UPSTREAM_IDLE_TIMEOUT")
+		case reasonLifetime:
+			fail(reasonLifetime, "STREAM_LIFETIME_EXCEEDED")
+		case reasonCancelled:
+			record.terminate(reasonCancelled)
 			record.code = "CLIENT_CANCELLED"
+		default:
+			fail(failure.reason, failure.code)
 		}
-	}
-	var authorizationUpdates <-chan struct{}
-	if len(updates) > 0 {
-		authorizationUpdates = updates[0]
-	}
-	validateAuthorization := func() bool {
-		if check != nil {
-			if err := check(ctx); err != nil {
-				if ctx.Err() != nil && !errors.Is(executionCause(ctx), context.Canceled) {
-					finishCancellation()
-					return false
-				}
-				if errors.Is(err, errLiveDependency) {
-					fail("STREAM_DEPENDENCY_UNAVAILABLE")
-				} else {
-					fail("STREAM_AUTHORIZATION_LOST")
-				}
-				return false
-			}
-		}
-		return true
 	}
 	count := 0
 	var outputBytes int64
@@ -361,26 +330,17 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			finishCancellation()
 			return
 		case <-first:
-			observation = circuitFailure
-			fail("FIRST_EVENT_TIMEOUT")
+			fail(reasonFirstEvent, "FIRST_EVENT_TIMEOUT")
 			return
 		case <-idle.C:
-			observation = circuitFailure
-			fail("UPSTREAM_IDLE_TIMEOUT")
+			fail(reasonUpstreamIdle, "UPSTREAM_IDLE_TIMEOUT")
 			return
-		case <-auth.C:
-			if !validateAuthorization() {
-				return
-			}
-		case <-authorizationUpdates:
-			if !validateAuthorization() {
-				return
-			}
 		case <-heartbeat.C:
 			if err := write([]byte(": heartbeat\n\n")); err != nil {
 				if ctx.Err() != nil && !errors.Is(executionCause(ctx), context.Canceled) {
 					finishCancellation()
 				} else {
+					record.terminate(reasonDisconnected)
 					record.code = "CLIENT_DISCONNECTED"
 				}
 				return
@@ -392,20 +352,19 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			}
 			if !ok {
 				if p.Kind == "subscription" {
+					record.terminate(reasonStreamClosed)
 					record.code = "STREAM_CLOSED"
 				} else {
-					observation = circuitFailure
-					fail("STREAM_INCOMPLETE")
+					fail(reasonStreamIncomplete, "STREAM_INCOMPLETE")
 				}
 				return
 			}
 			if unit.err != nil {
 				if errors.Is(unit.err, errStreamByteBudget) {
-					fail("STREAM_BUDGET_EXCEEDED")
+					fail(reasonStreamBudget, "STREAM_BUDGET_EXCEEDED")
 					return
 				}
-				observation = circuitFailure
-				fail("UPSTREAM_RESPONSE_INVALID")
+				fail(reasonInvalidResponse, "UPSTREAM_RESPONSE_INVALID")
 				return
 			}
 			if !idle.Stop() {
@@ -421,36 +380,37 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			name, value, complete, err := item.plan.ProjectEventWithBudget(unit.event.name, unit.event.data, evaluation, mapped.PublicPath)
 			if err != nil {
 				if errors.Is(err, contract.ErrEvaluationBudget) {
-					fail("STREAM_EVALUATION_BUDGET_EXCEEDED")
+					fail(reasonEvaluation, "STREAM_EVALUATION_BUDGET_EXCEEDED")
 					return
 				}
-				observation = circuitFailure
-				fail("UPSTREAM_RESPONSE_INVALID")
+				fail(reasonInvalidResponse, "UPSTREAM_RESPONSE_INVALID")
 				return
 			}
 			value = item.redactBackend(value, token)
 			if item.plan.ValidatePublicEvent(name, value) != nil || contract.ValidateTaskIdentity(item.spec.Task, value, mapped.PublicPath) != nil {
-				observation = circuitFailure
-				fail("UPSTREAM_RESPONSE_INVALID")
+				fail(reasonInvalidResponse, "UPSTREAM_RESPONSE_INVALID")
 				return
 			}
 			raw, err := json.Marshal(value)
 			if err != nil {
-				observation = circuitFailure
-				fail("UPSTREAM_RESPONSE_INVALID")
+				fail(reasonInvalidResponse, "UPSTREAM_RESPONSE_INVALID")
 				return
+			}
+			if complete {
+				record.execution.writeUnknown = false
 			}
 			payload := []byte(fmt.Sprintf("event: %s\ndata: %s\n\n", name, raw))
 			count++
 			outputBytes += int64(len(payload))
 			if count > p.MaxEvents || outputBytes > p.MaxBytes {
-				fail("STREAM_BUDGET_EXCEEDED")
+				fail(reasonStreamBudget, "STREAM_BUDGET_EXCEEDED")
 				return
 			}
 			if err = write(payload); err != nil {
 				if ctx.Err() != nil && !errors.Is(executionCause(ctx), context.Canceled) {
 					finishCancellation()
 				} else {
+					record.terminate(reasonDisconnected)
 					record.code = "CLIENT_DISCONNECTED"
 				}
 				return
@@ -461,6 +421,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			}
 			first = nil
 			if complete {
+				record.terminate(reasonCompleted)
 				record.code = "OK"
 				return
 			}

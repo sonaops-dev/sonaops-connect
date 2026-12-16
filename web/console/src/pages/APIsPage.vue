@@ -17,7 +17,14 @@ import Modal from '../../../shared/src/Modal.vue'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import PageView from '../../../shared/src/PageView.vue'
-import type { APIRoute, Projection, RequestSpec, Schema } from '../../../shared/src/api'
+import type {
+  APIRoute,
+  EffectiveGovernance,
+  Projection,
+  RequestSpec,
+  ReviewablePlan,
+  Schema,
+} from '../../../shared/src/api'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import type { PageHeading } from '../../../shared/src/pageData'
 import { useSearch } from '../../../shared/src/useSearch'
@@ -26,9 +33,7 @@ import RouteForm from '../RouteForm.vue'
 import TaskTemplate from '../api/TaskTemplate.vue'
 import ImportCandidates from '../api/ImportCandidates.vue'
 import CandidateReview from '../api/CandidateReview.vue'
-import type { ReviewablePlan } from '../../../shared/src/api'
 import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
-import type { EffectiveGovernance } from '../../../shared/src/api'
 import TestEvidence from '../api/TestEvidence.vue'
 import TestWorkbench from '../api/TestWorkbench.vue'
 import { admin } from '../consoleAPI'
@@ -127,16 +132,6 @@ function publish() {
     await refresh()
   })
 }
-function copy(row: APIRoute) {
-  open(row)
-  routeID.value = ''
-  if (!route.value) return
-  delete route.value.key
-  delete route.value.revision
-  delete route.value.generation
-  route.value.name += ' (copy)'
-  initialRoute.value = ''
-}
 const currentPage = ref(1)
 const entries = computed(() =>
   data.value.apis.filter(
@@ -184,34 +179,6 @@ const columns = computed(() => [
 ])
 const initialRoute = ref('')
 const activeSection = ref('api-base')
-const expandedAdvanced = ref<string[]>([])
-let pendingInvalidFocus = false
-let reportingValidity = false
-function focusInvalid(event: Event) {
-  if (reportingValidity) return
-  event.preventDefault()
-  if (pendingInvalidFocus) return
-  const target = event.target
-  if (
-    !(
-      target instanceof HTMLInputElement ||
-      target instanceof HTMLTextAreaElement ||
-      target instanceof HTMLSelectElement
-    )
-  )
-    return
-  pendingInvalidFocus = true
-  const section = target.closest('section[id]')
-  if (section) activeSection.value = section.id
-  if (target.closest('.advanced-settings')) expandedAdvanced.value = ['advanced']
-  void nextTick(() => {
-    target.focus()
-    reportingValidity = true
-    target.reportValidity()
-    reportingValidity = false
-    pendingInvalidFocus = false
-  })
-}
 const dirty = computed(() => !!route.value && JSON.stringify(route.value) !== initialRoute.value)
 function canLeave() {
   return !dirty.value || window.confirm(t('apIs.discardUnsavedApiChanges'))
@@ -249,19 +216,7 @@ function newRoute(): APIRoute {
   }
 }
 
-function open(row?: APIRoute) {
-  activeSection.value = 'api-base'
-  expandedAdvanced.value = []
-  actionError.value = ''
-  warnings.value = []
-  importedResponse.value = undefined
-  importedRequest.value = undefined
-  routeID.value = row?.id ?? ''
-  if (!row) {
-    route.value = newRoute()
-    initialRoute.value = JSON.stringify(route.value)
-    return
-  }
+function editableRoute(row: APIRoute): APIRoute {
   const {
     id: _id,
     enabled: _enabled,
@@ -274,24 +229,40 @@ function open(row?: APIRoute) {
     upstream: _upstream,
     ...spec
   } = row
-  route.value = {
+  const draft: APIRoute = {
     ...newRoute(),
     ...JSON.parse(JSON.stringify(spec)),
   }
-  route.value!.bindings ??= []
-  route.value!.outcome.errors ??= []
+  draft.bindings ??= []
+  draft.outcome.errors ??= []
+  return draft
+}
+
+function open(row?: APIRoute, id = row?.id ?? '') {
+  activeSection.value = 'api-base'
+  actionError.value = ''
+  warnings.value = []
+  importedResponse.value = undefined
+  importedRequest.value = undefined
+  routeID.value = id
+  route.value = row ? editableRoute(row) : newRoute()
   initialRoute.value = JSON.stringify(route.value)
+  return route.value
+}
+
+function copy(row: APIRoute) {
+  const draft = open(row, '')
+  delete draft.key
+  delete draft.revision
+  delete draft.generation
+  draft.name += ' (copy)'
+  initialRoute.value = ''
 }
 
 function review(candidate: APIRoute, notices: string[]) {
-  open(candidate)
-  routeID.value = ''
+  const imported = open(candidate, '')
   warnings.value = notices
-  const imported = route.value
-  if (!imported) return
-  if (imported.public_request.raw) {
-    importedRequest.value = undefined
-  } else {
+  if (!imported.public_request.raw) {
     importedRequest.value = { request: imported.public_request, bindings: imported.bindings }
     imported.public_request = { format: 'none' }
     imported.bindings = []
@@ -301,30 +272,22 @@ function review(candidate: APIRoute, notices: string[]) {
     importedResponse.value = { schema: response.schema, mapping: response.mapping }
     imported.public_response = { mode: 'single', format: 'json', status: response.status }
   }
-  initialRoute.value = JSON.stringify(route.value)
+  initialRoute.value = JSON.stringify(imported)
 }
 
 function save(stay = false) {
-  if (!route.value) return
-  if (!route.value.group_id || !route.value.upstream_id) {
+  const draft = route.value
+  if (!draft) return
+  if (!draft.group_id || !draft.upstream_id) {
     actionError.value = t('apIs.selectAnApiGroupAndUpstreamBeforeSaving')
     activeSection.value = 'api-base'
-    void nextTick(() =>
-      document
-        .querySelector<HTMLElement>(
-          !route.value?.group_id ? '[aria-label="API group"]' : '[aria-label="Upstream"]',
-        )
-        ?.focus(),
-    )
+    const field = t(!draft.group_id ? 'routeForm.apiGroup' : 'routeForm.upstream')
+    void nextTick(() => document.querySelector<HTMLElement>(`[aria-label="${field}"]`)?.focus())
     return
   }
   return run(async () => {
     const id = routeID.value
-    const saved = await admin.send<APIRoute>(
-      id ? 'apis/' + id : 'apis',
-      id ? 'PUT' : 'POST',
-      route.value,
-    )
+    const saved = await admin.send<APIRoute>(id ? 'apis/' + id : 'apis', id ? 'PUT' : 'POST', draft)
     if (stay) {
       open(saved)
       activeSection.value = 'api-test'
@@ -372,7 +335,6 @@ function save(stay = false) {
       class="dialog-form"
       novalidate
       @submit.prevent="save(false)"
-      @invalid.capture="focusInvalid"
     >
       <section class="panel padded">
         <label
@@ -386,7 +348,6 @@ function save(stay = false) {
       </section>
       <RouteForm
         v-model:section="activeSection"
-        v-model:expanded-advanced="expandedAdvanced"
         :route="route"
         :groups="data.groups"
         :upstreams="data.upstreams"

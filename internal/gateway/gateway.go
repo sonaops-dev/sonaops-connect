@@ -178,13 +178,17 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		failure := recover()
 		if failure != nil && failure != http.ErrAbortHandler {
 			slog.Error("gateway request failed unexpectedly", "request_id", record.requestID)
-			record.respond(w, 500, "INTERNAL_ERROR", "Internal server error", nil, nil)
-			record.code = "INTERNAL_ERROR"
+			record.terminate(reasonInternal)
+			if record.committed {
+				failure = http.ErrAbortHandler
+			} else {
+				record.respond(w, 500, "INTERNAL_ERROR", "Internal server error", nil, nil)
+			}
 		}
 		record.latency = int32(time.Since(start).Milliseconds())
 		record.finish(incomingContext, writer)
 		s.metrics.requests.active.Add(-1)
-		s.metrics.requests.observe(record, time.Since(start), writer.bytes)
+		s.metrics.requests.observe(record, time.Since(start))
 		s.metrics.observe(record.status)
 		s.metrics.streams.observe(record, time.Now())
 		s.logger.record(record)
@@ -196,21 +200,25 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	fromPortal := s.portalHost != "" && strings.EqualFold(r.Host, s.portalHost)
 	if !strings.HasPrefix(r.URL.Path, contract.PublicRoutePrefix) ||
 		s.publicHost != "" && !fromPortal && !strings.EqualFold(r.Host, s.publicHost) {
+		record.terminate(reasonRequestRejected)
 		record.respond(w, 404, "API_NOT_FOUND", "API not found", nil, nil)
 		return
 	}
 	current := s.acquireRelease()
 	if current == nil {
+		record.terminate(reasonDependency)
 		record.respond(w, 503, "SERVICE_UNAVAILABLE", "Gateway configuration unavailable", nil, nil)
 		return
 	}
 	defer current.release()
 	if s.publicFenced(time.Now()) {
+		record.terminate(reasonDependency)
 		record.respond(w, 503, "RELEASE_NOT_CONVERGED", "Gateway has not loaded the desired release", nil, nil)
 		return
 	}
 	route, fields := current.match(r)
 	if route == nil {
+		record.terminate(reasonRequestRejected)
 		record.respond(w, 404, "API_NOT_FOUND", "API not found", nil, nil)
 		return
 	}
@@ -221,7 +229,6 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	}
 	if route.plan.IsStream() {
 		record.streamKind = route.plan.StreamPolicy().Kind
-		s.metrics.streams.start(record.streamKind)
 	}
 
 	scheme, auth, ok := strings.Cut(r.Header.Get("Authorization"), " ")
@@ -250,30 +257,33 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	cancel()
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
+		record.terminate(reasonAuthorization)
 		record.respond(w, 403, "ACCESS_DENIED", "Application has no access to this API", nil, nil)
 		return
 	case err != nil:
+		record.terminate(reasonDependency)
 		record.respond(w, 503, "AUTHORIZATION_UNAVAILABLE", "Authorization unavailable", nil, nil)
 		return
 	case !allowedIP(platform.RemoteIP(r), access.IpAllowlist):
+		record.terminate(reasonAuthorization)
 		record.respond(w, 403, "IP_NOT_ALLOWED", "Source IP is not allowed", nil, nil)
 		return
 	}
 
 	var applicationGovernance contract.GovernanceLimits
 	if err := contract.DecodeDocument(access.Governance, &applicationGovernance); err != nil {
+		record.terminate(reasonDependency)
 		record.respond(w, 503, "POLICY_UNAVAILABLE", "Application policy unavailable", nil, nil)
 		return
 	}
 	effective, err := contract.ResolveGovernance(current.policy, route.upstream.governanceSpec(), route.governanceSpec(), &applicationGovernance)
 	if err != nil {
+		record.terminate(reasonDependency)
 		record.respond(w, 503, "POLICY_UNAVAILABLE", "Effective policy unavailable", nil, nil)
 		return
 	}
 	scoped := *route
 	route = &scoped
-	route.call = &record
-	route.execution = &record.execution
 	route.metrics = &s.metrics
 	route.release = current
 	route.evaluation = contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit)
@@ -286,11 +296,13 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	key := "sonaops:rate:" + route.spec.ID + ":" + claims.Subject
 	allowed, err := platform.Allow(r.Context(), s.resources.Redis, key, route.spec.RatePerMinute, time.Minute)
 	if err != nil {
+		record.terminate(reasonDependency)
 		record.respond(w, 503, "RATE_LIMIT_UNAVAILABLE", "Rate limiter unavailable", nil, nil)
 		return
 	}
 	if !allowed {
 		w.Header().Set("Retry-After", "60")
+		record.terminate(reasonRate)
 		record.respond(w, 429, "RATE_LIMITED", "Request rate exceeded", nil, nil)
 		return
 	}
@@ -300,25 +312,31 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	}{{"application:" + claims.Subject, route.governance.ApplicationRatePerMinute}, {"api:" + route.spec.ID, route.governance.APIRatePerMinute}, {"upstream:" + route.spec.UpstreamID, route.governance.UpstreamRatePerMinute}, {"instance:" + s.status.InstanceID, route.governance.InstanceRatePerMinute}} {
 		allowed, err := platform.Allow(r.Context(), s.resources.Redis, "sonaops:aggregate-rate:"+bucket.key, bucket.limit, time.Minute)
 		if err != nil {
+			record.terminate(reasonDependency)
 			record.respond(w, 503, "RATE_LIMIT_UNAVAILABLE", "Rate limiter unavailable", nil, nil)
 			return
 		}
 		if !allowed {
 			w.Header().Set("Retry-After", "60")
+			record.terminate(reasonRate)
 			record.respond(w, 429, "RATE_LIMITED", "Aggregate request rate exceeded", nil, nil)
 			return
 		}
 	}
-	if len(negotiateResponse(route, r.Header.Get("Accept"))) == 0 {
+	route.media = parseAccept(r.Header.Values("Accept")).negotiate(route)
+	if len(route.media) == 0 {
+		record.terminate(reasonRequestRejected)
 		record.respond(w, 406, "NOT_ACCEPTABLE", "Requested response media type is unavailable", nil, nil)
 		return
 	}
-	if route.plan.IsStream() || route.plan.IsTransfer() {
-		ctx, stop := context.WithDeadlineCause(r.Context(), claims.ExpiresAt.Time, errStreamTokenExpired)
-		defer stop()
-		r = r.WithContext(ctx)
-	}
+	tokenContext, stopToken := context.WithDeadlineCause(r.Context(), claims.ExpiresAt.Time, errStreamTokenExpired)
+	defer stopToken()
+	r = r.WithContext(tokenContext)
 	input, inputErr := readAPIRequest(w, r, fields, route)
+	if tokenContext.Err() != nil {
+		record.fail(w, failureForCause(executionCause(tokenContext)))
+		return
+	}
 	if inputErr != nil {
 		respondInputError(w, &record, inputErr)
 		return
@@ -331,10 +349,15 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	invocation.Credential = credentialResolver(identity)
 	mapped, err := route.plan.BuildWithBudget(input, invocation, route.evaluation)
 	if err != nil {
-		respondInputError(w, &record, mappingError(err))
+		if errors.Is(err, contract.ErrEvaluationBudget) {
+			record.fail(w, executionFailure{reasonEvaluation, 503, "EVALUATION_BUDGET_EXCEEDED", "Request mapping exceeded its evaluation budget"})
+		} else {
+			respondInputError(w, &record, mappingError(err))
+		}
 		return
 	}
 	if err := bindIdempotency(r, route, input, &mapped); err != nil {
+		record.terminate(reasonRequestRejected)
 		record.respond(w, 400, "INVALID_IDEMPOTENCY_KEY", err.Error(), nil, nil)
 		return
 	}
@@ -345,15 +368,23 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	}
 	if route.plan.IsStream() || route.plan.IsTransfer() {
 		if route.plan.IsStream() && r.Header.Get("Last-Event-ID") != "" {
+			record.terminate(reasonRequestRejected)
 			record.respond(w, 400, "RESUME_NOT_SUPPORTED", "This stream does not support resume", nil, nil)
 			return
 		}
 		lease, admitted, err := s.acquireStream(r.Context(), route, claims.Subject)
+		if tokenContext.Err() != nil {
+			lease.release()
+			record.fail(w, failureForCause(executionCause(tokenContext)))
+			return
+		}
 		if err != nil {
+			record.terminate(reasonDependency)
 			record.respond(w, 503, "STREAM_QUOTA_UNAVAILABLE", "Continuous request quota unavailable", nil, nil)
 			return
 		}
 		if !admitted {
+			record.terminate(reasonConcurrency)
 			record.respond(w, 429, "STREAM_LIMIT_EXCEEDED", "Continuous request concurrency limit exceeded", nil, nil)
 			return
 		}
@@ -365,8 +396,6 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		checks := make(chan struct{}, 1)
 		s.activeChecks.Store(record.requestID, checks)
 		defer s.activeChecks.Delete(record.requestID)
-		continuousContext, cancelContinuous := context.WithDeadlineCause(r.Context(), claims.ExpiresAt.Time, errStreamTokenExpired)
-		defer cancelContinuous()
 		check := func(parent context.Context) error {
 			if route.auth != nil {
 				if err := route.auth.check(parent); err != nil {
@@ -400,22 +429,30 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return errors.Join(errLiveDependency, err)
 			}
-			old, new := route.governance, latest.Limits
-			if new.ApplicationRatePerMinute < old.ApplicationRatePerMinute || new.APIRatePerMinute < old.APIRatePerMinute || new.UpstreamRatePerMinute < old.UpstreamRatePerMinute || new.InstanceRatePerMinute < old.InstanceRatePerMinute || new.RatePerMinute < old.RatePerMinute || new.TimeoutMS < old.TimeoutMS || new.MaxStreamBytes < old.MaxStreamBytes || new.MaxStreamDurationMS < old.MaxStreamDurationMS || new.MaxStreamsPerApplication < old.MaxStreamsPerApplication || new.MaxStreamsPerAPI < old.MaxStreamsPerAPI || new.MaxStreamsPerUpstream < old.MaxStreamsPerUpstream || new.MaxStreamsPerInstance < old.MaxStreamsPerInstance {
+			if latest.Limits.TighterThan(route.governance) {
 				return errTransferAuthorizationLost
 			}
 			return nil
 		}
 		if route.plan.IsTransfer() {
-			transferRequest, finish := beginTransfer(w, r.WithContext(continuousContext), route, &mapped, check, checks)
+			transferRequest, finish := beginTransfer(w, r, route, &mapped, check, checks)
 			defer finish()
+			if err := requireRawByte(transferRequest, route, mapped); err != nil {
+				if errors.Is(err, errMissingRawBody) {
+					record.terminate(reasonRequestRejected)
+					record.respond(w, 400, "INVALID_BODY", "Required raw body is missing or unreadable", nil, map[string]string{"field": "body"})
+				} else {
+					record.fail(w, failureForCause(err))
+				}
+				return
+			}
 			if route.plan.IsStream() {
 				route.sendStream(w, transferRequest, &record, mapped, token, nil)
 			} else {
 				route.sendTransfer(w, transferRequest, &record, mapped, token)
 			}
 		} else {
-			route.sendStream(w, r.WithContext(continuousContext), &record, mapped, token, check, checks)
+			route.sendStream(w, r, &record, mapped, token, check, checks)
 		}
 		return
 	}
@@ -423,16 +460,8 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		respondInputError(w, &record, mappingError(err))
 		return
 	}
-	output := route.send(r.Context(), mapped, record.requestID, token)
-	headers, err := contract.TaskHeaders(route.spec.Task, output, fields)
-	if err != nil {
-		output = invalidUpstreamResponse()
-	}
-	for name, values := range headers {
-		w.Header()[name] = values
-	}
-	record.respond(w, output.Status, output.Code, output.Message, output.Data, nil)
-
+	output := route.sendWithDiagnostics(r.Context(), mapped, record.requestID, token, nil, &record)
+	record.respondResult(w, output)
 }
 
 func respondInputError(w http.ResponseWriter, record *callRecord, err *inputError) {
@@ -440,11 +469,22 @@ func respondInputError(w http.ResponseWriter, record *callRecord, err *inputErro
 	if err.field != "" {
 		details = map[string]string{"field": err.field}
 	}
+	switch err.status {
+	case 413:
+		record.terminate(reasonUploadLimit)
+	case 503:
+		record.terminate(reasonUpstreamAuth)
+	case 500:
+		record.terminate(reasonInternal)
+	default:
+		record.terminate(reasonRequestRejected)
+	}
 	record.respond(w, err.status, err.code, err.message, nil, details)
 }
 
 func invalidToken(w http.ResponseWriter, record *callRecord) {
 	w.Header().Set("WWW-Authenticate", "Bearer realm=\"sonaops\", error=\"invalid_token\"")
+	record.terminate(reasonAuthentication)
 	record.respond(w, 401, "INVALID_TOKEN", "Valid application access token required", nil, nil)
 }
 

@@ -32,8 +32,11 @@ func TestJSONCredentialRedactionCannotViolatePublicSchema(t *testing.T) {
 	}
 	origin, _ := url.Parse(server.URL)
 	item := &route{spec: spec, plan: plan, upstream: &upstream{origin: *origin, http: server.Client()}}
-	result := item.send(context.Background(), contract.BuiltRequest{Path: map[string]string{"identifier": "safe"}}, platform.UUID(), secret)
-	if result.Status != 502 || result.Code != "UPSTREAM_RESPONSE_INVALID" || result.Data != nil {
+	record := callRecord{}
+	result := item.sendWithDiagnostics(context.Background(), contract.BuiltRequest{Path: map[string]string{"identifier": "safe"}}, platform.UUID(), secret, nil, &record)
+	record.settle()
+	if result.Status != 504 || result.Code != "OUTCOME_UNKNOWN" || result.Data != nil ||
+		record.execution.reason != reasonInvalidResponse || !record.execution.writeUnknown {
 		t.Fatalf("invalid post-redaction public result %+v", result)
 	}
 	raw, _ := json.Marshal(result)

@@ -16,25 +16,24 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Barrier
 from uuid import UUID
 
+from authz_target_acceptance import check_authz_targets
 from bundle_acceptance import check_bundle_source, check_bundle_target, check_bundles
-from sse_acceptance import check_sse
-from sample_fixtures import review_change_set
-from m7_schema_acceptance import check_m7_schemas
+from dependency_acceptance import check_dependencies
+from idempotency_acceptance import check_idempotency
 from m7_auth_acceptance import check_m7_auth
 from m7_bundle_acceptance import check_m7_bundle_transfer
-from authz_target_acceptance import check_authz_targets
-from tenant_acceptance import check_tenant_isolation
-from idempotency_acceptance import check_idempotency
-from dependency_acceptance import check_dependencies
-from multi_gateway_acceptance import check_multi_gateway
+from m7_schema_acceptance import check_m7_schemas
 from management_acceptance import check_management
+from multi_gateway_acceptance import check_multi_gateway
+from sample_fixtures import review_change_set
 from snapshot_acceptance import check_snapshot_integrity
-
+from sse_acceptance import check_sse
+from tenant_acceptance import check_tenant_isolation
 
 env = Path(sys.argv[1])
 settings = dict(line.split("=", 1) for line in env.read_text().splitlines())
@@ -843,11 +842,9 @@ def main():
     assert (
         call(anon, token, expected=422, variant="business")["code"] == "FIXTURE_BUSINESS_CONFLICT"
     )
-    assert call(anon, token, expected=502, variant="drift")["code"] == "UPSTREAM_RESPONSE_INVALID"
-    assert (
-        call(anon, token, expected=502, variant="unrecognized")["code"]
-        == "UPSTREAM_RESPONSE_INVALID"
-    )
+    for malformed_write in ("drift", "unrecognized"):
+        unknown = call(anon, token, expected=504, variant=malformed_write)
+        assert unknown["code"] == "OUTCOME_UNKNOWN" and unknown["data"] is None, unknown
     zero = call(
         anon, token, payload={"input": 0, "flag": False, "comment": "", "tags": []}, query=""
     )["data"]
@@ -1094,7 +1091,7 @@ def main():
     )
     check_edge_errors(anon)
 
-    restart_time = datetime.now(timezone.utc).isoformat()
+    restart_time = datetime.now(UTC).isoformat()
     compose("stop")
     compose("up", "-d", "--wait")
     assert_no_admin_password_since(restart_time)
@@ -1255,7 +1252,7 @@ def check_admin_account_update_and_reset(admin):
     _, headers = admin.send(console, "/auth/login", status=303)
     assert admin.login_form(headers["Location"], admin_email, status=401) is None
     assert admin.login(console, updated_email, secret=updated_password)["id"] == original_id
-    restart_time = datetime.now(timezone.utc).isoformat()
+    restart_time = datetime.now(UTC).isoformat()
     compose("restart", "auth")
     compose("up", "-d", "--no-deps", "--wait", "auth")
     assert admin.json(console, "/manage/session")["email"] == updated_email
@@ -1567,6 +1564,7 @@ if __name__ == "__main__":
         os.getenv("SONAOPS_SSE_ONLY") == "1"
         or os.getenv("SONAOPS_CAPACITY_ONLY") == "1"
         or os.getenv("SONAOPS_DRAIN_ONLY") == "1"
+        or os.getenv("SONAOPS_RUNTIME_COMPARISON") == "1"
     ):
         admin, _, _ = setup()
         api, upstream, _, _ = add_api(admin)

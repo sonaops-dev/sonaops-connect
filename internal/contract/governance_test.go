@@ -72,3 +72,24 @@ func TestInheritedPolicyProvenanceRemainsPlatform(t *testing.T) {
 		t.Fatal(policy)
 	}
 }
+
+func TestGovernanceDetectsEffectiveTightening(t *testing.T) {
+	platform := DefaultRuntimePolicy()
+	resolve := func(g *GovernanceLimits) GovernanceLimits {
+		t.Helper()
+		policy, err := ResolveGovernance(platform, Upstream{}, Route{}, g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return policy.Limits
+	}
+	old := resolve(nil)
+	for _, policy := range []*GovernanceLimits{
+		{ApplicationRatePerMinute: 10}, {TimeoutMS: 100}, {MaxStreamsPerUpstream: 1}, {MaxStreamBytes: 1024}, {MaxStreamDurationMS: 1000},
+	} {
+		next := resolve(policy)
+		if !next.TighterThan(old) || old.TighterThan(next) || next.TighterThan(next) {
+			t.Fatalf("wrong comparison for applied bounds %+v", policy)
+		}
+	}
+}

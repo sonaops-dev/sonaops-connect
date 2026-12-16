@@ -175,118 +175,142 @@ func (diagnostic *upstreamDiagnostic) observe(value any, present bool) {
 }
 
 func (item *route) send(parent context.Context, mapped contract.BuiltRequest, requestID, token string) contract.Result {
-	return item.sendWithDiagnostics(parent, mapped, requestID, token, nil)
+	return item.sendWithDiagnostics(parent, mapped, requestID, token, nil, nil)
 }
 
-func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.BuiltRequest, requestID, token string, diagnostic *upstreamDiagnostic) (output contract.Result) {
-	t := item.upstream
-	epoch, admitted := t.breaker.allow(time.Now())
-	if !admitted {
+func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.BuiltRequest, requestID, token string, diagnostic *upstreamDiagnostic, record *callRecord) contract.Result {
+	if record == nil {
+		record = &callRecord{}
+		defer record.settle()
+	}
+	if !item.observeUpstream(record) {
 		return result(503, "UPSTREAM_UNAVAILABLE", "Upstream temporarily unavailable")
 	}
-	observation := circuitIgnore
-	defer func() { item.finishExecution(epoch, parent, output.Code, output.Status, observation) }()
-
-	duration := time.Duration(item.spec.TimeoutMS) * time.Millisecond
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	timeout := time.Duration(item.spec.TimeoutMS) * time.Millisecond
+	var stopHeaders func() bool
 	if item.plan.IsTransfer() {
-		duration = time.Duration(item.plan.TransferPolicy().MaxDurationMS) * time.Millisecond
+		stopHeaders = responseHeaderTimeout(ctx, mapped, timeout, func() { cancel(errUpstreamHeaderTimeout) })
+		defer stopHeaders()
+	} else {
+		timer := time.AfterFunc(timeout, func() { cancel(errUpstreamHeaderTimeout) })
+		defer timer.Stop()
 	}
-	ctx, cancel := context.WithTimeout(parent, duration)
-	defer cancel()
 	req, err := item.buildUpstreamRequest(ctx, mapped, requestID, token)
 	if err != nil {
+		record.terminate(reasonInternal)
 		return result(500, "INTERNAL_ERROR", "Invalid outbound request")
 	}
 	req.Header.Set("Accept", "application/json")
 	req, wrote := attachWriteTrace(req)
-	var stopHeaders func() bool
-	if item.plan.IsTransfer() {
-		stopHeaders = responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, cancel)
-		defer stopHeaders()
-	}
-	response, err := retryCall(ctx, item, req)
-	if stopHeaders != nil {
-		stopHeaders()
-	}
-	if err != nil {
-		observation = circuitFailure
-		if parent.Err() != nil && (!uncertainWrite(item) || !wrote.Load()) {
-			status, code, message := cancellationResponse(executionCause(parent))
-			return result(status, code, message)
+	response, err := retryCall(ctx, item, req, wrote)
+	stopped := stopHeaders == nil || stopHeaders()
+	if err != nil || !stopped {
+		if response != nil {
+			response.Body.Close()
 		}
-		if uncertainWrite(item) && !wrote.Load() {
-			return result(503, "UPSTREAM_UNAVAILABLE", "Upstream request was not sent")
-		}
-		if uncertainWrite(item) {
-			return outcomeUnknown(item)
-		}
-		return upstreamFailure(ctx.Err(), err)
+		return item.outboundFailure(record, ctx, wrote.Load() || response != nil, err)
 	}
 	defer response.Body.Close()
-	if item.plan.IsTransfer() {
-		if state, ok := ctx.Value(transferContextKey{}).(*transferState); ok {
-			idle := time.Duration(item.plan.TransferPolicy().IdleTimeoutMS) * time.Millisecond
-			timer := time.AfterFunc(idle, func() { state.cancel(errTransferIdle) })
-			defer timer.Stop()
-			response.Body = &transferReadCloser{Reader: &transferReader{reader: response.Body, state: state, timer: timer, idle: idle, remaining: maxPayload}, Closer: response.Body}
-		}
-	}
-	observation = httpObservation(response.StatusCode)
 	if diagnostic != nil {
 		diagnostic.Status, diagnostic.Body = response.StatusCode, "not inspected"
 	}
-	var decoded any
-	var hasBody bool
-	if item.plan.NeedsResponseBody(response.StatusCode) {
-		if diagnostic != nil {
-			diagnostic.Body = "unreadable"
-		}
-		raw, err := io.ReadAll(io.LimitReader(response.Body, maxPayload+1))
-		if err != nil {
-			observation = circuitFailure
-			if uncertainWrite(item) {
-				return outcomeUnknown(item)
-			}
-			if parent.Err() != nil {
-				status, code, message := cancellationResponse(executionCause(parent))
-				return result(status, code, message)
-			}
-			return upstreamFailure(ctx.Err(), err)
-		}
-		hasBody = len(raw) != 0
-		if hasBody {
-			if len(raw) > maxPayload || !jsonContentType(response.Header.Get("Content-Type")) {
-				observation = circuitFailure
-				return invalidUpstreamResponse()
-			}
-			decoded, err = contract.DecodeJSON(raw)
-			if err != nil {
-				observation = circuitFailure
-				return invalidUpstreamResponse()
-			}
-		}
-		if diagnostic != nil {
-			diagnostic.observe(decoded, hasBody)
-		}
-	} else {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 8192))
+	decoded, hasBody, err := item.readUpstreamJSON(ctx, response, diagnostic)
+	if err != nil {
+		return item.outboundFailure(record, ctx, true, err)
 	}
-	if item.plan.IsTransfer() {
+	if item.plan.IsTransfer() && item.plan.IsSuccessStatus(response.StatusCode) {
 		if err := awaitUpload(ctx, mapped); err != nil {
-			status, code, message := cancellationResponse(err)
-			return result(status, code, message)
+			return item.outboundFailure(record, ctx, true, err)
 		}
 	}
 	public := item.plan.RespondWithBudget(response.StatusCode, decoded, hasBody, item.evaluation, mapped.PublicPath)
 	public.Data = item.redactBackend(public.Data, token)
-	if public.Code == "OK" && (item.plan.ValidatePublicData(public.Data) != nil || contract.ValidateTaskIdentity(item.spec.Task, public.Data, mapped.PublicPath) != nil) {
-		observation = circuitFailure
-		return invalidUpstreamResponse()
+	if public.Successful() && item.plan.ValidatePublicData(public.Data) != nil {
+		return item.unconfirmed(record, true, invalidResponseFailure)
 	}
-	if public.Code == "UPSTREAM_RESPONSE_INVALID" {
-		observation = circuitFailure
+	if public.Successful() {
+		headers, err := contract.TaskHeaders(item.spec.Task, public, mapped.PublicPath)
+		if err != nil {
+			return item.unconfirmed(record, true, invalidResponseFailure)
+		}
+		record.responseHeaders = headers
+	}
+	return item.mappedResult(record, response.StatusCode, public)
+}
+
+var invalidResponseFailure = executionFailure{reasonInvalidResponse, 502, "UPSTREAM_RESPONSE_INVALID", "Upstream response does not match the API contract"}
+
+func (item *route) observeUpstream(record *callRecord) bool {
+	epoch, admitted := item.upstream.breaker.allow(time.Now())
+	if !admitted {
+		record.terminate(reasonUpstreamUnavailable)
+		return false
+	}
+	record.sample = &circuitSample{breaker: &item.upstream.breaker, epoch: epoch}
+	return true
+}
+
+func (item *route) mappedResult(record *callRecord, upstreamStatus int, public contract.Result) contract.Result {
+	switch err := public.ResponseError(); {
+	case errors.Is(err, contract.ErrEvaluationBudget):
+		return item.unconfirmed(record, true, executionFailure{reasonEvaluation, public.Status, public.Code, public.Message})
+	case err != nil:
+		return item.unconfirmed(record, true, invalidResponseFailure)
+	}
+	record.execution.writeUnknown = false
+	record.execution.upstream = httpObservation(upstreamStatus)
+	switch {
+	case public.Successful():
+		record.terminate(reasonCompleted)
+	case record.execution.upstream == circuitFailure:
+		record.terminate(reasonUpstreamStatus)
+	default:
+		record.terminate(reasonBusinessRejected)
 	}
 	return public
+}
+
+func (item *route) readUpstreamJSON(ctx context.Context, response *http.Response, diagnostic *upstreamDiagnostic) (any, bool, error) {
+	state, transfer := ctx.Value(transferContextKey{}).(*transferState)
+	if !item.plan.NeedsResponseBody(response.StatusCode) {
+		if !transfer && response.ContentLength >= 0 && response.ContentLength <= 8192 {
+			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 8192))
+		}
+		return nil, false, nil
+	}
+	if diagnostic != nil {
+		diagnostic.Body = "unreadable"
+	}
+	var reader io.Reader = io.LimitReader(response.Body, maxPayload+1)
+	if transfer {
+		idle := time.Duration(item.plan.TransferPolicy().IdleTimeoutMS) * time.Millisecond
+		timer := time.AfterFunc(idle, func() { state.abort(errTransferIdle) })
+		defer timer.Stop()
+		reader = &transferReader{reader: response.Body, state: state, timer: timer, idle: idle, remaining: maxPayload}
+	}
+	raw, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(raw) == 0 {
+		if diagnostic != nil {
+			diagnostic.observe(nil, false)
+		}
+		return nil, false, nil
+	}
+	if len(raw) > maxPayload || !jsonContentType(response.Header.Get("Content-Type")) {
+		return nil, false, contract.ErrInvalidUpstreamResponse
+	}
+	decoded, err := contract.DecodeJSON(raw)
+	if err != nil {
+		return nil, false, contract.ErrInvalidUpstreamResponse
+	}
+	if diagnostic != nil {
+		diagnostic.observe(decoded, true)
+	}
+	return decoded, true, nil
 }
 
 func invalidUpstreamResponse() contract.Result {
@@ -295,14 +319,6 @@ func invalidUpstreamResponse() contract.Result {
 
 func result(status int, code, message string) contract.Result {
 	return contract.Result{Status: status, Code: code, Message: message}
-}
-
-func upstreamFailure(ctxErr, err error) contract.Result {
-	var netErr net.Error
-	if errors.Is(ctxErr, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
-		return result(504, "UPSTREAM_TIMEOUT", "Upstream request timed out")
-	}
-	return result(502, "UPSTREAM_ERROR", "Upstream request failed")
 }
 
 type circuit struct {

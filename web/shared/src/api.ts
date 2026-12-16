@@ -328,6 +328,8 @@ export interface CallLog {
     | 'dependency_failure'
     | 'internal_failure'
   upstream_observation: 'success' | 'failure' | 'ignored'
+  termination_reason: string
+  write_outcome_unknown: boolean
   response_bytes: number
   first_event_ms: number
   request_id: string

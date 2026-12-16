@@ -181,14 +181,11 @@ func validateTaskFamilies(routes []Route, requireComplete bool) error {
 // TaskHeaders derives links exclusively from validated local paths and IDs.
 func TaskHeaders(t *TaskOperation, result Result, publicPath map[string]string) (http.Header, error) {
 	headers := http.Header{}
-	if t == nil || result.Code != "OK" || t.Role == "result" || t.Role == "events" {
+	if t == nil || !result.Successful() || t.Role == "result" || t.Role == "events" {
 		return headers, nil
 	}
-	id, state, err := taskRepresentation(result.Data)
+	id, state, err := validatedTaskRepresentation(t, result.Data, publicPath)
 	if err != nil {
-		return nil, err
-	}
-	if err := ValidateTaskIdentity(t, result.Data, publicPath); err != nil {
 		return nil, err
 	}
 	headers.Set("Location", t.BasePath+"/"+url.PathEscape(id))
@@ -199,7 +196,7 @@ func TaskHeaders(t *TaskOperation, result Result, publicPath map[string]string) 
 	return headers, nil
 }
 
-func taskRepresentation(value any) (string, string, error) {
+func validatedTaskRepresentation(t *TaskOperation, value any, publicPath map[string]string) (string, string, error) {
 	data, ok := value.(map[string]any)
 	if !ok {
 		return "", "", errors.New("invalid task representation")
@@ -216,29 +213,25 @@ func taskRepresentation(value any) (string, string, error) {
 	if !ok || !valid {
 		return "", "", errors.New("invalid task state")
 	}
+	switch t.Role {
+	case "status", "cancel", "events":
+		if !Segment(publicPath["id"]) || publicPath["id"] != id {
+			return "", "", errors.New("returned task_id does not match the public request path id")
+		}
+	case "lookup":
+		if !Segment(publicPath["key"]) {
+			return "", "", errors.New("task lookup requires a valid public request key")
+		}
+	}
 	return id, state, nil
 }
 
 // ValidateTaskIdentity binds every visible representation to the original public
-// path. Upstream path bindings may rename or transform IDs and are not trusted
-// as the public identity. A lookup key identifies a request, never a task ID.
+// path. A lookup key identifies a request, never a task ID.
 func ValidateTaskIdentity(t *TaskOperation, value any, publicPath map[string]string) error {
 	if t == nil || t.Role == "result" {
 		return nil
 	}
-	id, _, err := taskRepresentation(value)
-	if err != nil {
-		return err
-	}
-	switch t.Role {
-	case "status", "cancel", "events":
-		if !Segment(publicPath["id"]) || publicPath["id"] != id {
-			return errors.New("returned task_id does not match the public request path id")
-		}
-	case "lookup":
-		if !Segment(publicPath["key"]) {
-			return errors.New("task lookup requires a valid public request key")
-		}
-	}
-	return nil
+	_, _, err := validatedTaskRepresentation(t, value, publicPath)
+	return err
 }

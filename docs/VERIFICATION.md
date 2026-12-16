@@ -99,4 +99,10 @@ M8–M10 的实现和验收映射见 [阶段交付](M8_M10_IMPLEMENTATION.md)。
 
 R01–R14 覆盖同组固定修订、任务 ID 与证据、双向剩余额度、必填 chunked 正文、Accept、三态熔断、真实撤权/过期、截断及未知结果恢复。Raw 专项额外执行 36 次 JSON/raw/SSE 请求、并发 6，并断言公开审计中三种格式成功终态及应用预算失败的 ignored 上游观察。临时统计位于 `.local/runtime-mixed-http.json` 与 `.local/runtime-mixed-https.json`。
 
-完整规则与回归映射见 [运行一致性定稿](RUNTIME_CONSISTENCY.md)。
+R15–R25 增加公开码冲突、CEL 预算、跨格式写入确定性、首字节并发准入、多行媒体协商、流中超限归因、受控 HTTP/TLS 对照和多轮优雅退出。
+
+```sh
+PROXY_TLS=1 SONAOPS_RUNTIME_COMPARISON=1 ./tests/acceptance.sh
+```
+
+性能对照和多轮退出共用一组隔离服务。完整规则与回归映射见 [运行一致性定稿](RUNTIME_CONSISTENCY.md)。

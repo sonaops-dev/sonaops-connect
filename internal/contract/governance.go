@@ -23,27 +23,84 @@ type EffectiveGovernance struct {
 	Sources map[string]string `json:"sources"`
 }
 
+type governanceLimit struct {
+	name  string
+	value *int
+	min   int
+	max   int
+}
+
+func (g *GovernanceLimits) integerLimits() [11]governanceLimit {
+	return [11]governanceLimit{
+		{"application_rate_per_minute", &g.ApplicationRatePerMinute, 1, 100000},
+		{"api_rate_per_minute", &g.APIRatePerMinute, 1, 100000},
+		{"upstream_rate_per_minute", &g.UpstreamRatePerMinute, 1, 100000},
+		{"instance_rate_per_minute", &g.InstanceRatePerMinute, 1, 100000},
+		{"rate_per_minute", &g.RatePerMinute, 1, 100000},
+		{"timeout_ms", &g.TimeoutMS, 100, 10000},
+		{"max_streams_per_application", &g.MaxStreamsPerApplication, 1, 100000},
+		{"max_streams_per_api", &g.MaxStreamsPerAPI, 1, 100000},
+		{"max_streams_per_upstream", &g.MaxStreamsPerUpstream, 1, 100000},
+		{"max_streams_per_instance", &g.MaxStreamsPerInstance, 1, 100000},
+		{"max_stream_duration_ms", &g.MaxStreamDurationMS, 1, 3600000},
+	}
+}
+
+const streamByteLimit = "max_stream_bytes"
+
 func (g *GovernanceLimits) Validate() error {
 	if g == nil {
 		return nil
 	}
-	for _, v := range []int{g.ApplicationRatePerMinute, g.APIRatePerMinute, g.UpstreamRatePerMinute, g.InstanceRatePerMinute, g.RatePerMinute, g.MaxStreamsPerApplication, g.MaxStreamsPerAPI, g.MaxStreamsPerUpstream, g.MaxStreamsPerInstance} {
-		if v < 0 || v > 100000 {
-			return errors.New("governance rate or concurrency out of bounds")
+	for _, limit := range g.integerLimits() {
+		v := *limit.value
+		if v != 0 && (v < limit.min || v > limit.max) {
+			return errors.New("governance " + limit.name + " out of bounds")
 		}
 	}
-	if g.TimeoutMS < 0 || (g.TimeoutMS > 0 && g.TimeoutMS < 100) || g.TimeoutMS > 10000 || g.MaxStreamBytes < 0 || g.MaxStreamBytes > 1<<30 || g.MaxStreamDurationMS < 0 || g.MaxStreamDurationMS > 3600000 {
-		return errors.New("governance timeout or stream budget out of bounds")
+	if g.MaxStreamBytes < 0 || g.MaxStreamBytes > 1<<30 {
+		return errors.New("governance " + streamByteLimit + " out of bounds")
 	}
 	return nil
 }
-func ResolveGovernance(platform RuntimePolicy, upstream Upstream, api Route, application *GovernanceLimits) (EffectiveGovernance, error) {
-	out := EffectiveGovernance{Limits: GovernanceLimits{ApplicationRatePerMinute: 60000, APIRatePerMinute: 60000, UpstreamRatePerMinute: 60000, InstanceRatePerMinute: 60000, RatePerMinute: 60000, TimeoutMS: 10000, MaxStreamsPerApplication: platform.MaxStreamsPerApplication, MaxStreamsPerAPI: platform.MaxStreamsPerAPI, MaxStreamsPerUpstream: platform.MaxStreamsPerUpstream, MaxStreamsPerInstance: platform.MaxStreamsPerInstance, MaxStreamBytes: 1 << 30, MaxStreamDurationMS: 3600000}, Sources: map[string]string{}}
-	values := map[string]*int{"application_rate_per_minute": &out.Limits.ApplicationRatePerMinute, "api_rate_per_minute": &out.Limits.APIRatePerMinute, "upstream_rate_per_minute": &out.Limits.UpstreamRatePerMinute, "instance_rate_per_minute": &out.Limits.InstanceRatePerMinute, "rate_per_minute": &out.Limits.RatePerMinute, "timeout_ms": &out.Limits.TimeoutMS, "max_streams_per_application": &out.Limits.MaxStreamsPerApplication, "max_streams_per_api": &out.Limits.MaxStreamsPerAPI, "max_streams_per_upstream": &out.Limits.MaxStreamsPerUpstream, "max_streams_per_instance": &out.Limits.MaxStreamsPerInstance, "max_stream_duration_ms": &out.Limits.MaxStreamDurationMS}
-	for k := range values {
-		out.Sources[k] = "platform"
+
+func tighterLimit[T int | int64](current, previous T) bool {
+	return current > 0 && (previous == 0 || current < previous)
+}
+
+// TighterThan reports whether any scope gained a new or smaller limit.
+func (g GovernanceLimits) TighterThan(previous GovernanceLimits) bool {
+	oldLimits := previous.integerLimits()
+	for i, limit := range g.integerLimits() {
+		if tighterLimit(*limit.value, *oldLimits[i].value) {
+			return true
+		}
 	}
-	out.Sources["max_stream_bytes"] = "platform"
+	return tighterLimit(g.MaxStreamBytes, previous.MaxStreamBytes)
+}
+
+func ResolveGovernance(platform RuntimePolicy, upstream Upstream, api Route, application *GovernanceLimits) (EffectiveGovernance, error) {
+	out := EffectiveGovernance{
+		Limits: GovernanceLimits{
+			ApplicationRatePerMinute: 60000,
+			APIRatePerMinute:         60000,
+			UpstreamRatePerMinute:    60000,
+			InstanceRatePerMinute:    60000,
+			RatePerMinute:            60000,
+			TimeoutMS:                10000,
+			MaxStreamsPerApplication: platform.MaxStreamsPerApplication,
+			MaxStreamsPerAPI:         platform.MaxStreamsPerAPI,
+			MaxStreamsPerUpstream:    platform.MaxStreamsPerUpstream,
+			MaxStreamsPerInstance:    platform.MaxStreamsPerInstance,
+			MaxStreamBytes:           1 << 30,
+			MaxStreamDurationMS:      3600000,
+		},
+		Sources: map[string]string{streamByteLimit: "platform"},
+	}
+	values := out.Limits.integerLimits()
+	for _, limit := range values {
+		out.Sources[limit.name] = "platform"
+	}
 	apply := func(name string, g *GovernanceLimits) error {
 		if err := g.Validate(); err != nil {
 			return err
@@ -51,16 +108,15 @@ func ResolveGovernance(platform RuntimePolicy, upstream Upstream, api Route, app
 		if g == nil {
 			return nil
 		}
-		limits := map[string]int{"application_rate_per_minute": g.ApplicationRatePerMinute, "api_rate_per_minute": g.APIRatePerMinute, "upstream_rate_per_minute": g.UpstreamRatePerMinute, "instance_rate_per_minute": g.InstanceRatePerMinute, "rate_per_minute": g.RatePerMinute, "timeout_ms": g.TimeoutMS, "max_streams_per_application": g.MaxStreamsPerApplication, "max_streams_per_api": g.MaxStreamsPerAPI, "max_streams_per_upstream": g.MaxStreamsPerUpstream, "max_streams_per_instance": g.MaxStreamsPerInstance, "max_stream_duration_ms": g.MaxStreamDurationMS}
-		for k, v := range limits {
-			if v > 0 && v < *values[k] {
-				*values[k] = v
-				out.Sources[k] = name
+		for i, limit := range g.integerLimits() {
+			if tighterLimit(*limit.value, *values[i].value) {
+				*values[i].value = *limit.value
+				out.Sources[limit.name] = name
 			}
 		}
-		if g.MaxStreamBytes > 0 && g.MaxStreamBytes < out.Limits.MaxStreamBytes {
+		if tighterLimit(g.MaxStreamBytes, out.Limits.MaxStreamBytes) {
 			out.Limits.MaxStreamBytes = g.MaxStreamBytes
-			out.Sources["max_stream_bytes"] = name
+			out.Sources[streamByteLimit] = name
 		}
 		return nil
 	}

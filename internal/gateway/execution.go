@@ -42,116 +42,127 @@ var (
 	errUploadIdle            = errors.New("request upload idle timeout")
 )
 
+type executionReason string
+
+const (
+	reasonCompleted           executionReason = "completed"
+	reasonStreamClosed        executionReason = "stream_closed"
+	reasonRequestRejected     executionReason = "request_rejected"
+	reasonBusinessRejected    executionReason = "business_rejected"
+	reasonAuthentication      executionReason = "authentication"
+	reasonAuthorization       executionReason = "authorization"
+	reasonRate                executionReason = "rate_limit"
+	reasonConcurrency         executionReason = "concurrency_limit"
+	reasonCancelled           executionReason = "client_cancelled"
+	reasonDisconnected        executionReason = "client_disconnected"
+	reasonRevoked             executionReason = "authorization_revoked"
+	reasonExpired             executionReason = "token_expired"
+	reasonEvaluation          executionReason = "evaluation_budget"
+	reasonUploadLimit         executionReason = "upload_limit"
+	reasonTransferBudget      executionReason = "transfer_budget"
+	reasonStreamBudget        executionReason = "stream_budget"
+	reasonLifetime            executionReason = "lifetime_limit"
+	reasonUploadIdle          executionReason = "upload_idle"
+	reasonResponseLimit       executionReason = "upstream_response_limit"
+	reasonInvalidResponse     executionReason = "invalid_upstream_response"
+	reasonUpstreamStatus      executionReason = "upstream_status"
+	reasonUpstreamTimeout     executionReason = "upstream_timeout"
+	reasonUpstreamTransport   executionReason = "upstream_transport"
+	reasonUpstreamIdle        executionReason = "upstream_idle"
+	reasonFirstEvent          executionReason = "first_event_timeout"
+	reasonStreamIncomplete    executionReason = "stream_incomplete"
+	reasonUploadIncomplete    executionReason = "upload_incomplete"
+	reasonUpstreamUnavailable executionReason = "upstream_unavailable"
+	reasonDependency          executionReason = "dependency_unavailable"
+	reasonUpstreamAuth        executionReason = "upstream_authentication"
+	reasonInternal            executionReason = "internal_failure"
+)
+
 type executionResult struct {
-	code     string
-	outcome  string
-	upstream circuitObservation
+	reason       executionReason
+	outcome      string
+	upstream     circuitObservation
+	writeUnknown bool
 }
 
-// Terminal transport state takes precedence over the already committed HTTP
-// status. All handlers, request metrics and audit records use this classification.
-func classifyExecution(code string, status int, upstream circuitObservation, cause error) executionResult {
-	result := executionResult{code: code, upstream: upstream}
-	switch {
-	case errors.Is(cause, errStreamTokenExpired):
-		result.outcome = "expired"
-		result.upstream = circuitIgnore
-	case errors.Is(cause, errTransferAuthorizationLost):
-		result.outcome = "revoked"
-		result.upstream = circuitIgnore
-	case errors.Is(cause, errLiveDependency):
-		result.outcome = "dependency_failure"
-		result.upstream = circuitIgnore
-	case errors.Is(cause, context.Canceled) && code != "CLIENT_DISCONNECTED":
-		result.outcome = "cancelled"
-		result.upstream = circuitIgnore
-	case errors.Is(cause, errRawTooLarge), errors.Is(cause, errTransferLifetime), errors.Is(cause, errStreamLifetime), errors.Is(cause, errUploadIdle):
-		result.outcome = "resource_limit"
-		result.upstream = circuitIgnore
-	case errors.Is(cause, errUpstreamHeaderTimeout), errors.Is(cause, errTransferIdle):
-		result.outcome = "upstream_failure"
-		result.upstream = circuitFailure
+func (r *executionResult) resolve() {
+	switch r.reason {
+	case reasonCompleted, reasonStreamClosed:
+		r.outcome = "success"
+	case reasonCancelled:
+		r.outcome, r.upstream = "cancelled", circuitIgnore
+	case reasonDisconnected:
+		r.outcome, r.upstream = "disconnected", circuitIgnore
+	case reasonRevoked:
+		r.outcome, r.upstream = "revoked", circuitIgnore
+	case reasonExpired:
+		r.outcome, r.upstream = "expired", circuitIgnore
+	case reasonEvaluation, reasonUploadLimit, reasonTransferBudget, reasonStreamBudget, reasonLifetime, reasonUploadIdle, reasonConcurrency, reasonRate:
+		r.outcome, r.upstream = "resource_limit", circuitIgnore
+	case reasonDependency, reasonUpstreamAuth:
+		r.outcome, r.upstream = "dependency_failure", circuitIgnore
+	case reasonResponseLimit, reasonInvalidResponse, reasonUpstreamStatus, reasonUpstreamTimeout, reasonUpstreamTransport, reasonUpstreamIdle, reasonFirstEvent, reasonStreamIncomplete, reasonUploadIncomplete:
+		r.outcome, r.upstream = "upstream_failure", circuitFailure
+	case reasonUpstreamUnavailable:
+		r.outcome, r.upstream = "upstream_failure", circuitIgnore
+	case reasonRequestRejected, reasonBusinessRejected, reasonAuthentication, reasonAuthorization:
+		r.outcome = "rejected"
 	default:
-		switch code {
-		case "INTERNAL_ERROR":
-			result.outcome = "internal_failure"
-			result.upstream = circuitIgnore
-		case "OK", "STREAM_CLOSED":
-			result.outcome = "success"
-		case "CLIENT_CANCELLED":
-			result.outcome = "cancelled"
-			result.upstream = circuitIgnore
-		case "CLIENT_DISCONNECTED":
-			result.outcome = "disconnected"
-			result.upstream = circuitIgnore
-		case "STREAM_AUTHORIZATION_LOST", "TRANSFER_AUTHORIZATION_LOST":
-			result.outcome = "revoked"
-			result.upstream = circuitIgnore
-		case "STREAM_TOKEN_EXPIRED", "TRANSFER_TOKEN_EXPIRED":
-			result.outcome = "expired"
-			result.upstream = circuitIgnore
-		case "STREAM_LEASE_LOST", "STREAM_QUOTA_UNAVAILABLE", "AUTHORIZATION_UNAVAILABLE", "RATE_LIMIT_UNAVAILABLE", "POLICY_UNAVAILABLE", "TRANSFER_DEPENDENCY_UNAVAILABLE", "STREAM_DEPENDENCY_UNAVAILABLE", "UPSTREAM_AUTH_UNAVAILABLE":
-			result.outcome = "dependency_failure"
-			result.upstream = circuitIgnore
-		case "TRANSFER_BUDGET_EXCEEDED", "STREAM_BUDGET_EXCEEDED", "STREAM_EVALUATION_BUDGET_EXCEEDED", "STREAM_LIFETIME_EXCEEDED", "TRANSFER_LIFETIME_EXCEEDED", "UPLOAD_IDLE_TIMEOUT":
-			result.outcome = "resource_limit"
-			result.upstream = circuitIgnore
-		case "UPSTREAM_RESPONSE_INVALID", "UPSTREAM_ERROR", "UPSTREAM_TIMEOUT", "UPSTREAM_IDLE_TIMEOUT", "FIRST_EVENT_TIMEOUT", "STREAM_INCOMPLETE", "TRANSFER_IDLE_TIMEOUT", "UPLOAD_INCOMPLETE":
-			result.outcome = "upstream_failure"
-			result.upstream = circuitFailure
-		default:
-			switch {
-			case upstream == circuitFailure:
-				result.outcome = "upstream_failure"
-			case status >= 500:
-				result.outcome = "internal_failure"
-			default:
-				result.outcome = "rejected"
-			}
-		}
-	}
-	return result
-}
-
-func (item *route) finishExecution(epoch int, ctx context.Context, code string, status int, observation circuitObservation) {
-	execution := classifyExecution(code, status, observation, executionCause(ctx))
-	if item.call != nil {
-		item.call.sample = &circuitSample{breaker: &item.upstream.breaker, epoch: epoch}
-	} else {
-		item.upstream.breaker.record(epoch, time.Now(), execution.upstream)
-	}
-	if item.execution != nil {
-		*item.execution = execution
+		r.reason, r.outcome, r.upstream = reasonInternal, "internal_failure", circuitIgnore
 	}
 }
 
-func cancellationResponse(cause error) (int, string, string) {
+type executionFailure struct {
+	reason        executionReason
+	status        int
+	code, message string
+}
+
+func failureForCause(cause error) executionFailure {
 	switch {
 	case errors.Is(cause, errRawTooLarge):
-		return 413, "TRANSFER_BUDGET_EXCEEDED", "Transfer byte limit exceeded"
+		return executionFailure{reasonTransferBudget, 413, "TRANSFER_BUDGET_EXCEEDED", "Transfer byte limit exceeded"}
+	case errors.Is(cause, errUploadLimit):
+		return executionFailure{reasonUploadLimit, 413, "PAYLOAD_TOO_LARGE", "Raw request body is too large"}
+	case errors.Is(cause, errUpstreamResponseLimit):
+		return executionFailure{reasonResponseLimit, 502, "UPSTREAM_RESPONSE_INVALID", "Upstream body exceeds its declared byte limit"}
 	case errors.Is(cause, errTransferAuthorizationLost):
-		return 403, "TRANSFER_AUTHORIZATION_LOST", "Transfer authorization was revoked"
+		return executionFailure{reasonRevoked, 403, "TRANSFER_AUTHORIZATION_LOST", "Transfer authorization was revoked"}
 	case errors.Is(cause, errLiveDependency):
-		return 503, "TRANSFER_DEPENDENCY_UNAVAILABLE", "Transfer authorization or lease dependency unavailable"
+		return executionFailure{reasonDependency, 503, "TRANSFER_DEPENDENCY_UNAVAILABLE", "Transfer authorization or lease dependency unavailable"}
 	case errors.Is(cause, errStreamTokenExpired):
-		return 401, "TRANSFER_TOKEN_EXPIRED", "Application token expired"
+		return executionFailure{reasonExpired, 401, "TOKEN_EXPIRED", "Application token expired"}
 	case errors.Is(cause, context.Canceled):
-		return 499, "CLIENT_CANCELLED", "Client cancelled the request"
+		return executionFailure{reasonCancelled, 499, "CLIENT_CANCELLED", "Client cancelled the request"}
 	case errors.Is(cause, errTransferLifetime), errors.Is(cause, errStreamLifetime):
-		return 504, "TRANSFER_LIFETIME_EXCEEDED", "Transfer lifetime exceeded"
+		return executionFailure{reasonLifetime, 504, "TRANSFER_LIFETIME_EXCEEDED", "Transfer lifetime exceeded"}
 	case errors.Is(cause, errUploadIdle):
-		return 408, "UPLOAD_IDLE_TIMEOUT", "Request upload idle timeout"
+		return executionFailure{reasonUploadIdle, 408, "UPLOAD_IDLE_TIMEOUT", "Request upload idle timeout"}
 	case errors.Is(cause, errTransferIdle):
-		return 504, "TRANSFER_IDLE_TIMEOUT", "Upstream transfer idle timeout"
+		return executionFailure{reasonUpstreamIdle, 504, "TRANSFER_IDLE_TIMEOUT", "Upstream transfer idle timeout"}
 	case errors.Is(cause, errUploadIncomplete):
-		return 502, "UPLOAD_INCOMPLETE", "Upstream did not accept the complete upload"
+		return executionFailure{reasonUploadIncomplete, 502, "UPLOAD_INCOMPLETE", "Upstream did not accept the complete upload"}
+	case errors.Is(cause, errUpstreamHeaderTimeout), errors.Is(cause, context.DeadlineExceeded):
+		return executionFailure{reasonUpstreamTimeout, 504, "UPSTREAM_TIMEOUT", "Upstream request timed out"}
 	default:
-		return http.StatusBadGateway, "UPSTREAM_ERROR", "Upstream transfer failed"
+		return executionFailure{reasonUpstreamTransport, 502, "UPSTREAM_ERROR", "Upstream request failed"}
 	}
 }
 
-// Public delivery completes the circuit observation. A JSON response may fail
-// while writing after its upstream response has already been fully parsed.
+func (record *callRecord) terminate(reason executionReason) {
+	record.execution.reason = reason
+}
+
+func (record *callRecord) fail(w http.ResponseWriter, failure executionFailure) {
+	if failure.reason == reasonExpired {
+		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+	}
+	record.terminate(failure.reason)
+	record.respond(w, failure.status, failure.code, failure.message, nil, nil)
+}
+
+// The circuit samples public delivery only after the response writer reports
+// its outcome. A private test uses a local record and settles it at its boundary.
 type circuitSample struct {
 	breaker *circuit
 	epoch   int
@@ -159,27 +170,21 @@ type circuitSample struct {
 
 func (record *callRecord) finish(ctx context.Context, writer *metricResponseWriter) {
 	record.bytes = writer.bytes
-	observation := record.execution.upstream
-	code := record.code
-	if record.execution.outcome == "" {
-		record.execution = classifyExecution(code, record.status, observation, nil)
-	}
-	// Lifecycle cleanup cancels child contexts before this defer runs. Preserve
-	// their captured terminal result and inspect only the original client context.
-	controlOutcome := record.execution.outcome == "revoked" || record.execution.outcome == "expired" || record.execution.outcome == "dependency_failure" || record.execution.outcome == "resource_limit"
-	if writer.err != nil && !controlOutcome {
-		code = "CLIENT_DISCONNECTED"
-		record.code = code
-	}
-	if ctx.Err() != nil && !controlOutcome {
-		if writer.err == nil {
-			code = "CLIENT_CANCELLED"
-			record.code = code
+	// If error delivery also fails, retain the cause that ended the execution.
+	// Successful and ordinary rejected operations can still fail at delivery.
+	switch record.execution.reason {
+	case "", reasonCompleted, reasonStreamClosed, reasonRequestRejected, reasonBusinessRejected:
+		if writer.err != nil {
+			record.terminate(reasonDisconnected)
+		} else if record.execution.reason == "" && ctx.Err() != nil {
+			record.terminate(reasonCancelled)
 		}
-		record.execution = classifyExecution(code, record.status, observation, executionCause(ctx))
-	} else if record.execution.outcome == "" || code != record.execution.code {
-		record.execution = classifyExecution(code, record.status, observation, nil)
 	}
+	record.settle()
+}
+
+func (record *callRecord) settle() {
+	record.execution.resolve()
 	if record.sample != nil {
 		record.sample.breaker.record(record.sample.epoch, time.Now(), record.execution.upstream)
 		record.sample = nil

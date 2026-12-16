@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/google/cel-go/common/types"
-	"github.com/google/cel-go/common/types/ref"
 	"reflect"
 	"strconv"
 	"time"
 
 	"github.com/google/cel-go/cel"
+	"github.com/google/cel-go/common/types"
+	"github.com/google/cel-go/common/types/ref"
+	"github.com/google/cel-go/interpreter"
 )
 
 const ExpressionCostLimit uint64 = 10000
@@ -257,6 +258,10 @@ func (p *expressionPlan) evaluate(resolve func(string) (any, bool), budgets ...*
 		cost = max(1, *details.ActualCost())
 	}
 	if err != nil {
+		var cancelled interpreter.EvalCancelledError
+		if errors.As(err, &cancelled) {
+			return nil, ErrEvaluationBudget
+		}
 		return nil, errors.New("expression evaluation failed")
 	}
 	native, err := result.ConvertToNative(reflect.TypeFor[any]())

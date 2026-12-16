@@ -218,7 +218,7 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	diagnostic := &upstreamDiagnostic{}
-	result.setTaskResponse(item.spec.Task, item.sendWithDiagnostics(r.Context(), mapped, result.RequestID, credential, diagnostic), mapped.PublicPath)
+	result.setTaskResponse(item.spec.Task, item.sendWithDiagnostics(r.Context(), mapped, result.RequestID, credential, diagnostic, nil), mapped.PublicPath)
 	if diagnostic.Status != 0 {
 		result.Diagnostic = diagnostic
 	}
@@ -517,9 +517,10 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		defer finish()
 	}
 	item.sendStream(w, streamRequest, &record, mapped, token, nil)
-	passed := record.code == "OK"
+	record.settle()
+	passed := record.execution.reason == reasonCompleted
 	outcome := record.code
-	if bounded.Kind == "subscription" && record.events > 0 && (record.code == "STREAM_CLOSED" || (ctx.Err() == context.DeadlineExceeded && r.Context().Err() == nil)) {
+	if bounded.Kind == "subscription" && record.events > 0 && (record.execution.reason == reasonStreamClosed || (ctx.Err() == context.DeadlineExceeded && r.Context().Err() == nil)) {
 		passed = true
 		outcome = "SAMPLE_COMPLETED"
 	}
@@ -595,6 +596,7 @@ func (response *apiTestResult) simulateEvents(item *route, fixture *fixtureRespo
 // Raw live tests return only bounded byte metadata, never an upstream file body.
 func (s *Service) captureTransferTest(w http.ResponseWriter, r *http.Request, result *apiTestResult, item *route, mapped contract.BuiltRequest, identity string) {
 	capture := httptest.NewRecorder()
+	item.media = parseAccept(nil).negotiate(item)
 	item.governance.MaxStreamBytes = min(item.governance.MaxStreamBytes, int64(contract.MaxRawSampleBytes))
 	if item.governance.MaxStreamBytes <= 0 {
 		item.governance.MaxStreamBytes = contract.MaxRawSampleBytes
@@ -623,9 +625,10 @@ func (s *Service) captureTransferTest(w http.ResponseWriter, r *http.Request, re
 		}()
 		item.sendTransfer(capture, request, &record, mapped, identity)
 	}()
+	record.settle()
 	if aborted {
 		result.setProblem(&inputError{502, record.code, "Raw live test did not complete within its response budget", ""})
-	} else if item.plan.IsRawResponse() && record.code == "OK" {
+	} else if item.plan.IsRawResponse() && record.execution.reason == reasonCompleted {
 		result.setResponse(contract.Result{Status: record.status, Code: "OK", Message: "Success", Data: contract.SummarizeRaw(capture.Header().Get("Content-Type"), capture.Body.Bytes())})
 	} else {
 		var envelope contract.Envelope

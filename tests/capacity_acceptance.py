@@ -1,42 +1,79 @@
-"""A fixed mixed-load acceptance target, measured on the actual deployment."""
+"""A fixed mixed-load target and a same-deployment HTTP/TLS comparison."""
 
+import http.client
 import json
 import math
-import platform
 import os
+import platform
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import UUID
 
-
-TARGET = {"baseline_json_calls": 100, "baseline_json_concurrency": 10, "streams": 20, "json_calls": 100, "json_concurrency": 10,
-          "stream_first_event_p95_ms": 1000, "json_p95_ms": 1000, "release_seconds": 15}
+TARGET = {
+    "warmup_json_calls": 5,
+    "baseline_json_calls": 100,
+    "baseline_json_concurrency": 10,
+    "streams": 20,
+    "json_calls": 100,
+    "json_concurrency": 10,
+    "stream_first_event_p95_ms": 1000,
+    "json_p95_ms": 1000,
+    "release_seconds": 15,
+}
 
 
 def percentile(values, fraction):
     return sorted(values)[max(0, math.ceil(len(values) * fraction) - 1)]
 
 
-def check_capacity(a, token, application_id, open_stream, event, fixture):
+def latency_percentiles(values):
+    return {f"p{int(p * 100)}": percentile(values, p) if values else None for p in (0.95, 0.99)}
+
+
+def measure_capacity(a, token, application_id, open_stream, event, fixture, origin, headers=None):
     def resources():
-        result = a.compose("exec", "-T", "gateway", "sh", "-c",
-                           "awk '/VmRSS:/ {print $2}' /proc/1/status; ls /proc/1/fd | wc -l", capture=True)
+        result = a.compose(
+            "exec",
+            "-T",
+            "gateway",
+            "sh",
+            "-c",
+            "awk '/VmRSS:/ {print $2}' /proc/1/status; ls /proc/1/fd | wc -l",
+            capture=True,
+        )
         rss, fd = map(int, result.stdout.split())
         return {"rss_kib": rss, "open_fds": fd}
 
+    errors = []
+
     def json_call():
         started = time.monotonic()
-        result = a.call(a.Browser(), token)
-        assert result["code"] == "OK"
-        return (time.monotonic() - started) * 1000
+        result = a.call(a.Browser(), token, origin=origin, headers=headers)
+        assert result["code"] == "OK", result["code"]
+        return (time.monotonic() - started) * 1000, result["request_id"]
 
-    for _ in range(5):
-        json_call()
+    def load(phase, count, concurrency):
+        started = time.monotonic()
+        latency, ids = [], []
+        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+            futures = [pool.submit(json_call) for _ in range(count)]
+            for future in futures:
+                try:
+                    elapsed, request_id = future.result()
+                    latency.append(elapsed)
+                    ids.append(request_id)
+                except (AssertionError, OSError, http.client.HTTPException) as error:
+                    errors.append(f"{phase}:{type(error).__name__}")
+        seconds = time.monotonic() - started
+        return latency, len(latency) / seconds, ids
+
+    load("warmup", TARGET["warmup_json_calls"], 1)
     before = resources()
-    with ThreadPoolExecutor(max_workers=TARGET["baseline_json_concurrency"]) as pool:
-        baseline = list(pool.map(lambda _: json_call(), range(TARGET["baseline_json_calls"])))
+    baseline, baseline_rps, baseline_ids = load(
+        "baseline", TARGET["baseline_json_calls"], TARGET["baseline_json_concurrency"]
+    )
     streams, first_events, request_ids = [], [], []
     started = time.monotonic()
 
@@ -52,46 +89,131 @@ def check_capacity(a, token, application_id, open_stream, event, fixture):
 
     try:
         with ThreadPoolExecutor(max_workers=TARGET["streams"]) as pool:
-            for response, elapsed in pool.map(lambda _: connect(), range(TARGET["streams"])):
-                streams.append(response)
-                first_events.append(elapsed)
-                request_ids.append(response.headers["X-Request-ID"])
+            futures = [pool.submit(connect) for _ in range(TARGET["streams"])]
+            for future in futures:
+                try:
+                    response, elapsed = future.result()
+                    streams.append(response)
+                    first_events.append(elapsed)
+                    request_ids.append(response.headers["X-Request-ID"])
+                except (AssertionError, OSError, http.client.HTTPException) as error:
+                    errors.append(f"stream:{type(error).__name__}")
         during = resources()
-        with ThreadPoolExecutor(max_workers=TARGET["json_concurrency"]) as pool:
-            json_latencies = list(pool.map(lambda _: json_call(), range(TARGET["json_calls"])))
+        json_latencies, mixed_rps, mixed_ids = load(
+            "mixed", TARGET["json_calls"], TARGET["json_concurrency"]
+        )
     finally:
         for response in streams:
             response.close()
 
     released = time.monotonic()
     application_id = str(UUID(application_id))
+    remaining = {}
 
     def assert_released():
         state = fixture("/sse-control/state")
-        assert all(request_id in state and not state[request_id]["active"] for request_id in request_ids), state
+        remaining["upstream_streams"] = sum(
+            request_id not in state or state[request_id]["active"] for request_id in request_ids
+        )
         # Only the numeric count is returned. The Redis password remains inside the test service.
-        result = a.compose("exec", "-T", "redis", "sh", "-c",
-                           'REDISCLI_AUTH="$(cat /run/secrets/redis_password)" redis-cli --raw ZCARD sonaops:streams:app:' + application_id,
-                           capture=True)
-        assert result.stdout.strip() == "0", result.stdout
+        result = a.compose(
+            "exec",
+            "-T",
+            "redis",
+            "sh",
+            "-c",
+            'REDISCLI_AUTH="$(cat /run/secrets/redis_password)" redis-cli --raw ZCARD sonaops:streams:app:'
+            + application_id,
+            capture=True,
+        )
+        remaining["redis_leases"] = int(result.stdout.strip())
+        assert not any(remaining.values()), remaining
         return True
 
-    a.eventually(assert_released, timeout=TARGET["release_seconds"])
+    try:
+        a.eventually(assert_released, timeout=TARGET["release_seconds"])
+    except AssertionError:
+        errors.append("release:Timeout")
     release_seconds = time.monotonic() - released
-    assert release_seconds <= TARGET["release_seconds"]
-    docker_info = subprocess.run(["docker", "info", "--format", "{{.OSType}} {{.Architecture}} {{.NCPU}} {{.MemTotal}}"], check=True, capture_output=True, text=True).stdout.split()
-    report = {
-        "target": TARGET, "host": {"system": platform.platform(), "architecture": platform.machine(), "logical_cpus": os.cpu_count()},
-        "docker_budget": {"os": docker_info[0], "architecture": docker_info[1], "cpus": int(docker_info[2]), "memory_bytes": int(docker_info[3])},
-        "origin": a.public, "https": a.tls_proxy, "first_event_ms": {"p95": percentile(first_events, 0.95), "p99": percentile(first_events, 0.99)},
-        "baseline_json_ms": {"p95": percentile(baseline, 0.95), "p99": percentile(baseline, 0.99)},
-        "json_ms": {"p95": percentile(json_latencies, 0.95), "p99": percentile(json_latencies, 0.99)},
-        "errors": 0, "resources_before": before, "resources_during": during, "resources_after": resources(),
-        "release_seconds": release_seconds, "duration_seconds": time.monotonic() - started,
+    resource_after = resources()
+    duration_seconds = time.monotonic() - started
+
+    # Use the Gateway's own audit timestamps to distinguish time in its handler
+    # from time in the client, ingress and network. Query after load measurement.
+    gateway = {}
+    for phase, ids in (("baseline", baseline_ids), ("mixed", mixed_ids)):
+        if not ids:
+            continue
+        literals = ",".join(f"'{UUID(request_id)}'" for request_id in ids)
+        expected = len(ids)
+
+        def audited_latencies(literals=literals, expected=expected):
+            data = a.sql(f"SELECT latency_ms FROM audit.calls WHERE request_id IN ({literals})")
+            values = list(map(int, data.stdout.split()))
+            assert len(values) == expected
+            return values
+
+        try:
+            gateway[phase] = latency_percentiles(a.eventually(audited_latencies, timeout=3))
+        except AssertionError:
+            errors.append(f"{phase}:MissingAudit")
+
+    return {
+        "origin": origin,
+        "https": origin.startswith("https:"),
+        "first_event_ms": latency_percentiles(first_events),
+        "baseline_json_ms": latency_percentiles(baseline),
+        "json_ms": latency_percentiles(json_latencies),
+        "gateway_json_ms": gateway,
+        "baseline_json_per_second": baseline_rps,
+        "mixed_json_per_second": mixed_rps,
+        "errors": len(errors),
+        "error_types": errors,
+        "resources_before": before,
+        "resources_during": during,
+        "resources_after": resource_after,
+        "release_seconds": release_seconds,
+        "remaining": remaining,
+        "duration_seconds": duration_seconds,
     }
-    destination = Path(".local") / ("capacity-https.json" if a.tls_proxy else "capacity-http.json")
-    destination.write_text(json.dumps(report, indent=2) + "\n")
+
+
+def host_resources():
+    docker_info = subprocess.run(
+        ["docker", "info", "--format", "{{.OSType}} {{.Architecture}} {{.NCPU}} {{.MemTotal}}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    return {
+        "target": TARGET,
+        "host": {
+            "system": platform.platform(),
+            "architecture": platform.machine(),
+            "logical_cpus": os.cpu_count(),
+        },
+        "docker_budget": {
+            "os": docker_info[0],
+            "architecture": docker_info[1],
+            "cpus": int(docker_info[2]),
+            "memory_bytes": int(docker_info[3]),
+        },
+    }
+
+
+def assert_capacity(report):
+    assert report["errors"] == 0, report
+    assert report["release_seconds"] <= TARGET["release_seconds"], report
     assert report["baseline_json_ms"]["p95"] < TARGET["json_p95_ms"], report
     assert report["first_event_ms"]["p95"] < TARGET["stream_first_event_p95_ms"], report
     assert report["json_ms"]["p95"] < TARGET["json_p95_ms"], report
+
+
+def check_capacity(a, token, application_id, open_stream, event, fixture):
+    report = host_resources() | measure_capacity(
+        a, token, application_id, open_stream, event, fixture, a.public
+    )
+    destination = Path(".local") / ("capacity-https.json" if a.tls_proxy else "capacity-http.json")
+    destination.write_text(json.dumps(report, indent=2) + "\n")
+    assert_capacity(report)
     print("PASS fixed mixed-load capacity target " + json.dumps(report, sort_keys=True), flush=True)

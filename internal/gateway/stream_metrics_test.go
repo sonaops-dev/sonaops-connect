@@ -12,7 +12,6 @@ func TestStreamMetricsSeparateHandshakeAndCompletionAndBoundLabels(t *testing.T)
 	current := &snapshot{}
 	s.release.Store(current)
 	m := &s.metrics.streams
-	m.start("finite")
 	finish := m.begin(current, "finite")
 	live := httptest.NewRecorder()
 	s.writeMetrics(live)
@@ -20,16 +19,22 @@ func TestStreamMetricsSeparateHandshakeAndCompletionAndBoundLabels(t *testing.T)
 		t.Fatal(live.Body.String())
 	}
 	now := time.Now()
-	m.observe(callRecord{streamKind: "finite", streamHandshake: true, handshakeAt: now.Add(-2 * time.Second), code: "OK", status: 200, events: 3, bytes: 250, firstEventMS: 40}, now)
+	m.observe(callRecord{
+		streamKind: "finite", streamHandshake: true, handshakeAt: now.Add(-2 * time.Second), events: 3, firstEventMS: 40,
+		execution: executionResult{reason: reasonCompleted},
+	}, now)
 	finish()
-	m.start("finite")
 	finish = m.begin(current, "finite")
-	m.observe(callRecord{streamKind: "finite", streamHandshake: true, handshakeAt: now.Add(-time.Second), code: "UPSTREAM_RESPONSE_INVALID", status: 200, events: 1, bytes: 100, firstEventMS: 100}, now)
+	m.observe(callRecord{
+		streamKind: "finite", streamHandshake: true, handshakeAt: now.Add(-time.Second), events: 1, firstEventMS: 100,
+		execution: executionResult{reason: reasonInvalidResponse},
+	}, now)
 	finish()
-	m.start("subscription")
-	m.observe(callRecord{streamKind: "subscription", code: "STREAM_LIMIT_EXCEEDED", status: 429}, now)
-	m.start("finite")
-	m.observe(callRecord{streamKind: "finite", code: "attacker-app-request-label", status: 403, appID: "private-app", requestID: "private-request"}, now)
+	m.observe(callRecord{streamKind: "subscription", execution: executionResult{reason: reasonConcurrency}}, now)
+	m.observe(callRecord{
+		streamKind: "finite", code: "attacker-app-request-label", appID: "private-app", requestID: "private-request",
+		execution: executionResult{reason: reasonBusinessRejected},
+	}, now)
 	recorded := httptest.NewRecorder()
 	s.writeMetrics(recorded)
 	output := recorded.Body.String()
@@ -37,10 +42,11 @@ func TestStreamMetricsSeparateHandshakeAndCompletionAndBoundLabels(t *testing.T)
 		"sonaops_gateway_streams_active 0\n",
 		`sonaops_gateway_stream_handshakes_total{kind="finite",result="accepted"} 2`,
 		`sonaops_gateway_stream_outcomes_total{kind="finite",outcome="completed"} 1`,
-		`sonaops_gateway_stream_outcomes_total{kind="finite",outcome="invalid_response"} 1`,
-		`sonaops_gateway_stream_rejections_total{kind="subscription",reason="concurrency"} 1`,
+		`sonaops_gateway_stream_outcomes_total{kind="finite",outcome="invalid_upstream_response"} 1`,
+		`sonaops_gateway_stream_outcomes_total{kind="finite",outcome="business_rejected"} 1`,
+		`sonaops_gateway_stream_outcomes_total{kind="subscription",outcome="concurrency_limit"} 1`,
+		`sonaops_gateway_stream_handshakes_total{kind="subscription",result="rejected"} 1`,
 		`sonaops_gateway_stream_events_total{kind="finite"} 4`,
-		`sonaops_gateway_stream_bytes_total{kind="finite"} 350`,
 		`sonaops_gateway_stream_first_event_seconds_bucket{kind="finite",le="0.05"} 1`,
 		`sonaops_gateway_stream_first_event_seconds_count{kind="finite"} 2`,
 		`sonaops_gateway_stream_first_event_seconds_sum{kind="finite"} 0.140`,

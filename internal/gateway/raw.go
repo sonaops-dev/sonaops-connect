@@ -18,6 +18,8 @@ import (
 )
 
 var errRawTooLarge = errors.New("raw transfer byte limit exceeded")
+var errUploadLimit = errors.New("raw upload exceeds its declared byte limit")
+var errUpstreamResponseLimit = errors.New("raw response exceeds its declared byte limit")
 var errTransferIdle = errors.New("raw transfer idle timeout")
 
 type transferContextKey struct{}
@@ -55,6 +57,7 @@ type rawUploadReader struct {
 	controller *http.ResponseController
 	state      *transferState
 	idle       time.Duration
+	lifetime   time.Time
 	limit      int64
 	read       int64
 	length     int64
@@ -68,10 +71,7 @@ func (r *rawUploadReader) Read(p []byte) (int, error) {
 	if r.ctx.Err() != nil {
 		return 0, executionCause(r.ctx)
 	}
-	deadline := time.Now().Add(r.idle)
-	if end, ok := r.ctx.Deadline(); ok && end.Before(deadline) {
-		deadline = end
-	}
+	deadline, timeoutCause := transferReadDeadline(r.ctx, time.Now().Add(r.idle), r.lifetime)
 	_ = r.controller.SetReadDeadline(deadline)
 	if int64(len(p)) > r.limit-r.read+1 {
 		p = p[:r.limit-r.read+1]
@@ -80,12 +80,12 @@ func (r *rawUploadReader) Read(p []byte) (int, error) {
 	var timeout net.Error
 	if errors.As(err, &timeout) && timeout.Timeout() && !time.Now().Before(deadline) &&
 		(r.ctx.Err() == nil || errors.Is(executionCause(r.ctx), context.Canceled)) {
-		r.state.abort(errUploadIdle)
-		err = errUploadIdle
+		err = timeoutCause
+		r.state.abort(err)
 	}
 	r.read += int64(n)
 	if r.read > r.limit {
-		err = errRawTooLarge
+		err = errUploadLimit
 		r.state.abort(err)
 		n = 0
 	}
@@ -105,6 +105,18 @@ func (r *rawUploadReader) Read(p []byte) (int, error) {
 		r.finish(err)
 	}
 	return n, err
+}
+
+// Socket deadlines may cancel net/http's request context before its own
+// deadline fires. Remember which configured bound chose the socket deadline.
+func transferReadDeadline(ctx context.Context, idle, lifetime time.Time) (time.Time, error) {
+	if end, ok := ctx.Deadline(); ok && end.Before(idle) {
+		if end.Before(lifetime) {
+			return end, errStreamTokenExpired
+		}
+		return end, errTransferLifetime
+	}
+	return idle, errUploadIdle
 }
 
 func (r *rawUploadReader) finish(err error) {
@@ -146,7 +158,8 @@ func awaitUpload(ctx context.Context, mapped contract.BuiltRequest) error {
 // beginTransfer owns the transfer lifetime, live authorization and lease checks.
 func beginTransfer(w http.ResponseWriter, r *http.Request, item *route, mapped *contract.BuiltRequest, check func(context.Context) error, updates <-chan struct{}) (*http.Request, func()) {
 	policy := item.plan.TransferPolicy()
-	limited, stop := context.WithDeadlineCause(r.Context(), transferDeadline(r, item), errTransferLifetime)
+	lifetime := transferDeadline(r, item)
+	limited, stop := context.WithDeadlineCause(r.Context(), lifetime, errTransferLifetime)
 	ctx, cancel := context.WithCancelCause(limited)
 	maxBytes := int64(contract.MaxRawBytes)
 	if item.governance.MaxStreamBytes > 0 {
@@ -161,30 +174,17 @@ func beginTransfer(w http.ResponseWriter, r *http.Request, item *route, mapped *
 	if mapped.Raw != nil {
 		mapped.Raw = &contract.RawPayload{
 			Reader: &rawUploadReader{ReadCloser: mapped.Raw.Reader, ctx: ctx, controller: controller, state: state,
-				idle: time.Duration(policy.IdleTimeoutMS) * time.Millisecond, limit: min(item.spec.PublicRequest.Raw.MaxBytes, maxBytes), length: mapped.Raw.Length, done: make(chan struct{})},
+				idle: time.Duration(policy.IdleTimeoutMS) * time.Millisecond, lifetime: lifetime, limit: item.spec.PublicRequest.Raw.MaxBytes,
+				length: mapped.Raw.Length, done: make(chan struct{})},
 			ContentType: mapped.Raw.ContentType, Length: mapped.Raw.Length,
 		}
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				_ = controller.SetReadDeadline(time.Now())
-				_ = controller.SetWriteDeadline(time.Now())
-				return
-			case <-ticker.C:
-			case <-updates:
-			}
-			if check != nil {
-				if err := check(ctx); err != nil {
-					cancel(err)
-				}
-			}
-		}
+		watchContinuous(ctx, 5*time.Second, check, updates, cancel, func() {
+			_ = controller.SetReadDeadline(time.Now())
+		})
 	}()
 	return r.WithContext(ctx), func() {
 		cancel(nil)
@@ -192,6 +192,27 @@ func beginTransfer(w http.ResponseWriter, r *http.Request, item *route, mapped *
 		<-done
 		_ = controller.SetReadDeadline(time.Time{})
 		_ = controller.SetWriteDeadline(time.Time{})
+	}
+}
+
+func watchContinuous(ctx context.Context, interval time.Duration, check func(context.Context) error, updates <-chan struct{}, cancel context.CancelCauseFunc, stop func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			if stop != nil {
+				stop()
+			}
+			return
+		case <-ticker.C:
+		case <-updates:
+		}
+		if check != nil {
+			if err := check(ctx); err != nil {
+				cancel(err)
+			}
+		}
 	}
 }
 
@@ -212,8 +233,7 @@ func (r *transferReader) Read(p []byte) (int, error) {
 	r.timer.Stop()
 	r.remaining -= int64(n)
 	if r.remaining < 0 {
-		r.state.abort(errRawTooLarge)
-		return 0, errRawTooLarge
+		return 0, errUpstreamResponseLimit
 	}
 	if n > 0 {
 		if budgetErr := r.state.charge(n); budgetErr != nil {
@@ -247,32 +267,20 @@ func safeDownloadFilename(configured, disposition string) string {
 func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *callRecord, mapped contract.BuiltRequest, identity string) {
 	ctx := r.Context()
 	if !item.plan.IsRawResponse() {
-		output := item.sendWithDiagnostics(ctx, mapped, record.requestID, identity, nil)
-		if ctx.Err() != nil {
-			item.respondTransferFailure(w, record, executionCause(ctx), false)
-			return
-		}
-		record.respond(w, output.Status, output.Code, output.Message, output.Data, nil)
+		record.respondResult(w, item.sendWithDiagnostics(ctx, mapped, record.requestID, identity, nil, record))
 		return
 	}
-	epoch, admitted := item.upstream.breaker.allow(time.Now())
-	if !admitted {
+	if !item.observeUpstream(record) {
 		record.respond(w, 503, "UPSTREAM_UNAVAILABLE", "Upstream temporarily unavailable", nil, nil)
 		return
 	}
-	observation := circuitIgnore
-	defer func() { item.finishExecution(epoch, ctx, record.code, record.status, observation) }()
 	req, err := item.buildUpstreamRequest(ctx, mapped, record.requestID, identity)
 	if err != nil {
+		record.terminate(reasonInternal)
 		record.respond(w, 500, "INTERNAL_ERROR", "Could not construct upstream request", nil, nil)
 		return
 	}
-	accepted := negotiateResponse(item, r.Header.Get("Accept"))
-	if len(accepted) == 0 {
-		record.respond(w, 406, "NOT_ACCEPTABLE", "Requested response media type is unavailable", nil, nil)
-		return
-	}
-	req.Header.Set("Accept", strings.Join(accepted, ", "))
+	req.Header.Set("Accept", item.media.header())
 	req.Header.Set("Accept-Encoding", "identity")
 	req.GetBody = nil
 	req, wrote := attachWriteTrace(req)
@@ -280,50 +288,54 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, func() { state.abort(errUpstreamHeaderTimeout) })
 	defer stopHeaders()
 	response, err := item.outboundClient().Do(req)
-	stopHeaders()
-	if err != nil {
-		observation = circuitFailure
-		if ctx.Err() != nil {
-			item.respondTransferFailure(w, record, executionCause(ctx), false)
-			return
+	stopped := stopHeaders()
+	if err != nil || !stopped {
+		if response != nil {
+			response.Body.Close()
 		}
-		if uncertainWrite(item) && wrote.Load() {
-			record.respond(w, 504, "OUTCOME_UNKNOWN", "Upstream write result is unknown; verify its result before retrying", nil, nil)
-			return
-		}
-		record.respond(w, 502, "UPSTREAM_ERROR", "Upstream request failed", nil, nil)
+		record.respondResult(w, item.outboundFailure(record, ctx, wrote.Load() || response != nil, err))
 		return
 	}
 	defer response.Body.Close()
-	observation = httpObservation(response.StatusCode)
 	if !item.plan.IsSuccessStatus(response.StatusCode) {
 		output := item.plan.Respond(response.StatusCode, nil, false, mapped.PublicPath)
-		record.respond(w, output.Status, output.Code, output.Message, nil, nil)
+		record.respondResult(w, item.mappedResult(record, response.StatusCode, output))
 		return
 	}
+	confirmed := false
+	fail := func(err error) {
+		output := item.outboundFailure(record, ctx, !confirmed, err)
+		if record.committed {
+			record.code = output.Code
+			panic(http.ErrAbortHandler)
+		}
+		record.respondResult(w, output)
+	}
 	if err := awaitUpload(ctx, mapped); err != nil {
-		item.respondTransferFailure(w, record, err, false)
+		fail(err)
 		return
 	}
 	spec := item.spec.PublicResponse.Raw
 	if encoding := response.Header.Get("Content-Encoding"); encoding != "" && encoding != "identity" {
-		record.respond(w, 502, "UPSTREAM_RESPONSE_INVALID", "Encoded upstream body is not allowed", nil, nil)
-		observation = circuitFailure
+		fail(contract.ErrInvalidUpstreamResponse)
 		return
 	}
-	if len(response.Header.Values("Content-Type")) != 1 || spec.Accepts(response.Header.Get("Content-Type"), response.ContentLength) != nil {
-		record.respond(w, 502, "UPSTREAM_RESPONSE_INVALID", "Upstream body does not satisfy its declared media type or byte limit", nil, nil)
-		observation = circuitFailure
+	if len(response.Header.Values("Content-Type")) != 1 || spec.Accepts(response.Header.Get("Content-Type"), -1) != nil {
+		fail(contract.ErrInvalidUpstreamResponse)
 		return
 	}
-	if !acceptsResponse(r.Header.Get("Accept"), response.Header.Get("Content-Type")) {
-		record.respond(w, 406, "NOT_ACCEPTABLE", "Requested response media type is unavailable", nil, nil)
+	confirmed = true
+	if !item.media.accepts(response.Header.Get("Content-Type")) {
+		record.fail(w, executionFailure{reasonInvalidResponse, 406, "NOT_ACCEPTABLE", "Requested response media type is unavailable"})
 		return
 	}
-	// Known lengths must fit the complete remaining budget before a 2xx is sent.
-	if response.ContentLength >= 0 && response.ContentLength > min(spec.MaxBytes, state.maxBytes-state.bytes.Load()) {
-		state.abort(errRawTooLarge)
-		item.respondTransferFailure(w, record, errRawTooLarge, false)
+	// Test the response declaration first, then the effective shared budget.
+	if response.ContentLength > spec.MaxBytes {
+		fail(errUpstreamResponseLimit)
+		return
+	}
+	if response.ContentLength > state.maxBytes-state.bytes.Load() {
+		fail(errRawTooLarge)
 		return
 	}
 	policy := item.plan.TransferPolicy()
@@ -332,15 +344,13 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 	defer timer.Stop()
 	reader := &transferReader{reader: response.Body, state: state, timer: timer, idle: idle, remaining: spec.MaxBytes}
 	buffer := make([]byte, 32<<10)
-	// Validate the first chunk before committing a success response.
 	n, readErr := reader.Read(buffer)
 	if readErr != nil && readErr != io.EOF {
-		observation = circuitFailure
-		item.respondTransferFailure(w, record, readErr, false)
+		fail(readErr)
 		return
 	}
 	if ctx.Err() != nil {
-		item.respondTransferFailure(w, record, executionCause(ctx), false)
+		fail(executionCause(ctx))
 		return
 	}
 	w.Header().Set("Content-Type", response.Header.Get("Content-Type"))
@@ -354,23 +364,19 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 	controller := http.NewResponseController(w)
 	for {
 		if ctx.Err() != nil {
-			item.respondTransferFailure(w, record, executionCause(ctx), true)
+			fail(executionCause(ctx))
 		}
 		if n > 0 {
 			_ = controller.SetWriteDeadline(time.Now().Add(time.Duration(policy.WriteTimeoutMS) * time.Millisecond))
-			written, err := w.Write(buffer[:n])
-			record.bytes += int64(written)
+			_, err := w.Write(buffer[:n])
+			if err == nil {
+				err = controller.Flush()
+			}
 			if err != nil {
 				if ctx.Err() != nil {
-					item.respondTransferFailure(w, record, executionCause(ctx), true)
+					fail(executionCause(ctx))
 				}
-				record.code = "CLIENT_DISCONNECTED"
-				panic(http.ErrAbortHandler)
-			}
-			if err := controller.Flush(); err != nil {
-				if ctx.Err() != nil {
-					item.respondTransferFailure(w, record, executionCause(ctx), true)
-				}
+				record.terminate(reasonDisconnected)
 				record.code = "CLIENT_DISCONNECTED"
 				panic(http.ErrAbortHandler)
 			}
@@ -381,23 +387,12 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 		n, readErr = reader.Read(buffer)
 	}
 	if readErr != io.EOF || ctx.Err() != nil {
-		observation = circuitFailure
-		cause := executionCause(ctx)
-		if cause == nil {
-			cause = readErr
-		}
-		item.respondTransferFailure(w, record, cause, true)
+		fail(readErr)
 	}
+	record.execution.writeUnknown = false
+	record.execution.upstream = circuitSuccess
+	record.terminate(reasonCompleted)
 	record.code = "OK"
-}
-
-func (item *route) respondTransferFailure(w http.ResponseWriter, record *callRecord, err error, committed bool) {
-	status, code, message := cancellationResponse(err)
-	if committed {
-		record.code = code
-		panic(http.ErrAbortHandler)
-	}
-	record.respond(w, status, code, message, nil, nil)
 }
 
 // The upstream header budget starts after an opaque upload finishes, while the

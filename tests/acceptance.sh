@@ -44,6 +44,7 @@ trap 'exit 143' TERM
 
 export CONFIG_DIR=$test_dir/config
 python3 - "$test_dir" "${PROXY_TLS:-0}" <<'PY'
+import os
 import secrets
 import socket
 import subprocess
@@ -77,7 +78,6 @@ settings = {
 if tls:
     hosts = ["console.sonaops.fixture.invalid", "developers.sonaops.fixture.invalid",
              "api.sonaops.fixture.invalid", "management.sonaops.fixture.invalid"]
-    names = " ".join(hosts)
     san = ",".join("DNS:" + hostname for hostname in hosts)
     (directory / "cert.conf").write_text(
         "[req]\ndistinguished_name=dn\nx509_extensions=extensions\nprompt=no\n"
@@ -91,18 +91,31 @@ if tls:
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     config = directory / "proxy.conf"
+    compare = os.environ.get("SONAOPS_RUNTIME_COMPARISON") == "1"
+
+    def forward(port, scheme):
+        return (
+            f"  location / {{ proxy_pass http://edge:{port}; proxy_set_header Host $http_host;\n"
+            f"    proxy_set_header X-Forwarded-Proto {scheme}; proxy_set_header X-Real-IP $remote_addr;\n"
+            '    client_max_body_size 1g; proxy_request_buffering off; proxy_buffering off; proxy_read_timeout 60s; gzip off;\n'
+            '    proxy_set_header X-Forwarded-For ""; proxy_set_header Forwarded ""; }\n'
+        )
+
+    redirect_hosts = " ".join(host for host in hosts if not compare or host != hosts[2])
+    plaintext_api = (
+        f"server {{ listen 80; server_name {hosts[2]};\n" + forward(28403, "http") + "}\n"
+        if compare else ""
+    )
     config.write_text(
         "server { listen 80 default_server; return 421; }\n"
-        f"server {{ listen 80; server_name {names}; return 308 https://$host$request_uri; }}\n"
-        "server { listen 443 ssl default_server; ssl_reject_handshake on; return 421; }\n"
+        f"server {{ listen 80; server_name {redirect_hosts}; return 308 https://$host$request_uri; }}\n"
+        + plaintext_api
+        + "server { listen 443 ssl default_server; ssl_reject_handshake on; return 421; }\n"
         + "".join(
             f"server {{ listen 443 ssl; server_name {hostname};\n"
             "  ssl_certificate /run/tls/cert.pem; ssl_certificate_key /run/tls/key.pem;\n"
             '  add_header Strict-Transport-Security "max-age=31536000" always;\n'
-            f"  location / {{ proxy_pass http://edge:{port}; proxy_set_header Host $http_host;\n"
-            '    proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Real-IP $remote_addr;\n'
-            '    client_max_body_size 1g; proxy_request_buffering off; proxy_buffering off; proxy_read_timeout 60s; gzip off;\n'
-            '    proxy_set_header X-Forwarded-For ""; proxy_set_header Forwarded ""; }\n}\n'
+            + forward(port, "https") + "}\n"
             for hostname, port in zip(hosts, (28401, 28402, 28403, 28404), strict=True)
         )
     )

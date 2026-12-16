@@ -110,21 +110,13 @@ func readAPIRequest(w http.ResponseWriter, r *http.Request, fields map[string]st
 	if len(r.Header.Values("Content-Type")) != 1 {
 		return input, &inputError{415, "UNSUPPORTED_MEDIA_TYPE", "One Content-Type is required", "body"}
 	}
-	limit := item.spec.PublicRequest.Raw.MaxBytes
-	if item.governance.MaxStreamBytes > 0 {
-		limit = min(limit, item.governance.MaxStreamBytes)
-	}
-	if r.ContentLength > limit {
+	if r.ContentLength > item.spec.PublicRequest.Raw.MaxBytes {
 		return input, &inputError{413, "PAYLOAD_TOO_LARGE", "Raw request body is too large", "body"}
 	}
 	if err := item.spec.PublicRequest.Raw.Accepts(r.Header.Get("Content-Type"), r.ContentLength); err != nil {
 		return input, &inputError{415, "UNSUPPORTED_MEDIA_TYPE", err.Error(), "body"}
 	}
-	if r.ContentLength < 0 && item.spec.PublicRequest.BodyRequired {
-		if invalid := requireRawByte(w, r, item); invalid != nil {
-			return input, invalid
-		}
-	}
+
 	input.Raw = &contract.RawPayload{Reader: r.Body, ContentType: r.Header.Get("Content-Type"), Length: r.ContentLength}
 	return input, nil
 }
@@ -145,52 +137,57 @@ func transferDeadline(r *http.Request, item *route) time.Time {
 	return start.Add(time.Duration(duration) * time.Millisecond)
 }
 
-// Probe at most one byte before making an upstream call, then replay it through
-// the ordinary upload reader so limits and accounting apply exactly once.
-func requireRawByte(w http.ResponseWriter, r *http.Request, item *route) *inputError {
-	deadline := time.Now().Add(time.Duration(item.plan.TransferPolicy().IdleTimeoutMS) * time.Millisecond)
-	cause := errUploadIdle
-	if overall := transferDeadline(r, item); overall.Before(deadline) {
-		deadline, cause = overall, errTransferLifetime
+var errMissingRawBody = errors.New("required raw body is missing or unreadable")
+
+// Probe only after continuous admission. Replay the byte through the upload
+// reader so it is charged once, with the rest of the upload.
+func requireRawByte(r *http.Request, item *route, mapped contract.BuiltRequest) error {
+	if mapped.Raw == nil {
+		return nil
 	}
-	ctx, cancel := context.WithDeadlineCause(r.Context(), deadline, cause)
+	upload := mapped.Raw.Reader.(*rawUploadReader)
+	if mapped.Raw.Length > upload.state.maxBytes {
+		return errRawTooLarge
+	}
+	if mapped.Raw.Length >= 0 || !item.spec.PublicRequest.BodyRequired {
+		return nil
+	}
+	if r.Context().Err() != nil {
+		return executionCause(r.Context())
+	}
+	idleDeadline := time.Now().Add(upload.idle)
+	deadline, timeoutCause := transferReadDeadline(r.Context(), idleDeadline, upload.lifetime)
+	ctx, cancel := context.WithDeadlineCause(r.Context(), deadline, timeoutCause)
 	defer cancel()
-	controller := http.NewResponseController(w)
-	_ = controller.SetReadDeadline(deadline)
+	deadlineErr := upload.controller.SetReadDeadline(deadline)
 	done := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(done)
-		_ = controller.SetReadDeadline(time.Now())
-		_ = r.Body.Close()
+		if deadlineErr != nil {
+			_ = upload.ReadCloser.Close()
+		} else {
+			_ = upload.controller.SetReadDeadline(time.Now())
+		}
 	})
 	var prefix [1]byte
-	n, err := io.ReadFull(r.Body, prefix[:])
-	readErr := err
+	_, err := io.ReadFull(upload.ReadCloser, prefix[:])
 	if !stop() {
-		// Preserve the cancellation cause even if a final read wins the deadline race.
 		<-done
-		err = context.Cause(ctx)
 	}
-	_ = controller.SetReadDeadline(time.Time{})
-	// net/http cancels the connection context on a socket read deadline. Keep
-	// our policy timeout rather than misreporting that as a client cancellation.
+	_ = upload.controller.SetReadDeadline(time.Time{})
+	if cause := executionCause(ctx); cause != nil && cause != context.Canceled {
+		return cause
+	}
 	var timeout net.Error
-	if errors.As(readErr, &timeout) && timeout.Timeout() && !time.Now().Before(deadline) &&
-		(ctx.Err() == nil || errors.Is(context.Cause(ctx), context.Canceled)) {
-		status, code, message := cancellationResponse(cause)
-		return &inputError{status, code, message, "body"}
+	if errors.As(err, &timeout) && timeout.Timeout() && !time.Now().Before(deadline) {
+		return timeoutCause
 	}
 	if ctx.Err() != nil {
-		status, code, message := cancellationResponse(context.Cause(ctx))
-		return &inputError{status, code, message, "body"}
+		return executionCause(ctx)
 	}
-	if errors.As(err, &timeout) && timeout.Timeout() {
-		status, code, message := cancellationResponse(cause)
-		return &inputError{status, code, message, "body"}
+	if err != nil {
+		return errMissingRawBody
 	}
-	if n == 0 || err != nil {
-		return &inputError{400, "INVALID_BODY", "Required raw body is missing or unreadable", "body"}
-	}
-	r.Body = &transferReadCloser{Reader: io.MultiReader(bytes.NewReader(prefix[:]), r.Body), Closer: r.Body}
+	upload.ReadCloser = &transferReadCloser{Reader: io.MultiReader(bytes.NewReader(prefix[:]), upload.ReadCloser), Closer: upload.ReadCloser}
 	return nil
 }

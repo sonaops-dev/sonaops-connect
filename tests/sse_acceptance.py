@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import secrets
 import time
 import urllib.error
@@ -10,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from capacity_acceptance import check_capacity
 from drain_acceptance import check_gateway_drain
+from runtime_comparison import check_runtime_comparison
 
 
 def check_sse(a, admin, base_api, upstream):
@@ -53,7 +55,8 @@ def check_sse(a, admin, base_api, upstream):
         "call_policy",
     )
     prepared = {key: base[key] for key in fields if key in base}
-    prepared["rate_per_minute"] = 1000
+    comparison = os.getenv("SONAOPS_RUNTIME_COMPARISON") == "1"
+    prepared["rate_per_minute"] = 10000 if comparison else 1000
     base_api = a.update_api(admin, base_api, prepared)
     a.publish_apis(admin, [base_api], "Set declared mixed-load request budget")
     schema = a.object_schema({"text": {"type": "string"}}, "text")
@@ -145,8 +148,9 @@ def check_sse(a, admin, base_api, upstream):
         payload=None,
         use_token=True,
         access_token=None,
+        extra_headers=None,
     ):
-        headers = {"Accept": "text/event-stream"}
+        headers = {"Accept": "text/event-stream", **(extra_headers or {})}
         if use_token:
             headers["Authorization"] = "Bearer " + (access_token or token)
         method = method or routes[kind]["method"]
@@ -201,11 +205,19 @@ def check_sse(a, admin, base_api, upstream):
             fixture,
         )
 
-    if __import__("os").getenv("SONAOPS_DRAIN_ONLY") == "1":
-        check_gateway_drain(a, open_stream, event, fixture, admin, developer, base_api, routes)
+    if comparison:
+        check_runtime_comparison(
+            a, open_stream, event, fixture, fixture_service, developer, base_api, routes
+        )
         return
 
-    if __import__("os").getenv("SONAOPS_CAPACITY_ONLY") == "1":
+    if os.getenv("SONAOPS_DRAIN_ONLY") == "1":
+        check_gateway_drain(
+            a, open_stream, event, fixture, fixture_service, admin, developer, base_api, routes
+        )
+        return
+
+    if os.getenv("SONAOPS_CAPACITY_ONLY") == "1":
         run_capacity()
         return
 
@@ -331,7 +343,9 @@ def check_sse(a, admin, base_api, upstream):
             values['sonaops_gateway_stream_outcomes_total{kind="finite",outcome="completed"}'] >= 1
         ), metrics
         assert (
-            values['sonaops_gateway_stream_outcomes_total{kind="subscription",outcome="closed"}']
+            values[
+                'sonaops_gateway_stream_outcomes_total{kind="subscription",outcome="stream_closed"}'
+            ]
             >= 1
         ), metrics
         assert (
@@ -347,7 +361,7 @@ def check_sse(a, admin, base_api, upstream):
             metrics
         )
         assert values['sonaops_gateway_stream_events_total{kind="finite"}'] >= 2, metrics
-        assert values['sonaops_gateway_stream_bytes_total{kind="finite"}'] > 0, metrics
+        assert values['sonaops_gateway_response_bytes_total{format="sse"}'] > 0, metrics
         assert app["id"] not in metrics, "Application ID leaked into metric labels"
 
     a.eventually(assert_stream_metrics)
@@ -488,7 +502,9 @@ def check_sse(a, admin, base_api, upstream):
         "PASS authorization invalidation promptly stops an existing stream and explicit reselection restores access",
         flush=True,
     )
-    check_gateway_drain(a, open_stream, event, fixture, admin, developer, base_api, routes)
+    check_gateway_drain(
+        a, open_stream, event, fixture, fixture_service, admin, developer, base_api, routes
+    )
 
 
 def assert_inactive(state, request_id):

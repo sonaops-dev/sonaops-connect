@@ -152,12 +152,10 @@ func (p *Plan) ProjectEventWithBudget(name string, data []byte, evaluation *Eval
 	}
 	complete := output.name == p.events.policy.CompletionEvent
 	if p.task != nil {
-		task := *p.task
-		task.Role = "status"
-		if _, err := TaskHeaders(&task, Result{Code: "OK", Data: value}, publicPath); err != nil {
+		_, state, err := validatedTaskRepresentation(p.task, value, publicPath)
+		if err != nil {
 			return "", nil, false, err
 		}
-		state := value.(map[string]any)["state"]
 		terminal := state == "succeeded" || state == "failed" || state == "cancelled"
 		if complete != terminal {
 			return "", nil, false, errors.New("task completion event must agree with terminal state")

@@ -15,6 +15,8 @@ import (
 type call struct {
 	Outcome             string    `json:"outcome"`
 	UpstreamObservation string    `json:"upstream_observation"`
+	TerminationReason   string    `json:"termination_reason"`
+	WriteOutcomeUnknown bool      `json:"write_outcome_unknown"`
 	EventCount          int64     `json:"event_count"`
 	ResponseBytes       int64     `json:"response_bytes"`
 	FirstEventMS        int64     `json:"first_event_ms"`
@@ -38,7 +40,8 @@ func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, "Invalid log filters")
 		return
 	}
-	list[call](w, r, s, `SELECT c.outcome,c.upstream_observation,c.event_count,c.response_bytes,c.first_event_ms,c.occurred_at,c.request_id,c.app_id,c.api_id,c.method,c.status,c.code,c.latency_ms
+	list[call](w, r, s, `SELECT c.outcome,c.upstream_observation,c.termination_reason,c.write_outcome_unknown,
+c.event_count,c.response_bytes,c.first_event_ms,c.occurred_at,c.request_id,c.app_id,c.api_id,c.method,c.status,c.code,c.latency_ms
 FROM audit.calls c
 WHERE ($1='' OR EXISTS(SELECT 1 FROM management.applications a WHERE a.id::text=c.app_id AND a.developer_id::text=$1))
 AND ($2='' OR c.app_id=$2) AND ($3='' OR c.api_id=$3) AND ($4=0 OR c.status=$4)

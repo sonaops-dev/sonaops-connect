@@ -137,7 +137,12 @@ onMounted(reload)
           <template v-if="column === 3">{{ row.method }}</template>
           <template v-if="column === 4"
             ><Tag :color="tone(row)">HTTP {{ row.status }} · {{ outcomeLabel(row) }}</Tag
-            ><small>{{ row.code }}</small></template
+            ><small>{{ row.code }}</small
+            ><Tag
+              v-if="row.write_outcome_unknown"
+              color="orange"
+              >{{ t('callLogs.unknownWriteOutcome') }}</Tag
+            ></template
           >
           <template v-if="column === 5">{{ row.latency_ms }} ms</template>
           <Button
@@ -192,6 +197,15 @@ onMounted(reload)
         <DescriptionsItem :label="t('callLogs.termination')">{{
           selected.outcome
         }}</DescriptionsItem>
+        <DescriptionsItem :label="t('callLogs.terminationReason')"
+          ><code>{{ selected.termination_reason }}</code></DescriptionsItem
+        >
+        <DescriptionsItem
+          v-if="selected.write_outcome_unknown"
+          :label="t('callLogs.writeOutcome')"
+        >
+          <Tag color="orange">{{ t('callLogs.unknownWriteOutcome') }}</Tag>
+        </DescriptionsItem>
         <DescriptionsItem :label="t('callLogs.upstreamObservation')">{{
           selected.upstream_observation
         }}</DescriptionsItem>

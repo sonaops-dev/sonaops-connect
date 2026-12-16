@@ -32,7 +32,7 @@ func TestTaskIdentityRejectsMismatchesBeforeProducingLocation(t *testing.T) {
 			t.Fatal(role)
 		}
 		if role != "events" {
-			headers, err := TaskHeaders(task, Result{Code: "OK", Data: data}, map[string]string{"id": "requested"})
+			headers, err := TaskHeaders(task, Result{Status: 200, Code: "OK", Data: data}, map[string]string{"id": "requested"})
 			if err == nil || headers.Get("Location") != "" {
 				t.Fatal("mismatched link escaped")
 			}

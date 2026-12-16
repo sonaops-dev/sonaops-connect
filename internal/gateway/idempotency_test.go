@@ -46,34 +46,59 @@ func TestDurableRequestDigestExcludesCredentialsAndOrder(t *testing.T) {
 		t.Fatal("duplicate idempotency keys accepted")
 	}
 }
-func TestRetriesAreOptInAndPreserveExactRequest(t *testing.T) {
-	for _, retry := range []bool{false, true} {
-		calls := 0
-		item := &route{upstream: &upstream{http: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
-			calls++
-			body, _ := io.ReadAll(r.Body)
-			if string(body) != "payload" || r.Header.Get("Idempotency-Key") != "same-key" {
-				t.Error("mutated replay")
+func TestRetryOnlyReplaysSafeOperationsOrUnsentWrites(t *testing.T) {
+	for _, test := range []struct {
+		name              string
+		retry, safe, sent bool
+		want              int
+	}{
+		{name: "opt-in required", safe: true, sent: true, want: 1},
+		{name: "safe read", retry: true, safe: true, sent: true, want: 2},
+		{name: "confirmed unsent write", retry: true, want: 2},
+		{name: "unconfirmed write", retry: true, sent: true, want: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			calls := 0
+			item := &route{upstream: &upstream{http: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if test.sent || calls > 1 {
+					httptrace.ContextClientTrace(r.Context()).WroteHeaders()
+					if !test.safe {
+						body, _ := io.ReadAll(r.Body)
+						if string(body) != "payload" || r.Header.Get("Idempotency-Key") != "same-key" {
+							t.Error("mutated replay")
+						}
+					}
+				}
+				if calls == 1 {
+					return nil, errors.New("lost response")
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}")), Header: make(http.Header)}, nil
+			})}}}
+			method := http.MethodPost
+			semantics := "idempotent"
+			var body io.Reader = strings.NewReader("payload")
+			if test.safe {
+				method, semantics, body = http.MethodGet, "safe", nil
 			}
-			if calls == 1 {
-				return nil, errors.New("lost response")
+			item.spec.Method, item.spec.UpstreamMethod = method, method
+			if test.retry {
+				item.spec.CallPolicy = &contract.CallPolicy{
+					PublicSemantics: semantics, UpstreamSemantics: semantics,
+					Retry: &contract.RetryPolicy{MaxAttempts: 2, BackoffMS: 10, BudgetMS: 1000},
+				}
 			}
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}")), Header: make(http.Header)}, nil
-		})}}}
-		if retry {
-			item.spec.CallPolicy = &contract.CallPolicy{PublicSemantics: "idempotent", UpstreamSemantics: "idempotent", Idempotency: &contract.IdempotencyPolicy{Required: true}, Retry: &contract.RetryPolicy{MaxAttempts: 2, BackoffMS: 10, BudgetMS: 1000}}
-		}
-		request, _ := http.NewRequest("POST", "http://upstream.invalid", strings.NewReader("payload"))
-		request.Header.Set("Idempotency-Key", "same-key")
-		response, err := retryCall(context.Background(), item, request)
-		if retry {
-			if err != nil || calls != 2 {
+			request, _ := http.NewRequest(method, "http://upstream.invalid", body)
+			request.Header.Set("Idempotency-Key", "same-key")
+			request, wrote := attachWriteTrace(request)
+			response, err := retryCall(context.Background(), item, request, wrote)
+			if response != nil {
+				response.Body.Close()
+			}
+			if calls != test.want || (err == nil) != (test.want == 2) {
 				t.Fatal(calls, err)
 			}
-			response.Body.Close()
-		} else if err == nil || calls != 1 {
-			t.Fatal(calls, err)
-		}
+		})
 	}
 }
 

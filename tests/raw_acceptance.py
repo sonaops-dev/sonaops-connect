@@ -9,10 +9,12 @@ import secrets
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
+from uuid import UUID
 
 from raw_fixture import PDF
 
@@ -265,17 +267,86 @@ def check_raw(a):
     with open_response("inspect", b"x", "text/html", expected=415) as response:
         assert json.load(response)["code"] == "UNSUPPORTED_MEDIA_TYPE"
     with open_response(
-        "inspect", iter([b"x" * 300000, b"y" * 300000]), "application/pdf", expected=413
+        "inspect", iter([b"x" * 300000, b"y" * 300000]), "application/pdf", expected=504
     ) as response:
-        assert json.load(response)["code"] in ("TRANSFER_BUDGET_EXCEEDED", "PAYLOAD_TOO_LARGE")
+        assert json.load(response)["code"] == "OUTCOME_UNKNOWN"
+        upload_unknown_id = response.headers["X-Request-ID"]
     with open_response("inspect", iter([]), "application/pdf", expected=400) as response:
         assert json.load(response)["code"] == "INVALID_BODY"
     with open_response(
         "download", extra={"Accept": "application/pdf;q=0,*/*;q=1"}, expected=406
     ) as response:
         assert json.load(response)["code"] == "NOT_ACCEPTABLE"
+
+    def public_connection():
+        origin = urllib.parse.urlsplit(a.public)
+        if origin.scheme == "https":
+            return http.client.HTTPSConnection(origin.hostname, context=a.tls_context, timeout=10)
+        return http.client.HTTPConnection(origin.hostname, origin.port, timeout=10)
+
+    multi_accept = public_connection()
+    try:
+        multi_accept.putrequest("GET", by_mode["download"]["path"])
+        multi_accept.putheader("Authorization", "Bearer " + token)
+        multi_accept.putheader("Accept", 'text/html;profile="a,b", */*;q=0.8')
+        multi_accept.putheader("Accept", "application/pdf;q=0")
+        multi_accept.endheaders()
+        with multi_accept.getresponse() as response:
+            assert response.status == 406 and json.load(response)["code"] == "NOT_ACCEPTABLE"
+    finally:
+        multi_accept.close()
+    print(
+        "PASS R21 two Accept field lines and a quoted media parameter reach negotiation", flush=True
+    )
+
+    def set_governance(**limits):
+        developer.json(
+            a.portal,
+            f"/manage/portal/applications/{app['id']}",
+            method="PUT",
+            payload={"governance": limits},
+        )
+
+    def assert_app_leases(expected):
+        application_id = str(UUID(app["id"]))
+        result = a.compose(
+            "exec",
+            "-T",
+            "redis",
+            "sh",
+            "-c",
+            'REDISCLI_AUTH="$(cat /run/secrets/redis_password)" redis-cli --raw ZCARD sonaops:streams:app:'
+            + application_id,
+            capture=True,
+        )
+        assert result.stdout.strip() == str(expected), result.stdout
+
+    set_governance(max_streams_per_application=1)
+    waiting_upload = public_connection()
+    try:
+        waiting_upload.putrequest("POST", by_mode["inspect"]["path"])
+        waiting_upload.putheader("Authorization", "Bearer " + token)
+        waiting_upload.putheader("Content-Type", "application/pdf")
+        waiting_upload.putheader("Transfer-Encoding", "chunked")
+        waiting_upload.endheaders()
+        a.eventually(lambda: assert_app_leases(1), timeout=2)
+        with open_response("inspect", PDF, "application/pdf", expected=429) as response:
+            assert json.load(response)["code"] == "STREAM_LIMIT_EXCEEDED"
+    finally:
+        waiting_upload.close()
+    a.eventually(lambda: assert_app_leases(0), timeout=5)
+    with open_response("inspect", PDF, "application/pdf") as response:
+        assert json.load(response)["data"] == summary("application/pdf", PDF)
+    set_governance()
+    print(
+        "PASS R20 a request waiting for its first byte holds a bounded lease and releases it",
+        flush=True,
+    )
+
     with open_response("too-large") as response:
+        response_limit_id = response.headers["X-Request-ID"]
         try:
+            assert response.read(len(PDF)) == PDF
             response.read()
         except (http.client.IncompleteRead, ConnectionResetError):
             pass
@@ -296,24 +367,26 @@ def check_raw(a):
         events = response.read().decode()
         assert "event: delta" in events and "event: done" in events and "private" not in events
 
-    def set_budget(limit):
-        developer.json(
-            a.portal,
-            f"/manage/portal/applications/{app['id']}",
-            method="PUT",
-            payload={"governance": {"max_stream_bytes": limit} if limit else {}},
-        )
-
-    set_budget(len(PDF) - 1)
+    set_governance(max_stream_bytes=len(PDF) - 1)
     with open_response("download", expected=413) as response:
         assert json.load(response)["code"] == "TRANSFER_BUDGET_EXCEEDED"
-    set_budget(2 * len(PDF) - 1)
+    set_governance(max_stream_bytes=2 * len(PDF) - 1)
     with open_response("echo", PDF, "application/pdf", expected=413) as response:
         assert json.load(response)["code"] == "TRANSFER_BUDGET_EXCEEDED"
-    set_budget(2 * len(PDF))
+    set_governance(max_stream_bytes=2 * len(PDF))
     with open_response("echo", PDF, "application/pdf") as response:
         assert response.read() == PDF
-    set_budget(0)
+    set_governance(max_stream_bytes=len(PDF))
+    with open_response("slow") as response:
+        governance_limit_id = response.headers["X-Request-ID"]
+        assert response.read(len(PDF)) == PDF
+        try:
+            response.read()
+        except (http.client.IncompleteRead, ConnectionResetError):
+            pass
+        else:
+            raise AssertionError("oversized unknown-length download completed successfully")
+    set_governance()
     print(
         "PASS R05/R06 actual application byte budgets, combined upload/download and exact equality",
         flush=True,
@@ -375,8 +448,33 @@ def check_raw(a):
             and row["upstream_observation"] == "ignored"
             for row in records
         ), records
+        for mode, request_id, outcome, reason, observation, unknown in (
+            ("inspect", upload_unknown_id, "resource_limit", "upload_limit", "ignored", True),
+            (
+                "too-large",
+                response_limit_id,
+                "upstream_failure",
+                "upstream_response_limit",
+                "failure",
+                False,
+            ),
+            ("slow", governance_limit_id, "resource_limit", "transfer_budget", "ignored", False),
+        ):
+            records = developer.json(a.portal, "/manage/portal/logs?api_id=" + by_mode[mode]["id"])
+            entry = next((row for row in records if row["request_id"] == request_id), None)
+            assert entry is not None, (mode, records)
+            assert (
+                entry["outcome"],
+                entry["termination_reason"],
+                entry["upstream_observation"],
+                entry["write_outcome_unknown"],
+            ) == (outcome, reason, observation, unknown), entry
 
     a.eventually(terminal_logs)
+    print(
+        "PASS R22/R23 streamed declaration and governance failures use distinct audit attribution",
+        flush=True,
+    )
     print(
         "PASS unified actual JSON/raw/SSE audit terminal results and ignored application budget failures",
         flush=True,

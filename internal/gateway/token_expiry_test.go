@@ -46,9 +46,9 @@ func TestStreamTokenExpiryIsDistinctFromClientCancellation(t *testing.T) {
 			record := &callRecord{requestID: platform.UUID()}
 			response := httptest.NewRecorder()
 			target.sendStream(response, httptest.NewRequest("GET", "/", nil).WithContext(ctx), record, contract.BuiltRequest{}, "credential", check, updates)
-			want := "STREAM_TOKEN_EXPIRED"
+			want, reason := "STREAM_TOKEN_EXPIRED", reasonExpired
 			if kind == "client" {
-				want = "CLIENT_CANCELLED"
+				want, reason = "CLIENT_CANCELLED", reasonCancelled
 			}
 			if record.code != want {
 				t.Fatalf("got %s want %s", record.code, want)
@@ -62,8 +62,8 @@ func TestStreamTokenExpiryIsDistinctFromClientCancellation(t *testing.T) {
 			if target.upstream.breaker.failures != 0 {
 				t.Fatal("authorization expiry counted as upstream circuit failure")
 			}
-			if streamOutcome(record.code, true) == streamOutcome("CLIENT_CANCELLED", true) && kind != "client" {
-				t.Fatal("metric conflates token expiry and client cancellation")
+			if record.execution.reason != reason {
+				t.Fatalf("got metric reason %q want %q", record.execution.reason, reason)
 			}
 		})
 	}
@@ -86,7 +86,7 @@ func TestTokenExpiryBeforeHandshakeProducesControlledUnauthorized(t *testing.T) 
 		response := httptest.NewRecorder()
 		target.sendStream(response, httptest.NewRequest("GET", "/", nil).WithContext(ctx), record, contract.BuiltRequest{}, "credential", nil)
 		cancel()
-		if response.Code != 401 || record.code != "STREAM_TOKEN_EXPIRED" || record.streamHandshake {
+		if response.Code != 401 || record.code != "STREAM_TOKEN_EXPIRED" || record.streamHandshake || record.execution.reason != reasonExpired {
 			t.Fatalf("invalid expired handshake %d %+v", response.Code, record)
 		}
 		if target.upstream.breaker.failures != 0 {
@@ -104,7 +104,7 @@ func TestExpiryAfterUnsafeRequestWritePreservesUnknownOutcome(t *testing.T) {
 	record := &callRecord{requestID: platform.UUID()}
 	response := httptest.NewRecorder()
 	target.sendStream(response, httptest.NewRequest("POST", "/", nil).WithContext(ctx), record, contract.BuiltRequest{}, "credential", nil)
-	if response.Code != 504 || record.code != "OUTCOME_UNKNOWN" {
+	if response.Code != 504 || record.code != "OUTCOME_UNKNOWN" || !record.execution.writeUnknown || record.execution.reason != reasonExpired {
 		t.Fatalf("written operation falsely classified as rejected %d %+v", response.Code, record)
 	}
 	if target.upstream.breaker.failures != 0 {

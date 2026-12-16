@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"strings"
@@ -58,13 +59,44 @@ func uncertainWrite(item *route) bool {
 }
 
 func outcomeUnknown(item *route) contract.Result {
-	message := "Upstream write result is unknown; query the operation state before retrying"
+	message := "Upstream write result is unknown; verify the operation result before retrying"
 	if task := item.spec.Task; task != nil && task.Role == "cancel" {
 		message = "Task cancellation result is unknown; query the same task status before repeating cancellation"
+	} else if task != nil && task.Role == "submit" {
+		message = "Task submission result is unknown; query the task using the original idempotency key before retrying"
 	} else if policy := item.spec.CallPolicy; policy != nil && policy.Idempotency != nil {
 		message = "Upstream write result is unknown; query with the same idempotency key before retrying"
 	}
 	return result(504, "OUTCOME_UNKNOWN", message)
+}
+
+// Only a contract-valid result confirms what effect the upstream operation had.
+func (item *route) unconfirmed(record *callRecord, sent bool, failure executionFailure) contract.Result {
+	record.terminate(failure.reason)
+	if uncertainWrite(item) && sent {
+		record.execution.writeUnknown = true
+		return outcomeUnknown(item)
+	}
+	return result(failure.status, failure.code, failure.message)
+}
+
+func (item *route) outboundFailure(record *callRecord, ctx context.Context, sent bool, err error) contract.Result {
+	cause := executionCause(ctx)
+	if cause == nil {
+		cause = err
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			cause = errUpstreamHeaderTimeout
+		}
+	}
+	failure := failureForCause(cause)
+	if errors.Is(cause, contract.ErrInvalidUpstreamResponse) {
+		failure = invalidResponseFailure
+	}
+	if uncertainWrite(item) && !sent && failure.reason == reasonUpstreamTransport {
+		failure.status, failure.code, failure.message = 503, "UPSTREAM_UNAVAILABLE", "Upstream request was not sent"
+	}
+	return item.unconfirmed(record, sent, failure)
 }
 
 // retryCall shares the operation deadline. Every retry reuses the exact buffered
@@ -76,7 +108,7 @@ type cancellingBody struct {
 
 func (b *cancellingBody) Close() error { err := b.ReadCloser.Close(); b.cancel(); return err }
 
-func retryCall(ctx context.Context, item *route, request *http.Request) (finalResponse *http.Response, finalError error) {
+func retryCall(ctx context.Context, item *route, request *http.Request, wrote *atomic.Bool) (finalResponse *http.Response, finalError error) {
 	if trace := httptrace.ContextClientTrace(request.Context()); trace != nil {
 		ctx = httptrace.WithClientTrace(ctx, trace)
 	}
@@ -107,7 +139,7 @@ func retryCall(ctx context.Context, item *route, request *http.Request) (finalRe
 		outgoing := request.Clone(ctx)
 		outgoing.GetBody = nil
 		response, err := item.outboundClient().Do(outgoing)
-		if attempt+1 >= attempts || ctx.Err() != nil {
+		if attempt+1 >= attempts || ctx.Err() != nil || (uncertainWrite(item) && (wrote.Load() || response != nil)) {
 			return response, err
 		}
 		eligible := err != nil || (response != nil && (response.StatusCode == 502 || response.StatusCode == 503 || response.StatusCode == 504) && response.Header.Get("Retry-After") == "")
@@ -142,7 +174,7 @@ func retryCall(ctx context.Context, item *route, request *http.Request) (finalRe
 
 func attachWriteTrace(request *http.Request) (*http.Request, *atomic.Bool) {
 	wrote := &atomic.Bool{}
-	trace := &httptrace.ClientTrace{WroteHeaders: func() { wrote.Store(true) }, WroteRequest: func(info httptrace.WroteRequestInfo) {
+	trace := &httptrace.ClientTrace{WroteHeaderField: func(string, []string) { wrote.Store(true) }, WroteHeaders: func() { wrote.Store(true) }, WroteRequest: func(info httptrace.WroteRequestInfo) {
 		if info.Err == nil {
 			wrote.Store(true)
 		}

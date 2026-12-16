@@ -10,21 +10,16 @@ import {
   Tabs,
   Textarea,
 } from '@arco-design/web-vue'
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import GovernanceEditor from '../../shared/src/GovernanceEditor.vue'
 import CallPolicyEditor from './api/CallPolicyEditor.vue'
 import OptionalNumber from '../../shared/src/OptionalNumber.vue'
 import type { APIRoute, Projection, RequestSpec, Schema } from '../../shared/src/api'
-import {
-  inferPathParameters,
-  matchBindings,
-  missingUpstreamTargets,
-  requestPaths,
-} from './api/editor'
+import { inferPathParameters, matchBindings } from './api/editor'
+import RequestBindings from './api/RequestBindings.vue'
 import RequestEditor from './api/RequestEditor.vue'
 import RequestSelection from './api/RequestSelection.vue'
 import SchemaEditor from './api/SchemaEditor.vue'
-import SourceEditor from './api/SourceEditor.vue'
 import ProjectionEditor from './api/ProjectionEditor.vue'
 import ResponseSelection from './api/ResponseSelection.vue'
 import StreamEditor from './api/StreamEditor.vue'
@@ -74,17 +69,9 @@ const upstreamRevisionOptions = computed(() => {
   return choices
 })
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
-const publicPaths = computed(() => requestPaths(props.route.public_request))
-const upstreamPaths = computed(() => requestPaths(props.route.upstream_request))
 const missingPublicPath = computed(() =>
   Array.from(props.route.path.matchAll(/\{([^}]+)\}/g), (match) => match[1]).filter(
     (name) => !Object.hasOwn(props.route.public_request.path ?? {}, name),
-  ),
-)
-const missingBindings = computed(() =>
-  missingUpstreamTargets(
-    props.route.upstream_request,
-    new Set(props.route.bindings.map((binding) => binding.target)),
   ),
 )
 const bodyAllowed = (method: string) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
@@ -171,7 +158,13 @@ watch(
   { immediate: true },
 )
 const activeSection = defineModel<string>('section', { default: 'api-base' })
-const expandedAdvanced = defineModel<string[]>('expandedAdvanced', { default: () => [] })
+const expandedAdvanced = ref<string[]>([])
+watch(
+  () => props.route,
+  () => {
+    expandedAdvanced.value = []
+  },
+)
 
 function toggleResponse(event: Event) {
   if ((event.target as HTMLInputElement).checked) {
@@ -270,7 +263,7 @@ function setSuccessStatuses(event: Event) {
           :input-attrs="{ 'aria-label': t('routeForm.apiName'), required: true }"
           :max-length="120"
       /></label>
-      <div style="display: grid; gap: 6px; font-size: 13px">
+      <div class="select-field">
         <span>{{ t('routeForm.apiGroup') }}</span
         ><Select
           v-model="route.group_id"
@@ -279,7 +272,7 @@ function setSuccessStatuses(event: Event) {
           :options="groups.map((row) => ({ label: row.name, value: row.id }))"
         />
       </div>
-      <div style="display: grid; gap: 6px; font-size: 13px">
+      <div class="select-field">
         <span>{{ t('routeForm.publicMethod') }}</span
         ><Select
           v-model="route.method"
@@ -294,7 +287,7 @@ function setSuccessStatuses(event: Event) {
           :input-attrs="{ 'aria-label': t('routeForm.publicPath'), required: true }"
           placeholder="/api/v1/…"
       /></label>
-      <div style="display: grid; gap: 6px; font-size: 13px">
+      <div class="select-field">
         <span>{{ t('routeForm.upstream') }}</span
         ><Select
           v-model="route.upstream_id"
@@ -313,7 +306,7 @@ function setSuccessStatuses(event: Event) {
           :options="upstreamRevisionOptions"
         />
       </div>
-      <div style="display: grid; gap: 6px; font-size: 13px">
+      <div class="select-field">
         <span>{{ t('routeForm.upstreamMethod') }}</span
         ><Select
           v-model="route.upstream_method"
@@ -455,84 +448,10 @@ function setSuccessStatuses(event: Event) {
     />
   </section>
 
-  <section
+  <RequestBindings
     v-show="activeSection === 'api-request'"
-    id="api-bindings"
-    class="panel padded editor-section"
-  >
-    <h2>{{ t('routeForm.requestBindings') }}</h2>
-    <Button @click="matchBindings(route)">{{ t('workspace.matchBindings') }}</Button>
-    <p>{{ t('routeForm.targetDeclaredFieldsWithPathIdQueryId') }}</p>
-    <div
-      v-if="missingBindings.length"
-      role="status"
-      class="editor-section"
-    >
-      <p>{{ t('routeForm.addBindingsForRequiredUpstreamFields') }}</p>
-      <div
-        v-for="field in missingBindings"
-        :key="field"
-        class="action-row"
-      >
-        <code>{{ field }}</code>
-        <Button
-          v-if="upstreamPaths.includes(field)"
-          type="text"
-          @click="route.bindings.push({ target: field, source: { kind: 'public' } })"
-          >{{ t('routeForm.bind') }} {{ field }}</Button
-        >
-      </div>
-    </div>
-    <datalist id="api-upstream-fields">
-      <option
-        v-for="path in upstreamPaths"
-        :key="path"
-        :value="path"
-      />
-    </datalist>
-    <datalist id="api-public-fields">
-      <option
-        v-for="path in publicPaths"
-        :key="path"
-        :value="path"
-      />
-    </datalist>
-    <fieldset
-      v-for="(binding, index) in route.bindings"
-      :key="index"
-      class="editor-section"
-    >
-      <legend>{{ t('routeForm.binding') }} {{ index + 1 }}</legend>
-      <div class="binding-columns">
-        <label
-          >{{ t('routeForm.upstreamTarget')
-          }}<Input
-            v-model.trim="binding.target"
-            :input-attrs="{
-              list: 'api-upstream-fields',
-              'aria-label': t('routeForm.bindingTarget'),
-              required: true,
-            }"
-            placeholder="body.field"
-        /></label>
-        <SourceEditor
-          :source="binding.source"
-          field-list="api-public-fields"
-        />
-      </div>
-      <Button
-        type="text"
-        status="danger"
-        @click="route.bindings.splice(index, 1)"
-        >{{ t('routeForm.removeBinding') }}</Button
-      >
-    </fieldset>
-    <Button
-      size="small"
-      @click="route.bindings.push({ target: '', source: { kind: 'public' } })"
-      >{{ t('routeForm.addBinding') }}</Button
-    >
-  </section>
+    :route="route"
+  />
 
   <section
     v-show="activeSection === 'api-response'"
@@ -723,17 +642,8 @@ function setSuccessStatuses(event: Event) {
   align-items: start;
   gap: 12px;
 }
-.binding-columns {
-  display: grid;
-  grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr);
-  gap: 16px;
-  align-items: start;
-}
 @media (max-width: 980px) {
   .response-editors {
-    grid-template-columns: 1fr;
-  }
-  .binding-columns {
     grid-template-columns: 1fr;
   }
 }

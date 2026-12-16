@@ -444,7 +444,16 @@ CREATE TABLE audit.calls (
   response_bytes bigint NOT NULL DEFAULT 0 CHECK (response_bytes >= 0),
   first_event_ms bigint NOT NULL DEFAULT 0 CHECK (first_event_ms >= 0),
   outcome text NOT NULL CHECK (outcome IN ('success','rejected','cancelled','disconnected','revoked','expired','resource_limit','upstream_failure','dependency_failure','internal_failure')),
-  upstream_observation text NOT NULL CHECK (upstream_observation IN ('success','failure','ignored'))
+  upstream_observation text NOT NULL CHECK (upstream_observation IN ('success','failure','ignored')),
+  termination_reason text NOT NULL CHECK (termination_reason IN (
+    'completed', 'stream_closed', 'request_rejected', 'business_rejected', 'authentication', 'authorization',
+    'rate_limit', 'concurrency_limit', 'client_cancelled', 'client_disconnected', 'authorization_revoked', 'token_expired',
+    'evaluation_budget', 'upload_limit', 'transfer_budget', 'stream_budget', 'lifetime_limit', 'upload_idle',
+    'upstream_response_limit', 'invalid_upstream_response', 'upstream_status', 'upstream_timeout', 'upstream_transport',
+    'upstream_idle', 'first_event_timeout', 'stream_incomplete', 'upload_incomplete', 'upstream_unavailable',
+    'dependency_unavailable', 'upstream_authentication', 'internal_failure'
+  )),
+  write_outcome_unknown boolean NOT NULL
 );
 CREATE INDEX calls_time ON audit.calls(occurred_at);
 CREATE INDEX app_calls_time ON audit.calls(app_id, occurred_at DESC);
