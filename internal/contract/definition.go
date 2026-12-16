@@ -177,17 +177,24 @@ type PublicError struct {
 	Message string `json:"message"`
 }
 
+type PublicStreamPolicy struct {
+	Kind            string `json:"kind"`
+	CompletionEvent string `json:"completion_event,omitempty"`
+	ErrorEvent      string `json:"error_event,omitempty"`
+	Resume          string `json:"resume"`
+}
 type PublicAPI struct {
-	ID             string         `json:"id"`
-	Name           string         `json:"name"`
-	Description    string         `json:"description,omitempty"`
-	GroupID        string         `json:"group_id"`
-	Group          string         `json:"group,omitempty"`
-	Method         string         `json:"method"`
-	Path           string         `json:"path"`
-	PublicRequest  RequestSpec    `json:"public_request"`
-	PublicResponse PublicResponse `json:"public_response"`
-	ErrorResponses []PublicError  `json:"error_responses"`
+	StreamPolicy   *PublicStreamPolicy `json:"stream_policy,omitempty"`
+	ID             string              `json:"id"`
+	Name           string              `json:"name"`
+	Description    string              `json:"description,omitempty"`
+	GroupID        string              `json:"group_id"`
+	Group          string              `json:"group,omitempty"`
+	Method         string              `json:"method"`
+	Path           string              `json:"path"`
+	PublicRequest  RequestSpec         `json:"public_request"`
+	PublicResponse PublicResponse      `json:"public_response"`
+	ErrorResponses []PublicError       `json:"error_responses"`
 }
 
 func (r Route) PublicAPI() PublicAPI {
@@ -196,6 +203,9 @@ func (r Route) PublicAPI() PublicAPI {
 		Method: r.Method, Path: r.Path, PublicRequest: r.PublicRequest,
 		PublicResponse: PublicResponse{Mode: r.PublicResponse.Mode, Format: r.PublicResponse.Format, Status: r.PublicResponse.Status, Schema: r.PublicResponse.Schema, Events: publicEvents(r.PublicResponse.Events)},
 		ErrorResponses: []PublicError{},
+	}
+	if r.StreamPolicy != nil {
+		api.StreamPolicy = &PublicStreamPolicy{Kind: r.StreamPolicy.Kind, CompletionEvent: r.StreamPolicy.CompletionEvent, ErrorEvent: r.StreamPolicy.ErrorEvent, Resume: r.StreamPolicy.Resume}
 	}
 	if r.StreamPolicy != nil && r.StreamPolicy.ErrorEvent != "" {
 		if api.PublicResponse.Events == nil {

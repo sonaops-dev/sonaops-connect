@@ -22,6 +22,7 @@ from threading import Barrier
 from uuid import UUID
 
 from bundle_acceptance import check_bundle_source, check_bundle_target, check_bundles
+from sse_acceptance import check_sse
 from management_acceptance import check_management
 from snapshot_acceptance import check_snapshot_integrity
 
@@ -241,8 +242,10 @@ def developer_action(admin, owner, action, status=204, **fields):
 
 
 def set_grants(admin, owner, *apis):
-    return admin.json(console, f"/manage/admin/developers/{owner['id']}/apis", method="PUT",
-                      payload={"api_ids": [api["id"] for api in apis]}, status=204)
+    endpoint = f"/manage/admin/developers/{owner['id']}/apis"
+    preview = admin.post(console, endpoint + "/preview", {"api_ids": [api["id"] for api in apis]}, 201)
+    return admin.json(console, endpoint, method="PUT",
+                      payload={key: preview[key] for key in ("api_ids", "generation", "revision", "expires_at")}, status=204)
 
 
 def app_spec(name, *apis):
@@ -679,6 +682,7 @@ def main():
     print("PASS Compose restart preserves sessions, release, permissions and credentials", flush=True)
     check_restore(rolled_back["version_id"], app["id"], api["id"])
     check_bundles(admin, console, api, spec, release, sql)
+    check_sse(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
     check_admin_account_update_and_reset(admin)
 
 
@@ -843,7 +847,8 @@ def check_tls_proxy():
     assert headers["Location"] == public + "/api/unknown"
     _, headers = anon.send(public, "/.well-known/openid-configuration")
     assert headers["Strict-Transport-Security"] == "max-age=31536000"
-    api, _, _, spec = add_api(admin)
+    api, upstream, _, spec = add_api(admin)
+    check_sse(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
     owner = provision(admin, api_ids=[api["id"]])
     activate(dev, owner)
     check_oidc()

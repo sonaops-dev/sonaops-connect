@@ -5,6 +5,7 @@ CREATE SCHEMA gateway AUTHORIZATION CURRENT_USER;
 CREATE SCHEMA audit AUTHORIZATION CURRENT_USER;
 
 CREATE TABLE management.developers (
+  grant_generation bigint NOT NULL DEFAULT 1 CHECK (grant_generation > 0),
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name text NOT NULL,
   kind text NOT NULL CHECK (kind IN ('individual', 'organization')),
@@ -13,6 +14,15 @@ CREATE TABLE management.developers (
   phone text NOT NULL DEFAULT '',
   note text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE management.grant_previews (
+  revision text PRIMARY KEY,
+  actor text NOT NULL,
+  developer_id uuid NOT NULL REFERENCES management.developers,
+  generation bigint NOT NULL,
+  preview jsonb NOT NULL,
+  expires_at timestamptz NOT NULL,
+  used_at timestamptz
 );
 CREATE TABLE management.applications (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -429,7 +439,7 @@ GRANT SELECT (id, client_id, created_at, expires_at, revoked_at),
       INSERT (client_id, digest, expires_at), UPDATE (revoked_at)
   ON auth.management_credentials TO sona_server;
 REVOKE INSERT, UPDATE ON management.developers FROM sona_server;
-GRANT UPDATE (name, kind, contact, phone, note) ON management.developers TO sona_server;
+GRANT UPDATE (name, kind, contact, phone, note, grant_generation) ON management.developers TO sona_server;
 GRANT DELETE ON management.developer_api_permissions, management.application_apis, management.bundle_change_sets TO sona_server;
 GRANT SELECT, INSERT ON gateway.versions TO sona_server;
 GRANT USAGE ON SEQUENCE gateway.versions_id_seq TO sona_server;

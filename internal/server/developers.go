@@ -13,6 +13,7 @@ import (
 )
 
 type developer struct {
+	GrantGeneration       int64      `json:"grant_generation"`
 	ID                    string     `json:"id"`
 	Name                  string     `json:"name"`
 	Email                 string     `json:"email"`
@@ -29,7 +30,7 @@ type developer struct {
 	ApplicationCount      int64      `json:"application_count"`
 }
 
-const developerRows = `SELECT d.id::text,d.name,a.email,d.kind,d.contact,d.phone,d.note,d.enabled,a.enabled,
+const developerRows = `SELECT d.grant_generation,d.id::text,d.name,a.email,d.kind,d.contact,d.phone,d.note,d.enabled,a.enabled,
 a.must_change_password,a.temporary_password_expires_at,d.created_at,
 ARRAY(SELECT p.api_id::text FROM management.developer_api_permissions p WHERE p.developer_id=d.id ORDER BY p.api_id),
 (SELECT count(*) FROM management.applications app WHERE app.developer_id=d.id)
@@ -41,7 +42,10 @@ type developerDetailsResponse struct {
 }
 
 type developerGrantForm struct {
-	APIIDs *[]string `json:"api_ids"`
+	Generation int64     `json:"generation"`
+	Revision   string    `json:"revision"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	APIIDs     *[]string `json:"api_ids"`
 }
 
 type developerAccountForm struct {
@@ -198,6 +202,9 @@ func (s *service) setDeveloperAPIs(w http.ResponseWriter, r *http.Request) {
 		if err := lockDeveloper(ctx, tx, id, false); err != nil {
 			return err
 		}
+		if err := s.verifyGrantPreview(ctx, tx, id, in); err != nil {
+			return err
+		}
 		access := managementAccess(ctx)
 		// Keep existing grants so their timestamps and app selections survive
 		// additions to the permission set. The foreign key cascades withdrawals.
@@ -222,6 +229,10 @@ INSERT INTO audit.events(actor,action,subject,actor_type,credential_id,request_i
 SELECT $3::uuid::text,'developer.api_granted',$1::uuid::text || '/' || api_id::text,$4,
        NULLIF($5,'')::uuid,NULLIF($6,'')::uuid,NULLIF($7,''),NULLIF($8,''),NULLIF($9,'') FROM granted`, id, ids, actor(ctx).ID,
 			access.ActorType(), access.CredentialID, access.RequestID, access.OperatorIssuer, access.OperatorSubject, access.OAuthClientID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "UPDATE management.developers SET grant_generation=grant_generation+1 WHERE id=$1", id)
 		return err
 	}) {
 		w.WriteHeader(204)

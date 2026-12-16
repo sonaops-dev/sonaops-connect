@@ -25,6 +25,7 @@ func (s *service) managementRoutes() []managementRoute {
 		{"GET", "/developers/{id}", "developers:read", s.developerDetails},
 		{"PUT", "/developers/{id}", "developers:write", s.updateDeveloper},
 		{"PATCH", "/developers/{id}", "developers:status", s.enableDeveloper},
+		{"POST", "/developers/{id}/apis/preview", "grants:write", s.previewDeveloperAPIs},
 		{"PUT", "/developers/{id}/apis", "grants:write", s.setDeveloperAPIs},
 		{"POST", "/developers/{id}/account", "accounts:manage", s.manageDeveloperAccount},
 		{"GET", "/applications", "applications:read", s.applications},
