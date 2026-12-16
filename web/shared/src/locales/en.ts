@@ -50,6 +50,16 @@ export default {
   'workspace.webhook.revoke': 'Revoke',
   'workspace.webhook.enable': 'Enable profile',
   'workspace.webhook.disable': 'Disable profile',
+  'profileConfirm.authDisable':
+    'New calls using this profile will be rejected. Existing streams may stop.',
+  'profileConfirm.authActivate':
+    'The new credential takes effect immediately. Any active credential is revoked and cannot be restored.',
+  'profileConfirm.authRevoke': 'This credential cannot be restored. Calls using it may fail.',
+  'profileConfirm.webhookDisable': 'New webhook requests using this profile will be rejected.',
+  'profileConfirm.webhookActivate':
+    'The new credential takes effect immediately. The previous credential remains valid only for the overlap period.',
+  'profileConfirm.webhookRevoke':
+    'This credential cannot be restored. Requests signed with it will be rejected.',
   'webhookDelivery.title': 'Webhook delivery',
   'webhookDelivery.description':
     'Manage HTTPS destinations, queue events, and inspect delivery attempts.',
@@ -239,6 +249,10 @@ export default {
   'apIs.backToCandidates': 'Back to candidates',
   'apIs.configureAndSaveADraftApiContract': 'Configure and save a draft API contract.',
   'apIs.discardUnsavedApiChanges': 'Discard unsaved API changes?',
+  'apiDraft.discardImport': 'Discard the import and any unsaved candidate review?',
+  'apiDraft.discardTask': 'Discard the unfinished task template?',
+  'draftGuard.upstream': 'Discard unsaved upstream changes?',
+  'draftGuard.schema': 'Discard unsaved schema changes?',
   'apIs.edit': 'Edit',
   'apIs.editApi': 'Edit API',
   'apIs.filterByGroup': 'Filter by group',
@@ -647,6 +661,10 @@ export default {
   'help.1GetAnApplicationToken': '1. Get an application token',
   'help.2CallAnAuthorizedApi': '2. Call an authorized API',
   'help.3TroubleshootRequests': '3. Troubleshoot requests',
+  'help.appKeyPrompt':
+    'Set APP_KEY to your AppKey. curl will prompt for your AppSecret without placing it in the command.',
+  'help.tokenEndpointUnavailable':
+    'The token endpoint is unavailable. Try again or contact your administrator.',
   'help.addTheHeaderBelowWithYourAccessToken':
     'Add the header below with your access token. Open the debugger from the API documentation.',
   'help.clientCredentials':
@@ -707,6 +725,8 @@ export default {
   'managementClients.editManagementApplication': 'Edit management application',
   'managementClients.expiresAt': 'Expires {time}',
   'managementClients.issueCredential': 'Issue credential',
+  'managementClients.discardEditor': 'Discard unsaved management application changes?',
+  'managementClients.discardIssuedSecret': 'Leave this secret? It cannot be viewed again.',
   'managementClients.managementApplicationSaved': 'Management application saved',
   'managementClients.managementOrigin': 'Management origin',
   'managementClients.managementRestApi': 'Management REST API',
@@ -765,6 +785,8 @@ export default {
   'overview.registerUpstream': 'Register upstream',
   'overview.releaseTheApiAndGrantDeveloperAccess': 'Release the API and grant developer access.',
   'overview.requestErrors': 'Request errors',
+  'overviewPortal.requests24': 'Requests · last 24 hours',
+  'overviewPortal.nonSuccess24': 'Non-successful requests · last 24 hours',
   'overview.requests': 'Requests',
   'overview.reviewTheAvailableApiDocumentation': 'Review the available API documentation.',
   'overview.sendARequest': 'Send a request',
@@ -960,6 +982,7 @@ export default {
   'settings.scheduledCleanupRemovesRecordsOlderThanTheseLimits':
     'Scheduled cleanup removes records older than these limits.',
   'settings.settingsSaved': 'Settings saved',
+  'settings.discardUnsavedChanges': 'Discard unsaved settings changes?',
   'settings.settingsSections': 'Settings sections',
   'settings.supportEmail': 'Support email',
   'settings.theseValuesApplyToPublishedApisAndUpstreams':
@@ -1390,4 +1413,15 @@ export default {
   'apiUx.noReleaseLoaded': 'No published release loaded',
   'apiUx.prerequisites': 'To create an API, configure an API group and an upstream first.',
   'apiUx.manageGroups': 'Manage API groups',
+  'credentialsSafety.title': 'Leave the new secret?',
+  'credentialsSafety.leaveWarning':
+    'The AppSecret is shown only once. Make sure you have saved it before leaving.',
+  'credentialsSafety.confirm': 'Continue',
+  'credentialsSafety.signingWarning':
+    'This signing secret is shown only once. Save it securely before leaving.',
+  'temporarySafety.title': 'Leave the temporary password?',
+  'temporarySafety.leaveWarning':
+    'This temporary password is shown only once. Make sure you have saved it before leaving.',
+  'temporarySafety.confirm': 'Continue',
+  'draftSafety.discard': 'Discard your unsaved changes?',
 }

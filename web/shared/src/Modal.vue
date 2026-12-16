@@ -20,10 +20,10 @@ const emit = defineEmits<{ close: []; submit: [] }>()
     :title="title"
     :width="wide ? 'min(760px, 94vw)' : 'min(520px, 94vw)'"
     :mask-closable="false"
-    :esc-to-close="!busy"
+    :esc-to-close="true"
     :closable="!busy"
     :footer="false"
-    @cancel="emit('close')"
+    @cancel="!busy && emit('close')"
   >
     <section
       v-dialog-focus

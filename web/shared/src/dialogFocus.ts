@@ -17,6 +17,7 @@ export const vDialogFocus: ObjectDirective<HTMLElement> = {
       const candidates = [...element.querySelectorAll<HTMLElement>(selector)].filter(
         (item) =>
           item.getClientRects().length > 0 &&
+          (!item.hasAttribute('tabindex') || item.tabIndex >= 0) &&
           !item.matches(':disabled') &&
           !item.closest('[inert], [aria-hidden="true"]') &&
           getComputedStyle(item).visibility !== 'hidden',

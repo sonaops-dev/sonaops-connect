@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Alert, Button, Input, InputPassword, Tag, Textarea } from '@arco-design/web-vue'
 import { message, timestamp } from '../../../shared/src/api'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -70,6 +70,28 @@ const viewing = ref<Delivery>()
 const attempts = ref<Attempt[]>([])
 let attemptLoad = 0
 const { busy: working, error: actionError, run } = useAction()
+const secretCloseConfirm = ref(false)
+function canLeave() {
+  return (
+    !working.value && (!credential.value || window.confirm(t('credentialsSafety.signingWarning')))
+  )
+}
+defineExpose({ canLeave })
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (working.value || credential.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
+function reload() {
+  if (canLeave()) return refresh()
+}
+function closeSecret() {
+  credential.value = undefined
+  secretCloseConfirm.value = false
+}
 const statuses = {
   pending: 'webhookDelivery.pending',
   sending: 'webhookDelivery.sending',
@@ -107,9 +129,9 @@ function createTarget() {
     const issued = await admin.send<Credential>(area + '/targets', 'POST', newTarget.value)
     createOpen.value = false
     newTarget.value = { key: '', url: '' }
+    credential.value = issued
     await refresh()
     selectedKey.value = issued.target.key
-    credential.value = issued
   })
 }
 
@@ -190,7 +212,7 @@ async function showAttempts(delivery: Delivery) {
     :description="heading.description"
     :busy="busy"
     :load-error="error"
-    :reload="refresh"
+    :reload="reload"
   >
     <template #actions>
       <Button
@@ -412,8 +434,8 @@ async function showAttempts(delivery: Delivery) {
     <Modal
       v-if="credential"
       :title="t('webhookDelivery.credential')"
-      :busy="false"
-      @close="credential = undefined"
+      :busy="working"
+      @close="secretCloseConfirm = true"
     >
       <p>{{ t('webhookDelivery.storeCredential') }}</p>
       <label
@@ -424,6 +446,16 @@ async function showAttempts(delivery: Delivery) {
           :input-attrs="{ 'aria-label': t('webhookDelivery.credential'), autocomplete: 'off' }"
         />
       </label>
+    </Modal>
+    <Modal
+      v-if="secretCloseConfirm"
+      :title="t('credentialsSafety.title')"
+      :submit="t('credentialsSafety.confirm')"
+      :busy="false"
+      @close="secretCloseConfirm = false"
+      @submit="closeSecret"
+    >
+      <p>{{ t('credentialsSafety.signingWarning') }}</p>
     </Modal>
     <Modal
       v-if="viewing"

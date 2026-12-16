@@ -7,7 +7,7 @@
 1. 使用平台管理员交付的邮箱和临时密码登录。临时密码有效期为 24 小时，验证后设置至少 8 个字符的新密码即可进入门户。遗失或过期时请联系平台管理员重置。
 2. 在概览页选择「创建应用」，或在「My applications」新建应用，填写名称、说明和 IP 白名单。每行一个 CIDR，例如 `192.0.2.10/32`。在当前获授权的 API 中勾选该应用使用的接口，保存后立即生效。
 3. 在「API documentation」查看当前获授权的接口和 OpenAPI 文档。如果账号暂无可用 API，请联系平台管理员配置访问权限。
-4. 在应用详情生成凭证，保存 AppKey、AppSecret 和凭证 ID。AppSecret 只显示一次，存入服务端密钥管理系统。浏览器端和移动端通过自己的服务端调用。
+4. 在应用详情生成凭证，保存 AppKey、AppSecret 和凭证 ID。AppSecret 只显示一次，存入服务端密钥管理系统。生成请求进行时请等待结果。关闭凭证窗口、生成另一凭证或撤销凭证前会提示保存尚在显示的 AppSecret，生成中或显示密钥时刷新或离开页面会受到保护。浏览器端和移动端通过自己的服务端调用。
 
 在 API 文档中打开调试器后，地址栏会保留所选 API，可在刷新后恢复，也可分享给具有该 API 访问权限的开发者。令牌和请求内容不会放入链接。窄屏导航打开后可以使用 Tab 切换菜单项，按 Escape 关闭并返回导航按钮。
 
@@ -17,7 +17,7 @@ AppKey 是应用 ID。应用凭证用于换取令牌，令牌有效和接口已�
 
 ## 2. 用应用凭证换令牌
 
-向 **API 基地址** 的 `POST /oauth/token` 发送 HTTP Basic 认证，用户名为 AppKey，密码为 AppSecret。请求体为表单 `grant_type=client_credentials`，省略 `scope`、`client_id` 和 `client_secret` 表单字段。详见 [OAuth 2.0 客户端凭证授权](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4)。
+向 **API 基地址** 的 `POST /oauth/token` 发送 HTTP Basic 认证，用户名为 AppKey，密码为 AppSecret。请求体为表单 `grant_type=client_credentials`，省略 `scope`、`client_id` 和 `client_secret` 表单字段。门户「快速入门」使用身份服务发现文档提供的令牌地址，无法获取时显示错误并允许重试。详见 [OAuth 2.0 客户端凭证授权](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4)。
 
 下面的命令使用 Bash、curl 和 Python 3。先将 `API_BASE` 改为运营人员提供的实际地址，省略末尾斜线。在同一个 Bash 会话依次执行。curl 会交互式提示输入 AppSecret，令牌保存在当前 Shell 变量中。
 

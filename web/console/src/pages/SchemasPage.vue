@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { vDialogFocus } from '../../../shared/src/dialogFocus'
-import { ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Button, Input, Textarea, Drawer, Alert, Tag } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -16,6 +16,23 @@ const { busy: saving, error: actionError, run } = useAction()
 const draft = ref<SharedSchema>(),
   versions = ref<SharedSchemaRevision[]>([]),
   impact = ref<{ api_ids: string[]; schema_keys: string[] }>()
+const initialDraft = ref('')
+const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== initialDraft.value)
+function canLeave() {
+  return !saving.value && (!dirty.value || window.confirm(t('draftGuard.schema')))
+}
+defineExpose({ canLeave })
+function closeEditor() {
+  if (canLeave()) draft.value = undefined
+}
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (dirty.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onUnmounted(() => window.removeEventListener('beforeunload', beforeUnload))
 function edit(row?: SharedSchema) {
   draft.value = row
     ? JSON.parse(JSON.stringify(row))
@@ -27,6 +44,7 @@ function edit(row?: SharedSchema) {
         generation: 0,
         definition: { type: 'object', properties: {} },
       }
+  initialDraft.value = JSON.stringify(draft.value)
   versions.value = []
   impact.value = undefined
   if (row)
@@ -112,7 +130,7 @@ function publish(row: SharedSchema) {
         :esc-to-close="!saving"
         :title="t('schemas.schema')"
         :mask-closable="false"
-        @cancel="draft = undefined"
+        @cancel="closeEditor"
         ><section
           v-dialog-focus
           tabindex="-1"
@@ -177,7 +195,7 @@ function publish(row: SharedSchema) {
           <div class="dialog-actions">
             <Button
               :disabled="saving"
-              @click="draft = undefined"
+              @click="closeEditor"
               >{{ t('common.close') }}</Button
             >
           </div>

@@ -9,6 +9,43 @@ export async function checkFormatChanges(browser, origin) {
     await page.route('**/manage/admin/**', (route) => route.fulfill({ json: [] }))
     await page.goto(origin + '/#apis')
     await page.getByRole('button', { name: 'New API', exact: true }).click()
+    await page.setViewportSize({ width: 683, height: 384 })
+    const apiName = page.getByLabel('API Name', { exact: true })
+    await apiName.focus()
+    const focusedField = await apiName.boundingBox()
+    const actions = await page.locator('.editor-actions').boundingBox()
+    // Chromium can round scroll offsets to device pixels while reporting fractional CSS bounds.
+    assert.ok(focusedField && focusedField.y >= -1 && focusedField.y + focusedField.height <= 385)
+    assert.ok(!actions || actions.y >= focusedField.y + focusedField.height)
+    assert.equal(
+      await page
+        .locator('.editor-actions')
+        .evaluate((element) => getComputedStyle(element).position),
+      'static',
+    )
+    for (let index = 0; index < 6; index++) {
+      await page.keyboard.press('Tab')
+      const focus = await page.evaluate(() => {
+        const element = document.activeElement
+        const rect = element.getBoundingClientRect()
+        const topmost = document.elementFromPoint(
+          rect.left + rect.width / 2,
+          rect.top + rect.height / 2,
+        )
+        return {
+          top: rect.top,
+          bottom: rect.bottom,
+          coveredByActions:
+            !!topmost?.closest('.editor-actions') && !element.closest('.editor-actions'),
+        }
+      })
+      assert.ok(
+        focus.top >= -1 && focus.bottom <= 385,
+        'Keyboard focus should stay visible in a short viewport',
+      )
+      assert.equal(focus.coveredByActions, false, 'Editor actions should not cover keyboard focus')
+    }
+    await page.setViewportSize({ width: 1360, height: 900 })
     await page.getByLabel('API Name', { exact: true }).fill('Keep this API')
     const responseFormat = page.getByLabel('Response mode', { exact: true })
     await responseFormat.click()

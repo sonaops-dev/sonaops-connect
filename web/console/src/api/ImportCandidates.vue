@@ -42,6 +42,12 @@ const draft = ref({ group_id: '', upstream_id: '', format: 'openapi', document: 
 const candidates = ref<Candidate[]>()
 const reviewed = ref<Record<string, APIRoute>>({})
 const selected = ref<string[]>([])
+function hasChanges() {
+  return Boolean(
+    draft.value.document || draft.value.group_id || draft.value.upstream_id || candidates.value,
+  )
+}
+defineExpose({ hasChanges })
 const upstreamRevision = computed(
   () =>
     props.upstreams.find((row) => row.id === draft.value.upstream_id)?.published_config?.revision,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Alert,
   Button,
@@ -32,9 +32,27 @@ watch(
   (value) => {
     setting.value = value ? { ...value } : null
   },
-  { immediate: true },
+  { immediate: true, flush: 'sync' },
 )
 const { busy: saving, error: actionError, run } = useAction()
+const dirty = computed(() => {
+  if (!setting.value || !data.value) return false
+  return (Object.keys(data.value) as (keyof SettingsData)[]).some(
+    (key) => !Object.is(setting.value?.[key], data.value?.[key]),
+  )
+})
+function canLeave() {
+  return !saving.value && (!dirty.value || window.confirm(t('settings.discardUnsavedChanges')))
+}
+defineExpose({ canLeave })
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (dirty.value || saving.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 const selectedSection = ref('platform')
 function goToSection(id: string) {
@@ -162,6 +180,7 @@ function saveSettings() {
 }
 
 function reload() {
+  if (!canLeave()) return
   return Promise.all([refresh(), gateway.refresh()])
 }
 </script>
@@ -220,6 +239,7 @@ function reload() {
         <template v-if="setting">
           <Form
             :model="setting"
+            :disabled="saving"
             layout="vertical"
             class="settings-layout"
             @submit="

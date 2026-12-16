@@ -1149,10 +1149,36 @@ fieldset,
   }
 }
 @media (max-width: 420px) {
+  .topbar {
+    gap: 4px;
+  }
+  .topbar .mobile-toggle,
+  .topbar-actions .arco-btn {
+    width: 36px;
+    min-width: 36px;
+    padding: 0;
+  }
   .dialog-actions .form-language-select {
     width: 100%;
   }
   .topbar-actions {
     gap: 2px;
+    flex: none;
+  }
+  .topbar .arco-breadcrumb {
+    flex: 1 1 auto;
+  }
+  .topbar .arco-breadcrumb-item:first-child,
+  .topbar .arco-breadcrumb-item-separator {
+    display: none;
+  }
+  .topbar .arco-breadcrumb-item:last-of-type {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .topbar-actions .language-select {
+    flex: none;
+    width: auto;
   }
 }

@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { Button, Checkbox, CheckboxGroup, Input, Select, Tag } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import Modal from '../../../shared/src/Modal.vue'
-import { timestamp, type APIRoute } from '../../../shared/src/api'
+import type { APIRoute } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
 import { admin, type TemporaryLogin } from '../consoleAPI'
+import TemporaryLoginDialog from '../TemporaryLogin.vue'
 defineProps<{ heading: PageHeading }>()
 interface Permission {
   scope: string
@@ -77,12 +78,45 @@ const { busy: saving, error: actionError, run } = useAction()
 const editor = ref<{ id?: string; email: string; scopes: string[] }>()
 const permissions = ref<{ account: Operator; items: Permission[] }>()
 const issued = ref<TemporaryLogin>()
+const editorInitial = ref('')
+const permissionsInitial = ref('')
+const editorDirty = computed(
+  () => !!editor.value && JSON.stringify(editor.value) !== editorInitial.value,
+)
+const permissionsDirty = computed(
+  () => !!permissions.value && JSON.stringify(permissions.value.items) !== permissionsInitial.value,
+)
+function discardChanges(dirty: boolean) {
+  return !dirty || window.confirm(t('draftSafety.discard'))
+}
+function closeEditor() {
+  if (!saving.value && discardChanges(editorDirty.value)) editor.value = undefined
+}
+function closePermissions() {
+  if (!saving.value && discardChanges(permissionsDirty.value)) permissions.value = undefined
+}
+const temporaryLoginDialog = useTemplateRef('temporaryLoginDialog')
+function canLeave() {
+  if (saving.value) return false
+  if (issued.value && !(temporaryLoginDialog.value?.canLeave() ?? false)) return false
+  return discardChanges(editorDirty.value || permissionsDirty.value)
+}
+defineExpose({ canLeave })
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (saving.value || editorDirty.value || permissionsDirty.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 function edit(account?: Operator) {
   editor.value = {
     id: account?.id,
     email: account?.email ?? '',
     scopes: [...(account?.scopes ?? [])],
   }
+  editorInitial.value = JSON.stringify(editor.value)
 }
 function save() {
   if (!editor.value) return
@@ -115,6 +149,7 @@ function accountAction(account: Operator, action: string) {
 }
 function editPermissions(account: Operator) {
   permissions.value = { account, items: JSON.parse(JSON.stringify(account.permissions)) }
+  permissionsInitial.value = JSON.stringify(permissions.value.items)
 }
 function savePermissions() {
   if (!permissions.value) return
@@ -209,7 +244,7 @@ function resources(kind: string) {
         :submit="t('common.save')"
         :busy="saving"
         :error="actionError"
-        @close="editor = undefined"
+        @close="closeEditor"
         @submit="save"
       >
         <label
@@ -237,7 +272,7 @@ function resources(kind: string) {
         :busy="saving"
         :error="actionError"
         wide
-        @close="permissions = undefined"
+        @close="closePermissions"
         @submit="savePermissions"
       >
         <p>{{ permissions.account.email }}</p>
@@ -280,16 +315,13 @@ function resources(kind: string) {
           >{{ t('operators.addPermission') }}</Button
         >
       </Modal>
-      <Modal
+      <TemporaryLoginDialog
         v-if="issued"
+        ref="temporaryLoginDialog"
         :title="t('operators.credentials')"
-        :busy="false"
+        :login="issued"
         @close="issued = undefined"
-      >
-        <p>{{ issued.email }}</p>
-        <code class="code-block">{{ issued.initial_password }}</code>
-        <p>{{ timestamp(issued.expires_at) }}</p>
-      </Modal>
+      />
     </template>
   </PageView>
 </template>

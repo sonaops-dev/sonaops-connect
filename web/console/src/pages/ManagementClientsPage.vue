@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Button, Checkbox, CheckboxGroup, Input, Textarea, Tag, Alert } from '@arco-design/web-vue'
 import Modal from '../../../shared/src/Modal.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -52,12 +52,34 @@ const { data, busy, error, refresh } = usePageData(
 const { busy: saving, error: actionError, run } = useAction()
 const editor = ref<{ id?: string; policy: ClientPolicy }>()
 const cidrs = ref('')
+const initialEditor = ref('')
 const selected = ref<ManagementClient>()
 const credentials = ref<Credential[]>([])
 const issued = ref<IssuedCredential>()
 const expiresInDays = ref(180)
 const revokeTarget = ref<Credential>()
+const editorDirty = computed(
+  () => !!editor.value && JSON.stringify([editor.value, cidrs.value]) !== initialEditor.value,
+)
+function canLeave() {
+  if (saving.value) return false
+  if (issued.value) return window.confirm(t('managementClients.discardIssuedSecret'))
+  return !editorDirty.value || window.confirm(t('managementClients.discardEditor'))
+}
+defineExpose({ canLeave })
+function closeEditor() {
+  if (canLeave()) editor.value = undefined
+}
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (saving.value || issued.value || editorDirty.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onUnmounted(() => window.removeEventListener('beforeunload', beforeUnload))
 function closeCredentials() {
+  if (!canLeave()) return
   selected.value = undefined
   issued.value = undefined
 }
@@ -97,6 +119,7 @@ function edit(client?: ManagementClient) {
       }
   editor.value = { id: client?.id, policy }
   cidrs.value = policy.allowed_cidrs.join('\n')
+  initialEditor.value = JSON.stringify([editor.value, cidrs.value])
 }
 function save() {
   const entry = editor.value
@@ -127,7 +150,8 @@ function openCredentials(client: ManagementClient) {
 }
 function issueCredential() {
   const client = selected.value
-  if (!client) return
+  if (!client || saving.value) return
+  if (issued.value && !window.confirm(t('managementClients.discardIssuedSecret'))) return
   return run(async () => {
     issued.value = await admin.send<IssuedCredential>(credentialPath(client), 'POST', {
       expires_in_days: expiresInDays.value,
@@ -234,7 +258,7 @@ function revoke() {
         :error="actionError"
         :submit="t('managementClients.saveApplication')"
         wide
-        @close="editor = undefined"
+        @close="closeEditor"
         @submit="save"
       >
         <label
@@ -320,12 +344,14 @@ function revoke() {
             >{{ t('managementClients.clientId')
             }}<input
               :value="issued.client_id"
+              :aria-label="t('managementClients.clientId')"
               readonly
           /></label>
           <label
             >{{ t('managementClients.clientSecret')
             }}<input
               :value="issued.client_secret"
+              :aria-label="t('managementClients.clientSecret')"
               readonly
               autocomplete="off"
               spellcheck="false"

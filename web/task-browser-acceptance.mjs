@@ -35,6 +35,12 @@ try {
   const modal = admin.getByRole('dialog', { name: 'Async task template', exact: true })
   const suffix = randomBytes(4).toString('hex')
   await modal.getByLabel('Name', { exact: true }).fill('Browser tasks ' + suffix)
+  admin.once('dialog', (dialog) => dialog.dismiss())
+  await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
+  assert.equal(
+    await modal.getByLabel('Name', { exact: true }).inputValue(),
+    'Browser tasks ' + suffix,
+  )
   await modal.getByLabel('Task family key', { exact: true }).fill('browser.tasks.' + suffix)
   await modal.getByLabel('API group', { exact: true }).selectOption(artifact.group_id)
   await modal.getByLabel('Published upstream', { exact: true }).selectOption(artifact.upstream_id)
@@ -42,6 +48,9 @@ try {
     .getByLabel('Public task base path', { exact: true })
     .fill('/api/browser-jobs-' + suffix)
   await modal.getByRole('button', { name: 'Preview changes', exact: true }).click()
+  await modal.getByText('POST /api/browser-jobs-' + suffix, { exact: true }).waitFor()
+  admin.once('dialog', (dialog) => dialog.dismiss())
+  await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
   await modal.getByText('POST /api/browser-jobs-' + suffix, { exact: true }).waitFor()
   const created = admin.waitForResponse(
     (r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/task-templates'),
@@ -76,7 +85,9 @@ try {
     minimal.apis.every((row) => row.task.version === 'v2' && row.task.result_mode === 'none'),
   )
   await modal.getByText('POST /api/minimal-jobs-' + suffix, { exact: true }).waitFor()
+  admin.once('dialog', (dialog) => dialog.accept())
   await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await modal.waitFor({ state: 'hidden' })
   await login(portal, settings.PORTAL_ORIGIN, artifact.developer_email, artifact.developer_password)
   async function applicationToken(apiIDs, name) {
     const credential = await portal.evaluate(

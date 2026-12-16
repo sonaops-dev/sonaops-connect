@@ -35,6 +35,27 @@ try {
   const secret = credential.getByLabel('Webhook signing secret', { exact: true })
   assert.equal(await secret.getAttribute('type'), 'password')
   await credential.getByRole('button', { name: 'Close', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Leave the new secret?', exact: true })
+    .getByRole('button', { name: 'Cancel', exact: true })
+    .click()
+  await secret.waitFor({ state: 'visible' })
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await page.evaluate(() => {
+    location.hash = '#overview'
+  })
+  await secret.waitFor({ state: 'visible' })
+  assert.equal(
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+    ),
+    false,
+  )
+  await credential.getByRole('button', { name: 'Close', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Leave the new secret?', exact: true })
+    .getByRole('button', { name: 'Continue', exact: true })
+    .click()
   await secret.waitFor({ state: 'detached' })
 
   const mutations = []
@@ -78,6 +99,10 @@ try {
     exact: true,
   })
   await rotatedCredential.getByRole('button', { name: 'Close', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Leave the new secret?', exact: true })
+    .getByRole('button', { name: 'Continue', exact: true })
+    .click()
 
   await page.getByLabel('Event ID', { exact: true }).fill('browser-event')
   await page.getByLabel('Event JSON', { exact: true }).fill('{"fixture": true}')

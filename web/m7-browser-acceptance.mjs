@@ -38,6 +38,20 @@ export async function checkM7(page) {
   await click('New shared schema')
   let drawer = page.locator('.arco-drawer:visible')
   await drawer.getByLabel('Name', { exact: true }).fill(name)
+  assert.equal(
+    await page.evaluate(() => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }),
+    true,
+  )
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await drawer.getByRole('button', { name: 'Close', exact: true }).click()
+  assert.equal(await drawer.getByLabel('Name', { exact: true }).inputValue(), name)
+  page.once('dialog', (dialog) => dialog.dismiss())
+  await page.keyboard.press('Escape')
+  assert.equal(await drawer.getByLabel('Name', { exact: true }).inputValue(), name)
   await drawer.getByLabel('Stable schema key', { exact: true }).fill(key)
   await click('Add property', drawer)
   const property = drawer.getByLabel('Schema property name', { exact: true })
@@ -48,6 +62,14 @@ export async function checkM7(page) {
   )
   await click('Save draft', drawer)
   assert.equal((await saved).status(), 201)
+  assert.equal(
+    await page.evaluate(() => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }),
+    false,
+  )
   let entry = (await send('schemas')).find((x) => x.key === key)
   assert.ok(entry)
   const row = page.getByRole('row').filter({ hasText: name })
@@ -119,11 +141,42 @@ export async function checkM7(page) {
   assert.equal((await saved).status(), 201)
   await dialog.getByText('Credential staged; secret input cleared.', { exact: true }).waitFor()
   assert.equal(await dialog.getByLabel('password', { exact: true }).inputValue(), '')
+  let controls = 0
+  const countControl = (request) => {
+    if (
+      request.method() === 'POST' &&
+      /\/credentials\/[^/]+\/(activate|revoke)$/.test(new URL(request.url()).pathname)
+    )
+      controls++
+  }
+  page.on('request', countControl)
   await click('Activate credential', dialog)
+  let confirmation = page.getByRole('dialog', { name: 'Activate credential', exact: true })
+  await confirmation.getByText('Basic ' + suffix, { exact: false }).waitFor()
+  await click('Cancel', confirmation)
+  assert.equal(controls, 0)
+  await click('Activate credential', dialog)
+  await click('Activate credential', confirmation)
   await dialog.getByText('active', { exact: true }).waitFor()
+  assert.equal(controls, 1)
   const profiles = await send('upstreams/' + backend.id + '/auth-profiles')
   const profile = profiles.find((x) => x.name === 'Basic ' + suffix)
   assert.ok(profile.active_credential_id)
+  await click('Revoke credential', dialog)
+  confirmation = page.getByRole('dialog', { name: 'Revoke credential', exact: true })
+  await confirmation.getByText(profile.active_credential_id, { exact: true }).waitFor()
+  await click('Cancel', confirmation)
+  assert.equal(controls, 1)
+  await click('Disable profile', dialog)
+  confirmation = page.getByRole('dialog', { name: 'Disable profile', exact: true })
+  await confirmation.getByText(profile.id, { exact: true }).waitFor()
+  await click('Cancel', confirmation)
+  assert.equal(
+    (await send('upstreams/' + backend.id + '/auth-profiles')).find((x) => x.id === profile.id)
+      .enabled,
+    true,
+  )
+  page.off('request', countControl)
   assert.ok(!JSON.stringify(profiles).includes(secret))
   await click('Close', dialog)
   await click('Edit draft')

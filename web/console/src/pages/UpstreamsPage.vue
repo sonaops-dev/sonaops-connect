@@ -59,6 +59,30 @@ const selectedID = ref('')
 const selected = computed(() => upstreams.value.find((row) => row.id === selectedID.value))
 const form = ref<{ id: string; draft: UpstreamInput }>()
 const networks = ref('')
+const initialForm = ref('')
+const formDirty = computed(
+  () => !!form.value && JSON.stringify([form.value, networks.value]) !== initialForm.value,
+)
+const credentialDialog = ref<{ canLeave: () => boolean }>()
+function canLeave() {
+  return (
+    !saving.value &&
+    (!formDirty.value || window.confirm(t('draftGuard.upstream'))) &&
+    (credentialDialog.value?.canLeave() ?? true)
+  )
+}
+defineExpose({ canLeave })
+function closeForm() {
+  if (canLeave()) form.value = undefined
+}
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (formDirty.value || saving.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onUnmounted(() => window.removeEventListener('beforeunload', beforeUnload))
 const profiles = ref<AuthProfile[]>([])
 async function loadProfiles(id: string) {
   profiles.value = await admin.list<AuthProfile>('upstreams/' + id + '/auth-profiles')
@@ -117,6 +141,7 @@ function openForm(row?: Upstream) {
       breaker_cooldown_ms: row?.breaker_cooldown_ms ?? 0,
     },
   }
+  initialForm.value = JSON.stringify([form.value, networks.value])
 }
 
 function save() {
@@ -156,6 +181,7 @@ function closeCredentials() {
 }
 
 function reload() {
+  if (!canLeave()) return
   return Promise.all([refresh(), runtime.refresh()])
 }
 
@@ -483,7 +509,7 @@ function releaseSaved() {
         :closable="!saving"
         :esc-to-close="!saving"
         :mask-closable="false"
-        @cancel="form = undefined"
+        @cancel="closeForm"
       >
         <section
           v-dialog-focus
@@ -513,7 +539,7 @@ function releaseSaved() {
             <div class="upstream-form-actions">
               <Button
                 :disabled="saving"
-                @click="form = undefined"
+                @click="closeForm"
                 >{{ t('common.cancel') }}</Button
               >
               <Button
@@ -570,6 +596,7 @@ function releaseSaved() {
       />
       <UpstreamCredentials
         v-if="signingUpstream && dialog === 'credentials'"
+        ref="credentialDialog"
         :upstream="signingUpstream"
         :initial-key="registrationKey"
         @close="closeCredentials"

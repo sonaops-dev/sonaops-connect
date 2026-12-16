@@ -28,6 +28,11 @@ const input = ref({
   request_media_types: 'application/octet-stream',
   max_upload_bytes: 16777216,
 })
+const initialInput = JSON.stringify(input.value)
+function hasChanges() {
+  return JSON.stringify(input.value) !== initialInput || !!plan.value
+}
+defineExpose({ hasChanges })
 const plan = ref<{ revision: string; apis: APIRoute[] }>()
 const { busy, error, run } = useAction()
 async function submit() {

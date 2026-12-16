@@ -16,6 +16,26 @@ const name = ref(''),
   message = ref('')
 const selected = computed(() => data.value.find((p) => p.id === selectedID.value))
 const fields = ref<Record<string, string>>({})
+const pending = ref<{
+  action: 'disable' | 'activate' | 'revoke'
+  profileId: string
+  profileName: string
+  credentialId?: string
+}>()
+const confirmationTitle = computed(() =>
+  pending.value?.action === 'disable'
+    ? t('backendAuth.disableProfile')
+    : pending.value?.action === 'activate'
+      ? t('backendAuth.activate')
+      : t('backendAuth.revoke'),
+)
+const confirmationDetail = computed(() =>
+  pending.value?.action === 'disable'
+    ? t('profileConfirm.authDisable')
+    : pending.value?.action === 'activate'
+      ? t('profileConfirm.authActivate')
+      : t('profileConfirm.authRevoke'),
+)
 const credentials = computed(() =>
   selected.value
     ? [
@@ -81,11 +101,25 @@ function enable() {
     await refresh()
   })
 }
-function control(id: string, action: string) {
+function requestControl(action: 'disable' | 'activate' | 'revoke', credentialId?: string) {
   const profile = selected.value
   if (!profile) return
+  actionError.value = ''
+  pending.value = { action, profileId: profile.id, profileName: profile.name, credentialId }
+}
+function confirmControl() {
+  const action = pending.value
+  if (!action) return
   return run(async () => {
-    await admin.send(path + '/' + profile.id + '/credentials/' + id + '/' + action, 'POST', {})
+    if (action.action === 'disable')
+      await admin.send(path + '/' + action.profileId, 'PATCH', { enabled: false })
+    else
+      await admin.send(
+        path + '/' + action.profileId + '/credentials/' + action.credentialId + '/' + action.action,
+        'POST',
+        {},
+      )
+    pending.value = undefined
     await refresh()
   })
 }
@@ -139,7 +173,8 @@ function control(id: string, action: string) {
       </p>
       <Button
         :status="selected.enabled ? 'danger' : 'normal'"
-        @click="enable"
+        :disabled="saving"
+        @click="selected.enabled ? requestControl('disable') : enable()"
         >{{
           selected.enabled ? t('backendAuth.disableProfile') : t('backendAuth.enableProfile')
         }}</Button
@@ -190,14 +225,33 @@ function control(id: string, action: string) {
         ><Tag>{{ credential.state }}</Tag
         ><Button
           v-if="credential.state === 'pending'"
-          @click="control(credential.id, 'activate')"
+          :disabled="saving"
+          @click="requestControl('activate', credential.id)"
           >{{ t('backendAuth.activate') }}</Button
         ><Button
           status="danger"
-          @click="control(credential.id, 'revoke')"
+          :disabled="saving"
+          @click="requestControl('revoke', credential.id)"
           >{{ t('backendAuth.revoke') }}</Button
         >
       </section></template
     ></Modal
   >
+  <Modal
+    v-if="pending"
+    :title="confirmationTitle"
+    :submit="confirmationTitle"
+    :busy="saving"
+    :error="actionError"
+    @close="pending = undefined"
+    @submit="confirmControl"
+  >
+    <p>{{ confirmationDetail }}</p>
+    <p>
+      {{ pending.profileName }} · <code>{{ pending.profileId }}</code>
+    </p>
+    <p v-if="pending.credentialId">
+      <code>{{ pending.credentialId }}</code>
+    </p>
+  </Modal>
 </template>

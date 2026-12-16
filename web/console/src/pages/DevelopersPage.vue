@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { Button, Card, Input, Tag } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -36,9 +36,30 @@ const filtered = computed(() =>
 const selection = ref('')
 const draft = ref<CreateDeveloper>()
 const login = ref<TemporaryLogin>()
+const draftInitial = ref('')
+const draftDirty = computed(
+  () => !!draft.value && JSON.stringify(draft.value) !== draftInitial.value,
+)
 const developerForm = useTemplateRef('developerForm')
 const signInEmail = useTemplateRef('signInEmail')
 const { busy: saving, error: actionError, run } = useAction()
+const temporaryLoginDialog = useTemplateRef('temporaryLoginDialog')
+const developerDetails = useTemplateRef('developerDetails')
+function canLeave() {
+  if (saving.value) return false
+  if (selection.value) return developerDetails.value?.canLeave() ?? true
+  if (login.value && !(temporaryLoginDialog.value?.canLeave() ?? false)) return false
+  return !draftDirty.value || window.confirm(t('draftSafety.discard'))
+}
+defineExpose({ canLeave })
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (saving.value || draftDirty.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 function returnToDevelopers() {
   selection.value = ''
@@ -48,6 +69,11 @@ function returnToDevelopers() {
 function openDeveloper() {
   actionError.value = ''
   draft.value = { name: '', email: '', kind: 'individual', note: '', api_ids: [] }
+  draftInitial.value = JSON.stringify(draft.value)
+}
+function closeDeveloper() {
+  if (!saving.value && (!draftDirty.value || window.confirm(t('draftSafety.discard'))))
+    draft.value = undefined
 }
 
 function create() {
@@ -64,6 +90,7 @@ function create() {
 <template>
   <DeveloperDetails
     v-if="selection"
+    ref="developerDetails"
     :id="selection"
     :apis="data.apis"
     @back="returnToDevelopers"
@@ -181,7 +208,7 @@ function create() {
         :error="actionError"
         wide
         novalidate
-        @close="draft = undefined"
+        @close="closeDeveloper"
         @submit="create"
       >
         <DeveloperForm
@@ -204,6 +231,7 @@ function create() {
       </Modal>
       <TemporaryLoginDialog
         v-if="login"
+        ref="temporaryLoginDialog"
         :login="login"
         @close="login = undefined"
       />

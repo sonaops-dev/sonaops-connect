@@ -84,6 +84,8 @@ const route = ref<APIRoute>()
 const routeID = ref('')
 const importOpen = ref(false)
 const taskOpen = ref(false)
+const importForm = ref<{ hasChanges: () => boolean }>()
+const taskForm = ref<{ hasChanges: () => boolean }>()
 const warnings = ref<string[]>([])
 const saveImportReview = ref<(route: APIRoute) => void>()
 const importedResponse = ref<{ schema: Schema; mapping: Projection }>()
@@ -198,14 +200,36 @@ const canTestCurrent = computed(
       access.can('apis:test', 'api', routeID.value)),
 )
 function canLeave() {
-  return !dirty.value || window.confirm(t('apIs.discardUnsavedApiChanges'))
+  if (importForm.value?.hasChanges()) return window.confirm(t('apiDraft.discardImport'))
+  if (taskForm.value?.hasChanges()) return window.confirm(t('apiDraft.discardTask'))
+  return (
+    !(dirty.value || (route.value && saveImportReview.value)) ||
+    window.confirm(t('apIs.discardUnsavedApiChanges'))
+  )
 }
 defineExpose({ canLeave })
 function closeEditor() {
-  if (canLeave()) route.value = undefined
+  if (
+    (!dirty.value && !saveImportReview.value) ||
+    window.confirm(t('apIs.discardUnsavedApiChanges'))
+  )
+    route.value = undefined
+}
+function closeImport() {
+  if (!importForm.value?.hasChanges() || window.confirm(t('apiDraft.discardImport')))
+    importOpen.value = false
+}
+function closeTask() {
+  if (!taskForm.value?.hasChanges() || window.confirm(t('apiDraft.discardTask')))
+    taskOpen.value = false
 }
 function beforeUnload(event: BeforeUnloadEvent) {
-  if (dirty.value) {
+  if (
+    dirty.value ||
+    (route.value && saveImportReview.value) ||
+    importForm.value?.hasChanges() ||
+    taskForm.value?.hasChanges()
+  ) {
     event.preventDefault()
     event.returnValue = ''
   }
@@ -330,9 +354,10 @@ function save(stay = false) {
 <template>
   <TaskTemplate
     v-if="taskOpen"
+    ref="taskForm"
     :groups="data.groups"
     :upstreams="data.upstreams"
-    @close="taskOpen = false"
+    @close="closeTask"
     @created="taskCreated"
   />
   <PageView
@@ -441,11 +466,12 @@ function save(stay = false) {
   <ImportCandidates
     v-show="!route"
     v-if="importOpen"
+    ref="importForm"
     :groups="data.groups"
     :upstreams="data.upstreams"
     @review="review"
     @created="importCreated"
-    @close="importOpen = false"
+    @close="closeImport"
   />
 
   <TestWorkbench
@@ -738,5 +764,10 @@ function save(stay = false) {
   align-items: center;
   padding: 12px 0;
   background: var(--color-fill-2);
+}
+@media (max-height: 600px) {
+  .editor-actions {
+    position: static;
+  }
 }
 </style>

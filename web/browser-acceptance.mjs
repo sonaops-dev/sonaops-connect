@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { checkM7 } from './m7-browser-acceptance.mjs'
 import { checkFormatChanges } from './format-change-browser.mjs'
+import { checkPortalCredentials } from './portal-credentials-browser.mjs'
+import { checkTemporaryLogin } from './temporary-login-browser.mjs'
+import { checkAdminDrafts } from './admin-drafts-browser.mjs'
+import { checkSharedUI } from './shared-ui-browser.mjs'
+import { checkSettingsDraft } from './settings-draft-browser.mjs'
+import { checkSigningSecret } from './signing-secret-browser.mjs'
 import { randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -193,6 +199,24 @@ async function activateSigningKey(upstream, initialKey) {
   assert.ok(/^[a-f0-9-]{36}$/.test(issued.id), 'Expected a credential ID')
   assert.ok(/^[a-zA-Z0-9_-]{43}$/.test(issued.secret), 'Expected a one-time HS256 key')
   await admin.getByText('This signing secret is shown only once.', { exact: true }).waitFor()
+  const signingDialog = admin.getByRole('dialog', { name: 'Signing credentials', exact: true })
+  await signingDialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await admin
+    .getByRole('dialog', { name: 'Leave the new secret?', exact: true })
+    .getByRole('button', { name: 'Cancel', exact: true })
+    .click()
+  await admin.getByText(issued.secret, { exact: true }).waitFor()
+  admin.once('dialog', (dialog) => dialog.dismiss())
+  await admin.evaluate(() => {
+    location.hash = '#overview'
+  })
+  await admin.getByText(issued.secret, { exact: true }).waitFor()
+  assert.equal(
+    await admin.evaluate(() =>
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
+    ),
+    false,
+  )
   const verification = { secret: issued.secret, audience: upstream.identifier }
   await writeFile(join(settings.FIXTURE_KEYS_DIR, issued.id), JSON.stringify(verification), {
     mode: 0o600,
@@ -318,6 +342,21 @@ try {
   await admin.getByText('No upstreams registered', { exact: true }).waitFor()
   await button(admin, 'Register upstream')
   await admin.getByLabel('Upstream name').fill('Browser Fixture')
+  const upstreamUnloadBlocked = await admin.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  })
+  assert.equal(upstreamUnloadBlocked, true)
+  admin.once('dialog', (dialog) => dialog.dismiss())
+  await admin.keyboard.press('Escape')
+  assert.equal(await admin.getByLabel('Upstream name').inputValue(), 'Browser Fixture')
+  admin.once('dialog', (dialog) => dialog.dismiss())
+  await admin.evaluate(() => {
+    location.hash = '#overview'
+  })
+  await admin.waitForURL('**/#upstreams')
+  assert.equal(await admin.getByLabel('Upstream name').inputValue(), 'Browser Fixture')
   await admin.getByLabel('Service address', { exact: true }).fill('http://fixture:8080')
   assert.equal(await admin.getByLabel('Allowed CIDRs').isVisible(), false)
   await admin.getByText('Advanced settings', { exact: true }).click()
@@ -552,6 +591,9 @@ try {
       response: { value: 1, internal: 'fixture-only' },
     }),
   )
+  admin.once('dialog', (dialog) => dialog.dismiss())
+  await link(admin, 'Overview')
+  assert.ok((await admin.getByLabel('Source document').inputValue()).includes('Imported candidate'))
   const imported = await (await submit(admin, '/manage/admin/import', 'Preview import')).json()
   assert.equal(imported.candidates.length, 1)
   await button(admin, 'Review draft')
@@ -601,6 +643,10 @@ try {
   )
   admin.once('dialog', (dialog) => dialog.accept())
   await button(admin, 'Back to candidates')
+  admin.once('dialog', (dialog) => dialog.dismiss())
+  await button(admin, 'Back to APIs')
+  await admin.getByLabel('Source document').waitFor()
+  admin.once('dialog', (dialog) => dialog.accept())
   await button(admin, 'Back to APIs')
   assert.equal(await admin.getByRole('row').filter({ hasText: 'Imported candidate' }).count(), 0)
 
@@ -764,6 +810,10 @@ try {
     await submit(admin, '/manage/admin/operator-accounts', 'Save', 201)
   ).json()
   await locator(admin.getByRole('dialog'), 'button', 'Close').click()
+  await admin
+    .getByRole('dialog', { name: 'Leave the temporary password?' })
+    .getByRole('button', { name: 'Continue', exact: true })
+    .click()
   const operatorPermissions = [
     ...['apis:read', 'apis:write', 'apis:simulate'].map((scope) => ({
       scope,
@@ -955,6 +1005,7 @@ try {
     204,
   )
   await admin.getByText('Revoked', { exact: true }).waitFor()
+  admin.once('dialog', (dialog) => dialog.accept())
   await locator(admin.getByRole('dialog'), 'button', 'Close').click()
 
   await link(admin, 'API bundles')
@@ -1055,6 +1106,10 @@ try {
   await admin.getByText(developerAccount.initial_password, { exact: true }).waitFor()
   await locator(admin.getByRole('dialog'), 'button', 'Close').click()
   await admin
+    .getByRole('dialog', { name: 'Leave the temporary password?' })
+    .getByRole('button', { name: 'Continue', exact: true })
+    .click()
+  await admin
     .getByText(developerAccount.initial_password, { exact: true })
     .waitFor({ state: 'detached' })
   await button(admin, 'Create developer')
@@ -1067,6 +1122,7 @@ try {
     409,
   )
   assert.equal((await conflict.json()).code, 'DEVELOPER_ACCOUNT_CONFLICT')
+  admin.once('dialog', (dialog) => dialog.accept())
   await createDeveloper.getByRole('button', { name: 'Cancel', exact: true }).click()
   const developerPassword = '12345678'
   await completeInitialLogin(
@@ -1710,6 +1766,31 @@ try {
     await portal.evaluate(() => document.activeElement === document.querySelector('main')),
     true,
   )
+  await portal
+    .locator('.guide pre')
+    .first()
+    .getByText(settings.AUTH_ISSUER + '/oauth/token')
+    .waitFor()
+  assert.ok(
+    (await portal.locator('.guide pre').first().textContent()).includes('curl --user "$APP_KEY"'),
+  )
+  await portal.route('**/.well-known/openid-configuration', (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: '{"message":"Unavailable"}',
+    }),
+  )
+  await button(portal, 'Refresh')
+  await portal.getByRole('alert').waitFor()
+  assert.equal(await portal.locator('.guide').count(), 0)
+  await portal.unroute('**/.well-known/openid-configuration')
+  await button(portal, 'Refresh')
+  await portal
+    .locator('.guide pre')
+    .first()
+    .getByText(settings.AUTH_ISSUER + '/oauth/token')
+    .waitFor()
   await checkM7(admin)
   await link(admin, 'Settings')
   const updatedOperator = 'new-operator@fixture.invalid'
@@ -1726,6 +1807,12 @@ try {
   await submit(admin, '/auth/account', 'Save password', 204)
   await login(admin, updatedOperator, updatedPassword)
   await checkFormatChanges(browser, consoleOrigin)
+  await checkPortalCredentials(browser, portalOrigin)
+  await checkTemporaryLogin(browser, consoleOrigin)
+  await checkAdminDrafts(browser, consoleOrigin)
+  await checkSharedUI(browser, consoleOrigin)
+  await checkSettingsDraft(browser, consoleOrigin)
+  await checkSigningSecret(browser, consoleOrigin)
   assert.deepEqual(errors, [])
   console.log(
     'PASS Chromium console and portal: administrator setup, live settings, private upstream, structured API, simulation and live test, import field selection, release diff, direct grants, scoped application, mapped request, address change, key rotation, rollback, revocation, account editing and mobile navigation',

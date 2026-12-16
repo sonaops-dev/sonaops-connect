@@ -66,7 +66,7 @@ function onKeydown(event: KeyboardEvent) {
     ...(sidebar.value?.querySelectorAll<HTMLElement>(
       'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
     ) ?? []),
-  ].filter((element) => element.getClientRects().length > 0)
+  ].filter((element) => element.getClientRects().length > 0 && element.tabIndex >= 0)
   if (!focusable.length) return
   const first = focusable[0]
   const last = focusable[focusable.length - 1]

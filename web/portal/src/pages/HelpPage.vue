@@ -10,21 +10,20 @@ import type { PlatformBrand } from '../../../shared/src/usePlatform'
 const { data, busy, error, refresh } = usePageData(
   async () => {
     const settings = await request<PlatformBrand>('/platform')
-    const discovery = await request<{ token_endpoint?: string }>(
-      '/.well-known/openid-configuration',
-    ).catch(() => null)
-    return { settings, tokenEndpoint: discovery?.token_endpoint ?? '' }
+    const discovery = await request<{ token_endpoint: string }>('/.well-known/openid-configuration')
+    if (typeof discovery.token_endpoint !== 'string' || !discovery.token_endpoint) {
+      throw new Error(t('help.tokenEndpointUnavailable'))
+    }
+    return { settings, tokenEndpoint: discovery.token_endpoint }
   },
   { settings: { title: '', support_email: '' }, tokenEndpoint: '' },
 )
 const settings = computed(() => data.value.settings)
 const tokenEndpoint = computed(() => data.value.tokenEndpoint)
-const command = computed(
-  () =>
-    "curl --user 'APP_KEY:APP_SECRET' \\\n  --data 'grant_type=client_credentials' \\\n  '" +
-    (tokenEndpoint.value || 'https://api.example.com/oauth/token') +
-    "'",
-)
+const command = computed(() => {
+  const endpoint = "'" + tokenEndpoint.value.replaceAll("'", "'\"'\"'") + "'"
+  return `curl --user "$APP_KEY" \\\n  --data 'grant_type=client_credentials' \\\n  ${endpoint}`
+})
 </script>
 
 <template>
@@ -45,6 +44,7 @@ const command = computed(
           })
         }}
       </p>
+      <p>{{ t('help.appKeyPrompt') }}</p>
       <pre class="code-block">{{ command }}</pre>
       <h2>{{ t('help.2CallAnAuthorizedApi') }}</h2>
       <p>{{ t('help.addTheHeaderBelowWithYourAccessToken') }}</p>

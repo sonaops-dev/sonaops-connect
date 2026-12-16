@@ -50,11 +50,15 @@ const draft = ref<{
   api_ids: string[]
 }>()
 const credentialApp = ref<Application>()
+const credentialsDialog = ref<{ canLeave: () => boolean }>()
 const activeTab = ref('details')
 const initialDraft = ref('')
 const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== initialDraft.value)
 function canLeave() {
-  return !dirty.value || window.confirm(t('applications.discardUnsavedApplicationChanges'))
+  return (
+    (!credentialApp.value || (credentialsDialog.value?.canLeave() ?? true)) &&
+    (!dirty.value || window.confirm(t('applications.discardUnsavedApplicationChanges')))
+  )
 }
 defineExpose({ canLeave })
 function closeApplication() {
@@ -354,6 +358,7 @@ function save() {
       </Drawer>
       <CredentialsDialog
         v-if="credentialApp"
+        ref="credentialsDialog"
         :application="credentialApp"
         @close="credentialApp = undefined"
       />

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
 import { computed } from 'vue'
-import { Button, Card, Col, Row, Statistic } from '@arco-design/web-vue'
+import { Alert, Button, Card, Col, Row, Statistic } from '@arco-design/web-vue'
 import { usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
@@ -18,8 +18,8 @@ const {
 const metrics = computed(() => [
   { title: t('portal.myApplications'), count: overview.value?.applications },
   { title: t('overview.availableApis'), count: overview.value?.apis },
-  { title: t('overview.requests'), count: overview.value?.calls },
-  { title: t('overview.requestErrors'), count: overview.value?.errors },
+  { title: t('overviewPortal.requests24'), count: overview.value?.calls },
+  { title: t('overviewPortal.nonSuccess24'), count: overview.value?.errors },
 ])
 </script>
 <template>
@@ -30,6 +30,18 @@ const metrics = computed(() => [
     :load-error="error"
     :reload="refresh"
   >
+    <Alert
+      v-if="overview && overview.errors > 0"
+      type="warning"
+      class="overview-alert"
+    >
+      {{ t('overviewConsole.failuresNotice', { count: overview.errors }) }}
+      <Button
+        type="text"
+        @click="emit('navigate', 'logs')"
+        >{{ t('overviewConsole.viewLogs') }}</Button
+      >
+    </Alert>
     <section
       v-if="overview && !overview.applications"
       class="getting-started"
@@ -101,6 +113,9 @@ const metrics = computed(() => [
   </PageView>
 </template>
 <style scoped>
+.overview-alert {
+  margin-bottom: 20px;
+}
 .overview-metrics {
   row-gap: 16px;
   margin-bottom: 16px;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Button } from '@arco-design/web-vue'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import Modal from '../../shared/src/Modal.vue'
 import { t } from '../../shared/src/locale'
 import { useAction, usePageData } from '../../shared/src/pageData'
@@ -20,6 +20,28 @@ const key = ref('')
 const selected = ref('')
 const secret = ref('')
 const overlap = ref(300)
+const pending = ref<{
+  action: 'disable' | 'activate' | 'revoke'
+  profileId: string
+  profileName: string
+  profileKey: string
+  credentialId?: string
+  overlapSeconds?: number
+}>()
+const confirmationTitle = computed(() =>
+  pending.value?.action === 'disable'
+    ? t('workspace.webhook.disable')
+    : pending.value?.action === 'activate'
+      ? t('workspace.webhook.activate')
+      : t('workspace.webhook.revoke'),
+)
+const confirmationDetail = computed(() =>
+  pending.value?.action === 'disable'
+    ? t('profileConfirm.webhookDisable')
+    : pending.value?.action === 'activate'
+      ? t('profileConfirm.webhookActivate')
+      : t('profileConfirm.webhookRevoke'),
+)
 
 function selectProfile(id: string) {
   selected.value = id
@@ -45,21 +67,40 @@ async function stage(profile: string) {
   })
 }
 
-async function changeCredential(
-  profile: string,
-  credential: string,
-  action: 'activate' | 'revoke',
-) {
-  await run(async () => {
-    const body = action === 'activate' ? { overlap_seconds: overlap.value } : {}
-    await admin.send(`${path}/${profile}/credentials/${credential}/${action}`, 'POST', body)
-    await refresh()
-  })
-}
-
 async function toggle(profile: InboundWebhookProfile) {
   await run(async () => {
     await admin.send(`${path}/${profile.id}`, 'PATCH', { enabled: !profile.enabled })
+    await refresh()
+  })
+}
+function requestControl(
+  profile: InboundWebhookProfile,
+  action: 'disable' | 'activate' | 'revoke',
+  credentialId?: string,
+) {
+  error.value = ''
+  pending.value = {
+    action,
+    profileId: profile.id,
+    profileName: profile.name,
+    profileKey: profile.key,
+    credentialId,
+    overlapSeconds: action === 'activate' ? overlap.value : undefined,
+  }
+}
+async function confirmControl() {
+  const action = pending.value
+  if (!action) return
+  await run(async () => {
+    if (action.action === 'disable')
+      await admin.send(`${path}/${action.profileId}`, 'PATCH', { enabled: false })
+    else
+      await admin.send(
+        `${path}/${action.profileId}/credentials/${action.credentialId}/${action.action}`,
+        'POST',
+        action.action === 'activate' ? { overlap_seconds: action.overlapSeconds } : {},
+      )
+    pending.value = undefined
     await refresh()
   })
 }
@@ -108,7 +149,7 @@ async function toggle(profile: InboundWebhookProfile) {
         v-if="canRotate"
         html-type="button"
         :disabled="busy"
-        @click="toggle(profile)"
+        @click="profile.enabled ? requestControl(profile, 'disable') : toggle(profile)"
       >
         {{ t(profile.enabled ? 'workspace.webhook.disable' : 'workspace.webhook.enable') }}
       </Button>
@@ -161,7 +202,7 @@ async function toggle(profile: InboundWebhookProfile) {
             v-if="canRotate && version.state === 'pending'"
             html-type="button"
             :disabled="busy"
-            @click="changeCredential(profile.id, version.id, 'activate')"
+            @click="requestControl(profile, 'activate', version.id)"
           >
             {{ t('workspace.webhook.activate') }}
           </Button>
@@ -169,12 +210,33 @@ async function toggle(profile: InboundWebhookProfile) {
             v-if="canRotate && version.state !== 'revoked'"
             html-type="button"
             :disabled="busy"
-            @click="changeCredential(profile.id, version.id, 'revoke')"
+            @click="requestControl(profile, 'revoke', version.id)"
           >
             {{ t('workspace.webhook.revoke') }}
           </Button>
         </li>
       </ul>
     </section>
+  </Modal>
+  <Modal
+    v-if="pending"
+    :title="confirmationTitle"
+    :submit="confirmationTitle"
+    :busy="busy"
+    :error="error"
+    @close="pending = undefined"
+    @submit="confirmControl"
+  >
+    <p>{{ confirmationDetail }}</p>
+    <p>
+      {{ pending.profileName }} · <code>{{ pending.profileKey }}</code> ·
+      <code>{{ pending.profileId }}</code>
+    </p>
+    <p v-if="pending.credentialId">
+      <code>{{ pending.credentialId }}</code>
+    </p>
+    <p v-if="pending.action === 'activate'">
+      {{ t('workspace.webhook.overlap') }}: {{ pending.overlapSeconds }}
+    </p>
   </Modal>
 </template>

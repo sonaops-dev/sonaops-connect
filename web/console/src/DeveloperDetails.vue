@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../shared/src/locale'
-import { computed, ref, watch, useId, useTemplateRef } from 'vue'
+import { computed, ref, watch, useId, useTemplateRef, onMounted, onBeforeUnmount } from 'vue'
 import { Alert, Button, Card, FormItem, Input, Tag } from '@arco-design/web-vue'
 import APISelection from '../../shared/src/APISelection.vue'
 import DataTable from '../../shared/src/DataTable.vue'
@@ -31,6 +31,9 @@ const {
 const { busy: saving, error: actionError, run } = useAction()
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
 const profile = ref<DeveloperProfile>()
+const profileInitial = ref('')
+const grantsInitial = ref('')
+const accountInitial = ref('')
 const profileFields = useTemplateRef('profileFields')
 const emailField = useTemplateRef('emailField')
 const id = useId()
@@ -52,6 +55,47 @@ watch(
   { deep: true },
 )
 const login = ref<TemporaryLogin>()
+const temporaryLoginDialog = useTemplateRef('temporaryLoginDialog')
+const profileDirty = computed(
+  () => !!profile.value && JSON.stringify(profile.value) !== profileInitial.value,
+)
+const grantsDirty = computed(
+  () =>
+    !!apiIDs.value &&
+    (JSON.stringify([...apiIDs.value].sort()) !== grantsInitial.value || !!grantPreview.value),
+)
+const accountDirty = computed(
+  () =>
+    !!account.value &&
+    account.value.action === 'set_email' &&
+    JSON.stringify(account.value) !== accountInitial.value,
+)
+function discardChanges(dirty: boolean) {
+  return !dirty || window.confirm(t('draftSafety.discard'))
+}
+function closeProfile() {
+  if (!saving.value && discardChanges(profileDirty.value)) profile.value = undefined
+}
+function closeGrants() {
+  if (!saving.value && discardChanges(grantsDirty.value)) apiIDs.value = undefined
+}
+function closeAccount() {
+  if (!saving.value && discardChanges(accountDirty.value)) account.value = undefined
+}
+function canLeave() {
+  if (saving.value) return false
+  if (login.value && !(temporaryLoginDialog.value?.canLeave() ?? false)) return false
+  return discardChanges(profileDirty.value || grantsDirty.value || accountDirty.value)
+}
+defineExpose({ canLeave })
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (saving.value || profileDirty.value || grantsDirty.value || accountDirty.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 type AccountAction = 'set_email' | 'set_enabled' | 'reset_password' | 'revoke_sessions'
 const account = ref<{ action: AccountAction; enabled: boolean; email: string }>()
 const accountCopy = computed(() => {
@@ -112,12 +156,14 @@ function editProfile() {
     phone: row.phone,
     note: row.note,
   }
+  profileInitial.value = JSON.stringify(profile.value)
 }
 
 function editGrants() {
   actionError.value = ''
   grantPreview.value = undefined
   apiIDs.value = [...(developer.value?.api_ids ?? [])]
+  grantsInitial.value = JSON.stringify([...apiIDs.value].sort())
 }
 
 function openAccount(action: AccountAction) {
@@ -125,6 +171,7 @@ function openAccount(action: AccountAction) {
   if (!row) return
   actionError.value = ''
   account.value = { action, email: row.email, enabled: !row.account_enabled }
+  accountInitial.value = JSON.stringify(account.value)
 }
 
 function saveProfile() {
@@ -198,7 +245,9 @@ function saveAccount() {
     :reload="refresh"
   >
     <template #actions
-      ><Button @click="emit('back')">{{ t('developerDetails.allDevelopers') }}</Button></template
+      ><Button @click="canLeave() && emit('back')">{{
+        t('developerDetails.allDevelopers')
+      }}</Button></template
     >
 
     <template v-if="developer && !error">
@@ -371,7 +420,7 @@ function saveAccount() {
         :busy="saving"
         :error="actionError"
         novalidate
-        @close="profile = undefined"
+        @close="closeProfile"
         @submit="saveProfile"
       >
         <DeveloperForm
@@ -411,7 +460,7 @@ function saveAccount() {
         :busy="saving"
         :error="actionError"
         wide
-        @close="apiIDs = undefined"
+        @close="closeGrants"
         @submit="saveGrants"
       >
         <APISelection
@@ -479,7 +528,7 @@ function saveAccount() {
         :busy="saving"
         :error="actionError"
         novalidate
-        @close="account = undefined"
+        @close="closeAccount"
         @submit="saveAccount"
       >
         <p>{{ accountCopy.detail }}</p>
@@ -491,6 +540,7 @@ function saveAccount() {
       </Modal>
       <TemporaryLoginDialog
         v-if="login"
+        ref="temporaryLoginDialog"
         :login="login"
         @close="login = undefined"
       />
