@@ -208,7 +208,32 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	}
 	defer response.Body.Close()
 	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if response.StatusCode != 200 || media != "text/event-stream" {
+	if response.StatusCode != 200 {
+		failure = response.StatusCode >= 500
+		var decoded any
+		hasBody := false
+		if item.plan.NeedsResponseBody(response.StatusCode) {
+			stop := time.AfterFunc(3*time.Second, cancel)
+			raw, readErr := io.ReadAll(io.LimitReader(response.Body, maxPayload+1))
+			stop.Stop()
+			if readErr != nil || len(raw) > maxPayload || (len(raw) > 0 && !jsonContentType(media)) {
+				record.respond(w, 502, "UPSTREAM_RESPONSE_INVALID", "Invalid upstream error response", nil, nil)
+				return
+			}
+			hasBody = len(raw) > 0
+			if hasBody {
+				decoded, err = contract.DecodeJSON(raw)
+				if err != nil {
+					record.respond(w, 502, "UPSTREAM_RESPONSE_INVALID", "Invalid upstream error response", nil, nil)
+					return
+				}
+			}
+		}
+		output := item.plan.Respond(response.StatusCode, decoded, hasBody)
+		record.respond(w, output.Status, output.Code, output.Message, nil, nil)
+		return
+	}
+	if media != "text/event-stream" {
 		failure = true
 		record.respond(w, 502, "UPSTREAM_RESPONSE_INVALID", "Invalid upstream event stream", nil, nil)
 		return

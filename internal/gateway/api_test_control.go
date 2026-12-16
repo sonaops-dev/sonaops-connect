@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -366,5 +367,15 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	limit := time.Duration(min(bounded.MaxDurationMS, 120000)) * time.Millisecond
 	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
+	w.Header().Add("Trailer", "X-Sonaops-Test-Passed")
+	w.Header().Add("Trailer", "X-Sonaops-Test-Outcome")
 	item.sendStream(w, r.WithContext(ctx), &record, mapped, token, nil)
+	passed := record.code == "OK"
+	outcome := record.code
+	if bounded.Kind == "subscription" && record.events > 0 && (record.code == "STREAM_CLOSED" || (ctx.Err() == context.DeadlineExceeded && r.Context().Err() == nil)) {
+		passed = true
+		outcome = "SAMPLE_COMPLETED"
+	}
+	w.Header().Set("X-Sonaops-Test-Passed", strconv.FormatBool(passed))
+	w.Header().Set("X-Sonaops-Test-Outcome", outcome)
 }

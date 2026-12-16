@@ -152,3 +152,26 @@ func TestSubscriptionAllowsSilentBusinessAndFiniteTimesOut(t *testing.T) {
 		})
 	}
 }
+
+func TestSSEHandshakeMapsControlledErrorsBeforeCommit(t *testing.T) {
+	target := streamFixture(t, "finite", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(429)
+		fmt.Fprint(w, `{"detail":"private upstream error"}`)
+	})
+	target.spec.Outcome.Errors = []contract.ErrorRule{{UpstreamStatus: 429, Status: 503, Code: "PROVIDER_BUSY", Message: "Service busy"}}
+	plan, err := contract.Compile(target.spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.plan = plan
+	record := &callRecord{requestID: platform.UUID()}
+	response := httptest.NewRecorder()
+	target.sendStream(response, httptest.NewRequest("GET", "/", nil), record, contract.BuiltRequest{}, "credential", nil)
+	if response.Code != 503 || record.code != "PROVIDER_BUSY" || strings.Contains(response.Body.String(), "private") {
+		t.Fatalf("unexpected error mapping %d %s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Header().Get("Content-Type"), "application/json") {
+		t.Fatal("handshake error was not JSON")
+	}
+}
