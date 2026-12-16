@@ -19,6 +19,15 @@ const classificationLabels = {
   breaking: 'review.breaking',
 } as const
 const { busy, error, run } = useAction()
+function hasWork() {
+  return (
+    Object.values(samples.value).some((sample) => sample.trim()) || !!revision.value || !!mock.value
+  )
+}
+function isBusy() {
+  return busy.value
+}
+defineExpose({ hasWork, isBusy })
 watch([revision, () => props.plan.id], () => {
   mock.value = undefined
 })

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import {
   Alert,
   Button,
@@ -66,6 +66,15 @@ const { busy: working, error: actionError, run } = useAction()
 const bundleDocument = ref<unknown>()
 const sourceUpstreams = ref<string[]>([])
 const upstreamBindings = ref<Record<string, string>>({})
+const selectedFile = ref<File>()
+const fileInput = ref<HTMLInputElement>()
+const savedImport = ref('')
+const importSignature = computed(() =>
+  JSON.stringify([bundleDocument.value, upstreamBindings.value]),
+)
+const importDirty = computed(
+  () => !!bundleDocument.value && importSignature.value !== savedImport.value,
+)
 const publishedUpstreams = computed(() =>
   data.value.upstreams.filter((entry) => entry.enabled && entry.published),
 )
@@ -77,6 +86,51 @@ const versionID = ref(0)
 const selectedKeys = ref<string[]>([])
 const bundleName = ref('')
 const note = ref('')
+const review = useTemplateRef('review')
+const initialExportVersion = ref(0)
+const versionSelectKey = ref(0)
+const reviewDirty = computed(
+  () => !!focused.value && (!!note.value || !!reviewRevision.value || !!review.value?.hasWork()),
+)
+const exportDirty = computed(
+  () =>
+    exportDialog.value &&
+    (!!bundleName.value ||
+      selectedKeys.value.length > 0 ||
+      versionID.value !== initialExportVersion.value),
+)
+function discardChanges(dirty: boolean) {
+  return !dirty || window.confirm(t('draftSafety.discard'))
+}
+function canLeave() {
+  if (working.value || review.value?.isBusy()) return false
+  return discardChanges(importDirty.value || exportDirty.value || reviewDirty.value)
+}
+defineExpose({ canLeave })
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (
+    working.value ||
+    review.value?.isBusy() ||
+    importDirty.value ||
+    exportDirty.value ||
+    reviewDirty.value
+  ) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
+function closeReview() {
+  if (!working.value && !review.value?.isBusy() && discardChanges(reviewDirty.value)) {
+    focused.value = undefined
+    note.value = ''
+    reviewRevision.value = undefined
+  }
+}
+function closeExport() {
+  if (!working.value && discardChanges(exportDirty.value)) exportDialog.value = false
+}
 const activeVersion = computed(() => data.value.releases.find((entry) => entry.active)?.id)
 interface ReleasedAPI {
   key: string
@@ -98,30 +152,48 @@ async function loadReleasedAPIs() {
   })
 }
 
+function restoreSelectedFile() {
+  if (!fileInput.value) return
+  const transfer = new DataTransfer()
+  if (selectedFile.value) transfer.items.add(selectedFile.value)
+  fileInput.value.files = transfer.files
+}
 function loadFile(file?: File) {
-  importPublished.value = false
-  bundleDocument.value = undefined
-  sourceUpstreams.value = []
-  upstreamBindings.value = {}
-  if (!file) return
+  if (!file) {
+    restoreSelectedFile()
+    return
+  }
+  if (!discardChanges(importDirty.value)) {
+    restoreSelectedFile()
+    return
+  }
   return run(async () => {
-    if (file.size > 4 * 1024 * 1024) throw new Error(t('apiBundles.selectABundleSmallerThan4Mib'))
-    let document
     try {
-      document = JSON.parse(await file.text())
-    } catch {
-      throw new Error(t('apiBundles.selectAValidSonaopsJsonBundle'))
+      if (file.size > 4 * 1024 * 1024) throw new Error(t('apiBundles.selectABundleSmallerThan4Mib'))
+      let document
+      try {
+        document = JSON.parse(await file.text())
+      } catch {
+        throw new Error(t('apiBundles.selectAValidSonaopsJsonBundle'))
+      }
+      if (!Array.isArray(document?.apis))
+        throw new Error(t('apiBundles.theBundleMustContainAnApiList'))
+      bundleDocument.value = document
+      selectedFile.value = file
+      upstreamBindings.value = {}
+      savedImport.value = ''
+      importPublished.value = false
+      sourceUpstreams.value = [
+        ...new Set<string>(
+          document.apis
+            .map((api: { upstream_key?: string }) => api?.upstream_key)
+            .filter((key: unknown) => typeof key === 'string'),
+        ),
+      ].sort()
+    } catch (error) {
+      restoreSelectedFile()
+      throw error
     }
-    if (!Array.isArray(document?.apis))
-      throw new Error(t('apiBundles.theBundleMustContainAnApiList'))
-    bundleDocument.value = document
-    sourceUpstreams.value = [
-      ...new Set<string>(
-        document.apis
-          .map((api: { upstream_key?: string }) => api?.upstream_key)
-          .filter((key: unknown) => typeof key === 'string'),
-      ),
-    ].sort()
   })
 }
 function inspect() {
@@ -132,10 +204,12 @@ function inspect() {
       Object.entries(upstreamBindings.value).filter(([, target]) => target),
     )
     reviewRevision.value = undefined
+    note.value = ''
     focused.value = await admin.send<ImportPlan>('bundles/plan', 'POST', {
       bundle: bundleDocument.value,
       upstream_bindings,
     })
+    savedImport.value = importSignature.value
     await refresh()
   })
 }
@@ -161,9 +235,19 @@ function publish() {
 function openExport() {
   actionError.value = ''
   versionID.value = activeVersion.value ?? 0
+  initialExportVersion.value = versionID.value
   selectedKeys.value = []
   bundleName.value = ''
   exportDialog.value = true
+  void loadReleasedAPIs()
+}
+function changeExportVersion(value: unknown) {
+  if (typeof value !== 'number' || value === versionID.value) return
+  if (!discardChanges(selectedKeys.value.length > 0)) {
+    versionSelectKey.value++
+    return
+  }
+  versionID.value = value
   void loadReleasedAPIs()
 }
 function download() {
@@ -218,8 +302,10 @@ function download() {
         <label
           >{{ t('apiBundles.bundleFile')
           }}<input
+            ref="fileInput"
             type="file"
             accept=".json,application/json"
+            :disabled="working"
             @change="loadFile(($event.target as HTMLInputElement).files?.[0])"
         /></label>
         <Button
@@ -229,6 +315,12 @@ function download() {
           >{{ t('importCandidates.previewImport') }}</Button
         >
       </div>
+      <p
+        v-if="selectedFile"
+        class="muted"
+      >
+        {{ selectedFile.name }}
+      </p>
       <fieldset v-if="sourceUpstreams.length">
         <legend>{{ t('apiBundles.targetUpstreams') }}</legend>
         <div
@@ -240,6 +332,7 @@ function download() {
             ><code>{{ source }}</code></span
           ><Select
             v-model="upstreamBindings[source]"
+            :disabled="working"
             :aria-label="t('apiBundles.targetFor', { name: source })"
             allow-clear
             :placeholder="t('apiBundles.matchByIdentifier')"
@@ -300,7 +393,7 @@ function download() {
       <Modal
         v-if="focused"
         :title="t('apiBundles.reviewBundle', { name: focused.name })"
-        :busy="working"
+        :busy="working || !!review?.isBusy()"
         :error="actionError"
         :submit="
           focused.status === 'planned' && reviewRevision
@@ -308,7 +401,7 @@ function download() {
             : undefined
         "
         wide
-        @close="focused = undefined"
+        @close="closeReview"
         @submit="publish"
       >
         <p>
@@ -366,6 +459,7 @@ function download() {
         </ul>
         <CandidateReview
           v-if="focused.status === 'planned'"
+          ref="review"
           :key="focused.id"
           v-model="reviewRevision"
           :plan="focused"
@@ -387,13 +481,14 @@ function download() {
         :busy="working"
         :error="actionError"
         wide
-        @close="exportDialog = false"
+        @close="closeExport"
         @submit="download"
       >
         <div style="display: grid; gap: 6px; font-size: 13px">
           <span>{{ t('apiBundles.sourceRelease') }}</span
           ><Select
-            v-model="versionID"
+            :key="versionSelectKey"
+            :model-value="versionID"
             :placeholder="t('upstreamRelease.selectARelease')"
             :disabled="working"
             :aria-label="t('apiBundles.sourceRelease')"
@@ -404,7 +499,7 @@ function download() {
                   '#' + release.id + (release.active ? ' · ' + t('credentialsDialog.active') : ''),
               }))
             "
-            @change="loadReleasedAPIs"
+            @change="changeExportVersion"
           />
         </div>
         <label

@@ -126,6 +126,9 @@ export default {
   'task.applicationRequired':
     'Enter a bearer token for one of your applications authorized for this operation.',
   'task.confirmCancel': 'Cancel this task?',
+  'task.sendCancelRequest': 'Send cancellation request',
+  'task.cancelRequestEffect':
+    'A cancellation request will be sent to this API. The task may have already finished.',
   'task.fileInput': 'Task input',
   'task.ordinaryInput': 'JSON input',
   'task.fileReference': 'File reference and SHA-256',
@@ -253,6 +256,15 @@ export default {
   'apiDraft.discardTask': 'Discard the unfinished task template?',
   'draftGuard.upstream': 'Discard unsaved upstream changes?',
   'draftGuard.schema': 'Discard unsaved schema changes?',
+  'draftGuard.webhookChanges': 'Discard unsaved webhook destination or event changes?',
+  'draftGuard.webhookTarget': 'Discard the new destination details?',
+  'draftGuard.webhookEvent': 'Discard the unsent webhook event?',
+  'draftGuard.group': 'Discard unsaved API group changes?',
+  'draftGuard.release': 'Discard this release selection, note and review work?',
+  'versions.changeSelection': 'Change API selection',
+  'versions.discardReview':
+    'Discard the review samples, results and any displayed mock credential?',
+  'versions.selectionLocked': 'Changing the selection requires a new preview.',
   'apIs.edit': 'Edit',
   'apIs.editApi': 'Edit API',
   'apIs.filterByGroup': 'Filter by group',

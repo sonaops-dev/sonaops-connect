@@ -4,8 +4,10 @@ import { checkFormatChanges } from './format-change-browser.mjs'
 import { checkPortalCredentials } from './portal-credentials-browser.mjs'
 import { checkTemporaryLogin } from './temporary-login-browser.mjs'
 import { checkAdminDrafts } from './admin-drafts-browser.mjs'
+import { checkBundleDrafts } from './bundle-drafts-browser.mjs'
 import { checkSharedUI } from './shared-ui-browser.mjs'
 import { checkSettingsDraft } from './settings-draft-browser.mjs'
+import { checkWebhookDraft } from './webhook-draft-browser.mjs'
 import { checkSigningSecret } from './signing-secret-browser.mjs'
 import { randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -1810,8 +1812,10 @@ try {
   await checkPortalCredentials(browser, portalOrigin)
   await checkTemporaryLogin(browser, consoleOrigin)
   await checkAdminDrafts(browser, consoleOrigin)
+  await checkBundleDrafts(browser, consoleOrigin)
   await checkSharedUI(browser, consoleOrigin)
   await checkSettingsDraft(browser, consoleOrigin)
+  await checkWebhookDraft(browser, consoleOrigin)
   await checkSigningSecret(browser, consoleOrigin)
   assert.deepEqual(errors, [])
   console.log(

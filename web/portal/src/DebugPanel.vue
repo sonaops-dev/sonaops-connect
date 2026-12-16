@@ -20,6 +20,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { readEvents } from '../../shared/src/sse'
 import { readRecords } from '../../shared/src/ndjson'
 import EmptyState from '../../shared/src/EmptyState.vue'
+import Modal from '../../shared/src/Modal.vue'
 import { message } from '../../shared/src/api'
 import type { Application, PublicAPI } from '../../shared/src/api'
 import OpaqueInput from '../../shared/src/OpaqueInput.vue'
@@ -71,6 +72,7 @@ function chooseTaskOperation(peer: PublicAPI) {
 }
 
 const busy = ref(false)
+const cancelPath = ref('')
 let controller: AbortController | undefined
 let contextGeneration = 0
 const events = ref<{ event: string; data: string; id: string; ms: number }[]>([])
@@ -119,6 +121,7 @@ const placeholders = computed(() =>
   Array.from(route.value?.path.matchAll(/\{([-_A-Za-z0-9]+)\}/g) ?? [], (entry) => entry[1]),
 )
 function resetRequestResult() {
+  cancelPath.value = ''
   contextGeneration++
   stop()
   events.value = []
@@ -202,16 +205,32 @@ watch(
     apiID.value = value
   },
 )
-async function run() {
+// A cancellation must be confirmed again if any request context changes while
+// the confirmation is open. The server still checks authorization on delivery.
+watch(
+  [
+    route,
+    () => props.applications,
+    token,
+    parameters,
+    query,
+    cursor,
+    idempotencyKey,
+    headerValues,
+    sendHeaders,
+    body,
+    rawInput,
+  ],
+  () => {
+    cancelPath.value = ''
+  },
+  { deep: true, flush: 'sync' },
+)
+async function run(confirmedCancel = false) {
   const active = route.value
   if (!active || busy.value) return
   error.value = ''
   errorTarget.value = ''
-  clearDownload()
-  result.value = undefined
-  events.value = []
-  firstEvent.value = undefined
-  stopped.value = false
   if (!token.value.trim()) {
     focusInvalid(t('debugPanel.bearerToken'), 'authentication')
     error.value = t('debugPanel.enterABearerToken')
@@ -321,7 +340,15 @@ async function run() {
         headers.set('Content-Digest', digest)
       }
     }
-    if (active.task?.role === 'cancel' && !window.confirm(t('task.confirmCancel'))) return
+    if (active.task?.role === 'cancel' && !confirmedCancel) {
+      cancelPath.value = url.pathname
+      return
+    }
+    stopped.value = false
+    clearDownload()
+    result.value = undefined
+    events.value = []
+    firstEvent.value = undefined
     if (active.task?.role === 'submit' || active.task?.role === 'lookup') task.value = undefined
     if (active.task?.role === 'lookup') requestKey = parameters.value.key
     const generation = contextGeneration
@@ -458,6 +485,11 @@ async function run() {
     busy.value = false
   }
 }
+function confirmCancel() {
+  if (!cancelPath.value) return
+  cancelPath.value = ''
+  void run(true)
+}
 </script>
 
 <template>
@@ -475,7 +507,7 @@ async function run() {
         class="debug-request"
         :model="{}"
         layout="vertical"
-        @submit="run"
+        @submit="run()"
       >
         <h2>{{ t('audit.request') }}</h2>
         <FormItem
@@ -832,6 +864,17 @@ async function run() {
         </p>
       </div>
     </div>
+    <Modal
+      v-if="cancelPath"
+      :title="t('task.confirmCancel')"
+      :submit="t('task.sendCancelRequest')"
+      :busy="false"
+      @close="cancelPath = ''"
+      @submit="confirmCancel"
+    >
+      <p>{{ t('task.cancelRequestEffect') }}</p>
+      <code>{{ cancelPath }}</code>
+    </Modal>
   </Card>
 </template>
 

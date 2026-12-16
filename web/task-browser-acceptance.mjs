@@ -177,6 +177,45 @@ try {
     await readFile(await downloaded.path()),
     Buffer.from('%PDF-1.7\nsonaops-file\x00\xff\n%%EOF\n', 'latin1'),
   )
+  await portal.getByRole('button', { name: 'cancel', exact: true }).click()
+  await portal.getByText('Parameters', { exact: true }).click()
+  const cancelID = portal.getByLabel('Path parameter id', { exact: true })
+  const cancelPath = artifact.routes.cancel.path.replace('{id}', task.task_id)
+  let cancellationRequests = 0
+  const countCancellation = (request) => {
+    if (request.method() === 'DELETE' && new URL(request.url()).pathname.startsWith('/api/'))
+      cancellationRequests++
+  }
+  portal.on('request', countCancellation)
+  await portal.getByRole('button', { name: 'Send request', exact: true }).click()
+  let confirmCancellation = portal.getByRole('dialog', { name: 'Cancel this task?', exact: true })
+  await confirmCancellation.getByText(cancelPath, { exact: true }).waitFor()
+  await cancelID.evaluate((input) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(
+      input,
+      'changed-task',
+    )
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    document.querySelector('[role="dialog"][aria-label="Cancel this task?"] form').requestSubmit()
+  })
+  await confirmCancellation.waitFor({ state: 'hidden' })
+  assert.equal(cancellationRequests, 0)
+  await cancelID.fill(task.task_id)
+  await portal.getByRole('button', { name: 'Send request', exact: true }).click()
+  confirmCancellation = portal.getByRole('dialog', { name: 'Cancel this task?', exact: true })
+  await confirmCancellation.getByRole('button', { name: 'Cancel', exact: true }).click()
+  assert.equal(cancellationRequests, 0)
+  await portal.getByRole('button', { name: 'Send request', exact: true }).click()
+  confirmCancellation = portal.getByRole('dialog', { name: 'Cancel this task?', exact: true })
+  const cancelled = portal.waitForResponse(
+    (r) => r.request().method() === 'DELETE' && new URL(r.url()).pathname === cancelPath,
+  )
+  await confirmCancellation
+    .getByRole('button', { name: 'Send cancellation request', exact: true })
+    .click()
+  await cancelled
+  assert.equal(cancellationRequests, 1)
+  portal.off('request', countCancellation)
   await portal.locator('.arco-select[aria-label="API"]').click()
   await portal
     .locator('.arco-select-option:visible')

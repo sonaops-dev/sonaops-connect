@@ -70,6 +70,7 @@ onBeforeUnmount(() => {
   clearInterval(polling)
 })
 const record = ref<{ id?: number; note: string }>()
+const candidateReview = ref<{ hasWork: () => boolean; isBusy: () => boolean }>()
 type RouteChange = {
   id: string
   name: string
@@ -92,6 +93,39 @@ const diff = ref<ReleaseDiff>()
 const reviewRevision = ref<string>()
 const apis = ref<APIRoute[]>([])
 const selected = ref<string[]>([])
+function reviewBusy() {
+  return saving.value || !!candidateReview.value?.isBusy()
+}
+function hasWork() {
+  return (
+    !!record.value &&
+    (!!record.value.note.trim() ||
+      !!selected.value.length ||
+      !!reviewRevision.value ||
+      !!candidateReview.value?.hasWork())
+  )
+}
+function canLeave() {
+  return !reviewBusy() && (!hasWork() || window.confirm(t('draftGuard.release')))
+}
+defineExpose({ canLeave })
+function closeRelease() {
+  if (canLeave()) record.value = undefined
+}
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (reviewBusy() || hasWork()) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
+function changeSelection() {
+  if (reviewBusy()) return
+  if (candidateReview.value?.hasWork() && !window.confirm(t('versions.discardReview'))) return
+  diff.value = undefined
+  reviewRevision.value = undefined
+}
 watch(selected, () => {
   if (!record.value?.id) diff.value = undefined
 })
@@ -104,12 +138,12 @@ function previewSelected() {
 function openRelease(id?: number) {
   diff.value = undefined
   reviewRevision.value = undefined
+  selected.value = []
   record.value = { id, note: '' }
   return run(async () => {
     if (id) diff.value = await admin.send('versions/' + id + '/plan', 'POST', {})
     else {
       apis.value = await admin.list<APIRoute>('apis')
-      selected.value = []
     }
   })
 }
@@ -265,10 +299,10 @@ function save() {
               : t('console.publishRelease')
             : undefined
         "
-        :busy="saving"
+        :busy="reviewBusy()"
         :error="actionError || diff?.validation_error"
         wide
-        @close="record = undefined"
+        @close="closeRelease"
         @submit="save"
       >
         <p class="muted">
@@ -280,12 +314,21 @@ function save() {
         </p>
         <template v-if="!record.id">
           <APISelection
+            v-if="!diff"
             v-model="selected"
             :apis="apis"
             :legend="t('workspace.publishSelected')"
             :empty="t('apIs.noApisConfigured')"
           />
+          <p v-if="diff">{{ t('versions.selectionLocked') }}</p>
           <Button
+            v-if="diff"
+            :disabled="reviewBusy()"
+            @click="changeSelection"
+            >{{ t('versions.changeSelection') }}</Button
+          >
+          <Button
+            v-if="!diff"
             :disabled="!selected.length"
             :loading="saving"
             @click="previewSelected"
@@ -357,6 +400,7 @@ function save() {
         </template>
         <CandidateReview
           v-if="diff"
+          ref="candidateReview"
           :key="diff.id"
           v-model="reviewRevision"
           :plan="diff"

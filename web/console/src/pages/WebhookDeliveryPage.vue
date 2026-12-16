@@ -65,6 +65,12 @@ const createOpen = ref(false)
 const newTarget = ref({ key: '', url: '' })
 const credential = ref<Credential>()
 const event = ref({ id: '', payload: '' })
+const sentEvent = ref(JSON.stringify(event.value))
+const targetDirty = computed(
+  () => createOpen.value && !!(newTarget.value.key || newTarget.value.url),
+)
+const eventDirty = computed(() => JSON.stringify(event.value) !== sentEvent.value)
+const hasDraft = computed(() => targetDirty.value || eventDirty.value)
 const receipt = ref<EventReceipt>()
 const viewing = ref<Delivery>()
 const attempts = ref<Attempt[]>([])
@@ -73,12 +79,14 @@ const { busy: working, error: actionError, run } = useAction()
 const secretCloseConfirm = ref(false)
 function canLeave() {
   return (
-    !working.value && (!credential.value || window.confirm(t('credentialsSafety.signingWarning')))
+    !working.value &&
+    (!credential.value || window.confirm(t('credentialsSafety.signingWarning'))) &&
+    (!hasDraft.value || window.confirm(t('draftGuard.webhookChanges')))
   )
 }
 defineExpose({ canLeave })
 function beforeUnload(event: BeforeUnloadEvent) {
-  if (working.value || credential.value) {
+  if (working.value || credential.value || hasDraft.value) {
     event.preventDefault()
     event.returnValue = ''
   }
@@ -91,6 +99,19 @@ function reload() {
 function closeSecret() {
   credential.value = undefined
   secretCloseConfirm.value = false
+}
+function closeTarget() {
+  if (working.value || (targetDirty.value && !window.confirm(t('draftGuard.webhookTarget')))) return
+  createOpen.value = false
+  newTarget.value = { key: '', url: '' }
+}
+function changeTarget(value: string, element: HTMLSelectElement) {
+  if (value === selectedKey.value) return
+  if (eventDirty.value && !window.confirm(t('draftGuard.webhookEvent'))) {
+    element.value = selectedKey.value
+    return
+  }
+  selectedKey.value = value
 }
 const statuses = {
   pending: 'webhookDelivery.pending',
@@ -118,6 +139,7 @@ watch(selectedKey, () => {
   viewing.value = undefined
   receipt.value = undefined
   event.value = { id: '', payload: '' }
+  sentEvent.value = JSON.stringify(event.value)
   void refreshDeliveries()
 })
 watch(targets, (rows) => {
@@ -125,6 +147,7 @@ watch(targets, (rows) => {
 })
 
 function createTarget() {
+  if (eventDirty.value && !window.confirm(t('draftGuard.webhookEvent'))) return
   return run(async () => {
     const issued = await admin.send<Credential>(area + '/targets', 'POST', newTarget.value)
     createOpen.value = false
@@ -177,18 +200,20 @@ function confirmAction() {
 function scheduleEvent() {
   const current = target.value
   if (!current) return
+  const draft = { ...event.value }
   return run(async () => {
     let payload: unknown
     try {
-      payload = JSON.parse(event.value.payload)
+      payload = JSON.parse(draft.payload)
     } catch {
       throw new Error(t('debugPanel.requestBodyMustContainValidJson'))
     }
     receipt.value = await admin.send<EventReceipt>(area + '/events', 'POST', {
-      id: event.value.id,
+      id: draft.id,
       targets: [current.key],
       payload,
     })
+    sentEvent.value = JSON.stringify(draft)
     await refreshDeliveries()
   })
 }
@@ -230,9 +255,15 @@ async function showAttempts(delivery: Delivery) {
         <label
           >{{ t('webhookDelivery.target') }}
           <select
-            v-model="selectedKey"
+            :value="selectedKey"
             :aria-label="t('webhookDelivery.target')"
             :disabled="working"
+            @change="
+              changeTarget(
+                ($event.target as HTMLSelectElement).value,
+                $event.target as HTMLSelectElement,
+              )
+            "
           >
             <option
               v-for="item in targets"
@@ -290,6 +321,7 @@ async function showAttempts(delivery: Delivery) {
           >{{ t('webhookDelivery.eventID') }}
           <input
             v-model="event.id"
+            :disabled="working"
             :aria-label="t('webhookDelivery.eventID')"
             required
             pattern="[A-Za-z0-9_\-]{1,128}"
@@ -299,6 +331,7 @@ async function showAttempts(delivery: Delivery) {
           >{{ t('webhookDelivery.payload') }}
           <Textarea
             v-model="event.payload"
+            :disabled="working"
             :max-length="65536"
             :textarea-attrs="{
               'aria-label': t('webhookDelivery.payload'),
@@ -410,13 +443,14 @@ async function showAttempts(delivery: Delivery) {
       :busy="working"
       :error="actionError"
       :submit="t('webhookDelivery.addTarget')"
-      @close="createOpen = false"
+      @close="closeTarget"
       @submit="createTarget"
     >
       <label
         >{{ t('webhookDelivery.targetKey') }}
         <input
           v-model.trim="newTarget.key"
+          :disabled="working"
           :aria-label="t('webhookDelivery.targetKey')"
           required
           pattern="[a-z][a-z0-9._\-]{0,64}"
@@ -426,6 +460,7 @@ async function showAttempts(delivery: Delivery) {
         >{{ t('webhookDelivery.url') }}
         <Input
           v-model.trim="newTarget.url"
+          :disabled="working"
           placeholder="https://example.com/webhooks"
           :input-attrs="{ 'aria-label': t('webhookDelivery.url'), required: true, type: 'url' }"
         />
