@@ -226,6 +226,15 @@ export default {
   'raw.required': 'Choose a file or enter a body.',
   'raw.upstreamFixture': 'Raw upstream response sample',
   'account.accountSecurity': 'Account security',
+  'settings.discardBeforeAccountChange':
+    'You have unsaved platform settings. Discard them and continue? Cancel to return and save your settings first.',
+  'accountRecovery.email':
+    'The email change may have succeeded. Sign in with the new email to check; if it was not changed, use the previous email.',
+  'accountRecovery.password':
+    'The password change may have succeeded. Sign in with the new password to check; if it was not changed, use the previous password.',
+  'accountRecovery.sessions':
+    'Sign-out may have succeeded. Sign in again if your session has ended.',
+  'accountRecovery.login': 'Go to sign in',
 
   'accountSecurity.changePassword': 'Change password',
   'accountSecurity.changingYourPasswordSignsYouOutOnEvery':
@@ -463,6 +472,8 @@ export default {
   'copyValue.named': 'Copy {name}',
   'copyValue.copied': 'Copied.',
   'copyValue.failed': 'Copy unavailable. Focus the field below and use your copy shortcut.',
+  'copyValue.failedMasked':
+    'Copy unavailable. Show the signing secret, then focus the field below and use your copy shortcut.',
   'copyValue.manual': '{name} for manual copying',
   'copyValue.showSecret': 'Show signing secret',
   'copyValue.hideSecret': 'Hide signing secret',
@@ -1463,6 +1474,11 @@ export default {
     'The request may have created a credential, but its secret cannot be shown again. Check the credential list and revoke any credential you cannot account for before generating another.',
   'credentialRecovery.revokeUnknown':
     'The revocation result is unknown. Check the credential list before trying again.',
+  'temporaryRecovery.title': 'Check the account before continuing',
+  'temporaryRecovery.creation':
+    'The account may have been created, but its temporary password cannot be shown again. Check the account list before trying to create it again. If the account exists, reset its password to obtain a new temporary password.',
+  'temporaryRecovery.reset':
+    'The password may have been reset, ending existing sessions. The temporary password cannot be shown again. Check the account, then reset the password again to obtain a new temporary password.',
   'credentialsSafety.signingWarning':
     'This signing secret is shown only once. Save it securely before leaving.',
   'temporarySafety.title': 'Leave the temporary password?',

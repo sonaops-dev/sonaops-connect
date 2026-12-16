@@ -35,6 +35,7 @@ watch(
   { immediate: true, flush: 'sync' },
 )
 const { busy: saving, error: actionError, run } = useAction()
+const accountSecurity = ref<{ canLeave: () => boolean }>()
 const dirty = computed(() => {
   if (!setting.value || !data.value) return false
   return (Object.keys(data.value) as (keyof SettingsData)[]).some(
@@ -42,7 +43,18 @@ const dirty = computed(() => {
   )
 })
 function canLeave() {
-  return !saving.value && (!dirty.value || window.confirm(t('settings.discardUnsavedChanges')))
+  return (
+    !saving.value &&
+    (accountSecurity.value?.canLeave() ?? true) &&
+    (!dirty.value || window.confirm(t('settings.discardUnsavedChanges')))
+  )
+}
+function beforeAccountSubmit() {
+  if (saving.value) return false
+  if (!dirty.value) return true
+  if (!window.confirm(t('settings.discardBeforeAccountChange'))) return false
+  setting.value = data.value ? { ...data.value } : null
+  return true
 }
 defineExpose({ canLeave })
 function beforeUnload(event: BeforeUnloadEvent) {
@@ -374,7 +386,10 @@ function reload() {
           class="account-panel"
         >
           <AccountSecurity
+            ref="accountSecurity"
             :email="accountEmail"
+            :disabled="saving"
+            :before-submit="beforeAccountSubmit"
             can-edit-email
           />
         </Card>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
-import { Button, Card, Input, Tag } from '@arco-design/web-vue'
+import { Button, Card, Input, Message, Tag } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -9,7 +9,7 @@ import APISelection from '../../../shared/src/APISelection.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
-import type { APIRoute } from '../../../shared/src/api'
+import { APIError, type APIRoute } from '../../../shared/src/api'
 import type { PageHeading } from '../../../shared/src/pageData'
 import DeveloperForm from '../DeveloperForm.vue'
 import DeveloperDetails from '../DeveloperDetails.vue'
@@ -36,6 +36,7 @@ const filtered = computed(() =>
 const selection = ref('')
 const draft = ref<CreateDeveloper>()
 const login = ref<TemporaryLogin>()
+const unknownCreation = ref('')
 const draftInitial = ref('')
 const draftDirty = computed(
   () => !!draft.value && JSON.stringify(draft.value) !== draftInitial.value,
@@ -79,11 +80,21 @@ function closeDeveloper() {
 function create() {
   if (!draft.value) return
   if (!developerForm.value?.validate() || !signInEmail.value?.validate()) return
+  const email = draft.value.email
   return run(async () => {
-    login.value = await admin.send('developers', 'POST', draft.value)
+    try {
+      login.value = await admin.send('developers', 'POST', draft.value)
+    } catch (err) {
+      if (err instanceof APIError && err.status < 500) throw err
+      unknownCreation.value = email
+      draft.value = undefined
+      await refresh()
+      return
+    }
     draft.value = undefined
     await refresh()
-  }, t('developers.developerCreated'))
+    Message.success(t('developers.developerCreated'))
+  })
 }
 </script>
 
@@ -201,6 +212,17 @@ function create() {
     </Card>
     <template #dialogs>
       <Modal
+        v-if="unknownCreation"
+        :title="t('temporaryRecovery.title')"
+        :busy="false"
+        @close="unknownCreation = ''"
+      >
+        <p>
+          <strong>{{ unknownCreation }}</strong>
+        </p>
+        <p>{{ t('temporaryRecovery.creation') }}</p>
+      </Modal>
+      <Modal
         v-if="draft"
         :title="t('developers.createDeveloper')"
         :submit="t('developers.createAndGeneratePassword')"
@@ -214,16 +236,19 @@ function create() {
         <DeveloperForm
           ref="developerForm"
           :profile="draft"
+          :disabled="saving"
         >
           <DeveloperSignInEmail
             ref="signInEmail"
             v-model.trim="draft.email"
+            :disabled="saving"
             class="full"
             :hint="t('developers.theDeveloperUsesThisEmailToSignIn')"
           />
         </DeveloperForm>
         <APISelection
           v-model="draft.api_ids"
+          :disabled="saving"
           :apis="data.apis"
           :legend="t('developerDetails.directApiGrants')"
           :empty="t('developers.noApisAreAvailableToGrantYouCan')"

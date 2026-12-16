@@ -4,7 +4,12 @@ import { computed, ref } from 'vue'
 import { Checkbox, CheckboxGroup, Input, Select, Button } from '@arco-design/web-vue'
 import type { APIIdentity } from './api'
 
-const props = defineProps<{ apis: APIIdentity[]; legend: string; empty: string }>()
+const props = defineProps<{
+  apis: APIIdentity[]
+  legend: string
+  empty: string
+  disabled?: boolean
+}>()
 const selection = defineModel<string[]>({ required: true })
 const filter = ref('')
 const group = ref('')
@@ -55,6 +60,7 @@ const options = computed(() => {
       >{{ t('apiSelection.filterApis')
       }}<Input
         v-model="filter"
+        :disabled="disabled"
         :placeholder="t('apiSelection.searchByApiNameOrPath')"
         allow-clear
     /></label>
@@ -62,6 +68,7 @@ const options = computed(() => {
       <Select
         v-if="groups.length"
         v-model="group"
+        :disabled="disabled"
         allow-clear
         :placeholder="t('selection.group')"
         :options="groups"
@@ -70,6 +77,7 @@ const options = computed(() => {
       <Select
         v-if="upstreams.length"
         v-model="upstream"
+        :disabled="disabled"
         allow-clear
         :placeholder="t('selection.upstream')"
         :options="upstreams"
@@ -79,11 +87,13 @@ const options = computed(() => {
     <div class="action-row">
       <Button
         size="small"
+        :disabled="disabled"
         @click="selectVisible(true)"
         >{{ t('selection.addVisible') }}</Button
       >
       <Button
         size="small"
+        :disabled="disabled"
         @click="selectVisible(false)"
         >{{ t('selection.removeVisible') }}</Button
       >
@@ -92,6 +102,7 @@ const options = computed(() => {
     <CheckboxGroup
       v-if="options.length"
       v-model="selection"
+      :disabled="disabled"
       class="api-options"
     >
       <Checkbox

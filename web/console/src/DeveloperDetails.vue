@@ -7,7 +7,7 @@ import DataTable from '../../shared/src/DataTable.vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import Modal from '../../shared/src/Modal.vue'
 import PageView from '../../shared/src/PageView.vue'
-import { timestamp } from '../../shared/src/api'
+import { APIError, timestamp } from '../../shared/src/api'
 import type { APIRoute } from '../../shared/src/api'
 import { useAction, usePageData } from '../../shared/src/pageData'
 import DeveloperForm from './DeveloperForm.vue'
@@ -55,6 +55,7 @@ watch(
   { deep: true },
 )
 const login = ref<TemporaryLogin>()
+const unknownReset = ref('')
 const temporaryLoginDialog = useTemplateRef('temporaryLoginDialog')
 const profileDirty = computed(
   () => !!profile.value && JSON.stringify(profile.value) !== profileInitial.value,
@@ -220,11 +221,17 @@ function saveAccount() {
         : { action: operation.action }
   return run(
     async () => {
-      const credentials = await admin.send<TemporaryLogin | undefined>(
-        path + '/account',
-        'POST',
-        data,
-      )
+      let credentials: TemporaryLogin | undefined
+      try {
+        credentials = await admin.send<TemporaryLogin | undefined>(path + '/account', 'POST', data)
+      } catch (err) {
+        if (operation.action !== 'reset_password' || (err instanceof APIError && err.status < 500))
+          throw err
+        unknownReset.value = operation.email
+        account.value = undefined
+        await refresh()
+        return
+      }
       account.value = undefined
       login.value = credentials
       await refresh()
@@ -413,6 +420,17 @@ function saveAccount() {
     </template>
 
     <template #dialogs>
+      <Modal
+        v-if="unknownReset"
+        :title="t('temporaryRecovery.title')"
+        :busy="false"
+        @close="unknownReset = ''"
+      >
+        <p>
+          <strong>{{ unknownReset }}</strong>
+        </p>
+        <p>{{ t('temporaryRecovery.reset') }}</p>
+      </Modal>
       <Modal
         v-if="profile"
         :title="t('developerDetails.editDeveloper')"

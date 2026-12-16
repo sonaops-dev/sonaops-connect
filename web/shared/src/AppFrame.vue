@@ -5,8 +5,6 @@ import {
   Breadcrumb,
   BreadcrumbItem,
   Button,
-  Dropdown,
-  Doption,
   Menu,
   MenuItem,
   MenuItemGroup,
@@ -42,6 +40,32 @@ const desktopButton = ref<InstanceType<typeof Button>>()
 const closeButton = ref<InstanceType<typeof Button>>()
 const sidebar = ref<HTMLElement>()
 const mainContent = ref<HTMLElement>()
+const accountOpen = ref(false)
+const accountContainer = ref<HTMLElement>()
+const accountButton = ref<InstanceType<typeof Button>>()
+const signOutButton = ref<HTMLButtonElement>()
+function closeAccount(restoreFocus = false) {
+  accountOpen.value = false
+  if (restoreFocus) accountButton.value?.$el?.focus()
+}
+function openAccountAndFocus() {
+  accountOpen.value = true
+  void nextTick(() => signOutButton.value?.focus())
+}
+function onAccountFocusout(event: FocusEvent) {
+  if (
+    !(event.relatedTarget instanceof Node) ||
+    !accountContainer.value?.contains(event.relatedTarget)
+  )
+    closeAccount()
+}
+function onPointerDown(event: PointerEvent) {
+  if (accountOpen.value && !accountContainer.value?.contains(event.target as Node)) closeAccount()
+}
+function signOut() {
+  closeAccount(true)
+  emit('logout')
+}
 watch(
   () => props.page,
   () => nextTick(() => mainContent.value?.focus()),
@@ -55,6 +79,11 @@ function closeNavigation() {
   nextTick(() => openButton.value?.$el?.focus())
 }
 function onKeydown(event: KeyboardEvent) {
+  if (accountOpen.value && event.key === 'Escape') {
+    event.preventDefault()
+    closeAccount(true)
+    return
+  }
   if (!open.value) return
   if (event.key === 'Escape') {
     event.preventDefault()
@@ -93,10 +122,12 @@ function onResize() {
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onResize)
+  document.addEventListener('pointerdown', onPointerDown)
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', onResize)
+  document.removeEventListener('pointerdown', onPointerDown)
 })
 const dark = ref(localStorage.getItem('sonaops-theme') === 'dark')
 watch(
@@ -227,25 +258,38 @@ function navigate(name: string | number | Record<string, any> | undefined) {
             @click="dark = !dark"
             ><IconSun v-if="dark" /><IconMoon v-else
           /></Button>
-          <Dropdown
-            trigger="click"
-            @select="
-              (value) => {
-                if (value === 'logout') emit('logout')
-              }
-            "
+          <div
+            ref="accountContainer"
+            class="account-menu"
+            @focusout="onAccountFocusout"
           >
             <Button
+              ref="accountButton"
               type="text"
               class="account-button"
               :aria-label="t('common.accountMenu', { email: session.email })"
+              :aria-expanded="accountOpen"
+              aria-controls="account-menu-actions"
+              @click="accountOpen = !accountOpen"
+              @keydown.down.prevent="openAccountAndFocus"
               ><Avatar :size="28">{{ session.email[0]?.toUpperCase() }}</Avatar
               ><span>{{ session.email }}</span></Button
             >
-            <template #content
-              ><Doption value="logout">{{ t('appFrame.signOut') }}</Doption></template
+            <div
+              v-if="accountOpen"
+              id="account-menu-actions"
+              class="account-popup"
             >
-          </Dropdown>
+              <button
+                ref="signOutButton"
+                type="button"
+                @click="signOut"
+                @keydown.up.prevent="accountButton?.$el?.focus()"
+              >
+                {{ t('appFrame.signOut') }}
+              </button>
+            </div>
+          </div>
         </div>
       </header>
       <main
@@ -259,3 +303,35 @@ function navigate(name: string | number | Record<string, any> | undefined) {
     </div>
   </div>
 </template>
+
+<style scoped>
+.account-menu {
+  position: relative;
+}
+.account-popup {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 10;
+  min-width: 144px;
+  padding: 4px;
+  background: var(--color-bg-popup);
+  border: 1px solid var(--color-border-2);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 15%);
+}
+.account-popup button {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  text-align: start;
+  color: var(--color-text-1);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.account-popup button:hover {
+  background: var(--color-fill-2);
+}
+</style>

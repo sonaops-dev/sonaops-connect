@@ -43,11 +43,39 @@ try {
   await page.keyboard.press('Enter')
   assert.equal(await secret.getAttribute('type'), 'password')
   await page.evaluate(() => {
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    window.testCopyWrites = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (value) => window.testCopyWrites.push(value) },
+    })
   })
   const copy = credential.getByRole('button', { name: 'Copy Webhook signing secret', exact: true })
   await copy.focus()
   await page.keyboard.press('Enter')
+  await credential.getByRole('status').getByText('Copied.').waitFor()
+  assert.equal(await page.evaluate(() => window.testCopyWrites.length), 1)
+  assert.equal(
+    await page.evaluate((value) => window.testCopyWrites[0] === value, await secret.inputValue()),
+    true,
+  )
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    window.testManualCopies = []
+    document.addEventListener('copy', (event) => {
+      const input = document.activeElement
+      if (!(input instanceof HTMLInputElement)) return
+      window.testManualCopies.push(input.value.slice(input.selectionStart, input.selectionEnd))
+      event.preventDefault()
+    })
+  })
+  await copy.focus()
+  await page.keyboard.press('Enter')
+  await credential
+    .getByRole('status')
+    .getByText(
+      'Copy unavailable. Show the signing secret, then focus the field below and use your copy shortcut.',
+    )
+    .waitFor()
   const manual = credential.getByLabel('Webhook signing secret for manual copying')
   await manual.waitFor()
   assert.equal(await manual.getAttribute('type'), 'password')
@@ -57,6 +85,22 @@ try {
     await manual.evaluate(
       (input) => input.selectionStart === 0 && input.selectionEnd === input.value.length,
     ),
+    true,
+  )
+  await page.keyboard.press('ControlOrMeta+C')
+  assert.equal(await page.evaluate(() => window.testManualCopies.length), 0)
+  await reveal.focus()
+  await page.keyboard.press('Enter')
+  assert.equal(await manual.getAttribute('type'), 'text')
+  await credential
+    .getByRole('status')
+    .getByText('Copy unavailable. Focus the field below and use your copy shortcut.')
+    .waitFor()
+  await manual.focus()
+  await page.keyboard.press('ControlOrMeta+C')
+  assert.equal(await page.evaluate(() => window.testManualCopies.length), 1)
+  assert.equal(
+    await page.evaluate((value) => window.testManualCopies[0] === value, await secret.inputValue()),
     true,
   )
   await credential.getByRole('button', { name: 'Close', exact: true }).click()

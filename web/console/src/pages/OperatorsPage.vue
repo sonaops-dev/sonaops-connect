@@ -4,7 +4,7 @@ import { Button, Checkbox, CheckboxGroup, Input, Select, Tag } from '@arco-desig
 import PageView from '../../../shared/src/PageView.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import Modal from '../../../shared/src/Modal.vue'
-import type { APIRoute } from '../../../shared/src/api'
+import { APIError, type APIRoute } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
 import { admin, type TemporaryLogin } from '../consoleAPI'
@@ -78,6 +78,7 @@ const { busy: saving, error: actionError, run } = useAction()
 const editor = ref<{ id?: string; email: string; scopes: string[] }>()
 const permissions = ref<{ account: Operator; items: Permission[] }>()
 const issued = ref<TemporaryLogin>()
+const unknownOutcome = ref<{ kind: 'create' | 'reset'; email: string }>()
 const pendingAction = ref<{
   account: Operator
   action: 'set_enabled' | 'reset_password' | 'revoke_sessions'
@@ -140,11 +141,21 @@ function save() {
         action: 'set_scopes',
         scopes: entry.scopes,
       })
-    else
-      issued.value = await admin.send('operator-accounts', 'POST', {
-        email: entry.email,
-        scopes: entry.scopes,
-      })
+    else {
+      const email = entry.email
+      try {
+        issued.value = await admin.send('operator-accounts', 'POST', {
+          email: entry.email,
+          scopes: entry.scopes,
+        })
+      } catch (err) {
+        if (err instanceof APIError && err.status < 500) throw err
+        unknownOutcome.value = { kind: 'create', email }
+        editor.value = undefined
+        await refresh()
+        return
+      }
+    }
     editor.value = undefined
     await refresh()
   })
@@ -161,11 +172,20 @@ function accountAction() {
   if (!pending) return
   const { account, action } = pending
   return run(async () => {
-    const value = await admin.send<TemporaryLogin | undefined>(
-      'operator-accounts/' + account.id + '/account',
-      'POST',
-      { action, ...(action === 'set_enabled' ? { enabled: !account.enabled } : {}) },
-    )
+    let value: TemporaryLogin | undefined
+    try {
+      value = await admin.send<TemporaryLogin | undefined>(
+        'operator-accounts/' + account.id + '/account',
+        'POST',
+        { action, ...(action === 'set_enabled' ? { enabled: !account.enabled } : {}) },
+      )
+    } catch (err) {
+      if (action !== 'reset_password' || (err instanceof APIError && err.status < 500)) throw err
+      unknownOutcome.value = { kind: 'reset', email: account.email }
+      pendingAction.value = undefined
+      await refresh()
+      return
+    }
     if (value) issued.value = value
     pendingAction.value = undefined
     await refresh()
@@ -266,6 +286,25 @@ function resources(kind: string) {
     </p>
     <template #dialogs>
       <Modal
+        v-if="unknownOutcome"
+        :title="t('temporaryRecovery.title')"
+        :busy="false"
+        @close="unknownOutcome = undefined"
+      >
+        <p>
+          <strong>{{ unknownOutcome.email }}</strong>
+        </p>
+        <p>
+          {{
+            t(
+              unknownOutcome.kind === 'create'
+                ? 'temporaryRecovery.creation'
+                : 'temporaryRecovery.reset',
+            )
+          }}
+        </p>
+      </Modal>
+      <Modal
         v-if="pendingAction"
         :title="actionTitle"
         :submit="actionTitle"
@@ -295,11 +334,14 @@ function resources(kind: string) {
           >{{ t('common.signInEmail')
           }}<Input
             v-model="editor.email"
+            :disabled="saving"
             :readonly="!!editor.id"
             :input-attrs="{ type: 'email', 'aria-label': t('common.signInEmail') }"
         /></label>
         <p>{{ t('operators.scopeHelp') }}</p>
-        <CheckboxGroup v-model="editor.scopes"
+        <CheckboxGroup
+          v-model="editor.scopes"
+          :disabled="saving"
           ><Checkbox
             v-for="scope in data.scopes"
             :key="scope"

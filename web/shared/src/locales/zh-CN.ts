@@ -201,6 +201,13 @@ export default {
   'raw.required': '请选择文件或输入正文。',
   'raw.upstreamFixture': '上游原始响应样例',
   'account.accountSecurity': '账户安全',
+  'settings.discardBeforeAccountChange':
+    '平台设置尚未保存。是否放弃更改并继续？取消后可返回并先保存设置。',
+  'accountRecovery.email': '邮箱更改可能已完成。请使用新邮箱登录核对；如果未更改，请使用原邮箱。',
+  'accountRecovery.password':
+    '密码更改可能已完成。请使用新密码登录核对；如果未更改，请使用原密码。',
+  'accountRecovery.sessions': '退出操作可能已完成。如果当前会话已结束，请重新登录。',
+  'accountRecovery.login': '前往登录',
 
   'accountSecurity.changePassword': '更改密码',
   'accountSecurity.changingYourPasswordSignsYouOutOnEvery': '更改密码会退出所有设备上的登录。',
@@ -425,6 +432,7 @@ export default {
   'copyValue.named': '复制{name}',
   'copyValue.copied': '已复制。',
   'copyValue.failed': '无法复制，请聚焦下方输入框并使用复制快捷键。',
+  'copyValue.failedMasked': '无法复制，请先显示签名密钥，再聚焦下方输入框并使用复制快捷键。',
   'copyValue.manual': '用于手动复制的{name}',
   'copyValue.showSecret': '显示签名密钥',
   'copyValue.hideSecret': '隐藏签名密钥',
@@ -1367,6 +1375,11 @@ export default {
   'credentialRecovery.createUnknown':
     '请求可能已创建凭证，但其密钥无法再次显示。请检查凭证列表，撤销无法确认的凭证后再生成新凭证。',
   'credentialRecovery.revokeUnknown': '撤销结果不明确。请先检查凭证列表，再决定是否重试。',
+  'temporaryRecovery.title': '请先核对账号',
+  'temporaryRecovery.creation':
+    '账号可能已创建，但临时密码无法再次显示。请先检查账号列表，再决定是否重新创建；如果账号已存在，请重置密码以获取新的临时密码。',
+  'temporaryRecovery.reset':
+    '密码可能已重置，现有会话也可能已结束。临时密码无法再次显示，请核对账号后再次重置密码，以获取新的临时密码。',
   'credentialsSafety.signingWarning': '此签名密钥仅显示一次，离开前请安全保存。',
   'temporarySafety.title': '离开临时密码？',
   'temporarySafety.leaveWarning': '此临时密码仅显示一次。离开前请确认已保存。',

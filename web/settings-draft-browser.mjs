@@ -24,6 +24,11 @@ export async function checkSettingsDraft(browser, origin) {
     audit_retention_days: 30,
   }
   let saves = 0
+  let logouts = 0
+  await page.route('**/auth/logout', (route) => {
+    logouts++
+    return route.fulfill({ status: 503, json: { message: 'Unavailable' } })
+  })
   await page.route('**/manage/**', async (route) => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -56,6 +61,11 @@ export async function checkSettingsDraft(browser, origin) {
     await page.goto(origin + '/#settings')
     const name = page.getByLabel('Platform name', { exact: true })
     await name.fill('Unsaved')
+    page.once('dialog', (dialog) => dialog.dismiss())
+    await page.getByRole('button', { name: 'Account menu for admin@example.test' }).click()
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+    assert.equal(await name.inputValue(), 'Unsaved')
+    assert.equal(logouts, 0)
     assert.equal(
       await page.evaluate(() =>
         window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
@@ -71,6 +81,10 @@ export async function checkSettingsDraft(browser, origin) {
     assert.equal(await name.inputValue(), 'Unsaved')
     await page.getByRole('button', { name: 'Save settings', exact: true }).click()
     await saveStarted
+    assert.equal(
+      await page.getByRole('button', { name: 'Change password', exact: true }).isDisabled(),
+      true,
+    )
     await page.waitForFunction(
       () => document.querySelector('input[aria-label="Platform name"]')?.disabled,
     )

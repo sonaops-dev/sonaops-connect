@@ -70,6 +70,9 @@ export async function checkTemporaryLogin(browser, origin) {
         })
         .click()
       await started
+      assert.equal(await editor.getByLabel('Sign-in email', { exact: true }).isDisabled(), true)
+      if (kind === 'developer')
+        assert.equal(await editor.getByLabel('Name', { exact: true }).isDisabled(), true)
       await page.evaluate(() => {
         location.hash = '#apis'
       })

@@ -47,7 +47,15 @@ async function copy() {
       :class="{ 'copy-failed': state === 'failed' }"
       role="status"
     >
-      {{ t(state === 'copied' ? 'copyValue.copied' : 'copyValue.failed') }}
+      {{
+        t(
+          state === 'copied'
+            ? 'copyValue.copied'
+            : masked
+              ? 'copyValue.failedMasked'
+              : 'copyValue.failed',
+        )
+      }}
     </span>
     <label
       v-if="state === 'failed'"

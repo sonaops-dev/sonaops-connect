@@ -7,6 +7,7 @@ const props = defineProps<{
   modelValue?: string
   name: string
   readonly?: boolean
+  disabled?: boolean
   inputAttrs?: Record<string, unknown>
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
@@ -26,12 +27,14 @@ const inputID = computed(() => String(props.inputAttrs?.id || `secret-${generate
     <Input
       :model-value="modelValue"
       :readonly="readonly"
+      :disabled="disabled"
       :type="visible ? 'text' : 'password'"
       :input-attrs="{ ...inputAttrs, id: inputID }"
       @update:model-value="emit('update:modelValue', $event)"
     />
     <Button
       type="text"
+      :disabled="disabled"
       :aria-controls="inputID"
       :aria-label="t(visible ? 'secretInput.hideNamed' : 'secretInput.showNamed', { name })"
       @click="visible = !visible"

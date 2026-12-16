@@ -9,6 +9,10 @@ import { checkFormatChanges } from './format-change-browser.mjs'
 import { checkPortalCredentials } from './portal-credentials-browser.mjs'
 import { checkPortalApplicationScope } from './portal-application-scope-browser.mjs'
 import { checkTemporaryLogin } from './temporary-login-browser.mjs'
+import { checkTemporaryRecovery } from './temporary-recovery-browser.mjs'
+import { checkAccountRecovery } from './account-recovery-browser.mjs'
+import { checkAccountMenu } from './account-menu-browser.mjs'
+import { checkSettingsAccountDraft } from './settings-account-browser.mjs'
 import { checkAdminDrafts } from './admin-drafts-browser.mjs'
 import { checkBundleDrafts } from './bundle-drafts-browser.mjs'
 import { checkSharedUI } from './shared-ui-browser.mjs'
@@ -1862,6 +1866,10 @@ try {
   await checkPortalCredentials(browser, portalOrigin)
   await checkPortalApplicationScope(browser, portalOrigin)
   await checkTemporaryLogin(browser, consoleOrigin)
+  await checkTemporaryRecovery(browser, consoleOrigin)
+  await checkAccountRecovery(browser, consoleOrigin, portalOrigin)
+  await checkAccountMenu(browser, consoleOrigin, portalOrigin)
+  await checkSettingsAccountDraft(browser, consoleOrigin)
   await checkAdminDrafts(browser, consoleOrigin)
   await checkPortalDebugDrafts(browser, portalOrigin)
   await checkPortalDebugTaskContext(browser, portalOrigin)

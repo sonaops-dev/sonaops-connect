@@ -1,30 +1,59 @@
 <script setup lang="ts">
 import { t } from './locale'
-import { ref } from 'vue'
-import { Button, Input } from '@arco-design/web-vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { Alert, Button, Input } from '@arco-design/web-vue'
 import SecretInput from './SecretInput.vue'
 import Modal from './Modal.vue'
-import { request } from './api'
+import { APIError, request } from './api'
 import { useAction } from './pageData'
 
-const props = defineProps<{ email: string; canEditEmail?: boolean }>()
+const props = defineProps<{
+  email: string
+  canEditEmail?: boolean
+  disabled?: boolean
+  beforeSubmit?: () => boolean
+}>()
 const action = ref<'email' | 'password' | 'sessions'>()
 const email = ref('')
 const currentPassword = ref('')
 const newPassword = ref('')
 const minimum = 8
 const { busy, error, run } = useAction()
+const unknownOutcome = ref(false)
+let redirecting = false
+function canLeave() {
+  return !busy.value
+}
+defineExpose({ canLeave })
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (busy.value && !redirecting) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 function open(next: NonNullable<typeof action.value>) {
   email.value = props.email
   currentPassword.value = ''
   newPassword.value = ''
   error.value = ''
+  unknownOutcome.value = false
   action.value = next
 }
 
-function save() {
+function close() {
   if (busy.value) return
+  action.value = undefined
+  currentPassword.value = ''
+  newPassword.value = ''
+  error.value = ''
+  unknownOutcome.value = false
+}
+
+function save() {
+  if (busy.value || unknownOutcome.value) return
   if (action.value === 'password') {
     if ([...newPassword.value].length < minimum) {
       error.value = t('accountSecurity.passwordMinimum', { minimum })
@@ -35,19 +64,30 @@ function save() {
       return
     }
   }
+  if (props.beforeSubmit && !props.beforeSubmit()) return
   return run(async () => {
-    if (action.value === 'sessions') {
-      await request('/auth/logout-all', 'POST')
-      location.replace('/auth/login')
-      return
+    try {
+      if (action.value === 'sessions') await request('/auth/logout-all', 'POST')
+      else
+        await request('/auth/account', 'PATCH', {
+          current_password: currentPassword.value,
+          ...(action.value === 'email'
+            ? { email: email.value }
+            : { new_password: newPassword.value }),
+        })
+    } catch (err) {
+      if (!(err instanceof APIError) || err.status >= 500) unknownOutcome.value = true
+      throw err
     }
-    await request('/auth/account', 'PATCH', {
-      current_password: currentPassword.value,
-      ...(action.value === 'email' ? { email: email.value } : { new_password: newPassword.value }),
-    })
     currentPassword.value = ''
     newPassword.value = ''
-    location.replace('/auth/login?updated=1')
+    redirecting = true
+    try {
+      location.replace(action.value === 'sessions' ? '/auth/login' : '/auth/login?updated=1')
+    } catch (err) {
+      redirecting = false
+      throw err
+    }
   })
 }
 </script>
@@ -61,6 +101,7 @@ function save() {
       </div>
       <Button
         v-if="canEditEmail"
+        :disabled="disabled"
         @click="open('email')"
         >{{ t('developerDetails.changeEmail') }}</Button
       >
@@ -70,14 +111,22 @@ function save() {
         <h3>{{ t('accountSecurity.password') }}</h3>
         <p>{{ t('accountSecurity.changingYourPasswordSignsYouOutOnEvery') }}</p>
       </div>
-      <Button @click="open('password')">{{ t('accountSecurity.changePassword') }}</Button>
+      <Button
+        :disabled="disabled"
+        @click="open('password')"
+        >{{ t('accountSecurity.changePassword') }}</Button
+      >
     </section>
     <section class="security-row">
       <div>
         <h3>{{ t('accountSecurity.sessions') }}</h3>
         <p>{{ t('accountSecurity.endAllActiveSessionsForThisAccount') }}</p>
       </div>
-      <Button @click="open('sessions')">{{ t('accountSecurity.signOutOnAllDevices') }}</Button>
+      <Button
+        :disabled="disabled"
+        @click="open('sessions')"
+        >{{ t('accountSecurity.signOutOnAllDevices') }}</Button
+      >
     </section>
   </div>
   <Modal
@@ -88,11 +137,15 @@ function save() {
         : t('accountSecurity.changePassword')
     "
     :submit="
-      action === 'email' ? t('developerDetails.saveEmail') : t('accountSecurity.savePassword')
+      unknownOutcome
+        ? undefined
+        : action === 'email'
+          ? t('developerDetails.saveEmail')
+          : t('accountSecurity.savePassword')
     "
     :busy="busy"
     :error="error"
-    @close="action = undefined"
+    @close="close"
     @submit="save"
   >
     <p>{{ t('accountSecurity.youLlBeSignedOutOnAllDevices') }}</p>
@@ -105,6 +158,7 @@ function save() {
       >{{ t('accountSecurity.newSignInEmail') }}
       <Input
         v-model.trim="email"
+        :disabled="busy || unknownOutcome"
         placeholder="developer@example.com"
         :input-attrs="{
           type: 'email',
@@ -119,6 +173,7 @@ function save() {
       <span>{{ t('accountSecurity.currentPassword') }}</span>
       <SecretInput
         v-model="currentPassword"
+        :disabled="busy || unknownOutcome"
         :name="t('accountSecurity.currentPassword')"
         :input-attrs="{
           'aria-label': t('accountSecurity.currentPassword'),
@@ -131,6 +186,7 @@ function save() {
       <span>{{ t('accountSecurity.newPassword') }}</span>
       <SecretInput
         v-model="newPassword"
+        :disabled="busy || unknownOutcome"
         :name="t('accountSecurity.newPassword')"
         :input-attrs="{
           'aria-label': t('accountSecurity.newPassword'),
@@ -145,17 +201,33 @@ function save() {
         >{{ t('accountSecurity.passwordHint', { minimum }) }}</span
       >
     </div>
+    <Alert
+      v-if="unknownOutcome"
+      type="warning"
+      role="alert"
+    >
+      {{ t(action === 'email' ? 'accountRecovery.email' : 'accountRecovery.password') }}
+      <a href="/auth/login">{{ t('accountRecovery.login') }}</a>
+    </Alert>
   </Modal>
   <Modal
     v-else-if="action === 'sessions'"
     :title="t('accountSecurity.signOutOnAllDevices')"
-    :submit="t('accountSecurity.confirmSignOut')"
+    :submit="unknownOutcome ? undefined : t('accountSecurity.confirmSignOut')"
     :busy="busy"
     :error="error"
-    @close="action = undefined"
+    @close="close"
     @submit="save"
   >
     <p>{{ t('accountSecurity.thisEndsYourSessionsOnAllDevicesIncluding') }}</p>
+    <Alert
+      v-if="unknownOutcome"
+      type="warning"
+      role="alert"
+    >
+      {{ t('accountRecovery.sessions') }}
+      <a href="/auth/login">{{ t('accountRecovery.login') }}</a>
+    </Alert>
   </Modal>
 </template>
 
