@@ -136,6 +136,9 @@ CREATE TABLE management.upstream_revisions (
   UNIQUE (upstream_id, digest),
   UNIQUE (id, upstream_id)
 );
+ALTER TABLE management.upstreams ADD COLUMN published_revision_id uuid;
+ALTER TABLE management.upstreams ADD CONSTRAINT published_upstream_revision
+  FOREIGN KEY (published_revision_id, id) REFERENCES management.upstream_revisions(id, upstream_id);
 CREATE TABLE management.api_revisions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   api_id uuid NOT NULL REFERENCES management.apis,

@@ -928,6 +928,10 @@ if __name__ == "__main__":
     phase = os.getenv("SONAOPS_BUNDLE_TRANSFER")
     if phase:
         check_bundle_transfer(phase, Path(os.environ["SONAOPS_BUNDLE_FILE"]))
+    elif os.getenv("SONAOPS_SSE_ONLY") == "1":
+        admin, _, _ = setup()
+        api, upstream, _, _ = add_api(admin)
+        check_sse(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
     elif tls_proxy:
         check_tls_proxy()
     else:

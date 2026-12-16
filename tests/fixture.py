@@ -8,6 +8,7 @@ import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Event, Lock
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -16,6 +17,8 @@ def base64url(value):
 
 
 keys = Path("/run/fixture-keys")
+streams = {}
+stream_lock = Lock()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -54,8 +57,70 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(204 if self.path == "/health" else 404)
         self.end_headers()
 
+    def stream(self, mode):
+        try:
+            claims = self.claims()
+        except (AssertionError, KeyError, OSError, TypeError, ValueError):
+            self.send_json(403, {"private": "identity rejected"})
+            return
+        request_id = claims["request_id"]
+        acknowledge = Event()
+        with stream_lock:
+            streams[request_id] = {"active": True, "acknowledge": acknowledge, "mode": mode}
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        def event(name, content):
+            self.wfile.write(("event: " + name + "\ndata: " + json.dumps({"content": content, "private": "must-not-leak"}) + "\n\n").encode())
+            self.wfile.flush()
+        def heartbeat():
+            self.wfile.write(b": upstream-alive\n\n")
+            self.wfile.flush()
+        try:
+            if mode == "finite":
+                event("token", "first")
+                # The consumer must observe the first event before generation continues.
+                if not acknowledge.wait(25):
+                    return
+                until = time.monotonic() + 61
+                while time.monotonic() < until:
+                    heartbeat()
+                    time.sleep(0.5)
+                event("finish", "complete")
+            elif mode == "subscription":
+                until = time.monotonic() + 91
+                while time.monotonic() < until:
+                    heartbeat()
+                    time.sleep(0.5)
+                event("token", "after-silence")
+            elif mode == "unknown":
+                event("internal-unknown", "private-error")
+            elif mode == "partial":
+                self.wfile.write(b'event: token\ndata: {"content":"partial"}')
+                self.wfile.flush()
+            else:
+                event("token", "connected")
+                until = time.monotonic() + 120
+                while time.monotonic() < until:
+                    heartbeat()
+                    time.sleep(0.25)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            with stream_lock:
+                streams[request_id]["active"] = False
+
     def do_GET(self):
         path = urlsplit(self.path)
+        if path.path == "/sse-control/state":
+            with stream_lock:
+                state = {key: {"active": value["active"], "mode": value["mode"]} for key, value in streams.items()}
+            self.send_json(200, state)
+            return
+        if path.path.startswith("/sse/"):
+            self.stream(path.path.removeprefix("/sse/"))
+            return
         if path.path != "/mcp-read":
             self.send_json(404, {"private": "not exposed"})
             return
@@ -69,6 +134,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path)
+        if path.path.startswith("/sse-control/ack/"):
+            with stream_lock:
+                entry = streams.get(path.path.rsplit("/", 1)[1])
+                if entry:
+                    entry["acknowledge"].set()
+            self.send_json(200, {"acknowledged": entry is not None})
+            return
+        if path.path.startswith("/sse/"):
+            self.stream(path.path.removeprefix("/sse/"))
+            return
         match = re.fullmatch(r"/protocol/([A-Za-z0-9_-]+)", path.path)
         if match is None:
             self.send_json(404, {"private": "not exposed"})

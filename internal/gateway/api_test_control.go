@@ -363,7 +363,7 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	record := callRecord{requestID: invocation.RequestID}
 	w.Header().Set("X-Request-ID", record.requestID)
 	bounded := plan.StreamPolicy()
-	limit := time.Duration(min(bounded.MaxDurationMS, 60000)) * time.Millisecond
+	limit := time.Duration(min(bounded.MaxDurationMS, 120000)) * time.Millisecond
 	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
 	item.sendStream(w, r.WithContext(ctx), &record, mapped, token, nil)
