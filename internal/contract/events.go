@@ -62,6 +62,11 @@ func compileEvents(route Route) (*eventPlan, error) {
 	if route.StreamPolicy == nil {
 		return nil, errors.New("SSE requires an explicit stream policy")
 	}
+	for _, rule := range route.Outcome.Errors {
+		if rule.UpstreamStatus == 200 {
+			return nil, errors.New("SSE HTTP 200 errors must be represented as declared events")
+		}
+	}
 	p := *route.StreamPolicy
 	if (p.Kind != "finite" && p.Kind != "subscription") || p.Resume != "none" || p.IdleTimeoutMS < 100 || p.IdleTimeoutMS > 300000 ||
 		p.HeartbeatIntervalMS < 100 || p.HeartbeatIntervalMS >= p.IdleTimeoutMS || p.MaxDurationMS < 100 || p.MaxDurationMS > 3600000 ||

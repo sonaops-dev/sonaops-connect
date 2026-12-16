@@ -29,7 +29,11 @@ func Compile(route Route) (*Plan, error) {
 		return nil, err
 	}
 	if events != nil {
-		return &Plan{request: request, events: events}, nil
+		handshake, err := compileResponse(ResponseSpec{Mode: "single", Format: "json", Status: 200}, route.Outcome)
+		if err != nil {
+			return nil, err
+		}
+		return &Plan{request: request, events: events, response: handshake}, nil
 	}
 	response, err := compileResponse(route.PublicResponse, route.Outcome)
 	if err != nil {

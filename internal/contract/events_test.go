@@ -113,3 +113,21 @@ func TestGeneratedStreamErrorContract(t *testing.T) {
 		t.Fatal("error event collision accepted")
 	}
 }
+func TestStreamHandshakeErrorsUseDeclaredMappings(t *testing.T) {
+	r := streamFixture()
+	r.Outcome.Errors = []ErrorRule{{UpstreamStatus: 429, Status: 503, Code: "MODEL_BUSY", Message: "Try later"}}
+	p, err := Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := p.Respond(429, nil, false); result.Status != 503 || result.Code != "MODEL_BUSY" {
+		t.Fatalf("%+v", result)
+	}
+	if result := p.Respond(500, nil, false); result.Status != 502 {
+		t.Fatalf("%+v", result)
+	}
+	r.Outcome.Errors[0].UpstreamStatus = 200
+	if _, err := Compile(r); err == nil {
+		t.Fatal("whole successful stream error predicate accepted")
+	}
+}
