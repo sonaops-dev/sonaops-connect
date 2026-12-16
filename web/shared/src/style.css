@@ -32,7 +32,7 @@ textarea {
 }
 a {
   color: var(--accent-dark);
-  text-decoration: none;
+  text-decoration: underline;
 }
 button {
   cursor: pointer;
@@ -397,6 +397,9 @@ td small {
 }
 .empty-state strong {
   font-size: 15px;
+}
+.arco-empty .arco-empty-description {
+  color: var(--color-text-2);
 }
 .empty-state p {
   color: var(--muted);
@@ -829,6 +832,7 @@ legend {
 
 /* Application shell and shared surfaces. */
 body {
+  --color-text-3: var(--color-text-2);
   --primary-1: 231, 247, 245;
   --primary-2: 204, 236, 232;
   --primary-3: 158, 218, 211;
@@ -859,6 +863,7 @@ body {
   background: var(--app-background);
 }
 body[arco-theme='dark'] {
+  --color-text-3: var(--color-text-2);
   --error-text: #ffb3b0;
   --primary-1: 20, 51, 53;
   --primary-2: 27, 70, 71;
@@ -1013,6 +1018,7 @@ body[arco-theme='dark'] .arco-tag-arcoblue.arco-tag-checked {
 }
 .sidebar .arco-menu-item a {
   color: inherit;
+  text-decoration: none;
   display: inline-block;
   min-width: 0;
 }
@@ -1078,8 +1084,15 @@ body[arco-theme='dark'] .arco-tag-arcoblue.arco-tag-checked {
 .topbar-actions {
   margin-left: auto;
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
+}
+.topbar .arco-breadcrumb {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 .language-select {
   min-height: 34px;
@@ -1112,6 +1125,12 @@ body[arco-theme='dark'] .language-select {
 }
 .account-button {
   gap: 8px;
+}
+.account-button > span:last-child {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .mobile-toggle,
 .mobile-close {
@@ -1263,6 +1282,18 @@ fieldset,
     padding: 24px 20px 48px;
   }
 }
+@media (max-width: 1100px) {
+  .account-button > span:last-child,
+  .topbar .arco-breadcrumb-item:first-child,
+  .topbar .arco-breadcrumb-item-separator {
+    display: none;
+  }
+  .topbar .arco-breadcrumb-item:last-of-type {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
 @media (max-width: 700px) {
   .workspace,
   .workspace-collapsed {
@@ -1296,9 +1327,6 @@ fieldset,
   .topbar {
     padding: 0 12px;
   }
-  .account-button > span:last-child {
-    display: none;
-  }
   .topbar .arco-breadcrumb {
     min-width: 0;
     overflow: hidden;
@@ -1328,15 +1356,6 @@ fieldset,
   }
   .topbar .arco-breadcrumb {
     flex: 1 1 auto;
-  }
-  .topbar .arco-breadcrumb-item:first-child,
-  .topbar .arco-breadcrumb-item-separator {
-    display: none;
-  }
-  .topbar .arco-breadcrumb-item:last-of-type {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .topbar-actions .language-select {
     flex: none;

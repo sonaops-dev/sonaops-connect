@@ -110,7 +110,12 @@ export async function checkTemporaryRecovery(browser, origin) {
             exact: true,
           })
           .click()
-      await page.getByRole('button', { name: 'Reset password', exact: true }).click()
+      await page
+        .getByRole('button', {
+          name: kind === 'developer' ? 'Reset password' : `Reset password for ${email}`,
+          exact: true,
+        })
+        .click()
       const reset = page.getByRole('dialog', {
         name: kind === 'developer' ? 'Reset developer password' : 'Reset password',
         exact: true,

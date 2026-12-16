@@ -289,30 +289,51 @@ function resources(kind: string) {
           <Button
             type="text"
             :disabled="status !== 'ready' || saving"
+            :aria-label="
+              t('operators.actionFor', { action: t('operators.editScopes'), email: row.email })
+            "
             @click="edit(row)"
             >{{ t('operators.editScopes') }}</Button
           >
           <Button
             type="text"
             :disabled="status !== 'ready' || saving"
+            :aria-label="
+              t('operators.actionFor', { action: t('operators.permissions'), email: row.email })
+            "
             @click="editPermissions(row)"
             >{{ t('operators.permissions') }}</Button
           >
           <Button
             type="text"
             :disabled="saving || status !== 'ready'"
+            :aria-label="
+              t('operators.actionFor', {
+                action: t(row.enabled ? 'enableDialog.disable' : 'enableDialog.enable'),
+                email: row.email,
+              })
+            "
             @click="requestAccountAction(row, 'set_enabled')"
             >{{ row.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button
           >
           <Button
             type="text"
             :disabled="saving || status !== 'ready'"
+            :aria-label="
+              t('operators.actionFor', {
+                action: t('developerDetails.resetPassword'),
+                email: row.email,
+              })
+            "
             @click="requestAccountAction(row, 'reset_password')"
             >{{ t('developerDetails.resetPassword') }}</Button
           >
           <Button
             type="text"
             :disabled="saving || status !== 'ready'"
+            :aria-label="
+              t('operators.actionFor', { action: t('operators.revoke'), email: row.email })
+            "
             @click="requestAccountAction(row, 'revoke_sessions')"
             >{{ t('operators.revoke') }}</Button
           >

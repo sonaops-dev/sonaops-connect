@@ -67,7 +67,9 @@ export async function checkConsoleAccessRefresh(browser, origin) {
       })
       await page.goto(origin + (kind === 'operator' ? '/#operators' : '/#management-clients'))
       if (kind === 'operator') {
-        await page.getByRole('button', { name: 'Disable', exact: true }).click()
+        await page
+          .getByRole('button', { name: `Disable for ${operator.email}`, exact: true })
+          .click()
         const dialog = page.getByRole('dialog', { name: 'Disable', exact: true })
         mode = 'stale'
         await page

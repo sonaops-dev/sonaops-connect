@@ -16,6 +16,7 @@ import {
   IconMenuUnfold,
   IconMoon,
   IconSun,
+  IconUser,
 } from '@arco-design/web-vue/es/icon'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Component } from 'vue'
@@ -272,8 +273,12 @@ function navigate(name: string | number | Record<string, any> | undefined) {
               aria-controls="account-menu-actions"
               @click="accountOpen = !accountOpen"
               @keydown.down.prevent="openAccountAndFocus"
-              ><Avatar :size="28">{{ session.email[0]?.toUpperCase() }}</Avatar
-              ><span>{{ session.email }}</span></Button
+              ><Avatar
+                :size="28"
+                aria-hidden="true"
+                ><IconUser
+              /></Avatar>
+              <span>{{ session.email }}</span></Button
             >
             <div
               v-if="accountOpen"

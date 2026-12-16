@@ -61,13 +61,13 @@ try {
     ['Enable', 'set_enabled'],
   ]) {
     const count = actions.length
-    await row.getByRole('button', { name: label, exact: true }).click()
+    await row.getByRole('button', { name: `${label} for ${operator.email}`, exact: true }).click()
     const confirm = page.getByRole('dialog', { name: label, exact: true })
     await confirm.getByText(operator.email, { exact: true }).waitFor()
     await confirm.getByText('End all active sessions for this account.', { exact: true }).waitFor()
     await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
     assert.equal(actions.length, count)
-    await row.getByRole('button', { name: label, exact: true }).click()
+    await row.getByRole('button', { name: `${label} for ${operator.email}`, exact: true }).click()
     await confirm.getByRole('button', { name: label, exact: true }).click()
     await confirm.waitFor({ state: 'hidden' })
     assert.equal(actions.length, count + 1)

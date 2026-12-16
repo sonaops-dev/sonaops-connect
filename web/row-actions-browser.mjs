@@ -90,5 +90,42 @@ export async function checkRowActions(browser, consoleOrigin, portalOrigin) {
   } finally {
     await consolePage.context().close()
   }
+  const operatorPage = await browser.newPage({ locale: 'en-US' })
+  const operators = ['one@example.test', 'two@example.test'].map((email, index) => ({
+    id: `op-${index + 1}`,
+    email,
+    enabled: true,
+    scopes: [],
+    permissions: [],
+  }))
+  let actionPath = ''
+  try {
+    await operatorPage.route('**/manage/**', (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/manage/session')
+        return route.fulfill({ json: { role: 'admin', email: 'admin@example.test' } })
+      if (path === '/manage/admin/operator-accounts') return route.fulfill({ json: operators })
+      if (path.endsWith('/account') && route.request().method() === 'POST') {
+        actionPath = path
+        return route.fulfill({ status: 204 })
+      }
+      return route.fulfill({ json: [] })
+    })
+    await operatorPage.goto(consoleOrigin + '/#operators')
+    await operatorPage
+      .getByRole('button', { name: 'Disable for one@example.test', exact: true })
+      .waitFor()
+    await operatorPage
+      .getByRole('button', { name: 'Disable for two@example.test', exact: true })
+      .click()
+    const confirmation = operatorPage.getByRole('dialog', { name: 'Disable', exact: true })
+    await confirmation.getByText('two@example.test', { exact: true }).waitFor()
+    assert.equal(actionPath, '')
+    await confirmation.getByRole('button', { name: 'Disable', exact: true }).click()
+    await operatorPage.waitForFunction(() => !document.querySelector('[role=dialog]'))
+    assert.equal(actionPath, '/manage/admin/operator-accounts/op-2/account')
+  } finally {
+    await operatorPage.context().close()
+  }
   console.log('PASS row actions identify their target when names are duplicated')
 }

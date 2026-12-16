@@ -78,7 +78,7 @@ export async function checkConsoleDialogAccess(browser, origin) {
         kind === 'schemas'
           ? 'Inspect / edit'
           : kind === 'operators'
-            ? 'Edit operation scopes'
+            ? `Edit operation scopes for ${operator.email}`
             : kind === 'developers'
               ? 'Edit developer'
               : 'Edit'

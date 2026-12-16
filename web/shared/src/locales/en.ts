@@ -182,6 +182,12 @@ export default {
   'task.operation': 'Operation',
   'task.related': 'Authorized task operations',
   'apiVersion.title': 'Consumer version',
+  'apiVersion.discardTitle': 'Discard version details?',
+  'apiVersion.discardConfirm': 'Discard details',
+  'apiVersion.disableWarning':
+    'Turning off consumer versioning removes the version and its lifecycle details. Turning it back on will not restore them.',
+  'apiVersion.stateWarning':
+    'Changing this status removes lifecycle details that no longer apply. Switching back will not restore them.',
   'apiVersion.enable': 'Version this API for consumers',
   'apiVersion.family': 'Operation family key',
   'apiVersion.version': 'Consumer version label',
@@ -1465,6 +1471,7 @@ export default {
   'operators.create': 'Create operator',
   'operators.scopes': 'Operation scopes',
   'operators.editScopes': 'Edit operation scopes',
+  'operators.actionFor': '{action} for {email}',
   'operators.permissions': 'Resource permissions',
   'operators.revoke': 'Revoke sessions',
   'operators.scopeHelp': 'Choose allowed operations. Resources must be assigned separately.',

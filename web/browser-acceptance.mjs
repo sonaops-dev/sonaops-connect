@@ -33,6 +33,9 @@ import { checkReducedMotion } from './reduced-motion-browser.mjs'
 import { checkResponsiveContent } from './responsive-content-browser.mjs'
 import { checkWebhookToggle } from './webhook-toggle-browser.mjs'
 import { checkHiddenDrawerFocus, checkNestedSecretFocus } from './hidden-drawer-focus-browser.mjs'
+import { checkResponsiveHeader } from './header-responsive-browser.mjs'
+import { checkConsumerVersionGuard } from './consumer-version-guard-browser.mjs'
+import { checkContentContrast } from './content-contrast-browser.mjs'
 import { checkGroupsRefresh } from './groups-refresh-browser.mjs'
 import { checkConsoleRefreshGuards } from './console-refresh-guard-browser.mjs'
 import { checkPortalReadonlyRefresh } from './portal-readonly-refresh-browser.mjs'
@@ -909,7 +912,7 @@ try {
   await link(admin, 'APIs')
   await link(admin, 'Console operators')
   await (await row(admin, operatorEmail))
-    .getByRole('button', { name: 'Resource permissions', exact: true })
+    .getByRole('button', { name: `Resource permissions for ${operatorEmail}`, exact: true })
     .click()
   assert.equal(
     await admin.getByRole('dialog').getByLabel('Permission operation', { exact: true }).count(),
@@ -1937,6 +1940,9 @@ try {
   await checkWebhookToggle(browser, consoleOrigin)
   await checkHiddenDrawerFocus(browser, consoleOrigin)
   await checkNestedSecretFocus(browser, portalOrigin)
+  await checkResponsiveHeader(browser, consoleOrigin, portalOrigin)
+  await checkConsumerVersionGuard(browser, consoleOrigin)
+  await checkContentContrast(browser, consoleOrigin)
   await checkGroupsRefresh(browser, consoleOrigin)
   await checkConsoleRefreshGuards(browser, consoleOrigin)
   await checkPortalReadonlyRefresh(browser, portalOrigin)
