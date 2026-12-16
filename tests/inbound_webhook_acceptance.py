@@ -8,7 +8,7 @@ import os
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 
 def check_inbound_webhook(a):
@@ -46,6 +46,7 @@ def check_inbound_webhook(a):
             "path": path,
             "upstream_method": "POST",
             "upstream_path": "/inbound-webhooks",
+            "timeout_ms": 10000,
             "public_request": body,
             "upstream_request": body,
             "bindings": [a.binding("body.event", "public", ref="body.event")],
@@ -114,8 +115,10 @@ def check_inbound_webhook(a):
         except urllib.error.HTTPError as error:
             response = error
         with response:
-            assert response.status == expected, (response.status, expected, response.read())
-            return response.headers
+            raw_response = response.read()
+            if expected is not None:
+                assert response.status == expected, (response.status, expected, raw_response)
+            return response.status, json.loads(raw_response) if raw_response else None
 
     deliver("tampered", old, 401, signed=b'{"event":"ok"}')
     deliver("stale", old, 401, timestamp=time.time() - 90)
@@ -124,18 +127,43 @@ def check_inbound_webhook(a):
     deliver("original", old, 204)
     deliver("original", old, 204)
     deliver("original", old, 409, raw=b'{"event":"changed"}')
-    with ThreadPoolExecutor(1) as executor:
-        first = executor.submit(deliver, "single-admission", old, 204, b'{"event":"slow"}')
 
-        def leased():
-            active = a.sql(
-                "SELECT count(*) FROM gateway.webhook_receipts WHERE event_id='single-admission' AND nonce IS NOT NULL"
-            )
-            assert active.stdout.strip() == "1"
+    def release_upstream_fixture(host, expected):
+        a.compose(
+            "exec",
+            "-T",
+            "fixture",
+            "python",
+            "-c",
+            """import http.client
+import sys
 
-        a.eventually(leased)
-        deliver("single-admission", old, 503, raw=b'{"event":"slow"}')
-        first.result()
+connection = http.client.HTTPConnection(sys.argv[1], 8080, timeout=3)
+try:
+    connection.request('POST', '/inbound-webhook-control/release', body=b'')
+    with connection.getresponse() as response:
+        assert response.status == int(sys.argv[2]), response.status
+finally:
+    connection.close()
+""",
+            host,
+            str(expected),
+        )
+
+    release_upstream_fixture("fixture", 404)
+    with ThreadPoolExecutor(2) as executor:
+        attempts = [
+            executor.submit(deliver, "single-admission", old, None, b'{"event":"latch"}')
+            for _ in range(2)
+        ]
+        try:
+            completed, pending = wait(attempts, timeout=6, return_when=FIRST_COMPLETED)
+            assert len(completed) == 1 and len(pending) == 1
+            status, error = next(iter(completed)).result()
+            assert status == 503 and error["code"] == "WEBHOOK_EVENT_PENDING", (status, error)
+        finally:
+            release_upstream_fixture("127.0.0.1", 204)
+        assert next(iter(pending)).result() == (204, None)
     unknown = b'{"event":"unknown"}'
     deliver("unknown", old, 504, raw=unknown)
     deliver("unknown", old, 503, raw=unknown)

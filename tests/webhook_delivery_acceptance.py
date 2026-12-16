@@ -1,10 +1,65 @@
 """Exercise D04 management and queue behavior with an isolated restricted recipient."""
 
 import json
-import os
 import subprocess
 from pathlib import Path
 from uuid import UUID
+
+from management_acceptance import call_tool, token_request
+
+
+def check_delivery_mcp(a, admin, target_key, target_id):
+    client_path = "/manage/admin/management-clients"
+    scopes = ["webhooks:read", "webhooks:send", "webhooks:replay"]
+    client = admin.post(
+        a.console,
+        client_path,
+        {
+            "name": "Webhook scoped source",
+            "enabled": True,
+            "allow_mcp": True,
+            "allow_rest": True,
+            "scopes": scopes,
+            "requests_per_minute": 120,
+            "allowed_cidrs": [],
+        },
+        201,
+    )
+    credentials = admin.post(a.console, f"{client_path}/{client['id']}/credentials", {}, 201)
+    caller = a.Browser()
+    token = token_request(
+        caller,
+        a.management,
+        client["client_id"],
+        credentials["client_secret"],
+        resource=a.management + "/mcp",
+    )["access_token"]
+    spec = caller.json(a.management, "/v1/openapi.json")
+    assert spec["paths"]["/webhook-delivery/events"]["post"]["security"] == [
+        {"ManagementOAuth": ["webhooks:send"]}
+    ]
+    event = {"id": "mcp-source-event", "targets": [target_key], "payload": {"fixture": True}}
+    call_tool(caller, a.management, token, "enqueue_webhook_event", event, error="ACCESS_DENIED")
+    admin.json(
+        a.console,
+        "/manage/admin/resource-permissions",
+        method="PUT",
+        status=204,
+        payload={
+            "actor_type": "management_client",
+            "actor_key": client["id"],
+            "permissions": [
+                {"scope": scope, "resource_kind": "webhook_target", "resource_id": target_id}
+                for scope in scopes
+            ],
+        },
+    )
+    allowed = call_tool(caller, a.management, token, "list_webhook_targets")["items"]
+    assert [target["key"] for target in allowed] == [target_key]
+    result = call_tool(caller, a.management, token, "enqueue_webhook_event", event)
+    again = call_tool(caller, a.management, token, "enqueue_webhook_event", event)
+    assert again["id"] == result["id"] and again["replayed"]
+    print("PASS D04 MCP exact target authorization, durable enqueue and OpenAPI scope", flush=True)
 
 
 def check_webhook_delivery(a):
@@ -84,7 +139,10 @@ def check_webhook_delivery(a):
     assert 'sonaops_webhook_deliveries{state="failed"} 1' in metrics
     assert 'sonaops_webhook_attempts{state="failed"} 2' in metrics
     assert "fixture-only" not in metrics and issued["secret"] not in metrics
-    if os.getenv("SONAOPS_WEBHOOK_DELIVERY_BROWSER") == "1":
+    scoped_key = "restricted-mcp-fixture"
+    scoped = admin.post(a.console, prefix + "/targets", {"key": scoped_key, "url": url}, 201)
+    check_delivery_mcp(a, admin, scoped_key, scoped["target"]["id"])
+    if a.run_browser:
         credentials = Path(a.env).parent / "webhook-delivery-browser.json"
         try:
             credentials.write_text(json.dumps({"email": a.admin_email, "password": a.password}))

@@ -5,14 +5,15 @@ import hashlib
 import hmac
 import json
 import re
-import sqlite3
 import socket
+import sqlite3
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Lock
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
+
 from raw_fixture import raw_route
 from task_fixture import start_task_fixture, task_route
 from websocket_fixture import socket_route
@@ -25,6 +26,7 @@ def base64url(value):
 keys = Path("/run/fixture-keys")
 streams = {}
 stream_lock = Lock()
+inbound_webhook_release = Event()
 cursor_key = uuid4().bytes
 
 
@@ -98,8 +100,9 @@ class Handler(BaseHTTPRequestHandler):
             self.connection.shutdown(socket.SHUT_RDWR)
             self.connection.close()
             return
-        if created and mode == "slow":
-            time.sleep(1.4)
+        if created and mode == "latch" and not inbound_webhook_release.wait(timeout=8):
+            self.send_json(503, {})
+            return
         self.send_response(204)
         self.end_headers()
 
@@ -384,6 +387,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path)
+        if path.path == "/inbound-webhook-control/release":
+            if self.client_address[0] != "127.0.0.1":
+                self.send_json(404, {})
+                return
+            inbound_webhook_release.set()
+            self.send_response(204)
+            self.end_headers()
+            return
         if path.path == "/inbound-webhooks":
             self.receive_webhook()
             return

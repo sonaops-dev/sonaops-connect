@@ -122,6 +122,20 @@ SONAOPS_MOCK_ONLY=1 ./tests/acceptance.sh
 
 TLS 和 Chromium 的联合 NDJSON 专项首次在浏览器解析临时域名时失败，记录保留在 `ndjson-tls.log`。随后使用同版源码分别执行 TLS 协议验收和 HTTP 浏览器验收。真实客户环境的证书与 DNS、生产峰值和长时持续负载留到目标环境验收。 [容量与退出记录](CAPACITY.md)
 
+## D02–D04 协议验收
+
+从实现提交 `6ae2bbe` 归档构建，使用一次性部署和受控接收目标。日志保存在 `.local/d02-d04-6ae2bbe/`。
+
+| 内容 | 验收结果 | 证据 |
+| --- | --- | --- |
+| D02 WebSocket | WS 与 WSS 通过无效握手拒绝、双向投影、独立授权和实时撤权 | `ws.log`、`wss.log` |
+| D03 Webhook 接收 | HTTP 与 TLS 验证了原始字节验签、并发去重、结果未知重试、跨进程接收记录、轮换和撤销 | `ingress-http-overlay.log`、`ingress-tls-overlay.log` |
+| D04 可靠投递 | 空库 PostgreSQL、隔离 TLS 接收端、REST、MCP 资源授权、Chromium、审计及私有指标通过 | `delivery-sql.log`、`delivery-browser.log`、`delivery-mcp-overlay.log` |
+| 项目检查 | Go race、vet、生成代码一致性、空库四项生命周期、21 项前端单测、类型检查和生产构建通过 | `go-sql.log`、`web.log` |
+| 完整 HTTP 与 TLS 回归 | 两套部署均通过，涵盖授权撤销、依赖恢复、SSE、容量和优雅退出 | `full-http.log`、`full-tls.log` |
+
+D03 首轮测试未采到并发处理窗口。复测保持生产源码，测试夹具改为仅限回环访问的显式暂停与释放。原始日志、夹具文件摘要和复测结果保留在同一目录。D04 的 MCP 复测替换了管理验收脚本，生产源码相同。
+
 任务专项覆盖 REST/MCP 权限、原子创建、完整关系、不可绕过的测试审核、持久化及文件结果。Chromium 验证模板预览和创建、门户幂等提交、带入任务 ID 的状态查询和 PDF 下载。受限资源创建的整体回滚与不扩权包含于四项强制 SQL 生命周期场景。
 
 重启场景先断开 SSE，再重启上游测试服务，查询同一任务并验证重复取消。该场景使用仅在收到取消请求时才结束的测试任务，避免容器重启耗时影响断言。
