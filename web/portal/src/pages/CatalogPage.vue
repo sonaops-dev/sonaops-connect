@@ -23,6 +23,7 @@ import type { PageHeading } from '../../../shared/src/pageData'
 import type { PublicAPI, Schema } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
 import { taskPeers } from '../taskOperations'
+import { timestamp } from '../../../shared/src/api'
 
 const props = defineProps<{ heading: PageHeading }>()
 const emit = defineEmits<{ debug: [id: string] }>()
@@ -33,6 +34,11 @@ const {
   refresh,
 } = usePageData(() => portal.list<PublicAPI>('catalog'), [])
 const search = ref('')
+const versionState = {
+  active: 'apiVersion.active',
+  deprecated: 'apiVersion.deprecated',
+  retired: 'apiVersion.retired',
+} as const
 const selectedID = ref('')
 const matching = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
@@ -56,6 +62,67 @@ const selectedApi = computed(
 const relatedTasks = computed(() =>
   taskPeers(apis.value, selectedApi.value).filter((peer) => peer.id !== selectedApi.value?.id),
 )
+const replacement = computed(() =>
+  apis.value.find(
+    (api) => api.id && api.id === selectedApi.value?.consumer_version?.replacement_api_id,
+  ),
+)
+function openCatalogOperation(id?: string) {
+  if (!id) return
+  search.value = ''
+  selectedID.value = id
+}
+const groupMigrations = computed(() =>
+  apis.value.filter(
+    (api) =>
+      api.group_id === selectedApi.value?.group_id &&
+      api.consumer_version?.state === 'deprecated' &&
+      api.id !== selectedApi.value.id,
+  ),
+)
+function shellWord(value: string) {
+  return "'" + value.replaceAll("'", "'\"'\"'") + "'"
+}
+const requestExample = computed(() => {
+  const api = selectedApi.value
+  if (!api) return ''
+  const request = api.public_request
+  const path = api.path.replace(/\{([^}]+)\}/g, (_, name) => encodeURIComponent(name.toUpperCase()))
+  const query = new URLSearchParams()
+  for (const [name, parameter] of Object.entries(request.query ?? {})) {
+    if (parameter.required) query.set(name, 'VALUE')
+  }
+  const records = api.public_response.mode === 'records'
+  const streaming = api.public_response.mode !== 'single'
+  const accept = records
+    ? 'application/x-ndjson'
+    : streaming
+      ? 'text/event-stream'
+      : api.public_response.raw?.media_types.join(', ') || 'application/json'
+  const lines = [
+    'curl' + (streaming ? ' --no-buffer' : '') + ' --request ' + shellWord(api.method),
+    '--url "$API_ORIGIN"' + shellWord(path + (query.size ? '?' + query : '')),
+    '--header "Authorization: Bearer $ACCESS_TOKEN"',
+    '--header ' + shellWord('Accept: ' + accept),
+  ]
+  if (api.call_policy?.idempotency) lines.push("--header 'Idempotency-Key: ORIGINAL_KEY'")
+  for (const [name, parameter] of Object.entries(request.headers ?? {})) {
+    if (parameter.required) lines.push('--header ' + shellWord(name + ': VALUE'))
+  }
+  if (api.task?.file_input === 'raw_sha256_atomic')
+    lines.push("--header 'Content-Digest: sha-256=:BASE64_SHA256:'")
+  if (request.raw) {
+    const type = request.raw.media_types[0]
+    const boundary = type === 'multipart/form-data' ? '; boundary=EXACT_BODY_BOUNDARY' : ''
+    lines.push(
+      '--header ' + shellWord('Content-Type: ' + type + boundary),
+      '--data-binary @body.bin',
+    )
+  } else if (request.body) {
+    lines.push("--header 'Content-Type: application/json'", '--data-binary @request.json')
+  }
+  return lines.join(' \\' + '\n  ')
+})
 watch(
   selectedApi,
   (api) => {
@@ -187,6 +254,10 @@ const errorColumns = computed(() => [
           <section v-if="selectedApi.task">
             <h3>{{ t('task.lifecycle') }}</h3>
             <p>{{ t('task.boundary') }}</p>
+            <p v-if="selectedApi.task.file_input === 'reference'">{{ t('task.fileReference') }}</p>
+            <p v-if="selectedApi.task.file_input === 'raw_sha256_atomic'">
+              {{ t('task.rawFileHelp') }}
+            </p>
             <p>{{ t('task.semantics') }}</p>
             <p
               v-if="
@@ -243,6 +314,45 @@ const errorColumns = computed(() => [
               >
             </div>
           </div>
+          <section v-if="selectedApi.consumer_version">
+            <h3>{{ t('apiVersion.title') }}</h3>
+            <p>
+              <code>{{ selectedApi.consumer_version.version }}</code>
+              · {{ t(versionState[selectedApi.consumer_version.state]) }}
+            </p>
+            <p v-if="selectedApi.consumer_version.sunset_at">
+              {{ t('apiVersion.sunsetAt') }} {{ timestamp(selectedApi.consumer_version.sunset_at) }}
+            </p>
+            <h4 v-if="selectedApi.consumer_version.migration_guide">{{ t('apiVersion.guide') }}</h4>
+            <p
+              v-if="selectedApi.consumer_version.migration_guide"
+              class="migration-guide"
+            >
+              {{ selectedApi.consumer_version.migration_guide }}
+            </p>
+            <Button
+              v-if="replacement"
+              type="text"
+              @click="openCatalogOperation(replacement.id)"
+              >{{ t('apiVersion.openReplacement') }}</Button
+            >
+          </section>
+          <section v-if="groupMigrations.length">
+            <h3>{{ t('apiVersion.groupMigration') }}</h3>
+            <ul>
+              <li
+                v-for="operation in groupMigrations"
+                :key="operation.id"
+              >
+                <Button
+                  type="text"
+                  @click="openCatalogOperation(operation.id)"
+                >
+                  {{ operation.name }} · {{ operation.consumer_version?.version }}
+                </Button>
+              </li>
+            </ul>
+          </section>
           <p class="endpoint">
             <Tag :color="selectedApi.method === 'GET' ? 'green' : 'arcoblue'">{{
               selectedApi.method
@@ -250,6 +360,11 @@ const errorColumns = computed(() => [
             ><code>{{ selectedApi.path }}</code>
           </p>
           <p v-if="selectedApi.description">{{ selectedApi.description }}</p>
+          <details v-if="requestExample">
+            <summary>{{ t('catalog.callExample') }}</summary>
+            <p>{{ t('catalog.callExampleHelp') }}</p>
+            <pre class="code-block">{{ requestExample }}</pre>
+          </details>
           <h3>{{ t('catalog.requestParameters') }}</h3>
           <Table
             v-if="parameters.length"
@@ -339,9 +454,30 @@ const errorColumns = computed(() => [
             </CollapseItem></Collapse
           >
           <h3>{{ t('catalog.responseHttp') }} {{ selectedApi.public_response.status }}</h3>
+          <template v-if="selectedApi.public_response.mode === 'records'">
+            <Tag>application/x-ndjson</Tag>
+            <p>{{ t('stream.ndjsonHelp') }}</p>
+            <p v-if="selectedApi.stream_policy?.completion === 'eof'">
+              {{ t('stream.eofCompletion') }}
+            </p>
+            <p v-if="selectedApi.stream_policy?.completion === 'record'">
+              {{ t('stream.recordCompletion') }}
+              <code
+                >{{ selectedApi.stream_policy.terminal_field }} =
+                {{ selectedApi.stream_policy.terminal_value }}</code
+              >
+            </p>
+          </template>
           <template v-if="selectedApi.public_response.mode === 'events'">
             <Tag>text/event-stream</Tag>
             <p>{{ t('catalog.streamHelp') }}</p>
+            <template v-if="selectedApi.stream_policy?.resume === 'upstream_cursor'">
+              <p>{{ t('stream.cursorHelp') }}</p>
+              <p>
+                {{ t('stream.cursorRetention') }}
+                {{ selectedApi.stream_policy.cursor_retention_seconds }}
+              </p>
+            </template>
             <p>
               {{ t('stream.kind') }}
               {{

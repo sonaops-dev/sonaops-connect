@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { opaqueBody, opaqueSample, boundedDownload, downloadName } from '../src/opaque.ts'
+import { opaqueBody, opaqueDraft, opaqueSample, boundedDownload, downloadName } from '../src/opaque.ts'
 
 test('opaque multipart samples keep the generated boundary and original file bytes', async () => {
   const file = new File([new Uint8Array([0, 255, 1, 2])], 'sample.bin')
@@ -56,4 +56,25 @@ test('download names use safe basenames and decode extended Unicode filenames', 
   assert.equal(downloadName('attachment; filename="../../report.pdf"'), 'report.pdf')
   assert.equal(downloadName("attachment; filename*=utf-8''%E6%8A%A5%E5%91%8A.pdf"), '报告.pdf')
   assert.equal(downloadName('attachment; filename=".."'), 'download')
+})
+
+test('exact file uploads preserve the supplied multipart bytes and boundary', async () => {
+  const spec = { media_types: ['multipart/form-data'], max_bytes: 1024 }
+  const body =
+    '--known-boundary\r\nContent-Disposition: form-data; name="file"\r\n\r\nhello\r\n--known-boundary--\r\n'
+  const draft = {
+    ...opaqueDraft(spec),
+    file: new File([body], 'multipart.body'),
+    boundary: 'known-boundary',
+  }
+  const raw = opaqueBody(draft, spec, true)
+  assert.equal(raw.body, draft.file)
+  assert.equal(raw.contentType, 'multipart/form-data; boundary="known-boundary"')
+  const sample = await opaqueSample(draft, spec, true)
+  assert.equal(sample.content_type, raw.contentType)
+  assert.equal(Buffer.from(sample.base64, 'base64').toString(), body)
+  assert.throws(
+    () => opaqueBody({ ...draft, boundary: 'bad"boundary' }, spec, true),
+    /raw.invalidBoundary/,
+  )
 })

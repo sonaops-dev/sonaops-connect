@@ -34,7 +34,7 @@ func TestSSEParserFramingAndBounds(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			out := make(chan sseUnit)
-			go readSSE(context.Background(), oneByte{strings.NewReader(tt.input)}, tt.limit, 4096, out)
+			go readSSE(context.Background(), oneByte{strings.NewReader(tt.input)}, tt.limit, 4096, out, false)
 			failed := false
 			events := 0
 			for u := range out {

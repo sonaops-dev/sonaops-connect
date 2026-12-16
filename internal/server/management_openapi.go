@@ -109,6 +109,8 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /task-templates/plan":   {"200", managementSchema[taskTemplateInput](), managementSchema[taskTemplatePlan]()},
 		"POST /task-templates":        {"201", managementSchema[taskTemplateApply](), managementSchema[[]api]()},
 		"POST /import":                {"200", managementSchema[importInput](), managementSchema[analyzeResponse]()},
+		"POST /import/plan":           {"200", managementSchema[apiImportPlanInput](), managementSchema[apiImportPlan]()},
+		"POST /import/apply":          {"201", managementSchema[apiImportApply](), managementSchema[[]api]()},
 		"POST /publish/plan": {"201", managementSchema[struct {
 			APIIDs []string `json:"api_ids"`
 		}](), managementSchema[apiChangePreview]()},
@@ -126,6 +128,7 @@ func managementShapes() map[string]openAPIOperation {
 		"GET /change-sets/{id}":          {"200", nil, plan},
 		"POST /change-sets/{id}/test":    {"200", managementSchema[candidateSample](), managementSchema[candidateTestResult]()},
 		"POST /change-sets/{id}/review":  {"201", managementSchema[candidateReviewInput](), managementSchema[candidateReview]()},
+		"POST /change-sets/{id}/mock":    {"201", managementSchema[mockIssueInput](), managementSchema[mockCredential]()},
 		"POST /change-sets/{id}/publish": {"200", managementSchema[bundlePublishInput](), release},
 		"GET /capabilities":              {"200", nil, managementSchema[managementCapabilities]()},
 	}

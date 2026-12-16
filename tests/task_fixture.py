@@ -1,5 +1,6 @@
 """Durable, owner-scoped asynchronous business fixture, independent of the gateway."""
 
+import base64
 import hashlib
 import json
 import socket
@@ -60,19 +61,34 @@ def representation(row):
 
 
 def task_route(handler, path):
-    if path.path != "/jobs" and not path.path.startswith("/jobs/"):
+    base = "/" + path.path.split("/", 2)[1]
+    if base not in {"/jobs", "/file-jobs"}:
         return False
     try:
         claims = handler.claims()
-        owner = claims["developer_id"] + "/" + claims["sub"]
+        owner = base + "/" + claims["developer_id"] + "/" + claims["sub"]
     except (KeyError, ValueError, OSError):
         handler.send_json(403, {"private": "untrusted identity"})
         return True
-    if path.path == "/jobs" and handler.command == "POST":
+    if path.path == base and handler.command == "POST":
         raw = read_body(handler)
-        payload = json.loads(raw)
         key = handler.headers.get("Idempotency-Key", "")
-        digest = hashlib.sha256(raw).hexdigest()
+        if base == "/file-jobs":
+            computed = base64.b64encode(hashlib.sha256(raw).digest()).decode()
+            declared = handler.headers.get("Content-Digest", "")
+            digest = handler.headers.get("X-Sonaops-Request-Digest", "")
+            length = handler.headers.get("Content-Length")
+            if (
+                (length is not None and int(length) != len(raw))
+                or declared != f"sha-256=:{computed}:"
+                or not digest.startswith("sha256:")
+            ):
+                handler.send_json(400, {"private": "invalid content digest"})
+                return True
+            payload = {"input": "verified-file"}
+        else:
+            payload = json.loads(raw)
+            digest = hashlib.sha256(raw).hexdigest()
         if not key:
             handler.send_json(400, {"private": "missing durable key"})
             return True
@@ -117,7 +133,7 @@ def task_route(handler, path):
             return True
         handler.send_json(202, {**representation(row), "private": "not public"})
         return True
-    suffix = path.path.removeprefix("/jobs/")
+    suffix = path.path.removeprefix(base + "/")
     lookup = suffix.startswith("requests/")
     with connect() as db:
         if handler.command == "DELETE":

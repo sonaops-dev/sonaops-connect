@@ -209,27 +209,33 @@ type PublicError struct {
 }
 
 type PublicStreamPolicy struct {
-	Kind            string `json:"kind"`
-	CompletionEvent string `json:"completion_event,omitempty"`
-	ErrorEvent      string `json:"error_event,omitempty"`
-	Resume          string `json:"resume"`
+	Kind                   string `json:"kind"`
+	CompletionEvent        string `json:"completion_event,omitempty"`
+	ErrorEvent             string `json:"error_event,omitempty"`
+	Resume                 string `json:"resume"`
+	CursorRetentionSeconds int    `json:"cursor_retention_seconds,omitempty"`
+	Completion             string `json:"completion,omitempty"`
+	TerminalField          string `json:"terminal_field,omitempty"`
+	TerminalValue          string `json:"terminal_value,omitempty"`
+	EmitErrorRecord        bool   `json:"emit_error_record,omitempty"`
 }
 
 type PublicAPI struct {
-	Task           *PublicTaskOperation `json:"task,omitempty"`
-	TransferPolicy *TransferPolicy      `json:"transfer_policy,omitempty"`
-	CallPolicy     *PublicCallPolicy    `json:"call_policy,omitempty"`
-	StreamPolicy   *PublicStreamPolicy  `json:"stream_policy,omitempty"`
-	ID             string               `json:"id"`
-	Name           string               `json:"name"`
-	Description    string               `json:"description,omitempty"`
-	GroupID        string               `json:"group_id"`
-	Group          string               `json:"group,omitempty"`
-	Method         string               `json:"method"`
-	Path           string               `json:"path"`
-	PublicRequest  RequestSpec          `json:"public_request"`
-	PublicResponse PublicResponse       `json:"public_response"`
-	ErrorResponses []PublicError        `json:"error_responses"`
+	ConsumerVersion *PublicConsumerVersion `json:"consumer_version,omitempty"`
+	Task            *PublicTaskOperation   `json:"task,omitempty"`
+	TransferPolicy  *TransferPolicy        `json:"transfer_policy,omitempty"`
+	CallPolicy      *PublicCallPolicy      `json:"call_policy,omitempty"`
+	StreamPolicy    *PublicStreamPolicy    `json:"stream_policy,omitempty"`
+	ID              string                 `json:"id"`
+	Name            string                 `json:"name"`
+	Description     string                 `json:"description,omitempty"`
+	GroupID         string                 `json:"group_id"`
+	Group           string                 `json:"group,omitempty"`
+	Method          string                 `json:"method"`
+	Path            string                 `json:"path"`
+	PublicRequest   RequestSpec            `json:"public_request"`
+	PublicResponse  PublicResponse         `json:"public_response"`
+	ErrorResponses  []PublicError          `json:"error_responses"`
 }
 
 func (r Route) PublicAPI() (PublicAPI, error) {
@@ -248,15 +254,25 @@ func (r Route) PublicAPI() (PublicAPI, error) {
 	if r.Task != nil {
 		api.Task = &PublicTaskOperation{
 			Family: r.Task.Family, Version: r.Task.Version, Role: r.Task.Role, ResultMode: r.Task.ResultMode,
+			FileInput:         r.Task.FileInput,
 			RetryAfterSeconds: r.Task.RetryAfterSeconds, StatusRetentionSeconds: r.Task.StatusRetentionSeconds,
 			ResultRetentionSeconds: r.Task.ResultRetentionSeconds,
 		}
+	}
+	if r.ConsumerVersion != nil {
+		api.ConsumerVersion = r.ConsumerVersion.public()
 	}
 	if r.CallPolicy != nil {
 		api.CallPolicy = &PublicCallPolicy{Semantics: r.CallPolicy.PublicSemantics, Idempotency: r.CallPolicy.Idempotency}
 	}
 	if r.StreamPolicy != nil {
-		api.StreamPolicy = &PublicStreamPolicy{Kind: r.StreamPolicy.Kind, CompletionEvent: r.StreamPolicy.CompletionEvent, ErrorEvent: r.StreamPolicy.ErrorEvent, Resume: r.StreamPolicy.Resume}
+		p := r.StreamPolicy
+		api.StreamPolicy = &PublicStreamPolicy{
+			Kind: p.Kind, CompletionEvent: p.CompletionEvent, ErrorEvent: p.ErrorEvent, Resume: p.Resume,
+			CursorRetentionSeconds: p.CursorRetentionSeconds,
+			Completion:             p.Completion, TerminalField: p.TerminalField, TerminalValue: p.TerminalValue,
+			EmitErrorRecord: p.EmitErrorRecord,
+		}
 	}
 	if r.StreamPolicy != nil && r.StreamPolicy.ErrorEvent != "" {
 		if api.PublicResponse.Events == nil {

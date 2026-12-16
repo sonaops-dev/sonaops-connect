@@ -205,7 +205,7 @@ func (a acceptHeader) negotiate(item *route) responseMedia {
 	if !item.plan.IsRawResponse() {
 		kind := "application/json"
 		if item.plan.IsStream() {
-			kind = "text/event-stream"
+			kind = item.plan.StreamMediaType()
 		}
 		if a.preference(kind, map[string]string{"charset": "utf-8"}).quality == 0 {
 			return responseMedia{}

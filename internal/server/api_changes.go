@@ -182,9 +182,23 @@ func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, 
 	if err := validateChangedTaskGrants(ctx, tx, current.Routes, snapshot.Routes); err != nil {
 		return out, err
 	}
+	if err := validateConsumerVersionChanges(ctx, tx, current.Routes, snapshot.Routes); err != nil {
+		return out, err
+	}
 	comparison, err := diffRoutes(current.Routes, snapshot.Routes)
 	if err != nil {
 		return out, err
+	}
+	if err := checkPublicChanges(comparison); err != nil {
+		return out, err
+	}
+	for i := range comparison.Changed {
+		item := &comparison.Changed[i]
+		if item.Compatibility.Classification != contract.PublicCompatible {
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM management.application_apis WHERE api_id=$1", item.ID).Scan(&item.AffectedApplications); err != nil {
+				return out, err
+			}
+		}
 	}
 	comparison.ActiveVersion = base
 	if selections == nil {
@@ -228,15 +242,16 @@ func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, 
 		}
 	}
 	out.Revision, err = configDigest(struct {
-		ID         string
-		Base       int64
-		Snapshot   contract.Snapshot
-		Selections []apiSelection
-		Compiler   string
-		Kind       string
-		Expires    time.Time
-		Bundle     *bundleChangeDocument
-	}{id, base, snapshot, selections, contract.CompilerDigest(), kind, out.ExpiresAt, bundle})
+		ID                        string
+		Base                      int64
+		Snapshot                  contract.Snapshot
+		Selections                []apiSelection
+		Compiler                  string
+		CompatibilityRulesVersion int
+		Kind                      string
+		Expires                   time.Time
+		Bundle                    *bundleChangeDocument
+	}{id, base, snapshot, selections, contract.CompilerDigest(), contract.PublicCompatibilityRulesVersion, kind, out.ExpiresAt, bundle})
 	if err != nil {
 		return out, err
 	}
@@ -369,6 +384,19 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 		return out, err
 	}
 	if err = validateChangedTaskGrants(ctx, tx, live.Routes, doc.Snapshot.Routes); err != nil {
+		return out, err
+	}
+	if err = validateConsumerVersionChanges(ctx, tx, live.Routes, doc.Snapshot.Routes); err != nil {
+		return out, err
+	}
+	if doc.Preview.CompatibilityRulesVersion != contract.PublicCompatibilityRulesVersion {
+		return out, releaseFault{"Public compatibility rules changed; preview again"}
+	}
+	changes, err := diffRoutes(live.Routes, doc.Snapshot.Routes)
+	if err != nil {
+		return out, err
+	}
+	if err = checkPublicChanges(changes); err != nil {
 		return out, err
 	}
 	beforeSnapshot, err := configDigest(live)

@@ -215,6 +215,7 @@ export interface APIIdentity {
 }
 
 export type TaskResultMode = 'none' | 'inline' | 'resource'
+export type TaskFileInput = 'reference' | 'raw_sha256_atomic'
 
 export interface PublicTaskOperation {
   family: string
@@ -224,24 +225,52 @@ export interface PublicTaskOperation {
   retry_after_seconds: number
   status_retention_seconds: number
   result_retention_seconds?: number
+  file_input?: TaskFileInput
 }
 
 export interface TaskOperation extends PublicTaskOperation {
   base_path: string
 }
 
+export interface PublicConsumerVersion {
+  family_id: string
+  version: string
+  state: 'active' | 'deprecated' | 'retired'
+  deprecated_at?: string
+  sunset_at?: string
+  migration_guide?: string
+  replacement_api_id?: string
+}
+
+export interface ConsumerVersion extends Omit<PublicConsumerVersion, 'replacement_api_id'> {
+  replacement_version?: string
+  drain_evidence?: string
+}
+
 export interface PublicAPI extends APIIdentity {
+  consumer_version?: PublicConsumerVersion
   call_policy?: {
     semantics: string
     idempotency?: { required: boolean; retention_seconds: number; result_path?: string }
   }
   task?: PublicTaskOperation
   transfer_policy?: TransferPolicy
-  stream_policy?: Pick<StreamPolicy, 'kind' | 'completion_event' | 'error_event' | 'resume'>
+  stream_policy?: Pick<
+    StreamPolicy,
+    | 'kind'
+    | 'completion_event'
+    | 'error_event'
+    | 'resume'
+    | 'cursor_retention_seconds'
+    | 'completion'
+    | 'terminal_field'
+    | 'terminal_value'
+    | 'emit_error_record'
+  >
   public_request: RequestSpec
   public_response: {
-    mode: 'single' | 'events'
-    format: 'json' | 'sse' | 'raw'
+    mode: 'single' | 'events' | 'records'
+    format: 'json' | 'sse' | 'raw' | 'ndjson'
     raw?: RawBodySpec
     status: number
     schema?: Schema
@@ -254,7 +283,12 @@ export interface StreamPolicy {
   kind: 'finite' | 'subscription'
   completion_event?: string
   error_event?: string
-  resume: 'none'
+  resume: 'none' | 'upstream_cursor'
+  cursor_retention_seconds?: number
+  completion?: 'eof' | 'record'
+  terminal_field?: string
+  terminal_value?: string
+  emit_error_record?: boolean
   first_event_timeout_ms: number
   idle_timeout_ms: number
   heartbeat_interval_ms: number
@@ -280,6 +314,7 @@ export interface TestEvidence {
 }
 
 export interface APIRoute extends APIIdentity {
+  consumer_version?: ConsumerVersion
   task?: TaskOperation
   transfer_policy?: TransferPolicy
   governance?: GovernanceLimits
@@ -298,8 +333,8 @@ export interface APIRoute extends APIIdentity {
   upstream_request: RequestSpec
   bindings: { target: string; source: Source }[]
   public_response: {
-    mode: 'single' | 'events'
-    format: 'json' | 'sse' | 'raw'
+    mode: 'single' | 'events' | 'records'
+    format: 'json' | 'sse' | 'raw' | 'ndjson'
     raw?: RawBodySpec
     status: number
     schema?: Schema
@@ -315,10 +350,20 @@ export interface APIRoute extends APIIdentity {
   published?: boolean
 }
 
+export type PublicCompatibility = 'compatible' | 'review_required' | 'unknown' | 'breaking'
+
 export interface ReviewablePlan {
   id: string
   revision: string
   candidates: { api_id: string; name: string; definition: APIRoute }[]
+  changed?: {
+    id: string
+    name: string
+    compatibility?: {
+      classification: PublicCompatibility
+      changes: { classification: PublicCompatibility; path: string; reason: string }[]
+    }
+  }[]
 }
 
 export interface Overview {

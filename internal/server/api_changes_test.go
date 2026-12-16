@@ -51,6 +51,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	defer bus.Close()
 	s := &service{store: store.New(pool), Resources: &platform.Resources{DB: pool, Redis: bus}}
 	up, group := seedBundleDeployment(t, ctx, s, "orders.test", "orders", "orders")
+	verifyAPIImportLifecycle(t, ctx, s, up, group)
 	route := fixtureBundle().APIs[0].Definition.Route(group, up.ID)
 	route.UpstreamRevision = up.Revision
 	a, err := s.persistAPIDraft(ctx, route, "", "orders.a", "", 0)

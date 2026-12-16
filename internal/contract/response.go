@@ -17,6 +17,7 @@ type Plan struct {
 	request     requestPlan
 	response    responsePlan
 	events      *eventPlan
+	records     *recordPlan
 }
 
 func Compile(route Route) (*Plan, error) {
@@ -39,12 +40,16 @@ func Compile(route Route) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	if events != nil {
+	records, err := compileNDJSON(route)
+	if err != nil {
+		return nil, err
+	}
+	if events != nil || records != nil {
 		handshake, err := compileResponse(ResponseSpec{Mode: "single", Format: "json", Status: 200}, route.Outcome)
 		if err != nil {
 			return nil, err
 		}
-		return &Plan{task: route.Task, request: request, events: events, response: handshake, transfer: route.TransferPolicy}, nil
+		return &Plan{task: route.Task, request: request, events: events, records: records, response: handshake, transfer: route.TransferPolicy}, nil
 	}
 	response, err := compileResponse(route.PublicResponse, route.Outcome)
 	if err != nil {

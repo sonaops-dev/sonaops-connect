@@ -2,11 +2,71 @@ package server
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
+
+func TestFileTaskTemplatesRequireExplicitIntegrityContract(t *testing.T) {
+	input := taskTemplateInput{
+		Name: "File review", Key: "file-review", GroupID: platform.UUID(), UpstreamID: platform.UUID(),
+		PublicBasePath: "/api/file-review", UpstreamBasePath: "/review", Version: "v1", RecoverByKey: true,
+		StatusRetention: 86400, KeyRetention: 3600, ResultMode: "none", FileInput: contract.TaskFileReference,
+	}
+	drafts, err := buildTaskTemplate(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := drafts[0].Route
+	plan, err := contract.Compile(route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := strings.Repeat("ab", 32)
+	data := map[string]any{"file_id": "file-ABC", "content_sha256": digest}
+	values := contract.RequestValues{Body: data, HasBody: true}
+	built, err := plan.Build(values, contract.Invocation{})
+	mapped, _ := built.Body.(map[string]any)
+	if err != nil || mapped["file_id"] != data["file_id"] || mapped["content_sha256"] != data["content_sha256"] {
+		t.Fatalf("valid reference was not mapped verbatim: %+v %v", built, err)
+	}
+	for _, invalid := range []string{"not a digest", strings.ToUpper(digest)} {
+		data["content_sha256"] = invalid
+		if _, err := plan.Build(values, contract.Invocation{}); err == nil {
+			t.Fatal("accepted an invalid file reference digest")
+		}
+	}
+	route.Bindings[0].Source.Ref = "body.content_sha256"
+	if _, err := contract.Compile(route); err == nil {
+		t.Fatal("file reference was allowed to change across the gateway")
+	}
+
+	input.FileInput = contract.TaskFileRaw
+	if _, err := buildTaskTemplate(input); err == nil {
+		t.Fatal("Raw task allowed without explicit media and upload limit")
+	}
+	input.RequestMedia = []string{"application/pdf"}
+	input.MaxUploadBytes = 4 << 20
+	drafts, err = buildTaskTemplate(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route = drafts[0].Route
+	public, err := route.PublicAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parameters := publicOperation(public, route.Path)["parameters"].([]jsonObject)
+	if parameters[0]["name"] != "Content-Digest" || parameters[0]["required"] != true {
+		t.Fatal("Content-Digest is not a required public parameter", parameters)
+	}
+	route.Task.FileInput = ""
+	if _, err := contract.Compile(route); err == nil {
+		t.Fatal("Raw task compiled after removing atomic acceptance declaration")
+	}
+}
 
 func TestTaskTemplateLifecycleContract(t *testing.T) {
 	input := taskTemplateInput{

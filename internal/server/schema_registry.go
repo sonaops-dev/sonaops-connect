@@ -98,7 +98,14 @@ WHERE s.key=$1
 }
 
 func (s *service) schemaRoute(ctx context.Context, route contract.Route) (contract.Route, error) {
-	catalog, err := loadSchemaCatalog(ctx, s.DB, route)
+	return schemaRouteWith(ctx, s.DB, route)
+}
+
+func schemaRouteWith(ctx context.Context, db interface {
+	resourceReader
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, route contract.Route) (contract.Route, error) {
+	catalog, err := loadSchemaCatalog(ctx, db, route)
 	if err != nil {
 		return route, err
 	}
@@ -108,7 +115,7 @@ func (s *service) schemaRoute(ctx context.Context, route contract.Route) (contra
 			return route, err
 		}
 		var id string
-		if err = s.DB.QueryRow(ctx, `SELECT id::text
+		if err = db.QueryRow(ctx, `SELECT id::text
 FROM management.schemas
 WHERE key=$1`, dependency.Key).Scan(&id); err != nil {
 			return route, err
@@ -116,7 +123,7 @@ WHERE key=$1`, dependency.Key).Scan(&id); err != nil {
 		if actor(ctx).Role != "admin" && !hasManagementScopes(ctx, "schemas:read") {
 			return route, &pgconn.PgError{Code: "42501", Message: "schemas:read permission is required"}
 		}
-		if err = s.requireResource(ctx, "schemas:read", "schema", id); err != nil {
+		if err = requireResourceWith(ctx, db.QueryRow, "schemas:read", "schema", id); err != nil {
 			return route, err
 		}
 	}

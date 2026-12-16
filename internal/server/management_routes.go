@@ -67,6 +67,8 @@ func (s *service) managementRoutes() []managementRoute {
 		{"POST", "/task-templates/plan", "apis:write", s.taskTemplatePreview},
 		{"POST", "/task-templates", "apis:write", s.taskTemplateCreate},
 		{"POST", "/import", "apis:write", s.importAPIs},
+		{"POST", "/import/plan", "apis:write", s.importAPIPlan},
+		{"POST", "/import/apply", "apis:write", s.importAPIApply},
 		{"POST", "/publish/plan", "releases:publish", s.planAPIChanges},
 		{"GET", "/versions", "releases:read", s.versions},
 		{"GET", "/versions/{id}/apis", "bundles:export", s.releaseAPIs},
@@ -82,6 +84,7 @@ func (s *service) managementRoutes() []managementRoute {
 		{"GET", "/change-sets/{id}", "releases:read", s.bundleChangeSet},
 		{"POST", "/change-sets/{id}/test", "apis:simulate", s.testChangeCandidate},
 		{"POST", "/change-sets/{id}/review", "releases:review", s.reviewChangeSet},
+		{"POST", "/change-sets/{id}/mock", "releases:review", s.issueMock},
 		{"POST", "/change-sets/{id}/publish", "releases:publish", s.publishAPIChanges},
 	}
 }

@@ -18,6 +18,7 @@ import {
 } from '@arco-design/web-vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { readEvents } from '../../shared/src/sse'
+import { readRecords } from '../../shared/src/ndjson'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import { message } from '../../shared/src/api'
 import type { Application, PublicAPI } from '../../shared/src/api'
@@ -28,6 +29,10 @@ import { sameTaskVersion, taskApplication, taskPeers } from './taskOperations'
 const props = defineProps<{ catalog: PublicAPI[]; applications: Application[]; selected: string }>()
 const apiID = ref(props.selected)
 const route = computed(() => props.catalog.find((row) => row.id === apiID.value))
+const exactUpload = computed(() => route.value?.task?.file_input === 'raw_sha256_atomic')
+const bodyDigest = ref('')
+const cursor = ref('')
+const latestCursor = ref('')
 const parameters = ref<Record<string, string>>({})
 const query = ref('')
 const headerValues = ref<Record<string, string>>({})
@@ -106,6 +111,7 @@ function resetRequestResult() {
   result.value = undefined
   error.value = ''
   task.value = undefined
+  latestCursor.value = ''
 }
 watch(
   apiID,
@@ -118,6 +124,8 @@ watch(
     body.value = ''
     rawInput.value = opaqueDraft(route.value?.public_request.raw)
     idempotencyKey.value = ''
+    bodyDigest.value = ''
+    cursor.value = ''
   },
   { flush: 'sync' },
 )
@@ -134,6 +142,7 @@ watch(
 watch(
   () => application.value?.id,
   (_current, previous) => {
+    if (previous) cursor.value = ''
     if (!previous || !route.value?.task) return
     resetRequestResult()
     parameters.value = {}
@@ -223,13 +232,21 @@ async function run() {
     if (url.origin !== location.origin || !url.pathname.startsWith('/api/'))
       throw new Error(t('debugPanel.invalidApiPath'))
     url.search = new URLSearchParams(query.value.trim()).toString()
-    const streaming = active.public_response.mode === 'events'
+    const records = active.public_response.mode === 'records'
+    const streaming = active.public_response.mode !== 'single'
+    const canResume = active.stream_policy?.resume === 'upstream_cursor'
+    const media = records ? 'application/x-ndjson' : 'text/event-stream'
     const headers = new Headers({
       Accept: streaming
-        ? 'text/event-stream'
+        ? media
         : active.public_response.raw?.media_types.join(', ') || 'application/json',
       Authorization: 'Bearer ' + token.value.trim(),
     })
+    if (canResume && cursor.value) {
+      if (!/^[!-~]{1,256}$/.test(cursor.value) || cursor.value.includes(','))
+        throw new Error(t('stream.invalidCursor'))
+      headers.set('Last-Event-ID', cursor.value)
+    }
     let requestKey: string | undefined
     if (active.call_policy?.idempotency) {
       requestKey = idempotencyKey.value.trim()
@@ -252,9 +269,15 @@ async function run() {
       headers.set('Content-Type', 'application/json')
     }
     if (active.public_request.raw) {
-      const raw = opaqueBody(rawInput.value, active.public_request.raw)
+      const raw = opaqueBody(rawInput.value, active.public_request.raw, exactUpload.value)
       data = raw.body
       if (raw.contentType) headers.set('Content-Type', raw.contentType)
+      if (exactUpload.value) {
+        const digest = bodyDigest.value.trim()
+        if (!/^sha-256=:[A-Za-z0-9+/]{43}=:$/.test(digest))
+          throw new Error(t('task.digestRequired'))
+        headers.set('Content-Digest', digest)
+      }
     }
     if (active.task?.role === 'cancel' && !window.confirm(t('task.confirmCancel'))) return
     if (active.task?.role === 'submit' || active.task?.role === 'lookup') task.value = undefined
@@ -278,10 +301,7 @@ async function run() {
     })
     if (generation !== contextGeneration) return
     if (streaming && response.ok) {
-      if (
-        response.headers.get('Content-Type')?.split(';')[0].trim() !== 'text/event-stream' ||
-        !response.body
-      )
+      if (response.headers.get('Content-Type')?.split(';')[0].trim() !== media || !response.body)
         throw new Error(t('stream.invalidResponse'))
       result.value = {
         status: response.status,
@@ -292,26 +312,50 @@ async function run() {
       }
       let completed = false
       let streamError = false
-      await readEvents(
-        response.body,
-        (event) => {
-          if (generation !== contextGeneration) return
-          const ms = Math.round(performance.now() - start)
-          if (event.event === active.stream_policy?.completion_event) completed = true
-          if (event.event === active.stream_policy?.error_event) streamError = true
-          firstEvent.value ??= ms
-          events.value.push({ ...event, ms })
-          if (events.value.length > 200) events.value.shift()
-          if (result.value) result.value.ms = ms
-        },
-        controller.signal,
-      )
+      const add = (event: { event: string; data: string; id: string }) => {
+        if (generation !== contextGeneration) return
+        const ms = Math.round(performance.now() - start)
+        firstEvent.value ??= ms
+        events.value.push({ ...event, ms })
+        if (events.value.length > 200) events.value.shift()
+        if (result.value) result.value.ms = ms
+      }
+      if (records) {
+        await readRecords(
+          response.body,
+          (record) => {
+            const fields =
+              record && typeof record === 'object' ? (record as Record<string, unknown>) : {}
+            const policy = active.stream_policy
+            streamError =
+              policy?.emit_error_record === true && Object.hasOwn(fields, '_stream_error')
+            completed =
+              policy?.completion === 'record' &&
+              fields[policy.terminal_field ?? ''] === policy.terminal_value
+            add({ event: '', id: '', data: JSON.stringify(record) })
+            return !streamError && !completed
+          },
+          controller.signal,
+        )
+        completed ||= active.stream_policy?.completion === 'eof' && !streamError
+      } else
+        await readEvents(
+          response.body,
+          (event) => {
+            if (generation !== contextGeneration) return
+            if (event.event === active.stream_policy?.completion_event) completed = true
+            if (event.event === active.stream_policy?.error_event) streamError = true
+            add(canResume ? { ...event, id: '' } : event)
+            if (canResume && !streamError && event.id) latestCursor.value = event.id
+          },
+          controller.signal,
+        )
       if (generation !== contextGeneration) return
       if (
         !stopped.value &&
         (streamError || (active.stream_policy?.kind === 'finite' && !completed))
       )
-        throw new Error(t('stream.incomplete'))
+        throw new Error(t(records ? 'stream.incompleteRecords' : 'stream.incomplete'))
       return
     }
     if (response.ok && active.public_response.raw) {
@@ -478,6 +522,25 @@ async function run() {
                 placeholder="key=value&limit=10"
                 :input-attrs="{ 'aria-label': t('debugPanel.queryParameters') }"
             /></FormItem>
+            <FormItem
+              v-if="route?.stream_policy?.resume === 'upstream_cursor'"
+              :label="t('stream.lastEventID')"
+            >
+              <InputPassword
+                v-model="cursor"
+                :input-attrs="{
+                  'aria-label': t('stream.lastEventID'),
+                  maxlength: 256,
+                  autocomplete: 'off',
+                }"
+              />
+              <Button
+                v-if="latestCursor"
+                :disabled="busy"
+                @click="cursor = latestCursor"
+                >{{ t('stream.useCursor') }}</Button
+              >
+            </FormItem>
           </TabPane>
           <TabPane
             key="headers"
@@ -525,7 +588,18 @@ async function run() {
               v-if="route?.public_request.raw"
               v-model="rawInput"
               :spec="route.public_request.raw"
+              :exact-file="exactUpload"
             />
+            <FormItem
+              v-if="exactUpload"
+              label="Content-Digest"
+              required
+            >
+              <Input
+                v-model="bodyDigest"
+                :input-attrs="{ 'aria-label': 'Content-Digest', autocomplete: 'off' }"
+              />
+            </FormItem>
             <FormItem
               v-else-if="route?.public_request.body"
               :label="t('requestEditor.jsonBody')"
@@ -599,7 +673,7 @@ async function run() {
           <p v-if="result.requestID">
             {{ t('audit.requestId') }} <code>{{ result.requestID }}</code>
           </p>
-          <template v-if="route?.public_response.mode === 'events'">
+          <template v-if="route?.public_response.mode !== 'single' && result.status === 200">
             <p>
               {{ busy ? t('stream.connected') : stopped ? t('stream.stopped') : t('stream.ended') }}
               · {{ t('stream.firstEvent') }}
@@ -621,7 +695,7 @@ async function run() {
             >{{ t('raw.download') }} · {{ download.name }} · {{ download.bytes }} B</a
           >
           <Tabs
-            v-if="route?.public_response.mode !== 'events'"
+            v-if="route?.public_response.mode === 'single' || result.status !== 200"
             default-active-key="body"
           >
             <TabPane

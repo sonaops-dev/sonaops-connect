@@ -7,6 +7,7 @@ import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute, TestEvidence as EvidenceRecord } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
 import { readEvents } from '../../../shared/src/sse'
+import { readRecords } from '../../../shared/src/ndjson'
 import TestEvidence from './TestEvidence.vue'
 import { admin } from '../consoleAPI'
 import OpaqueInput from '../../../shared/src/OpaqueInput.vue'
@@ -21,8 +22,22 @@ const mode = ref<'simulate' | 'live'>(
 const upstreamTarget = ref<'published' | 'draft'>('published')
 const input = ref('{}')
 const idempotencyKey = ref('')
+const cursor = ref('')
+const bodyDigest = ref('')
 const fixture = ref('')
 const rawInput = ref(opaqueDraft(props.route.public_request.raw))
+const exactUpload = computed(() => props.route.task?.file_input === 'raw_sha256_atomic')
+const records = computed(() => props.route.public_response.mode === 'records')
+const streaming = computed(() => props.route.public_response.mode !== 'single')
+const fixtureLabel = computed(() =>
+  t(
+    records.value
+      ? 'stream.fixtureRecords'
+      : streaming.value
+        ? 'stream.fixtureEvents'
+        : 'testWorkbench.upstreamFixtureJson',
+  ),
+)
 const rawFixture = ref(opaqueDraft(props.route.public_response.raw))
 const fixtureStatus = ref(200)
 const liveConfirmation = ref(false)
@@ -86,16 +101,18 @@ function test() {
   simulatedResponse.value = undefined
   selected.value = 'public-response'
   return run(async () => {
-    const publicInput = parse(input.value, t('testWorkbench.publicInput'))
-    if (!publicInput || typeof publicInput !== 'object' || Array.isArray(publicInput))
+    const parsed = parse(input.value, t('testWorkbench.publicInput'))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
       throw new Error(t('testWorkbench.publicInputMustBeAJsonObject'))
+    const publicInput = parsed as Record<string, unknown>
     const publicFields = ['path', 'query', 'headers', 'body', 'raw']
     if (Object.keys(publicInput).some((field) => !publicFields.includes(field)))
       throw new Error(t('testWorkbench.publicInputAcceptsOnlyPathQueryHeadersAnd'))
     if (props.route.public_request.raw && (rawInput.value.file || rawInput.value.text))
-      (publicInput as Record<string, unknown>).raw = await opaqueSample(
+      publicInput.raw = await opaqueSample(
         rawInput.value,
         props.route.public_request.raw,
+        exactUpload.value,
       )
     const fixtureValue =
       mode.value === 'simulate' && props.route.public_response.raw
@@ -103,12 +120,8 @@ function test() {
         : mode.value === 'simulate' && fixture.value.trim()
           ? parse(fixture.value, t('testWorkbench.upstreamFixture'))
           : undefined
-    if (
-      mode.value === 'simulate' &&
-      props.route.public_response.mode === 'events' &&
-      !Array.isArray(fixtureValue)
-    )
-      throw new Error(t('stream.fixtureArray'))
+    if (mode.value === 'simulate' && streaming.value && !Array.isArray(fixtureValue))
+      throw new Error(t(records.value ? 'stream.fixtureRecords' : 'stream.fixtureArray'))
     const test = {
       upstream_target: upstreamTarget.value,
       idempotency_key: idempotencyKey.value.trim() || undefined,
@@ -118,25 +131,45 @@ function test() {
             upstream_status: fixtureStatus.value,
             ...(props.route.public_response.raw
               ? { upstream_raw: fixtureValue }
-              : props.route.public_response.mode === 'events'
-                ? { upstream_events: fixtureValue }
+              : streaming.value
+                ? records.value
+                  ? { upstream_records: fixtureValue }
+                  : { upstream_events: fixtureValue }
                 : { upstream_body: fixtureValue }),
           }),
     }
-    submitted.value = publicInput
+    const requestHeaders = { ...(publicInput.headers as Record<string, unknown> | undefined) }
+    const showHeaders = Object.fromEntries(
+      Object.entries(requestHeaders).filter(
+        ([name]) => !['last-event-id', 'content-digest'].includes(name.toLowerCase()),
+      ),
+    )
+    if (props.route.stream_policy?.resume === 'upstream_cursor' && cursor.value) {
+      if (!/^[!-~]{1,256}$/.test(cursor.value) || cursor.value.includes(','))
+        throw new Error(t('stream.invalidCursor'))
+      requestHeaders['Last-Event-ID'] = [cursor.value]
+    }
+    if (exactUpload.value && bodyDigest.value.trim()) {
+      const digest = bodyDigest.value.trim()
+      if (!/^sha-256=:[A-Za-z0-9+/]{43}=:$/.test(digest)) throw new Error(t('task.digestRequired'))
+      requestHeaders['Content-Digest'] = [digest]
+    }
+    if (Object.keys(requestHeaders).length) publicInput.headers = requestHeaders
+    submitted.value = { ...publicInput, headers: showHeaders }
     if (mode.value === 'simulate')
       simulatedResponse.value = { status: fixtureStatus.value, body: fixtureValue }
-    if (mode.value === 'live' && props.route.public_response.mode === 'events') {
+    if (mode.value === 'live' && streaming.value) {
       controller = new AbortController()
       events.value = []
       firstEvent.value = undefined
       const start = performance.now()
+      const media = records.value ? 'application/x-ndjson' : 'text/event-stream'
       const response = await fetch('/manage/admin/apis/' + props.route.id + '/test/stream', {
         method: 'POST',
         credentials: 'same-origin',
         redirect: 'error',
         cache: 'no-store',
-        headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json' },
+        headers: { Accept: media, 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...publicInput, ...test, mode: 'live' }),
         signal: controller.signal,
       })
@@ -144,7 +177,7 @@ function test() {
         const error = await response.json()
         throw new Error(error.message || 'Request failed')
       }
-      if (!response.body || !response.headers.get('Content-Type')?.startsWith('text/event-stream'))
+      if (!response.body || !response.headers.get('Content-Type')?.startsWith(media))
         throw new Error(t('stream.invalidResponse'))
       result.value = {
         mode: 'live',
@@ -158,16 +191,19 @@ function test() {
             Number(response.headers.get('X-Sonaops-Test-Upstream-Draft-Generation')) || undefined,
         },
       }
-      await readEvents(
-        response.body,
-        (event) => {
-          const ms = Math.round(performance.now() - start)
-          firstEvent.value ??= ms
-          events.value.push({ ...event, ms })
-          if (events.value.length > 200) events.value.shift()
-        },
-        controller.signal,
-      )
+      const add = (event: { event: string; data: string; id: string }) => {
+        const ms = Math.round(performance.now() - start)
+        firstEvent.value ??= ms
+        events.value.push({ ...event, ms })
+        if (events.value.length > 200) events.value.shift()
+      }
+      if (records.value)
+        await readRecords(
+          response.body,
+          (record) => add({ event: '', data: JSON.stringify(record), id: '' }),
+          controller.signal,
+        )
+      else await readEvents(response.body, add, controller.signal)
       liveConfirmation.value = false
       return
     }
@@ -268,8 +304,28 @@ function test() {
           v-if="route.public_request.raw"
           v-model="rawInput"
           :spec="route.public_request.raw"
+          :exact-file="exactUpload"
           sample
         />
+        <label v-if="route.stream_policy?.resume === 'upstream_cursor'">
+          {{ t('stream.lastEventID') }}
+          <Input
+            v-model="cursor"
+            type="password"
+            :input-attrs="{
+              'aria-label': t('stream.lastEventID'),
+              autocomplete: 'off',
+              maxlength: 256,
+            }"
+          />
+        </label>
+        <label v-if="exactUpload">
+          Content-Digest
+          <Input
+            v-model="bodyDigest"
+            :input-attrs="{ 'aria-label': 'Content-Digest' }"
+          />
+        </label>
         <fieldset v-if="mode === 'simulate' && route.public_response.raw">
           <legend>{{ t('raw.upstreamFixture') }}</legend>
           <OpaqueInput
@@ -279,19 +335,12 @@ function test() {
           />
         </fieldset>
         <label v-else-if="mode === 'simulate'">
-          {{
-            route.public_response.mode === 'events'
-              ? t('stream.fixtureEvents')
-              : t('testWorkbench.upstreamFixtureJson')
-          }}
+          {{ fixtureLabel }}
           <Textarea
             v-model="fixture"
             placeholder='{"id":"123"}'
             :textarea-attrs="{
-              'aria-label':
-                route.public_response.mode === 'events'
-                  ? t('stream.fixtureEvents')
-                  : t('testWorkbench.upstreamFixtureJson'),
+              'aria-label': fixtureLabel,
               rows: 5,
               spellcheck: false,
             }"
@@ -359,7 +408,7 @@ function test() {
         {{ result.validation.code }} · {{ result.validation.message }}
         <code v-if="result.validation.field">{{ result.validation.field }}</code>
       </p>
-      <template v-if="route.public_response.mode === 'events' && mode === 'live'">
+      <template v-if="streaming && mode === 'live'">
         <p>
           {{ t('stream.firstEvent') }} {{ firstEvent === undefined ? '—' : firstEvent + ' ms' }}
         </p>

@@ -25,6 +25,7 @@ import ResponseSelection from './api/ResponseSelection.vue'
 import StreamEditor from './api/StreamEditor.vue'
 import PredicateEditor from './api/PredicateEditor.vue'
 import RawBodyEditor from './api/RawBodyEditor.vue'
+import ConsumerVersionEditor from './api/ConsumerVersionEditor.vue'
 
 const props = defineProps<{
   route: APIRoute
@@ -37,6 +38,7 @@ const props = defineProps<{
   }[]
   importedResponse?: { schema: Schema; mapping: Projection }
   importedRequest?: { request: RequestSpec; bindings: APIRoute['bindings'] }
+  importFixed?: boolean
 }>()
 watch(
   () => [props.route.path, props.route.upstream_path],
@@ -81,7 +83,7 @@ const sections = computed(() => [
   { id: 'api-response', title: t('workspace.response') },
   { id: 'api-test', title: t('workspace.test') },
 ])
-function responseMode(format: 'json' | 'raw' | 'sse') {
+function responseMode(format: APIRoute['public_response']['format']) {
   if ((format !== 'json' || props.route.public_request.format === 'raw') && props.route.call_policy)
     delete props.route.call_policy.retry
   props.route.public_response =
@@ -94,7 +96,15 @@ function responseMode(format: 'json' | 'raw' | 'sse') {
             status: 200,
             raw: { media_types: ['application/octet-stream'], max_bytes: 16777216 },
           }
-        : { mode: 'single', format: 'json', status: 200 }
+        : format === 'ndjson'
+          ? {
+              mode: 'records',
+              format: 'ndjson',
+              status: 200,
+              schema: { type: 'object', properties: {} },
+              mapping: { properties: {} },
+            }
+          : { mode: 'single', format: 'json', status: 200 }
   props.route.stream_policy =
     format === 'sse'
       ? {
@@ -110,7 +120,27 @@ function responseMode(format: 'json' | 'raw' | 'sse') {
           max_events: 10000,
           max_bytes: 16777216,
         }
-      : undefined
+      : format === 'ndjson'
+        ? {
+            kind: 'finite',
+            completion:
+              props.route.method === 'GET' && props.route.upstream_method === 'GET'
+                ? 'eof'
+                : 'record',
+            resume: 'none',
+            first_event_timeout_ms: 0,
+            idle_timeout_ms: 45000,
+            heartbeat_interval_ms: 0,
+            max_duration_ms: 300000,
+            max_event_bytes: 262144,
+            max_events: 10000,
+            max_bytes: 16777216,
+          }
+        : undefined
+  if (format === 'sse' || format === 'ndjson') {
+    props.route.outcome.success_statuses = [200]
+    delete props.route.outcome.success
+  }
   if (format === 'raw') {
     delete props.route.outcome.success
     for (const rule of props.route.outcome.errors) delete rule.business
@@ -237,6 +267,7 @@ function setSuccessStatuses(event: Event) {
     class="panel padded editor-section"
   >
     <h2>{{ t('routeForm.endpoint') }}</h2>
+    <ConsumerVersionEditor v-model="route.consumer_version" />
     <fieldset v-if="route.task">
       <legend>{{ t('task.lifecycle') }}</legend>
       <p>{{ t('task.boundary') }}</p>
@@ -267,6 +298,7 @@ function setSuccessStatuses(event: Event) {
         <span>{{ t('routeForm.apiGroup') }}</span
         ><Select
           v-model="route.group_id"
+          :disabled="importFixed"
           :aria-label="t('routeForm.apiGroup')"
           :placeholder="t('routeForm.selectGroup')"
           :options="groups.map((row) => ({ label: row.name, value: row.id }))"
@@ -276,6 +308,7 @@ function setSuccessStatuses(event: Event) {
         <span>{{ t('routeForm.publicMethod') }}</span
         ><Select
           v-model="route.method"
+          :disabled="importFixed"
           :aria-label="t('routeForm.publicMethod')"
           :options="methods"
         />
@@ -291,6 +324,7 @@ function setSuccessStatuses(event: Event) {
         <span>{{ t('routeForm.upstream') }}</span
         ><Select
           v-model="route.upstream_id"
+          :disabled="importFixed"
           :aria-label="t('routeForm.upstream')"
           :placeholder="t('routeForm.selectUpstream')"
           :options="
@@ -302,6 +336,7 @@ function setSuccessStatuses(event: Event) {
         <span>{{ t('workspace.upstreamRevision') }}</span
         ><Select
           v-model="route.upstream_revision"
+          :disabled="importFixed"
           :aria-label="t('workspace.upstreamRevision')"
           :options="upstreamRevisionOptions"
         />
@@ -310,6 +345,7 @@ function setSuccessStatuses(event: Event) {
         <span>{{ t('routeForm.upstreamMethod') }}</span
         ><Select
           v-model="route.upstream_method"
+          :disabled="importFixed"
           :aria-label="t('routeForm.upstreamMethod')"
           :options="methods"
         />
@@ -318,6 +354,7 @@ function setSuccessStatuses(event: Event) {
         >{{ t('routeForm.upstreamPath')
         }}<Input
           v-model.trim="route.upstream_path"
+          :readonly="importFixed"
           :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
           placeholder="/…"
       /></label>
@@ -329,6 +366,7 @@ function setSuccessStatuses(event: Event) {
             { value: 'json', label: 'JSON' },
             { value: 'raw', label: t('raw.pass') },
             { value: 'sse', label: 'SSE' },
+            { value: 'ndjson', label: 'NDJSON' },
           ]"
           @change="(format) => responseMode(format as 'json' | 'raw' | 'sse')"
         />
@@ -401,7 +439,7 @@ function setSuccessStatuses(event: Event) {
         </div>
         <CallPolicyEditor
           v-model="route.call_policy"
-          :streaming="route.public_response.mode === 'events'"
+          :streaming="route.public_response.mode !== 'single'"
         /> </CollapseItem
     ></Collapse>
   </section>
@@ -465,7 +503,7 @@ function setSuccessStatuses(event: Event) {
       response
     />
     <StreamEditor
-      v-else-if="route.public_response.mode === 'events'"
+      v-else-if="route.public_response.mode !== 'single'"
       :route="route"
     />
     <template v-else>

@@ -85,6 +85,7 @@ const routeID = ref('')
 const importOpen = ref(false)
 const taskOpen = ref(false)
 const warnings = ref<string[]>([])
+const saveImportReview = ref<(route: APIRoute) => void>()
 const importedResponse = ref<{ schema: Schema; mapping: Projection }>()
 const importedRequest = ref<{ request: RequestSpec; bindings: APIRoute['bindings'] }>()
 const testing = ref<APIRoute>()
@@ -111,6 +112,10 @@ const plan = ref<
 const releaseNote = ref('')
 function taskCreated() {
   taskOpen.value = false
+  return refresh()
+}
+function importCreated() {
+  importOpen.value = false
   return refresh()
 }
 function preview(ids: string[]) {
@@ -242,6 +247,7 @@ function open(row?: APIRoute, id = row?.id ?? '') {
   activeSection.value = 'api-base'
   actionError.value = ''
   warnings.value = []
+  saveImportReview.value = undefined
   importedResponse.value = undefined
   importedRequest.value = undefined
   routeID.value = id
@@ -259,16 +265,22 @@ function copy(row: APIRoute) {
   initialRoute.value = ''
 }
 
-function review(candidate: APIRoute, notices: string[]) {
+function review(
+  candidate: APIRoute,
+  notices: string[],
+  saveReview: (route: APIRoute) => void,
+  firstReview: boolean,
+) {
   const imported = open(candidate, '')
+  saveImportReview.value = saveReview
   warnings.value = notices
-  if (!imported.public_request.raw) {
+  if (firstReview && !imported.public_request.raw) {
     importedRequest.value = { request: imported.public_request, bindings: imported.bindings }
     imported.public_request = { format: 'none' }
     imported.bindings = []
   }
   const response = imported.public_response
-  if (response?.schema && response.mapping) {
+  if (firstReview && response.format === 'json' && response.schema && response.mapping) {
     importedResponse.value = { schema: response.schema, mapping: response.mapping }
     imported.public_response = { mode: 'single', format: 'json', status: response.status }
   }
@@ -278,6 +290,12 @@ function review(candidate: APIRoute, notices: string[]) {
 function save(stay = false) {
   const draft = route.value
   if (!draft) return
+  if (saveImportReview.value) {
+    saveImportReview.value(draft)
+    saveImportReview.value = undefined
+    route.value = undefined
+    return
+  }
   if (!draft.group_id || !draft.upstream_id) {
     actionError.value = t('apIs.selectAnApiGroupAndUpstreamBeforeSaving')
     activeSection.value = 'api-base'
@@ -353,24 +371,28 @@ function save(stay = false) {
         :upstreams="data.upstreams"
         :imported-response="importedResponse"
         :imported-request="importedRequest"
+        :import-fixed="!!saveImportReview"
       >
         <template #test>
-          <TestEvidence
-            :evidence="data.apis.find((a) => a.id === routeID)?.test_evidence"
-            :revision="dirty ? undefined : route.revision"
-            :upstream-revision="route.upstream_revision"
-          />
-          <p>{{ t('workspace.saveBeforeTest') }}</p>
-          <Button
-            :loading="saving"
-            @click="save(true)"
-            >{{ t('workspace.saveAndTest') }}</Button
-          >
-          <TestWorkbench
-            v-if="routeID && !dirty"
-            :route="{ ...route, id: routeID }"
-            embedded
-          />
+          <p v-if="saveImportReview">{{ t('importCandidates.createBeforeTest') }}</p>
+          <template v-else>
+            <TestEvidence
+              :evidence="data.apis.find((a) => a.id === routeID)?.test_evidence"
+              :revision="dirty ? undefined : route.revision"
+              :upstream-revision="route.upstream_revision"
+            />
+            <p>{{ t('workspace.saveBeforeTest') }}</p>
+            <Button
+              :loading="saving"
+              @click="save(true)"
+              >{{ t('workspace.saveAndTest') }}</Button
+            >
+            <TestWorkbench
+              v-if="routeID && !dirty"
+              :route="{ ...route, id: routeID }"
+              embedded
+            />
+          </template>
         </template>
       </RouteForm>
       <div class="editor-actions">
@@ -390,7 +412,7 @@ function save(stay = false) {
           type="primary"
           html-type="submit"
           :loading="saving"
-          >{{ t('apIs.saveDraft') }}</Button
+          >{{ t(saveImportReview ? 'importCandidates.saveReview' : 'apIs.saveDraft') }}</Button
         >
       </div>
     </form>
@@ -402,6 +424,7 @@ function save(stay = false) {
     :groups="data.groups"
     :upstreams="data.upstreams"
     @review="review"
+    @created="importCreated"
     @close="importOpen = false"
   />
 

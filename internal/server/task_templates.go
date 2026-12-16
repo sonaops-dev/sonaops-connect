@@ -13,21 +13,24 @@ import (
 )
 
 type taskTemplateInput struct {
-	Name             string `json:"name"`
-	Key              string `json:"key"`
-	GroupID          string `json:"group_id"`
-	UpstreamID       string `json:"upstream_id"`
-	PublicBasePath   string `json:"public_base_path"`
-	UpstreamBasePath string `json:"upstream_base_path"`
-	Version          string `json:"version"`
-	RecoverByKey     bool   `json:"recover_by_key"`
-	IncludeCancel    bool   `json:"include_cancel"`
-	IncludeEvents    bool   `json:"include_events"`
-	ResultMode       string `json:"result_mode"`
-	ResultFormat     string `json:"result_format,omitempty"`
-	StatusRetention  int    `json:"status_retention_seconds"`
-	ResultRetention  int    `json:"result_retention_seconds,omitempty"`
-	KeyRetention     int    `json:"key_retention_seconds"`
+	Name             string   `json:"name"`
+	Key              string   `json:"key"`
+	GroupID          string   `json:"group_id"`
+	UpstreamID       string   `json:"upstream_id"`
+	PublicBasePath   string   `json:"public_base_path"`
+	UpstreamBasePath string   `json:"upstream_base_path"`
+	Version          string   `json:"version"`
+	RecoverByKey     bool     `json:"recover_by_key"`
+	IncludeCancel    bool     `json:"include_cancel"`
+	IncludeEvents    bool     `json:"include_events"`
+	ResultMode       string   `json:"result_mode"`
+	ResultFormat     string   `json:"result_format,omitempty"`
+	StatusRetention  int      `json:"status_retention_seconds"`
+	ResultRetention  int      `json:"result_retention_seconds,omitempty"`
+	KeyRetention     int      `json:"key_retention_seconds"`
+	FileInput        string   `json:"file_input,omitempty"`
+	RequestMedia     []string `json:"request_media_types,omitempty"`
+	MaxUploadBytes   int64    `json:"max_upload_bytes,omitempty"`
 }
 type taskTemplatePlan struct {
 	Input    taskTemplateInput `json:"input"`
@@ -76,6 +79,14 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 	if !strings.HasPrefix(in.UpstreamBasePath, "/") || strings.ContainsAny(in.UpstreamBasePath, "{}?#%") || strings.HasSuffix(in.UpstreamBasePath, "/") {
 		return nil, errors.New("upstream task base must be a literal path without trailing slash")
 	}
+	rawInput := &contract.RawBodySpec{MediaTypes: in.RequestMedia, MaxBytes: in.MaxUploadBytes}
+	if in.FileInput == contract.TaskFileRaw {
+		if err := rawInput.Validate(true); err != nil {
+			return nil, err
+		}
+	} else if len(in.RequestMedia) > 0 || in.MaxUploadBytes != 0 {
+		return nil, errors.New("upload media and byte limit require an atomic Raw task")
+	}
 	representation := taskRepresentation()
 	roles := []string{"submit", "status"}
 	if in.RecoverByKey {
@@ -105,6 +116,7 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 			Task: &contract.TaskOperation{
 				Family: in.Key, Version: in.Version, Role: role, BasePath: in.PublicBasePath,
 				RetryAfterSeconds: 2, ResultMode: in.ResultMode,
+				FileInput:              in.FileInput,
 				StatusRetentionSeconds: in.StatusRetention, ResultRetentionSeconds: in.ResultRetention,
 			},
 			Description:     "Durable task owned by the upstream. Validate trusted developer/application ownership for every task, key and event. Disconnecting does not cancel the task.",
@@ -120,10 +132,22 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 			}},
 		}
 		if role == "submit" {
-			body := contract.Schema{Type: "object", Required: []string{"input"}, Properties: map[string]contract.Schema{"input": {Type: "string"}}}
-			r.PublicRequest = contract.RequestSpec{Format: "json", Body: &body, BodyRequired: true}
+			if in.FileInput == contract.TaskFileRaw {
+				r.PublicRequest = contract.RequestSpec{Format: "raw", Raw: rawInput, BodyRequired: true}
+				r.TransferPolicy = defaultTransferPolicy()
+			} else {
+				fields := []string{"input"}
+				if in.FileInput == contract.TaskFileReference {
+					fields = []string{"file_id", "content_sha256"}
+				}
+				body := contract.Schema{Type: "object", Required: fields, Properties: map[string]contract.Schema{}}
+				for _, field := range fields {
+					body.Properties[field] = contract.Schema{Type: "string"}
+					r.Bindings = append(r.Bindings, contract.Binding{Target: "body." + field, Source: contract.Source{Kind: "public", Ref: "body." + field}})
+				}
+				r.PublicRequest = contract.RequestSpec{Format: "json", Body: &body, BodyRequired: true}
+			}
 			r.UpstreamRequest = r.PublicRequest
-			r.Bindings = append(r.Bindings, contract.Binding{Target: "body.input", Source: contract.Source{Kind: "public", Ref: "body.input"}})
 			r.PublicResponse.Status = 202
 			r.Outcome.SuccessStatuses = []int{202}
 			r.CallPolicy = &contract.CallPolicy{

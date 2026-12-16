@@ -62,7 +62,9 @@ Auth、Server、Gateway 仅在私网提供自身指标 API，低基数标签覆�
 
 异步任务模板原子生成提交、状态、幂等恢复、取消、结果和可选 SSE 草稿。任务和结果由上游持久化。全快照验证关联完整，调用权仍按明确 API ID 授予。Location 由本地公开路径产生，结果未知使用原幂等键查询，断线不取消业务任务。[异步任务](ASYNC_TASKS.md)
 
-当前唯一格式为快照 schema 8、ApiBundle sonaops.io/v5。空库单一基线，无旧格式兼容路径。
+当前唯一格式为快照 schema 9、ApiBundle sonaops.io/v6。空库单一基线，无旧格式兼容路径。
+
+消费者版本以独立 API ID、路由和显式授权发布。OpenAPI 逐操作导入支持审核后原子创建选定草稿。长期 SSE 可声明上游游标，NDJSON 逐记录执行。开发者门户提供授权过滤后的迁移资料，Mock 从独立管理入口调用已审核样例。[消费者契约与联调](CONSUMER_CONTRACTS.md)
 
 ## 后续能力
 

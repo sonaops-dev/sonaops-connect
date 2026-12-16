@@ -56,7 +56,7 @@ func publicDocument(routes []contract.PublicAPI, issuer string) jsonObject {
 					links[peer.Task.Role] = peer.Path
 				}
 			}
-			operation["x-sonaops-task"] = jsonObject{
+			taskExtension := jsonObject{
 				"family":                   route.Task.Family,
 				"version":                  route.Task.Version,
 				"role":                     route.Task.Role,
@@ -68,6 +68,10 @@ func publicDocument(routes []contract.PublicAPI, issuer string) jsonObject {
 				"states":                   contract.TaskStates,
 				"ownership":                "upstream validates trusted developer and application identity",
 			}
+			if route.Task.FileInput != "" {
+				taskExtension["file_input"] = route.Task.FileInput
+			}
+			operation["x-sonaops-task"] = taskExtension
 		}
 		paths[path][strings.ToLower(route.Method)] = operation
 	}
@@ -88,7 +92,25 @@ func publicOperation(route contract.PublicAPI, path string) jsonObject {
 	if route.Group != "" {
 		out["tags"] = []string{route.Group}
 	}
+	if v := route.ConsumerVersion; v != nil {
+		out["x-sonaops-consumer-version"] = v
+		out["deprecated"] = v.State == contract.ConsumerDeprecated
+	}
 	parameters := documentParameters(route.PublicRequest, route.Path, path)
+	if task := route.Task; task != nil && task.Role == "submit" && task.FileInput == contract.TaskFileRaw {
+		parameters = append(parameters, jsonObject{
+			"name": "Content-Digest", "in": "header", "required": true,
+			"description": "RFC 9530 SHA-256 digest of the exact uploaded bytes, including multipart framing when used.",
+			"schema":      jsonObject{"type": "string", "pattern": "^sha-256=:[A-Za-z0-9+/]{43}=:$"},
+		})
+	}
+	if p := route.StreamPolicy; p != nil && p.Resume == contract.StreamResumeUpstream {
+		parameters = append(parameters, jsonObject{
+			"name": "Last-Event-ID", "in": "header", "required": false,
+			"description": "Last processed event ID. The upstream can replay events within the declared retention window. Event IDs may be received more than once.",
+			"schema":      jsonObject{"type": "string", "minLength": 1, "maxLength": contract.MaxStreamCursorBytes, "pattern": "^[!-+--~]+$"},
+		})
+	}
 	if route.CallPolicy != nil && route.CallPolicy.Idempotency != nil {
 		description := "Durable key bound to the caller and operation. Keep the original key until the outcome is known."
 		if route.CallPolicy.Idempotency.ResultPath != "" {
@@ -185,21 +207,37 @@ func documentResponses(route contract.PublicAPI) jsonObject {
 		events := make([]jsonObject, 0, len(route.PublicResponse.Events))
 		for _, name := range slices.Sorted(maps.Keys(route.PublicResponse.Events)) {
 			event := route.PublicResponse.Events[name]
+			properties := jsonObject{
+				"event": jsonObject{"type": "string", "const": name},
+				"data": jsonObject{
+					"type":             "string",
+					"contentMediaType": "application/json",
+					"contentSchema":    event.Schema,
+				},
+			}
+			required := []string{"event", "data"}
+			if p := route.StreamPolicy; p != nil && p.Resume == contract.StreamResumeUpstream && p.ErrorEvent != name {
+				properties["id"] = jsonObject{"type": "string", "minLength": 1, "maxLength": contract.MaxStreamCursorBytes, "pattern": "^[!-+--~]+$"}
+				required = append(required, "id")
+			}
 			events = append(events, jsonObject{
 				"type":                 "object",
-				"required":             []string{"event", "data"},
+				"required":             required,
 				"additionalProperties": false,
-				"properties": jsonObject{
-					"event": jsonObject{"type": "string", "const": name},
-					"data": jsonObject{
-						"type":             "string",
-						"contentMediaType": "application/json",
-						"contentSchema":    event.Schema,
-					},
-				},
+				"properties":           properties,
 			})
 		}
 		responses[strconv.Itoa(successStatus)] = jsonObject{"description": "Server-sent event stream", "content": jsonObject{"text/event-stream": jsonObject{"itemSchema": jsonObject{"oneOf": events}}}}
+	}
+	if route.PublicResponse.Mode == "records" && route.PublicResponse.Format == "ndjson" {
+		var itemSchema any = route.PublicResponse.Schema
+		if route.StreamPolicy != nil && route.StreamPolicy.EmitErrorRecord {
+			itemSchema = jsonObject{"oneOf": []any{itemSchema, contract.NDJSONErrorSchema()}}
+		}
+		responses[strconv.Itoa(successStatus)] = jsonObject{
+			"description": "Incremental newline-delimited JSON records",
+			"content":     jsonObject{contract.NDJSONMediaType: jsonObject{"itemSchema": itemSchema}},
+		}
 	}
 	errors := map[int][]contract.PublicError{}
 	for _, e := range route.ErrorResponses {

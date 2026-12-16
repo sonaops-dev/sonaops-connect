@@ -17,22 +17,25 @@ import (
 )
 
 type routeChange struct {
-	Warnings      []string `json:"warnings,omitempty"`
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Method        string   `json:"method"`
-	Path          string   `json:"path"`
-	Fields        []string `json:"fields,omitempty"`
-	ExposedFields []string `json:"exposed_fields,omitempty"`
+	Compatibility        *contract.PublicComparison `json:"compatibility,omitempty"`
+	AffectedApplications int                        `json:"affected_applications,omitempty"`
+	Warnings             []string                   `json:"warnings,omitempty"`
+	ID                   string                     `json:"id"`
+	Name                 string                     `json:"name"`
+	Method               string                     `json:"method"`
+	Path                 string                     `json:"path"`
+	Fields               []string                   `json:"fields,omitempty"`
+	ExposedFields        []string                   `json:"exposed_fields,omitempty"`
 }
 
 type releaseComparison struct {
-	ActiveVersion   int64         `json:"active_version"`
-	VersionID       int64         `json:"version_id,omitempty"`
-	Added           []routeChange `json:"added"`
-	Changed         []routeChange `json:"changed"`
-	Removed         []routeChange `json:"removed"`
-	ValidationError string        `json:"validation_error,omitempty"`
+	ActiveVersion             int64         `json:"active_version"`
+	VersionID                 int64         `json:"version_id,omitempty"`
+	Added                     []routeChange `json:"added"`
+	Changed                   []routeChange `json:"changed"`
+	Removed                   []routeChange `json:"removed"`
+	ValidationError           string        `json:"validation_error,omitempty"`
+	CompatibilityRulesVersion int           `json:"compatibility_rules_version"`
 }
 
 func (s *service) versionDiff(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +121,7 @@ func diffRoutes(current, desired []contract.Route) (releaseComparison, error) {
 	if err != nil {
 		return releaseComparison{}, err
 	}
-	out := releaseComparison{Added: []routeChange{}, Changed: []routeChange{}, Removed: []routeChange{}}
+	out := releaseComparison{Added: []routeChange{}, Changed: []routeChange{}, Removed: []routeChange{}, CompatibilityRulesVersion: contract.PublicCompatibilityRulesVersion}
 	remaining := make(map[string]contract.Route, len(current))
 	for _, route := range current {
 		remaining[route.ID] = route
@@ -143,6 +146,16 @@ func diffRoutes(current, desired []contract.Route) (releaseComparison, error) {
 		}
 		if len(fields) != 0 {
 			summary.Fields = fields
+			oldPublic, err := previous.PublicAPI()
+			if err != nil {
+				return releaseComparison{}, err
+			}
+			newPublic, err := route.PublicAPI()
+			if err != nil {
+				return releaseComparison{}, err
+			}
+			compatibility := contract.ComparePublic(oldPublic, newPublic)
+			summary.Compatibility = &compatibility
 			summary.ExposedFields = newlyExposedFields(previous.PublicResponse.Schema, route.PublicResponse.Schema)
 			out.Changed = append(out.Changed, summary)
 		}
@@ -159,6 +172,18 @@ func diffRoutes(current, desired []contract.Route) (releaseComparison, error) {
 	sortChanges(out.Changed)
 	sortChanges(out.Removed)
 	return out, nil
+}
+
+func checkPublicChanges(comparison releaseComparison) error {
+	for _, change := range comparison.Changed {
+		for _, finding := range change.Compatibility.Changes {
+			switch finding.Classification {
+			case contract.PublicBreaking, contract.PublicUnknown:
+				return releaseFault{change.Method + " " + change.Path + " " + finding.Path + ": " + finding.Reason + ". Publish under an independent consumer API version."}
+			}
+		}
+	}
+	return nil
 }
 
 func changedRouteFields(previous, desired contract.Route) ([]string, error) {

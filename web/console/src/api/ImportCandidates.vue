@@ -1,80 +1,444 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { Button, Checkbox, Input, Select, Tag, Textarea } from '@arco-design/web-vue'
 import { t } from '../../../shared/src/locale'
-import { ref } from 'vue'
-import { Button, Select, Textarea } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
-import type { APIRoute } from '../../../shared/src/api'
+import type { APIRoute, Projection, Schema } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
 import type { Group, UpstreamChoice } from '../consoleAPI'
 
-defineProps<{ groups: Group[]; upstreams: UpstreamChoice[] }>()
-const emit = defineEmits<{ close: []; review: [route: APIRoute, warnings: string[]] }>()
+const props = defineProps<{ groups: Group[]; upstreams: UpstreamChoice[] }>()
+const emit = defineEmits<{
+  close: []
+  created: []
+  review: [
+    route: APIRoute,
+    notices: string[],
+    saveReview: (route: APIRoute) => void,
+    firstReview: boolean,
+  ]
+}>()
+
+interface Candidate {
+  id: string
+  source: { method: string; path: string; pointer: string; operation_id?: string }
+  status: 'ready' | 'needs_review' | 'unsupported' | 'conflict'
+  route?: APIRoute
+  diagnostics: { code: string; message: string; pointer: string; suggestion: string }[]
+}
+
+interface ImportDraft {
+  candidate_id: string
+  key: string
+  route: Omit<APIRoute, 'key'>
+}
+
+interface ImportSelection extends ImportDraft {
+  confirm_public_fields: true
+}
+
 const draft = ref({ group_id: '', upstream_id: '', format: 'openapi', document: '' })
-const candidates = ref<{ route: APIRoute; warnings: string[] }[] | null>(null)
+const candidates = ref<Candidate[]>()
+const reviewed = ref<Record<string, APIRoute>>({})
+const selected = ref<string[]>([])
+const upstreamRevision = computed(
+  () =>
+    props.upstreams.find((row) => row.id === draft.value.upstream_id)?.published_config?.revision,
+)
+interface PlanInput {
+  source: typeof draft.value
+  upstream_revision: string
+  selections: ImportSelection[]
+}
+const plan = ref<{
+  input: PlanInput
+  digest: string
+  upstream_revision: string
+  drafts: ImportDraft[]
+}>()
 const { busy, error, run } = useAction()
+const statusLabel = {
+  ready: 'importCandidates.ready',
+  needs_review: 'importCandidates.needsReview',
+  unsupported: 'importCandidates.unsupported',
+  conflict: 'importCandidates.conflict',
+} as const
+watch(
+  draft,
+  () => {
+    candidates.value = undefined
+    reviewed.value = {}
+    selected.value = []
+    plan.value = undefined
+  },
+  { deep: true },
+)
 
 async function readDocument(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
   if (!file) return
-  try {
+  await run(async () => {
     if (file.size > 512 * 1024) throw new Error(t('importCandidates.useAFileOf512KbOrLess'))
     draft.value.document = await file.text()
-    error.value = ''
-  } catch (err) {
-    error.value = err instanceof Error ? err.message : t('importCandidates.theDocumentCouldNotBeRead')
-  }
+  })
 }
 
-function preview() {
-  if (!draft.value.group_id || !draft.value.upstream_id) {
+function analyze() {
+  if (!draft.value.group_id || !upstreamRevision.value) {
     error.value = t('importCandidates.selectAnApiGroupAndUpstreamBeforePreviewing')
     return
   }
   return run(async () => {
-    candidates.value = (await admin.send<{ candidates: { route: APIRoute; warnings: string[] }[] }>('import', 'POST', draft.value)).candidates
+    candidates.value = (
+      await admin.send<{ candidates: Candidate[] }>('import', 'POST', draft.value)
+    ).candidates
+    reviewed.value = {}
+    selected.value = []
+    plan.value = undefined
   })
+}
+
+function review(candidate: Candidate) {
+  const route = reviewed.value[candidate.id] || candidate.route
+  if (!route) return
+  const firstReview = !reviewed.value[candidate.id]
+  const derivedKey = [
+    route.method.toLowerCase(),
+    route.path.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+  ]
+    .join('-')
+    .replace(/-+/g, '-')
+    .slice(0, 65)
+    .replace(/-$/, '')
+  emit(
+    'review',
+    { ...route, key: route.key || derivedKey },
+    candidate.diagnostics.map((entry) => entry.message),
+    (edited) => {
+      reviewed.value[candidate.id] = edited
+      selected.value = selected.value.filter((id) => id !== candidate.id)
+      plan.value = undefined
+    },
+    firstReview,
+  )
+}
+
+function previewBatch() {
+  const revision = upstreamRevision.value
+  if (!revision || !selected.value.length) return
+  return run(async () => {
+    const selections = selected.value.map((id): ImportSelection => {
+      const draft = reviewed.value[id]
+      if (!draft?.key) throw new Error(t('importCandidates.keyRequired'))
+      const { key, ...route } = draft
+      return { candidate_id: id, key, route, confirm_public_fields: true }
+    })
+    const input: PlanInput = { source: { ...draft.value }, upstream_revision: revision, selections }
+    const preview = await admin.send<Omit<NonNullable<typeof plan.value>, 'input'>>(
+      'import/plan',
+      'POST',
+      input,
+    )
+    plan.value = { ...preview, input }
+  })
+}
+
+function selectCandidate(id: string, checked: boolean) {
+  selected.value = checked
+    ? [...selected.value, id]
+    : selected.value.filter((candidate) => candidate !== id)
+}
+
+function createDrafts() {
+  const preview = plan.value
+  if (!preview) return
+  return run(async () => {
+    await admin.send('import/apply', 'POST', { plan: preview.input, digest: preview.digest })
+    emit('created')
+  })
+}
+
+function publicFields(schema?: Schema, projection?: Projection, path = '$'): string[] {
+  if (!schema) return []
+  const fields = Object.entries(schema.properties ?? {})
+  if (fields.length) {
+    return fields.flatMap(([name, field]) =>
+      publicFields(field, projection?.properties?.[name], path + '.' + name),
+    )
+  }
+  if (schema.items) return publicFields(schema.items, projection?.items, path + '[]')
+  const source = projection?.expression ? 'CEL' : projection?.from
+  return [source ? path + ' ← ' + source : path]
+}
+
+function responseFields(route: APIRoute) {
+  const result = route.public_response
+  return [
+    ...publicFields(result.schema, result.mapping),
+    ...Object.entries(result.events ?? {}).flatMap(([name, event]) =>
+      publicFields(event.schema, event.mapping, name),
+    ),
+    ...(result.raw?.media_types ?? []),
+  ]
+}
+
+function requestFields(route: APIRoute) {
+  return [
+    ...(['path', 'query', 'headers'] as const).flatMap((location) =>
+      Object.keys(route.public_request[location] ?? {}).map((name) => location + '.' + name),
+    ),
+    ...publicFields(route.public_request.body, undefined, 'body'),
+    ...(route.public_request.raw?.media_types ?? []),
+  ]
 }
 </script>
 
 <template>
-  <PageView :title="t('importCandidates.importAnApiContract')" :description="t('importCandidates.reviewExtractedOperationsAndSchemasBeforeSavingIndividual')">
-    <template #actions><Button @click="emit('close')">{{ t('importCandidates.backToApis') }}</Button></template>
+  <PageView
+    :title="t('importCandidates.importAnApiContract')"
+    :description="t('importCandidates.batchDescription')"
+  >
+    <template #actions>
+      <Button
+        :disabled="busy"
+        @click="emit('close')"
+        >{{ t('importCandidates.backToApis') }}</Button
+      >
+    </template>
     <section class="panel padded">
-      <form class="dialog-form" @submit.prevent="preview">
-        <div class="form-grid">
-          <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('importCandidates.format') }}</span><Select v-model="draft.format" :aria-label="t('importCandidates.format')" :options="[{label: t('importCandidates.openapiYamlOrJson'), value: 'openapi'}, {label: t('importCandidates.jsonRequestResponseExample'), value: 'json'}]" /></div>
-          <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('routeForm.apiGroup') }}</span><Select v-model="draft.group_id" :aria-label="t('routeForm.apiGroup')" :placeholder="t('routeForm.selectGroup')" :options="groups.map(group => ({label: group.name, value: group.id}))" /></div>
-          <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('routeForm.upstream') }}</span><Select v-model="draft.upstream_id" :aria-label="t('routeForm.upstream')" :placeholder="t('routeForm.selectUpstream')" :options="upstreams.filter(row => row.enabled).map(upstream => ({label: upstream.name, value: upstream.id}))" /></div>
-          <label>{{ t('importCandidates.chooseFile') }}<input type="file" accept=".yaml,.yml,.json" @change="readDocument" /></label>
-        </div>
+      <form
+        class="dialog-form"
+        @submit.prevent="analyze"
+      >
+        <fieldset
+          :disabled="busy || !!plan"
+          class="form-grid source-fields"
+        >
+          <div class="source-field">
+            <span>{{ t('importCandidates.format') }}</span>
+            <Select
+              v-model="draft.format"
+              :disabled="busy || !!plan"
+              :aria-label="t('importCandidates.format')"
+              :options="[
+                { label: t('importCandidates.openapiYamlOrJson'), value: 'openapi' },
+                { label: t('importCandidates.jsonRequestResponseExample'), value: 'json' },
+              ]"
+            />
+          </div>
+          <div class="source-field">
+            <span>{{ t('routeForm.apiGroup') }}</span>
+            <Select
+              v-model="draft.group_id"
+              :disabled="busy || !!plan"
+              :aria-label="t('routeForm.apiGroup')"
+              :placeholder="t('routeForm.selectGroup')"
+              :options="groups.map((group) => ({ label: group.name, value: group.id }))"
+            />
+          </div>
+          <div class="source-field">
+            <span>{{ t('routeForm.upstream') }}</span>
+            <Select
+              v-model="draft.upstream_id"
+              :disabled="busy || !!plan"
+              :aria-label="t('routeForm.upstream')"
+              :placeholder="t('routeForm.selectUpstream')"
+              :options="
+                upstreams
+                  .filter((row) => row.enabled && row.published_config?.revision)
+                  .map((row) => ({ label: row.name, value: row.id }))
+              "
+            />
+          </div>
+          <label>
+            {{ t('importCandidates.chooseFile') }}
+            <input
+              type="file"
+              accept=".yaml,.yml,.json"
+              @change="readDocument"
+            />
+          </label>
+        </fieldset>
         <label>
           {{ t('importCandidates.sourceDocument') }}
-          <Textarea v-model="draft.document" :placeholder="t('importCandidates.pasteAnOpenapiDocumentOrJsonExample')" :textarea-attrs="{ rows: 10, required: true, spellcheck: false, 'aria-label': t('importCandidates.sourceDocument') }" />
-          <small v-if="draft.format === 'json'">{{ t('importCandidates.useRequestOrResponseObjectsAndProvideA') }}</small>
+          <Textarea
+            v-model="draft.document"
+            :disabled="busy || !!plan"
+            :placeholder="t('importCandidates.pasteAnOpenapiDocumentOrJsonExample')"
+            :textarea-attrs="{
+              rows: 10,
+              required: true,
+              spellcheck: false,
+              'aria-label': t('importCandidates.sourceDocument'),
+            }"
+          />
+          <small v-if="draft.format === 'json'">{{
+            t('importCandidates.useRequestOrResponseObjectsAndProvideA')
+          }}</small>
         </label>
-        <p v-if="error" class="error-notice" role="alert">{{ error }}</p>
-        <div><Button type="primary" html-type="submit" :loading="busy">{{ t('importCandidates.previewImport') }}</Button></div>
+        <div>
+          <Button
+            type="primary"
+            html-type="submit"
+            :loading="busy"
+            :disabled="!!plan"
+            >{{ t('importCandidates.previewImport') }}</Button
+          >
+        </div>
       </form>
     </section>
-    <section v-if="candidates" class="panel padded">
+    <p
+      v-if="error"
+      class="error-notice"
+      role="alert"
+    >
+      {{ error }}
+    </p>
+    <section
+      v-if="candidates && !plan"
+      class="panel padded"
+    >
       <h2>{{ t('importCandidates.importCandidates') }}</h2>
-      <p v-if="!candidates.length">{{ t('importCandidates.theDocumentDidNotHaveSupportedOperations') }}</p>
-      <div v-for="(candidate, index) in candidates" :key="index" class="candidate">
+      <p v-if="!candidates.length">
+        {{ t('importCandidates.theDocumentDidNotHaveSupportedOperations') }}
+      </p>
+      <div
+        v-for="candidate in candidates"
+        :key="candidate.id"
+        class="candidate"
+      >
         <div class="action-row">
-          <strong>{{ candidate.route.name }}</strong>
-          <code>{{ candidate.route.method }} {{ candidate.route.path }}</code>
-          <Button type="text" @click="emit('review', candidate.route, candidate.warnings ?? [])">{{ t('importCandidates.reviewDraft') }}</Button>
+          <strong v-if="candidate.route">{{ candidate.route.name }}</strong>
+          <code>{{ candidate.source.method }} {{ candidate.source.path }}</code>
+          <Tag>{{ t(statusLabel[candidate.status]) }}</Tag>
+          <Button
+            v-if="
+              candidate.route &&
+              candidate.status !== 'unsupported' &&
+              candidate.status !== 'conflict'
+            "
+            type="text"
+            :disabled="busy"
+            @click="review(candidate)"
+            >{{ t('importCandidates.reviewDraft') }}</Button
+          >
         </div>
-        <ul v-if="candidate.warnings?.length">
-          <li v-for="warning in candidate.warnings" :key="warning">{{ warning }}</li>
+        <p class="muted">
+          <code>{{ candidate.source.pointer }}</code
+          >{{ candidate.source.operation_id ? ' · ' + candidate.source.operation_id : '' }}
+        </p>
+        <ul v-if="candidate.diagnostics.length">
+          <li
+            v-for="entry in candidate.diagnostics"
+            :key="entry.code + entry.pointer + entry.message"
+          >
+            <code>{{ entry.code }} {{ entry.pointer }}</code> {{ entry.message }}
+            <p v-if="entry.suggestion">{{ entry.suggestion }}</p>
+          </li>
         </ul>
+        <Checkbox
+          v-if="reviewed[candidate.id]"
+          :model-value="selected.includes(candidate.id)"
+          :disabled="busy"
+          @change="(checked) => selectCandidate(candidate.id, checked === true)"
+          >{{
+            t('importCandidates.confirmSelection', {
+              operation: candidate.source.method + ' ' + candidate.source.path,
+            })
+          }}</Checkbox
+        >
+      </div>
+      <Button
+        type="primary"
+        :disabled="!selected.length"
+        :loading="busy"
+        @click="previewBatch"
+      >
+        {{ t('importCandidates.previewBatch') }}
+      </Button>
+    </section>
+    <section
+      v-if="plan"
+      class="panel padded"
+    >
+      <h2>{{ t('importCandidates.previewBatch') }}</h2>
+      <p>
+        {{ t('workspace.upstreamRevision') }} <code>{{ plan.upstream_revision }}</code>
+      </p>
+      <p>
+        {{ t('importCandidates.digest') }} <code>{{ plan.digest }}</code>
+      </p>
+      <details
+        v-for="row in plan.drafts"
+        :key="row.candidate_id"
+        class="candidate"
+        open
+      >
+        <summary>
+          <strong>{{ row.route.name }}</strong> ·
+          <code>{{ row.route.method }} {{ row.route.path }}</code>
+        </summary>
+        <p>
+          {{ t('apIs.stableApiKey') }} <code>{{ row.key }}</code>
+        </p>
+        <p>{{ t('routeForm.publicRequest') }}</p>
+        <ul>
+          <li
+            v-for="field in requestFields(row.route)"
+            :key="field"
+          >
+            <code>{{ field }}</code>
+          </li>
+        </ul>
+        <ul>
+          <li
+            v-for="binding in row.route.bindings"
+            :key="binding.target"
+          >
+            <code>{{ binding.target }} ← {{ binding.source.ref || binding.source.kind }}</code>
+          </li>
+        </ul>
+        <p>{{ t('routeForm.publicResponse') }}</p>
+        <ul>
+          <li
+            v-for="field in responseFields(row.route)"
+            :key="field"
+          >
+            <code>{{ field }}</code>
+          </li>
+        </ul>
+        <p v-if="row.route.public_response.raw">{{ t('raw.responseBoundary') }}</p>
+      </details>
+      <div class="action-row">
+        <Button
+          :disabled="busy"
+          @click="plan = undefined"
+          >{{ t('apIs.backToCandidates') }}</Button
+        >
+        <Button
+          type="primary"
+          :loading="busy"
+          @click="createDrafts"
+          >{{ t('importCandidates.createBatch') }}</Button
+        >
       </div>
     </section>
   </PageView>
 </template>
 
 <style scoped>
+.source-fields {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.source-field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
 .candidate {
   padding-block: 10px;
   border-bottom: 1px solid var(--line);

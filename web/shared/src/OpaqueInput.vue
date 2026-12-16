@@ -3,7 +3,7 @@ import { Input, Select, Textarea } from '@arco-design/web-vue'
 import { t } from './locale'
 import type { RawBodySpec } from './api'
 import type { OpaqueDraft } from './opaque'
-const props = defineProps<{ spec: RawBodySpec; sample?: boolean }>()
+const props = defineProps<{ spec: RawBodySpec; sample?: boolean; exactFile?: boolean }>()
 const draft = defineModel<OpaqueDraft>({ required: true })
 function chooseFile(event: Event) {
   draft.value.file = (event.target as HTMLInputElement).files?.[0]
@@ -18,7 +18,14 @@ function chooseFile(event: Event) {
         :aria-label="t('raw.mediaType')"
         :options="props.spec.media_types"
     /></label>
-    <template v-if="draft.mediaType === 'multipart/form-data'">
+    <label v-if="exactFile && draft.mediaType === 'multipart/form-data'">
+      {{ t('raw.boundary') }}
+      <Input
+        v-model="draft.boundary"
+        :max-length="70"
+      />
+    </label>
+    <template v-else-if="!exactFile && draft.mediaType === 'multipart/form-data'">
       <label
         >{{ t('raw.fileField')
         }}<Input
@@ -34,7 +41,7 @@ function chooseFile(event: Event) {
           placeholder="name=value&amp;enabled=false"
       /></label>
     </template>
-    <label v-else
+    <label v-else-if="!exactFile"
       >{{ t('raw.inputMode')
       }}<Select
         v-model="draft.mode"
@@ -44,7 +51,7 @@ function chooseFile(event: Event) {
           { value: 'text', label: t('raw.text') },
         ]"
     /></label>
-    <label v-if="draft.mode === 'file' || draft.mediaType === 'multipart/form-data'"
+    <label v-if="exactFile || draft.mode === 'file' || draft.mediaType === 'multipart/form-data'"
       >{{ t('raw.file')
       }}<input
         type="file"
@@ -59,7 +66,11 @@ function chooseFile(event: Event) {
         :textarea-attrs="{ 'aria-label': t('raw.body'), spellcheck: false }"
     /></label>
     <small>{{
-      sample ? t('raw.sampleHelp') : t('raw.uploadLimit', { bytes: spec.max_bytes })
+      exactFile
+        ? t('task.rawFileHelp')
+        : sample
+          ? t('raw.sampleHelp')
+          : t('raw.uploadLimit', { bytes: spec.max_bytes })
     }}</small>
   </div>
 </template>

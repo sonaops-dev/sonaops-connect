@@ -22,15 +22,21 @@ var errStreamByteBudget = errors.New("stream byte budget exceeded")
 type streamReader struct {
 	reader io.Reader
 	budget byteBudget
+	onRead func()
 }
 
 func (r *streamReader) Read(p []byte) (int, error) {
-	return r.budget.read(r.reader, p)
+	count, err := r.budget.read(r.reader, p)
+	if count > 0 && r.onRead != nil {
+		r.onRead()
+	}
+	return count, err
 }
 
 type sseEvent struct {
 	name string
 	data []byte
+	id   string
 }
 
 type sseUnit struct {
@@ -40,7 +46,7 @@ type sseUnit struct {
 
 // Each emitted unit represents upstream progress, including comment heartbeats.
 // Network chunks are never treated as events. The unbuffered handoff bounds read-ahead.
-func readSSE(ctx context.Context, body io.Reader, maxEvent int, maxBytes int64, out chan<- sseUnit) {
+func readSSE(ctx context.Context, body io.Reader, maxEvent int, maxBytes int64, out chan<- sseUnit, withCursor bool) {
 	defer close(out)
 	state, _ := ctx.Value(transferContextKey{}).(*transferState)
 	reader := bufio.NewScanner(&streamReader{
@@ -58,6 +64,8 @@ func readSSE(ctx context.Context, body io.Reader, maxEvent int, maxBytes int64, 
 	}
 	var data bytes.Buffer
 	name := "message"
+	cursor := ""
+	hasCursor := false
 	first := true
 	eventBytes := 0
 	for reader.Scan() {
@@ -78,11 +86,19 @@ func readSSE(ctx context.Context, body io.Reader, maxEvent int, maxBytes int64, 
 		unit := sseUnit{}
 		if len(raw) == 0 {
 			if data.Len() > 0 {
+				if withCursor && !hasCursor {
+					send(sseUnit{err: errors.New("resumable event is missing its cursor")})
+					return
+				}
 				payload := append([]byte(nil), data.Bytes()[:data.Len()-1]...)
-				unit.event = &sseEvent{name, payload}
+				unit.event = &sseEvent{name: name, data: payload, id: cursor}
+			} else if hasCursor {
+				send(sseUnit{err: errors.New("cursor is not attached to a business event")})
+				return
 			}
 			data.Reset()
 			name = "message"
+			cursor, hasCursor = "", false
 			eventBytes = 0
 		} else if raw[0] != ':' {
 			field, value, _ := bytes.Cut(raw, []byte{':'})
@@ -93,7 +109,14 @@ func readSSE(ctx context.Context, body io.Reader, maxEvent int, maxBytes int64, 
 			case "data":
 				data.Write(value)
 				data.WriteByte('\n')
-				// IDs and retry values are deliberately not exposed without a resume contract.
+			case "id":
+				if withCursor {
+					if hasCursor || !contract.ValidStreamCursor(string(value)) {
+						send(sseUnit{err: errors.New("invalid or duplicate event cursor")})
+						return
+					}
+					cursor, hasCursor = string(value), true
+				}
 			}
 		}
 		if !send(unit) {
@@ -191,7 +214,11 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 		record.respond(w, 500, "INTERNAL_ERROR", "Invalid upstream request", nil, nil)
 		return
 	}
-	req.Header.Set("Accept", "text/event-stream")
+	streamMedia := item.plan.StreamMediaType()
+	req.Header.Set("Accept", streamMedia)
+	if mapped.ResumeCursor != "" {
+		req.Header.Set("Last-Event-ID", mapped.ResumeCursor)
+	}
 	req.GetBody = nil
 	// Header timeout ends only the handshake, independently of stream lifetime.
 	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, func() { cancel(errUpstreamHeaderTimeout) })
@@ -230,7 +257,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 		return
 	}
 	media, params, mediaErr := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if mediaErr != nil || media != "text/event-stream" || len(response.Header.Values("Content-Type")) != 1 || (params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8")) {
+	if mediaErr != nil || media != streamMedia || len(response.Header.Values("Content-Type")) != 1 || (params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8")) {
 		respondFailure(true, contract.ErrInvalidUpstreamResponse)
 		return
 	}
@@ -250,7 +277,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 		writeTimeout = time.Duration(transfer.WriteTimeoutMS) * time.Millisecond
 	}
 	_ = controller.SetWriteDeadline(time.Now().Add(writeTimeout))
-	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Content-Type", streamMedia+"; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 	record.status = 200
@@ -269,14 +296,26 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 		defer finish()
 	}
 	units := make(chan sseUnit)
-	go readSSE(ctx, response.Body, p.MaxEventBytes, inputBytes, units)
+	ndjson := item.plan.IsNDJSON()
+	var activity <-chan struct{}
+	if ndjson {
+		upstreamRead := make(chan struct{}, 1)
+		activity = upstreamRead
+		go readNDJSON(ctx, response.Body, p.MaxEventBytes, inputBytes, upstreamRead, units)
+	} else {
+		go readSSE(ctx, response.Body, p.MaxEventBytes, inputBytes, units, p.Resume == contract.StreamResumeUpstream)
+	}
 	idle := time.NewTimer(time.Duration(p.IdleTimeoutMS) * time.Millisecond)
 	defer idle.Stop()
-	heartbeat := time.NewTicker(time.Duration(p.HeartbeatIntervalMS) * time.Millisecond)
-	defer heartbeat.Stop()
+	var heartbeat <-chan time.Time
+	if p.HeartbeatIntervalMS > 0 {
+		ticker := time.NewTicker(time.Duration(p.HeartbeatIntervalMS) * time.Millisecond)
+		defer ticker.Stop()
+		heartbeat = ticker.C
+	}
 	var first <-chan time.Time
 	var firstTimer *time.Timer
-	if p.Kind == "finite" {
+	if p.FirstEventTimeoutMS > 0 {
 		firstTimer = time.NewTimer(time.Duration(p.FirstEventTimeoutMS) * time.Millisecond)
 		defer firstTimer.Stop()
 		first = firstTimer.C
@@ -297,8 +336,18 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	fail := func(reason executionReason, code string) {
 		record.terminate(reason)
 		record.code = code
+		problem := map[string]string{"code": code, "request_id": record.requestID}
+		if ndjson {
+			if p.EmitErrorRecord {
+				raw, _ := json.Marshal(map[string]any{contract.NDJSONErrorField: problem})
+				if len(raw)+1 <= p.MaxEventBytes && write(append(raw, '\n')) == nil {
+					return
+				}
+			}
+			panic(http.ErrAbortHandler)
+		}
 		if p.ErrorEvent != "" {
-			data, _ := json.Marshal(map[string]string{"code": code, "request_id": record.requestID})
+			data, _ := json.Marshal(problem)
 			_ = write([]byte(fmt.Sprintf("event: %s\ndata: %s\n\n", p.ErrorEvent, data)))
 		}
 	}
@@ -340,7 +389,9 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 		case <-idle.C:
 			fail(reasonUpstreamIdle, "UPSTREAM_IDLE_TIMEOUT")
 			return
-		case <-heartbeat.C:
+		case <-activity:
+			idle.Reset(time.Duration(p.IdleTimeoutMS) * time.Millisecond)
+		case <-heartbeat:
 			if err := write([]byte(": heartbeat\n\n")); err != nil {
 				if errors.Is(err, errStreamByteBudget) {
 					fail(reasonStreamBudget, "STREAM_BUDGET_EXCEEDED")
@@ -358,7 +409,10 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 				return
 			}
 			if !ok {
-				if p.Kind == "subscription" {
+				if p.Completion == "eof" {
+					record.terminate(reasonCompleted)
+					record.code = "OK"
+				} else if p.Kind == "subscription" {
 					record.terminate(reasonStreamClosed)
 					record.code = "STREAM_CLOSED"
 				} else {
@@ -388,29 +442,28 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			if unit.event == nil {
 				continue
 			}
-			name, value, complete, err := item.plan.ProjectEventWithBudget(unit.event.name, unit.event.data, evaluation, mapped.PublicPath)
+			var payload []byte
+			var complete bool
+			var err error
+			if ndjson {
+				payload, complete, err = item.ndjsonRecord(unit.event.data, token, evaluation)
+			} else {
+				payload, complete, err = item.ssePayload(unit.event, token, mapped.PublicPath, evaluation)
+			}
 			if err != nil {
-				if errors.Is(err, contract.ErrEvaluationBudget) {
+				switch {
+				case errors.Is(err, contract.ErrEvaluationBudget):
 					fail(reasonEvaluation, "STREAM_EVALUATION_BUDGET_EXCEEDED")
-					return
+				case errors.Is(err, contract.ErrRecordByteBudget):
+					fail(reasonStreamBudget, "STREAM_BUDGET_EXCEEDED")
+				default:
+					fail(reasonInvalidResponse, "UPSTREAM_RESPONSE_INVALID")
 				}
-				fail(reasonInvalidResponse, "UPSTREAM_RESPONSE_INVALID")
-				return
-			}
-			value = item.redactBackend(value, token)
-			if item.plan.ValidatePublicEvent(name, value) != nil || contract.ValidateTaskIdentity(item.spec.Task, value, mapped.PublicPath) != nil {
-				fail(reasonInvalidResponse, "UPSTREAM_RESPONSE_INVALID")
-				return
-			}
-			raw, err := json.Marshal(value)
-			if err != nil {
-				fail(reasonInvalidResponse, "UPSTREAM_RESPONSE_INVALID")
 				return
 			}
 			if complete {
 				record.execution.writeUnknown = false
 			}
-			payload := []byte(fmt.Sprintf("event: %s\ndata: %s\n\n", name, raw))
 			count++
 			if count > p.MaxEvents {
 				fail(reasonStreamBudget, "STREAM_BUDGET_EXCEEDED")
@@ -442,4 +495,27 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			}
 		}
 	}
+}
+
+func (item *route) ssePayload(event *sseEvent, token string, path map[string]string, evaluation *contract.EvaluationBudget) ([]byte, bool, error) {
+	name, value, complete, err := item.plan.ProjectEventWithBudget(event.name, event.data, evaluation, path)
+	if err != nil {
+		return nil, false, err
+	}
+	value = item.redactBackend(value, token)
+	if item.plan.ValidatePublicEvent(name, value) != nil || contract.ValidateTaskIdentity(item.spec.Task, value, path) != nil {
+		return nil, false, contract.ErrInvalidUpstreamResponse
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, false, err
+	}
+	payload := []byte(fmt.Sprintf("event: %s\ndata: %s\n\n", name, raw))
+	if event.id != "" {
+		if item.redactBackend(event.id, token) != event.id {
+			return nil, false, contract.ErrInvalidUpstreamResponse
+		}
+		payload = append([]byte("id: "+event.id+"\n"), payload...)
+	}
+	return payload, complete, nil
 }

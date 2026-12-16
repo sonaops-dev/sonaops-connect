@@ -28,7 +28,7 @@ SONAOPS_RAW_ONLY=1 SONAOPS_RAW_BROWSER=1 ./tests/acceptance.sh
 
 验收覆盖表单、Multipart、较大上传的字节完整性、PDF 下载、两侧混合格式、已知和未知长度超限、取消、错误及敏感头隔离。Chromium 验证创建/编辑格式、文件模拟和真实调用、门户上传及实际 PDF 下载。JSON/SSE 由常规验收继续覆盖。
 
-当前唯一格式为快照 schema 8、ApiBundle sonaops.io/v5；不支持旧格式解码。
+当前唯一格式为快照 schema 9、ApiBundle sonaops.io/v6；不支持旧格式解码。
 
 ## 提交成功前的完整预算检查
 

@@ -609,6 +609,78 @@ try {
   await button(admin, 'Back to APIs')
   assert.equal(await admin.getByRole('row').filter({ hasText: 'Imported candidate' }).count(), 0)
 
+  await button(admin, 'Import API')
+  for (const [label, value] of [
+    ['API group', 'Browser Protocol'],
+    ['Upstream', 'Browser Fixture'],
+  ]) {
+    await admin.getByLabel(label, { exact: true }).first().click()
+    await admin.locator('.arco-select-option:visible').filter({ hasText: value }).last().click()
+  }
+  const selectedImports = ['/api/v1/browser-import-alpha', '/api/v1/browser-import-beta']
+  const openAPIDocument = {
+    openapi: '3.1.0',
+    info: { title: 'Browser import', version: '1.0.0' },
+    paths: Object.fromEntries(
+      selectedImports.map((path, index) => [
+        path,
+        {
+          get: {
+            summary: 'Selected browser import ' + (index + 1),
+            responses: {
+              200: {
+                description: 'OK',
+                content: {
+                  'application/json': {
+                    schema: { type: 'object', properties: { value: { type: 'string' } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ]),
+    ),
+  }
+  openAPIDocument.paths['/api/v1/browser-import-unselected'] = {
+    head: { responses: { 204: { description: 'No content' } } },
+  }
+  await admin.getByLabel('Source document').fill(JSON.stringify(openAPIDocument))
+  const analyzedBatch = await (await submit(admin, '/manage/admin/import', 'Preview import')).json()
+  assert.equal(analyzedBatch.candidates.length, 3)
+  assert.equal(
+    analyzedBatch.candidates.filter((candidate) => candidate.status === 'unsupported').length,
+    1,
+  )
+  await admin
+    .getByText('UNSUPPORTED_METHOD #/paths/~1api~1v1~1browser-import-unselected/head', {
+      exact: true,
+    })
+    .waitFor()
+  for (const path of selectedImports) {
+    await admin
+      .locator('.candidate')
+      .filter({ hasText: 'GET ' + path })
+      .getByRole('button', { name: 'Review draft' })
+      .click()
+    await apiSection('Public response')
+    await setArcoCheckbox(locator(admin, 'checkbox', 'Expose value'))
+    await button(admin, 'Keep reviewed operation')
+    await setArcoCheckbox(
+      locator(admin, 'checkbox', 'Approve public fields and select GET ' + path),
+    )
+  }
+  const importedBatchPlan = await (
+    await submit(admin, '/manage/admin/import/plan', 'Preview selected drafts')
+  ).json()
+  assert.equal(importedBatchPlan.drafts.length, 2)
+  assert.ok(importedBatchPlan.digest)
+  const importedBatch = await (
+    await submit(admin, '/manage/admin/import/apply', 'Create selected drafts', 201)
+  ).json()
+  assert.deepEqual(importedBatch.map((api) => api.path).sort(), selectedImports)
+  assert.ok(importedBatch.every((api) => !api.published))
+
   await link(admin, 'Publish release')
   await button(admin, 'Publish release')
   await setArcoCheckbox(
@@ -645,6 +717,29 @@ try {
   )
   await button(admin, 'Review tested changes')
   assert.equal((await candidateReview).status(), 201)
+  const mock = await (
+    await submit(
+      admin,
+      new URL((await candidateReview).url()).pathname.replace(/\/review$/, '/mock'),
+      'Issue mock credential',
+      201,
+    )
+  ).json()
+  const mockToken = admin.getByLabel('Mock credential', { exact: true })
+  assert.equal(await mockToken.getAttribute('type'), 'password')
+  const mockResponse = await fetch(mock.url, {
+    method: mock.method,
+    headers: { Authorization: 'Bearer ' + mock.token },
+  })
+  assert.equal(mockResponse.status, 200)
+  assert.equal(mockResponse.headers.get('X-Sonaops-Mock'), 'true')
+  assert.deepEqual((await mockResponse.json()).data, { value: 12 })
+  await admin
+    .getByRole('group', { name: 'Mock credential', exact: true })
+    .getByRole('button', { name: 'Close', exact: true })
+    .click()
+  await mockToken.waitFor({ state: 'detached' })
+  console.log('PASS M15 Chromium issuance and use of an isolated reviewed mock credential')
   await admin.getByLabel('Notes').fill('Browser acceptance release')
   await locator(admin.getByRole('dialog'), 'button', 'Publish release').click()
   await row(admin, 'Browser acceptance release')
@@ -879,7 +974,7 @@ try {
     'name',
     'schemas',
   ])
-  assert.equal(exported.api_version, 'sonaops.io/v5')
+  assert.equal(exported.api_version, 'sonaops.io/v6')
   assert.deepEqual(exported.schemas, [])
   await submit(
     admin,
@@ -981,6 +1076,8 @@ try {
     .click()
   await button(admin, 'Select visible APIs')
   await setArcoCheckbox(locator(admin, 'checkbox', 'Browser Stream'), false)
+  await setArcoCheckbox(locator(admin, 'checkbox', 'Selected browser import 1'), false)
+  await setArcoCheckbox(locator(admin, 'checkbox', 'Selected browser import 2'), false)
   assert.equal(await locator(admin, 'checkbox', 'Browser Echo').isChecked(), true)
   assert.equal(await locator(admin, 'checkbox', 'Browser Copy').isChecked(), true)
   const grantPath = '/manage/admin/developers/' + developerAccount.id + '/apis'
@@ -1020,6 +1117,12 @@ try {
   const file = await download
   const specification = JSON.parse(await readFile(await file.path(), 'utf8'))
   assert.ok(specification.paths['/api/v1/browser/{segment}'].post)
+  await portal.getByText('Call this operation', { exact: true }).click()
+  await portal
+    .locator('pre')
+    .filter({ hasText: 'curl --request' })
+    .filter({ hasText: 'Authorization: Bearer $ACCESS_TOKEN' })
+    .waitFor()
 
   const tokenResponse = await fetch(settings.AUTH_ISSUER + '/oauth/token', {
     method: 'POST',

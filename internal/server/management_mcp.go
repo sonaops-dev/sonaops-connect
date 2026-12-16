@@ -160,12 +160,22 @@ func (s *service) managementMCP(resource string) http.Handler {
 				return item, mcpServiceError(err)
 			}),
 		managementmcp.BuildTool("analyze_api_document", "Extract candidate API definitions from inline OpenAPI 3.x or a JSON example. Review the public field allowlist and mapping.", []string{"apis:read"}, true,
-			func(_ context.Context, in importInput) (mcpItems[importCandidate], error) {
+			func(_ context.Context, in importInput) (analyzeResponse, error) {
 				items, err := analyzeAPIDocument(in)
 				if err != nil {
-					return mcpItems[importCandidate]{}, managementmcp.ToolError{Code: "INVALID_DOCUMENT", Message: err.Error(), Field: "document"}
+					return analyzeResponse{}, managementmcp.ToolError{Code: "INVALID_DOCUMENT", Message: err.Error(), Field: "document"}
 				}
-				return mcpItems[importCandidate]{Items: items}, nil
+				return analyzeResponse{Candidates: items}, nil
+			}),
+		managementmcp.BuildTool("plan_api_import", "Preview selected operations and the approved public fields before creating drafts.", []string{"apis:write"}, true,
+			func(ctx context.Context, in apiImportPlanInput) (apiImportPlan, error) {
+				out, err := s.planAPIImport(ctx, in)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("apply_api_import", "Atomically create the exact previewed API drafts.", []string{"apis:write"}, false,
+			func(ctx context.Context, in apiImportApply) (mcpItems[api], error) {
+				out, err := s.applyAPIImport(ctx, in)
+				return mcpItems[api]{Items: out}, mcpServiceError(err)
 			}),
 		managementmcp.BuildTool("plan_api_draft", "Validate the complete proposed API definition and return the current draft for comparison.", []string{"apis:read"}, true, s.planMCPDraft),
 		managementmcp.BuildTool("apply_api_draft", "Save a complete API draft. Pass the current revision to update an existing key.", []string{"apis:write"}, false, s.applyMCPDraft),
@@ -356,6 +366,7 @@ func (s *service) simulateMCPDraft(ctx context.Context, in mcpSimulationInput) (
 	return s.runMCPDraftTest(ctx, draftTestTarget{key: in.Key}, draftTestForm{
 		UpstreamTarget: in.UpstreamTarget, Mode: "simulate", Path: in.Input.Path, Query: in.Input.Query, Headers: in.Input.Headers,
 		Body: in.Input.Body, UpstreamStatus: in.Fixture.Status, UpstreamBody: in.Fixture.Body, UpstreamEvents: in.Fixture.Events,
+		UpstreamRecords: in.Fixture.Records,
 	})
 }
 

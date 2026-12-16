@@ -1,8 +1,11 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"hash"
 	"io"
 	"mime"
 	"net"
@@ -21,6 +24,7 @@ var errRawTooLarge = errors.New("raw transfer byte limit exceeded")
 var errUploadLimit = errors.New("raw upload exceeds its declared byte limit")
 var errUpstreamResponseLimit = errors.New("raw response exceeds its declared byte limit")
 var errTransferIdle = errors.New("raw transfer idle timeout")
+var errContentDigestMismatch = errors.New("raw upload Content-Digest mismatch")
 
 type transferContextKey struct{}
 
@@ -100,6 +104,8 @@ type rawUploadReader struct {
 	err        error
 	done       chan struct{}
 	once       sync.Once
+	digest     hash.Hash
+	expected   *[sha256.Size]byte
 }
 
 func (r *rawUploadReader) Read(p []byte) (int, error) {
@@ -123,7 +129,15 @@ func (r *rawUploadReader) Read(p []byte) (int, error) {
 		r.finish(errUploadIncomplete)
 		return n, errUploadIncomplete
 	}
+	if r.digest != nil {
+		_, _ = r.digest.Write(p[:n])
+	}
 	if err == io.EOF || (r.length >= 0 && r.read == r.length && err == nil) {
+		if r.digest != nil && !bytes.Equal(r.digest.Sum(nil), r.expected[:]) {
+			r.finish(errContentDigestMismatch)
+			r.state.abort(errContentDigestMismatch)
+			return 0, errContentDigestMismatch
+		}
 		r.complete.Store(true)
 		r.finish(nil)
 	} else if err != nil {
@@ -197,11 +211,17 @@ func beginTransfer(w http.ResponseWriter, r *http.Request, item *route, mapped *
 	_ = controller.SetWriteDeadline(time.Time{})
 	_ = controller.EnableFullDuplex()
 	if mapped.Raw != nil {
+		upload := &rawUploadReader{
+			ReadCloser: mapped.Raw.Reader, ctx: ctx, controller: controller, state: state,
+			idle: time.Duration(policy.IdleTimeoutMS) * time.Millisecond, lifetime: lifetime,
+			budget: byteBudget{remaining: item.spec.PublicRequest.Raw.MaxBytes, exceeded: errUploadLimit, transfer: state},
+			length: mapped.Raw.Length, done: make(chan struct{}),
+		}
+		if mapped.ContentDigest != nil {
+			upload.digest, upload.expected = sha256.New(), mapped.ContentDigest
+		}
 		mapped.Raw = &contract.RawPayload{
-			Reader: &rawUploadReader{ReadCloser: mapped.Raw.Reader, ctx: ctx, controller: controller, state: state,
-				idle: time.Duration(policy.IdleTimeoutMS) * time.Millisecond, lifetime: lifetime,
-				budget: byteBudget{remaining: item.spec.PublicRequest.Raw.MaxBytes, exceeded: errUploadLimit, transfer: state},
-				length: mapped.Raw.Length, done: make(chan struct{})},
+			Reader:      upload,
 			ContentType: mapped.Raw.ContentType, Length: mapped.Raw.Length,
 		}
 	}

@@ -6,6 +6,7 @@ export interface OpaqueDraft {
   text: string
   file?: File
   fieldName: string
+  boundary?: string
 }
 
 export function opaqueDraft(spec?: RawBodySpec): OpaqueDraft {
@@ -21,9 +22,20 @@ export function opaqueDraft(spec?: RawBodySpec): OpaqueDraft {
 export function opaqueBody(
   draft: OpaqueDraft,
   spec: RawBodySpec,
+  exactFile = false,
 ): { body?: BodyInit; contentType?: string } {
   if (!spec.media_types.includes(draft.mediaType)) throw new Error('raw.invalidMedia')
   if (draft.file && draft.file.size > spec.max_bytes) throw new Error('raw.tooLarge')
+  if (exactFile) {
+    if (!draft.file) return {}
+    if (draft.mediaType === 'multipart/form-data') {
+      const boundary = draft.boundary ?? ''
+      if (!/^[A-Za-z0-9'()+_,./:=? -]{1,70}$/.test(boundary) || boundary.endsWith(' '))
+        throw new Error('raw.invalidBoundary')
+      return { body: draft.file, contentType: draft.mediaType + '; boundary="' + boundary + '"' }
+    }
+    return { body: draft.file, contentType: draft.mediaType }
+  }
   if (draft.mediaType === 'multipart/form-data') {
     const form = new FormData()
     for (const [key, value] of new URLSearchParams(draft.text)) form.append(key, value)
@@ -41,10 +53,11 @@ export function opaqueBody(
 export async function opaqueSample(
   draft: OpaqueDraft,
   spec: RawBodySpec,
+  exactFile = false,
 ): Promise<RawSample | undefined> {
   const limit = Math.min(spec.max_bytes, 65536)
   if (draft.file && draft.file.size > limit) throw new Error('raw.sampleLimit')
-  const { body, contentType } = opaqueBody(draft, { ...spec, max_bytes: limit })
+  const { body, contentType } = opaqueBody(draft, { ...spec, max_bytes: limit }, exactFile)
   if (body === undefined) return undefined
   const response = new Response(body, {
     headers: contentType ? { 'Content-Type': contentType } : undefined,

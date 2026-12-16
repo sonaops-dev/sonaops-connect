@@ -304,7 +304,8 @@ func (s *service) publicRoutes(ctx context.Context, developerID string) ([]contr
 		upstreamIDs = append(upstreamIDs, route.UpstreamID)
 	}
 	rows, err := s.DB.Query(ctx, `SELECT route.api_id FROM unnest($1::text[],$2::text[]) route(api_id,upstream_id)
-JOIN management.apis a ON a.id=route.api_id::uuid AND a.enabled
+JOIN management.apis a ON a.id=route.api_id::uuid AND a.enabled AND a.consumer_retired_at IS NULL
+  AND (a.consumer_sunset_at IS NULL OR a.consumer_sunset_at > now())
 JOIN management.upstreams u ON u.id=route.upstream_id::uuid AND u.enabled
 JOIN management.developer_api_permissions p ON p.developer_id=$3 AND p.api_id=a.id
 JOIN management.developers d ON d.id=p.developer_id AND d.enabled`, apiIDs, upstreamIDs, developerID)
@@ -320,9 +321,13 @@ JOIN management.developers d ON d.id=p.developer_id AND d.enabled`, apiIDs, upst
 		eligible[id] = true
 	}
 	visiblePaths := make(map[string]bool, len(ids))
+	visibleVersions := make(map[[2]string]string, len(ids))
 	for _, route := range routes {
 		if eligible[route.ID] && route.Method == http.MethodGet {
 			visiblePaths[route.Path] = true
+		}
+		if v := route.ConsumerVersion; eligible[route.ID] && v != nil {
+			visibleVersions[[2]string{v.FamilyID, v.Version}] = route.ID
 		}
 	}
 	out := make([]contract.PublicAPI, 0, len(ids))
@@ -338,6 +343,9 @@ JOIN management.developers d ON d.id=p.developer_id AND d.enabled`, apiIDs, upst
 					key.ResultPath = ""
 				}
 				api.CallPolicy.Idempotency = &key
+			}
+			if v := route.ConsumerVersion; v != nil && v.ReplacementVersion != "" {
+				api.ConsumerVersion.ReplacementAPIID = visibleVersions[[2]string{v.FamilyID, v.ReplacementVersion}]
 			}
 			out = append(out, api)
 		}
@@ -510,6 +518,9 @@ func persistRelease(ctx context.Context, tx pgx.Tx, snapshot contract.Snapshot, 
 	raw, err := contract.EncodeSnapshot(snapshot)
 	if err != nil {
 		return releaseFault{err.Error()}
+	}
+	if err := saveConsumerLifecycle(ctx, tx, snapshot.Routes); err != nil {
+		return err
 	}
 	if err := tx.QueryRow(ctx, "INSERT INTO gateway.versions(snapshot,actor,note) VALUES($1,$2,$3) RETURNING id", raw, actor(ctx).ID, note).
 		Scan(&out.VersionID); err != nil {

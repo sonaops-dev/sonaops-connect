@@ -275,7 +275,7 @@ func (s *service) createDeveloper(w http.ResponseWriter, r *http.Request) {
 		defer tx.Rollback(ctx)
 		// Hold the active release lock until Auth finishes writing the
 		// account and its initial grants in its own transaction.
-		if err := checkNewTaskGrants(ctx, tx, in.APIIDs, in.APIIDs); err != nil {
+		if err := checkNewAPIGrants(ctx, tx, in.APIIDs, in.APIIDs); err != nil {
 			s.fail(w, r, err)
 			return
 		}

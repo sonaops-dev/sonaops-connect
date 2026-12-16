@@ -8,7 +8,7 @@
 
 | 操作 | 方法及路径 | 条件与行为 |
 | --- | --- | --- |
-| submit | POST /api/exports | 必需。接收 JSON 和 Idempotency-Key，持久接受后返回 202 |
+| submit | POST /api/exports | 必需。接收任务声明的 JSON 或 Raw 正文和 Idempotency-Key，持久接受后返回 202 |
 | status | GET /api/exports/{id} | 必需。返回任务身份、状态和可用进度 |
 | lookup | GET /api/exports/requests/{key}/task | 声明按原键恢复时必需。按原幂等键查证 |
 | cancel | DELETE /api/exports/{id} | 可选。执行持久、幂等的取消状态转换 |
@@ -17,7 +17,14 @@
 
 公开状态固定为 queued、running、succeeded、failed、cancelled。上游内部状态可通过显式映射转换。独立结果接口对未完成、失败、取消分别返回 `TASK_NOT_READY`、`TASK_FAILED`、`TASK_CANCELLED`。上游核验归属并确认过期后可返回 410 `TASK_EXPIRED`。
 
-模板生成 JSON 输入 `{input: string}`，任务表示包含 `task_id`、`state` 和可选整数 `progress`（0–100）。选择 `none` 时只公开任务状态，`inline` 在成功状态中投影结果，`resource` 提供独立 JSON 或 Raw 路径。开发者按业务调整字段白名单、媒体和限额。
+模板默认生成 JSON 输入 `{input: string}`，任务表示包含 `task_id`、`state` 和可选整数 `progress`（0–100）。选择 `none` 时只公开任务状态，`inline` 在成功状态中投影结果，`resource` 提供独立 JSON 或 Raw 路径。开发者按业务调整字段白名单、媒体和限额。
+
+## 文件任务
+
+- `file_input: reference` 采用两步流程。客户端先上传文件，再通过 JSON 提交不可变的 `file_id` 与 64 位小写十六进制 `content_sha256`。网关原样映射两字段，上游核验引用归属、用途、有效期和已保存文件的摘要。
+- `file_input: raw_sha256_atomic` 要求上游承诺独立校验完整正文并原子创建任务及幂等记录。模板同时要求配置 `request_media_types` 和 `max_upload_bytes`。客户端发送普通 `Idempotency-Key` 及唯一的 `Content-Digest: sha-256=:BASE64:`。摘要覆盖实际上传的 HTTP 正文字节，Multipart 包括边界和分段头。客户端重试时沿用原键和原正文。 [RFC 9530 Content-Digest](https://www.rfc-editor.org/rfc/rfc9530.html#section-2)
+
+网关在转发时增量计算 SHA-256，确认完整正文后才允许公开 202 和 Location。缺少或无效的摘要在出站前拒绝。完整正文摘要不一致时返回 400 `CONTENT_DIGEST_MISMATCH`。传输截断或中止时，上游丢弃未验证的上传。写入结果仍有不确定性时，客户端沿用原键查证。原始文件指纹包含内容摘要、媒体及已声明的公开请求元数据。网关通过流式读取限制缓存，文件存储和持久去重由上游完成。
 
 ## 提交、轮询与恢复
 
@@ -44,11 +51,12 @@
 ```sh
 SONAOPS_TASKS_ONLY=1 BROWSER=0 ./tests/acceptance.sh
 SONAOPS_TASKS_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
+SONAOPS_TASKS_ONLY=1 SONAOPS_FILE_TASKS=1 BROWSER=0 ./tests/acceptance.sh
 ```
 
 持久上游夹具覆盖同键并发、键冲突、首个响应丢失后查证、独立保留窗口、进程重启、取消、终态、PDF、跨主体隔离和权限撤销。数据库生命周期专项验证受限身份的原子创建和权限边界。
 
-当前快照格式为 schema 8，配置包格式为 sonaops.io/v5。[Azure 异步请求应答模式](https://learn.microsoft.com/en-us/azure/architecture/patterns/asynchronous-request-reply) · [HTTP 202 语义](https://www.rfc-editor.org/rfc/rfc9110#section-15.3.3)
+当前快照格式为 schema 9，配置包格式为 sonaops.io/v6。[Azure 异步请求应答模式](https://learn.microsoft.com/en-us/azure/architecture/patterns/asynchronous-request-reply) · [HTTP 202 语义](https://www.rfc-editor.org/rfc/rfc9110#section-15.3.3)
 
 ## 公开任务身份
 

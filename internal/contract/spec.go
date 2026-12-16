@@ -25,6 +25,7 @@ type Envelope struct {
 }
 
 type Route struct {
+	ConsumerVersion  *ConsumerVersion  `json:"consumer_version,omitempty"`
 	Task             *TaskOperation    `json:"task,omitempty"`
 	TransferPolicy   *TransferPolicy   `json:"transfer_policy,omitempty"`
 	SchemaCatalog    []SchemaRevision  `json:"-"`
@@ -87,13 +88,16 @@ func pattern(s string) ([]string, error) {
 }
 
 func validateRoute(r Route) error {
+	if err := r.ConsumerVersion.Validate(); err != nil {
+		return err
+	}
 	if err := validateTask(r); err != nil {
 		return err
 	}
 	if err := r.Governance.Validate(); err != nil {
 		return err
 	}
-	if err := r.CallPolicy.Validate(r.Method, r.UpstreamMethod, r.PublicResponse.Mode == "events"); err != nil {
+	if err := r.CallPolicy.Validate(r.Method, r.UpstreamMethod, r.PublicResponse.Mode == "events" || r.PublicResponse.Mode == "records"); err != nil {
 		return err
 	}
 	if strings.TrimSpace(r.Name) == "" || len(r.Name) > 120 || len(r.Description) > 4000 {

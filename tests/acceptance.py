@@ -1510,10 +1510,22 @@ def check_bundle_transfer(phase, bundle_path):
 if __name__ == "__main__":
     phase = os.getenv("SONAOPS_BUNDLE_TRANSFER")
     m7_phase = os.getenv("SONAOPS_M7_BUNDLE_TRANSFER")
-    if os.getenv("SONAOPS_TASKS_ONLY") == "1":
+    if os.getenv("SONAOPS_MOCK_ONLY") == "1":
+        from mock_acceptance import check_mock
+
+        check_mock(sys.modules[__name__])
+    elif os.getenv("SONAOPS_TASKS_ONLY") == "1":
         from task_acceptance import check_tasks
 
         check_tasks(sys.modules[__name__])
+    elif os.getenv("SONAOPS_NDJSON_ONLY") == "1":
+        from ndjson_acceptance import check_ndjson
+
+        check_ndjson(sys.modules[__name__])
+    elif os.getenv("SONAOPS_CURSOR_ONLY") == "1":
+        from cursor_acceptance import check_cursor
+
+        check_cursor(sys.modules[__name__])
     elif os.getenv("SONAOPS_RAW_ONLY") == "1":
         from raw_acceptance import check_raw
 

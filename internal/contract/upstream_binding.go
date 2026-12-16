@@ -12,6 +12,9 @@ func ValidateRouteUpstream(route Route, upstream Upstream) error {
 	if route.Task != nil && upstream.CallerIdentity.Type != "signed_jwt" {
 		return errors.New("task APIs require signed_jwt caller identity for upstream ownership checks")
 	}
+	if route.StreamPolicy != nil && route.StreamPolicy.Resume == StreamResumeUpstream && upstream.CallerIdentity.Type != "signed_jwt" {
+		return errors.New("upstream cursor resume requires signed_jwt caller identity for cursor ownership checks")
+	}
 	var usesIdentity func(Source) bool
 	usesIdentity = func(source Source) bool {
 		if source.Kind == "credential" && source.Ref == "upstream_identity" {

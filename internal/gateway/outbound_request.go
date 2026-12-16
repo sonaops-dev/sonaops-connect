@@ -67,5 +67,8 @@ func (item *route) buildUpstreamRequest(ctx context.Context, mapped contract.Bui
 		req.ContentLength = mapped.Raw.Length
 		req.GetBody = nil
 	}
+	if mapped.ContentDigest != nil {
+		req.Header.Set("Content-Digest", contract.SHA256ContentDigest(*mapped.ContentDigest))
+	}
 	return req, nil
 }

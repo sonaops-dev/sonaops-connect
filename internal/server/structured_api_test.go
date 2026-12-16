@@ -39,7 +39,7 @@ func TestJSONExampleImportProducesCandidatesWithoutWritingDrafts(t *testing.T) {
 	}
 	candidate := out.Candidates[0]
 	route := candidate.Route
-	if route.ID != "" || route.Path != "/api/fixture/{id}" || len(candidate.Warnings) == 0 {
+	if route.ID != "" || route.Path != "/api/fixture/{id}" || len(candidate.Diagnostics) == 0 {
 		t.Fatalf("unexpected import candidate: %#v", candidate)
 	}
 	if items := route.PublicResponse.Mapping.Properties["items"].Items; items == nil || items.Properties["name"].From != "name" {
@@ -66,6 +66,127 @@ paths:
 `
 	if _, err := convertOpenAPI(importInput{Document: spec}); err == nil {
 		t.Fatal("accepted an external reference")
+	}
+}
+
+func TestOpenAPIImportAnalyzesMixedOperationsIndependently(t *testing.T) {
+	const spec = `openapi: 3.2.0
+info: {title: Mixed import, version: 1.0.0}
+paths:
+  /basic:
+    get:
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json: {schema: {type: string}}
+  /file:
+    post:
+      requestBody:
+        required: true
+        content:
+          multipart/form-data: {schema: {type: object}}
+      responses:
+        "200":
+          description: File
+          content:
+            application/pdf: {schema: {type: string, format: binary}}
+  /stream:
+    get:
+      responses:
+        "200":
+          description: Stream
+          content:
+            text/event-stream:
+              itemSchema:
+                type: object
+                properties:
+                  event: {type: string, const: delta}
+                  data:
+                    type: string
+                    contentMediaType: application/json
+                    contentSchema: {type: string}
+  /records:
+    get:
+      responses:
+        "200":
+          description: Records
+          content:
+            application/x-ndjson: {}
+  /complex:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf: [{type: boolean}, {type: string}]
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json: {schema: {type: string}}
+  /duplicate/{a}:
+    get:
+      responses:
+        "204": {description: No data}
+  /duplicate/{b}:
+    get:
+      responses:
+        "204": {description: No data}
+`
+	in := importInput{GroupID: platform.UUID(), UpstreamID: platform.UUID(), Format: "openapi", Document: spec}
+	operations, err := analyzeAPIDocument(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]importCandidate{}
+	for _, op := range operations {
+		got[op.Source.Path] = op
+	}
+	for path, status := range map[string]string{
+		"/basic": "ready", "/file": "ready", "/stream": "needs_review", "/records": "unsupported",
+		"/complex": "needs_review", "/duplicate/{a}": "conflict", "/duplicate/{b}": "conflict",
+	} {
+		if op := got[path]; op.Source.Pointer == "" || op.Status != status || status != "ready" && len(op.Diagnostics) == 0 {
+			t.Fatalf("%s: expected %s with source, got %+v", path, status, op)
+		}
+	}
+	file := got["/file"].Route
+	if file.PublicRequest.Format != "raw" || file.PublicResponse.Format != "raw" ||
+		!slices.Equal(file.PublicRequest.Raw.MediaTypes, []string{"multipart/form-data"}) ||
+		!slices.Equal(file.PublicResponse.Raw.MediaTypes, []string{"application/pdf"}) {
+		t.Fatalf("opaque media lost: %+v", file)
+	}
+	stream := got["/stream"].Route
+	if stream.PublicResponse.Events["delta"].Schema.Type != "string" {
+		t.Fatalf("OpenAPI SSE data string contents were lost: %+v", stream.PublicResponse)
+	}
+	plan := apiImportPlanInput{
+		Source: in, UpstreamRevision: platform.UUID(),
+		Selections: []apiImportSelection{{got["/basic"].ID, "import.basic", got["/basic"].Route, true}},
+	}
+	drafts, err := selectImportDrafts(plan, operations)
+	if err != nil || len(drafts) != 1 || drafts[0].Route.UpstreamRevision != plan.UpstreamRevision {
+		t.Fatalf("safe operation could not be selected independently: %+v %v", drafts, err)
+	}
+	plan.Selections = []apiImportSelection{{got["/complex"].ID, "import.complex", got["/complex"].Route, true}}
+	if _, err := selectImportDrafts(plan, operations); err == nil {
+		t.Fatal("a missing upstream body contract passed review")
+	}
+}
+
+func TestOpenAPIImportRejectsReferenceCyclesAndAmbiguousDocuments(t *testing.T) {
+	for _, document := range []string{
+		`components: {schemas: {Tree: {properties: {child: {$ref: "#/components/schemas/Tree"}}}}}`,
+		`components: {schemas: {Missing: {$ref: "#/components/schemas/Absent"}}}`,
+		"openapi: 3.2.0\nopenapi: 3.1.0",
+		"openapi: 3.2.0\n---\nopenapi: 3.1.0",
+		`components: {schemas: {A: {type: string}, B: {$dynamicRef: "https://test.invalid/remote"}}}`,
+	} {
+		if err := validateOpenAPIInput(document); err == nil {
+			t.Errorf("accepted unsafe or ambiguous OpenAPI source: %s", document)
+		}
 	}
 }
 

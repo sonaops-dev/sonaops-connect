@@ -52,8 +52,8 @@ func (s *RawBodySpec) Validate(request bool) error {
 	seen := map[string]bool{}
 	for _, media := range s.MediaTypes {
 		kind, params, err := mime.ParseMediaType(media)
-		if err != nil || kind != media || !strings.Contains(kind, "/") || strings.Contains(kind, "*") || len(params) != 0 || len(kind) > 127 || seen[kind] || kind == "text/event-stream" {
-			return errors.New("raw media types must be unique concrete types without parameters or SSE")
+		if err != nil || kind != media || !strings.Contains(kind, "/") || strings.Contains(kind, "*") || len(params) != 0 || len(kind) > 127 || seen[kind] || kind == "text/event-stream" || kind == NDJSONMediaType {
+			return errors.New("raw media types must be unique concrete types without parameters or structured stream formats")
 		}
 		seen[kind] = true
 	}
@@ -132,8 +132,8 @@ func validateRawTransfer(route Route) error {
 	if p == nil || p.MaxDurationMS < 100 || p.MaxDurationMS > 3600000 || p.IdleTimeoutMS < 100 || p.IdleTimeoutMS > 300000 || p.WriteTimeoutMS < 100 || p.WriteTimeoutMS > 30000 || p.IdleTimeoutMS > p.MaxDurationMS {
 		return errors.New("raw transfer requires bounded duration, idle and write timeouts")
 	}
-	if route.CallPolicy != nil && (route.CallPolicy.Retry != nil || rawRequest && route.CallPolicy.Idempotency != nil) {
-		return errors.New("raw transfers cannot replay bodies or use JSON-body idempotency digests")
+	if route.CallPolicy != nil && (route.CallPolicy.Retry != nil || rawRequest && route.CallPolicy.Idempotency != nil && !route.Task.UsesRawFile()) {
+		return errors.New("raw transfers cannot replay bodies or use idempotency without atomic file acceptance")
 	}
 	if rawRequest {
 		for _, media := range route.PublicRequest.Raw.MediaTypes {

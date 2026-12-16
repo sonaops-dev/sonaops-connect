@@ -15,6 +15,7 @@ type PublicTaskOperation struct {
 	Family                 string `json:"family"`
 	Version                string `json:"version"`
 	Role                   string `json:"role"`
+	FileInput              string `json:"file_input,omitempty"`
 	ResultMode             string `json:"result_mode"`
 	RetryAfterSeconds      int    `json:"retry_after_seconds"`
 	StatusRetentionSeconds int    `json:"status_retention_seconds"`
@@ -26,6 +27,7 @@ type TaskOperation struct {
 	Family                 string `json:"family"`
 	Version                string `json:"version"`
 	Role                   string `json:"role"`
+	FileInput              string `json:"file_input,omitempty"`
 	BasePath               string `json:"base_path"`
 	ResultMode             string `json:"result_mode"`
 	RetryAfterSeconds      int    `json:"retry_after_seconds"`
@@ -64,6 +66,9 @@ func validateTask(r Route) error {
 	}
 	if t.StatusRetentionSeconds <= 0 {
 		return errors.New("task status retention must be positive")
+	}
+	if t.FileInput != "" && t.FileInput != TaskFileReference && t.FileInput != TaskFileRaw {
+		return errors.New("invalid task file input mode")
 	}
 	switch t.ResultMode {
 	case "none":
@@ -119,8 +124,11 @@ func validateTask(r Route) error {
 			r.CallPolicy.UpstreamSemantics != "idempotent" ||
 			r.CallPolicy.Idempotency == nil ||
 			!r.CallPolicy.Idempotency.Required ||
-			r.PublicResponse.Status != 202 || r.PublicRequest.Format != "json" {
-			return errors.New("task submission requires JSON, durable idempotency and status 202")
+			r.PublicResponse.Status != 202 {
+			return errors.New("task submission requires durable idempotency and status 202")
+		}
+		if err := validateTaskFileSubmit(r); err != nil {
+			return err
 		}
 		if recovery := r.CallPolicy.Idempotency; recovery.ResultPath != "" {
 			_, expected := TaskPath(t.BasePath, "lookup")

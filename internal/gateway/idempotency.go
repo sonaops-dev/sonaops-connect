@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -31,6 +32,20 @@ func bindIdempotency(r *http.Request, item *route, input contract.RequestValues,
 		headers[http.CanonicalHeaderKey(name)] = input.Headers.Values(name)
 	}
 	document := map[string]any{"api": item.spec.ID, "path": input.Path, "query": input.Query, "headers": headers, "body": input.Body, "has_body": input.HasBody}
+	if mapped.ContentDigest != nil {
+		if mapped.Raw == nil {
+			return errors.New("raw body is required with Content-Digest")
+		}
+		media, parameters, err := mime.ParseMediaType(mapped.Raw.ContentType)
+		if err != nil {
+			return err
+		}
+		document["body"] = map[string]string{
+			"content_type": mime.FormatMediaType(media, parameters),
+			"sha256":       hex.EncodeToString(mapped.ContentDigest[:]),
+		}
+		document["has_body"] = true
+	}
 	raw, err := json.Marshal(document)
 	if err != nil {
 		return err
@@ -87,6 +102,10 @@ func (item *route) outboundFailure(record *callRecord, ctx context.Context, sent
 		}
 	}
 	failure := failureForCause(cause)
+	if errors.Is(cause, errContentDigestMismatch) {
+		record.terminate(reasonRequestRejected)
+		return result(400, "CONTENT_DIGEST_MISMATCH", "Content-Digest does not match the uploaded bytes")
+	}
 	if errors.Is(cause, contract.ErrInvalidUpstreamResponse) {
 		failure = invalidResponseFailure
 	}

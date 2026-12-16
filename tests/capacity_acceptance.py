@@ -9,6 +9,7 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import UUID
 
 TARGET = {
@@ -32,6 +33,138 @@ def latency_percentiles(values):
     return {f"p{int(p * 100)}": percentile(values, p) if values else None for p in (0.95, 0.99)}
 
 
+def ingress_timings(a, token, origin, headers):
+    parsed = urlsplit(origin)
+    measures = {"connect_ms": [], "request_to_headers_ms": [], "body_read_ms": []}
+    for _ in range(3):
+        if parsed.scheme == "https":
+            connection = http.client.HTTPSConnection(
+                parsed.netloc, timeout=5, context=a.tls_context
+            )
+        else:
+            connection = http.client.HTTPConnection(parsed.netloc, timeout=5)
+        try:
+            start = time.monotonic()
+            connection.connect()
+            connected = time.monotonic()
+            connection.request(
+                "POST",
+                a.path + "/plain?in=protocol",
+                body=b'{"input":12}',
+                headers={
+                    "Authorization": "Bearer " + token,
+                    "Content-Type": "application/json",
+                    "Origin": origin,
+                    **(headers or {}),
+                },
+            )
+            with connection.getresponse() as response:
+                first = time.monotonic()
+                body = json.loads(response.read())
+                end = time.monotonic()
+                assert response.status == 200 and body["code"] == "OK"
+            for key, seconds in zip(
+                measures, (connected - start, first - connected, end - first), strict=True
+            ):
+                measures[key].append(seconds * 1000)
+        finally:
+            connection.close()
+    return measures
+
+
+def edge_request_times(a, request_ids):
+    result = a.compose(
+        "logs", "--no-log-prefix", "--tail", "2000", "edge", check=False, capture=True
+    )
+    times = {}
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) == 6 and fields[-1] in request_ids:
+            try:
+                times[fields[-1]] = float(fields[-2]) * 1000
+            except ValueError:
+                continue
+    return times
+
+
+def dependency_timings(a):
+    postgres = a.sql("EXPLAIN (ANALYZE, FORMAT JSON) SELECT 1", check=False)
+    redis = a.compose(
+        "exec",
+        "-T",
+        "redis",
+        "sh",
+        "-c",
+        'REDISCLI_AUTH="$(cat /run/secrets/redis_password)" redis-cli --raw INFO LATENCYSTATS',
+        check=False,
+        capture=True,
+    )
+    upstream = a.compose(
+        "exec",
+        "-T",
+        "fixture",
+        "python",
+        "-c",
+        """
+import http.client
+import json
+import time
+
+samples = []
+for _ in range(3):
+    connection = http.client.HTTPConnection("127.0.0.1", 8080, timeout=3)
+    try:
+        start = time.monotonic()
+        connection.connect()
+        connected = time.monotonic()
+        connection.request("GET", "/health")
+        with connection.getresponse() as response:
+            received = time.monotonic()
+            assert response.status == 200
+            response.read()
+        samples.append({
+            "tcp_connect_ms": (connected - start) * 1000,
+            "headers_ms": (received - connected) * 1000,
+        })
+    finally:
+        connection.close()
+print(json.dumps(samples))
+        """,
+        check=False,
+        capture=True,
+    )
+    timing = {
+        "postgres_select_1_ms": None,
+        "redis_command_latency_percentiles_usec": {},
+        "upstream_fixture_loopback_health_ms": None,
+    }
+    try:
+        if postgres.returncode == 0:
+            plan = json.loads(postgres.stdout)[0]
+            timing["postgres_select_1_ms"] = {
+                "planning": plan["Planning Time"],
+                "execution": plan["Execution Time"],
+            }
+        if upstream.returncode == 0:
+            timing["upstream_fixture_loopback_health_ms"] = json.loads(upstream.stdout)
+        for line in redis.stdout.splitlines():
+            key, _, values = line.partition(":")
+            if key in {
+                "latency_percentiles_usec_eval",
+                "latency_percentiles_usec_evalsha",
+                "latency_percentiles_usec_ping",
+                "latency_percentiles_usec_zcard",
+            }:
+                command = key.removeprefix("latency_percentiles_usec_")
+                timing["redis_command_latency_percentiles_usec"][command] = {
+                    name: float(value)
+                    for name, value in (part.split("=") for part in values.split(","))
+                }
+    except (ValueError, IndexError, KeyError):
+        timing["diagnostic"] = "Dependency endpoint did not return valid timing data"
+    return timing
+
+
 def measure_capacity(a, token, application_id, open_stream, event, fixture, origin, headers=None):
     def resources():
         result = a.compose(
@@ -40,11 +173,16 @@ def measure_capacity(a, token, application_id, open_stream, event, fixture, orig
             "gateway",
             "sh",
             "-c",
-            "awk '/VmRSS:/ {print $2}' /proc/1/status; ls /proc/1/fd | wc -l",
+            "awk '/VmRSS:/ {print $2}' /proc/1/status; ls /proc/1/fd | wc -l; "
+            "if test -r /sys/fs/cgroup/cpu.stat; then awk '/^usage_usec / {print $2}' /sys/fs/cgroup/cpu.stat; fi",
             capture=True,
         )
-        rss, fd = map(int, result.stdout.split())
-        return {"rss_kib": rss, "open_fds": fd}
+        rss, fd, *cpu = map(int, result.stdout.split())
+        return {
+            "rss_kib": rss,
+            "open_fds": fd,
+            "gateway_cgroup_cpu_usage_usec": cpu[0] if cpu else None,
+        }
 
     errors = []
 
@@ -140,10 +278,24 @@ def measure_capacity(a, token, application_id, open_stream, event, fixture, orig
 
     # Use the Gateway's own audit timestamps to distinguish time in its handler
     # from time in the client, ingress and network. Query after load measurement.
-    gateway = {}
-    for phase, ids in (("baseline", baseline_ids), ("mixed", mixed_ids)):
+    gateway, edge, outside_edge = {}, {}, {}
+    proxy_times = edge_request_times(a, set(baseline_ids) | set(mixed_ids))
+    for phase, ids, elapsed in (
+        ("baseline", baseline_ids, baseline),
+        ("mixed", mixed_ids, json_latencies),
+    ):
         if not ids:
             continue
+        edge[phase] = latency_percentiles(
+            [proxy_times[request_id] for request_id in ids if request_id in proxy_times]
+        )
+        outside_edge[phase] = latency_percentiles(
+            [
+                ms - proxy_times[request_id]
+                for request_id, ms in zip(ids, elapsed, strict=True)
+                if request_id in proxy_times
+            ]
+        )
         literals = ",".join(f"'{UUID(request_id)}'" for request_id in ids)
         expected = len(ids)
 
@@ -158,6 +310,11 @@ def measure_capacity(a, token, application_id, open_stream, event, fixture, orig
         except AssertionError:
             errors.append(f"{phase}:MissingAudit")
 
+    probes = {"measurements": None, "diagnostic": ""}
+    try:
+        probes["measurements"] = ingress_timings(a, token, origin, headers)
+    except (AssertionError, OSError, ValueError, http.client.HTTPException) as error:
+        probes["diagnostic"] = type(error).__name__
     return {
         "origin": origin,
         "https": origin.startswith("https:"),
@@ -165,6 +322,20 @@ def measure_capacity(a, token, application_id, open_stream, event, fixture, orig
         "baseline_json_ms": latency_percentiles(baseline),
         "json_ms": latency_percentiles(json_latencies),
         "gateway_json_ms": gateway,
+        "edge_json_ms": edge,
+        "client_outside_edge_json_ms": outside_edge,
+        "edge_matched_requests": len(proxy_times),
+        "ingress_probes": probes,
+        "dependency_probes": dependency_timings(a),
+        "timing_scope": {
+            "client": "Full call time from concurrent client jobs",
+            "edge": "Edge request_time from matching request IDs",
+            "gateway": "Gateway audit duration from matching request IDs",
+            "outside_edge": "Client elapsed minus Edge request_time for the same request",
+            "ingress_probes": "Fresh connections after the load, including TLS for HTTPS",
+            "dependency_probes": "Post-load SQL plan, Redis command history, fixture loopback health probes",
+            "cpu": "Cumulative Gateway cgroup CPU usage at workload boundaries",
+        },
         "baseline_json_per_second": baseline_rps,
         "mixed_json_per_second": mixed_rps,
         "errors": len(errors),

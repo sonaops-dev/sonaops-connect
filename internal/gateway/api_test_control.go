@@ -30,13 +30,15 @@ type testInput struct {
 type fixtureEvent struct {
 	Event string          `json:"event"`
 	Data  json.RawMessage `json:"data"`
+	ID    string          `json:"id,omitempty"`
 }
 
 type fixtureResponse struct {
-	Raw    *contract.RawSample `json:"raw,omitempty"`
-	Events []fixtureEvent      `json:"events,omitempty"`
-	Status int                 `json:"status"`
-	Body   json.RawMessage     `json:"body"`
+	Raw     *contract.RawSample `json:"raw,omitempty"`
+	Events  []fixtureEvent      `json:"events,omitempty"`
+	Records []json.RawMessage   `json:"records,omitempty"`
+	Status  int                 `json:"status"`
+	Body    json.RawMessage     `json:"body"`
 }
 
 type apiTest struct {
@@ -136,7 +138,7 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, http.StatusUnprocessableEntity, "Invalid API contract")
 		return
 	}
-	input, inputErr := request.Input.values(request.Route.PublicRequest)
+	input, inputErr := request.Input.values(request.Route.PublicRequest, request.Route.Task.UsesRawFile())
 	policy := s.testPolicy()
 	result := apiTestResult{Mode: request.Mode, RequestID: platform.RequestID(r), PolicyDigest: testPolicyDigest(policy)}
 	w.Header().Set("X-Request-ID", result.RequestID)
@@ -242,7 +244,7 @@ func writeTestResult(w http.ResponseWriter, result apiTestResult) {
 	_, _ = w.Write(append(payload, '\n'))
 }
 
-func (input testInput) values(spec contract.RequestSpec) (contract.RequestValues, *inputError) {
+func (input testInput) values(spec contract.RequestSpec, taskContentDigest bool) (contract.RequestValues, *inputError) {
 	result := contract.RequestValues{
 		Path: input.Path, Query: input.Query, Headers: http.Header{}, HasBody: len(input.Body) > 0,
 	}
@@ -250,7 +252,7 @@ func (input testInput) values(spec contract.RequestSpec) (contract.RequestValues
 		return result, &inputError{400, "INVALID_QUERY", "Invalid request query", ""}
 	}
 	for name, values := range input.Headers {
-		if !businessHeader(name) {
+		if !businessHeader(name) && !(taskContentDigest && strings.EqualFold(name, "Content-Digest")) {
 			return result, &inputError{400, "INVALID_FIELD", "Only API parameter headers are accepted", "header." + name}
 		}
 		key := http.CanonicalHeaderKey(name)
@@ -299,7 +301,11 @@ func (response *apiTestResult) simulate(item *route, input contract.RequestValue
 		return
 	}
 	response.Upstream = mappedPreview(item, mapped, testCredential)
-	if item.plan.IsStream() {
+	if item.plan.IsNDJSON() && fixture != nil && fixture.Status == 200 {
+		response.simulateRecords(item, fixture)
+		return
+	}
+	if item.plan.IsStream() && !item.plan.IsNDJSON() {
 		response.simulateEvents(item, fixture, input.Path)
 		return
 	}
@@ -307,7 +313,7 @@ func (response *apiTestResult) simulate(item *route, input contract.RequestValue
 		return
 	}
 	if item.plan.IsRawResponse() {
-		if len(fixture.Body) > 0 || len(fixture.Events) > 0 {
+		if len(fixture.Body) > 0 || len(fixture.Events) > 0 || fixture.Records != nil {
 			response.setProblem(&inputError{400, "INVALID_FIXTURE", "Raw response fixtures cannot contain JSON or events", ""})
 			return
 		}
@@ -323,7 +329,7 @@ func (response *apiTestResult) simulate(item *route, input contract.RequestValue
 		response.setProblem(&inputError{400, "INVALID_FIXTURE", "Raw fixture requires a raw response", ""})
 		return
 	}
-	if len(fixture.Events) > 0 {
+	if len(fixture.Events) > 0 || fixture.Records != nil {
 		response.setProblem(&inputError{400, "INVALID_FIXTURE", "Single-response fixtures cannot contain events", ""})
 		return
 	}
@@ -448,7 +454,7 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 429, "Gateway test capacity is busy")
 		return
 	}
-	input, inputErr := request.Input.values(request.Route.PublicRequest)
+	input, inputErr := request.Input.values(request.Route.PublicRequest, request.Route.Task.UsesRawFile())
 	if inputErr != nil {
 		platform.Problem(w, 400, "Invalid public input")
 		return
@@ -549,7 +555,7 @@ func (response *apiTestResult) simulateEvents(item *route, fixture *fixtureRespo
 	invalid := func() {
 		response.setProblem(&inputError{400, "INVALID_EVENT_FIXTURE", "Event fixture violates stream contract", ""})
 	}
-	if fixture == nil || fixture.Status != 200 || fixture.Raw != nil || len(fixture.Body) > 0 || len(fixture.Events) == 0 || len(fixture.Events) > 256 {
+	if fixture == nil || fixture.Status != 200 || fixture.Raw != nil || fixture.Records != nil || len(fixture.Body) > 0 || len(fixture.Events) == 0 || len(fixture.Events) > 256 {
 		invalid()
 		return
 	}
@@ -562,6 +568,10 @@ func (response *apiTestResult) simulateEvents(item *route, fixture *fixtureRespo
 	projected := make([]map[string]any, 0, len(fixture.Events))
 	completed := false
 	for i, event := range fixture.Events {
+		if !item.plan.ValidateEventCursor(event.ID) {
+			invalid()
+			return
+		}
 		bytes += int64(len(event.Data))
 		if bytes > policy.MaxBytes || i >= policy.MaxEvents {
 			invalid()
@@ -584,13 +594,32 @@ func (response *apiTestResult) simulateEvents(item *route, fixture *fixtureRespo
 			return
 		}
 		completed = done
-		projected = append(projected, map[string]any{"event": name, "data": data})
+		representation := map[string]any{"event": name, "data": data}
+		if event.ID != "" {
+			representation["id"] = event.ID
+		}
+		projected = append(projected, representation)
 	}
 	if policy.Kind == "finite" && !completed {
 		invalid()
 		return
 	}
 	response.Response = &testResult{Status: 200, Code: "OK", Message: "Event simulation completed", Data: map[string]any{"events": projected}}
+}
+
+func (response *apiTestResult) simulateRecords(item *route, fixture *fixtureResponse) {
+	if fixture.Raw != nil || len(fixture.Body) > 0 || len(fixture.Events) > 0 {
+		response.setProblem(&inputError{400, "INVALID_RECORD_FIXTURE", "NDJSON fixture requires records only", ""})
+		return
+	}
+	projected, err := item.plan.ProjectRecordSample(fixture.Records, item.evaluation, func(value any) any {
+		return redactValue(value, testCredential)
+	}, maxPayload/2)
+	if err != nil {
+		response.setProblem(&inputError{400, "INVALID_RECORD_FIXTURE", err.Error(), ""})
+		return
+	}
+	response.setResponse(contract.Result{Status: 200, Code: "OK", Message: "Record simulation completed", Data: map[string]any{"records": projected}})
 }
 
 // Raw live tests return only bounded byte metadata, never an upstream file body.

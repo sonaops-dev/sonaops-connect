@@ -69,6 +69,12 @@ func jsonContentType(s string) bool {
 var errUpstreamAuthUnavailable = errors.New("upstream authentication unavailable")
 
 func mappingError(err error) *inputError {
+	if errors.Is(err, contract.ErrStreamResumeUnsupported) {
+		return &inputError{400, "RESUME_NOT_SUPPORTED", err.Error(), ""}
+	}
+	if errors.Is(err, contract.ErrInvalidStreamCursor) {
+		return &inputError{400, "INVALID_STREAM_CURSOR", err.Error(), ""}
+	}
 	var validation *contract.ValidationError
 	switch {
 	case errors.As(err, &validation):

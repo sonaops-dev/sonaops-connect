@@ -72,6 +72,8 @@ CREATE TABLE management.apis (
   method text NOT NULL CHECK (method IN ('', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE')),
   path text NOT NULL,
   enabled bool NOT NULL DEFAULT true,
+  consumer_sunset_at timestamptz,
+  consumer_retired_at timestamptz,
   draft jsonb NOT NULL,
   draft_generation bigint NOT NULL DEFAULT 1 CHECK (draft_generation > 0),
   CHECK (
@@ -710,6 +712,8 @@ AS $function$
   WHERE a.id = application_key AND api.id = api_key
     AND c.id = credential_key AND c.revoked_at IS NULL
     AND a.enabled AND d.enabled AND api.enabled AND upstream.enabled
+    AND api.consumer_retired_at IS NULL
+    AND (api.consumer_sunset_at IS NULL OR api.consumer_sunset_at > now())
     AND NOT EXISTS (SELECT 1 FROM auth.revocations r WHERE r.jti = token_key AND r.expires_at > now());
 $function$;
 -- +goose StatementEnd

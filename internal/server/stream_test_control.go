@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"time"
@@ -30,7 +31,7 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 403, "Live stream tests require confirmation and apis:test permission")
 		return
 	}
-	if form.UpstreamStatus != 0 || len(form.UpstreamBody) > 0 || len(form.UpstreamEvents) > 0 {
+	if form.UpstreamStatus != 0 || len(form.UpstreamBody) > 0 || len(form.UpstreamEvents) > 0 || form.UpstreamRecords != nil || form.UpstreamRaw != nil {
 		platform.Problem(w, 400, "Remove simulated response before live testing")
 		return
 	}
@@ -58,11 +59,11 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if draft.StreamPolicy == nil {
-		platform.Problem(w, 400, "Select an SSE API")
+		platform.Problem(w, 400, "Select a streaming API")
 		return
 	}
 	input := gatewayDraftTest{Schemas: draft.SchemaCatalog, IdempotencyKey: form.IdempotencyKey, Mode: "live", Route: draft.Route, Upstream: upstream, ActorID: actor(r.Context()).ID, ClientIP: platform.RemoteIP(r), ConfirmLive: true,
-		Input: draftTestInput{Path: form.Path, Query: form.Query, Headers: form.Headers, Body: form.Body}}
+		Input: draftTestInput{Raw: form.Raw, Path: form.Path, Query: form.Query, Headers: form.Headers, Body: form.Body}}
 	if err = s.writeManagementAudit(r.Context(), "api.test.stream.live", id); err != nil {
 		s.fail(w, r, err)
 		return
@@ -94,12 +95,18 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, response.StatusCode, "Gateway could not start the stream test")
 		return
 	}
-	if response.Header.Get("Content-Type") != "text/event-stream" && response.Header.Get("Content-Type") != "text/event-stream; charset=utf-8" {
+	expectedMedia := "text/event-stream"
+	if draft.PublicResponse.Format == "ndjson" {
+		expectedMedia = contract.NDJSONMediaType
+	}
+	contentType := response.Header.Get("Content-Type")
+	media, _, mediaErr := mime.ParseMediaType(contentType)
+	if mediaErr != nil || media != expectedMedia {
 		platform.Problem(w, 502, "Gateway returned an invalid stream")
 		return
 	}
 	control := http.NewResponseController(w)
-	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.Header().Set("X-Request-ID", response.Header.Get("X-Request-ID"))
@@ -121,7 +128,7 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 			total += int64(n)
 			_, _ = hasher.Write(buffer[:n])
 			if total > 8<<20 {
-				return
+				panic(http.ErrAbortHandler)
 			}
 			if control.SetWriteDeadline(time.Now().Add(15*time.Second)) != nil {
 				return
@@ -135,7 +142,7 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		}
 		if readErr != nil {
 			if readErr != io.EOF {
-				return
+				panic(http.ErrAbortHandler)
 			}
 			passed := response.Trailer.Get("X-Sonaops-Test-Passed") == "true"
 			code := "TEST_FAILED"

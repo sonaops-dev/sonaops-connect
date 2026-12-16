@@ -1,10 +1,13 @@
 """Task templates, reviewed family publication and durable upstream lifecycle."""
 
+import base64
+import hashlib
 import json
 import os
 import secrets
 import subprocess
 import urllib.request
+from urllib.error import HTTPError
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -373,7 +376,7 @@ def check_tasks(a):
         prefix + "/bundles/export",
         {"name": "tasks-" + suffix, "api_keys": [row["key"] for row in rows]},
     )
-    assert bundle["api_version"] == "sonaops.io/v5" and len(bundle["apis"]) == 6
+    assert bundle["api_version"] == "sonaops.io/v6" and len(bundle["apis"]) == 6
     assert all(row["definition"]["task"]["family"] == form["key"] for row in bundle["apis"])
     individual_doc = developer.json(
         a.portal, f"/manage/portal/catalog/{by_role['submit']['id']}/openapi.json"
@@ -435,5 +438,136 @@ def check_tasks(a):
     )
     print(
         "PASS M12 concurrent durable deduplication, unknown recovery, expiry, PDF, stream lifecycle and ownership isolation",
+        flush=True,
+    )
+    if os.getenv("SONAOPS_FILE_TASKS") == "1":
+        check_file_tasks(a, admin, minimal_form, suffix)
+
+
+def check_file_tasks(a, admin, template, suffix):
+    prefix = "/manage/admin"
+    path = "/api/file-jobs-" + suffix
+    form = {
+        **template,
+        "key": "file.tasks." + suffix,
+        "public_base_path": path,
+        "upstream_base_path": "/file-jobs",
+        "recover_by_key": True,
+        "file_input": "raw_sha256_atomic",
+        "request_media_types": ["application/pdf"],
+        "max_upload_bytes": 1048576,
+    }
+
+    def digest(payload):
+        return "sha-256=:" + base64.b64encode(hashlib.sha256(payload).digest()).decode() + ":"
+
+    planned = admin.post(a.console, prefix + "/task-templates/plan", form)
+    rows = admin.post(
+        a.console, prefix + "/task-templates", {"input": form, "revision": planned["revision"]}, 201
+    )
+    plan = admin.post(
+        a.console, prefix + "/publish/plan", {"api_ids": [row["id"] for row in rows]}, 201
+    )
+    for candidate in plan["candidates"]:
+        role = candidate["definition"]["task"]["role"]
+        values = {}
+        mapped = {"path": {}, "query": {}, "headers": {}, "has_body": False}
+        status = 202 if role == "submit" else 200
+        task = {"task_id": "sample-task", "state": "queued", "progress": 0}
+        if role == "submit":
+            values = {
+                "raw": sample("application/pdf", PDF),
+                "headers": {"Content-Digest": [digest(PDF)]},
+            }
+            mapped.update(raw=summary("application/pdf", PDF), has_body=True)
+        else:
+            parameter = "key" if role == "lookup" else "id"
+            values = {"path": {parameter: "sample-task"}}
+            mapped["path"] = values["path"]
+        result = admin.post(
+            a.console,
+            prefix + f"/change-sets/{plan['id']}/test",
+            {
+                "api_id": candidate["api_id"],
+                "input": values,
+                "fixture": {"status": status, "body": task},
+                "expected_upstream": mapped,
+                "expected": {
+                    "status": status,
+                    "code": "OK",
+                    "data": task,
+                    "headers": {
+                        "Location": [path + "/sample-task"],
+                        "Retry-After": ["2"],
+                        "Cache-Control": ["no-store"],
+                    },
+                },
+            },
+        )
+        assert result["passed"], result
+    reviewed = admin.post(
+        a.console, prefix + f"/change-sets/{plan['id']}/review", {"revision": plan["revision"]}, 201
+    )
+    release = admin.post(
+        a.console, prefix + f"/change-sets/{plan['id']}/publish", {"revision": reviewed["revision"]}
+    )
+
+    def loaded():
+        status = admin.json(a.console, prefix + "/gateway-status")
+        assert status["generation"] == release["generation"]
+
+    a.eventually(loaded)
+    owner = a.provision(
+        admin,
+        email="file-tasks-" + suffix + "@fixture.invalid",
+        api_ids=[row["id"] for row in rows],
+    )
+    developer, client = a.Browser(), a.Browser()
+    a.activate(developer, owner)
+    app = developer.post(
+        a.portal, "/manage/portal/applications", a.app_spec("File task client", *rows), 201
+    )
+    credential = developer.post(a.portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
+    token, _ = a.token_for(client, credential)
+
+    def call(payload, key, status, *, claimed=None, omit=False):
+        headers = {
+            "Authorization": "Bearer " + token,
+            "Idempotency-Key": key,
+            "Content-Type": "application/pdf",
+        }
+        if not omit:
+            headers["Content-Digest"] = digest(payload) if claimed is None else claimed
+        request = urllib.request.Request(
+            a.public + path, data=payload, method="POST", headers=headers
+        )
+        try:
+            response = client.opener.open(request, timeout=10)
+        except HTTPError as err:
+            response = err
+        with response:
+            out = json.loads(response.read())
+            assert response.status == status, (response.status, out)
+            assert ("Location" in response.headers) == (status == 202)
+            return out
+
+    key = "file-" + secrets.token_hex(8)
+    assert call(PDF, key + "-missing", 400, omit=True)["code"] == "INVALID_FIELD"
+    failed_key = key + "-invalid"
+    assert (
+        call(PDF, failed_key, 400, claimed=digest(PDF + b"x"))["code"] == "CONTENT_DIGEST_MISMATCH"
+    )
+    client.send(
+        a.public,
+        path + "/requests/" + failed_key + "/task",
+        status=404,
+        headers={"Authorization": "Bearer " + token},
+    )
+    one = call(PDF, key, 202)
+    two = call(PDF, key, 202)
+    assert one["data"]["task_id"] == two["data"]["task_id"]
+    assert call(PDF + b"x", key, 409)["code"] == "TASK_CONFLICT"
+    print(
+        "PASS M14 composed atomic Raw file task, verified upload and durable deduplication",
         flush=True,
     )

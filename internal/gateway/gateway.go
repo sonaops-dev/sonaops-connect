@@ -369,11 +369,6 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if route.plan.IsStream() || route.plan.IsTransfer() {
-		if route.plan.IsStream() && r.Header.Get("Last-Event-ID") != "" {
-			record.terminate(reasonRequestRejected)
-			record.respond(w, 400, "RESUME_NOT_SUPPORTED", "This stream does not support resume", nil, nil)
-			return
-		}
 		lease, admitted, err := s.acquireStream(r.Context(), route, claims.Subject)
 		if tokenContext.Err() != nil {
 			lease.release()

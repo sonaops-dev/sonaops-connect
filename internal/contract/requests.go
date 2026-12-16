@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +36,8 @@ type BuiltRequest struct {
 	Raw            *RawPayload
 	IdempotencyKey string
 	RequestDigest  string
+	ContentDigest  *[sha256.Size]byte
+	ResumeCursor   string
 	Path           map[string]string
 	Query          url.Values
 	Headers        http.Header
@@ -683,6 +686,14 @@ func (plan *Plan) BuildWithBudget(input RequestValues, invocation Invocation, ev
 	}
 	if plan.task != nil && plan.task.Role == "lookup" && !ValidIdempotencyKey(input.Path["key"]) {
 		return out, &ValidationError{"path.key", "invalid task recovery key"}
+	}
+	out.ContentDigest, err = plan.task.fileInputDigest(input)
+	if err != nil {
+		return out, err
+	}
+	out.ResumeCursor, err = plan.StreamCursor(input.Headers)
+	if err != nil {
+		return out, err
 	}
 	var body map[string]any
 	for _, target := range plan.request.bindings {

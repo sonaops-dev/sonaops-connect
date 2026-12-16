@@ -93,6 +93,7 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 	})
 	if s.managementOrigin != "" {
 		s.mountExternalManagement(r)
+		s.mountMock(r)
 	}
 	return r
 }

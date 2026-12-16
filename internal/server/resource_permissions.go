@@ -46,6 +46,16 @@ func resourceKind(path string) string {
 }
 
 func (s *service) requireResource(ctx context.Context, scope, kind, id string) error {
+	return requireResourceWith(ctx, func(ctx context.Context, query string, args ...any) pgx.Row {
+		return s.DB.QueryRow(ctx, query, args...)
+	}, scope, kind, id)
+}
+
+type resourceReader interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func requireResourceWith(ctx context.Context, queryRow func(context.Context, string, ...any) pgx.Row, scope, kind, id string) error {
 	if actor(ctx).Role == "admin" {
 		return nil
 	}
@@ -54,7 +64,7 @@ func (s *service) requireResource(ctx context.Context, scope, kind, id string) e
 	}
 	var allowed bool
 	if kind == "change_set" {
-		err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM management.change_sets WHERE id=$1 AND actor_id=$2)`, id, actor(ctx).ID).Scan(&allowed)
+		err := queryRow(ctx, `SELECT EXISTS(SELECT 1 FROM management.change_sets WHERE id=$1 AND actor_id=$2)`, id, actor(ctx).ID).Scan(&allowed)
 		if err != nil {
 			return err
 		}
@@ -62,7 +72,7 @@ func (s *service) requireResource(ctx context.Context, scope, kind, id string) e
 			return nil
 		}
 	}
-	err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM management.resource_permissions
+	err := queryRow(ctx, `SELECT EXISTS(SELECT 1 FROM management.resource_permissions
  WHERE actor_type=$1 AND actor_key=$2 AND scope=$3 AND resource_kind=$4 AND resource_id=$5)`,
 		managementAccess(ctx).ActorType(), actor(ctx).ID, scope, kind, id).Scan(&allowed)
 	if err != nil {

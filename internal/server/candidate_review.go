@@ -25,13 +25,15 @@ type changeCandidate struct {
 type sampleEvent struct {
 	Event string          `json:"event"`
 	Data  json.RawMessage `json:"data"`
+	ID    string          `json:"id,omitempty"`
 }
 
 type candidateFixture struct {
-	Raw    *contract.RawSample `json:"raw,omitempty"`
-	Status int                 `json:"status"`
-	Body   json.RawMessage     `json:"body,omitempty"`
-	Events []sampleEvent       `json:"events,omitempty"`
+	Raw     *contract.RawSample `json:"raw,omitempty"`
+	Status  int                 `json:"status"`
+	Body    json.RawMessage     `json:"body,omitempty"`
+	Events  []sampleEvent       `json:"events,omitempty"`
+	Records *[]json.RawMessage  `json:"records,omitempty"`
 }
 
 type sampleResponse struct {
@@ -320,20 +322,35 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 	}
 	var result contract.Result
 	if plan.IsRawResponse() {
-		if len(in.Fixture.Body) > 0 || len(in.Fixture.Events) > 0 {
+		if len(in.Fixture.Body) > 0 || len(in.Fixture.Events) > 0 || in.Fixture.Records != nil {
 			return actual, errors.New("Raw fixtures cannot contain JSON or events")
 		}
 		result, err = plan.RawSampleResult(in.Fixture.Status, in.Fixture.Raw)
 		if err != nil {
 			return actual, err
 		}
+	} else if plan.IsNDJSON() && in.Fixture.Status == 200 {
+		if in.Fixture.Records == nil || len(in.Fixture.Body) > 0 || len(in.Fixture.Events) > 0 || in.Fixture.Raw != nil {
+			return actual, errors.New("NDJSON fixture requires records only")
+		}
+		records, err := plan.ProjectRecordSample(*in.Fixture.Records, budget, nil, 512<<10)
+		if err != nil {
+			return actual, err
+		}
+		result = contract.Result{Status: 200, Code: "OK", Data: map[string]any{"records": records}}
 	} else if plan.IsStream() && in.Fixture.Status == 200 {
+		if in.Fixture.Records != nil || len(in.Fixture.Body) > 0 || in.Fixture.Raw != nil {
+			return actual, errors.New("SSE fixture requires events only")
+		}
 		events := []map[string]any{}
 		complete := false
 		var total int64
 		for _, event := range in.Fixture.Events {
 			if complete {
 				return actual, errors.New("Fixture contains events after completion")
+			}
+			if !plan.ValidateEventCursor(event.ID) {
+				return actual, errors.New("Fixture event cursor does not match the stream resume contract")
 			}
 			total += int64(len(event.Data))
 			if total > route.StreamPolicy.MaxBytes || len(events) >= route.StreamPolicy.MaxEvents {
@@ -344,7 +361,11 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 				return actual, err
 			}
 			complete = done
-			events = append(events, map[string]any{"event": name, "data": value})
+			projected := map[string]any{"event": name, "data": value}
+			if event.ID != "" {
+				projected["id"] = event.ID
+			}
+			events = append(events, projected)
 		}
 		if len(events) == 0 || (route.StreamPolicy.Kind == "finite" && !complete) {
 			return actual, errors.New("Fixture does not establish the declared stream completion")
@@ -354,7 +375,7 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 		if in.Fixture.Raw != nil {
 			return actual, errors.New("JSON fixture cannot contain raw bytes")
 		}
-		if len(in.Fixture.Events) > 0 {
+		if len(in.Fixture.Events) > 0 || in.Fixture.Records != nil {
 			return actual, errors.New("Non-stream fixture cannot contain events")
 		}
 		var body any

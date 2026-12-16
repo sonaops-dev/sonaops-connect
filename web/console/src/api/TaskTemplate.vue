@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import Modal from '../../../shared/src/Modal.vue'
 import { t } from '../../../shared/src/locale'
 import { admin } from '../consoleAPI'
-import type { APIRoute, TaskResultMode } from '../../../shared/src/api'
+import type { APIRoute, TaskFileInput, TaskResultMode } from '../../../shared/src/api'
 import type { Group, UpstreamChoice } from '../consoleAPI'
 import { useAction } from '../../../shared/src/pageData'
 const props = defineProps<{ groups: Group[]; upstreams: UpstreamChoice[] }>()
@@ -24,6 +24,9 @@ const input = ref({
   status_retention_seconds: 86400,
   result_retention_seconds: 86400,
   key_retention_seconds: 86400,
+  file_input: '' as TaskFileInput | '',
+  request_media_types: 'application/octet-stream',
+  max_upload_bytes: 16777216,
 })
 const plan = ref<{ revision: string; apis: APIRoute[] }>()
 const { busy, error, run } = useAction()
@@ -31,6 +34,13 @@ async function submit() {
   await run(async () => {
     const payload = {
       ...input.value,
+      file_input: input.value.file_input || undefined,
+      request_media_types:
+        input.value.file_input === 'raw_sha256_atomic'
+          ? input.value.request_media_types.split(/[\s,]+/).filter(Boolean)
+          : undefined,
+      max_upload_bytes:
+        input.value.file_input === 'raw_sha256_atomic' ? input.value.max_upload_bytes : undefined,
       result_format: input.value.result_mode === 'resource' ? input.value.result_format : undefined,
       result_retention_seconds:
         input.value.result_mode === 'none' ? undefined : input.value.result_retention_seconds,
@@ -152,6 +162,33 @@ async function submit() {
           <option value="resource">{{ t('task.resultModeResource') }}</option>
         </select>
       </label>
+      <label>
+        {{ t('task.fileInput') }}
+        <select v-model="input.file_input">
+          <option value="">{{ t('task.ordinaryInput') }}</option>
+          <option value="reference">{{ t('task.fileReference') }}</option>
+          <option value="raw_sha256_atomic">{{ t('task.rawFile') }}</option>
+        </select>
+      </label>
+      <template v-if="input.file_input === 'raw_sha256_atomic'">
+        <label
+          >{{ t('raw.allowedMedia')
+          }}<textarea
+            v-model="input.request_media_types"
+            required
+          />
+        </label>
+        <label>
+          {{ t('raw.maxBytes') }}
+          <input
+            v-model.number="input.max_upload_bytes"
+            type="number"
+            min="1"
+            max="1073741824"
+            required
+          />
+        </label>
+      </template>
       <label v-if="input.result_mode === 'resource'"
         >{{ t('task.resultFormat')
         }}<select

@@ -281,7 +281,7 @@ SELECT ARRAY(SELECT id FROM unnest($2::text[]) AS requested(id)
   ORDER BY id)`, appID, ids).Scan(&added); err != nil {
 		return err
 	}
-	if err := checkNewTaskGrants(ctx, tx, added, ids); err != nil {
+	if err := checkNewAPIGrants(ctx, tx, added, ids); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM management.application_apis WHERE application_id=$1 AND NOT (api_id=ANY($2::text[]::uuid[]))", appID, ids); err != nil {

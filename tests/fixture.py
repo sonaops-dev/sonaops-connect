@@ -24,6 +24,7 @@ def base64url(value):
 keys = Path("/run/fixture-keys")
 streams = {}
 stream_lock = Lock()
+cursor_key = uuid4().bytes
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -222,11 +223,79 @@ class Handler(BaseHTTPRequestHandler):
         except (AssertionError, KeyError, OSError, TypeError, ValueError, sqlite3.Error):
             self.send_json(403, {"private": "trusted identity rejected"})
 
+    def cursor_stream(self):
+        try:
+            claims = self.claims()
+            scope = "/".join(claims[field] for field in ("developer_id", "sub", "api_id"))
+        except (KeyError, ValueError, OSError):
+            self.send_json(403, {"private": "invalid identity"})
+            return
+
+        def cursor(position, expiry):
+            payload = f"{position}.{expiry}"
+            tag = hmac.digest(cursor_key, f"{scope}/{payload}".encode(), hashlib.sha256).hex()
+            return f"{payload}.{tag}"
+
+        start, expiry = 0, int(time.time()) + 6
+        previous = self.headers.get("Last-Event-ID")
+        if previous is not None:
+            try:
+                position, valid_until, _ = previous.split(".")
+                start, expiry = int(position), int(valid_until)
+            except ValueError:
+                self.send_json(400, {"private": "invalid cursor"})
+                return
+            if not hmac.compare_digest(cursor(start, expiry), previous):
+                self.send_json(403, {"private": "cursor scope mismatch"})
+                return
+            if expiry < time.time():
+                self.send_json(410, {"private": "cursor expired"})
+                return
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        try:
+            for position in range(start, start + 2):
+                data = json.dumps({"content": str(position), "private": "hidden"})
+                self.wfile.write(
+                    f"id: {cursor(position, expiry)}\nevent: token\ndata: {data}\n\n".encode()
+                )
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def do_GET(self):
         path = urlsplit(self.path)
         if task_route(self, path):
             return
         if raw_route(self, path):
+            return
+        if path.path == "/sse-cursor":
+            self.cursor_stream()
+            return
+        if path.path.startswith("/ndjson/"):
+            if self.headers.get("Accept") != "application/x-ndjson":
+                self.send_json(406, {})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.end_headers()
+            row = b'{"type":"entry","text":"\xf0\x9f\x8c\x8a","private":"not public"}\r\n'
+            fragment = row.index(b"\xf0") + 1
+            try:
+                self.wfile.write(row[:fragment])
+                self.wfile.flush()
+                self.wfile.write(row[fragment:])
+                self.wfile.flush()
+                if path.path == "/ndjson/complete":
+                    time.sleep(0.9)
+                    self.wfile.write(b'{"type":"done","text":"complete"}\n')
+                if path.path == "/ndjson/truncated":
+                    self.wfile.write(b'{"type":"entry","text":"missing newline"}')
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
             return
         if path.path.startswith("/tenant/tasks/"):
             self.tenant_task(path)

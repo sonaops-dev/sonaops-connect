@@ -23,8 +23,29 @@ type importInput struct {
 }
 
 type importCandidate struct {
-	Route    contract.Route `json:"route"`
-	Warnings []string       `json:"warnings"`
+	ID          string             `json:"id"`
+	Source      importSource       `json:"source"`
+	Status      string             `json:"status"`
+	Route       contract.Route     `json:"route,omitzero"`
+	Diagnostics []importDiagnostic `json:"diagnostics"`
+
+	warnings                       []string
+	extensions                     importExtensions
+	requiresBody, requiresResponse bool
+}
+
+type importSource struct {
+	Method      string `json:"method"`
+	Path        string `json:"path"`
+	Pointer     string `json:"pointer"`
+	OperationID string `json:"operation_id,omitempty"`
+}
+
+type importDiagnostic struct {
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	Pointer    string `json:"pointer"`
+	Suggestion string `json:"suggestion"`
 }
 
 var methods = []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
@@ -65,6 +86,9 @@ func analyzeAPIDocument(in importInput) ([]importCandidate, error) {
 }
 
 func convertOpenAPI(in importInput) ([]importCandidate, error) {
+	if err := validateOpenAPIInput(in.Document); err != nil {
+		return nil, err
+	}
 	loader := openapi3.NewLoader()
 	loader.IsExternalRefsAllowed = false
 	doc, err := loader.LoadFromData([]byte(in.Document))
@@ -72,33 +96,51 @@ func convertOpenAPI(in importInput) ([]importCandidate, error) {
 		return nil, errors.New("Could not read the OpenAPI 3.x file. Use JSON or YAML with internal references.")
 	}
 	candidates := make([]importCandidate, 0)
+	operationIDs := map[string]int{}
+	shapes := map[string]int{}
 	for _, path := range slices.Sorted(maps.Keys(doc.Paths.Map())) {
 		item := doc.Paths.Value(path)
 		if item == nil {
 			continue
 		}
-		for _, method := range methods {
-			op := item.GetOperation(method)
+		operations := item.Operations()
+		for _, method := range slices.Sorted(maps.Keys(operations)) {
+			op := operations[method]
 			if op == nil {
 				continue
 			}
-			if op.Responses != nil {
-				for _, response := range op.Responses.Map() {
-					if response != nil && response.Value != nil && response.Value.Content["text/event-stream"] != nil {
-						return nil, errors.New("SSE import requires explicit event mappings and lifecycle rules. Create an event-stream API from the declared event schemas")
-					}
-				}
+			source := importSource{Method: method, Path: path, OperationID: op.OperationID, Pointer: "#/paths/" + escapeImportPointer(path) + "/" + strings.ToLower(method)}
+			if op.OperationID != "" {
+				operationIDs[op.OperationID]++
 			}
-			candidate := operationCandidate(in, item, op, path, method)
-			annotateCandidate(&candidate)
-			candidates = append(candidates, candidate)
+			shapes[contract.Shape(contract.Route{Method: method, Path: apiPath(path)})]++
+			if !slices.Contains(methods, method) {
+				candidate := importCandidate{ID: method + " " + path, Source: source, Status: "unsupported"}
+				candidate.diagnose("UNSUPPORTED_METHOD", "This HTTP method cannot be imported.", "Define the operation with a supported method before selecting it.")
+				candidates = append(candidates, candidate)
+			} else {
+				candidate := operationCandidate(in, item, op, source)
+				annotateCandidate(&candidate)
+				candidates = append(candidates, candidate)
+			}
 			if len(candidates) > 100 {
 				return nil, errors.New("Import up to 100 operations at a time. Split the file by API group.")
 			}
 		}
 	}
 	if len(candidates) == 0 {
-		return nil, errors.New("No GET, POST, PUT, PATCH, or DELETE operations to import")
+		return nil, errors.New("No operations to import")
+	}
+	for i := range candidates {
+		candidate := &candidates[i]
+		source := candidate.Source
+		if candidate.Status == "unsupported" {
+			continue
+		}
+		if (source.OperationID != "" && operationIDs[source.OperationID] > 1) || shapes[contract.Shape(candidate.Route)] > 1 {
+			candidate.Status = "conflict"
+			candidate.diagnose("DUPLICATE_OPERATION", "The operation ID or public route shape occurs more than once.", "Assign unique operation IDs and public route shapes in the source document.")
+		}
 	}
 	return candidates, nil
 }
@@ -111,7 +153,8 @@ func baseCandidate(in importInput, name, publicPath, upstreamPath, method string
 			PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"}, Bindings: []contract.Binding{}, PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: http.StatusOK},
 			Outcome: contract.Outcome{SuccessStatuses: []int{http.StatusOK}},
 		},
-		Warnings: []string{"Review the proposed public fields and explicitly save the draft. Upstream addresses and credentials are configured separately."},
+		Status:      "ready",
+		Diagnostics: []importDiagnostic{},
 	}
 }
 
@@ -126,7 +169,8 @@ func apiPath(path string) string {
 	}
 }
 
-func operationCandidate(in importInput, item *openapi3.PathItem, op *openapi3.Operation, path, method string) importCandidate {
+func operationCandidate(in importInput, item *openapi3.PathItem, op *openapi3.Operation, source importSource) importCandidate {
+	method, path := source.Method, source.Path
 	name := strings.TrimSpace(op.Summary)
 	if name == "" {
 		name = strings.TrimSpace(op.OperationID)
@@ -135,24 +179,28 @@ func operationCandidate(in importInput, item *openapi3.PathItem, op *openapi3.Op
 		name = method + " " + path
 	}
 	candidate := baseCandidate(in, name, apiPath(path), path, method)
+	candidate.ID, candidate.Source = method+" "+path, source
 	candidate.Route.Description = op.Description
+	candidate.readExtensions(op)
 	importParameters(&candidate, item.Parameters, op.Parameters)
 	if op.RequestBody != nil && op.RequestBody.Value != nil {
 		body := op.RequestBody.Value
-		if schema, ok := importedSchema(jsonSchema(body.Content), true, 0, &candidate.Warnings); ok {
+		if schema, ok := importedSchema(jsonSchema(body.Content), true, 0, &candidate.warnings); ok && len(body.Content) == 1 {
 			candidate.setBody(schema, body.Required)
-		} else if media := importedRawMedia(body.Content); len(media) > 0 {
+		} else if media := importedRawMedia(body.Content); len(media) > 0 && len(media) == len(body.Content) {
 			spec := &contract.RawBodySpec{MediaTypes: media, MaxBytes: 16 << 20}
 			candidate.Route.PublicRequest.Format, candidate.Route.UpstreamRequest.Format = "raw", "raw"
 			candidate.Route.PublicRequest.Raw, candidate.Route.UpstreamRequest.Raw = spec, spec
 			candidate.Route.PublicRequest.BodyRequired, candidate.Route.UpstreamRequest.BodyRequired = body.Required, body.Required
 			candidate.Route.TransferPolicy = defaultTransferPolicy()
-			candidate.warn("Opaque request bytes require upstream form/file validation. Review the proposed media and 16 MiB body limit.")
+			candidate.diagnose("OPAQUE_REQUEST", "The upstream validates opaque request bodies.", "Review allowed media types and the proposed 16 MiB body limit.")
 		} else {
 			candidate.warn("The request body needs a supported application/json schema.")
+			candidate.requiresBody = true
 		}
 	}
 	importSuccessfulResponse(&candidate, op.Responses)
+	candidate.applyExtensions()
 	return candidate
 }
 
@@ -174,12 +222,25 @@ func importParameters(c *importCandidate, lists ...openapi3.Parameters) {
 	}
 	for _, key := range slices.Sorted(maps.Keys(parameters)) {
 		param := parameters[key]
+		if param.In == "header" && strings.EqualFold(param.Name, "Idempotency-Key") && c.extensions.idempotency != nil {
+			if !param.Required {
+				c.warn("A declared idempotency key must be a required header.")
+			}
+			continue
+		}
+		if param.In == "header" && strings.EqualFold(param.Name, "Content-Digest") && c.extensions.task != nil &&
+			c.extensions.task.Role == "submit" && c.extensions.task.FileInput == contract.TaskFileRaw {
+			if !param.Required {
+				c.warn("An atomic Raw task requires the Content-Digest header.")
+			}
+			continue
+		}
 		if !contract.Identifier(param.Name) || (param.In != "path" && param.In != "query" && param.In != "header") ||
 			(param.In == "header" && !strings.HasPrefix(strings.ToLower(param.Name), "x-api-param-")) {
 			c.warn("A parameter location or header is not supported. Review the original contract.")
 			continue
 		}
-		schema, ok := importedSchema(param.Schema, true, 0, &c.Warnings)
+		schema, ok := importedSchema(param.Schema, true, 0, &c.warnings)
 		if !ok || schema.Type == "object" || (schema.Type == "array" && param.In != "query") || len(param.Content) > 0 {
 			c.warn("Parameter " + param.Name + " needs a supported schema and serialization style.")
 			continue
@@ -208,9 +269,13 @@ func importParameters(c *importCandidate, lists ...openapi3.Parameters) {
 }
 
 func (c *importCandidate) warn(message string) {
-	if len(c.Warnings) < 24 && !slices.Contains(c.Warnings, message) {
-		c.Warnings = append(c.Warnings, message)
+	if len(c.warnings) < 24 && !slices.Contains(c.warnings, message) {
+		c.warnings = append(c.warnings, message)
 	}
+}
+
+func (c *importCandidate) diagnose(code, message, suggestion string) {
+	c.Diagnostics = append(c.Diagnostics, importDiagnostic{code, message, c.Source.Pointer, suggestion})
 }
 
 func (c *importCandidate) setParameter(location, name string, parameter contract.Parameter) {
@@ -380,6 +445,9 @@ func importSuccessfulResponse(c *importCandidate, responses *openapi3.Responses)
 	var accepted []int
 	var mapped bool
 	for _, status := range statuses {
+		if strings.EqualFold(status, "2xx") {
+			c.warn("A success status range requires explicit success statuses.")
+		}
 		code, err := strconv.Atoi(status)
 		if err != nil || code < 200 || code > 299 {
 			continue
@@ -387,15 +455,45 @@ func importSuccessfulResponse(c *importCandidate, responses *openapi3.Responses)
 		accepted = append(accepted, code)
 		success := responses.Value(status)
 		if !mapped && code != 204 && code != 205 && success != nil && success.Value != nil {
-			if schema, ok := importedSchema(jsonSchema(success.Value.Content), false, 0, &c.Warnings); ok {
+			content := success.Value.Content
+			if content["text/event-stream"] != nil {
+				c.Route.PublicResponse.Mode, c.Route.PublicResponse.Format = "events", "sse"
+				c.Route.PublicResponse.Events = importEventSchemas(content["text/event-stream"], c.extensions.stream, &c.warnings)
+				c.warn("SSE requires explicit upstream event mappings and lifecycle settings.")
+				mapped = true
+			} else if media := content[contract.NDJSONMediaType]; media != nil && len(content) == 1 && media.ItemSchema != nil {
+				item := media.ItemSchema
+				if c.extensions.stream != nil && c.extensions.stream.EmitErrorRecord && item.Value != nil && len(item.Value.OneOf) == 2 {
+					for _, variant := range item.Value.OneOf {
+						if variant != nil && variant.Value != nil && variant.Value.Properties[contract.NDJSONErrorField] == nil {
+							item = variant
+						}
+					}
+				}
+				if schema, ok := importedSchema(item, false, 0, &c.warnings); ok {
+					c.Route.PublicResponse.Mode, c.Route.PublicResponse.Format = "records", "ndjson"
+					c.setResponse(schema)
+					c.warn("Review the NDJSON record projection and explicitly define the completion contract.")
+					mapped = true
+				} else {
+					c.requiresResponse = true
+					c.warn("The NDJSON response requires a supported record itemSchema.")
+				}
+			} else if content[contract.NDJSONMediaType] != nil || content["application/jsonl"] != nil {
+				c.Status = "unsupported"
+				c.diagnose("UNSUPPORTED_MEDIA", "This record stream lacks a supported NDJSON item schema.", "Declare application/x-ndjson with an explicit record itemSchema.")
+			} else if schema, ok := importedSchema(jsonSchema(content), false, 0, &c.warnings); ok && len(content) == 1 {
 				c.setResponse(schema)
 				mapped = true
-			} else if media := importedRawMedia(success.Value.Content); len(media) > 0 {
+			} else if media := importedRawMedia(content); len(media) > 0 && len(media) == len(content) {
 				c.Route.PublicResponse.Format = "raw"
 				c.Route.PublicResponse.Raw = &contract.RawBodySpec{MediaTypes: media, MaxBytes: 16 << 20}
 				c.Route.TransferPolicy = defaultTransferPolicy()
-				c.warn("The whole opaque response body will be public. Review the upstream boundary and proposed 16 MiB body limit.")
+				c.diagnose("OPAQUE_RESPONSE", "The whole opaque response body will be public.", "Review the upstream boundary, allowed media types and proposed 16 MiB body limit.")
 				mapped = true
+			} else if len(content) > 0 {
+				c.warn("The successful response uses unsupported or mixed media or schema.")
+				c.requiresResponse = true
 			}
 		}
 	}
@@ -415,7 +513,7 @@ func importSuccessfulResponse(c *importCandidate, responses *openapi3.Responses)
 		}
 		c.Route.Outcome.SuccessStatuses = accepted
 	}
-	if !mapped || len(accepted) != 1 {
+	if len(accepted) != 1 || (!mapped && accepted[0] != 204 && accepted[0] != 205) {
 		c.warn("Review the success statuses and projection. Configure application-level errors explicitly.")
 	}
 }
@@ -471,7 +569,9 @@ func inferCandidate(in importInput) (importCandidate, error) {
 		path = "/example"
 	}
 	candidate := baseCandidate(in, name, apiPath(path), path, method)
-	candidate.warn("Sample values were used only to infer field types. Review required fields, limits and business outcomes.")
+	candidate.ID = method + " " + path
+	candidate.Source = importSource{Method: method, Path: path, Pointer: "#"}
+	candidate.diagnose("INFERRED_SAMPLE", "Sample values only infer field types.", "Review required fields, limits and business outcomes.")
 	importParameters(&candidate)
 	for _, direction := range []struct {
 		name string
@@ -558,6 +658,13 @@ func annotateCandidate(c *importCandidate) {
 	if err := validateDraft(c.Route); err != nil {
 		c.warn("Adjust this candidate before saving. " + err.Error())
 	}
+	for _, warning := range c.warnings {
+		c.diagnose("REQUIRES_EXPLICIT_CONTRACT", warning, "Supply the complete reviewed contract for this operation.")
+	}
+	if len(c.warnings) > 0 && c.Status == "ready" {
+		c.Status = "needs_review"
+	}
+	c.warnings = nil
 }
 
 func defaultTransferPolicy() *contract.TransferPolicy {

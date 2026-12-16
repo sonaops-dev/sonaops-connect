@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	SnapshotSchemaVersion = 8
+	SnapshotSchemaVersion = 9
 	maxSnapshotSize       = 32 << 20
 	maxSnapshotValues     = 2_000_000
 )
@@ -163,6 +163,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 
 func (snapshot Snapshot) validate() error {
 	if err := ValidateTaskFamilies(snapshot.Routes); err != nil {
+		return err
+	}
+	if err := ValidateConsumerVersions(snapshot.Routes, true); err != nil {
 		return err
 	}
 	closure, err := SchemaClosure(snapshot.Routes, snapshot.Schemas)

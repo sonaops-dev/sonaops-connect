@@ -11,7 +11,7 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
-func checkNewTaskGrants(ctx context.Context, tx pgx.Tx, added, selected []string) error {
+func checkNewAPIGrants(ctx context.Context, tx pgx.Tx, added, selected []string) error {
 	if len(added) == 0 {
 		return nil
 	}
@@ -24,6 +24,11 @@ func checkNewTaskGrants(ctx context.Context, tx pgx.Tx, added, selected []string
 		return err
 	}
 	dependencies := contract.TaskDependencies(snapshot.Routes)
+	for _, route := range snapshot.Routes {
+		if route.ConsumerVersion != nil && route.ConsumerVersion.State != contract.ConsumerActive && slices.Contains(added, route.ID) {
+			return releaseFault{fmt.Sprintf("Consumer API %s no longer accepts new grants", route.ID)}
+		}
+	}
 	for _, id := range added {
 		if missing := missingTaskGrants(dependencies[id], selected); len(missing) > 0 {
 			return releaseFault{fmt.Sprintf("Task submit %s requires explicit access to API IDs %s", id, strings.Join(missing, ", "))}
