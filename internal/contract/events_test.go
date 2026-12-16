@@ -1,0 +1,97 @@
+package contract
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func streamFixture() Route {
+	r := snapshotFixture().Routes[0]
+	r.PublicResponse = ResponseSpec{Mode: "events", Format: "sse", Status: 200, Events: map[string]EventSpec{
+		"delta": {From: "token", Schema: Schema{Type: "object", Properties: map[string]Schema{"text": {Type: "string"}}, Required: []string{"text"}}, Mapping: Projection{Properties: map[string]Projection{"text": {From: "content"}}}},
+		"done":  {From: "finish", Schema: Schema{Type: "boolean"}, Mapping: Projection{From: "ok"}},
+	}}
+	r.StreamPolicy = &StreamPolicy{Kind: "finite", CompletionEvent: "done", Resume: "none", FirstEventTimeoutMS: 30000, IdleTimeoutMS: 45000, HeartbeatIntervalMS: 15000, MaxDurationMS: 300000, MaxEventBytes: 262144, MaxEvents: 10000, MaxBytes: 16777216}
+	return r
+}
+func TestStreamContractProjectsAndCompletes(t *testing.T) {
+	r := streamFixture()
+	p, err := Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, value, done, err := p.ProjectEvent("token", []byte(`{"content":"hello","secret":"hidden"}`))
+	if err != nil || name != "delta" || done {
+		t.Fatal(name, value, done, err)
+	}
+	raw, _ := json.Marshal(value)
+	if string(raw) != `{"text":"hello"}` {
+		t.Fatal(string(raw))
+	}
+	_, _, done, err = p.ProjectEvent("finish", []byte(`{"ok":true}`))
+	if !done || err != nil {
+		t.Fatal(done, err)
+	}
+	if _, _, _, err = p.ProjectEvent("unknown", []byte("{}")); err == nil {
+		t.Fatal("unknown event accepted")
+	}
+	r.StreamPolicy.Kind = "subscription"
+	r.StreamPolicy.CompletionEvent = ""
+	r.StreamPolicy.FirstEventTimeoutMS = 0
+	if _, err := Compile(r); err != nil {
+		t.Fatal(err)
+	}
+	r.StreamPolicy.FirstEventTimeoutMS = 100
+	if _, err := Compile(r); err == nil {
+		t.Fatal("subscription first-event deadline accepted")
+	}
+	public, _ := json.Marshal(r.PublicAPI())
+	if string(public) == "" {
+		t.Fatal("empty public API")
+	}
+}
+func TestStrictResponseModeAndStreamBounds(t *testing.T) {
+	r := snapshotFixture().Routes[0]
+	r.PublicResponse.Mode = ""
+	if _, err := Compile(r); err == nil {
+		t.Fatal("missing mode accepted")
+	}
+	r = streamFixture()
+	r.PublicResponse.Mapping = &Projection{}
+	if _, err := Compile(r); err == nil {
+		t.Fatal("whole response mapping accepted")
+	}
+	r = streamFixture()
+	r.StreamPolicy.MaxEventBytes = 1 << 21
+	if _, err := Compile(r); err == nil {
+		t.Fatal("unbounded event accepted")
+	}
+}
+func TestSnapshotAllowsPinnedUpstreamRevisions(t *testing.T) {
+	s := snapshotFixture()
+	u := s.Upstreams[0]
+	u.Revision = "second"
+	u.Host = "second.example.invalid"
+	s.Upstreams = append(s.Upstreams, u)
+	r := s.Routes[0]
+	r.ID = "00000000-0000-4000-8000-000000000004"
+	r.Path = "/api/second"
+	r.UpstreamRevision = "second"
+	s.Routes = append(s.Routes, r)
+	if _, err := EncodeSnapshot(s); err != nil {
+		t.Fatal(err)
+	}
+	s.Routes[0].UpstreamRevision = "missing"
+	if _, err := EncodeSnapshot(s); err == nil {
+		t.Fatal("dangling upstream revision accepted")
+	}
+}
+func TestStrictDocumentRejectsDuplicateKeys(t *testing.T) {
+	var spec ResponseSpec
+	if err := DecodeDocument([]byte(`{"mode":"single","mode":"events","format":"json","status":200}`), &spec); err == nil {
+		t.Fatal("duplicate discriminator accepted")
+	}
+	if CompilerDigest() != CompilerDigest() || len(CompilerDigest()) != 71 {
+		t.Fatal("unstable compiler identity")
+	}
+}

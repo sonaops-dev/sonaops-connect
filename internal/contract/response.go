@@ -13,6 +13,7 @@ import (
 type Plan struct {
 	request  requestPlan
 	response responsePlan
+	events   *eventPlan
 }
 
 func Compile(route Route) (*Plan, error) {
@@ -23,11 +24,18 @@ func Compile(route Route) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	events, err := compileEvents(route)
+	if err != nil {
+		return nil, err
+	}
+	if events != nil {
+		return &Plan{request: request, events: events}, nil
+	}
 	response, err := compileResponse(route.PublicResponse, route.Outcome)
 	if err != nil {
 		return nil, err
 	}
-	return &Plan{request, response}, nil
+	return &Plan{request: request, response: response}, nil
 }
 
 type conversionPlan struct {
@@ -125,13 +133,21 @@ func (plan conversionPlan) apply(value any) (any, error) {
 }
 
 type predicatePlan struct {
-	path  []string
-	value any
+	expression *expressionPlan
+	path       []string
+	value      any
 }
 
 func compilePredicate(predicate *Predicate, optional bool) (*predicatePlan, error) {
 	if predicate == nil && optional {
 		return nil, nil
+	}
+	if predicate != nil && predicate.Expression != nil {
+		if predicate.Path != "" || len(predicate.Equals) > 0 {
+			return nil, errors.New("predicate expression is mutually exclusive with comparison")
+		}
+		expression, err := compileExpression(predicate.Expression, Schema{Type: "boolean"})
+		return &predicatePlan{expression: expression}, err
 	}
 	if predicate == nil || predicate.Path == "" {
 		return nil, errors.New("predicate requires an explicit path")
@@ -146,18 +162,23 @@ func compilePredicate(predicate *Predicate, optional bool) (*predicatePlan, erro
 	}
 	switch value.(type) {
 	case json.Number, string, bool:
-		return &predicatePlan{path, value}, nil
+		return &predicatePlan{path: path, value: value}, nil
 	default:
 		return nil, errors.New("predicate accepts a number, string or Boolean")
 	}
 }
 
-func (p *predicatePlan) matches(value any) bool {
+func (p *predicatePlan) matches(value any) (bool, error) {
+	if p.expression != nil {
+		result, err := p.expression.evaluate(func(ref string) (any, bool) { parts, _ := valuePath(ref); return lookupValue(value, parts) })
+		return result == true, err
+	}
 	found, exists := lookupValue(value, p.path)
-	return exists && equalScalar(found, p.value)
+	return exists && equalScalar(found, p.value), nil
 }
 
 type projectionPlan struct {
+	expression *expressionPlan
 	from       []string
 	schema     Schema
 	properties map[string]projectionPlan
@@ -167,6 +188,13 @@ type projectionPlan struct {
 }
 
 func compileProjection(spec Projection, schema Schema, required bool) (projectionPlan, error) {
+	if spec.Expression != nil {
+		if spec.From != "" || spec.Conversion != nil || spec.Items != nil || len(spec.Properties) > 0 || spec.When != nil {
+			return projectionPlan{}, errors.New("expression projection cannot mix other mapping options")
+		}
+		expression, err := compileExpression(spec.Expression, schema)
+		return projectionPlan{expression: expression, schema: schema}, err
+	}
 	from, err := valuePath(spec.From)
 	if err != nil {
 		return projectionPlan{}, err
@@ -219,8 +247,18 @@ func (p projectionPlan) apply(parent any, budget *int) (any, bool, error) {
 	if *budget < 0 {
 		return nil, false, errors.New("response projection exceeds its resource budget")
 	}
-	if p.when != nil && !p.when.matches(parent) {
-		return nil, false, nil
+	if p.expression != nil {
+		value, err := p.expression.evaluate(func(ref string) (any, bool) { parts, _ := valuePath(ref); return lookupValue(parent, parts) })
+		return value, err == nil, err
+	}
+	if p.when != nil {
+		matches, err := p.when.matches(parent)
+		if err != nil {
+			return nil, false, err
+		}
+		if !matches {
+			return nil, false, nil
+		}
 	}
 	value := parent
 	for _, key := range p.from {
@@ -347,11 +385,11 @@ func compileResponse(spec ResponseSpec, outcome Outcome) (responsePlan, error) {
 			return responsePlan{}, err
 		}
 		for _, previous := range result.conditionalErr[rule.UpstreamStatus] {
-			if slices.Equal(previous.predicate.path, predicate.path) && equalScalar(previous.predicate.value, predicate.value) {
+			if previous.predicate.expression == nil && predicate.expression == nil && slices.Equal(previous.predicate.path, predicate.path) && equalScalar(previous.predicate.value, predicate.value) {
 				return responsePlan{}, errors.New("duplicate business error predicate")
 			}
 		}
-		if result.success[rule.UpstreamStatus] && result.predicate != nil &&
+		if result.success[rule.UpstreamStatus] && result.predicate != nil && result.predicate.expression == nil && predicate.expression == nil &&
 			slices.Equal(result.predicate.path, predicate.path) && equalScalar(result.predicate.value, predicate.value) {
 			return responsePlan{}, errors.New("business success and error use the same predicate")
 		}
@@ -371,7 +409,11 @@ func (plan *Plan) Respond(status int, body any, hasBody bool) Result {
 	if hasBody {
 		var match *Result
 		for _, rule := range p.conditionalErr[status] {
-			if rule.predicate.matches(body) {
+			matches, err := rule.predicate.matches(body)
+			if err != nil {
+				return failure
+			}
+			if matches {
 				if match != nil {
 					return failure
 				}
@@ -383,7 +425,16 @@ func (plan *Plan) Respond(status int, body any, hasBody bool) Result {
 			return *match
 		}
 	}
-	if !p.success[status] || p.predicate != nil && (!hasBody || !p.predicate.matches(body)) {
+	matches := true
+	if p.predicate != nil {
+		var err error
+		matches, err = p.predicate.matches(body)
+		if err != nil {
+			return failure
+		}
+		matches = matches && hasBody
+	}
+	if !p.success[status] || !matches {
 		if output, exists := p.fallbackErr[status]; exists {
 			return output
 		}

@@ -88,6 +88,13 @@ func (s *Schema) UnmarshalJSON(raw []byte) error {
 // DecodeDocument is used for typed administration payloads as well as definitions
 // embedded in other JSON documents.
 func DecodeDocument(raw []byte, dst any) error {
+	// Verify duplicate keys and nesting before decoding the typed document.
+	check := json.NewDecoder(bytes.NewReader(raw))
+	check.UseNumber()
+	budget := maxValueNodes
+	if _, err := readJSON(check, 0, &budget, true); err != nil {
+		return err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
@@ -105,6 +112,7 @@ type Binding struct {
 }
 
 type Source struct {
+	Expression *Expression     `json:"expression,omitempty"`
 	Kind       string          `json:"kind"`
 	Ref        string          `json:"ref,omitempty"`
 	Value      json.RawMessage `json:"value,omitempty"`
@@ -113,12 +121,16 @@ type Source struct {
 }
 
 type ResponseSpec struct {
-	Status  int         `json:"status"`
-	Schema  *Schema     `json:"schema,omitempty"`
-	Mapping *Projection `json:"mapping,omitempty"`
+	Mode    string               `json:"mode"`
+	Format  string               `json:"format"`
+	Events  map[string]EventSpec `json:"events,omitempty"`
+	Status  int                  `json:"status"`
+	Schema  *Schema              `json:"schema,omitempty"`
+	Mapping *Projection          `json:"mapping,omitempty"`
 }
 
 type Projection struct {
+	Expression *Expression           `json:"expression,omitempty"`
 	From       string                `json:"from,omitempty"`
 	Properties map[string]Projection `json:"properties,omitempty"`
 	Items      *Projection           `json:"items,omitempty"`
@@ -132,8 +144,9 @@ type Conversion struct {
 }
 
 type Predicate struct {
-	Path   string          `json:"path"`
-	Equals json.RawMessage `json:"equals"`
+	Expression *Expression     `json:"expression,omitempty"`
+	Path       string          `json:"path"`
+	Equals     json.RawMessage `json:"equals"`
 }
 
 type ErrorRule struct {
@@ -151,8 +164,11 @@ type Outcome struct {
 }
 
 type PublicResponse struct {
-	Status int     `json:"status"`
-	Schema *Schema `json:"schema,omitempty"`
+	Mode   string                 `json:"mode"`
+	Format string                 `json:"format"`
+	Events map[string]PublicEvent `json:"events,omitempty"`
+	Status int                    `json:"status"`
+	Schema *Schema                `json:"schema,omitempty"`
 }
 
 type PublicError struct {
@@ -178,7 +194,7 @@ func (r Route) PublicAPI() PublicAPI {
 	api := PublicAPI{
 		ID: r.ID, Name: r.Name, Description: r.Description, GroupID: r.GroupID, Group: r.Group,
 		Method: r.Method, Path: r.Path, PublicRequest: r.PublicRequest,
-		PublicResponse: PublicResponse{Status: r.PublicResponse.Status, Schema: r.PublicResponse.Schema},
+		PublicResponse: PublicResponse{Mode: r.PublicResponse.Mode, Format: r.PublicResponse.Format, Status: r.PublicResponse.Status, Schema: r.PublicResponse.Schema, Events: publicEvents(r.PublicResponse.Events)},
 		ErrorResponses: []PublicError{},
 	}
 	for _, rule := range r.Outcome.Errors {

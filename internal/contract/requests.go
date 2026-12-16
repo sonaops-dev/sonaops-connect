@@ -50,6 +50,7 @@ type fieldSpec struct {
 }
 
 type sourcePlan struct {
+	expression *expressionPlan
 	kind, ref  string
 	publicRef  string
 	fixed      any
@@ -279,13 +280,32 @@ func requiredBodyBindings(schema Schema, required bool, path string, assigned ma
 }
 
 func compileSource(public RequestSpec, source Source, target Schema, header bool, depth int) (sourcePlan, error) {
-	if depth > 3 || (source.Kind != "fixed" && len(source.Value) != 0) ||
+	if (source.Expression != nil && source.Kind != "expression") || depth > 3 || (source.Kind != "fixed" && len(source.Value) != 0) ||
 		(source.Kind != "concat" && len(source.Parts) != 0) ||
 		((source.Kind == "concat" || source.Kind == "fixed") && source.Ref != "") {
 		return sourcePlan{}, errors.New("invalid binding source")
 	}
 	plan := sourcePlan{kind: source.Kind, ref: source.Ref, result: fieldSpec{Schema{Type: "string"}, true}}
 	switch source.Kind {
+	case "expression":
+		if source.Ref != "" || source.Conversion != nil {
+			return sourcePlan{}, errors.New("expression source cannot mix selectors or conversions")
+		}
+		if source.Expression == nil {
+			return sourcePlan{}, errors.New("expression source requires expression")
+		}
+		for _, input := range source.Expression.Inputs {
+			field, ok := resolveField(public, input.Ref)
+			if !ok || !field.guarantee || !compatible(field.schema, input.Schema) || !compatible(input.Schema, field.schema) {
+				return sourcePlan{}, errors.New("expression input must match a guaranteed public field")
+			}
+		}
+		var err error
+		plan.expression, err = compileExpression(source.Expression, target)
+		if err != nil {
+			return sourcePlan{}, err
+		}
+		plan.result.schema = target
 	case "public":
 		field, exists := resolveField(public, source.Ref)
 		if !exists || field.schema.Type == "object" {
@@ -518,6 +538,21 @@ func (plan requestPlan) read(input RequestValues) (map[string]any, error) {
 func (source sourcePlan) value(inputs map[string]any, invocation Invocation) (any, bool, error) {
 	var value any
 	switch source.kind {
+	case "expression":
+		value, err := source.expression.evaluate(func(ref string) (any, bool) {
+			location, rest, _ := strings.Cut(ref, ".")
+			if location == "body" && rest != "" {
+				body, ok := inputs["body"]
+				if !ok {
+					return nil, false
+				}
+				parts, _ := valuePath(rest)
+				return lookupValue(body, parts)
+			}
+			value, ok := inputs[ref]
+			return value, ok
+		})
+		return value, err == nil, err
 	case "fixed":
 		value = source.fixed
 	case "public":

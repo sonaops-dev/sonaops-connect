@@ -24,23 +24,25 @@ type Envelope struct {
 }
 
 type Route struct {
-	ID              string       `json:"id,omitempty"`
-	Name            string       `json:"name"`
-	Description     string       `json:"description,omitempty"`
-	GroupID         string       `json:"group_id"`
-	Group           string       `json:"group,omitempty"`
-	UpstreamID      string       `json:"upstream_id"`
-	Method          string       `json:"method"`
-	Path            string       `json:"path"`
-	UpstreamMethod  string       `json:"upstream_method"`
-	UpstreamPath    string       `json:"upstream_path"`
-	TimeoutMS       int          `json:"timeout_ms"`
-	RatePerMinute   int          `json:"rate_per_minute"`
-	PublicRequest   RequestSpec  `json:"public_request"`
-	UpstreamRequest RequestSpec  `json:"upstream_request"`
-	Bindings        []Binding    `json:"bindings"`
-	PublicResponse  ResponseSpec `json:"public_response"`
-	Outcome         Outcome      `json:"outcome"`
+	UpstreamRevision string        `json:"upstream_revision"`
+	StreamPolicy     *StreamPolicy `json:"stream_policy,omitempty"`
+	ID               string        `json:"id,omitempty"`
+	Name             string        `json:"name"`
+	Description      string        `json:"description,omitempty"`
+	GroupID          string        `json:"group_id"`
+	Group            string        `json:"group,omitempty"`
+	UpstreamID       string        `json:"upstream_id"`
+	Method           string        `json:"method"`
+	Path             string        `json:"path"`
+	UpstreamMethod   string        `json:"upstream_method"`
+	UpstreamPath     string        `json:"upstream_path"`
+	TimeoutMS        int           `json:"timeout_ms"`
+	RatePerMinute    int           `json:"rate_per_minute"`
+	PublicRequest    RequestSpec   `json:"public_request"`
+	UpstreamRequest  RequestSpec   `json:"upstream_request"`
+	Bindings         []Binding     `json:"bindings"`
+	PublicResponse   ResponseSpec  `json:"public_response"`
+	Outcome          Outcome       `json:"outcome"`
 }
 
 var token = regexp.MustCompile("^[-_A-Za-z0-9]{1,80}$")

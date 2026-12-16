@@ -20,7 +20,7 @@ func parseFixture(t *testing.T, raw string) any {
 
 func TestProjectionRootArrayConversionsAndCondition(t *testing.T) {
 	value := snapshotFixture().Routes[0]
-	value.PublicResponse = ResponseSpec{
+	value.PublicResponse = ResponseSpec{Mode: "single", Format: "json",
 		Status: 200,
 		Schema: &Schema{Type: "array", Items: &Schema{
 			Type: "object", Properties: map[string]Schema{

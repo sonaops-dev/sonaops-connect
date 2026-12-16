@@ -139,22 +139,22 @@ func (snapshot Snapshot) validate() error {
 		return err
 	}
 	upstreams := make(map[string]bool, len(snapshot.Upstreams))
-	audiences := make(map[string]bool, len(snapshot.Upstreams))
+	audiences := make(map[string]string, len(snapshot.Upstreams))
 	for _, upstream := range snapshot.Upstreams {
-		if upstream.ID == "" || upstreams[upstream.ID] || audiences[upstream.Identifier] {
+		if upstream.ID == "" || upstream.Revision == "" || upstreams[UpstreamKey(upstream.ID, upstream.Revision)] || (audiences[upstream.Identifier] != "" && audiences[upstream.Identifier] != upstream.ID) {
 			return errors.New("missing or duplicate upstream identity")
 		}
 		if err := upstream.Validate(); err != nil {
 			return err
 		}
-		upstreams[upstream.ID] = true
-		audiences[upstream.Identifier] = true
+		upstreams[UpstreamKey(upstream.ID, upstream.Revision)] = true
+		audiences[upstream.Identifier] = upstream.ID
 	}
 	routes := make(map[string]bool, len(snapshot.Routes))
 	buckets := make(map[routeBucket][]Route)
 	for _, route := range snapshot.Routes {
 		if !uuidPattern.MatchString(route.ID) || !uuidPattern.MatchString(route.GroupID) ||
-			routes[route.ID] || !upstreams[route.UpstreamID] {
+			routes[route.ID] || !upstreams[UpstreamKey(route.UpstreamID, route.UpstreamRevision)] {
 			return errors.New("invalid route identity or upstream reference")
 		}
 		if err := Validate(route); err != nil {
@@ -200,3 +200,5 @@ type routeBucket struct {
 }
 
 func countSegments(path string) int { return strings.Count(path, "/") }
+
+func UpstreamKey(id, revision string) string { return id + "@" + revision }

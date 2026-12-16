@@ -8,6 +8,7 @@ import (
 )
 
 type Upstream struct {
+	Revision          string   `json:"revision"`
 	ID                string   `json:"id"`
 	Name              string   `json:"name"`
 	Identifier        string   `json:"identifier"`

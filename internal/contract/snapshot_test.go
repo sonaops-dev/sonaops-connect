@@ -9,7 +9,7 @@ import (
 )
 
 func snapshotFixture() Snapshot {
-	upstream := Upstream{
+	upstream := Upstream{Revision: "test-revision",
 		ID: "00000000-0000-4000-8000-000000000001", Name: "Fixture", Identifier: "fixture",
 		Scheme: "https", Host: "provider.example.invalid", Port: 443, HealthPath: "/health",
 		AllowCIDRs: []string{"192.0.2.10/32"}, TimeoutMS: 500, BreakerFailures: 2, BreakerCooldownMS: 1000,
@@ -19,9 +19,9 @@ func snapshotFixture() Snapshot {
 		Upstreams: []Upstream{upstream},
 		Routes: []Route{{
 			ID: "00000000-0000-4000-8000-000000000002", GroupID: "00000000-0000-4000-8000-000000000003",
-			UpstreamID: upstream.ID, Name: "café & <label>", Method: "GET", Path: "/api/v1/fixture",
+			UpstreamRevision: "test-revision", UpstreamID: upstream.ID, Name: "café & <label>", Method: "GET", Path: "/api/v1/fixture",
 			UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 500, RatePerMinute: 60,
-			PublicResponse: ResponseSpec{Status: 200}, Outcome: Outcome{SuccessStatuses: []int{200}},
+			PublicResponse: ResponseSpec{Mode: "single", Format: "json", Status: 200}, Outcome: Outcome{SuccessStatuses: []int{200}},
 		}},
 	}
 }
