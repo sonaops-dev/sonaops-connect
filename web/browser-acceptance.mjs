@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict'
+import { acceptDebugConfirmations } from './debug-confirmations.mjs'
+import {
+  checkPortalDebugDrafts,
+  checkPortalDebugTaskContext,
+} from './portal-debug-drafts-browser.mjs'
 import { checkM7 } from './m7-browser-acceptance.mjs'
 import { checkFormatChanges } from './format-change-browser.mjs'
 import { checkPortalCredentials } from './portal-credentials-browser.mjs'
@@ -8,6 +13,7 @@ import { checkBundleDrafts } from './bundle-drafts-browser.mjs'
 import { checkSharedUI } from './shared-ui-browser.mjs'
 import { checkSettingsDraft } from './settings-draft-browser.mjs'
 import { checkWebhookDraft } from './webhook-draft-browser.mjs'
+import { checkCallLogs } from './call-logs-browser.mjs'
 import { checkSigningSecret } from './signing-secret-browser.mjs'
 import { randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -1274,6 +1280,7 @@ try {
   const access = await tokenResponse.json()
   assert.equal(access.expires_in, 450, 'New tokens use the configured lifetime')
   const token = access.access_token
+  acceptDebugConfirmations(portal, errors)
   await button(portal, 'Open debugger')
   assert.match(new URL(portal.url()).hash, /^#debug\?api=.+/)
   const debuggerLink = portal.url()
@@ -1812,10 +1819,13 @@ try {
   await checkPortalCredentials(browser, portalOrigin)
   await checkTemporaryLogin(browser, consoleOrigin)
   await checkAdminDrafts(browser, consoleOrigin)
+  await checkPortalDebugDrafts(browser, portalOrigin)
+  await checkPortalDebugTaskContext(browser, portalOrigin)
   await checkBundleDrafts(browser, consoleOrigin)
   await checkSharedUI(browser, consoleOrigin)
   await checkSettingsDraft(browser, consoleOrigin)
   await checkWebhookDraft(browser, consoleOrigin)
+  await checkCallLogs(browser, consoleOrigin, portalOrigin)
   await checkSigningSecret(browser, consoleOrigin)
   assert.deepEqual(errors, [])
   console.log(

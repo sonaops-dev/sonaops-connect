@@ -256,6 +256,7 @@ export default {
   'apiDraft.discardTask': 'Discard the unfinished task template?',
   'draftGuard.upstream': 'Discard unsaved upstream changes?',
   'draftGuard.schema': 'Discard unsaved schema changes?',
+  'dataTable.scrollRegion': 'Scrollable table',
   'draftGuard.webhookChanges': 'Discard unsaved webhook destination or event changes?',
   'draftGuard.webhookTarget': 'Discard the new destination details?',
   'draftGuard.webhookEvent': 'Discard the unsent webhook event?',
@@ -392,6 +393,9 @@ export default {
   'audit.viewDetails': 'View details',
 
   'callLogs.clearFilters': 'Clear filters',
+  'callLogs.appliedFilters': 'Applied filters',
+  'callLogs.previousResults': 'The previous results are still shown.',
+  'callLogs.allRequests': 'No filters applied.',
   'callLogs.resultLimit':
     'Showing up to 100 most recent requests. Times are shown in your local timezone.',
   'callLogs.noRequestLogs': 'No request logs yet',
@@ -1436,4 +1440,11 @@ export default {
     'This temporary password is shown only once. Make sure you have saved it before leaving.',
   'temporarySafety.confirm': 'Continue',
   'draftSafety.discard': 'Discard your unsaved changes?',
+  'debugDraft.leave': 'Leave the debugger? Your request, token and response will be cleared.',
+  'debugDraft.running':
+    'Leave the debugger? The current request will be stopped in this browser, but the server may continue processing it.',
+  'debugDraft.changeApi': 'Choose another API? The current request and response will be cleared.',
+  'debugDraft.apiChanged':
+    'This API has changed. Your current request and response use the previous definition. Use the latest definition to send another request.',
+  'debugDraft.useLatest': 'Use latest definition',
 }

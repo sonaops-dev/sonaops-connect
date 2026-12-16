@@ -15,7 +15,7 @@ import {
 import { computed, onMounted, ref } from 'vue'
 import DataTable from './DataTable.vue'
 import EmptyState from './EmptyState.vue'
-import { message, request, timestamp } from './api'
+import { message, request, timestamp, uiMessage } from './api'
 import type { CallLog } from './api'
 
 const props = defineProps<{ endpoint: string }>()
@@ -25,6 +25,7 @@ const hasAppliedFilter = computed(() => Object.values(appliedFilter.value).some(
 const loading = ref(false)
 const error = ref('')
 const rows = ref<CallLog[]>([])
+const hasLoaded = ref(false)
 const selected = ref<CallLog>()
 async function reload() {
   if (loading.value) return
@@ -39,10 +40,10 @@ async function reload() {
     status: filter.value.status.trim(),
   }
   try {
-    rows.value = (await request<CallLog[]>(props.endpoint + '?' + params)) ?? []
+    rows.value = await request<CallLog[]>(props.endpoint + '?' + params)
     appliedFilter.value = submitted
+    hasLoaded.value = true
   } catch (err) {
-    rows.value = []
     error.value = message(err)
   } finally {
     loading.value = false
@@ -79,12 +80,14 @@ onMounted(reload)
         v-model="filter.application_id"
         :input-attrs="{ 'aria-label': t('applications.applicationId') }"
         :placeholder="t('applications.applicationId')"
+        :disabled="loading"
         allow-clear
       />
       <Input
         v-model="filter.api_id"
         :input-attrs="{ 'aria-label': t('callLogs.apiId') }"
         :placeholder="t('callLogs.apiId')"
+        :disabled="loading"
         allow-clear
       />
       <Input
@@ -98,6 +101,7 @@ onMounted(reload)
           'aria-label': t('catalog.httpStatus'),
         }"
         :placeholder="t('catalog.httpStatus')"
+        :disabled="loading"
       />
       <Button
         html-type="submit"
@@ -112,18 +116,12 @@ onMounted(reload)
         >{{ t('callLogs.clearFilters') }}</Button
       >
     </form>
-    <p
-      v-if="!loading && !error"
-      class="results-note"
-      role="status"
-    >
-      {{ t('callLogs.resultLimit') }}
-    </p>
     <Alert
       v-if="error"
       type="error"
       role="alert"
-      >{{ error }}
+      >{{ uiMessage(error) }}
+      <span v-if="hasLoaded">{{ t('callLogs.previousResults') }}</span>
       <Button
         type="text"
         @click="reload"
@@ -131,79 +129,100 @@ onMounted(reload)
       ></Alert
     >
     <div
-      v-else-if="loading"
+      v-if="loading"
       class="loading"
       role="status"
     >
       <Spin /> {{ t('callLogs.loadingLogs') }}
     </div>
-    <EmptyState
-      v-else-if="!rows.length"
-      :title="t(hasAppliedFilter ? 'callLogs.noMatchingRequestLogs' : 'callLogs.noRequestLogs')"
-      :detail="
-        t(
-          hasAppliedFilter
-            ? 'callLogs.tryDifferentApplicationApiOrHttpStatusFilters'
-            : 'callLogs.noRequestLogsHelp',
-        )
-      "
-      ><Button
-        v-if="hasAppliedFilter"
-        @click="clearFilters"
-        >{{ t('callLogs.clearFilters') }}</Button
-      ></EmptyState
-    >
-    <div
-      v-else
-      class="table-wrap"
-    >
-      <DataTable
-        :rows="rows"
-        :columns="[
-          t('audit.time'),
-          t('audit.requestId'),
-          t('callLogs.applicationApi'),
-          t('audit.request'),
-          t('callLogs.result'),
-          t('callLogs.duration'),
-          t('common.actions'),
-        ]"
+    <template v-else-if="hasLoaded">
+      <div
+        class="results-note"
+        role="status"
       >
-        <template #default="{ row, column }">
-          <template v-if="column === 0"
-            ><time
-              :datetime="row.occurred_at"
-              :title="row.occurred_at"
-              >{{ timestamp(row.occurred_at) }}</time
-            ></template
+        <p>{{ t('callLogs.resultLimit') }}</p>
+        <p v-if="hasAppliedFilter">
+          {{ t('callLogs.appliedFilters') }}
+          <span v-if="appliedFilter.application_id"
+            >{{ t('applications.applicationId') }}: <code>{{ appliedFilter.application_id }}</code>
+          </span>
+          <span v-if="appliedFilter.api_id"
+            >{{ t('callLogs.apiId') }}: <code>{{ appliedFilter.api_id }}</code>
+          </span>
+          <span v-if="appliedFilter.status"
+            >{{ t('catalog.httpStatus') }}: {{ appliedFilter.status }}</span
           >
-          <template v-if="column === 1"
-            ><code>{{ row.request_id }}</code></template
-          >
-          <template v-if="column === 2"
-            ><code>{{ row.app_id || '—' }}</code
-            ><small>{{ row.api_id || '—' }}</small></template
-          >
-          <template v-if="column === 3">{{ row.method }}</template>
-          <template v-if="column === 4"
-            ><Tag>HTTP {{ row.status }}</Tag> <Tag :color="tone(row)">{{ outcomeLabel(row) }}</Tag
-            ><small>{{ row.code }}</small
-            ><Tag
-              v-if="row.write_outcome_unknown"
-              color="orange"
-              >{{ t('callLogs.unknownWriteOutcome') }}</Tag
-            ></template
-          >
-          <template v-if="column === 5">{{ row.latency_ms }} ms</template>
-          <Button
-            v-if="column === 6"
-            type="text"
-            @click="selected = row"
-            >{{ t('audit.viewDetails') }}</Button
-          >
-        </template>
-      </DataTable>
-    </div>
+        </p>
+        <p v-else>{{ t('callLogs.allRequests') }}</p>
+      </div>
+      <EmptyState
+        v-if="!rows.length"
+        :title="t(hasAppliedFilter ? 'callLogs.noMatchingRequestLogs' : 'callLogs.noRequestLogs')"
+        :detail="
+          t(
+            hasAppliedFilter
+              ? 'callLogs.tryDifferentApplicationApiOrHttpStatusFilters'
+              : 'callLogs.noRequestLogsHelp',
+          )
+        "
+        ><Button
+          v-if="hasAppliedFilter"
+          @click="clearFilters"
+          >{{ t('callLogs.clearFilters') }}</Button
+        ></EmptyState
+      >
+      <div
+        v-else
+        class="table-wrap"
+      >
+        <DataTable
+          :rows="rows"
+          :columns="[
+            t('audit.time'),
+            t('audit.requestId'),
+            t('callLogs.applicationApi'),
+            t('audit.request'),
+            t('callLogs.result'),
+            t('callLogs.duration'),
+            t('common.actions'),
+          ]"
+        >
+          <template #default="{ row, column }">
+            <template v-if="column === 0"
+              ><time
+                :datetime="row.occurred_at"
+                :title="row.occurred_at"
+                >{{ timestamp(row.occurred_at) }}</time
+              ></template
+            >
+            <template v-if="column === 1"
+              ><code>{{ row.request_id }}</code></template
+            >
+            <template v-if="column === 2"
+              ><code>{{ row.app_id || '—' }}</code
+              ><small>{{ row.api_id || '—' }}</small></template
+            >
+            <template v-if="column === 3">{{ row.method }}</template>
+            <template v-if="column === 4"
+              ><Tag>HTTP {{ row.status }}</Tag> <Tag :color="tone(row)">{{ outcomeLabel(row) }}</Tag
+              ><small>{{ row.code }}</small
+              ><Tag
+                v-if="row.write_outcome_unknown"
+                color="orange"
+                >{{ t('callLogs.unknownWriteOutcome') }}</Tag
+              ></template
+            >
+            <template v-if="column === 5">{{ row.latency_ms }} ms</template>
+            <Button
+              v-if="column === 6"
+              type="text"
+              @click="selected = row"
+              >{{ t('audit.viewDetails') }}</Button
+            >
+          </template>
+        </DataTable>
+      </div>
+    </template>
     <Drawer
       :visible="!!selected"
       :title="t('callLogs.requestDetails')"
@@ -299,5 +318,8 @@ code {
   color: var(--color-text-2);
   margin: 0 0 16px;
   font-size: 13px;
+}
+.results-note p {
+  margin: 0 0 4px;
 }
 </style>

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { acceptDebugConfirmations } from './debug-confirmations.mjs'
 import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { chromium } from 'playwright'
@@ -20,6 +21,7 @@ const browser = await chromium.launch({ channel: 'chromium' })
 const admin = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 1000 } })
 const portal = await browser.newPage({ locale: 'en-US', acceptDownloads: true })
 const errors = []
+acceptDebugConfirmations(portal, errors)
 for (const page of [admin, portal]) {
   page.setDefaultTimeout(15000)
   page.on('pageerror', (error) => errors.push(error.message))

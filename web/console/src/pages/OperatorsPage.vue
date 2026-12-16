@@ -78,6 +78,19 @@ const { busy: saving, error: actionError, run } = useAction()
 const editor = ref<{ id?: string; email: string; scopes: string[] }>()
 const permissions = ref<{ account: Operator; items: Permission[] }>()
 const issued = ref<TemporaryLogin>()
+const pendingAction = ref<{
+  account: Operator
+  action: 'set_enabled' | 'reset_password' | 'revoke_sessions'
+}>()
+const actionTitle = computed(() => {
+  if (pendingAction.value?.action === 'set_enabled')
+    return t(pendingAction.value.account.enabled ? 'enableDialog.disable' : 'enableDialog.enable')
+  return t(
+    pendingAction.value?.action === 'reset_password'
+      ? 'developerDetails.resetPassword'
+      : 'operators.revoke',
+  )
+})
 const editorInitial = ref('')
 const permissionsInitial = ref('')
 const editorDirty = computed(
@@ -136,7 +149,17 @@ function save() {
     await refresh()
   })
 }
-function accountAction(account: Operator, action: string) {
+function requestAccountAction(
+  account: Operator,
+  action: 'set_enabled' | 'reset_password' | 'revoke_sessions',
+) {
+  actionError.value = ''
+  pendingAction.value = { account, action }
+}
+function accountAction() {
+  const pending = pendingAction.value
+  if (!pending) return
+  const { account, action } = pending
   return run(async () => {
     const value = await admin.send<TemporaryLogin | undefined>(
       'operator-accounts/' + account.id + '/account',
@@ -144,6 +167,7 @@ function accountAction(account: Operator, action: string) {
       { action, ...(action === 'set_enabled' ? { enabled: !account.enabled } : {}) },
     )
     if (value) issued.value = value
+    pendingAction.value = undefined
     await refresh()
   })
 }
@@ -215,17 +239,20 @@ function resources(kind: string) {
           >
           <Button
             type="text"
-            @click="accountAction(row, 'set_enabled')"
+            :disabled="saving"
+            @click="requestAccountAction(row, 'set_enabled')"
             >{{ row.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button
           >
           <Button
             type="text"
-            @click="accountAction(row, 'reset_password')"
+            :disabled="saving"
+            @click="requestAccountAction(row, 'reset_password')"
             >{{ t('developerDetails.resetPassword') }}</Button
           >
           <Button
             type="text"
-            @click="accountAction(row, 'revoke_sessions')"
+            :disabled="saving"
+            @click="requestAccountAction(row, 'revoke_sessions')"
             >{{ t('operators.revoke') }}</Button
           >
         </div>
@@ -238,6 +265,23 @@ function resources(kind: string) {
       {{ actionError }}
     </p>
     <template #dialogs>
+      <Modal
+        v-if="pendingAction"
+        :title="actionTitle"
+        :submit="actionTitle"
+        :busy="saving"
+        :error="actionError"
+        @close="pendingAction = undefined"
+        @submit="accountAction"
+      >
+        <p>
+          <strong>{{ pendingAction.account.email }}</strong>
+        </p>
+        <p>{{ t('accountSecurity.endAllActiveSessionsForThisAccount') }}</p>
+        <p v-if="pendingAction.action === 'reset_password'">
+          {{ t('temporaryLogin.shareTheseSignInDetailsSecurelyTheTemporary') }}
+        </p>
+      </Modal>
       <Modal
         v-if="editor"
         :title="editor.id ? t('operators.editScopes') : t('operators.create')"

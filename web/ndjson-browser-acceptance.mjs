@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { acceptDebugConfirmations } from './debug-confirmations.mjs'
 import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 
@@ -13,6 +14,7 @@ const browser = await chromium.launch({ channel: 'chromium' })
 const consolePage = await browser.newPage({ locale: 'en-US' })
 const portal = await browser.newPage({ locale: 'en-US' })
 const errors = []
+acceptDebugConfirmations(portal, errors)
 for (const page of [consolePage, portal]) {
   page.setDefaultTimeout(15000)
   page.on('pageerror', (error) => errors.push(error.message))
@@ -91,7 +93,10 @@ try {
   await selectEndpoint(artifact.routes.incomplete.path)
   await submit.click()
   await stream.filter({ hasText: 'STREAM_INCOMPLETE' }).waitFor()
-  await portal.getByRole('alert').filter({ hasText: 'The record stream ended with an error' }).waitFor()
+  await portal
+    .getByRole('alert')
+    .filter({ hasText: 'The record stream ended with an error' })
+    .waitFor()
   assert.deepEqual(errors, [])
   console.log(
     'PASS M14 Chromium NDJSON simulation, projected records, terminal record and protocol error',

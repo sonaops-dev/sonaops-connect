@@ -16,7 +16,7 @@ import {
   Tag,
   Textarea,
 } from '@arco-design/web-vue'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { readEvents } from '../../shared/src/sse'
 import { readRecords } from '../../shared/src/ndjson'
 import EmptyState from '../../shared/src/EmptyState.vue'
@@ -25,14 +25,26 @@ import { message } from '../../shared/src/api'
 import type { Application, PublicAPI } from '../../shared/src/api'
 import OpaqueInput from '../../shared/src/OpaqueInput.vue'
 import { opaqueDraft, opaqueBody, boundedDownload, downloadName } from '../../shared/src/opaque'
-import { sameTaskVersion, taskApplication, taskPeers } from './taskOperations'
+import { taskApplication, taskPeers } from './taskOperations'
+import { debugContract } from './debugContract'
 
 const props = defineProps<{ catalog: PublicAPI[]; applications: Application[]; selected: string }>()
 const emit = defineEmits<{ selectApi: [id: string] }>()
 const apiID = ref(props.selected)
+const apiSelectKey = ref(0)
 const requestTab = ref('parameters')
 const route = computed(() => props.catalog.find((row) => row.id === apiID.value))
-const exactUpload = computed(() => route.value?.task?.file_input === 'raw_sha256_atomic')
+const lastRoute = shallowRef<PublicAPI | undefined>(route.value)
+const displayRoute = computed(() =>
+  lastRoute.value?.id === apiID.value ? lastRoute.value : route.value,
+)
+const routeChanged = computed(
+  () =>
+    !!route.value &&
+    !!displayRoute.value &&
+    debugContract(route.value) !== debugContract(displayRoute.value),
+)
+const exactUpload = computed(() => displayRoute.value?.task?.file_input === 'raw_sha256_atomic')
 const bodyDigest = ref('')
 const cursor = ref('')
 const latestCursor = ref('')
@@ -41,7 +53,7 @@ const query = ref('')
 const headerValues = ref<Record<string, string>>({})
 const sendHeaders = ref<Record<string, boolean>>({})
 const body = ref('')
-const rawInput = ref(opaqueDraft(route.value?.public_request.raw))
+const rawInput = ref(opaqueDraft(displayRoute.value?.public_request.raw))
 const download = ref<{ url: string; name: string; bytes: number }>()
 function clearDownload() {
   if (download.value) URL.revokeObjectURL(download.value.url)
@@ -52,7 +64,10 @@ const idempotencyKey = ref('')
 const application = computed(() => taskApplication(token.value, props.applications))
 const task = ref<{ id?: string; state?: string; key?: string; unknown?: boolean }>()
 const taskAuthorized = computed(
-  () => !!route.value?.id && !!application.value?.api_ids.includes(route.value.id),
+  () =>
+    !!route.value?.id &&
+    !routeChanged.value &&
+    !!application.value?.api_ids.includes(route.value.id),
 )
 const relatedTasks = computed(() => {
   if (!taskAuthorized.value || !task.value) return []
@@ -87,6 +102,56 @@ onBeforeUnmount(() => {
 })
 const error = ref('')
 const errorTarget = ref('')
+function hasRequestWork() {
+  const raw = rawInput.value
+  const initialRaw = opaqueDraft(displayRoute.value?.public_request.raw)
+  return (
+    busy.value ||
+    !!result.value ||
+    !!task.value ||
+    !!download.value ||
+    !!query.value ||
+    !!body.value ||
+    !!cursor.value ||
+    !!idempotencyKey.value ||
+    !!bodyDigest.value ||
+    Object.values(parameters.value).some(Boolean) ||
+    Object.values(headerValues.value).some(Boolean) ||
+    Object.values(sendHeaders.value).some(Boolean) ||
+    !!raw.file ||
+    !!raw.text ||
+    raw.mediaType !== initialRaw.mediaType ||
+    raw.mode !== initialRaw.mode ||
+    raw.fieldName !== initialRaw.fieldName ||
+    !!raw.boundary
+  )
+}
+function hasWork() {
+  return !!token.value || hasRequestWork()
+}
+watch(
+  route,
+  (value) => {
+    if (value && (lastRoute.value?.id !== apiID.value || !hasRequestWork())) lastRoute.value = value
+  },
+  { flush: 'sync' },
+)
+function canLeave() {
+  if (!hasWork()) return true
+  return window.confirm(t(busy.value ? 'debugDraft.running' : 'debugDraft.leave'))
+}
+defineExpose({ hasWork, canLeave })
+function selectApi(value: unknown) {
+  if (typeof value !== 'string' || value === apiID.value) return
+  if (
+    hasRequestWork() &&
+    !window.confirm(t(busy.value ? 'debugDraft.running' : 'debugDraft.changeApi'))
+  ) {
+    apiSelectKey.value++
+    return
+  }
+  apiID.value = value
+}
 function invalidAttrs(label: string) {
   return errorTarget.value === label
     ? { 'aria-invalid': true, 'aria-describedby': 'debug-error' }
@@ -108,17 +173,17 @@ const result = ref<{
   headers: { name: string; value: string }[]
 }>()
 const supportedHeaders = computed(() =>
-  Object.entries(route.value?.public_request.headers ?? {}).filter(([name]) =>
+  Object.entries(displayRoute.value?.public_request.headers ?? {}).filter(([name]) =>
     /^X-Api-Param-/i.test(name),
   ),
 )
 const unsupportedHeaders = computed(() =>
-  Object.keys(route.value?.public_request.headers ?? {}).filter(
+  Object.keys(displayRoute.value?.public_request.headers ?? {}).filter(
     (name) => !/^X-Api-Param-/i.test(name),
   ),
 )
 const placeholders = computed(() =>
-  Array.from(route.value?.path.matchAll(/\{([-_A-Za-z0-9]+)\}/g) ?? [], (entry) => entry[1]),
+  Array.from(displayRoute.value?.path.matchAll(/\{([-_A-Za-z0-9]+)\}/g) ?? [], (entry) => entry[1]),
 )
 function resetRequestResult() {
   cancelPath.value = ''
@@ -133,48 +198,40 @@ function resetRequestResult() {
   task.value = undefined
   latestCursor.value = ''
 }
+function resetApiInputs() {
+  resetRequestResult()
+  parameters.value = {}
+  query.value = ''
+  headerValues.value = {}
+  sendHeaders.value = {}
+  body.value = ''
+  rawInput.value = opaqueDraft(displayRoute.value?.public_request.raw)
+  idempotencyKey.value = ''
+  bodyDigest.value = ''
+  cursor.value = ''
+}
+function useLatestApi() {
+  if (!route.value || busy.value) return
+  if (hasRequestWork() && !window.confirm(t('debugDraft.changeApi'))) return
+  lastRoute.value = route.value
+  resetApiInputs()
+}
 watch(
   apiID,
   (id) => {
     emit('selectApi', id)
-    resetRequestResult()
-    parameters.value = {}
-    query.value = ''
-    headerValues.value = {}
-    sendHeaders.value = {}
-    body.value = ''
-    rawInput.value = opaqueDraft(route.value?.public_request.raw)
-    idempotencyKey.value = ''
-    bodyDigest.value = ''
-    cursor.value = ''
+    resetApiInputs()
   },
   { flush: 'sync' },
 )
 watch(
-  () => route.value?.task,
+  token,
   (current, previous) => {
-    if ((!current && !previous) || sameTaskVersion(current, previous)) return
-    resetRequestResult()
-    parameters.value = {}
-    idempotencyKey.value = ''
-  },
-  { flush: 'sync' },
-)
-watch(
-  () => application.value?.id,
-  (_current, previous) => {
-    if (previous) cursor.value = ''
-    if (!previous || !route.value?.task) return
-    resetRequestResult()
-    parameters.value = {}
-    idempotencyKey.value = ''
-  },
-  { flush: 'sync' },
-)
-watch(
-  taskAuthorized,
-  (authorized, previous) => {
-    if (authorized || !previous || !route.value?.task) return
+    const previousApp = taskApplication(previous, props.applications)
+    const currentApp = taskApplication(current, props.applications)
+    if (previousApp?.id === currentApp?.id) return
+    if (previousApp) cursor.value = ''
+    if (!previousApp || !displayRoute.value?.task) return
     resetRequestResult()
     parameters.value = {}
     idempotencyKey.value = ''
@@ -202,8 +259,17 @@ watch(idempotencyKey, (key) => {
 watch(
   () => props.selected,
   (value) => {
+    if (value === apiID.value) return
+    if (
+      hasRequestWork() &&
+      !window.confirm(t(busy.value ? 'debugDraft.running' : 'debugDraft.changeApi'))
+    ) {
+      emit('selectApi', apiID.value)
+      return
+    }
     apiID.value = value
   },
+  { flush: 'sync' },
 )
 // A cancellation must be confirmed again if any request context changes while
 // the confirmation is open. The server still checks authorization on delivery.
@@ -228,7 +294,7 @@ watch(
 )
 async function run(confirmedCancel = false) {
   const active = route.value
-  if (!active || busy.value) return
+  if (!active || routeChanged.value || busy.value) return
   error.value = ''
   errorTarget.value = ''
   if (!token.value.trim()) {
@@ -495,7 +561,7 @@ function confirmCancel() {
 <template>
   <Card :bordered="false">
     <EmptyState
-      v-if="!catalog.length"
+      v-if="!catalog.length && !displayRoute"
       :title="t('debugPanel.noApisToDebug')"
       :detail="t('debugPanel.publishedApisAppearHereUseAnAuthorizedApplication')"
     />
@@ -515,7 +581,9 @@ function confirmCancel() {
           required
         >
           <Select
-            v-model="apiID"
+            :key="apiSelectKey"
+            :model-value="apiID"
+            @change="selectApi"
             :disabled="busy"
             allow-search
             aria-label="API"
@@ -529,16 +597,34 @@ function confirmCancel() {
           />
         </FormItem>
         <div
-          v-if="route"
+          v-if="displayRoute"
           class="endpoint-preview"
           :aria-label="t('audit.request')"
         >
-          <Tag color="blue">{{ route.method }}</Tag>
-          <code>{{ route.path }}</code>
+          <Tag color="blue">{{ displayRoute.method }}</Tag>
+          <code>{{ displayRoute.path }}</code>
         </div>
-        <Alert v-if="route?.task">{{ t('task.semantics') }}</Alert>
+        <Alert
+          v-if="routeChanged"
+          type="warning"
+        >
+          {{ t('debugDraft.apiChanged') }}
+          <Button
+            type="text"
+            :disabled="busy"
+            @click="useLatestApi"
+            >{{ t('debugDraft.useLatest') }}</Button
+          >
+        </Alert>
+        <Alert
+          v-if="displayRoute?.task && token && !taskAuthorized && !routeChanged"
+          type="warning"
+        >
+          {{ t('task.applicationRequired') }}
+        </Alert>
+        <Alert v-if="displayRoute?.task">{{ t('task.semantics') }}</Alert>
         <FormItem
-          v-if="route?.call_policy?.idempotency"
+          v-if="displayRoute?.call_policy?.idempotency"
           label="Idempotency-Key"
           required
         >
@@ -591,7 +677,7 @@ function confirmCancel() {
               required
             >
               <InputPassword
-                v-if="route?.task?.role === 'lookup' && parameter === 'key'"
+                v-if="displayRoute?.task?.role === 'lookup' && parameter === 'key'"
                 v-model="parameters[parameter]"
                 :input-attrs="{
                   'aria-label': t('debugPanel.pathParameter', { name: parameter }),
@@ -616,7 +702,7 @@ function confirmCancel() {
                 :input-attrs="{ 'aria-label': t('debugPanel.queryParameters') }"
             /></FormItem>
             <FormItem
-              v-if="route?.stream_policy?.resume === 'upstream_cursor'"
+              v-if="displayRoute?.stream_policy?.resume === 'upstream_cursor'"
               :label="t('stream.lastEventID')"
             >
               <InputPassword
@@ -679,9 +765,9 @@ function confirmCancel() {
             :title="t('debugPanel.body')"
           >
             <OpaqueInput
-              v-if="route?.public_request.raw"
+              v-if="displayRoute?.public_request.raw"
               v-model="rawInput"
-              :spec="route.public_request.raw"
+              :spec="displayRoute.public_request.raw"
               :exact-file="exactUpload"
               :error-id="
                 errorTarget === t('raw.file') || errorTarget === t('raw.body')
@@ -704,9 +790,9 @@ function confirmCancel() {
               />
             </FormItem>
             <FormItem
-              v-else-if="route?.public_request.body"
+              v-else-if="displayRoute?.public_request.body"
               :label="t('requestEditor.jsonBody')"
-              :required="route.public_request.body_required"
+              :required="displayRoute.public_request.body_required"
             >
               <Textarea
                 v-model="body"
@@ -756,7 +842,7 @@ function confirmCancel() {
             type="primary"
             html-type="submit"
             :loading="busy"
-            :disabled="!route"
+            :disabled="!route || routeChanged || (!!route.task && !!token && !taskAuthorized)"
             >{{ t('debugPanel.sendRequest') }}</Button
           ><Button
             v-if="busy"
@@ -787,7 +873,7 @@ function confirmCancel() {
           </p>
           <template
             v-if="
-              route?.public_response.mode !== 'single' &&
+              displayRoute?.public_response.mode !== 'single' &&
               result.status >= 200 &&
               result.status < 300
             "
@@ -816,7 +902,7 @@ function confirmCancel() {
           >
           <Tabs
             v-if="
-              route?.public_response.mode === 'single' ||
+              displayRoute?.public_response.mode === 'single' ||
               result.status < 200 ||
               result.status >= 300
             "

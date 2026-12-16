@@ -35,14 +35,18 @@ button:disabled {
 .workspace :focus-visible,
 .arco-modal-wrapper :focus-visible,
 .arco-drawer :focus-visible {
-  outline: 2px solid #165dce;
+  outline: 2px solid #006a70;
   outline-offset: 2px;
 }
 body[arco-theme='dark'] .workspace :focus-visible,
 body[arco-theme='dark'] .arco-modal-wrapper :focus-visible,
 body[arco-theme='dark'] .arco-drawer :focus-visible,
 .sidebar :focus-visible {
-  outline-color: #9acbff;
+  outline-color: #9de0d8;
+}
+.sidebar .arco-menu-selected :focus-visible,
+body[arco-theme='dark'] .sidebar .arco-menu-selected :focus-visible {
+  outline-color: #00565c;
 }
 .skip-link {
   position: fixed;
@@ -810,6 +814,26 @@ legend {
 
 /* Application shell and shared surfaces. */
 body {
+  --primary-1: 231, 247, 245;
+  --primary-2: 204, 236, 232;
+  --primary-3: 158, 218, 211;
+  --primary-4: 109, 198, 190;
+  --primary-5: 8, 122, 128;
+  --primary-6: 0, 106, 112;
+  --primary-7: 0, 86, 92;
+  --primary-8: 0, 70, 75;
+  --primary-9: 0, 54, 58;
+  --primary-10: 0, 39, 41;
+  --link-1: var(--primary-1);
+  --link-2: var(--primary-2);
+  --link-3: var(--primary-3);
+  --link-4: var(--primary-4);
+  --link-5: var(--primary-5);
+  --link-6: var(--primary-6);
+  --link-7: var(--primary-7);
+  --link-8: var(--primary-8);
+  --link-9: var(--primary-9);
+  --link-10: var(--primary-10);
   --accent: rgb(var(--primary-6));
   --accent-dark: rgb(var(--link-6));
   --muted: var(--color-text-2);
@@ -820,7 +844,76 @@ body {
   background: var(--app-background);
 }
 body[arco-theme='dark'] {
+  --primary-1: 20, 51, 53;
+  --primary-2: 27, 70, 71;
+  --primary-3: 35, 95, 95;
+  --primary-4: 48, 128, 126;
+  --primary-5: 68, 166, 162;
+  --primary-6: 84, 185, 180;
+  --primary-7: 109, 206, 197;
+  --primary-8: 150, 224, 215;
+  --primary-9: 190, 239, 231;
+  --primary-10: 226, 250, 246;
+  --link-5: var(--primary-5);
+  --link-6: var(--primary-6);
+  --link-7: var(--primary-7);
   --app-background: var(--color-bg-1);
+}
+body[arco-theme='dark'] .arco-btn-primary.arco-btn-status-normal:not(.arco-btn-disabled) {
+  color: #102d2e;
+}
+.arco-tag.arco-tag-green.arco-tag-checked {
+  color: #176839;
+  background: #e8f7ed;
+}
+.arco-tag.arco-tag-red.arco-tag-checked {
+  color: #a92c2c;
+  background: #fdeceb;
+}
+.arco-tag.arco-tag-orange.arco-tag-checked {
+  color: #8b4b00;
+  background: #fff3e1;
+}
+.arco-tag.arco-tag-arcoblue.arco-tag-checked {
+  color: #2455a5;
+  background: #eaf2ff;
+}
+body[arco-theme='dark'] .arco-tag-green.arco-tag-checked {
+  color: #8ee4a8;
+  background: #153b28;
+}
+body[arco-theme='dark'] .arco-tag-red.arco-tag-checked {
+  color: #ffb3b0;
+  background: #4d2225;
+}
+body[arco-theme='dark'] .arco-tag-orange.arco-tag-checked {
+  color: #ffcb86;
+  background: #4c3219;
+}
+body[arco-theme='dark'] .arco-tag-arcoblue.arco-tag-checked {
+  color: #b3d0ff;
+  background: #223553;
+}
+.arco-btn-primary.arco-btn-status-success:not(.arco-btn-disabled) {
+  color: #fff;
+  background: #176839;
+}
+.arco-btn-primary.arco-btn-status-warning:not(.arco-btn-disabled) {
+  color: #fff;
+  background: #8b4b00;
+}
+.arco-btn-primary.arco-btn-status-danger:not(.arco-btn-disabled) {
+  color: #fff;
+  background: #a92c2c;
+}
+.arco-btn-primary.arco-btn-status-success:not(.arco-btn-disabled):hover {
+  background: #0f562c;
+}
+.arco-btn-primary.arco-btn-status-warning:not(.arco-btn-disabled):hover {
+  background: #6e3b00;
+}
+.arco-btn-primary.arco-btn-status-danger:not(.arco-btn-disabled):hover {
+  background: #8c2020;
 }
 .work-body {
   min-width: 0;
@@ -907,9 +1000,57 @@ body[arco-theme='dark'] {
   display: inline-block;
   min-width: 0;
 }
+.workspace:not(.workspace-collapsed) .sidebar .arco-menu-item,
+.sidebar.sidebar-open .arco-menu-item {
+  height: auto;
+  min-height: 40px;
+  align-items: center;
+}
+.workspace:not(.workspace-collapsed) .sidebar .arco-menu-title,
+.sidebar.sidebar-open .arco-menu-title {
+  height: auto;
+  padding-block: 8px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow: visible;
+}
+.workspace:not(.workspace-collapsed) .sidebar .arco-menu-item a,
+.sidebar.sidebar-open .arco-menu-item a {
+  line-height: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .sidebar .arco-menu-light .arco-menu-item .arco-icon,
 .sidebar .arco-menu-light .arco-menu-item .arco-menu-icon {
   color: inherit;
+}
+@media (min-width: 701px) {
+  .workspace-collapsed .sidebar:not(:focus-within) .arco-menu-group-title {
+    display: none;
+  }
+  .workspace-collapsed .sidebar:focus-within {
+    width: 232px;
+    box-shadow: 6px 0 20px #071b1b33;
+  }
+  .workspace-collapsed .sidebar:focus-within .arco-menu-item {
+    height: auto;
+    min-height: 40px;
+    align-items: center;
+  }
+  .workspace-collapsed .sidebar:focus-within .arco-menu-title {
+    width: auto;
+    height: auto;
+    padding-block: 8px;
+    line-height: 1.4;
+    white-space: normal;
+    overflow: visible;
+    opacity: 1;
+  }
+  .workspace-collapsed .sidebar:focus-within .arco-menu-item a {
+    line-height: inherit;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 .topbar {
   height: 64px;

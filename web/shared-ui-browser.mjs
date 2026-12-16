@@ -7,7 +7,19 @@ export async function checkSharedUI(browser, origin) {
       route.fulfill({
         json: route.request().url().endsWith('/session')
           ? { role: 'admin', email: 'admin@example.test' }
-          : [],
+          : route.request().url().endsWith('/developers')
+            ? [
+                {
+                  id: '1',
+                  name: 'Developer',
+                  email: 'developer@example.test',
+                  kind: 'individual',
+                  enabled: true,
+                  application_count: 0,
+                  api_ids: [],
+                },
+              ]
+            : [],
       }),
     )
     await page.goto(origin + '/#developers')
@@ -52,7 +64,74 @@ export async function checkSharedUI(browser, origin) {
       'Excluded from keyboard order',
     )
     assert.equal(await dialog.evaluate((element) => element.contains(document.activeElement)), true)
-    console.log('PASS shared mobile header and dialog keyboard order')
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    const search = page.getByLabel('Filter this list', { exact: true })
+    await search.focus()
+    await page.keyboard.press('Tab')
+    const region = page.getByRole('region', { name: 'Scrollable table', exact: true })
+    assert.equal(await region.evaluate((element) => element === document.activeElement), true)
+    await page.keyboard.press('ArrowRight')
+    await page.waitForFunction(() => document.querySelector('.arco-table-content')?.scrollLeft > 0)
+    const clippedControls = await page
+      .locator('.arco-table-td .arco-tag, .arco-table-td .arco-btn')
+      .evaluateAll((elements) =>
+        elements
+          .filter(
+            (element) =>
+              element.scrollWidth > element.clientWidth + 1 ||
+              element.scrollHeight > element.clientHeight + 1,
+          )
+          .map((element) => element.textContent.trim()),
+      )
+    assert.deepEqual(clippedControls, [], 'Table status and action labels should remain readable')
+    const actionWordLines = await page
+      .getByRole('button', { name: 'Manage developer', exact: true })
+      .evaluate((button) => {
+        const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT)
+        let text = walker.nextNode()
+        while (text && !text.textContent.includes('developer')) text = walker.nextNode()
+        const start = text.textContent.indexOf('developer')
+        const range = document.createRange()
+        range.setStart(text, start)
+        range.setEnd(text, start + 'developer'.length)
+        return range.getClientRects().length
+      })
+    assert.equal(actionWordLines, 1, 'Table actions should wrap between words')
+    await page.setViewportSize({ width: 1366, height: 900 })
+    await region.waitFor({ state: 'detached' })
+    const management = page.locator('.sidebar a[href="#management-clients"]')
+    const fits = await management.evaluate((link) => {
+      const range = document.createRange()
+      range.selectNodeContents(link)
+      const parent = link.closest('.arco-menu-item').getBoundingClientRect()
+      return [...range.getClientRects()].every(
+        (rect) =>
+          rect.left >= parent.left &&
+          rect.right <= parent.right &&
+          rect.top >= parent.top &&
+          rect.bottom <= parent.bottom,
+      )
+    })
+    assert.equal(fits, true, 'Long navigation labels should fit inside the menu item')
+    await page.getByRole('button', { name: 'Collapse navigation', exact: true }).click()
+    await page.keyboard.press('Shift+Tab')
+    assert.equal(
+      await page
+        .locator('.sidebar')
+        .evaluate((element) => Math.round(element.getBoundingClientRect().width)),
+      232,
+    )
+    assert.equal(
+      await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle),
+      'solid',
+    )
+    assert.equal(
+      await page
+        .locator('.sidebar')
+        .evaluate((element) => element.contains(document.activeElement)),
+      true,
+    )
+    console.log('PASS shared mobile header, dialog keyboard order and scrollable table')
   } finally {
     await page.context().close()
   }

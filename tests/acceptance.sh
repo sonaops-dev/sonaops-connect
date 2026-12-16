@@ -228,6 +228,7 @@ print("PASS four loopback Edge mappings and private service ports", flush=True)
     pnpm test:browser "$test_dir/settings.env"
     node web/test-workbench-browser-acceptance.mjs "$test_dir/settings.env"
     node web/version-draft-browser.mjs "$test_dir/settings.env"
+    node web/operator-actions-browser.mjs "$test_dir/settings.env"
     node web/management-client-guard-browser.mjs "$test_dir/settings.env"
     node web/profile-confirm-browser.mjs "$test_dir/settings.env"
   else

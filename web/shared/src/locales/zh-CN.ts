@@ -229,6 +229,7 @@ export default {
   'apiDraft.discardTask': '放弃尚未完成的任务模板？',
   'draftGuard.upstream': '放弃尚未保存的上游服务修改？',
   'draftGuard.schema': '放弃尚未保存的 Schema 修改？',
+  'dataTable.scrollRegion': '可滚动表格',
   'draftGuard.webhookChanges': '丢弃未保存的 Webhook 目标或事件更改？',
   'draftGuard.webhookTarget': '丢弃新目标的配置？',
   'draftGuard.webhookEvent': '丢弃尚未发送的 Webhook 事件？',
@@ -359,6 +360,9 @@ export default {
   'audit.viewDetails': '查看详情',
 
   'callLogs.clearFilters': '清除筛选',
+  'callLogs.appliedFilters': '已应用的筛选',
+  'callLogs.previousResults': '仍在显示上一次的结果。',
+  'callLogs.allRequests': '未应用筛选。',
   'callLogs.resultLimit': '最多显示最近 100 条请求，时间按本地时区显示。',
   'callLogs.noRequestLogs': '暂无请求日志',
   'callLogs.noRequestLogsHelp': '请求记录生成后会显示在这里。',
@@ -1344,4 +1348,10 @@ export default {
   'temporarySafety.leaveWarning': '此临时密码仅显示一次。离开前请确认已保存。',
   'temporarySafety.confirm': '继续',
   'draftSafety.discard': '放弃未保存的更改？',
+  'debugDraft.leave': '离开调试器？当前请求、令牌和响应将被清除。',
+  'debugDraft.running': '离开调试器？浏览器将停止当前请求，但服务端可能仍在处理。',
+  'debugDraft.changeApi': '切换到其他 API？当前请求和响应将被清除。',
+  'debugDraft.apiChanged':
+    '此 API 已变更。当前请求和响应使用的是旧定义，发送新请求前请切换到最新定义。',
+  'debugDraft.useLatest': '使用最新定义',
 } satisfies typeof en

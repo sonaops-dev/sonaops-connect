@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { acceptDebugConfirmations } from './debug-confirmations.mjs'
 import { readFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { chromium } from 'playwright'
@@ -17,6 +18,7 @@ const portal = await browser.newPage({
   viewport: { width: 1440, height: 1000 },
 })
 const errors = []
+acceptDebugConfirmations(portal, errors)
 for (const page of [admin, portal]) {
   page.setDefaultTimeout(15000)
   page.on('pageerror', (err) => errors.push(err.message))
