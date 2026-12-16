@@ -1,6 +1,6 @@
 # 首期交付与验收映射
 
-首期范围为非商业 HTTP/JSON 与 SSE 网关。采用一份空库基线和严格契约，工作草稿、不可变修订、样例证据、审核、变更集和活动快照分开管理。设计与开发计划位于项目本地 `.docs/ARCHITECTURE.md`、`.docs/DEVELOPMENT_PLAN.md`，运行文档位于 `docs/`。
+首期交付 HTTP/JSON 与 SSE 网关。采用一份空库基线和严格契约，工作草稿、不可变修订、样例证据、审核、变更集和活动快照分开管理。设计与开发计划位于项目本地 `.docs/ARCHITECTURE.md`、`.docs/DEVELOPMENT_PLAN.md`，运行文档位于 `docs/`。
 
 2026-12-16，M1–M6 首期交付完成。完整 HTTP、HTTPS、Chromium、双 Gateway、空库生命周期、最小部署、外置数据源及跨环境 Bundle 验收均以退出码 0 通过，Go race、vet、sqlc 可复现生成、前端 9 项单元测试、类型检查与构建通过。测试入口由 CI 固化。
 
