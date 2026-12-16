@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -150,7 +151,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) ready(w http.ResponseWriter, r *http.Request) {
-	if s.release.Load() == nil || !s.verifier.Ready() {
+	if s.release.Load() == nil || !s.verifier.Ready() || !s.instanceReady() {
 		platform.Problem(w, 503, "Service unavailable")
 		return
 	}
@@ -263,6 +264,45 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		respondInputError(w, &record, mappingError(err))
 		return
 	}
+	if route.plan.IsStream() {
+		accept := r.Header.Get("Accept")
+		if accept != "" && !strings.Contains(accept, "text/event-stream") && !strings.Contains(accept, "*/*") {
+			record.respond(w, 406, "NOT_ACCEPTABLE", "Accept text/event-stream for this API", nil, nil)
+			return
+		}
+		if r.Header.Get("Last-Event-ID") != "" {
+			record.respond(w, 400, "RESUME_NOT_SUPPORTED", "This stream does not support resume", nil, nil)
+			return
+		}
+		lease, admitted, err := s.acquireStream(r.Context(), route, claims.Subject)
+		if err != nil {
+			record.respond(w, 503, "STREAM_QUOTA_UNAVAILABLE", "Stream quota unavailable", nil, nil)
+			return
+		}
+		if !admitted {
+			record.respond(w, 429, "STREAM_LIMIT_EXCEEDED", "Stream concurrency limit exceeded", nil, nil)
+			return
+		}
+		defer lease.release()
+		streamContext, cancelStream := context.WithDeadline(r.Context(), claims.ExpiresAt.Time)
+		defer cancelStream()
+		route.sendStream(w, r.WithContext(streamContext), &record, mapped, token, func(parent context.Context) error {
+			if err := lease.renew(parent); err != nil {
+				return err
+			}
+			checkContext, stop := context.WithTimeout(parent, 3*time.Second)
+			defer stop()
+			networks, err := s.queries.CheckAccess(checkContext, store.CheckAccessParams{ApplicationID: applicationID, ApiID: route.id, UpstreamID: route.upstreamID, CredentialID: credentialID, TokenID: tokenID})
+			if err != nil {
+				return err
+			}
+			if !allowedIP(platform.RemoteIP(r), networks) {
+				return errors.New("source denied")
+			}
+			return nil
+		})
+		return
+	}
 	output := route.send(r.Context(), mapped, record.requestID, token)
 	record.respond(w, output.Status, output.Code, output.Message, output.Data, nil)
 
@@ -318,6 +358,7 @@ func (s *Service) watchReleases(ctx context.Context) {
 		if err := s.loadRelease(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("gateway release refresh failed", "instance_id", s.status.InstanceID, "error", err.Error())
 		}
+		s.reportInstance(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -377,6 +418,12 @@ func (s *Service) applyRelease(row store.ActiveVersionRow) error {
 	s.status.ReleaseID = candidate.version
 	s.status.SchemaVersion = candidate.schema
 	s.status.Error = ""
+	var document struct {
+		PayloadHash string `json:"payload_hash"`
+	}
+	if json.Unmarshal(row.Snapshot, &document) == nil && document.PayloadHash != "" {
+		s.status.SnapshotDigest = "sha256:" + document.PayloadHash
+	}
 	slog.Info("gateway loaded release", "instance_id", s.status.InstanceID,
 		"release_id", candidate.version, "generation", candidate.generation, "schema_version", candidate.schema)
 	if current != nil {
@@ -389,4 +436,25 @@ func (s *Service) setLoadError(message string) {
 	s.releaseMu.Lock()
 	s.status.Error = message
 	s.releaseMu.Unlock()
+}
+
+func (s *Service) instanceReady() bool {
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+	return s.status.Error == "" && s.status.Generation == s.status.AttemptedGeneration
+}
+func (s *Service) reportInstance(parent context.Context) {
+	s.releaseMu.Lock()
+	status := s.status
+	s.releaseMu.Unlock()
+	id, ok := platform.ParseUUID(status.InstanceID)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, time.Second)
+	defer cancel()
+	err := s.queries.ReportGatewayInstance(ctx, store.ReportGatewayInstanceParams{InstanceID: id, DesiredGeneration: status.AttemptedGeneration, LoadedGeneration: status.Generation, SnapshotDigest: status.SnapshotDigest, Ready: status.Error == "" && status.Generation == status.AttemptedGeneration, LoadError: status.Error})
+	if err != nil {
+		slog.Warn("gateway instance acknowledgement failed", "instance_id", status.InstanceID)
+	}
 }

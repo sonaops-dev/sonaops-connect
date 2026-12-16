@@ -15,7 +15,7 @@ import (
 
 func wireRoute(t *testing.T) contract.Route {
 	t.Helper()
-	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID()}
+	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(), UpstreamRevision: "r1"}
 	err := json.Unmarshal([]byte(`{
 		"name":"Protocol mapping",
 		"method":"POST","path":"/api/fixture/{id}",
@@ -41,7 +41,7 @@ func wireRoute(t *testing.T) contract.Route {
 			{"target":"query.ticket","source":{"kind":"public","ref":"body.ticket"}},
 			{"target":"header.X-Api-Param-Client","source":{"kind":"public","ref":"header.X-Api-Param-Name"}}
 		],
-		"public_response":{"status":200,"schema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]},
+		"public_response":{"mode":"single","format":"json","status":200,"schema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]},
 			"mapping":{"properties":{"value":{"from":"result.safe"}}}},
 		"outcome":{"success_statuses":[200],"errors":[
 			{"upstream_status":409,"status":422,"code":"CONFLICT","message":"Request could not be applied"}

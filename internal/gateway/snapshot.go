@@ -57,7 +57,7 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		if err != nil {
 			return nil, fmt.Errorf("upstream validation failed: %w", err)
 		}
-		result.upstreams[spec.ID] = upstream
+		result.upstreams[contract.UpstreamKey(spec.ID, spec.Revision)] = upstream
 	}
 	for _, item := range contents.Routes {
 		id, ok := platform.ParseUUID(item.ID)
@@ -65,7 +65,7 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		if !ok || !validUpstream {
 			return nil, errors.New("invalid route or upstream identity")
 		}
-		upstream := result.upstreams[item.UpstreamID]
+		upstream := result.upstreams[contract.UpstreamKey(item.UpstreamID, item.UpstreamRevision)]
 		if upstream == nil {
 			return nil, errors.New("route references an unavailable upstream")
 		}

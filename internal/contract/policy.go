@@ -11,6 +11,10 @@ import (
 const MaxApplicationTokenSeconds = 900
 
 type RuntimePolicy struct {
+	MaxStreamsPerApplication int    `json:"max_streams_per_application"`
+	MaxStreamsPerAPI         int    `json:"max_streams_per_api"`
+	MaxStreamsPerUpstream    int    `json:"max_streams_per_upstream"`
+	MaxStreamsPerInstance    int    `json:"max_streams_per_instance"`
 	Title                    string `json:"title"`
 	SupportEmail             string `json:"support_email"`
 	SessionMinutes           int    `json:"session_minutes"`
@@ -25,6 +29,7 @@ type RuntimePolicy struct {
 
 func DefaultRuntimePolicy() RuntimePolicy {
 	return RuntimePolicy{
+		MaxStreamsPerApplication: 100, MaxStreamsPerAPI: 500, MaxStreamsPerUpstream: 500, MaxStreamsPerInstance: 1000,
 		Title: "Sonaops Connect", SessionMinutes: 480, TokenSeconds: 300,
 		DefaultTimeoutMS: 10000, DefaultRatePerMinute: 60,
 		DefaultBreakerFailures: 5, DefaultBreakerCooldownMS: 30000,
@@ -33,6 +38,11 @@ func DefaultRuntimePolicy() RuntimePolicy {
 }
 
 func (p RuntimePolicy) Validate() error {
+	for _, n := range []int{p.MaxStreamsPerApplication, p.MaxStreamsPerAPI, p.MaxStreamsPerUpstream, p.MaxStreamsPerInstance} {
+		if !within(n, 1, 100000) {
+			return errors.New("stream concurrency limit out of range")
+		}
+	}
 	if strings.TrimSpace(p.Title) == "" || len(p.Title) > 120 {
 		return errors.New("platform name must be between 1 and 120 bytes")
 	}
@@ -66,7 +76,7 @@ func DecodeRuntimePolicy(raw []byte, hash string) (RuntimePolicy, error) {
 		return RuntimePolicy{}, err
 	}
 	object, ok := tree.(map[string]any)
-	if !ok || len(object) != 10 {
+	if !ok || len(object) != 14 {
 		return RuntimePolicy{}, errors.New("invalid runtime policy fields")
 	}
 	canonical, err := json.Marshal(object)

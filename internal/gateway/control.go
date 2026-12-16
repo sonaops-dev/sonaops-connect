@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"strings"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 )
 
 type controlStatus struct {
+	SnapshotDigest      string `json:"snapshot_digest"`
 	InstanceID          string `json:"instance_id"`
 	ReleaseID           int64  `json:"release_id"`
 	Generation          int64  `json:"generation"`
@@ -40,6 +40,10 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodPost && r.URL.Path == "/internal/apis/test/stream" {
+		s.testAPIStream(w, r)
+		return
+	}
 	if r.Method == http.MethodPost && r.URL.Path == "/internal/apis/test" {
 		s.testAPI(w, r)
 		return
@@ -138,10 +142,4 @@ func probe(parent context.Context, u *upstream) probeResult {
 	return result
 }
 
-func instanceID() string {
-	host, err := os.Hostname()
-	if err != nil || host == "" {
-		return platform.UUID()
-	}
-	return host
-}
+func instanceID() string { return platform.UUID() }

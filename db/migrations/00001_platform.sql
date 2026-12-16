@@ -392,7 +392,10 @@ CREATE TABLE audit.calls (
   method text NOT NULL,
   status int NOT NULL,
   code text NOT NULL,
-  latency_ms int NOT NULL
+  latency_ms int NOT NULL,
+  event_count bigint NOT NULL DEFAULT 0 CHECK (event_count >= 0),
+  response_bytes bigint NOT NULL DEFAULT 0 CHECK (response_bytes >= 0),
+  first_event_ms bigint NOT NULL DEFAULT 0 CHECK (first_event_ms >= 0)
 );
 CREATE INDEX calls_time ON audit.calls(occurred_at);
 CREATE INDEX app_calls_time ON audit.calls(app_id, occurred_at DESC);

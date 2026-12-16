@@ -93,7 +93,7 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 	}
 	// The wire-mapping test supplies its own in-process transport. Production
 	// policy is covered separately and permanently rejects loopback addresses.
-	transport := release.upstreams[spec.UpstreamID]
+	transport := release.upstreams[contract.UpstreamKey(spec.UpstreamID, spec.UpstreamRevision)]
 	origin, err := url.Parse(upstream.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +211,7 @@ func TestCircuitRecoversAfterSuccessfulProbe(t *testing.T) {
 }
 
 func fixtureUpstream(id string) contract.Upstream {
-	return contract.Upstream{
+	return contract.Upstream{Revision: "r1",
 		ID: id, Name: "Fixture", Identifier: "fixture", Scheme: "http", Host: "fixture", Port: 8080,
 		AllowCIDRs: []string{"198.51.100.4/32"}, TimeoutMS: 1000, HealthPath: "/health",
 		BreakerFailures: 5, BreakerCooldownMS: 15000,
@@ -229,10 +229,10 @@ func fixturePolicy(t *testing.T) egressPolicy {
 
 func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
 	s := &Service{egress: fixturePolicy(t), logger: &callLogger{queue: make(chan callRecord, 1)}}
-	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(),
+	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(), UpstreamRevision: "r1",
 		Name: "Prior", Method: "GET", Path: "/api/fixture",
 		UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 100, RatePerMinute: 60,
-		PublicResponse: contract.ResponseSpec{Status: 200}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
+		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{}, UpstreamRequest: contract.RequestSpec{}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
 	current, err := contract.EncodeSnapshot(contract.Snapshot{
 		Policy: contract.DefaultRuntimePolicy(), Routes: []contract.Route{spec}, Upstreams: []contract.Upstream{fixtureUpstream(spec.UpstreamID)},
 	})
@@ -276,9 +276,9 @@ func TestReleaseAppliesPolicyDefaultsAndPreservesExplicitValues(t *testing.T) {
 	service := &Service{egress: fixturePolicy(t)}
 	target := fixtureUpstream(platform.UUID())
 	target.TimeoutMS, target.BreakerFailures, target.BreakerCooldownMS = 0, 0, 0
-	inherited := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: target.ID,
+	inherited := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: target.ID, UpstreamRevision: "r1",
 		Name: "Inherited", Method: "GET", Path: "/api/inherited", UpstreamMethod: "GET", UpstreamPath: "/",
-		PublicResponse: contract.ResponseSpec{Status: 200}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
+		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{}, UpstreamRequest: contract.RequestSpec{}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
 	custom := inherited
 	custom.ID, custom.Name, custom.Path = platform.UUID(), "Custom", "/api/custom"
 	custom.TimeoutMS, custom.RatePerMinute = 500, 12

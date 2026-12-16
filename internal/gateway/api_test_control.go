@@ -1,11 +1,13 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
@@ -307,4 +309,62 @@ func redactValue(value any, credential string) any {
 	default:
 		return value
 	}
+}
+
+// testAPIStream uses the same executor as public traffic with a separate test identity.
+func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
+	var request apiTest
+	if err := platform.ReadJSON(w, r, &request, 3*maxPayload); err != nil || request.Mode != "live" || !request.ConfirmLive || request.Fixture != nil || !platform.IsUUID(request.ActorID) || request.Route.UpstreamID != request.Upstream.ID || request.Route.UpstreamRevision != request.Upstream.Revision {
+		platform.Problem(w, 400, "Confirmed live stream test configuration required")
+		return
+	}
+	plan, err := contract.Compile(request.Route)
+	if err != nil || !plan.IsStream() {
+		platform.Problem(w, 422, "Invalid event stream contract")
+		return
+	}
+	select {
+	case s.probes <- struct{}{}:
+		defer func() { <-s.probes }()
+	default:
+		platform.Problem(w, 429, "Gateway test capacity is busy")
+		return
+	}
+	input, inputErr := request.Input.values()
+	if inputErr != nil {
+		platform.Problem(w, 400, "Invalid public input")
+		return
+	}
+	target, err := newUpstream(request.Upstream, s.egress, contract.DefaultRuntimePolicy())
+	if err != nil {
+		platform.Problem(w, 422, "Invalid upstream destination")
+		return
+	}
+	defer target.http.CloseIdleConnections()
+	item := &route{spec: request.Route, upstream: target, plan: plan}
+	item.id, _ = platform.ParseUUID(request.Route.ID)
+	item.upstreamID, _ = platform.ParseUUID(request.Upstream.ID)
+	if item.spec.TimeoutMS == 0 {
+		item.spec.TimeoutMS = target.spec.TimeoutMS
+	}
+	invocation := contract.Invocation{ApplicationID: testApplicationID, DeveloperID: testDeveloperID, APIID: request.Route.ID, RequestID: platform.RequestID(r), ClientIP: testClientIP}
+	identity := s.identityFor(r.Context(), item, invocation, request.ActorID)
+	invocation.Credential = credentialResolver(identity)
+	mapped, err := plan.Build(input, invocation)
+	if err != nil {
+		platform.Problem(w, 400, "Request mapping failed")
+		return
+	}
+	token, err := identity()
+	if err != nil {
+		platform.Problem(w, 503, "Upstream identity unavailable")
+		return
+	}
+	record := callRecord{requestID: invocation.RequestID}
+	w.Header().Set("X-Request-ID", record.requestID)
+	bounded := plan.StreamPolicy()
+	limit := time.Duration(min(bounded.MaxDurationMS, 60000)) * time.Millisecond
+	ctx, cancel := context.WithTimeout(r.Context(), limit)
+	defer cancel()
+	item.sendStream(w, r.WithContext(ctx), &record, mapped, token, nil)
 }
