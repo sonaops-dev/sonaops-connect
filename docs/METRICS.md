@@ -70,7 +70,7 @@ SSE 单独提供握手、按流类型标注的终止原因、首事件、连接�
 
 ```sh
 go test -race ./internal/gateway ./internal/platform
-SONAOPS_METRICS_ONLY=1 BROWSER=0 ./tests/acceptance.sh
+./tests/acceptance.sh metrics
 ```
 
 专项从空库启动真实服务，验证三个服务的指标、实际请求计数与耗时、内部端点隔离、数据库和 Redis 失效时的可观察性及恢复，不部署任何外部监控组件。

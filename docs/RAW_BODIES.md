@@ -21,9 +21,9 @@ Multipart 的 Content-Type boundary 和原始字节完整保留。公开请求�
 所有代理必须关闭请求和响应缓冲，并配置与平台上限一致的请求体上限。项目 Edge 已配置 1 GiB。外层代理示例见 [部署](DEPLOYMENT.md)。
 
 ```sh
-SONAOPS_RAW_ONLY=1 BROWSER=0 ./tests/acceptance.sh
-SONAOPS_RAW_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
-SONAOPS_RAW_ONLY=1 SONAOPS_RAW_BROWSER=1 ./tests/acceptance.sh
+./tests/acceptance.sh raw
+./tests/acceptance.sh raw --tls
+./tests/acceptance.sh raw --browser
 ```
 
 验收覆盖表单、Multipart、较大上传的字节完整性、PDF 下载、两侧混合格式、已知和未知长度超限、取消、错误及敏感头隔离。Chromium 验证创建/编辑格式、文件模拟和真实调用、门户上传及实际 PDF 下载。JSON/SSE 由常规验收继续覆盖。

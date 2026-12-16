@@ -517,7 +517,7 @@ def check_raw(a):
         "PASS M9 reviewed opaque exposure, byte-metadata test evidence, live control tests, authorized OpenAPI and portable contracts",
         flush=True,
     )
-    if os.getenv("SONAOPS_RAW_BROWSER") == "1":
+    if a.run_browser:
         artifact = Path(a.env).parent / "raw-browser.json"
         artifact.write_text(
             json.dumps(

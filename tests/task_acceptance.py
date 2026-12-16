@@ -3,7 +3,6 @@
 import base64
 import hashlib
 import json
-import os
 import secrets
 import subprocess
 import urllib.request
@@ -382,7 +381,7 @@ def check_tasks(a):
         a.portal, f"/manage/portal/catalog/{by_role['submit']['id']}/openapi.json"
     )
     assert individual_doc["paths"][path]["post"]["x-sonaops-task"]["operations"] == {"submit": path}
-    if os.getenv("SONAOPS_TASKS_BROWSER") == "1":
+    if a.run_browser:
         artifact = Path(a.env).parent / "task-browser.json"
         artifact.write_text(
             json.dumps(
@@ -440,7 +439,7 @@ def check_tasks(a):
         "PASS M12 concurrent durable deduplication, unknown recovery, expiry, PDF, stream lifecycle and ownership isolation",
         flush=True,
     )
-    if os.getenv("SONAOPS_FILE_TASKS") == "1":
+    if a.run_file_tasks:
         check_file_tasks(a, admin, minimal_form, suffix)
 
 

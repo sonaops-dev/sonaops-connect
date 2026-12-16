@@ -26,16 +26,19 @@ from bundle_acceptance import check_bundle_source, check_bundle_target, check_bu
 from dependency_acceptance import check_dependencies
 from idempotency_acceptance import check_idempotency
 from m7_auth_acceptance import check_m7_auth
-from m7_bundle_acceptance import check_m7_bundle_transfer
 from m7_schema_acceptance import check_m7_schemas
 from management_acceptance import check_management
 from multi_gateway_acceptance import check_multi_gateway
 from sample_fixtures import review_change_set
+from schema_bundle_acceptance import check_schema_bundle_transfer
 from snapshot_acceptance import check_snapshot_integrity
 from sse_acceptance import check_sse
 from tenant_acceptance import check_tenant_isolation
 
 env = Path(sys.argv[1])
+scenario = sys.argv[3]
+run_browser = sys.argv[4] == "1"
+run_file_tasks = sys.argv[5] == "1"
 settings = dict(line.split("=", 1) for line in env.read_text().splitlines())
 console = settings["CONSOLE_ORIGIN"]
 portal = settings["PORTAL_ORIGIN"]
@@ -536,15 +539,23 @@ def binding(target, kind, **values):
 
 
 def add_api(
-    admin, *, group_key=None, api_key=None, upstream_identifier=None, upstream_host="fixture"
+    admin,
+    *,
+    group_key=None,
+    group_name="Protocol",
+    api_key=None,
+    upstream_identifier=None,
+    upstream_host="fixture",
+    public_path=path + "/{type}",
+    publish=True,
 ):
-    group_spec = {"name": "Protocol", "description": ""}
+    group_spec = {"name": group_name, "description": ""}
     if group_key is not None:
         group_spec["key"] = group_key
     group = admin.post(console, "/manage/admin/groups", group_spec, 201)
     upstream_spec = upstream_draft(upstream_host)
     if upstream_identifier is not None:
-        upstream_spec["identifier"] = upstream_identifier
+        upstream_spec.update(identifier=upstream_identifier, name=upstream_identifier)
     upstream = admin.post(console, "/manage/admin/upstreams", upstream_spec, 201)
     diagnostic = upstream_action(admin, upstream, "test", {})
     assert diagnostic["code"] == "ok", diagnostic
@@ -556,7 +567,7 @@ def add_api(
         "upstream_id": upstream["id"],
         "upstream_revision": published_upstream(admin, upstream)["revision"],
         "method": "POST",
-        "path": path + "/{type}",
+        "path": public_path,
         "upstream_method": "POST",
         "upstream_path": "/protocol/{segment}",
         "timeout_ms": 3000,
@@ -680,7 +691,7 @@ def add_api(
     if api_key is not None:
         spec["key"] = api_key
     api = admin.post(console, "/manage/admin/apis", spec, 201)
-    release = publish_apis(admin, [api], "Initial protocol release")
+    release = publish_apis(admin, [api], "Initial protocol release") if publish else None
     return api, upstream, release, spec
 
 
@@ -1477,20 +1488,26 @@ FROM gateway.active a;
     print("PASS PostgreSQL backup restored into independent Compose volume", flush=True)
 
 
-def check_bundle_transfer(phase, bundle_path):
-    admin, dev, anonymous = setup()
+def check_protocol_bundle_transfer(admin, phase, bundle_path):
+    anonymous = Browser()
     fixture = {"group_key": "protocol-fixture", "api_key": "protocol-echo"}
     if phase == "source":
         api, upstream, release, _ = add_api(admin, **fixture, upstream_identifier="protocol-source")
         check_bundle_source(
             admin, anonymous, console, management, api, upstream, release, bundle_path
         )
+        bundle = json.loads(bundle_path.read_text())
+        bundle["apis"][0]["definition"]["public_request"]["query"]["in"]["default"] = (
+            "edited-on-disk"
+        )
+        bundle_path.write_text(json.dumps(bundle, indent=2) + "\n")
         return
     if phase != "target":
         raise ValueError("unknown bundle transfer phase")
     api, upstream, release, _ = add_api(
         admin, **fixture, upstream_identifier="protocol-target", upstream_host="fixture-secondary"
     )
+    dev = Browser()
     owner = provision(admin, api_ids=[api["id"]])
     activate(dev, owner)
     app = dev.post(
@@ -1513,94 +1530,89 @@ def check_bundle_transfer(phase, bundle_path):
     )
 
 
+def run():
+    a = sys.modules[__name__]
+    match scenario:
+        case "core":
+            main()
+        case "tls-smoke":
+            check_tls_proxy()
+        case "bundle-transfer":
+            phase, directory = sys.argv[6:]
+            browsers = setup()
+            transfers = Path(directory)
+            check_schema_bundle_transfer(a, browsers, phase, transfers / "schemas.sonaops.json")
+            check_protocol_bundle_transfer(browsers[0], phase, transfers / "protocol.sonaops.json")
+        case "websocket":
+            from websocket_acceptance import check_websocket
+
+            check_websocket(a)
+        case "mock":
+            from mock_acceptance import check_mock
+
+            check_mock(a)
+        case "inbound-webhook":
+            from inbound_webhook_acceptance import check_inbound_webhook
+
+            check_inbound_webhook(a)
+        case "webhook-delivery":
+            from webhook_delivery_acceptance import check_webhook_delivery
+
+            check_webhook_delivery(a)
+        case "tasks":
+            from task_acceptance import check_tasks
+
+            check_tasks(a)
+        case "ndjson":
+            from ndjson_acceptance import check_ndjson
+
+            check_ndjson(a)
+        case "cursor":
+            from cursor_acceptance import check_cursor
+
+            check_cursor(a)
+        case "raw":
+            from raw_acceptance import check_raw
+
+            check_raw(a)
+        case "metrics":
+            from metrics_acceptance import check_metrics
+
+            check_metrics(a)
+        case "upstream-auth" | "schema" | "authz":
+            admin, _, _ = setup()
+            api, upstream, _, spec = add_api(admin)
+            match scenario:
+                case "upstream-auth":
+                    check_m7_auth(a, admin, api, upstream, spec)
+                case "schema":
+                    check_m7_schemas(a, admin, api, upstream, spec)
+                case "authz":
+                    check_authz_targets(
+                        a=a, admin=admin, base_api=api, upstream=upstream, spec=spec
+                    )
+        case (
+            "dependency"
+            | "multi-gateway"
+            | "idempotency"
+            | "tenant"
+            | "sse"
+            | "capacity"
+            | "drain"
+            | "runtime-comparison"
+        ):
+            check = {
+                "dependency": check_dependencies,
+                "multi-gateway": check_multi_gateway,
+                "idempotency": check_idempotency,
+                "tenant": check_tenant_isolation,
+            }.get(scenario, check_sse)
+            admin, _, _ = setup()
+            api, upstream, _, _ = add_api(admin)
+            check(a=a, admin=admin, base_api=api, upstream=upstream)
+        case _:
+            raise ValueError(f"Unknown acceptance scenario: {scenario}")
+
+
 if __name__ == "__main__":
-    phase = os.getenv("SONAOPS_BUNDLE_TRANSFER")
-    m7_phase = os.getenv("SONAOPS_M7_BUNDLE_TRANSFER")
-    if os.getenv("SONAOPS_WEBSOCKET_ONLY") == "1":
-        from websocket_acceptance import check_websocket
-
-        check_websocket(sys.modules[__name__])
-        sys.exit(0)
-    if os.getenv("SONAOPS_MOCK_ONLY") == "1":
-        from mock_acceptance import check_mock
-
-        check_mock(sys.modules[__name__])
-    elif os.getenv("SONAOPS_INBOUND_WEBHOOK_ONLY") == "1":
-        from inbound_webhook_acceptance import check_inbound_webhook
-
-        check_inbound_webhook(sys.modules[__name__])
-    elif os.getenv("SONAOPS_WEBHOOK_DELIVERY_ONLY") == "1":
-        from webhook_delivery_acceptance import check_webhook_delivery
-
-        check_webhook_delivery(sys.modules[__name__])
-    elif os.getenv("SONAOPS_TASKS_ONLY") == "1":
-        from task_acceptance import check_tasks
-
-        check_tasks(sys.modules[__name__])
-    elif os.getenv("SONAOPS_NDJSON_ONLY") == "1":
-        from ndjson_acceptance import check_ndjson
-
-        check_ndjson(sys.modules[__name__])
-    elif os.getenv("SONAOPS_CURSOR_ONLY") == "1":
-        from cursor_acceptance import check_cursor
-
-        check_cursor(sys.modules[__name__])
-    elif os.getenv("SONAOPS_RAW_ONLY") == "1":
-        from raw_acceptance import check_raw
-
-        check_raw(sys.modules[__name__])
-    elif os.getenv("SONAOPS_METRICS_ONLY") == "1":
-        from metrics_acceptance import check_metrics
-
-        check_metrics(sys.modules[__name__])
-    elif m7_phase:
-        check_m7_bundle_transfer(
-            sys.modules[__name__], m7_phase, Path(os.environ["SONAOPS_M7_BUNDLE_FILE"])
-        )
-    elif phase:
-        check_bundle_transfer(phase, Path(os.environ["SONAOPS_BUNDLE_FILE"]))
-    elif os.getenv("SONAOPS_M7_AUTH_ONLY") == "1":
-        admin, _, _ = setup()
-        api, upstream, _, spec = add_api(admin)
-        check_m7_auth(sys.modules[__name__], admin, api, upstream, spec)
-    elif os.getenv("SONAOPS_M7_SCHEMA_ONLY") == "1":
-        admin, _, _ = setup()
-        api, upstream, _, spec = add_api(admin)
-        check_m7_schemas(sys.modules[__name__], admin, api, upstream, spec)
-    elif os.getenv("SONAOPS_AUTHZ_ONLY") == "1":
-        admin, _, _ = setup()
-        api, upstream, _, spec = add_api(admin)
-        check_authz_targets(
-            a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec
-        )
-    elif os.getenv("SONAOPS_DEPENDENCY_ONLY") == "1":
-        admin, _, _ = setup()
-        api, upstream, _, _ = add_api(admin)
-        check_dependencies(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
-    elif os.getenv("SONAOPS_MULTI_GATEWAY_ONLY") == "1":
-        admin, _, _ = setup()
-        api, upstream, _, _ = add_api(admin)
-        check_multi_gateway(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
-    elif os.getenv("SONAOPS_IDEMPOTENCY_ONLY") == "1":
-        admin, _, _ = setup()
-        api, upstream, _, _ = add_api(admin)
-        check_idempotency(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
-    elif os.getenv("SONAOPS_TENANT_ONLY") == "1":
-        admin, _, _ = setup()
-        api, upstream, _, _ = add_api(admin)
-        check_tenant_isolation(
-            a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream
-        )
-    elif (
-        os.getenv("SONAOPS_SSE_ONLY") == "1"
-        or os.getenv("SONAOPS_CAPACITY_ONLY") == "1"
-        or os.getenv("SONAOPS_DRAIN_ONLY") == "1"
-        or os.getenv("SONAOPS_RUNTIME_COMPARISON") == "1"
-    ):
-        admin, _, _ = setup()
-        api, upstream, _, _ = add_api(admin)
-        check_sse(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
-    elif tls_proxy:
-        check_tls_proxy()
-    else:
-        main()
+    run()

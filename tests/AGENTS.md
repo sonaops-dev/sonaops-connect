@@ -10,9 +10,9 @@
 Run from the repository root. Use Chromium for console and portal workflows that depend on browser behavior.
 
 ```sh
-./tests/acceptance.sh
-PROXY_TLS=1 ./tests/acceptance.sh
-BROWSER=1 ./tests/acceptance.sh
+./tests/acceptance.sh core
+./tests/acceptance.sh tls-smoke
+./tests/acceptance.sh core --browser
 ./tests/release-lifecycle.sh
 ```
 

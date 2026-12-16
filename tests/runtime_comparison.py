@@ -12,7 +12,7 @@ from drain_acceptance import check_graceful_gateway_drain, drain_credential
 def check_runtime_comparison(
     a, open_stream, event, fixture, fixture_service, developer, base_api, routes
 ):
-    assert a.tls_proxy, "Run the runtime comparison with PROXY_TLS=1"
+    assert a.tls_proxy, "Run ./tests/acceptance.sh runtime-comparison --tls"
     plain = "http://" + urlsplit(a.public).netloc
     https = a.public
     app_id, token = drain_credential(a, developer, base_api, routes, "HTTP TLS paired load")

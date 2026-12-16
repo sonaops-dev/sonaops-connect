@@ -49,9 +49,9 @@
 ## 验证
 
 ```sh
-SONAOPS_TASKS_ONLY=1 BROWSER=0 ./tests/acceptance.sh
-SONAOPS_TASKS_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
-SONAOPS_TASKS_ONLY=1 SONAOPS_FILE_TASKS=1 BROWSER=0 ./tests/acceptance.sh
+./tests/acceptance.sh tasks
+./tests/acceptance.sh tasks --tls
+./tests/acceptance.sh tasks --file-tasks
 ```
 
 持久上游夹具覆盖同键并发、键冲突、首个响应丢失后查证、独立保留窗口、进程重启、取消、终态、PDF、跨主体隔离和权限撤销。数据库生命周期专项验证受限身份的原子创建和权限边界。

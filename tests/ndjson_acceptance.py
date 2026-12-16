@@ -2,7 +2,6 @@
 
 import http.client
 import json
-import os
 import subprocess
 import time
 import urllib.request
@@ -184,7 +183,7 @@ def check_ndjson(a):
     item = operation["responses"]["200"]["content"][media]["itemSchema"]
     assert any("_stream_error" in variant["properties"] for variant in item["oneOf"])
     assert operation["x-sonaops-stream"]["terminal_field"] == "kind"
-    if os.getenv("SONAOPS_NDJSON_BROWSER") == "1":
+    if a.run_browser:
         artifact = Path(a.env).parent / "ndjson-browser.json"
         try:
             artifact.write_text(

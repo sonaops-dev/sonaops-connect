@@ -267,12 +267,6 @@ try {
   } finally {
     await secondAdminTab.close()
   }
-  if (process.env.SONAOPS_M7_BROWSER_ONLY === '1') {
-    await checkM7(admin)
-    assert.deepEqual(errors, [])
-    await browser.close()
-    process.exit(0)
-  }
   await admin.setViewportSize({ width: 1920, height: 1080 })
   const wideLayout = await admin.evaluate(() => {
     const workspace = document.querySelector('.work-body')?.getBoundingClientRect()

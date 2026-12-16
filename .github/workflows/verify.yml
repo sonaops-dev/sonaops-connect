@@ -37,15 +37,14 @@ jobs:
       - run: |
           ./scripts/compose.sh -p sonaops-compose-model --env-file .env.example config --quiet
           ./scripts/compose.sh -p sonaops-compose-model remove-networks
-      - run: SONAOPS_METRICS_ONLY=1 BROWSER=0 ./tests/acceptance.sh
-      - run: SONAOPS_RAW_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
-      - run: SONAOPS_TASKS_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
+      - run: ./tests/acceptance.sh metrics
+      - run: ./tests/acceptance.sh raw --tls
+      - run: ./tests/acceptance.sh tasks --tls
       - run: ./tests/minimal-deploy.sh
-      - run: ./tests/acceptance.sh
-      - run: ./tests/tls-smoke.sh
-      - run: SONAOPS_MULTI_GATEWAY_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
-      - run: ./tests/bundle-transfer.sh
-      - run: ./tests/m7-bundle-transfer.sh
+      - run: ./tests/acceptance.sh core
+      - run: ./tests/acceptance.sh tls-smoke
+      - run: ./tests/acceptance.sh multi-gateway --tls
+      - run: ./tests/acceptance.sh bundle-transfer
       - run: ./tests/external-data.sh
   browser:
     runs-on: ubuntu-latest
@@ -57,6 +56,6 @@ jobs:
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
-      - run: BROWSER=1 ./tests/acceptance.sh
-      - run: SONAOPS_RAW_ONLY=1 SONAOPS_RAW_BROWSER=1 ./tests/acceptance.sh
-      - run: SONAOPS_TASKS_ONLY=1 SONAOPS_TASKS_BROWSER=1 ./tests/acceptance.sh
+      - run: ./tests/acceptance.sh core --browser
+      - run: ./tests/acceptance.sh raw --browser
+      - run: ./tests/acceptance.sh tasks --browser

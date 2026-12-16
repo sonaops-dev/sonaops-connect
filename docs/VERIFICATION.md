@@ -16,18 +16,19 @@ pnpm build
 
 ## 可重复运行的 Compose 验收
 
+GitHub Actions 和本地专项都使用 `./tests/acceptance.sh <场景> [选项]`。运行 `./tests/acceptance.sh --help` 查看场景及选项。
+
 使用独立的本地配置、端口、网络和命名卷。协议验收会演练 PostgreSQL 文件备份并向第二组独立卷恢复。浏览器验收使用安装在宿主机的 Chromium，验证 Arco Design Vue 的真实页面。TLS 验收用独立代理测试四个 HTTPS 域名、OAuth、MCP、OIDC 回调、安全 Cookie 和真实客户端 IP 白名单。配置包验收依次启动两套空库部署，在源部署导出并编辑原生 JSON，在目标部署验证预览、按范围发布、网关实际调用与回滚。外置数据源验收将应用和数据分别运行在两个 Compose 项目中。
 
 ```sh
 ./tests/release-lifecycle.sh
 ./tests/minimal-deploy.sh
-./tests/acceptance.sh
+./tests/acceptance.sh core
 pnpm exec playwright install chromium
-BROWSER=1 ./tests/acceptance.sh
-./tests/tls-smoke.sh
-SONAOPS_MULTI_GATEWAY_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
-./tests/bundle-transfer.sh
-./tests/m7-bundle-transfer.sh
+./tests/acceptance.sh core --browser
+./tests/acceptance.sh tls-smoke
+./tests/acceptance.sh multi-gateway --tls
+./tests/acceptance.sh bundle-transfer
 ./tests/external-data.sh
 ```
 
@@ -60,9 +61,9 @@ CI 定义见 `.github/workflows/verify.yml`。OpenID Foundation 一致性认证�
 常规 HTTP 和 TLS 验收包含真实六模式认证、OAuth、mTLS 和 Schema JSON/SSE。跨部署专项验证嵌套闭包、目标本地凭证、导入后实际调用与重复导入。
 
 ```sh
-SONAOPS_M7_AUTH_ONLY=1 BROWSER=0 ./tests/acceptance.sh
-SONAOPS_M7_SCHEMA_ONLY=1 BROWSER=0 ./tests/acceptance.sh
-./tests/m7-bundle-transfer.sh
+./tests/acceptance.sh upstream-auth
+./tests/acceptance.sh schema
+./tests/acceptance.sh bundle-transfer
 ```
 
 Go 使用 gofmt。前端格式配置为 .prettierrc.json，Python 配置为 ruff.toml。修改文件后使用固定版本格式化并检查，保持代码、模板和 SQL 的分行结构。
@@ -79,28 +80,34 @@ M7 验收映射见 [交付说明](M7_IMPLEMENTATION.md)。本机日志保存在 
 
 ## M9 正文传输
 
-[正文传输说明](RAW_BODIES.md) 记录格式、边界和三个专项命令。私网指标专项使用 `SONAOPS_METRICS_ONLY=1 BROWSER=0 ./tests/acceptance.sh`。项目不部署外部监控组件。
+[正文传输说明](RAW_BODIES.md) 记录格式、边界和三个专项命令。私网指标专项使用 `./tests/acceptance.sh metrics`。项目不部署外部监控组件。
 
 ## M10 异步任务
 
 [异步任务模板](ASYNC_TASKS.md) 记录持久化责任和协议。专项入口：
 
 ```sh
-SONAOPS_TASKS_ONLY=1 BROWSER=0 ./tests/acceptance.sh
-SONAOPS_TASKS_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
-SONAOPS_TASKS_ONLY=1 SONAOPS_TASKS_BROWSER=1 ./tests/acceptance.sh
+./tests/acceptance.sh tasks
+./tests/acceptance.sh tasks --tls
+./tests/acceptance.sh tasks --browser
 ```
+
+重启场景先断开 SSE，再重启上游测试服务，查询和重复取消同一任务。该场景使用收到取消请求才结束的测试任务，避免容器重启耗时影响断言。
+
+任务专项覆盖 REST/MCP 权限、原子创建、完整关系、不可绕过的测试审核、持久化及文件结果。Chromium 验证模板预览和创建、门户幂等提交、带入任务 ID 的状态查询和 PDF 下载。受限资源创建的整体回滚与不扩权包含于四项强制 SQL 生命周期场景。
+
+M8–M10 的实现和验收映射见 [阶段交付](M8_M10_IMPLEMENTATION.md)。
 
 ## 消费者契约和结构化流专项
 
 以下专项使用独立 Compose 测试栈。Chromium 专项使用默认 HTTP 测试入口。TLS 专项使用临时证书验证协议调用。
 
 ```sh
-SONAOPS_CURSOR_ONLY=1 ./tests/acceptance.sh
-PROXY_TLS=1 SONAOPS_NDJSON_ONLY=1 ./tests/acceptance.sh
-SONAOPS_NDJSON_ONLY=1 SONAOPS_NDJSON_BROWSER=1 ./tests/acceptance.sh
-PROXY_TLS=1 SONAOPS_TASKS_ONLY=1 SONAOPS_FILE_TASKS=1 ./tests/acceptance.sh
-SONAOPS_MOCK_ONLY=1 ./tests/acceptance.sh
+./tests/acceptance.sh cursor
+./tests/acceptance.sh ndjson --tls
+./tests/acceptance.sh ndjson --browser
+./tests/acceptance.sh tasks --tls --file-tasks
+./tests/acceptance.sh mock
 ```
 
 [消费者契约与联调](CONSUMER_CONTRACTS.md)
@@ -136,12 +143,6 @@ TLS 和 Chromium 的联合 NDJSON 专项首次在浏览器解析临时域名时�
 
 D03 首轮测试未采到并发处理窗口。复测保持生产源码，测试夹具改为仅限回环访问的显式暂停与释放。原始日志、夹具文件摘要和复测结果保留在同一目录。D04 的 MCP 复测替换了管理验收脚本，生产源码相同。
 
-任务专项覆盖 REST/MCP 权限、原子创建、完整关系、不可绕过的测试审核、持久化及文件结果。Chromium 验证模板预览和创建、门户幂等提交、带入任务 ID 的状态查询和 PDF 下载。受限资源创建的整体回滚与不扩权包含于四项强制 SQL 生命周期场景。
-
-重启场景先断开 SSE，再重启上游测试服务，查询同一任务并验证重复取消。该场景使用仅在收到取消请求时才结束的测试任务，避免容器重启耗时影响断言。
-
-M8–M10 的实现和验收映射见 [阶段交付](M8_M10_IMPLEMENTATION.md)。
-
 ## M8–M10 运行一致性回归
 
 R01–R14 覆盖同组固定修订、任务 ID 与证据、双向剩余额度、必填 chunked 正文、Accept、三态熔断、真实撤权/过期、截断及未知结果恢复。Raw 专项额外执行 36 次 JSON/raw/SSE 请求、并发 6，并断言公开审计中三种格式成功终态及应用预算失败的 ignored 上游观察。临时统计位于 `.local/runtime-mixed-http.json` 与 `.local/runtime-mixed-https.json`。
@@ -149,7 +150,7 @@ R01–R14 覆盖同组固定修订、任务 ID 与证据、双向剩余额度、
 R15–R25 增加公开码冲突、CEL 预算、跨格式写入确定性、首字节并发准入、多行媒体协商、流中超限归因、受控 HTTP/TLS 对照和多轮优雅退出。
 
 ```sh
-PROXY_TLS=1 SONAOPS_RUNTIME_COMPARISON=1 ./tests/acceptance.sh
+./tests/acceptance.sh runtime-comparison --tls
 ```
 
 性能对照和多轮退出共用一组隔离服务。完整规则与回归映射见 [运行一致性定稿](RUNTIME_CONSISTENCY.md)。

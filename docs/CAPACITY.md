@@ -33,8 +33,8 @@ macOS 27.0.1 arm64，10 个逻辑 CPU；Docker Linux aarch64，10 CPU、24,898,4
 ## 复现
 
 ```sh
-SONAOPS_CAPACITY_ONLY=1 BROWSER=0 ./tests/acceptance.sh
-SONAOPS_CAPACITY_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
+./tests/acceptance.sh capacity
+./tests/acceptance.sh capacity --tls
 ```
 
 报告保存于 Git 排除的 .local/capacity-http.json 和 .local/capacity-https.json。完整 SSE 流程另验证 61 秒有限流、91 秒静默订阅、断流、撤权、排空、租约丢失和依赖恢复。

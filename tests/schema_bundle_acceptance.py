@@ -54,17 +54,20 @@ def _create_schema(a, admin, key, definition):
     )
 
 
-def check_m7_bundle_transfer(a, phase, bundle_path):
+def check_schema_bundle_transfer(a, browsers, phase, bundle_path):
     bundle_path = Path(bundle_path)
     metadata_path = Path(str(bundle_path) + ".source-meta.json")
-    admin, developer, anonymous = a.setup()
+    admin, developer, anonymous = browsers
     root = "/manage/admin"
     if phase == "source":
         api, upstream, _, spec = a.add_api(
             admin,
             group_key="m7-transfer-group",
+            group_name="Schema transfer",
             api_key="m7-transfer-api",
             upstream_identifier="m7-schema-source",
+            public_path="/api/m7-transfer/{type}",
+            publish=False,
         )
         leaf = _create_schema(
             a,
@@ -80,7 +83,6 @@ def check_m7_bundle_transfer(a, phase, bundle_path):
         definition["required"].append("transport")
         revision = _create_schema(a, admin, "m7-transfer-response", definition)
         _create_schema(a, admin, "m7-unreferenced-private", {"type": "string", "minLength": 11})
-        spec["path"] = "/api/m7-transfer/{type}"
         spec["public_response"]["schema"] = {
             "reference": {"key": revision["key"], "revision": revision["revision"]}
         }
@@ -128,9 +130,11 @@ def check_m7_bundle_transfer(a, phase, bundle_path):
     seed, upstream, _, _ = a.add_api(
         admin,
         group_key="m7-transfer-group",
+        group_name="Schema transfer",
         api_key="m7-target-seed",
         upstream_identifier="m7-schema-target",
         upstream_host="fixture-secondary",
+        public_path="/api/m7-transfer-seed/{type}",
     )
     assert upstream["id"] != metadata["upstream_id"]
     assert (

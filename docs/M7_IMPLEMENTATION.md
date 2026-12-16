@@ -11,7 +11,7 @@
 | mTLS 与凭证版本连接池 | internal/gateway/backend_auth.go、internal/contract/auth_secret.go | internal/gateway/backend_tls_test.go、真实私有 CA 夹具 |
 | Schema 精确引用、有界闭包与类型编译 | internal/contract/schema_registry.go、internal/contract/compiler.go | internal/contract/schema_registry_test.go |
 | Schema 草稿、发布、历史与引用影响 | internal/server/schema_registry.go | internal/server/schema_registry_integration_test.go、tests/m7_schema_acceptance.py |
-| 选择发布、预览、快照与 Bundle | internal/server/api_changes.go、internal/server/release_diff.go、internal/contract/snapshot.go、internal/contract/bundle.go | tests/m7_schema_acceptance.py、tests/m7-bundle-transfer.sh |
+| 选择发布、预览、快照与 Bundle | internal/server/api_changes.go、internal/server/release_diff.go、internal/contract/snapshot.go、internal/contract/bundle.go | tests/m7_schema_acceptance.py、`./tests/acceptance.sh bundle-transfer` |
 | 控制台认证、证书与 Schema 编辑 | web/console/src/AuthProfiles.vue、BackendAuthEditor.vue、pages/SchemasPage.vue、api/SchemaReferencePicker.vue | web/m7-browser-acceptance.mjs |
 
 ## 验收映射
@@ -20,7 +20,7 @@
 | --- | --- | --- |
 | B01 | 必填模式、类型互斥、HTTPS、保留认证头、配置归属 | upstream_auth_test.go、upstream_binding_test.go、控制面与实际调用专项 |
 | B02 | 六模式真实调用，签名身份独立，调用方令牌无法覆盖 | m7_auth_acceptance.py |
-| B03 | 秘密加密，元数据读取无秘密，响应/事件/联调脱敏，导出无秘密 | auth_secret_test.go、m7_auth_acceptance.py、m7_bundle_acceptance.py |
+| B03 | 秘密加密，元数据读取无秘密，响应/事件/联调脱敏，导出无秘密 | auth_secret_test.go、m7_auth_acceptance.py、schema_bundle_acceptance.py |
 | B04 | OAuth 并发合并、版本缓存、短有效期、端点失败/重定向/超时/网络限制 | backend_auth_test.go、m7_auth_acceptance.py |
 | B05 | HTTP 与签名凭证轮换、撤销、配置禁用和流终止 | m7_auth_acceptance.py、upstream_auth.sql |
 | B06 | 真实私有 CA、客户端证书、主机名错误、到期、私钥错配和轮换 | backend_tls_test.go、m7_auth_acceptance.py |
@@ -30,9 +30,9 @@
 | B10 | JSON 请求/响应、SSE 事件、CEL 精确类型与未知字段拒绝 | schema_registry_test.go、m7_schema_acceptance.py |
 | B11 | 精确依赖与候选证据固定，预览失效重新审核 | schema_registry_integration_test.go、release-lifecycle.sh |
 | B12 | REST/MCP/控制台资源范围、读取依赖和分权 | m7_schema_acceptance.py、m7-browser-acceptance.mjs、运营权限回归 |
-| B13 | 两套独立空库的闭包导出、目标本地凭证、真实调用、幂等与原子拒绝 | m7-bundle-transfer.sh |
+| B13 | 两套独立空库的闭包导出、目标本地凭证、真实调用、幂等与原子拒绝 | `./tests/acceptance.sh bundle-transfer` |
 | B14 | 授权目录与 OpenAPI 排除私有及无关模型 | m7_schema_acceptance.py |
-| B15 | 完整浏览器、HTTP、HTTPS、多实例与首期回归 | acceptance.sh、tls-smoke.sh、verify.yml 中的全部门禁 |
+| B15 | 完整浏览器、HTTP、HTTPS、多实例与首期回归 | `./tests/acceptance.sh core`、`./tests/acceptance.sh tls-smoke`、verify.yml 中的全部门禁 |
 
 ## 执行边界
 

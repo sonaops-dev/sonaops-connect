@@ -2,49 +2,106 @@
 set -eu
 cd "$(dirname "$0")/.."
 umask 077
-mkdir -p .local
-test_dir=$(mktemp -d .local/acceptance.XXXXXX)
-project="sonaops-$(basename "$test_dir" | tr '[:upper:].' '[:lower:]-')"
+usage() {
+  cat <<'EOF'
+Usage: ./tests/acceptance.sh SCENARIO [--tls] [--browser] [--file-tasks]
 
-compose() {
-  if [ "${PROXY_TLS:-0}" = 1 ]; then
-    set -- -f tests/compose.tls.yaml "$@"
-  fi
-  ./scripts/compose.sh -p "$project" --env-file "$test_dir/settings.env" \
-    -f tests/compose.acceptance.yaml "$@"
+Scenarios: core, tls-smoke, bundle-transfer, metrics, raw, tasks, ndjson,
+  cursor, mock, websocket, inbound-webhook, webhook-delivery, upstream-auth,
+  schema, authz, dependency, multi-gateway, idempotency, tenant, sse, capacity,
+  drain, runtime-comparison.
+
+--browser runs Chromium for core, raw, tasks, ndjson or webhook-delivery.
+--file-tasks adds the file task checks to the tasks scenario.
+--tls uses the TLS proxy and requires an HTTP-client scenario. Use tls-smoke
+  for the core HTTPS checks. runtime-comparison requires --tls.
+EOF
 }
 
-cleanup() {
-  status=$?
-  trap - EXIT
-  if [ "$status" -ne 0 ] && [ "${KEEP_FAILED_ACCEPTANCE:-0}" = 1 ]; then
-    echo "Retained failed test project $project; settings: $test_dir/settings.env" >&2
+if [ "$#" -eq 1 ] && [ "$1" = --help ]; then
+  usage
+  exit 0
+fi
+scenario=${1:-}
+case "$scenario" in
+  core|tls-smoke|bundle-transfer|metrics|raw|tasks|ndjson|cursor|mock|websocket|inbound-webhook|webhook-delivery|upstream-auth|schema|authz|dependency|multi-gateway|idempotency|tenant|sse|capacity|drain|runtime-comparison) ;;
+  *) usage >&2; exit 2 ;;
+esac
+shift
+
+argument_error() {
+  printf '%s\n' "$1" >&2
+  exit 2
+}
+use_tls=0
+browser=0
+file_tasks=0
+for option do
+  case "$option" in
+    --tls) use_tls=1 ;;
+    --browser) browser=1 ;;
+    --file-tasks) file_tasks=1 ;;
+    *) argument_error "Unknown acceptance option: $option" ;;
+  esac
+done
+case "$scenario:$use_tls" in
+  core:1) argument_error "Use tls-smoke for the core HTTPS checks" ;;
+  tls-smoke:0) use_tls=1 ;;
+  runtime-comparison:0) argument_error "runtime-comparison requires --tls" ;;
+esac
+if [ "$browser" = 1 ]; then
+  [ "$use_tls" = 0 ] || argument_error "--browser requires HTTP"
+  case "$scenario" in
+    core|raw|tasks|ndjson|webhook-delivery) ;;
+    *) argument_error "--browser is unavailable for $scenario" ;;
+  esac
+fi
+if [ "$file_tasks" = 1 ] && [ "$scenario" != tasks ]; then
+  argument_error "--file-tasks requires the tasks scenario"
+fi
+
+run_deployment() (
+  test_dir=$(mktemp -d .local/acceptance.XXXXXX)
+  project="sonaops-$(basename "$test_dir" | tr '[:upper:].' '[:lower:]-')"
+
+  compose() {
+    if [ "$use_tls" = 1 ]; then
+      set -- -f tests/compose.tls.yaml "$@"
+    fi
+    ./scripts/compose.sh -p "$project" --env-file "$test_dir/settings.env" \
+      -f tests/compose.acceptance.yaml "$@"
+  }
+
+  cleanup() {
+    status=$?
+    trap - EXIT
+    if [ "$status" -ne 0 ] && [ "${KEEP_FAILED_ACCEPTANCE:-0}" = 1 ]; then
+      echo "Retained failed test project $project; settings: $test_dir/settings.env" >&2
+      exit "$status"
+    fi
+    if [ -f "$test_dir/settings.env" ]; then
+      if [ "$status" -ne 0 ]; then
+        compose ps -a >&2 || true
+        compose logs --tail=24 migrate server gateway edge fixture >&2 || true
+        compose logs --tail=24 auth >&2 || true
+      fi
+      compose down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
+      ./scripts/compose.sh -p "$project" remove-networks || true
+      if [ -f "$test_dir/restore.dump" ]; then
+        ./scripts/compose.sh -p "$project-restore" --env-file "$test_dir/settings.env" \
+          down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
+        ./scripts/compose.sh -p "$project-restore" remove-networks || true
+      fi
+    fi
+    rm -rf -- "$test_dir"
     exit "$status"
-  fi
-  if [ -f "$test_dir/settings.env" ]; then
-    if [ "$status" -ne 0 ]; then
-      compose ps -a >&2 || true
-      compose logs --tail=24 migrate server gateway edge fixture >&2 || true
-      compose logs --tail=24 auth >&2 || true
-    fi
-    compose down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
-    ./scripts/compose.sh -p "$project" remove-networks || true
-    if [ -f "$test_dir/restore.dump" ]; then
-      ./scripts/compose.sh -p "$project-restore" --env-file "$test_dir/settings.env" \
-        down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
-      ./scripts/compose.sh -p "$project-restore" remove-networks || true
-    fi
-  fi
-  rm -rf -- "$test_dir"
-  exit "$status"
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+  }
+  trap cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 
-export CONFIG_DIR=$test_dir/config
-python3 - "$test_dir" "${PROXY_TLS:-0}" <<'PY'
-import os
+  export CONFIG_DIR=$test_dir/config
+  python3 - "$test_dir" "$use_tls" "$scenario" <<'PY'
 import secrets
 import socket
 import subprocess
@@ -91,7 +148,7 @@ if tls:
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     config = directory / "proxy.conf"
-    compare = os.environ.get("SONAOPS_RUNTIME_COMPARISON") == "1"
+    compare = sys.argv[3] == "runtime-comparison"
 
     def forward(port, scheme):
         return (
@@ -138,7 +195,7 @@ subprocess.run(
 )
 PY
 
-compose config --format json | python3 -c '
+  compose config --format json | python3 -c '
 import json
 import sys
 from pathlib import Path
@@ -158,17 +215,40 @@ for name, service in services.items():
         assert not service.get("ports"), name
 print("PASS four loopback Edge mappings and private service ports", flush=True)
 ' "$test_dir/settings.env"
-compose up -d --build --wait edge
-compose exec -T edge nginx -t
-compose up -d --build --wait
-compose exec -T edge wget -q -O /dev/null http://127.0.0.1:28409/edge-ready
-for service in server auth gateway; do
-  compose exec -T "$service" wget -q -O /dev/null http://127.0.0.1:28410/readyz
-done
-compose exec -T gateway wget -q -O /dev/null http://auth:28410/.well-known/jwks.json
-echo "PASS Edge and Go readiness probes and internal JWKS routing"
-if [ "${BROWSER:-0}" = 1 ]; then
-  pnpm test:browser "$test_dir/settings.env"
+  compose up -d --build --wait edge
+  compose exec -T edge nginx -t
+  compose up -d --build --wait
+  compose exec -T edge wget -q -O /dev/null http://127.0.0.1:28409/edge-ready
+  for service in server auth gateway; do
+    compose exec -T "$service" wget -q -O /dev/null http://127.0.0.1:28410/readyz
+  done
+  compose exec -T gateway wget -q -O /dev/null http://auth:28410/.well-known/jwks.json
+  echo "PASS Edge and Go readiness probes and internal JWKS routing"
+  if [ "$scenario" = core ] && [ "$browser" = 1 ]; then
+    pnpm test:browser "$test_dir/settings.env"
+  else
+    python3 tests/acceptance.py "$test_dir/settings.env" "$project" "$scenario" "$browser" "$file_tasks" "$@"
+  fi
+)
+
+mkdir -p .local
+if [ "$scenario" = bundle-transfer ]; then
+  transfer_dir=$(mktemp -d .local/bundle-transfer.XXXXXX)
+  cleanup_transfer() {
+    status=$?
+    trap - EXIT
+    if [ "$status" -ne 0 ] && [ "${KEEP_FAILED_ACCEPTANCE:-0}" = 1 ]; then
+      printf 'Retained bundle transfer artifacts: %s\n' "$transfer_dir" >&2
+    else
+      rm -rf -- "$transfer_dir"
+    fi
+    exit "$status"
+  }
+  trap cleanup_transfer EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  run_deployment source "$transfer_dir"
+  run_deployment target "$transfer_dir"
 else
-  python3 tests/acceptance.py "$test_dir/settings.env" "$project"
+  run_deployment
 fi

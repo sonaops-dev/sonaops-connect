@@ -2,7 +2,6 @@
 
 import base64
 import json
-import os
 import secrets
 import time
 import urllib.error
@@ -55,7 +54,7 @@ def check_sse(a, admin, base_api, upstream):
         "call_policy",
     )
     prepared = {key: base[key] for key in fields if key in base}
-    comparison = os.getenv("SONAOPS_RUNTIME_COMPARISON") == "1"
+    comparison = a.scenario == "runtime-comparison"
     prepared["rate_per_minute"] = 10000 if comparison else 1000
     base_api = a.update_api(admin, base_api, prepared)
     a.publish_apis(admin, [base_api], "Set declared mixed-load request budget")
@@ -234,13 +233,13 @@ def check_sse(a, admin, base_api, upstream):
         )
         return
 
-    if os.getenv("SONAOPS_DRAIN_ONLY") == "1":
+    if a.scenario == "drain":
         check_gateway_drain(
             a, open_stream, event, fixture, fixture_service, admin, developer, base_api, routes
         )
         return
 
-    if os.getenv("SONAOPS_CAPACITY_ONLY") == "1":
+    if a.scenario == "capacity":
         run_capacity()
         return
 

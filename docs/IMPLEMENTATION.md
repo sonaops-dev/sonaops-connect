@@ -53,11 +53,11 @@ pnpm typecheck
 pnpm build
 ./tests/release-lifecycle.sh
 ./tests/minimal-deploy.sh
-BROWSER=0 ./tests/acceptance.sh
-BROWSER=0 ./tests/tls-smoke.sh
-BROWSER=1 ./tests/acceptance.sh
-SONAOPS_MULTI_GATEWAY_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
-./tests/bundle-transfer.sh
+./tests/acceptance.sh core
+./tests/acceptance.sh tls-smoke
+./tests/acceptance.sh core --browser
+./tests/acceptance.sh multi-gateway --tls
+./tests/acceptance.sh bundle-transfer
 ./tests/external-data.sh
 ```
 
