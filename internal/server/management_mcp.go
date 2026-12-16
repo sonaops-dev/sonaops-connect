@@ -62,6 +62,7 @@ type mcpAPISearch struct {
 }
 
 type mcpAPIListing struct {
+	ID     string `json:"-"`
 	Key    string `json:"key"`
 	Name   string `json:"name"`
 	Method string `json:"method"`
@@ -156,11 +157,22 @@ func (s *service) managementMCP(resource string) http.Handler {
 }
 
 func (s *service) mcpResources(ctx context.Context, query string) (mcpItems[mcpResource], error) {
-	rows, err := s.DB.Query(ctx, query)
+	rows, err := s.DB.Query(ctx, strings.ReplaceAll(query, " LIMIT 200", ""))
 	if err != nil {
 		return mcpItems[mcpResource]{}, err
 	}
 	items, err := pgx.AppendRows([]mcpResource{}, rows, pgx.RowToStructByPos[mcpResource])
+	if err != nil {
+		return mcpItems[mcpResource]{}, err
+	}
+	kind, scope := "api_group", "groups:read"
+	if strings.Contains(query, "management.upstreams") {
+		kind, scope = "upstream", "upstreams:read"
+	}
+	items, err = filterResourceRows(ctx, s, scope, kind, items)
+	if len(items) > 200 {
+		items = items[:200]
+	}
 	return mcpItems[mcpResource]{Items: items}, err
 }
 
@@ -169,13 +181,19 @@ func (s *service) listMCPAPIs(ctx context.Context, in mcpAPISearch) (mcpAPIPages
 	if len(in.Search) > 200 || in.After != "" && !contract.ResourceKey(in.After) {
 		return mcpAPIPages{}, managementmcp.ToolError{Code: "INVALID_FILTER", Message: "Supply a search value up to 200 bytes and a valid cursor key."}
 	}
-	rows, err := s.DB.Query(ctx, `SELECT key,name,method,path FROM management.apis
+	rows, err := s.DB.Query(ctx, `SELECT id::text,key,name,method,path FROM management.apis
 WHERE key>$1 AND ($2='' OR strpos(lower(key || ' ' || name || ' ' || path),lower($2))>0)
-ORDER BY key LIMIT $3`, in.After, strings.TrimSpace(in.Search), pageSize+1)
+ AND ($4::boolean OR EXISTS(SELECT 1 FROM management.resource_permissions p WHERE p.resource_id=management.apis.id
+ AND p.actor_type=$5 AND p.actor_key=$6 AND p.scope='apis:read' AND p.resource_kind='api'))
+ORDER BY key LIMIT $3`, in.After, strings.TrimSpace(in.Search), pageSize+1, actor(ctx).Role == "admin", managementAccess(ctx).ActorType(), actor(ctx).ID)
 	if err != nil {
 		return mcpAPIPages{}, err
 	}
 	items, err := pgx.AppendRows([]mcpAPIListing{}, rows, pgx.RowToStructByPos[mcpAPIListing])
+	if err != nil {
+		return mcpAPIPages{}, err
+	}
+	items, err = filterResourceRows(ctx, s, "apis:read", "api", items)
 	if err != nil {
 		return mcpAPIPages{}, err
 	}
@@ -196,6 +214,9 @@ func (s *service) mcpDraft(ctx context.Context, key string) (api, error) {
 	}
 	if len(drafts) != 1 {
 		return api{}, pgx.ErrNoRows
+	}
+	if err = s.requireResource(ctx, "apis:read", "api", drafts[0].ID); err != nil {
+		return api{}, err
 	}
 	return drafts[0], nil
 }
@@ -308,6 +329,11 @@ func (s *service) apiDraft(w http.ResponseWriter, r *http.Request) {
 	if err == nil && len(drafts) != 1 {
 		err = pgx.ErrNoRows
 	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	drafts[0].TestEvidence, err = s.latestTestEvidence(r.Context(), id)
 	if err != nil {
 		s.fail(w, r, err)
 		return

@@ -1,10 +1,20 @@
 """Check the bundle workflow with an existing API and unrelated draft."""
 from copy import deepcopy
-from acceptance import publish_apis, update_api
+
 
 
 def check_bundles(admin, console, api, spec, original_release, sql):
     root = "/manage/admin"
+
+    def publish_apis(admin, apis, note):
+        preview = admin.post(console, root + "/publish/plan", {"api_ids": [item["id"] for item in apis]}, 201)
+        return admin.post(console, root + f"/api-change-sets/{preview['id']}/publish",
+                          {"revision": preview["revision"], "note": note})
+
+    def update_api(admin, api, value):
+        current = next(item for item in admin.json(console, root + "/apis") if item["id"] == api["id"])
+        return admin.json(console, root + f"/apis/{api['id']}", method="PUT",
+                          payload={**value, "generation": current["generation"]})
     key = api["key"]
 
     def export(release):
@@ -81,6 +91,7 @@ def bundle_manager(admin, anonymous, console, management, name, scopes):
     client = admin.post(console, root, {
         "name": name, "enabled": True, "allow_rest": True, "allow_mcp": False, "scopes": scopes,
     }, 201)
+    grant_resources(admin, console, client)
     credential = admin.post(console, f"{root}/{client['id']}/credentials", {}, 201)
     result = token_request(anonymous, management, client["client_id"], credential["client_secret"],
                            resource=management + "/v1")

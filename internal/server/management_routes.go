@@ -83,11 +83,13 @@ func (s *service) mountManagementRoutes(r chi.Router, external bool) {
 				target = target.With(requireManagementScopes("credentials:rotate"))
 			}
 		}
+		target = target.With(s.resourceMiddleware(item.scope, item.path))
 		target.Method(item.method, item.path, item.handle)
 	}
 }
 
 func (s *service) mountManagementClients(r chi.Router) {
+	r.Put("/resource-permissions", s.setResourcePermissions)
 	r.Get("/management-scopes", s.managementScopeCatalog)
 	r.Get("/management-clients", s.managementClients)
 	r.Post("/management-clients", s.createManagementClient)

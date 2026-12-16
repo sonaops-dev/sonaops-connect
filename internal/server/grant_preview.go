@@ -90,6 +90,13 @@ func (s *service) previewDeveloperAPIs(w http.ResponseWriter, r *http.Request) {
 	expires := time.Now().UTC().Add(10 * time.Minute).Truncate(time.Microsecond)
 	p, err := buildGrantPreview(r.Context(), tx, id, in.APIIDs, expires)
 	if err == nil {
+		for _, api := range append(slices.Clone(p.APIIDs), p.Removed...) {
+			if err = s.requireResource(r.Context(), "grants:write", "api", api); err != nil {
+				break
+			}
+		}
+	}
+	if err == nil {
 		_, err = tx.Exec(r.Context(), `INSERT INTO management.grant_previews(revision,actor,developer_id,generation,preview,expires_at)
  VALUES($1,$2,$3,$4,$5,$6)`, p.Revision, actor(r.Context()).ID, id, p.Generation, p, expires)
 	}
@@ -125,6 +132,13 @@ func (s *service) verifyGrantPreview(ctx context.Context, tx pgx.Tx, id string, 
 		return err
 	}
 	current, err := buildGrantPreview(ctx, tx, id, *in.APIIDs, expires)
+	if err == nil {
+		for _, api := range append(slices.Clone(current.APIIDs), current.Removed...) {
+			if err = s.requireResource(ctx, "grants:write", "api", api); err != nil {
+				break
+			}
+		}
+	}
 	if err != nil {
 		return err
 	}

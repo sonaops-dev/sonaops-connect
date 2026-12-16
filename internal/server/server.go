@@ -195,6 +195,12 @@ func list[T any](w http.ResponseWriter, r *http.Request, s *service, query strin
 		s.fail(w, r, err)
 		return
 	}
+	scope, _ := r.Context().Value(resourceContextKey{}).(resourcePermission)
+	items, err = filterResourceRows(r.Context(), s, scope.Scope, scope.Kind, items)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	if items == nil {
 		items = []T{}
 	}

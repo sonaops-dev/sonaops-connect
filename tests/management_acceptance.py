@@ -82,6 +82,17 @@ def check_scoped_developer(admin, anonymous, console, management, client_form, a
     admin.json(console, credentials_path + "/" + credential["credential_id"], method="DELETE", status=204)
 
 
+
+def grant_resources(admin, console, client):
+    resources = []
+    for endpoint, kind in (("apis", "api"), ("groups", "api_group"), ("upstreams", "upstream"),
+                           ("developers", "developer"), ("applications", "application")):
+        for item in admin.json(console, "/manage/admin/" + endpoint):
+            for scope in client["scopes"]:
+                resources.append({"scope": scope, "resource_kind": kind, "resource_id": item["id"]})
+    admin.json(console, "/manage/admin/resource-permissions", method="PUT", status=204,
+               payload={"actor_type": "management_client", "actor_key": client["id"], "permissions": resources})
+
 def check_management(admin, anonymous, console, management, public, portal, api, spec, business_token):
     for origin in (console, portal):
         for path in ("/v1/apis", "/v1/openapi.json", "/mcp", TOKEN_ENDPOINT):
@@ -122,6 +133,7 @@ def check_management(admin, anonymous, console, management, public, portal, api,
         "requests_per_minute": 600,
     }
     client = admin.post(console, CLIENTS_ENDPOINT, client_form, 201)
+    grant_resources(admin, console, client)
     assert client["client_id"].startswith("mgmt_")
     assert "client_secret" not in client
     credentials_endpoint = f"{CLIENTS_ENDPOINT}/{client['id']}/credentials"
