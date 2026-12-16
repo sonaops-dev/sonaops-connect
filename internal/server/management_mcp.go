@@ -21,9 +21,10 @@ type mcpAPIKey struct {
 }
 
 type mcpDraftInput struct {
-	Key      string         `json:"key" jsonschema:"Stable API resource identifier"`
-	Revision string         `json:"revision,omitempty" jsonschema:"Current draft revision, required when updating"`
-	Route    contract.Route `json:"route" jsonschema:"Complete API definition with the local group and upstream IDs"`
+	Generation int64          `json:"generation" jsonschema:"Current draft generation required when updating"`
+	Key        string         `json:"key" jsonschema:"Stable API resource identifier"`
+	Revision   string         `json:"revision,omitempty" jsonschema:"Current draft revision, required when updating"`
+	Route      contract.Route `json:"route" jsonschema:"Complete API definition with the local group and upstream IDs"`
 }
 
 type mcpSimulationInput struct {
@@ -233,7 +234,7 @@ func (s *service) applyMCPDraft(ctx context.Context, in mcpDraftInput) (api, err
 	} else if in.Revision != "" {
 		return api{}, mcpServiceError(pgx.ErrNoRows)
 	}
-	saved, err := s.persistAPIDraft(ctx, plan.Proposed, id, in.Key, in.Revision)
+	saved, err := s.persistAPIDraft(ctx, plan.Proposed, id, in.Key, in.Revision, in.Generation)
 	return saved, mcpServiceError(err)
 }
 

@@ -137,6 +137,12 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, bundle c
 		if err != nil {
 			return target, err
 		}
+		for i := len(target.Snapshot.Upstreams) - 1; i >= 0; i-- {
+			if target.Snapshot.Upstreams[i].ID == upstream {
+				api.Route.UpstreamRevision = target.Snapshot.Upstreams[i].Revision
+				break
+			}
+		}
 		api.Change.SourceUpstream, api.Change.TargetUpstream = item.UpstreamKey, targetKey
 		if api.Change.Action == "update" {
 			if err := countBundleImpact(ctx, tx, api.Route.ID, &api.Change); err != nil {

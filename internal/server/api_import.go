@@ -101,7 +101,7 @@ func baseCandidate(in importInput, name, publicPath, upstreamPath, method string
 		Route: contract.Route{
 			Name: name, GroupID: in.GroupID, UpstreamID: in.UpstreamID,
 			Path: publicPath, Method: method, UpstreamPath: upstreamPath, UpstreamMethod: method,
-			Bindings: []contract.Binding{}, PublicResponse: contract.ResponseSpec{Status: http.StatusOK},
+			Bindings: []contract.Binding{}, PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: http.StatusOK},
 			Outcome: contract.Outcome{SuccessStatuses: []int{http.StatusOK}},
 		},
 		Warnings: []string{"Review the proposed public fields and explicitly save the draft. Upstream addresses and credentials are configured separately."},

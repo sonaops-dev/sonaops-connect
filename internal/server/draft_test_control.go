@@ -155,7 +155,7 @@ func (s *service) runDraftTest(ctx context.Context, target draftTestTarget, clie
 	if err := validateDraft(route); err != nil {
 		return result, draftTestProblem{400, err.Error()}
 	}
-	upstream, err := loadUpstreamDraft(ctx, s.DB, route.UpstreamID, false)
+	upstream, err := s.testUpstreamRevision(ctx, route)
 	if err != nil {
 		return result, err
 	}
@@ -198,4 +198,14 @@ func (s *service) writeManagementAudit(ctx context.Context, action, subject stri
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func (s *service) testUpstreamRevision(ctx context.Context, route contract.Route) (contract.Upstream, error) {
+	var upstream contract.Upstream
+	if route.UpstreamRevision == "" {
+		return upstream, draftTestProblem{400, "Select a published upstream revision before testing"}
+	}
+	err := s.DB.QueryRow(ctx, "SELECT definition FROM management.upstream_revisions WHERE upstream_id=$1 AND id=$2", route.UpstreamID, route.UpstreamRevision).Scan(&upstream)
+	upstream.Revision = route.UpstreamRevision
+	return upstream, err
 }

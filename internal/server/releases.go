@@ -22,21 +22,25 @@ import (
 
 type api struct {
 	contract.Route
-	Key       string `json:"key"`
-	GroupKey  string `json:"group_key"`
-	Revision  string `json:"revision"`
-	Enabled   bool   `json:"enabled"`
-	Published bool   `json:"published"`
+	Key               string `json:"key"`
+	GroupKey          string `json:"group_key"`
+	Revision          string `json:"revision"`
+	Enabled           bool   `json:"enabled"`
+	Published         bool   `json:"published"`
+	Generation        int64  `json:"generation"`
+	PublicationStatus string `json:"publication_status"`
+	ValidationError   string `json:"validation_error,omitempty"`
 }
 
-const draftRows = `SELECT a.id::text,a.draft,g.name,a.enabled,a.key,g.key
+const draftRows = `SELECT a.id::text,a.draft,g.name,a.enabled,a.key,g.key,a.draft_generation
 FROM management.apis a JOIN management.api_groups g ON g.id=a.group_id
 JOIN management.upstreams u ON u.id=a.upstream_id`
 
 type apiDraftForm struct {
 	contract.Route
-	Key      string `json:"key,omitempty"`
-	Revision string `json:"revision,omitempty"`
+	Key        string `json:"key,omitempty"`
+	Revision   string `json:"revision,omitempty"`
+	Generation int64  `json:"generation"`
 }
 
 func collectDrafts(rows pgx.Rows) ([]api, error) {
@@ -44,7 +48,7 @@ func collectDrafts(rows pgx.Rows) ([]api, error) {
 		var item api
 		var id, groupName string
 		var draft []byte
-		if err := row.Scan(&id, &draft, &groupName, &item.Enabled, &item.Key, &item.GroupKey); err != nil {
+		if err := row.Scan(&id, &draft, &groupName, &item.Enabled, &item.Key, &item.GroupKey, &item.Generation); err != nil {
 			return item, err
 		}
 		if err := json.Unmarshal(draft, &item.Route); err != nil {
@@ -63,9 +67,9 @@ func (s *service) apis(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	activeIDs := make(map[string]bool, len(active))
+	activeIDs := make(map[string]contract.Route, len(active))
 	for _, route := range active {
-		activeIDs[route.ID] = true
+		activeIDs[route.ID] = route
 	}
 	rows, err := s.DB.Query(r.Context(), draftRows+" ORDER BY a.path,a.method")
 	if err != nil {
@@ -81,7 +85,23 @@ func (s *service) apis(w http.ResponseWriter, r *http.Request) {
 		items = []api{}
 	}
 	for i := range items {
-		items[i].Published = activeIDs[items[i].ID]
+		previous, exists := activeIDs[items[i].ID]
+		items[i].Published = exists
+		items[i].PublicationStatus = "draft"
+		if exists {
+			digest, err := draftRevision(previous)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			items[i].PublicationStatus = "unpublished_changes"
+			if digest == items[i].Revision {
+				items[i].PublicationStatus = "published"
+			}
+		}
+		if err := validateDraft(items[i].Route); err != nil {
+			items[i].ValidationError = err.Error()
+		}
 	}
 	platform.JSON(w, 200, items)
 }
@@ -103,7 +123,7 @@ func (s *service) saveAPI(w http.ResponseWriter, r *http.Request, create bool) {
 	if !decode(w, r, &in) {
 		return
 	}
-	out, err := s.persistAPIDraft(r.Context(), in.Route, id, in.Key, in.Revision)
+	out, err := s.persistAPIDraft(r.Context(), in.Route, id, in.Key, in.Revision, in.Generation)
 	status := http.StatusOK
 	if create {
 		status = http.StatusCreated
@@ -127,13 +147,13 @@ func draftRevision(route contract.Route) (string, error) {
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
-func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id, key, expectedRevision string) (api, error) {
+func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id, key, expectedRevision string, generation int64) (api, error) {
 	var out api
 	route.Name = strings.TrimSpace(route.Name)
 	if key != "" && !contract.ResourceKey(key) {
 		return out, bundleInputError("Invalid stable API key")
 	}
-	if err := validateDraft(route); err != nil {
+	if err := validateWorkingDraft(route); err != nil {
 		return out, bundleInputError(err.Error())
 	}
 	tx, err := s.DB.Begin(ctx)
@@ -150,15 +170,18 @@ func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id,
 	if id == "" {
 		out.Enabled = true
 		err = tx.QueryRow(ctx, `INSERT INTO management.apis(group_id,upstream_id,name,method,path,draft,key)
-VALUES ($1,$2,$3,$4,$5,$6,coalesce(nullif($7,''),'api-' || md5($4 || ' ' || $5))) RETURNING id::text,key`,
-			route.GroupID, route.UpstreamID, route.Name, route.Method, route.Path, draft, key).Scan(&out.ID, &out.Key)
+VALUES ($1,$2,$3,$4,$5,$6,coalesce(nullif($7,''),'api-' || md5($4 || ' ' || $5))) RETURNING id::text,key,draft_generation`,
+			route.GroupID, route.UpstreamID, route.Name, route.Method, route.Path, draft, key).Scan(&out.ID, &out.Key, &out.Generation)
 	} else {
 		action = "api.updated"
 		var currentDraft []byte
-		err = tx.QueryRow(ctx, "SELECT key,draft,enabled FROM management.apis WHERE id=$1 FOR UPDATE", id).
-			Scan(&out.Key, &currentDraft, &out.Enabled)
+		err = tx.QueryRow(ctx, "SELECT key,draft,enabled,draft_generation FROM management.apis WHERE id=$1 FOR UPDATE", id).
+			Scan(&out.Key, &currentDraft, &out.Enabled, &out.Generation)
 		if err != nil {
 			return out, err
+		}
+		if generation != out.Generation {
+			return out, releaseFault{"API draft changed; reload before saving"}
 		}
 		if key != "" && key != out.Key {
 			return out, releaseFault{"Stable API key cannot be changed"}
@@ -179,6 +202,15 @@ VALUES ($1,$2,$3,$4,$5,$6,coalesce(nullif($7,''),'api-' || md5($4 || ' ' || $5))
 		err = changed(tx.Exec(ctx, `UPDATE management.apis SET group_id=$2,upstream_id=$3,name=$4,method=$5,path=$6,draft=$7 WHERE id=$1`,
 			id, route.GroupID, route.UpstreamID, route.Name, route.Method, route.Path, draft))
 		out.ID = id
+		var oldRoute contract.Route
+		if err := json.Unmarshal(currentDraft, &oldRoute); err != nil {
+			return out, err
+		}
+		oldDigest, _ := draftRevision(oldRoute)
+		newDigest, _ := draftRevision(out.Route)
+		if oldDigest != newDigest {
+			out.Generation++
+		}
 	}
 	if err != nil {
 		return out, err
@@ -391,6 +423,16 @@ func (s *service) setRelease(ctx context.Context, upstreamID string, rollbackID 
 		}
 		if upstreamID == "" {
 			snapshot.Routes, err = publishableRoutes(ctx, tx)
+			for i := range snapshot.Routes {
+				if snapshot.Routes[i].UpstreamRevision == "" {
+					for j := len(snapshot.Upstreams) - 1; j >= 0; j-- {
+						if snapshot.Upstreams[j].ID == snapshot.Routes[i].UpstreamID {
+							snapshot.Routes[i].UpstreamRevision = snapshot.Upstreams[j].Revision
+							break
+						}
+					}
+				}
+			}
 		} else {
 			err = s.replaceUpstream(ctx, tx, &snapshot, upstreamID, rollbackID)
 			action, subject = "upstream.published", upstreamID
@@ -460,14 +502,14 @@ func validateReleaseRoutes(routes []contract.Route, upstreams []contract.Upstrea
 	}
 	published := make(map[string]bool, len(upstreams))
 	for _, upstream := range upstreams {
-		published[upstream.ID] = true
+		published[contract.UpstreamKey(upstream.ID, upstream.Revision)] = true
 	}
 	candidates := make(map[string][]contract.Route)
 	for _, route := range routes {
 		if err := validateDraft(route); err != nil {
 			return releaseFault{fmt.Sprintf("API %s uses an invalid route", route.Name)}
 		}
-		if !published[route.UpstreamID] {
+		if !published[contract.UpstreamKey(route.UpstreamID, route.UpstreamRevision)] {
 			return releaseFault{fmt.Sprintf("Publish the upstream for API %s first", route.Name)}
 		}
 		for _, previous := range candidates[route.Method] {
@@ -507,12 +549,42 @@ func (s *service) replaceUpstream(ctx context.Context, tx pgx.Tx, snapshot *cont
 	if err := s.validateUpstreamPolicy(ctx, upstream); err != nil {
 		return err
 	}
-	idx := slices.IndexFunc(snapshot.Upstreams, func(item contract.Upstream) bool { return item.ID == id })
+	upstream.Revision = ""
+	digest, err := configDigest(upstream)
+	if err != nil {
+		return err
+	}
+	var revisionID string
+	err = tx.QueryRow(ctx, "SELECT id::text FROM management.upstream_revisions WHERE upstream_id=$1 AND digest=$2", id, digest).Scan(&revisionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `INSERT INTO management.upstream_revisions(upstream_id,draft_generation,digest,definition,actor_id)
+SELECT id,draft_generation,$2,$3,$4 FROM management.upstreams WHERE id=$1 RETURNING id::text`, id, digest, upstream, actor(ctx).ID).Scan(&revisionID)
+	}
+	if err != nil {
+		return err
+	}
+	upstream.Revision = revisionID
+	idx := slices.IndexFunc(snapshot.Upstreams, func(item contract.Upstream) bool { return item.ID == id && item.Revision == upstream.Revision })
 	if idx >= 0 {
 		snapshot.Upstreams[idx] = upstream
 	} else {
 		snapshot.Upstreams = append(snapshot.Upstreams, upstream)
 		slices.SortFunc(snapshot.Upstreams, func(a, b contract.Upstream) int { return strings.Compare(a.ID, b.ID) })
+	}
+	return nil
+}
+
+// Working drafts are structurally bounded but need not be executable.
+func validateWorkingDraft(route contract.Route) error {
+	if !platform.IsUUID(route.GroupID) || !platform.IsUUID(route.UpstreamID) {
+		return errors.New("Select an API group and upstream")
+	}
+	if len(route.Name) > 120 || len(route.Description) > 4000 || len(route.Path) > 2048 || len(route.UpstreamPath) > 2048 {
+		return errors.New("API draft metadata exceeds its size limit")
+	}
+	raw, err := json.Marshal(route)
+	if err != nil || len(raw) > 1<<20 {
+		return errors.New("API draft exceeds its size limit")
 	}
 	return nil
 }

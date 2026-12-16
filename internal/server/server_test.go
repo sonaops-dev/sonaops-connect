@@ -42,8 +42,7 @@ func TestGeneratedOpenAPIHasValidSchemaAndClientCredentials(t *testing.T) {
 			BodyRequired: true,
 			Body:         &contract.Schema{Type: "object", Properties: map[string]contract.Schema{"input": {Type: "string"}}, Required: []string{"input"}},
 		},
-		PublicResponse: contract.ResponseSpec{
-			Status:  201,
+		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 201,
 			Schema:  &contract.Schema{Type: "object", Properties: map[string]contract.Schema{"value": {Type: "string", Nullable: true}}},
 			Mapping: &contract.Projection{From: "private-selector"},
 		},
@@ -141,7 +140,7 @@ func TestReleaseRejectsEquivalentRouteShapes(t *testing.T) {
 		Path: "/api/fixture/{id}", UpstreamMethod: http.MethodGet, UpstreamPath: "/fixture",
 		RatePerMinute: 10, TimeoutMS: 1000,
 		PublicRequest:  contract.RequestSpec{Path: map[string]contract.Parameter{"id": {Schema: contract.Schema{Type: "string"}, Required: true}}},
-		PublicResponse: contract.ResponseSpec{Status: 200},
+		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200},
 		Outcome:        contract.Outcome{SuccessStatuses: []int{200}},
 	}
 	if err := validateReleaseRoutes([]contract.Route{route}, upstreams); err != nil {

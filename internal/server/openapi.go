@@ -51,7 +51,7 @@ func publicDocument(routes []contract.PublicAPI, issuer string) jsonObject {
 		paths[path][strings.ToLower(route.Method)] = publicOperation(route, path)
 	}
 	return jsonObject{
-		"openapi": "3.1.0", "info": jsonObject{"title": "Sonaops Connect", "version": "1.0.0"},
+		"openapi": "3.2.0", "info": jsonObject{"title": "Sonaops Connect", "version": "1.0.0"},
 		"servers": []jsonObject{{"url": issuer}}, "paths": paths,
 		"security": []jsonObject{{"clientCredentials": []string{}}},
 		"components": jsonObject{"securitySchemes": jsonObject{"clientCredentials": jsonObject{
@@ -118,6 +118,13 @@ func documentResponses(route contract.PublicAPI) jsonObject {
 	responses := jsonObject{
 		strconv.Itoa(successStatus): documentResponse("Successful response", successData, []string{"OK"}),
 		"default":                   documentResponse("Error response", jsonObject{"type": "null"}, nil),
+	}
+	if route.PublicResponse.Mode == "events" {
+		events := []any{}
+		for name, event := range route.PublicResponse.Events {
+			events = append(events, jsonObject{"type": "object", "properties": jsonObject{"event": jsonObject{"const": name}, "data": event.Schema}, "required": []string{"event", "data"}})
+		}
+		responses[strconv.Itoa(successStatus)] = jsonObject{"description": "Server-sent event stream", "content": jsonObject{"text/event-stream": jsonObject{"itemSchema": jsonObject{"oneOf": events}}}}
 	}
 	errors := map[int][]contract.PublicError{}
 	for _, e := range route.ErrorResponses {

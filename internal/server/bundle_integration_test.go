@@ -40,7 +40,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	sourceUpstream, sourceGroup := seedBundleDeployment(t, ctx, source, "order-test.internal", fixture.UpstreamKey, fixture.GroupKey)
 	targetUpstream, targetGroup := seedBundleDeployment(t, ctx, target, "order-prod.internal", "target-order-service", fixture.GroupKey)
 	route := fixture.Definition.Route(sourceGroup, sourceUpstream.ID)
-	sourceAPI, err := source.persistAPIDraft(ctx, route, "", fixture.Key, "")
+	sourceAPI, err := source.persistAPIDraft(ctx, route, "", fixture.Key, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 
 	pendingRoute := fixture.Definition.Route(targetGroup, targetUpstream.ID)
 	pendingRoute.Path = "/api/unrelated"
-	pending, err := target.persistAPIDraft(ctx, pendingRoute, "", "unrelated.draft", "")
+	pending, err := target.persistAPIDraft(ctx, pendingRoute, "", "unrelated.draft", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 
 func seedBundleDeployment(t *testing.T, ctx context.Context, s *service, host, upstreamKey, groupKey string) (contract.Upstream, string) {
 	t.Helper()
-	upstream := contract.Upstream{ID: platform.UUID(), Name: "Order Service", Identifier: upstreamKey, Scheme: "https", Host: host, Port: 443}
+	upstream := contract.Upstream{ID: platform.UUID(), Revision: platform.UUID(), Name: "Order Service", Identifier: upstreamKey, Scheme: "https", Host: host, Port: 443}
 	var groupID string
 	if err := s.DB.QueryRow(ctx, "INSERT INTO management.api_groups(key,name) VALUES ($1,'Orders') RETURNING id::text", groupKey).Scan(&groupID); err != nil {
 		t.Fatal(err)

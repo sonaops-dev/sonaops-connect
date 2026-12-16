@@ -71,7 +71,7 @@ paths:
 func TestReleaseDiffDetectsChangesInStructuredFields(t *testing.T) {
 	before := contract.Route{ID: "before", Name: "Same name", Method: http.MethodGet, Path: "/api/before"}
 	after := before
-	after.PublicResponse = contract.ResponseSpec{Status: 202, Schema: &contract.Schema{
+	after.PublicResponse = contract.ResponseSpec{Mode: "single", Format: "json", Status: 202, Schema: &contract.Schema{
 		Type: "object", Properties: map[string]contract.Schema{
 			"items": {Type: "array", Items: &contract.Schema{Type: "object", Properties: map[string]contract.Schema{"name": {Type: "string"}}}},
 		},
