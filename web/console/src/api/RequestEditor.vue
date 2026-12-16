@@ -59,9 +59,11 @@ function change(location: Location, name: string, id: number, event: Event, fina
 
 function toggleBody(checked: boolean) {
   if (checked) {
+    props.spec.format='json'
     props.spec.body = { type: 'object', properties: {} }
     props.spec.body_required = true
   } else {
+    props.spec.format='none'
     delete props.spec.body
     delete props.spec.body_required
   }

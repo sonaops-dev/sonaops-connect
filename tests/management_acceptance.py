@@ -66,6 +66,7 @@ def check_scoped_developer(admin, anonymous, console, management, client_form, a
     reduced_token = token_request(*args, scope="developers:write")["access_token"]
     anonymous.json(management, "/v1/developers", method="POST", payload=provisioning,
                    headers=bearer(reduced_token), status=403)
+    grant_resources(admin,console,client)
     scoped_token = token_request(*args, resource=management + "/v1")["access_token"]
     developer, response_headers = anonymous.send(
         management, "/v1/developers", method="POST", payload=provisioning,
@@ -128,7 +129,7 @@ def check_management(admin, anonymous, console, management, public, portal, api,
         "allow_rest": True,
         "allow_mcp": True,
         "scopes": ["apis:read", "apis:write", "apis:simulate", "apis:test", "groups:read", "upstreams:read",
-                   "bundles:export", "bundles:import", "releases:publish"],
+                   "bundles:export", "bundles:import", "releases:publish", "releases:review"],
         "allowed_cidrs": [],
         "requests_per_minute": 600,
     }
@@ -181,7 +182,7 @@ def check_management(admin, anonymous, console, management, public, portal, api,
 
     draft_path = "/api/v1/management-acceptance/{type}"
     draft_input = {
-        "key": "management-acceptance",
+        "key": "management-acceptance", "generation": 0,
         "route": {**spec, "name": "Management Acceptance Draft", "path": draft_path},
     }
     plan = call_tool(anonymous, management, write_mcp, "plan_api_draft", draft_input)
@@ -222,7 +223,7 @@ def check_management(admin, anonymous, console, management, public, portal, api,
         "outcome": {"success_statuses": [200]},
     }
     live_key = "mcp-live-read"
-    live_draft = call_tool(anonymous, management, write_mcp, "apply_api_draft", {"key": live_key, "route": live_route})
+    live_draft = call_tool(anonymous, management, write_mcp, "apply_api_draft", {"key": live_key, "generation": 0, "route": live_route})
     live_input = {"key": live_key, "input": {"query": {"label": "live read"}}}
     live = call_tool(anonymous, management, write_mcp, "test_api_live", live_input)
     assert live["mode"] == "live" and live["response"]["data"] == {"label": "live read"}, live
@@ -240,7 +241,8 @@ def check_management(admin, anonymous, console, management, public, portal, api,
     })
     plan = call_tool(anonymous, management, write_mcp, "plan_bundle_import", {"bundle": bundle})
     assert plan["status"] == "planned" and plan["changes"][0]["action"] == "unchanged", plan
-    publish = {"id": plan["id"], "revision": plan["revision"], "note": "MCP no-op acceptance"}
+    review = call_tool(anonymous, management, write_mcp, "review_change_set", {"id": plan["id"], "revision": plan["revision"]})
+    publish = {"id": plan["id"], "revision": review["revision"], "note": "MCP no-op acceptance"}
     call_tool(anonymous, management, write_mcp, "apply_bundle_import", error="TOOL_UNAVAILABLE")
     call_tool(anonymous, management, write_mcp, "publish_change_set",
               {**publish, "revision": "incorrect"}, error="CONFLICT")

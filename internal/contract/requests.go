@@ -30,11 +30,13 @@ type Invocation struct {
 }
 
 type BuiltRequest struct {
-	Path    map[string]string
-	Query   url.Values
-	Headers http.Header
-	Body    any
-	HasBody bool
+	IdempotencyKey string
+	RequestDigest  string
+	Path           map[string]string
+	Query          url.Values
+	Headers        http.Header
+	Body           any
+	HasBody        bool
 }
 
 type ValidationError struct {
@@ -89,6 +91,15 @@ func businessHeader(name string) bool {
 }
 
 func checkRequest(spec RequestSpec, segments []string, public bool) error {
+	if spec.Format != "none" && spec.Format != "json" {
+		return errors.New("explicit request format none or json required")
+	}
+	if spec.Format == "none" && (spec.Body != nil || spec.BodyRequired) {
+		return errors.New("none request cannot declare a body")
+	}
+	if spec.Format == "json" && spec.Body == nil {
+		return errors.New("json request requires a declared body schema")
+	}
 	budget := maxSchemaNodes
 	for location, params := range wireParameters(spec) {
 		if len(params) > 64 {
@@ -535,7 +546,8 @@ func (plan requestPlan) read(input RequestValues) (map[string]any, error) {
 	return inputs, nil
 }
 
-func (source sourcePlan) value(inputs map[string]any, invocation Invocation) (any, bool, error) {
+func (source sourcePlan) value(inputs map[string]any, invocation Invocation, budgets ...*EvaluationBudget) (any, bool, error) {
+	evaluation := evaluationBudget(budgets)
 	var value any
 	switch source.kind {
 	case "expression":
@@ -551,7 +563,7 @@ func (source sourcePlan) value(inputs map[string]any, invocation Invocation) (an
 			}
 			value, ok := inputs[ref]
 			return value, ok
-		})
+		}, evaluation)
 		return value, err == nil, err
 	case "fixed":
 		value = source.fixed
@@ -591,7 +603,7 @@ func (source sourcePlan) value(inputs map[string]any, invocation Invocation) (an
 	case "concat":
 		var joined strings.Builder
 		for _, part := range source.parts {
-			item, present, err := part.value(inputs, invocation)
+			item, present, err := part.value(inputs, invocation, evaluation)
 			if err != nil || !present {
 				return nil, false, err
 			}
@@ -630,6 +642,10 @@ func setBody(root map[string]any, path []string, value any) {
 }
 
 func (plan *Plan) Build(input RequestValues, invocation Invocation) (BuiltRequest, error) {
+	return plan.BuildWithBudget(input, invocation, NewEvaluationBudget(RequestEvaluationCostLimit))
+}
+func (plan *Plan) BuildWithBudget(input RequestValues, invocation Invocation, evaluation *EvaluationBudget) (BuiltRequest, error) {
+	evaluation = evaluationBudget([]*EvaluationBudget{evaluation})
 	out := BuiltRequest{Path: map[string]string{}, Query: url.Values{}, Headers: http.Header{}}
 	inputs, err := plan.request.read(input)
 	if err != nil {
@@ -637,7 +653,7 @@ func (plan *Plan) Build(input RequestValues, invocation Invocation) (BuiltReques
 	}
 	var body map[string]any
 	for _, target := range plan.request.bindings {
-		value, exists, err := target.source.value(inputs, invocation)
+		value, exists, err := target.source.value(inputs, invocation, evaluation)
 		if err != nil {
 			return out, err
 		}

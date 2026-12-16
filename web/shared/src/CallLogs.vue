@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { callOutcome } from './callOutcome'
 import { t } from './locale'
 import { Alert, Button, Descriptions, DescriptionsItem, Drawer, Input, Spin, Tag } from '@arco-design/web-vue'
 import { onMounted, ref } from 'vue'
@@ -26,6 +27,14 @@ async function reload() {
   } finally {
     loading.value = false
   }
+}
+function tone(row: CallLog) {
+  const outcome=callOutcome(row)
+  return outcome==='success' ? 'green' : outcome==='failure' ? 'red' : 'gray'
+}
+function outcomeLabel(row:CallLog) {
+  const outcome=callOutcome(row)
+  return t(outcome==='success' ? 'callLogs.completed' : outcome==='failure' ? 'callLogs.failed' : 'callLogs.closed')
 }
 onMounted(reload)
 </script>
@@ -62,7 +71,7 @@ onMounted(reload)
           >
           <template v-if="column === 3">{{ row.method }}</template>
           <template v-if="column === 4"
-            ><Tag :color="row.status < 400 ? 'green' : 'red'">{{ row.status }}</Tag
+            ><Tag :color="tone(row)">HTTP {{ row.status }} · {{ outcomeLabel(row) }}</Tag
             ><small>{{ row.code }}</small></template
           >
           <template v-if="column === 5">{{ row.latency_ms }} ms</template>
@@ -71,14 +80,19 @@ onMounted(reload)
       </DataTable>
     </div>
     <Drawer :visible="!!selected" :title="t('callLogs.requestDetails')" :width="'min(560px, 100vw)'" :footer="false" unmount-on-close @cancel="selected = undefined">
+      <p v-if="selected" class="muted">{{ t('callLogs.completionHelp') }}</p>
       <Descriptions v-if="selected" :column="1" bordered>
         <DescriptionsItem :label="t('audit.time')">{{ timestamp(selected.occurred_at) }}</DescriptionsItem>
         <DescriptionsItem :label="t('audit.requestId')"><code>{{ selected.request_id }}</code></DescriptionsItem>
         <DescriptionsItem :label="t('applications.applicationId')"><code>{{ selected.app_id || '—' }}</code></DescriptionsItem>
         <DescriptionsItem :label="t('callLogs.apiId')"><code>{{ selected.api_id || '—' }}</code></DescriptionsItem>
         <DescriptionsItem :label="t('callLogs.method')">{{ selected.method || '—' }}</DescriptionsItem>
-        <DescriptionsItem :label="t('catalog.httpStatus')"><Tag :color="selected.status < 400 ? 'green' : 'red'">{{ selected.status }}</Tag></DescriptionsItem>
+        <DescriptionsItem :label="t('catalog.httpStatus')"><Tag :color="tone(selected)">{{ selected.status }}</Tag></DescriptionsItem>
+        <DescriptionsItem :label="t('callLogs.terminalOutcome')"><Tag :color="tone(selected)">{{ outcomeLabel(selected) }}</Tag></DescriptionsItem>
         <DescriptionsItem :label="t('callLogs.resultCode')">{{ selected.code || '—' }}</DescriptionsItem>
+        <DescriptionsItem :label="t('callLogs.firstEvent')">{{ selected.event_count ? selected.first_event_ms + ' ms' : '—' }}</DescriptionsItem>
+        <DescriptionsItem :label="t('callLogs.eventCount')">{{ selected.event_count }}</DescriptionsItem>
+        <DescriptionsItem :label="t('callLogs.responseBytes')">{{ selected.response_bytes }}</DescriptionsItem>
         <DescriptionsItem :label="t('callLogs.duration')">{{ selected.latency_ms }} ms</DescriptionsItem>
       </Descriptions>
     </Drawer>

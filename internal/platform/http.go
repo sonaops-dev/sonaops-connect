@@ -210,8 +210,9 @@ func (r *Resources) Close() {
 func Run(address string, makeHandler func(context.Context) http.Handler) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	handler := &handlerDrain{next: makeHandler(ctx)}
 	server := &http.Server{
-		Addr: address, Handler: makeHandler(ctx),
+		Addr: address, Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 35 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 32 << 10,
 	}
@@ -219,10 +220,17 @@ func Run(address string, makeHandler func(context.Context) http.Handler) {
 	go func() { stopped <- server.ListenAndServe() }()
 	select {
 	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		defer cancel()
-		_ = server.Shutdown(shutdown)
+		if err := shutdownAndDrain(server, handler, 12*time.Second, 3*time.Second); err != nil {
+			slog.Error("HTTP handlers did not finish during shutdown", "error", err)
+			os.Exit(1)
+		}
 	case err := <-stopped:
+		if errors.Is(err, http.ErrServerClosed) {
+			if drainErr := shutdownAndDrain(server, handler, 12*time.Second, 3*time.Second); drainErr != nil {
+				slog.Error("HTTP handlers did not finish during shutdown", "error", drainErr)
+				os.Exit(1)
+			}
+		}
 		if !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("server stopped", "error", err)
 			os.Exit(1)

@@ -5,7 +5,8 @@
   "scripts": {
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test:browser": "node web/browser-acceptance.mjs"
+    "test:browser": "node web/browser-acceptance.mjs",
+    "test:web-unit": "node --test web/shared/tests/*.test.mjs"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "6.1.1",

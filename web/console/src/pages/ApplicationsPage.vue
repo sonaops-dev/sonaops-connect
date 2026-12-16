@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GovernanceEditor from '../../../shared/src/GovernanceEditor.vue'
 import LanguageSelect from '../../../shared/src/LanguageSelect.vue'
 import { t } from '../../../shared/src/locale'
 import { ref } from 'vue'
@@ -12,7 +13,7 @@ import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading }>()
 import EnableDialog from '../EnableDialog.vue'
 import { useEnable } from '../useEnable'
-import type { Application } from '../../../shared/src/api'
+import type { Application,GovernanceLimits } from '../../../shared/src/api'
 import { admin } from '../consoleAPI'
 const {
   data: applications,
@@ -21,11 +22,12 @@ const {
   refresh,
 } = usePageData(() => admin.list<Application & { developer_name?: string }>('applications'), [])
 const { busy: saving, error: actionError, run } = useAction()
-const record = ref<{ id: string; name: string; description: string; ip: string; developer: string; enabled: boolean }>()
+const record = ref<{ governance?:GovernanceLimits; id: string; name: string; description: string; ip: string; developer: string; enabled: boolean }>()
 function openApplication(row: Application & { developer_name?: string }) {
   actionError.value = ''
   record.value = {
     id: row.id,
+    governance: row.governance ? JSON.parse(JSON.stringify(row.governance)) : undefined,
     name: row.name,
     description: row.description,
     ip: (row.ip_allowlist ?? []).join('\n'),
@@ -39,6 +41,7 @@ function save() {
   if (!entry.name.trim()) { actionError.value = t('applications.enterAnApplicationName'); return }
   return run(async () => {
     await admin.send('applications/' + entry.id, 'PATCH', {
+      governance:entry.governance,
       name: entry.name.trim(),
       description: entry.description,
       ip_allowlist: entry.ip.split(/[\s,]+/).filter(Boolean),
@@ -129,6 +132,7 @@ const { search, matches } = useSearch()
             <FormItem :label="t('applications.ipAllowlist')" :help="t('applications.leaveBlankToAllowRequestsFromAnySource')">
               <Textarea v-model="record.ip" :auto-size="{ minRows: 3 }" :placeholder="t('applications.oneCidrRangePerLine')" :textarea-attrs="{ 'aria-label': t('applications.ipAllowlist') }" />
             </FormItem>
+            <GovernanceEditor v-model="record.governance" />
             <Alert v-if="actionError" type="error" role="alert">{{ actionError }}</Alert>
             <div class="application-actions"><LanguageSelect v-if="!saving" class="form-language-select" /><Button :disabled="saving" @click="record = undefined">{{ t('common.cancel') }}</Button><Button type="primary" html-type="submit" :loading="saving">{{ t('common.save') }}</Button></div>
           </Form>

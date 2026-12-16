@@ -163,7 +163,7 @@ func compileExpression(spec *Expression, target Schema) (*expressionPlan, error)
 	if !ast.OutputType().IsExactType(t) {
 		return nil, errors.New("expression output type does not match target")
 	}
-	program, err := env.Program(ast, cel.CostLimit(ExpressionCostLimit), cel.InterruptCheckFrequency(16))
+	program, err := env.Program(ast, cel.CostLimit(ExpressionCostLimit), cel.EvalOptions(cel.OptTrackCost), cel.InterruptCheckFrequency(16))
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,19 @@ func expressionValue(s Schema, value any) (any, error) {
 		return value, nil
 	}
 }
-func (p *expressionPlan) evaluate(resolve func(string) (any, bool)) (any, error) {
+func (p *expressionPlan) evaluate(resolve func(string) (any, bool), budgets ...*EvaluationBudget) (out any, outErr error) {
+	budget := evaluationBudget(budgets)
+	if budget.exhausted || budget.remaining == 0 || budget.elapsed >= budget.maxTime {
+		return nil, ErrEvaluationBudget
+	}
+	started := time.Now()
+	cost := uint64(1)
+	defer func() {
+		if err := budget.charge(cost, time.Since(started)); err != nil {
+			out = nil
+			outErr = err
+		}
+	}()
 	activation := map[string]any{}
 	for alias, input := range p.inputs {
 		value, ok := resolve(input.Ref)
@@ -240,7 +252,10 @@ func (p *expressionPlan) evaluate(resolve func(string) (any, bool)) (any, error)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	result, _, err := p.program.ContextEval(ctx, activation)
+	result, details, err := p.program.ContextEval(ctx, activation)
+	if details != nil && details.ActualCost() != nil {
+		cost = max(1, *details.ActualCost())
+	}
 	if err != nil {
 		return nil, errors.New("expression evaluation failed")
 	}

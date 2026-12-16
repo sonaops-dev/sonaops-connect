@@ -68,7 +68,7 @@ func TestPublicRouteBoundaryAndConflict(t *testing.T) {
 	}
 	dynamic := base
 	dynamic.Path = "/api/{version}/fixture"
-	dynamic.PublicRequest = RequestSpec{Path: map[string]Parameter{"version": {Schema: Schema{Type: "string"}, Required: true}}}
+	dynamic.PublicRequest = RequestSpec{Format: "none", Path: map[string]Parameter{"version": {Schema: Schema{Type: "string"}, Required: true}}}
 	if !Overlaps(base, dynamic) {
 		t.Fatal("static and dynamic route templates overlap")
 	}
@@ -81,9 +81,11 @@ func TestBuildDefaultsValidationAndBindings(t *testing.T) {
 	route := snapshotFixture().Routes[0]
 	query := Parameter{Schema: Schema{Type: "integer"}, Default: json.RawMessage("7")}
 	route.PublicRequest.Query = map[string]Parameter{"count": query}
+	route.PublicRequest.Format = "json"
 	route.PublicRequest.Body = &Schema{Type: "object", Properties: map[string]Schema{
 		"meta": {Type: "object", Properties: map[string]Schema{"enabled": {Type: "boolean", Default: json.RawMessage("true")}}},
 	}}
+	route.UpstreamRequest.Format = "json"
 	route.UpstreamRequest.Body = &Schema{Type: "object", Properties: map[string]Schema{
 		"count": {Type: "integer"}, "enabled": {Type: "boolean"}, "flag": {Type: "string"},
 	}}
@@ -134,5 +136,21 @@ func TestSnapshotCanonicalizesNumericPrecision(t *testing.T) {
 	decoded, err := DecodeSnapshot(encoded)
 	if err != nil || string(decoded.Routes[0].PublicRequest.Query["someKey"].Default) != "12.3" {
 		t.Fatalf("decimal did not round trip: %#v %v", decoded.Routes, err)
+	}
+}
+
+func TestExplicitRequestFormatsAreMandatoryAndExclusive(t *testing.T) {
+	route := snapshotFixture().Routes[0]
+	for _, spec := range []RequestSpec{{}, {Format: "xml"}, {Format: "json"}, {Format: "none", BodyRequired: true}, {Format: "none", Body: &Schema{Type: "string"}}} {
+		candidate := route
+		candidate.PublicRequest = spec
+		if _, err := Compile(candidate); err == nil {
+			t.Fatalf("invalid public request accepted %+v", spec)
+		}
+		candidate = route
+		candidate.UpstreamRequest = spec
+		if _, err := Compile(candidate); err == nil {
+			t.Fatalf("invalid upstream request accepted %+v", spec)
+		}
 	}
 }

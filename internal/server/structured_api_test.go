@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -100,5 +101,35 @@ func TestDraftTestRequiresExplicitLiveConfirmation(t *testing.T) {
 	router.ServeHTTP(recorder, r)
 	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "Confirm the live test") {
 		t.Fatalf("live test was not rejected before access: %d %s", recorder.Code, recorder.Body)
+	}
+}
+
+func TestTestModeUsesItsOwnPermission(t *testing.T) {
+	cases := []struct {
+		mode, scope string
+		want        int
+	}{
+		{"live", "apis:test", 400},
+		{"live", "apis:simulate", 403},
+		{"simulate", "apis:simulate", 400},
+		{"simulate", "apis:test", 403},
+	}
+	for _, c := range cases {
+		t.Run(c.mode+"/"+c.scope, func(t *testing.T) {
+			s := &service{}
+			router := chi.NewRouter()
+			router.Post("/apis/{id}/test", s.testAPI)
+			// Deliberately invalid fixture values stop execution after the scope
+			// gate and before database access for an otherwise permitted mode.
+			body := `{"mode":"` + c.mode + `","confirm_live":true,"upstream_status":199}`
+			request := httptest.NewRequest("POST", "/apis/"+platform.UUID()+"/test", strings.NewReader(body))
+			ctx := context.WithValue(request.Context(), identityKey{}, identity{ID: platform.UUID(), Role: "management"})
+			ctx = context.WithValue(ctx, managementIdentityKey{}, contract.ManagementAccess{Scopes: []string{c.scope}})
+			record := httptest.NewRecorder()
+			router.ServeHTTP(record, request.WithContext(ctx))
+			if record.Code != c.want {
+				t.Fatalf("status=%d want=%d body=%s", record.Code, c.want, record.Body)
+			}
+		})
 	}
 }

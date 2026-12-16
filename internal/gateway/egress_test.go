@@ -190,3 +190,31 @@ func TestProbeDefaultsToRootConnectivityCheck(t *testing.T) {
 		t.Fatalf("unexpected probe result: %+v", result)
 	}
 }
+
+func TestInternalServiceDNSOutageDoesNotBlockIndependentUpstream(t *testing.T) {
+	policy, err := newEgressPolicy([]string{"10.240.0.0/16"}, []string{"auth", "postgres", "redis"}, []string{"auth", "postgres", "redis", "identity.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := resolverResponses{"business.example": {netip.MustParseAddr("198.51.100.4")}, "identity.example": {netip.MustParseAddr("198.51.100.8")}}
+	if _, err := policy.resolve(context.Background(), resolver, "business.example", nil); err != nil {
+		t.Fatalf("independent business destination blocked by internal DNS outage: %v", err)
+	}
+	for _, name := range []string{"auth", "postgres", "redis"} {
+		if _, err := policy.upstreamCIDRs(contract.Upstream{Host: name}); !errors.Is(err, errEgressDenied) {
+			t.Fatalf("internal name allowed: %s", name)
+		}
+	}
+	resolver["business.example"] = []netip.Addr{netip.MustParseAddr("10.240.1.5")}
+	if _, err := policy.resolve(context.Background(), resolver, "business.example", nil); !errors.Is(err, errEgressDenied) {
+		t.Fatal("internal address alias escaped protection")
+	}
+	resolver["business.example"] = []netip.Addr{netip.MustParseAddr("198.51.100.8")}
+	if _, err := policy.resolve(context.Background(), resolver, "business.example", nil); !errors.Is(err, errEgressDenied) {
+		t.Fatal("public identity endpoint alias escaped protection")
+	}
+	delete(resolver, "identity.example")
+	if _, err := policy.resolve(context.Background(), resolver, "business.example", nil); !errors.Is(err, errResolve) {
+		t.Fatal("unresolved external identity endpoint was not rejected")
+	}
+}

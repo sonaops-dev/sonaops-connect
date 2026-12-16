@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/netip"
@@ -21,29 +23,36 @@ type testInput struct {
 	Body    json.RawMessage   `json:"body"`
 }
 
+type fixtureEvent struct {
+	Event string          `json:"event"`
+	Data  json.RawMessage `json:"data"`
+}
 type fixtureResponse struct {
+	Events []fixtureEvent  `json:"events,omitempty"`
 	Status int             `json:"status"`
 	Body   json.RawMessage `json:"body"`
 }
 
 type apiTest struct {
-	Mode        string            `json:"mode"`
-	Route       contract.Route    `json:"route"`
-	Upstream    contract.Upstream `json:"upstream"`
-	Input       testInput         `json:"input"`
-	Fixture     *fixtureResponse  `json:"fixture"`
-	ActorID     string            `json:"actor_id"`
-	ConfirmLive bool              `json:"confirm_live"`
-	ClientIP    string            `json:"client_ip"`
+	IdempotencyKey string            `json:"idempotency_key"`
+	Mode           string            `json:"mode"`
+	Route          contract.Route    `json:"route"`
+	Upstream       contract.Upstream `json:"upstream"`
+	Input          testInput         `json:"input"`
+	Fixture        *fixtureResponse  `json:"fixture"`
+	ActorID        string            `json:"actor_id"`
+	ConfirmLive    bool              `json:"confirm_live"`
+	ClientIP       string            `json:"client_ip"`
 }
 
 type apiTestResult struct {
-	Mode       string              `json:"mode"`
-	RequestID  string              `json:"request_id"`
-	Upstream   *testPreview        `json:"upstream_request,omitempty"`
-	Diagnostic *upstreamDiagnostic `json:"upstream_response,omitempty"`
-	Response   *testResult         `json:"response,omitempty"`
-	Validation *testProblem        `json:"validation,omitempty"`
+	PolicyDigest string              `json:"policy_digest"`
+	Mode         string              `json:"mode"`
+	RequestID    string              `json:"request_id"`
+	Upstream     *testPreview        `json:"upstream_request,omitempty"`
+	Diagnostic   *upstreamDiagnostic `json:"upstream_response,omitempty"`
+	Response     *testResult         `json:"response,omitempty"`
+	Validation   *testProblem        `json:"validation,omitempty"`
 }
 
 type testPreview struct {
@@ -106,14 +115,18 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input, inputErr := request.Input.values()
-	result := apiTestResult{Mode: request.Mode, RequestID: platform.RequestID(r)}
+	policy := s.testPolicy()
+	result := apiTestResult{Mode: request.Mode, RequestID: platform.RequestID(r), PolicyDigest: testPolicyDigest(policy)}
 	w.Header().Set("X-Request-ID", result.RequestID)
 	if inputErr != nil {
 		result.setProblem(inputErr)
 		writeTestResult(w, result)
 		return
 	}
-	item := &route{spec: request.Route, id: routeID, upstreamID: upstreamID, plan: plan}
+	item := &route{spec: request.Route, id: routeID, upstreamID: upstreamID, plan: plan, evaluation: contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit)}
+	if plan.IsStream() {
+		item.evaluation = contract.NewStreamEvaluationBudget()
+	}
 	clientIP := request.ClientIP
 	if clientIP == "" {
 		clientIP = testClientIP
@@ -124,7 +137,7 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !live {
-		result.simulate(item, input, invocation, request.Fixture)
+		result.simulate(item, input, invocation, request.Fixture, request.IdempotencyKey)
 		writeTestResult(w, result)
 		return
 	}
@@ -136,22 +149,22 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, http.StatusTooManyRequests, "Gateway test capacity is busy")
 		return
 	}
-	policy := contract.DefaultRuntimePolicy()
-	if current := s.release.Load(); current != nil {
-		policy = current.policy
-	}
 	item.upstream, err = newUpstream(request.Upstream, s.egress, policy)
 	if err != nil {
 		platform.Problem(w, http.StatusUnprocessableEntity, "Gateway rejected the upstream destination")
 		return
 	}
-	if item.spec.TimeoutMS == 0 {
-		item.spec.TimeoutMS = policy.DefaultTimeoutMS
+	effective, err := contract.ResolveGovernance(policy, request.Upstream, request.Route, nil)
+	if err != nil {
+		platform.Problem(w, 422, "Invalid effective policy")
+		return
 	}
+	item.governance = effective.Limits
+	item.spec.TimeoutMS = effective.Limits.TimeoutMS
 	defer item.upstream.http.CloseIdleConnections()
 	token := s.identityFor(r.Context(), item, invocation, request.ActorID)
 	invocation.Credential = credentialResolver(token)
-	mapped, err := plan.Build(input, invocation)
+	mapped, err := plan.BuildWithBudget(input, invocation, item.evaluation)
 	if err != nil {
 		result.setProblem(mappingError(err))
 		writeTestResult(w, result)
@@ -161,6 +174,14 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		result.setProblem(mappingError(err))
 		writeTestResult(w, result)
+		return
+	}
+	idempotencyRequest := &http.Request{Header: make(http.Header)}
+	if request.IdempotencyKey != "" {
+		idempotencyRequest.Header.Set("Idempotency-Key", request.IdempotencyKey)
+	}
+	if err := bindIdempotency(idempotencyRequest, item, input, &mapped); err != nil {
+		platform.Problem(w, 400, "Invalid idempotency key for live test")
 		return
 	}
 	result.Upstream = mappedPreview(item, mapped, credential)
@@ -219,15 +240,31 @@ func (input testInput) values() (contract.RequestValues, *inputError) {
 	return result, nil
 }
 
-func (response *apiTestResult) simulate(item *route, input contract.RequestValues, invocation contract.Invocation, fixture *fixtureResponse) {
+func (response *apiTestResult) simulate(item *route, input contract.RequestValues, invocation contract.Invocation, fixture *fixtureResponse, keys ...string) {
 	invocation.Credential = credentialResolver(func() (string, error) { return testCredential, nil })
-	mapped, err := item.plan.Build(input, invocation)
+	mapped, err := item.plan.BuildWithBudget(input, invocation, item.evaluation)
 	if err != nil {
 		response.setProblem(mappingError(err))
 		return
 	}
+	keyRequest := &http.Request{Header: make(http.Header)}
+	if len(keys) > 0 && keys[0] != "" {
+		keyRequest.Header.Set("Idempotency-Key", keys[0])
+	}
+	if err := bindIdempotency(keyRequest, item, input, &mapped); err != nil {
+		response.setProblem(&inputError{400, "INVALID_IDEMPOTENCY_KEY", err.Error(), ""})
+		return
+	}
 	response.Upstream = mappedPreview(item, mapped, testCredential)
+	if item.plan.IsStream() {
+		response.simulateEvents(item, fixture)
+		return
+	}
 	if fixture == nil {
+		return
+	}
+	if len(fixture.Events) > 0 {
+		response.setProblem(&inputError{400, "INVALID_FIXTURE", "Single-response fixtures cannot contain events", ""})
 		return
 	}
 	if fixture.Status < 200 || fixture.Status > 599 || len(fixture.Body) > maxPayload {
@@ -243,11 +280,14 @@ func (response *apiTestResult) simulate(item *route, input contract.RequestValue
 			return
 		}
 	}
-	public := item.plan.Respond(fixture.Status, body, hasBody)
+	public := item.plan.RespondWithBudget(fixture.Status, body, hasBody, item.evaluation)
 	diagnostic := &upstreamDiagnostic{Status: fixture.Status}
 	diagnostic.observe(body, hasBody)
 	response.Diagnostic = diagnostic
 	public.Data = redactValue(public.Data, testCredential)
+	if public.Code == "OK" && item.plan.ValidatePublicData(public.Data) != nil {
+		public = invalidUpstreamResponse()
+	}
 	response.setResponse(public)
 }
 
@@ -336,22 +376,27 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, "Invalid public input")
 		return
 	}
-	target, err := newUpstream(request.Upstream, s.egress, contract.DefaultRuntimePolicy())
+	policy := s.testPolicy()
+	target, err := newUpstream(request.Upstream, s.egress, policy)
 	if err != nil {
 		platform.Problem(w, 422, "Invalid upstream destination")
 		return
 	}
 	defer target.http.CloseIdleConnections()
-	item := &route{spec: request.Route, upstream: target, plan: plan}
+	item := &route{spec: request.Route, upstream: target, plan: plan, evaluation: contract.NewStreamEvaluationBudget()}
 	item.id, _ = platform.ParseUUID(request.Route.ID)
 	item.upstreamID, _ = platform.ParseUUID(request.Upstream.ID)
-	if item.spec.TimeoutMS == 0 {
-		item.spec.TimeoutMS = target.spec.TimeoutMS
+	effective, err := contract.ResolveGovernance(policy, request.Upstream, request.Route, nil)
+	if err != nil {
+		platform.Problem(w, 422, "Invalid effective policy")
+		return
 	}
+	item.governance = effective.Limits
+	item.spec.TimeoutMS = effective.Limits.TimeoutMS
 	invocation := contract.Invocation{ApplicationID: testApplicationID, DeveloperID: testDeveloperID, APIID: request.Route.ID, RequestID: platform.RequestID(r), ClientIP: testClientIP}
 	identity := s.identityFor(r.Context(), item, invocation, request.ActorID)
 	invocation.Credential = credentialResolver(identity)
-	mapped, err := plan.Build(input, invocation)
+	mapped, err := plan.BuildWithBudget(input, invocation, item.evaluation)
 	if err != nil {
 		platform.Problem(w, 400, "Request mapping failed")
 		return
@@ -361,12 +406,21 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 503, "Upstream identity unavailable")
 		return
 	}
+	idempotencyRequest := &http.Request{Header: make(http.Header)}
+	if request.IdempotencyKey != "" {
+		idempotencyRequest.Header.Set("Idempotency-Key", request.IdempotencyKey)
+	}
+	if err := bindIdempotency(idempotencyRequest, item, input, &mapped); err != nil {
+		platform.Problem(w, 400, "Invalid idempotency key for live test")
+		return
+	}
 	record := callRecord{requestID: invocation.RequestID}
 	w.Header().Set("X-Request-ID", record.requestID)
 	bounded := plan.StreamPolicy()
 	limit := time.Duration(min(bounded.MaxDurationMS, 120000)) * time.Millisecond
 	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
+	w.Header().Set("X-Sonaops-Test-Policy-Digest", testPolicyDigest(policy))
 	w.Header().Add("Trailer", "X-Sonaops-Test-Passed")
 	w.Header().Add("Trailer", "X-Sonaops-Test-Outcome")
 	item.sendStream(w, r.WithContext(ctx), &record, mapped, token, nil)
@@ -378,4 +432,68 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Sonaops-Test-Passed", strconv.FormatBool(passed))
 	w.Header().Set("X-Sonaops-Test-Outcome", outcome)
+}
+
+func (s *Service) testPolicy() contract.RuntimePolicy {
+	policy := contract.DefaultRuntimePolicy()
+	if current := s.release.Load(); current != nil {
+		policy = current.policy
+	}
+	return policy
+}
+func testPolicyDigest(policy contract.RuntimePolicy) string {
+	raw, err := contract.CanonicalConfigJSON(policy)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func (response *apiTestResult) simulateEvents(item *route, fixture *fixtureResponse) {
+	invalid := func() {
+		response.setProblem(&inputError{400, "INVALID_EVENT_FIXTURE", "Event fixture violates stream contract", ""})
+	}
+	if fixture == nil || fixture.Status != 200 || len(fixture.Body) > 0 || len(fixture.Events) == 0 || len(fixture.Events) > 256 {
+		invalid()
+		return
+	}
+	policy := item.plan.StreamPolicy()
+	var bytes int64
+	evaluation := item.evaluation
+	if evaluation == nil {
+		evaluation = contract.NewStreamEvaluationBudget()
+	}
+	projected := make([]map[string]any, 0, len(fixture.Events))
+	completed := false
+	for i, event := range fixture.Events {
+		bytes += int64(len(event.Data))
+		if bytes > policy.MaxBytes || i >= policy.MaxEvents {
+			invalid()
+			return
+		}
+		name, data, done, err := item.plan.ProjectEventWithBudget(event.Event, event.Data, evaluation)
+		if err != nil || completed {
+			invalid()
+			return
+		}
+		data = redactValue(data, testCredential)
+		if item.plan.ValidatePublicEvent(name, data) != nil {
+			invalid()
+			return
+		}
+		encoded, encodeErr := json.Marshal(data)
+		bytes += int64(len(encoded))
+		if encodeErr != nil || bytes > min(policy.MaxBytes, int64(maxPayload/2)) {
+			invalid()
+			return
+		}
+		completed = done
+		projected = append(projected, map[string]any{"event": name, "data": data})
+	}
+	if policy.Kind == "finite" && !completed {
+		invalid()
+		return
+	}
+	response.Response = &testResult{Status: 200, Code: "OK", Message: "Event simulation completed", Data: map[string]any{"events": projected}}
 }

@@ -39,7 +39,7 @@ func hasManagementScopes(ctx context.Context, required ...string) bool {
 func requireManagementScopes(scopes ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !hasManagementScopes(r.Context(), scopes...) {
+			if actor(r.Context()).Role != "admin" && !hasManagementScopes(r.Context(), scopes...) {
 				w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="`+strings.Join(scopes, " ")+`"`)
 				platform.Problem(w, http.StatusForbidden, "Insufficient management permissions")
 				return

@@ -172,9 +172,10 @@ func compilePredicate(predicate *Predicate, optional bool) (*predicatePlan, erro
 	}
 }
 
-func (p *predicatePlan) matches(value any) (bool, error) {
+func (p *predicatePlan) matches(value any, budgets ...*EvaluationBudget) (bool, error) {
+	evaluation := evaluationBudget(budgets)
 	if p.expression != nil {
-		result, err := p.expression.evaluate(func(ref string) (any, bool) { parts, _ := valuePath(ref); return lookupValue(value, parts) })
+		result, err := p.expression.evaluate(func(ref string) (any, bool) { parts, _ := valuePath(ref); return lookupValue(value, parts) }, evaluation)
 		return result == true, err
 	}
 	found, exists := lookupValue(value, p.path)
@@ -246,17 +247,18 @@ func compileProjection(spec Projection, schema Schema, required bool) (projectio
 	return result, nil
 }
 
-func (p projectionPlan) apply(parent any, budget *int) (any, bool, error) {
+func (p projectionPlan) apply(parent any, budget *int, budgets ...*EvaluationBudget) (any, bool, error) {
+	evaluation := evaluationBudget(budgets)
 	*budget--
 	if *budget < 0 {
 		return nil, false, errors.New("response projection exceeds its resource budget")
 	}
 	if p.expression != nil {
-		value, err := p.expression.evaluate(func(ref string) (any, bool) { parts, _ := valuePath(ref); return lookupValue(parent, parts) })
+		value, err := p.expression.evaluate(func(ref string) (any, bool) { parts, _ := valuePath(ref); return lookupValue(parent, parts) }, evaluation)
 		return value, err == nil, err
 	}
 	if p.when != nil {
-		matches, err := p.when.matches(parent)
+		matches, err := p.when.matches(parent, evaluation)
 		if err != nil {
 			return nil, false, err
 		}
@@ -285,7 +287,7 @@ func (p projectionPlan) apply(parent any, budget *int) (any, bool, error) {
 		}
 		out := make(map[string]any, len(p.properties))
 		for key, prop := range p.properties {
-			child, exists, err := prop.apply(value, budget)
+			child, exists, err := prop.apply(value, budget, evaluation)
 			if err != nil {
 				return nil, false, err
 			}
@@ -301,8 +303,11 @@ func (p projectionPlan) apply(parent any, budget *int) (any, bool, error) {
 		}
 		out := make([]any, 0, len(items))
 		for _, item := range items {
-			child, exists, err := p.items.apply(item, budget)
-			if err != nil || !exists {
+			child, exists, err := p.items.apply(item, budget, evaluation)
+			if err != nil {
+				return nil, false, err
+			}
+			if !exists {
 				return nil, false, errors.New("response is missing an array item mapping")
 			}
 			out = append(out, child)
@@ -408,12 +413,16 @@ func (plan *Plan) NeedsResponseBody(status int) bool {
 }
 
 func (plan *Plan) Respond(status int, body any, hasBody bool) Result {
+	return plan.RespondWithBudget(status, body, hasBody, NewEvaluationBudget(RequestEvaluationCostLimit))
+}
+func (plan *Plan) RespondWithBudget(status int, body any, hasBody bool, evaluation *EvaluationBudget) Result {
+	evaluation = evaluationBudget([]*EvaluationBudget{evaluation})
 	p := plan.response
 	failure := Result{502, "UPSTREAM_RESPONSE_INVALID", "Upstream response does not match the API contract", nil}
 	if hasBody {
 		var match *Result
 		for _, rule := range p.conditionalErr[status] {
-			matches, err := rule.predicate.matches(body)
+			matches, err := rule.predicate.matches(body, evaluation)
 			if err != nil {
 				return failure
 			}
@@ -432,7 +441,7 @@ func (plan *Plan) Respond(status int, body any, hasBody bool) Result {
 	matches := true
 	if p.predicate != nil {
 		var err error
-		matches, err = p.predicate.matches(body)
+		matches, err = p.predicate.matches(body, evaluation)
 		if err != nil {
 			return failure
 		}
@@ -450,7 +459,7 @@ func (plan *Plan) Respond(status int, body any, hasBody bool) Result {
 			return failure
 		}
 		budget := maxValueNodes
-		value, found, err := p.projection.apply(body, &budget)
+		value, found, err := p.projection.apply(body, &budget, evaluation)
 		if err != nil || !found || !withinJSONSize(value) || validateValue(p.projection.schema, value) != nil {
 			return failure
 		}

@@ -11,7 +11,15 @@
 | `https://management.example.com/mcp` | MCP Streamable HTTP |
 | `https://management.example.com/oauth/management/token` | 管理应用换取访问令牌 |
 
+管理请求同时校验操作 Scope 和明确的资源权限。管理员可通过 PUT /manage/admin/resource-permissions 分配调用主体的资源集合。列表只返回主体获准读取的对象，创建 API 需要目标分组和上游的资源权限。
+
 在内置控制台打开 **Management applications**，创建仅拥有所需 Scope 的应用，选中 REST 或 MCP，并签发凭证。Client Secret 只展示一次。用综合后台的密钥管理系统保存凭证，由后端调用 Sonaops。测试、生产和自动化任务分别使用独立的管理应用。可同时保留两套有效凭证用于轮换，禁用应用、修改授权策略或吊销凭证会立即影响现有令牌。
+
+## 控制台运营账号
+
+控制台的全权管理员在 **Console operators** 中创建受限运营账号，分配明确的操作 Scope 和资源 ID。初始密码只展示一次，账号首次登录必须改密。空 Scope 集合表示无操作权限。运营账号与管理客户端分别使用 `operator_account` 和 `management_client` 资源权限主体，外部员工身份使用 `external_operator`。管理员负责账号和权限管理，运营账号不能授予自己权限或创建管理客户端。
+
+运营会话每次请求复核当前 Scope 与资源权限。修改 Scope、禁用、改密或撤销会话后，旧会话失效。控制台按权限显示导航和按钮，服务端对列表、单项及批量操作执行相同检查。编辑、模拟、真实联调、审核和发布使用独立 Scope。真实联调默认使用 API 绑定的已发布上游修订，可明确选择上游草稿并查看其摘要，草稿联调证据不能认证正式发布目标。
 
 ## 服务间调用
 
@@ -34,23 +42,23 @@ curl --fail-with-body --silent --show-error \
 
 1. 在 AI 客户端建立指向测试环境 `/mcp` 的连接，授予 `groups:read`、`upstreams:read`、`apis:read`、`apis:write` 和 `apis:simulate`。导出与导入使用各自的 Scope。
 2. 提供 OpenAPI 文档或脱敏样例，告诉 AI 应公开的接口和字段。使用 `analyze_api_document` 提取候选配置，再用 `plan_api_draft` 校验完整的请求、响应、映射和错误规则。
-3. 用 `apply_api_draft` 保存草稿。更新需要提交已读的草稿 revision。用 `simulate_api` 提交夹具并检查公开响应。
+3. 用 `apply_api_draft` 保存草稿。更新需要提交已读的草稿 generation 和 revision。用 `simulate_api` 提交夹具并检查公开响应。
 4. 使用 `test_api_live` 联调公开方法和上游方法均为 GET 的草稿。该工具需要 `apis:test`。控制台和 REST 提供其他方法的真实联调。
 
 ## 导出测试版本并发布到生产
 
-在测试和生产为对应服务设置相同的上游 `identifier`。上游地址、网络限制和签名凭证分别在各环境维护。已有部署使用不同上游标识时，可在导入计划中提交 `upstream_bindings`，把源标识绑定到已发布且启用的本地上游。
+在测试和生产为对应服务设置相同的上游 `identifier`。上游地址、网络限制和签名凭证分别在各环境维护。测试与生产使用不同上游标识时，可在导入计划中提交 `upstream_bindings`，把源标识绑定到已发布且启用的本地上游。
 
 1. 在测试控制台 **API bundles** 选择发布版本和 API，下载 `.sonaops.json`。REST API 和 MCP 使用同一版本化契约，也接受人工或 AI 编写的结构化 JSON。
 2. 在生产上传同一个文件并预览。预览会校验配置结构、映射、上游依赖和路由冲突，并显示新增、更新、公开字段变化和已有授权的影响范围。
-3. 有 `releases:publish` 权限的调用者确认一次即可发布。确认绑定服务端保存的预览和 revision，只原子发布包内 API。目标已有 API 保留原 UUID、授权和启停状态。如果预览已过期，或目标版本和相关配置已变化，重新生成预览。
+3. 有 apis:simulate 权限的调用者先通过 POST /v1/change-sets/{id}/test 断言候选样例，有 releases:review 权限的调用者通过 POST /v1/change-sets/{id}/review 取得审核 revision，再由 releases:publish 权限调用者提交。确认绑定服务端保存的预览和 revision，只原子发布包内 API。普通发布先 POST /v1/publish/plan 选择 api_ids，再通过同一个 /v1/change-sets/{id}/publish 提交。历史回滚先 POST /v1/versions/{id}/plan。目标已有 API 保留原 UUID、授权和启停状态。如果预览已过期，或目标版本和相关配置已变化，重新生成预览。
 4. 确认网关加载目标版本并执行只读冒烟验证。发布历史可用于回滚。
 
 原生配置包包含请求及响应契约、映射、成功条件、错误规则和 API 的限流与超时。分组和上游用稳定标识引用。上游网络地址、密钥、账号、运行时授权与全局平台配置由目标环境持有。普通 OpenAPI 文件仍用于接口文档和生成候选配置。
 
 ## 自动化导入和发布
 
-REST 使用 `POST /v1/bundles/plan` 提交 `{"bundle": {...}}`，可选附带 `upstream_bindings`。使用响应中的 `id` 和 `revision` 调用 `POST /v1/change-sets/{id}/publish`，请求体为 `{"revision": "...", "note": "..."}`。MCP 对应 `plan_bundle_import`、`get_change_set` 和 `publish_change_set`。预览需要 `bundles:import`，确认发布需要 `releases:publish`。
+REST 使用 `POST /v1/bundles/plan` 提交 `{"bundle": {...}}`，可选附带 `upstream_bindings`。对有变化的候选先提交断言样例并验证通过，再调用 `POST /v1/change-sets/{id}/review` 绑定预览摘要与测试证据。最后将审核返回的 `revision` 交给 `POST /v1/change-sets/{id}/publish`，请求体为 `{"revision": "...", "note": "..."}`。MCP 对应 `plan_bundle_import`、`test_change_set_candidate`、`review_change_set` 和 `publish_change_set`。预览、测试、审核、发布分别需要 `bundles:import`、`apis:simulate`、`releases:review`、`releases:publish`，并逐项验证目标资源权限。
 
 可移植文件使用 `api_version`、`kind`、`name`、`groups` 和 `apis`。结构定义见管理 OpenAPI 的导入请求模型。服务端从导入内容和目标状态计算校验摘要。保存的预览可重复提交。同样内容再次导入时，服务端会报告无变化并返回当前发布版本。
 

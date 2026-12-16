@@ -36,7 +36,6 @@ type ManagementChangeSet struct {
 	Digest              string
 	Selections          []byte
 	Preview             []byte
-	EvidenceDigest      string
 	Status              string
 	ExpiresAt           pgtype.Timestamptz
 	CreatedAt           pgtype.Timestamptz
@@ -47,7 +46,15 @@ type ManagementChangeSet struct {
 type ManagementTestEvidence struct {
 	ID                 pgtype.UUID
 	ApiRevisionID      pgtype.UUID
+	CandidateDigest    string
+	ChangeSetID        pgtype.UUID
+	CandidateApiID     pgtype.UUID
+	Asserted           bool
+	CaseKey            string
+	SuccessfulCase     bool
 	UpstreamRevisionID pgtype.UUID
+	UpstreamTarget     string
+	UpstreamDigest     string
 	PolicyDigest       string
 	CompilerDigest     string
 	InputDigest        string

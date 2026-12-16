@@ -8,23 +8,13 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
-type bundleImportPlan struct {
-	ID                 string         `json:"id"`
-	Name               string         `json:"name"`
-	Revision           string         `json:"revision"`
-	Status             string         `json:"status"`
-	BaseVersionID      int64          `json:"base_version_id"`
-	Changes            []bundleChange `json:"changes"`
-	ExpiresAt          time.Time      `json:"expires_at"`
-	PublishedVersionID int64          `json:"published_version_id,omitempty"`
-}
+type bundleImportPlan = apiChangePreview
 
 type bundleChange struct {
 	Key                    string   `json:"key"`
@@ -64,14 +54,14 @@ type bundleTarget struct {
 
 func (target bundleTarget) revision(planID, contentDigest string) (string, error) {
 	type apiFingerprint struct {
-		ID, GroupID, UpstreamID, DraftRevision   string
-		Live, Disabled                           bool
-		AffectedDevelopers, AffectedApplications int64
+		ID, GroupID, UpstreamID, UpstreamRevision, DraftRevision string
+		Live, Disabled                                           bool
+		AffectedDevelopers, AffectedApplications                 int64
 	}
 	apis := make([]apiFingerprint, 0, len(target.APIs))
 	for _, api := range target.APIs {
 		apis = append(apis, apiFingerprint{
-			ID: api.Route.ID, GroupID: api.Route.GroupID, UpstreamID: api.Route.UpstreamID, DraftRevision: api.DraftRevision,
+			ID: api.Route.ID, GroupID: api.Route.GroupID, UpstreamID: api.Route.UpstreamID, UpstreamRevision: api.Route.UpstreamRevision, DraftRevision: api.DraftRevision,
 			Live: api.Live, Disabled: api.Disabled, AffectedDevelopers: api.Change.AffectedDevelopers,
 			AffectedApplications: api.Change.AffectedApplications,
 		})
@@ -114,7 +104,7 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, bundle c
 	for _, group := range target.Groups {
 		groups[group.Key] = group
 	}
-	upstreamIDs, err := publishedBundleUpstreams(ctx, tx, target.Snapshot.Upstreams)
+	upstreamIDs, err := publishedBundleUpstreams(ctx, tx)
 	if err != nil {
 		return target, err
 	}
@@ -133,16 +123,18 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, bundle c
 		if !ok {
 			return target, releaseFault{fmt.Sprintf("API %q requires a published, enabled target upstream %q", item.Key, targetKey)}
 		}
-		api, err := resolveBundleAPI(ctx, tx, planID, item, groups[item.GroupKey], upstream, active)
+		var upstreamRevision string
+		if err := tx.QueryRow(ctx, "SELECT published_revision_id::text FROM management.upstreams WHERE id=$1", upstream).Scan(&upstreamRevision); err != nil {
+			return target, err
+		}
+		if err := ensureSnapshotUpstream(ctx, tx, &target.Snapshot, upstream, upstreamRevision); err != nil {
+			return target, err
+		}
+		api, err := resolveBundleAPI(ctx, tx, planID, item, groups[item.GroupKey], upstream, upstreamRevision, active)
 		if err != nil {
 			return target, err
 		}
-		for i := len(target.Snapshot.Upstreams) - 1; i >= 0; i-- {
-			if target.Snapshot.Upstreams[i].ID == upstream {
-				api.Route.UpstreamRevision = target.Snapshot.Upstreams[i].Revision
-				break
-			}
-		}
+
 		api.Change.SourceUpstream, api.Change.TargetUpstream = item.UpstreamKey, targetKey
 		if api.Change.Action == "update" {
 			if err := countBundleImpact(ctx, tx, api.Route.ID, &api.Change); err != nil {
@@ -183,14 +175,8 @@ func resolveBundleGroups(ctx context.Context, tx pgx.Tx, planID string, groups [
 	return result, nil
 }
 
-func publishedBundleUpstreams(ctx context.Context, tx pgx.Tx, published []contract.Upstream) (map[string]string, error) {
-	ids := make([]string, 0, len(published))
-	keysByID := make(map[string]string, len(published))
-	for _, upstream := range published {
-		ids = append(ids, upstream.ID)
-		keysByID[upstream.ID] = upstream.Identifier
-	}
-	rows, err := tx.Query(ctx, "SELECT id::text,identifier FROM management.upstreams WHERE id::text=ANY($1) AND enabled ORDER BY id FOR SHARE", ids)
+func publishedBundleUpstreams(ctx context.Context, tx pgx.Tx) (map[string]string, error) {
+	rows, err := tx.Query(ctx, "SELECT id::text,identifier FROM management.upstreams WHERE published_revision_id IS NOT NULL AND enabled ORDER BY id FOR SHARE")
 	if err != nil {
 		return nil, err
 	}
@@ -198,17 +184,50 @@ func publishedBundleUpstreams(ctx context.Context, tx pgx.Tx, published []contra
 	if err != nil {
 		return nil, err
 	}
-	output := make(map[string]string, len(existing))
+	out := map[string]string{}
 	for id, key := range existing {
-		if key == keysByID[id] {
-			output[key] = id
-		}
+		out[key] = id
 	}
-	return output, nil
+	return out, nil
 }
 
-func resolveBundleAPI(ctx context.Context, tx pgx.Tx, planID string, item contract.BundleAPI, group bundleGroupTarget, upstreamID string, active map[string]contract.Route) (bundleAPITarget, error) {
+// Include the exact immutable dependency even when a historical business
+// snapshot no longer contains the latest published upstream revision.
+func ensureSnapshotUpstream(ctx context.Context, tx pgx.Tx, snapshot *contract.Snapshot, id, revision string) error {
+	for _, u := range snapshot.Upstreams {
+		if u.ID == id && u.Revision == revision {
+			return nil
+		}
+	}
+	var upstream contract.Upstream
+	var expected string
+	if err := tx.QueryRow(ctx, "SELECT definition,digest FROM management.upstream_revisions WHERE upstream_id=$1 AND id=$2", id, revision).Scan(&upstream, &expected); err != nil {
+		return err
+	}
+	if upstream.ID != id || upstream.Revision != "" {
+		return releaseFault{"Upstream revision identity is invalid"}
+	}
+	digest, err := configDigest(upstream)
+	if err != nil {
+		return err
+	}
+	if digest != expected {
+		return releaseFault{"Upstream revision digest is invalid"}
+	}
+	if err = upstream.Validate(); err != nil {
+		return err
+	}
+	upstream.Revision = revision
+	snapshot.Upstreams = append(snapshot.Upstreams, upstream)
+	slices.SortFunc(snapshot.Upstreams, func(a, b contract.Upstream) int {
+		return strings.Compare(contract.UpstreamKey(a.ID, a.Revision), contract.UpstreamKey(b.ID, b.Revision))
+	})
+	return nil
+}
+
+func resolveBundleAPI(ctx context.Context, tx pgx.Tx, planID string, item contract.BundleAPI, group bundleGroupTarget, upstreamID, upstreamRevision string, active map[string]contract.Route) (bundleAPITarget, error) {
 	route := item.Definition.Route(group.ID, upstreamID)
+	route.UpstreamRevision = upstreamRevision
 	route.Group = group.Name
 	target := bundleAPITarget{Key: item.Key, Route: route, Live: true,
 		Change: bundleChange{Key: item.Key, Action: "create", Method: route.Method, Path: route.Path}}
@@ -325,6 +344,5 @@ func mergeBundleRoutes(current []contract.Route, targets []bundleAPITarget) []co
 			routes = append(routes, target.Route)
 		}
 	}
-	slices.SortFunc(routes, func(a, b contract.Route) int { return strings.Compare(a.Method+" "+a.Path, b.Method+" "+b.Path) })
-	return routes
+	return contract.NormalizeSnapshot(contract.Snapshot{Routes: routes}).Routes
 }

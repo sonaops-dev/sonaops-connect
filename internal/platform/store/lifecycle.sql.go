@@ -146,19 +146,18 @@ func (q *Queries) InsertAPIRevision(ctx context.Context, arg InsertAPIRevisionPa
 }
 
 const insertChangeSet = `-- name: InsertChangeSet :one
-INSERT INTO management.change_sets(actor_id, base_version_id, digest, selections, preview, evidence_digest, expires_at)
+INSERT INTO management.change_sets(actor_id, base_version_id, digest, selections, preview, expires_at)
 VALUES ($1::uuid, $2::bigint, $3, $4::jsonb,
-  $5::jsonb, $6, $7::timestamptz) RETURNING id, actor_id, base_version_id, digest, selections, preview, evidence_digest, status, expires_at, created_at, published_version_id, published_generation
+  $5::jsonb, $6::timestamptz) RETURNING id, actor_id, base_version_id, digest, selections, preview, status, expires_at, created_at, published_version_id, published_generation
 `
 
 type InsertChangeSetParams struct {
-	ActorID        pgtype.UUID
-	BaseVersionID  pgtype.Int8
-	Digest         string
-	Selections     []byte
-	Preview        []byte
-	EvidenceDigest string
-	ExpiresAt      pgtype.Timestamptz
+	ActorID       pgtype.UUID
+	BaseVersionID pgtype.Int8
+	Digest        string
+	Selections    []byte
+	Preview       []byte
+	ExpiresAt     pgtype.Timestamptz
 }
 
 func (q *Queries) InsertChangeSet(ctx context.Context, arg InsertChangeSetParams) (ManagementChangeSet, error) {
@@ -168,7 +167,6 @@ func (q *Queries) InsertChangeSet(ctx context.Context, arg InsertChangeSetParams
 		arg.Digest,
 		arg.Selections,
 		arg.Preview,
-		arg.EvidenceDigest,
 		arg.ExpiresAt,
 	)
 	var i ManagementChangeSet
@@ -179,7 +177,6 @@ func (q *Queries) InsertChangeSet(ctx context.Context, arg InsertChangeSetParams
 		&i.Digest,
 		&i.Selections,
 		&i.Preview,
-		&i.EvidenceDigest,
 		&i.Status,
 		&i.ExpiresAt,
 		&i.CreatedAt,
@@ -212,15 +209,16 @@ func (q *Queries) InsertReleaseTarget(ctx context.Context, arg InsertReleaseTarg
 }
 
 const insertTestEvidence = `-- name: InsertTestEvidence :one
-INSERT INTO management.test_evidence(api_revision_id, upstream_revision_id, policy_digest, compiler_digest,
+INSERT INTO management.test_evidence(api_revision_id, candidate_digest, upstream_revision_id, policy_digest, compiler_digest,
   input_digest, result_digest, mode, passed, actor_id)
-VALUES ($1::uuid, $2::uuid, $3,
-  $4, $5, $6, $7, $8, $9::uuid)
-RETURNING id, api_revision_id, upstream_revision_id, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at
+VALUES ($1::uuid, $2, $3::uuid, $4,
+  $5, $6, $7, $8, $9, $10::uuid)
+RETURNING id, api_revision_id, candidate_digest, change_set_id, candidate_api_id, asserted, case_key, successful_case, upstream_revision_id, upstream_target, upstream_digest, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at
 `
 
 type InsertTestEvidenceParams struct {
 	ApiRevisionID      pgtype.UUID
+	CandidateDigest    string
 	UpstreamRevisionID pgtype.UUID
 	PolicyDigest       string
 	CompilerDigest     string
@@ -234,6 +232,7 @@ type InsertTestEvidenceParams struct {
 func (q *Queries) InsertTestEvidence(ctx context.Context, arg InsertTestEvidenceParams) (ManagementTestEvidence, error) {
 	row := q.db.QueryRow(ctx, insertTestEvidence,
 		arg.ApiRevisionID,
+		arg.CandidateDigest,
 		arg.UpstreamRevisionID,
 		arg.PolicyDigest,
 		arg.CompilerDigest,
@@ -247,7 +246,15 @@ func (q *Queries) InsertTestEvidence(ctx context.Context, arg InsertTestEvidence
 	err := row.Scan(
 		&i.ID,
 		&i.ApiRevisionID,
+		&i.CandidateDigest,
+		&i.ChangeSetID,
+		&i.CandidateApiID,
+		&i.Asserted,
+		&i.CaseKey,
+		&i.SuccessfulCase,
 		&i.UpstreamRevisionID,
+		&i.UpstreamTarget,
+		&i.UpstreamDigest,
 		&i.PolicyDigest,
 		&i.CompilerDigest,
 		&i.InputDigest,
@@ -377,7 +384,7 @@ func (q *Queries) ListReleaseTargets(ctx context.Context, versionID int64) ([]Li
 }
 
 const listRevisionEvidence = `-- name: ListRevisionEvidence :many
-SELECT id, api_revision_id, upstream_revision_id, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at FROM management.test_evidence
+SELECT id, api_revision_id, candidate_digest, change_set_id, candidate_api_id, asserted, case_key, successful_case, upstream_revision_id, upstream_target, upstream_digest, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at FROM management.test_evidence
 WHERE api_revision_id = $1::uuid AND upstream_revision_id = $2::uuid
 ORDER BY created_at DESC, id
 `
@@ -399,7 +406,15 @@ func (q *Queries) ListRevisionEvidence(ctx context.Context, arg ListRevisionEvid
 		if err := rows.Scan(
 			&i.ID,
 			&i.ApiRevisionID,
+			&i.CandidateDigest,
+			&i.ChangeSetID,
+			&i.CandidateApiID,
+			&i.Asserted,
+			&i.CaseKey,
+			&i.SuccessfulCase,
 			&i.UpstreamRevisionID,
+			&i.UpstreamTarget,
+			&i.UpstreamDigest,
 			&i.PolicyDigest,
 			&i.CompilerDigest,
 			&i.InputDigest,
@@ -420,7 +435,7 @@ func (q *Queries) ListRevisionEvidence(ctx context.Context, arg ListRevisionEvid
 }
 
 const lockChangeSet = `-- name: LockChangeSet :one
-SELECT id, actor_id, base_version_id, digest, selections, preview, evidence_digest, status, expires_at, created_at, published_version_id, published_generation FROM management.change_sets WHERE id = $1::uuid FOR UPDATE
+SELECT id, actor_id, base_version_id, digest, selections, preview, status, expires_at, created_at, published_version_id, published_generation FROM management.change_sets WHERE id = $1::uuid FOR UPDATE
 `
 
 func (q *Queries) LockChangeSet(ctx context.Context, id pgtype.UUID) (ManagementChangeSet, error) {
@@ -433,7 +448,6 @@ func (q *Queries) LockChangeSet(ctx context.Context, id pgtype.UUID) (Management
 		&i.Digest,
 		&i.Selections,
 		&i.Preview,
-		&i.EvidenceDigest,
 		&i.Status,
 		&i.ExpiresAt,
 		&i.CreatedAt,
@@ -447,7 +461,7 @@ const publishChangeSet = `-- name: PublishChangeSet :one
 UPDATE management.change_sets SET status = 'published', published_version_id = $1::bigint,
   published_generation = $2::bigint
 WHERE id = $3::uuid AND status = 'planned' AND digest = $4 AND expires_at > now()
-RETURNING id, actor_id, base_version_id, digest, selections, preview, evidence_digest, status, expires_at, created_at, published_version_id, published_generation
+RETURNING id, actor_id, base_version_id, digest, selections, preview, status, expires_at, created_at, published_version_id, published_generation
 `
 
 type PublishChangeSetParams struct {
@@ -472,7 +486,6 @@ func (q *Queries) PublishChangeSet(ctx context.Context, arg PublishChangeSetPara
 		&i.Digest,
 		&i.Selections,
 		&i.Preview,
-		&i.EvidenceDigest,
 		&i.Status,
 		&i.ExpiresAt,
 		&i.CreatedAt,

@@ -41,10 +41,10 @@ func ReadOperatingPolicy(ctx context.Context, q *store.Queries) (int64, contract
 	if err != nil {
 		return 0, contract.RuntimePolicy{}, err
 	}
-	if row.Generation == 0 && row.SchemaVersion == "" && len(row.Policy) == 0 && row.PolicyHash == "" {
+	if row.Generation == 0 && row.SchemaVersion == "" && len(row.Policy) == 0 && row.PolicyHash == "" && row.CompilerDigest == "" {
 		return 0, contract.DefaultRuntimePolicy(), nil
 	}
-	if row.Generation < 1 || row.SchemaVersion != strconv.Itoa(contract.SnapshotSchemaVersion) {
+	if row.Generation < 1 || row.SchemaVersion != strconv.Itoa(contract.SnapshotSchemaVersion) || row.CompilerDigest != contract.CompilerDigest() {
 		return 0, contract.RuntimePolicy{}, errors.New("unsupported runtime policy release")
 	}
 	policy, err := contract.DecodeRuntimePolicy(row.Policy, row.PolicyHash)

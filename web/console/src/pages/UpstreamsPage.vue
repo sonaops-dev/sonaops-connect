@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {useConsoleAccess} from '../access'
 import LanguageSelect from '../../../shared/src/LanguageSelect.vue'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
@@ -19,13 +20,14 @@ import { useEnable } from '../useEnable'
 import { admin } from '../consoleAPI'
 import type { GatewayStatus, Upstream, UpstreamConfig, UpstreamCredential, UpstreamInput, UpstreamRegistration } from '../consoleAPI'
 
+const access=useConsoleAccess()
 const props = defineProps<{ heading: PageHeading }>()
 const { data: upstreams, busy, error, refresh } = usePageData(() => admin.list<Upstream>('upstreams'), [])
-const runtime = usePageData(() => admin.get<GatewayStatus>('gateway-status'), null)
+const runtime = usePageData(() => access.can('gateway:read') ? admin.get<GatewayStatus>('gateway-status') : Promise.resolve(null), null)
 let statusTimer: ReturnType<typeof setInterval>
 onMounted(() => {
   statusTimer = setInterval(() => {
-    if (!runtime.busy.value && document.visibilityState === 'visible') void runtime.refresh()
+    if (access.can('gateway:read') && !runtime.busy.value && document.visibilityState === 'visible') void runtime.refresh()
   }, 5000)
 })
 onUnmounted(() => clearInterval(statusTimer))
@@ -67,6 +69,7 @@ function openForm(row?: Upstream) {
     id: row?.id ?? '',
     draft: {
       identifier: row?.identifier,
+      governance: row?.governance ? JSON.parse(JSON.stringify(row.governance)) : undefined,
       name: row?.name ?? '',
       address: row ? endpoint(row) : '',
       description: row?.description ?? '',
@@ -149,7 +152,7 @@ function releaseSaved() {
   >
     <template #actions>
       <Button v-if="selected" @click="selectedID = ''">{{ t('upstreams.allUpstreams') }}</Button>
-      <Button v-else type="primary" @click="openForm()">{{ t('overview.registerUpstream') }}</Button>
+      <Button v-else-if="access.isAdmin()" type="primary" @click="openForm()">{{ t('overview.registerUpstream') }}</Button>
     </template>
     <section class="panel padded">
       <div class="action-row">
@@ -188,9 +191,9 @@ function releaseSaved() {
             <p v-if="selected.description">{{ selected.description }}</p>
           </div>
           <div class="action-row">
-            <Button @click="openForm(selected)">{{ t('upstreams.editDraft') }}</Button>
-            <Button @click="test(selected)">{{ t('upstreams.testConnection') }}</Button>
-            <Button type="primary" @click="dialog = 'publish'">{{ t('upstreams.previewRelease') }}</Button>
+            <Button v-if="access.can('upstreams:write','upstream',selected.id)" @click="openForm(selected)">{{ t('upstreams.editDraft') }}</Button>
+            <Button v-if="access.can('upstreams:test','upstream',selected.id)" @click="test(selected)">{{ t('upstreams.testConnection') }}</Button>
+            <Button v-if="access.can('upstreams:publish','upstream',selected.id)" type="primary" @click="dialog = 'publish'">{{ t('upstreams.previewRelease') }}</Button>
           </div>
         </div>
         <div class="upstream-detail">
@@ -208,9 +211,9 @@ function releaseSaved() {
           </div>
         </div>
         <div class="upstream-detail-actions action-row">
-          <Button @click="dialog = 'credentials'">{{ t('upstreamCredentials.signingCredentials') }}</Button>
-          <Button :disabled="!selected.published" @click="dialog = 'rollback'">{{ t('upstreamRelease.rollBackUpstream') }}</Button>
-          <Button :status="selected.enabled ? 'danger' : 'normal'" @click="toggle(selected.id, selected.name, selected.enabled)">
+          <Button v-if="access.can('credentials:rotate','upstream',selected.id)" @click="dialog = 'credentials'">{{ t('upstreamCredentials.signingCredentials') }}</Button>
+          <Button v-if="access.can('upstreams:rollback','upstream',selected.id)" :disabled="!selected.published" @click="dialog = 'rollback'">{{ t('upstreamRelease.rollBackUpstream') }}</Button>
+          <Button v-if="access.can('upstreams:write','upstream',selected.id)" :status="selected.enabled ? 'danger' : 'normal'" @click="toggle(selected.id, selected.name, selected.enabled)">
             {{ selected.enabled ? t('upstreams.disableUpstream') : t('upstreams.enableUpstream') }}
           </Button>
           <a href="#audit">{{ t('console.auditLog') }}</a>

@@ -12,7 +12,8 @@ import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading }>()
 import CredentialsDialog from '../CredentialsDialog.vue'
-import type { PublicAPI, Application } from '../../../shared/src/api'
+import GovernanceEditor from '../../../shared/src/GovernanceEditor.vue'
+import type { PublicAPI, Application, GovernanceLimits } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
 const {
   data,
@@ -25,7 +26,7 @@ const {
 }, { applications: [], apis: [] })
 const apiNames = computed(() => new Map(data.value.apis.map((api) => [api.id, api.name])))
 const { busy: saving, error: actionError, run } = useAction()
-const draft = ref<{ id?: string; name: string; description: string; ip: string; api_ids: string[] }>()
+const draft = ref<{ governance?:GovernanceLimits; id?: string; name: string; description: string; ip: string; api_ids: string[] }>()
 const credentialApp = ref<Application>()
 const activeTab = ref('details')
 const initialDraft = ref('')
@@ -44,6 +45,7 @@ function openApplication(application?: Application) {
   activeTab.value = 'details'
   draft.value = {
     id: application?.id,
+    governance: application?.governance ? JSON.parse(JSON.stringify(application.governance)) : undefined,
     name: application?.name ?? '',
     description: application?.description ?? '',
     ip: (application?.ip_allowlist ?? []).join('\n'),
@@ -64,6 +66,7 @@ function save() {
   }
   return run(async () => {
     const data = {
+      governance:values.governance,
       name: values.name.trim(),
       description: values.description,
       ip_allowlist: values.ip.split(/[\s,]+/).filter(Boolean),
@@ -159,6 +162,7 @@ function save() {
               <FormItem :label="t('applications.ipAllowlist')" :help="t('applications.leaveBlankToAllowRequestsFromAnySource')">
                 <Textarea v-model="draft.ip" :auto-size="{ minRows: 4 }" :placeholder="t('applications.oneCidrRangePerLine')" :textarea-attrs="{ 'aria-label': t('applications.ipAllowlist') }" />
               </FormItem>
+              <GovernanceEditor v-model="draft.governance" />
             </TabPane>
             <TabPane v-if="draft.id" key="credentials" :title="t('managementClients.credentials')">
               <p class="application-help">{{ t('applications.createAndRevokeApplicationCredentialsRevokingACredential') }}</p>

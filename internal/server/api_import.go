@@ -54,7 +54,7 @@ func analyzeAPIDocument(in importInput) ([]importCandidate, error) {
 		return nil, errors.New("Import file must be 512 KiB or smaller")
 	}
 	switch in.Format {
-	case "", "openapi":
+	case "openapi":
 		return convertOpenAPI(in)
 	case "json":
 		candidate, err := inferCandidate(in)
@@ -82,6 +82,13 @@ func convertOpenAPI(in importInput) ([]importCandidate, error) {
 			if op == nil {
 				continue
 			}
+			if op.Responses != nil {
+				for _, response := range op.Responses.Map() {
+					if response != nil && response.Value != nil && response.Value.Content["text/event-stream"] != nil {
+						return nil, errors.New("SSE import requires explicit event mappings and lifecycle rules. Create an event-stream API from the declared event schemas")
+					}
+				}
+			}
 			candidate := operationCandidate(in, item, op, path, method)
 			annotateCandidate(&candidate)
 			candidates = append(candidates, candidate)
@@ -101,7 +108,7 @@ func baseCandidate(in importInput, name, publicPath, upstreamPath, method string
 		Route: contract.Route{
 			Name: name, GroupID: in.GroupID, UpstreamID: in.UpstreamID,
 			Path: publicPath, Method: method, UpstreamPath: upstreamPath, UpstreamMethod: method,
-			Bindings: []contract.Binding{}, PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: http.StatusOK},
+			PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"}, Bindings: []contract.Binding{}, PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: http.StatusOK},
 			Outcome: contract.Outcome{SuccessStatuses: []int{http.StatusOK}},
 		},
 		Warnings: []string{"Review the proposed public fields and explicitly save the draft. Upstream addresses and credentials are configured separately."},
@@ -225,6 +232,8 @@ func (c *importCandidate) copyBinding(ref string) {
 }
 
 func (c *importCandidate) setBody(schema contract.Schema, required bool) {
+	c.Route.PublicRequest.Format = "json"
+	c.Route.UpstreamRequest.Format = "json"
 	c.Route.PublicRequest.Body = &schema
 	c.Route.UpstreamRequest.Body = &schema
 	c.Route.PublicRequest.BodyRequired = required

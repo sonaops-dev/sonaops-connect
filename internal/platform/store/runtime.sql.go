@@ -30,7 +30,7 @@ func (q *Queries) ActiveVersion(ctx context.Context) (ActiveVersionRow, error) {
 }
 
 const checkAccess = `-- name: CheckAccess :one
-SELECT ip_allowlist::text[] FROM gateway.check_access(
+SELECT ip_allowlist::text[], governance::jsonb FROM gateway.check_access(
   $1::uuid,
   $2::uuid,
   $3::uuid,
@@ -47,7 +47,12 @@ type CheckAccessParams struct {
 	TokenID       pgtype.UUID
 }
 
-func (q *Queries) CheckAccess(ctx context.Context, arg CheckAccessParams) ([]string, error) {
+type CheckAccessRow struct {
+	IpAllowlist []string
+	Governance  []byte
+}
+
+func (q *Queries) CheckAccess(ctx context.Context, arg CheckAccessParams) (CheckAccessRow, error) {
 	row := q.db.QueryRow(ctx, checkAccess,
 		arg.ApplicationID,
 		arg.ApiID,
@@ -55,20 +60,21 @@ func (q *Queries) CheckAccess(ctx context.Context, arg CheckAccessParams) ([]str
 		arg.CredentialID,
 		arg.TokenID,
 	)
-	var ip_allowlist []string
-	err := row.Scan(&ip_allowlist)
-	return ip_allowlist, err
+	var i CheckAccessRow
+	err := row.Scan(&i.IpAllowlist, &i.Governance)
+	return i, err
 }
 
 const getActiveOperatingPolicy = `-- name: GetActiveOperatingPolicy :one
-SELECT generation, schema_version::text, policy::jsonb, policy_hash::text FROM auth.active_operating_policy
+SELECT generation, schema_version::text, policy::jsonb, policy_hash::text, compiler_digest::text FROM auth.active_operating_policy
 `
 
 type GetActiveOperatingPolicyRow struct {
-	Generation    int64
-	SchemaVersion string
-	Policy        []byte
-	PolicyHash    string
+	Generation     int64
+	SchemaVersion  string
+	Policy         []byte
+	PolicyHash     string
+	CompilerDigest string
 }
 
 func (q *Queries) GetActiveOperatingPolicy(ctx context.Context) (GetActiveOperatingPolicyRow, error) {
@@ -79,12 +85,13 @@ func (q *Queries) GetActiveOperatingPolicy(ctx context.Context) (GetActiveOperat
 		&i.SchemaVersion,
 		&i.Policy,
 		&i.PolicyHash,
+		&i.CompilerDigest,
 	)
 	return i, err
 }
 
 const getBrowserSession = `-- name: GetBrowserSession :one
-SELECT account_id, email, role, developer_id
+SELECT account_id, email, role, developer_id, scopes
 FROM auth.browser_sessions
 WHERE digest = $1 AND client_id = $2 AND expires_at > now()
 `
@@ -99,6 +106,7 @@ type GetBrowserSessionRow struct {
 	Email       string
 	Role        string
 	DeveloperID pgtype.UUID
+	Scopes      []string
 }
 
 func (q *Queries) GetBrowserSession(ctx context.Context, arg GetBrowserSessionParams) (GetBrowserSessionRow, error) {
@@ -109,6 +117,7 @@ func (q *Queries) GetBrowserSession(ctx context.Context, arg GetBrowserSessionPa
 		&i.Email,
 		&i.Role,
 		&i.DeveloperID,
+		&i.Scopes,
 	)
 	return i, err
 }

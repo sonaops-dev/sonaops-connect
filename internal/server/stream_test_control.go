@@ -3,9 +3,12 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,7 +29,7 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 403, "Live stream tests require confirmation and apis:test permission")
 		return
 	}
-	if form.UpstreamStatus != 0 || len(form.UpstreamBody) > 0 {
+	if form.UpstreamStatus != 0 || len(form.UpstreamBody) > 0 || len(form.UpstreamEvents) > 0 {
 		platform.Problem(w, 400, "Remove simulated response before live testing")
 		return
 	}
@@ -39,7 +42,7 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, err.Error())
 		return
 	}
-	upstream, err := s.testUpstreamRevision(r.Context(), draft.Route)
+	upstream, testTarget, err := s.resolveTestUpstream(r.Context(), draft.Route, form.UpstreamTarget)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -48,7 +51,7 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, "Select an SSE API")
 		return
 	}
-	input := gatewayDraftTest{Mode: "live", Route: draft.Route, Upstream: upstream, ActorID: actor(r.Context()).ID, ClientIP: platform.RemoteIP(r), ConfirmLive: true,
+	input := gatewayDraftTest{IdempotencyKey: form.IdempotencyKey, Mode: "live", Route: draft.Route, Upstream: upstream, ActorID: actor(r.Context()).ID, ClientIP: platform.RemoteIP(r), ConfirmLive: true,
 		Input: draftTestInput{Path: form.Path, Query: form.Query, Headers: form.Headers, Body: form.Body}}
 	if err = s.writeManagementAudit(r.Context(), "api.test.stream.live", id); err != nil {
 		s.fail(w, r, err)
@@ -61,6 +64,7 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(min(draft.StreamPolicy.MaxDurationMS, 120000))*time.Millisecond)
 	defer cancel()
+	go s.watchOperatorTest(ctx, r, id, upstream.ID, testTarget.Kind, cancel)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.origin+"/internal/apis/test/stream", bytes.NewReader(body))
 	if err != nil {
 		s.fail(w, r, err)
@@ -89,6 +93,10 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.Header().Set("X-Request-ID", response.Header.Get("X-Request-ID"))
+	w.Header().Set("X-Sonaops-Test-Upstream-Target", testTarget.Kind)
+	w.Header().Set("X-Sonaops-Test-Upstream-Digest", testTarget.Digest)
+	w.Header().Set("X-Sonaops-Test-Upstream-Revision", testTarget.Revision)
+	w.Header().Set("X-Sonaops-Test-Upstream-Draft-Generation", strconv.FormatInt(testTarget.DraftGeneration, 10))
 	_ = control.SetWriteDeadline(time.Now().Add(15 * time.Second))
 	w.WriteHeader(200)
 	if control.Flush() != nil {
@@ -96,10 +104,12 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	}
 	buffer := make([]byte, 8192)
 	var total int64
+	hasher := sha256.New()
 	for {
 		n, readErr := response.Body.Read(buffer)
 		if n > 0 {
 			total += int64(n)
+			_, _ = hasher.Write(buffer[:n])
 			if total > 8<<20 {
 				return
 			}
@@ -117,6 +127,16 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 			if readErr != io.EOF {
 				return
 			}
+			passed := response.Trailer.Get("X-Sonaops-Test-Passed") == "true"
+			code := "TEST_FAILED"
+			status := 502
+			if passed {
+				code = "OK"
+				status = 200
+			}
+			outcome, _ := json.Marshal(map[string]any{"status": status, "code": code, "stream_digest": "sha256:" + hex.EncodeToString(hasher.Sum(nil)), "outcome": response.Trailer.Get("X-Sonaops-Test-Outcome")})
+			result := draftTestResult{Target: testTarget, Mode: "live", RequestID: response.Header.Get("X-Request-ID"), Response: rawJSON(outcome), PolicyDigest: response.Header.Get("X-Sonaops-Test-Policy-Digest")}
+			_, _ = s.recordTestEvidence(ctx, draft.Route, form, result)
 			return
 		}
 	}
@@ -136,3 +156,5 @@ func (s *service) mcpDraftByID(ctx context.Context, id string) (api, error) {
 	}
 	return drafts[0], nil
 }
+
+func rawJSON(data []byte) *json.RawMessage { value := json.RawMessage(data); return &value }

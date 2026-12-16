@@ -37,7 +37,7 @@ var managementScopes = []string{
 	"groups:read", "groups:write",
 	"logs:read",
 	"overview:read",
-	"releases:publish", "releases:read", "releases:rollback",
+	"releases:publish", "releases:read", "releases:review", "releases:rollback",
 	"settings:read", "settings:write",
 	"upstreams:publish", "upstreams:read", "upstreams:rollback", "upstreams:test", "upstreams:write",
 }
@@ -62,17 +62,20 @@ func ValidManagementScopes(scopes []string) bool {
 
 // ManagementAccess carries the authenticated actor across the private Server-to-Auth channel.
 type ManagementAccess struct {
-	CredentialID    string   `json:"credential_id,omitempty"`
-	PolicyVersion   int64    `json:"policy_version,omitempty"`
-	RequestID       string   `json:"request_id,omitempty"`
-	OperatorIssuer  string   `json:"operator_issuer,omitempty"`
-	OperatorSubject string   `json:"operator_subject,omitempty"`
-	OAuthClientID   string   `json:"oauth_client_id,omitempty"`
-	Scopes          []string `json:"scopes,omitempty"`
+	OperatorAccountID string   `json:"operator_account_id,omitempty"`
+	CredentialID      string   `json:"credential_id,omitempty"`
+	PolicyVersion     int64    `json:"policy_version,omitempty"`
+	RequestID         string   `json:"request_id,omitempty"`
+	OperatorIssuer    string   `json:"operator_issuer,omitempty"`
+	OperatorSubject   string   `json:"operator_subject,omitempty"`
+	OAuthClientID     string   `json:"oauth_client_id,omitempty"`
+	Scopes            []string `json:"scopes,omitempty"`
 }
 
 func (a ManagementAccess) ActorType() string {
 	switch {
+	case a.OperatorAccountID != "":
+		return "operator_account"
 	case a.OperatorIssuer != "":
 		return "external_operator"
 	case a.CredentialID != "":

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
@@ -21,14 +22,24 @@ type apiSelection struct {
 	Route      contract.Route `json:"route"`
 }
 type apiChangePreview struct {
+	Candidates          []changeCandidate                       `json:"candidates"`
+	EffectiveGovernance map[string]contract.EffectiveGovernance `json:"effective_governance"`
+	Kind                string                                  `json:"kind"`
+	Name                string                                  `json:"name,omitempty"`
+	Status              string                                  `json:"status"`
+	BaseVersionID       int64                                   `json:"base_version_id"`
+	Changes             []bundleChange                          `json:"changes,omitempty"`
+	PublishedVersionID  int64                                   `json:"published_version_id,omitempty"`
 	releaseComparison
 	ID        string    `json:"id"`
 	Revision  string    `json:"revision"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 type apiChangeDocument struct {
-	Snapshot contract.Snapshot `json:"snapshot"`
-	Preview  apiChangePreview  `json:"preview"`
+	Kind     string                `json:"kind"`
+	Bundle   *bundleChangeDocument `json:"bundle,omitempty"`
+	Snapshot contract.Snapshot     `json:"snapshot"`
+	Preview  apiChangePreview      `json:"preview"`
 }
 
 func configDigest(value any) (string, error) {
@@ -61,16 +72,8 @@ func mergeSelectedAPIs(current []contract.Route, selections []apiSelection) []co
 	for _, item := range byID {
 		out = append(out, item)
 	}
-	slices.SortFunc(out, func(a, b contract.Route) int {
-		if a.ID < b.ID {
-			return -1
-		}
-		if a.ID > b.ID {
-			return 1
-		}
-		return 0
-	})
-	return out
+
+	return contract.NormalizeSnapshot(contract.Snapshot{Routes: out}).Routes
 }
 func (s *service) planSelectedAPIs(ctx context.Context, ids []string) (apiChangePreview, error) {
 	var out apiChangePreview
@@ -81,6 +84,9 @@ func (s *service) planSelectedAPIs(ctx context.Context, ids []string) (apiChange
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
 	for _, id := range ids {
+		if err := s.requireResource(ctx, "releases:publish", "api", id); err != nil {
+			return out, err
+		}
 		if !platform.IsUUID(id) {
 			return out, bundleInputError("Invalid API selection")
 		}
@@ -120,6 +126,9 @@ func (s *service) planSelectedAPIs(ctx context.Context, ids []string) (apiChange
 		if route.UpstreamRevision == "" {
 			return out, bundleInputError("Publish and select an upstream revision first")
 		}
+		if err = ensureSnapshotUpstream(ctx, tx, &snapshot, route.UpstreamID, route.UpstreamRevision); err != nil {
+			return out, err
+		}
 		digest, err := draftRevision(route)
 		if err != nil {
 			return out, err
@@ -135,34 +144,89 @@ VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text`, draft.ID, draft.Generation, diges
 		}
 		selections = append(selections, apiSelection{draft.ID, revisionID, route})
 	}
-	previous := snapshot.Routes
-	snapshot.Routes = mergeSelectedAPIs(previous, selections)
-	if err = validateReleaseRoutes(snapshot.Routes, snapshot.Upstreams); err != nil {
-		return out, err
-	}
-	comparison, err := diffRoutes(previous, snapshot.Routes)
+	snapshot.Routes = mergeSelectedAPIs(snapshot.Routes, selections)
+	out, err = s.createAPIChangeSet(ctx, tx, platform.UUID(), versionID, snapshot, selections, "selected", nil)
 	if err != nil {
 		return out, err
 	}
-	comparison.ActiveVersion = versionID
-	out = apiChangePreview{releaseComparison: comparison, ID: platform.UUID(), ExpiresAt: time.Now().UTC().Add(30 * time.Minute)}
-	evidenceDigest, _ := configDigest([]string{})
+	return out, tx.Commit(ctx)
+}
+
+func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, base int64, snapshot contract.Snapshot, selections []apiSelection, kind string, bundle *bundleChangeDocument) (apiChangePreview, error) {
+	snapshot = contract.NormalizeSnapshot(snapshot)
+	var out apiChangePreview
+	if err := validateReleaseRoutes(snapshot.Routes, snapshot.Upstreams); err != nil {
+		return out, err
+	}
+	current, err := loadRelease(ctx, tx, base)
+	if err != nil {
+		return out, err
+	}
+	comparison, err := diffRoutes(current.Routes, snapshot.Routes)
+	if err != nil {
+		return out, err
+	}
+	comparison.ActiveVersion = base
+	if selections == nil {
+		selections = []apiSelection{}
+	}
+	if kind != "selected" && kind != "bundle" && kind != "rollback" {
+		return out, bundleInputError("Unknown change set kind")
+	}
+	out = apiChangePreview{Kind: kind, Status: "planned", BaseVersionID: base, releaseComparison: comparison, ID: id, ExpiresAt: time.Now().UTC().Add(30 * time.Minute).Truncate(time.Microsecond)}
+	candidates, err := s.changeCandidates(ctx, tx, id, base, current, snapshot, selections, bundle)
+	if err != nil {
+		return out, err
+	}
+	out.Candidates = candidates
+	if bundle != nil {
+		out.Name = bundle.Name
+		out.Changes = bundle.Changes
+	}
+	out.EffectiveGovernance = map[string]contract.EffectiveGovernance{}
+	visible := map[string]bool{}
+	if kind == "selected" {
+		for _, selection := range selections {
+			visible[selection.APIID] = true
+		}
+	}
+	for _, candidate := range candidates {
+		visible[candidate.APIID] = true
+	}
+	for _, route := range snapshot.Routes {
+		for _, upstream := range snapshot.Upstreams {
+			if contract.UpstreamKey(upstream.ID, upstream.Revision) == contract.UpstreamKey(route.UpstreamID, route.UpstreamRevision) {
+				resolved, err := contract.ResolveGovernance(snapshot.Policy, upstream, route, nil)
+				if err != nil {
+					return out, err
+				}
+				if visible[route.ID] {
+					out.EffectiveGovernance[route.ID] = resolved
+				}
+				break
+			}
+		}
+	}
 	out.Revision, err = configDigest(struct {
 		ID         string
 		Base       int64
 		Snapshot   contract.Snapshot
 		Selections []apiSelection
+		Compiler   string
+		Kind       string
 		Expires    time.Time
-	}{out.ID, versionID, snapshot, selections, out.ExpiresAt})
+		Bundle     *bundleChangeDocument
+	}{id, base, snapshot, selections, contract.CompilerDigest(), kind, out.ExpiresAt, bundle})
 	if err != nil {
 		return out, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO management.change_sets(id,actor_id,base_version_id,digest,selections,preview,evidence_digest,expires_at)
-VALUES($1,$2,nullif($3,0),$4,$5,$6,$7,$8)`, out.ID, actor(ctx).ID, versionID, out.Revision, selections, apiChangeDocument{snapshot, out}, evidenceDigest, out.ExpiresAt)
-	if err != nil {
-		return out, err
+	doc := apiChangeDocument{Kind: kind, Snapshot: snapshot, Preview: out}
+	if bundle != nil {
+		doc.Bundle = bundle
 	}
-	return out, tx.Commit(ctx)
+	_, err = tx.Exec(ctx, `INSERT INTO management.change_sets(id,actor_id,base_version_id,digest,selections,preview,expires_at)
+VALUES($1,$2,nullif($3,0),$4,$5,$6,$7)`, id, actor(ctx).ID, base, out.Revision, selections, doc, out.ExpiresAt)
+	return out, err
 }
 func (s *service) publishAPIChanges(w http.ResponseWriter, r *http.Request) {
 	id := entityID(w, r)
@@ -178,6 +242,9 @@ func (s *service) publishAPIChanges(w http.ResponseWriter, r *http.Request) {
 }
 func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePublishInput) (releaseResult, error) {
 	var out releaseResult
+	if err := s.requireResource(ctx, "releases:publish", "change_set", id); err != nil {
+		return out, err
+	}
 	if in.Revision == "" || len(in.Note) > 500 {
 		return out, bundleInputError("Supply the reviewed revision and a release note up to 500 bytes")
 	}
@@ -195,20 +262,15 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 	if err != nil {
 		return out, err
 	}
-	if digest != in.Revision {
-		return out, releaseFault{"The reviewed change set does not match"}
-	}
-	if status == "published" {
-		return releaseResult{published, generation}, tx.Commit(ctx)
-	}
-	if expired {
+
+	if expired && status != "published" {
 		return out, releaseFault{"The release preview expired"}
 	}
 	var current int64
 	if err = tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active FOR UPDATE").Scan(&current); err != nil {
 		return out, err
 	}
-	if current != base {
+	if current != base && status != "published" {
 		return out, releaseFault{"The active release changed; create a new preview"}
 	}
 	var doc apiChangeDocument
@@ -219,12 +281,38 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 	if err = json.Unmarshal(selectionRaw, &selections); err != nil {
 		return out, err
 	}
-	for _, item := range selections {
-		var enabled bool
-		if err = tx.QueryRow(ctx, "SELECT a.enabled AND u.enabled FROM management.apis a JOIN management.upstreams u ON u.id=a.upstream_id WHERE a.id=$1 FOR SHARE OF a,u", item.APIID).Scan(&enabled); err != nil {
+	if doc.Kind == "rollback" {
+		if actor(ctx).Role != "admin" && !hasManagementScopes(ctx, "releases:rollback") {
+			return out, &pgconn.PgError{Code: "42501", Message: "Current rollback permission is required"}
+		}
+		for _, selection := range selections {
+			if err = s.requireResource(ctx, "releases:rollback", "api", selection.APIID); err != nil {
+				return out, err
+			}
+		}
+	}
+	if err = s.verifyCandidateReview(ctx, tx, id, digest, in.Revision, doc); err != nil {
+		return out, err
+	}
+	if status == "published" {
+		return releaseResult{published, generation}, tx.Commit(ctx)
+	}
+	if doc.Kind == "bundle" {
+		selections, err = s.prepareBundleCommit(ctx, tx, doc.Bundle, id, base)
+		if err != nil {
 			return out, err
 		}
-		if !enabled {
+	}
+	for _, item := range selections {
+		if err := s.requireResource(ctx, "releases:publish", "api", item.APIID); err != nil {
+			return out, err
+		}
+
+		var enabled bool
+		if err = tx.QueryRow(ctx, "SELECT a.enabled AND u.enabled FROM management.apis a JOIN management.upstreams u ON u.id=$2 WHERE a.id=$1 FOR SHARE OF a,u", item.APIID, item.Route.UpstreamID).Scan(&enabled); err != nil {
+			return out, err
+		}
+		if !enabled && doc.Kind != "bundle" && doc.Kind != "rollback" {
 			return out, releaseFault{"Selected API or upstream was disabled; preview again"}
 		}
 	}
@@ -240,8 +328,22 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 	if err = validateReleaseRoutes(doc.Snapshot.Routes, doc.Snapshot.Upstreams); err != nil {
 		return out, err
 	}
-	if err = persistRelease(ctx, tx, doc.Snapshot, in.Note, "api-change-set.published", id, &out); err != nil {
+	beforeSnapshot, err := configDigest(live)
+	if err != nil {
 		return out, err
+	}
+	afterSnapshot, err := configDigest(doc.Snapshot)
+	if err != nil {
+		return out, err
+	}
+	if current > 0 && beforeSnapshot == afterSnapshot {
+		if err = tx.QueryRow(ctx, "SELECT version_id,generation FROM gateway.active").Scan(&out.VersionID, &out.Generation); err != nil {
+			return out, err
+		}
+	} else {
+		if err = persistRelease(ctx, tx, doc.Snapshot, in.Note, "change-set.published", id, &out); err != nil {
+			return out, err
+		}
 	}
 	if _, err = tx.Exec(ctx, "UPDATE management.change_sets SET status='published',published_version_id=$2,published_generation=$3 WHERE id=$1", id, out.VersionID, out.Generation); err != nil {
 		return out, err

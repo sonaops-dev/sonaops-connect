@@ -30,8 +30,8 @@ func TestExpressionRequestBindingAndOutput(t *testing.T) {
 	route.Method = "POST"
 	route.UpstreamMethod = "POST"
 	body := &Schema{Type: "object", Properties: map[string]Schema{"a": {Type: "integer"}, "b": {Type: "integer"}}, Required: []string{"a", "b"}}
-	route.PublicRequest = RequestSpec{Body: body, BodyRequired: true}
-	route.UpstreamRequest = RequestSpec{Body: &Schema{Type: "object", Properties: map[string]Schema{"sum": {Type: "integer"}}, Required: []string{"sum"}}, BodyRequired: true}
+	route.PublicRequest = RequestSpec{Format: "json", Body: body, BodyRequired: true}
+	route.UpstreamRequest = RequestSpec{Format: "json", Body: &Schema{Type: "object", Properties: map[string]Schema{"sum": {Type: "integer"}}, Required: []string{"sum"}}, BodyRequired: true}
 	expr := &Expression{Code: "a+b", Inputs: map[string]ExpressionInput{"a": {Ref: "body.a", Schema: Schema{Type: "integer"}}, "b": {Ref: "body.b", Schema: Schema{Type: "integer"}}}}
 	route.Bindings = []Binding{{Target: "body.sum", Source: Source{Kind: "expression", Expression: expr}}}
 	plan, err := Compile(route)

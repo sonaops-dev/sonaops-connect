@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/sonaops/sonaops-connect/internal/contract"
@@ -14,6 +15,7 @@ import (
 )
 
 type snapshot struct {
+	streams    atomic.Int64
 	policy     contract.RuntimePolicy
 	generation int64
 	version    int64
@@ -26,12 +28,18 @@ type snapshot struct {
 }
 
 type route struct {
-	spec        contract.Route
-	id          pgtype.UUID
-	upstreamID  pgtype.UUID
-	upstream    *upstream
-	plan        *contract.Plan
-	specificity int
+	metrics               *metrics
+	release               *snapshot
+	evaluation            *contract.EvaluationBudget
+	declaredTimeoutMS     int
+	declaredRatePerMinute int
+	governance            contract.GovernanceLimits
+	spec                  contract.Route
+	id                    pgtype.UUID
+	upstreamID            pgtype.UUID
+	upstream              *upstream
+	plan                  *contract.Plan
+	specificity           int
 }
 
 func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy) (*snapshot, error) {
@@ -69,6 +77,7 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		if upstream == nil {
 			return nil, errors.New("route references an unavailable upstream")
 		}
+		declaredTimeout, declaredRate := item.TimeoutMS, item.RatePerMinute
 		if item.TimeoutMS == 0 {
 			item.TimeoutMS = contents.Policy.DefaultTimeoutMS
 		}
@@ -81,7 +90,7 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		}
 		specificity := strings.Count(item.Path, "/") - strings.Count(item.Path, "{")
 		result.routes[item.Method] = append(result.routes[item.Method], &route{
-			spec: item, id: id, upstreamID: upstreamID, upstream: upstream, plan: plan, specificity: specificity,
+			declaredTimeoutMS: declaredTimeout, declaredRatePerMinute: declaredRate, spec: item, id: id, upstreamID: upstreamID, upstream: upstream, plan: plan, specificity: specificity,
 		})
 	}
 	for _, routes := range result.routes {
@@ -137,4 +146,11 @@ func (s *snapshot) closeIfIdle() {
 			upstream.http.CloseIdleConnections()
 		}
 	}
+}
+
+func (r *route) governanceSpec() contract.Route {
+	spec := r.spec
+	spec.TimeoutMS = r.declaredTimeoutMS
+	spec.RatePerMinute = r.declaredRatePerMinute
+	return spec
 }

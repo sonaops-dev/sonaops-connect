@@ -12,6 +12,7 @@ import (
 )
 
 const VersionChannel = "sonaops:release"
+const AuthorizationChannel = "sonaops:authorization"
 const PublicRoutePrefix = "/api/"
 
 type Envelope struct {
@@ -24,25 +25,27 @@ type Envelope struct {
 }
 
 type Route struct {
-	UpstreamRevision string        `json:"upstream_revision"`
-	StreamPolicy     *StreamPolicy `json:"stream_policy,omitempty"`
-	ID               string        `json:"id,omitempty"`
-	Name             string        `json:"name"`
-	Description      string        `json:"description,omitempty"`
-	GroupID          string        `json:"group_id"`
-	Group            string        `json:"group,omitempty"`
-	UpstreamID       string        `json:"upstream_id"`
-	Method           string        `json:"method"`
-	Path             string        `json:"path"`
-	UpstreamMethod   string        `json:"upstream_method"`
-	UpstreamPath     string        `json:"upstream_path"`
-	TimeoutMS        int           `json:"timeout_ms"`
-	RatePerMinute    int           `json:"rate_per_minute"`
-	PublicRequest    RequestSpec   `json:"public_request"`
-	UpstreamRequest  RequestSpec   `json:"upstream_request"`
-	Bindings         []Binding     `json:"bindings"`
-	PublicResponse   ResponseSpec  `json:"public_response"`
-	Outcome          Outcome       `json:"outcome"`
+	Governance       *GovernanceLimits `json:"governance,omitempty"`
+	CallPolicy       *CallPolicy       `json:"call_policy,omitempty"`
+	UpstreamRevision string            `json:"upstream_revision"`
+	StreamPolicy     *StreamPolicy     `json:"stream_policy,omitempty"`
+	ID               string            `json:"id,omitempty"`
+	Name             string            `json:"name"`
+	Description      string            `json:"description,omitempty"`
+	GroupID          string            `json:"group_id"`
+	Group            string            `json:"group,omitempty"`
+	UpstreamID       string            `json:"upstream_id"`
+	Method           string            `json:"method"`
+	Path             string            `json:"path"`
+	UpstreamMethod   string            `json:"upstream_method"`
+	UpstreamPath     string            `json:"upstream_path"`
+	TimeoutMS        int               `json:"timeout_ms"`
+	RatePerMinute    int               `json:"rate_per_minute"`
+	PublicRequest    RequestSpec       `json:"public_request"`
+	UpstreamRequest  RequestSpec       `json:"upstream_request"`
+	Bindings         []Binding         `json:"bindings"`
+	PublicResponse   ResponseSpec      `json:"public_response"`
+	Outcome          Outcome           `json:"outcome"`
 }
 
 var token = regexp.MustCompile("^[-_A-Za-z0-9]{1,80}$")
@@ -81,6 +84,12 @@ func pattern(s string) ([]string, error) {
 }
 
 func validateRoute(r Route) error {
+	if err := r.Governance.Validate(); err != nil {
+		return err
+	}
+	if err := r.CallPolicy.Validate(r.Method, r.UpstreamMethod, r.PublicResponse.Mode == "events"); err != nil {
+		return err
+	}
 	if strings.TrimSpace(r.Name) == "" || len(r.Name) > 120 || len(r.Description) > 4000 {
 		return errors.New("invalid API name or description")
 	}

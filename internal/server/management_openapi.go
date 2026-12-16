@@ -87,23 +87,22 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /publish/plan": {"201", managementSchema[struct {
 			APIIDs []string `json:"api_ids"`
 		}](), managementSchema[apiChangePreview]()},
-		"POST /api-change-sets/{id}/publish": {"200", managementSchema[bundlePublishInput](), release},
-		"POST /publish":                      {"200", releaseRequest, release},
-		"GET /publish/diff":                  {"200", nil, managementSchema[releaseComparison]()},
-		"GET /versions":                      {"200", nil, managementSchema[[]version]()},
-		"GET /versions/{id}/apis":            {"200", nil, managementSchema[[]releasedAPI]()},
-		"GET /versions/{id}/diff":            {"200", nil, managementSchema[releaseComparison]()},
-		"POST /versions/{id}/rollback":       {"200", releaseRequest, release},
-		"GET /logs":                          {"200", nil, managementSchema[[]call]()},
-		"GET /audit":                         {"200", nil, managementSchema[[]event]()},
-		"GET /settings":                      {"200", nil, policy},
-		"PATCH /settings":                    {"200", policy, policy},
-		"POST /bundles/export":               {"200", managementSchema[bundleExportInput](), bundle},
-		"POST /bundles/plan":                 {"201", managementSchema[bundlePlanInput](), plan},
-		"GET /change-sets":                   {"200", nil, managementSchema[[]bundleImportPlan]()},
-		"GET /change-sets/{id}":              {"200", nil, plan},
-		"POST /change-sets/{id}/publish":     {"200", managementSchema[bundlePublishInput](), release},
-		"GET /capabilities":                  {"200", nil, managementSchema[managementCapabilities]()},
+		"GET /versions":                  {"200", nil, managementSchema[[]version]()},
+		"GET /versions/{id}/apis":        {"200", nil, managementSchema[[]releasedAPI]()},
+		"GET /versions/{id}/diff":        {"200", nil, managementSchema[releaseComparison]()},
+		"POST /versions/{id}/plan":       {"201", nil, managementSchema[apiChangePreview]()},
+		"GET /logs":                      {"200", nil, managementSchema[[]call]()},
+		"GET /audit":                     {"200", nil, managementSchema[[]event]()},
+		"GET /settings":                  {"200", nil, policy},
+		"PATCH /settings":                {"200", policy, policy},
+		"POST /bundles/export":           {"200", managementSchema[bundleExportInput](), bundle},
+		"POST /bundles/plan":             {"201", managementSchema[bundlePlanInput](), plan},
+		"GET /change-sets":               {"200", nil, managementSchema[[]bundleImportPlan]()},
+		"GET /change-sets/{id}":          {"200", nil, plan},
+		"POST /change-sets/{id}/test":    {"200", managementSchema[candidateSample](), managementSchema[candidateTestResult]()},
+		"POST /change-sets/{id}/review":  {"201", managementSchema[candidateReviewInput](), managementSchema[candidateReview]()},
+		"POST /change-sets/{id}/publish": {"200", managementSchema[bundlePublishInput](), release},
+		"GET /capabilities":              {"200", nil, managementSchema[managementCapabilities]()},
 	}
 }
 
@@ -170,6 +169,9 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 		}
 		if parameters := managementParameters(route.path); len(parameters) > 0 {
 			operation["parameters"] = parameters
+		}
+		if route.path == "/apis/{id}/test" {
+			operation["security"] = []map[string][]string{{"ManagementOAuth": {"apis:simulate"}}, {"ManagementOAuth": {"apis:test"}}}
 		}
 		if paths[route.path] == nil {
 			paths[route.path] = map[string]any{}

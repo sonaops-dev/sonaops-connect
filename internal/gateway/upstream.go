@@ -31,10 +31,11 @@ type signingKey struct {
 }
 
 type upstream struct {
-	spec    contract.Upstream
-	origin  url.URL
-	http    *http.Client
-	breaker circuit
+	declaredTimeoutMS int
+	spec              contract.Upstream
+	origin            url.URL
+	http              *http.Client
+	breaker           circuit
 }
 
 func newUpstream(spec contract.Upstream, policy egressPolicy, defaults contract.RuntimePolicy) (*upstream, error) {
@@ -45,6 +46,7 @@ func newUpstream(spec contract.Upstream, policy egressPolicy, defaults contract.
 	if err != nil {
 		return nil, err
 	}
+	declaredTimeout := spec.TimeoutMS
 	if spec.TimeoutMS == 0 {
 		spec.TimeoutMS = defaults.DefaultTimeoutMS
 	}
@@ -60,7 +62,7 @@ func newUpstream(spec contract.Upstream, policy egressPolicy, defaults contract.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return &upstream{
-		spec: spec, origin: origin, http: client,
+		declaredTimeoutMS: declaredTimeout, spec: spec, origin: origin, http: client,
 		breaker: circuit{threshold: spec.BreakerFailures, cooldown: time.Duration(spec.BreakerCooldownMS) * time.Millisecond},
 	}, nil
 }
@@ -180,7 +182,7 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 	failure := false
 	defer func() { t.breaker.record(epoch, time.Now(), failure) }()
 
-	ctx, cancel := context.WithTimeout(parent, time.Duration(min(item.spec.TimeoutMS, t.spec.TimeoutMS))*time.Millisecond)
+	ctx, cancel := context.WithTimeout(parent, time.Duration(item.spec.TimeoutMS)*time.Millisecond)
 	defer cancel()
 	destination := t.origin
 	path, valid := item.destinationPath(mapped.Path)
@@ -215,13 +217,24 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-Request-ID", requestID)
 	req.Header.Set("Accept", "application/json")
+	if mapped.IdempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", mapped.IdempotencyKey)
+		req.Header.Set("X-Sonaops-Request-Digest", mapped.RequestDigest)
+	}
 	if mapped.HasBody {
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	response, err := t.http.Do(req)
+	req, wrote := attachWriteTrace(req)
+	response, err := retryCall(ctx, item, req)
 	if err != nil {
 		failure = parent.Err() == nil
+		if uncertainWrite(item) && !wrote.Load() {
+			return result(503, "UPSTREAM_UNAVAILABLE", "Upstream request was not sent")
+		}
+		if uncertainWrite(item) {
+			return result(504, "OUTCOME_UNKNOWN", "Upstream write result is unknown; query with the same idempotency key before retrying")
+		}
 		return upstreamFailure(ctx.Err(), err)
 	}
 	defer response.Body.Close()
@@ -238,6 +251,9 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 		raw, err := io.ReadAll(io.LimitReader(response.Body, maxPayload+1))
 		if err != nil {
 			failure = parent.Err() == nil
+			if uncertainWrite(item) {
+				return result(504, "OUTCOME_UNKNOWN", "Upstream write result is unknown; query with the same idempotency key before retrying")
+			}
 			return upstreamFailure(ctx.Err(), err)
 		}
 		hasBody = len(raw) != 0
@@ -258,8 +274,12 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 	} else {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 8192))
 	}
-	public := item.plan.Respond(response.StatusCode, decoded, hasBody)
+	public := item.plan.RespondWithBudget(response.StatusCode, decoded, hasBody, item.evaluation)
 	public.Data = redactValue(public.Data, token)
+	if public.Code == "OK" && item.plan.ValidatePublicData(public.Data) != nil {
+		failure = true
+		return invalidUpstreamResponse()
+	}
 	if public.Code == "UPSTREAM_RESPONSE_INVALID" {
 		failure = true
 	}
@@ -322,4 +342,10 @@ func (c *circuit) record(epoch int, now time.Time, failure bool) {
 		c.probe = false
 		c.epoch++
 	}
+}
+
+func (t *upstream) governanceSpec() contract.Upstream {
+	spec := t.spec
+	spec.TimeoutMS = t.declaredTimeoutMS
+	return spec
 }

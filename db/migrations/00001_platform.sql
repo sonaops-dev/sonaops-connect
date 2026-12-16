@@ -31,6 +31,7 @@ CREATE TABLE management.applications (
   description text NOT NULL DEFAULT '',
   enabled bool NOT NULL DEFAULT true,
   ip_allowlist text[] NOT NULL DEFAULT '{}',
+  governance jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(governance)='object'),
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (developer_id, name),
   UNIQUE (id, developer_id)
@@ -153,8 +154,16 @@ CREATE TABLE management.api_revisions (
 );
 CREATE TABLE management.test_evidence (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  api_revision_id uuid NOT NULL REFERENCES management.api_revisions,
-  upstream_revision_id uuid NOT NULL REFERENCES management.upstream_revisions,
+  api_revision_id uuid REFERENCES management.api_revisions,
+  candidate_digest text NOT NULL CHECK (candidate_digest ~ '^sha256:[0-9a-f]{64}$'),
+  change_set_id uuid,
+  candidate_api_id uuid,
+  asserted bool NOT NULL DEFAULT false,
+  case_key text NOT NULL DEFAULT '',
+  successful_case bool NOT NULL DEFAULT false,
+  upstream_revision_id uuid REFERENCES management.upstream_revisions,
+  upstream_target text NOT NULL DEFAULT 'published' CHECK(upstream_target IN ('published','draft')),
+  upstream_digest text NOT NULL CHECK(upstream_digest ~ '^sha256:[0-9a-f]{64}$'),
   policy_digest text NOT NULL CHECK (policy_digest ~ '^sha256:[0-9a-f]{64}$'),
   compiler_digest text NOT NULL CHECK (compiler_digest ~ '^sha256:[0-9a-f]{64}$'),
   input_digest text NOT NULL CHECK (input_digest ~ '^sha256:[0-9a-f]{64}$'),
@@ -162,7 +171,8 @@ CREATE TABLE management.test_evidence (
   mode text NOT NULL CHECK (mode IN ('simulate', 'live')),
   passed bool NOT NULL,
   actor_id uuid NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK((upstream_target='published' AND upstream_revision_id IS NOT NULL) OR (upstream_target='draft' AND upstream_revision_id IS NULL))
 );
 CREATE INDEX evidence_revision ON management.test_evidence(api_revision_id, upstream_revision_id, created_at DESC);
 -- +goose StatementBegin
@@ -181,7 +191,7 @@ CREATE TRIGGER immutable_test_evidence BEFORE UPDATE OR DELETE ON management.tes
   FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
 
 CREATE TABLE management.resource_permissions (
-  actor_type text NOT NULL CHECK (actor_type IN ('account', 'management_client', 'external_operator')),
+  actor_type text NOT NULL CHECK (actor_type IN ('operator_account', 'management_client', 'external_operator')),
   actor_key text NOT NULL CHECK (length(actor_key) BETWEEN 1 AND 512),
   scope text NOT NULL CHECK (length(scope) BETWEEN 1 AND 80),
   resource_kind text NOT NULL CHECK (resource_kind IN ('upstream', 'api_group', 'api', 'developer', 'application', 'change_set')),
@@ -191,6 +201,20 @@ CREATE TABLE management.resource_permissions (
   PRIMARY KEY (actor_type, actor_key, scope, resource_kind, resource_id)
 );
 
+-- Scope names mirror the contract registry and are verified by SQL lifecycle tests.
+-- +goose StatementBegin
+CREATE FUNCTION auth.valid_operator_scopes(candidate text[]) RETURNS bool
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $function$
+  SELECT candidate IS NOT NULL AND cardinality(candidate)<=64
+    AND coalesce(array_ndims(candidate),1)=1
+    AND cardinality(candidate)=(SELECT count(DISTINCT scope) FROM unnest(candidate) AS scope)
+    AND NOT EXISTS(SELECT 1 FROM unnest(candidate) AS scope
+      WHERE scope IS NULL OR scope <> ALL(ARRAY['accounts:manage','apis:read','apis:simulate','apis:status','apis:test','apis:write','applications:read','applications:write','audit:read','bundles:export','bundles:import','bundles:read','credentials:rotate','developers:read','developers:status','developers:write','gateway:read','grants:write','groups:read','groups:write','logs:read','overview:read','releases:publish','releases:read','releases:review','releases:rollback','settings:read','settings:write','upstreams:publish','upstreams:read','upstreams:rollback','upstreams:test','upstreams:write']::text[]));
+$function$;
+-- +goose StatementEnd
+REVOKE ALL ON FUNCTION auth.valid_operator_scopes(text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION auth.valid_operator_scopes(text[]) TO sona_auth, sona_server;
+
 CREATE TABLE management.clients (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
@@ -198,7 +222,7 @@ CREATE TABLE management.clients (
   enabled bool NOT NULL DEFAULT false,
   allow_rest bool NOT NULL,
   allow_mcp bool NOT NULL,
-  scopes text[] NOT NULL CHECK (cardinality(scopes) BETWEEN 1 AND 32),
+  scopes text[] NOT NULL CHECK (cardinality(scopes) BETWEEN 1 AND 64 AND auth.valid_operator_scopes(scopes)),
   allowed_cidrs text[] NOT NULL DEFAULT '{}' CHECK (cardinality(allowed_cidrs) <= 32),
   requests_per_minute int NOT NULL CHECK (requests_per_minute BETWEEN 1 AND 60000),
   policy_version bigint NOT NULL DEFAULT 1 CHECK (policy_version > 0),
@@ -225,10 +249,13 @@ CREATE TABLE auth.accounts (
   must_change_password bool NOT NULL DEFAULT false,
   temporary_password_expires_at timestamptz,
   credential_version bigint NOT NULL DEFAULT 1,
-  role text NOT NULL CHECK (role IN ('admin', 'developer')),
+  role text NOT NULL CHECK (role IN ('admin', 'operator', 'developer')),
   developer_id uuid UNIQUE REFERENCES management.developers,
+  scopes text[] NOT NULL DEFAULT '{}' CHECK (auth.valid_operator_scopes(scopes)),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (role='operator' OR cardinality(scopes)=0),
   CHECK ((role = 'developer') = (developer_id IS NOT NULL)),
-  CHECK (role = 'developer' OR NOT must_change_password),
+  CHECK (role IN ('developer','operator') OR NOT must_change_password),
   CHECK (must_change_password = (temporary_password_expires_at IS NOT NULL))
 );
 CREATE UNIQUE INDEX first_admin ON auth.accounts(role) WHERE role = 'admin';
@@ -307,22 +334,6 @@ CREATE TABLE gateway.active (
   CHECK ((version_id IS NULL) = (generation = 0))
 );
 INSERT INTO gateway.active DEFAULT VALUES;
-CREATE TABLE management.bundle_change_sets (
-  id uuid PRIMARY KEY,
-  actor_id uuid NOT NULL,
-  revision text NOT NULL,
-  bundle jsonb NOT NULL CHECK (jsonb_typeof(bundle) = 'object'),
-  upstream_bindings jsonb NOT NULL CHECK (jsonb_typeof(upstream_bindings) = 'object'),
-  preview jsonb NOT NULL CHECK (jsonb_typeof(preview) = 'object'),
-  status text NOT NULL CHECK (status IN ('planned', 'published')),
-  expires_at timestamptz NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  published_version_id bigint REFERENCES gateway.versions,
-  published_generation bigint,
-  CHECK ((status = 'published') = (published_version_id IS NOT NULL AND published_generation IS NOT NULL))
-);
-CREATE INDEX bundle_change_expiry ON management.bundle_change_sets(expires_at);
-
 CREATE TABLE management.change_sets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   actor_id uuid NOT NULL,
@@ -330,7 +341,6 @@ CREATE TABLE management.change_sets (
   digest text NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),
   selections jsonb NOT NULL CHECK (jsonb_typeof(selections) = 'array'),
   preview jsonb NOT NULL CHECK (jsonb_typeof(preview) = 'object'),
-  evidence_digest text NOT NULL CHECK (evidence_digest ~ '^sha256:[0-9a-f]{64}$'),
   status text NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'published')),
   expires_at timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -341,15 +351,29 @@ CREATE TABLE management.change_sets (
   CHECK (published_generation IS NULL OR published_generation > 0)
 );
 CREATE INDEX change_set_expiry ON management.change_sets(expires_at);
+CREATE TABLE management.change_set_reviews (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ change_set_id uuid NOT NULL REFERENCES management.change_sets,
+ digest text NOT NULL UNIQUE CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),
+ plan_digest text NOT NULL CHECK (plan_digest ~ '^sha256:[0-9a-f]{64}$'),
+ evidence_ids uuid[] NOT NULL,
+ actor_id uuid NOT NULL,
+ expires_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE management.test_evidence ADD FOREIGN KEY (change_set_id) REFERENCES management.change_sets;
+CREATE TRIGGER immutable_change_review BEFORE UPDATE OR DELETE ON management.change_set_reviews
+ FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
+
 -- +goose StatementBegin
 CREATE FUNCTION management.keep_change_set_preview() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
   IF ROW(NEW.id, NEW.actor_id, NEW.base_version_id, NEW.digest, NEW.selections, NEW.preview,
-         NEW.evidence_digest, NEW.expires_at, NEW.created_at)
+         NEW.expires_at, NEW.created_at)
      IS DISTINCT FROM
      ROW(OLD.id, OLD.actor_id, OLD.base_version_id, OLD.digest, OLD.selections, OLD.preview,
-         OLD.evidence_digest, OLD.expires_at, OLD.created_at)
+         OLD.expires_at, OLD.created_at)
      OR OLD.status = 'published' THEN
     RAISE check_violation USING MESSAGE = 'Reviewed change set content is immutable';
   END IF;
@@ -388,7 +412,7 @@ CREATE TABLE audit.events (
   action text NOT NULL,
   subject text NOT NULL,
   actor_type text NOT NULL DEFAULT 'account'
-    CHECK (actor_type IN ('account', 'management_client', 'external_operator')),
+    CHECK (actor_type IN ('account', 'operator_account', 'management_client', 'external_operator')),
   credential_id uuid,
   request_id uuid,
   operator_issuer text,
@@ -414,10 +438,14 @@ CREATE INDEX calls_time ON audit.calls(occurred_at);
 CREATE INDEX app_calls_time ON audit.calls(app_id, occurred_at DESC);
 
 CREATE VIEW auth.browser_sessions AS
-SELECT s.digest, s.client_id, s.expires_at, a.id AS account_id, a.email, a.role, a.developer_id, a.credential_version
+SELECT s.digest, s.client_id, s.expires_at, a.id AS account_id, a.email, a.role, a.developer_id, a.credential_version, a.scopes
 FROM auth.sessions s JOIN auth.accounts a ON a.id = s.account_id
 LEFT JOIN management.developers d ON d.id = a.developer_id
-WHERE a.enabled AND NOT a.must_change_password AND (a.role = 'admin' OR d.enabled);
+WHERE a.enabled AND NOT a.must_change_password AND (a.role IN ('admin','operator') OR d.enabled);
+
+CREATE VIEW management.operator_accounts AS
+SELECT id,email,enabled,scopes,must_change_password,temporary_password_expires_at,created_at
+FROM auth.accounts WHERE role='operator';
 
 CREATE VIEW auth.developer_accounts AS
 SELECT developer_id, email, enabled, must_change_password, temporary_password_expires_at
@@ -426,13 +454,15 @@ FROM auth.accounts WHERE role='developer';
 CREATE VIEW auth.active_operating_policy AS
 SELECT a.generation, coalesce(v.snapshot->>'schema_version','') AS schema_version,
        v.snapshot->'payload'->'policy' AS policy,
-       coalesce(v.snapshot->>'policy_hash','') AS policy_hash
+       coalesce(v.snapshot->>'policy_hash','') AS policy_hash,
+       coalesce(v.snapshot->>'compiler_digest','') AS compiler_digest
 FROM gateway.active a LEFT JOIN gateway.versions v ON v.id = a.version_id;
 GRANT SELECT ON auth.active_operating_policy TO sona_auth, sona_server;
 
 GRANT USAGE ON SCHEMA management, auth, gateway, audit TO sona_server;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA management TO sona_server;
-REVOKE UPDATE ON management.api_revisions, management.upstream_revisions, management.test_evidence FROM sona_server;
+REVOKE INSERT,UPDATE ON management.operator_accounts FROM sona_server;
+REVOKE UPDATE ON management.api_revisions, management.upstream_revisions, management.test_evidence, management.change_set_reviews FROM sona_server;
 GRANT DELETE ON management.resource_permissions TO sona_server;
 REVOKE SELECT, INSERT, UPDATE ON management.upstream_credentials FROM sona_server;
 GRANT SELECT (id, upstream_id, state), INSERT (id, upstream_id, ciphertext, state), UPDATE (state)
@@ -443,7 +473,7 @@ GRANT SELECT (id, client_id, created_at, expires_at, revoked_at),
   ON auth.management_credentials TO sona_server;
 REVOKE INSERT, UPDATE ON management.developers FROM sona_server;
 GRANT UPDATE (name, kind, contact, phone, note, grant_generation) ON management.developers TO sona_server;
-GRANT DELETE ON management.developer_api_permissions, management.application_apis, management.bundle_change_sets TO sona_server;
+GRANT DELETE ON management.developer_api_permissions, management.application_apis, management.change_sets TO sona_server;
 GRANT SELECT, INSERT ON gateway.versions TO sona_server;
 GRANT USAGE ON SEQUENCE gateway.versions_id_seq TO sona_server;
 GRANT SELECT, UPDATE ON gateway.active TO sona_server;
@@ -467,6 +497,11 @@ RETURNS bool
 LANGUAGE sql STABLE SET search_path = pg_catalog
 AS $function$
   SELECT CASE
+  WHEN access_context->>'operator_account_id' IS NOT NULL THEN EXISTS (
+    SELECT 1 FROM auth.accounts a
+    WHERE a.id=actor_id AND a.id::text=access_context->>'operator_account_id' AND a.role='operator'
+      AND a.enabled AND NOT a.must_change_password AND required_scopes <@ a.scopes
+  )
   WHEN access_context->>'operator_issuer' IS NOT NULL THEN required_scopes <@ ARRAY(
     SELECT jsonb_array_elements_text(access_context->'scopes')
   )
@@ -495,27 +530,45 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
 DECLARE
   subject_id uuid;
+  actor_kind text := CASE WHEN access_context->>'operator_account_id' IS NOT NULL THEN 'operator_account'
+         WHEN access_context->>'operator_issuer' IS NOT NULL THEN 'external_operator'
+    WHEN access_context->>'credential_id' IS NOT NULL THEN 'management_client' ELSE 'account' END;
 BEGIN
   IF NOT management.has_operator_permission(actor_id, access_context, CASE WHEN cardinality(api_ids) = 0
       THEN ARRAY['developers:write'] ELSE ARRAY['developers:write', 'grants:write'] END) THEN
     RAISE insufficient_privilege USING MESSAGE = 'The actor cannot provision developers';
   END IF;
+  IF actor_kind <> 'account' AND EXISTS (
+    SELECT 1 FROM unnest(api_ids) AS selected(api_id)
+    WHERE NOT EXISTS (SELECT 1 FROM management.resource_permissions p
+      WHERE p.actor_type=actor_kind AND p.actor_key=actor_id::text
+        AND p.scope='grants:write' AND p.resource_kind='api' AND p.resource_id=selected.api_id)
+  ) THEN
+    RAISE insufficient_privilege USING MESSAGE = 'The actor cannot grant the selected API';
+  END IF;
   INSERT INTO management.developers(name, kind, note)
   VALUES (developer_name, developer_kind, internal_note)
   RETURNING id INTO subject_id;
+  INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
+  SELECT actor_kind,actor_id::text,scope,'developer',subject_id,actor_id
+  FROM jsonb_array_elements_text(coalesce(access_context->'scopes','[]'::jsonb)) AS scope
+  WHERE actor_kind <> 'account' AND scope=ANY(ARRAY['developers:read','developers:write','developers:status','grants:write','accounts:manage','audit:read','overview:read'])
+  ON CONFLICT DO NOTHING;
   INSERT INTO auth.accounts(email, password_hash, role, developer_id, must_change_password, temporary_password_expires_at)
   VALUES (login_email, new_password_hash, 'developer', subject_id, true, expires_at);
   INSERT INTO management.developer_api_permissions(developer_id, api_id, granted_by)
   SELECT subject_id, api_id, actor_id FROM unnest(api_ids) AS api_id;
   INSERT INTO audit.events(actor, action, subject, credential_id, request_id, actor_type, operator_issuer, operator_subject, oauth_client_id) VALUES (actor_id::text, 'developer.created', subject_id::text,
     (access_context->>'credential_id')::uuid, (access_context->>'request_id')::uuid,
-    CASE WHEN access_context->>'operator_issuer' IS NOT NULL THEN 'external_operator'
+    CASE WHEN access_context->>'operator_account_id' IS NOT NULL THEN 'operator_account'
+         WHEN access_context->>'operator_issuer' IS NOT NULL THEN 'external_operator'
          WHEN access_context->>'credential_id' IS NOT NULL THEN 'management_client' ELSE 'account' END,
     access_context->>'operator_issuer', access_context->>'operator_subject', access_context->>'oauth_client_id');
   INSERT INTO audit.events(actor, action, subject, credential_id, request_id, actor_type, operator_issuer, operator_subject, oauth_client_id)
   SELECT actor_id::text, 'developer.api_granted', subject_id::text || '/' || api_id::text,
     (access_context->>'credential_id')::uuid, (access_context->>'request_id')::uuid,
-    CASE WHEN access_context->>'operator_issuer' IS NOT NULL THEN 'external_operator'
+    CASE WHEN access_context->>'operator_account_id' IS NOT NULL THEN 'operator_account'
+         WHEN access_context->>'operator_issuer' IS NOT NULL THEN 'external_operator'
          WHEN access_context->>'credential_id' IS NOT NULL THEN 'management_client' ELSE 'account' END,
     access_context->>'operator_issuer', access_context->>'operator_subject', access_context->>'oauth_client_id'
   FROM unnest(api_ids) AS api_id;
@@ -566,7 +619,8 @@ BEGIN
   INSERT INTO audit.events(actor, action, subject, credential_id, request_id, actor_type, operator_issuer, operator_subject, oauth_client_id)
   VALUES (actor_id::text, 'developer.account.' || account_action, developer::text,
     (access_context->>'credential_id')::uuid, (access_context->>'request_id')::uuid,
-    CASE WHEN access_context->>'operator_issuer' IS NOT NULL THEN 'external_operator'
+    CASE WHEN access_context->>'operator_account_id' IS NOT NULL THEN 'operator_account'
+         WHEN access_context->>'operator_issuer' IS NOT NULL THEN 'external_operator'
          WHEN access_context->>'credential_id' IS NOT NULL THEN 'management_client' ELSE 'account' END,
     access_context->>'operator_issuer', access_context->>'operator_subject', access_context->>'oauth_client_id');
   RETURN QUERY SELECT target_account_id, target_account_email;
@@ -603,7 +657,8 @@ BEGIN
     INSERT INTO audit.events(actor, action, subject, credential_id, request_id, actor_type, operator_issuer, operator_subject, oauth_client_id)
     VALUES (actor_id::text, CASE WHEN set_enabled THEN 'developer.enabled' ELSE 'developer.disabled' END, developer::text,
       (access_context->>'credential_id')::uuid, (access_context->>'request_id')::uuid,
-    CASE WHEN access_context->>'operator_issuer' IS NOT NULL THEN 'external_operator'
+    CASE WHEN access_context->>'operator_account_id' IS NOT NULL THEN 'operator_account'
+         WHEN access_context->>'operator_issuer' IS NOT NULL THEN 'external_operator'
          WHEN access_context->>'credential_id' IS NOT NULL THEN 'management_client' ELSE 'account' END,
     access_context->>'operator_issuer', access_context->>'operator_subject', access_context->>'oauth_client_id');
   END IF;
@@ -618,10 +673,10 @@ GRANT EXECUTE ON FUNCTION management.set_developer_enabled(uuid, bool, uuid, jso
 -- +goose StatementBegin
 CREATE FUNCTION gateway.check_access(
   application_key uuid, api_key uuid, upstream_key uuid, credential_key uuid, token_key uuid
-) RETURNS TABLE (ip_allowlist text[])
+) RETURNS TABLE (ip_allowlist text[], governance jsonb)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
-  SELECT a.ip_allowlist
+  SELECT a.ip_allowlist, a.governance
   FROM management.applications a
   JOIN management.developers d ON d.id = a.developer_id
   JOIN management.application_apis scope ON scope.application_id = a.id AND scope.developer_id = a.developer_id
@@ -671,6 +726,76 @@ GRANT SELECT ON gateway.instances TO sona_server;
 GRANT SELECT, INSERT ON gateway.release_targets TO sona_server;
 GRANT INSERT ON audit.calls TO sona_gateway;
 GRANT USAGE ON SEQUENCE audit.calls_id_seq TO sona_gateway;
+
+-- +goose StatementBegin
+CREATE FUNCTION auth.provision_operator(
+  login_email text, selected_scopes text[], actor_id uuid, new_password_hash text, expires_at timestamptz
+) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+DECLARE
+  account_key uuid;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM auth.accounts WHERE id=actor_id AND role='admin' AND enabled AND NOT must_change_password) THEN
+    RAISE insufficient_privilege USING MESSAGE='Only an active administrator can provision operator accounts';
+  END IF;
+  IF NOT auth.valid_operator_scopes(selected_scopes)
+     OR new_password_hash IS NULL OR new_password_hash='' OR expires_at IS NULL OR expires_at<=now() THEN
+    RAISE check_violation USING MESSAGE='Operator scopes and a valid temporary credential are required';
+  END IF;
+  INSERT INTO auth.accounts(email,password_hash,role,scopes,must_change_password,temporary_password_expires_at)
+    VALUES(login_email,new_password_hash,'operator',selected_scopes,true,expires_at) RETURNING id INTO account_key;
+  INSERT INTO audit.events(actor,action,subject,actor_type)
+    VALUES(actor_id::text,'operator.created',account_key::text,'account');
+  RETURN account_key;
+END;
+$function$;
+-- +goose StatementEnd
+REVOKE ALL ON FUNCTION auth.provision_operator(text,text[],uuid,text,timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION auth.provision_operator(text,text[],uuid,text,timestamptz) TO sona_auth;
+
+-- +goose StatementBegin
+CREATE FUNCTION auth.control_operator_account(
+  account_key uuid, account_action text, set_enabled bool, new_email text, actor_id uuid,
+  new_password_hash text, expires_at timestamptz, selected_scopes text[]
+) RETURNS TABLE(id uuid,email text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+DECLARE
+  target_id uuid;
+  target_email text;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM auth.accounts WHERE auth.accounts.id=actor_id AND role='admin' AND enabled AND NOT must_change_password) THEN
+    RAISE insufficient_privilege USING MESSAGE='Only an active administrator can control operator accounts';
+  END IF;
+  SELECT a.id INTO target_id FROM auth.accounts a WHERE a.id=account_key AND a.role='operator' FOR UPDATE;
+  IF NOT FOUND THEN RETURN; END IF;
+  IF account_action IS NULL OR account_action NOT IN ('set_enabled','set_email','set_scopes','reset_password','revoke_sessions')
+     OR (account_action='set_enabled' AND set_enabled IS NULL)
+     OR (account_action='set_email' AND (new_email IS NULL OR new_email=''))
+     OR (account_action='set_scopes' AND NOT auth.valid_operator_scopes(selected_scopes))
+     OR (account_action='reset_password' AND (new_password_hash IS NULL OR new_password_hash='' OR expires_at IS NULL OR expires_at<=now())) THEN
+    RAISE check_violation USING MESSAGE='Invalid operator account action';
+  END IF;
+  UPDATE auth.accounts a
+    SET enabled=CASE WHEN account_action='set_enabled' THEN set_enabled ELSE a.enabled END,
+        email=CASE WHEN account_action='set_email' THEN new_email ELSE a.email END,
+        scopes=CASE WHEN account_action='set_scopes' THEN selected_scopes ELSE a.scopes END,
+        password_hash=CASE WHEN account_action='reset_password' THEN new_password_hash ELSE a.password_hash END,
+        must_change_password=CASE WHEN account_action='reset_password' THEN true ELSE a.must_change_password END,
+        temporary_password_expires_at=CASE WHEN account_action='reset_password' THEN expires_at ELSE a.temporary_password_expires_at END,
+        credential_version=a.credential_version+1
+    WHERE a.id=target_id RETURNING a.email INTO target_email;
+  DELETE FROM auth.sessions WHERE account_id=target_id;
+  DELETE FROM auth.codes WHERE account_id=target_id;
+  INSERT INTO audit.events(actor,action,subject,actor_type)
+    VALUES(actor_id::text,'operator.account.'||account_action,target_id::text,'account');
+  RETURN QUERY SELECT target_id,target_email;
+END;
+$function$;
+-- +goose StatementEnd
+REVOKE ALL ON FUNCTION auth.control_operator_account(uuid,text,bool,text,uuid,text,timestamptz,text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION auth.control_operator_account(uuid,text,bool,text,uuid,text,timestamptz,text[]) TO sona_auth;
 
 -- +goose Down
 DROP SCHEMA audit CASCADE;

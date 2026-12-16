@@ -5,11 +5,14 @@ import hashlib
 import hmac
 import json
 import re
+import sqlite3
+import socket
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Lock
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 
 def base64url(value):
@@ -111,8 +114,91 @@ class Handler(BaseHTTPRequestHandler):
             with stream_lock:
                 streams[request_id]["active"] = False
 
+    def idempotent_write(self):
+        try:
+            claims = self.claims()
+            key = self.headers["Idempotency-Key"]
+            digest = self.headers["X-Sonaops-Request-Digest"]
+            assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            namespace = claims["developer_id"] + "/" + claims["sub"]
+            with sqlite3.connect("/tmp/sonaops-fixture-idempotency.db", timeout=10) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS operations(namespace TEXT, key TEXT, digest TEXT, result TEXT, PRIMARY KEY(namespace,key))")
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("SELECT digest,result FROM operations WHERE namespace=? AND key=?", (namespace, key)).fetchone()
+                if row:
+                    if row[0] != digest:
+                        self.send_json(409, {"private": "digest mismatch"})
+                        return
+                    result = json.loads(row[1])
+                else:
+                    result = {"value": body["value"], "executions": 1}
+                    db.execute("INSERT INTO operations VALUES(?,?,?,?)", (namespace, key, digest, json.dumps(result)))
+                db.commit()
+            if row is None:
+                # Commit durable state, then lose the response on purpose.
+                self.connection.shutdown(socket.SHUT_RDWR)
+                self.connection.close()
+                return
+            self.send_json(200, result)
+        except (AssertionError, KeyError, OSError, TypeError, ValueError):
+            self.send_json(400, {"private": "idempotency fixture rejected request"})
+
+    def tenant_task(self, path, create=False):
+        try:
+            claims = self.claims()
+            developer, application = claims["developer_id"], claims["sub"]
+            with sqlite3.connect("/tmp/sonaops-fixture-tasks.db", timeout=10) as db:
+                db.execute("CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,developer TEXT,application TEXT,value INTEGER)")
+                if create:
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                    task = str(uuid4())
+                    value = body["value"]
+                    db.execute("INSERT INTO tasks VALUES(?,?,?,?)", (task, developer, application, value))
+                    db.commit()
+                    self.send_json(201, {"id": task, "value": value, "private": "task-internal"})
+                    return
+                parts = path.path.split("/")
+                task = parts[3]
+                row = db.execute("SELECT developer,application,value FROM tasks WHERE id=?", (task,)).fetchone()
+            if row is None or row[0] != developer or row[1] != application:
+                self.send_json(403, {"private": "object ownership rejected"})
+                return
+            mode = parts[4] if len(parts) > 4 else "result"
+            if mode == "cursor":
+                self.send_json(200, {"cursor": task + ":0"})
+            elif mode == "events":
+                cursors = parse_qs(path.query).get("cursor", [])
+                if len(cursors) > 1 or (cursors and cursors[0] not in {task + ":0", task + ":1"}):
+                    self.send_json(403, {"private": "cursor ownership rejected"})
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for event, data in (("token", {"content": "own task", "cursor": task + ":1"}), ("finish", {"content": "complete"})):
+                    self.wfile.write(("event: " + event + "\ndata: " + json.dumps(data) + "\n\n").encode())
+                    self.wfile.flush()
+            else:
+                self.send_json(200, {"id": task, "value": row[2], "private": "task-internal"})
+        except (AssertionError, KeyError, OSError, TypeError, ValueError, sqlite3.Error):
+            self.send_json(403, {"private": "trusted identity rejected"})
+
     def do_GET(self):
         path = urlsplit(self.path)
+        if path.path.startswith("/tenant/tasks/"):
+            self.tenant_task(path)
+            return
+        if path.path.startswith("/idempotency-result/"):
+            try:
+                claims = self.claims()
+                namespace = claims["developer_id"] + "/" + claims["sub"]
+                key = path.path.rsplit("/", 1)[1]
+                with sqlite3.connect("/tmp/sonaops-fixture-idempotency.db") as db:
+                    row = db.execute("SELECT result FROM operations WHERE namespace=? AND key=?", (namespace, key)).fetchone()
+                self.send_json(200, json.loads(row[0])) if row else self.send_json(404, {"private": "not found"})
+            except (KeyError, OSError, TypeError, ValueError, sqlite3.Error):
+                self.send_json(403, {"private": "identity rejected"})
+            return
         if path.path == "/sse-control/state":
             with stream_lock:
                 state = {key: {"active": value["active"], "mode": value["mode"]} for key, value in streams.items()}
@@ -134,6 +220,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path)
+        if path.path == "/tenant/tasks":
+            self.tenant_task(path, create=True)
+            return
+        if path.path == "/idempotent/drop":
+            self.idempotent_write()
+            return
         if path.path.startswith("/sse-control/ack/"):
             with stream_lock:
                 entry = streams.get(path.path.rsplit("/", 1)[1])
@@ -188,4 +280,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"ok": True, "result": result, "private": "not exposed"})
 
 
-ThreadingHTTPServer(("", 8080), Handler).serve_forever()
+class FixtureServer(ThreadingHTTPServer):
+    # A five-entry development backlog introduces TCP retransmission delays in
+    # the declared 20-connection workload before the gateway sees the traffic.
+    request_queue_size = 128
+
+
+FixtureServer(("", 8080), Handler).serve_forever()

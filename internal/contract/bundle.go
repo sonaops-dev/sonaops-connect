@@ -23,23 +23,26 @@ func ResourceKey(key string) bool { return resourceKey.MatchString(key) }
 // APIDefinition contains portable route settings. Database IDs and live switches
 // belong to the target deployment.
 type APIDefinition struct {
-	Name            string       `json:"name"`
-	Description     string       `json:"description,omitempty"`
-	Method          string       `json:"method"`
-	Path            string       `json:"path"`
-	UpstreamMethod  string       `json:"upstream_method"`
-	UpstreamPath    string       `json:"upstream_path"`
-	TimeoutMS       int          `json:"timeout_ms"`
-	RatePerMinute   int          `json:"rate_per_minute"`
-	PublicRequest   RequestSpec  `json:"public_request"`
-	UpstreamRequest RequestSpec  `json:"upstream_request"`
-	Bindings        []Binding    `json:"bindings"`
-	PublicResponse  ResponseSpec `json:"public_response"`
-	Outcome         Outcome      `json:"outcome"`
+	StreamPolicy    *StreamPolicy     `json:"stream_policy,omitempty"`
+	Governance      *GovernanceLimits `json:"governance,omitempty"`
+	CallPolicy      *CallPolicy       `json:"call_policy,omitempty"`
+	Name            string            `json:"name"`
+	Description     string            `json:"description,omitempty"`
+	Method          string            `json:"method"`
+	Path            string            `json:"path"`
+	UpstreamMethod  string            `json:"upstream_method"`
+	UpstreamPath    string            `json:"upstream_path"`
+	TimeoutMS       int               `json:"timeout_ms"`
+	RatePerMinute   int               `json:"rate_per_minute"`
+	PublicRequest   RequestSpec       `json:"public_request"`
+	UpstreamRequest RequestSpec       `json:"upstream_request"`
+	Bindings        []Binding         `json:"bindings"`
+	PublicResponse  ResponseSpec      `json:"public_response"`
+	Outcome         Outcome           `json:"outcome"`
 }
 
 func DefinitionOf(r Route) APIDefinition {
-	return APIDefinition{
+	return APIDefinition{StreamPolicy: r.StreamPolicy, Governance: r.Governance, CallPolicy: r.CallPolicy,
 		Name: r.Name, Description: r.Description, Method: r.Method, Path: r.Path,
 		UpstreamMethod: r.UpstreamMethod, UpstreamPath: r.UpstreamPath,
 		TimeoutMS: r.TimeoutMS, RatePerMinute: r.RatePerMinute,
@@ -49,7 +52,7 @@ func DefinitionOf(r Route) APIDefinition {
 }
 
 func (d APIDefinition) Route(groupID, upstreamID string) Route {
-	return Route{
+	return Route{StreamPolicy: d.StreamPolicy, Governance: d.Governance, CallPolicy: d.CallPolicy,
 		Name: d.Name, Description: d.Description, Method: d.Method, Path: d.Path,
 		GroupID: groupID, UpstreamID: upstreamID,
 		UpstreamMethod: d.UpstreamMethod, UpstreamPath: d.UpstreamPath,

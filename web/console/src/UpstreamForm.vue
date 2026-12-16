@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { t } from '../../shared/src/locale'
 import { Input, Textarea, Collapse, CollapseItem } from '@arco-design/web-vue'
+import GovernanceEditor from '../../shared/src/GovernanceEditor.vue'
 import OptionalNumber from '../../shared/src/OptionalNumber.vue'
 import type { UpstreamInput } from './consoleAPI'
 
@@ -40,5 +41,6 @@ const networks = defineModel<string>('networks', { required: true })
       <label>{{ t('upstreamForm.circuitBreakerFailures') }}<OptionalNumber v-model="draft.breaker_failures" :min="1" :max="100" /></label>
       <label>{{ t('upstreamForm.circuitBreakerCooldownMs') }}<OptionalNumber v-model="draft.breaker_cooldown_ms" :min="1000" :max="300000" /></label>
     </div>
+    <GovernanceEditor v-model="draft.governance" />
   </CollapseItem></Collapse>
 </template>

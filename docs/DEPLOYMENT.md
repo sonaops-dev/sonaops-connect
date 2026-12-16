@@ -14,9 +14,7 @@ cp .env.example .env
 ./scripts/compose.sh up -d --build --wait
 ```
 
-启动器默认使用项目 `sonaops-connect`，从 Docker 地址池创建各专用网桥，保留 Edge 的固定内部地址并据此建立精确信任。生成的数据源密码、认证签名文件、上游加密主密钥及私网凭证默认保存在权限受限的 `.local/sonaops-connect/config`，按服务只读挂载。重复启动复用文件和数据卷。发现已有内置数据卷却缺少凭证时，启动器要求从备份恢复。地址池管理与冲突排查参见 [Docker Compose 网络说明](https://docs.docker.com/compose/how-tos/networking/)。
-
-已用 `sonaops-openapi` 部署的实例可执行 `export COMPOSE_PROJECT_NAME=sonaops-openapi`，再运行本指南中的 Compose 命令，继续使用原有数据卷和凭证。已发布的自定义平台名称可在运营后台「Settings」中调整。
+启动器默认使用项目 `sonaops-connect`，从专用的 10.240.0.0/12 范围为各网桥分配 /28 子网，创建时由 Docker 检查地址重叠并重选候选，保留 Edge 的固定内部地址并据此建立精确信任。生成的数据源密码、认证签名文件、上游加密主密钥及私网凭证默认保存在权限受限的 `.local/sonaops-connect/config`，按服务只读挂载。重复启动复用文件和数据卷。发现已有内置数据卷却缺少凭证时，启动器要求从备份恢复。地址池管理与冲突排查参见 [Docker Compose 网络说明](https://docs.docker.com/compose/how-tos/networking/)。
 
 ## 部署前选择数据源
 
@@ -42,6 +40,12 @@ cp .env.example .env
 ```nginx
 location / {
     proxy_pass http://127.0.0.1:28403;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_read_timeout 60s;
+    proxy_next_upstream off;
+    gzip off;
     proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-Proto https;
@@ -50,6 +54,8 @@ location / {
     proxy_set_header Forwarded "";
 }
 ```
+
+公开 API、管理测试台和门户调试经过的每一层代理都应使用这些流式设置。读取超时按相邻数据块之间的空闲时间计算，必须长于 Gateway 向下游发送心跳的间隔。编译器限定该间隔不超过 30 秒。上游保活应短于契约声明的上游空闲超时，该超时最大 300 秒；它与 Gateway 的下游心跳分别计时。重试由 Gateway 根据操作语义控制。验证时使用延迟输出夹具，确认首事件在流结束前可见。
 
 若有更外层的受管负载均衡器，先在宿主机代理限定其可信地址并解析真实连接来源，再重新设置 `X-Real-IP`。项目只从 `EDGE_TRUSTED_PROXY` 指定的一个 TCP 对端接受该头。填写 Edge 容器实际看到的代理源地址。经 Docker NAT 时应先确认映射后的精确地址，避免将能直连 Edge 的共享桥接节点当成可信代理。将宿主机回环端口的访问范围限定在同机受信进程。未配置可信代理时，Edge 使用 TCP 对端的 IP。Edge 按固定配置重建转发协议，覆盖外部请求 ID，并清除其他转发头。Go 服务仅信任启动器为 Edge 保留的内部地址。启用 IP 白名单前，通过真实客户端完成一次允许和一次拒绝测试。
 
@@ -73,7 +79,7 @@ location / {
 
 以下命令以默认内置模式为例。外置模式在每条命令中传入 `--external-data`。 [数据源部署](DATA-SERVICES.md)
 
-新版登录流程由初始迁移创建数据库约束。重新部署时请使用全新数据库和配置目录。
+初始迁移一次创建完整约束。首次部署使用空白数据库和独立配置目录。
 
 ```sh
 ./scripts/compose.sh config --quiet
@@ -118,9 +124,17 @@ curl -fsS https://api.connect.example.invalid/.well-known/jwks.json
 
 通过 `./scripts/compose.sh exec edge nginx -t` 校验实际加载的 Edge 配置。用响应 `X-Request-ID` 关联 Edge 访问行、网关调用审计和上游日志。Edge 自身返回的 404、413、502、504 使用统一 JSON 信封。迁移失败时先查 PostgreSQL 日志、角色权限及 Goose 版本表。网关快照拒绝时查看网关日志中的版本代数并核对上游配置，修正后重新发布。401 检查令牌有效期、签发者、凭证状态和时钟，403 检查权限和 IP 白名单，429 检查流量策略，502 或 504 检查上游、映射和超时设置。日常停止和重启保留命名卷。备份、恢复和升级使用同一固定的项目名及配置目录。
 
+### 发布收敛与连接排空
+
+发布提交后在版本页核对每个 Gateway 的目标代次、实际代次、摘要和最近回报。`submitted`、`deploying`、`effective` 和 `partially_failed` 分别表示已提交、部署中、全部目标实例生效和部分失败。只有全部目标实例确认同一摘要才算生效。加载失败会立即使 `/readyz` 返回 503，持续未收敛超过 30 秒的实例也拒绝新业务请求。负载均衡器必须按就绪状态摘流。修复部署基线后确认实例重新收敛再恢复流量。剩余容量无法承担业务时，通过已审核的回滚变更集重新发布。
+
+发布切换时，已开始的请求持有所属快照，新请求获取当前快照。流按原契约寿命与令牌到期时间结束，操作最大寿命上限为一小时，应用令牌最长 15 分钟。计划缩容前停止向目标实例分配新请求，观察 `sonaops_gateway_streams_active` 和 `sonaops_gateway_streams_old_generation`。进程收到 SIGTERM 后给予已接收请求 12 秒完成时间，再关闭剩余连接并等待最多 3 秒完成审计与租约释放。Compose 为 Go 服务保留 25 秒停止窗口。意外进程退出的并发租约最长 30 秒失效。
+
+流式请求的 HTTP 200 只表示握手成功。调用日志另记终止码、事件数、字节数和首业务事件耗时。`/metrics` 提供按固定流类型和结果分类的握手、终止、首事件及持续时间直方图，标签不包含应用、请求或事件正文。有限流完成率使用 `outcome="completed"` 相对于已接收有限流的计数，并考虑测量窗口内仍活跃的流。长期订阅的正常关闭和客户端取消分别统计。
+
 ## 升级、回滚与恢复
 
-本次发布直接采用含运营配置的新初始迁移。在空白数据库和独立 Redis 实例上部署，并使用新配置目录和 Compose 项目名。新迁移遇到此前的 Sonaops 数据库会退出。现有部署可用其原版本和卷继续运行。
+项目采用一份完整的初始数据库定义。从空白数据库、独立 Redis 实例和新配置目录部署。数据库、镜像、契约编译摘要和配置文件共同组成一套交付基线。
 
 部署前保留 Git 版本及当前镜像标识，完成 PostgreSQL 和配置备份。应用镜像由 Compose 构建命名，留档可为已验收的镜像另建标签。运行 `config --quiet`、`build`、`up -d --wait`，然后执行入口和上游验收。登记 Git 提交、镜像标签和 `./scripts/compose.sh images --format json` 的镜像标识。应用镜像和数据库备份以同一基线为单位保管。发布快照回滚从运营后台执行，实时权限和签名密钥继续按当前状态生效。
 
@@ -147,4 +161,4 @@ PostgreSQL 是业务记录和发布状态的来源。Redis 可从空卷重建，
 
 ### 结构化契约基线
 
-本版本从空 PostgreSQL 数据库初始化结构化契约基线。首次联调使用新的 Compose 项目、数据卷和配置目录。已有部署可以独立留存用于备份或查阅。迁移工具会拒绝包含先前基线的数据库。新入口按公开 `/api/…` 路径转发，旧业务路径会返回 HTTP 404。生产和测试继续单独部署。应用回滚期间，镜像必须与其数据库和快照格式配套。
+从空 PostgreSQL 数据库初始化结构化契约基线。首次联调使用独立 Compose 项目、数据卷和配置目录。公开业务入口统一使用 `/api/…`。生产和测试分别部署。应用恢复时，镜像必须与其数据库和快照格式配套。

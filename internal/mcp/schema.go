@@ -20,6 +20,8 @@ func SchemaFor[T any](overrides map[reflect.Type]*jsonschema.Schema) (*jsonschem
 		reflect.TypeFor[contract.Schema]():     definitionRef("schema"),
 		reflect.TypeFor[contract.Projection](): definitionRef("projection"),
 		reflect.TypeFor[contract.Source]():     definitionRef("source"),
+		reflect.TypeFor[contract.Predicate]():  definitionRef("predicate"),
+		reflect.TypeFor[contract.Expression](): definitionRef("expression"),
 	}
 	for value, schema := range overrides {
 		types[value] = schema
@@ -74,6 +76,7 @@ func managementDefinitions() map[string]*jsonschema.Schema {
 		"projection": {
 			Type: "object", AdditionalProperties: falseSchema(),
 			Properties: map[string]*jsonschema.Schema{
+				"expression": definitionRef("expression"),
 				"from":       stringField(),
 				"properties": {Type: "object", AdditionalProperties: definitionRef("projection")},
 				"items":      definitionRef("projection"),
@@ -84,11 +87,22 @@ func managementDefinitions() map[string]*jsonschema.Schema {
 		"source": {
 			Type: "object", Required: []string{"kind"}, AdditionalProperties: falseSchema(),
 			Properties: map[string]*jsonschema.Schema{
-				"kind":       stringField(),
+				"expression": definitionRef("expression"),
+				"kind":       {Type: "string", Enum: []any{"public", "fixed", "context", "credential", "concat", "expression"}},
 				"ref":        stringField(),
 				"value":      {},
 				"parts":      {Type: "array", Items: definitionRef("source")},
 				"conversion": definitionRef("conversion"),
+			},
+		},
+		"expression": {
+			Type: "object", Required: []string{"code", "inputs"}, AdditionalProperties: falseSchema(),
+			Properties: map[string]*jsonschema.Schema{
+				"code": {Type: "string", MinLength: new(1), MaxLength: new(contract.ExpressionMaxBytes)},
+				"inputs": {Type: "object", MaxProperties: new(32), AdditionalProperties: &jsonschema.Schema{
+					Type: "object", Required: []string{"ref", "schema"}, AdditionalProperties: falseSchema(),
+					Properties: map[string]*jsonschema.Schema{"ref": stringField(), "schema": definitionRef("schema")},
+				}},
 			},
 		},
 		"conversion": {
@@ -96,8 +110,12 @@ func managementDefinitions() map[string]*jsonschema.Schema {
 			Properties: map[string]*jsonschema.Schema{"kind": stringField(), "values": {Type: "object"}},
 		},
 		"predicate": {
-			Type: "object", Required: []string{"path", "equals"}, AdditionalProperties: falseSchema(),
-			Properties: map[string]*jsonschema.Schema{"path": stringField(), "equals": {}},
+			Type: "object", AdditionalProperties: falseSchema(),
+			Properties: map[string]*jsonschema.Schema{"path": stringField(), "equals": {}, "expression": definitionRef("expression")},
+			OneOf: []*jsonschema.Schema{
+				{Required: []string{"path", "equals"}, Properties: map[string]*jsonschema.Schema{"expression": falseSchema()}},
+				{Required: []string{"expression"}, Properties: map[string]*jsonschema.Schema{"path": falseSchema(), "equals": falseSchema()}},
+			},
 		},
 	}
 }

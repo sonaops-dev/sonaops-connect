@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {useConsoleAccess} from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Badge, Button, Doption, Dropdown, Input, Select, Table, Tag } from '@arco-design/web-vue'
@@ -13,18 +14,25 @@ import { useSearch } from '../../../shared/src/useSearch'
 import EnableDialog from '../EnableDialog.vue'
 import RouteForm from '../RouteForm.vue'
 import ImportCandidates from '../api/ImportCandidates.vue'
+import CandidateReview from '../api/CandidateReview.vue'
+import type {ReviewablePlan} from '../../../shared/src/api'
+import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
+import type {EffectiveGovernance} from '../../../shared/src/api'
 import TestEvidence from '../api/TestEvidence.vue'
 import TestWorkbench from '../api/TestWorkbench.vue'
 import { admin } from '../consoleAPI'
-import type { Group, Upstream } from '../consoleAPI'
+import type { Group, Upstream, UpstreamChoice } from '../consoleAPI'
 import { useEnable } from '../useEnable'
 
 defineProps<{ heading: PageHeading }>()
+const access=useConsoleAccess()
 const { data, busy, error, refresh } = usePageData(async () => {
   const [apis, groups, upstreams] = await Promise.all([
-    admin.list<APIRoute>('apis'), admin.list<Group>('groups'), admin.list<Upstream>('upstreams'),
+    admin.list<APIRoute>('apis'), access.can('groups:read') ? admin.list<Group>('groups') : Promise.resolve([]), access.can('upstreams:read') ? admin.list<Upstream>('upstreams') : Promise.resolve([]),
   ])
-  return { apis, groups, upstreams }
+  const knownGroups:Group[]=groups.length ? groups : [...new Map(apis.map(api=>[api.group_id,{id:api.group_id,name:api.group || api.group_id,description:'',key:api.group_key}])).values()]
+  const knownUpstreams:UpstreamChoice[]=upstreams.length ? upstreams : [...new Map(apis.map(api=>[api.upstream_id,{id:api.upstream_id,name:api.upstream || api.upstream_id,enabled:true}])).values()]
+  return { apis, groups:knownGroups, upstreams:knownUpstreams }
 }, { apis: [], groups: [], upstreams: [] })
 
 const { busy: saving, error: actionError, run } = useAction()
@@ -41,15 +49,16 @@ const method = ref('')
 const group = ref('')
 const publication = ref('')
 const selected = ref<string[]>([])
-const plan = ref<{id:string;revision:string;active_version:number;added:unknown[];changed:unknown[];removed:unknown[];validation_error?:string;expires_at:string}>()
+const reviewRevision = ref<string>()
+const plan = ref<ReviewablePlan & {id:string;revision:string;active_version:number;effective_governance:Record<string,EffectiveGovernance>;added:unknown[];changed:unknown[];removed:unknown[];validation_error?:string;expires_at:string}>()
 const releaseNote = ref('')
 function preview(ids: string[]) {
-  return run(async () => {plan.value = await admin.send('publish/plan','POST',{api_ids:ids});releaseNote.value = ''})
+  return run(async () => {reviewRevision.value=undefined;plan.value = await admin.send('publish/plan','POST',{api_ids:ids});releaseNote.value = ''})
 }
 function publish() {
-  if (!plan.value || plan.value.validation_error) return
+  if (!plan.value || plan.value.validation_error || !reviewRevision.value) return
   return run(async () => {
-    await admin.send('api-change-sets/' + plan.value!.id + '/publish','POST',{revision:plan.value!.revision,note:releaseNote.value})
+    await admin.send('change-sets/' + plan.value!.id + '/publish','POST',{revision:reviewRevision.value,note:releaseNote.value})
     plan.value = undefined;selected.value = [];await refresh()
   })
 }
@@ -116,7 +125,7 @@ function newRoute(): APIRoute {
     name: '', description: '', group_id: '', upstream_id: '',
     method: 'GET', path: '/api/', upstream_method: 'GET', upstream_path: '/',
     timeout_ms: 0, rate_per_minute: 0,
-    public_request: {}, upstream_request: {}, bindings: [],
+    public_request: {format:'none'}, upstream_request: {format:'none'}, bindings: [],
     public_response: { mode:'single',format:'json',status:200 }, outcome: { success_statuses: [200], errors: [] },
   }
 }
@@ -134,7 +143,7 @@ function open(row?: APIRoute) {
     initialRoute.value = JSON.stringify(route.value)
     return
   }
-  const { id: _id, enabled: _enabled, published: _published, publication_status: _status, validation_error: _validation, test_evidence: _evidence, group: _group, group_key: _groupKey, ...spec } = row
+  const { id: _id, enabled: _enabled, published: _published, publication_status: _status, validation_error: _validation, test_evidence: _evidence, group: _group, group_key: _groupKey, upstream: _upstream, ...spec } = row
   route.value = {
     ...newRoute(),
     ...JSON.parse(JSON.stringify(spec)),
@@ -151,7 +160,7 @@ function review(candidate: APIRoute, notices: string[]) {
   const imported = route.value
   if (!imported) return
   importedRequest.value = { request: imported.public_request, bindings: imported.bindings }
-  imported.public_request = {}
+  imported.public_request = {format:'none'}
   imported.bindings = []
   const response = imported.public_response
   if (response?.schema && response.mapping) {
@@ -227,9 +236,9 @@ function save(stay = false) {
 
   <PageView v-else-if="!route" :title="heading.title" :description="heading.description" :busy="busy" :error="error" :reload="refresh">
     <template #actions>
-      <Button v-if="selected.length" @click="preview(selected)">{{ t('workspace.publishSelected') }} ({{ selected.length }})</Button>
-      <Button @click="importOpen = true">{{ t('apIs.importApi') }}</Button>
-      <Button type="primary" @click="open()"><template #icon><IconPlus /></template>{{ t('apIs.newApi') }}</Button>
+      <Button v-if="selected.length && access.can('releases:publish')" @click="preview(selected)">{{ t('workspace.publishSelected') }} ({{ selected.length }})</Button>
+      <Button v-if="access.isAdmin()" @click="importOpen = true">{{ t('apIs.importApi') }}</Button>
+      <Button v-if="access.isAdmin()" type="primary" @click="open()"><template #icon><IconPlus /></template>{{ t('apIs.newApi') }}</Button>
     </template>
     <section class="panel">
       <div class="toolbar">
@@ -249,9 +258,9 @@ function save(stay = false) {
           <template #availability="{ record: row }"><Badge :status="row.enabled ? 'success' : 'normal'" :text="row.enabled ? t('common.enabled') : t('common.disabled')" /></template>
           <template #rate="{ record: row }">{{ row.rate_per_minute ? row.rate_per_minute + ' / min' : t('upstreamChanges.platformDefault') }}</template>
           <template #actions="{ record: row }"><div class="table-actions">
-              <Button type="text" @click="open(row)">{{ t('apIs.edit') }}</Button>
-              <Button type="text" @click="testing = row">{{ t('apIs.testApi') }}</Button>
-              <Dropdown trigger="click" position="br">
+              <Button v-if="access.can('apis:write','api',row.id)" type="text" @click="open(row)">{{ t('apIs.edit') }}</Button>
+              <Button v-if="access.can('apis:simulate','api',row.id) || access.can('apis:test','api',row.id)" type="text" @click="testing = row">{{ t('apIs.testApi') }}</Button>
+              <Dropdown v-if="access.isAdmin()" trigger="click" position="br">
                 <Button type="text" :aria-label="t('apIs.moreActionsFor', { name: row.name })">{{ t('apIs.more') }}</Button>
                 <template #content><Doption @click="copy(row)">{{ t('workspace.copy') }}</Doption><Doption @click="preview([row.id])">{{ t('workspace.publish') }}</Doption><Doption><Button type="text" @click="toggle(row.id, row.name, !!row.enabled)">{{ row.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button></Doption></template>
               </Dropdown>
@@ -265,10 +274,12 @@ function save(stay = false) {
       </div>
     </section>
     <template #dialogs>
-      <Modal v-if="plan" :title="t('workspace.publish')" :submit="plan.validation_error ? undefined : t('workspace.publish')" :busy="saving" :error="plan.validation_error || actionError" @close="plan = undefined" @submit="publish">
+      <Modal v-if="plan" :title="t('workspace.publish')" :submit="plan.validation_error || !reviewRevision ? undefined : t('workspace.publish')" :busy="saving" :error="plan.validation_error || actionError" @close="plan = undefined" @submit="publish">
         <p>{{ t('workspace.selectedOnly') }}</p>
         <p>{{ t('workspace.baseRelease') }} {{ plan.active_version }}</p>
         <pre class="code-block">{{ JSON.stringify({added:plan.added,changed:plan.changed,removed:plan.removed},null,2) }}</pre>
+        <CandidateReview :key="plan.id" v-model="reviewRevision" :plan="plan" />
+        <EffectiveGovernanceView :policies="plan.effective_governance" :names="Object.fromEntries(data.apis.filter(a=>a.id).map(a=>[a.id!,a.name]))" />
         <label>{{ t('workspace.releaseNote') }}<Input v-model="releaseNote" /></label>
       </Modal>
       <EnableDialog v-if="pendingStatus" entity="apis" :item="pendingStatus" @close="pendingStatus = undefined" @saved="statusSaved" />

@@ -1,0 +1,319 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sonaops/sonaops-connect/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/platform"
+)
+
+func TestRestrictedOperationalViews(t *testing.T) {
+	url, writerURL := os.Getenv("SONAOPS_TEST_DEPLOYMENT_DB"), os.Getenv("SONAOPS_TEST_DEPLOYMENT_FIXTURE_DB")
+	if url == "" || writerURL == "" {
+		t.Skip("requires dedicated operational-view database")
+	}
+	ctx := context.WithValue(context.Background(), identityKey{}, identity{ID: platform.UUID(), Role: "admin"})
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	writer, err := pgxpool.New(ctx, writerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	s := &service{Resources: &platform.Resources{DB: pool}}
+	up, group := seedBundleDeployment(t, ctx, s, "operations.test", "operations", "operations")
+	route := fixtureBundle().APIs[0].Definition.Route(group, up.ID)
+	route.UpstreamRevision = up.Revision
+	one, err := s.persistAPIDraft(ctx, route, "", "operations.one", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route.Path = "/api/operations/two"
+	two, err := s.persistAPIDraft(ctx, route, "", "operations.two", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var base int64
+	if err = pool.QueryRow(ctx, "SELECT version_id FROM gateway.active").Scan(&base); err != nil {
+		t.Fatal(err)
+	}
+	for _, api := range []string{one.ID, two.ID} {
+		developer, application := platform.UUID(), platform.UUID()
+		if _, err = writer.Exec(ctx, "INSERT INTO management.developers(id,name,kind) VALUES($1,$2,'organization')", developer, developer); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = writer.Exec(ctx, "INSERT INTO management.applications(id,developer_id,name) VALUES($1,$2,$3)", application, developer, application); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = writer.Exec(ctx, "INSERT INTO audit.calls(request_id,app_id,api_id,method,status,code,latency_ms) VALUES($1,$2,$3,'GET',200,'OK',1)", platform.UUID(), application, api); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = writer.Exec(ctx, "INSERT INTO audit.events(actor,action,subject) VALUES($1,'api.updated',$2)", actor(ctx).ID, api); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = writer.Exec(ctx, "INSERT INTO audit.events(actor,action,subject) VALUES($1,'settings.updated','global')", actor(ctx).ID); err != nil {
+		t.Fatal(err)
+	}
+	operator := platform.UUID()
+	limited := context.WithValue(context.Background(), identityKey{}, identity{ID: operator, Role: "management"})
+	limited = context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID()})
+	for _, scope := range []string{"overview:read", "logs:read", "audit:read", "releases:read"} {
+		if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
+ VALUES('management_client',$1,$2,'api',$3,$4)`, operator, scope, one.ID, actor(ctx).ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Exercise the real restricted create path and inherited scope intersection,
+	// including PostgreSQL UUID/text casts in grantCreatedAPI.
+	writeCtx := context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: []string{"apis:write", "apis:read", "apis:simulate", "releases:publish"}})
+	for _, scope := range []string{"apis:write", "apis:read", "apis:simulate", "releases:publish"} {
+		for kind, id := range map[string]string{"api_group": group, "upstream": up.ID} {
+			if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
+ VALUES('management_client',$1,$2,$3,$4,$5)`, operator, scope, kind, id, actor(ctx).ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	writable := route
+	writable.Path = "/api/operations/restricted"
+	created, err := s.persistAPIDraft(writeCtx, writable, "", "operations.restricted", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.requireResource(writeCtx, "apis:read", "api", created.ID); err != nil {
+		t.Fatal("creator cannot read its authorized API:", err)
+	}
+	if err = s.requireResource(writeCtx, "apis:status", "api", created.ID); err == nil {
+		t.Fatal("creation escalated a scope absent from parents and token")
+	}
+	found, err := s.mcpDraft(writeCtx, created.Key)
+	if err != nil || found.ID != created.ID {
+		t.Fatalf("created API unavailable through MCP read: %+v %v", found, err)
+	}
+	forbidden := writable
+	forbidden.GroupID = platform.UUID()
+	forbidden.Path = "/api/operations/forbidden"
+	if _, err = s.persistAPIDraft(writeCtx, forbidden, "", "operations.forbidden", "", 0); err == nil {
+		t.Fatal("cross-group create succeeded")
+	}
+
+	// A change-set owner and parent simulation grants do not grant simulation
+	// of an existing API after its exact API permission is revoked.
+	selected, err := s.planSelectedAPIs(writeCtx, []string{created.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = writer.Exec(ctx, "DELETE FROM management.resource_permissions WHERE actor_type='management_client' AND actor_key=$1 AND scope='apis:simulate' AND resource_kind='api' AND resource_id=$2", operator, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	sample := candidateSample{APIID: created.ID, ExpectedUpstream: &sampleUpstream{}, Fixture: candidateFixture{Status: 200}, Expected: sampleResponse{Status: 200, Code: "OK", Data: json.RawMessage("null")}}
+	if _, err = s.runCandidateSample(writeCtx, selected.ID, sample); err == nil {
+		t.Fatal("change-set owner bypassed revoked existing API simulation permission")
+	}
+	var count int
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM management.test_evidence WHERE change_set_id=$1", selected.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("denied simulation persisted evidence: %d %v", count, err)
+	}
+	// A portable CREATE candidate does not yet have an API resource. Its
+	// explicitly granted target parents remain the authorization boundary.
+	portable := fixtureBundle()
+	portable.APIs[0].Key = "operations.candidate"
+	portable.APIs[0].Definition.Path = "/api/operations/candidate"
+	portable.APIs[0].GroupKey = "operations"
+	portable.APIs[0].UpstreamKey = up.Identifier
+	portable.Groups[0].Key = "operations"
+	for kind, id := range map[string]string{"api_group": group, "upstream": up.ID} {
+		if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'bundles:import',$2,$3,$4)`, operator, kind, id, actor(ctx).ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	candidatePlan, err := s.planBundleImport(writeCtx, bundlePlanInput{Bundle: portable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidatePlan.Candidates) != 1 {
+		t.Fatalf("expected one CREATE candidate, got%+v", candidatePlan.Candidates)
+	}
+	sample.APIID = candidatePlan.Candidates[0].APIID
+	result, err := s.runCandidateSample(writeCtx, candidatePlan.ID, sample)
+	if err != nil || !result.Passed {
+		t.Fatalf("authorized CREATE candidate failed: %+v %v", result, err)
+	}
+	// Global review scope and an unrelated API review grant must not review
+	// an owned change set for another existing API.
+	reviewCtx := context.WithValue(writeCtx, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: []string{"releases:review"}})
+	sample.APIID = created.ID
+	if result, err = s.runCandidateSample(ctx, selected.ID, sample); err != nil || !result.Passed {
+		t.Fatalf("admin evidence setup failed: %+v %v", result, err)
+	}
+	if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'releases:review','api',$2,$3)`, operator, one.ID, actor(ctx).ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.reviewCandidates(reviewCtx, selected.ID, selected.Revision); err == nil {
+		t.Fatal("unrelated API review permission reviewed owned existing-API candidate")
+	}
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM management.change_set_reviews WHERE change_set_id=$1", selected.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("denied review persisted approval: %d %v", count, err)
+	}
+	for kind, id := range map[string]string{"api_group": group, "upstream": up.ID} {
+		if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'releases:review',$2,$3,$4)`, operator, kind, id, actor(ctx).ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = s.reviewCandidates(reviewCtx, candidatePlan.ID, candidatePlan.Revision); err != nil {
+		t.Fatal("authorized parent-based CREATE review failed:", err)
+	}
+	// Moving an existing API requires both source and target group authority.
+	var targetGroup string
+	if err = writer.QueryRow(ctx, "INSERT INTO management.api_groups(key,name) VALUES('operations.target','Target') RETURNING id::text").Scan(&targetGroup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'apis:write','api_group',$2,$3)`, operator, targetGroup, actor(ctx).ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = writer.Exec(ctx, "DELETE FROM management.resource_permissions WHERE actor_type='management_client' AND actor_key=$1 AND scope='apis:write' AND resource_kind='api_group' AND resource_id=$2", operator, group); err != nil {
+		t.Fatal(err)
+	}
+	moved := created.Route
+	moved.GroupID = targetGroup
+	if _, err = s.persistAPIDraft(writeCtx, moved, created.ID, created.Key, "", created.Generation); err == nil {
+		t.Fatal("API moved without source group permission")
+	}
+	var persistedGroup string
+	if err = pool.QueryRow(ctx, "SELECT group_id::text FROM management.apis WHERE id=$1", created.ID).Scan(&persistedGroup); err != nil || persistedGroup != group {
+		t.Fatalf("denied move changed original group: %s %v", persistedGroup, err)
+	}
+	initialCtx := context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: []string{"developers:write", "grants:write"}})
+	initial, _ := json.Marshal(contract.DeveloperCreate{Name: "Restricted provision", Email: "restricted@example.invalid", Kind: "organization", APIIDs: []string{two.ID}})
+	request := httptest.NewRequest(http.MethodPost, "/developers", bytes.NewReader(initial)).WithContext(initialCtx)
+	response := httptest.NewRecorder()
+	s.createDeveloper(response, request)
+	if response.Code != 403 {
+		t.Fatalf("initial authorization bypassed per-API grants: %d %s", response.Code, response.Body.String())
+	}
+	invoke := func(handler http.HandlerFunc, target any) {
+		t.Helper()
+		request := httptest.NewRequest("GET", "/", nil).WithContext(limited)
+		response := httptest.NewRecorder()
+		handler(response, request)
+		if response.Code != 200 {
+			t.Fatalf("operational query failed %d: %s", response.Code, response.Body.String())
+		}
+		if err = json.Unmarshal(response.Body.Bytes(), target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var overview dashboard
+	invoke(s.overview, &overview)
+	if overview.APIs != 1 || overview.Calls != 1 || overview.Developers != 0 || overview.Applications != 0 || overview.ActiveVersion != nil {
+		t.Fatalf("overview exposed ungranted aggregates: %+v", overview)
+	}
+	var calls []call
+	invoke(s.calls, &calls)
+	if len(calls) != 1 || calls[0].APIID != one.ID {
+		t.Fatalf("logs exposed ungranted API: %+v", calls)
+	}
+	var events []event
+	invoke(s.events, &events)
+	if len(events) == 0 {
+		t.Fatal("explicitly authorized audit entries were omitted")
+	}
+	for _, event := range events {
+		if event.Subject != one.ID {
+			t.Fatalf("unscoped audit entry escaped: %+v", event)
+		}
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := loadRelease(ctx, tx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Routes = []contract.Route{one.Route, two.Route}
+	if err = persistRelease(ctx, tx, snapshot, "operational diff", "fixture.publish", "", &releaseResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	diff, err := s.compareReleases(limited, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diff.Removed) != 1 || diff.Removed[0].ID != one.ID {
+		t.Fatalf("historical diff exposed ungranted API: %+v", diff)
+	}
+
+	// Historical rollback can consist only of removals. Exact API review rights
+	// must cover every removal even though no transformation sample is needed.
+	removalPlan, err := s.planHistoricalRelease(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(removalPlan.Removed) != 2 || len(removalPlan.Candidates) != 0 {
+		t.Fatalf("expected removal-only plan: %+v", removalPlan)
+	}
+	if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'releases:review','change_set',$2,$3)`, operator, removalPlan.ID, actor(ctx).ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.reviewCandidates(reviewCtx, removalPlan.ID, removalPlan.Revision); err == nil {
+		t.Fatal("removal-only review bypassed ungranted removed API")
+	}
+	if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'releases:review','api',$2,$3)`, operator, two.ID, actor(ctx).ID); err != nil {
+		t.Fatal(err)
+	}
+	approvedRemoval, err := s.reviewCandidates(reviewCtx, removalPlan.ID, removalPlan.Revision)
+	if err != nil {
+		t.Fatal("fully granted removal review failed:", err)
+	}
+	// Ordinary publication rights cannot retain a rollback capability after its
+	// global scope or any removed API's rollback permission has been revoked.
+	for kind, ids := range map[string][]string{"api": {one.ID, two.ID}, "change_set": {removalPlan.ID}} {
+		for _, id := range ids {
+			if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'releases:publish',$2,$3,$4)`, operator, kind, id, actor(ctx).ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'releases:rollback','api',$2,$3)`, operator, one.ID, actor(ctx).ID); err != nil {
+		t.Fatal(err)
+	}
+	var beforeRollback int64
+	if err = pool.QueryRow(ctx, "SELECT version_id FROM gateway.active").Scan(&beforeRollback); err != nil {
+		t.Fatal(err)
+	}
+	for _, scopes := range [][]string{{"releases:publish"}, {"releases:publish", "releases:rollback"}} {
+		publishCtx := context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: scopes})
+		_, err = s.commitAPIChanges(publishCtx, removalPlan.ID, bundlePublishInput{Revision: approvedRemoval.Revision})
+		var denied *pgconn.PgError
+		if !errors.As(err, &denied) || denied.Code != "42501" {
+			t.Fatalf("revoked rollback rights must deny42501 for%v: %v", scopes, err)
+		}
+		var afterRollback int64
+		var state string
+		if err = pool.QueryRow(ctx, "SELECT version_id FROM gateway.active").Scan(&afterRollback); err != nil {
+			t.Fatal(err)
+		}
+		if err = pool.QueryRow(ctx, "SELECT status FROM management.change_sets WHERE id=$1", removalPlan.ID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		if afterRollback != beforeRollback || state != "planned" {
+			t.Fatalf("rejected rollback mutatedactive/status: %d %s", afterRollback, state)
+		}
+	}
+}

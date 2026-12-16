@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -25,19 +26,32 @@ type Snapshot struct {
 }
 
 type snapshotDocument struct {
-	SchemaVersion int             `json:"schema_version"`
-	PayloadHash   string          `json:"payload_hash"`
-	PolicyHash    string          `json:"policy_hash"`
-	Payload       json.RawMessage `json:"payload"`
+	CompilerDigest string          `json:"compiler_digest"`
+	SchemaVersion  int             `json:"schema_version"`
+	PayloadHash    string          `json:"payload_hash"`
+	PolicyHash     string          `json:"policy_hash"`
+	Payload        json.RawMessage `json:"payload"`
+}
+
+// NormalizeSnapshot gives snapshot collections one representation before hashing
+// or persistence. Collection order has no routing meaning; each route and
+// upstream revision keeps its identity. Clone both slices before sorting so
+// normalization never changes a caller's working snapshot.
+func NormalizeSnapshot(snapshot Snapshot) Snapshot {
+	snapshot.Routes = append([]Route{}, snapshot.Routes...)
+	snapshot.Upstreams = append([]Upstream{}, snapshot.Upstreams...)
+	slices.SortFunc(snapshot.Routes, func(a, b Route) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(snapshot.Upstreams, func(a, b Upstream) int {
+		if order := strings.Compare(a.ID, b.ID); order != 0 {
+			return order
+		}
+		return strings.Compare(a.Revision, b.Revision)
+	})
+	return snapshot
 }
 
 func EncodeSnapshot(snapshot Snapshot) ([]byte, error) {
-	if snapshot.Routes == nil {
-		snapshot.Routes = []Route{}
-	}
-	if snapshot.Upstreams == nil {
-		snapshot.Upstreams = []Upstream{}
-	}
+	snapshot = NormalizeSnapshot(snapshot)
 	if err := snapshot.validate(); err != nil {
 		return nil, err
 	}
@@ -58,7 +72,7 @@ func EncodeSnapshot(snapshot Snapshot) ([]byte, error) {
 		return nil, err
 	}
 	document, err := json.Marshal(snapshotDocument{
-		SchemaVersion: SnapshotSchemaVersion, PayloadHash: hashSnapshotPayload(payload),
+		CompilerDigest: CompilerDigest(), SchemaVersion: SnapshotSchemaVersion, PayloadHash: hashSnapshotPayload(payload),
 		PolicyHash: hashSnapshotPayload(policy), Payload: payload,
 	})
 	if err == nil && len(document) > maxSnapshotSize {
@@ -73,8 +87,11 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	document, ok := tree.(map[string]any)
-	if !ok || len(document) != 4 {
+	if !ok || len(document) != 5 {
 		return Snapshot{}, errors.New("release snapshot fields are missing or unknown")
+	}
+	if document["compiler_digest"] != CompilerDigest() {
+		return Snapshot{}, errors.New("release snapshot compiler environment mismatch")
 	}
 	if document["schema_version"] != json.Number(strconv.Itoa(SnapshotSchemaVersion)) {
 		return Snapshot{}, errors.New("unsupported release snapshot schema version")
@@ -131,7 +148,7 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	if err != nil || !bytes.Equal(canonical, payload) {
 		return Snapshot{}, errors.New("release payload differs from the current format")
 	}
-	return snapshot, snapshot.validate()
+	return NormalizeSnapshot(snapshot), snapshot.validate()
 }
 
 func (snapshot Snapshot) validate() error {

@@ -50,40 +50,41 @@ func (s *service) managementRoutes() []managementRoute {
 		{"POST", "/apis", "apis:write", s.createAPI},
 		{"PUT", "/apis/{id}", "apis:write", s.updateAPI},
 		{"POST", "/apis/{id}/test/stream", "apis:test", s.testAPIStream},
-		{"POST", "/apis/{id}/test", "apis:simulate", s.testAPI},
+		{"POST", "/apis/{id}/test", "", s.testAPI},
 		{"PATCH", "/apis/{id}", "apis:status", s.enableAPI},
 		{"POST", "/import", "apis:write", s.importAPIs},
 		{"POST", "/publish/plan", "releases:publish", s.planAPIChanges},
-		{"POST", "/api-change-sets/{id}/publish", "releases:publish", s.publishAPIChanges},
-		{"POST", "/publish", "releases:publish", s.publish},
-		{"GET", "/publish/diff", "releases:read", s.publishDiff},
 		{"GET", "/versions", "releases:read", s.versions},
 		{"GET", "/versions/{id}/apis", "bundles:export", s.releaseAPIs},
 		{"GET", "/versions/{id}/diff", "releases:read", s.versionDiff},
-		{"POST", "/versions/{id}/rollback", "releases:rollback", s.rollback},
+		{"POST", "/versions/{id}/plan", "releases:rollback", s.planRollback},
 		{"GET", "/logs", "logs:read", s.calls},
 		{"GET", "/audit", "audit:read", s.events},
 		{"GET", "/settings", "settings:read", s.settings},
 		{"PATCH", "/settings", "settings:write", s.updateSettings},
 		{"POST", "/bundles/export", "bundles:export", s.bundleExport},
 		{"POST", "/bundles/plan", "bundles:import", s.bundleImportPlan},
-		{"GET", "/change-sets", "bundles:read", s.bundleChangeSets},
-		{"GET", "/change-sets/{id}", "bundles:read", s.bundleChangeSet},
-		{"POST", "/change-sets/{id}/publish", "releases:publish", s.bundleChangeSetPublish},
+		{"GET", "/change-sets", "releases:read", s.bundleChangeSets},
+		{"GET", "/change-sets/{id}", "releases:read", s.bundleChangeSet},
+		{"POST", "/change-sets/{id}/test", "apis:simulate", s.testChangeCandidate},
+		{"POST", "/change-sets/{id}/review", "releases:review", s.reviewChangeSet},
+		{"POST", "/change-sets/{id}/publish", "releases:publish", s.publishAPIChanges},
 	}
 }
 
-func (s *service) mountManagementRoutes(r chi.Router, external bool) {
+func (s *service) mountManagementRoutes(r chi.Router) {
 
 	for _, item := range s.managementRoutes() {
 		target := r
-		if external {
+		if item.scope != "" {
 			target = r.With(requireManagementScopes(item.scope))
 			if item.path == "/upstreams" && item.method == "POST" {
 				target = target.With(requireManagementScopes("credentials:rotate"))
 			}
 		}
-		target = target.With(s.resourceMiddleware(item.scope, item.path))
+		if item.scope != "" {
+			target = target.With(s.resourceMiddleware(item.scope, item.path))
+		}
 		target.Method(item.method, item.path, item.handle)
 	}
 }
@@ -112,7 +113,7 @@ func (s *service) mountExternalManagement(r chi.Router) {
 			r.Get("/capabilities", func(w http.ResponseWriter, r *http.Request) {
 				platform.JSON(w, http.StatusOK, map[string]any{"scopes": managementScopes(r.Context())})
 			})
-			s.mountManagementRoutes(r, true)
+			s.mountManagementRoutes(r)
 		})
 		r.With(s.authenticateManagement(mcpResource)).Handle("/mcp", s.managementMCP(mcpResource))
 		r.Handle(contract.ManagementProtectedResourceMetadataPath,

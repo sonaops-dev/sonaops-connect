@@ -1,19 +1,32 @@
 """Real HTTP and HTTPS stream checks for the disposable acceptance deployment."""
 
 import json
+import base64
 import secrets
 import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from capacity_acceptance import check_capacity
+from drain_acceptance import check_gateway_drain
 
 
 def check_sse(a, admin, base_api, upstream):
     public, console, portal = a.public, a.console, a.portal
-    upstream_revision = a.published_upstream(admin, upstream)["revision"]
+    published=a.published_upstream(admin,upstream)
+    upstream_revision=published["revision"]
+    fixture_service="fixture-secondary" if published["host"] in {"fixture-secondary",a.settings["FIXTURE_SECONDARY_IP"]} else "fixture"
+    assert published["host"] in {"fixture","fixture-secondary",a.settings["FIXTURE_IP"],a.settings["FIXTURE_SECONDARY_IP"]}
+    # Configure the declared mixed-load target before creating the load client.
+    base = next(row for row in admin.json(console, "/manage/admin/apis") if row["id"] == base_api["id"])
+    fields = ("name", "description", "group_id", "upstream_id", "upstream_revision", "method", "path", "upstream_method", "upstream_path", "timeout_ms", "rate_per_minute", "public_request", "upstream_request", "bindings", "public_response", "outcome", "stream_policy", "governance", "call_policy")
+    prepared = {key: base[key] for key in fields if key in base}
+    prepared["rate_per_minute"] = 1000
+    base_api = a.update_api(admin, base_api, prepared)
+    a.publish_apis(admin, [base_api], "Set declared mixed-load request budget")
     schema = a.object_schema({"text": {"type": "string"}}, "text")
     routes = {}
-    for kind in ("finite", "subscription", "cancel", "unknown", "partial"):
+    for kind in ("finite", "subscription", "cancel", "unknown", "partial", "drain"):
         spec = {
             "name": "SSE " + kind, "group_id": base_api["group_id"], "upstream_id": upstream["id"],
             "upstream_revision": upstream_revision,
@@ -36,12 +49,14 @@ def check_sse(a, admin, base_api, upstream):
         }
         if kind == "finite":
             spec["stream_policy"]["completion_event"] = "done"
+        if kind == "drain":
+            spec["stream_policy"]["max_duration_ms"] = 10000
         routes[kind] = admin.post(console, "/manage/admin/apis", spec, 201)
     a.publish_apis(admin, list(routes.values()), "Publish JSON-data SSE fixture operations")
-    owner = a.provision(admin, "sse-" + secrets.token_hex(4) + "@fixture.invalid", [r["id"] for r in routes.values()], name="Stream acceptance")
+    owner = a.provision(admin, "sse-" + secrets.token_hex(4) + "@fixture.invalid", [base_api["id"], *[r["id"] for r in routes.values()]], name="Stream acceptance")
     developer = a.Browser()
     a.activate(developer, owner)
-    app = developer.post(portal, "/manage/portal/applications", a.app_spec("Stream client", *routes.values()), 201)
+    app = developer.post(portal, "/manage/portal/applications", a.app_spec("Stream client", base_api, *routes.values()), 201)
     credential = developer.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     anonymous = a.Browser()
     token, _ = a.token_for(anonymous, credential)
@@ -52,13 +67,13 @@ def check_sse(a, admin, base_api, upstream):
             + f"r=urllib.request.Request('http://127.0.0.1:8080{path}',method={'POST' if post else 'GET'!r}); "
             + "print(urllib.request.urlopen(r).read().decode())"
         )
-        result = a.compose("exec", "-T", "fixture", "python", "-c", code, capture=True)
+        result = a.compose("exec", "-T", fixture_service, "python", "-c", code, capture=True)
         return json.loads(result.stdout)
 
-    def open_stream(kind, origin=public, browser=anonymous, method=None, payload=None, use_token=True):
+    def open_stream(kind, origin=public, browser=anonymous, method=None, payload=None, use_token=True, access_token=None):
         headers = {"Accept": "text/event-stream"}
         if use_token:
-            headers["Authorization"] = "Bearer " + token
+            headers["Authorization"] = "Bearer " + (access_token or token)
         method = method or routes[kind]["method"]
         if method == "POST":
             headers["Origin"] = origin
@@ -87,6 +102,59 @@ def check_sse(a, admin, base_api, upstream):
             elif line.startswith("data:"):
                 data.append(line[5:].removeprefix(" "))
 
+    def run_capacity():
+        # Keep the fixed benchmark independent of leases deliberately stranded
+        # during the earlier Redis outage. Those have their own expiry contract.
+        load_app=developer.post(portal,"/manage/portal/applications",a.app_spec("Mixed load client",base_api,*routes.values()),201)
+        load_credential=developer.post(portal,f"/auth/apps/{load_app['id']}/credentials",{},201)
+        load_token,_=a.token_for(anonymous,load_credential)
+        check_capacity(a,load_token,load_app["id"],lambda kind:open_stream(kind,access_token=load_token),event,fixture)
+
+    if __import__("os").getenv("SONAOPS_DRAIN_ONLY") == "1":
+        check_gateway_drain(a, open_stream, event, fixture, admin, developer, base_api, routes)
+        return
+
+    if __import__("os").getenv("SONAOPS_CAPACITY_ONLY") == "1":
+        run_capacity()
+        return
+
+    # Issue a real short-lived token, then restore platform settings before
+    # any stream starts. Existing signed tokens keep their own expiry deadline.
+    original_token_policy = admin.json(console, "/manage/admin/settings")
+    try:
+        admin.json(console, "/manage/admin/settings", method="PATCH", payload=dict(original_token_policy, token_seconds=60))
+        short_token, _ = a.eventually(lambda: a.token_for(anonymous, credential, expires_in=60))
+    finally:
+        admin.json(console, "/manage/admin/settings", method="PATCH", payload=original_token_policy)
+    token, _ = a.eventually(lambda: a.token_for(anonymous, credential, expires_in=original_token_policy["token_seconds"]))
+
+    def token_expiry():
+        claims = json.loads(base64.urlsafe_b64decode(short_token.split(".")[1] + "=" * (-len(short_token.split(".")[1]) % 4)))
+        remaining = claims["exp"] - time.time()
+        assert 40 < remaining <= 60, remaining
+        started = time.monotonic()
+        with open_stream("cancel", access_token=short_token) as response:
+            request_id = response.headers["X-Request-ID"]
+            assert event(response) == ("delta", {"text": "connected"})
+            terminal = event(response)
+            assert terminal == ("stream_error", {"code": "STREAM_TOKEN_EXPIRED", "request_id": request_id}), terminal
+            assert event(response) is None
+        elapsed = time.monotonic() - started
+        assert remaining - 1 <= elapsed <= remaining + 5, (remaining, elapsed)
+        assert time.time() >= claims["exp"] - 1
+
+        def assert_expiry_cleanup():
+            state = fixture("/sse-control/state")
+            assert_inactive(state, request_id)
+            expected = sum(value["active"] for value in state.values() if value["mode"] in {"finite", "subscription"})
+            leases = a.compose("exec", "-T", "redis", "sh", "-c",
+                               'REDISCLI_AUTH="$(cat /run/secrets/redis_password)" redis-cli --raw ZCARD sonaops:streams:app:' + app["id"], capture=True)
+            assert int(leases.stdout.strip()) == expected, (leases.stdout, expected)
+            code = a.sql("SELECT code FROM audit.calls WHERE request_id='" + request_id + "'").stdout.strip()
+            assert code == "STREAM_TOKEN_EXPIRED", code
+        a.eventually(assert_expiry_cleanup)
+        print(f"PASS real 60-second application token expiry emits distinct stream error and releases upstream+lease after {elapsed:.2f}s", flush=True)
+
     def finite():
         started = time.monotonic()
         with open_stream("finite") as response:
@@ -108,10 +176,52 @@ def check_sse(a, admin, base_api, upstream):
             assert event(response) is None
         print("PASS SSE GET portal subscription survives 90 seconds without business events", flush=True)
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(finite), pool.submit(subscription)]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = [pool.submit(finite), pool.submit(subscription), pool.submit(token_expiry)]
         for task in futures:
             task.result(timeout=115)
+
+    def assert_stream_metrics():
+        metrics = a.compose("exec", "-T", "gateway", "wget", "-qO-", "http://127.0.0.1:28410/metrics", capture=True).stdout
+        values = {}
+        for line in metrics.splitlines():
+            if line and not line.startswith("#"):
+                key, value = line.rsplit(" ", 1)
+                values[key] = float(value)
+        assert values["sonaops_gateway_streams_active"] == 0, metrics
+        assert values['sonaops_gateway_stream_handshakes_total{kind="finite",result="accepted"}'] >= 1, metrics
+        assert values['sonaops_gateway_stream_outcomes_total{kind="finite",outcome="completed"}'] >= 1, metrics
+        assert values['sonaops_gateway_stream_outcomes_total{kind="subscription",outcome="closed"}'] >= 1, metrics
+        assert values['sonaops_gateway_stream_outcomes_total{kind="subscription",outcome="token_expired"}'] >= 1, metrics
+        assert values['sonaops_gateway_stream_first_event_seconds_count{kind="finite"}'] >= 1, metrics
+        assert values['sonaops_gateway_stream_duration_seconds_count{kind="subscription"}'] >= 1, metrics
+        assert values['sonaops_gateway_stream_events_total{kind="finite"}'] >= 2, metrics
+        assert values['sonaops_gateway_stream_bytes_total{kind="finite"}'] > 0, metrics
+        assert app["id"] not in metrics, "Application ID leaked into metric labels"
+    a.eventually(assert_stream_metrics)
+    print("PASS stream metrics expose handshake, completion, latency, volume and drained connection state", flush=True)
+
+    # An existing stream keeps the reviewed plan it acquired. A new request
+    # uses the next snapshot, and both remain subject to their lifetime bounds.
+    with open_stream("drain") as old_stream:
+        assert event(old_stream) == ("delta", {"text": "connected"})
+        updated_base = dict(prepared, description=prepared.get("description", "") + " [stream handoff]")
+        base_api = a.update_api(admin, base_api, updated_base)
+        handoff = a.publish_apis(admin, [base_api], "Verify existing stream snapshot handoff")
+        def handoff_loaded():
+            state = admin.json(console, "/manage/admin/gateway-status")
+            assert state["generation"] == handoff["generation"] and not state.get("error"), state
+        a.eventually(handoff_loaded)
+        with open_stream("drain") as new_stream:
+            assert event(new_stream) == ("delta", {"text": "connected"})
+            metrics = a.compose("exec", "-T", "gateway", "wget", "-qO-", "http://127.0.0.1:28410/metrics", capture=True).stdout
+            assert "sonaops_gateway_streams_active 2\n" in metrics, metrics
+            assert "sonaops_gateway_streams_old_generation 1\n" in metrics, metrics
+            terminal = event(old_stream)
+            assert terminal == ("stream_error", {"code": "STREAM_LIFETIME_EXCEEDED", "request_id": old_stream.headers["X-Request-ID"]}), terminal
+            assert event(old_stream) is None
+    a.eventually(lambda: assert_inactive(fixture("/sse-control/state"), old_stream.headers["X-Request-ID"]))
+    print("PASS published snapshot handoff preserves existing stream and bounds old-generation resource drain", flush=True)
 
     for kind in ("unknown", "partial"):
         with open_stream(kind) as response:
@@ -161,6 +271,25 @@ def check_sse(a, admin, base_api, upstream):
         a.compose("up", "-d", "--wait", "redis")
     a.eventually(lambda: assert_stream_recovers(open_stream))
     print("PASS Redis outage rejects admission, closes lost leases and recovers", flush=True)
+    run_capacity()
+
+    active=open_stream("cancel")
+    assert event(active)==("delta",{"text":"connected"})
+    request_id=active.headers["X-Request-ID"]
+    started=time.monotonic()
+    try:
+        a.set_grants(admin,owner,base_api,*[route for kind,route in routes.items() if kind!="cancel"])
+        denied=event(active)
+        assert denied[0]=="stream_error" and denied[1]["code"]=="STREAM_AUTHORIZATION_LOST",denied
+        assert time.monotonic()-started<3,"Authorization invalidation did not promptly reach the active stream"
+    finally:
+        active.close()
+    a.eventually(lambda:assert_inactive(fixture("/sse-control/state"),request_id))
+    a.set_grants(admin,owner,base_api,*routes.values())
+    a.set_app_scope(developer,app,base_api,*routes.values())
+    a.eventually(lambda:assert_stream_recovers(open_stream))
+    print("PASS authorization invalidation promptly stops an existing stream and explicit reselection restores access",flush=True)
+    check_gateway_drain(a, open_stream, event, fixture, admin, developer, base_api, routes)
 
 
 def assert_inactive(state, request_id):

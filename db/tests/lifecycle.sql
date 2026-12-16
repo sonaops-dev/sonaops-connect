@@ -30,16 +30,16 @@ BEGIN
   IF generation<>2 THEN RAISE EXCEPTION 'Draft content change did not advance generation'; END IF;
   UPDATE management.apis SET enabled=false WHERE id=api_key RETURNING draft_generation INTO generation;
   IF generation<>2 THEN RAISE EXCEPTION 'Availability change advanced content generation'; END IF;
-  UPDATE management.apis SET name='Incorrect',draft=document WHERE id=api_key;
-EXCEPTION WHEN check_violation THEN
-  -- A mirrored name mismatch must reject the write, and this subtransaction rolls back all setup.
-  IF SQLERRM NOT LIKE '%check constraint%' THEN RAISE; END IF;
+  BEGIN
+    UPDATE management.apis SET name='Incorrect',draft=document WHERE id=api_key;
+    RAISE EXCEPTION 'Inconsistent mirrored API identity was accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
 END $$;
 DO $$
 DECLARE
   upstream_key uuid := gen_random_uuid(); group_key uuid := gen_random_uuid(); api_key uuid := gen_random_uuid();
   actor_key uuid := gen_random_uuid(); developer_key uuid := gen_random_uuid(); application_key uuid := gen_random_uuid();
-  api_revision_key uuid; upstream_revision_key uuid; change_key uuid; release_key bigint;
+  api_revision_key uuid; upstream_revision_key uuid; change_key uuid; review_key uuid; evidence_key uuid; release_key bigint;
   digest_value text := 'sha256:' || repeat('b',64); generation bigint;
 BEGIN
   INSERT INTO management.upstreams(id,name,identifier,draft) VALUES(upstream_key,'Revision upstream','revision-upstream','{}');
@@ -60,8 +60,22 @@ BEGIN
     DELETE FROM management.upstream_revisions WHERE id=upstream_revision_key;
     RAISE EXCEPTION 'Upstream revision was deletable';
   EXCEPTION WHEN check_violation THEN NULL; END;
-  INSERT INTO management.test_evidence(api_revision_id,upstream_revision_id,policy_digest,compiler_digest,input_digest,result_digest,mode,passed,actor_id)
-    VALUES(api_revision_key,upstream_revision_key,digest_value,digest_value,digest_value,digest_value,'simulate',true,actor_key);
+  INSERT INTO management.change_sets(actor_id,digest,selections,preview,expires_at)
+    VALUES(actor_key,digest_value,'[]','{}',now()+interval '1 hour') RETURNING id INTO change_key;
+  INSERT INTO management.test_evidence(api_revision_id,candidate_digest,change_set_id,candidate_api_id,upstream_revision_id,upstream_digest,
+    policy_digest,compiler_digest,input_digest,result_digest,mode,passed,actor_id,asserted,case_key,successful_case)
+    VALUES(api_revision_key,digest_value,change_key,api_key,upstream_revision_key,digest_value,digest_value,digest_value,digest_value,digest_value,
+      'simulate',true,actor_key,true,'independent-success',true) RETURNING id INTO evidence_key;
+  INSERT INTO management.change_set_reviews(change_set_id,digest,plan_digest,evidence_ids,actor_id,expires_at)
+    VALUES(change_key,digest_value,digest_value,ARRAY[evidence_key],actor_key,now()+interval '1 hour') RETURNING id INTO review_key;
+  BEGIN
+    UPDATE management.change_set_reviews SET evidence_ids='{}' WHERE id=review_key;
+    RAISE EXCEPTION 'Reviewed evidence references were mutable';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    DELETE FROM management.change_set_reviews WHERE id=review_key;
+    RAISE EXCEPTION 'Review record was deletable';
+  EXCEPTION WHEN check_violation THEN NULL; END;
   BEGIN
     UPDATE management.test_evidence SET passed=false WHERE api_revision_id=api_revision_key;
     RAISE EXCEPTION 'Test evidence was mutable';
@@ -77,8 +91,6 @@ BEGIN
   DELETE FROM management.developer_api_permissions WHERE developer_id=developer_key AND api_id=api_key;
   IF EXISTS(SELECT FROM management.application_apis WHERE application_id=application_key) THEN
     RAISE EXCEPTION 'Grant revocation did not cascade'; END IF;
-  INSERT INTO management.change_sets(actor_id,digest,selections,preview,evidence_digest,expires_at)
-    VALUES(actor_key,digest_value,'[]','{}',digest_value,now()+interval '1 hour') RETURNING id INTO change_key;
   BEGIN
     UPDATE management.change_sets SET preview='{"changed":true}' WHERE id=change_key;
     RAISE EXCEPTION 'Reviewed preview was mutable';
@@ -100,7 +112,13 @@ BEGIN
   EXCEPTION WHEN check_violation THEN NULL; END;
   IF has_table_privilege('sona_gateway','management.api_revisions','UPDATE') OR
     has_table_privilege('sona_server','management.api_revisions','UPDATE') OR
-    has_table_privilege('sona_gateway','management.test_evidence','SELECT') THEN
+    has_table_privilege('sona_gateway','management.test_evidence','SELECT') OR
+    has_table_privilege('sona_server','management.change_set_reviews','UPDATE') OR
+    has_table_privilege('sona_server','management.change_set_reviews','DELETE') OR
+    has_table_privilege('sona_gateway','management.change_set_reviews','SELECT') OR
+    has_table_privilege('sona_auth','management.change_set_reviews','SELECT') OR
+    NOT has_table_privilege('sona_server','management.change_set_reviews','INSERT') OR
+    NOT has_table_privilege('sona_server','management.change_set_reviews','SELECT') THEN
     RAISE EXCEPTION 'Unexpected revision or test evidence privileges'; END IF;
 END $$;
 ROLLBACK;

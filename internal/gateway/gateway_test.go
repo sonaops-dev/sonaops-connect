@@ -232,7 +232,7 @@ func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
 	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(), UpstreamRevision: "r1",
 		Name: "Prior", Method: "GET", Path: "/api/fixture",
 		UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 100, RatePerMinute: 60,
-		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{}, UpstreamRequest: contract.RequestSpec{}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
+		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
 	current, err := contract.EncodeSnapshot(contract.Snapshot{
 		Policy: contract.DefaultRuntimePolicy(), Routes: []contract.Route{spec}, Upstreams: []contract.Upstream{fixtureUpstream(spec.UpstreamID)},
 	})
@@ -278,7 +278,7 @@ func TestReleaseAppliesPolicyDefaultsAndPreservesExplicitValues(t *testing.T) {
 	target.TimeoutMS, target.BreakerFailures, target.BreakerCooldownMS = 0, 0, 0
 	inherited := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: target.ID, UpstreamRevision: "r1",
 		Name: "Inherited", Method: "GET", Path: "/api/inherited", UpstreamMethod: "GET", UpstreamPath: "/",
-		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{}, UpstreamRequest: contract.RequestSpec{}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
+		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
 	custom := inherited
 	custom.ID, custom.Name, custom.Path = platform.UUID(), "Custom", "/api/custom"
 	custom.TimeoutMS, custom.RatePerMinute = 500, 12

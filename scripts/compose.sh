@@ -48,7 +48,7 @@ fail() {
 }
 
 prepare_network() {
-  local name internal ownership
+  local name internal ownership seed attempt slot subnet network_error created
   name=$1
   internal=$2
   shift 2
@@ -57,9 +57,29 @@ prepare_network() {
     if [ "$internal" = true ]; then
       set -- --internal "$@"
     fi
-    if ! docker network create "$@" "$name" >/dev/null; then
-      docker network inspect "$name" >/dev/null 2>&1 || exit 1
-    fi
+    # Six project bridges need small independent ranges, including in test
+    # deployments that coexist with running previews.
+    seed=$(printf '%s' "$name" | openssl dgst -sha256 | awk '{print substr($NF,1,6)}')
+    attempt=0
+    created=false
+    while [ "$attempt" -lt 32 ]; do
+      slot=$(( (0x$seed + attempt) % 65536 ))
+      subnet="10.$((240 + slot / 4096)).$((slot / 16 % 256)).$((slot % 16 * 16))/28"
+      if network_error=$(docker network create --subnet "$subnet" "$@" "$name" 2>&1); then
+        created=true
+        break
+      fi
+      if docker network inspect "$name" >/dev/null 2>&1; then
+        created=true
+        break
+      fi
+      case "$network_error" in
+        *overlap*|*Overlap*) attempt=$((attempt + 1)) ;;
+        *) fail "$network_error" ;;
+      esac
+    done
+    [ "$created" = true ] || fail "No available project subnet for $name"
+
   fi
   ownership=$(docker network inspect --format '{{index .Labels "io.sonaops.project"}} {{.Driver}} {{.Internal}}' "$name")
   [ "$ownership" = "$project bridge $internal" ] || fail "Unexpected configuration for network $name"

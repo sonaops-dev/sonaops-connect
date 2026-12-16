@@ -48,8 +48,19 @@ func (s *service) releaseAPIs(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	var allowed map[string]bool
+	if actor(ctx).Role != "admin" {
+		allowed, err = s.allowedResourceIDs(ctx, "bundles:export", "api")
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
 	out := make([]releasedAPI, 0, len(keys))
 	for _, route := range snapshot.Routes {
+		if actor(ctx).Role != "admin" && !allowed[route.ID] {
+			continue
+		}
 		if key := keys[route.ID]; key != "" {
 			out = append(out, releasedAPI{Key: key, Name: route.Name, Method: route.Method, Path: route.Path})
 		}

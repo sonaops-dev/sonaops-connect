@@ -67,6 +67,28 @@ func TestStrictResponseModeAndStreamBounds(t *testing.T) {
 		t.Fatal("unbounded event accepted")
 	}
 }
+
+func TestSubscriptionHeartbeatStaysWithinProxyReadTimeout(t *testing.T) {
+	r := streamFixture()
+	r.StreamPolicy.Kind = "subscription"
+	r.StreamPolicy.CompletionEvent = ""
+	r.StreamPolicy.FirstEventTimeoutMS = 0
+	r.StreamPolicy.IdleTimeoutMS = 300000
+	r.StreamPolicy.HeartbeatIntervalMS = 30000
+	plan, err := Compile(r)
+	if err != nil {
+		t.Fatalf("quiet subscription with timely local heartbeats rejected: %v", err)
+	}
+	if got := plan.StreamPolicy(); got.IdleTimeoutMS != 300000 || got.HeartbeatIntervalMS != 30000 {
+		t.Fatalf("compiler changed explicit stream policy: %+v", got)
+	}
+	for _, heartbeat := range []int{30001, 100000} {
+		r.StreamPolicy.HeartbeatIntervalMS = heartbeat
+		if _, err := Compile(r); err == nil {
+			t.Fatalf("heartbeat %d exceeding platform maximum accepted", heartbeat)
+		}
+	}
+}
 func TestSnapshotAllowsPinnedUpstreamRevisions(t *testing.T) {
 	s := snapshotFixture()
 	u := s.Upstreams[0]

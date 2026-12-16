@@ -6,9 +6,9 @@ import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
-import type { Group, Upstream } from '../consoleAPI'
+import type { Group, UpstreamChoice } from '../consoleAPI'
 
-defineProps<{ groups: Group[]; upstreams: Upstream[] }>()
+defineProps<{ groups: Group[]; upstreams: UpstreamChoice[] }>()
 const emit = defineEmits<{ close: []; review: [route: APIRoute, warnings: string[]] }>()
 const draft = ref({ group_id: '', upstream_id: '', format: 'openapi', document: '' })
 const candidates = ref<{ route: APIRoute; warnings: string[] }[] | null>(null)

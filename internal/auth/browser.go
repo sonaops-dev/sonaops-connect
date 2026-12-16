@@ -353,7 +353,7 @@ func (s *service) accountByEmail(r *http.Request, email, role string) (account, 
 	err := s.DB.QueryRow(r.Context(), `SELECT a.id::text,a.email,a.role,coalesce(a.developer_id::text,''),a.password_hash,a.must_change_password,a.credential_version,
 COALESCE(a.temporary_password_expires_at <= now(), false)
 FROM auth.accounts a LEFT JOIN management.developers d ON d.id=a.developer_id
-WHERE a.email=$1 AND a.role=$2 AND a.enabled AND (a.role='admin' OR d.enabled)`, email, role).
+WHERE a.email=$1 AND (a.role=$2 OR ($2='admin' AND a.role='operator')) AND a.enabled AND (a.role IN ('admin','operator') OR d.enabled)`, email, role).
 		Scan(&a.ID, &a.Email, &a.Role, &a.DeveloperID, &hash, &mustChangePassword, &a.CredentialVersion, &a.TemporaryPasswordExpired)
 	if err != nil {
 		return a, s.dummy, false, err
@@ -375,10 +375,10 @@ func (s *service) redeemCode(r *http.Request, c client, code, verifier string) (
 	challenge := base64.RawURLEncoding.EncodeToString(platform.Digest(verifier))
 	err := s.DB.QueryRow(r.Context(), `DELETE FROM auth.codes code USING auth.accounts a
 WHERE code.digest=$1 AND code.client_id=$2 AND code.redirect_uri=$3 AND code.challenge=$4 AND code.expires_at>now()
-AND a.id=code.account_id AND a.enabled AND a.credential_version=code.credential_version AND NOT a.must_change_password
-AND (a.role='admin' OR EXISTS(SELECT 1 FROM management.developers d WHERE d.id=a.developer_id AND d.enabled))
+AND (a.role=$5 OR ($5='admin' AND a.role='operator')) AND a.id=code.account_id AND a.enabled AND a.credential_version=code.credential_version AND NOT a.must_change_password
+AND (a.role IN ('admin','operator') OR EXISTS(SELECT 1 FROM management.developers d WHERE d.id=a.developer_id AND d.enabled))
 RETURNING a.id::text,a.email,a.role,coalesce(a.developer_id::text,''),code.nonce,a.credential_version`,
-		platform.Digest(code), c.ID, c.redirect(), challenge).Scan(&a.ID, &a.Email, &a.Role, &a.DeveloperID, &nonce, &a.CredentialVersion)
+		platform.Digest(code), c.ID, c.redirect(), challenge, c.Role).Scan(&a.ID, &a.Email, &a.Role, &a.DeveloperID, &nonce, &a.CredentialVersion)
 	return a, nonce, err
 }
 

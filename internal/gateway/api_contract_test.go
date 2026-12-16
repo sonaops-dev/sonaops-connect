@@ -21,14 +21,14 @@ func wireRoute(t *testing.T) contract.Route {
 		"method":"POST","path":"/api/fixture/{id}",
 		"upstream_method":"PUT","upstream_path":"/target/{identifier}",
 		"timeout_ms":1000,"rate_per_minute":60,
-		"public_request":{
+		"public_request":{"format":"json",
 			"path":{"id":{"schema":{"type":"string"},"required":true}},
 			"query":{"count":{"schema":{"type":"integer"},"required":true}},
 			"headers":{"X-Api-Param-Name":{"schema":{"type":"string"},"required":true}},
 			"body":{"type":"object","properties":{"ticket":{"type":"string"}},"required":["ticket"]},
 			"body_required":true
 		},
-		"upstream_request":{
+		"upstream_request":{"format":"json",
 			"path":{"identifier":{"schema":{"type":"string"},"required":true}},
 			"query":{"ticket":{"schema":{"type":"string"},"required":true}},
 			"headers":{"X-Api-Param-Client":{"schema":{"type":"string"},"required":true}},

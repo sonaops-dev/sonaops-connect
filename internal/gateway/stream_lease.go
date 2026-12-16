@@ -20,7 +20,7 @@ type streamLease struct {
 }
 
 func (s *Service) acquireStream(ctx context.Context, item *route, app string) (*streamLease, bool, error) {
-	p := s.release.Load().policy
+	p := item.governance
 	lease := &streamLease{s.resources.Redis, []string{"sonaops:streams:app:" + app, "sonaops:streams:api:" + item.spec.ID, "sonaops:streams:upstream:" + item.spec.UpstreamID, "sonaops:streams:instance:" + s.status.InstanceID}, platform.UUID()}
 	limitCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()

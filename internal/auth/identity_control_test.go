@@ -42,3 +42,23 @@ func TestPrivateDeveloperProvisionRoute(t *testing.T) {
 		})
 	}
 }
+
+func TestPrivateOperatorProvisionRoute(t *testing.T) {
+	s := &service{controlCIDR: netip.MustParsePrefix("127.0.0.0/8"), controlToken: strings.Repeat("a", 64)}
+	router := platform.Router()
+	router.Route("/internal/operator-accounts", func(r chi.Router) { r.Use(s.identityControl); r.Post("/", s.provisionOperator) })
+	for _, test := range []struct {
+		peer, token string
+		status      int
+	}{{"198.51.100.2:1000", "Bearer " + s.controlToken, 404}, {"127.0.0.1:1000", "Bearer wrong", 404}, {"127.0.0.1:1000", "Bearer " + s.controlToken, 400}} {
+		req := httptest.NewRequest("POST", "/internal/operator-accounts", strings.NewReader("{}"))
+		req.RemoteAddr = test.peer
+		req.Header.Set("Authorization", test.token)
+		req.Header.Set("X-Real-IP", "127.0.0.1")
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		if out.Code != test.status {
+			t.Fatalf("expected%d got%d", test.status, out.Code)
+		}
+	}
+}

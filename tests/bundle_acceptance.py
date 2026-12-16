@@ -1,5 +1,6 @@
 """Check the bundle workflow with an existing API and unrelated draft."""
 from copy import deepcopy
+from sample_fixtures import review_change_set, review_plan
 
 
 
@@ -8,8 +9,9 @@ def check_bundles(admin, console, api, spec, original_release, sql):
 
     def publish_apis(admin, apis, note):
         preview = admin.post(console, root + "/publish/plan", {"api_ids": [item["id"] for item in apis]}, 201)
-        return admin.post(console, root + f"/api-change-sets/{preview['id']}/publish",
-                          {"revision": preview["revision"], "note": note})
+        reviewed=review_change_set(admin,console,preview)
+        return admin.post(console, root + f"/change-sets/{preview['id']}/publish",
+                          {"revision": reviewed["revision"], "note": note})
 
     def update_api(admin, api, value):
         current = next(item for item in admin.json(console, root + "/apis") if item["id"] == api["id"])
@@ -25,9 +27,15 @@ def check_bundles(admin, console, api, spec, original_release, sql):
     def plan(bundle, status=201):
         return admin.post(console, root + "/bundles/plan", {"bundle": bundle}, status)
 
+    reviews={}
     def publish(preview, status=200, **kwargs):
-        return admin.post(console, root + f"/change-sets/{preview['id']}/publish",
-                          {"revision": preview["revision"], "note": "Accept API bundle", **kwargs}, status)
+        revision=preview["revision"]
+        if status==200 and "revision" not in kwargs:
+            if preview["id"] not in reviews:
+                reviews[preview["id"]]=review_change_set(admin,console,preview)
+            revision=reviews[preview["id"]]["revision"]
+        return admin.post(console,root+f"/change-sets/{preview['id']}/publish",
+                          {"revision":revision,"note":"Accept API bundle",**kwargs},status)
 
     def active():
         return next(item["id"] for item in admin.json(console, root + "/versions") if item["active"])
@@ -49,14 +57,19 @@ def check_bundles(admin, console, api, spec, original_release, sql):
     update_api(admin, api, changed)
     source = publish_apis(admin, [api], "Create bundle source version")
     transferable = export(source)
-    admin.post(console, root + f"/versions/{prior}/rollback", {"note": "Restore target baseline"})
+    rollback = admin.post(console, root + f"/versions/{prior}/plan", {}, 201)
+    rollback_review=review_change_set(admin,console,rollback)
+    admin.post(console,root+f"/change-sets/{rollback['id']}/publish",{"revision":rollback_review["revision"],"note":"Restore target baseline"})
+    # Business rollback preserves work drafts. Restore the fixture draft
+    # explicitly before reviewing an import against the current target revision.
+    update_api(admin,api,spec)
     pending = admin.post(console, root + "/apis", dict(spec, key="bundle-unrelated-draft",
                          name="Unrelated draft", path="/api/unrelated/{type}"), 201)
     active_before = active()
     preview = plan(transferable)
     competing = plan(transferable)
     expired = plan(transferable)
-    sql(f"UPDATE management.bundle_change_sets SET expires_at=now()-interval '1 second' WHERE id = '{expired['id']}'")
+    sql(f"SET session_replication_role=replica; UPDATE management.change_sets SET created_at=now()-interval '1 hour', expires_at=now()-interval '1 second' WHERE id = '{expired['id']}'; SET session_replication_role=origin")
     publish(expired, 409)
     assert active() == active_before
     assert preview["changes"][0]["action"] == "update", preview
@@ -85,7 +98,7 @@ def check_bundles(admin, console, api, spec, original_release, sql):
 
 
 def bundle_manager(admin, anonymous, console, management, name, scopes):
-    from management_acceptance import bearer, token_request
+    from management_acceptance import bearer, token_request, grant_resources
 
     root = "/manage/admin/management-clients"
     client = admin.post(console, root, {
@@ -128,7 +141,7 @@ def check_bundle_target(admin, anonymous, console, management, api, upstream, re
     assert bundle["apis"][0]["definition"]["public_request"]["query"]["in"]["default"] == "edited-on-disk"
     request = {"bundle": bundle, "upstream_bindings": {"protocol-source": "protocol-target"}}
     auth = bundle_manager(admin, anonymous, console, management, "Publish configuration",
-                          ["bundles:import", "releases:publish", "releases:rollback"])
+                          ["bundles:import", "releases:publish", "releases:rollback", "releases:review", "apis:simulate"])
     readonly = bundle_manager(admin, anonymous, console, management, "Read configuration", ["apis:read"])
 
     def request_json(url, payload, authorization=auth, status=200):
@@ -149,12 +162,13 @@ def check_bundle_target(admin, anonymous, console, management, api, upstream, re
     assert change["key"] == api["key"]
     competing = request_json("/v1/bundles/plan", request, status=201)
     expired = request_json("/v1/bundles/plan", request, status=201)
-    sql(f"UPDATE management.bundle_change_sets SET expires_at=now()-interval '1 minute' WHERE id='{expired['id']}'")
+    sql(f"SET session_replication_role=replica; UPDATE management.change_sets SET created_at=now()-interval '1 hour', expires_at=now()-interval '1 minute' WHERE id='{expired['id']}'; SET session_replication_role=origin")
     request_json(f"/v1/change-sets/{expired['id']}/publish", {"revision": expired["revision"]}, status=409)
     verify_live(initial_version, "protocol")
 
     endpoint = f"/v1/change-sets/{preview['id']}/publish"
-    confirmation = {"revision": preview["revision"], "note": "Publish configuration from portable JSON"}
+    reviewed=review_plan(preview,lambda path,payload,status=200: request_json("/v1"+path,payload,status=status))
+    confirmation={"revision":reviewed["revision"],"note":"Publish configuration from portable JSON"}
     request_json(endpoint, confirmation, readonly, 403)
     published = request_json(endpoint, confirmation)
     version = published["version_id"]
@@ -165,13 +179,16 @@ def check_bundle_target(admin, anonymous, console, management, api, upstream, re
     assert request_json(endpoint, confirmation) == published
     unchanged = request_json("/v1/bundles/plan", request, status=201)
     assert unchanged["changes"][0]["action"] == "unchanged"
+    unchanged_review=review_plan(unchanged,lambda path,payload,status=200: request_json("/v1"+path,payload,status=status))
     assert request_json(f"/v1/change-sets/{unchanged['id']}/publish", {
-        "revision": unchanged["revision"], "note": "Confirm unchanged configuration",
-    }) == published
+        "revision":unchanged_review["revision"],"note":"Confirm unchanged configuration",
+    })==published
     live = admin.json(console, f"/manage/admin/apis/{api['id']}")
     assert live["id"] == api["id"] and live["upstream_id"] == upstream["id"]
 
-    reverted = request_json(f"/v1/versions/{initial_version}/rollback", {"note": "Restore target configuration"})
+    rollback = request_json(f"/v1/versions/{initial_version}/plan", {}, status=201)
+    rollback_review=review_plan(rollback,lambda path,payload,status=200: request_json("/v1"+path,payload,status=status))
+    reverted=request_json(f"/v1/change-sets/{rollback['id']}/publish",{"revision":rollback_review["revision"],"note":"Restore target configuration"})
     assert reverted["version_id"] > version
     eventually(lambda: verify_live(reverted["version_id"], "protocol"))
     print("PASS independent target preview, scoped and expired plans, concurrent release conflict, live publish, replay and rollback", flush=True)

@@ -22,6 +22,8 @@ import (
 )
 
 type Service struct {
+	activeChecks sync.Map
+	pendingSince time.Time
 	resources    *platform.Resources
 	queries      *store.Queries
 	egress       egressPolicy
@@ -174,6 +176,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		}
 		record.latency = int32(time.Since(start).Milliseconds())
 		s.metrics.observe(record.status)
+		s.metrics.streams.observe(record, time.Now())
 		s.logger.record(record)
 	}()
 
@@ -189,12 +192,20 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer current.release()
+	if s.publicFenced(time.Now()) {
+		record.respond(w, 503, "RELEASE_NOT_CONVERGED", "Gateway has not loaded the desired release", nil, nil)
+		return
+	}
 	route, fields := current.match(r)
 	if route == nil {
 		record.respond(w, 404, "API_NOT_FOUND", "API not found", nil, nil)
 		return
 	}
 	record.apiID = route.spec.ID
+	if route.plan.IsStream() {
+		record.streamKind = route.plan.StreamPolicy().Kind
+		s.metrics.streams.start(record.streamKind)
+	}
 
 	scheme, auth, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
@@ -215,7 +226,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	if fromPortal && !s.authorizePortalCall(ctx, w, r, &record, claims.DeveloperID) {
 		return
 	}
-	networks, err := s.queries.CheckAccess(ctx, store.CheckAccessParams{
+	access, err := s.queries.CheckAccess(ctx, store.CheckAccessParams{
 		ApplicationID: applicationID, ApiID: route.id, UpstreamID: route.upstreamID,
 		CredentialID: credentialID, TokenID: tokenID,
 	})
@@ -227,11 +238,32 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		record.respond(w, 503, "AUTHORIZATION_UNAVAILABLE", "Authorization unavailable", nil, nil)
 		return
-	case !allowedIP(platform.RemoteIP(r), networks):
+	case !allowedIP(platform.RemoteIP(r), access.IpAllowlist):
 		record.respond(w, 403, "IP_NOT_ALLOWED", "Source IP is not allowed", nil, nil)
 		return
 	}
 
+	var applicationGovernance contract.GovernanceLimits
+	if err := contract.DecodeDocument(access.Governance, &applicationGovernance); err != nil {
+		record.respond(w, 503, "POLICY_UNAVAILABLE", "Application policy unavailable", nil, nil)
+		return
+	}
+	effective, err := contract.ResolveGovernance(current.policy, route.upstream.governanceSpec(), route.governanceSpec(), &applicationGovernance)
+	if err != nil {
+		record.respond(w, 503, "POLICY_UNAVAILABLE", "Effective policy unavailable", nil, nil)
+		return
+	}
+	scoped := *route
+	route = &scoped
+	route.metrics = &s.metrics
+	route.release = current
+	route.evaluation = contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit)
+	if route.plan.IsStream() {
+		route.evaluation = contract.NewStreamEvaluationBudget()
+	}
+	route.governance = effective.Limits
+	route.spec.TimeoutMS = effective.Limits.TimeoutMS
+	route.spec.RatePerMinute = effective.Limits.RatePerMinute
 	key := "sonaops:rate:" + route.spec.ID + ":" + claims.Subject
 	allowed, err := platform.Allow(r.Context(), s.resources.Redis, key, route.spec.RatePerMinute, time.Minute)
 	if err != nil {
@@ -241,6 +273,29 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	if !allowed {
 		w.Header().Set("Retry-After", "60")
 		record.respond(w, 429, "RATE_LIMITED", "Request rate exceeded", nil, nil)
+		return
+	}
+	for _, bucket := range []struct {
+		key   string
+		limit int
+	}{{"application:" + claims.Subject, route.governance.ApplicationRatePerMinute}, {"api:" + route.spec.ID, route.governance.APIRatePerMinute}, {"upstream:" + route.spec.UpstreamID, route.governance.UpstreamRatePerMinute}, {"instance:" + s.status.InstanceID, route.governance.InstanceRatePerMinute}} {
+		allowed, err := platform.Allow(r.Context(), s.resources.Redis, "sonaops:aggregate-rate:"+bucket.key, bucket.limit, time.Minute)
+		if err != nil {
+			record.respond(w, 503, "RATE_LIMIT_UNAVAILABLE", "Rate limiter unavailable", nil, nil)
+			return
+		}
+		if !allowed {
+			w.Header().Set("Retry-After", "60")
+			record.respond(w, 429, "RATE_LIMITED", "Aggregate request rate exceeded", nil, nil)
+			return
+		}
+	}
+	mediaType := "application/json"
+	if route.plan.IsStream() {
+		mediaType = "text/event-stream"
+	}
+	if !acceptsResponse(r.Header.Get("Accept"), mediaType) {
+		record.respond(w, 406, "NOT_ACCEPTABLE", "Requested response media type is unavailable", nil, nil)
 		return
 	}
 	input, inputErr := readRequest(w, r, fields)
@@ -254,9 +309,13 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	}
 	identity := s.identityFor(r.Context(), route, invocation, "")
 	invocation.Credential = credentialResolver(identity)
-	mapped, err := route.plan.Build(input, invocation)
+	mapped, err := route.plan.BuildWithBudget(input, invocation, route.evaluation)
 	if err != nil {
 		respondInputError(w, &record, mappingError(err))
+		return
+	}
+	if err := bindIdempotency(r, route, input, &mapped); err != nil {
+		record.respond(w, 400, "INVALID_IDEMPOTENCY_KEY", err.Error(), nil, nil)
 		return
 	}
 	token, err := identity()
@@ -265,11 +324,6 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if route.plan.IsStream() {
-		accept := r.Header.Get("Accept")
-		if accept != "" && !strings.Contains(accept, "text/event-stream") && !strings.Contains(accept, "*/*") {
-			record.respond(w, 406, "NOT_ACCEPTABLE", "Accept text/event-stream for this API", nil, nil)
-			return
-		}
 		if r.Header.Get("Last-Event-ID") != "" {
 			record.respond(w, 400, "RESUME_NOT_SUPPORTED", "This stream does not support resume", nil, nil)
 			return
@@ -284,7 +338,10 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer lease.release()
-		streamContext, cancelStream := context.WithDeadline(r.Context(), claims.ExpiresAt.Time)
+		checks := make(chan struct{}, 1)
+		s.activeChecks.Store(record.requestID, checks)
+		defer s.activeChecks.Delete(record.requestID)
+		streamContext, cancelStream := context.WithDeadlineCause(r.Context(), claims.ExpiresAt.Time, errStreamTokenExpired)
 		defer cancelStream()
 		route.sendStream(w, r.WithContext(streamContext), &record, mapped, token, func(parent context.Context) error {
 			if err := lease.renew(parent); err != nil {
@@ -296,11 +353,27 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			if !allowedIP(platform.RemoteIP(r), networks) {
+			if !allowedIP(platform.RemoteIP(r), networks.IpAllowlist) {
 				return errors.New("source denied")
 			}
+			var latestApplication contract.GovernanceLimits
+			if err := contract.DecodeDocument(networks.Governance, &latestApplication); err != nil {
+				return err
+			}
+			policy := current.policy
+			if latest := s.release.Load(); latest != nil {
+				policy = latest.policy
+			}
+			latest, err := contract.ResolveGovernance(policy, route.upstream.governanceSpec(), route.governanceSpec(), &latestApplication)
+			if err != nil {
+				return err
+			}
+			old, new := route.governance, latest.Limits
+			if new.ApplicationRatePerMinute < old.ApplicationRatePerMinute || new.APIRatePerMinute < old.APIRatePerMinute || new.UpstreamRatePerMinute < old.UpstreamRatePerMinute || new.InstanceRatePerMinute < old.InstanceRatePerMinute || new.RatePerMinute < old.RatePerMinute || new.TimeoutMS < old.TimeoutMS || new.MaxStreamBytes < old.MaxStreamBytes || new.MaxStreamDurationMS < old.MaxStreamDurationMS || new.MaxStreamsPerApplication < old.MaxStreamsPerApplication || new.MaxStreamsPerAPI < old.MaxStreamsPerAPI || new.MaxStreamsPerUpstream < old.MaxStreamsPerUpstream || new.MaxStreamsPerInstance < old.MaxStreamsPerInstance {
+				return errors.New("governance restriction changed")
+			}
 			return nil
-		})
+		}, checks)
 		return
 	}
 	output := route.send(r.Context(), mapped, record.requestID, token)
@@ -349,7 +422,7 @@ func knownMethod(method string) string {
 
 func (s *Service) watchReleases(ctx context.Context) {
 	defer close(s.watchDone)
-	subscription := s.resources.Redis.Subscribe(ctx, contract.VersionChannel)
+	subscription := s.resources.Redis.Subscribe(ctx, contract.VersionChannel, contract.AuthorizationChannel)
 	defer subscription.Close()
 	updates := subscription.Channel()
 	poll := time.NewTicker(3 * time.Second)
@@ -363,9 +436,11 @@ func (s *Service) watchReleases(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-poll.C:
-		case _, open := <-updates:
+		case message, open := <-updates:
 			if !open {
 				updates = nil
+			} else if message.Channel == contract.AuthorizationChannel {
+				s.signalStreamChecks()
 			}
 		}
 	}
@@ -407,6 +482,9 @@ func (s *Service) applyRelease(row store.ActiveVersionRow) error {
 		return nil
 	}
 	s.status.AttemptedGeneration = row.Generation
+	if s.pendingSince.IsZero() {
+		s.pendingSince = time.Now()
+	}
 	candidate, err := compileSnapshot(row.Generation, row.VersionID.Int64, row.Snapshot, s.egress)
 	if err != nil {
 		s.metrics.releaseFailures.Add(1)
@@ -418,6 +496,7 @@ func (s *Service) applyRelease(row store.ActiveVersionRow) error {
 	s.status.ReleaseID = candidate.version
 	s.status.SchemaVersion = candidate.schema
 	s.status.Error = ""
+	s.pendingSince = time.Time{}
 	var document struct {
 		PayloadHash string `json:"payload_hash"`
 	}
@@ -435,6 +514,13 @@ func (s *Service) applyRelease(row store.ActiveVersionRow) error {
 func (s *Service) setLoadError(message string) {
 	s.releaseMu.Lock()
 	s.status.Error = message
+	if message != "" {
+		if s.pendingSince.IsZero() {
+			s.pendingSince = time.Now()
+		}
+	} else if s.status.Generation == s.status.AttemptedGeneration {
+		s.pendingSince = time.Time{}
+	}
 	s.releaseMu.Unlock()
 }
 
@@ -457,4 +543,20 @@ func (s *Service) reportInstance(parent context.Context) {
 	if err != nil {
 		slog.Warn("gateway instance acknowledgement failed", "instance_id", status.InstanceID)
 	}
+}
+
+func (s *Service) publicFenced(now time.Time) bool {
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+	return !s.pendingSince.IsZero() && now.Sub(s.pendingSince) >= 30*time.Second
+}
+
+func (s *Service) signalStreamChecks() {
+	s.activeChecks.Range(func(_, value any) bool {
+		select {
+		case value.(chan struct{}) <- struct{}{}:
+		default:
+		}
+		return true
+	})
 }

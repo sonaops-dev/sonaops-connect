@@ -301,12 +301,21 @@ try {
   await response.getByLabel('Response mapping property', { exact: true }).blur()
   await response.getByLabel('value source path', { exact: true }).fill('result.value')
   const created = await (await submit(admin, '/manage/admin/apis', 'Save draft', 201)).json()
+  await admin.getByRole('button',{name:'More actions for Browser Echo',exact:true}).click()
+  await admin.getByText('Copy API',{exact:true}).click()
+  assert.equal(await admin.getByLabel('Stable API key',{exact:true}).inputValue(),'')
+  await admin.getByLabel('API Name',{exact:true}).fill('Browser Copy')
+  await admin.getByLabel('Public path',{exact:true}).fill('/api/v1/browser-copy/{segment}')
+  const copied=await (await submit(admin,'/manage/admin/apis','Save draft',201)).json()
+  assert.notEqual(copied.id,created.id)
+  assert.notEqual(copied.key,created.key)
+
   await row(admin, 'Browser Echo')
   await admin.getByRole('button', { name: 'More actions for Browser Echo' }).click()
   await button(admin, 'Disable')
   await admin.getByText('Disable Browser Echo', { exact: true }).waitFor()
   await locator(admin.getByRole('dialog'), 'button', 'Cancel').click()
-  await button(admin, 'Test API')
+  await (await row(admin,'Browser Echo')).getByRole('button',{name:'Test API',exact:true}).click()
   await admin.getByLabel('Public input (JSON)', { exact: true }).fill(JSON.stringify({ path: { segment: 'browser' }, query: { in: 'portal' }, body: { input: 12 } }))
   await admin.getByLabel('Upstream fixture (JSON)', { exact: true }).fill(JSON.stringify({ result: { value: 12 } }))
   const simulation = await (await submit(admin, '/manage/admin/apis/' + created.id + '/test', 'Run simulation')).json()
@@ -322,6 +331,34 @@ try {
   assert.equal(liveTest.response.status, 200)
   assert.deepEqual(liveTest.response.data, { value: 12 })
   await button(admin, 'Back to APIs')
+
+  // Set up an unpublished SSE fixture, then verify real incremental rendering and cancellation.
+  const streamRoute = await admin.evaluate(async ({group,upstream,revision}) => {
+    const schema={type:'object',properties:{text:{type:'string'}},required:['text']}
+    const response=await fetch('/manage/admin/apis',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      name:'Browser Stream',group_id:group,upstream_id:upstream,upstream_revision:revision,
+      method:'GET',path:'/api/v1/browser/stream',upstream_method:'GET',upstream_path:'/sse/cancel',timeout_ms:3000,rate_per_minute:60,
+      public_request:{format:'none'},upstream_request:{format:'none'},bindings:[],
+      public_response:{mode:'events',format:'sse',status:200,events:{delta:{from:'token',schema,mapping:{properties:{text:{from:'content'}}}}}},
+      outcome:{success_statuses:[200],errors:[]},
+      stream_policy:{kind:'subscription',resume:'none',error_event:'stream_error',first_event_timeout_ms:0,idle_timeout_ms:45000,heartbeat_interval_ms:1000,max_duration_ms:120000,max_event_bytes:4096,max_events:1000,max_bytes:1048576}
+    })})
+    if(response.status!==201)throw new Error(await response.text())
+    return response.json()
+  },{group:created.group_id,upstream:created.upstream_id,revision:created.upstream_revision})
+  await link(admin,'API groups')
+  await link(admin,'APIs')
+  await (await row(admin,'Browser Stream')).getByRole('button',{name:'Test API',exact:true}).click()
+  await admin.getByLabel('Test mode',{exact:true}).first().click()
+  await admin.locator('.arco-select-option:visible').filter({hasText:'Invoke the registered upstream'}).last().click()
+  await setArcoCheckbox(admin.getByRole('checkbox',{name:/Confirm the configured upstream/}))
+  await button(admin,'Send live request')
+  await admin.locator('pre').filter({hasText:'connected'}).waitFor()
+  assert.ok(!(await admin.locator('pre').filter({hasText:'connected'}).textContent()).includes('must-not-leak'))
+  await button(admin,'Stop')
+  await locator(admin,'button','Stop').waitFor({state:'hidden'})
+  await button(admin,'Back to APIs')
+  assert.ok(streamRoute.id)
 
   await button(admin, 'Import API')
   await admin.getByLabel('Format', { exact: true }).first().click()
@@ -374,9 +411,90 @@ try {
   await setArcoCheckbox(admin.getByRole('dialog').getByRole('checkbox', {name:'Browser Echo',exact:true}))
   await locator(admin.getByRole('dialog'),'button','Preview changes').click()
   await admin.getByRole('dialog').getByText('Browser Echo', { exact: true }).last().waitFor()
+  await admin.getByLabel('Asserted test case for Browser Echo',{exact:true}).fill(JSON.stringify({
+    input:{path:{segment:'browser'},query:{in:['portal']},headers:{},body:{input:12}},
+    fixture:{status:200,body:{result:{value:12}}},
+    expected:{status:200,code:'OK',data:{value:12}},
+    expected_upstream:{path:{segment:'browser'},query:{out:['portal']},headers:{},body:{value:12},has_body:true},
+  }))
+  const sampleTest=admin.waitForResponse(res=>/\/change-sets\/[^/]+\/test$/.test(new URL(res.url()).pathname))
+  await button(admin,'Run candidate test')
+  assert.equal((await (await sampleTest).json()).passed,true)
+  const candidateReview=admin.waitForResponse(res=>/\/change-sets\/[^/]+\/review$/.test(new URL(res.url()).pathname))
+  await button(admin,'Review tested changes')
+  assert.equal((await candidateReview).status(),201)
   await admin.getByLabel('Notes').fill('Browser acceptance release')
   await locator(admin.getByRole('dialog'), 'button', 'Publish release').click()
   await row(admin, 'Browser acceptance release')
+
+  // A real console operator has exact scopes and resource grants, independent of admin.
+  await link(admin,'Console operators')
+  await button(admin,'Create operator')
+  const operatorEmail='editor@fixture.invalid'
+  await admin.getByLabel('Sign-in email',{exact:true}).fill(operatorEmail)
+  for(const scope of ['apis:read','apis:write','apis:simulate','groups:read','upstreams:read']) await setArcoCheckbox(admin.getByRole('checkbox',{name:scope,exact:true}))
+  const operatorAccount=await (await submit(admin,'/manage/admin/operator-accounts','Save',201)).json()
+  await locator(admin.getByRole('dialog'),'button','Close').click()
+  const operatorPermissions=[
+    ...['apis:read','apis:write','apis:simulate'].map(scope=>({scope,resource_kind:'api',resource_id:created.id})),
+    {scope:'groups:read',resource_kind:'api_group',resource_id:created.group_id},
+    {scope:'upstreams:read',resource_kind:'upstream',resource_id:created.upstream_id},
+    {scope:'apis:write',resource_kind:'api_group',resource_id:created.group_id},
+    {scope:'apis:write',resource_kind:'upstream',resource_id:created.upstream_id},
+  ]
+  await admin.evaluate(async ({id,permissions})=>{
+    const r=await fetch('/manage/admin/resource-permissions',{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({actor_type:'operator_account',actor_key:id,permissions})})
+    if(r.status!==204)throw new Error(await r.text())
+  },{id:operatorAccount.id,permissions:operatorPermissions})
+  await link(admin,'APIs')
+  await link(admin,'Console operators')
+  await (await row(admin,operatorEmail)).getByRole('button',{name:'Resource permissions',exact:true}).click()
+  assert.equal(await admin.getByRole('dialog').getByLabel('Permission operation',{exact:true}).count(),operatorPermissions.length)
+  await submit(admin,'/manage/admin/resource-permissions','Save',204)
+  const operatorPage=await browser.newPage({locale:'en-US',viewport:{width:1300,height:850}})
+  operatorPage.on('pageerror',e=>errors.push(e.message))
+  operatorPage.setDefaultTimeout(10000)
+  await operatorPage.goto(consoleOrigin)
+  await operatorPage.getByLabel('Email',{exact:true}).fill(operatorEmail)
+  await operatorPage.getByLabel('Password',{exact:true}).fill(operatorAccount.initial_password)
+  await button(operatorPage,'Sign in')
+  await locator(operatorPage,'heading','Create your password').waitFor()
+  await operatorPage.getByLabel('New password',{exact:true}).fill('Operator-test-password-123')
+  await button(operatorPage,'Save and sign in')
+  await locator(operatorPage,'heading','APIs').waitFor()
+  assert.equal(await operatorPage.getByRole('link',{name:'Console operators',exact:true}).count(),0)
+  assert.equal(await operatorPage.getByRole('button',{name:'New API',exact:true}).count(),0)
+  assert.equal(await operatorPage.getByRole('row').filter({hasText:'Browser Copy'}).count(),0)
+  assert.equal(await operatorPage.getByRole('button',{name:'Publish selected APIs',exact:true}).count(),0)
+  const limitedSession=await operatorPage.evaluate(async()=>(await fetch('/manage/session')).json())
+  assert.equal(limitedSession.role,'operator')
+  assert.ok(limitedSession.permissions.some(p=>p.resource_id===created.id && p.scope==='apis:write'))
+  await (await row(operatorPage,'Browser Echo')).getByRole('button',{name:'Edit',exact:true}).click()
+  await operatorPage.getByLabel('API description',{exact:true}).fill('Scoped operator update')
+  await submit(operatorPage,'/manage/admin/apis/'+created.id,'Save draft')
+  await (await row(operatorPage,'Browser Echo')).getByRole('button',{name:'Test API',exact:true}).click()
+  await operatorPage.getByLabel('Public input (JSON)',{exact:true}).fill(JSON.stringify({path:{segment:'browser'},query:{in:'portal'},body:{input:12}}))
+  await operatorPage.getByLabel('Upstream fixture (JSON)',{exact:true}).fill(JSON.stringify({result:{value:12}}))
+  const operatorSimulation=await (await submit(operatorPage,'/manage/admin/apis/'+created.id+'/test','Run simulation')).json()
+  assert.deepEqual(operatorSimulation.response.data,{value:12})
+  const denied=await operatorPage.evaluate(async ({copy,known})=>{
+    const checks=[
+      ['/manage/admin/apis/'+copy.id,'PUT',Object.fromEntries(['name','description','group_id','upstream_id','upstream_revision','method','path','upstream_method','upstream_path','timeout_ms','rate_per_minute','public_request','upstream_request','bindings','public_response','outcome','generation'].filter(k=>copy[k]!==undefined).map(k=>[k,copy[k]]))],
+      ['/manage/admin/apis/'+copy.id+'/test','POST',{mode:'simulate',upstream_status:200,upstream_body:{result:{value:12}},path:{segment:'browser'},query:{in:'portal'},body:{input:12}}],
+      ['/manage/admin/publish/plan','POST',{api_ids:[known,copy.id]}],
+      ['/manage/admin/change-sets/00000000-0000-4000-8000-000000000001/review','POST',{revision:'denied'}],
+      ['/manage/admin/change-sets/00000000-0000-4000-8000-000000000001/publish','POST',{revision:'denied',note:'denied'}],
+    ]
+    const statuses=[]
+    for(const [path,method,body]of checks){const r=await fetch(path,{method,credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});statuses.push(r.status)}
+    return statuses
+  },{copy:copied,known:created.id})
+  assert.deepEqual(denied,[403,403,403,403,403])
+  await button(operatorPage,'Back to APIs')
+  await (await row(operatorPage,'Browser Echo')).getByRole('button',{name:'Edit',exact:true}).click()
+  await operatorPage.getByLabel('API description',{exact:true}).fill(created.description??'')
+  await submit(operatorPage,'/manage/admin/apis/'+created.id,'Save draft')
+  await operatorPage.close()
 
   await link(admin, 'Management applications')
   await button(admin, 'New management application')
@@ -407,6 +525,7 @@ try {
   const reviewed = await (await submit(admin, '/manage/admin/bundles/plan', 'Preview import', 201)).json()
   assert.equal(reviewed.changes[0].action, 'unchanged')
   assert.deepEqual(Object.keys(exported).sort(), ['api_version', 'apis', 'groups', 'kind', 'name'])
+  await submit(admin, '/manage/admin/change-sets/' + reviewed.id + '/review', 'Review tested changes', 201)
   await submit(admin, '/manage/admin/change-sets/' + reviewed.id + '/publish', 'Publish changes')
 
   await link(admin, 'Developers')
@@ -460,10 +579,19 @@ try {
 
   await (await row(admin, 'Browser Developer')).getByRole('button', { name: 'Manage developer' }).click()
   await button(admin, 'Edit API grants')
-  await setArcoCheckbox(locator(admin, 'checkbox', 'Browser Echo'))
+  await admin.getByRole('dialog').getByLabel('Business module',{exact:true}).first().click()
+  await admin.locator('.arco-select-option:visible').filter({hasText:'Browser Protocol'}).last().click()
+  await admin.getByRole('dialog').getByLabel('Upstream service',{exact:true}).first().click()
+  await admin.locator('.arco-select-option:visible').filter({hasText:'Browser Fixture'}).last().click()
+  await button(admin,'Select visible APIs')
+  await setArcoCheckbox(locator(admin,'checkbox','Browser Stream'),false)
+  assert.equal(await locator(admin,'checkbox','Browser Echo').isChecked(),true)
+  assert.equal(await locator(admin,'checkbox','Browser Copy').isChecked(),true)
   const grantPath = '/manage/admin/developers/' + developerAccount.id + '/apis'
-  await submit(admin, grantPath + '/preview', 'Preview changes')
+  await submit(admin, grantPath + '/preview', 'Preview changes', 201)
   await submit(admin, grantPath, 'Save grants', 204)
+  const explicitGrants=await admin.evaluate(async path=>(await fetch(path,{credentials:'same-origin'})).json(),'/manage/admin/developers/'+developerAccount.id)
+  assert.deepEqual(new Set(explicitGrants.api_ids),new Set([created.id,copied.id]))
   await link(portal, 'My Applications')
   await portal.getByText('No applications yet', { exact: true }).waitFor()
   await button(portal, 'Create application')
@@ -522,6 +650,95 @@ try {
   await portal.locator('.debug-response').getByText('x-request-id', { exact: true }).waitFor()
   await portal.getByText('Response body', { exact: true }).click()
 
+  // Moving an API between business modules must preserve explicit grants.
+  await admin.evaluate(async({owner,api})=>{
+    const get=async path=>{const r=await fetch('/manage/admin/'+path,{credentials:'same-origin'});if(!r.ok)throw new Error(await r.text());return r.json()}
+    const before=(await get('developers/'+owner)).api_ids
+    const g=await fetch('/manage/admin/groups',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Moved Browser Module',description:''})})
+    if(g.status!==201)throw new Error(await g.text())
+    const group=await g.json()
+    const current=(await get('apis')).find(row=>row.id===api)
+    const keys=['name','description','group_id','upstream_id','upstream_revision','method','path','upstream_method','upstream_path','timeout_ms','rate_per_minute','public_request','upstream_request','bindings','public_response','outcome','stream_policy','governance','call_policy','generation']
+    const body=Object.fromEntries(keys.filter(k=>current[k]!==undefined).map(k=>[k,current[k]]));body.group_id=group.id
+    const changed=await fetch('/manage/admin/apis/'+api,{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    if(!changed.ok)throw new Error(await changed.text())
+    const after=(await get('developers/'+owner)).api_ids
+    if(JSON.stringify([...before].sort())!==JSON.stringify([...after].sort()))throw new Error('Moving groups changed grants')
+  },{owner:developerAccount.id,api:created.id})
+  await submit(portal,'/api/v1/browser/browser','Send request')
+  // A finite upstream waits for acknowledgement after its first event.
+  // Seeing that event in the real portal before Stop proves incremental rendering.
+  const finite = await admin.evaluate(async ({base,owner})=>{
+    const send=async(path,body,status=200,method='POST')=>{
+      const r=await fetch('/manage/admin/'+path,{method,credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+      if(r.status!==status)throw new Error(path+': '+r.status+' '+await r.text())
+      return r.status===204 ? undefined : r.json()
+    }
+    const schema={type:'object',properties:{text:{type:'string'}},required:['text']}
+    const api=await send('apis',{
+      name:'Browser Finite',group_id:base.group_id,upstream_id:base.upstream_id,upstream_revision:base.upstream_revision,
+      method:'POST',path:'/api/v1/browser-stream/finite',upstream_method:'POST',upstream_path:'/sse/finite',timeout_ms:3000,rate_per_minute:60,
+      public_request:{format:'none'},upstream_request:{format:'none'},bindings:[],
+      public_response:{mode:'events',format:'sse',status:200,events:{
+        delta:{from:'token',schema,mapping:{properties:{text:{from:'content'}}}},
+        done:{from:'finish',schema,mapping:{properties:{text:{from:'content'}}}},
+      }},
+      outcome:{success_statuses:[200],errors:[]},
+      stream_policy:{kind:'finite',completion_event:'done',resume:'none',error_event:'stream_error',first_event_timeout_ms:10000,idle_timeout_ms:45000,heartbeat_interval_ms:1000,max_duration_ms:120000,max_event_bytes:4096,max_events:1000,max_bytes:1048576},
+    },201)
+    const plan=await send('publish/plan',{api_ids:[api.id]},201)
+    const test=await send('change-sets/'+plan.id+'/test',{
+      api_id:api.id,input:{path:{},query:{},headers:{}},
+      fixture:{status:200,events:[{event:'token',data:{content:'first'}},{event:'finish',data:{content:'complete'}}]},
+      expected:{status:200,code:'OK',data:{events:[{event:'delta',data:{text:'first'}},{event:'done',data:{text:'complete'}}]}},
+      expected_upstream:{path:{},query:{},headers:{},has_body:false},
+    })
+    if(!test.passed)throw new Error(JSON.stringify(test))
+    const review=await send('change-sets/'+plan.id+'/review',{revision:plan.revision},201)
+    const release=await send('change-sets/'+plan.id+'/publish',{revision:review.revision,note:'Browser portal stream'})
+    const ownerResponse=await fetch('/manage/admin/developers/'+owner,{credentials:'same-origin'})
+    const originalGrants=(await ownerResponse.json()).api_ids
+    if(originalGrants.includes(api.id))throw new Error('New API inherited a group grant')
+    const grants=await send('developers/'+owner+'/apis/preview',{api_ids:[...originalGrants,api.id]},201)
+    await send('developers/'+owner+'/apis',Object.fromEntries(['api_ids','generation','revision','expires_at'].map(k=>[k,grants[k]])),204,'PUT')
+    return {api,release,original_grants:originalGrants}
+  },{base:created,owner:developerAccount.id})
+  await admin.waitForFunction(async id=>{const r=await fetch('/manage/admin/gateway-status',{credentials:'same-origin'});return r.ok && (await r.json()).release_id===id},finite.release.version_id,{timeout:15000})
+  await portal.evaluate(async ({app,ids})=>{
+    const r=await fetch('/manage/portal/applications/'+app.id,{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:app.name,description:app.description,ip_allowlist:app.ip_allowlist,api_ids:ids})})
+    if(!r.ok)throw new Error(await r.text())
+  },{app,ids:[created.id,finite.api.id]})
+  await link(portal,'My Applications')
+  await link(portal,'API documentation')
+  await portal.locator('.catalog-menu-item').filter({hasText:'Browser Finite'}).click()
+  await button(portal,'Open debugger')
+  await portal.getByText('Authentication',{exact:true}).click()
+  await portal.getByLabel('Bearer token').fill(token)
+  await button(portal,'Send request')
+  await portal.locator('.debug-response pre').filter({hasText:'first'}).waitFor()
+  assert.ok(!(await portal.locator('.debug-response pre').textContent()).includes('complete'))
+  assert.ok(!(await portal.locator('.debug-response pre').textContent()).includes('must-not-leak'))
+  await button(portal,'Stop')
+  await portal.getByText('Stopped',{exact:false}).waitFor()
+  await admin.evaluate(async({owner,api_ids})=>{
+    const endpoint='/manage/admin/developers/'+owner+'/apis'
+    const p=await fetch(endpoint+'/preview',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_ids})})
+    if(p.status!==201)throw new Error(await p.text())
+    const preview=await p.json()
+    const r=await fetch(endpoint,{method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(['api_ids','generation','revision','expires_at'].map(k=>[k,preview[k]])))})
+    if(r.status!==204)throw new Error(await r.text())
+  },{owner:developerAccount.id,api_ids:finite.original_grants})
+  await link(portal,'My Applications')
+  await link(portal,'API documentation')
+  await button(portal,'Open debugger')
+  await portal.getByText('Authentication',{exact:true}).click()
+  await portal.getByLabel('Bearer token').fill(token)
+  await portal.getByText('Parameters',{exact:true}).click()
+  await portal.getByLabel('Path parameter segment').fill('browser')
+  await portal.getByLabel('Query parameters').fill('in=portal')
+  await portal.getByText('Body',{exact:true}).click()
+  await portal.getByLabel('JSON body').fill('{"input":12}')
+
   await link(admin, 'Audit log')
   const auditRow = admin.getByRole('row').nth(1)
   const auditActor = await auditRow.locator('td').nth(1).locator('strong').innerText()
@@ -541,10 +758,44 @@ try {
   await admin.getByText('Advanced settings', { exact: true }).click()
   await admin.getByLabel('Allowed CIDRs').fill(settings.FIXTURE_SECONDARY_IP + '/32')
   await submit(admin, '/manage/admin/upstreams/' + upstream.id, 'Save draft')
+  await link(admin,'APIs')
+  await (await row(admin,'Browser Echo')).getByRole('button',{name:'Test API',exact:true}).click()
+  await admin.getByLabel('Test mode',{exact:true}).first().click()
+  await admin.locator('.arco-select-option:visible').filter({hasText:'Invoke the registered upstream'}).last().click()
+  await admin.getByLabel('Upstream test target',{exact:true}).first().click()
+  await admin.locator('.arco-select-option:visible').filter({hasText:'Current upstream working draft'}).last().click()
+  await admin.getByLabel('Public input (JSON)',{exact:true}).fill(JSON.stringify({path:{segment:'browser'},query:{in:'portal'},body:{input:12}}))
+  await setArcoCheckbox(admin.getByRole('checkbox',{name:/Confirm the configured upstream/}))
+  const draftTargetTest=await (await submit(admin,'/manage/admin/apis/'+created.id+'/test','Send live request')).json()
+  assert.equal(draftTargetTest.target.kind,'draft')
+  assert.equal(draftTargetTest.evidence.upstream_target,'draft')
+  await admin.getByText('This test used an upstream draft. It does not certify the published target.',{exact:true}).waitFor()
+  await button(admin,'Back to APIs')
+  await link(admin,'Upstreams')
+  await (await row(admin,'Browser Fixture')).getByRole('button',{name:'Manage',exact:true}).click()
+
   await submit(admin, '/manage/admin/upstreams/' + upstream.id + '/test', 'Test connection')
   await admin.getByText('Connection succeeded', { exact: true }).waitFor()
   await locator(admin.getByRole('dialog'), 'button', 'Close').click()
   await publishUpstream(upstream.id, 'Change browser upstream address')
+  await link(admin,'APIs')
+  await (await row(admin,'Browser Echo')).getByRole('button',{name:'Edit',exact:true}).click()
+  await admin.getByLabel('Pinned upstream revision',{exact:true}).first().click()
+  await admin.locator('.arco-select-option:visible').filter({hasText:'Current published revision'}).last().click()
+  const rebound=await (await submit(admin,'/manage/admin/apis/'+created.id,'Save draft')).json()
+  assert.notEqual(rebound.upstream_revision,created.upstream_revision)
+  await (await row(admin,'Browser Echo')).getByRole('button',{name:'Test API',exact:true}).click()
+  await admin.getByLabel('Test mode',{exact:true}).first().click()
+  await admin.locator('.arco-select-option:visible').filter({hasText:'Invoke the registered upstream'}).last().click()
+  await admin.getByLabel('Public input (JSON)',{exact:true}).fill(JSON.stringify({path:{segment:'browser'},query:{in:'portal'},body:{input:12}}))
+  await setArcoCheckbox(admin.getByRole('checkbox',{name:/Confirm the configured upstream/}))
+  const reboundTest=await (await submit(admin,'/manage/admin/apis/'+created.id+'/test','Send live request')).json()
+  assert.equal(reboundTest.target.kind,'published')
+  assert.equal(reboundTest.target.revision,rebound.upstream_revision)
+  await button(admin,'Back to APIs')
+  await link(admin,'Upstreams')
+  await (await row(admin,'Browser Fixture')).getByRole('button',{name:'Manage',exact:true}).click()
+
   await activateSigningKey(upstream)
   await submit(portal, '/api/v1/browser/browser', 'Send request')
   await button(admin, 'Roll back upstream')
@@ -559,7 +810,7 @@ try {
   await button(admin, 'Edit API grants')
   await setArcoCheckbox(locator(admin, 'checkbox', 'Browser Echo'), false)
   await admin.getByRole('dialog').getByText('Browser Application', { exact: true }).waitFor()
-  await submit(admin, grantPath + '/preview', 'Preview changes')
+  await submit(admin, grantPath + '/preview', 'Preview changes', 201)
   await submit(admin, grantPath, 'Save grants', 204)
   await submit(portal, '/api/v1/browser/browser', 'Send request', 403)
   await portal.getByText('HTTP 403', { exact: true }).waitFor()
@@ -602,6 +853,9 @@ try {
     'PASS Chromium console and portal: administrator setup, live settings, private upstream, structured API, simulation and live test, import field selection, release diff, direct grants, scoped application, mapped request, address change, key rotation, rollback, revocation, account editing and mobile navigation',
   )
 } catch (error) {
+  await admin.screenshot({path:'.local/browser-failure-admin.png'}).catch(()=>{})
+  const controls=await admin.evaluate(()=>[...document.querySelectorAll('.arco-select,.arco-select-option')].map(el=>({text:el.textContent,tag:el.tagName,parentLabel:el.closest('label')?.textContent,rect:el.getBoundingClientRect().toJSON(),display:getComputedStyle(el).display,visibility:getComputedStyle(el).visibility}))).catch(()=>[])
+  await writeFile('.local/browser-failure-controls.json',JSON.stringify(controls,null,2)).catch(()=>{})
   console.error(progress.slice(-16).join('\n'))
   throw error
 } finally {

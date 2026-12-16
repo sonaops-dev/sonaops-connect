@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	managementmcp "github.com/sonaops/sonaops-connect/internal/mcp"
 	"github.com/sonaops/sonaops-connect/internal/platform"
@@ -24,25 +25,29 @@ type mcpDraftInput struct {
 	Generation int64          `json:"generation" jsonschema:"Current draft generation required when updating"`
 	Key        string         `json:"key" jsonschema:"Stable API resource identifier"`
 	Revision   string         `json:"revision,omitempty" jsonschema:"Current draft revision, required when updating"`
-	Route      contract.Route `json:"route" jsonschema:"Complete API definition with the local group and upstream IDs"`
+	Route      contract.Route `json:"route" jsonschema:"Working API definition with local group and upstream IDs; incomplete configuration can be saved"`
 }
 
 type mcpSimulationInput struct {
-	Key     string           `json:"key"`
-	Input   draftTestInput   `json:"input"`
-	Fixture draftTestFixture `json:"fixture"`
+	UpstreamTarget string           `json:"upstream_target,omitempty"`
+	Key            string           `json:"key"`
+	Input          draftTestInput   `json:"input"`
+	Fixture        draftTestFixture `json:"fixture"`
 }
 
 type mcpLiveTestInput struct {
-	Key   string         `json:"key" jsonschema:"Stable API resource identifier"`
-	Input draftTestInput `json:"input"`
+	UpstreamTarget string         `json:"upstream_target,omitempty"`
+	Key            string         `json:"key" jsonschema:"Stable API resource identifier"`
+	Input          draftTestInput `json:"input"`
 }
 
 type mcpDraftTestResult struct {
-	Mode       string           `json:"mode"`
-	RequestID  string           `json:"request_id"`
-	Response   *json.RawMessage `json:"response,omitempty"`
-	Validation *json.RawMessage `json:"validation,omitempty"`
+	Target     *testTargetInfo   `json:"target"`
+	Evidence   *testEvidenceView `json:"evidence,omitempty"`
+	Mode       string            `json:"mode"`
+	RequestID  string            `json:"request_id"`
+	Response   *json.RawMessage  `json:"response,omitempty"`
+	Validation *json.RawMessage  `json:"validation,omitempty"`
 }
 
 type mcpPublishChangeSetInput struct {
@@ -134,12 +139,28 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.planBundleImport(ctx, in)
 				return out, mcpServiceError(err)
 			}),
+		managementmcp.BuildTool("test_change_set_candidate", "Run an asserted offline sample against an immutable change-set candidate.", []string{"apis:simulate"}, false,
+			func(ctx context.Context, in struct {
+				ID     string          `json:"id"`
+				Sample candidateSample `json:"sample"`
+			}) (candidateTestResult, error) {
+				out, err := s.runCandidateSample(ctx, in.ID, in.Sample)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("review_change_set", "Review a tested change set and obtain its publication revision.", []string{"releases:review"}, false,
+			func(ctx context.Context, in struct {
+				ID       string `json:"id"`
+				Revision string `json:"revision"`
+			}) (candidateReview, error) {
+				out, err := s.reviewCandidates(ctx, in.ID, in.Revision)
+				return out, mcpServiceError(err)
+			}),
 		managementmcp.BuildTool("publish_change_set", "Publish an import plan at its reviewed revision.", []string{"releases:publish"}, false,
 			func(ctx context.Context, in mcpPublishChangeSetInput) (releaseResult, error) {
 				out, err := s.publishBundleChangeSet(ctx, in.ID, in.bundlePublishInput)
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("get_change_set", "Read the status and changes of an import plan.", []string{"bundles:read"}, true,
+		managementmcp.BuildTool("get_change_set", "Read the status and changes of an import plan.", []string{"releases:read"}, true,
 			func(ctx context.Context, in struct {
 				ID string `json:"id"`
 			}) (bundleImportPlan, error) {
@@ -239,24 +260,32 @@ func (s *service) planMCPDraft(ctx context.Context, in mcpDraftInput) (mcpDraftP
 }
 
 func (s *service) applyMCPDraft(ctx context.Context, in mcpDraftInput) (api, error) {
-	plan, err := s.planMCPDraft(ctx, in)
-	if err != nil {
-		return api{}, err
-	}
 	if in.Key == "" {
 		return api{}, managementmcp.ToolError{Code: "REQUIRED", Message: "Supply a stable key.", Field: "key"}
 	}
-	var id string
-	if plan.Existing != nil {
+	in.Route.Name = strings.TrimSpace(in.Route.Name)
+	if err := validateWorkingDraft(in.Route); err != nil {
+		return api{}, mcpServiceError(bundleInputError(err.Error()))
+	}
+	rows, err := s.DB.Query(ctx, draftRows+" WHERE a.key=$1", in.Key)
+	if err != nil {
+		return api{}, mcpServiceError(err)
+	}
+	existing, err := collectDrafts(rows)
+	if err != nil {
+		return api{}, mcpServiceError(err)
+	}
+	id := ""
+	if len(existing) > 0 {
+		id = existing[0].ID
 		if in.Revision == "" {
 			return api{}, managementmcp.ToolError{Code: "REVISION_REQUIRED", Message: "Read the current draft revision before updating.", Field: "revision"}
 		}
-		id = plan.Existing.ID
 	} else if in.Revision != "" {
 		return api{}, mcpServiceError(pgx.ErrNoRows)
 	}
-	saved, err := s.persistAPIDraft(ctx, plan.Proposed, id, in.Key, in.Revision, in.Generation)
-	return saved, mcpServiceError(err)
+	out, err := s.persistAPIDraft(ctx, in.Route, id, in.Key, in.Revision, in.Generation)
+	return out, mcpServiceError(err)
 }
 
 func mcpTestSchema[T any]() *jsonschema.Schema {
@@ -277,14 +306,14 @@ func mcpTestSchema[T any]() *jsonschema.Schema {
 
 func (s *service) simulateMCPDraft(ctx context.Context, in mcpSimulationInput) (mcpDraftTestResult, error) {
 	return s.runMCPDraftTest(ctx, draftTestTarget{key: in.Key}, draftTestForm{
-		Mode: "simulate", Path: in.Input.Path, Query: in.Input.Query, Headers: in.Input.Headers,
-		Body: in.Input.Body, UpstreamStatus: in.Fixture.Status, UpstreamBody: in.Fixture.Body,
+		UpstreamTarget: in.UpstreamTarget, Mode: "simulate", Path: in.Input.Path, Query: in.Input.Query, Headers: in.Input.Headers,
+		Body: in.Input.Body, UpstreamStatus: in.Fixture.Status, UpstreamBody: in.Fixture.Body, UpstreamEvents: in.Fixture.Events,
 	})
 }
 
 func (s *service) testMCPDraftLive(ctx context.Context, in mcpLiveTestInput) (mcpDraftTestResult, error) {
 	return s.runMCPDraftTest(ctx, draftTestTarget{key: in.Key, liveGETOnly: true}, draftTestForm{
-		Mode: "live", ConfirmLive: true, Path: in.Input.Path, Query: in.Input.Query,
+		UpstreamTarget: in.UpstreamTarget, Mode: "live", ConfirmLive: true, Path: in.Input.Path, Query: in.Input.Query,
 		Headers: in.Input.Headers, Body: in.Input.Body,
 	})
 }
@@ -294,14 +323,17 @@ func (s *service) runMCPDraftTest(ctx context.Context, target draftTestTarget, f
 		return mcpDraftTestResult{}, managementmcp.ToolError{Code: "INVALID_KEY", Message: "Supply a valid API resource key.", Field: "key"}
 	}
 	result, err := s.runDraftTest(ctx, target, "", form)
-	return mcpDraftTestResult{Mode: result.Mode, RequestID: result.RequestID, Response: result.Response, Validation: result.Validation}, mcpServiceError(err)
+	return mcpDraftTestResult{Target: result.Target, Evidence: result.Evidence, Mode: result.Mode, RequestID: result.RequestID, Response: result.Response, Validation: result.Validation}, mcpServiceError(err)
 }
 
 func mcpServiceError(err error) error {
 	var inputProblem draftTestProblem
 	var conflict releaseFault
 	var invalid bundleInputError
+	var denied *pgconn.PgError
 	switch {
+	case errors.As(err, &denied) && denied.Code == "42501":
+		return managementmcp.ToolError{Code: "ACCESS_DENIED", Message: "Resource access denied."}
 	case errors.Is(err, pgx.ErrNoRows):
 		return managementmcp.ToolError{Code: "NOT_FOUND", Message: "The requested record does not exist."}
 	case errors.As(err, &invalid):

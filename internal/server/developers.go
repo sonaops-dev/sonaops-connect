@@ -87,6 +87,12 @@ func (s *service) developerDetails(w http.ResponseWriter, r *http.Request) {
 	}
 	applications, err := pgx.AppendRows([]application{}, rows, pgx.RowToStructByPos[application])
 	if err == nil {
+		applications, err = filterResourceRows(ctx, s, "applications:read", "application", applications)
+	}
+	if err == nil && actor(ctx).Role != "admin" {
+		record.ApplicationCount = int64(len(applications))
+	}
+	if err == nil {
 		err = tx.Commit(ctx)
 	}
 	if err != nil {
@@ -253,6 +259,12 @@ func (s *service) createDeveloper(w http.ResponseWriter, r *http.Request) {
 	if len(in.APIIDs) > 0 && actor(ctx).Role != "admin" && !hasManagementScopes(ctx, "grants:write") {
 		platform.Problem(w, 403, "Initial API authorization requires grants:write")
 		return
+	}
+	for _, apiID := range in.APIIDs {
+		if err := s.requireResource(ctx, "grants:write", "api", apiID); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 	}
 	s.developerControl(w, r, "/internal/developers", contract.DeveloperProvisionRequest{
 		DeveloperCreate: in, ActorID: actor(ctx).ID, Access: &access,

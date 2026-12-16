@@ -5,6 +5,10 @@ import (
 	"fmt"
 )
 
+// MaxStreamHeartbeatIntervalMS keeps downstream traffic inside the supported
+// proxy read timeout even while the upstream business stream is quiet.
+const MaxStreamHeartbeatIntervalMS = 30000
+
 type EventSpec struct {
 	From    string     `json:"from"`
 	Schema  Schema     `json:"schema"`
@@ -69,7 +73,7 @@ func compileEvents(route Route) (*eventPlan, error) {
 	}
 	p := *route.StreamPolicy
 	if (p.Kind != "finite" && p.Kind != "subscription") || p.Resume != "none" || p.IdleTimeoutMS < 100 || p.IdleTimeoutMS > 300000 ||
-		p.HeartbeatIntervalMS < 100 || p.HeartbeatIntervalMS >= p.IdleTimeoutMS || p.MaxDurationMS < 100 || p.MaxDurationMS > 3600000 ||
+		p.HeartbeatIntervalMS < 100 || p.HeartbeatIntervalMS > MaxStreamHeartbeatIntervalMS || p.HeartbeatIntervalMS >= p.IdleTimeoutMS || p.MaxDurationMS < 100 || p.MaxDurationMS > 3600000 ||
 		p.MaxEventBytes < 64 || p.MaxEventBytes > 1<<20 || p.MaxEvents < 1 || p.MaxEvents > 1000000 || p.MaxBytes < int64(p.MaxEventBytes) || p.MaxBytes > 1<<30 {
 		return nil, errors.New("invalid stream lifecycle or resource bounds")
 	}
@@ -120,6 +124,10 @@ func (p *Plan) StreamPolicy() StreamPolicy {
 	return p.events.policy
 }
 func (p *Plan) ProjectEvent(name string, data []byte) (string, any, bool, error) {
+	return p.ProjectEventWithBudget(name, data, NewEvaluationBudget(RequestEvaluationCostLimit))
+}
+func (p *Plan) ProjectEventWithBudget(name string, data []byte, evaluation *EvaluationBudget) (string, any, bool, error) {
+	evaluation = evaluationBudget([]*EvaluationBudget{evaluation})
 	if !p.IsStream() {
 		return "", nil, false, errors.New("not an event plan")
 	}
@@ -135,7 +143,10 @@ func (p *Plan) ProjectEvent(name string, data []byte) (string, any, bool, error)
 		return "", nil, false, err
 	}
 	budget := maxValueNodes
-	value, present, err := output.projection.apply(value, &budget)
+	value, present, err := output.projection.apply(value, &budget, evaluation)
+	if errors.Is(err, ErrEvaluationBudget) {
+		return "", nil, false, ErrEvaluationBudget
+	}
 	if err != nil || !present || !withinJSONSize(value) || validateValue(output.projection.schema, value) != nil {
 		return "", nil, false, errors.New("event does not satisfy public contract")
 	}

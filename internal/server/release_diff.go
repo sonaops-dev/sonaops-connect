@@ -34,10 +34,6 @@ type releaseComparison struct {
 	ValidationError string        `json:"validation_error,omitempty"`
 }
 
-func (s *service) publishDiff(w http.ResponseWriter, r *http.Request) {
-	s.releaseDiff(w, r, 0)
-}
-
 func (s *service) versionDiff(w http.ResponseWriter, r *http.Request) {
 	versionID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil || versionID < 1 {
@@ -70,18 +66,25 @@ func (s *service) compareReleases(ctx context.Context, candidate int64) (release
 	if err != nil {
 		return releaseComparison{}, err
 	}
-	desired := current
-	if candidate > 0 {
-		desired, err = loadRelease(ctx, tx, candidate)
-	} else {
-		desired.Routes, err = publishableRoutes(ctx, tx)
-	}
+	desired, err := loadRelease(ctx, tx, candidate)
 	if err != nil {
 		return releaseComparison{}, err
 	}
 	result, err := diffRoutes(current.Routes, desired.Routes)
 	if err != nil {
 		return releaseComparison{}, err
+	}
+	result.Added, err = filterResourceRows(ctx, s, "releases:read", "api", result.Added)
+	if err != nil {
+		return result, err
+	}
+	result.Changed, err = filterResourceRows(ctx, s, "releases:read", "api", result.Changed)
+	if err != nil {
+		return result, err
+	}
+	result.Removed, err = filterResourceRows(ctx, s, "releases:read", "api", result.Removed)
+	if err != nil {
+		return result, err
 	}
 	result.ActiveVersion, result.VersionID = currentID, candidate
 	if err := validateReleaseRoutes(desired.Routes, desired.Upstreams); err != nil {

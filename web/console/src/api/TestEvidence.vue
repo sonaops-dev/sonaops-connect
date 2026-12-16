@@ -6,7 +6,7 @@ import {Tag} from '@arco-design/web-vue'
 import {computed} from 'vue'
 const props=defineProps<{evidence?:TestEvidence|null;revision?:string;upstreamRevision?:string}>()
 const matches = computed(()=>props.evidence?.api_digest !== undefined &&
-  props.evidence.api_digest === props.revision &&
+  props.evidence.upstream_target !== 'draft' && props.evidence.api_digest === props.revision &&
   props.evidence.upstream_revision === props.upstreamRevision)
 </script>
 <template>

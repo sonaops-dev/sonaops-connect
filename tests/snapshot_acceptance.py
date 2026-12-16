@@ -113,6 +113,25 @@ def check_snapshot_integrity(sql, compose, call, anon, token, release_id, read_s
             assert_policy()
         response = call(anon, token)
         assert (response["code"], response["data"]) == (expected["code"], expected["data"])
+        # A running peer must withdraw readiness immediately, then stop serving
+        # its retained plan after the convergence grace period. Repeated polls
+        # and different invalid generations must not reset that deadline.
+        not_ready = compose("exec", "-T", "gateway", "wget", "-q", "-T", "3", "-O", "-",
+                            "http://127.0.0.1:28410/readyz", capture=True, check=False)
+        assert not_ready.returncode != 0
+        deadline = time.monotonic() + 35
+        while True:
+            try:
+                fenced = call(anon, token, expected=503)
+                assert fenced["code"] == "RELEASE_NOT_CONVERGED", fenced
+                break
+            except AssertionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.5)
+        retained = _release_metrics(compose)
+        assert (retained[VERSION], retained[GENERATION]) == (equivalent, generation)
+        print("PASS live invalid-load Gateway withdraws readiness and fences calls after bounded convergence grace", flush=True)
     finally:
         restored = sql(f"""
             WITH activated AS (

@@ -56,6 +56,26 @@ func (s *service) upstreams(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
+	items, err = filterResourceRows(ctx, s, "upstreams:read", "upstream", items)
+	if err == nil && actor(ctx).Role != "admin" {
+		var allowed map[string]bool
+		allowed, err = s.allowedResourceIDs(ctx, "apis:read", "api")
+		if err == nil {
+			for i := range items {
+				filtered := []upstreamReference{}
+				for _, ref := range items[i].ReferencedAPIs {
+					if allowed[ref.ID] {
+						filtered = append(filtered, ref)
+					}
+				}
+				items[i].ReferencedAPIs = filtered
+			}
+		}
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	platform.JSON(w, 200, items)
 }
 
@@ -68,18 +88,14 @@ func readUpstreams(ctx context.Context, tx pgx.Tx) ([]upstreamView, error) {
 	if err != nil {
 		return nil, err
 	}
-	published := make(map[string]*contract.Upstream, len(snapshot.Upstreams))
-	for i := range snapshot.Upstreams {
-		item := &snapshot.Upstreams[i]
-		published[item.ID] = item
-	}
 	refs, err := readUpstreamReferences(ctx, tx, snapshot.Routes)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := tx.Query(ctx, `SELECT u.draft, u.enabled,
   coalesce((SELECT k.id::text FROM management.upstream_credentials k WHERE k.upstream_id=u.id AND k.state='active'),''),
-  coalesce((SELECT k.id::text FROM management.upstream_credentials k WHERE k.upstream_id=u.id AND k.state='pending'),'')
+  coalesce((SELECT k.id::text FROM management.upstream_credentials k WHERE k.upstream_id=u.id AND k.state='pending'),''),
+  coalesce((SELECT r.definition || jsonb_build_object('revision',r.id::text) FROM management.upstream_revisions r WHERE r.id=u.published_revision_id),'null'::jsonb)
 FROM management.upstreams u ORDER BY u.name`)
 	if err != nil {
 		return nil, err
@@ -87,9 +103,8 @@ FROM management.upstreams u ORDER BY u.name`)
 	items := make([]upstreamView, 0)
 	return pgx.AppendRows(items, rows, func(row pgx.CollectableRow) (upstreamView, error) {
 		var item upstreamView
-		err := row.Scan(&item.Upstream, &item.Enabled, &item.ActiveCredentialID, &item.PendingCredentialID)
+		err := row.Scan(&item.Upstream, &item.Enabled, &item.ActiveCredentialID, &item.PendingCredentialID, &item.PublishedConfig)
 		item.HasActiveCredential = item.ActiveCredentialID != ""
-		item.PublishedConfig = published[item.ID]
 		item.Published = item.PublishedConfig != nil
 		item.ReferencedAPIs = refs[item.ID]
 		if item.ReferencedAPIs == nil {
@@ -143,20 +158,21 @@ func (s *service) enableUpstream(w http.ResponseWriter, r *http.Request) {
 }
 
 type upstreamInput struct {
-	Identifier        string   `json:"identifier,omitempty"`
-	Name              string   `json:"name"`
-	Address           string   `json:"address"`
-	Description       string   `json:"description"`
-	AllowCIDRs        []string `json:"allow_cidrs"`
-	TimeoutMS         int      `json:"timeout_ms"`
-	HealthPath        string   `json:"health_path"`
-	BreakerFailures   int      `json:"breaker_failures"`
-	BreakerCooldownMS int      `json:"breaker_cooldown_ms"`
+	Governance        *contract.GovernanceLimits `json:"governance,omitempty"`
+	Identifier        string                     `json:"identifier,omitempty"`
+	Name              string                     `json:"name"`
+	Address           string                     `json:"address"`
+	Description       string                     `json:"description"`
+	AllowCIDRs        []string                   `json:"allow_cidrs"`
+	TimeoutMS         int                        `json:"timeout_ms"`
+	HealthPath        string                     `json:"health_path"`
+	BreakerFailures   int                        `json:"breaker_failures"`
+	BreakerCooldownMS int                        `json:"breaker_cooldown_ms"`
 }
 
 func (in upstreamInput) spec() (contract.Upstream, bool) {
 	value := strings.TrimSpace(in.Address)
-	if len(value) > 1024 || strings.Contains(value, "#") {
+	if len(value) > 1024 || strings.Contains(value, "#") || in.Governance.Validate() != nil {
 		return contract.Upstream{}, false
 	}
 	address, err := url.Parse(value)
@@ -182,7 +198,7 @@ func (in upstreamInput) spec() (contract.Upstream, bool) {
 		cidrs = []string{}
 	}
 	return contract.Upstream{
-		Name: strings.TrimSpace(in.Name), Description: strings.TrimSpace(in.Description),
+		Governance: in.Governance, Name: strings.TrimSpace(in.Name), Description: strings.TrimSpace(in.Description),
 		Scheme: address.Scheme, Host: strings.ToLower(address.Hostname()), Port: port,
 		AllowCIDRs: cidrs, TimeoutMS: in.TimeoutMS, HealthPath: strings.TrimSpace(in.HealthPath),
 		BreakerFailures: in.BreakerFailures, BreakerCooldownMS: in.BreakerCooldownMS,

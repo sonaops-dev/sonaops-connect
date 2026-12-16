@@ -2,6 +2,8 @@
 import { t } from '../../../shared/src/locale'
 import { computed, ref } from 'vue'
 import { Alert, Button, Checkbox, CheckboxGroup, Input, Select, Step, Steps, Tag, Textarea } from '@arco-design/web-vue'
+import CandidateReview from '../api/CandidateReview.vue'
+import type {ReviewablePlan} from '../../../shared/src/api'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -27,7 +29,7 @@ interface BundleChange {
   affected_applications?: number
 }
 
-interface ImportPlan {
+interface ImportPlan extends ReviewablePlan {
   id: string
   name: string
   revision: string
@@ -52,6 +54,7 @@ const sourceUpstreams = ref<string[]>([])
 const upstreamBindings = ref<Record<string, string>>({})
 const publishedUpstreams = computed(() => data.value.upstreams.filter((entry) => entry.enabled && entry.published))
 const focused = ref<ImportPlan>()
+const reviewRevision=ref<string>()
 const importPublished = ref(false)
 const exportDialog = ref(false)
 const versionID = ref(0)
@@ -99,6 +102,7 @@ function inspect() {
   importPublished.value = false
   return run(async () => {
     const upstream_bindings = Object.fromEntries(Object.entries(upstreamBindings.value).filter(([, target]) => target))
+    reviewRevision.value=undefined
     focused.value = await admin.send<ImportPlan>('bundles/plan', 'POST', { bundle: bundleDocument.value, upstream_bindings })
     await refresh()
   })
@@ -106,13 +110,14 @@ function inspect() {
 function openPlan(plan: ImportPlan) {
   actionError.value = ''
   note.value = ''
+  reviewRevision.value=undefined
   focused.value = plan
 }
 function publish() {
   const plan = focused.value
-  if (!plan || plan.status !== 'planned') return
+  if (!plan || plan.status !== 'planned' || !reviewRevision.value) return
   return run(async () => {
-    await admin.send('change-sets/' + plan.id + '/publish', 'POST', { revision: plan.revision, note: note.value })
+    await admin.send('change-sets/' + plan.id + '/publish', 'POST', { revision: reviewRevision.value, note: note.value })
     focused.value = undefined
     importPublished.value = true
     await refresh()
@@ -179,7 +184,7 @@ function download() {
     </section>
     <template #dialogs>
       <Modal v-if="focused" :title="t('apiBundles.reviewBundle', { name: focused.name })" :busy="working"
-        :error="actionError" :submit="focused.status === 'planned' ? t('apiBundles.publishChanges') : undefined"
+        :error="actionError" :submit="focused.status === 'planned' && reviewRevision ? t('apiBundles.publishChanges') : undefined"
         wide @close="focused = undefined" @submit="publish">
         <p>{{ t('apiBundles.targetBaseRelease', { id: focused.base_version_id }) }} · {{ focused.status }}</p>
         <p v-if="focused.published_version_id">{{ t('apiBundles.publishedRelease', { id: focused.published_version_id }) }}.</p>
@@ -199,6 +204,7 @@ function download() {
             <p v-for="warning in change.warnings" :key="warning">{{ warning }}</p>
           </li>
         </ul>
+        <CandidateReview v-if="focused.status === 'planned'" :key="focused.id" v-model="reviewRevision" :plan="focused" />
         <label v-if="focused.status === 'planned'">{{ t('apiBundles.releaseNote') }}<Textarea v-model="note" :placeholder="t('apiBundles.releaseNoteExample')" :auto-size="{ minRows: 2 }" :max-length="500" :textarea-attrs="{ 'aria-label': t('apiBundles.releaseNote') }" /></label>
       </Modal>
       <Modal v-if="exportDialog" :title="t('apiBundles.exportPublishedApis')" :submit="t('apiBundles.downloadBundle')" :busy="working"

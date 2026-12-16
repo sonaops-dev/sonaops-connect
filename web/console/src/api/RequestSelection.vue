@@ -44,6 +44,7 @@ function toggle(field: string, include: boolean) {
   if (location === 'body' && original.body) {
     const firstField = !request.body
     request.body = updateBody(request.body, original.body, parts, include)
+    request.format = request.body ? 'json' : 'none'
     if (!request.body) delete request.body_required
     else if (firstField) request.body_required = original.body_required
   } else {

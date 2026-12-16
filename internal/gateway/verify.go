@@ -33,3 +33,5 @@ func (v *verifier) verify(ctx context.Context, raw string) (contract.Application
 	}
 	return claims, nil
 }
+
+var errStreamTokenExpired = errors.New("stream application token expired")

@@ -7,6 +7,7 @@ go test -race ./...
 go vet ./...
 sqlc generate
 pnpm install --frozen-lockfile
+pnpm test:web-unit
 pnpm typecheck
 pnpm build
 ./scripts/compose.sh -p sonaops-compose-model --env-file .env.example config --quiet
@@ -18,14 +19,18 @@ pnpm build
 使用独立的本地配置、端口、网络和命名卷。协议验收会演练 PostgreSQL 文件备份并向第二组独立卷恢复。浏览器验收使用安装在宿主机的 Chromium，验证 Arco Design Vue 的真实页面。TLS 验收用独立代理测试四个 HTTPS 域名、OAuth、MCP、OIDC 回调、安全 Cookie 和真实客户端 IP 白名单。配置包验收依次启动两套空库部署，在源部署导出并编辑原生 JSON，在目标部署验证预览、按范围发布、网关实际调用与回滚。外置数据源验收将应用和数据分别运行在两个 Compose 项目中。
 
 ```sh
+./tests/release-lifecycle.sh
 ./tests/minimal-deploy.sh
 ./tests/acceptance.sh
 pnpm exec playwright install chromium
 BROWSER=1 ./tests/acceptance.sh
 ./tests/tls-smoke.sh
+SONAOPS_MULTI_GATEWAY_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
 ./tests/bundle-transfer.sh
 ./tests/external-data.sh
 ```
+
+sqlc 查询生成后必须与已提交结果一致。生命周期测试创建独立空库，先检查 SQL 不变量，再强制执行四项真实数据库场景，无跳过才通过。候选断言覆盖缺失样例、错误预期、失败用例、过期审核及审核后证据变化。SSE 验收验证 61 秒增量输出、91 秒静默订阅、取消、并发额度、授权推送与依赖故障恢复。纯 JSON 和混合负载的本机容量记录见 [容量验收](CAPACITY.md)。
 
 CI 定义见 `.github/workflows/verify.yml`。OpenID Foundation 一致性认证和目标规模的压力测试留待正式上线验收。
 

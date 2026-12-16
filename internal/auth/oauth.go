@@ -186,7 +186,7 @@ func (s *service) userinfo(w http.ResponseWriter, r *http.Request) {
 	}
 	var email string
 	err := s.DB.QueryRow(r.Context(), `SELECT a.email FROM auth.accounts a LEFT JOIN management.developers d ON d.id=a.developer_id
-WHERE a.id=$1 AND a.credential_version=$2 AND a.enabled AND NOT a.must_change_password AND (a.role='admin' OR d.enabled)`,
+WHERE a.id=$1 AND a.credential_version=$2 AND a.enabled AND NOT a.must_change_password AND (a.role IN ('admin','operator') OR d.enabled)`,
 		claims.Subject, claims.CredentialVersion).Scan(&email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		w.Header().Set("WWW-Authenticate", "Bearer error=\"invalid_token\"")
@@ -221,6 +221,7 @@ func (s *service) revoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	platform.NotifyAccessChanged(r.Context(), s.Redis)
 	w.WriteHeader(200)
 }
 
@@ -332,5 +333,6 @@ func (s *service) revokeCredential(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return
 	}
+	platform.NotifyAccessChanged(r.Context(), s.Redis)
 	w.WriteHeader(204)
 }

@@ -8,6 +8,7 @@ import (
 )
 
 type RequestSpec struct {
+	Format       string               `json:"format"`
 	Path         map[string]Parameter `json:"path,omitempty"`
 	Query        map[string]Parameter `json:"query,omitempty"`
 	Headers      map[string]Parameter `json:"headers,omitempty"`
@@ -145,8 +146,8 @@ type Conversion struct {
 
 type Predicate struct {
 	Expression *Expression     `json:"expression,omitempty"`
-	Path       string          `json:"path"`
-	Equals     json.RawMessage `json:"equals"`
+	Path       string          `json:"path,omitempty"`
+	Equals     json.RawMessage `json:"equals,omitempty"`
 }
 
 type ErrorRule struct {
@@ -184,6 +185,7 @@ type PublicStreamPolicy struct {
 	Resume          string `json:"resume"`
 }
 type PublicAPI struct {
+	CallPolicy     *PublicCallPolicy   `json:"call_policy,omitempty"`
 	StreamPolicy   *PublicStreamPolicy `json:"stream_policy,omitempty"`
 	ID             string              `json:"id"`
 	Name           string              `json:"name"`
@@ -203,6 +205,9 @@ func (r Route) PublicAPI() PublicAPI {
 		Method: r.Method, Path: r.Path, PublicRequest: r.PublicRequest,
 		PublicResponse: PublicResponse{Mode: r.PublicResponse.Mode, Format: r.PublicResponse.Format, Status: r.PublicResponse.Status, Schema: r.PublicResponse.Schema, Events: publicEvents(r.PublicResponse.Events)},
 		ErrorResponses: []PublicError{},
+	}
+	if r.CallPolicy != nil {
+		api.CallPolicy = &PublicCallPolicy{Semantics: r.CallPolicy.PublicSemantics, Idempotency: r.CallPolicy.Idempotency}
 	}
 	if r.StreamPolicy != nil {
 		api.StreamPolicy = &PublicStreamPolicy{Kind: r.StreamPolicy.Kind, CompletionEvent: r.StreamPolicy.CompletionEvent, ErrorEvent: r.StreamPolicy.ErrorEvent, Resume: r.StreamPolicy.Resume}

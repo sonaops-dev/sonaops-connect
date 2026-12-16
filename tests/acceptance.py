@@ -23,6 +23,12 @@ from uuid import UUID
 
 from bundle_acceptance import check_bundle_source, check_bundle_target, check_bundles
 from sse_acceptance import check_sse
+from sample_fixtures import review_change_set
+from authz_target_acceptance import check_authz_targets
+from tenant_acceptance import check_tenant_isolation
+from idempotency_acceptance import check_idempotency
+from dependency_acceptance import check_dependencies
+from multi_gateway_acceptance import check_multi_gateway
 from management_acceptance import check_management
 from snapshot_acceptance import check_snapshot_integrity
 
@@ -75,6 +81,20 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def explicit_request_formats(value):
+    """Build explicit wire contracts from the authored HTTP fixture body declarations."""
+    if isinstance(value, dict):
+        if "upstream_method" in value and "public_response" in value:
+            for key in ("public_request", "upstream_request"):
+                request=value.setdefault(key,{})
+                request.setdefault("format","json" if request.get("body") is not None else "none")
+        for child in value.values():
+            explicit_request_formats(child)
+    elif isinstance(value,list):
+        for child in value:
+            explicit_request_formats(child)
+
+
 class Browser:
     def __init__(self):
         self.opener = urllib.request.build_opener(
@@ -82,10 +102,11 @@ class Browser:
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), NoRedirect(),
         )
 
-    def send(self, origin, path="", *, status=200, method="GET", payload=None, form=None, headers=None):
+    def send(self, origin, path="", *, status=200, method="GET", payload=None, form=None, headers=None, timeout_seconds=22):
         data = None
         headers = dict(headers or {})
         if payload is not None:
+            explicit_request_formats(payload)
             headers["Content-Type"] = "application/json"
             data = json.dumps(payload).encode()
         if form is not None:
@@ -95,7 +116,7 @@ class Browser:
             headers.setdefault("Origin", origin)
         req = urllib.request.Request(origin + path, data=data, method=method, headers=headers)
         try:
-            response = self.opener.open(req, timeout=22)
+            response = self.opener.open(req, timeout=timeout_seconds)
         except urllib.error.HTTPError as err:
             response = err
         with response:
@@ -316,8 +337,9 @@ def published_upstream(admin, upstream):
 def publish_apis(admin, apis, note):
     preview = admin.post(console, "/manage/admin/publish/plan",
                          {"api_ids": [item["id"] for item in apis]}, 201)
-    return admin.post(console, f"/manage/admin/api-change-sets/{preview['id']}/publish",
-                      {"revision": preview["revision"], "note": note})
+    review = review_change_set(admin, console, preview)
+    return admin.post(console, f"/manage/admin/change-sets/{preview['id']}/publish",
+                      {"revision": review["revision"], "note": note})
 
 
 def update_api(admin, api, spec):
@@ -482,7 +504,7 @@ def main():
     other.post(portal, "/manage/portal/applications", app_spec("Overscoped app", api), 409)
     doc = dev.json(portal, f"/manage/portal/catalog/{api['id']}/openapi.json")
     assert spec["path"] in doc["paths"] and doc["servers"][0]["url"] == public
-    assert doc["openapi"].startswith("3.1.")
+    assert doc["openapi"].startswith("3.2.")
     public_data = dev.json(portal, "/manage/portal/catalog")
     for hidden in ("upstream_request", "upstream_identity", "internal-fixture-value", "X-Api-Param-Context", "business-conflict"):
         assert hidden not in json.dumps(doc) and hidden not in json.dumps(public_data), hidden
@@ -502,7 +524,7 @@ def main():
     assert live["response"]["data"]["items"] == [{"label": "listed"}]
     assert "rotated value" not in json.dumps(live) and "raw debug fixture" not in json.dumps(live)
     other.post(portal, draft_target, test_route, 404)
-    print("PASS OpenAPI 3.1 and catalog projection, admin simulation/live parity and redacted test output", flush=True)
+    print("PASS OpenAPI 3.2 and catalog projection, admin simulation/live parity and redacted test output", flush=True)
     print("PASS direct account with initial grants, empty grants, duplicate atomicity, password change and OIDC PKCE", flush=True)
 
     app = dev.post(portal, "/manage/portal/applications", app_spec("Protocol Client", api), 201)
@@ -513,6 +535,7 @@ def main():
     second_app_credential = dev.post(portal, f"/auth/apps/{second_app['id']}/credentials", {}, 201)
     token, basic = token_for(anon, credential)
     check_management(admin, anon, console, management, public, portal, api, spec, token)
+    check_authz_targets(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec)
     second_token, _ = token_for(anon, second_app_credential)
     eventually(lambda: call(anon, second_token, expected=403))
     call(anon, oidc["access_token"], expected=401)
@@ -561,6 +584,10 @@ def main():
     assert added["id"] not in next(item["api_ids"] for item in dev.json(portal, "/manage/portal/applications")
                                    if item["id"] == app["id"])
     set_grants(admin, owner, api)
+    # Keep a second operation at the original upstream revision throughout
+    # the selected switch, credential rotation and emergency stop checks.
+    set_grants(admin, owner, api, added)
+    set_app_scope(dev, app, api, added)
     updated = dict(spec, description="Second durable revision")
     update_api(admin, api, updated)
     ids_before = compose("ps", "-q", "gateway", "server", capture=True).stdout
@@ -587,8 +614,13 @@ def main():
       WHERE id={int(second["version_id"])} AND route->>'id'='{UUID(api["id"])}'""").stdout.strip()
     assert published != updated["description"]
 
-    def wait_for_destination(service):
-        response = call(anon, token)
+    def wait_for_destination(service, pinned=False):
+        if pinned:
+            response, _ = anon.send(public, added["path"].replace("{type}", "plain") + "?in=pinned",
+                                    method="POST", payload={"input": 12},
+                                    headers={"Authorization": "Bearer " + token})
+        else:
+            response = call(anon, token)
         logs = compose("logs", "--no-color", "--no-log-prefix", service, capture=True).stdout
         assert response["request_id"] in logs
     # Publishing a new upstream revision leaves every pinned API at its target.
@@ -598,12 +630,23 @@ def main():
     revised = update_api(admin, api, dict(updated, upstream_revision=new_target))
     publish_apis(admin, [revised], "Move selected API to the new upstream revision")
     eventually(lambda: wait_for_destination("fixture-secondary"))
+    eventually(lambda: wait_for_destination("fixture", pinned=True))
     active_key = issue_upstream_key(admin, upstream)
     eventually(lambda: wait_for_destination("fixture-secondary"))
+    eventually(lambda: wait_for_destination("fixture", pinned=True))
     for file in active_key.parent.iterdir():
         if file != active_key:
             file.unlink()
     call(anon, token)
+    wait_for_destination("fixture", pinned=True)
+    patch(admin, f"upstreams/{upstream['id']}", {"enabled": False})
+    anon.send(public, added["path"].replace("{type}", "plain"), method="POST", payload={"input": 12},
+              headers={"Authorization": "Bearer " + token}, status=403)
+    call(anon, token, expected=403)
+    patch(admin, f"upstreams/{upstream['id']}", {"enabled": True})
+    eventually(lambda: wait_for_destination("fixture-secondary"))
+    eventually(lambda: wait_for_destination("fixture", pinned=True))
+    set_grants(admin, owner, api)
     assert ids_before == compose("ps", "-q", "gateway", "server", capture=True).stdout
     print("PASS egress denial, scoped release, live destination change and signing key rotation", flush=True)
 
@@ -647,7 +690,9 @@ def main():
     dev.json(portal, f"/manage/portal/catalog/{api['id']}/openapi.json", status=404)
     call(dev, token, origin=portal, expected=403)
     call(anon, token, expected=403)
-    rolled_back = admin.post(console, f"/manage/admin/versions/{release['version_id']}/rollback", {"note": "Restore initial"})
+    preview = admin.post(console, f"/manage/admin/versions/{release['version_id']}/plan", {}, 201)
+    reviewed=review_change_set(admin,console,preview)
+    rolled_back=admin.post(console,f"/manage/admin/change-sets/{preview['id']}/publish",{"revision":reviewed["revision"],"note":"Restore initial"})
     assert rolled_back["version_id"] > second["version_id"] and rolled_back["generation"] > second["generation"]
     call(anon, token, expected=403)
     set_grants(admin, owner, api)
@@ -682,7 +727,10 @@ def main():
     print("PASS Compose restart preserves sessions, release, permissions and credentials", flush=True)
     check_restore(rolled_back["version_id"], app["id"], api["id"])
     check_bundles(admin, console, api, spec, release, sql)
+    check_tenant_isolation(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
     check_sse(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
+    check_idempotency(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
+    check_dependencies(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
     check_admin_account_update_and_reset(admin)
 
 
@@ -826,7 +874,7 @@ def check_edge_errors(browser):
 
     compose("pause", "gateway")
     try:
-        timeout, headers = browser.send(public, "/api/unknown", status=504)
+        timeout, headers = browser.send(public, "/api/unknown", status=504, timeout_seconds=75)
         assert timeout["code"] == "GATEWAY_TIMEOUT"
         assert_request_id(timeout, headers)
     finally:
@@ -848,7 +896,14 @@ def check_tls_proxy():
     _, headers = anon.send(public, "/.well-known/openid-configuration")
     assert headers["Strict-Transport-Security"] == "max-age=31536000"
     api, upstream, _, spec = add_api(admin)
+    check_tenant_isolation(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
     check_sse(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
+    check_idempotency(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
+    check_dependencies(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
+    # The preceding load test publishes its declared rate budget. Management
+    # no-op checks must compare against that current reviewed contract.
+    current = next(row for row in admin.json(console, "/manage/admin/apis") if row["id"] == api["id"])
+    spec = {key: current[key] for key in spec}
     owner = provision(admin, api_ids=[api["id"]])
     activate(dev, owner)
     check_oidc()
@@ -856,6 +911,7 @@ def check_tls_proxy():
     credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     token, _ = token_for(anon, credential)
     check_management(admin, anon, console, management, public, portal, api, spec, token)
+    check_authz_targets(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec)
     response = eventually(lambda: call(anon, token, headers={
         "X-Real-IP": "192.0.2.90", "X-Forwarded-For": "192.0.2.90",
         "X-Forwarded-Proto": "http", "X-Forwarded-Host": "unknown.fixture.invalid",
@@ -928,7 +984,27 @@ if __name__ == "__main__":
     phase = os.getenv("SONAOPS_BUNDLE_TRANSFER")
     if phase:
         check_bundle_transfer(phase, Path(os.environ["SONAOPS_BUNDLE_FILE"]))
-    elif os.getenv("SONAOPS_SSE_ONLY") == "1":
+    elif os.getenv("SONAOPS_AUTHZ_ONLY") == "1":
+        admin, _, _ = setup()
+        api, upstream, _, spec = add_api(admin)
+        check_authz_targets(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec)
+    elif os.getenv("SONAOPS_DEPENDENCY_ONLY") == "1":
+        admin, _, _ = setup()
+        api, upstream, _, _ = add_api(admin)
+        check_dependencies(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
+    elif os.getenv("SONAOPS_MULTI_GATEWAY_ONLY") == "1":
+        admin, _, _ = setup()
+        api, upstream, _, _ = add_api(admin)
+        check_multi_gateway(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
+    elif os.getenv("SONAOPS_IDEMPOTENCY_ONLY") == "1":
+        admin, _, _ = setup()
+        api, upstream, _, _ = add_api(admin)
+        check_idempotency(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
+    elif os.getenv("SONAOPS_TENANT_ONLY") == "1":
+        admin, _, _ = setup()
+        api, upstream, _, _ = add_api(admin)
+        check_tenant_isolation(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
+    elif os.getenv("SONAOPS_SSE_ONLY") == "1" or os.getenv("SONAOPS_CAPACITY_ONLY") == "1" or os.getenv("SONAOPS_DRAIN_ONLY") == "1":
         admin, _, _ = setup()
         api, upstream, _, _ = add_api(admin)
         check_sse(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)

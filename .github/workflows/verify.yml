@@ -23,18 +23,25 @@ jobs:
           node-version: "24"
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
+      - run: pnpm test:web-unit
       - run: pnpm -r typecheck
       - run: pnpm -r build
   compose:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: ./tests/release-lifecycle.sh
       - run: |
           ./scripts/compose.sh -p sonaops-compose-model --env-file .env.example config --quiet
           ./scripts/compose.sh -p sonaops-compose-model remove-networks
       - run: ./tests/minimal-deploy.sh
       - run: ./tests/acceptance.sh
       - run: ./tests/tls-smoke.sh
+      - run: SONAOPS_MULTI_GATEWAY_ONLY=1 BROWSER=0 PROXY_TLS=1 ./tests/acceptance.sh
+      - run: ./tests/bundle-transfer.sh
       - run: ./tests/external-data.sh
   browser:
     runs-on: ubuntu-latest

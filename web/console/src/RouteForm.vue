@@ -2,6 +2,8 @@
 import { t } from '../../shared/src/locale'
 import { Button, Collapse, CollapseItem, Input, Select, TabPane, Tabs, Textarea } from '@arco-design/web-vue'
 import { computed, watch } from 'vue'
+import GovernanceEditor from '../../shared/src/GovernanceEditor.vue'
+import CallPolicyEditor from './api/CallPolicyEditor.vue'
 import OptionalNumber from '../../shared/src/OptionalNumber.vue'
 import type { APIRoute, Projection, RequestSpec, Schema } from '../../shared/src/api'
 import { inferPathParameters, matchBindings, missingUpstreamTargets, requestPaths } from './api/editor'
@@ -25,6 +27,13 @@ watch(() => [props.route.path, props.route.upstream_path], () => {inferPathParam
 watch(() => props.route.upstream_id, (id, previous) => {
   if (id && (previous !== undefined || !props.route.upstream_revision)) props.route.upstream_revision = props.upstreams.find(u=>u.id===id)?.published_config?.revision
 }, {immediate:true})
+const upstreamRevisionOptions=computed(()=>{
+  const current=props.upstreams.find(u=>u.id===props.route.upstream_id)?.published_config?.revision
+  const choices:{value:string;label:string}[]=[]
+  if(props.route.upstream_revision)choices.push({value:props.route.upstream_revision,label:t('workspace.boundRevision')+' · '+props.route.upstream_revision})
+  if(current && current!==props.route.upstream_revision)choices.push({value:current,label:t('workspace.latestRevision')+' · '+current})
+  return choices
+})
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 const publicPaths = computed(() => requestPaths(props.route.public_request))
 const upstreamPaths = computed(() => requestPaths(props.route.upstream_request))
@@ -42,6 +51,7 @@ const sections = computed(() => [
   { id: 'api-test', title: t('workspace.test') },
 ])
 function responseMode(mode: 'single' | 'events') {
+  if(mode === 'events' && props.route.call_policy) delete props.route.call_policy.retry
   props.route.public_response = mode === 'single'
     ? {mode:'single',format:'json',status:200}
     : {mode:'events',format:'sse',status:200,events:{}}
@@ -111,17 +121,19 @@ function setSuccessStatuses(event: Event) {
       <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('routeForm.publicMethod') }}</span><Select v-model="route.method" :aria-label="t('routeForm.publicMethod')" :options="methods" /></div>
       <label>{{ t('routeForm.publicPath') }}<Input v-model.trim="route.path" :input-attrs="{ 'aria-label': t('routeForm.publicPath'), required: true }" placeholder="/api/v1/…" /></label>
       <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('routeForm.upstream') }}</span><Select v-model="route.upstream_id" :aria-label="t('routeForm.upstream')" :placeholder="t('routeForm.selectUpstream')" :options="upstreams.map(row => ({ label: row.name, value: row.id, disabled: !row.enabled }))" /></div>
-      <p v-if="route.upstream_revision"><span>{{ t('workspace.upstreamRevision') }}</span> <code>{{ route.upstream_revision }}</code></p>
+      <div class="select-field"><span>{{ t('workspace.upstreamRevision') }}</span><Select v-model="route.upstream_revision" :aria-label="t('workspace.upstreamRevision')" :options="upstreamRevisionOptions" /></div>
       <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('routeForm.upstreamMethod') }}</span><Select v-model="route.upstream_method" :aria-label="t('routeForm.upstreamMethod')" :options="methods" /></div>
       <label class="full">{{ t('routeForm.upstreamPath') }}<Input v-model.trim="route.upstream_path" :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }" placeholder="/…" /></label>
-      <label>{{ t('workspace.responseMode') }}<Select :model-value="route.public_response.mode" :options="[{value:'single',label:'JSON'},{value:'events',label:'SSE'}]" @change="mode => responseMode(mode as 'single'|'events')" /></label>
-      <label class="full">{{ t('routeForm.apiDescription') }}<Textarea v-model.trim="route.description" :placeholder="t('routeForm.descriptionExample')" :aria-label="t('routeForm.apiDescription')" :auto-size="{ minRows: 2 }" :max-length="4000" /></label>
+      <div class="select-field"><span>{{ t('workspace.responseMode') }}</span><Select :model-value="route.public_response.mode" :options="[{value:'single',label:'JSON'},{value:'events',label:'SSE'}]" @change="mode => responseMode(mode as 'single'|'events')" /></div>
+      <label class="full">{{ t('routeForm.apiDescription') }}<Textarea v-model.trim="route.description" :placeholder="t('routeForm.descriptionExample')" :textarea-attrs="{'aria-label':t('routeForm.apiDescription')}" :auto-size="{ minRows: 2 }" :max-length="4000" /></label>
     </div>
     <Collapse v-model:active-key="expandedAdvanced" class="advanced-settings"><CollapseItem key="advanced" :header="t('routeForm.advancedSettings')">
       <div class="form-grid">
         <label>{{ t('routeForm.requestTimeoutMs') }}<OptionalNumber v-model="route.timeout_ms" :min="100" :max="10000" /></label>
         <label>{{ t('routeForm.rateLimitPerApplicationRequestsMin') }}<OptionalNumber v-model="route.rate_per_minute" :min="1" :max="60000" /></label>
       </div>
+      <GovernanceEditor v-model="route.governance" />
+      <CallPolicyEditor v-model="route.call_policy" :streaming="route.public_response.mode === 'events'" />
     </CollapseItem></Collapse>
   </section>
 
@@ -202,6 +214,7 @@ function setSuccessStatuses(event: Event) {
 </template>
 
 <style scoped>
+.select-field{display:grid;gap:6px}
 .api-sections {
   position: sticky;
   top: 0;

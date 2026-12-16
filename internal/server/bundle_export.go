@@ -82,6 +82,9 @@ func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contr
 		if apiKey == "" {
 			continue
 		}
+		if err := s.requireResource(ctx, "bundles:export", "api", route.ID); err != nil {
+			return bundle, err
+		}
 		groupKey := groupKeys[route.GroupID]
 		upstream := upstreams[contract.UpstreamKey(route.UpstreamID, route.UpstreamRevision)]
 		item := contract.BundleAPI{Key: apiKey, GroupKey: groupKey, UpstreamKey: upstream.Identifier, Definition: contract.DefinitionOf(route)}

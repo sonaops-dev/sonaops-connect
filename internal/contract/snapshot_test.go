@@ -21,7 +21,7 @@ func snapshotFixture() Snapshot {
 			ID: "00000000-0000-4000-8000-000000000002", GroupID: "00000000-0000-4000-8000-000000000003",
 			UpstreamRevision: "test-revision", UpstreamID: upstream.ID, Name: "café & <label>", Method: "GET", Path: "/api/v1/fixture",
 			UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 500, RatePerMinute: 60,
-			PublicResponse: ResponseSpec{Mode: "single", Format: "json", Status: 200}, Outcome: Outcome{SuccessStatuses: []int{200}},
+			PublicRequest: RequestSpec{Format: "none"}, UpstreamRequest: RequestSpec{Format: "none"}, PublicResponse: ResponseSpec{Mode: "single", Format: "json", Status: 200}, Outcome: Outcome{SuccessStatuses: []int{200}},
 		}},
 	}
 }
@@ -40,8 +40,8 @@ func TestSnapshotHashSurvivesReorderedJSON(t *testing.T) {
 	if err := json.Unmarshal(doc.Payload, &fields); err != nil {
 		t.Fatal(err)
 	}
-	reordered := fmt.Sprintf(`{"payload":{"upstreams":%s,"routes":%s,"policy":%s},"schema_version":%d,"policy_hash":%q,"payload_hash":%q}`,
-		fields["upstreams"], fields["routes"], fields["policy"], SnapshotSchemaVersion, doc.PolicyHash, doc.PayloadHash)
+	reordered := fmt.Sprintf(`{"payload":{"upstreams":%s,"routes":%s,"policy":%s},"schema_version":%d,"policy_hash":%q,"payload_hash":%q,"compiler_digest":%q}`,
+		fields["upstreams"], fields["routes"], fields["policy"], SnapshotSchemaVersion, doc.PolicyHash, doc.PayloadHash, CompilerDigest())
 	reordered = strings.Replace(reordered, `café \u0026 \u003clabel\u003e`, `caf\u00e9 & <label>`, 1)
 	got, err := DecodeSnapshot([]byte(reordered))
 	if err != nil || !reflect.DeepEqual(got, want) {
@@ -60,17 +60,26 @@ func TestSnapshotRejectsCorruptionAndAmbiguity(t *testing.T) {
 		t.Fatal(err)
 	}
 	version := fmt.Sprintf(`"schema_version":%d`, SnapshotSchemaVersion)
-	unknown := `{"routes":[],"upstreams":[{"unknown":true}]}`
+	unknownTree, err := parseSnapshotJSON([]byte(strings.Replace(string(document.Payload), `"host":`, `"unknown":true,"host":`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknownPayload, err := json.Marshal(unknownTree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := string(unknownPayload)
 	for name, input := range map[string]string{
 		"changed policy digest":   strings.Replace(raw, document.PolicyHash, strings.Repeat("0", 64), 1),
 		"changed upstream":        strings.Replace(raw, "provider.example.invalid", "other.example.invalid", 1),
+		"compiler mismatch":       strings.Replace(raw, CompilerDigest(), "sha256:"+strings.Repeat("0", 64), 1),
 		"unknown version":         strings.Replace(raw, version, `"schema_version":999`, 1),
 		"case alias":              strings.Replace(raw, "schema_version", "SCHEMA_VERSION", 1),
 		"duplicate version":       strings.Replace(raw, version, version+","+version, 1),
 		"duplicate nested field":  strings.Replace(raw, `"name":"Fixture"`, `"name":"Fixture","name":"Fixture"`, 1),
 		"trailing object":         raw + "{}",
 		"unknown root field":      strings.Replace(raw, "{", `{"extra":null,`, 1),
-		"unknown upstream field":  fmt.Sprintf(`{"schema_version":%d,"payload_hash":%q,"payload":%s}`, SnapshotSchemaVersion, hashSnapshotPayload([]byte(unknown)), unknown),
+		"unknown upstream field":  fmt.Sprintf(`{"schema_version":%d,"compiler_digest":%q,"policy_hash":%q,"payload_hash":%q,"payload":%s}`, SnapshotSchemaVersion, CompilerDigest(), document.PolicyHash, hashSnapshotPayload([]byte(unknown)), unknown),
 		"unversioned route array": "[]",
 		"old release":             `{"schema_version":1,"payload_hash":"unused","routes":[]}`,
 	} {
@@ -95,5 +104,83 @@ func TestSnapshotRejectsDanglingReferenceAndUsesEmptyArrays(t *testing.T) {
 	empty, err := DecodeSnapshot(raw)
 	if err != nil || empty.Routes == nil || empty.Upstreams == nil || len(empty.Routes)+len(empty.Upstreams) != 0 {
 		t.Fatalf("invalid decoded empty snapshot: %+v %v", empty, err)
+	}
+}
+
+func TestSnapshotCollectionPermutationHasOneEncodingWithoutMutation(t *testing.T) {
+	first := snapshotFixture()
+	secondRoute := first.Routes[0]
+	secondRoute.ID = "00000000-0000-4000-8000-000000000004"
+	secondRoute.Path = "/api/another"
+	first.Routes = append(first.Routes, secondRoute)
+	nextRevision := first.Upstreams[0]
+	nextRevision.Revision = "another-revision"
+	otherUpstream := first.Upstreams[0]
+	otherUpstream.ID = "00000000-0000-4000-8000-000000000005"
+	otherUpstream.Identifier = "another-provider"
+	first.Upstreams = append(first.Upstreams, nextRevision, otherUpstream)
+	permuted := first
+	permuted.Routes = []Route{first.Routes[1], first.Routes[0]}
+	permuted.Upstreams = []Upstream{otherUpstream, first.Upstreams[0], nextRevision}
+	before, _ := json.Marshal(permuted)
+	encoded, err := EncodeSnapshot(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reordered, err := EncodeSnapshot(permuted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(encoded) != string(reordered) {
+		t.Fatal("collection permutation changed canonical envelope or payload hash")
+	}
+	after, _ := json.Marshal(permuted)
+	if string(before) != string(after) {
+		t.Fatal("encoding mutated caller collection order")
+	}
+	normalized := NormalizeSnapshot(permuted)
+	normalized.Routes[0].Name = "changed copy"
+	normalized.Upstreams[0].Name = "changed copy"
+	untouched, _ := json.Marshal(permuted)
+	if string(before) != string(untouched) {
+		t.Fatal("normalized collections alias caller slices")
+	}
+	// A verified input envelope can contain a set in a different order;
+	// decoding still returns the same canonical in-memory snapshot.
+	var doc snapshotDocument
+	if err = json.Unmarshal(encoded, &doc); err != nil {
+		t.Fatal(err)
+	}
+	rawPermutation, err := json.Marshal(permuted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := parseSnapshotJSON(rawPermutation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Payload, err = json.Marshal(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.PayloadHash = hashSnapshotPayload(doc.Payload)
+	incoming, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeSnapshot(incoming)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Routes[0].ID != first.Routes[0].ID || decoded.Upstreams[0].Revision != nextRevision.Revision {
+		t.Fatal("decoded snapshot collections are not ordered by identity")
+	}
+	empty, err := EncodeSnapshot(Snapshot{Policy: DefaultRuntimePolicy()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	arrays, err := EncodeSnapshot(Snapshot{Policy: DefaultRuntimePolicy(), Routes: []Route{}, Upstreams: []Upstream{}})
+	if err != nil || string(empty) != string(arrays) {
+		t.Fatal("nil and empty snapshot collections differ")
 	}
 }

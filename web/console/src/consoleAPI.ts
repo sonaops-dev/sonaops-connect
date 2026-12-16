@@ -1,5 +1,5 @@
 import { manageAPI } from '../../shared/src/pageData'
-import type { Application } from '../../shared/src/api'
+import type { Application, GovernanceLimits } from '../../shared/src/api'
 import type { PlatformBrand } from '../../shared/src/usePlatform'
 
 export const admin = manageAPI('/manage/admin')
@@ -10,7 +10,14 @@ export interface Group {
   name: string
   description: string
 }
+export interface UpstreamChoice {
+  id:string
+  name:string
+  enabled:boolean
+  published_config?:{revision?:string}|null
+}
 export interface UpstreamConfig {
+  governance?: GovernanceLimits
   revision?: string
   name: string
   identifier: string
@@ -94,7 +101,12 @@ export interface TemporaryLogin {
   initial_password: string
   expires_at: string
 }
+export interface Deployment {
+  status: 'submitted'|'deploying'|'effective'|'partially_failed'
+  instances: {id:string;required_generation:number;loaded_generation:number;ready:boolean;last_seen?:string;deadline:string;error?:string}[]
+}
 export interface Version {
+  deployment: Deployment
   id: number
   active: boolean
   actor: string

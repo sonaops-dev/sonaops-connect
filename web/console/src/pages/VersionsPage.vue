@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { ref, watch } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Button, Card, Collapse, CollapseItem, Spin, Tag, Textarea } from '@arco-design/web-vue'
+import CandidateReview from '../api/CandidateReview.vue'
+import type {ReviewablePlan} from '../../../shared/src/api'
+import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
+import type {EffectiveGovernance} from '../../../shared/src/api'
 import APISelection from '../../../shared/src/APISelection.vue'
 import type { APIRoute } from '../../../shared/src/api'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -16,9 +20,14 @@ import { admin } from '../consoleAPI'
 import type { Version } from '../consoleAPI'
 const { data: versions, busy, error, refresh } = usePageData(() => admin.list<Version>('versions'), [])
 const { busy: saving, error: actionError, run } = useAction()
+const viewing = ref<Version>()
+let polling: ReturnType<typeof setInterval> | undefined
+onMounted(()=>{polling=setInterval(()=>{if(versions.value.some(v=>v.active && v.deployment.status !== 'effective')) void refresh()},3000)})
+onBeforeUnmount(()=>clearInterval(polling))
 const record = ref<{ id?: number; note: string }>()
 type RouteChange = { id: string; name: string; method: string; path: string; fields?: string[]; exposed_fields?: string[] }
-interface ReleaseDiff {
+interface ReleaseDiff extends ReviewablePlan {
+  effective_governance:Record<string,EffectiveGovernance>
   active_version: number
   version_id?: number
   added: RouteChange[]
@@ -26,27 +35,28 @@ interface ReleaseDiff {
   removed: RouteChange[]
   validation_error?: string
 }
-const diff = ref<ReleaseDiff & {id?:string;revision?:string}>()
+const diff = ref<ReleaseDiff>()
+const reviewRevision=ref<string>()
 const apis = ref<APIRoute[]>([])
 const selected = ref<string[]>([])
 watch(selected,()=>{if(!record.value?.id)diff.value=undefined})
 function previewSelected() {
-  return run(async()=> {diff.value=await admin.send('publish/plan','POST',{api_ids:selected.value})})
+  return run(async()=> {reviewRevision.value=undefined;diff.value=await admin.send('publish/plan','POST',{api_ids:selected.value})})
 }
 function openRelease(id?: number) {
   diff.value = undefined
+  reviewRevision.value=undefined
   record.value = { id, note: '' }
   return run(async () => {
-    if (id) diff.value = await admin.get('versions/' + id + '/diff')
+    if (id) diff.value = await admin.send('versions/' + id + '/plan','POST',{})
     else { apis.value = await admin.list<APIRoute>('apis'); selected.value = [] }
   })
 }
 function save() {
   const entry = record.value
-  if (!entry || !diff.value || diff.value.validation_error) return
+  if (!entry || !diff.value || diff.value.validation_error || !reviewRevision.value) return
   return run(async () => {
-    if (entry.id) await admin.send('versions/' + entry.id + '/rollback','POST',{note:entry.note})
-    else await admin.send('api-change-sets/' + diff.value!.id + '/publish','POST',{revision:diff.value!.revision,note:entry.note})
+    await admin.send('change-sets/' + diff.value!.id + '/publish','POST',{revision:reviewRevision.value,note:entry.note})
     record.value = undefined
     void refresh()
   }, t('enableDialog.changesSaved'))
@@ -93,10 +103,19 @@ function save() {
       </div>
     </Card>
     <template #dialogs>
+      <Modal v-if="viewing" :busy="false" :title="t('deployment.instances')" @close="viewing=undefined">
+        <p>{{ t('deployment.details') }}</p>
+        <ul><li v-for="instance in versions.find(v=>v.id===viewing?.id)?.deployment.instances" :key="instance.id">
+          <code>{{ instance.id }}</code>
+          <p>{{ t('deployment.generation') }} {{ instance.loaded_generation }} / {{ instance.required_generation }}</p>
+          <p>{{ instance.ready ? t('deployment.ready') : t('deployment.notReady') }} · {{ timestamp(instance.last_seen) }}</p>
+          <p v-if="instance.error" class="error-notice">{{ instance.error }}</p>
+        </li></ul>
+      </Modal>
       <Modal
         v-if="record"
         :title="record.id ? t('versions.rollbackTo', { id: record.id }) : t('versions.publishARelease')"
-        :submit="diff && !diff.validation_error ? (record.id ? t('upstreamRelease.confirmRollback') : t('console.publishRelease')) : undefined"
+        :submit="diff && !diff.validation_error && reviewRevision ? (record.id ? t('upstreamRelease.confirmRollback') : t('console.publishRelease')) : undefined"
         :busy="saving"
         :error="actionError || diff?.validation_error"
         wide
@@ -135,6 +154,8 @@ function save() {
           </CollapseItem>
           </Collapse>
         </template>
+        <CandidateReview v-if="diff" :key="diff.id" v-model="reviewRevision" :plan="diff" />
+        <EffectiveGovernanceView v-if="diff" :policies="diff.effective_governance" :names="Object.fromEntries([...diff.added,...diff.changed,...diff.removed].map(api=>[api.id,api.name]))" />
         <label>{{ t('common.notes') }}<Textarea v-model="record.note" :placeholder="t('apiBundles.releaseNoteExample')" :auto-size="{ minRows: 3 }" :max-length="500" :textarea-attrs="{ 'aria-label': t('common.notes') }" /></label>
       </Modal>
     </template>

@@ -21,7 +21,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	ctx = context.WithValue(ctx, identityKey{}, identity{ID: platform.UUID()})
+	ctx = context.WithValue(ctx, identityKey{}, identity{ID: platform.UUID(), Role: "admin"})
 
 	db := func(url string) *service {
 		pool, err := pgxpool.New(ctx, url)
@@ -40,11 +40,16 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	sourceUpstream, sourceGroup := seedBundleDeployment(t, ctx, source, "order-test.internal", fixture.UpstreamKey, fixture.GroupKey)
 	targetUpstream, targetGroup := seedBundleDeployment(t, ctx, target, "order-prod.internal", "target-order-service", fixture.GroupKey)
 	route := fixture.Definition.Route(sourceGroup, sourceUpstream.ID)
+	route.UpstreamRevision = sourceUpstream.Revision
 	sourceAPI, err := source.persistAPIDraft(ctx, route, "", fixture.Key, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourceRelease, err := source.setRelease(ctx, "", 0, "source validated")
+	sourcePlan, err := source.planSelectedAPIs(ctx, []string{sourceAPI.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceRelease, err := source.commitAPIChanges(ctx, sourcePlan.ID, bundlePublishInput{Revision: reviewLifecyclePlan(t, source, ctx, sourcePlan), Note: "source validated"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +59,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	}
 
 	pendingRoute := fixture.Definition.Route(targetGroup, targetUpstream.ID)
+	pendingRoute.UpstreamRevision = targetUpstream.Revision
 	pendingRoute.Path = "/api/unrelated"
 	pending, err := target.persistAPIDraft(ctx, pendingRoute, "", "unrelated.draft", "", 0)
 	if err != nil {
@@ -74,7 +80,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	if err := target.DB.QueryRow(ctx, "SELECT count(*) FROM management.apis WHERE key=$1", fixture.Key).Scan(&apiCount); err != nil || apiCount != 0 {
 		t.Fatalf("preview modified target API: count=%d error=%v", apiCount, err)
 	}
-	result, err := target.publishBundleChangeSet(ctx, plan.ID, bundlePublishInput{Revision: plan.Revision, Note: "promote orders"})
+	result, err := target.publishBundleChangeSet(ctx, plan.ID, bundlePublishInput{Revision: reviewLifecyclePlan(t, target, ctx, plan), Note: "promote orders"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +104,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		released, err := target.publishBundleChangeSet(ctx, plan.ID, bundlePublishInput{Revision: plan.Revision})
+		released, err := target.publishBundleChangeSet(ctx, plan.ID, bundlePublishInput{Revision: reviewLifecyclePlan(t, target, ctx, plan)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,6 +115,31 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 		t.Fatalf("identical import changed the active release: %+v", repeat)
 	}
 
+	// Selected publication and Bundle import must use the same identity order.
+	// Force public-path ordering to be opposite ID ordering, so this regression
+	// always exercises the multi-route case rather than depending on random IDs.
+	if pending.ID < snapshot.Routes[0].ID {
+		pendingRoute.Path = "/api/zz-canonical"
+	} else {
+		pendingRoute.Path = "/api/aa-canonical"
+	}
+	pending, err = target.persistAPIDraft(ctx, pendingRoute, pending.ID, pending.Key, "", pending.Generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	multiPlan, err := target.planSelectedAPIs(ctx, []string{pending.ID, snapshot.Routes[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	multiRelease, err := target.commitAPIChanges(ctx, multiPlan.ID, bundlePublishInput{Revision: reviewLifecyclePlan(t, target, ctx, multiPlan), Note: "multiple routes with identity ordering"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	multiUnchanged, multiRepeat := apply(exported)
+	if multiUnchanged.Changes[0].Action != "unchanged" || multiRepeat != multiRelease {
+		t.Fatalf("unchanged Bundle reordered multi-route snapshot: expected%+v got%+v", multiRelease, multiRepeat)
+	}
+	result = multiRelease
 	targetID := snapshot.Routes[0].ID
 	if _, err := target.DB.Exec(ctx, "UPDATE management.apis SET enabled=false WHERE id=$1", targetID); err != nil {
 		t.Fatal(err)
@@ -119,7 +150,11 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	if disabled.Changes[0].Action != "update" || len(disabled.Changes[0].Warnings) == 0 {
 		t.Fatalf("expected warning for disabled API: %+v", disabled)
 	}
-	if _, err := target.setRelease(ctx, "", result.VersionID, "rollback orders"); err != nil {
+	rollback, err := target.planHistoricalRelease(ctx, result.VersionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := target.commitAPIChanges(ctx, rollback.ID, bundlePublishInput{Revision: reviewLifecyclePlan(t, target, ctx, rollback), Note: "rollback orders"}); err != nil {
 		t.Fatal(err)
 	}
 	restored, _ := apply(exported)
@@ -148,6 +183,15 @@ func seedBundleDeployment(t *testing.T, ctx context.Context, s *service, host, u
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
+	stored := upstream
+	stored.Revision = ""
+	digest, _ := configDigest(stored)
+	if _, err := tx.Exec(ctx, `INSERT INTO management.upstream_revisions(id,upstream_id,draft_generation,digest,definition,actor_id) VALUES($1,$2,1,$3,$4,$5)`, upstream.Revision, upstream.ID, digest, stored, actor(ctx).ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE management.upstreams SET published_revision_id=$2 WHERE id=$1", upstream.ID, upstream.Revision); err != nil {
+		t.Fatal(err)
+	}
 	snapshot := contract.Snapshot{Upstreams: []contract.Upstream{upstream}, Policy: contract.DefaultRuntimePolicy()}
 	if err := persistRelease(ctx, tx, snapshot, "publish fixture upstream", "fixture.seed", "", &releaseResult{}); err != nil {
 		t.Fatal(err)

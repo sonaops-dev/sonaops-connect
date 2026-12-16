@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
@@ -67,13 +68,15 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 	r.Get("/platform", s.platformInfo)
 	r.Route("/manage", func(r chi.Router) {
 		r.Use(s.authenticate)
-		r.Get("/session", func(w http.ResponseWriter, r *http.Request) {
-			platform.JSON(w, 200, actor(r.Context()))
-		})
+		r.Get("/session", s.browserSession)
 		r.Route("/admin", func(r chi.Router) {
-			r.Use(require("admin"))
-			s.mountManagementRoutes(r, false)
-			s.mountManagementClients(r)
+			r.Use(requireConsoleOperator)
+			s.mountManagementRoutes(r)
+			r.Group(func(r chi.Router) {
+				r.Use(require("admin"))
+				s.mountManagementClients(r)
+				s.mountOperatorAccounts(r)
+			})
 		})
 		r.Route("/portal", func(r chi.Router) {
 			r.Use(require("developer"))
@@ -109,7 +112,7 @@ func (s *service) authenticate(next http.Handler) http.Handler {
 		row, err := s.store.GetBrowserSession(r.Context(), store.GetBrowserSessionParams{
 			Digest: platform.Digest(cookie.Value), ClientID: client.id,
 		})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && row.Role != client.role) {
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && row.Role != client.role && !(client.role == "admin" && row.Role == "operator")) {
 			platform.Problem(w, 401, "Session expired")
 			return
 		}
@@ -118,7 +121,16 @@ func (s *service) authenticate(next http.Handler) http.Handler {
 			return
 		}
 		a := identity{row.AccountID.String(), row.Email, row.Role, row.DeveloperID.String()}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, a)))
+		ctx := context.WithValue(r.Context(), identityKey{}, a)
+		if a.Role == "operator" {
+			var scopes []string
+			if err := s.DB.QueryRow(ctx, "SELECT scopes FROM management.operator_accounts WHERE id=$1 AND enabled", a.ID).Scan(&scopes); err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			ctx = context.WithValue(ctx, managementIdentityKey{}, contract.ManagementAccess{OperatorAccountID: a.ID, Scopes: scopes, RequestID: platform.RequestID(r)})
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -219,6 +231,9 @@ func (s *service) change(w http.ResponseWriter, r *http.Request, fn func(pgx.Tx)
 	if err != nil {
 		s.fail(w, r, err)
 	}
+	if err == nil {
+		platform.NotifyAccessChanged(r.Context(), s.Redis)
+	}
 	return err == nil
 }
 
@@ -289,10 +304,6 @@ SELECT id FROM audit.calls WHERE occurred_at < now()-make_interval(days=>$1) ORD
 SELECT id FROM audit.events WHERE occurred_at < now()-make_interval(days=>$1) ORDER BY occurred_at LIMIT 100000)`,
 		policy.AuditRetentionDays); err != nil {
 		slog.Warn("audit retention deletion failed", "error", err)
-		return
-	}
-	if err := pruneBundleState(ctx, tx); err != nil {
-		slog.Warn("bundle retention deletion failed", "error", err)
 		return
 	}
 	if err := tx.Commit(ctx); err != nil {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {useConsoleAccess} from '../access'
 import { t } from '../../../shared/src/locale'
 import { ref } from 'vue'
 import { Button, Input, Textarea } from '@arco-design/web-vue'
@@ -9,6 +10,7 @@ import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
+const access=useConsoleAccess()
 const props = defineProps<{ heading: PageHeading }>()
 import { admin } from '../consoleAPI'
 import type { Group } from '../consoleAPI'
@@ -45,7 +47,7 @@ const { search, matches } = useSearch()
     :reload="refresh"
   >
     <template #actions>
-      <Button type="primary" @click="openGroup()">{{ t('groups.newGroup') }}</Button>
+      <Button v-if="access.isAdmin()" type="primary" @click="openGroup()">{{ t('groups.newGroup') }}</Button>
     </template>
     <section class="panel">
       <div class="toolbar">
@@ -62,7 +64,7 @@ const { search, matches } = useSearch()
               ><strong>{{ r.name }}</strong><small v-if="r.key"><code>{{ r.key }}</code></small></template
             >
             <template v-if="column === 1">{{ r.description || '—' }}</template>
-            <template v-if="column === 2"><Button type="text" @click="openGroup(r)">{{ t('apIs.edit') }}</Button></template>
+            <template v-if="column === 2"><Button v-if="access.can('groups:write','api_group',r.id)" type="text" @click="openGroup(r)">{{ t('apIs.edit') }}</Button></template>
           </template>
         </DataTable>
         <EmptyState

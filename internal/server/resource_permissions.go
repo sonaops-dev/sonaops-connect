@@ -36,7 +36,7 @@ func resourceKind(path string) string {
 		return "developer"
 	case "applications":
 		return "application"
-	case "api-change-sets", "change-sets":
+	case "change-sets":
 		return "change_set"
 	}
 	return ""
@@ -50,8 +50,7 @@ func (s *service) requireResource(ctx context.Context, scope, kind, id string) e
 	}
 	var allowed bool
 	if kind == "change_set" {
-		err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM management.change_sets WHERE id=$1 AND actor_id=$2
-   UNION ALL SELECT 1 FROM management.bundle_change_sets WHERE id=$1 AND actor_id=$2)`, id, actor(ctx).ID).Scan(&allowed)
+		err := s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM management.change_sets WHERE id=$1 AND actor_id=$2)`, id, actor(ctx).ID).Scan(&allowed)
 		if err != nil {
 			return err
 		}
@@ -95,7 +94,7 @@ func (s *service) setResourcePermissions(w http.ResponseWriter, r *http.Request)
 	if !decode(w, r, &in) {
 		return
 	}
-	if (in.ActorType != "account" && in.ActorType != "management_client" && in.ActorType != "external_operator") || !platform.IsUUID(in.ActorKey) || in.Permissions == nil || len(in.Permissions) > 5000 {
+	if (in.ActorType != "operator_account" && in.ActorType != "management_client" && in.ActorType != "external_operator") || !platform.IsUUID(in.ActorKey) || in.Permissions == nil || len(in.Permissions) > 5000 {
 		platform.Problem(w, 400, "Supply an actor and explicit resource permissions")
 		return
 	}
@@ -110,6 +109,15 @@ func (s *service) setResourcePermissions(w http.ResponseWriter, r *http.Request)
 	}
 	ctx := r.Context()
 	if s.change(w, r, func(tx pgx.Tx) error {
+		if in.ActorType == "operator_account" {
+			var exists bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM management.operator_accounts WHERE id=$1)", in.ActorKey).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				return bundleInputError("Unknown operator account")
+			}
+		}
 		if _, err := tx.Exec(ctx, "DELETE FROM management.resource_permissions WHERE actor_type=$1 AND actor_key=$2", in.ActorType, in.ActorKey); err != nil {
 			return err
 		}
@@ -138,17 +146,9 @@ func filterResourceRows[T any](ctx context.Context, s *service, scope, kind stri
 	if actor(ctx).Role == "admin" || kind == "" {
 		return items, nil
 	}
-	rows, err := s.DB.Query(ctx, "SELECT resource_id::text FROM management.resource_permissions WHERE actor_type=$1 AND actor_key=$2 AND scope=$3 AND resource_kind=$4", managementAccess(ctx).ActorType(), actor(ctx).ID, scope, kind)
+	allowed, err := s.allowedResourceIDs(ctx, scope, kind)
 	if err != nil {
 		return nil, err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
-	allowed := map[string]bool{}
-	for _, id := range ids {
-		allowed[id] = true
 	}
 	out := make([]T, 0)
 	for _, item := range items {
@@ -172,12 +172,28 @@ func (s *service) grantCreatedAPI(ctx context.Context, tx pgx.Tx, apiID, groupID
 	}
 	access := managementAccess(ctx)
 	_, err := tx.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
- SELECT p.actor_type,p.actor_key,p.scope,'api',$1::uuid,$2::uuid
+ SELECT p.actor_type,p.actor_key,p.scope,'api',$1::uuid,$2::text::uuid
  FROM management.resource_permissions p
- WHERE p.actor_type=$3 AND p.actor_key=$2 AND p.resource_kind='api_group' AND p.resource_id=$4
+ WHERE p.actor_type=$3 AND p.actor_key=$2::text AND p.resource_kind='api_group' AND p.resource_id=$4
  AND p.scope=ANY($6::text[])
  AND EXISTS(SELECT 1 FROM management.resource_permissions u WHERE u.actor_type=p.actor_type AND u.actor_key=p.actor_key
   AND u.scope=p.scope AND u.resource_kind='upstream' AND u.resource_id=$5)
  ON CONFLICT DO NOTHING`, apiID, actor(ctx).ID, access.ActorType(), groupID, upstreamID, access.Scopes)
 	return err
+}
+
+func (s *service) allowedResourceIDs(ctx context.Context, scope, kind string) (map[string]bool, error) {
+	rows, err := s.DB.Query(ctx, "SELECT resource_id::text FROM management.resource_permissions WHERE actor_type=$1 AND actor_key=$2 AND scope=$3 AND resource_kind=$4", managementAccess(ctx).ActorType(), actor(ctx).ID, scope, kind)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
 }

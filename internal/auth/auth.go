@@ -106,6 +106,11 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 		r.Post("/", s.provisionDeveloper)
 		r.Post("/{id}/account", s.controlDeveloperAccount)
 	})
+	r.Route("/internal/operator-accounts", func(r chi.Router) {
+		r.Use(s.identityControl)
+		r.Post("/", s.provisionOperator)
+		r.Post("/{id}/account", s.controlOperatorAccount)
+	})
 	r.Route("/auth", func(r chi.Router) {
 		r.Get("/login", s.start)
 		r.Get("/return", s.complete)

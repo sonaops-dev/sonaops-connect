@@ -50,9 +50,17 @@ func newEgressPolicy(protectedCIDRs, infrastructureHosts, infrastructureEndpoint
 	protected := make(map[string]bool)
 	endpoints := make([]string, 0, len(infrastructureEndpoints))
 	seen := make(map[string]bool)
+	internalHosts := make(map[string]bool, len(infrastructureHosts))
+	for _, host := range infrastructureHosts {
+		internalHosts[canonicalHost(host)] = true
+	}
+	// Named platform services are confined to protected deployment CIDRs.
+	// Their names remain denied below. Resolving them for each business dial
+	// would couple unrelated upstream availability to stopped service DNS.
+	// Public infrastructure endpoints still require resolution and IP denial.
 	for _, host := range infrastructureEndpoints {
 		host = canonicalHost(host)
-		if _, err := netip.ParseAddr(host); err != nil && host != "" && !seen[host] {
+		if _, err := netip.ParseAddr(host); err != nil && host != "" && !seen[host] && !internalHosts[host] {
 			endpoints = append(endpoints, host)
 			seen[host] = true
 		}
