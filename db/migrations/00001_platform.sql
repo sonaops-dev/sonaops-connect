@@ -38,6 +38,7 @@ CREATE TABLE management.upstreams (
   identifier text NOT NULL UNIQUE CHECK (identifier ~ '^[a-z][a-z0-9-]{0,62}$'),
   description text NOT NULL DEFAULT '',
   draft jsonb NOT NULL CHECK (jsonb_typeof(draft) = 'object'),
+  draft_generation bigint NOT NULL DEFAULT 1 CHECK (draft_generation > 0),
   enabled bool NOT NULL DEFAULT true
 );
 CREATE TABLE management.upstream_credentials (
@@ -57,10 +58,11 @@ CREATE TABLE management.apis (
   group_id uuid NOT NULL REFERENCES management.api_groups,
   upstream_id uuid NOT NULL REFERENCES management.upstreams,
   name text NOT NULL,
-  method text NOT NULL CHECK (method IN ('GET', 'POST', 'PUT', 'PATCH', 'DELETE')),
-  path text NOT NULL CHECK (path LIKE '/api/%' AND length(path) > 5 AND path NOT LIKE '/api/api/%' AND path <> '/api/api'),
+  method text NOT NULL CHECK (method IN ('', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE')),
+  path text NOT NULL,
   enabled bool NOT NULL DEFAULT true,
   draft jsonb NOT NULL,
+  draft_generation bigint NOT NULL DEFAULT 1 CHECK (draft_generation > 0),
   CHECK (
     jsonb_typeof(draft) = 'object'
     AND draft ?& ARRAY['name','method','path','group_id','upstream_id','public_request','upstream_request','bindings','public_response','outcome']
@@ -74,8 +76,7 @@ CREATE TABLE management.apis (
     AND jsonb_typeof(draft->'bindings') IN ('array','null')
     AND jsonb_typeof(draft->'public_response') = 'object'
     AND jsonb_typeof(draft->'outcome') = 'object'
-  ),
-  UNIQUE (method, path)
+  )
 );
 -- +goose StatementBegin
 CREATE FUNCTION management.keep_api_resource_key() RETURNS trigger LANGUAGE plpgsql
@@ -94,6 +95,88 @@ CREATE TRIGGER keep_api_key BEFORE UPDATE OF key ON management.apis
   FOR EACH ROW EXECUTE FUNCTION management.keep_api_resource_key();
 CREATE TRIGGER keep_api_group_key BEFORE UPDATE OF key ON management.api_groups
   FOR EACH ROW EXECUTE FUNCTION management.keep_api_resource_key();
+
+-- Work documents may be incomplete. Only fully compiled immutable revisions can be published.
+-- +goose StatementBegin
+CREATE FUNCTION management.advance_draft_generation() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+  IF NEW.draft IS DISTINCT FROM OLD.draft THEN
+    NEW.draft_generation := OLD.draft_generation + 1;
+  ELSE
+    NEW.draft_generation := OLD.draft_generation;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER advance_api_draft BEFORE UPDATE ON management.apis
+  FOR EACH ROW EXECUTE FUNCTION management.advance_draft_generation();
+CREATE TRIGGER advance_upstream_draft BEFORE UPDATE ON management.upstreams
+  FOR EACH ROW EXECUTE FUNCTION management.advance_draft_generation();
+
+CREATE TABLE management.upstream_revisions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  upstream_id uuid NOT NULL REFERENCES management.upstreams,
+  draft_generation bigint NOT NULL CHECK (draft_generation > 0),
+  digest text NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),
+  definition jsonb NOT NULL CHECK (jsonb_typeof(definition) = 'object'),
+  actor_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (upstream_id, digest),
+  UNIQUE (id, upstream_id)
+);
+CREATE TABLE management.api_revisions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  api_id uuid NOT NULL REFERENCES management.apis,
+  draft_generation bigint NOT NULL CHECK (draft_generation > 0),
+  digest text NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),
+  definition jsonb NOT NULL CHECK (jsonb_typeof(definition) = 'object'),
+  compiler_digest text NOT NULL CHECK (compiler_digest ~ '^sha256:[0-9a-f]{64}$'),
+  actor_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (api_id, digest, compiler_digest),
+  UNIQUE (id, api_id)
+);
+CREATE TABLE management.test_evidence (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  api_revision_id uuid NOT NULL REFERENCES management.api_revisions,
+  upstream_revision_id uuid NOT NULL REFERENCES management.upstream_revisions,
+  policy_digest text NOT NULL CHECK (policy_digest ~ '^sha256:[0-9a-f]{64}$'),
+  compiler_digest text NOT NULL CHECK (compiler_digest ~ '^sha256:[0-9a-f]{64}$'),
+  input_digest text NOT NULL CHECK (input_digest ~ '^sha256:[0-9a-f]{64}$'),
+  result_digest text NOT NULL CHECK (result_digest ~ '^sha256:[0-9a-f]{64}$'),
+  mode text NOT NULL CHECK (mode IN ('simulate', 'live')),
+  passed bool NOT NULL,
+  actor_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX evidence_revision ON management.test_evidence(api_revision_id, upstream_revision_id, created_at DESC);
+-- +goose StatementBegin
+CREATE FUNCTION management.reject_revision_mutation() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+  RAISE check_violation USING MESSAGE = 'Published evidence and revisions are immutable';
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER immutable_api_revision BEFORE UPDATE OR DELETE ON management.api_revisions
+  FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
+CREATE TRIGGER immutable_upstream_revision BEFORE UPDATE OR DELETE ON management.upstream_revisions
+  FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
+CREATE TRIGGER immutable_test_evidence BEFORE UPDATE OR DELETE ON management.test_evidence
+  FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
+
+CREATE TABLE management.resource_permissions (
+  actor_type text NOT NULL CHECK (actor_type IN ('account', 'management_client', 'external_operator')),
+  actor_key text NOT NULL CHECK (length(actor_key) BETWEEN 1 AND 512),
+  scope text NOT NULL CHECK (length(scope) BETWEEN 1 AND 80),
+  resource_kind text NOT NULL CHECK (resource_kind IN ('upstream', 'api_group', 'api', 'developer', 'application', 'change_set')),
+  resource_id uuid NOT NULL,
+  granted_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (actor_type, actor_key, scope, resource_kind, resource_id)
+);
 
 CREATE TABLE management.clients (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -227,6 +310,64 @@ CREATE TABLE management.bundle_change_sets (
 );
 CREATE INDEX bundle_change_expiry ON management.bundle_change_sets(expires_at);
 
+CREATE TABLE management.change_sets (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  actor_id uuid NOT NULL,
+  base_version_id bigint REFERENCES gateway.versions,
+  digest text NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),
+  selections jsonb NOT NULL CHECK (jsonb_typeof(selections) = 'array'),
+  preview jsonb NOT NULL CHECK (jsonb_typeof(preview) = 'object'),
+  evidence_digest text NOT NULL CHECK (evidence_digest ~ '^sha256:[0-9a-f]{64}$'),
+  status text NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'published')),
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  published_version_id bigint REFERENCES gateway.versions,
+  published_generation bigint,
+  CHECK (expires_at > created_at),
+  CHECK ((status = 'published') = (published_version_id IS NOT NULL AND published_generation IS NOT NULL)),
+  CHECK (published_generation IS NULL OR published_generation > 0)
+);
+CREATE INDEX change_set_expiry ON management.change_sets(expires_at);
+-- +goose StatementBegin
+CREATE FUNCTION management.keep_change_set_preview() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+  IF ROW(NEW.id, NEW.actor_id, NEW.base_version_id, NEW.digest, NEW.selections, NEW.preview,
+         NEW.evidence_digest, NEW.expires_at, NEW.created_at)
+     IS DISTINCT FROM
+     ROW(OLD.id, OLD.actor_id, OLD.base_version_id, OLD.digest, OLD.selections, OLD.preview,
+         OLD.evidence_digest, OLD.expires_at, OLD.created_at)
+     OR OLD.status = 'published' THEN
+    RAISE check_violation USING MESSAGE = 'Reviewed change set content is immutable';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER keep_change_set_preview BEFORE UPDATE ON management.change_sets
+  FOR EACH ROW EXECUTE FUNCTION management.keep_change_set_preview();
+CREATE TRIGGER immutable_release BEFORE UPDATE OR DELETE ON gateway.versions
+  FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
+
+CREATE TABLE gateway.instances (
+  instance_id uuid PRIMARY KEY,
+  desired_generation bigint NOT NULL CHECK (desired_generation >= 0),
+  loaded_generation bigint NOT NULL CHECK (loaded_generation >= 0),
+  snapshot_digest text NOT NULL CHECK (snapshot_digest = '' OR snapshot_digest ~ '^sha256:[0-9a-f]{64}$'),
+  ready bool NOT NULL,
+  last_seen_at timestamptz NOT NULL DEFAULT now(),
+  load_error text NOT NULL DEFAULT '' CHECK (length(load_error) <= 1000),
+  CHECK (NOT ready OR loaded_generation = desired_generation)
+);
+CREATE INDEX instance_heartbeat ON gateway.instances(last_seen_at);
+CREATE TABLE gateway.release_targets (
+  version_id bigint NOT NULL REFERENCES gateway.versions,
+  instance_id uuid NOT NULL,
+  required_generation bigint NOT NULL CHECK (required_generation > 0),
+  deadline timestamptz NOT NULL,
+  PRIMARY KEY (version_id, instance_id)
+);
+
 CREATE TABLE audit.events (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   occurred_at timestamptz NOT NULL DEFAULT now(),
@@ -275,6 +416,8 @@ GRANT SELECT ON auth.active_operating_policy TO sona_auth, sona_server;
 
 GRANT USAGE ON SCHEMA management, auth, gateway, audit TO sona_server;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA management TO sona_server;
+REVOKE UPDATE ON management.api_revisions, management.upstream_revisions, management.test_evidence FROM sona_server;
+GRANT DELETE ON management.resource_permissions TO sona_server;
 REVOKE SELECT, INSERT, UPDATE ON management.upstream_credentials FROM sona_server;
 GRANT SELECT (id, upstream_id, state), INSERT (id, upstream_id, ciphertext, state), UPDATE (state)
   ON management.upstream_credentials TO sona_server;
@@ -507,6 +650,9 @@ GRANT EXECUTE ON FUNCTION gateway.portal_session_developer(bytea) TO sona_gatewa
 GRANT USAGE ON SCHEMA gateway, audit TO sona_gateway;
 GRANT EXECUTE ON FUNCTION gateway.upstream_credential(uuid) TO sona_gateway;
 GRANT SELECT ON gateway.versions, gateway.active TO sona_gateway;
+GRANT SELECT, INSERT, UPDATE ON gateway.instances TO sona_gateway;
+GRANT SELECT ON gateway.instances TO sona_server;
+GRANT SELECT, INSERT ON gateway.release_targets TO sona_server;
 GRANT INSERT ON audit.calls TO sona_gateway;
 GRANT USAGE ON SEQUENCE audit.calls_id_seq TO sona_gateway;
 

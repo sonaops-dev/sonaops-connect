@@ -1,0 +1,76 @@
+-- name: GetAPIDraft :one
+SELECT id, key, group_id, upstream_id, draft, draft_generation, enabled
+FROM management.apis WHERE id = sqlc.arg(id)::uuid;
+
+-- name: UpdateAPIDraft :one
+UPDATE management.apis SET name = sqlc.arg(name), method = sqlc.arg(method), path = sqlc.arg(path),
+  group_id = sqlc.arg(group_id)::uuid, upstream_id = sqlc.arg(upstream_id)::uuid, draft = sqlc.arg(draft)::jsonb
+WHERE id = sqlc.arg(id)::uuid AND draft_generation = sqlc.arg(expected_generation)::bigint
+RETURNING id, draft_generation;
+
+-- name: InsertAPIRevision :one
+INSERT INTO management.api_revisions(api_id, draft_generation, digest, definition, compiler_digest, actor_id)
+VALUES (sqlc.arg(api_id)::uuid, sqlc.arg(draft_generation), sqlc.arg(digest), sqlc.arg(definition)::jsonb,
+  sqlc.arg(compiler_digest), sqlc.arg(actor_id)::uuid) RETURNING *;
+
+-- name: GetAPIRevision :one
+SELECT * FROM management.api_revisions WHERE id = sqlc.arg(id)::uuid;
+
+-- name: InsertUpstreamRevision :one
+INSERT INTO management.upstream_revisions(upstream_id, draft_generation, digest, definition, actor_id)
+VALUES (sqlc.arg(upstream_id)::uuid, sqlc.arg(draft_generation), sqlc.arg(digest), sqlc.arg(definition)::jsonb,
+  sqlc.arg(actor_id)::uuid) RETURNING *;
+
+-- name: GetUpstreamRevision :one
+SELECT * FROM management.upstream_revisions WHERE id = sqlc.arg(id)::uuid;
+
+-- name: InsertTestEvidence :one
+INSERT INTO management.test_evidence(api_revision_id, upstream_revision_id, policy_digest, compiler_digest,
+  input_digest, result_digest, mode, passed, actor_id)
+VALUES (sqlc.arg(api_revision_id)::uuid, sqlc.arg(upstream_revision_id)::uuid, sqlc.arg(policy_digest),
+  sqlc.arg(compiler_digest), sqlc.arg(input_digest), sqlc.arg(result_digest), sqlc.arg(mode), sqlc.arg(passed), sqlc.arg(actor_id)::uuid)
+RETURNING *;
+
+-- name: ListRevisionEvidence :many
+SELECT * FROM management.test_evidence
+WHERE api_revision_id = sqlc.arg(api_revision_id)::uuid AND upstream_revision_id = sqlc.arg(upstream_revision_id)::uuid
+ORDER BY created_at DESC, id;
+
+-- name: InsertChangeSet :one
+INSERT INTO management.change_sets(actor_id, base_version_id, digest, selections, preview, evidence_digest, expires_at)
+VALUES (sqlc.arg(actor_id)::uuid, sqlc.narg(base_version_id)::bigint, sqlc.arg(digest), sqlc.arg(selections)::jsonb,
+  sqlc.arg(preview)::jsonb, sqlc.arg(evidence_digest), sqlc.arg(expires_at)::timestamptz) RETURNING *;
+
+-- name: LockChangeSet :one
+SELECT * FROM management.change_sets WHERE id = sqlc.arg(id)::uuid FOR UPDATE;
+
+-- name: PublishChangeSet :one
+UPDATE management.change_sets SET status = 'published', published_version_id = sqlc.arg(published_version_id)::bigint,
+  published_generation = sqlc.arg(published_generation)::bigint
+WHERE id = sqlc.arg(id)::uuid AND status = 'planned' AND digest = sqlc.arg(digest) AND expires_at > now()
+RETURNING *;
+
+-- name: ReportGatewayInstance :exec
+INSERT INTO gateway.instances(instance_id, desired_generation, loaded_generation, snapshot_digest, ready, load_error)
+VALUES (sqlc.arg(instance_id)::uuid, sqlc.arg(desired_generation), sqlc.arg(loaded_generation), sqlc.arg(snapshot_digest), sqlc.arg(ready), sqlc.arg(load_error))
+ON CONFLICT (instance_id) DO UPDATE SET desired_generation = EXCLUDED.desired_generation,
+  loaded_generation = EXCLUDED.loaded_generation, snapshot_digest = EXCLUDED.snapshot_digest,
+  ready = EXCLUDED.ready, load_error = EXCLUDED.load_error, last_seen_at = now();
+
+-- name: ListGatewayInstances :many
+SELECT * FROM gateway.instances ORDER BY instance_id;
+
+-- name: InsertReleaseTarget :exec
+INSERT INTO gateway.release_targets(version_id, instance_id, required_generation, deadline)
+VALUES (sqlc.arg(version_id), sqlc.arg(instance_id)::uuid, sqlc.arg(required_generation), sqlc.arg(deadline)::timestamptz);
+
+-- name: ListReleaseTargets :many
+SELECT t.version_id, t.instance_id, t.required_generation, t.deadline,
+  i.loaded_generation, i.snapshot_digest, i.ready, i.last_seen_at, i.load_error
+FROM gateway.release_targets t LEFT JOIN gateway.instances i ON i.instance_id = t.instance_id
+WHERE t.version_id = sqlc.arg(version_id) ORDER BY t.instance_id;
+
+-- name: HasResourcePermission :one
+SELECT EXISTS (SELECT 1 FROM management.resource_permissions
+WHERE actor_type = sqlc.arg(actor_type) AND actor_key = sqlc.arg(actor_key) AND scope = sqlc.arg(scope)
+  AND resource_kind = sqlc.arg(resource_kind) AND resource_id = sqlc.arg(resource_id)::uuid)::bool;

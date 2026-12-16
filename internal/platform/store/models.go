@@ -3,3 +3,67 @@
 //   sqlc v1.31.1
 
 package store
+
+import (
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+type GatewayInstance struct {
+	InstanceID        pgtype.UUID
+	DesiredGeneration int64
+	LoadedGeneration  int64
+	SnapshotDigest    string
+	Ready             bool
+	LastSeenAt        pgtype.Timestamptz
+	LoadError         string
+}
+
+type ManagementApiRevision struct {
+	ID              pgtype.UUID
+	ApiID           pgtype.UUID
+	DraftGeneration int64
+	Digest          string
+	Definition      []byte
+	CompilerDigest  string
+	ActorID         pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+}
+
+type ManagementChangeSet struct {
+	ID                  pgtype.UUID
+	ActorID             pgtype.UUID
+	BaseVersionID       pgtype.Int8
+	Digest              string
+	Selections          []byte
+	Preview             []byte
+	EvidenceDigest      string
+	Status              string
+	ExpiresAt           pgtype.Timestamptz
+	CreatedAt           pgtype.Timestamptz
+	PublishedVersionID  pgtype.Int8
+	PublishedGeneration pgtype.Int8
+}
+
+type ManagementTestEvidence struct {
+	ID                 pgtype.UUID
+	ApiRevisionID      pgtype.UUID
+	UpstreamRevisionID pgtype.UUID
+	PolicyDigest       string
+	CompilerDigest     string
+	InputDigest        string
+	ResultDigest       string
+	Mode               string
+	Passed             bool
+	ActorID            pgtype.UUID
+	CreatedAt          pgtype.Timestamptz
+}
+
+type ManagementUpstreamRevision struct {
+	ID              pgtype.UUID
+	UpstreamID      pgtype.UUID
+	DraftGeneration int64
+	Digest          string
+	Definition      []byte
+	ActorID         pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+}
