@@ -42,6 +42,9 @@ const rawFixture = ref(opaqueDraft(props.route.public_response.raw))
 const fixtureStatus = ref(200)
 const liveConfirmation = ref(false)
 const submitted = ref<unknown>()
+const testedRevision = ref<string>()
+const testedStream = ref(false)
+const testedMode = ref<'simulate' | 'live'>('simulate')
 const simulatedResponse = ref<{ status: number; body?: unknown }>()
 const result = ref<{
   mode: string
@@ -96,6 +99,9 @@ function parse(raw: string, label: string) {
 
 function test() {
   if (mode.value === 'live' && !liveConfirmation.value) return
+  testedRevision.value = props.route.revision
+  testedStream.value = streaming.value
+  testedMode.value = mode.value
   result.value = undefined
   submitted.value = undefined
   simulatedResponse.value = undefined
@@ -386,6 +392,13 @@ function test() {
         <h2>{{ t('testWorkbench.testResult') }}</h2>
         <code>{{ result.request_id }}</code>
       </div>
+      <p
+        v-if="testedRevision !== route.revision"
+        class="error-notice"
+        role="status"
+      >
+        {{ t('testWorkbench.resultPreviousRevision') }}
+      </p>
       <p v-if="result.target">
         <strong>{{
           result.target.kind === 'draft'
@@ -408,7 +421,7 @@ function test() {
         {{ result.validation.code }} · {{ result.validation.message }}
         <code v-if="result.validation.field">{{ result.validation.field }}</code>
       </p>
-      <template v-if="streaming && mode === 'live'">
+      <template v-if="testedStream && testedMode === 'live'">
         <p>
           {{ t('stream.firstEvent') }} {{ firstEvent === undefined ? '—' : firstEvent + ' ms' }}
         </p>

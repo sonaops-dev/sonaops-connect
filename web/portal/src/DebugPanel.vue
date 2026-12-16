@@ -16,7 +16,7 @@ import {
   Tag,
   Textarea,
 } from '@arco-design/web-vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { readEvents } from '../../shared/src/sse'
 import { readRecords } from '../../shared/src/ndjson'
 import EmptyState from '../../shared/src/EmptyState.vue'
@@ -27,7 +27,9 @@ import { opaqueDraft, opaqueBody, boundedDownload, downloadName } from '../../sh
 import { sameTaskVersion, taskApplication, taskPeers } from './taskOperations'
 
 const props = defineProps<{ catalog: PublicAPI[]; applications: Application[]; selected: string }>()
+const emit = defineEmits<{ selectApi: [id: string] }>()
 const apiID = ref(props.selected)
+const requestTab = ref('parameters')
 const route = computed(() => props.catalog.find((row) => row.id === apiID.value))
 const exactUpload = computed(() => route.value?.task?.file_input === 'raw_sha256_atomic')
 const bodyDigest = ref('')
@@ -82,6 +84,20 @@ onBeforeUnmount(() => {
   resetRequestResult()
 })
 const error = ref('')
+const errorTarget = ref('')
+function invalidAttrs(label: string) {
+  return errorTarget.value === label
+    ? { 'aria-invalid': true, 'aria-describedby': 'debug-error' }
+    : {}
+}
+function focusInvalid(label: string, tab?: string) {
+  errorTarget.value = label
+  if (tab) requestTab.value = tab
+  void nextTick(() => {
+    const fields = document.querySelectorAll<HTMLElement>('.debug-request [aria-label]')
+    ;[...fields].find((field) => field.getAttribute('aria-label') === label)?.focus()
+  })
+}
 const result = ref<{
   status: number
   requestID: string
@@ -110,12 +126,14 @@ function resetRequestResult() {
   clearDownload()
   result.value = undefined
   error.value = ''
+  errorTarget.value = ''
   task.value = undefined
   latestCursor.value = ''
 }
 watch(
   apiID,
-  () => {
+  (id) => {
+    emit('selectApi', id)
     resetRequestResult()
     parameters.value = {}
     query.value = ''
@@ -188,16 +206,19 @@ async function run() {
   const active = route.value
   if (!active || busy.value) return
   error.value = ''
+  errorTarget.value = ''
   clearDownload()
   result.value = undefined
   events.value = []
   firstEvent.value = undefined
   stopped.value = false
   if (!token.value.trim()) {
+    focusInvalid(t('debugPanel.bearerToken'), 'authentication')
     error.value = t('debugPanel.enterABearerToken')
     return
   }
   if (active.task && !taskAuthorized.value) {
+    focusInvalid(t('debugPanel.bearerToken'), 'authentication')
     error.value = t('task.applicationRequired')
     return
   }
@@ -207,10 +228,21 @@ async function run() {
     !rawInput.value.file &&
     !rawInput.value.text.trim()
   ) {
+    focusInvalid(
+      t(
+        rawInput.value.mode === 'text' &&
+          !exactUpload.value &&
+          rawInput.value.mediaType !== 'multipart/form-data'
+          ? 'raw.body'
+          : 'raw.file',
+      ),
+      'body',
+    )
     error.value = t('raw.required')
     return
   }
   if (active.public_request.body_required && !active.public_request.raw && !body.value.trim()) {
+    focusInvalid(t('requestEditor.jsonBody'), 'body')
     error.value = t('debugPanel.enterAJsonBody')
     return
   }
@@ -218,8 +250,10 @@ async function run() {
   try {
     const path = active.path.replace(/\{([-_A-Za-z0-9]+)\}/g, (_match, key: string) => {
       const value = parameters.value[key]
-      if (!value || value === '.' || value === '..' || /[/\\\x00\r\n]/.test(value))
+      if (!value || value === '.' || value === '..' || /[/\\\x00\r\n]/.test(value)) {
+        focusInvalid(t('debugPanel.pathParameter', { name: key }), 'parameters')
         throw new Error(t('debugPanel.invalidPathParameter', { name: key }))
+      }
       return encodeURIComponent(value)
     })
     if (
@@ -243,14 +277,19 @@ async function run() {
       Authorization: 'Bearer ' + token.value.trim(),
     })
     if (canResume && cursor.value) {
-      if (!/^[!-~]{1,256}$/.test(cursor.value) || cursor.value.includes(','))
+      if (!/^[!-~]{1,256}$/.test(cursor.value) || cursor.value.includes(',')) {
+        focusInvalid(t('stream.lastEventID'), 'parameters')
         throw new Error(t('stream.invalidCursor'))
+      }
       headers.set('Last-Event-ID', cursor.value)
     }
     let requestKey: string | undefined
     if (active.call_policy?.idempotency) {
       requestKey = idempotencyKey.value.trim()
-      if (!requestKey) throw new Error(t('task.keyRequired'))
+      if (!requestKey) {
+        focusInvalid('Idempotency-Key')
+        throw new Error(t('task.keyRequired'))
+      }
       headers.set('Idempotency-Key', requestKey)
     }
     for (const [name, parameter] of Object.entries(active.public_request.headers ?? {})) {
@@ -264,6 +303,7 @@ async function run() {
         JSON.parse(body.value)
         data = body.value
       } catch {
+        focusInvalid(t('requestEditor.jsonBody'), 'body')
         throw new Error(t('debugPanel.requestBodyMustContainValidJson'))
       }
       headers.set('Content-Type', 'application/json')
@@ -274,8 +314,10 @@ async function run() {
       if (raw.contentType) headers.set('Content-Type', raw.contentType)
       if (exactUpload.value) {
         const digest = bodyDigest.value.trim()
-        if (!/^sha-256=:[A-Za-z0-9+/]{43}=:$/.test(digest))
+        if (!/^sha-256=:[A-Za-z0-9+/]{43}=:$/.test(digest)) {
+          focusInvalid('Content-Digest', 'body')
           throw new Error(t('task.digestRequired'))
+        }
         headers.set('Content-Digest', digest)
       }
     }
@@ -430,6 +472,7 @@ async function run() {
       class="debug-grid"
     >
       <Form
+        class="debug-request"
         :model="{}"
         layout="vertical"
         @submit="run"
@@ -442,6 +485,7 @@ async function run() {
           <Select
             v-model="apiID"
             :disabled="busy"
+            allow-search
             aria-label="API"
             :placeholder="t('debugPanel.selectAPublishedApi')"
             :options="
@@ -452,6 +496,14 @@ async function run() {
             "
           />
         </FormItem>
+        <div
+          v-if="route"
+          class="endpoint-preview"
+          :aria-label="t('audit.request')"
+        >
+          <Tag color="blue">{{ route.method }}</Tag>
+          <code>{{ route.path }}</code>
+        </div>
         <Alert v-if="route?.task">{{ t('task.semantics') }}</Alert>
         <FormItem
           v-if="route?.call_policy?.idempotency"
@@ -460,7 +512,12 @@ async function run() {
         >
           <InputPassword
             v-model="idempotencyKey"
-            :input-attrs="{ 'aria-label': 'Idempotency-Key', maxlength: 128, autocomplete: 'off' }"
+            :input-attrs="{
+              'aria-label': 'Idempotency-Key',
+              maxlength: 128,
+              autocomplete: 'off',
+              ...invalidAttrs('Idempotency-Key'),
+            }"
           />
         </FormItem>
         <section v-if="task">
@@ -488,7 +545,7 @@ async function run() {
           >
         </section>
         <Tabs
-          default-active-key="parameters"
+          v-model:active-key="requestTab"
           class="request-tabs"
         >
           <TabPane
@@ -507,13 +564,17 @@ async function run() {
                 :input-attrs="{
                   'aria-label': t('debugPanel.pathParameter', { name: parameter }),
                   autocomplete: 'off',
+                  ...invalidAttrs(t('debugPanel.pathParameter', { name: parameter })),
                 }"
               />
               <Input
                 v-else
                 v-model="parameters[parameter]"
                 :placeholder="t('debugPanel.enterAPathValue')"
-                :input-attrs="{ 'aria-label': t('debugPanel.pathParameter', { name: parameter }) }"
+                :input-attrs="{
+                  'aria-label': t('debugPanel.pathParameter', { name: parameter }),
+                  ...invalidAttrs(t('debugPanel.pathParameter', { name: parameter })),
+                }"
               />
             </FormItem>
             <FormItem :label="t('debugPanel.queryParameters')"
@@ -532,6 +593,7 @@ async function run() {
                   'aria-label': t('stream.lastEventID'),
                   maxlength: 256,
                   autocomplete: 'off',
+                  ...invalidAttrs(t('stream.lastEventID')),
                 }"
               />
               <Button
@@ -589,6 +651,11 @@ async function run() {
               v-model="rawInput"
               :spec="route.public_request.raw"
               :exact-file="exactUpload"
+              :error-id="
+                errorTarget === t('raw.file') || errorTarget === t('raw.body')
+                  ? 'debug-error'
+                  : undefined
+              "
             />
             <FormItem
               v-if="exactUpload"
@@ -597,7 +664,11 @@ async function run() {
             >
               <Input
                 v-model="bodyDigest"
-                :input-attrs="{ 'aria-label': 'Content-Digest', autocomplete: 'off' }"
+                :input-attrs="{
+                  'aria-label': 'Content-Digest',
+                  autocomplete: 'off',
+                  ...invalidAttrs('Content-Digest'),
+                }"
               />
             </FormItem>
             <FormItem
@@ -609,7 +680,11 @@ async function run() {
                 v-model="body"
                 :auto-size="{ minRows: 6 }"
                 placeholder="{}"
-                :textarea-attrs="{ 'aria-label': t('requestEditor.jsonBody'), spellcheck: false }"
+                :textarea-attrs="{
+                  'aria-label': t('requestEditor.jsonBody'),
+                  spellcheck: false,
+                  ...invalidAttrs(t('requestEditor.jsonBody')),
+                }"
               />
             </FormItem>
             <p
@@ -630,7 +705,11 @@ async function run() {
             >
               <InputPassword
                 v-model="token"
-                :input-attrs="{ 'aria-label': t('debugPanel.bearerToken'), autocomplete: 'off' }"
+                :input-attrs="{
+                  'aria-label': t('debugPanel.bearerToken'),
+                  autocomplete: 'off',
+                  ...invalidAttrs(t('debugPanel.bearerToken')),
+                }"
               />
             </FormItem>
             <Button
@@ -654,29 +733,38 @@ async function run() {
           >
         </div>
       </Form>
-      <div
-        class="debug-response"
-        aria-live="polite"
-      >
+      <div class="debug-response">
         <h2>{{ t('debugPanel.response') }}</h2>
         <Alert
           v-if="error"
+          id="debug-error"
           type="error"
           role="alert"
           >{{ error }}</Alert
         >
         <template v-if="result">
           <div class="action-row">
-            <Tag :color="result.status < 400 ? 'green' : 'red'">HTTP {{ result.status }}</Tag
+            <Tag
+              role="status"
+              :color="result.status < 400 ? 'green' : 'red'"
+              >HTTP {{ result.status }}</Tag
             ><span class="muted">{{ result.ms }} ms</span>
           </div>
           <p v-if="result.requestID">
             {{ t('audit.requestId') }} <code>{{ result.requestID }}</code>
           </p>
-          <template v-if="route?.public_response.mode !== 'single' && result.status === 200">
-            <p>
+          <template
+            v-if="
+              route?.public_response.mode !== 'single' &&
+              result.status >= 200 &&
+              result.status < 300
+            "
+          >
+            <p role="status">
               {{ busy ? t('stream.connected') : stopped ? t('stream.stopped') : t('stream.ended') }}
-              · {{ t('stream.firstEvent') }}
+            </p>
+            <p>
+              {{ t('stream.firstEvent') }}
               {{ firstEvent === undefined ? '—' : firstEvent + ' ms' }}
             </p>
             <small>{{ t('stream.displayLimit') }}</small>
@@ -695,7 +783,11 @@ async function run() {
             >{{ t('raw.download') }} · {{ download.name }} · {{ download.bytes }} B</a
           >
           <Tabs
-            v-if="route?.public_response.mode === 'single' || result.status !== 200"
+            v-if="
+              route?.public_response.mode === 'single' ||
+              result.status < 200 ||
+              result.status >= 300
+            "
             default-active-key="body"
           >
             <TabPane
@@ -727,10 +819,17 @@ async function run() {
           </Tabs>
         </template>
         <EmptyState
-          v-else
+          v-else-if="!error && !busy"
           :title="t('debugPanel.noResponseYet')"
           :detail="t('debugPanel.sendARequestToSeeItsHttpStatus')"
         />
+        <p
+          v-else-if="busy && !result"
+          class="request-help"
+          role="status"
+        >
+          {{ t('common.loading') }}
+        </p>
       </div>
     </div>
   </Card>
@@ -758,14 +857,45 @@ async function run() {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 24px;
 }
+.debug-request {
+  min-width: 0;
+}
+.debug-request h2,
+.debug-response h2 {
+  margin: 0 0 20px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.endpoint-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  margin-bottom: 20px;
+  border: 1px solid var(--color-border-2);
+  border-radius: 8px;
+  background: var(--color-fill-1);
+}
+.endpoint-preview code {
+  overflow-wrap: anywhere;
+}
 .debug-response {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--color-border-2);
+  border-radius: 8px;
+  background: var(--color-fill-1);
+}
+.debug-response h2 {
+  margin-bottom: 4px;
 }
 .debug-response .code-block {
   max-height: 580px;
+  overflow: auto;
 }
 @media (max-width: 820px) {
   .debug-grid {

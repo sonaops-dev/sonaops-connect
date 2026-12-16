@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { IconDashboard, IconBook, IconApps, IconCode, IconQuestionCircle, IconUser, IconList } from '@arco-design/web-vue/es/icon'
+import {
+  IconDashboard,
+  IconBook,
+  IconApps,
+  IconCode,
+  IconQuestionCircle,
+  IconUser,
+  IconList,
+} from '@arco-design/web-vue/es/icon'
 import { computed, defineAsyncComponent, ref } from 'vue'
 import { ConfigProvider } from '@arco-design/web-vue'
 import { arcoLocale, t } from '../../shared/src/locale'
@@ -19,13 +27,48 @@ const pages: Record<string, ReturnType<typeof defineAsyncComponent>> = {
 }
 
 const navigation = computed(() => [
-  { name: 'overview', title: t('common.overview'), icon: IconDashboard, group: t('common.workspace') },
-  { name: 'catalog', title: t('portal.apiDocumentation'), icon: IconBook, group: t('portal.apisAndDebugging') },
-  { name: 'debug', title: t('portal.apiDebugger'), icon: IconCode, group: t('portal.apisAndDebugging') },
-  { name: 'applications', title: t('portal.myApplications'), icon: IconApps, group: t('portal.applicationsAndAccess') },
-  { name: 'logs', title: t('common.requestLogs'), icon: IconList, group: t('portal.applicationsAndAccess') },
-  { name: 'help', title: t('portal.gettingStarted'), icon: IconQuestionCircle, group: t('portal.developerTools') },
-  { name: 'account', title: t('portal.account'), icon: IconUser, group: t('portal.developerTools') },
+  {
+    name: 'overview',
+    title: t('common.overview'),
+    icon: IconDashboard,
+    group: t('common.workspace'),
+  },
+  {
+    name: 'catalog',
+    title: t('portal.apiDocumentation'),
+    icon: IconBook,
+    group: t('portal.apisAndDebugging'),
+  },
+  {
+    name: 'debug',
+    title: t('portal.apiDebugger'),
+    icon: IconCode,
+    group: t('portal.apisAndDebugging'),
+  },
+  {
+    name: 'applications',
+    title: t('portal.myApplications'),
+    icon: IconApps,
+    group: t('portal.applicationsAndAccess'),
+  },
+  {
+    name: 'logs',
+    title: t('common.requestLogs'),
+    icon: IconList,
+    group: t('portal.applicationsAndAccess'),
+  },
+  {
+    name: 'help',
+    title: t('portal.gettingStarted'),
+    icon: IconQuestionCircle,
+    group: t('portal.developerTools'),
+  },
+  {
+    name: 'account',
+    title: t('portal.account'),
+    icon: IconUser,
+    group: t('portal.developerTools'),
+  },
 ])
 const details = computed<Record<string, string>>(() => ({
   overview: t('portal.viewYourApplicationsAvailableApisAndRecentCalls'),
@@ -38,7 +81,7 @@ const details = computed<Record<string, string>>(() => ({
 }))
 
 const currentPage = ref<{ canLeave?: () => boolean }>()
-const { page, session, loading, error, setPage, logout, signIn } = useWorkspace(
+const { page, params, session, loading, error, setPage, logout, signIn } = useWorkspace(
   navigation.value.map((item) => item.name),
   () => currentPage.value?.canLeave?.() ?? true,
 )
@@ -47,17 +90,43 @@ const heading = computed(() => ({
   title: navigation.value.find((item) => item.name === page.value)?.title ?? '',
   description: details.value[page.value],
 }))
-const debugSelection = ref('')
+const debugSelection = computed(() =>
+  page.value === 'debug' ? (params.value.get('api') ?? '') : '',
+)
+const createApplication = ref(false)
+function navigate(name: string) {
+  if (name === 'create-application') {
+    createApplication.value = true
+    setPage('applications')
+    return
+  }
+  createApplication.value = false
+  setPage(name)
+}
 function openDebug(id: string) {
-  debugSelection.value = id
-  setPage('debug')
+  setPage('debug', new URLSearchParams(id ? { api: id } : {}))
+}
+function selectDebugApi(id: string) {
+  setPage('debug', new URLSearchParams(id ? { api: id } : {}), true)
 }
 </script>
 
 <template>
   <ConfigProvider :locale="arcoLocale">
-    <div v-if="loading" class="loading" role="status">{{ t('portal.connectingToDeveloperPortal') }}</div>
-    <Gate v-else-if="!session" mode="portal" :error="error" :platform="platform" @retry="signIn" />
+    <div
+      v-if="loading"
+      class="loading"
+      role="status"
+    >
+      {{ t('portal.connectingToDeveloperPortal') }}
+    </div>
+    <Gate
+      v-else-if="!session"
+      mode="portal"
+      :error="error"
+      :platform="platform"
+      @retry="signIn"
+    />
     <AppFrame
       v-else
       mode="portal"
@@ -65,17 +134,45 @@ function openDebug(id: string) {
       :session="session"
       :navigation="navigation"
       :platform="platform"
-      @page="setPage"
+      @page="navigate"
       @logout="logout"
     >
-      <p v-if="error" class="error-notice" role="alert">{{ uiMessage(error) }}</p>
+      <p
+        v-if="error"
+        class="error-notice"
+        role="alert"
+      >
+        {{ uiMessage(error) }}
+      </p>
       <component
         ref="currentPage"
         :is="pages[page]"
         :key="page"
         :heading="heading"
-        v-bind="page === 'debug' ? { selected: debugSelection } : page === 'account' ? { email: session.email } : {}"
-        v-on="page === 'overview' ? { navigate: setPage } : page === 'catalog' ? { debug: openDebug } : {}"
+        v-bind="
+          page === 'debug'
+            ? { selected: debugSelection }
+            : page === 'account'
+              ? { email: session.email }
+              : page === 'applications'
+                ? { createOnMount: createApplication }
+                : {}
+        "
+        v-on="
+          page === 'overview'
+            ? { navigate }
+            : page === 'debug'
+              ? { navigate, selectApi: selectDebugApi }
+              : page === 'catalog'
+                ? { debug: openDebug }
+                : page === 'applications'
+                  ? {
+                      createOpened: () => {
+                        createApplication = false
+                      },
+                    }
+                  : {}
+        "
       />
     </AppFrame>
   </ConfigProvider>

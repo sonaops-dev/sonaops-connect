@@ -143,6 +143,8 @@ export interface Deployment {
   status: 'submitted' | 'deploying' | 'effective' | 'partially_failed'
   instances: {
     id: string
+    snapshot_digest: string
+    expected_digest: string
     required_generation: number
     loaded_generation: number
     ready: boolean

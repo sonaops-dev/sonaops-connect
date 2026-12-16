@@ -10,9 +10,9 @@ import type { PlatformBrand } from '../../../shared/src/usePlatform'
 const { data, busy, error, refresh } = usePageData(
   async () => {
     const settings = await request<PlatformBrand>('/platform')
-    const discovery = await request<{ token_endpoint?: string }>('/.well-known/openid-configuration').catch(
-      () => null,
-    )
+    const discovery = await request<{ token_endpoint?: string }>(
+      '/.well-known/openid-configuration',
+    ).catch(() => null)
     return { settings, tokenEndpoint: discovery?.token_endpoint ?? '' }
   },
   { settings: { title: '', support_email: '' }, tokenEndpoint: '' },
@@ -32,13 +32,18 @@ const command = computed(
     :title="props.heading.title"
     :description="props.heading.description"
     :busy="busy"
-    :error="error"
+    :load-error="error"
     :reload="refresh"
   >
     <section class="panel padded guide">
       <h2>{{ t('help.1GetAnApplicationToken') }}</h2>
       <p>
-        {{ t('help.clientCredentials', { grant: 'grant_type=client_credentials', token: 'access_token' }) }}
+        {{
+          t('help.clientCredentials', {
+            grant: 'grant_type=client_credentials',
+            token: 'access_token',
+          })
+        }}
       </p>
       <pre class="code-block">{{ command }}</pre>
       <h2>{{ t('help.2CallAnAuthorizedApi') }}</h2>
@@ -47,7 +52,8 @@ const command = computed(
       <h2>{{ t('help.3TroubleshootRequests') }}</h2>
       <p>{{ t('help.troubleshooting', { header: 'request_id' }) }}</p>
       <p v-if="settings.support_email">
-        {{ t('settings.supportEmail') }} <a :href="'mailto:' + settings.support_email">{{ settings.support_email }}</a>
+        {{ t('settings.supportEmail') }}
+        <a :href="'mailto:' + settings.support_email">{{ settings.support_email }}</a>
       </p>
     </section>
   </PageView>

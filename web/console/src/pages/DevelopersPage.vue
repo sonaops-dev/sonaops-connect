@@ -19,18 +19,31 @@ import { admin } from '../consoleAPI'
 import type { CreateDeveloper, Developer, TemporaryLogin } from '../consoleAPI'
 
 defineProps<{ heading: PageHeading }>()
-const { data, busy, error, refresh } = usePageData(async () => {
-  const [developers, apis] = await Promise.all([admin.list<Developer>('developers'), admin.list<APIRoute>('apis')])
-  return { developers, apis }
-}, { developers: [], apis: [] })
+const { data, busy, error, refresh } = usePageData(
+  async () => {
+    const [developers, apis] = await Promise.all([
+      admin.list<Developer>('developers'),
+      admin.list<APIRoute>('apis'),
+    ])
+    return { developers, apis }
+  },
+  { developers: [], apis: [] },
+)
 const { search, matches } = useSearch()
-const filtered = computed(() => data.value.developers.filter((developer) => matches([developer.name, developer.email])))
+const filtered = computed(() =>
+  data.value.developers.filter((developer) => matches([developer.name, developer.email])),
+)
 const selection = ref('')
 const draft = ref<CreateDeveloper>()
 const login = ref<TemporaryLogin>()
 const developerForm = useTemplateRef('developerForm')
 const signInEmail = useTemplateRef('signInEmail')
 const { busy: saving, error: actionError, run } = useAction()
+
+function returnToDevelopers() {
+  selection.value = ''
+  void refresh()
+}
 
 function openDeveloper() {
   actionError.value = ''
@@ -53,33 +66,111 @@ function create() {
     v-if="selection"
     :id="selection"
     :apis="data.apis"
-    @back="selection = ''; refresh()"
+    @back="returnToDevelopers"
   />
-  <PageView v-else :title="heading.title" :description="heading.description" :busy="busy" :error="error" :reload="refresh">
-    <template #actions><Button type="primary" @click="openDeveloper">{{ t('developers.createDeveloper') }}</Button></template>
-    <Card :title="t('common.developers')" :body-style="{ padding: 0 }">
-      <div v-if="data.developers.length" class="toolbar">
-        <Input v-model="search" :placeholder="t('common.filterList')" :input-attrs="{ 'aria-label': t('common.filterList') }" allow-clear />
+  <PageView
+    v-else
+    :title="heading.title"
+    :description="heading.description"
+    :busy="busy"
+    :load-error="error"
+    :reload="refresh"
+  >
+    <template #actions
+      ><Button
+        type="primary"
+        @click="openDeveloper"
+        >{{ t('developers.createDeveloper') }}</Button
+      ></template
+    >
+    <Card
+      :title="t('common.developers')"
+      :body-style="{ padding: 0 }"
+    >
+      <div
+        v-if="data.developers.length"
+        class="toolbar"
+      >
+        <Input
+          v-model="search"
+          :placeholder="t('common.filterList')"
+          :input-attrs="{ 'aria-label': t('common.filterList') }"
+          allow-clear
+        />
       </div>
-      <DataTable v-if="filtered.length" :rows="filtered" :columns="[t('developers.nameEmail'), t('common.type'), t('common.status'), t('console.apis'), t('common.applications'), t('common.actions')]">
+      <DataTable
+        v-if="filtered.length"
+        :rows="filtered"
+        :columns="[
+          t('developers.nameEmail'),
+          t('common.type'),
+          t('common.status'),
+          t('console.apis'),
+          t('common.applications'),
+          t('common.actions'),
+        ]"
+      >
         <template #default="{ row, column }">
-          <template v-if="column === 0"><strong>{{ row.name }}</strong><small>{{ row.email }}</small></template>
-          <template v-if="column === 1">{{ row.kind === 'organization' ? t('developerDetails.organization') : t('developerDetails.individual') }}</template>
-          <div v-if="column === 2" class="action-row">
-            <Tag :color="row.enabled ? 'green' : 'red'">{{ row.enabled ? t('developerDetails.developerEnabled') : t('developerDetails.developerDisabled') }}</Tag>
-            <Tag v-if="!row.account_enabled" color="red">{{ t('developerDetails.loginDisabled') }}</Tag>
-            <Tag v-else-if="row.must_change_password" color="orange">{{ t('developerDetails.temporaryPassword') }}</Tag>
+          <template v-if="column === 0"
+            ><strong>{{ row.name }}</strong
+            ><small>{{ row.email }}</small></template
+          >
+          <template v-if="column === 1">{{
+            row.kind === 'organization'
+              ? t('developerDetails.organization')
+              : t('developerDetails.individual')
+          }}</template>
+          <div
+            v-if="column === 2"
+            class="action-row"
+          >
+            <Tag :color="row.enabled ? 'green' : 'red'">{{
+              row.enabled
+                ? t('developerDetails.developerEnabled')
+                : t('developerDetails.developerDisabled')
+            }}</Tag>
+            <Tag
+              v-if="!row.account_enabled"
+              color="red"
+              >{{ t('developerDetails.loginDisabled') }}</Tag
+            >
+            <Tag
+              v-else-if="row.must_change_password"
+              color="orange"
+              >{{ t('developerDetails.temporaryPassword') }}</Tag
+            >
           </div>
           <template v-if="column === 3">{{ row.api_ids.length }}</template>
           <template v-if="column === 4">{{ row.application_count }}</template>
-          <Button v-if="column === 5" type="text" @click="selection = row.id">{{ t('developers.manageDeveloper') }}</Button>
+          <Button
+            v-if="column === 5"
+            type="text"
+            @click="selection = row.id"
+            >{{ t('developers.manageDeveloper') }}</Button
+          >
         </template>
       </DataTable>
       <EmptyState
         v-else
         :title="search ? t('developers.noMatchingDevelopers') : t('developers.noDevelopersYet')"
-        :detail="search ? t('developers.tryADifferentNameOrEmail') : t('developers.createADeveloperIdentityAndChooseTheApis')"
-      />
+        :detail="
+          search
+            ? t('developers.tryADifferentNameOrEmail')
+            : t('developers.createADeveloperIdentityAndChooseTheApis')
+        "
+      >
+        <Button
+          v-if="!search"
+          type="primary"
+          @click="openDeveloper"
+          >{{ t('developers.createDeveloper') }}</Button
+        >
+        <Button
+          v-else
+          @click="search = ''"
+          >{{ t('apiUx.clearFilters') }}</Button
+        >
+      </EmptyState>
     </Card>
     <template #dialogs>
       <Modal
@@ -93,12 +184,29 @@ function create() {
         @close="draft = undefined"
         @submit="create"
       >
-        <DeveloperForm ref="developerForm" :profile="draft">
-          <DeveloperSignInEmail ref="signInEmail" v-model.trim="draft.email" class="full" :hint="t('developers.theDeveloperUsesThisEmailToSignIn')" />
+        <DeveloperForm
+          ref="developerForm"
+          :profile="draft"
+        >
+          <DeveloperSignInEmail
+            ref="signInEmail"
+            v-model.trim="draft.email"
+            class="full"
+            :hint="t('developers.theDeveloperUsesThisEmailToSignIn')"
+          />
         </DeveloperForm>
-        <APISelection v-model="draft.api_ids" :apis="data.apis" :legend="t('developerDetails.directApiGrants')" :empty="t('developers.noApisAreAvailableToGrantYouCan')" />
+        <APISelection
+          v-model="draft.api_ids"
+          :apis="data.apis"
+          :legend="t('developerDetails.directApiGrants')"
+          :empty="t('developers.noApisAreAvailableToGrantYouCan')"
+        />
       </Modal>
-      <TemporaryLoginDialog v-if="login" :login="login" @close="login = undefined" />
+      <TemporaryLoginDialog
+        v-if="login"
+        :login="login"
+        @close="login = undefined"
+      />
     </template>
   </PageView>
 </template>

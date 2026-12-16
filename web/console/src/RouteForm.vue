@@ -12,6 +12,7 @@ import {
 } from '@arco-design/web-vue'
 import { computed, ref, watch } from 'vue'
 import GovernanceEditor from '../../shared/src/GovernanceEditor.vue'
+import Modal from '../../shared/src/Modal.vue'
 import CallPolicyEditor from './api/CallPolicyEditor.vue'
 import OptionalNumber from '../../shared/src/OptionalNumber.vue'
 import type {
@@ -91,6 +92,83 @@ const sections = computed(() => [
   { id: 'api-response', title: t('workspace.response') },
   { id: 'api-test', title: t('workspace.test') },
 ])
+const pendingFormat = ref<
+  | { kind: 'response'; format: APIRoute['public_response']['format']; effects: string[] }
+  | {
+      kind: 'request'
+      direction: 'public' | 'upstream'
+      format: RequestSpec['format']
+      fromToggle: boolean
+      effects: string[]
+    }
+>()
+const responseSelectKey = ref(0)
+function proposeResponseFormat(format: APIRoute['public_response']['format']) {
+  responseSelectKey.value++
+  if (format === props.route.public_response.format) return
+  const effects = [t('formatChange.response')]
+  if (props.route.stream_policy || props.route.websocket_policy)
+    effects.push(t('formatChange.stream'))
+  if (format === 'websocket') {
+    effects.push(t('formatChange.websocketRequest'))
+    if (
+      props.route.call_policy ||
+      props.route.task ||
+      props.route.inbound_webhook ||
+      props.route.transfer_policy
+    )
+      effects.push(t('formatChange.policies'))
+  } else if (
+    (format !== 'json' || props.route.public_request.format === 'raw') &&
+    props.route.call_policy?.retry
+  ) {
+    effects.push(t('formatChange.retry'))
+  }
+  if (
+    (format === 'sse' || format === 'ndjson' || format === 'raw') &&
+    (props.route.outcome.success ||
+      (format === 'raw' && props.route.outcome.errors.some((rule) => rule.business)))
+  )
+    effects.push(t('formatChange.outcomes'))
+  pendingFormat.value = { kind: 'response', format, effects }
+}
+function proposeRequestFormat(
+  direction: 'public' | 'upstream',
+  format: RequestSpec['format'],
+  fromToggle = false,
+) {
+  const source = direction === 'public' ? props.route.public_request : props.route.upstream_request
+  if (source.format === format && !(fromToggle && !source.body)) return
+  const effects: string[] = []
+  if (source.body || source.raw) effects.push(t('formatChange.requestBody'))
+  if (format === 'raw') {
+    effects.push(t('formatChange.otherRequest'))
+    if (
+      props.route.bindings.some(
+        (binding) =>
+          binding.target.startsWith('body') ||
+          (binding.source.kind === 'public' && binding.source.ref?.startsWith('body')),
+      )
+    )
+      effects.push(t('formatChange.bindings'))
+    if (props.route.call_policy?.retry || props.route.call_policy?.idempotency)
+      effects.push(t('formatChange.retryIdempotency'))
+  } else {
+    const target =
+      direction === 'public' ? props.route.upstream_request : props.route.public_request
+    if (target.format === 'raw') effects.push(t('formatChange.otherRequest'))
+  }
+  if (effects.length)
+    pendingFormat.value = { kind: 'request', direction, format, fromToggle, effects }
+  else requestFormat(direction, format, fromToggle)
+}
+function confirmFormatChange() {
+  const change = pendingFormat.value
+  if (!change) return
+  pendingFormat.value = undefined
+  if (change.kind === 'response') responseMode(change.format)
+  else requestFormat(change.direction, change.format, change.fromToggle)
+}
 function responseMode(format: APIRoute['public_response']['format']) {
   if (format === 'websocket') {
     const message = (): WebSocketMessage => ({
@@ -190,9 +268,26 @@ function responseMode(format: APIRoute['public_response']['format']) {
     for (const rule of props.route.outcome.errors) delete rule.business
   }
 }
-function requestFormat(direction: 'public' | 'upstream', format: RequestSpec['format']) {
+function requestFormat(
+  direction: 'public' | 'upstream',
+  format: RequestSpec['format'],
+  fromToggle = false,
+) {
   const source = direction === 'public' ? props.route.public_request : props.route.upstream_request
   const target = direction === 'public' ? props.route.upstream_request : props.route.public_request
+  source.format = format
+  delete source.raw
+  if (format === 'raw') {
+    delete source.body
+    source.raw = { media_types: ['application/octet-stream'], max_bytes: 16777216 }
+    source.body_required = true
+  } else if (format === 'json') {
+    source.body ||= { type: 'object', properties: {} }
+    if (fromToggle) source.body_required = true
+  } else {
+    delete source.body
+    delete source.body_required
+  }
   if (format === 'raw') {
     target.format = 'raw'
     target.raw = source.raw
@@ -311,7 +406,6 @@ function setSuccessStatuses(event: Event) {
     class="panel padded editor-section"
   >
     <h2>{{ t('routeForm.endpoint') }}</h2>
-    <ConsumerVersionEditor v-model="route.consumer_version" />
     <fieldset v-if="route.task">
       <legend>{{ t('task.lifecycle') }}</legend>
       <p>{{ t('task.boundary') }}</p>
@@ -330,6 +424,7 @@ function setSuccessStatuses(event: Event) {
       <p>{{ t('task.operation') }}: {{ route.task.role }}</p>
     </fieldset>
     <div class="form-grid">
+      <h3 class="full">{{ t('apiUx.basicInfo') }}</h3>
       <label
         >{{ t('routeForm.apiName')
         }}<Input
@@ -338,6 +433,7 @@ function setSuccessStatuses(event: Event) {
           :input-attrs="{ 'aria-label': t('routeForm.apiName'), required: true }"
           :max-length="120"
       /></label>
+      <slot name="identity" />
       <div class="select-field">
         <span>{{ t('routeForm.apiGroup') }}</span
         ><Select
@@ -348,6 +444,7 @@ function setSuccessStatuses(event: Event) {
           :options="groups.map((row) => ({ label: row.name, value: row.id }))"
         />
       </div>
+      <h3 class="full">{{ t('apiUx.publicAccess') }}</h3>
       <div class="select-field">
         <span>{{ t('routeForm.publicMethod') }}</span
         ><Select
@@ -364,6 +461,7 @@ function setSuccessStatuses(event: Event) {
           :input-attrs="{ 'aria-label': t('routeForm.publicPath'), required: true }"
           placeholder="/api/v1/…"
       /></label>
+      <h3 class="full">{{ t('apiUx.upstreamRequest') }}</h3>
       <div class="select-field">
         <span>{{ t('routeForm.upstream') }}</span
         ><Select
@@ -380,7 +478,7 @@ function setSuccessStatuses(event: Event) {
         <span>{{ t('workspace.upstreamRevision') }}</span
         ><Select
           v-model="route.upstream_revision"
-          :disabled="importFixed"
+          :disabled="importFixed || !route.upstream_id"
           :aria-label="t('workspace.upstreamRevision')"
           :options="upstreamRevisionOptions"
         />
@@ -402,10 +500,13 @@ function setSuccessStatuses(event: Event) {
           :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
           placeholder="/…"
       /></label>
+      <h3 class="full">{{ t('apiUx.responseAndDescription') }}</h3>
       <div class="select-field">
         <span>{{ t('workspace.responseMode') }}</span
         ><Select
+          :key="responseSelectKey"
           :model-value="route.public_response.format"
+          :aria-label="t('workspace.responseMode')"
           :options="[
             { value: 'json', label: 'JSON' },
             { value: 'raw', label: t('raw.pass') },
@@ -414,7 +515,9 @@ function setSuccessStatuses(event: Event) {
             { value: 'websocket', label: 'WebSocket' },
           ]"
           :disabled="!!route.inbound_webhook"
-          @change="(format) => responseMode(format as APIRoute['public_response']['format'])"
+          @change="
+            (format) => proposeResponseFormat(format as APIRoute['public_response']['format'])
+          "
         />
       </div>
       <label class="full"
@@ -427,6 +530,7 @@ function setSuccessStatuses(event: Event) {
           :max-length="4000"
       /></label>
     </div>
+    <ConsumerVersionEditor v-model="route.consumer_version" />
     <WebhookIngressEditor
       v-if="!route.websocket_policy"
       :route="route"
@@ -510,7 +614,7 @@ function setSuccessStatuses(event: Event) {
       :title="t('routeForm.publicRequest')"
       :body-allowed="bodyAllowed(route.method)"
       public-input
-      @format="(value) => requestFormat('public', value)"
+      @format="(value, fromToggle) => proposeRequestFormat('public', value, fromToggle)"
     />
     <p
       v-if="missingPublicPath.length"
@@ -532,7 +636,7 @@ function setSuccessStatuses(event: Event) {
       :spec="route.upstream_request"
       :title="t('routeForm.upstreamRequest')"
       :body-allowed="bodyAllowed(route.upstream_method)"
-      @format="(value) => requestFormat('upstream', value)"
+      @format="(value, fromToggle) => proposeRequestFormat('upstream', value, fromToggle)"
     />
   </section>
 
@@ -696,6 +800,24 @@ function setSuccessStatuses(event: Event) {
   >
     <slot name="test" />
   </section>
+  <Modal
+    v-if="pendingFormat"
+    :title="t('formatChange.title')"
+    :busy="false"
+    :submit="t('formatChange.confirm')"
+    @close="pendingFormat = undefined"
+    @submit="confirmFormatChange"
+  >
+    <p>{{ t('formatChange.description') }}</p>
+    <ul>
+      <li
+        v-for="effect in pendingFormat.effects"
+        :key="effect"
+      >
+        {{ effect }}
+      </li>
+    </ul>
+  </Modal>
 </template>
 
 <style scoped>

@@ -36,9 +36,56 @@ try {
   assert.equal(await secret.getAttribute('type'), 'password')
   await credential.getByRole('button', { name: 'Close', exact: true }).click()
   await secret.waitFor({ state: 'detached' })
+
+  const mutations = []
+  page.on('request', (request) => {
+    if (
+      request.method() === 'POST' &&
+      /\/(rotate|disable|replay)$/.test(new URL(request.url()).pathname)
+    )
+      mutations.push(new URL(request.url()).pathname)
+  })
+  const confirmAction = async (title, id, path) => {
+    await page.getByRole('button', { name: title, exact: true }).click()
+    let dialog = page.getByRole('dialog', { name: title, exact: true })
+    await dialog.getByText(id, { exact: true }).waitFor()
+    const previous = mutations.length
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    assert.equal(mutations.length, previous, 'Cancel must not submit the action')
+    await page.getByRole('button', { name: title, exact: true }).click()
+    dialog = page.getByRole('dialog', { name: title, exact: true })
+    await dialog.getByText(id, { exact: true }).waitFor()
+    const response = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === path && r.request().method() === 'POST',
+    )
+    await dialog.getByRole('button', { name: title, exact: true }).click()
+    const result = await response
+    assert.ok(result.ok(), `${title} failed with ${result.status()}`)
+    assert.equal(mutations.length, previous + 1)
+    return result
+  }
+  const prefix = '/manage/admin/webhook-delivery'
+  const rotated = await confirmAction(
+    'Rotate signing secret',
+    'browser-restricted',
+    prefix + '/targets/browser-restricted/rotate',
+  )
+  const rotatedData = await rotated.json()
+  assert.equal(rotatedData.target.key, 'browser-restricted')
+  assert.ok(rotatedData.secret.startsWith('whsec_'))
+  const rotatedCredential = page.getByRole('dialog', {
+    name: 'Webhook signing secret',
+    exact: true,
+  })
+  await rotatedCredential.getByRole('button', { name: 'Close', exact: true }).click()
+
   await page.getByLabel('Event ID', { exact: true }).fill('browser-event')
   await page.getByLabel('Event JSON', { exact: true }).fill('{"fixture": true}')
+  const queued = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === prefix + '/events' && r.request().method() === 'POST',
+  )
   await page.getByRole('button', { name: 'Queue event', exact: true }).click()
+  const delivery = (await (await queued).json()).deliveries[0]
   await page.getByRole('status').filter({ hasText: 'Event queued.' }).waitFor()
   const row = page.getByRole('row').filter({ hasText: /Pending|Sending|Failed/ })
   await row.getByRole('button', { name: 'Attempts', exact: true }).click()
@@ -46,9 +93,50 @@ try {
     .getByRole('dialog', { name: 'Attempts', exact: true })
     .getByRole('button', { name: 'Close', exact: true })
     .click()
+
+  let failed = false
+  for (let tries = 0; tries < 30 && !failed; tries++) {
+    const response = await page.request.get(
+      settings.CONSOLE_ORIGIN + prefix + '/targets/browser-restricted/deliveries',
+    )
+    failed =
+      response.ok() &&
+      (await response.json()).some((item) => item.id === delivery.id && item.state === 'failed')
+    if (!failed) await page.waitForTimeout(1000)
+  }
+  assert.ok(failed, 'Expected the restricted delivery to fail before replay')
+  const refreshed = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === prefix + '/targets/browser-restricted/deliveries',
+  )
+  await page
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: 'Delivery history', exact: true }) })
+    .getByRole('button', { name: 'Refresh', exact: true })
+    .click()
+  assert.ok(
+    (await (await refreshed).json()).some(
+      (item) => item.id === delivery.id && item.state === 'failed',
+    ),
+  )
+  await page.getByRole('button', { name: 'Replay delivery', exact: true }).waitFor()
+  const replayed = await confirmAction(
+    'Replay delivery',
+    delivery.id,
+    prefix + '/deliveries/' + delivery.id + '/replay',
+  )
+  assert.equal((await replayed.json()).replays, 1)
+  await confirmAction(
+    'Disable',
+    'browser-restricted',
+    prefix + '/targets/browser-restricted/disable',
+  )
+  const destinations = await (
+    await page.request.get(settings.CONSOLE_ORIGIN + prefix + '/targets')
+  ).json()
+  assert.equal(destinations.find((item) => item.key === 'browser-restricted').enabled, false)
   assert.deepEqual(errors, [])
   console.log(
-    'PASS D04 Chromium target creation, masked one-time credential, enqueue and attempt view',
+    'PASS D04 Chromium target creation, credential rotation, replay and disable confirmations',
   )
 } finally {
   await browser.close()

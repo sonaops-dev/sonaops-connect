@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vDialogFocus } from './dialogFocus'
 import { callOutcome } from './callOutcome'
 import { t } from './locale'
 import {
@@ -11,7 +12,7 @@ import {
   Spin,
   Tag,
 } from '@arco-design/web-vue'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import DataTable from './DataTable.vue'
 import EmptyState from './EmptyState.vue'
 import { message, request, timestamp } from './api'
@@ -19,24 +20,37 @@ import type { CallLog } from './api'
 
 const props = defineProps<{ endpoint: string }>()
 const filter = ref({ application_id: '', api_id: '', status: '' })
+const appliedFilter = ref({ application_id: '', api_id: '', status: '' })
+const hasAppliedFilter = computed(() => Object.values(appliedFilter.value).some(Boolean))
 const loading = ref(false)
 const error = ref('')
 const rows = ref<CallLog[]>([])
 const selected = ref<CallLog>()
 async function reload() {
+  if (loading.value) return
   loading.value = true
   error.value = ''
   const params = new URLSearchParams({ limit: '100' })
   for (const [key, value] of Object.entries(filter.value))
     if (value.trim()) params.set(key, value.trim())
+  const submitted = {
+    application_id: filter.value.application_id.trim(),
+    api_id: filter.value.api_id.trim(),
+    status: filter.value.status.trim(),
+  }
   try {
     rows.value = (await request<CallLog[]>(props.endpoint + '?' + params)) ?? []
+    appliedFilter.value = submitted
   } catch (err) {
     rows.value = []
     error.value = message(err)
   } finally {
     loading.value = false
   }
+}
+function clearFilters() {
+  filter.value = { application_id: '', api_id: '', status: '' }
+  void reload()
 }
 function tone(row: CallLog) {
   const outcome = callOutcome(row)
@@ -88,14 +102,33 @@ onMounted(reload)
       <Button
         html-type="submit"
         :loading="loading"
+        type="primary"
         >{{ t('callLogs.search') }}</Button
       >
+      <Button
+        v-if="hasAppliedFilter || Object.values(filter).some(Boolean)"
+        :disabled="loading"
+        @click="clearFilters"
+        >{{ t('callLogs.clearFilters') }}</Button
+      >
     </form>
+    <p
+      v-if="!loading && !error"
+      class="results-note"
+      role="status"
+    >
+      {{ t('callLogs.resultLimit') }}
+    </p>
     <Alert
       v-if="error"
       type="error"
       role="alert"
-      >{{ error }}</Alert
+      >{{ error }}
+      <Button
+        type="text"
+        @click="reload"
+        >{{ t('pageView.refresh') }}</Button
+      ></Alert
     >
     <div
       v-else-if="loading"
@@ -106,9 +139,20 @@ onMounted(reload)
     </div>
     <EmptyState
       v-else-if="!rows.length"
-      :title="t('callLogs.noMatchingRequestLogs')"
-      :detail="t('callLogs.tryDifferentApplicationApiOrHttpStatusFilters')"
-    />
+      :title="t(hasAppliedFilter ? 'callLogs.noMatchingRequestLogs' : 'callLogs.noRequestLogs')"
+      :detail="
+        t(
+          hasAppliedFilter
+            ? 'callLogs.tryDifferentApplicationApiOrHttpStatusFilters'
+            : 'callLogs.noRequestLogsHelp',
+        )
+      "
+      ><Button
+        v-if="hasAppliedFilter"
+        @click="clearFilters"
+        >{{ t('callLogs.clearFilters') }}</Button
+      ></EmptyState
+    >
     <div
       v-else
       class="table-wrap"
@@ -126,7 +170,13 @@ onMounted(reload)
         ]"
       >
         <template #default="{ row, column }">
-          <template v-if="column === 0">{{ timestamp(row.occurred_at) }}</template>
+          <template v-if="column === 0"
+            ><time
+              :datetime="row.occurred_at"
+              :title="row.occurred_at"
+              >{{ timestamp(row.occurred_at) }}</time
+            ></template
+          >
           <template v-if="column === 1"
             ><code>{{ row.request_id }}</code></template
           >
@@ -136,7 +186,7 @@ onMounted(reload)
           >
           <template v-if="column === 3">{{ row.method }}</template>
           <template v-if="column === 4"
-            ><Tag :color="tone(row)">HTTP {{ row.status }} · {{ outcomeLabel(row) }}</Tag
+            ><Tag>HTTP {{ row.status }}</Tag> <Tag :color="tone(row)">{{ outcomeLabel(row) }}</Tag
             ><small>{{ row.code }}</small
             ><Tag
               v-if="row.write_outcome_unknown"
@@ -159,77 +209,95 @@ onMounted(reload)
       :title="t('callLogs.requestDetails')"
       :width="'min(560px, 100vw)'"
       :footer="false"
+      :closable="false"
       unmount-on-close
       @cancel="selected = undefined"
     >
-      <p
+      <section
         v-if="selected"
-        class="muted"
+        v-dialog-focus
+        tabindex="-1"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('callLogs.requestDetails')"
       >
-        {{ t('callLogs.completionHelp') }}
-      </p>
-      <Descriptions
-        v-if="selected"
-        :column="1"
-        bordered
-      >
-        <DescriptionsItem :label="t('audit.time')">{{
-          timestamp(selected.occurred_at)
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('audit.requestId')"
-          ><code>{{ selected.request_id }}</code></DescriptionsItem
+        <p
+          v-if="selected"
+          class="muted"
         >
-        <DescriptionsItem :label="t('applications.applicationId')"
-          ><code>{{ selected.app_id || '—' }}</code></DescriptionsItem
+          {{ t('callLogs.completionHelp') }}
+        </p>
+        <Descriptions
+          v-if="selected"
+          :column="1"
+          bordered
         >
-        <DescriptionsItem :label="t('callLogs.apiId')"
-          ><code>{{ selected.api_id || '—' }}</code></DescriptionsItem
-        >
-        <DescriptionsItem :label="t('callLogs.method')">{{
-          selected.method || '—'
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('catalog.httpStatus')"
-          ><Tag :color="tone(selected)">{{ selected.status }}</Tag></DescriptionsItem
-        >
-        <DescriptionsItem :label="t('callLogs.terminalOutcome')"
-          ><Tag :color="tone(selected)">{{ outcomeLabel(selected) }}</Tag></DescriptionsItem
-        >
-        <DescriptionsItem :label="t('callLogs.termination')">{{
-          selected.outcome
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.terminationReason')"
-          ><code>{{ selected.termination_reason }}</code></DescriptionsItem
-        >
-        <DescriptionsItem
-          v-if="selected.write_outcome_unknown"
-          :label="t('callLogs.writeOutcome')"
-        >
-          <Tag color="orange">{{ t('callLogs.unknownWriteOutcome') }}</Tag>
-        </DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.upstreamObservation')">{{
-          selected.upstream_observation
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.resultCode')">{{
-          selected.code || '—'
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.firstEvent')">{{
-          selected.event_count ? selected.first_event_ms + ' ms' : '—'
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.eventCount')">{{
-          selected.event_count
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.responseBytes')">{{
-          selected.response_bytes
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.duration')"
-          >{{ selected.latency_ms }} ms</DescriptionsItem
-        >
-      </Descriptions>
+          <DescriptionsItem :label="t('audit.time')">{{
+            timestamp(selected.occurred_at)
+          }}</DescriptionsItem>
+          <DescriptionsItem :label="t('audit.requestId')"
+            ><code>{{ selected.request_id }}</code></DescriptionsItem
+          >
+          <DescriptionsItem :label="t('applications.applicationId')"
+            ><code>{{ selected.app_id || '—' }}</code></DescriptionsItem
+          >
+          <DescriptionsItem :label="t('callLogs.apiId')"
+            ><code>{{ selected.api_id || '—' }}</code></DescriptionsItem
+          >
+          <DescriptionsItem :label="t('callLogs.method')">{{
+            selected.method || '—'
+          }}</DescriptionsItem>
+          <DescriptionsItem :label="t('catalog.httpStatus')"
+            ><Tag>{{ selected.status }}</Tag></DescriptionsItem
+          >
+          <DescriptionsItem :label="t('callLogs.terminalOutcome')"
+            ><Tag :color="tone(selected)">{{ outcomeLabel(selected) }}</Tag></DescriptionsItem
+          >
+          <DescriptionsItem :label="t('callLogs.termination')">{{
+            selected.outcome
+          }}</DescriptionsItem>
+          <DescriptionsItem :label="t('callLogs.terminationReason')"
+            ><code>{{ selected.termination_reason }}</code></DescriptionsItem
+          >
+          <DescriptionsItem
+            v-if="selected.write_outcome_unknown"
+            :label="t('callLogs.writeOutcome')"
+          >
+            <Tag color="orange">{{ t('callLogs.unknownWriteOutcome') }}</Tag>
+          </DescriptionsItem>
+          <DescriptionsItem :label="t('callLogs.upstreamObservation')">{{
+            selected.upstream_observation
+          }}</DescriptionsItem>
+          <DescriptionsItem :label="t('callLogs.resultCode')">{{
+            selected.code || '—'
+          }}</DescriptionsItem>
+          <DescriptionsItem :label="t('callLogs.firstEvent')">{{
+            selected.event_count ? selected.first_event_ms + ' ms' : '—'
+          }}</DescriptionsItem>
+          <DescriptionsItem :label="t('callLogs.eventCount')">{{
+            selected.event_count
+          }}</DescriptionsItem>
+          <DescriptionsItem :label="t('callLogs.responseBytes')">{{
+            selected.response_bytes
+          }}</DescriptionsItem>
+          <DescriptionsItem :label="t('callLogs.duration')"
+            >{{ selected.latency_ms }} ms</DescriptionsItem
+          >
+        </Descriptions>
+        <div class="dialog-actions">
+          <Button @click="selected = undefined">{{ t('common.close') }}</Button>
+        </div>
+      </section>
     </Drawer>
   </section>
 </template>
 <style scoped>
 code {
   overflow-wrap: anywhere;
+}
+.results-note {
+  color: var(--color-text-2);
+  margin: 0 0 16px;
+  font-size: 13px;
 }
 </style>

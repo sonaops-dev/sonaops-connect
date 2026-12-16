@@ -54,7 +54,15 @@ try {
     ),
   )
   await admin.getByLabel('Public request Body format', { exact: true }).selectOption('none')
+  await admin
+    .getByRole('dialog', { name: 'Change format?', exact: true })
+    .getByRole('button', { name: 'Change format', exact: true })
+    .click()
   await admin.getByLabel('Public request Body format', { exact: true }).selectOption('raw')
+  await admin
+    .getByRole('dialog', { name: 'Change format?', exact: true })
+    .getByRole('button', { name: 'Change format', exact: true })
+    .click()
   assert.equal(
     await admin.getByLabel('Upstream request Body format', { exact: true }).inputValue(),
     'raw',

@@ -113,26 +113,42 @@ function createTarget() {
   })
 }
 
-function rotateTarget() {
-  const current = target.value
-  if (!current || !window.confirm(t('webhookDelivery.confirmRotate'))) return
-  return run(async () => {
-    credential.value = await admin.send<Credential>(
-      area + '/targets/' + current.key + '/rotate',
-      'POST',
-      {},
-    )
-    await refresh()
-  })
+const confirmation = ref<{ action: 'rotate' | 'disable' | 'replay'; id: string }>()
+function requestConfirmation(action: 'rotate' | 'disable' | 'replay', id: string) {
+  actionError.value = ''
+  confirmation.value = { action, id }
 }
-
-function disableTarget() {
-  const current = target.value
-  if (!current || !window.confirm(t('webhookDelivery.confirmDisable'))) return
+const confirmationText = computed(() => {
+  if (confirmation.value?.action === 'rotate') return t('webhookDelivery.confirmRotate')
+  if (confirmation.value?.action === 'disable') return t('webhookDelivery.confirmDisable')
+  return t('webhookDelivery.confirmReplay')
+})
+const confirmationTitle = computed(() => {
+  if (confirmation.value?.action === 'rotate') return t('webhookDelivery.rotate')
+  if (confirmation.value?.action === 'disable') return t('enableDialog.disable')
+  return t('webhookDelivery.replay')
+})
+function confirmAction() {
+  const current = confirmation.value
+  if (!current) return
   return run(async () => {
-    await admin.send(area + '/targets/' + current.key + '/disable', 'POST', {})
-    await refresh()
-    await refreshDeliveries()
+    if (current.action === 'rotate') {
+      credential.value = await admin.send<Credential>(
+        area + '/targets/' + current.id + '/rotate',
+        'POST',
+        {},
+      )
+      await refresh()
+    } else if (current.action === 'disable') {
+      await admin.send(area + '/targets/' + current.id + '/disable', 'POST', {})
+      await refresh()
+      await refreshDeliveries()
+    } else {
+      await admin.send(area + '/deliveries/' + current.id + '/replay', 'POST', {})
+      await refreshDeliveries()
+      if (viewing.value?.id === current.id) await showAttempts(viewing.value)
+    }
+    confirmation.value = undefined
   })
 }
 
@@ -166,15 +182,6 @@ async function showAttempts(delivery: Delivery) {
     if (request === attemptLoad && viewing.value?.id === delivery.id) loadError.value = message(err)
   }
 }
-
-function replay(delivery: Delivery) {
-  if (!window.confirm(t('webhookDelivery.confirmReplay'))) return
-  return run(async () => {
-    await admin.send(area + '/deliveries/' + delivery.id + '/replay', 'POST', {})
-    await refreshDeliveries()
-    if (viewing.value?.id === delivery.id) await showAttempts(delivery)
-  })
-}
 </script>
 
 <template>
@@ -182,7 +189,7 @@ function replay(delivery: Delivery) {
     :title="heading.title"
     :description="heading.description"
     :busy="busy"
-    :error="error"
+    :load-error="error"
     :reload="refresh"
   >
     <template #actions>
@@ -224,13 +231,13 @@ function replay(delivery: Delivery) {
         <template v-if="target?.enabled && allow('webhooks:targets')">
           <Button
             :disabled="working"
-            @click="rotateTarget"
+            @click="requestConfirmation('rotate', target.key)"
             >{{ t('webhookDelivery.rotate') }}</Button
           >
           <Button
             :disabled="working"
             status="danger"
-            @click="disableTarget"
+            @click="requestConfirmation('disable', target.key)"
             >{{ t('enableDialog.disable') }}</Button
           >
         </template>
@@ -350,7 +357,7 @@ function replay(delivery: Delivery) {
                     allow('webhooks:replay')
                   "
                   :loading="working"
-                  @click="replay(delivery)"
+                  @click="requestConfirmation('replay', delivery.id)"
                   >{{ t('webhookDelivery.replay') }}</Button
                 >
               </td>
@@ -363,6 +370,18 @@ function replay(delivery: Delivery) {
         :title="t('webhookDelivery.noDeliveries')"
       />
     </section>
+    <Modal
+      v-if="confirmation"
+      :title="confirmationTitle"
+      :busy="working"
+      :error="actionError"
+      :submit="confirmationTitle"
+      @close="confirmation = undefined"
+      @submit="confirmAction"
+    >
+      <p>{{ confirmationText }}</p>
+      <code>{{ confirmation.id }}</code>
+    </Modal>
     <Modal
       v-if="createOpen"
       :title="t('webhookDelivery.addTarget')"

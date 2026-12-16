@@ -79,4 +79,6 @@ go test -race ./internal/gateway ./internal/platform
 
 `sonaops_gateway_execution_outcomes_total{format,outcome}` 与 `sonaops_gateway_upstream_observations_total{format,result}` 使用固定枚举标签。前者区分完成、拒绝、取消、断开、撤权、过期、资源限制、上游/依赖/内部故障；后者仅 success、failure、ignored。JSON、SSE、Raw 共享执行分类，在公开响应写出结束后记录。实际成功写出的响应字节与 HTTP 提交状态分别统计。审计 API 提供必填的 `outcome`、`termination_reason`、`upstream_observation` 和 `write_outcome_unknown`，界面和概览直接读取执行结果。取消、下游写失败、撤权、过期、资源限制及依赖故障不清空也不累加上游失败数，半开探测忽略后可重新探测。
 
+控制台概览中的请求活动统计最近 24 小时的审计调用记录，“未成功请求”包含所有 outcome 不为 success 的记录。资源数量受当前账号授权范围约束，API 数量包括草稿。当前版本仅对管理员展示，版本是否已在网关生效需查看发布历史中的部署状态。
+
 完整规则与回归映射见 [运行一致性定稿](RUNTIME_CONSISTENCY.md)。

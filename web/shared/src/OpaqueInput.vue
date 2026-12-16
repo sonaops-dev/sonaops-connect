@@ -3,7 +3,12 @@ import { Input, Select, Textarea } from '@arco-design/web-vue'
 import { t } from './locale'
 import type { RawBodySpec } from './api'
 import type { OpaqueDraft } from './opaque'
-const props = defineProps<{ spec: RawBodySpec; sample?: boolean; exactFile?: boolean }>()
+const props = defineProps<{
+  spec: RawBodySpec
+  sample?: boolean
+  exactFile?: boolean
+  errorId?: string
+}>()
 const draft = defineModel<OpaqueDraft>({ required: true })
 function chooseFile(event: Event) {
   draft.value.file = (event.target as HTMLInputElement).files?.[0]
@@ -56,6 +61,8 @@ function chooseFile(event: Event) {
       }}<input
         type="file"
         :aria-label="t('raw.file')"
+        :aria-invalid="errorId ? true : undefined"
+        :aria-describedby="errorId"
         @change="chooseFile"
     /></label>
     <label v-else
@@ -63,7 +70,12 @@ function chooseFile(event: Event) {
       }}<Textarea
         v-model="draft.text"
         :max-length="65536"
-        :textarea-attrs="{ 'aria-label': t('raw.body'), spellcheck: false }"
+        :textarea-attrs="{
+          'aria-label': t('raw.body'),
+          spellcheck: false,
+          'aria-invalid': errorId ? true : undefined,
+          'aria-describedby': errorId,
+        }"
     /></label>
     <small>{{
       exactFile

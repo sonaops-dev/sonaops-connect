@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import {
   Button,
   Card,
@@ -133,13 +133,6 @@ const requestExample = computed(() => {
   }
   return lines.join(' \\' + '\n  ')
 })
-watch(
-  selectedApi,
-  (api) => {
-    selectedID.value = api?.id ?? ''
-  },
-  { immediate: true },
-)
 const parameters = computed(() => {
   const request = selectedApi.value?.public_request
   if (!request) return []
@@ -200,7 +193,7 @@ const errorColumns = computed(() => [
     :title="props.heading.title"
     :description="props.heading.description"
     :busy="busy"
-    :error="error"
+    :load-error="error"
     :reload="refresh"
   >
     <template #actions>
@@ -212,6 +205,7 @@ const errorColumns = computed(() => [
       >
     </template>
     <Card
+      v-if="!error"
       :bordered="false"
       class="catalog-workspace"
     >
@@ -228,7 +222,7 @@ const errorColumns = computed(() => [
           />
           <Menu
             v-if="matching.length"
-            :selected-keys="[selectedID]"
+            :selected-keys="selectedApi?.id ? [selectedApi.id] : []"
             @menu-item-click="(key: string) => (selectedID = String(key))"
           >
             <MenuItemGroup
@@ -252,60 +246,11 @@ const errorColumns = computed(() => [
               </MenuItem>
             </MenuItemGroup>
           </Menu>
-          <Empty
-            v-else
-            :description="search ? t('apIs.noMatchingApis') : t('catalog.noAvailableApis')"
-          />
         </aside>
         <article
           v-if="selectedApi"
           class="catalog-document"
         >
-          <section v-if="selectedApi.task">
-            <h3>{{ t('task.lifecycle') }}</h3>
-            <p>{{ t('task.boundary') }}</p>
-            <p v-if="selectedApi.task.file_input === 'reference'">{{ t('task.fileReference') }}</p>
-            <p v-if="selectedApi.task.file_input === 'raw_sha256_atomic'">
-              {{ t('task.rawFileHelp') }}
-            </p>
-            <p>{{ t('task.semantics') }}</p>
-            <p
-              v-if="
-                selectedApi.task.role === 'submit' &&
-                relatedTasks.some(
-                  (peer) =>
-                    peer.task?.role === 'lookup' &&
-                    peer.path === selectedApi?.call_policy?.idempotency?.result_path,
-                )
-              "
-            >
-              {{ t('task.recoveryAvailable') }}
-            </p>
-            <p>
-              {{ t('task.operation') }}: <code>{{ selectedApi.task.role }}</code> ·
-              {{ t('task.version') }} <code>{{ selectedApi.task.version }}</code>
-            </p>
-            <p>
-              {{ t('task.statusRetention') }} {{ selectedApi.task.status_retention_seconds }}
-              <template v-if="selectedApi.task.result_retention_seconds">
-                · {{ t('task.resultRetention') }} {{ selectedApi.task.result_retention_seconds }}
-              </template>
-            </p>
-            <h4 v-if="relatedTasks.length">{{ t('task.related') }}</h4>
-            <ul v-if="relatedTasks.length">
-              <li
-                v-for="peer in relatedTasks"
-                :key="peer.id"
-              >
-                <button
-                  type="button"
-                  @click="selectedID = peer.id || ''"
-                >
-                  {{ peer.method }} {{ peer.path }}
-                </button>
-              </li>
-            </ul>
-          </section>
           <div class="document-heading">
             <div>
               <h2>{{ selectedApi.name }}</h2>
@@ -325,6 +270,13 @@ const errorColumns = computed(() => [
               >
             </div>
           </div>
+          <p class="endpoint">
+            <Tag :color="selectedApi.method === 'GET' ? 'green' : 'arcoblue'">{{
+              selectedApi.method
+            }}</Tag
+            ><code>{{ selectedApi.path }}</code>
+          </p>
+          <p v-if="selectedApi.description">{{ selectedApi.description }}</p>
           <section v-if="selectedApi.websocket_policy">
             <h3>WebSocket</h3>
             <p>{{ t('workspace.websocket.credentials') }}</p>
@@ -381,13 +333,51 @@ const errorColumns = computed(() => [
               </li>
             </ul>
           </section>
-          <p class="endpoint">
-            <Tag :color="selectedApi.method === 'GET' ? 'green' : 'arcoblue'">{{
-              selectedApi.method
-            }}</Tag
-            ><code>{{ selectedApi.path }}</code>
-          </p>
-          <p v-if="selectedApi.description">{{ selectedApi.description }}</p>
+          <section v-if="selectedApi.task">
+            <h3>{{ t('task.lifecycle') }}</h3>
+            <p>{{ t('task.boundary') }}</p>
+            <p v-if="selectedApi.task.file_input === 'reference'">{{ t('task.fileReference') }}</p>
+            <p v-if="selectedApi.task.file_input === 'raw_sha256_atomic'">
+              {{ t('task.rawFileHelp') }}
+            </p>
+            <p>{{ t('task.semantics') }}</p>
+            <p
+              v-if="
+                selectedApi.task.role === 'submit' &&
+                relatedTasks.some(
+                  (peer) =>
+                    peer.task?.role === 'lookup' &&
+                    peer.path === selectedApi?.call_policy?.idempotency?.result_path,
+                )
+              "
+            >
+              {{ t('task.recoveryAvailable') }}
+            </p>
+            <p>
+              {{ t('task.operation') }}: <code>{{ selectedApi.task.role }}</code> ·
+              {{ t('task.version') }} <code>{{ selectedApi.task.version }}</code>
+            </p>
+            <p>
+              {{ t('task.statusRetention') }} {{ selectedApi.task.status_retention_seconds }}
+              <template v-if="selectedApi.task.result_retention_seconds">
+                · {{ t('task.resultRetention') }} {{ selectedApi.task.result_retention_seconds }}
+              </template>
+            </p>
+            <h4 v-if="relatedTasks.length">{{ t('task.related') }}</h4>
+            <ul v-if="relatedTasks.length">
+              <li
+                v-for="peer in relatedTasks"
+                :key="peer.id"
+              >
+                <button
+                  type="button"
+                  @click="selectedID = peer.id || ''"
+                >
+                  {{ peer.method }} {{ peer.path }}
+                </button>
+              </li>
+            </ul>
+          </section>
           <details v-if="requestExample">
             <summary>{{ t('catalog.callExample') }}</summary>
             <p>{{ t('catalog.callExampleHelp') }}</p>
@@ -577,14 +567,24 @@ const errorColumns = computed(() => [
               size="small"
           /></template>
         </article>
-        <Empty
+        <div
           v-else
-          :description="
-            search
-              ? t('catalog.tryADifferentNamePathOrGroup')
-              : t('catalog.contactYourPlatformAdministratorToGrantAccessTo')
-          "
-        />
+          class="catalog-empty"
+        >
+          <Empty :description="search ? t('apIs.noMatchingApis') : t('catalog.noAvailableApis')" />
+          <p>
+            {{
+              search
+                ? t('catalog.tryADifferentNamePathOrGroup')
+                : t('catalog.contactYourPlatformAdministratorToGrantAccessTo')
+            }}
+          </p>
+          <Button
+            v-if="search"
+            @click="search = ''"
+            >{{ t('catalog.clearSearch') }}</Button
+          >
+        </div>
       </div>
     </Card>
   </PageView>
@@ -613,6 +613,15 @@ const errorColumns = computed(() => [
 }
 .catalog-document {
   min-width: 0;
+}
+.catalog-empty {
+  align-self: start;
+  text-align: center;
+  padding: 48px 20px;
+  color: var(--color-text-2);
+}
+.catalog-empty p {
+  margin: 8px 0 16px;
 }
 .document-heading,
 .document-actions,

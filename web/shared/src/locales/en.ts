@@ -1,4 +1,20 @@
 export default {
+  'formatChange.title': 'Change format?',
+  'formatChange.confirm': 'Change format',
+  'formatChange.description':
+    'Changing the format replaces or removes the following configuration. Switching back will not restore it.',
+  'formatChange.response': 'Current response format, schema, mappings and status settings',
+  'formatChange.stream': 'Current stream or WebSocket settings',
+  'formatChange.websocketRequest':
+    'Request methods, request bodies, parameter bindings and outcome mappings will be reset for WebSocket',
+  'formatChange.policies':
+    'Existing call, task, webhook and transfer policies that are incompatible with WebSocket',
+  'formatChange.retry': 'Configured retry policy',
+  'formatChange.outcomes': 'Configured business success or error conditions',
+  'formatChange.requestBody': 'Current request body schema or raw body settings',
+  'formatChange.otherRequest': 'The other request body format and its body settings',
+  'formatChange.bindings': 'Bindings involving a request body',
+  'formatChange.retryIdempotency': 'Configured retry and idempotency policies',
   'workspace.websocket.messageBytes': 'Maximum message bytes',
   'workspace.websocket.messages': 'Maximum messages',
   'workspace.websocket.totalBytes': 'Maximum session bytes',
@@ -295,6 +311,7 @@ export default {
   'appFrame.mainNavigation': 'Main navigation',
   'appFrame.openNavigation': 'Open navigation',
   'appFrame.signOut': 'Sign out',
+  'appFrame.skipToContent': 'Skip to main content',
   'appFrame.switchToDarkTheme': 'Switch to dark theme',
   'appFrame.switchToLightTheme': 'Switch to light theme',
 
@@ -348,6 +365,11 @@ export default {
   'audit.time': 'Time',
   'audit.viewDetails': 'View details',
 
+  'callLogs.clearFilters': 'Clear filters',
+  'callLogs.resultLimit':
+    'Showing up to 100 most recent requests. Times are shown in your local timezone.',
+  'callLogs.noRequestLogs': 'No request logs yet',
+  'callLogs.noRequestLogsHelp': 'Requests will appear here after they are recorded.',
   'callLogs.apiId': 'API ID',
   'callLogs.applicationApi': 'Application / API',
   'callLogs.duration': 'Duration',
@@ -382,6 +404,10 @@ export default {
   'catalog.requestParameters': 'Request parameters',
   'catalog.responseHttp': 'Response · HTTP',
   'catalog.schema': 'Schema',
+  'debug.selectionUnavailable':
+    'This API is unavailable in the debugger. Select an available API to continue.',
+  'debug.chooseAnotherApi': 'Choose an API',
+  'catalog.clearSearch': 'Clear search',
   'catalog.searchApis': 'Search APIs',
   'catalog.theSuccessEnvelopeHasANullDataValue': 'The success envelope has a null data value.',
   'catalog.tryADifferentNamePathOrGroup': 'Try a different name, path, or group.',
@@ -713,6 +739,16 @@ export default {
   'overview.configureAndTestTheServiceConnection': 'Configure and test the service connection.',
   'overview.createAnApi': 'Create an API',
   'overview.currentRelease': 'Current release',
+  'overviewConsole.apiCount': 'APIs (including drafts)',
+  'overviewConsole.traffic': 'Request activity',
+  'overviewConsole.last24Hours': 'Last 24 hours',
+  'overviewConsole.nonSuccess': 'Non-successful requests',
+  'overviewConsole.failuresNotice': '{count} requests did not succeed in the last 24 hours.',
+  'overviewConsole.viewLogs': 'View request logs',
+  'overviewConsole.resources': 'Resources',
+  'overviewConsole.accessScope': 'Counts reflect resources visible to your account.',
+  'overviewConsole.releaseHelp':
+    'The active release identifies the submitted configuration. Check gateway rollout for its effective status.',
   'overview.defineThePublicContractAndMappings': 'Define the public contract and mappings.',
   'overview.developerApplications': 'Developer applications',
   'overview.getStarted': 'Get started',
@@ -752,6 +788,9 @@ export default {
     'Create applications and manage API scope, credentials, and IP allowlists.',
   'portal.developerTools': 'Developer tools',
   'portal.gettingStarted': 'Getting started',
+  'portal.onboardingTitle': 'Make your first API request',
+  'portal.onboardingDescription':
+    'Explore the available APIs, create an application, and use its credentials to send a request.',
   'portal.manageYourPasswordAndPortalSessions': 'Manage your password and portal sessions.',
   'portal.myApplications': 'My Applications',
   'portal.searchRedactedRequestLogsForYourApplications':
@@ -1125,6 +1164,12 @@ export default {
   'workspace.response': 'Response configuration',
   'workspace.test': 'Test and publish',
   'workspace.responseMode': 'Response mode',
+  'workspace.saveBeforeTestPermission':
+    'Save this API first. Testing becomes available if you have permission for the saved API.',
+  'workspace.noTestPermission': 'You do not have permission to simulate or test this API.',
+  'workspace.testingSavedRevision': 'Tests use the saved API configuration.',
+  'testWorkbench.resultPreviousRevision':
+    'This result was produced using an earlier saved API configuration. Run the test again to verify the current configuration.',
   'workspace.saveBeforeTest': 'Save the current configuration before testing.',
   'workspace.saveAndTest': 'Save and test',
   'workspace.publishSelected': 'Publish selected APIs',
@@ -1174,6 +1219,7 @@ export default {
   'grants.removed': 'Revoked grants',
   'grants.expiry': 'Preview valid until',
   'grants.reviewAgain': 'Review selection again',
+  'grants.affectedApplications': 'Affected applications',
   'settings.streams': 'Stream concurrency limits',
   'settings.streamsHelp':
     'Connections must satisfy every limit. These budgets protect upstream capacity.',
@@ -1195,6 +1241,13 @@ export default {
   'deployment.partiallyFailed': 'Partially failed',
   'deployment.deploying': 'Deploying',
   'deployment.submitted': 'Submitted',
+  'deployment.status': 'Gateway rollout',
+  'deployment.viewInstances': 'View instances',
+  'deployment.noTargets': 'No gateway instances were targeted when this release was submitted.',
+  'deployment.lastSeen': 'Last seen',
+  'deployment.deadline': 'Deadline',
+  'deployment.loadedDigest': 'Loaded digest',
+  'deployment.expectedDigest': 'Expected digest',
   'deployment.instances': 'Gateway deployment instances',
   'deployment.details':
     'Publication is effective only when the serving instances have loaded the required generation.',
@@ -1325,4 +1378,16 @@ export default {
   'schemas.resolved': 'Resolved schema preview',
   'backendAuth.disableProfile': 'Disable profile',
   'backendAuth.enableProfile': 'Enable profile',
+  'apiUx.search': 'Search API name, path, group or method',
+  'apiUx.clearFiltersHelp': 'Try a different search or clear the filters.',
+  'apiUx.clearFilters': 'Clear filters',
+  'apiUx.basicInfo': 'Basic information',
+  'apiUx.publicAccess': 'Public endpoint',
+  'apiUx.upstreamRequest': 'Upstream request',
+  'apiUx.responseAndDescription': 'Response and description',
+  'apiUx.loadedRelease': 'Loaded release',
+  'apiUx.format': 'Format',
+  'apiUx.noReleaseLoaded': 'No published release loaded',
+  'apiUx.prerequisites': 'To create an API, configure an API group and an upstream first.',
+  'apiUx.manageGroups': 'Manage API groups',
 }

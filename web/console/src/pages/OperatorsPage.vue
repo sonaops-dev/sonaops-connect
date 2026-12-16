@@ -137,7 +137,7 @@ function resources(kind: string) {
     :title="heading.title"
     :description="heading.description"
     :busy="busy"
-    :error="error"
+    :load-error="error"
     :reload="refresh"
   >
     <template #actions

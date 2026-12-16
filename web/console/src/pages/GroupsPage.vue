@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {useConsoleAccess} from '../access'
+import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { ref } from 'vue'
 import { Button, Input, Textarea } from '@arco-design/web-vue'
@@ -10,7 +10,7 @@ import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
-const access=useConsoleAccess()
+const access = useConsoleAccess()
 const props = defineProps<{ heading: PageHeading }>()
 import { admin } from '../consoleAPI'
 import type { Group } from '../consoleAPI'
@@ -43,15 +43,25 @@ const { search, matches } = useSearch()
     :title="props.heading.title"
     :description="props.heading.description"
     :busy="busy"
-    :error="error"
+    :load-error="error"
     :reload="refresh"
   >
     <template #actions>
-      <Button v-if="access.isAdmin()" type="primary" @click="openGroup()">{{ t('groups.newGroup') }}</Button>
+      <Button
+        v-if="access.isAdmin()"
+        type="primary"
+        @click="openGroup()"
+        >{{ t('groups.newGroup') }}</Button
+      >
     </template>
     <section class="panel">
       <div class="toolbar">
-        <Input v-model="search" :placeholder="t('common.filterList')" :input-attrs="{ 'aria-label': t('common.filterList') }" allow-clear />
+        <Input
+          v-model="search"
+          :placeholder="t('common.filterList')"
+          :input-attrs="{ 'aria-label': t('common.filterList') }"
+          allow-clear
+        />
       </div>
       <div class="table-wrap">
         <DataTable
@@ -61,10 +71,20 @@ const { search, matches } = useSearch()
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
-              ><strong>{{ r.name }}</strong><small v-if="r.key"><code>{{ r.key }}</code></small></template
+              ><strong>{{ r.name }}</strong
+              ><small v-if="r.key"
+                ><code>{{ r.key }}</code></small
+              ></template
             >
             <template v-if="column === 1">{{ r.description || '—' }}</template>
-            <template v-if="column === 2"><Button v-if="access.can('groups:write','api_group',r.id)" type="text" @click="openGroup(r)">{{ t('apIs.edit') }}</Button></template>
+            <template v-if="column === 2"
+              ><Button
+                v-if="access.can('groups:write', 'api_group', r.id)"
+                type="text"
+                @click="openGroup(r)"
+                >{{ t('apIs.edit') }}</Button
+              ></template
+            >
           </template>
         </DataTable>
         <EmptyState
@@ -84,9 +104,29 @@ const { search, matches } = useSearch()
         @close="record = undefined"
         @submit="save"
       >
-        <label>{{ t('common.name') }}<Input v-model="record.name" :placeholder="t('groups.nameExample')" :input-attrs="{ required: true }" :max-length="120" /></label>
-        <label>{{ t('groups.stableGroupKey') }}<Input v-model="record.key" :readonly="Boolean(record.id)" :max-length="80" placeholder="orders" /></label>
-        <label>{{ t('common.description') }}<Textarea v-model="record.description" :placeholder="t('groups.descriptionExample')" :auto-size="{ minRows: 3 }" /></label>
+        <label
+          >{{ t('common.name')
+          }}<Input
+            v-model="record.name"
+            :placeholder="t('groups.nameExample')"
+            :input-attrs="{ required: true }"
+            :max-length="120"
+        /></label>
+        <label
+          >{{ t('groups.stableGroupKey')
+          }}<Input
+            v-model="record.key"
+            :readonly="Boolean(record.id)"
+            :max-length="80"
+            placeholder="orders"
+        /></label>
+        <label
+          >{{ t('common.description')
+          }}<Textarea
+            v-model="record.description"
+            :placeholder="t('groups.descriptionExample')"
+            :auto-size="{ minRows: 3 }"
+        /></label>
       </Modal>
     </template>
   </PageView>

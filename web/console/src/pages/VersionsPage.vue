@@ -12,12 +12,12 @@ import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import { useAction, usePageData } from '../../../shared/src/pageData'
-import { timestamp } from '../../../shared/src/api'
+import { message, timestamp } from '../../../shared/src/api'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading }>()
 import { admin } from '../consoleAPI'
-import type { Version } from '../consoleAPI'
+import type { Deployment, Version } from '../consoleAPI'
 const {
   data: versions,
   busy,
@@ -26,13 +26,49 @@ const {
 } = usePageData(() => admin.list<Version>('versions'), [])
 const { busy: saving, error: actionError, run } = useAction()
 const viewing = ref<Version>()
+const deploymentLabels: Record<
+  Deployment['status'],
+  | 'deployment.submitted'
+  | 'deployment.deploying'
+  | 'deployment.effective'
+  | 'deployment.partiallyFailed'
+> = {
+  submitted: 'deployment.submitted',
+  deploying: 'deployment.deploying',
+  effective: 'deployment.effective',
+  partially_failed: 'deployment.partiallyFailed',
+}
 let polling: ReturnType<typeof setInterval> | undefined
+let pollingRequest = false
+let disposed = false
+const pollingError = ref('')
 onMounted(() => {
-  polling = setInterval(() => {
-    if (versions.value.some((v) => v.active && v.deployment.status !== 'effective')) void refresh()
+  polling = setInterval(async () => {
+    if (
+      pollingRequest ||
+      busy.value ||
+      saving.value ||
+      !versions.value.some((v) => v.active && v.deployment.status !== 'effective')
+    )
+      return
+    pollingRequest = true
+    try {
+      const latest = await admin.list<Version>('versions')
+      if (!disposed && !busy.value) {
+        versions.value = latest
+        pollingError.value = ''
+      }
+    } catch (err) {
+      if (!disposed) pollingError.value = message(err)
+    } finally {
+      pollingRequest = false
+    }
   }, 3000)
 })
-onBeforeUnmount(() => clearInterval(polling))
+onBeforeUnmount(() => {
+  disposed = true
+  clearInterval(polling)
+})
 const record = ref<{ id?: number; note: string }>()
 type RouteChange = {
   id: string
@@ -87,7 +123,7 @@ function save() {
     })
     record.value = undefined
     void refresh()
-  }, t('enableDialog.changesSaved'))
+  }, t('deployment.submitted'))
 }
 </script>
 
@@ -96,7 +132,8 @@ function save() {
     :title="props.heading.title"
     :description="props.heading.description"
     :busy="busy"
-    :error="error"
+    :load-error="error"
+    :error="pollingError"
     :reload="refresh"
   >
     <template #actions>
@@ -121,6 +158,7 @@ function save() {
             t('versions.routes'),
             t('console.upstreams'),
             t('common.status'),
+            t('deployment.status'),
             t('common.actions'),
           ]"
         >
@@ -139,8 +177,25 @@ function save() {
                 r.active ? t('versions.activeRelease') : t('upstreamRelease.previousRelease')
               }}</Tag></template
             >
-            <template v-if="column === 6"
+            <template v-if="column === 6">
+              <Tag
+                :color="
+                  r.deployment.status === 'effective'
+                    ? 'green'
+                    : r.deployment.status === 'partially_failed'
+                      ? 'red'
+                      : 'orange'
+                "
+                >{{ t(deploymentLabels[r.deployment.status]) }}</Tag
+              >
+            </template>
+            <template v-if="column === 7"
               ><Button
+                type="text"
+                @click="viewing = r"
+                >{{ t('deployment.viewInstances') }}</Button
+              >
+              <Button
                 v-if="!r.active"
                 type="text"
                 @click="openRelease(r.id)"
@@ -150,7 +205,7 @@ function save() {
           </template>
         </DataTable>
         <EmptyState
-          v-else
+          v-else-if="!error"
           :title="t('versions.noReleasesYet')"
           :detail="t('versions.publishAnUpstreamOrPublishTheEnabledApi')"
         />
@@ -164,6 +219,9 @@ function save() {
         @close="viewing = undefined"
       >
         <p>{{ t('deployment.details') }}</p>
+        <p v-if="!versions.find((v) => v.id === viewing?.id)?.deployment.instances.length">
+          {{ t('deployment.noTargets') }}
+        </p>
         <ul>
           <li
             v-for="instance in versions.find((v) => v.id === viewing?.id)?.deployment.instances"
@@ -176,7 +234,15 @@ function save() {
             </p>
             <p>
               {{ instance.ready ? t('deployment.ready') : t('deployment.notReady') }} ·
-              {{ timestamp(instance.last_seen) }}
+              {{ t('deployment.lastSeen') }} {{ timestamp(instance.last_seen) }}
+            </p>
+            <p>{{ t('deployment.deadline') }} {{ timestamp(instance.deadline) }}</p>
+            <p>
+              {{ t('deployment.loadedDigest') }} <code>{{ instance.snapshot_digest || '—' }}</code>
+            </p>
+            <p>
+              {{ t('deployment.expectedDigest') }}
+              <code>{{ instance.expected_digest || '—' }}</code>
             </p>
             <p
               v-if="instance.error"

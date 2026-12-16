@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import { vDialogFocus } from '../../../shared/src/dialogFocus'
 import { useConsoleAccess } from '../access'
-import LanguageSelect from '../../../shared/src/LanguageSelect.vue'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Alert, Badge, Button, Drawer, Form, Input, Tag } from '@arco-design/web-vue'
@@ -188,7 +188,7 @@ function releaseSaved() {
     :title="props.heading.title"
     :description="props.heading.description"
     :busy="busy"
-    :error="error"
+    :load-error="error"
     :reload="reload"
   >
     <template #actions>
@@ -236,10 +236,11 @@ function releaseSaved() {
         <p>
           {{ t('upstreams.instance') }} <code>{{ runtime.data.value.instance_id }}</code>
           <template v-if="runtime.data.value.release_id">
-            · Loaded release #{{ runtime.data.value.release_id }} · Generation
-            {{ runtime.data.value.generation }} · Format {{ runtime.data.value.schema_version }}
+            · {{ t('apiUx.loadedRelease') }} #{{ runtime.data.value.release_id }} ·
+            {{ t('upstreams.generation') }} {{ runtime.data.value.generation }} ·
+            {{ t('apiUx.format') }} {{ runtime.data.value.schema_version }}
           </template>
-          <template v-else> · No published release loaded</template>
+          <template v-else> · {{ t('apiUx.noReleaseLoaded') }}</template>
         </p>
         <p
           v-if="runtime.data.value.error"
@@ -447,7 +448,7 @@ function releaseSaved() {
           </template>
         </DataTable>
         <EmptyState
-          v-else
+          v-else-if="!busy && !error"
           :title="
             search ? t('upstreams.noMatchingUpstreams') : t('upstreams.noUpstreamsRegistered')
           "
@@ -456,7 +457,19 @@ function releaseSaved() {
               ? t('upstreams.tryADifferentNameAudienceOrHost')
               : t('upstreams.registerYourFirstUpstreamTestItsConnectionThen')
           "
-        />
+        >
+          <Button
+            v-if="!search && !busy && !error && access.isAdmin()"
+            type="primary"
+            @click="openForm()"
+            >{{ t('overview.registerUpstream') }}</Button
+          >
+          <Button
+            v-else-if="search"
+            @click="search = ''"
+            >{{ t('apiUx.clearFilters') }}</Button
+          >
+        </EmptyState>
       </div>
     </section>
 
@@ -473,6 +486,8 @@ function releaseSaved() {
         @cancel="form = undefined"
       >
         <section
+          v-dialog-focus
+          tabindex="-1"
           role="dialog"
           aria-modal="true"
           :aria-label="form.id ? t('upstreams.editUpstreamDraft') : t('overview.registerUpstream')"
@@ -496,10 +511,6 @@ function releaseSaved() {
               >{{ actionError }}</Alert
             >
             <div class="upstream-form-actions">
-              <LanguageSelect
-                v-if="!saving"
-                class="form-language-select"
-              />
               <Button
                 :disabled="saving"
                 @click="form = undefined"

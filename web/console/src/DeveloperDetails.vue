@@ -22,7 +22,12 @@ import { useEnable } from './useEnable'
 const props = defineProps<{ id: string; apis: APIRoute[] }>()
 const emit = defineEmits<{ back: [] }>()
 const path = 'developers/' + props.id
-const { data: developer, busy, error, refresh } = usePageData(() => admin.get<DeveloperDetail>(path), undefined)
+const {
+  data: developer,
+  busy,
+  error,
+  refresh,
+} = usePageData(() => admin.get<DeveloperDetail>(path), undefined)
 const { busy: saving, error: actionError, run } = useAction()
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
 const profile = ref<DeveloperProfile>()
@@ -30,33 +35,83 @@ const profileFields = useTemplateRef('profileFields')
 const emailField = useTemplateRef('emailField')
 const id = useId()
 const apiIDs = ref<string[]>()
-const grantPreview = ref<{api_ids:string[];added:string[];removed:string[];affected_applications:string[];generation:number;revision:string;expires_at:string}>()
-watch(apiIDs,()=>{grantPreview.value=undefined},{deep:true})
+const grantPreview = ref<{
+  api_ids: string[]
+  added: string[]
+  removed: string[]
+  affected_applications: string[]
+  generation: number
+  revision: string
+  expires_at: string
+}>()
+watch(
+  apiIDs,
+  () => {
+    grantPreview.value = undefined
+  },
+  { deep: true },
+)
 const login = ref<TemporaryLogin>()
 type AccountAction = 'set_email' | 'set_enabled' | 'reset_password' | 'revoke_sessions'
 const account = ref<{ action: AccountAction; enabled: boolean; email: string }>()
 const accountCopy = computed(() => {
   switch (account.value?.action) {
-    case 'set_email': return { title: t('developerDetails.changeSignInEmail'), confirm: t('developerDetails.saveEmail'), detail: t('developerDetails.changingTheSignInEmailEndsExistingPortal') }
-    case 'set_enabled': return account.value.enabled
-      ? { title: t('developerDetails.enablePortalLogin'), confirm: t('developerDetails.enableLogin'), detail: t('developerDetails.allowThisDeveloperToSignInToThe') }
-      : { title: t('developerDetails.disablePortalLogin'), confirm: t('developerDetails.disableLogin'), detail: t('developerDetails.endPortalSessionsAndBlockSignInExisting') }
-    case 'reset_password': return { title: t('developerDetails.resetDeveloperPassword'), confirm: t('developerDetails.generateTemporaryPassword'), detail: t('developerDetails.endExistingPortalSessionsAndIssueATemporary') }
-    case 'revoke_sessions': return { title: t('developerDetails.revokePortalSessions'), confirm: t('developerDetails.revokeSessions'), detail: t('developerDetails.signOutThisDeveloperOnEveryDevice') }
-    default: return undefined
+    case 'set_email':
+      return {
+        title: t('developerDetails.changeSignInEmail'),
+        confirm: t('developerDetails.saveEmail'),
+        detail: t('developerDetails.changingTheSignInEmailEndsExistingPortal'),
+      }
+    case 'set_enabled':
+      return account.value.enabled
+        ? {
+            title: t('developerDetails.enablePortalLogin'),
+            confirm: t('developerDetails.enableLogin'),
+            detail: t('developerDetails.allowThisDeveloperToSignInToThe'),
+          }
+        : {
+            title: t('developerDetails.disablePortalLogin'),
+            confirm: t('developerDetails.disableLogin'),
+            detail: t('developerDetails.endPortalSessionsAndBlockSignInExisting'),
+          }
+    case 'reset_password':
+      return {
+        title: t('developerDetails.resetDeveloperPassword'),
+        confirm: t('developerDetails.generateTemporaryPassword'),
+        detail: t('developerDetails.endExistingPortalSessionsAndIssueATemporary'),
+      }
+    case 'revoke_sessions':
+      return {
+        title: t('developerDetails.revokePortalSessions'),
+        confirm: t('developerDetails.revokeSessions'),
+        detail: t('developerDetails.signOutThisDeveloperOnEveryDevice'),
+      }
+    default:
+      return undefined
   }
 })
 const apiNames = computed(() => new Map(props.apis.map((api) => [api.id, api.name])))
-const removed = computed(() => new Set(developer.value?.api_ids.filter((id) => !apiIDs.value?.includes(id))))
-const affected = computed(() =>
-  developer.value?.applications.filter((app) => app.api_ids.some((id) => removed.value.has(id))) ?? [],
+const removed = computed(
+  () => new Set(developer.value?.api_ids.filter((id) => !apiIDs.value?.includes(id))),
+)
+const affected = computed(
+  () =>
+    developer.value?.applications.filter((app) =>
+      app.api_ids.some((id) => removed.value.has(id)),
+    ) ?? [],
 )
 
 function editProfile() {
   const row = developer.value
   if (!row) return
   actionError.value = ''
-  profile.value = { name: row.name, kind: row.kind, contact: row.contact, phone: row.phone, note: row.note }
+  profile.value = {
+    name: row.name,
+    kind: row.kind,
+    contact: row.contact,
+    phone: row.phone,
+    note: row.note,
+  }
 }
 
 function editGrants() {
@@ -82,140 +137,378 @@ function saveProfile() {
 }
 
 function saveGrants() {
-  return run(async () => {
-    if (!grantPreview.value) {
-      const requested = [...(apiIDs.value ?? [])].sort()
-      const preview = await admin.send<NonNullable<typeof grantPreview.value>>(path + '/apis/preview','POST',{api_ids:requested})
-      if (JSON.stringify([...(apiIDs.value ?? [])].sort()) !== JSON.stringify(requested)) throw new Error(t('workspace.selectionChange'))
-      grantPreview.value = preview
-      return
-    }
-    const {api_ids,generation,revision,expires_at}=grantPreview.value
-    await admin.send(path + '/apis', 'PUT', {api_ids,generation,revision,expires_at})
-    apiIDs.value = undefined
-    await refresh()
-  }, t('developerDetails.directGrantsUpdated'))
+  const committing = !!grantPreview.value
+  return run(
+    async () => {
+      if (!grantPreview.value) {
+        const requested = [...(apiIDs.value ?? [])].sort()
+        const preview = await admin.send<NonNullable<typeof grantPreview.value>>(
+          path + '/apis/preview',
+          'POST',
+          { api_ids: requested },
+        )
+        if (JSON.stringify([...(apiIDs.value ?? [])].sort()) !== JSON.stringify(requested))
+          throw new Error(t('workspace.selectionChange'))
+        grantPreview.value = preview
+        return
+      }
+      const { api_ids, generation, revision, expires_at } = grantPreview.value
+      await admin.send(path + '/apis', 'PUT', { api_ids, generation, revision, expires_at })
+      apiIDs.value = undefined
+      await refresh()
+    },
+    committing ? t('developerDetails.directGrantsUpdated') : undefined,
+  )
 }
 
 function saveAccount() {
   const operation = account.value
   if (!operation) return
   if (operation.action === 'set_email' && !emailField.value?.validate()) return
-  const data = operation.action === 'set_email' ? { action: operation.action, email: operation.email }
-    : operation.action === 'set_enabled' ? { action: operation.action, enabled: operation.enabled }
-    : { action: operation.action }
-  return run(async () => {
-    const credentials = await admin.send<TemporaryLogin | undefined>(path + '/account', 'POST', data)
-    account.value = undefined
-    login.value = credentials
-    await refresh()
-  }, operation.action === 'reset_password' ? undefined : t('developerDetails.developerAccountUpdated'))
+  const data =
+    operation.action === 'set_email'
+      ? { action: operation.action, email: operation.email }
+      : operation.action === 'set_enabled'
+        ? { action: operation.action, enabled: operation.enabled }
+        : { action: operation.action }
+  return run(
+    async () => {
+      const credentials = await admin.send<TemporaryLogin | undefined>(
+        path + '/account',
+        'POST',
+        data,
+      )
+      account.value = undefined
+      login.value = credentials
+      await refresh()
+    },
+    operation.action === 'reset_password'
+      ? undefined
+      : t('developerDetails.developerAccountUpdated'),
+  )
 }
 </script>
 
 <template>
-  <PageView :title="developer?.name ?? t('developerDetails.developer')" :description="t('developerDetails.manageThisDeveloperSProfileAccountAndApi')" :busy="busy" :error="error" :reload="refresh">
-    <template #actions><Button @click="emit('back')">{{ t('developerDetails.allDevelopers') }}</Button></template>
+  <PageView
+    :title="developer?.name ?? t('developerDetails.developer')"
+    :description="t('developerDetails.manageThisDeveloperSProfileAccountAndApi')"
+    :busy="busy"
+    :error="error"
+    :reload="refresh"
+  >
+    <template #actions
+      ><Button @click="emit('back')">{{ t('developerDetails.allDevelopers') }}</Button></template
+    >
 
-    <template v-if="developer">
-      <Card :title="t('developerDetails.developerProfile')" class="developer-card">
+    <template v-if="developer && !error">
+      <Card
+        :title="t('developerDetails.developerProfile')"
+        class="developer-card"
+      >
         <div class="action-row">
-          <Tag :color="developer.enabled ? 'green' : 'red'">{{ developer.enabled ? t('developerDetails.developerEnabled') : t('developerDetails.developerDisabled') }}</Tag>
+          <Tag :color="developer.enabled ? 'green' : 'red'">{{
+            developer.enabled
+              ? t('developerDetails.developerEnabled')
+              : t('developerDetails.developerDisabled')
+          }}</Tag>
         </div>
         <dl class="developer-fields">
-          <div><dt>{{ t('common.type') }}</dt><dd>{{ developer.kind === 'organization' ? t('developerDetails.organization') : t('developerDetails.individual') }}</dd></div>
-          <div><dt>{{ t('developerDetails.contact') }}</dt><dd>{{ developer.contact || '—' }}</dd></div>
-          <div><dt>{{ t('developerDetails.phone') }}</dt><dd>{{ developer.phone || '—' }}</dd></div>
-          <div><dt>{{ t('common.created') }}</dt><dd>{{ timestamp(developer.created_at) }}</dd></div>
-          <div v-if="developer.note"><dt>{{ t('common.notes') }}</dt><dd>{{ developer.note }}</dd></div>
+          <div>
+            <dt>{{ t('common.type') }}</dt>
+            <dd>
+              {{
+                developer.kind === 'organization'
+                  ? t('developerDetails.organization')
+                  : t('developerDetails.individual')
+              }}
+            </dd>
+          </div>
+          <div>
+            <dt>{{ t('developerDetails.contact') }}</dt>
+            <dd>{{ developer.contact || '—' }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('developerDetails.phone') }}</dt>
+            <dd>{{ developer.phone || '—' }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('common.created') }}</dt>
+            <dd>{{ timestamp(developer.created_at) }}</dd>
+          </div>
+          <div v-if="developer.note">
+            <dt>{{ t('common.notes') }}</dt>
+            <dd>{{ developer.note }}</dd>
+          </div>
         </dl>
         <div class="action-row">
           <Button @click="editProfile">{{ t('developerDetails.editDeveloper') }}</Button>
-          <Button :status="developer.enabled ? 'danger' : 'normal'" @click="toggle(developer.id, developer.name, developer.enabled)">
-            {{ developer.enabled ? t('developerDetails.disableDeveloper') : t('developerDetails.enableDeveloper') }}
+          <Button
+            :status="developer.enabled ? 'danger' : 'normal'"
+            @click="toggle(developer.id, developer.name, developer.enabled)"
+          >
+            {{
+              developer.enabled
+                ? t('developerDetails.disableDeveloper')
+                : t('developerDetails.enableDeveloper')
+            }}
           </Button>
         </div>
       </Card>
-      <Card :title="t('developerDetails.portalLogin')" class="developer-card">
+      <Card
+        :title="t('developerDetails.portalLogin')"
+        class="developer-card"
+      >
         <div class="action-row">
-          <Tag :color="developer.account_enabled ? 'green' : 'red'">{{ developer.account_enabled ? t('developerDetails.loginEnabled') : t('developerDetails.loginDisabled') }}</Tag>
-          <Tag v-if="developer.must_change_password" color="orange">{{ t('developerDetails.temporaryPassword') }}</Tag>
+          <Tag :color="developer.account_enabled ? 'green' : 'red'">{{
+            developer.account_enabled
+              ? t('developerDetails.loginEnabled')
+              : t('developerDetails.loginDisabled')
+          }}</Tag>
+          <Tag
+            v-if="developer.must_change_password"
+            color="orange"
+            >{{ t('developerDetails.temporaryPassword') }}</Tag
+          >
         </div>
         <dl class="developer-fields">
-          <div><dt>{{ t('common.signInEmail') }}</dt><dd>{{ developer.email }}</dd></div>
+          <div>
+            <dt>{{ t('common.signInEmail') }}</dt>
+            <dd>{{ developer.email }}</dd>
+          </div>
           <div v-if="developer.temporary_password_expires_at">
-            <dt>{{ t('developerDetails.temporaryPasswordExpiry') }}</dt><dd>{{ timestamp(developer.temporary_password_expires_at) }}</dd>
+            <dt>{{ t('developerDetails.temporaryPasswordExpiry') }}</dt>
+            <dd>{{ timestamp(developer.temporary_password_expires_at) }}</dd>
           </div>
         </dl>
         <div class="action-row">
           <Button @click="openAccount('set_email')">{{ t('developerDetails.changeEmail') }}</Button>
-          <Button @click="openAccount('reset_password')">{{ t('developerDetails.resetPassword') }}</Button>
-          <Button @click="openAccount('revoke_sessions')">{{ t('developerDetails.revokeSessions') }}</Button>
-          <Button :status="developer.account_enabled ? 'danger' : 'normal'" @click="openAccount('set_enabled')">
-            {{ developer.account_enabled ? t('developerDetails.disableLogin') : t('developerDetails.enableLogin') }}
+          <Button @click="openAccount('reset_password')">{{
+            t('developerDetails.resetPassword')
+          }}</Button>
+          <Button @click="openAccount('revoke_sessions')">{{
+            t('developerDetails.revokeSessions')
+          }}</Button>
+          <Button
+            :status="developer.account_enabled ? 'danger' : 'normal'"
+            @click="openAccount('set_enabled')"
+          >
+            {{
+              developer.account_enabled
+                ? t('developerDetails.disableLogin')
+                : t('developerDetails.enableLogin')
+            }}
           </Button>
         </div>
       </Card>
-      <Card :title="t('developerDetails.directApiGrants')" class="developer-card">
-        <template #extra><Button @click="editGrants">{{ t('developerDetails.editApiGrants') }}</Button></template>
-        <ul v-if="developer.api_ids.length" class="developer-list">
-          <li v-for="id in developer.api_ids" :key="id">{{ apiNames.get(id) ?? id }}</li>
+      <Card
+        :title="t('developerDetails.directApiGrants')"
+        class="developer-card"
+      >
+        <template #extra
+          ><Button @click="editGrants">{{ t('developerDetails.editApiGrants') }}</Button></template
+        >
+        <ul
+          v-if="developer.api_ids.length"
+          class="developer-list"
+        >
+          <li
+            v-for="id in developer.api_ids"
+            :key="id"
+          >
+            {{ apiNames.get(id) ?? id }}
+          </li>
         </ul>
         <p v-else>{{ t('developerDetails.thisDeveloperHasNoApiGrants') }}</p>
       </Card>
-      <Card :title="t('common.applications')" class="developer-card" :body-style="{ padding: 0 }">
-        <template #extra><a href="#applications">{{ t('developerDetails.manageApplications') }}</a></template>
-        <DataTable v-if="developer.applications?.length" :rows="developer.applications" :columns="[t('common.application'), t('common.status'), t('developerDetails.selectedApis')]">
+      <Card
+        :title="t('common.applications')"
+        class="developer-card"
+        :body-style="{ padding: 0 }"
+      >
+        <template #extra
+          ><a href="#applications">{{ t('developerDetails.manageApplications') }}</a></template
+        >
+        <DataTable
+          v-if="developer.applications?.length"
+          :rows="developer.applications"
+          :columns="[
+            t('common.application'),
+            t('common.status'),
+            t('developerDetails.selectedApis'),
+          ]"
+        >
           <template #default="{ row, column }">
-            <template v-if="column === 0"><strong>{{ row.name }}</strong><small><code>{{ row.id }}</code></small></template>
-            <Tag v-if="column === 1" :color="row.enabled ? 'green' : 'red'">{{ row.enabled ? t('common.enabled') : t('common.disabled') }}</Tag>
-            <template v-if="column === 2">{{ row.api_ids.map((id) => apiNames.get(id) ?? id).join(', ') || '—' }}</template>
+            <template v-if="column === 0"
+              ><strong>{{ row.name }}</strong
+              ><small
+                ><code>{{ row.id }}</code></small
+              ></template
+            >
+            <Tag
+              v-if="column === 1"
+              :color="row.enabled ? 'green' : 'red'"
+              >{{ row.enabled ? t('common.enabled') : t('common.disabled') }}</Tag
+            >
+            <template v-if="column === 2">{{
+              row.api_ids.map((id) => apiNames.get(id) ?? id).join(', ') || '—'
+            }}</template>
           </template>
         </DataTable>
-        <EmptyState v-else :title="t('developerDetails.noApplicationsYet')" :detail="t('developerDetails.applicationsCreatedInThePortalWillAppearHere')" />
+        <EmptyState
+          v-else
+          :title="t('developerDetails.noApplicationsYet')"
+          :detail="t('developerDetails.applicationsCreatedInThePortalWillAppearHere')"
+        />
       </Card>
     </template>
 
     <template #dialogs>
-      <Modal v-if="profile" :title="t('developerDetails.editDeveloper')" :submit="t('developerDetails.saveDeveloper')" :busy="saving" :error="actionError" novalidate @close="profile = undefined" @submit="saveProfile">
-        <DeveloperForm ref="profileFields" :profile="profile">
-          <FormItem :label="t('developerDetails.contact')" :label-attrs="{ for: id + '-contact' }">
-            <Input v-model.trim="profile.contact" :placeholder="t('developerForm.individualExample')" :input-attrs="{ id: id + '-contact' }" :max-length="120" :word-length="countCodePoints" :word-slice="sliceCodePoints" />
+      <Modal
+        v-if="profile"
+        :title="t('developerDetails.editDeveloper')"
+        :submit="t('developerDetails.saveDeveloper')"
+        :busy="saving"
+        :error="actionError"
+        novalidate
+        @close="profile = undefined"
+        @submit="saveProfile"
+      >
+        <DeveloperForm
+          ref="profileFields"
+          :profile="profile"
+        >
+          <FormItem
+            :label="t('developerDetails.contact')"
+            :label-attrs="{ for: id + '-contact' }"
+          >
+            <Input
+              v-model.trim="profile.contact"
+              :placeholder="t('developerForm.individualExample')"
+              :input-attrs="{ id: id + '-contact' }"
+              :max-length="120"
+              :word-length="countCodePoints"
+              :word-slice="sliceCodePoints"
+            />
           </FormItem>
-          <FormItem :label="t('developerDetails.phone')" :label-attrs="{ for: id + '-phone' }">
-            <Input v-model.trim="profile.phone" placeholder="+1 202 555 0142" :max-length="40" :input-attrs="{ id: id + '-phone', type: 'tel' }" />
+          <FormItem
+            :label="t('developerDetails.phone')"
+            :label-attrs="{ for: id + '-phone' }"
+          >
+            <Input
+              v-model.trim="profile.phone"
+              placeholder="+1 202 555 0142"
+              :max-length="40"
+              :input-attrs="{ id: id + '-phone', type: 'tel' }"
+            />
           </FormItem>
         </DeveloperForm>
       </Modal>
-      <Modal v-if="apiIDs" :title="t('developerDetails.editApiGrants')" :submit="t(grantPreview ? 'developerDetails.saveGrants' : 'workspace.preview')" :busy="saving" :error="actionError" wide @close="apiIDs = undefined" @submit="saveGrants">
-        <APISelection v-model="apiIDs" :apis="apis" :legend="t('developerDetails.directApiGrants')" :empty="t('developerDetails.createApisBeforeAssigningGrants')" />
+      <Modal
+        v-if="apiIDs"
+        :title="t('developerDetails.editApiGrants')"
+        :submit="t(grantPreview ? 'developerDetails.saveGrants' : 'workspace.preview')"
+        :busy="saving"
+        :error="actionError"
+        wide
+        @close="apiIDs = undefined"
+        @submit="saveGrants"
+      >
+        <APISelection
+          v-model="apiIDs"
+          :apis="apis"
+          :legend="t('developerDetails.directApiGrants')"
+          :empty="t('developerDetails.createApisBeforeAssigningGrants')"
+        />
         <template v-if="grantPreview">
           <p>{{ t('grants.review') }} {{ grantPreview.api_ids.length }}</p>
           <h3>{{ t('grants.added') }}</h3>
-          <ul><li v-for="api in grantPreview.added" :key="api">{{ apiNames.get(api) || api }}</li></ul>
+          <ul>
+            <li
+              v-for="api in grantPreview.added"
+              :key="api"
+            >
+              {{ apiNames.get(api) || api }}
+            </li>
+          </ul>
           <h3>{{ t('grants.removed') }}</h3>
-          <ul><li v-for="api in grantPreview.removed" :key="api">{{ apiNames.get(api) || api }}</li></ul>
-          <ul v-if="grantPreview.affected_applications.length"><li v-for="app in grantPreview.affected_applications" :key="app">{{ developer?.applications.find(item => item.id === app)?.name || app }}</li></ul>
+          <ul>
+            <li
+              v-for="api in grantPreview.removed"
+              :key="api"
+            >
+              {{ apiNames.get(api) || api }}
+            </li>
+          </ul>
+          <template v-if="grantPreview.affected_applications.length">
+            <h3>{{ t('grants.affectedApplications') }}</h3>
+            <ul>
+              <li
+                v-for="app in grantPreview.affected_applications"
+                :key="app"
+              >
+                {{ developer?.applications.find((item) => item.id === app)?.name || app }}
+              </li>
+            </ul>
+          </template>
           <p>{{ t('grants.expiry') }} {{ timestamp(grantPreview.expires_at) }}</p>
           <Button @click="grantPreview = undefined">{{ t('grants.reviewAgain') }}</Button>
         </template>
-        <template v-if="affected.length">
-          <Alert type="warning">{{ t(affected.length === 1 ? 'developerDetails.removeGrantFromApplication' : 'developerDetails.removeGrantFromApplications') }}</Alert>
-          <ul class="developer-list"><li v-for="app in affected" :key="app.id">{{ app.name }}</li></ul>
+        <template v-if="affected.length && !grantPreview">
+          <Alert type="warning">{{
+            t(
+              affected.length === 1
+                ? 'developerDetails.removeGrantFromApplication'
+                : 'developerDetails.removeGrantFromApplications',
+            )
+          }}</Alert>
+          <ul class="developer-list">
+            <li
+              v-for="app in affected"
+              :key="app.id"
+            >
+              {{ app.name }}
+            </li>
+          </ul>
         </template>
       </Modal>
-      <Modal v-if="account && accountCopy" :title="accountCopy.title" :submit="accountCopy.confirm" :busy="saving" :error="actionError" novalidate @close="account = undefined" @submit="saveAccount">
+      <Modal
+        v-if="account && accountCopy"
+        :title="accountCopy.title"
+        :submit="accountCopy.confirm"
+        :busy="saving"
+        :error="actionError"
+        novalidate
+        @close="account = undefined"
+        @submit="saveAccount"
+      >
         <p>{{ accountCopy.detail }}</p>
-        <DeveloperSignInEmail v-if="account.action === 'set_email'" ref="emailField" v-model.trim="account.email" />
+        <DeveloperSignInEmail
+          v-if="account.action === 'set_email'"
+          ref="emailField"
+          v-model.trim="account.email"
+        />
       </Modal>
-      <TemporaryLoginDialog v-if="login" :login="login" @close="login = undefined" />
-      <EnableDialog v-if="pendingStatus" entity="developers" :item="pendingStatus" @close="pendingStatus = undefined" @saved="statusSaved" />
+      <TemporaryLoginDialog
+        v-if="login"
+        :login="login"
+        @close="login = undefined"
+      />
+      <EnableDialog
+        v-if="pendingStatus"
+        entity="developers"
+        :item="pendingStatus"
+        @close="pendingStatus = undefined"
+        @saved="statusSaved"
+      />
     </template>
   </PageView>
 </template>
 
 <style scoped>
-.developer-card + .developer-card { margin-top: 16px; }
+.developer-card + .developer-card {
+  margin-top: 16px;
+}
 .developer-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));

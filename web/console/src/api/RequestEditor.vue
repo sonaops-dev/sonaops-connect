@@ -14,7 +14,7 @@ const props = defineProps<{
   bodyAllowed: boolean
   publicInput?: boolean
 }>()
-const emit = defineEmits<{ format: [value: RequestSpec['format']] }>()
+const emit = defineEmits<{ format: [value: RequestSpec['format'], fromToggle?: boolean] }>()
 const scalars: SchemaType[] = ['string', 'integer', 'number', 'boolean']
 const queryTypes: SchemaType[] = [...scalars, 'array']
 const sections = [
@@ -50,6 +50,7 @@ const parameterColumns = computed(() => [
 const parameterKeys = new WeakMap<Parameter, number>()
 let nextParameterKey = 0
 const draftNames = ref<Record<number, string>>({})
+const bodyToggleKey = ref(0)
 function parameterKey(parameter: Parameter) {
   if (!parameterKeys.has(parameter)) parameterKeys.set(parameter, ++nextParameterKey)
   return parameterKeys.get(parameter)!
@@ -90,31 +91,14 @@ function change(location: Location, name: string, id: number, event: Event, fina
 }
 
 function chooseFormat(event: Event) {
-  const format = (event.target as HTMLSelectElement).value as RequestSpec['format']
-  props.spec.format = format
-  delete props.spec.raw
-  if (format === 'raw') {
-    delete props.spec.body
-    props.spec.raw = { media_types: ['application/octet-stream'], max_bytes: 16777216 }
-    props.spec.body_required = true
-  } else if (format === 'json') {
-    props.spec.body ||= { type: 'object', properties: {} }
-  } else {
-    delete props.spec.body
-    delete props.spec.body_required
-  }
+  const input = event.target as HTMLSelectElement
+  const format = input.value as RequestSpec['format']
+  input.value = props.spec.format
   emit('format', format)
 }
 function toggleBody(checked: boolean) {
-  if (checked) {
-    props.spec.format = 'json'
-    props.spec.body = { type: 'object', properties: {} }
-    props.spec.body_required = true
-  } else {
-    props.spec.format = 'none'
-    delete props.spec.body
-    delete props.spec.body_required
-  }
+  bodyToggleKey.value++
+  emit('format', checked ? 'json' : 'none', true)
 }
 </script>
 
@@ -208,6 +192,7 @@ function toggleBody(checked: boolean) {
       />
       <Checkbox
         v-if="spec.format !== 'raw'"
+        :key="bodyToggleKey"
         :model-value="!!spec.body"
         :disabled="!bodyAllowed && !spec.body"
         :aria-label="t('requestEditor.defineBody', { title: title.toLowerCase() })"

@@ -32,6 +32,8 @@ pnpm exec playwright install chromium
 ./tests/external-data.sh
 ```
 
+核心 Chromium 验收还使用受控会话与管理接口响应验证测试工作台的权限入口、保存后输入和结果保留，以及旧修订结果提示。服务端授权仍由真实管理接口验收覆盖。
+
 sqlc 查询生成后必须与已提交结果一致。生命周期测试创建独立空库，先检查 SQL 不变量，再强制执行四项真实数据库场景，无跳过才通过。候选断言覆盖缺失样例、错误预期、失败用例、过期审核及审核后证据变化。SSE 验收验证 61 秒增量输出、91 秒静默订阅、取消、并发额度、授权推送与依赖故障恢复。纯 JSON 和混合负载的本机容量记录见 [容量验收](CAPACITY.md)。
 
 CI 定义见 `.github/workflows/verify.yml`。OpenID Foundation 一致性认证和目标规模的压力测试留待正式上线验收。

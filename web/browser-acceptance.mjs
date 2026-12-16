@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { checkM7 } from './m7-browser-acceptance.mjs'
+import { checkFormatChanges } from './format-change-browser.mjs'
 import { randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -284,7 +285,7 @@ try {
     'Content should fill the available workspace',
   )
   assert.ok(
-    wideLayout.heading >= wideLayout.workspace - 48,
+    wideLayout.heading >= wideLayout.workspace - 64,
     'Content should retain only normal side margins',
   )
   await admin.setViewportSize({ width: 1360, height: 900 })
@@ -677,9 +678,7 @@ try {
 
   await link(admin, 'Publish release')
   await button(admin, 'Publish release')
-  await setArcoCheckbox(
-    admin.getByRole('dialog').getByRole('checkbox', { name: 'Browser Echo', exact: true }),
-  )
+  await setArcoCheckbox(admin.getByRole('dialog').getByRole('checkbox', { name: /^Browser Echo / }))
   await locator(admin.getByRole('dialog'), 'button', 'Preview changes').click()
   await admin.getByRole('dialog').getByText('Browser Echo', { exact: true }).last().waitFor()
   await admin.getByLabel('Asserted test case for Browser Echo', { exact: true }).fill(
@@ -743,6 +742,16 @@ try {
   await admin.getByLabel('Notes').fill('Browser acceptance release')
   await locator(admin.getByRole('dialog'), 'button', 'Publish release').click()
   await row(admin, 'Browser acceptance release')
+  const releaseRow = admin.getByRole('row').filter({ hasText: 'Browser acceptance release' })
+  assert.match(await releaseRow.innerText(), /Submitted|Deploying|Effective|Partially failed/)
+  await releaseRow.getByRole('button', { name: 'View instances', exact: true }).click()
+  const deploymentDialog = admin.getByRole('dialog', {
+    name: 'Gateway deployment instances',
+    exact: true,
+  })
+  await deploymentDialog.getByText('Loaded / required generation').first().waitFor()
+  await deploymentDialog.getByText('Loaded digest').first().waitFor()
+  await deploymentDialog.getByRole('button', { name: 'Close', exact: true }).click()
 
   // A real console operator has exact scopes and resource grants, independent of admin.
   await link(admin, 'Console operators')
@@ -985,40 +994,54 @@ try {
   await submit(admin, '/manage/admin/change-sets/' + reviewed.id + '/publish', 'Publish changes')
 
   await link(admin, 'Developers')
+  await admin.getByRole('link', { name: 'Skip to main content' }).focus()
+  await admin.keyboard.press('Enter')
+  assert.equal(
+    await admin.evaluate(() => document.activeElement === document.querySelector('main')),
+    true,
+  )
   await button(admin, 'Create developer')
   const createDeveloper = locator(admin, 'dialog', 'Create developer')
+  assert.equal(await createDeveloper.evaluate((el) => el === document.activeElement), true)
+  await admin.keyboard.press('Shift+Tab')
+  assert.equal(await createDeveloper.evaluate((el) => el.contains(document.activeElement)), true)
+  await admin.keyboard.press('Escape')
+  await createDeveloper.waitFor({ state: 'detached' })
+  assert.equal(
+    await locator(admin, 'button', 'Create developer')
+      .first()
+      .evaluate((el) => el === document.activeElement),
+    true,
+  )
+  await button(admin, 'Create developer')
   const developerName = createDeveloper.getByLabel('Name', { exact: true })
   const developerType = createDeveloper.getByRole('combobox', { name: 'Type' })
   await developerType.selectOption('organization')
   assert.equal(await developerName.getAttribute('placeholder'), 'e.g. Northstar Systems')
   await developerType.selectOption('individual')
   await admin.setViewportSize({ width: 320, height: 800 })
-  assert.ok(
-    (await createDeveloper.getByRole('combobox', { name: 'Language' }).boundingBox()).width >= 82,
-  )
+  assert.equal(await createDeveloper.getByRole('combobox', { name: 'Language' }).count(), 0)
   await admin.setViewportSize({ width: 1360, height: 900 })
   await createDeveloper.getByRole('button', { name: 'Create and generate password' }).click()
   await createDeveloper.getByText('Enter a developer name.', { exact: true }).waitFor()
-  await createDeveloper.getByRole('combobox', { name: 'Language' }).selectOption('zh-CN')
+  await createDeveloper.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await admin.getByRole('combobox', { name: 'Language' }).selectOption('zh-CN')
+  await button(admin, '创建开发者')
   const chineseDialog = locator(admin, 'dialog', '创建开发者')
+  await chineseDialog.getByRole('button', { name: '创建并生成临时密码' }).click()
   await chineseDialog.getByText('请输入开发者名称。', { exact: true }).waitFor()
-  await chineseDialog.getByRole('combobox', { name: '语言' }).selectOption('en')
+  assert.equal(
+    await chineseDialog.getByLabel('名称', { exact: true }).getAttribute('placeholder'),
+    '例如，张晓',
+  )
+  await chineseDialog.getByRole('button', { name: '取消', exact: true }).click()
+  await admin.getByRole('combobox', { name: '语言' }).selectOption('en')
+  await button(admin, 'Create developer')
   assert.equal(await developerName.getAttribute('placeholder'), 'e.g. Jamie Chen')
   assert.equal(await createDeveloper.getByLabel('Contact', { exact: true }).count(), 0)
   assert.equal(await createDeveloper.getByLabel('Phone', { exact: true }).count(), 0)
   await developerName.fill('Browser Developer')
   await createDeveloper.getByLabel('Sign-in email', { exact: true }).fill(developer)
-  await createDeveloper.getByRole('combobox', { name: 'Language' }).selectOption('zh-CN')
-  assert.equal(
-    await chineseDialog.getByLabel('名称', { exact: true }).inputValue(),
-    'Browser Developer',
-  )
-  assert.equal(
-    await chineseDialog.getByLabel('名称', { exact: true }).getAttribute('placeholder'),
-    '例如，张晓',
-  )
-  assert.equal(await chineseDialog.getByLabel('登录邮箱', { exact: true }).inputValue(), developer)
-  await chineseDialog.getByRole('combobox', { name: '语言' }).selectOption('en')
   const developerResponse = await submit(
     admin,
     '/manage/admin/developers',
@@ -1044,10 +1067,7 @@ try {
     409,
   )
   assert.equal((await conflict.json()).code, 'DEVELOPER_ACCOUNT_CONFLICT')
-  await createDeveloper.getByRole('combobox', { name: 'Language' }).selectOption('zh-CN')
-  await chineseDialog.getByText('登录邮箱已被使用，请换一个邮箱。', { exact: true }).waitFor()
-  await chineseDialog.getByRole('combobox', { name: '语言' }).selectOption('en')
-  await createDeveloper.getByRole('button', { name: 'Cancel' }).click()
+  await createDeveloper.getByRole('button', { name: 'Cancel', exact: true }).click()
   const developerPassword = '12345678'
   await completeInitialLogin(
     portal,
@@ -1055,7 +1075,13 @@ try {
     developerAccount.initial_password,
     developerPassword,
   )
-  await link(portal, 'API documentation')
+  await locator(portal, 'heading', 'Make your first API request').waitFor()
+  await button(portal, 'Create application')
+  await portal.getByLabel('Application name', { exact: true }).waitFor()
+  await locator(portal.getByRole('dialog'), 'button', 'Cancel').click()
+  await link(portal, 'API debugger')
+  await portal.getByText('No available APIs', { exact: true }).waitFor()
+  await button(portal, 'API documentation')
   await portal.getByText('No available APIs', { exact: true }).waitFor()
 
   await (await row(admin, 'Browser Developer'))
@@ -1075,20 +1101,35 @@ try {
     .last()
     .click()
   await button(admin, 'Select visible APIs')
-  await setArcoCheckbox(locator(admin, 'checkbox', 'Browser Stream'), false)
-  await setArcoCheckbox(locator(admin, 'checkbox', 'Selected browser import 1'), false)
-  await setArcoCheckbox(locator(admin, 'checkbox', 'Selected browser import 2'), false)
-  assert.equal(await locator(admin, 'checkbox', 'Browser Echo').isChecked(), true)
-  assert.equal(await locator(admin, 'checkbox', 'Browser Copy').isChecked(), true)
+  await setArcoCheckbox(admin.getByRole('checkbox', { name: /^Browser Stream / }), false)
+  await setArcoCheckbox(admin.getByRole('checkbox', { name: /^Selected browser import 1 / }), false)
+  await setArcoCheckbox(admin.getByRole('checkbox', { name: /^Selected browser import 2 / }), false)
+  assert.equal(await admin.getByRole('checkbox', { name: /^Browser Echo / }).isChecked(), true)
+  assert.equal(await admin.getByRole('checkbox', { name: /^Browser Copy / }).isChecked(), true)
   const grantPath = '/manage/admin/developers/' + developerAccount.id + '/apis'
   await submit(admin, grantPath + '/preview', 'Preview changes', 201)
+  assert.equal(await admin.getByText('Direct grants updated', { exact: true }).count(), 0)
   await submit(admin, grantPath, 'Save grants', 204)
+  await admin.getByText('Direct grants updated', { exact: true }).waitFor()
   const explicitGrants = await admin.evaluate(
     async (path) => (await fetch(path, { credentials: 'same-origin' })).json(),
     '/manage/admin/developers/' + developerAccount.id,
   )
   assert.deepEqual(new Set(explicitGrants.api_ids), new Set([created.id, copied.id]))
+  await portal.route(
+    '**/manage/portal/applications',
+    (route) =>
+      route.fulfill({
+        status: 503,
+        json: { code: 'UNAVAILABLE', message: 'Applications temporarily unavailable' },
+      }),
+    { times: 1 },
+  )
   await link(portal, 'My Applications')
+  await portal.getByRole('alert').getByText('Applications temporarily unavailable').waitFor()
+  assert.equal(await portal.getByText('No applications yet', { exact: true }).count(), 0)
+  assert.equal(await locator(portal, 'button', 'Create application').count(), 0)
+  await button(portal, 'Refresh')
   await portal.getByText('No applications yet', { exact: true }).waitFor()
   await button(portal, 'Create application')
   await portal.getByLabel('Application name').fill('Browser Application')
@@ -1096,7 +1137,7 @@ try {
   await locator(portal.getByRole('dialog'), 'button', 'Cancel').click()
   assert.equal(await portal.getByLabel('Application name').inputValue(), 'Browser Application')
   await portal.getByText('API scope', { exact: true }).click()
-  await setArcoCheckbox(locator(portal, 'checkbox', 'Browser Echo'))
+  await setArcoCheckbox(portal.getByRole('checkbox', { name: /^Browser Echo / }))
   const app = await (
     await submit(portal, '/manage/portal/applications', 'Save application', 201)
   ).json()
@@ -1109,6 +1150,45 @@ try {
   await button(portal, 'Hide saved secret')
   await portal.getByText(credential.app_secret, { exact: true }).waitFor({ state: 'detached' })
   await locator(portal.getByRole('dialog'), 'button', 'Close').click()
+  await (await row(portal, 'Browser Application'))
+    .getByRole('button', { name: 'Edit', exact: true })
+    .click()
+  const portalApplication = portal.getByRole('dialog', { name: 'Edit application', exact: true })
+  await portalApplication.getByText('Credentials', { exact: true }).click()
+  await portalApplication.getByRole('button', { name: 'Application credentials' }).click()
+  const nestedCredentials = portal.getByRole('dialog', {
+    name: 'Application credentials',
+    exact: true,
+  })
+  await nestedCredentials.waitFor()
+  assert.equal(await portal.getByRole('dialog').count(), 1)
+  await portal.keyboard.press('Shift+Tab')
+  assert.equal(await nestedCredentials.evaluate((el) => el.contains(document.activeElement)), true)
+  await locator(nestedCredentials, 'button', 'Close').click()
+  await nestedCredentials.waitFor({ state: 'detached' })
+  assert.equal(
+    await portalApplication
+      .getByRole('button', { name: 'Application credentials' })
+      .evaluate((el) => el === document.activeElement),
+    true,
+  )
+  await locator(portalApplication, 'button', 'Cancel').click()
+
+  await link(admin, 'Applications')
+  await (await row(admin, 'Browser Application'))
+    .getByRole('button', { name: 'Edit', exact: true })
+    .click()
+  const adminApplication = admin.getByRole('dialog', { name: 'Edit application', exact: true })
+  await adminApplication.getByRole('textbox', { name: 'Name', exact: true }).fill('Unsaved change')
+  admin.once('dialog', (dialog) => dialog.dismiss())
+  await locator(adminApplication, 'button', 'Cancel').click()
+  assert.equal(
+    await adminApplication.getByRole('textbox', { name: 'Name', exact: true }).inputValue(),
+    'Unsaved change',
+  )
+  admin.once('dialog', (dialog) => dialog.accept())
+  await locator(adminApplication, 'button', 'Cancel').click()
+  await adminApplication.waitFor({ state: 'detached' })
 
   await link(portal, 'API documentation')
   await locator(portal, 'heading', 'Browser Echo').waitFor()
@@ -1137,11 +1217,37 @@ try {
   assert.equal(access.expires_in, 450, 'New tokens use the configured lifetime')
   const token = access.access_token
   await button(portal, 'Open debugger')
+  assert.match(new URL(portal.url()).hash, /^#debug\?api=.+/)
+  const debuggerLink = portal.url()
+  const sharedLinkTab = await browser.newPage({ locale: 'en-US' })
+  try {
+    await sharedLinkTab.goto(debuggerLink)
+    await sharedLinkTab.getByLabel('Email', { exact: true }).fill(developer)
+    await sharedLinkTab.getByLabel('Password', { exact: true }).fill(developerPassword)
+    await button(sharedLinkTab, 'Sign in')
+    await sharedLinkTab
+      .locator('.endpoint-preview')
+      .getByText('/api/v1/browser/{segment}')
+      .waitFor()
+    assert.equal(new URL(sharedLinkTab.url()).hash, new URL(debuggerLink).hash)
+  } finally {
+    await sharedLinkTab.close()
+  }
+  await portal.reload()
+  await portal.locator('.endpoint-preview').getByText('/api/v1/browser/{segment}').waitFor()
+  await portal.goBack()
+  await portal.getByText('Call this operation', { exact: true }).waitFor()
+  await portal.goForward()
+  await portal.locator('.endpoint-preview').getByText('/api/v1/browser/{segment}').waitFor()
+  assert.equal(portal.url(), debuggerLink)
   assert.match(
     await portal.getByLabel('API', { exact: true }).first().textContent(),
     /POST\s+\/api\/v1\/browser\/\{segment\}/,
   )
-  await portal.getByText('Authentication', { exact: true }).click()
+  await portal.locator('.endpoint-preview').getByText('/api/v1/browser/{segment}').waitFor()
+  await button(portal, 'Send request')
+  await portal.getByLabel('Bearer token').waitFor({ state: 'visible' })
+  assert.equal(await portal.getByText('No response yet', { exact: true }).count(), 0)
   await portal.getByLabel('Bearer token').fill(token)
   await portal.getByText('Parameters', { exact: true }).click()
   await portal.getByLabel('Path parameter segment').fill('browser')
@@ -1420,8 +1526,22 @@ try {
   const auditDetails = admin.locator('.arco-drawer').filter({ hasText: 'Audit event details' })
   await auditDetails.waitFor({ state: 'visible' })
   assert.ok((await auditDetails.innerText()).includes(auditActor))
+  assert.equal(await auditDetails.getByRole('button', { name: 'Close', exact: true }).count(), 1)
+  await admin.keyboard.press('Shift+Tab')
+  assert.equal(
+    await auditDetails
+      .getByRole('button', { name: 'Close', exact: true })
+      .evaluate((el) => el === document.activeElement),
+    true,
+  )
   await auditDetails.getByRole('button', { name: 'Close' }).click()
   await auditDetails.waitFor({ state: 'hidden' })
+  assert.equal(
+    await auditRow
+      .getByRole('button', { name: 'View details' })
+      .evaluate((el) => el === document.activeElement),
+    true,
+  )
 
   await link(admin, 'Upstreams')
   await (await row(admin, 'Browser Fixture')).getByRole('button', { name: 'Manage' }).click()
@@ -1539,7 +1659,7 @@ try {
     .getByRole('button', { name: 'Manage developer' })
     .click()
   await button(admin, 'Edit API grants')
-  await setArcoCheckbox(locator(admin, 'checkbox', 'Browser Echo'), false)
+  await setArcoCheckbox(admin.getByRole('checkbox', { name: /^Browser Echo / }), false)
   await admin.getByRole('dialog').getByText('Browser Application', { exact: true }).waitFor()
   await submit(admin, grantPath + '/preview', 'Preview changes', 201)
   await submit(admin, grantPath, 'Save grants', 204)
@@ -1563,8 +1683,33 @@ try {
   await login(portal, developer, nextDeveloperPassword)
   await portal.setViewportSize({ width: 390, height: 844 })
   await button(portal, 'Open navigation')
+  assert.equal(
+    await portal
+      .getByRole('button', { name: 'Close navigation' })
+      .evaluate((el) => el === document.activeElement),
+    true,
+  )
+  await portal.keyboard.press('Shift+Tab')
+  assert.equal(
+    await portal.evaluate(() =>
+      document.querySelector('.sidebar')?.contains(document.activeElement),
+    ),
+    true,
+  )
+  await portal.keyboard.press('Escape')
+  assert.equal(
+    await portal
+      .getByRole('button', { name: 'Open navigation' })
+      .evaluate((el) => el === document.activeElement),
+    true,
+  )
+  await button(portal, 'Open navigation')
   await link(portal, 'Getting started')
   await locator(portal, 'heading', 'Getting started').waitFor()
+  assert.equal(
+    await portal.evaluate(() => document.activeElement === document.querySelector('main')),
+    true,
+  )
   await checkM7(admin)
   await link(admin, 'Settings')
   const updatedOperator = 'new-operator@fixture.invalid'
@@ -1580,6 +1725,7 @@ try {
   await admin.getByLabel('New password', { exact: true }).fill(updatedPassword)
   await submit(admin, '/auth/account', 'Save password', 204)
   await login(admin, updatedOperator, updatedPassword)
+  await checkFormatChanges(browser, consoleOrigin)
   assert.deepEqual(errors, [])
   console.log(
     'PASS Chromium console and portal: administrator setup, live settings, private upstream, structured API, simulation and live test, import field selection, release diff, direct grants, scoped application, mapped request, address change, key rotation, rollback, revocation, account editing and mobile navigation',

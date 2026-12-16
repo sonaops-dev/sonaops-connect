@@ -38,14 +38,17 @@ interface IssuedCredential {
   expires_at: string
 }
 
-const { data, busy, error, refresh } = usePageData(async () => {
-  const [clients, scopes, endpoints] = await Promise.all([
-    admin.list<ManagementClient>('management-clients'),
-    admin.list<string>('management-scopes'),
-    admin.get<{ origin: string }>('management-endpoints'),
-  ])
-  return { clients, scopes, origin: endpoints.origin }
-}, { clients: [], scopes: [], origin: '' })
+const { data, busy, error, refresh } = usePageData(
+  async () => {
+    const [clients, scopes, endpoints] = await Promise.all([
+      admin.list<ManagementClient>('management-clients'),
+      admin.list<string>('management-scopes'),
+      admin.get<{ origin: string }>('management-endpoints'),
+    ])
+    return { clients, scopes, origin: endpoints.origin }
+  },
+  { clients: [], scopes: [], origin: '' },
+)
 const { busy: saving, error: actionError, run } = useAction()
 const editor = ref<{ id?: string; policy: ClientPolicy }>()
 const cidrs = ref('')
@@ -54,6 +57,10 @@ const credentials = ref<Credential[]>([])
 const issued = ref<IssuedCredential>()
 const expiresInDays = ref(180)
 const revokeTarget = ref<Credential>()
+function closeCredentials() {
+  selected.value = undefined
+  issued.value = undefined
+}
 const scopeGroups = computed(() => {
   const groups: Record<string, string[]> = {}
   for (const scope of data.value.scopes) {
@@ -67,19 +74,27 @@ const scopeGroups = computed(() => {
 
 function edit(client?: ManagementClient) {
   actionError.value = ''
-  const policy: ClientPolicy = client ? {
-    name: client.name,
-    description: client.description,
-    enabled: client.enabled,
-    allow_rest: client.allow_rest,
-    allow_mcp: client.allow_mcp,
-    scopes: [...client.scopes],
-    allowed_cidrs: [...(client.allowed_cidrs || [])],
-    requests_per_minute: client.requests_per_minute,
-  } : {
-    name: '', description: '', enabled: true, allow_rest: true, allow_mcp: false,
-    scopes: [], allowed_cidrs: [], requests_per_minute: 600,
-  }
+  const policy: ClientPolicy = client
+    ? {
+        name: client.name,
+        description: client.description,
+        enabled: client.enabled,
+        allow_rest: client.allow_rest,
+        allow_mcp: client.allow_mcp,
+        scopes: [...client.scopes],
+        allowed_cidrs: [...(client.allowed_cidrs || [])],
+        requests_per_minute: client.requests_per_minute,
+      }
+    : {
+        name: '',
+        description: '',
+        enabled: true,
+        allow_rest: true,
+        allow_mcp: false,
+        scopes: [],
+        allowed_cidrs: [],
+        requests_per_minute: 600,
+      }
   editor.value = { id: client?.id, policy }
   cidrs.value = policy.allowed_cidrs.join('\n')
 }
@@ -88,7 +103,11 @@ function save() {
   if (!entry) return
   return run(async () => {
     entry.policy.allowed_cidrs = cidrs.value.split(/\s+/).filter(Boolean)
-    await admin.send(entry.id ? 'management-clients/' + entry.id : 'management-clients', entry.id ? 'PUT' : 'POST', entry.policy)
+    await admin.send(
+      entry.id ? 'management-clients/' + entry.id : 'management-clients',
+      entry.id ? 'PUT' : 'POST',
+      entry.policy,
+    )
     editor.value = undefined
     await refresh()
   }, t('managementClients.managementApplicationSaved'))
@@ -102,13 +121,17 @@ function openCredentials(client: ManagementClient) {
   issued.value = undefined
   revokeTarget.value = undefined
   expiresInDays.value = 180
-  return run(async () => { credentials.value = await admin.list<Credential>(credentialPath(client)) })
+  return run(async () => {
+    credentials.value = await admin.list<Credential>(credentialPath(client))
+  })
 }
 function issueCredential() {
   const client = selected.value
   if (!client) return
   return run(async () => {
-    issued.value = await admin.send<IssuedCredential>(credentialPath(client), 'POST', { expires_in_days: expiresInDays.value })
+    issued.value = await admin.send<IssuedCredential>(credentialPath(client), 'POST', {
+      expires_in_days: expiresInDays.value,
+    })
     credentials.value = await admin.list<Credential>(credentialPath(client))
   })
 }
@@ -125,66 +148,235 @@ function revoke() {
 </script>
 
 <template>
-  <PageView :title="heading.title" :description="heading.description" :busy="busy" :error="error" :reload="refresh">
-    <template #actions><Button type="primary" @click="edit()">{{ t('managementClients.newManagementApplication') }}</Button></template>
+  <PageView
+    :title="heading.title"
+    :description="heading.description"
+    :busy="busy"
+    :load-error="error"
+    :reload="refresh"
+  >
+    <template #actions
+      ><Button
+        type="primary"
+        @click="edit()"
+        >{{ t('managementClients.newManagementApplication') }}</Button
+      ></template
+    >
     <section class="panel padded">
-      <p v-if="data.origin"><strong>{{ t('managementClients.managementOrigin') }}</strong> <code>{{ data.origin }}</code></p>
-      <p v-else class="muted">{{ t('managementClients.setManagementOriginInTheDeploymentToEnable') }}</p>
+      <p v-if="data.origin">
+        <strong>{{ t('managementClients.managementOrigin') }}</strong>
+        <code>{{ data.origin }}</code>
+      </p>
+      <p
+        v-else
+        class="muted"
+      >
+        {{ t('managementClients.setManagementOriginInTheDeploymentToEnable') }}
+      </p>
       <div class="table-wrap">
-        <DataTable v-if="data.clients.length" :rows="data.clients" :columns="[t('common.application'), t('managementClients.clientId'), t('managementClients.access'), t('common.status'), t('common.actions')]">
+        <DataTable
+          v-if="data.clients.length"
+          :rows="data.clients"
+          :columns="[
+            t('common.application'),
+            t('managementClients.clientId'),
+            t('managementClients.access'),
+            t('common.status'),
+            t('common.actions'),
+          ]"
+        >
           <template #default="{ row: client, column }">
-            <template v-if="column === 0"><strong>{{ client.name }}</strong><small v-if="client.description">{{ client.description }}</small></template>
+            <template v-if="column === 0"
+              ><strong>{{ client.name }}</strong
+              ><small v-if="client.description">{{ client.description }}</small></template
+            >
             <code v-else-if="column === 1">{{ client.client_id }}</code>
-            <template v-else-if="column === 2">{{ [client.allow_rest && 'REST', client.allow_mcp && 'MCP'].filter(Boolean).join(', ') }} · {{ client.scopes.length }} scopes</template>
-            <Tag v-else-if="column === 3" :color="client.enabled ? 'green' : 'gray'">{{ client.enabled ? t('common.enabled') : t('common.disabled') }}</Tag>
-            <template v-else><Button type="text" @click="edit(client)">{{ t('apIs.edit') }}</Button><Button type="text" @click="openCredentials(client)">{{ t('managementClients.credentials') }}</Button></template>
+            <template v-else-if="column === 2"
+              >{{
+                [client.allow_rest && 'REST', client.allow_mcp && 'MCP'].filter(Boolean).join(', ')
+              }}
+              · {{ client.scopes.length }} scopes</template
+            >
+            <Tag
+              v-else-if="column === 3"
+              :color="client.enabled ? 'green' : 'gray'"
+              >{{ client.enabled ? t('common.enabled') : t('common.disabled') }}</Tag
+            >
+            <template v-else
+              ><Button
+                type="text"
+                @click="edit(client)"
+                >{{ t('apIs.edit') }}</Button
+              ><Button
+                type="text"
+                @click="openCredentials(client)"
+                >{{ t('managementClients.credentials') }}</Button
+              ></template
+            >
           </template>
         </DataTable>
-        <EmptyState v-else :title="t('managementClients.noManagementApplicationsYet')" :detail="t('managementClients.createAnApplicationToGrantManagementAccess')" />
+        <EmptyState
+          v-else
+          :title="t('managementClients.noManagementApplicationsYet')"
+          :detail="t('managementClients.createAnApplicationToGrantManagementAccess')"
+        />
       </div>
     </section>
     <template #dialogs>
-      <Modal v-if="editor" :title="editor.id ? t('managementClients.editManagementApplication') : t('managementClients.newManagementApplication')"
-        :busy="saving" :error="actionError" :submit="t('managementClients.saveApplication')" wide @close="editor = undefined" @submit="save">
-        <label>{{ t('common.name') }}<Input v-model="editor.policy.name" :placeholder="t('managementClients.nameExample')" :max-length="120" :input-attrs="{ required: true }" /></label>
-        <label>{{ t('common.description') }}<Textarea v-model="editor.policy.description" :placeholder="t('managementClients.descriptionExample')" :auto-size="{ minRows: 2 }" maxlength="2000" /></label>
+      <Modal
+        v-if="editor"
+        :title="
+          editor.id
+            ? t('managementClients.editManagementApplication')
+            : t('managementClients.newManagementApplication')
+        "
+        :busy="saving"
+        :error="actionError"
+        :submit="t('managementClients.saveApplication')"
+        wide
+        @close="editor = undefined"
+        @submit="save"
+      >
+        <label
+          >{{ t('common.name')
+          }}<Input
+            v-model="editor.policy.name"
+            :placeholder="t('managementClients.nameExample')"
+            :max-length="120"
+            :input-attrs="{ required: true }"
+        /></label>
+        <label
+          >{{ t('common.description')
+          }}<Textarea
+            v-model="editor.policy.description"
+            :placeholder="t('managementClients.descriptionExample')"
+            :auto-size="{ minRows: 2 }"
+            maxlength="2000"
+        /></label>
         <fieldset>
           <legend>{{ t('managementClients.access') }}</legend>
           <Checkbox v-model="editor.policy.enabled">{{ t('common.enabled') }}</Checkbox>
-          <Checkbox v-model="editor.policy.allow_rest">{{ t('managementClients.managementRestApi') }}</Checkbox>
+          <Checkbox v-model="editor.policy.allow_rest">{{
+            t('managementClients.managementRestApi')
+          }}</Checkbox>
           <Checkbox v-model="editor.policy.allow_mcp">MCP</Checkbox>
         </fieldset>
         <label>
           {{ t('managementClients.allowedSourceCidrs') }}
-          <Textarea v-model="cidrs" :auto-size="{ minRows: 2 }" placeholder="192.0.2.0/24"
-            :textarea-attrs="{ 'aria-describedby': 'management-client-cidr-help' }" />
+          <Textarea
+            v-model="cidrs"
+            :auto-size="{ minRows: 2 }"
+            placeholder="192.0.2.0/24"
+            :textarea-attrs="{ 'aria-describedby': 'management-client-cidr-help' }"
+          />
         </label>
-        <small class="muted" id="management-client-cidr-help">{{ t('managementClients.cidrHelp') }}</small>
-        <label>{{ t('managementClients.requestsPerMinute') }}<input v-model.number="editor.policy.requests_per_minute" type="number" min="1" max="60000" required /></label>
-        <fieldset v-for="(scopes, group) in scopeGroups" :key="group" class="scope-list">
+        <small
+          class="muted"
+          id="management-client-cidr-help"
+          >{{ t('managementClients.cidrHelp') }}</small
+        >
+        <label
+          >{{ t('managementClients.requestsPerMinute')
+          }}<input
+            v-model.number="editor.policy.requests_per_minute"
+            type="number"
+            min="1"
+            max="60000"
+            required
+        /></label>
+        <fieldset
+          v-for="(scopes, group) in scopeGroups"
+          :key="group"
+          class="scope-list"
+        >
           <legend>{{ group }}</legend>
-          <CheckboxGroup v-model="editor.policy.scopes"><Checkbox v-for="scope in scopes" :key="scope" :value="scope">{{ scope }}</Checkbox></CheckboxGroup>
+          <CheckboxGroup v-model="editor.policy.scopes"
+            ><Checkbox
+              v-for="scope in scopes"
+              :key="scope"
+              :value="scope"
+              >{{ scope }}</Checkbox
+            ></CheckboxGroup
+          >
         </fieldset>
       </Modal>
-      <Modal v-if="selected && !revokeTarget" :title="t('managementClients.credentialsFor', { name: selected.name })" :busy="saving" :error="actionError"
-        wide @close="selected = undefined; issued = undefined">
-        <section v-if="issued" class="notice" aria-live="polite">
-          <Alert type="warning">{{ t('managementClients.saveTheClientSecretInYourBackendSecret') }}</Alert>
-          <label>{{ t('managementClients.clientId') }}<input :value="issued.client_id" readonly /></label>
-          <label>{{ t('managementClients.clientSecret') }}<input :value="issued.client_secret" readonly autocomplete="off" spellcheck="false" /></label>
+      <Modal
+        v-if="selected && !revokeTarget"
+        :title="t('managementClients.credentialsFor', { name: selected.name })"
+        :busy="saving"
+        :error="actionError"
+        wide
+        @close="closeCredentials"
+      >
+        <section
+          v-if="issued"
+          class="notice"
+          aria-live="polite"
+        >
+          <Alert type="warning">{{
+            t('managementClients.saveTheClientSecretInYourBackendSecret')
+          }}</Alert>
+          <label
+            >{{ t('managementClients.clientId')
+            }}<input
+              :value="issued.client_id"
+              readonly
+          /></label>
+          <label
+            >{{ t('managementClients.clientSecret')
+            }}<input
+              :value="issued.client_secret"
+              readonly
+              autocomplete="off"
+              spellcheck="false"
+          /></label>
           <p>{{ t('temporaryLogin.expires') }} {{ timestamp(issued.expires_at) }}</p>
         </section>
         <ul v-if="credentials.length">
-          <li v-for="credential in credentials" :key="credential.id">
-            <code>{{ credential.id }}</code> · <span>{{ credential.revoked_at ? t('managementClients.revoked') : t('managementClients.expiresAt', { time: timestamp(credential.expires_at) }) }}</span>
-            <Button v-if="!credential.revoked_at" type="text" status="danger" :disabled="saving" @click="revokeTarget = credential">{{ t('managementClients.revoke') }}</Button>
+          <li
+            v-for="credential in credentials"
+            :key="credential.id"
+          >
+            <code>{{ credential.id }}</code> ·
+            <span>{{
+              credential.revoked_at
+                ? t('managementClients.revoked')
+                : t('managementClients.expiresAt', { time: timestamp(credential.expires_at) })
+            }}</span>
+            <Button
+              v-if="!credential.revoked_at"
+              type="text"
+              status="danger"
+              :disabled="saving"
+              @click="revokeTarget = credential"
+              >{{ t('managementClients.revoke') }}</Button
+            >
           </li>
         </ul>
-        <label>{{ t('managementClients.newCredentialLifetimeInDays') }}<input v-model.number="expiresInDays" type="number" min="1" max="365" /></label>
-        <Button type="primary" :disabled="saving || expiresInDays < 1 || expiresInDays > 365" @click="issueCredential">{{ t('managementClients.issueCredential') }}</Button>
+        <label
+          >{{ t('managementClients.newCredentialLifetimeInDays')
+          }}<input
+            v-model.number="expiresInDays"
+            type="number"
+            min="1"
+            max="365"
+        /></label>
+        <Button
+          type="primary"
+          :disabled="saving || expiresInDays < 1 || expiresInDays > 365"
+          @click="issueCredential"
+          >{{ t('managementClients.issueCredential') }}</Button
+        >
       </Modal>
-      <Modal v-if="revokeTarget" :title="t('managementClients.revokeManagementCredential')" :submit="t('managementClients.revokeCredential')" :busy="saving" :error="actionError"
-        @close="revokeTarget = undefined" @submit="revoke">
+      <Modal
+        v-if="revokeTarget"
+        :title="t('managementClients.revokeManagementCredential')"
+        :submit="t('managementClients.revokeCredential')"
+        :busy="saving"
+        :error="actionError"
+        @close="revokeTarget = undefined"
+        @submit="revoke"
+      >
         <p>{{ t('managementClients.requestsUsingTokensIssuedFromThisCredentialWill') }}</p>
         <code>{{ revokeTarget.id }}</code>
       </Modal>
@@ -193,6 +385,13 @@ function revoke() {
 </template>
 
 <style scoped>
-.scope-list label { display: inline-flex; align-items: center; gap: .35rem; margin: .3rem .7rem .3rem 0; }
-ul { padding-left: 1.2rem; }
+.scope-list label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.3rem 0.7rem 0.3rem 0;
+}
+ul {
+  padding-left: 1.2rem;
+}
 </style>

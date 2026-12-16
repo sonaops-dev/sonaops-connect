@@ -226,6 +226,7 @@ print("PASS four loopback Edge mappings and private service ports", flush=True)
   echo "PASS Edge and Go readiness probes and internal JWKS routing"
   if [ "$scenario" = core ] && [ "$browser" = 1 ]; then
     pnpm test:browser "$test_dir/settings.env"
+    node web/test-workbench-browser-acceptance.mjs "$test_dir/settings.env"
   else
     python3 tests/acceptance.py "$test_dir/settings.env" "$project" "$scenario" "$browser" "$file_tasks" "$@"
   fi

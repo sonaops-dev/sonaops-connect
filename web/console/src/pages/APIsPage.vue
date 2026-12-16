@@ -94,6 +94,12 @@ const { search, matches } = useSearch()
 const method = ref('')
 const group = ref('')
 const publication = ref('')
+function clearFilters() {
+  search.value = ''
+  method.value = ''
+  group.value = ''
+  publication.value = ''
+}
 const selected = ref<string[]>([])
 const reviewRevision = ref<string>()
 const plan = ref<
@@ -185,6 +191,12 @@ const columns = computed(() => [
 const initialRoute = ref('')
 const activeSection = ref('api-base')
 const dirty = computed(() => !!route.value && JSON.stringify(route.value) !== initialRoute.value)
+const canTestCurrent = computed(
+  () =>
+    !!routeID.value &&
+    (access.can('apis:simulate', 'api', routeID.value) ||
+      access.can('apis:test', 'api', routeID.value)),
+)
 function canLeave() {
   return !dirty.value || window.confirm(t('apIs.discardUnsavedApiChanges'))
 }
@@ -354,16 +366,6 @@ function save(stay = false) {
       novalidate
       @submit.prevent="save(false)"
     >
-      <section class="panel padded">
-        <label
-          >{{ t('apIs.stableApiKey')
-          }}<Input
-            v-model="route.key"
-            :readonly="Boolean(routeID)"
-            :max-length="80"
-            placeholder="orders.get-detail"
-        /></label>
-      </section>
       <RouteForm
         v-model:section="activeSection"
         :route="route"
@@ -373,6 +375,16 @@ function save(stay = false) {
         :imported-request="importedRequest"
         :import-fixed="!!saveImportReview"
       >
+        <template #identity>
+          <label
+            >{{ t('apIs.stableApiKey')
+            }}<Input
+              v-model="route.key"
+              :readonly="Boolean(routeID)"
+              :max-length="80"
+              placeholder="orders.get-detail"
+          /></label>
+        </template>
         <template #test>
           <p v-if="saveImportReview">{{ t('importCandidates.createBeforeTest') }}</p>
           <template v-else>
@@ -381,17 +393,25 @@ function save(stay = false) {
               :revision="dirty ? undefined : route.revision"
               :upstream-revision="route.upstream_revision"
             />
-            <p>{{ t('workspace.saveBeforeTest') }}</p>
+            <p v-if="!routeID">{{ t('workspace.saveBeforeTestPermission') }}</p>
+            <p v-else-if="!canTestCurrent">{{ t('workspace.noTestPermission') }}</p>
+            <p v-else-if="dirty">{{ t('workspace.saveBeforeTest') }}</p>
+            <p v-else>{{ t('workspace.testingSavedRevision') }}</p>
             <Button
+              v-if="!routeID || (canTestCurrent && dirty)"
               :loading="saving"
               @click="save(true)"
-              >{{ t('workspace.saveAndTest') }}</Button
+              >{{ t(routeID ? 'workspace.saveAndTest' : 'apIs.saveDraft') }}</Button
             >
-            <TestWorkbench
-              v-if="routeID && !dirty"
-              :route="{ ...route, id: routeID }"
-              embedded
-            />
+            <div
+              v-if="routeID && canTestCurrent"
+              v-show="!dirty"
+            >
+              <TestWorkbench
+                :route="{ ...route, id: routeID }"
+                embedded
+              />
+            </div>
           </template>
         </template>
       </RouteForm>
@@ -439,7 +459,7 @@ function save(stay = false) {
     :title="heading.title"
     :description="heading.description"
     :busy="busy"
-    :error="error"
+    :load-error="error"
     :reload="refresh"
   >
     <template #actions>
@@ -465,13 +485,30 @@ function save(stay = false) {
         ><template #icon><IconPlus /></template>{{ t('apIs.newApi') }}</Button
       >
     </template>
+    <Alert
+      v-if="!busy && !error && access.isAdmin() && (!data.groups.length || !data.upstreams.length)"
+      type="info"
+      class="api-prerequisites"
+    >
+      {{ t('apiUx.prerequisites') }}
+      <a
+        v-if="!data.upstreams.length"
+        href="#upstreams"
+        >{{ t('overview.registerUpstream') }}</a
+      >
+      <a
+        v-if="!data.groups.length"
+        href="#groups"
+        >{{ t('apiUx.manageGroups') }}</a
+      >
+    </Alert>
     <section class="panel">
       <div class="toolbar">
         <Input
           v-model="search"
           allow-clear
-          :placeholder="t('common.filterList')"
-          :input-attrs="{ 'aria-label': t('common.filterList') }"
+          :placeholder="t('apiUx.search')"
+          :input-attrs="{ 'aria-label': t('apiUx.search') }"
           style="max-width: 280px"
         />
         <Select
@@ -594,14 +631,38 @@ function save(stay = false) {
           >
         </Table>
         <EmptyState
-          v-else
+          v-else-if="!busy && !error"
           :title="
             search || method || group || publication
               ? t('apIs.noMatchingApis')
               : t('apIs.noApisConfigured')
           "
-          :detail="t('apIs.registerAnUpstreamThenCreateAnApiOr')"
-        />
+          :detail="
+            search || method || group || publication
+              ? t('apiUx.clearFiltersHelp')
+              : t('apIs.registerAnUpstreamThenCreateAnApiOr')
+          "
+        >
+          <Button
+            v-if="search || method || group || publication"
+            @click="clearFilters"
+            >{{ t('apiUx.clearFilters') }}</Button
+          >
+          <template v-else-if="!busy && !error && access.isAdmin()">
+            <Button
+              v-if="access.can('upstreams:read') && !data.upstreams.length"
+              type="primary"
+              href="#upstreams"
+              >{{ t('overview.registerUpstream') }}</Button
+            >
+            <Button
+              v-else
+              type="primary"
+              @click="open()"
+              >{{ t('apIs.newApi') }}</Button
+            >
+          </template>
+        </EmptyState>
       </div>
     </section>
     <template #dialogs>
