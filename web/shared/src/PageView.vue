@@ -10,6 +10,7 @@ defineProps<{
   loadError?: string
   error?: string
   reload?: () => void
+  reloadBusy?: boolean
 }>()
 </script>
 
@@ -26,7 +27,8 @@ defineProps<{
       <Button
         v-if="reload"
         :aria-label="t('pageView.refresh')"
-        :loading="busy"
+        :loading="reloadBusy ?? busy"
+        :disabled="reloadBusy ?? busy"
         @click="reload"
         ><IconRefresh
       /></Button>

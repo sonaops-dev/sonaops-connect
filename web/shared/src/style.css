@@ -302,6 +302,9 @@ pre {
 .table-wrap {
   overflow: auto;
 }
+.table-wrap:focus-visible {
+  outline-offset: -2px;
+}
 table:not(.arco-table-element) {
   width: 100%;
   border-collapse: collapse;

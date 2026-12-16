@@ -23,6 +23,15 @@ try {
     page.setDefaultTimeout(10_000)
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
+    let testCount = 0
+    let releaseTest
+    let notifyStarted
+    const testStarted = new Promise((resolve) => {
+      notifyStarted = resolve
+    })
+    const testPending = new Promise((resolve) => {
+      releaseTest = resolve
+    })
     let api = {
       id: '00000000-0000-4000-8000-000000000001',
       key: 'orders.get',
@@ -73,6 +82,11 @@ try {
         data = api
       } else if (path === `/manage/admin/apis/${api.id}/test` && request.method() === 'POST') {
         assert.equal(request.postDataJSON().mode, 'simulate')
+        testCount++
+        if (testCount === 2) {
+          notifyStarted()
+          await testPending
+        }
         data = { mode: 'simulate', request_id: 'test-request-1', response: { status: 200 } }
       } else {
         throw new Error(`Unexpected management request ${request.method()} ${path}`)
@@ -105,6 +119,52 @@ try {
         .waitFor()
       assert.equal(await input.inputValue(), sample)
       await page.getByText('test-request-1').waitFor()
+      await page.getByText('Endpoint', { exact: true }).first().click()
+      await page.getByLabel('API Name').fill('Updated Orders again')
+      await page.getByRole('button', { name: 'Save draft', exact: true }).click()
+      await page.getByText('Test and publish', { exact: true }).click()
+      assert.equal(await input.inputValue(), sample)
+      await page.getByText('test-request-1').waitFor()
+      assert.equal(
+        await page.evaluate(() => {
+          const e = new Event('beforeunload', { cancelable: true })
+          window.dispatchEvent(e)
+          return e.defaultPrevented
+        }),
+        true,
+      )
+      page.once('dialog', (prompt) => prompt.dismiss())
+      await page.getByRole('button', { name: 'Back to APIs', exact: true }).click()
+      assert.equal(await input.inputValue(), sample)
+      page.once('dialog', (prompt) => prompt.accept())
+      await page.getByRole('button', { name: 'Back to APIs', exact: true }).click()
+      await page.getByRole('button', { name: 'Test API', exact: true }).click()
+      const standalone = page.getByLabel('Public input (JSON)')
+      await standalone.fill(sample)
+      await page.getByRole('button', { name: 'Run simulation', exact: true }).click()
+      await testStarted
+      assert.equal(await page.getByRole('button', { name: 'Stop', exact: true }).count(), 0)
+      await page.getByRole('button', { name: 'Back to APIs', exact: true }).click()
+      assert.equal(await standalone.inputValue(), sample)
+      await page.evaluate(() => {
+        location.hash = '#overview'
+      })
+      await page.waitForURL('**/#apis')
+      releaseTest()
+      await page.getByText('test-request-1').waitFor()
+      page.once('dialog', (prompt) => prompt.dismiss())
+      await page.getByRole('button', { name: 'Back to APIs', exact: true }).click()
+      assert.equal(await standalone.inputValue(), sample)
+      page.once('dialog', (prompt) => prompt.accept())
+      await page.getByRole('button', { name: 'Back to APIs', exact: true }).click()
+      assert.equal(
+        await page.evaluate(() => {
+          const e = new Event('beforeunload', { cancelable: true })
+          window.dispatchEvent(e)
+          return e.defaultPrevented
+        }),
+        false,
+      )
     }
     assert.deepEqual(errors, [])
     await page.close()

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   Button,
   Card,
@@ -25,8 +25,8 @@ import { portal } from '../portalAPI'
 import { taskPeers } from '../taskOperations'
 import { timestamp } from '../../../shared/src/api'
 
-const props = defineProps<{ heading: PageHeading }>()
-const emit = defineEmits<{ debug: [id: string] }>()
+const props = defineProps<{ heading: PageHeading; selected: string }>()
+const emit = defineEmits<{ debug: [id: string]; selectApi: [id: string, replace?: boolean] }>()
 const {
   data: apis,
   busy,
@@ -39,7 +39,6 @@ const versionState = {
   deprecated: 'apiVersion.deprecated',
   retired: 'apiVersion.retired',
 } as const
-const selectedID = ref('')
 const matching = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
   return apis.value.filter((api) =>
@@ -56,9 +55,27 @@ const grouped = computed(() => {
   }
   return [...groups.entries()]
 })
-const selectedApi = computed(
-  () => matching.value.find((api) => api.id === selectedID.value) ?? matching.value[0],
+const selectedApi = computed(() =>
+  props.selected ? apis.value.find((api) => api.id === props.selected) : apis.value[0],
 )
+watch(
+  [apis, () => props.selected],
+  ([value, selected]) => {
+    if (!selected && value[0]?.id) emit('selectApi', value[0].id, true)
+  },
+  { immediate: true },
+)
+watch(
+  () => props.selected,
+  (id, previous) => {
+    if (id !== previous && search.value && !matching.value.some((api) => api.id === id)) {
+      search.value = ''
+    }
+  },
+)
+function selectApi(id: string) {
+  if (id) emit('selectApi', id)
+}
 const relatedTasks = computed(() =>
   taskPeers(apis.value, selectedApi.value).filter((peer) => peer.id !== selectedApi.value?.id),
 )
@@ -70,7 +87,7 @@ const replacement = computed(() =>
 function openCatalogOperation(id?: string) {
   if (!id) return
   search.value = ''
-  selectedID.value = id
+  selectApi(id)
 }
 const groupMigrations = computed(() =>
   apis.value.filter(
@@ -223,7 +240,7 @@ const errorColumns = computed(() => [
           <Menu
             v-if="matching.length"
             :selected-keys="selectedApi?.id ? [selectedApi.id] : []"
-            @menu-item-click="(key: string) => (selectedID = String(key))"
+            @menu-item-click="(key: string) => selectApi(String(key))"
           >
             <MenuItemGroup
               v-for="[group, entries] in grouped"
@@ -246,6 +263,18 @@ const errorColumns = computed(() => [
               </MenuItem>
             </MenuItemGroup>
           </Menu>
+          <div
+            v-else-if="search && selectedApi"
+            class="catalog-search-empty"
+            role="status"
+          >
+            <p>{{ t('apIs.noMatchingApis') }}</p>
+            <Button
+              type="text"
+              @click="search = ''"
+              >{{ t('catalog.clearSearch') }}</Button
+            >
+          </div>
         </aside>
         <article
           v-if="selectedApi"
@@ -371,7 +400,7 @@ const errorColumns = computed(() => [
               >
                 <button
                   type="button"
-                  @click="selectedID = peer.id || ''"
+                  @click="openCatalogOperation(peer.id)"
                 >
                   {{ peer.method }} {{ peer.path }}
                 </button>
@@ -571,12 +600,22 @@ const errorColumns = computed(() => [
           v-else
           class="catalog-empty"
         >
-          <Empty :description="search ? t('apIs.noMatchingApis') : t('catalog.noAvailableApis')" />
+          <Empty
+            :description="
+              props.selected
+                ? t('catalog.selectionUnavailable')
+                : search
+                  ? t('apIs.noMatchingApis')
+                  : t('catalog.noAvailableApis')
+            "
+          />
           <p>
             {{
-              search
-                ? t('catalog.tryADifferentNamePathOrGroup')
-                : t('catalog.contactYourPlatformAdministratorToGrantAccessTo')
+              props.selected
+                ? t('catalog.chooseAvailableApi')
+                : search
+                  ? t('catalog.tryADifferentNamePathOrGroup')
+                  : t('catalog.contactYourPlatformAdministratorToGrantAccessTo')
             }}
           </p>
           <Button
@@ -603,6 +642,10 @@ const errorColumns = computed(() => [
 }
 .catalog-sidebar :deep(.arco-menu) {
   margin-top: 12px;
+}
+.catalog-search-empty {
+  margin-top: 16px;
+  color: var(--color-text-2);
 }
 .catalog-menu-item {
   display: inline-flex;

@@ -414,6 +414,9 @@ export default {
     'Try different application, API, or HTTP status filters.',
 
   'catalog.apiDocumentationNavigation': 'API documentation navigation',
+  'catalog.selectionUnavailable': 'This API is unavailable',
+  'catalog.chooseAvailableApi':
+    'Choose an available API from the list or contact your administrator.',
   'catalog.code': 'Code',
   'catalog.completeParameterDefinition': 'Complete parameter definition',
   'catalog.completeRequestSchema': 'Complete request schema',
@@ -1440,6 +1443,10 @@ export default {
     'This temporary password is shown only once. Make sure you have saved it before leaving.',
   'temporarySafety.confirm': 'Continue',
   'draftSafety.discard': 'Discard your unsaved changes?',
+  'workspace.historyPositionChanged':
+    'This browser cannot restore the previous history position. The rejected page is available with Back; forward history may have been removed.',
+  'apiWorkbench.discard': 'Discard the current test inputs and results?',
+  'apiWorkbench.discardAll': 'Discard the unsaved API changes and current test inputs and results?',
   'debugDraft.leave': 'Leave the debugger? Your request, token and response will be cleared.',
   'debugDraft.running':
     'Leave the debugger? The current request will be stopped in this browser, but the server may continue processing it.',
@@ -1447,4 +1454,10 @@ export default {
   'debugDraft.apiChanged':
     'This API has changed. Your current request and response use the previous definition. Use the latest definition to send another request.',
   'debugDraft.useLatest': 'Use latest definition',
+  'portalCreate.created':
+    'Application {name} created. Generate a credential to request an access token.',
+  'portalCreate.noScope':
+    'No APIs are selected for this application yet. Add API access before making a request.',
+  'portalCreate.credentials': 'Generate application credentials',
+  'portalCreate.editScope': 'Edit API scope',
 }

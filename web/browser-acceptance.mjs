@@ -14,6 +14,9 @@ import { checkSharedUI } from './shared-ui-browser.mjs'
 import { checkSettingsDraft } from './settings-draft-browser.mjs'
 import { checkWebhookDraft } from './webhook-draft-browser.mjs'
 import { checkCallLogs } from './call-logs-browser.mjs'
+import { checkCatalogLinks } from './catalog-links-browser.mjs'
+import { checkPortalOnboarding } from './portal-onboarding-browser.mjs'
+import { checkNativeTable } from './native-table-browser.mjs'
 import { checkSigningSecret } from './signing-secret-browser.mjs'
 import { randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -487,6 +490,7 @@ try {
   ).json()
   assert.equal(liveTest.response.status, 200)
   assert.deepEqual(liveTest.response.data, { value: 12 })
+  admin.once('dialog', (dialog) => dialog.accept())
   await button(admin, 'Back to APIs')
 
   // Set up an unpublished SSE fixture, then verify real incremental rendering and cancellation.
@@ -566,8 +570,11 @@ try {
       'must-not-leak',
     ),
   )
+  await button(admin, 'Back to APIs')
+  await locator(admin, 'button', 'Stop').waitFor()
   await button(admin, 'Stop')
   await locator(admin, 'button', 'Stop').waitFor({ state: 'hidden' })
+  admin.once('dialog', (dialog) => dialog.accept())
   await button(admin, 'Back to APIs')
   assert.ok(streamRoute.id)
 
@@ -979,6 +986,7 @@ try {
     { copy: copied, known: created.id },
   )
   assert.deepEqual(denied, [403, 403, 403, 403, 403])
+  operatorPage.once('dialog', (dialog) => dialog.accept())
   await button(operatorPage, 'Back to APIs')
   await (await row(operatorPage, 'Browser Echo'))
     .getByRole('button', { name: 'Edit', exact: true })
@@ -1256,6 +1264,22 @@ try {
 
   await link(portal, 'API documentation')
   await locator(portal, 'heading', 'Browser Echo').waitFor()
+  await portal.waitForURL((url) => url.hash.startsWith('#catalog?api='))
+  const catalogLink = portal.url()
+  await portal.reload()
+  await locator(portal, 'heading', 'Browser Echo').waitFor()
+  assert.equal(portal.url(), catalogLink)
+  const sharedCatalogTab = await browser.newPage({ locale: 'en-US' })
+  try {
+    await sharedCatalogTab.goto(catalogLink)
+    await sharedCatalogTab.getByLabel('Email', { exact: true }).fill(developer)
+    await sharedCatalogTab.getByLabel('Password', { exact: true }).fill(developerPassword)
+    await button(sharedCatalogTab, 'Sign in')
+    await locator(sharedCatalogTab, 'heading', 'Browser Echo').waitFor()
+    assert.equal(new URL(sharedCatalogTab.url()).hash, new URL(catalogLink).hash)
+  } finally {
+    await sharedCatalogTab.close()
+  }
   const download = portal.waitForEvent('download')
   await link(portal, 'Download OpenAPI')
   const file = await download
@@ -1650,6 +1674,7 @@ try {
       exact: true,
     })
     .waitFor()
+  admin.once('dialog', (dialog) => dialog.accept())
   await button(admin, 'Back to APIs')
   await link(admin, 'Upstreams')
   await (await row(admin, 'Browser Fixture'))
@@ -1696,6 +1721,7 @@ try {
   ).json()
   assert.equal(reboundTest.target.kind, 'published')
   assert.equal(reboundTest.target.revision, rebound.upstream_revision)
+  admin.once('dialog', (dialog) => dialog.accept())
   await button(admin, 'Back to APIs')
   await link(admin, 'Upstreams')
   await (await row(admin, 'Browser Fixture'))
@@ -1826,6 +1852,9 @@ try {
   await checkSettingsDraft(browser, consoleOrigin)
   await checkWebhookDraft(browser, consoleOrigin)
   await checkCallLogs(browser, consoleOrigin, portalOrigin)
+  await checkCatalogLinks(browser, portalOrigin)
+  await checkPortalOnboarding(browser, portalOrigin)
+  await checkNativeTable(browser, consoleOrigin)
   await checkSigningSecret(browser, consoleOrigin)
   assert.deepEqual(errors, [])
   console.log(

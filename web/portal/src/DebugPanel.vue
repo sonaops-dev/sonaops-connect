@@ -140,13 +140,17 @@ function canLeave() {
   if (!hasWork()) return true
   return window.confirm(t(busy.value ? 'debugDraft.running' : 'debugDraft.leave'))
 }
-defineExpose({ hasWork, canLeave })
+function canChangeSelection(value: string) {
+  return (
+    value === apiID.value ||
+    !hasRequestWork() ||
+    window.confirm(t(busy.value ? 'debugDraft.running' : 'debugDraft.changeApi'))
+  )
+}
+defineExpose({ hasWork, canLeave, canChangeSelection })
 function selectApi(value: unknown) {
   if (typeof value !== 'string' || value === apiID.value) return
-  if (
-    hasRequestWork() &&
-    !window.confirm(t(busy.value ? 'debugDraft.running' : 'debugDraft.changeApi'))
-  ) {
+  if (!canChangeSelection(value)) {
     apiSelectKey.value++
     return
   }
@@ -260,13 +264,6 @@ watch(
   () => props.selected,
   (value) => {
     if (value === apiID.value) return
-    if (
-      hasRequestWork() &&
-      !window.confirm(t(busy.value ? 'debugDraft.running' : 'debugDraft.changeApi'))
-    ) {
-      emit('selectApi', apiID.value)
-      return
-    }
     apiID.value = value
   },
   { flush: 'sync' },

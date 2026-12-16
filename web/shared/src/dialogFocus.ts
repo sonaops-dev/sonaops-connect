@@ -57,7 +57,7 @@ export const vDialogFocus: ObjectDirective<HTMLElement> = {
         previous.focus()
     })
     void nextTick(() => {
-      if (element.isConnected && dialogs.at(-1) === element) element.focus()
+      if (element.isConnected && dialogs.at(-1) === element) element.focus({ preventScroll: true })
     })
   },
   unmounted(element) {

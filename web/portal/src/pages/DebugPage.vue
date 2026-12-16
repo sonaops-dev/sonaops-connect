@@ -5,7 +5,6 @@ import { usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import { Alert, Button } from '@arco-design/web-vue'
-import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading; selected: string }>()
 const emit = defineEmits<{ navigate: [name: string]; selectApi: [id: string] }>()
@@ -31,7 +30,13 @@ const panel = useTemplateRef('panel')
 function canLeave() {
   return panel.value?.canLeave() ?? true
 }
-defineExpose({ canLeave })
+function canChangeSelection(id: string) {
+  return panel.value?.canChangeSelection(id) ?? true
+}
+function clearSelection() {
+  if (canChangeSelection('')) emit('selectApi', '')
+}
+defineExpose({ canLeave, canChangeSelection })
 function beforeUnload(event: BeforeUnloadEvent) {
   if (panel.value?.hasWork()) {
     event.preventDefault()
@@ -49,15 +54,9 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
     :busy="busy && !loaded"
     :load-error="loaded ? undefined : error"
     :error="loaded ? error : undefined"
+    :reload="refresh"
+    :reload-busy="busy"
   >
-    <template #actions>
-      <Button
-        :aria-label="t('pageView.refresh')"
-        :loading="busy"
-        @click="refresh"
-        ><IconRefresh
-      /></Button>
-    </template>
     <Alert
       v-if="
         loaded && !error && props.selected && !data.catalog.some((api) => api.id === props.selected)
@@ -68,7 +67,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
       {{ t('debug.selectionUnavailable') }}
       <Button
         type="text"
-        @click="emit('selectApi', '')"
+        @click="clearSelection"
         >{{ t('debug.chooseAnotherApi') }}</Button
       >
     </Alert>

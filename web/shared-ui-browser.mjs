@@ -41,9 +41,24 @@ export async function checkSharedUI(browser, origin) {
       layout.currentWidth >= layout.currentTextWidth,
       'Current page should remain readable on mobile',
     )
+    await page.setViewportSize({ width: 320, height: 384 })
     await page.getByRole('button', { name: 'Create developer', exact: true }).first().click()
     const dialog = page.getByRole('dialog', { name: 'Create developer', exact: true })
     await dialog.waitFor()
+    const modalHeading = await page.locator('.arco-modal-header').boundingBox()
+    assert.ok(
+      modalHeading && modalHeading.y >= -1 && modalHeading.y + modalHeading.height <= 385,
+      'Modal heading should remain visible when opened in a short viewport',
+    )
+    assert.equal(await dialog.evaluate((element) => element === document.activeElement), true)
+    await page.keyboard.press('Tab')
+    const firstField = await page.evaluate(() =>
+      document.activeElement.getBoundingClientRect().toJSON(),
+    )
+    assert.ok(
+      firstField.top >= -1 && firstField.bottom <= 385,
+      'First field should be visible to keyboard users',
+    )
     await dialog.evaluate((element) => {
       const editable = document.createElement('div')
       editable.contentEditable = 'true'
@@ -65,6 +80,7 @@ export async function checkSharedUI(browser, origin) {
     )
     assert.equal(await dialog.evaluate((element) => element.contains(document.activeElement)), true)
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await page.setViewportSize({ width: 320, height: 700 })
     const search = page.getByLabel('Filter this list', { exact: true })
     await search.focus()
     await page.keyboard.press('Tab')

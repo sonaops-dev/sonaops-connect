@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { Button, Checkbox, Input, Select, Textarea } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute, TestEvidence as EvidenceRecord } from '../../../shared/src/api'
@@ -65,9 +65,29 @@ const result = ref<{
 const selected = ref('public-response')
 const events = ref<{ event: string; data: string; id: string; ms: number }[]>([])
 const firstEvent = ref<number>()
-let controller: AbortController | undefined
-onBeforeUnmount(() => controller?.abort())
+const controller = shallowRef<AbortController>()
+onBeforeUnmount(() => controller.value?.abort())
 const { busy, error, run } = useAction()
+function hasWork() {
+  return (
+    input.value.trim() !== '{}' ||
+    !!fixture.value ||
+    !!idempotencyKey.value ||
+    !!cursor.value ||
+    !!bodyDigest.value ||
+    !!rawInput.value.file ||
+    !!rawInput.value.text ||
+    !!rawFixture.value.file ||
+    !!rawFixture.value.text ||
+    fixtureStatus.value !== 200 ||
+    !!result.value ||
+    !!events.value.length
+  )
+}
+function isBusy() {
+  return busy.value
+}
+defineExpose({ hasWork, isBusy })
 watch(upstreamTarget, () => {
   result.value = undefined
   events.value = []
@@ -98,6 +118,7 @@ function parse(raw: string, label: string) {
 }
 
 function test() {
+  if (busy.value) return
   if (mode.value === 'live' && !liveConfirmation.value) return
   testedRevision.value = props.route.revision
   testedStream.value = streaming.value
@@ -165,7 +186,8 @@ function test() {
     if (mode.value === 'simulate')
       simulatedResponse.value = { status: fixtureStatus.value, body: fixtureValue }
     if (mode.value === 'live' && streaming.value) {
-      controller = new AbortController()
+      controller.value = new AbortController()
+      const signal = controller.value.signal
       events.value = []
       firstEvent.value = undefined
       const start = performance.now()
@@ -177,7 +199,7 @@ function test() {
         cache: 'no-store',
         headers: { Accept: media, 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...publicInput, ...test, mode: 'live' }),
-        signal: controller.signal,
+        signal,
       })
       if (!response.ok) {
         const error = await response.json()
@@ -207,9 +229,9 @@ function test() {
         await readRecords(
           response.body,
           (record) => add({ event: '', data: JSON.stringify(record), id: '' }),
-          controller.signal,
+          signal,
         )
-      else await readEvents(response.body, add, controller.signal)
+      else await readEvents(response.body, add, signal)
       liveConfirmation.value = false
       return
     }
@@ -219,6 +241,8 @@ function test() {
       mode: mode.value,
     })
     liveConfirmation.value = false
+  }).finally(() => {
+    controller.value = undefined
   })
 }
 </script>
@@ -244,6 +268,7 @@ function test() {
             <span>{{ t('testWorkbench.testMode') }}</span
             ><Select
               v-model="mode"
+              :disabled="busy"
               :aria-label="t('testWorkbench.testMode')"
               :options="[
                 {
@@ -377,7 +402,7 @@ function test() {
                 : t('testWorkbench.runSimulation')
             }}</Button
           ><Button
-            v-if="busy"
+            v-if="busy && controller"
             @click="controller?.abort()"
             >{{ t('stream.stop') }}</Button
           >

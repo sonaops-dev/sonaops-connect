@@ -192,6 +192,21 @@ const columns = computed(() => [
 ])
 const initialRoute = ref('')
 const activeSection = ref('api-base')
+const embeddedWorkbench = ref<{ hasWork: () => boolean; isBusy: () => boolean }>()
+const standaloneWorkbench = ref<{ hasWork: () => boolean; isBusy: () => boolean }>()
+function workbenchHasWork() {
+  return !!embeddedWorkbench.value?.hasWork() || !!standaloneWorkbench.value?.hasWork()
+}
+function workbenchBusy() {
+  return !!embeddedWorkbench.value?.isBusy() || !!standaloneWorkbench.value?.isBusy()
+}
+function confirmEditorLeave() {
+  const editorDirty = dirty.value || !!(route.value && saveImportReview.value)
+  const testDirty = workbenchHasWork()
+  if (editorDirty && testDirty) return window.confirm(t('apiWorkbench.discardAll'))
+  if (editorDirty) return window.confirm(t('apIs.discardUnsavedApiChanges'))
+  return !testDirty || window.confirm(t('apiWorkbench.discard'))
+}
 const dirty = computed(() => !!route.value && JSON.stringify(route.value) !== initialRoute.value)
 const canTestCurrent = computed(
   () =>
@@ -200,20 +215,17 @@ const canTestCurrent = computed(
       access.can('apis:test', 'api', routeID.value)),
 )
 function canLeave() {
+  if (saving.value || workbenchBusy()) return false
   if (importForm.value?.hasChanges()) return window.confirm(t('apiDraft.discardImport'))
   if (taskForm.value?.hasChanges()) return window.confirm(t('apiDraft.discardTask'))
-  return (
-    !(dirty.value || (route.value && saveImportReview.value)) ||
-    window.confirm(t('apIs.discardUnsavedApiChanges'))
-  )
+  return confirmEditorLeave()
 }
 defineExpose({ canLeave })
 function closeEditor() {
-  if (
-    (!dirty.value && !saveImportReview.value) ||
-    window.confirm(t('apIs.discardUnsavedApiChanges'))
-  )
-    route.value = undefined
+  if (!saving.value && !workbenchBusy() && confirmEditorLeave()) route.value = undefined
+}
+function closeTest() {
+  if (!workbenchBusy() && confirmEditorLeave()) testing.value = undefined
 }
 function closeImport() {
   if (!importForm.value?.hasChanges() || window.confirm(t('apiDraft.discardImport')))
@@ -225,6 +237,9 @@ function closeTask() {
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (
+    saving.value ||
+    workbenchBusy() ||
+    workbenchHasWork() ||
     dirty.value ||
     (route.value && saveImportReview.value) ||
     importForm.value?.hasChanges() ||
@@ -325,7 +340,7 @@ function review(
 
 function save(stay = false) {
   const draft = route.value
-  if (!draft) return
+  if (!draft || workbenchBusy()) return
   if (saveImportReview.value) {
     saveImportReview.value(draft)
     saveImportReview.value = undefined
@@ -341,10 +356,11 @@ function save(stay = false) {
   }
   return run(async () => {
     const id = routeID.value
+    const section = activeSection.value
     const saved = await admin.send<APIRoute>(id ? 'apis/' + id : 'apis', id ? 'PUT' : 'POST', draft)
-    if (stay) {
+    if (stay || workbenchHasWork()) {
       open(saved)
-      activeSection.value = 'api-test'
+      activeSection.value = stay ? 'api-test' : section
     } else route.value = undefined
     await refresh()
   }, t('apIs.apiDraftSaved'))
@@ -425,14 +441,16 @@ function save(stay = false) {
             <Button
               v-if="!routeID || (canTestCurrent && dirty)"
               :loading="saving"
+              :disabled="workbenchBusy()"
               @click="save(true)"
               >{{ t(routeID ? 'workspace.saveAndTest' : 'apIs.saveDraft') }}</Button
             >
             <div
               v-if="routeID && canTestCurrent"
-              v-show="!dirty"
+              v-show="!dirty || workbenchBusy()"
             >
               <TestWorkbench
+                ref="embeddedWorkbench"
                 :route="{ ...route, id: routeID }"
                 embedded
               />
@@ -457,6 +475,7 @@ function save(stay = false) {
           type="primary"
           html-type="submit"
           :loading="saving"
+          :disabled="workbenchBusy()"
           >{{ t(saveImportReview ? 'importCandidates.saveReview' : 'apIs.saveDraft') }}</Button
         >
       </div>
@@ -476,8 +495,9 @@ function save(stay = false) {
 
   <TestWorkbench
     v-else-if="testing"
+    ref="standaloneWorkbench"
     :route="testing"
-    @close="testing = undefined"
+    @close="closeTest"
   />
 
   <PageView

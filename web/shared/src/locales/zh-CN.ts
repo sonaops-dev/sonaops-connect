@@ -380,6 +380,8 @@ export default {
     '请尝试其他应用、API 或 HTTP 状态筛选条件。',
 
   'catalog.apiDocumentationNavigation': 'API 文档导航',
+  'catalog.selectionUnavailable': '此 API 不可用',
+  'catalog.chooseAvailableApi': '请从列表中选择可用 API，或联系管理员。',
   'catalog.code': '代码',
   'catalog.completeParameterDefinition': '完整参数定义',
   'catalog.completeRequestSchema': '完整请求模式',
@@ -1348,10 +1350,18 @@ export default {
   'temporarySafety.leaveWarning': '此临时密码仅显示一次。离开前请确认已保存。',
   'temporarySafety.confirm': '继续',
   'draftSafety.discard': '放弃未保存的更改？',
+  'workspace.historyPositionChanged':
+    '此浏览器无法恢复原来的历史位置。可使用后退访问刚才的目标页面，前进记录可能已被移除。',
+  'apiWorkbench.discard': '放弃当前测试输入和结果？',
+  'apiWorkbench.discardAll': '放弃尚未保存的 API 修改以及当前测试输入和结果？',
   'debugDraft.leave': '离开调试器？当前请求、令牌和响应将被清除。',
   'debugDraft.running': '离开调试器？浏览器将停止当前请求，但服务端可能仍在处理。',
   'debugDraft.changeApi': '切换到其他 API？当前请求和响应将被清除。',
   'debugDraft.apiChanged':
     '此 API 已变更。当前请求和响应使用的是旧定义，发送新请求前请切换到最新定义。',
   'debugDraft.useLatest': '使用最新定义',
+  'portalCreate.created': '应用 {name} 已创建。生成凭证后即可请求访问令牌。',
+  'portalCreate.noScope': '此应用尚未选择 API。发送请求前请先添加 API 访问范围。',
+  'portalCreate.credentials': '生成应用凭证',
+  'portalCreate.editScope': '编辑 API 范围',
 } satisfies typeof en

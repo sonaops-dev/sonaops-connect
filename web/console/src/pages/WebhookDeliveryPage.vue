@@ -4,6 +4,7 @@ import { Alert, Button, Input, InputPassword, Tag, Textarea } from '@arco-design
 import { message, timestamp } from '../../../shared/src/api'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
+import { vScrollableRegion } from '../../../shared/src/scrollableRegion'
 import PageView from '../../../shared/src/PageView.vue'
 import { t } from '../../../shared/src/locale'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
@@ -372,6 +373,7 @@ async function showAttempts(delivery: Delivery) {
       </div>
       <div
         v-if="deliveries.length"
+        v-scrollable-region
         class="table-wrap"
       >
         <table>

@@ -12,16 +12,27 @@ export async function checkPortalDebugDrafts(browser, origin) {
     public_response: { mode: 'single', format: 'json', status: 200 },
   }))
   let notifyStarted
-  let failCatalog = false
+  let failCatalog = true
   let removeSelected = false
+  let holdCatalog = false
+  let finishCatalog
+  let notifyCatalogStarted
+  const catalogStarted = new Promise((resolve) => {
+    notifyCatalogStarted = resolve
+  })
   const started = new Promise((resolve) => {
     notifyStarted = resolve
   })
   try {
-    await page.route('**/manage/**', (route) => {
+    await page.route('**/manage/**', async (route) => {
       const path = new URL(route.request().url()).pathname
       if (path.endsWith('/catalog') && failCatalog)
         return route.fulfill({ status: 503, json: { message: 'Catalog unavailable' } })
+      if (path.endsWith('/catalog') && holdCatalog)
+        await new Promise((resolve) => {
+          finishCatalog = resolve
+          notifyCatalogStarted()
+        })
       const data =
         path === '/manage/session'
           ? { id: 'dev', email: 'dev@example.test', role: 'developer' }
@@ -36,10 +47,27 @@ export async function checkPortalDebugDrafts(browser, origin) {
       await route.fulfill({ json: { code: 'OK' } }).catch(() => {})
     })
     await page.goto(origin + '/#debug?api=one')
+    await page.getByText('Catalog unavailable', { exact: true }).waitFor()
+    failCatalog = false
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await page.getByText('Catalog unavailable', { exact: true }).waitFor({ state: 'detached' })
     await page.getByText('Authentication', { exact: true }).click()
     await page.getByLabel('Bearer token').fill('example-token')
     await page.getByText('Parameters', { exact: true }).click()
     await page.getByLabel('Query parameters').fill('q=first')
+    holdCatalog = true
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await catalogStarted
+    assert.equal(await page.getByLabel('Query parameters').inputValue(), 'q=first')
+    assert.equal(
+      await page.getByRole('button', { name: 'Refresh', exact: true }).isDisabled(),
+      true,
+    )
+    holdCatalog = false
+    finishCatalog()
+    await page.waitForFunction(
+      () => !document.querySelector('button[aria-label="Refresh"].arco-btn-loading'),
+    )
     assert.equal(
       await page.evaluate(() => {
         const e = new Event('beforeunload', { cancelable: true })
@@ -109,6 +137,7 @@ export async function checkPortalDebugDrafts(browser, origin) {
   } finally {
     await page.context().close()
   }
+  await checkPortalDebugHistory(browser, origin)
 }
 
 export async function checkPortalDebugTaskContext(browser, origin) {
@@ -266,6 +295,97 @@ export async function checkPortalDebugTaskContext(browser, origin) {
       true,
     )
     console.log('PASS task context isolation on API and authorization changes')
+  } finally {
+    await page.context().close()
+  }
+}
+
+export async function checkPortalDebugHistory(browser, origin) {
+  const page = await browser.newPage({ locale: 'en-US' })
+  page.setDefaultTimeout(10000)
+  const catalog = ['one', 'two'].map((id) => ({
+    id,
+    name: id,
+    method: 'GET',
+    path: '/api/' + id,
+    public_request: { format: 'none' },
+    public_response: { mode: 'single', format: 'json', status: 200 },
+  }))
+  try {
+    await page.route('**/manage/**', (route) => {
+      const path = new URL(route.request().url()).pathname
+      const data =
+        path === '/manage/session'
+          ? { id: 'dev', email: 'dev@example.test', role: 'developer' }
+          : path.endsWith('/catalog')
+            ? catalog
+            : []
+      return route.fulfill({ json: data })
+    })
+    await page.goto(origin + '/#debug?api=one')
+    await page.getByText('Authentication', { exact: true }).click()
+    await page.getByLabel('Bearer token').fill('example-token')
+    await page.evaluate(() => {
+      location.hash = '#debug?api=two'
+    })
+    await page.waitForURL('**/#debug?api=two')
+    await page.getByText('/api/two', { exact: true }).waitFor()
+    await page.evaluate(() => {
+      location.hash = '#debug?api=one'
+    })
+    await page.waitForURL('**/#debug?api=one')
+    await page.getByText('/api/one', { exact: true }).waitFor()
+    await page.getByText('Parameters', { exact: true }).click()
+    await page.getByLabel('Query parameters').fill('q=one')
+    async function attempt(direction, accept, expected) {
+      let prompts = 0
+      const handled = new Promise((resolve, reject) =>
+        page.once('dialog', async (dialog) => {
+          try {
+            prompts++
+            assert.match(dialog.message(), /Choose another API/)
+            await (accept ? dialog.accept() : dialog.dismiss())
+            resolve()
+          } catch (error) {
+            reject(error)
+          }
+        }),
+      )
+      const traversal = (
+        direction === 'back' ? page.goBack({ timeout: 1200 }) : page.goForward({ timeout: 1200 })
+      ).catch(() => {})
+      let timer
+      try {
+        await Promise.race([
+          handled,
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error(`No confirmation for ${direction}, accept=${accept}`)),
+              10000,
+            )
+          }),
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
+      await traversal
+      await page.waitForTimeout(180)
+      await page.waitForURL('**/' + expected)
+      assert.equal(prompts, 1)
+    }
+    await attempt('back', false, '#debug?api=one')
+    assert.equal(await page.getByLabel('Query parameters').inputValue(), 'q=one')
+    await attempt('back', true, '#debug?api=two')
+    await page.getByText('/api/two', { exact: true }).waitFor()
+    await page.getByLabel('Query parameters').fill('q=two')
+    await attempt('forward', false, '#debug?api=two')
+    assert.equal(await page.getByLabel('Query parameters').inputValue(), 'q=two')
+    await attempt('forward', true, '#debug?api=one')
+    await page.getByText('/api/one', { exact: true }).waitFor()
+    assert.equal(await page.getByLabel('Query parameters').inputValue(), '')
+    await page.getByText('Authentication', { exact: true }).click()
+    assert.equal(await page.getByLabel('Bearer token').inputValue(), 'example-token')
+    console.log('PASS debugger same-page history protection')
   } finally {
     await page.context().close()
   }

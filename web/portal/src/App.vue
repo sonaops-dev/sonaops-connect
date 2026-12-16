@@ -80,10 +80,16 @@ const details = computed<Record<string, string>>(() => ({
   account: t('portal.manageYourPasswordAndPortalSessions'),
 }))
 
-const currentPage = ref<{ canLeave?: () => boolean }>()
+const currentPage = ref<{
+  canLeave?: () => boolean
+  canChangeSelection?: (id: string) => boolean
+}>()
 const { page, params, session, loading, error, setPage, logout, signIn } = useWorkspace(
   navigation.value.map((item) => item.name),
   () => currentPage.value?.canLeave?.() ?? true,
+  (name, nextParams) =>
+    name !== 'debug' ||
+    (currentPage.value?.canChangeSelection?.(nextParams.get('api') ?? '') ?? true),
 )
 const { platform } = usePlatform('common.developerPortal')
 const heading = computed(() => ({
@@ -92,6 +98,9 @@ const heading = computed(() => ({
 }))
 const debugSelection = computed(() =>
   page.value === 'debug' ? (params.value.get('api') ?? '') : '',
+)
+const catalogSelection = computed(() =>
+  page.value === 'catalog' ? (params.value.get('api') ?? '') : '',
 )
 const createApplication = ref(false)
 function navigate(name: string) {
@@ -108,6 +117,9 @@ function openDebug(id: string) {
 }
 function selectDebugApi(id: string) {
   setPage('debug', new URLSearchParams(id ? { api: id } : {}), true)
+}
+function selectCatalogApi(id: string, replace = false) {
+  setPage('catalog', new URLSearchParams(id ? { api: id } : {}), replace)
 }
 </script>
 
@@ -152,11 +164,13 @@ function selectDebugApi(id: string) {
         v-bind="
           page === 'debug'
             ? { selected: debugSelection }
-            : page === 'account'
-              ? { email: session.email }
-              : page === 'applications'
-                ? { createOnMount: createApplication }
-                : {}
+            : page === 'catalog'
+              ? { selected: catalogSelection }
+              : page === 'account'
+                ? { email: session.email }
+                : page === 'applications'
+                  ? { createOnMount: createApplication }
+                  : {}
         "
         v-on="
           page === 'overview'
@@ -164,7 +178,7 @@ function selectDebugApi(id: string) {
             : page === 'debug'
               ? { navigate, selectApi: selectDebugApi }
               : page === 'catalog'
-                ? { debug: openDebug }
+                ? { debug: openDebug, selectApi: selectCatalogApi }
                 : page === 'applications'
                   ? {
                       createOpened: () => {
