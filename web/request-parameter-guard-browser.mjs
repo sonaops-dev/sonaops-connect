@@ -26,7 +26,7 @@ export async function checkRequestParameterGuard(browser, origin) {
     const request = page.locator('#api-request-public')
     const add = request.getByRole('button', { name: 'Add query parameter', exact: true })
     await add.click()
-    await request.getByRole('button', { name: 'Remove parameter', exact: true }).click()
+    await request.getByRole('button', { name: /^Remove parameter: / }).click()
     assert.equal(await page.getByRole('dialog', { name: 'Discard parameter settings?' }).count(), 0)
     await page.waitForFunction(
       () => document.activeElement?.textContent?.trim() === 'Add query parameter',
@@ -37,13 +37,13 @@ export async function checkRequestParameterGuard(browser, origin) {
     await name.blur()
     const value = request.getByLabel('Default value (JSON)', { exact: true })
     await value.fill('{')
-    const required = request.getByRole('checkbox', { name: 'Required', exact: true })
+    const required = request.getByRole('checkbox', { name: /^Required: / })
     await required.locator('..').click()
     let dialog = page.getByRole('dialog', { name: 'Discard parameter settings?', exact: true })
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     assert.equal(await value.inputValue(), '{')
     assert.equal(await required.isChecked(), false)
-    await request.getByRole('button', { name: 'Remove parameter', exact: true }).click()
+    await request.getByRole('button', { name: /^Remove parameter: / }).click()
     dialog = page.getByRole('dialog', { name: 'Discard parameter settings?', exact: true })
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     assert.equal(await value.inputValue(), '{')
@@ -53,12 +53,9 @@ export async function checkRequestParameterGuard(browser, origin) {
     assert.equal(await required.isChecked(), true)
     await required.locator('..').click()
     assert.equal(await value.inputValue(), '')
-    await request.getByRole('button', { name: 'Remove parameter', exact: true }).click()
+    await request.getByRole('button', { name: /^Remove parameter: / }).click()
     await dialog.getByRole('button', { name: 'Discard settings', exact: true }).click()
-    assert.equal(
-      await request.getByRole('button', { name: 'Remove parameter', exact: true }).count(),
-      0,
-    )
+    assert.equal(await request.getByRole('button', { name: /^Remove parameter: / }).count(), 0)
     await page.waitForFunction(
       () => document.activeElement?.textContent?.trim() === 'Add query parameter',
     )

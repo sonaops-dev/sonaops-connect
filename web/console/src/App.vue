@@ -183,7 +183,11 @@ watch(
   },
   { immediate: true },
 )
-const { platform, refreshPlatform } = usePlatform('common.adminConsole')
+const { platform, refreshPlatform } = usePlatform('common.adminConsole', () =>
+  session.value && allowedPage(page.value)
+    ? (navigation.value.find((item) => item.name === page.value)?.title ?? '')
+    : '',
+)
 const heading = computed(() => ({
   title: navigation.value.find((item) => item.name === page.value)?.title ?? '',
   description: details.value[page.value],

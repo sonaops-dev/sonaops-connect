@@ -427,7 +427,7 @@ function releaseSaved() {
         role="status"
         >{{ t('pageView.recordChanged') }}</Alert
       >
-      <section class="panel">
+      <section class="panel upstream-summary">
         <div class="panel-title">
           <div>
             <div class="action-row">
@@ -836,6 +836,16 @@ function releaseSaved() {
 </template>
 
 <style scoped>
+.upstream-summary .panel-title > div {
+  min-width: 0;
+  max-width: 100%;
+}
+.upstream-summary .panel-title h2,
+.upstream-summary .panel-title p {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .upstream-form-actions {
   display: flex;
   justify-content: flex-end;

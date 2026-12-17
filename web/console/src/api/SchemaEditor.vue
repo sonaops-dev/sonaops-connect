@@ -11,7 +11,7 @@ function schemaNodeKey(schema: SchemaNode) {
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
 import { scrollBehavior } from '../../../shared/src/motion'
-import { computed, ref, useId } from 'vue'
+import { computed, nextTick, ref, toRaw, useId } from 'vue'
 import { Button, Checkbox, Input, InputNumber, Select, Tree } from '@arco-design/web-vue'
 import Modal from '../../../shared/src/Modal.vue'
 import type { Schema, SchemaType } from '../../../shared/src/api'
@@ -147,6 +147,9 @@ function confirmChange() {
   pendingChange.value = undefined
 }
 const propertyKeys = new WeakMap<Schema, number>()
+const newProperties = new WeakMap<Schema, string>()
+const pendingProperty = ref<{ mode: 'remove' | 'require'; key: string }>()
+const addPropertyButton = ref<InstanceType<typeof Button>>()
 let nextPropertyKey = 0
 function propertyKey(schema: Schema) {
   if (!propertyKeys.has(schema)) propertyKeys.set(schema, ++nextPropertyKey)
@@ -164,7 +167,10 @@ const nullable = computed({
 
 function addProperty() {
   const properties = props.schema.properties ?? {}
-  props.schema.properties = { ...properties, [newKey(properties, 'field')]: { type: 'string' } }
+  const key = newKey(properties, 'field')
+  const child: Schema = { type: 'string' }
+  newProperties.set(child, key)
+  props.schema.properties = { ...properties, [key]: child }
 }
 
 function changeProperty(key: string, event: Event) {
@@ -181,18 +187,68 @@ function changeProperty(key: string, event: Event) {
   props.schema.required = props.schema.required?.map((name) => (name === key ? newName : name))
 }
 
-function removeProperty(key: string) {
+function applyRemoveProperty(key: string) {
   delete props.schema.properties?.[key]
   props.schema.required = props.schema.required?.filter((name) => name !== key)
+  void nextTick(() =>
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body)
+        addPropertyButton.value?.$el?.focus({ preventScroll: true })
+    }),
+  )
 }
-
-function setRequired(key: string, checked: boolean) {
+function invalidPropertyInput(key: string) {
+  const child = props.schema.properties?.[key]
+  if (!child) return false
+  return !!nodeElement.value?.querySelector(
+    `[data-schema-property="${propertyKey(child)}"] textarea:invalid`,
+  )
+}
+function invalidPropertyDefault(key: string) {
+  const child = props.schema.properties?.[key]
+  if (!child) return false
+  const section = nodeElement.value?.querySelector(`[data-schema-property="${propertyKey(child)}"]`)
+  const fields = section?.querySelector(':scope > fieldset > .form-grid')
+  return [...(fields?.querySelectorAll('textarea:invalid') ?? [])].some(
+    (element) => element.getAttribute('aria-label') === t('requestEditor.defaultValueJson'),
+  )
+}
+function removeProperty(key: string) {
+  const child = props.schema.properties?.[key]
+  if (
+    child &&
+    newProperties.get(toRaw(child)) === key &&
+    JSON.stringify(child) === JSON.stringify({ type: 'string' }) &&
+    !props.schema.required?.includes(key) &&
+    !invalidPropertyInput(key)
+  )
+    applyRemoveProperty(key)
+  else pendingProperty.value = { mode: 'remove', key }
+}
+function applyRequired(key: string, checked: boolean) {
   const names = (props.schema.required ?? []).filter((name) => name !== key)
   if (checked) {
     names.push(key)
     if (props.schema.properties?.[key]) delete props.schema.properties[key].default
   }
   props.schema.required = names
+}
+function setRequired(key: string, checked: boolean) {
+  if (
+    checked &&
+    (props.schema.properties?.[key]?.default !== undefined || invalidPropertyDefault(key))
+  ) {
+    pendingProperty.value = { mode: 'require', key }
+  } else applyRequired(key, checked)
+}
+function confirmProperty() {
+  const change = pendingProperty.value
+  pendingProperty.value = undefined
+  if (!change) return
+  if (change.mode === 'remove') applyRemoveProperty(change.key)
+  else {
+    applyRequired(change.key, true)
+  }
 }
 
 function setNumber(
@@ -348,6 +404,7 @@ function setNumber(
       <section
         v-for="(child, key) in schema.properties"
         :key="propertyKey(child)"
+        :data-schema-property="propertyKey(child)"
       >
         <div class="named-row">
           <label
@@ -360,7 +417,7 @@ function setNumber(
               @change="changeProperty(key, $event)"
           /></label>
           <Checkbox
-            :model-value="schema.required?.includes(key)"
+            :model-value="!!schema.required?.includes(key)"
             @change="(value) => setRequired(key, !!value)"
             >{{ t('common.required') }}</Checkbox
           >
@@ -380,6 +437,7 @@ function setNumber(
         />
       </section>
       <Button
+        ref="addPropertyButton"
         size="small"
         @click="addProperty"
         >{{ t('schemaEditor.addProperty') }}</Button
@@ -395,6 +453,25 @@ function setNumber(
       :can-be-null="canBeNull"
     />
   </fieldset>
+  <Modal
+    v-if="pendingProperty"
+    :title="t('schemaChange.propertyTitle')"
+    :submit="t('schemaChange.propertyConfirm')"
+    :busy="false"
+    @close="pendingProperty = undefined"
+    @submit="confirmProperty"
+  >
+    <p>
+      {{
+        t(
+          pendingProperty.mode === 'remove'
+            ? 'schemaChange.propertyRemove'
+            : 'schemaChange.propertyRequired',
+          { field: pendingProperty.key },
+        )
+      }}
+    </p>
+  </Modal>
   <Modal
     v-if="pendingChange"
     :title="t('schemaChange.title')"

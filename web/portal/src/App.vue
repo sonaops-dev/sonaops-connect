@@ -91,7 +91,9 @@ const { page, params, session, loading, error, setPage, logout, signIn } = useWo
     name !== 'debug' ||
     (currentPage.value?.canChangeSelection?.(nextParams.get('api') ?? '') ?? true),
 )
-const { platform } = usePlatform('common.developerPortal')
+const { platform } = usePlatform('common.developerPortal', () =>
+  session.value ? (navigation.value.find((item) => item.name === page.value)?.title ?? '') : '',
+)
 const heading = computed(() => ({
   title: navigation.value.find((item) => item.name === page.value)?.title ?? '',
   description: details.value[page.value],

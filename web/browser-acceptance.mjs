@@ -49,6 +49,10 @@ import { checkAPISelectionIdentities } from './api-selection-identities-browser.
 import { checkExpressionInputGuard } from './expression-input-guard-browser.mjs'
 import { checkPortalCreatedOverflow } from './portal-created-overflow-browser.mjs'
 import { checkNestedTableScroll } from './nested-table-scroll-browser.mjs'
+import { checkPageTitles } from './page-title-browser.mjs'
+import { checkSchemaPropertyGuard } from './schema-property-guard-browser.mjs'
+import { checkRequestParameterAccess } from './request-parameter-access-browser.mjs'
+import { checkUpstreamLongContent } from './upstream-long-content-browser.mjs'
 import { checkGroupsRefresh } from './groups-refresh-browser.mjs'
 import { checkConsoleRefreshGuards } from './console-refresh-guard-browser.mjs'
 import { checkPortalReadonlyRefresh } from './portal-readonly-refresh-browser.mjs'
@@ -212,7 +216,7 @@ async function declareRequest(section, title, query, bodyField) {
   await setArcoCheckbox(
     section
       .getByRole('group', { name: 'Query parameters', exact: true })
-      .getByRole('checkbox', { name: 'Required', exact: true }),
+      .getByRole('checkbox', { name: /^Required: / }),
   )
   await setArcoCheckbox(
     section.getByRole('checkbox', { name: 'Define ' + title.toLowerCase() + ' body', exact: true }),
@@ -1955,6 +1959,10 @@ try {
   await checkExpressionInputGuard(browser, consoleOrigin)
   await checkPortalCreatedOverflow(browser, portalOrigin)
   await checkNestedTableScroll(browser, consoleOrigin, portalOrigin)
+  await checkPageTitles(browser, consoleOrigin, portalOrigin)
+  await checkSchemaPropertyGuard(browser, consoleOrigin)
+  await checkRequestParameterAccess(browser, consoleOrigin)
+  await checkUpstreamLongContent(browser, consoleOrigin)
   await checkGroupsRefresh(browser, consoleOrigin)
   await checkConsoleRefreshGuards(browser, consoleOrigin)
   await checkPortalReadonlyRefresh(browser, portalOrigin)

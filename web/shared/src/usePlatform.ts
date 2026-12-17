@@ -9,10 +9,15 @@ export interface PlatformBrand {
 
 const defaultBrand: PlatformBrand = { title: 'Sonaops Connect', support_email: '' }
 
-export function usePlatform(workspaceTitle: 'common.adminConsole' | 'common.developerPortal') {
+export function usePlatform(
+  workspaceTitle: 'common.adminConsole' | 'common.developerPortal',
+  pageTitle: () => string,
+) {
   const platform = ref(defaultBrand)
   watchEffect(() => {
-    document.title = t(workspaceTitle) + ' · ' + platform.value.title
+    document.title = [pageTitle(), t(workspaceTitle), platform.value.title]
+      .filter(Boolean)
+      .join(' · ')
   })
   async function refreshPlatform() {
     try {

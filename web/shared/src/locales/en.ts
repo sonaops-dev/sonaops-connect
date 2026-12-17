@@ -990,6 +990,8 @@ export default {
   'requestEditor.queryName': '{title} Query name',
   'requestEditor.querySchema': 'Query schema',
   'requestEditor.removeParameter': 'Remove parameter',
+  'requestEditor.requiredFor': 'Required: {title}, {location}, {name}',
+  'requestEditor.removeParameterFor': 'Remove parameter: {title}, {location}, {name}',
   'requestEditor.requireBody': 'Require body',
   'requestEditor.schemaAndDefault': 'Schema and default',
   'requestEditor.selectAMethodThatAcceptsARequestBody':
@@ -1063,6 +1065,11 @@ export default {
 
   'schemaEditor.addProperty': 'Add property',
   'schemaChange.title': 'Change schema?',
+  'schemaChange.propertyTitle': 'Discard property settings?',
+  'schemaChange.propertyConfirm': 'Discard settings',
+  'schemaChange.propertyRemove':
+    'Removing {field} also removes its nested schema, constraints, and default values.',
+  'schemaChange.propertyRequired': 'Making {field} required removes its default value.',
   'schemaChange.confirm': 'Change schema',
   'schemaChange.typeLoss':
     'Changing the type of {field} removes its current fields, constraints and default value.',

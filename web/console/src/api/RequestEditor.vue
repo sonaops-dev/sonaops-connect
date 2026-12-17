@@ -234,6 +234,9 @@ function toggleBody(checked: boolean) {
             ><Checkbox
               :model-value="record.parameter.required"
               :disabled="key === 'path'"
+              :aria-label="
+                t('requestEditor.requiredFor', { title, location: t(legend), name: record.name })
+              "
               @change="
                 (value) => requireParameter(key, record.name, record.parameter, record.id, !!value)
               "
@@ -262,6 +265,13 @@ function toggleBody(checked: boolean) {
             ><Button
               type="text"
               status="danger"
+              :aria-label="
+                t('requestEditor.removeParameterFor', {
+                  title,
+                  location: t(legend),
+                  name: record.name,
+                })
+              "
               @click="removeParameter(key, record.name, record.parameter, record.id, $event)"
               >{{ t('requestEditor.removeParameter') }}</Button
             ></template
@@ -361,5 +371,13 @@ function toggleBody(checked: boolean) {
 }
 .parameter-table :deep(input:not([type='checkbox'])) {
   width: 100%;
+}
+.parameter-table :deep(.arco-checkbox:has(input:focus-visible)) {
+  outline: 2px solid var(--request-parameter-focus, #006a70);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+:global(body[arco-theme='dark']) {
+  --request-parameter-focus: #9de0d8;
 }
 </style>
