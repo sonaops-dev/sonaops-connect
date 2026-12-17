@@ -11,7 +11,6 @@ import {
   Card,
 } from '@arco-design/web-vue'
 import {
-  IconApps,
   IconClose,
   IconExport,
   IconHome,
@@ -169,6 +168,10 @@ function navigate(event: MouseEvent, name: string) {
   if (open.value) closeNavigation()
   emit('page', name)
 }
+
+function deactivatePage(element: Element) {
+  element.setAttribute('inert', '')
+}
 </script>
 
 <template>
@@ -203,11 +206,11 @@ function navigate(event: MouseEvent, name: string) {
         ><IconMenuUnfold
       /></Button>
       <div class="topbar-brand">
-        <span
+        <img
           class="logomark"
-          aria-hidden="true"
-          ><IconApps
-        /></span>
+          src="/logo.svg"
+          alt=""
+        />
         <strong :title="platform.title">{{ platform.title }}</strong>
       </div>
       <div class="topbar-actions">
@@ -273,11 +276,11 @@ function navigate(event: MouseEvent, name: string) {
         v-if="open"
         class="side-brand"
       >
-        <span
+        <img
           class="logomark"
-          aria-hidden="true"
-          ><IconApps
-        /></span>
+          src="/logo.svg"
+          alt=""
+        />
         <div class="brand-name">
           <strong>{{ platform.title }}</strong>
           <span>{{ workspaceName }}</span>
@@ -358,13 +361,40 @@ function navigate(event: MouseEvent, name: string) {
           <BreadcrumbItem>{{ current.group }}</BreadcrumbItem>
           <BreadcrumbItem>{{ current.title }}</BreadcrumbItem>
         </Breadcrumb>
-        <slot />
+        <Transition
+          name="workspace-page"
+          mode="out-in"
+          @before-leave="deactivatePage"
+        >
+          <div
+            :key="page"
+            class="workspace-page"
+          >
+            <slot />
+          </div>
+        </Transition>
       </main>
     </div>
   </div>
 </template>
 
 <style scoped>
+.workspace-page-enter-active {
+  transition: opacity 160ms ease-out;
+}
+.workspace-page-leave-active {
+  transition: opacity 90ms ease-in;
+}
+.workspace-page-enter-from,
+.workspace-page-leave-to {
+  opacity: 0.82;
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-page-enter-from,
+  .workspace-page-leave-to {
+    opacity: 1;
+  }
+}
 .account-menu {
   position: relative;
 }

@@ -85,6 +85,8 @@ type loginTranslation struct {
 
 var loginMessages = map[string]loginTranslation{
 	"language":               {"Language", "语言"},
+	"switchToLightTheme":     {"Switch to light theme", "切换到亮色主题"},
+	"switchToDarkTheme":      {"Switch to dark theme", "切换到暗色主题"},
 	"signIn":                 {"Sign in", "登录"},
 	"adminConsole":           {"Admin Console", "管理控制台"},
 	"developerPortal":        {"Developer Portal", "开发者门户"},

@@ -646,15 +646,9 @@ body[arco-theme='dark'] {
   white-space: nowrap;
 }
 .logomark {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  flex: 0 0 28px;
-  border-radius: 4px;
-  background: rgb(var(--primary-6));
-  color: #fff;
-  font-size: 18px;
+  width: 32px;
+  height: 32px;
+  flex: none;
 }
 .topbar-actions {
   margin-left: auto;
@@ -997,11 +991,38 @@ fieldset,
   white-space: normal;
 }
 
-/* Arco draws focus on the input wrapper. */
-body .arco-input-wrapper .arco-input:focus-visible,
-body .arco-textarea-wrapper .arco-textarea:focus-visible,
-body .arco-select-view .arco-select-view-input:focus-visible {
+/* Form fields show focus through a change in fill. */
+body :is(.arco-input, .arco-textarea, .arco-select-view, .arco-select-view-input):focus {
   outline: none;
+}
+body
+  :is(.arco-input-wrapper, .arco-textarea-wrapper, .arco-select-view):is(
+    :focus-within,
+    .arco-input-focus,
+    .arco-textarea-focus,
+    .arco-select-view-focus
+  ) {
+  background-color: var(--color-fill-3);
+  border-color: transparent;
+}
+body
+  :is(
+    input:not(
+      [type='checkbox'],
+      [type='radio'],
+      [type='file'],
+      [type='range'],
+      [type='color'],
+      [type='button'],
+      [type='submit'],
+      [type='reset'],
+      [type='image']
+    ),
+    textarea,
+    select
+  ):not([class*='arco-']):focus {
+  outline: none;
+  background-color: var(--color-fill-2);
 }
 .topbar-actions .theme-button,
 .topbar-actions .account-button {

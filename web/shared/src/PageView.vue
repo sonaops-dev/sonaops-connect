@@ -5,6 +5,7 @@ import { Alert, Button, Card } from '@arco-design/web-vue'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import { computed, ref, watch } from 'vue'
 import PageSkeleton from './PageSkeleton.vue'
+import { beginWorkspaceLoad } from './workspaceLoading'
 import type { LoadStatus } from './pageData'
 const props = withDefaults(
   defineProps<{
@@ -12,7 +13,7 @@ const props = withDefaults(
     description: string
     loadError?: string
     error?: string
-    reload?: () => void
+    reload?: () => unknown
     reloadBusy?: boolean
     loadStatus?: LoadStatus
   }>(),
@@ -33,6 +34,14 @@ const mayShow = computed(
     props.loadStatus === 'refreshing' ||
     props.loadStatus === 'stale',
 )
+async function refresh() {
+  const finish = beginWorkspaceLoad()
+  try {
+    await props.reload?.()
+  } finally {
+    finish()
+  }
+}
 </script>
 
 <template>
@@ -55,7 +64,7 @@ const mayShow = computed(
           :aria-label="t(reloadBusy ? 'pageView.refreshing' : 'pageView.refresh')"
           :loading="reloadBusy"
           :disabled="reloadBusy"
-          @click="reload"
+          @click="refresh"
         >
           <template #icon><IconRefresh /></template>
         </Button>

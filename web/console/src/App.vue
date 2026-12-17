@@ -17,15 +17,15 @@ import {
   IconUserGroup,
 } from '@arco-design/web-vue/es/icon'
 import { computed, ref, provide, watch } from 'vue'
-import { ConfigProvider } from '@arco-design/web-vue'
+import { Alert, Button, ConfigProvider } from '@arco-design/web-vue'
 import { arcoLocale, t } from '../../shared/src/locale'
 import { uiMessage } from '../../shared/src/api'
 import AppFrame from '../../shared/src/AppFrame.vue'
-import Gate from '../../shared/src/Gate.vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import { consoleAccessKey, sessionCan } from './access'
 import { usePlatform } from '../../shared/src/usePlatform'
 import { useWorkspace } from '../../shared/src/useWorkspace'
+import { useWorkspaceLoading } from '../../shared/src/workspaceLoading'
 import { defineWorkspacePage } from '../../shared/src/defineWorkspacePage'
 const pages: Record<string, ReturnType<typeof defineWorkspacePage>> = {
   overview: defineWorkspacePage(() => import('./pages/OverviewPage.vue')),
@@ -151,10 +151,11 @@ const details = computed<Record<string, string>>(() => ({
 }))
 
 const currentPage = ref<{ canLeave?: () => boolean }>()
-const { page, params, session, loading, error, setPage, logout, signIn } = useWorkspace(
+const { page, params, session, loading, error, setPage, logout, restoreSession } = useWorkspace(
   navigation.value.map((item) => item.name),
   () => currentPage.value?.canLeave?.() ?? true,
 )
+useWorkspaceLoading(loading)
 const scopeForPage: Record<string, string> = {
   overview: 'overview:read',
   apis: 'apis:read',
@@ -208,22 +209,22 @@ const heading = computed(() => ({
 <template>
   <ConfigProvider :locale="arcoLocale">
     <template #empty><EmptyState /></template>
-    <div
-      v-if="loading"
-      class="loading"
-      role="status"
+    <Alert
+      v-if="!loading && !session && error"
+      type="error"
+      role="alert"
     >
-      {{ t('console.connectingToAdminConsole') }}
-    </div>
-    <Gate
-      v-else-if="!session"
-      mode="console"
-      :error="error"
-      :platform="platform"
-      @retry="signIn"
-    />
+      {{ uiMessage(error) }}
+      <template #action>
+        <Button
+          type="text"
+          @click="restoreSession"
+          >{{ t('pageView.refresh') }}</Button
+        >
+      </template>
+    </Alert>
     <AppFrame
-      v-else
+      v-else-if="!loading && session"
       mode="console"
       :page="page"
       :session="session"

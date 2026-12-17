@@ -199,10 +199,9 @@ export function useWorkspace(
       error.value = message(err)
     }
   }
-  onMounted(async () => {
-    navigation?.addEventListener('navigate', onNavigate)
-    window.addEventListener('popstate', updatePage)
-    window.addEventListener('hashchange', updatePage)
+  async function restoreSession() {
+    loading.value = true
+    error.value = ''
     try {
       session.value = await request('/manage/session')
       const pending = sessionStorage.getItem('sonaops-return-hash')
@@ -217,14 +216,19 @@ export function useWorkspace(
         return
       }
       error.value = message(err)
-    } finally {
-      loading.value = false
     }
+    loading.value = false
+  }
+  onMounted(() => {
+    navigation?.addEventListener('navigate', onNavigate)
+    window.addEventListener('popstate', updatePage)
+    window.addEventListener('hashchange', updatePage)
+    void restoreSession()
   })
   onUnmounted(() => {
     navigation?.removeEventListener('navigate', onNavigate)
     window.removeEventListener('popstate', updatePage)
     window.removeEventListener('hashchange', updatePage)
   })
-  return { page, params, session, loading, error, setPage, logout, signIn }
+  return { page, params, session, loading, error, setPage, logout, restoreSession }
 }

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" role="img" aria-label="Sonaops Connect">
+  <defs>
+    <linearGradient id="flow" gradientUnits="userSpaceOnUse" x1="72" y1="278" x2="218" y2="62">
+      <stop stop-color="#165DFF"/>
+      <stop offset="1" stop-color="#00A8FF"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#flow)" d="M92 135 Q103 97 124 62 C146 24 191 25 214 63 L291 190 C318 236 278 274 233 251 L128 196 C96 179 73 190 51 228 C39 250 53 266 78 256 L149 229 C159 225 164 237 155 242 L88 279 C41 302 4 263 29 217 C55 170 92 147 141 173 L245 228 C266 239 283 226 269 203 L192 77 C179 55 158 53 144 76 L106 141 C101 150 89 145 92 135Z"/>
+</svg>

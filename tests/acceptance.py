@@ -176,11 +176,14 @@ class Browser:
             password=secret,
         )
 
+    def authorization_result(self, fields, status):
+        _, headers = self.send(public, "/oauth/authorize", method="POST", form=fields, status=303)
+        location = headers["Location"]
+        assert location.startswith("/oauth/authorize?")
+        return self.send(public, location, status=status)
+
     def setup_password_fields(self, fields, status=200):
-        page, headers = self.send(
-            public, "/oauth/authorize", method="POST", form=fields, status=status
-        )
-        assert "Location" not in headers
+        page, _ = self.authorization_result(fields, status)
         if status == 200:
             assert "Create your password" in page.decode()
             assert 'name="password"' not in page.decode()
@@ -197,10 +200,11 @@ class Browser:
                 status=401,
             )
             fields.update(new_password=new_password)
-        _, headers = self.send(
-            public, "/oauth/authorize", status=status, method="POST", form=fields
-        )
-        return headers.get("Location")
+        if status != 303:
+            self.authorization_result(fields, status)
+            return None
+        _, headers = self.send(public, "/oauth/authorize", status=303, method="POST", form=fields)
+        return headers["Location"]
 
     def login(self, origin, email, *, page="", **credentials):
         start = "/auth/login" + ("?" + urllib.parse.urlencode({"page": page}) if page else "")
@@ -306,10 +310,15 @@ def setup():
         status=204,
     )
     _, headers = anon.send(console, "/auth/login", status=303)
-    assert (
-        anon.login_form(headers["Location"], admin_email, secret=initial_password, status=401)
-        is None
-    )
+    fields = anon.sign_in_fields(headers["Location"], admin_email, initial_password)
+    _, headers = anon.send(public, "/oauth/authorize", method="POST", form=fields, status=303)
+    login_result = headers["Location"]
+    assert login_result.startswith("/oauth/authorize?")
+    assert initial_password not in login_result and admin_email not in login_result
+    rejected, _ = anon.send(public, login_result, status=401)
+    assert anon.send(public, login_result, status=401)[0].count(b'name="flow"') == 1
+    assert b'name="flow"' in rejected
+    assert b'name="flow"' not in Browser().send(public, login_result, status=400)[0]
     assert admin.login(console, admin_email)["role"] == "admin"
     if not tls_proxy:
         session_name = "sonaops_session_sonaops-console"
@@ -1191,7 +1200,7 @@ def check_developer_account(admin, dev, anon, owner, credential, token):
     fields = pending.sign_in_fields(
         headers["Location"], developer_email, temporary["initial_password"]
     )
-    expired, _ = pending.send(public, "/oauth/authorize", method="POST", form=fields, status=401)
+    expired, _ = pending.authorization_result(fields, 401)
     assert b"Your temporary password expired." in expired
     next_password = developer_action(admin, owner, "reset_password", 200)
     assert temporary["initial_password"] != next_password["initial_password"]

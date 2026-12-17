@@ -490,7 +490,6 @@ export default {
   'console.apiManagement': 'API 管理',
   'console.apis': 'API',
   'console.auditLog': '审计日志',
-  'console.connectingToAdminConsole': '正在连接管理控制台…',
   'console.createDeveloperAccountsAndManageTheirDirectApi': '创建开发者账户并管理直接 API 授权。',
   'console.definePublicRoutesRequestAndResponseMappingsAnd':
     '定义公开路由、请求与响应映射以及错误。',
@@ -649,8 +648,6 @@ export default {
   'errors.developerInputInvalid': '开发者资料或账户操作无效，请核对后重试。',
   'errors.identityUnavailable': '身份服务暂时不可用，请稍后重试。',
 
-  'gate.continueToSignIn': '继续登录',
-
   'groups.descriptionExample': '例如，用于创建和跟踪订单的 API',
   'groups.editApiGroup': '编辑 API 分组',
   'groups.groupName': '分组名称',
@@ -802,7 +799,6 @@ export default {
   'portal.applicationsAndAccess': '应用与访问',
   'portal.browseApisAvailableToYourDeveloperAccountAnd': '浏览账户可用的 API 并下载 OpenAPI 文档。',
   'portal.callAvailableApisThroughTheGatewayWithA': '使用短期应用令牌通过网关调用可用的 API。',
-  'portal.connectingToDeveloperPortal': '正在连接开发者门户…',
   'portal.createApplicationsAndManageApiScopeCredentialsAnd':
     '创建应用并管理 API 范围、凭据和 IP 白名单。',
   'portal.developerTools': '开发者工具',

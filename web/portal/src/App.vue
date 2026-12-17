@@ -9,14 +9,14 @@ import {
   IconList,
 } from '@arco-design/web-vue/es/icon'
 import { computed, ref } from 'vue'
-import { ConfigProvider } from '@arco-design/web-vue'
+import { Alert, Button, ConfigProvider } from '@arco-design/web-vue'
 import { arcoLocale, t } from '../../shared/src/locale'
 import { uiMessage } from '../../shared/src/api'
 import AppFrame from '../../shared/src/AppFrame.vue'
-import Gate from '../../shared/src/Gate.vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import { usePlatform } from '../../shared/src/usePlatform'
 import { useWorkspace } from '../../shared/src/useWorkspace'
+import { useWorkspaceLoading } from '../../shared/src/workspaceLoading'
 import { defineWorkspacePage } from '../../shared/src/defineWorkspacePage'
 const pages: Record<string, ReturnType<typeof defineWorkspacePage>> = {
   overview: defineWorkspacePage(() => import('./pages/OverviewPage.vue')),
@@ -86,13 +86,14 @@ const currentPage = ref<{
   canLeave?: () => boolean
   canChangeSelection?: (id: string) => boolean
 }>()
-const { page, params, session, loading, error, setPage, logout, signIn } = useWorkspace(
+const { page, params, session, loading, error, setPage, logout, restoreSession } = useWorkspace(
   navigation.value.map((item) => item.name),
   () => currentPage.value?.canLeave?.() ?? true,
   (name, nextParams) =>
     name !== 'debug' ||
     (currentPage.value?.canChangeSelection?.(nextParams.get('api') ?? '') ?? true),
 )
+useWorkspaceLoading(loading)
 const { platform } = usePlatform('common.developerPortal', () =>
   session.value ? (navigation.value.find((item) => item.name === page.value)?.title ?? '') : '',
 )
@@ -130,22 +131,22 @@ function selectCatalogApi(id: string, replace = false) {
 <template>
   <ConfigProvider :locale="arcoLocale">
     <template #empty><EmptyState /></template>
-    <div
-      v-if="loading"
-      class="loading"
-      role="status"
+    <Alert
+      v-if="!loading && !session && error"
+      type="error"
+      role="alert"
     >
-      {{ t('portal.connectingToDeveloperPortal') }}
-    </div>
-    <Gate
-      v-else-if="!session"
-      mode="portal"
-      :error="error"
-      :platform="platform"
-      @retry="signIn"
-    />
+      {{ uiMessage(error) }}
+      <template #action>
+        <Button
+          type="text"
+          @click="restoreSession"
+          >{{ t('pageView.refresh') }}</Button
+        >
+      </template>
+    </Alert>
     <AppFrame
-      v-else
+      v-else-if="!loading && session"
       mode="portal"
       :page="page"
       :session="session"

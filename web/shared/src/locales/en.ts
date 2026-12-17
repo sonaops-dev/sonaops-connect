@@ -534,7 +534,6 @@ export default {
   'console.apiManagement': 'API management',
   'console.apis': 'APIs',
   'console.auditLog': 'Audit log',
-  'console.connectingToAdminConsole': 'Connecting to Admin Console…',
   'console.createDeveloperAccountsAndManageTheirDirectApi':
     'Create developer accounts and manage their direct API grants.',
   'console.definePublicRoutesRequestAndResponseMappingsAnd':
@@ -709,8 +708,6 @@ export default {
   'errors.developerInputInvalid': 'Invalid developer profile or account action',
   'errors.identityUnavailable': 'Identity service is temporarily unavailable',
 
-  'gate.continueToSignIn': 'Continue to sign in',
-
   'groups.descriptionExample': 'e.g. APIs for creating and tracking orders',
   'groups.editApiGroup': 'Edit API group',
   'groups.groupName': 'Group name',
@@ -875,7 +872,6 @@ export default {
     'Browse APIs available to your developer account and download their OpenAPI documents.',
   'portal.callAvailableApisThroughTheGatewayWithA':
     'Call available APIs through the gateway with a short-lived application token.',
-  'portal.connectingToDeveloperPortal': 'Connecting to Developer Portal…',
   'portal.createApplicationsAndManageApiScopeCredentialsAnd':
     'Create applications and manage API scope, credentials, and IP allowlists.',
   'portal.developerTools': 'Developer tools',

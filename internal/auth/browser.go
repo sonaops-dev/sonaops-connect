@@ -127,7 +127,11 @@ func (s *service) saveAuthorization(w http.ResponseWriter, r *http.Request, flow
 
 func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		s.beginAuthorization(w, r)
+		if r.URL.Query().Has("result") {
+			s.showAuthorizationResult(w, r)
+		} else {
+			s.beginAuthorization(w, r)
+		}
 		return
 	}
 	if !platform.SameOrigin(r, s.issuer) || !readForm(w, r) {
@@ -145,7 +149,7 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 	expired := func() {
 		page.Flow = ""
 		page.Message = signInExpired
-		s.showLogin(w, 400, page)
+		s.redirectAuthorizationResult(w, r, 400, page)
 	}
 	id := r.PostForm.Get("flow")
 	if !browserToken.MatchString(id) {
@@ -186,7 +190,7 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 	a, hash, mustChange, err := s.accountByEmail(r, page.Email, c.Role)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		page.Message = signInUnavailable
-		s.showLogin(w, 503, page)
+		s.redirectAuthorizationResult(w, r, 503, page)
 		return
 	}
 	var newHash []byte
@@ -198,7 +202,7 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 		if a.TemporaryPasswordExpired {
 			page.Flow = ""
 			page.Message = temporaryPasswordExpired
-			s.showLogin(w, 401, page)
+			s.redirectAuthorizationResult(w, r, 401, page)
 			return
 		}
 		password := r.PostForm.Get("new_password")
@@ -209,24 +213,24 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 			page.PasswordError = passwordUnchanged
 		}
 		if page.PasswordError != "" {
-			s.showLogin(w, 400, page)
+			s.redirectAuthorizationResult(w, r, 400, page)
 			return
 		}
 		newHash, err = passwordHash(password)
 		if err != nil {
 			page.Message = signInUnavailable
-			s.showLogin(w, 503, page)
+			s.redirectAuthorizationResult(w, r, 503, page)
 			return
 		}
 	} else {
 		if !checkPassword(hash, r.PostForm.Get("password")) || err != nil {
 			page.Message = invalidSignIn
-			s.showLogin(w, 401, page)
+			s.redirectAuthorizationResult(w, r, 401, page)
 			return
 		}
 		if a.TemporaryPasswordExpired {
 			page.Message = temporaryPasswordExpired
-			s.showLogin(w, 401, page)
+			s.redirectAuthorizationResult(w, r, 401, page)
 			return
 		}
 	}
@@ -247,10 +251,10 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 		page.Setup = true
 		if !ok {
 			page.Message = signInUnavailable
-			s.showLogin(w, 503, page)
+			s.redirectAuthorizationResult(w, r, 503, page)
 			return
 		}
-		s.showLogin(w, 200, page)
+		s.redirectAuthorizationResult(w, r, 200, page)
 		return
 	}
 	code := platform.Secret()
@@ -261,7 +265,7 @@ func (s *service) authorize(w http.ResponseWriter, r *http.Request) {
 		}
 		page.Flow = ""
 		page.Message = signInUnavailable
-		s.showLogin(w, 503, page)
+		s.redirectAuthorizationResult(w, r, 503, page)
 		return
 	}
 	u, _ := url.Parse(c.redirect())
