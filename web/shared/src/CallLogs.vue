@@ -2,19 +2,12 @@
 import WorkspaceDrawer from './WorkspaceDrawer.vue'
 import { callOutcome } from './callOutcome'
 import { t } from './locale'
-import {
-  Alert,
-  Button,
-  Descriptions,
-  DescriptionsItem,
-  Input,
-  Spin,
-  Tag,
-} from '@arco-design/web-vue'
+import { Alert, Button, Descriptions, DescriptionsItem, Input, Tag } from '@arco-design/web-vue'
 import { computed, onMounted, ref } from 'vue'
 import DataTable from './DataTable.vue'
 import EmptyState from './EmptyState.vue'
 import SearchForm from './SearchForm.vue'
+import PageSkeleton from './PageSkeleton.vue'
 import { APIError, message, request, timestamp, uiMessage } from './api'
 import type { CallLog } from './api'
 import type { LoadStatus } from './pageData'
@@ -108,7 +101,10 @@ onMounted(reload)
 </script>
 
 <template>
-  <section class="panel">
+  <section
+    class="panel"
+    :aria-busy="loading"
+  >
     <SearchForm
       class="toolbar log-filters"
       :loading="loading"
@@ -192,13 +188,7 @@ onMounted(reload)
         >{{ t('pageView.refresh') }}</Button
       ></Alert
     >
-    <div
-      v-if="loading"
-      class="loading"
-      role="status"
-    >
-      <Spin /> {{ t('callLogs.loadingLogs') }}
-    </div>
+    <PageSkeleton v-if="loadStatus === 'initial-loading'" />
     <template v-if="hasLoaded">
       <div
         v-if="showAppliedFilters"
@@ -230,9 +220,7 @@ onMounted(reload)
           </span>
         </p>
       </div>
-      <EmptyState
-        v-if="!rows.length"
-        :title="t(hasAppliedFilter ? 'callLogs.noMatchingRequestLogs' : 'callLogs.noRequestLogs')"
+      <EmptyState v-if="!rows.length"
         ><Button
           v-if="hasAppliedFilter"
           @click="clearFilters"

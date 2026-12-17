@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { Empty } from '@arco-design/web-vue'
 import emptyDataImage from './assets/empty-data.png'
+import { t } from './locale'
 
-defineProps<{ title?: string; detail?: string }>()
+defineOptions({ inheritAttrs: false })
 </script>
 
 <template>
@@ -15,23 +16,14 @@ defineProps<{ title?: string; detail?: string }>()
         height="60"
       />
     </template>
-    <template
-      v-if="title || detail || $slots.default"
-      #default
-    >
-      <p
-        v-if="title"
-        class="empty-title"
+    <template #default>
+      <p class="empty-title">{{ t('common.noData') }}</p>
+      <div
+        v-if="$slots.default"
+        class="empty-actions"
       >
-        {{ title }}
-      </p>
-      <p
-        v-if="detail"
-        class="empty-detail"
-      >
-        {{ detail }}
-      </p>
-      <slot />
+        <slot />
+      </div>
     </template>
   </Empty>
 </template>
@@ -52,7 +44,7 @@ defineProps<{ title?: string; detail?: string }>()
 .empty-title {
   margin: 0;
 }
-.empty-detail {
-  margin: 4px 0 8px;
+.empty-actions {
+  margin-top: 8px;
 }
 </style>

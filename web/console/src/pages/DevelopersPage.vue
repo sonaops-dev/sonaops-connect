@@ -225,11 +225,7 @@ function create() {
           >
         </template>
       </DataTable>
-      <EmptyState
-        v-else
-        :title="search ? t('developers.noMatchingDevelopers') : t('developers.noDevelopersYet')"
-        :detail="search ? '' : t('developers.createADeveloperIdentityAndChooseTheApis')"
-      >
+      <EmptyState v-else>
         <Button
           v-if="!search"
           type="primary"

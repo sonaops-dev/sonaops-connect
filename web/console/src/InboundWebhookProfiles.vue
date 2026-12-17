@@ -181,12 +181,6 @@ async function confirmControl() {
         )
       }}
     </p>
-    <Button
-      v-if="status !== 'ready'"
-      :disabled="loading || busy"
-      @click="refresh"
-      >{{ t('oneTimeRecovery.retryRefresh') }}</Button
-    >
     <div v-show="!childRestricted">
       <div
         v-if="canWrite"
@@ -302,6 +296,14 @@ async function confirmControl() {
         </ul>
       </section>
     </div>
+    <template #actions>
+      <Button
+        v-if="status !== 'ready'"
+        :disabled="loading || busy"
+        @click="refresh"
+        >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+      >
+    </template>
   </Modal>
   <Modal
     v-if="pending"

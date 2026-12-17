@@ -511,11 +511,7 @@ function saveAccount() {
             }}</template>
           </template>
         </DataTable>
-        <EmptyState
-          v-else
-          :title="t('developerDetails.noApplicationsYet')"
-          :detail="t('developerDetails.applicationsCreatedInThePortalWillAppearHere')"
-        />
+        <EmptyState v-else />
       </Card>
     </template>
 

@@ -88,8 +88,6 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
       class="panel"
     >
       <EmptyState
-        :title="t('catalog.noAvailableApis')"
-        :detail="t('debug.contactYourPlatformAdministratorToGrantAccessBefore')"
         ><Button
           type="primary"
           @click="emit('navigate', 'catalog')"

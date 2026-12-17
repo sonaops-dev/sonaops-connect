@@ -336,6 +336,7 @@ const columns = computed(() => [
     title: t('common.actions'),
     dataIndex: 'actions',
     slotName: 'actions',
+    headerCellClass: 'table-action-column',
     width: 220,
     fixed: 'right' as const,
   },
@@ -648,7 +649,7 @@ function save(stay = false) {
           </template>
         </template>
       </RouteForm>
-      <div class="editor-actions">
+      <footer class="editor-actions">
         <p
           v-if="actionError"
           class="error-notice"
@@ -668,7 +669,7 @@ function save(stay = false) {
           :disabled="workbenchBusy() || blocked"
           >{{ t(saveImportReview ? 'importCandidates.saveReview' : 'apIs.saveDraft') }}</Button
         >
-      </div>
+      </footer>
     </form>
   </PageView>
 
@@ -737,7 +738,7 @@ function save(stay = false) {
       >
     </template>
     <Alert
-      v-if="!busy && !error && access.isAdmin() && (!data.groups.length || !data.upstreams.length)"
+      v-if="access.isAdmin() && (!data.groups.length || !data.upstreams.length)"
       type="info"
       class="api-prerequisites"
     >
@@ -944,17 +945,13 @@ function save(stay = false) {
             >
           </Table>
         </TableScrollRegion>
-        <EmptyState
-          v-else-if="!busy && !error"
-          :title="hasFilters ? t('apIs.noMatchingApis') : t('apIs.noApisConfigured')"
-          :detail="hasFilters ? '' : t('apIs.registerAnUpstreamThenCreateAnApiOr')"
-        >
+        <EmptyState v-else>
           <Button
             v-if="hasFilters"
             @click="clearFilters"
             >{{ t('apiUx.clearFilters') }}</Button
           >
-          <template v-else-if="!busy && !error && access.isAdmin()">
+          <template v-else-if="access.isAdmin()">
             <Button
               v-if="access.can('upstreams:read') && !data.upstreams.length"
               type="primary"
@@ -1123,11 +1120,21 @@ function save(stay = false) {
   bottom: 0;
   z-index: 2;
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-content: flex-end;
   align-items: center;
-  padding: 12px 0;
-  background: var(--color-fill-2);
+  padding: 12px 16px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  background: var(--color-bg-2);
+  border: 1px solid var(--color-border-2);
+  border-radius: var(--border-radius-medium);
+  box-shadow: 0 -2px 8px rgb(0 0 0 / 6%);
+}
+.editor-actions .error-notice {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
 }
 @media (max-height: 600px) {
   .editor-actions {

@@ -253,10 +253,7 @@ function save() {
         type="info"
         >{{ t('applications.noApisAreCurrentlyAvailableContactYourPlatform') }}</Alert
       >
-      <EmptyState
-        v-if="!data.applications.length"
-        :title="t('developerDetails.noApplicationsYet')"
-        :detail="t('applications.createAnApplicationToIssueCredentialsChooseAvailable')"
+      <EmptyState v-if="!data.applications.length"
         ><Button
           type="primary"
           :disabled="status !== 'ready'"
@@ -355,10 +352,7 @@ function save() {
             @submit="save"
           >
             <div :inert="saving || undefined">
-              <Tabs
-                v-model:active-key="activeTab"
-                lazy-load
-              >
+              <Tabs v-model:active-key="activeTab">
                 <TabPane
                   key="details"
                   :title="t('applications.details')"

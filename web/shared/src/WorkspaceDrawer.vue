@@ -41,7 +41,7 @@ const emit = defineEmits<{ cancel: []; open: [] }>()
     </template>
     <section
       v-dialog-focus.drawer="visible"
-      :data-drawer-title="title"
+      :data-dialog-title="title"
       class="drawer-content"
     >
       <slot />

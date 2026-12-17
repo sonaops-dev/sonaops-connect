@@ -8,7 +8,7 @@ import {
   IconUser,
   IconList,
 } from '@arco-design/web-vue/es/icon'
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ConfigProvider } from '@arco-design/web-vue'
 import { arcoLocale, t } from '../../shared/src/locale'
 import { uiMessage } from '../../shared/src/api'
@@ -17,14 +17,15 @@ import Gate from '../../shared/src/Gate.vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import { usePlatform } from '../../shared/src/usePlatform'
 import { useWorkspace } from '../../shared/src/useWorkspace'
-const pages: Record<string, ReturnType<typeof defineAsyncComponent>> = {
-  overview: defineAsyncComponent(() => import('./pages/OverviewPage.vue')),
-  catalog: defineAsyncComponent(() => import('./pages/CatalogPage.vue')),
-  applications: defineAsyncComponent(() => import('./pages/ApplicationsPage.vue')),
-  account: defineAsyncComponent(() => import('./pages/AccountPage.vue')),
-  debug: defineAsyncComponent(() => import('./pages/DebugPage.vue')),
-  logs: defineAsyncComponent(() => import('./pages/LogsPage.vue')),
-  help: defineAsyncComponent(() => import('./pages/HelpPage.vue')),
+import { defineWorkspacePage } from '../../shared/src/defineWorkspacePage'
+const pages: Record<string, ReturnType<typeof defineWorkspacePage>> = {
+  overview: defineWorkspacePage(() => import('./pages/OverviewPage.vue')),
+  catalog: defineWorkspacePage(() => import('./pages/CatalogPage.vue')),
+  applications: defineWorkspacePage(() => import('./pages/ApplicationsPage.vue')),
+  account: defineWorkspacePage(() => import('./pages/AccountPage.vue')),
+  debug: defineWorkspacePage(() => import('./pages/DebugPage.vue')),
+  logs: defineWorkspacePage(() => import('./pages/LogsPage.vue')),
+  help: defineWorkspacePage(() => import('./pages/HelpPage.vue')),
 }
 
 const navigation = computed(() => [

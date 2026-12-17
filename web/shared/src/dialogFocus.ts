@@ -91,13 +91,13 @@ function activate(element: HTMLElement) {
   })
 }
 
-function syncDialog(element: HTMLElement, visible: boolean | undefined, drawer?: boolean) {
-  const target = drawer ? element.closest<HTMLElement>('.arco-drawer') : element
+function syncDialog(element: HTMLElement, visible: boolean | undefined, container?: string) {
+  const target = container ? element.closest<HTMLElement>(container) : element
   if (!target) return
   if (visible === false) {
     cleanup.get(target)?.()
     cleanup.delete(target)
-    if (drawer) {
+    if (container) {
       target.removeAttribute('role')
       target.removeAttribute('aria-modal')
       target.removeAttribute('aria-label')
@@ -105,27 +105,29 @@ function syncDialog(element: HTMLElement, visible: boolean | undefined, drawer?:
     }
     return
   }
-  if (drawer) {
+  if (container) {
     target.setAttribute('role', 'dialog')
     target.setAttribute('aria-modal', 'true')
-    target.setAttribute('aria-label', element.dataset.drawerTitle ?? '')
+    target.setAttribute('aria-label', element.dataset.dialogTitle ?? '')
     target.tabIndex = -1
     if (!cleanup.has(target)) target.removeAttribute('inert')
   }
   activate(target)
 }
 
+function dialogContainer(modifiers: { modal?: boolean; drawer?: boolean }) {
+  if (modifiers.modal) return '.arco-modal'
+  if (modifiers.drawer) return '.arco-drawer'
+}
+
 export const vDialogFocus: ObjectDirective<HTMLElement, boolean | undefined> = {
   mounted(element, binding) {
-    syncDialog(element, binding.value, binding.modifiers.drawer)
+    syncDialog(element, binding.value, dialogContainer(binding.modifiers))
   },
   updated(element, binding) {
-    syncDialog(element, binding.value, binding.modifiers.drawer)
+    syncDialog(element, binding.value, dialogContainer(binding.modifiers))
   },
   beforeUnmount(element, binding) {
-    if (binding.modifiers.drawer) syncDialog(element, false, true)
-  },
-  unmounted(element, binding) {
-    if (!binding.modifiers.drawer) syncDialog(element, false, false)
+    syncDialog(element, false, dialogContainer(binding.modifiers))
   },
 }

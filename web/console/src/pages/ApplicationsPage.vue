@@ -198,14 +198,7 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
             >
           </template>
         </DataTable>
-        <EmptyState
-          v-else
-          :title="
-            search
-              ? t('applications.noMatchingApplications')
-              : t('developerDetails.noApplicationsYet')
-          "
-          :detail="search ? '' : t('applications.developersCanCreateApplicationsInThePortal')"
+        <EmptyState v-else
           ><Button
             v-if="search"
             @click="clearSearch"

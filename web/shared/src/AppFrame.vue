@@ -83,7 +83,7 @@ function signOut() {
 }
 watch(
   () => props.page,
-  () => nextTick(() => mainContent.value?.focus()),
+  () => nextTick(() => mainContent.value?.focus({ preventScroll: true })),
 )
 function openNavigation() {
   open.value = true

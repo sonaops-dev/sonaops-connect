@@ -137,9 +137,7 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
             >
           </template>
         </DataTable>
-        <EmptyState
-          v-else
-          :title="search ? t('groups.noMatchingGroups') : t('groups.noApiGroupsYet')"
+        <EmptyState v-else
           ><Button
             v-if="search"
             @click="clearSearch"

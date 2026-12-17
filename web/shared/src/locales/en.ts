@@ -95,8 +95,6 @@ export default {
     'The upstream may have been registered, but its initial signing secret cannot be shown again. Check the upstream list before trying to register it again. If it exists, discard any inaccessible pending signing key and generate a new one.',
   'webhookDelivery.confirmDisable': 'Disable this destination?',
   'webhookDelivery.confirmReplay': 'Replay this delivery with its original webhook ID?',
-  'webhookDelivery.noTargets': 'No webhook destinations',
-  'webhookDelivery.noDeliveries': 'No deliveries for this destination',
   'webhookDelivery.noAttempts': 'No attempts recorded',
   'webhookDelivery.queue': 'Queue event',
   'webhookDelivery.eventID': 'Event ID',
@@ -337,8 +335,6 @@ export default {
   'apIs.noApisConfigured': 'No APIs configured',
   'apIs.noMatchingApis': 'No matching APIs',
   'apIs.rateLimit': 'Rate limit',
-  'apIs.registerAnUpstreamThenCreateAnApiOr':
-    'Register an upstream, then create an API or review a contract import.',
   'apIs.release': 'Release',
   'apIs.reviewImportedFields': 'Review imported fields',
   'apIs.saveDraft': 'Save draft',
@@ -356,7 +352,6 @@ export default {
   'apiBundles.changeSetPublished': 'Change set published',
   'apiBundles.changeSets': 'Change sets',
   'apiBundles.changedConfiguration': 'Changed configuration · {fields}',
-  'apiBundles.chooseABundleToPreviewItsChanges': 'Choose a bundle to preview its changes.',
   'apiBundles.chooseBundle': 'Choose bundle',
   'apiBundles.downloadBundle': 'Download bundle',
   'apiBundles.exportApis': 'Export APIs',
@@ -365,7 +360,6 @@ export default {
   'apiBundles.importAConfigurationBundle': 'Import a configuration bundle',
   'apiBundles.matchByIdentifier': 'Match by identifier',
   'apiBundles.newPublicFields': 'New public fields · {fields}',
-  'apiBundles.noImportsToReview': 'No imports to review',
   'apiBundles.publish': 'Publish',
   'apiBundles.publishChanges': 'Publish changes',
   'apiBundles.publishedRelease': 'Published as release #{id}',
@@ -409,15 +403,11 @@ export default {
   'applications.applicationDescription': 'Application description',
   'applications.applicationId': 'Application ID',
   'applications.applicationName': 'Application name',
-  'applications.createAnApplicationToIssueCredentialsChooseAvailable':
-    'Create an application to issue credentials, choose available APIs, and configure an IP allowlist.',
   'applications.createAndRevokeApplicationCredentialsRevokingACredential':
     'Create and revoke application credentials. Revoking a credential invalidates its access tokens.',
   'applications.createApplication': 'Create application',
   'applications.descriptionExample': 'e.g. Displays order history for support staff',
   'applications.details': 'Details',
-  'applications.developersCanCreateApplicationsInThePortal':
-    'Developers can create applications in the portal.',
   'applications.discardUnsavedApplicationChanges': 'Discard unsaved application changes?',
   'applications.editApplication': 'Edit application',
   'applications.enterAnApplicationName': 'Enter an application name.',
@@ -427,7 +417,6 @@ export default {
   'applications.nameExample': 'e.g. Order dashboard',
   'applications.noApisAreCurrentlyAvailableContactYourPlatform':
     'No APIs are currently available. Contact your platform administrator to grant access.',
-  'applications.noMatchingApplications': 'No matching applications',
   'applications.oneCidrRangePerLine': 'One CIDR range per line',
   'applications.security': 'Security',
   'applications.selectTheApisThisApplicationCanCallIts':
@@ -438,12 +427,9 @@ export default {
   'audit.action': 'Action',
   'audit.actor': 'Actor',
   'audit.actorType': 'Actor type',
-  'audit.administrativeAndSecurityEventsWillAppearHere':
-    'Administrative and security events will appear here.',
   'audit.auditEventDetails': 'Audit event details',
   'audit.credential': 'Credential',
   'audit.credentialId': 'Credential ID',
-  'audit.noAuditEventsYet': 'No audit events yet',
   'audit.oauthClientId': 'OAuth client ID',
   'audit.operatorIssuer': 'Operator issuer',
   'audit.operatorSubject': 'Operator subject',
@@ -459,19 +445,16 @@ export default {
   'callLogs.clearFilters': 'Clear filters',
   'callLogs.appliedFilters': 'Applied filters',
   'callLogs.previousResults': 'The previous results are still shown.',
-  'callLogs.noRequestLogs': 'No request logs yet',
   'callLogs.apiId': 'API ID',
   'callLogs.applicationApi': 'Application / API',
   'callLogs.duration': 'Duration',
   'callLogs.loadingLogs': 'Loading logs…',
   'callLogs.method': 'Method',
-  'callLogs.noMatchingRequestLogs': 'No matching request logs',
   'callLogs.requestDetails': 'Request details',
   'callLogs.result': 'Result',
   'callLogs.resultCode': 'Result code',
 
   'catalog.apiDocumentationNavigation': 'API documentation navigation',
-  'catalog.selectionUnavailable': 'This API is unavailable',
   'catalog.chooseAvailableApi':
     'Choose an available API from the list or contact your administrator.',
   'catalog.code': 'Code',
@@ -485,8 +468,6 @@ export default {
   'catalog.httpStatus': 'HTTP status',
   'catalog.jsonSchema': 'JSON schema',
   'catalog.location': 'Location',
-  'catalog.noAvailableApis': 'No available APIs',
-  'catalog.noRequestParameters': 'No request parameters',
   'catalog.openDebugger': 'Open debugger',
   'catalog.optional': 'Optional',
   'catalog.otherApis': 'Other APIs',
@@ -532,6 +513,7 @@ export default {
   'common.language': 'Language',
   'common.loading': 'Loading…',
   'common.name': 'Name',
+  'common.noData': 'No data',
   'common.notes': 'Notes',
   'common.overview': 'Overview',
   'common.requestFailed': 'Request failed. Try again.',
@@ -595,15 +577,11 @@ export default {
   'credentialsDialog.keepUpToTwoActiveCredentialsRevokeThe':
     'Keep up to two active credentials. Revoke the old credential after switching.',
   'credentialsDialog.loadingCredentials': 'Loading credentials…',
-  'credentialsDialog.noCredentialsYet': 'No credentials yet',
   'credentialsDialog.revokeApplicationCredential': 'Revoke application credential',
   'credentialsDialog.revokeEffect':
     'Revoking credential {id} also invalidates the access tokens issued with it.',
   'credentialsDialog.theAppsecretIsShownOnlyOnceStoreIt':
     'The AppSecret is shown only once. Store it securely.',
-
-  'debug.contactYourPlatformAdministratorToGrantAccessBefore':
-    'Contact your platform administrator to grant access before debugging.',
 
   'debugPanel.authentication': 'Authentication',
   'debugPanel.bearerToken': 'Bearer token',
@@ -619,21 +597,15 @@ export default {
   'debugPanel.include': 'Include',
   'debugPanel.invalidApiPath': 'Invalid API path',
   'debugPanel.invalidPathParameter': 'Enter a valid path parameter for {name}.',
-  'debugPanel.noApisToDebug': 'No APIs to debug',
   'debugPanel.noResponseHeadersAvailable': 'No response headers available.',
-  'debugPanel.noResponseYet': 'No response yet',
   'debugPanel.parameters': 'Parameters',
   'debugPanel.pathParameter': 'Path parameter {name}',
-  'debugPanel.publishedApisAppearHereUseAnAuthorizedApplication':
-    'Published APIs appear here. Use an authorized application token to make a request.',
   'debugPanel.queryParameters': 'Query parameters',
   'debugPanel.requestBodyMustContainValidJson': 'Request body must contain valid JSON',
   'debugPanel.response': 'Response',
   'debugPanel.responseBody': 'Response body',
   'debugPanel.responseHeaders': 'Response headers',
   'debugPanel.selectAPublishedApi': 'Select a published API',
-  'debugPanel.sendARequestToSeeItsHttpStatus':
-    'Send a request to see its HTTP status, request ID, and response body.',
   'debugPanel.sendRequest': 'Send request',
   'debugPanel.thisApiDoesNotAcceptARequestBody': 'This API does not accept a request body.',
   'debugPanel.thisApiHasNoConfigurableRequestHeaders':
@@ -644,8 +616,6 @@ export default {
   'developerDetails.allDevelopers': 'All developers',
   'developerDetails.allowThisDeveloperToSignInToThe':
     'Allow this developer to sign in to the portal.',
-  'developerDetails.applicationsCreatedInThePortalWillAppearHere':
-    'Applications created in the portal will appear here.',
   'developerDetails.changeEmail': 'Change email',
   'developerDetails.changeSignInEmail': 'Change sign-in email',
   'developerDetails.changingTheSignInEmailEndsExistingPortal':
@@ -679,7 +649,6 @@ export default {
   'developerDetails.manageApplications': 'Manage applications',
   'developerDetails.manageThisDeveloperSProfileAccountAndApi':
     "Manage this developer's profile, account, and API grants.",
-  'developerDetails.noApplicationsYet': 'No applications yet',
   'developerDetails.organization': 'Organization',
   'developerDetails.phone': 'Phone',
   'developerDetails.portalLogin': 'Portal login',
@@ -708,8 +677,6 @@ export default {
   'developerForm.optionalNotes': 'Notes (optional)',
   'developerForm.organizationExample': 'e.g. Northstar Systems',
 
-  'developers.createADeveloperIdentityAndChooseTheApis':
-    'Create a developer identity and choose the APIs available to its applications.',
   'developers.createAndGeneratePassword': 'Create and generate password',
   'developers.createDeveloper': 'Create developer',
   'developers.developerCreated': 'Developer created',
@@ -729,8 +696,6 @@ export default {
   'developers.nameEmail': 'Name / Email',
   'developers.noApisAreAvailableToGrantYouCan':
     'No APIs are available to grant. You can add grants after creating the developer.',
-  'developers.noDevelopersYet': 'No developers yet',
-  'developers.noMatchingDevelopers': 'No matching developers',
   'developers.theDeveloperUsesThisEmailToSignIn': 'The developer uses this email to sign in.',
 
   'enableDialog.changesSaved': 'Changes saved',
@@ -752,8 +717,6 @@ export default {
   'groups.nameExample': 'e.g. Order management',
   'groups.newApiGroup': 'New API group',
   'groups.newGroup': 'New group',
-  'groups.noApiGroupsYet': 'No API groups yet',
-  'groups.noMatchingGroups': 'No matching groups',
   'groups.stableGroupKey': 'Stable group key',
 
   'help.1GetAnApplicationToken': '1. Get an application token',
@@ -817,8 +780,6 @@ export default {
   'managementClients.cidrHelp': 'Enter one CIDR per line. Leave blank to allow any source.',
   'managementClients.clientId': 'Client ID',
   'managementClients.clientSecret': 'Client secret',
-  'managementClients.createAnApplicationToGrantManagementAccess':
-    'Create an application to grant management access.',
   'managementClients.credentialRevoked': 'Credential revoked',
   'managementClients.credentials': 'Credentials',
   'managementClients.credentialsFor': 'Credentials for {name}',
@@ -834,7 +795,6 @@ export default {
   'managementClients.nameExample': 'e.g. Deployment automation',
   'managementClients.newCredentialLifetimeInDays': 'New credential lifetime in days',
   'managementClients.newManagementApplication': 'New management application',
-  'managementClients.noManagementApplicationsYet': 'No management applications yet',
   'managementClients.oneCidrPerLineLeaveEmptyToAllow':
     'One CIDR per line. Leave empty to allow any source.',
   'managementClients.other': 'Other',
@@ -877,7 +837,6 @@ export default {
   'overview.manageAccess': 'Manage access',
   'overview.manageApis': 'Manage APIs',
   'overview.manageReleases': 'Manage releases',
-  'overview.noReleasePublishedYet': 'No release published yet',
   'overview.publishAndGrantAccess': 'Publish and grant access',
   'overview.publishedApis': 'Published APIs',
   'overview.quickAccess': 'Quick access',
@@ -1276,17 +1235,11 @@ export default {
   'upstreams.loadFailed': 'Load failed',
   'upstreams.manage': 'Manage',
   'upstreams.noActiveKey': 'No active key',
-  'upstreams.noApiReferences': 'No API references',
-  'upstreams.noMatchingUpstreams': 'No matching upstreams',
-  'upstreams.noUpstreamsRegistered': 'No upstreams registered',
   'upstreams.previewRelease': 'Preview release',
   'upstreams.publishedAddress': 'Published address',
   'upstreams.referencedApis': 'Referenced APIs',
   'upstreams.references': 'References',
   'upstreams.register': 'Register',
-  'upstreams.registerYourFirstUpstreamTestItsConnectionThen':
-    'Register your first upstream, test its connection, then publish its configuration.',
-  'upstreams.selectThisUpstreamWhenDefiningAnApi': 'Select this upstream when defining an API.',
   'upstreams.signingKey': 'Signing key',
   'upstreams.testConnection': 'Test connection',
   'upstreams.testingConnection': 'Testing connection…',
@@ -1307,11 +1260,8 @@ export default {
   'versions.compareToEmpty': 'Comparing against an empty release.',
   'versions.loadingReleaseChanges': 'Loading release changes…',
   'versions.newPublicResponseFields': 'New public response fields',
-  'versions.noReleasesYet': 'No releases yet',
   'versions.none': 'None',
   'versions.publishARelease': 'Publish a release',
-  'versions.publishAnUpstreamOrPublishTheEnabledApi':
-    'Publish an upstream or publish the enabled API drafts to create a release.',
   'versions.publishTheEnabledApiDraftsUsingTheCurrently':
     'Publish the enabled API drafts using the currently published upstreams.',
   'versions.publishedBy': 'Published by',
@@ -1612,15 +1562,12 @@ export default {
   'overviewConsole.last7Days': 'Last 7 days',
   'overviewConsole.successRate': 'Success rate',
   'overviewConsole.trend': 'Request trend',
-  'overviewConsole.noActivity': 'No requests in this period',
   'overviewConsole.gatewayDeployment': 'Gateway deployment',
-  'overviewConsole.instanceProgress': '{ready} of {total} instances ready',
+  'overviewConsole.instancesReady': 'Instances ready',
   'overviewConsole.failureReasons': 'Unsuccessful request reasons',
-  'overviewConsole.noFailures': 'No unsuccessful requests',
   'overviewConsole.showAllReasons': 'Show all reasons',
   'overviewConsole.showFewerReasons': 'Show fewer reasons',
   'overviewConsole.topAPIs': 'Top APIs by requests',
-  'overviewConsole.noAPIActivity': 'No visible API activity in this period',
   'overviewConsole.bucketLabel': '{from} to {to} UTC, {total} requests, {failed} unsuccessful',
   'overviewConsole.reason.completed': 'Completed',
   'overviewConsole.reason.stream_closed': 'Stream closed',

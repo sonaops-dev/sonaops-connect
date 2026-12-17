@@ -12,7 +12,6 @@ import {
 } from '@arco-design/web-vue'
 import {
   IconApps,
-  IconBranch,
   IconCloud,
   IconCode,
   IconImport,
@@ -110,6 +109,7 @@ const chartScale = computed(() => {
 const visibleReasons = computed(() =>
   showAllReasons.value ? data.value?.reasons : data.value?.reasons.slice(0, 5),
 )
+const maxReasonCount = computed(() => data.value?.reasons[0]?.count || 1)
 
 function reasonLabel(reason: string) {
   return t(('overviewConsole.reason.' + reason) as MessageKey)
@@ -214,6 +214,7 @@ function axisLabel(bucket: Bucket) {
         :class="{ 'has-deployment': access.isAdmin() }"
       >
         <Card
+          class="traffic-card trend-card"
           :title="t('overviewConsole.trend')"
           :bordered="false"
         >
@@ -228,91 +229,89 @@ function axisLabel(bucket: Bucket) {
             >
           </template>
           <p class="period-caption">{{ utcDate(data.from) }} – {{ utcDate(data.to) }} UTC</p>
-          <EmptyState
-            v-if="!data.total"
-            :title="t('overviewConsole.noActivity')"
-          />
-          <template v-else>
-            <div class="legend">
-              <span><i class="success-color" />{{ t('callLogs.completed') }}</span>
-              <span><i class="failed-color" />{{ t('overviewConsole.nonSuccess') }}</span>
+          <div class="legend">
+            <span><i class="success-color" />{{ t('callLogs.completed') }}</span>
+            <span><i class="failed-color" />{{ t('overviewConsole.nonSuccess') }}</span>
+          </div>
+          <div
+            class="chart"
+            :style="{ '--buckets': data.buckets.length }"
+          >
+            <div
+              class="chart-ticks"
+              aria-hidden="true"
+            >
+              <span
+                v-for="step in [4, 3, 2, 1, 0]"
+                :key="step"
+              >
+                {{ totalFormatter.format((chartScale * step) / 4) }}
+              </span>
             </div>
             <div
-              class="chart"
-              :style="{ '--buckets': data.buckets.length }"
+              class="chart-plot"
+              :class="{ 'zero-trend': !data.total }"
             >
               <div
-                class="chart-ticks"
+                class="gridlines"
                 aria-hidden="true"
               >
-                <span
-                  v-for="step in [4, 3, 2, 1, 0]"
-                  :key="step"
-                >
-                  {{ totalFormatter.format((chartScale * step) / 4) }}
-                </span>
+                <i
+                  v-for="line in 5"
+                  :key="line"
+                />
               </div>
-              <div class="chart-plot">
-                <div
-                  class="gridlines"
-                  aria-hidden="true"
-                >
-                  <i
-                    v-for="line in 5"
-                    :key="line"
-                  />
-                </div>
-                <Tooltip
-                  v-for="bucket in data.buckets"
-                  :key="bucket.from"
-                  :content="bucketLabel(bucket)"
-                >
-                  <button
-                    type="button"
-                    class="chart-column"
-                    :class="{ 'opens-logs': access.can('logs:read') }"
-                    :aria-label="bucketLabel(bucket)"
-                    :aria-disabled="!access.can('logs:read')"
-                    @click="openLogs(bucket)"
-                  >
-                    <span
-                      class="chart-bar"
-                      :style="{ height: `${(100 * bucket.total) / chartScale}%` }"
-                    >
-                      <i
-                        class="failed-color"
-                        :style="{ flexGrow: bucket.failed }"
-                      />
-                      <i
-                        class="success-color"
-                        :style="{ flexGrow: bucket.total - bucket.failed }"
-                      />
-                    </span>
-                  </button>
-                </Tooltip>
-              </div>
-              <div
-                class="chart-labels"
-                aria-hidden="true"
+              <Tooltip
+                v-for="bucket in data.buckets"
+                :key="bucket.from"
+                :content="bucketLabel(bucket)"
               >
-                <template
-                  v-for="(bucket, index) in data.buckets"
-                  :key="bucket.from"
+                <button
+                  type="button"
+                  class="chart-column"
+                  :class="{ 'opens-logs': access.can('logs:read') }"
+                  :aria-label="bucketLabel(bucket)"
+                  :aria-disabled="!access.can('logs:read')"
+                  @click="openLogs(bucket)"
                 >
                   <span
-                    v-if="index % Math.ceil(data.buckets.length / 5) === 0"
-                    :style="{ gridColumnStart: index + 1 }"
+                    class="chart-bar"
+                    :style="{ height: `${(100 * bucket.total) / chartScale}%` }"
                   >
-                    {{ axisLabel(bucket) }}
+                    <i
+                      class="failed-color"
+                      :style="{ flexGrow: bucket.failed }"
+                    />
+                    <i
+                      class="success-color"
+                      :style="{ flexGrow: bucket.total - bucket.failed }"
+                    />
                   </span>
-                </template>
-              </div>
+                </button>
+              </Tooltip>
             </div>
-          </template>
+            <div
+              class="chart-labels"
+              aria-hidden="true"
+            >
+              <template
+                v-for="(bucket, index) in data.buckets"
+                :key="bucket.from"
+              >
+                <span
+                  v-if="index % Math.ceil(data.buckets.length / 5) === 0"
+                  :style="{ gridColumnStart: index + 1 }"
+                >
+                  {{ axisLabel(bucket) }}
+                </span>
+              </template>
+            </div>
+          </div>
         </Card>
 
         <Card
           v-if="access.isAdmin()"
+          class="traffic-card deployment-card"
           :title="t('overviewConsole.gatewayDeployment')"
           :bordered="false"
         >
@@ -328,28 +327,45 @@ function axisLabel(bucket: Bucket) {
           </template>
           <div
             v-if="deployment"
-            class="deployment-status"
+            class="deployment-content"
           >
-            <div class="deployment-title">
-              <strong>#{{ data.active_version }}</strong>
+            <div class="deployment-readiness">
+              <template v-if="deployment.total">
+                <div class="readiness-ring">
+                  <Progress
+                    type="circle"
+                    :width="112"
+                    :stroke-width="8"
+                    :percent="deployment.ready / deployment.total"
+                    :show-text="false"
+                    :status="deployment.status === 'partially_failed' ? 'danger' : undefined"
+                    aria-hidden="true"
+                  />
+                  <span class="readiness-count">
+                    <strong>{{ totalFormatter.format(deployment.ready) }}</strong>
+                    / {{ totalFormatter.format(deployment.total) }}
+                  </span>
+                </div>
+                <p>{{ t('overviewConsole.instancesReady') }}</p>
+              </template>
+              <p v-else>{{ t('deployment.noTargets') }}</p>
+            </div>
+            <div class="deployment-release">
+              <div class="deployment-version">
+                <span>{{ t('overview.currentRelease') }}</span>
+                <strong>#{{ data.active_version }}</strong>
+              </div>
               <Tag :color="deployments[deployment.status].color">
                 {{ t(deployments[deployment.status].label) }}
               </Tag>
             </div>
-            <template v-if="deployment.total">
-              <Progress
-                :percent="deployment.ready / deployment.total"
-                :show-text="false"
-                :status="deployment.status === 'partially_failed' ? 'danger' : undefined"
-              />
-              <p>{{ t('overviewConsole.instanceProgress', deployment) }}</p>
-            </template>
-            <p v-else>{{ t('deployment.noTargets') }}</p>
           </div>
-          <EmptyState
+          <div
             v-else
-            :title="t('overview.noReleasePublishedYet')"
-          />
+            class="deployment-readiness"
+          >
+            <EmptyState />
+          </div>
         </Card>
       </div>
 
@@ -358,57 +374,54 @@ function axisLabel(bucket: Bucket) {
           :title="t('overviewConsole.failureReasons')"
           :bordered="false"
         >
-          <EmptyState
-            v-if="!data.reasons.length"
-            :title="t('overviewConsole.noFailures')"
-          />
-          <template v-else>
-            <ul class="reason-list">
-              <li
-                v-for="reason in visibleReasons"
-                :key="reason.reason"
-              >
-                <div>
-                  <span>{{ reasonLabel(reason.reason) }}</span
-                  ><strong>{{ totalFormatter.format(reason.count) }}</strong>
-                </div>
-                <div
-                  class="reason-track"
-                  aria-hidden="true"
-                >
-                  <i :style="{ width: `${(100 * reason.count) / data.reasons[0].count}%` }" />
-                </div>
-              </li>
-            </ul>
-            <Button
-              v-if="data.reasons.length > 5"
-              type="text"
-              :aria-expanded="showAllReasons"
-              @click="showAllReasons = !showAllReasons"
+          <ul class="reason-list">
+            <li v-if="!data.reasons.length">
+              <div>
+                <span>{{ t('overviewConsole.nonSuccess') }}</span>
+                <strong>{{ totalFormatter.format(data.failed) }}</strong>
+              </div>
+              <div
+                class="reason-track"
+                aria-hidden="true"
+              />
+            </li>
+            <li
+              v-for="reason in visibleReasons"
+              :key="reason.reason"
             >
-              {{
-                t(
-                  showAllReasons
-                    ? 'overviewConsole.showFewerReasons'
-                    : 'overviewConsole.showAllReasons',
-                )
-              }}
-            </Button>
-          </template>
+              <div>
+                <span>{{ reasonLabel(reason.reason) }}</span
+                ><strong>{{ totalFormatter.format(reason.count) }}</strong>
+              </div>
+              <div
+                class="reason-track"
+                aria-hidden="true"
+              >
+                <i :style="{ width: `${(100 * reason.count) / maxReasonCount}%` }" />
+              </div>
+            </li>
+          </ul>
+          <Button
+            v-if="data.reasons.length > 5"
+            type="text"
+            :aria-expanded="showAllReasons"
+            @click="showAllReasons = !showAllReasons"
+          >
+            {{
+              t(
+                showAllReasons
+                  ? 'overviewConsole.showFewerReasons'
+                  : 'overviewConsole.showAllReasons',
+              )
+            }}
+          </Button>
         </Card>
 
         <Card
           :title="t('overviewConsole.topAPIs')"
           :bordered="false"
         >
-          <EmptyState
-            v-if="!data.top_apis.length"
-            :title="t('overviewConsole.noAPIActivity')"
-          />
-          <table
-            v-else
-            class="api-ranking"
-          >
+          <table class="api-ranking">
             <thead>
               <tr>
                 <th scope="col">API</th>
@@ -417,6 +430,14 @@ function axisLabel(bucket: Bucket) {
               </tr>
             </thead>
             <tbody>
+              <tr v-if="!data.top_apis.length">
+                <td
+                  colspan="3"
+                  class="ranking-empty"
+                >
+                  <EmptyState />
+                </td>
+              </tr>
               <tr
                 v-for="api in data.top_apis"
                 :key="api.id"
@@ -507,8 +528,18 @@ function axisLabel(bucket: Bucket) {
   line-height: 1.5;
 }
 .traffic-grid {
-  align-items: start;
   grid-template-columns: minmax(0, 1fr);
+}
+.traffic-card {
+  block-size: 360px;
+  display: flex;
+  flex-direction: column;
+}
+.traffic-card :deep(.arco-card-body) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
 }
 .traffic-grid.has-deployment {
   grid-template-columns: minmax(0, 2.5fr) minmax(250px, 1fr);
@@ -522,8 +553,7 @@ function axisLabel(bucket: Bucket) {
   font-size: 12px;
 }
 .legend,
-.dashboard-shortcuts,
-.deployment-title {
+.dashboard-shortcuts {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -551,7 +581,10 @@ function axisLabel(bucket: Bucket) {
 }
 .chart {
   display: grid;
+  flex: 1;
+  min-block-size: 0;
   grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 8px;
   padding: 6px 0 0;
 }
@@ -572,7 +605,6 @@ function axisLabel(bucket: Bucket) {
   display: grid;
   grid-template-columns: repeat(var(--buckets), minmax(0, 1fr));
   position: relative;
-  height: 190px;
 }
 .gridlines {
   position: absolute;
@@ -584,6 +616,9 @@ function axisLabel(bucket: Bucket) {
 }
 .gridlines i {
   border-top: 1px solid var(--color-border-2);
+}
+.zero-trend .gridlines i:last-child {
+  border-color: rgb(var(--primary-6));
 }
 .chart-column {
   z-index: 1;
@@ -620,16 +655,58 @@ function axisLabel(bucket: Bucket) {
   grid-template-columns: repeat(var(--buckets), minmax(0, 1fr));
   white-space: nowrap;
 }
-.deployment-status {
+.deployment-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+.deployment-readiness {
   display: grid;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
   gap: 12px;
+  text-align: center;
 }
-.deployment-title strong {
-  font-size: 26px;
-  color: var(--color-text-1);
-}
-.deployment-status p {
+.deployment-readiness p {
+  margin: 0;
   color: var(--color-text-2);
+}
+.readiness-ring {
+  display: grid;
+  place-items: center;
+}
+.readiness-ring > * {
+  grid-area: 1 / 1;
+}
+.readiness-count {
+  color: var(--color-text-2);
+  font-variant-numeric: tabular-nums;
+}
+.readiness-count strong {
+  color: var(--color-text-1);
+  font-size: 26px;
+  font-weight: 600;
+}
+.deployment-release {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--color-border-2);
+}
+.deployment-version {
+  display: grid;
+  gap: 4px;
+  color: var(--color-text-2);
+  font-size: 12px;
+}
+.deployment-version strong {
+  color: var(--color-text-1);
+  font-size: 18px;
+  overflow-wrap: anywhere;
 }
 .reason-list,
 .resource-grid {
@@ -672,6 +749,11 @@ function axisLabel(bucket: Bucket) {
 .api-ranking th:first-child {
   width: 50%;
   text-align: start;
+}
+.api-ranking .ranking-empty {
+  padding: 0;
+  border-bottom: 0;
+  text-align: center;
 }
 .api-ranking :deep(.arco-btn) {
   white-space: normal;

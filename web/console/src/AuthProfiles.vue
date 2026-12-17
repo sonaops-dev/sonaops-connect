@@ -196,12 +196,6 @@ function confirmControl() {
         )
       }}</Alert
     >
-    <Button
-      v-if="status !== 'ready'"
-      :disabled="busy || saving"
-      @click="refresh"
-      >{{ t('oneTimeRecovery.retryRefresh') }}</Button
-    >
     <div v-show="!childRestricted">
       <Alert>{{ t('backendAuth.secretHelp') }}</Alert>
       <div class="form-grid">
@@ -317,8 +311,16 @@ function confirmControl() {
           >
         </section></template
       >
-    </div></Modal
-  >
+    </div>
+    <template #actions>
+      <Button
+        v-if="status !== 'ready'"
+        :disabled="busy || saving"
+        @click="refresh"
+        >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+      >
+    </template>
+  </Modal>
   <Modal
     v-if="pending"
     :visible="!restricted && !childRestricted"

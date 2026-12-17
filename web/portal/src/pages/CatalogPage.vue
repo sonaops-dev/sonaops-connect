@@ -439,10 +439,7 @@ const errorColumns = computed(() => [
               >
             </Table>
           </TableScrollRegion>
-          <EmptyState
-            v-else
-            :title="t('catalog.noRequestParameters')"
-          />
+          <EmptyState v-else />
           <Collapse
             v-if="parameters.length"
             class="request-schema"
@@ -611,15 +608,7 @@ const errorColumns = computed(() => [
           v-else
           class="catalog-empty"
         >
-          <EmptyState
-            :title="
-              props.selected
-                ? t('catalog.selectionUnavailable')
-                : search
-                  ? t('apIs.noMatchingApis')
-                  : t('catalog.noAvailableApis')
-            "
-          />
+          <EmptyState />
           <p v-if="props.selected || !search">
             {{
               props.selected

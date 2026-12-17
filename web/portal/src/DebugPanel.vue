@@ -562,11 +562,7 @@ function confirmCancel() {
 
 <template>
   <Card :bordered="false">
-    <EmptyState
-      v-if="!catalog.length && !displayRoute"
-      :title="t('debugPanel.noApisToDebug')"
-      :detail="t('debugPanel.publishedApisAppearHereUseAnAuthorizedApplication')"
-    />
+    <EmptyState v-if="!catalog.length && !displayRoute" />
     <div
       v-else
       class="debug-grid"
@@ -949,11 +945,7 @@ function confirmCancel() {
             </TabPane>
           </Tabs>
         </template>
-        <EmptyState
-          v-else-if="!error && !busy"
-          :title="t('debugPanel.noResponseYet')"
-          :detail="t('debugPanel.sendARequestToSeeItsHttpStatus')"
-        />
+        <EmptyState v-else-if="!error && !busy" />
         <p
           v-else-if="busy && !result"
           class="request-help"

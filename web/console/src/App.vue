@@ -2,17 +2,21 @@
 import {
   IconDashboard,
   IconCode,
+  IconCodeBlock,
   IconApps,
   IconCloud,
   IconFile,
+  IconHistory,
+  IconIdcard,
   IconImport,
   IconStorage,
   IconBranch,
   IconLock,
+  IconSend,
   IconSettings,
   IconUserGroup,
 } from '@arco-design/web-vue/es/icon'
-import { computed, defineAsyncComponent, ref, provide, watch } from 'vue'
+import { computed, ref, provide, watch } from 'vue'
 import { ConfigProvider } from '@arco-design/web-vue'
 import { arcoLocale, t } from '../../shared/src/locale'
 import { uiMessage } from '../../shared/src/api'
@@ -22,22 +26,23 @@ import EmptyState from '../../shared/src/EmptyState.vue'
 import { consoleAccessKey, sessionCan } from './access'
 import { usePlatform } from '../../shared/src/usePlatform'
 import { useWorkspace } from '../../shared/src/useWorkspace'
-const pages: Record<string, ReturnType<typeof defineAsyncComponent>> = {
-  overview: defineAsyncComponent(() => import('./pages/OverviewPage.vue')),
-  apis: defineAsyncComponent(() => import('./pages/APIsPage.vue')),
-  schemas: defineAsyncComponent(() => import('./pages/SchemasPage.vue')),
-  groups: defineAsyncComponent(() => import('./pages/GroupsPage.vue')),
-  upstreams: defineAsyncComponent(() => import('./pages/UpstreamsPage.vue')),
-  'webhook-delivery': defineAsyncComponent(() => import('./pages/WebhookDeliveryPage.vue')),
-  bundles: defineAsyncComponent(() => import('./pages/APIBundlesPage.vue')),
-  operators: defineAsyncComponent(() => import('./pages/OperatorsPage.vue')),
-  'management-clients': defineAsyncComponent(() => import('./pages/ManagementClientsPage.vue')),
-  versions: defineAsyncComponent(() => import('./pages/VersionsPage.vue')),
-  developers: defineAsyncComponent(() => import('./pages/DevelopersPage.vue')),
-  applications: defineAsyncComponent(() => import('./pages/ApplicationsPage.vue')),
-  logs: defineAsyncComponent(() => import('./pages/LogsPage.vue')),
-  audit: defineAsyncComponent(() => import('./pages/AuditPage.vue')),
-  settings: defineAsyncComponent(() => import('./pages/SettingsPage.vue')),
+import { defineWorkspacePage } from '../../shared/src/defineWorkspacePage'
+const pages: Record<string, ReturnType<typeof defineWorkspacePage>> = {
+  overview: defineWorkspacePage(() => import('./pages/OverviewPage.vue')),
+  apis: defineWorkspacePage(() => import('./pages/APIsPage.vue')),
+  schemas: defineWorkspacePage(() => import('./pages/SchemasPage.vue')),
+  groups: defineWorkspacePage(() => import('./pages/GroupsPage.vue')),
+  upstreams: defineWorkspacePage(() => import('./pages/UpstreamsPage.vue')),
+  'webhook-delivery': defineWorkspacePage(() => import('./pages/WebhookDeliveryPage.vue')),
+  bundles: defineWorkspacePage(() => import('./pages/APIBundlesPage.vue')),
+  operators: defineWorkspacePage(() => import('./pages/OperatorsPage.vue')),
+  'management-clients': defineWorkspacePage(() => import('./pages/ManagementClientsPage.vue')),
+  versions: defineWorkspacePage(() => import('./pages/VersionsPage.vue')),
+  developers: defineWorkspacePage(() => import('./pages/DevelopersPage.vue')),
+  applications: defineWorkspacePage(() => import('./pages/ApplicationsPage.vue')),
+  logs: defineWorkspacePage(() => import('./pages/LogsPage.vue')),
+  audit: defineWorkspacePage(() => import('./pages/AuditPage.vue')),
+  settings: defineWorkspacePage(() => import('./pages/SettingsPage.vue')),
 }
 
 const navigation = computed(() => [
@@ -48,7 +53,12 @@ const navigation = computed(() => [
     group: t('common.workspace'),
   },
   { name: 'apis', title: t('console.apis'), icon: IconCode, group: t('console.apiManagement') },
-  { name: 'schemas', title: t('schemas.title'), icon: IconCode, group: t('console.apiManagement') },
+  {
+    name: 'schemas',
+    title: t('schemas.title'),
+    icon: IconCodeBlock,
+    group: t('console.apiManagement'),
+  },
   {
     name: 'groups',
     title: t('console.apiGroups'),
@@ -70,7 +80,7 @@ const navigation = computed(() => [
   {
     name: 'webhook-delivery',
     title: t('webhookDelivery.title'),
-    icon: IconCloud,
+    icon: IconSend,
     group: t('console.apiManagement'),
   },
   {
@@ -94,7 +104,7 @@ const navigation = computed(() => [
   {
     name: 'operators',
     title: t('operators.title'),
-    icon: IconUserGroup,
+    icon: IconIdcard,
     group: t('console.accessManagement'),
   },
   {
@@ -112,7 +122,7 @@ const navigation = computed(() => [
   {
     name: 'audit',
     title: t('console.auditLog'),
-    icon: IconFile,
+    icon: IconHistory,
     group: t('console.monitoringAndAudit'),
   },
   {

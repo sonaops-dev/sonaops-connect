@@ -3,7 +3,7 @@ import { vDialogFocus } from './dialogFocus'
 import { uiMessage } from './api'
 import { t } from './locale'
 import { Button, Form, Modal as ArcoModal } from '@arco-design/web-vue'
-import { computed, inject, ref } from 'vue'
+import { computed, inject, ref, useId } from 'vue'
 import { pageVisibilityKey } from './pageVisibility'
 import PageRefreshNotice from './PageRefreshNotice.vue'
 const props = withDefaults(
@@ -24,6 +24,7 @@ const pageVisible = inject(pageVisibilityKey, ref(true))
 const modalVisible = computed(
   () => props.visible && (pageVisible.value || props.allowWhenRestricted),
 )
+const formId = `modal-form-${useId()}`
 const emit = defineEmits<{ close: []; submit: [] }>()
 </script>
 
@@ -33,24 +34,22 @@ const emit = defineEmits<{ close: []; submit: [] }>()
     :title="title"
     :width="wide ? 'min(760px, 94vw)' : 'min(520px, 94vw)'"
     :mask-closable="false"
-    :esc-to-close="true"
+    :esc-to-close="!busy"
     :closable="!busy"
-    :footer="false"
+    modal-class="workspace-modal"
     @cancel="!busy && emit('close')"
   >
     <section
-      v-dialog-focus="modalVisible"
-      tabindex="-1"
-      role="dialog"
-      aria-modal="true"
-      :aria-label="title"
+      v-dialog-focus.modal="modalVisible"
+      :data-dialog-title="title"
     >
       <Form
+        :id="formId"
         class="dialog-form"
         :model="{}"
         layout="vertical"
         :novalidate="novalidate"
-        @submit="emit('submit')"
+        @submit="submit && !busy && !submitDisabled && emit('submit')"
       >
         <PageRefreshNotice :disabled="busy" />
         <slot />
@@ -61,22 +60,26 @@ const emit = defineEmits<{ close: []; submit: [] }>()
         >
           {{ uiMessage(error) }}
         </p>
-        <div class="dialog-actions">
-          <Button
-            :disabled="busy"
-            @click="emit('close')"
-            >{{ submit ? t('common.cancel') : t('common.close') }}</Button
-          >
-          <Button
-            v-if="submit"
-            type="primary"
-            html-type="submit"
-            :loading="busy"
-            :disabled="submitDisabled"
-            >{{ submit }}</Button
-          >
-        </div>
       </Form>
     </section>
+    <template #footer>
+      <div class="dialog-actions">
+        <Button
+          :disabled="busy"
+          @click="emit('close')"
+          >{{ submit || $slots.actions ? t('common.cancel') : t('common.close') }}</Button
+        >
+        <slot name="actions" />
+        <Button
+          v-if="submit"
+          type="primary"
+          html-type="submit"
+          :form="formId"
+          :loading="busy"
+          :disabled="submitDisabled"
+          >{{ submit }}</Button
+        >
+      </div>
+    </template>
   </ArcoModal>
 </template>

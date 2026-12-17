@@ -568,11 +568,7 @@ function releaseSaved() {
             </template>
           </DataTable>
         </div>
-        <EmptyState
-          v-else
-          :title="t('upstreams.noApiReferences')"
-          :detail="t('upstreams.selectThisUpstreamWhenDefiningAnApi')"
-        />
+        <EmptyState v-else />
       </section>
     </template>
 
@@ -638,15 +634,9 @@ function releaseSaved() {
             >
           </template>
         </DataTable>
-        <EmptyState
-          v-else-if="!busy && !error"
-          :title="
-            search ? t('upstreams.noMatchingUpstreams') : t('upstreams.noUpstreamsRegistered')
-          "
-          :detail="search ? '' : t('upstreams.registerYourFirstUpstreamTestItsConnectionThen')"
-        >
+        <EmptyState v-else>
           <Button
-            v-if="!search && !busy && !error && access.isAdmin()"
+            v-if="!search && access.isAdmin()"
             type="primary"
             :disabled="blocked"
             @click="openForm()"

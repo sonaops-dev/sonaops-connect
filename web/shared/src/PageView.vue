@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { uiMessage } from './api'
 import { t } from './locale'
-import { Alert, Button, Card, Spin } from '@arco-design/web-vue'
+import { Alert, Button, Card } from '@arco-design/web-vue'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import { computed, ref, watch } from 'vue'
+import PageSkeleton from './PageSkeleton.vue'
 import type { LoadStatus } from './pageData'
 const props = withDefaults(
   defineProps<{
@@ -50,12 +51,14 @@ const mayShow = computed(
       >
         <Button
           v-if="reload"
-          :aria-label="t('pageView.refresh')"
+          shape="square"
+          :aria-label="t(reloadBusy ? 'pageView.refreshing' : 'pageView.refresh')"
           :loading="reloadBusy"
           :disabled="reloadBusy"
           @click="reload"
-          ><IconRefresh
-        /></Button>
+        >
+          <template #icon><IconRefresh /></template>
+        </Button>
         <slot
           v-if="mayShow && hadSnapshot"
           name="actions"
@@ -78,23 +81,11 @@ const mayShow = computed(
       >{{ t('pageView.signIn') }}</a
     >
   </Alert>
-  <div
-    v-if="loadStatus === 'refreshing'"
-    class="loading"
-    role="status"
-  >
-    <Spin /> <span>{{ t('pageView.refreshing') }}</span>
-  </div>
-  <div
-    v-if="loadStatus === 'initial-loading'"
-    class="loading"
-    role="status"
-  >
-    <Spin /> <span>{{ t('common.loading') }}</span>
-  </div>
+  <PageSkeleton v-if="loadStatus === 'initial-loading'" />
   <div
     v-if="hadSnapshot"
     v-show="mayShow"
+    :aria-busy="loadStatus === 'refreshing'"
   >
     <slot />
   </div>

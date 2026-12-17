@@ -148,25 +148,7 @@ function revoke() {
     wide
     @close="requestAction('close')"
   >
-    <div
-      v-if="mayViewSnapshot"
-      class="action-row"
-    >
-      <strong>{{ application.name }}</strong
-      ><Button
-        type="primary"
-        :disabled="
-          credentialsLoading ||
-          !canMutate ||
-          !!listError ||
-          mutationBusy ||
-          !application.enabled ||
-          credentials.filter((row) => !row.revoked_at).length >= 2
-        "
-        @click="requestAction('create')"
-        >{{ t('credentialsDialog.generateCredential') }}</Button
-      >
-    </div>
+    <strong v-if="mayViewSnapshot">{{ application.name }}</strong>
     <p v-if="mayViewSnapshot">{{ t('credentialsDialog.keepUpToTwoActiveCredentialsRevokeThe') }}</p>
     <Alert
       v-if="!canMutate"
@@ -239,16 +221,7 @@ function revoke() {
     >
       {{ t('credentialsDialog.loadingCredentials') }}
     </p>
-    <Button
-      v-if="mayViewSnapshot && listError"
-      :disabled="credentialsLoading"
-      @click="refresh"
-      >{{ t('pageView.refresh') }}</Button
-    >
-    <EmptyState
-      v-if="mayViewCredentials && !credentials.length"
-      :title="t('credentialsDialog.noCredentialsYet')"
-    />
+    <EmptyState v-if="mayViewCredentials && !credentials.length" />
     <div
       v-else-if="mayViewCredentials"
       class="table-wrap"
@@ -285,6 +258,28 @@ function revoke() {
         </template>
       </DataTable>
     </div>
+    <template #actions>
+      <Button
+        v-if="mayViewSnapshot && listError"
+        :disabled="credentialsLoading"
+        @click="refresh"
+        >{{ t('pageView.refresh') }}</Button
+      >
+      <Button
+        v-if="mayViewSnapshot"
+        type="primary"
+        :disabled="
+          credentialsLoading ||
+          !canMutate ||
+          !!listError ||
+          mutationBusy ||
+          !application.enabled ||
+          credentials.filter((row) => !row.revoked_at).length >= 2
+        "
+        @click="requestAction('create')"
+        >{{ t('credentialsDialog.generateCredential') }}</Button
+      >
+    </template>
   </Modal>
   <Modal
     v-if="pendingSecretAction && (mayViewCredentials || pendingSecretAction.kind === 'close')"

@@ -281,11 +281,7 @@ function save() {
             >
           </template>
         </DataTable>
-        <EmptyState
-          v-else
-          :title="t('versions.noReleasesYet')"
-          :detail="t('versions.publishAnUpstreamOrPublishTheEnabledApi')"
-        />
+        <EmptyState v-else />
       </div>
     </Card>
     <template #dialogs>
@@ -355,12 +351,6 @@ function save() {
         @close="closeRelease"
         @submit="save"
       >
-        <Button
-          v-if="status === 'ready'"
-          :disabled="reviewBusy() || busy"
-          @click="refresh"
-          >{{ t('pageView.refresh') }}</Button
-        >
         <Alert
           v-if="status !== 'ready'"
           type="warning"
@@ -497,6 +487,14 @@ function save() {
             :max-length="500"
             :textarea-attrs="{ 'aria-label': t('common.notes') }"
         /></label>
+        <template #actions>
+          <Button
+            v-if="status === 'ready'"
+            :disabled="reviewBusy() || busy"
+            @click="refresh"
+            >{{ t('pageView.refresh') }}</Button
+          >
+        </template>
       </Modal>
     </template>
   </PageView>

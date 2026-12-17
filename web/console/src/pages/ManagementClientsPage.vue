@@ -352,11 +352,7 @@ function revoke() {
             >
           </template>
         </DataTable>
-        <EmptyState
-          v-else
-          :title="t('managementClients.noManagementApplicationsYet')"
-          :detail="t('managementClients.createAnApplicationToGrantManagementAccess')"
-        />
+        <EmptyState v-else />
       </div>
     </section>
     <template #dialogs>
@@ -587,20 +583,22 @@ function revoke() {
             min="1"
             max="365"
         /></label>
-        <Button
-          v-if="!restricted"
-          type="primary"
-          :disabled="
-            saving ||
-            credentialWriteBlocked ||
-            issueUnknown ||
-            !!credentialLoadError ||
-            expiresInDays < 1 ||
-            expiresInDays > 365
-          "
-          @click="issueCredential"
-          >{{ t('managementClients.issueCredential') }}</Button
-        >
+        <template #actions>
+          <Button
+            v-if="!restricted"
+            type="primary"
+            :disabled="
+              saving ||
+              credentialWriteBlocked ||
+              issueUnknown ||
+              !!credentialLoadError ||
+              expiresInDays < 1 ||
+              expiresInDays > 365
+            "
+            @click="issueCredential"
+            >{{ t('managementClients.issueCredential') }}</Button
+          >
+        </template>
       </Modal>
       <Modal
         v-if="revokeTarget && !credentialRestricted"

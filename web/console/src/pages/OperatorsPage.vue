@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
-import { Button, Checkbox, CheckboxGroup, Input, Select, Tag } from '@arco-design/web-vue'
+import { Button, Card, Checkbox, CheckboxGroup, Input, Select, Tag } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -265,81 +265,83 @@ function resources(kind: string) {
         >{{ t('operators.create') }}</Button
       ></template
     >
-    <DataTable
-      :rows="data.accounts"
-      :columns="[
-        t('common.signInEmail'),
-        t('common.status'),
-        t('operators.scopes'),
-        t('common.actions'),
-      ]"
-    >
-      <template #default="{ row, column }">
-        <span v-if="column === 0">{{ row.email }}</span>
-        <Tag
-          v-if="column === 1"
-          :color="row.enabled ? 'green' : 'gray'"
-          >{{ row.enabled ? t('common.enabled') : t('common.disabled') }}</Tag
-        >
-        <span v-if="column === 2">{{ row.scopes.join(', ') }}</span>
-        <div
-          v-if="column === 3"
-          class="action-row"
-        >
-          <Button
-            type="text"
-            :disabled="status !== 'ready' || saving"
-            :aria-label="
-              t('operators.actionFor', { action: t('operators.editScopes'), email: row.email })
-            "
-            @click="edit(row)"
-            >{{ t('operators.editScopes') }}</Button
+    <Card :bordered="false">
+      <DataTable
+        :rows="data.accounts"
+        :columns="[
+          t('common.signInEmail'),
+          t('common.status'),
+          t('operators.scopes'),
+          t('common.actions'),
+        ]"
+      >
+        <template #default="{ row, column }">
+          <span v-if="column === 0">{{ row.email }}</span>
+          <Tag
+            v-if="column === 1"
+            :color="row.enabled ? 'green' : 'gray'"
+            >{{ row.enabled ? t('common.enabled') : t('common.disabled') }}</Tag
           >
-          <Button
-            type="text"
-            :disabled="status !== 'ready' || saving"
-            :aria-label="
-              t('operators.actionFor', { action: t('operators.permissions'), email: row.email })
-            "
-            @click="editPermissions(row)"
-            >{{ t('operators.permissions') }}</Button
+          <span v-if="column === 2">{{ row.scopes.join(', ') }}</span>
+          <div
+            v-if="column === 3"
+            class="action-row"
           >
-          <Button
-            type="text"
-            :disabled="saving || status !== 'ready'"
-            :aria-label="
-              t('operators.actionFor', {
-                action: t(row.enabled ? 'enableDialog.disable' : 'enableDialog.enable'),
-                email: row.email,
-              })
-            "
-            @click="requestAccountAction(row, 'set_enabled')"
-            >{{ row.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button
-          >
-          <Button
-            type="text"
-            :disabled="saving || status !== 'ready'"
-            :aria-label="
-              t('operators.actionFor', {
-                action: t('developerDetails.resetPassword'),
-                email: row.email,
-              })
-            "
-            @click="requestAccountAction(row, 'reset_password')"
-            >{{ t('developerDetails.resetPassword') }}</Button
-          >
-          <Button
-            type="text"
-            :disabled="saving || status !== 'ready'"
-            :aria-label="
-              t('operators.actionFor', { action: t('operators.revoke'), email: row.email })
-            "
-            @click="requestAccountAction(row, 'revoke_sessions')"
-            >{{ t('operators.revoke') }}</Button
-          >
-        </div>
-      </template>
-    </DataTable>
+            <Button
+              type="text"
+              :disabled="status !== 'ready' || saving"
+              :aria-label="
+                t('operators.actionFor', { action: t('operators.editScopes'), email: row.email })
+              "
+              @click="edit(row)"
+              >{{ t('operators.editScopes') }}</Button
+            >
+            <Button
+              type="text"
+              :disabled="status !== 'ready' || saving"
+              :aria-label="
+                t('operators.actionFor', { action: t('operators.permissions'), email: row.email })
+              "
+              @click="editPermissions(row)"
+              >{{ t('operators.permissions') }}</Button
+            >
+            <Button
+              type="text"
+              :disabled="saving || status !== 'ready'"
+              :aria-label="
+                t('operators.actionFor', {
+                  action: t(row.enabled ? 'enableDialog.disable' : 'enableDialog.enable'),
+                  email: row.email,
+                })
+              "
+              @click="requestAccountAction(row, 'set_enabled')"
+              >{{ row.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button
+            >
+            <Button
+              type="text"
+              :disabled="saving || status !== 'ready'"
+              :aria-label="
+                t('operators.actionFor', {
+                  action: t('developerDetails.resetPassword'),
+                  email: row.email,
+                })
+              "
+              @click="requestAccountAction(row, 'reset_password')"
+              >{{ t('developerDetails.resetPassword') }}</Button
+            >
+            <Button
+              type="text"
+              :disabled="saving || status !== 'ready'"
+              :aria-label="
+                t('operators.actionFor', { action: t('operators.revoke'), email: row.email })
+              "
+              @click="requestAccountAction(row, 'revoke_sessions')"
+              >{{ t('operators.revoke') }}</Button
+            >
+          </div>
+        </template>
+      </DataTable>
+    </Card>
     <p
       v-if="actionError"
       class="error-notice"

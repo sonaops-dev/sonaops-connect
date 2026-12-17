@@ -86,12 +86,6 @@ function save() {
     >
       {{ t('pageView.writeUnavailable') }}
     </p>
-    <Button
-      v-if="rollback && versionsStatus !== 'ready'"
-      :disabled="loading || busy"
-      @click="refreshVersions"
-      >{{ t('oneTimeRecovery.retryRefresh') }}</Button
-    >
     <div v-show="!childRestricted">
       <strong>{{ upstream.name }}</strong>
       <p
@@ -162,5 +156,13 @@ function save() {
           :textarea-attrs="{ 'aria-label': t('common.notes'), rows: 2 }"
       /></label>
     </div>
+    <template #actions>
+      <Button
+        v-if="rollback && versionsStatus !== 'ready'"
+        :disabled="loading || busy"
+        @click="refreshVersions"
+        >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+      >
+    </template>
   </Modal>
 </template>

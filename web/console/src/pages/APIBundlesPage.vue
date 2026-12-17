@@ -470,11 +470,7 @@ function download() {
           </template>
         </DataTable>
       </div>
-      <EmptyState
-        v-else
-        :title="t('apiBundles.noImportsToReview')"
-        :detail="t('apiBundles.chooseABundleToPreviewItsChanges')"
-      />
+      <EmptyState v-else />
     </section>
     <template #dialogs>
       <MockRecovery

@@ -29,7 +29,9 @@ const slotColumns = computed(() =>
     title,
     dataIndex: String(index),
     slotName: String(index),
-    width: props.columnWidths?.[index],
+    width: props.columnWidths?.[index] ?? (title === t('common.actions') ? 220 : undefined),
+    headerCellClass: title === t('common.actions') ? 'table-action-column' : undefined,
+    bodyCellClass: title === t('common.actions') ? 'table-action-column' : undefined,
   })),
 )
 const annotatedRows = computed(() =>

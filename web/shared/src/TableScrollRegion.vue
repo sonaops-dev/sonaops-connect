@@ -115,6 +115,14 @@ function scroll(direction: number) {
 .table-scroll-controls button[aria-disabled='true'] {
   opacity: 0.5;
 }
+:deep(.arco-table-th) {
+  color: var(--color-text-1);
+  font-weight: 600;
+  border-block-end: 1px solid var(--color-border-2);
+}
+:deep(.table-action-column .arco-table-column-handle) {
+  display: none;
+}
 :deep(.arco-table-content:focus-visible) {
   outline-offset: -2px;
 }

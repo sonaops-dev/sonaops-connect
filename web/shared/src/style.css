@@ -1,6 +1,7 @@
 :root {
   font-family: 'Inter Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-synthesis: none;
+  scrollbar-gutter: stable;
 }
 
 *,
@@ -347,6 +348,16 @@ legend {
   padding-inline: 5px;
   color: #304b3e;
   font-weight: 620;
+}
+.arco-modal.workspace-modal {
+  display: inline-flex;
+  flex-direction: column;
+  max-height: min(85dvh, calc(100dvh - 32px));
+}
+.workspace-modal > .arco-modal-body {
+  min-height: 0;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 .dialog-form {
   display: grid;
@@ -1025,11 +1036,32 @@ body[arco-theme='dark'] .sidebar .arco-menu-group-title {
 .sidebar .arco-menu-item.arco-menu-selected {
   background: var(--color-primary-light-1);
 }
+.console .sidebar .arco-menu-vertical > .arco-menu-inner {
+  padding: 12px 10px;
+}
+.console .sidebar .arco-menu-group + .arco-menu-group {
+  margin-block-start: 12px;
+}
+.console .sidebar .arco-menu-group-title {
+  padding-block: 0 6px;
+}
+.console .sidebar .nav-link {
+  gap: 10px;
+}
+@media (min-width: 701px) {
+  .console.workspace-collapsed .sidebar .arco-menu-vertical > .arco-menu-inner {
+    padding-inline: 4px;
+  }
+  .console.workspace-collapsed .sidebar .arco-menu-group + .arco-menu-group {
+    margin-block-start: 6px;
+  }
+}
 .toolbar > .arco-input-wrapper {
   width: min(100%, 280px);
 }
 .workspace-drawer-body {
   padding: 20px 24px;
+  scrollbar-gutter: stable;
 }
 @media (max-width: 480px) {
   .workspace-drawer-body {

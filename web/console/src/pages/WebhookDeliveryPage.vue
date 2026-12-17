@@ -429,10 +429,10 @@ async function showAttempts(delivery: Delivery) {
       </div>
     </section>
     <section
-      v-else-if="!busy"
+      v-else
       class="panel padded"
     >
-      <EmptyState :title="t('webhookDelivery.noTargets')" />
+      <EmptyState />
     </section>
     <Alert
       v-if="actionError || loadError"
@@ -533,6 +533,10 @@ async function showAttempts(delivery: Delivery) {
           class="table-wrap"
         >
           <table>
+            <colgroup>
+              <col span="3" />
+              <col style="width: 220px" />
+            </colgroup>
             <thead>
               <tr>
                 <th>{{ t('webhookDelivery.eventID') }}</th>
@@ -581,10 +585,7 @@ async function showAttempts(delivery: Delivery) {
             </tbody>
           </table>
         </div>
-        <EmptyState
-          v-else-if="deliveryState === 'ready'"
-          :title="t('webhookDelivery.noDeliveries')"
-        />
+        <EmptyState v-else-if="deliveryState === 'ready'" />
       </div>
     </section>
     <template #dialogs>
@@ -702,18 +703,20 @@ async function showAttempts(delivery: Delivery) {
             }"
           />
         </label>
-        <Button
-          type="text"
-          aria-controls="webhook-signing-secret"
-          @click="showSigningSecret = !showSigningSecret"
-        >
-          {{ t(showSigningSecret ? 'copyValue.hideSecret' : 'copyValue.showSecret') }}
-        </Button>
         <CopyButton
           :value="credential.secret"
           :name="t('webhookDelivery.credential')"
           :masked="!showSigningSecret"
         />
+        <template #actions>
+          <Button
+            type="text"
+            aria-controls="webhook-signing-secret"
+            @click="showSigningSecret = !showSigningSecret"
+          >
+            {{ t(showSigningSecret ? 'copyValue.hideSecret' : 'copyValue.showSecret') }}
+          </Button>
+        </template>
       </Modal>
       <Modal
         v-if="secretCloseConfirm"
@@ -751,11 +754,6 @@ async function showAttempts(delivery: Delivery) {
           href="/auth/login"
           >{{ t('pageView.signIn') }}</a
         >
-        <Button
-          v-if="attemptState !== 'ready' && attemptState !== 'loading'"
-          @click="showAttempts(viewing)"
-          >{{ t('oneTimeRecovery.retryRefresh') }}</Button
-        >
         <ol v-if="attempts.length && !attemptRestricted">
           <li
             v-for="attempt in attempts"
@@ -767,6 +765,13 @@ async function showAttempts(delivery: Delivery) {
           </li>
         </ol>
         <p v-else-if="attemptState === 'ready'">{{ t('webhookDelivery.noAttempts') }}</p>
+        <template #actions>
+          <Button
+            v-if="attemptState !== 'ready' && attemptState !== 'loading'"
+            @click="showAttempts(viewing)"
+            >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+          >
+        </template>
       </Modal>
     </template>
   </PageView>

@@ -89,11 +89,7 @@ watch(
             >
           </template>
         </DataTable>
-        <EmptyState
-          v-else
-          :title="t('audit.noAuditEventsYet')"
-          :detail="t('audit.administrativeAndSecurityEventsWillAppearHere')"
-        />
+        <EmptyState v-else />
       </div>
     </section>
     <WorkspaceDrawer
