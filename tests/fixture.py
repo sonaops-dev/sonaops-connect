@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import re
+import select
 import socket
 import sqlite3
 import time
@@ -168,7 +169,14 @@ class Handler(BaseHTTPRequestHandler):
                 until = time.monotonic() + 120
                 while time.monotonic() < until:
                     heartbeat()
-                    time.sleep(0.25)
+                    if mode == "cancel" and self.command == "GET":
+                        # Observe the peer's FIN directly instead of waiting for a
+                        # later heartbeat write to report a broken connection.
+                        readable, _, _ = select.select([self.connection], [], [], 0.25)
+                        if readable and not self.connection.recv(1, socket.MSG_PEEK):
+                            break
+                    else:
+                        time.sleep(0.25)
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:
