@@ -7,11 +7,10 @@
 
 ## Verification
 
-Run from the repository root. Use the applicable Chromium acceptance workflow for changes to user-facing behavior.
+Run from the repository root. For user-facing changes, check the affected workflows manually in a browser.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm test:web-unit
 pnpm typecheck
 pnpm build
 ```

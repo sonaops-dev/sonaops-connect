@@ -18,12 +18,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - name: Check repository file extensions
+        run: |
+          if [[ -n "$(git ls-files -- '*.mjs')" ]]; then
+            echo 'Repository files must not use the .mjs extension.'
+            git ls-files -- '*.mjs'
+            exit 1
+          fi
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:web-unit
       - run: pnpm -r typecheck
       - run: pnpm -r build
   compose:
@@ -46,16 +52,3 @@ jobs:
       - run: ./tests/acceptance.sh multi-gateway --tls
       - run: ./tests/acceptance.sh bundle-transfer
       - run: ./tests/external-data.sh
-  browser:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-      - run: corepack enable
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: ./tests/acceptance.sh core --browser
-      - run: ./tests/acceptance.sh raw --browser
-      - run: ./tests/acceptance.sh tasks --browser

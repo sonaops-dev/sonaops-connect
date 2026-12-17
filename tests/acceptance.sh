@@ -4,14 +4,13 @@ cd "$(dirname "$0")/.."
 umask 077
 usage() {
   cat <<'EOF'
-Usage: ./tests/acceptance.sh SCENARIO [--tls] [--browser] [--file-tasks]
+Usage: ./tests/acceptance.sh SCENARIO [--tls] [--file-tasks]
 
 Scenarios: core, tls-smoke, bundle-transfer, metrics, raw, tasks, ndjson,
   cursor, mock, websocket, inbound-webhook, webhook-delivery, upstream-auth,
   schema, authz, dependency, multi-gateway, idempotency, tenant, sse, capacity,
   drain, runtime-comparison.
 
---browser runs Chromium for core, raw, tasks, ndjson or webhook-delivery.
 --file-tasks adds the file task checks to the tasks scenario.
 --tls uses the TLS proxy and requires an HTTP-client scenario. Use tls-smoke
   for the core HTTPS checks. runtime-comparison requires --tls.
@@ -34,12 +33,10 @@ argument_error() {
   exit 2
 }
 use_tls=0
-browser=0
 file_tasks=0
 for option do
   case "$option" in
     --tls) use_tls=1 ;;
-    --browser) browser=1 ;;
     --file-tasks) file_tasks=1 ;;
     *) argument_error "Unknown acceptance option: $option" ;;
   esac
@@ -49,13 +46,6 @@ case "$scenario:$use_tls" in
   tls-smoke:0) use_tls=1 ;;
   runtime-comparison:0) argument_error "runtime-comparison requires --tls" ;;
 esac
-if [ "$browser" = 1 ]; then
-  [ "$use_tls" = 0 ] || argument_error "--browser requires HTTP"
-  case "$scenario" in
-    core|raw|tasks|ndjson|webhook-delivery) ;;
-    *) argument_error "--browser is unavailable for $scenario" ;;
-  esac
-fi
 if [ "$file_tasks" = 1 ] && [ "$scenario" != tasks ]; then
   argument_error "--file-tasks requires the tasks scenario"
 fi
@@ -224,19 +214,7 @@ print("PASS four loopback Edge mappings and private service ports", flush=True)
   done
   compose exec -T gateway wget -q -O /dev/null http://auth:28410/.well-known/jwks.json
   echo "PASS Edge and Go readiness probes and internal JWKS routing"
-  if [ "$scenario" = core ] && [ "$browser" = 1 ]; then
-    pnpm test:browser "$test_dir/settings.env"
-    node web/test-workbench-browser-acceptance.mjs "$test_dir/settings.env"
-    node web/version-draft-browser.mjs "$test_dir/settings.env"
-    node web/workspace-history-browser.mjs "$test_dir/settings.env"
-    node web/operator-actions-browser.mjs "$test_dir/settings.env"
-    node web/management-client-guard-browser.mjs "$test_dir/settings.env"
-    node web/profile-confirm-browser.mjs "$test_dir/settings.env"
-    node web/profile-draft-browser.mjs "$test_dir/settings.env"
-    node web/schema-change-browser.mjs "$test_dir/settings.env"
-  else
-    python3 tests/acceptance.py "$test_dir/settings.env" "$project" "$scenario" "$browser" "$file_tasks" "$@"
-  fi
+  python3 tests/acceptance.py "$test_dir/settings.env" "$project" "$scenario" "$file_tasks" "$@"
 )
 
 mkdir -p .local

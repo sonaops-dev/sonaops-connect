@@ -4,7 +4,7 @@
 
 ## 交付结构
 
-| 能力 | 实现入口 | 验证入口 |
+| 能力 | 实现入口 | 当时的验证入口 |
 | --- | --- | --- |
 | 六种 HTTP 认证与调用身份分离 | internal/contract/upstream_auth.go、internal/gateway/backend_auth.go | tests/m7_auth_acceptance.py |
 | 加密秘密、配置权限与版本生命周期 | internal/platform/auth_secret.go、internal/server/upstream_auth_profiles.go、db/migrations/00001_platform.sql | db/tests/upstream_auth.sql、上游认证单元测试 |
@@ -14,9 +14,9 @@
 | 选择发布、预览、快照与 Bundle | internal/server/api_changes.go、internal/server/release_diff.go、internal/contract/snapshot.go、internal/contract/bundle.go | tests/m7_schema_acceptance.py、`./tests/acceptance.sh bundle-transfer` |
 | 控制台认证、证书与 Schema 编辑 | web/console/src/AuthProfiles.vue、BackendAuthEditor.vue、pages/SchemasPage.vue、api/SchemaReferencePicker.vue | web/m7-browser-acceptance.mjs |
 
-## 验收映射
+## 阶段验收映射
 
-| 编号 | 证明场景 | 自动检查 |
+| 编号 | 证明场景 | 当时的自动检查 |
 | --- | --- | --- |
 | B01 | 必填模式、类型互斥、HTTPS、保留认证头、配置归属 | upstream_auth_test.go、upstream_binding_test.go、控制面与实际调用专项 |
 | B02 | 六模式真实调用，签名身份独立，调用方令牌无法覆盖 | m7_auth_acceptance.py |
@@ -32,7 +32,7 @@
 | B12 | REST/MCP/控制台资源范围、读取依赖和分权 | m7_schema_acceptance.py、m7-browser-acceptance.mjs、运营权限回归 |
 | B13 | 两套独立空库的闭包导出、目标本地凭证、真实调用、幂等与原子拒绝 | `./tests/acceptance.sh bundle-transfer` |
 | B14 | 授权目录与 OpenAPI 排除私有及无关模型 | m7_schema_acceptance.py |
-| B15 | 完整浏览器、HTTP、HTTPS、多实例与首期回归 | `./tests/acceptance.sh core`、`./tests/acceptance.sh tls-smoke`、verify.yml 中的全部门禁 |
+| B15 | 完整浏览器、HTTP、HTTPS、多实例与首期回归 | `./tests/acceptance.sh core`、`./tests/acceptance.sh tls-smoke`、当时 CI 的全部检查 |
 
 ## 执行边界
 

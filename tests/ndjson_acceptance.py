@@ -2,10 +2,8 @@
 
 import http.client
 import json
-import subprocess
 import time
 import urllib.request
-from pathlib import Path
 from urllib.parse import urlsplit
 
 
@@ -183,36 +181,6 @@ def check_ndjson(a):
     item = operation["responses"]["200"]["content"][media]["itemSchema"]
     assert any("_stream_error" in variant["properties"] for variant in item["oneOf"])
     assert operation["x-sonaops-stream"]["terminal_field"] == "kind"
-    if a.run_browser:
-        artifact = Path(a.env).parent / "ndjson-browser.json"
-        try:
-            artifact.write_text(
-                json.dumps(
-                    {
-                        "admin_email": a.admin_email,
-                        "admin_password": a.password,
-                        "developer_email": owner["email"],
-                        "developer_password": a.password,
-                        "group_id": base["group_id"],
-                        "upstream_id": upstream["id"],
-                        "app_id": app["id"],
-                        "routes": routes,
-                    }
-                )
-            )
-            subprocess.run(
-                [
-                    "pnpm",
-                    "exec",
-                    "node",
-                    "web/ndjson-browser-acceptance.mjs",
-                    str(a.env),
-                    str(artifact),
-                ],
-                check=True,
-            )
-        finally:
-            artifact.unlink(missing_ok=True)
     print(
         "PASS M14 NDJSON reviewed drafts, simulation, live debug, incrementality and termination",
         flush=True,

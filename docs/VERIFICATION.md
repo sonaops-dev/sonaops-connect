@@ -7,46 +7,29 @@ go test -race ./...
 go vet ./...
 sqlc generate
 pnpm install --frozen-lockfile
-pnpm test:web-unit
 pnpm typecheck
 pnpm build
 ./scripts/compose.sh -p sonaops-compose-model --env-file .env.example config --quiet
 ./scripts/compose.sh -p sonaops-compose-model remove-networks
 ```
 
+前端 CI 执行冻结锁安装、类型检查和生产构建。仓库自有文件禁止新增或生成 `.mjs`，CI 检查 Git 跟踪的文件。界面改动按前端体验文档进行手动验证。[前端体验与验证](FRONTEND_UX.md)
+
 ## 可重复运行的 Compose 验收
 
 GitHub Actions 和本地专项都使用 `./tests/acceptance.sh <场景> [选项]`。运行 `./tests/acceptance.sh --help` 查看场景及选项。
 
-使用独立的本地配置、端口、网络和命名卷。协议验收会演练 PostgreSQL 文件备份并向第二组独立卷恢复。浏览器验收使用安装在宿主机的 Chromium，验证 Arco Design Vue 的真实页面。TLS 验收用独立代理测试四个 HTTPS 域名、OAuth、MCP、OIDC 回调、安全 Cookie 和真实客户端 IP 白名单。配置包验收依次启动两套空库部署，在源部署导出并编辑原生 JSON，在目标部署验证预览、按范围发布、网关实际调用与回滚。外置数据源验收将应用和数据分别运行在两个 Compose 项目中。
+使用独立的本地配置、端口、网络和命名卷。协议验收会演练 PostgreSQL 文件备份并向第二组独立卷恢复。TLS 验收用独立代理测试四个 HTTPS 域名、OAuth、MCP、OIDC 回调、安全 Cookie 和真实客户端 IP 白名单。配置包验收依次启动两套空库部署，在源部署导出并编辑原生 JSON，在目标部署验证预览、按范围发布、网关实际调用与回滚。外置数据源验收将应用和数据分别运行在两个 Compose 项目中。
 
 ```sh
 ./tests/release-lifecycle.sh
 ./tests/minimal-deploy.sh
 ./tests/acceptance.sh core
-pnpm exec playwright install chromium
-./tests/acceptance.sh core --browser
 ./tests/acceptance.sh tls-smoke
 ./tests/acceptance.sh multi-gateway --tls
 ./tests/acceptance.sh bundle-transfer
 ./tests/external-data.sh
 ```
-
-核心 Chromium 验收还使用受控会话与管理接口响应验证测试工作台的权限入口、保存后输入和结果保留，以及旧修订结果提示。服务端授权仍由真实管理接口验收覆盖。
-
-刷新专项覆盖首次加载、后台刷新、服务错误及 401/403，验证旧快照和本地草稿的可见性、过期写入保护、目标变化以及一次性密钥保存；共享加载状态的单元测试覆盖并发响应倒序返回。
-
-分组和发布审核的浏览器检查使用受控接口验证离开保护，包括审核请求进行中阻止离开、更改选择前保留样例与备注，以及保存后解除保护。
-
-Schema 编辑器的受控接口浏览器检查覆盖空白定义直接切换、约束和嵌套字段丢失前确认，以及公共引用和内联定义切换后的取消与确认。
-
-工作区历史检查覆盖拒绝前进和后退、刷新、未知条目、不可取消遍历、延迟及失败的补偿，并在不提供 Navigation API 的浏览器环境验证已标记条目与未知条目处理。
-
-管理应用专项使用受控接口验证未保存修改和一次性密钥的关闭、导航及刷新保护，包括签发请求尚未完成的情况。
-
-核心浏览器验收验证上游认证配置的操作确认；入站 Webhook 配置使用受控接口验证停用、激活和撤销的确认、取消及目标。
-
-上游认证与入站 Webhook 草稿专项使用受控接口检查密钥输入的取消、导航、刷新、提交期间保护及失败后重新输入提示。
 
 sqlc 查询生成后必须与已提交结果一致。生命周期测试创建独立空库，先检查 SQL 不变量，再强制执行四项真实数据库场景，无跳过才通过。候选断言覆盖缺失样例、错误预期、失败用例、过期审核及审核后证据变化。SSE 验收验证 61 秒增量输出、91 秒静默订阅、取消、并发额度、授权推送与依赖故障恢复。纯 JSON 和混合负载的本机容量记录见 [容量验收](CAPACITY.md)。
 
@@ -64,7 +47,7 @@ CI 定义见 `.github/workflows/verify.yml`。OpenID Foundation 一致性认证�
 6. 核对 Edge、网关审计、上游、响应头和 JSON 的请求 ID，验证入口覆盖外部提交的 ID。检查 Edge 404、413、502、504。
 7. 停止并启动 Compose 服务，检查账号、权限、发布记录、上游配置和密钥是否保留。模拟漏发 Redis 通知、快照版本未知及摘要损坏，观察网关状态、持续服务和恢复。保持持久卷进行后续核验。
 
-运营后台和门户均通过浏览器检查真实账号、表单、导航和空状态。生产交付还需要验证现场 DNS、证书、可信网络、上游签名校验及物理隔离。只有实际验证的环境和拓扑能计入验收。
+部署验收时，手动检查运营后台和门户的真实账号、表单、导航和空状态。生产交付还需要验证现场 DNS、证书、可信网络、上游签名校验及物理隔离。只有实际验证的环境和拓扑能计入验收。
 
 账号验收覆盖空授权账号、邮箱冲突整体回滚、初始密码过期及并发改密、重置和会话撤销、跨主体访问、门户文档和在线调试、应用范围隔离、撤权的级联效果和运行中令牌的实时拒绝。重新授权需重新勾选应用 API。
 
@@ -96,7 +79,7 @@ M7 验收映射见 [交付说明](M7_IMPLEMENTATION.md)。本机日志保存在 
 
 ## M9 正文传输
 
-[正文传输说明](RAW_BODIES.md) 记录格式、边界和三个专项命令。私网指标专项使用 `./tests/acceptance.sh metrics`。项目不部署外部监控组件。
+[正文传输说明](RAW_BODIES.md) 记录格式、边界和 HTTP/TLS 专项命令。私网指标专项使用 `./tests/acceptance.sh metrics`。项目不部署外部监控组件。
 
 ## M10 异步任务
 
@@ -105,23 +88,22 @@ M7 验收映射见 [交付说明](M7_IMPLEMENTATION.md)。本机日志保存在 
 ```sh
 ./tests/acceptance.sh tasks
 ./tests/acceptance.sh tasks --tls
-./tests/acceptance.sh tasks --browser
 ```
 
 重启场景先断开 SSE，再重启上游测试服务，查询和重复取消同一任务。该场景使用收到取消请求才结束的测试任务，避免容器重启耗时影响断言。
 
-任务专项覆盖 REST/MCP 权限、原子创建、完整关系、不可绕过的测试审核、持久化及文件结果。Chromium 验证模板预览和创建、门户幂等提交、带入任务 ID 的状态查询和 PDF 下载。受限资源创建的整体回滚与不扩权包含于四项强制 SQL 生命周期场景。
+任务专项覆盖 REST/MCP 权限、原子创建、完整关系、不可绕过的测试审核、持久化及文件结果。受限资源创建的整体回滚与不扩权包含于四项强制 SQL 生命周期场景。
 
 M8–M10 的实现和验收映射见 [阶段交付](M8_M10_IMPLEMENTATION.md)。
 
 ## 消费者契约和结构化流专项
 
-以下专项使用独立 Compose 测试栈。Chromium 专项使用默认 HTTP 测试入口。TLS 专项使用临时证书验证协议调用。
+以下专项使用独立 Compose 测试栈。TLS 专项使用临时证书验证协议调用。
 
 ```sh
 ./tests/acceptance.sh cursor
+./tests/acceptance.sh ndjson
 ./tests/acceptance.sh ndjson --tls
-./tests/acceptance.sh ndjson --browser
 ./tests/acceptance.sh tasks --tls --file-tasks
 ./tests/acceptance.sh mock
 ```

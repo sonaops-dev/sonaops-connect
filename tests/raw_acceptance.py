@@ -4,9 +4,7 @@ import base64
 import hashlib
 import http.client
 import json
-import os
 import secrets
-import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -517,34 +515,3 @@ def check_raw(a):
         "PASS M9 reviewed opaque exposure, byte-metadata test evidence, live control tests, authorized OpenAPI and portable contracts",
         flush=True,
     )
-    if a.run_browser:
-        artifact = Path(a.env).parent / "raw-browser.json"
-        artifact.write_text(
-            json.dumps(
-                {
-                    "admin_email": a.admin_email,
-                    "admin_password": a.password,
-                    "developer_email": owner["email"],
-                    "developer_password": a.password,
-                    "token": token,
-                    "routes": by_mode,
-                }
-            )
-        )
-        finished = False
-        try:
-            subprocess.run(
-                [
-                    "pnpm",
-                    "exec",
-                    "node",
-                    "web/raw-browser-acceptance.mjs",
-                    str(a.env),
-                    str(artifact),
-                ],
-                check=True,
-            )
-            finished = True
-        finally:
-            if finished or os.getenv("KEEP_FAILED_ACCEPTANCE") != "1":
-                artifact.unlink(missing_ok=True)

@@ -1,8 +1,6 @@
 """Exercise D04 management and queue behavior with an isolated restricted recipient."""
 
 import json
-import subprocess
-from pathlib import Path
 from uuid import UUID
 
 from management_acceptance import call_tool, token_request
@@ -142,23 +140,6 @@ def check_webhook_delivery(a):
     scoped_key = "restricted-mcp-fixture"
     scoped = admin.post(a.console, prefix + "/targets", {"key": scoped_key, "url": url}, 201)
     check_delivery_mcp(a, admin, scoped_key, scoped["target"]["id"])
-    if a.run_browser:
-        credentials = Path(a.env).parent / "webhook-delivery-browser.json"
-        try:
-            credentials.write_text(json.dumps({"email": a.admin_email, "password": a.password}))
-            subprocess.run(
-                [
-                    "pnpm",
-                    "exec",
-                    "node",
-                    "web/webhook-delivery-browser-acceptance.mjs",
-                    str(a.env),
-                    str(credentials),
-                ],
-                check=True,
-            )
-        finally:
-            credentials.unlink(missing_ok=True)
     print(
         "PASS D04 management, target policy, event deduplication, audit, replay and metrics",
         flush=True,

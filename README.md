@@ -83,12 +83,11 @@ cp .env.example .env
 go vet ./...
 go test -race ./...
 pnpm install --frozen-lockfile
-pnpm test:web-unit
 pnpm typecheck
 pnpm build
 ```
 
-提交问题时请附上项目版本、复现步骤和脱敏日志。提交 Pull Request 时请描述改动及已运行的验证。涉及部署、协议或界面的改动可按验收手册运行相应检查。[测试与验收](docs/VERIFICATION.md) · [CI 工作流](.github/workflows/verify.yml)
+提交问题时请附上项目版本、复现步骤和脱敏日志。提交 Pull Request 时请描述改动及已运行的验证。涉及部署或协议的改动可运行相应的 Compose 验收。涉及界面的改动需验证相关页面和流程。[测试与验收](docs/VERIFICATION.md) · [CI 工作流](.github/workflows/verify.yml)
 
 ## 更多文档
 

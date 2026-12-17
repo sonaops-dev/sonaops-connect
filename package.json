@@ -4,13 +4,10 @@
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck",
-    "test:browser": "node web/browser-acceptance.mjs",
-    "test:web-unit": "node --test web/shared/tests/*.test.mjs"
+    "typecheck": "pnpm -r typecheck"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "6.1.1",
-    "playwright": "1.66.0",
     "typescript": "5.9.3",
     "vite": "8.4.3",
     "vue-tsc": "3.4.1"

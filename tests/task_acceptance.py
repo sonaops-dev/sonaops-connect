@@ -4,11 +4,9 @@ import base64
 import hashlib
 import json
 import secrets
-import subprocess
 import urllib.request
 from urllib.error import HTTPError
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 from management_acceptance import bearer, call_tool, grant_resources, token_request
 from raw_acceptance import sample, summary
@@ -381,27 +379,6 @@ def check_tasks(a):
         a.portal, f"/manage/portal/catalog/{by_role['submit']['id']}/openapi.json"
     )
     assert individual_doc["paths"][path]["post"]["x-sonaops-task"]["operations"] == {"submit": path}
-    if a.run_browser:
-        artifact = Path(a.env).parent / "task-browser.json"
-        artifact.write_text(
-            json.dumps(
-                {
-                    "admin_email": a.admin_email,
-                    "admin_password": a.password,
-                    "developer_email": owner["email"],
-                    "developer_password": a.password,
-                    "routes": by_role,
-                    "group_id": base["group_id"],
-                    "upstream_id": upstream["id"],
-                    "unknown_request_id": unknown["request_id"],
-                }
-            )
-        )
-        subprocess.run(
-            ["pnpm", "exec", "node", "web/task-browser-acceptance.mjs", str(a.env), str(artifact)],
-            check=True,
-        )
-        artifact.unlink()
     # A retained submit grant loses its execution dependency when lookup is revoked.
     # Existing task status remains accessible with a newly issued token.
     selected = [row for row in rows if row["id"] != by_id["lookup"]]

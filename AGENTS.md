@@ -5,6 +5,7 @@ Sonaops Connect is a non-commercial API gateway. Keep Auth, Server, and Gateway 
 ## Working agreements
 
 - Work on `main` unless the user directs otherwise. Group commits by completed milestones and preserve unrelated work.
+- Do not add or generate repository-owned `.mjs` files.
 - Keep code, templates, and SQL readable and consistently formatted. Limit formatting changes to the files and sections you touch.
 - Maintain a single strict format for each resource and a single empty-database baseline. Update affected producers, consumers, generated code, fixtures, and docs together. Avoid legacy readers, dual writes, aliases, transitional migrations, and compatibility flags.
 - Use disposable databases and Compose projects for acceptance. Preserve existing preview instances, volumes, and user data. Keep secrets and local test artifacts out of commits.

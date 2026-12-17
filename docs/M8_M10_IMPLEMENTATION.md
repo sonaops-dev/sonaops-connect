@@ -12,20 +12,20 @@
 
 调用者仍按明确 API ID 获权，任务与文件不旁路对象归属、身份、上游认证或治理限制。断线不取消持久任务，转换或传输失败不会回退原始透传。
 
-## 验收入口
+## 阶段验收记录
 
 | 层次 | 检查 |
 | --- | --- |
 | Go | go test -race ./...、go vet ./...；契约、流、中断、权限、响应头和任务终态 |
 | 数据库 | tests/release-lifecycle.sh，四项强制真实 SQL 场景；新增受限任务模板的中途冲突回滚及权限交集 |
-| 前端 | 15 项单元测试、全项目 typecheck/build；Go、Prettier、Ruff 格式 |
+| 前端 | 15 项单元测试、全项目类型检查与构建，以及 Go、Prettier、Ruff 格式检查 |
 | 指标 | `./tests/acceptance.sh metrics`，真实请求、内部路由、PostgreSQL/Redis 故障及恢复 |
 | 正文 | `./tests/acceptance.sh raw`，表单、Multipart、二进制、JSON/raw/SSE 混合、错误、大小、取消和敏感头 |
 | 任务 | `./tests/acceptance.sh tasks`，REST/MCP Scope 和资源权、原子创建、样例审核、完整关联、持久化重启、幂等丢失恢复、终态与跨开发者/应用拒绝 |
-| Chromium | `./tests/acceptance.sh raw --browser` 的文件编辑/上传/下载；`./tests/acceptance.sh tasks --browser` 的模板、门户幂等提交、轮询导航及 PDF 下载 |
+| Chromium | 文件编辑、上传和下载，以及任务模板、门户幂等提交、轮询导航和 PDF 下载 |
 | 完整部署 | 常规 HTTP、外层 TLS、JSON/SSE、容量、依赖故障、发布收敛、数据备份恢复、管理 REST/MCP 和原浏览器流程 |
 
-运行命令见 [测试与验收](VERIFICATION.md)。日志和临时账号位于 Git 排除的 .local，成功验收清理临时部署；项目不包含外部监控栈。既有用户预览不作为空库验收数据源。
+现行验证命令见 [测试与验收](VERIFICATION.md)。日志和临时账号位于 Git 排除的 .local，成功验收清理临时部署；项目不包含外部监控栈。既有用户预览不作为空库验收数据源。
 
 ## 运行一致性优化里程碑
 

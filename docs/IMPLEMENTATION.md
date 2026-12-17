@@ -2,7 +2,7 @@
 
 首期交付 HTTP/JSON 与 SSE 网关。采用一份空库基线和严格契约，工作草稿、不可变修订、样例证据、审核、变更集和活动快照分开管理。设计与开发计划位于项目本地 `.docs/ARCHITECTURE.md`、`.docs/DEVELOPMENT_PLAN.md`，运行文档位于 `docs/`。
 
-2026-12-16，M1–M6 首期交付完成。完整 HTTP、HTTPS、Chromium、双 Gateway、空库生命周期、最小部署、外置数据源及跨环境 Bundle 验收均以退出码 0 通过，Go race、vet、sqlc 可复现生成、前端 9 项单元测试、类型检查与构建通过。测试入口由 CI 固化。
+2026-12-16，M1–M6 首期交付完成。完整 HTTP、HTTPS、Chromium、双 Gateway、空库生命周期、最小部署、外置数据源及跨环境 Bundle 验收均以退出码 0 通过，Go race、vet、sqlc 可复现生成、前端 9 项单元测试、类型检查与构建通过。当时的 CI 包含这些自动化检查。
 
 ## 里程碑交付
 
@@ -15,7 +15,7 @@
 | M5 控制台与门户 | 四步创建、复制、导入、可视化映射、CEL、目标明确的联调、断言审核、选择发布、受限运营账号和流式调试 |
 | M6 验收与运维 | 空库、真实 HTTPS、Chromium、故障注入、多实例、备份恢复、跨环境 Bundle、混合负载及运行手册 |
 
-## 验收与自动化入口
+## 首期验收记录
 
 | 场景 | 证据入口 |
 |---|---|
@@ -42,20 +42,19 @@
 
 普通 `go test` 会跳过需要专用数据库的集成测试。`tests/release-lifecycle.sh` 创建隔离空库，执行生命周期与运营账号 SQL 检查，强制四项数据库集成用例全部运行且无跳过。不能用普通单元测试的成功替代该入口。
 
-## 复现命令
+## 现行验证命令
 
 ```sh
 go test -race ./...
 go vet ./...
 sqlc generate
-pnpm test:web-unit
+pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm build
 ./tests/release-lifecycle.sh
 ./tests/minimal-deploy.sh
 ./tests/acceptance.sh core
 ./tests/acceptance.sh tls-smoke
-./tests/acceptance.sh core --browser
 ./tests/acceptance.sh multi-gateway --tls
 ./tests/acceptance.sh bundle-transfer
 ./tests/external-data.sh

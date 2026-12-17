@@ -1535,7 +1535,7 @@ def run():
         case "tls-smoke":
             check_tls_proxy()
         case "bundle-transfer":
-            phase, directory = sys.argv[6:]
+            phase, directory = sys.argv[5:]
             browsers = setup()
             transfers = Path(directory)
             check_schema_bundle_transfer(a, browsers, phase, transfers / "schemas.sonaops.json")
@@ -1613,6 +1613,5 @@ def run():
 
 if __name__ == "__main__":
     scenario = sys.argv[3]
-    run_browser = sys.argv[4] == "1"
-    run_file_tasks = sys.argv[5] == "1"
+    run_file_tasks = sys.argv[4] == "1"
     run()

@@ -7,12 +7,11 @@
 
 ## Common entry points
 
-Run from the repository root. Use Chromium for console and portal workflows that depend on browser behavior.
+Run from the repository root.
 
 ```sh
 ./tests/acceptance.sh core
 ./tests/acceptance.sh tls-smoke
-./tests/acceptance.sh core --browser
 ./tests/release-lifecycle.sh
 ```
 
