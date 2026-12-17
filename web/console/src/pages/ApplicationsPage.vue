@@ -19,6 +19,7 @@ import {
 } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
+import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
@@ -120,7 +121,7 @@ function requestStatus(row: Application & { developer_name?: string }) {
   toggle(row.id, row.name, row.enabled)
 }
 
-const { search, matches } = useSearch()
+const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
 </script>
 
 <template>
@@ -133,14 +134,17 @@ const { search, matches } = useSearch()
     :reload="refresh"
   >
     <section class="panel">
-      <div class="toolbar">
+      <SearchForm
+        class="toolbar"
+        @search="applySearch"
+      >
         <Input
-          v-model="search"
+          v-model="draftSearch"
           :placeholder="t('common.filterList')"
           :input-attrs="{ 'aria-label': t('common.filterList') }"
           allow-clear
         />
-      </div>
+      </SearchForm>
       <div class="table-wrap">
         <DataTable
           v-if="applications.filter((r) => matches([r.name, r.id, r.developer_name])).length"
@@ -201,14 +205,10 @@ const { search, matches } = useSearch()
               ? t('applications.noMatchingApplications')
               : t('developerDetails.noApplicationsYet')
           "
-          :detail="
-            search
-              ? t('apiUx.clearFiltersHelp')
-              : t('applications.developersCanCreateApplicationsInThePortal')
-          "
+          :detail="search ? '' : t('applications.developersCanCreateApplicationsInThePortal')"
           ><Button
             v-if="search"
-            @click="search = ''"
+            @click="clearSearch"
             >{{ t('apiUx.clearFilters') }}</Button
           ></EmptyState
         >

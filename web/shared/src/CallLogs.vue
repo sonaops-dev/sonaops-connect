@@ -14,14 +14,37 @@ import {
 import { computed, onMounted, ref } from 'vue'
 import DataTable from './DataTable.vue'
 import EmptyState from './EmptyState.vue'
+import SearchForm from './SearchForm.vue'
 import { APIError, message, request, timestamp, uiMessage } from './api'
 import type { CallLog } from './api'
 import type { LoadStatus } from './pageData'
 
-const props = defineProps<{ endpoint: string }>()
-const filter = ref({ application_id: '', api_id: '', status: '' })
-const appliedFilter = ref({ application_id: '', api_id: '', status: '' })
+const props = defineProps<{ endpoint: string; params?: URLSearchParams }>()
+const emptyFilter = { application_id: '', api_id: '', status: '', from: '', to: '' }
+const filter = ref({
+  ...emptyFilter,
+  api_id: props.params?.get('api_id') ?? '',
+  from: utcInput(props.params?.get('from')),
+  to: utcInput(props.params?.get('to')),
+})
+const appliedFilter = ref({ ...emptyFilter })
+
+function utcInput(value?: string | null) {
+  if (!value) return ''
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, -1)
+}
 const hasAppliedFilter = computed(() => Object.values(appliedFilter.value).some(Boolean))
+const showAppliedFilters = computed(
+  () =>
+    hasAppliedFilter.value &&
+    (filter.value.application_id.trim() !== appliedFilter.value.application_id ||
+      filter.value.api_id.trim() !== appliedFilter.value.api_id ||
+      filter.value.status.trim() !== appliedFilter.value.status ||
+      utcInput(filter.value.from && filter.value.from + 'Z') !==
+        utcInput(appliedFilter.value.from) ||
+      utcInput(filter.value.to && filter.value.to + 'Z') !== utcInput(appliedFilter.value.to)),
+)
 const loading = ref(false)
 const error = ref('')
 const rows = ref<CallLog[]>([])
@@ -33,15 +56,18 @@ async function reload() {
   loading.value = true
   error.value = ''
   loadStatus.value = hasLoaded.value ? 'refreshing' : 'initial-loading'
-  const params = new URLSearchParams({ limit: '100' })
-  for (const [key, value] of Object.entries(filter.value))
-    if (value.trim()) params.set(key, value.trim())
-  const submitted = {
-    application_id: filter.value.application_id.trim(),
-    api_id: filter.value.api_id.trim(),
-    status: filter.value.status.trim(),
-  }
   try {
+    const params = new URLSearchParams({ limit: '100' })
+    const submitted = {
+      application_id: filter.value.application_id.trim(),
+      api_id: filter.value.api_id.trim(),
+      status: filter.value.status.trim(),
+      from: filter.value.from ? new Date(filter.value.from + 'Z').toISOString() : '',
+      to: filter.value.to ? new Date(filter.value.to + 'Z').toISOString() : '',
+    }
+    for (const [key, value] of Object.entries(submitted)) {
+      if (value) params.set(key, value)
+    }
     rows.value = await request<CallLog[]>(props.endpoint + '?' + params)
     appliedFilter.value = submitted
     hasLoaded.value = true
@@ -61,7 +87,7 @@ async function reload() {
   }
 }
 function clearFilters() {
-  filter.value = { application_id: '', api_id: '', status: '' }
+  filter.value = { ...emptyFilter }
   void reload()
 }
 function tone(row: CallLog) {
@@ -83,16 +109,16 @@ onMounted(reload)
 
 <template>
   <section class="panel">
-    <form
+    <SearchForm
       class="toolbar log-filters"
-      @submit.prevent="reload"
+      :loading="loading"
+      @search="reload"
     >
       <label class="log-filter"
         ><span>{{ t('applications.applicationId') }}</span>
         <Input
           v-model="filter.application_id"
           :input-attrs="{ 'aria-label': t('applications.applicationId') }"
-          :placeholder="t('applications.applicationId')"
           :disabled="loading"
           allow-clear
         />
@@ -102,7 +128,6 @@ onMounted(reload)
         <Input
           v-model="filter.api_id"
           :input-attrs="{ 'aria-label': t('callLogs.apiId') }"
-          :placeholder="t('callLogs.apiId')"
           :disabled="loading"
           allow-clear
         />
@@ -119,25 +144,36 @@ onMounted(reload)
             step: 1,
             'aria-label': t('catalog.httpStatus'),
           }"
-          :placeholder="t('catalog.httpStatus')"
           :disabled="loading"
         />
       </label>
-      <div class="log-filter-actions">
-        <Button
-          html-type="submit"
-          :loading="loading"
-          type="primary"
-          >{{ t('callLogs.search') }}</Button
-        >
+      <template v-if="params">
+        <label class="log-filter">
+          <span>{{ t('callLogs.fromUTC') }}</span>
+          <Input
+            v-model="filter.from"
+            :input-attrs="{ type: 'datetime-local', step: '0.001' }"
+            :disabled="loading"
+          />
+        </label>
+        <label class="log-filter">
+          <span>{{ t('callLogs.toUTC') }}</span>
+          <Input
+            v-model="filter.to"
+            :input-attrs="{ type: 'datetime-local', step: '0.001' }"
+            :disabled="loading"
+          />
+        </label>
+      </template>
+      <template #actions>
         <Button
           v-if="hasAppliedFilter || Object.values(filter).some(Boolean)"
           :disabled="loading"
           @click="clearFilters"
           >{{ t('callLogs.clearFilters') }}</Button
         >
-      </div>
-    </form>
+      </template>
+    </SearchForm>
     <Alert
       v-if="error"
       type="error"
@@ -165,11 +201,11 @@ onMounted(reload)
     </div>
     <template v-if="hasLoaded">
       <div
+        v-if="showAppliedFilters"
         class="results-note"
         role="status"
       >
-        <p>{{ t('callLogs.resultLimit') }}</p>
-        <p v-if="hasAppliedFilter">
+        <p>
           {{ t('callLogs.appliedFilters') }}
           <span v-if="appliedFilter.application_id"
             >{{ t('applications.applicationId') }}: <code>{{ appliedFilter.application_id }}</code>
@@ -180,19 +216,23 @@ onMounted(reload)
           <span v-if="appliedFilter.status"
             >{{ t('catalog.httpStatus') }}: {{ appliedFilter.status }}</span
           >
+          <span v-if="appliedFilter.from">
+            {{ t('callLogs.fromUTC') }}:
+            <time :datetime="appliedFilter.from">{{
+              appliedFilter.from.replace('T', ' ').replace('Z', '')
+            }}</time>
+          </span>
+          <span v-if="appliedFilter.to">
+            {{ t('callLogs.toUTC') }}:
+            <time :datetime="appliedFilter.to">{{
+              appliedFilter.to.replace('T', ' ').replace('Z', '')
+            }}</time>
+          </span>
         </p>
-        <p v-else>{{ t('callLogs.allRequests') }}</p>
       </div>
       <EmptyState
         v-if="!rows.length"
         :title="t(hasAppliedFilter ? 'callLogs.noMatchingRequestLogs' : 'callLogs.noRequestLogs')"
-        :detail="
-          t(
-            hasAppliedFilter
-              ? 'callLogs.tryDifferentApplicationApiOrHttpStatusFilters'
-              : 'callLogs.noRequestLogsHelp',
-          )
-        "
         ><Button
           v-if="hasAppliedFilter"
           @click="clearFilters"
@@ -336,11 +376,6 @@ onMounted(reload)
   max-width: 260px;
   min-width: 0;
 }
-.log-filter-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
 @container workspace (max-width: 420px) {
   .log-filter {
     flex-basis: 100%;
@@ -354,10 +389,10 @@ code {
 .results-note {
   padding-inline: 20px;
   color: var(--color-text-2);
-  margin: 0 0 16px;
+  padding-block: 8px;
   font-size: 13px;
 }
 .results-note p {
-  margin: 0 0 4px;
+  margin: 0;
 }
 </style>

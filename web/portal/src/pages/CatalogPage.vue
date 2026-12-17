@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import SearchForm from '../../../shared/src/SearchForm.vue'
+import { useSearch } from '../../../shared/src/useSearch'
 import TableScrollRegion from '../../../shared/src/TableScrollRegion.vue'
 import { t } from '../../../shared/src/locale'
 import { computed, ref, watch } from 'vue'
@@ -7,7 +9,7 @@ import {
   Card,
   Collapse,
   CollapseItem,
-  InputSearch,
+  Input,
   Menu,
   MenuItem,
   MenuItemGroup,
@@ -37,20 +39,15 @@ const {
   status,
 } = usePageData(() => portal.list<PublicAPI>('catalog'), [])
 providePageVisibility(status, refresh)
-const search = ref('')
+const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
 const versionState = {
   active: 'apiVersion.active',
   deprecated: 'apiVersion.deprecated',
   retired: 'apiVersion.retired',
 } as const
-const matching = computed(() => {
-  const query = search.value.trim().toLocaleLowerCase()
-  return apis.value.filter((api) =>
-    [api.name, api.path, api.group, api.method].some((value) =>
-      value?.toLocaleLowerCase().includes(query),
-    ),
-  )
-})
+const matching = computed(() =>
+  apis.value.filter((api) => matches([api.name, api.path, api.group, api.method])),
+)
 const grouped = computed(() => {
   const groups = new Map<string, PublicAPI[]>()
   for (const api of matching.value) {
@@ -73,7 +70,7 @@ watch(
   () => props.selected,
   (id, previous) => {
     if (id !== previous && search.value && !matching.value.some((api) => api.id === id)) {
-      search.value = ''
+      clearSearch()
     }
   },
 )
@@ -90,7 +87,7 @@ const replacement = computed(() =>
 )
 function openCatalogOperation(id?: string) {
   if (!id) return
-  search.value = ''
+  clearSearch()
   selectApi(id)
 }
 const groupMigrations = computed(() =>
@@ -235,12 +232,17 @@ const errorColumns = computed(() => [
           class="catalog-sidebar"
           :aria-label="t('catalog.apiDocumentationNavigation')"
         >
-          <InputSearch
-            v-model="search"
-            allow-clear
-            :placeholder="t('catalog.searchApis')"
-            :input-attrs="{ 'aria-label': t('catalog.searchApis') }"
-          />
+          <SearchForm
+            class="catalog-search"
+            @search="applySearch"
+          >
+            <Input
+              v-model="draftSearch"
+              allow-clear
+              :placeholder="t('catalog.searchApis')"
+              :input-attrs="{ 'aria-label': t('catalog.searchApis') }"
+            />
+          </SearchForm>
           <Menu
             v-if="matching.length"
             :selected-keys="selectedApi?.id ? [selectedApi.id] : []"
@@ -275,7 +277,7 @@ const errorColumns = computed(() => [
             <p>{{ t('apIs.noMatchingApis') }}</p>
             <Button
               type="text"
-              @click="search = ''"
+              @click="clearSearch"
               >{{ t('catalog.clearSearch') }}</Button
             >
           </div>
@@ -618,18 +620,16 @@ const errorColumns = computed(() => [
                   : t('catalog.noAvailableApis')
             "
           />
-          <p>
+          <p v-if="props.selected || !search">
             {{
               props.selected
                 ? t('catalog.chooseAvailableApi')
-                : search
-                  ? t('catalog.tryADifferentNamePathOrGroup')
-                  : t('catalog.contactYourPlatformAdministratorToGrantAccessTo')
+                : t('catalog.contactYourPlatformAdministratorToGrantAccessTo')
             }}
           </p>
           <Button
             v-if="search"
-            @click="search = ''"
+            @click="clearSearch"
             >{{ t('catalog.clearSearch') }}</Button
           >
         </div>
@@ -651,6 +651,10 @@ const errorColumns = computed(() => [
   min-width: 0;
   border-right: 1px solid var(--color-border-2);
   padding-right: 16px;
+}
+.catalog-search {
+  display: flex;
+  gap: 8px;
 }
 .catalog-sidebar :deep(.arco-menu) {
   margin-top: 12px;

@@ -8,6 +8,7 @@ import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import APISelection from '../../../shared/src/APISelection.vue'
+import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
@@ -31,7 +32,7 @@ const { data, busy, error, status, refresh } = usePageData(
   },
   { developers: [], apis: [] },
 )
-const { search, matches } = useSearch()
+const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
 const filtered = computed(() =>
   data.value.developers.filter((developer) => matches([developer.name, developer.email])),
 )
@@ -158,17 +159,18 @@ function create() {
       :title="t('common.developers')"
       :body-style="{ padding: 0 }"
     >
-      <div
+      <SearchForm
         v-if="data.developers.length"
         class="toolbar"
+        @search="applySearch"
       >
         <Input
-          v-model="search"
+          v-model="draftSearch"
           :placeholder="t('common.filterList')"
           :input-attrs="{ 'aria-label': t('common.filterList') }"
           allow-clear
         />
-      </div>
+      </SearchForm>
       <DataTable
         v-if="filtered.length"
         :rows="filtered"
@@ -226,11 +228,7 @@ function create() {
       <EmptyState
         v-else
         :title="search ? t('developers.noMatchingDevelopers') : t('developers.noDevelopersYet')"
-        :detail="
-          search
-            ? t('developers.tryADifferentNameOrEmail')
-            : t('developers.createADeveloperIdentityAndChooseTheApis')
-        "
+        :detail="search ? '' : t('developers.createADeveloperIdentityAndChooseTheApis')"
       >
         <Button
           v-if="!search"
@@ -241,7 +239,7 @@ function create() {
         >
         <Button
           v-else
-          @click="search = ''"
+          @click="clearSearch"
           >{{ t('apiUx.clearFilters') }}</Button
         >
       </EmptyState>

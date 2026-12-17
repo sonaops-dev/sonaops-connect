@@ -29,6 +29,7 @@ import type {
 } from '../../../shared/src/api'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import type { PageHeading } from '../../../shared/src/pageData'
+import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import EnableDialog from '../EnableDialog.vue'
 import RouteForm from '../RouteForm.vue'
@@ -101,15 +102,21 @@ const importedRequest = ref<{ request: RequestSpec; bindings: APIRoute['bindings
 const testing = ref<APIRoute>()
 const restricted = computed(() => !['ready', 'refreshing', 'stale'].includes(status.value))
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
-const { search, matches } = useSearch()
-const method = ref('')
-const group = ref('')
-const publication = ref('')
+const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
+const emptyFilters = { method: '', group: '', publication: '' }
+const draftFilters = ref({ ...emptyFilters })
+const appliedFilters = ref({ ...emptyFilters })
+const hasFilters = computed(
+  () => Boolean(search.value) || Object.values(appliedFilters.value).some(Boolean),
+)
+function applyFilters() {
+  applySearch()
+  appliedFilters.value = { ...draftFilters.value }
+}
 function clearFilters() {
-  search.value = ''
-  method.value = ''
-  group.value = ''
-  publication.value = ''
+  clearSearch()
+  draftFilters.value = { ...emptyFilters }
+  appliedFilters.value = { ...emptyFilters }
 }
 const selected = ref<string[]>([])
 const reviewRevision = ref<string>()
@@ -264,12 +271,13 @@ const entries = computed(() =>
   data.value.apis.filter(
     (row) =>
       matches([row.name, row.path, row.group, row.method]) &&
-      (!method.value || row.method === method.value) &&
-      (!group.value || row.group_id === group.value) &&
-      (!publication.value || row.publication_status === publication.value),
+      (!appliedFilters.value.method || row.method === appliedFilters.value.method) &&
+      (!appliedFilters.value.group || row.group_id === appliedFilters.value.group) &&
+      (!appliedFilters.value.publication ||
+        row.publication_status === appliedFilters.value.publication),
   ),
 )
-watch([search, method, group, publication], () => {
+watch([search, appliedFilters], () => {
   currentPage.value = 1
 })
 const pageCount = computed(() => Math.max(1, Math.ceil(entries.value.length / 10)))
@@ -746,16 +754,19 @@ function save(stay = false) {
       >
     </Alert>
     <section class="panel">
-      <div class="toolbar">
+      <SearchForm
+        class="toolbar"
+        @search="applyFilters"
+      >
         <Input
-          v-model="search"
+          v-model="draftSearch"
           allow-clear
           :placeholder="t('apiUx.search')"
           :input-attrs="{ 'aria-label': t('apiUx.search') }"
           style="max-width: 280px"
         />
         <Select
-          v-model="method"
+          v-model="draftFilters.method"
           allow-clear
           :placeholder="t('apIs.allMethods')"
           :aria-label="t('apIs.filterByMethod')"
@@ -763,7 +774,7 @@ function save(stay = false) {
           style="width: 150px"
         />
         <Select
-          v-model="group"
+          v-model="draftFilters.group"
           allow-clear
           :placeholder="t('apIs.allGroups')"
           :aria-label="t('apIs.filterByGroup')"
@@ -771,7 +782,7 @@ function save(stay = false) {
           style="width: 170px"
         />
         <Select
-          v-model="publication"
+          v-model="draftFilters.publication"
           allow-clear
           :placeholder="t('apIs.allReleases')"
           :aria-label="t('apIs.filterByRelease')"
@@ -782,7 +793,7 @@ function save(stay = false) {
           ]"
           style="width: 160px"
         />
-      </div>
+      </SearchForm>
       <div
         v-if="selected.length"
         class="api-selection-summary"
@@ -935,19 +946,11 @@ function save(stay = false) {
         </TableScrollRegion>
         <EmptyState
           v-else-if="!busy && !error"
-          :title="
-            search || method || group || publication
-              ? t('apIs.noMatchingApis')
-              : t('apIs.noApisConfigured')
-          "
-          :detail="
-            search || method || group || publication
-              ? t('apiUx.clearFiltersHelp')
-              : t('apIs.registerAnUpstreamThenCreateAnApiOr')
-          "
+          :title="hasFilters ? t('apIs.noMatchingApis') : t('apIs.noApisConfigured')"
+          :detail="hasFilters ? '' : t('apIs.registerAnUpstreamThenCreateAnApiOr')"
         >
           <Button
-            v-if="search || method || group || publication"
+            v-if="hasFilters"
             @click="clearFilters"
             >{{ t('apiUx.clearFilters') }}</Button
           >

@@ -1010,7 +1010,10 @@ body .arco-select-view .arco-select-view-input:focus-visible {
   font-size: 12px;
   font-weight: 600;
   line-height: 1.4;
-  color: var(--color-text-3);
+  color: var(--color-neutral-6);
+}
+body[arco-theme='dark'] .sidebar .arco-menu-group-title {
+  color: rgb(255 255 255 / 50%);
 }
 .sidebar .arco-menu-item {
   margin-block-end: 2px;

@@ -4,10 +4,10 @@ import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Button, Card, Input, Textarea } from '@arco-design/web-vue'
-import { IconSearch } from '@arco-design/web-vue/es/icon'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
+import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
@@ -75,7 +75,7 @@ function save() {
   }, t('enableDialog.changesSaved'))
 }
 
-const { search, matches } = useSearch()
+const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
 </script>
 
 <template>
@@ -97,15 +97,17 @@ const { search, matches } = useSearch()
       >
     </template>
     <Card :bordered="false">
-      <div class="group-filter">
+      <SearchForm
+        class="toolbar"
+        @search="applySearch"
+      >
         <Input
-          v-model="search"
+          v-model="draftSearch"
           :placeholder="t('common.filterList')"
           :input-attrs="{ 'aria-label': t('common.filterList') }"
           allow-clear
-          ><template #prefix><IconSearch /></template
-        ></Input>
-      </div>
+        />
+      </SearchForm>
       <div class="table-wrap">
         <DataTable
           v-if="groups.filter((r) => matches([r.name, r.description])).length"
@@ -138,8 +140,12 @@ const { search, matches } = useSearch()
         <EmptyState
           v-else
           :title="search ? t('groups.noMatchingGroups') : t('groups.noApiGroupsYet')"
-          :detail="t('groups.createAnApiGroupBeforeAssigningApisTo')"
-        />
+          ><Button
+            v-if="search"
+            @click="clearSearch"
+            >{{ t('apiUx.clearFilters') }}</Button
+          ></EmptyState
+        >
       </div>
     </Card>
     <template #dialogs>
@@ -196,10 +202,3 @@ const { search, matches } = useSearch()
     </template>
   </PageView>
 </template>
-
-<style scoped>
-.group-filter {
-  width: min(100%, 280px);
-  margin-bottom: 16px;
-}
-</style>

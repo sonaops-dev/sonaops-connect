@@ -10,6 +10,7 @@ import { APIError, uiMessage } from '../../../shared/src/api'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
+import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
@@ -56,7 +57,7 @@ onMounted(() => {
   }, 5000)
 })
 onUnmounted(() => clearInterval(statusTimer))
-const { search, matches } = useSearch()
+const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
 const filtered = computed(() =>
   upstreams.value.filter((row) => matches([row.name, row.identifier, row.host])),
 )
@@ -579,17 +580,18 @@ function releaseSaved() {
       v-else
       class="panel"
     >
-      <div
+      <SearchForm
         v-if="upstreams.length"
         class="toolbar"
+        @search="applySearch"
       >
         <Input
-          v-model="search"
+          v-model="draftSearch"
           :placeholder="t('common.filterList')"
           :input-attrs="{ 'aria-label': t('common.filterList') }"
           allow-clear
         />
-      </div>
+      </SearchForm>
       <div class="table-wrap">
         <DataTable
           v-if="filtered.length"
@@ -641,11 +643,7 @@ function releaseSaved() {
           :title="
             search ? t('upstreams.noMatchingUpstreams') : t('upstreams.noUpstreamsRegistered')
           "
-          :detail="
-            search
-              ? t('upstreams.tryADifferentNameAudienceOrHost')
-              : t('upstreams.registerYourFirstUpstreamTestItsConnectionThen')
-          "
+          :detail="search ? '' : t('upstreams.registerYourFirstUpstreamTestItsConnectionThen')"
         >
           <Button
             v-if="!search && !busy && !error && access.isAdmin()"
@@ -656,7 +654,7 @@ function releaseSaved() {
           >
           <Button
             v-else-if="search"
-            @click="search = ''"
+            @click="clearSearch"
             >{{ t('apiUx.clearFilters') }}</Button
           >
         </EmptyState>

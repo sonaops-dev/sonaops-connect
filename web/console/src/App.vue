@@ -141,7 +141,7 @@ const details = computed<Record<string, string>>(() => ({
 }))
 
 const currentPage = ref<{ canLeave?: () => boolean }>()
-const { page, session, loading, error, setPage, logout, signIn } = useWorkspace(
+const { page, params, session, loading, error, setPage, logout, signIn } = useWorkspace(
   navigation.value.map((item) => item.name),
   () => currentPage.value?.canLeave?.() ?? true,
 )
@@ -167,8 +167,8 @@ function allowedPage(name: string) {
   )
 }
 const visibleNavigation = computed(() => navigation.value.filter((item) => allowedPage(item.name)))
-function navigate(name: string) {
-  if (allowedPage(name)) setPage(name)
+function navigate(name: string, nextParams?: URLSearchParams) {
+  if (allowedPage(name)) setPage(name, nextParams)
 }
 provide(consoleAccessKey, {
   can: (scope, kind, id) => sessionCan(session.value, scope, kind, id),
@@ -239,9 +239,15 @@ const heading = computed(() => ({
         v-if="allowedPage(page)"
         ref="currentPage"
         :is="pages[page]"
-        :key="page"
+        :key="page === 'logs' ? page + '?' + params.toString() : page"
         :heading="heading"
-        v-bind="page === 'settings' ? { accountEmail: session.email, refreshPlatform } : {}"
+        v-bind="
+          page === 'settings'
+            ? { accountEmail: session.email, refreshPlatform }
+            : page === 'logs' || page === 'overview'
+              ? { params }
+              : {}
+        "
         v-on="page === 'overview' ? { navigate } : {}"
       />
     </AppFrame>

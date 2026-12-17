@@ -268,6 +268,9 @@ func managementParameters(path string) []map[string]any {
 		for _, filter := range []string{"application_id", "api_id"} {
 			parameters = append(parameters, map[string]any{"name": filter, "in": "query", "schema": map[string]string{"type": "string", "format": "uuid"}})
 		}
+		for _, filter := range []string{"from", "to"} {
+			parameters = append(parameters, map[string]any{"name": filter, "in": "query", "schema": map[string]string{"type": "string", "format": "date-time"}})
+		}
 		parameters = append(parameters, map[string]any{"name": "status", "in": "query", "schema": map[string]string{"type": "integer"}})
 	}
 	return parameters

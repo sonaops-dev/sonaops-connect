@@ -35,7 +35,10 @@ func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 	limit, err := positiveFilter(query.Get("limit"), 200, 50)
 	status, statusErr := positiveFilter(query.Get("status"), 599, 0)
 	appID, apiID := query.Get("application_id"), query.Get("api_id")
-	if err != nil || statusErr != nil || (status > 0 && status < 100) ||
+	from, fromErr := logTimeFilter(query.Get("from"))
+	to, toErr := logTimeFilter(query.Get("to"))
+	if err != nil || statusErr != nil || fromErr != nil || toErr != nil ||
+		(from != nil && to != nil && !from.Before(*to)) || (status > 0 && status < 100) ||
 		(appID != "" && !platform.IsUUID(appID)) || (apiID != "" && !platform.IsUUID(apiID)) {
 		platform.Problem(w, 400, "Invalid log filters")
 		return
@@ -45,12 +48,21 @@ c.event_count,c.response_bytes,c.first_event_ms,c.occurred_at,c.request_id,c.app
 FROM audit.calls c
 WHERE ($1='' OR EXISTS(SELECT 1 FROM management.applications a WHERE a.id::text=c.app_id AND a.developer_id::text=$1))
 AND ($2='' OR c.app_id=$2) AND ($3='' OR c.api_id=$3) AND ($4=0 OR c.status=$4)
+AND ($9::timestamptz IS NULL OR c.occurred_at >= $9) AND ($10::timestamptz IS NULL OR c.occurred_at < $10)
 AND ($6::boolean OR EXISTS(SELECT 1 FROM management.resource_permissions p
  WHERE p.actor_type=$7 AND p.actor_key=$8 AND p.scope='logs:read'
  AND ((p.resource_kind='api' AND p.resource_id::text=c.api_id)
  OR (p.resource_kind='application' AND p.resource_id::text=c.app_id))))
 ORDER BY c.occurred_at DESC,c.id DESC LIMIT $5`, actor(r.Context()).DeveloperID, appID, apiID, status, limit,
-		actor(r.Context()).Role == "admin" || actor(r.Context()).Role == "developer", managementAccess(r.Context()).ActorType(), actor(r.Context()).ID)
+		actor(r.Context()).Role == "admin" || actor(r.Context()).Role == "developer", managementAccess(r.Context()).ActorType(), actor(r.Context()).ID, from, to)
+}
+
+func logTimeFilter(value string) (*time.Time, error) {
+	if value == "" {
+		return nil, nil
+	}
+	parsed, err := time.Parse(time.RFC3339, value)
+	return &parsed, err
 }
 
 func positiveFilter(value string, max, fallback int) (int, error) {

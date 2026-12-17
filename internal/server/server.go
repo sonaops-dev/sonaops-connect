@@ -76,6 +76,7 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(requireConsoleOperator)
 			s.mountManagementRoutes(r)
+			r.With(requireManagementScopes("overview:read")).Get("/overview/workspace", s.overviewWorkspace)
 			r.Group(func(r chi.Router) {
 				r.Use(require("admin"))
 				s.mountManagementClients(r)

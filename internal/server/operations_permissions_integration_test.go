@@ -7,8 +7,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,12 +19,12 @@ import (
 )
 
 func TestRestrictedOperationalViews(t *testing.T) {
-	url, writerURL := os.Getenv("SONAOPS_TEST_DEPLOYMENT_DB"), os.Getenv("SONAOPS_TEST_DEPLOYMENT_FIXTURE_DB")
-	if url == "" || writerURL == "" {
+	dbURL, writerURL := os.Getenv("SONAOPS_TEST_DEPLOYMENT_DB"), os.Getenv("SONAOPS_TEST_DEPLOYMENT_FIXTURE_DB")
+	if dbURL == "" || writerURL == "" {
 		t.Skip("requires dedicated operational-view database")
 	}
 	ctx := context.WithValue(context.Background(), identityKey{}, identity{ID: platform.UUID(), Role: "admin"})
-	pool, err := pgxpool.New(ctx, url)
+	pool, err := pgxpool.New(ctx, dbURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +242,74 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	if got := calls[0]; got.Outcome != "expired" || got.TerminationReason != "token_expired" || !got.WriteOutcomeUnknown || got.UpstreamObservation != "ignored" {
 		t.Fatalf("logs lost execution details: %+v", got)
 	}
+	var workspace overviewWorkspace
+	invoke(s.overviewWorkspace, &workspace)
+	if workspace.Total != 1 || workspace.Failed != 1 || workspace.APIs != 1 ||
+		workspace.Groups != 0 || workspace.Upstreams != 0 || workspace.Applications != 0 ||
+		workspace.Developers != 0 || workspace.ActiveVersion != nil || workspace.Deployment != nil {
+		t.Fatalf("workspace exposed ungranted aggregates: %+v", workspace)
+	}
+	if len(workspace.Reasons) != 1 || workspace.Reasons[0] != (overviewReason{Reason: "token_expired", Count: 1}) ||
+		len(workspace.TopAPIs) != 1 || workspace.TopAPIs[0].ID != one.ID ||
+		workspace.TopAPIs[0].Total != 1 || workspace.TopAPIs[0].Failed != 1 || workspace.TopAPIs[0].Name == "" {
+		t.Fatalf("unexpected workspace breakdown: %+v", workspace)
+	}
+	if workspace.To.Sub(workspace.From) != 24*time.Hour || len(workspace.Buckets) < 24 || len(workspace.Buckets) > 25 {
+		t.Fatalf("invalid hourly workspace: %+v", workspace)
+	}
+	from := workspace.From
+	var total, failed int64
+	for _, bucket := range workspace.Buckets {
+		if !bucket.From.Equal(from) || !bucket.From.Before(bucket.To) || bucket.To.Sub(bucket.From) > time.Hour {
+			t.Fatalf("invalid bucket boundary: %+v", bucket)
+		}
+		from = bucket.To
+		total += bucket.Total
+		failed += bucket.Failed
+	}
+	if !from.Equal(workspace.To) || total != workspace.Total || failed != workspace.Failed {
+		t.Fatalf("bucket totals or boundaries do not match workspace: %+v", workspace)
+	}
+
+	invoke(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.RawQuery = "range=7d"
+		s.overviewWorkspace(w, r)
+	}, &workspace)
+	if workspace.To.Sub(workspace.From) != 7*24*time.Hour || len(workspace.Buckets) < 7 || len(workspace.Buckets) > 8 || workspace.Total != 1 {
+		t.Fatalf("invalid seven-day workspace: %+v", workspace)
+	}
+
+	occurredAt := calls[0].OccurredAt.Format(time.RFC3339Nano)
+	invoke(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.RawQuery = url.Values{"from": {occurredAt}, "api_id": {one.ID}}.Encode()
+		s.calls(w, r)
+	}, &calls)
+	if len(calls) != 1 || calls[0].APIID != one.ID {
+		t.Fatalf("log filter must include the start timestamp: %+v", calls)
+	}
+	invoke(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.RawQuery = url.Values{"to": {occurredAt}}.Encode()
+		s.calls(w, r)
+	}, &calls)
+	if len(calls) != 0 {
+		t.Fatalf("log filter must exclude the end timestamp: %+v", calls)
+	}
+
+	for _, test := range []struct {
+		handler http.HandlerFunc
+		query   string
+	}{
+		{s.overviewWorkspace, "range=30d"},
+		{s.calls, url.Values{"from": {"invalid"}}.Encode()},
+		{s.calls, url.Values{"from": {occurredAt}, "to": {occurredAt}}.Encode()},
+	} {
+		response := httptest.NewRecorder()
+		test.handler(response, httptest.NewRequest(http.MethodGet, "/?"+test.query, nil).WithContext(limited))
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("invalid filter %q returned %d: %s", test.query, response.Code, response.Body.String())
+		}
+	}
+
 	var events []event
 	invoke(s.events, &events)
 	if len(events) == 0 {
