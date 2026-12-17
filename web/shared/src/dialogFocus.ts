@@ -53,8 +53,27 @@ function activate(element: HTMLElement) {
     }
   }
   document.addEventListener('keydown', onKeydown)
+  const onFocusOut = (event: FocusEvent) => {
+    const target = event.target
+    if (!(target instanceof HTMLElement) || !element.contains(target) || event.relatedTarget) return
+    requestAnimationFrame(() => {
+      if (
+        dialogs.at(-1) === element &&
+        document.hasFocus() &&
+        document.activeElement === document.body &&
+        target.isConnected &&
+        target.getClientRects().length > 0 &&
+        getComputedStyle(target).visibility !== 'hidden' &&
+        !target.matches(':disabled') &&
+        !target.closest('[inert], [aria-hidden="true"]')
+      )
+        target.focus({ preventScroll: true })
+    })
+  }
+  document.addEventListener('focusout', onFocusOut)
   cleanup.set(element, () => {
     document.removeEventListener('keydown', onKeydown)
+    document.removeEventListener('focusout', onFocusOut)
     const index = dialogs.lastIndexOf(element)
     const wasTop = index === dialogs.length - 1
     if (index !== -1) dialogs.splice(index, 1)

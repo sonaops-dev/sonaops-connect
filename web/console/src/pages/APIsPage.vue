@@ -806,6 +806,13 @@ function save(stay = false) {
                 v-if="access.can('apis:write', 'api', row.id)"
                 type="text"
                 :disabled="status !== 'ready'"
+                :aria-label="
+                  t('rowActions.resource', {
+                    action: t('apIs.edit'),
+                    name: row.name,
+                    id: `${row.method} ${row.path} · ${row.id}`,
+                  })
+                "
                 @click="open(row)"
                 >{{ t('apIs.edit') }}</Button
               >
@@ -816,6 +823,13 @@ function save(stay = false) {
                 "
                 type="text"
                 :disabled="status !== 'ready'"
+                :aria-label="
+                  t('rowActions.resource', {
+                    action: t('apIs.testApi'),
+                    name: row.name,
+                    id: `${row.method} ${row.path} · ${row.id}`,
+                  })
+                "
                 @click="startWorkspace() && (testing = row)"
                 >{{ t('apIs.testApi') }}</Button
               >
@@ -827,7 +841,12 @@ function save(stay = false) {
                 <Button
                   type="text"
                   :disabled="status !== 'ready'"
-                  :aria-label="t('apIs.moreActionsFor', { name: row.name })"
+                  :aria-label="
+                    t('apIs.moreActionsFor', {
+                      name: row.name,
+                      id: `${row.method} ${row.path} · ${row.id}`,
+                    })
+                  "
                   >{{ t('apIs.more') }}</Button
                 >
                 <template #content

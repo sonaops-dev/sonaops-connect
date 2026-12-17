@@ -100,13 +100,12 @@ export async function checkPageRefreshNotice(browser, consoleOrigin, portalOrigi
       )
       let dialog
       if (kind === 'groups') {
-        await page.getByRole('button', { name: 'Edit', exact: true }).click()
+        await page.getByRole('button', { name: /^Edit / }).click()
         dialog = page.getByRole('dialog', { name: 'Edit API group', exact: true })
       } else if (kind === 'applications' || kind === 'schemas') {
         await page
           .getByRole('button', {
-            name: kind === 'schemas' ? 'Inspect / edit' : 'Edit',
-            exact: true,
+            name: kind === 'schemas' ? /^Inspect \/ edit / : /^Edit application /,
           })
           .first()
           .click()
@@ -115,7 +114,7 @@ export async function checkPageRefreshNotice(browser, consoleOrigin, portalOrigi
           exact: true,
         })
       } else if (kind === 'upstreams') {
-        await page.getByRole('button', { name: 'Manage', exact: true }).click()
+        await page.getByRole('button', { name: /^Manage / }).click()
         await page.getByRole('button', { name: 'Edit draft', exact: true }).click()
         dialog = page.getByRole('dialog', { name: 'Edit upstream draft', exact: true })
       } else {
@@ -296,7 +295,7 @@ async function checkIssuedSecretRefresh(browser, origin) {
       return route.fulfill({ json: [] })
     })
     await page.goto(origin + '/#upstreams')
-    await page.getByRole('button', { name: 'Manage', exact: true }).click()
+    await page.getByRole('button', { name: /^Manage / }).click()
     await page.getByRole('button', { name: 'Signing credentials', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Signing credentials', exact: true })
     await dialog.getByRole('button', { name: 'Generate signing key', exact: true }).click()

@@ -232,206 +232,212 @@ function useLatestSettings() {
     :reload="reload"
     :reload-busy="busy || saving"
   >
-    <div class="settings-shell">
-      <aside
-        class="settings-navigation"
-        :aria-label="t('settings.settingsSections')"
-      >
-        <Menu
-          :selected-keys="[selectedSection]"
-          @menu-item-click="(key: string) => goToSection(key)"
+    <div class="settings-container">
+      <div class="settings-shell">
+        <aside
+          class="settings-navigation"
+          :aria-label="t('settings.settingsSections')"
         >
-          <MenuItem key="platform"
-            ><a
-              href="#settings-platform"
-              @click.prevent.stop="goToSection('platform')"
-              >{{ t('settings.platformDetails') }}</a
-            ></MenuItem
+          <Menu
+            :selected-keys="[selectedSection]"
+            @menu-item-click="(key: string) => goToSection(key)"
           >
-          <MenuItem
-            v-for="section in sections"
-            :key="section.id"
-            ><a
-              :href="'#settings-' + section.id"
-              @click.prevent.stop="goToSection(section.id)"
-              >{{ section.title }}</a
-            ></MenuItem
-          >
-          <MenuItem key="gateway"
-            ><a
-              href="#settings-gateway"
-              @click.prevent.stop="goToSection('gateway')"
-              >{{ t('settings.gatewayStatus') }}</a
-            ></MenuItem
-          >
-          <MenuItem key="account"
-            ><a
-              href="#settings-account"
-              @click.prevent.stop="goToSection('account')"
-              >{{ t('settings.administratorAccount') }}</a
-            ></MenuItem
-          >
-        </Menu>
-      </aside>
-      <div class="settings-content">
-        <template v-if="setting">
-          <Alert
-            v-if="conflict"
-            type="warning"
-          >
-            {{ t('settings.refreshConflict') }}
-            <Button @click="useLatestSettings">{{ t('settings.useLatest') }}</Button>
-          </Alert>
-          <Form
-            :model="setting"
-            :disabled="saving"
-            layout="vertical"
-            class="settings-layout"
-            @submit="
-              ({ errors }) => {
-                if (!errors) saveSettings()
-              }
-            "
-          >
-            <Card
-              id="settings-platform"
-              :title="t('settings.platformDetails')"
+            <MenuItem key="platform"
+              ><a
+                href="#settings-platform"
+                @click.prevent.stop="goToSection('platform')"
+                >{{ t('settings.platformDetails') }}</a
+              ></MenuItem
             >
-              <div class="form-grid">
-                <FormItem
-                  field="title"
-                  :label="t('settings.platformName')"
-                  required
-                  :rules="[{ required: true, message: t('settings.platformNameIsRequired') }]"
-                >
-                  <Input
-                    v-model.trim="setting.title"
-                    placeholder="Sonaops Connect"
-                    :input-attrs="{ 'aria-label': t('settings.platformName') }"
-                    :max-length="120"
-                    required
-                  />
-                </FormItem>
-                <FormItem
-                  field="support_email"
-                  :label="t('settings.supportEmail')"
-                  :rules="[{ type: 'email', message: t('settings.enterAValidEmailAddress') }]"
-                >
-                  <Input
-                    v-model.trim="setting.support_email"
-                    placeholder="support@example.com"
-                    :input-attrs="{ type: 'email', 'aria-label': t('settings.supportEmail') }"
-                    :max-length="254"
-                  />
-                </FormItem>
-              </div>
-            </Card>
-            <Card
+            <MenuItem
               v-for="section in sections"
-              :id="'settings-' + section.id"
               :key="section.id"
-              :title="section.title"
+              ><a
+                :href="'#settings-' + section.id"
+                @click.prevent.stop="goToSection(section.id)"
+                >{{ section.title }}</a
+              ></MenuItem
             >
-              <p class="section-description">{{ section.detail }}</p>
-              <div class="form-grid">
-                <FormItem
-                  v-for="field in section.fields"
-                  :key="field.key"
-                  :field="field.key"
-                  :label="field.label"
-                  required
-                  :rules="[
-                    {
-                      required: true,
-                      type: 'number',
-                      min: field.min,
-                      max: field.max,
-                      message: t('settings.numericRange', { min: field.min, max: field.max }),
-                    },
-                  ]"
-                >
-                  <Input
-                    :model-value="
-                      Number.isNaN(setting[field.key]) ? '' : String(setting[field.key])
-                    "
-                    :input-attrs="{
-                      type: 'number',
-                      'aria-label': field.label,
-                      min: field.min,
-                      max: field.max,
-                      step: 1,
-                      required: true,
-                    }"
-                    @update:model-value="(value) => setNumericSetting(field.key, value)"
-                  />
-                </FormItem>
-              </div>
-            </Card>
-            <div>
-              <Button
-                type="primary"
-                html-type="submit"
-                :loading="saving"
-                :disabled="status !== 'ready' || conflict"
-                >{{ t('settings.saveSettings') }}</Button
-              >
-            </div>
-          </Form>
-        </template>
-        <Card
-          id="settings-gateway"
-          :title="t('settings.gatewayStatus')"
-          class="account-panel"
-        >
-          <Alert
-            v-if="gateway.error.value"
-            type="error"
-            >{{ gateway.error.value }}</Alert
-          >
-          <p
-            v-else-if="gateway.busy.value && !gateway.data.value"
-            role="status"
-          >
-            {{ t('settings.checkingGateway') }}
-          </p>
-          <template v-else-if="gateway.data.value">
-            <p>
-              {{ t('settings.gatewayInstance') }} <code>{{ gateway.data.value.instance_id }}</code>
-            </p>
-            <p v-if="gateway.data.value.release_id">
-              <Tag color="green">{{ t('settings.loaded') }}</Tag>
-              {{ t('settings.releaseNumber', { id: gateway.data.value.release_id }) }} ·
-              {{ t('upstreams.generation') }} {{ gateway.data.value.generation }}
-            </p>
-            <p v-else>
-              <Tag>{{ t('settings.noPublishedReleaseLoaded') }}</Tag>
-            </p>
+            <MenuItem key="gateway"
+              ><a
+                href="#settings-gateway"
+                @click.prevent.stop="goToSection('gateway')"
+                >{{ t('settings.gatewayStatus') }}</a
+              ></MenuItem
+            >
+            <MenuItem key="account"
+              ><a
+                href="#settings-account"
+                @click.prevent.stop="goToSection('account')"
+                >{{ t('settings.administratorAccount') }}</a
+              ></MenuItem
+            >
+          </Menu>
+        </aside>
+        <div class="settings-content">
+          <template v-if="setting">
             <Alert
-              v-if="gateway.data.value.error"
-              type="error"
-              role="alert"
-              >{{ gateway.data.value.error }}</Alert
+              v-if="conflict"
+              type="warning"
             >
+              {{ t('settings.refreshConflict') }}
+              <Button @click="useLatestSettings">{{ t('settings.useLatest') }}</Button>
+            </Alert>
+            <Form
+              :model="setting"
+              :disabled="saving"
+              layout="vertical"
+              class="settings-layout"
+              @submit="
+                ({ errors }) => {
+                  if (!errors) saveSettings()
+                }
+              "
+            >
+              <Card
+                id="settings-platform"
+                :title="t('settings.platformDetails')"
+              >
+                <div class="form-grid">
+                  <FormItem
+                    field="title"
+                    :label="t('settings.platformName')"
+                    required
+                    :rules="[{ required: true, message: t('settings.platformNameIsRequired') }]"
+                  >
+                    <Input
+                      v-model.trim="setting.title"
+                      placeholder="Sonaops Connect"
+                      :input-attrs="{ 'aria-label': t('settings.platformName') }"
+                      :max-length="120"
+                      required
+                    />
+                  </FormItem>
+                  <FormItem
+                    field="support_email"
+                    :label="t('settings.supportEmail')"
+                    :rules="[{ type: 'email', message: t('settings.enterAValidEmailAddress') }]"
+                  >
+                    <Input
+                      v-model.trim="setting.support_email"
+                      placeholder="support@example.com"
+                      :input-attrs="{ type: 'email', 'aria-label': t('settings.supportEmail') }"
+                      :max-length="254"
+                    />
+                  </FormItem>
+                </div>
+              </Card>
+              <Card
+                v-for="section in sections"
+                :id="'settings-' + section.id"
+                :key="section.id"
+                :title="section.title"
+              >
+                <p class="section-description">{{ section.detail }}</p>
+                <div class="form-grid">
+                  <FormItem
+                    v-for="field in section.fields"
+                    :key="field.key"
+                    :field="field.key"
+                    :label="field.label"
+                    required
+                    :rules="[
+                      {
+                        required: true,
+                        type: 'number',
+                        min: field.min,
+                        max: field.max,
+                        message: t('settings.numericRange', { min: field.min, max: field.max }),
+                      },
+                    ]"
+                  >
+                    <Input
+                      :model-value="
+                        Number.isNaN(setting[field.key]) ? '' : String(setting[field.key])
+                      "
+                      :input-attrs="{
+                        type: 'number',
+                        'aria-label': field.label,
+                        min: field.min,
+                        max: field.max,
+                        step: 1,
+                        required: true,
+                      }"
+                      @update:model-value="(value) => setNumericSetting(field.key, value)"
+                    />
+                  </FormItem>
+                </div>
+              </Card>
+              <div>
+                <Button
+                  type="primary"
+                  html-type="submit"
+                  :loading="saving"
+                  :disabled="status !== 'ready' || conflict"
+                  >{{ t('settings.saveSettings') }}</Button
+                >
+              </div>
+            </Form>
           </template>
-        </Card>
-        <Card
-          id="settings-account"
-          :title="t('settings.administratorAccount')"
-          class="account-panel"
-        >
-          <AccountSecurity
-            ref="accountSecurity"
-            :email="accountEmail"
-            :disabled="saving || status !== 'ready' || conflict"
-            :before-submit="beforeAccountSubmit"
-            can-edit-email
-          />
-        </Card>
+          <Card
+            id="settings-gateway"
+            :title="t('settings.gatewayStatus')"
+            class="account-panel"
+          >
+            <Alert
+              v-if="gateway.error.value"
+              type="error"
+              >{{ gateway.error.value }}</Alert
+            >
+            <p
+              v-else-if="gateway.busy.value && !gateway.data.value"
+              role="status"
+            >
+              {{ t('settings.checkingGateway') }}
+            </p>
+            <template v-else-if="gateway.data.value">
+              <p>
+                {{ t('settings.gatewayInstance') }}
+                <code>{{ gateway.data.value.instance_id }}</code>
+              </p>
+              <p v-if="gateway.data.value.release_id">
+                <Tag color="green">{{ t('settings.loaded') }}</Tag>
+                {{ t('settings.releaseNumber', { id: gateway.data.value.release_id }) }} ·
+                {{ t('upstreams.generation') }} {{ gateway.data.value.generation }}
+              </p>
+              <p v-else>
+                <Tag>{{ t('settings.noPublishedReleaseLoaded') }}</Tag>
+              </p>
+              <Alert
+                v-if="gateway.data.value.error"
+                type="error"
+                role="alert"
+                >{{ gateway.data.value.error }}</Alert
+              >
+            </template>
+          </Card>
+          <Card
+            id="settings-account"
+            :title="t('settings.administratorAccount')"
+            class="account-panel"
+          >
+            <AccountSecurity
+              ref="accountSecurity"
+              :email="accountEmail"
+              :disabled="saving || status !== 'ready' || conflict"
+              :before-submit="beforeAccountSubmit"
+              can-edit-email
+            />
+          </Card>
+        </div>
       </div>
     </div>
   </PageView>
 </template>
 <style scoped>
+.settings-container {
+  container-type: inline-size;
+}
 .settings-shell {
   display: grid;
   grid-template-columns: 210px minmax(0, 1fr);
@@ -450,15 +456,30 @@ function useLatestSettings() {
 .settings-navigation a {
   color: inherit;
 }
+.settings-navigation :deep(.arco-menu-item) {
+  height: auto;
+  min-height: 40px;
+  line-height: 1.4;
+  white-space: normal;
+  display: flex;
+  align-items: center;
+}
 .settings-content {
   min-width: 0;
 }
-@media (max-width: 700px) {
+@container (max-width: 700px) {
   .settings-shell {
     grid-template-columns: minmax(0, 1fr);
   }
   .settings-navigation {
     position: static;
+  }
+  .settings-navigation :deep(.arco-menu-inner) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .settings-navigation :deep(.arco-menu-item) {
+    flex: 1 1 180px;
   }
 }
 .settings-layout {

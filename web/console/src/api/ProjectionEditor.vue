@@ -1,34 +1,139 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { computed } from 'vue'
+import { computed, nextTick, ref, toRaw } from 'vue'
 import { Button, Input, Select } from '@arco-design/web-vue'
 import type { Projection } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
 import ExpressionEditor from './ExpressionEditor.vue'
 import ConversionEditor from './ConversionEditor.vue'
 import PredicateEditor from './PredicateEditor.vue'
+import Modal from '../../../shared/src/Modal.vue'
 
 const props = defineProps<{ projection: Projection; label: string }>()
 const mappingKeys = new WeakMap<Projection, number>()
+const newMappingNames = new WeakMap<Projection, string>()
 let nextMappingKey = 0
 function mappingKey(projection: Projection) {
   if (!mappingKeys.has(projection)) mappingKeys.set(projection, ++nextMappingKey)
   return mappingKeys.get(projection)!
 }
-const shape = computed({
-  get: () => props.projection.properties ? 'object' : props.projection.items ? 'array' : 'value',
-  set: (next: string) => {
-    delete props.projection.expression
-    delete props.projection.properties
-    delete props.projection.items
-    if (next === 'object') props.projection.properties = {}
-    if (next === 'array') props.projection.items = {}
-  },
-})
+const shape = computed(() =>
+  props.projection.properties ? 'object' : props.projection.items ? 'array' : 'value',
+)
+const root = ref<HTMLElement>()
+const shapeControl = ref<HTMLElement>()
+const addButton = ref<InstanceType<typeof Button>>()
+let removeTrigger: HTMLElement | null = null
+const pending = ref<
+  | { kind: 'shape'; next: string }
+  | { kind: 'expression'; enabled: boolean }
+  | { kind: 'remove'; name: string }
+>()
+function hasContent(projection: Projection): boolean {
+  return (
+    !!projection.from?.trim() ||
+    !!projection.conversion ||
+    !!projection.when ||
+    !!projection.expression?.code.trim() ||
+    !!Object.keys(projection.expression?.inputs ?? {}).length ||
+    !!Object.keys(projection.properties ?? {}).length ||
+    !!(projection.items && hasContent(projection.items))
+  )
+}
+function hasInvalidInput(element?: Element | null) {
+  return [...(element?.querySelectorAll('textarea:invalid') ?? [])].some((input) =>
+    (input as HTMLTextAreaElement).value.trim(),
+  )
+}
+function applyShape(next: string) {
+  delete props.projection.expression
+  delete props.projection.properties
+  delete props.projection.items
+  if (next === 'object') props.projection.properties = {}
+  if (next === 'array') props.projection.items = {}
+}
+function changeShape(next: string) {
+  if (next === shape.value) return
+  const p = props.projection
+  if (
+    (p.expression && (p.expression.code.trim() || Object.keys(p.expression.inputs).length)) ||
+    Object.keys(p.properties ?? {}).length ||
+    (p.items && hasContent(p.items)) ||
+    hasInvalidInput(root.value)
+  ) {
+    pending.value = { kind: 'shape', next }
+  } else {
+    applyShape(next)
+    restoreFocus(() => shapeControl.value?.querySelector('input'))
+  }
+}
+function changeExpression(event: Event) {
+  const input = event.target as HTMLInputElement
+  const enabled = input.checked
+  input.checked = !!props.projection.expression
+  if (
+    props.projection.from?.trim() ||
+    props.projection.conversion ||
+    props.projection.expression?.code.trim() ||
+    Object.keys(props.projection.expression?.inputs ?? {}).length ||
+    hasInvalidInput(root.value)
+  ) {
+    pending.value = { kind: 'expression', enabled }
+  } else applyExpression(enabled)
+}
+function applyExpression(enabled: boolean) {
+  props.projection.expression = enabled ? { code: '', inputs: {} } : undefined
+  delete props.projection.from
+  delete props.projection.conversion
+}
+function remove(name: string, event: Event) {
+  const child = props.projection.properties?.[name]
+  if (
+    child &&
+    newMappingNames.get(toRaw(child)) === name &&
+    !hasContent(child) &&
+    !hasInvalidInput((event.currentTarget as HTMLElement).closest('section'))
+  ) {
+    delete props.projection.properties![name]
+    restoreFocus(() => addButton.value?.$el)
+    return
+  }
+  removeTrigger = event.currentTarget as HTMLElement
+  pending.value = { kind: 'remove', name }
+}
+function restoreFocus(target: () => HTMLElement | null | undefined) {
+  void nextTick(() =>
+    requestAnimationFrame(() => {
+      if (!pending.value && document.activeElement === document.body)
+        target()?.focus({ preventScroll: true })
+    }),
+  )
+}
+function cancelChange() {
+  const change = pending.value
+  pending.value = undefined
+  if (change?.kind === 'shape') restoreFocus(() => shapeControl.value?.querySelector('input'))
+  else if (change?.kind === 'remove') restoreFocus(() => removeTrigger)
+}
+function confirmChange() {
+  const change = pending.value
+  pending.value = undefined
+  if (change?.kind === 'shape') {
+    applyShape(change.next)
+    restoreFocus(() => shapeControl.value?.querySelector('input'))
+  } else if (change?.kind === 'expression') applyExpression(change.enabled)
+  else if (change?.kind === 'remove' && props.projection.properties) {
+    delete props.projection.properties[change.name]
+    restoreFocus(() => addButton.value?.$el)
+  }
+}
 
 function add() {
   const fields = props.projection.properties ?? {}
-  props.projection.properties = { ...fields, [newKey(fields, 'field')]: { from: '' } }
+  const name = newKey(fields, 'field')
+  const child: Projection = { from: '' }
+  newMappingNames.set(child, name)
+  props.projection.properties = { ...fields, [name]: child }
 }
 
 function change(name: string, event: Event) {
@@ -41,28 +146,108 @@ function change(name: string, event: Event) {
 </script>
 
 <template>
-  <fieldset class="projection">
+  <fieldset
+    ref="root"
+    class="projection"
+  >
     <legend>{{ label }}</legend>
     <div class="form-grid">
-      <div style="display: grid; gap: 6px; font-size: 13px"><span>{{ t('projectionEditor.outputKind') }}</span><Select v-model="shape" :aria-label="t('projectionEditor.fieldOutputKind', { field: label })" :options="[{label: t('projectionEditor.value'), value: 'value'}, {label: t('projectionEditor.object'), value: 'object'}, {label: t('projectionEditor.array'), value: 'array'}]" /></div>
-      <label v-if="!projection.expression">{{ t('projectionEditor.upstreamSourcePath') }}<Input v-model.trim="projection.from" :input-attrs="{ 'aria-label': t('projectionEditor.fieldSourcePath', { field: label }) }" placeholder="$" /></label>
-      <ConversionEditor v-if="shape === 'value' && !projection.expression" v-model="projection.conversion" :label="t('projectionEditor.responseConversion')" />
+      <div
+        ref="shapeControl"
+        style="display: grid; gap: 6px; font-size: 13px"
+      >
+        <span>{{ t('projectionEditor.outputKind') }}</span
+        ><Select
+          :model-value="shape"
+          @change="(value) => changeShape(String(value))"
+          :aria-label="t('projectionEditor.fieldOutputKind', { field: label })"
+          :options="[
+            { label: t('projectionEditor.value'), value: 'value' },
+            { label: t('projectionEditor.object'), value: 'object' },
+            { label: t('projectionEditor.array'), value: 'array' },
+          ]"
+        />
+      </div>
+      <label v-if="!projection.expression"
+        >{{ t('projectionEditor.upstreamSourcePath')
+        }}<Input
+          v-model.trim="projection.from"
+          :input-attrs="{ 'aria-label': t('projectionEditor.fieldSourcePath', { field: label }) }"
+          placeholder="$"
+      /></label>
+      <ConversionEditor
+        v-if="shape === 'value' && !projection.expression"
+        v-model="projection.conversion"
+        :label="t('projectionEditor.responseConversion')"
+      />
     </div>
-    <label v-if="shape === 'value'"><input type="checkbox" :checked="!!projection.expression" @change="projection.expression = ($event.target as HTMLInputElement).checked ? {code:'',inputs:{}} : undefined; delete projection.from; delete projection.conversion" /> CEL</label>
-    <ExpressionEditor v-if="projection.expression" v-model="projection.expression" />
-    <PredicateEditor v-model="projection.when" :label="t('projectionEditor.conditionalField')" />
+    <label v-if="shape === 'value'"
+      ><input
+        type="checkbox"
+        :checked="!!projection.expression"
+        @change="changeExpression"
+      />
+      CEL</label
+    >
+    <ExpressionEditor
+      v-if="projection.expression"
+      v-model="projection.expression"
+    />
+    <PredicateEditor
+      v-model="projection.when"
+      :label="t('projectionEditor.conditionalField')"
+    />
     <template v-if="shape === 'object' && projection.properties">
-      <section v-for="(child, name) in projection.properties" :key="mappingKey(child)" class="projection">
+      <section
+        v-for="(child, name) in projection.properties"
+        :key="mappingKey(child)"
+        class="projection"
+      >
         <div class="named-row">
-          <label>{{ t('projectionEditor.publicPropertyName') }}<input :value="name" :aria-label="t('projectionEditor.responseMappingProperty')" placeholder="order_id" required @change="change(name, $event)" /></label>
-          <Button type="text" status="danger" @click="delete projection.properties?.[name]">{{ t('projectionEditor.removeMapping') }}</Button>
+          <label
+            >{{ t('projectionEditor.publicPropertyName')
+            }}<input
+              :value="name"
+              :aria-label="t('projectionEditor.responseMappingProperty')"
+              placeholder="order_id"
+              required
+              @change="change(name, $event)"
+          /></label>
+          <Button
+            type="text"
+            status="danger"
+            @click="remove(String(name), $event)"
+            >{{ t('projectionEditor.removeMapping') }}</Button
+          >
         </div>
-        <ProjectionEditor :projection="child" :label="name" />
+        <ProjectionEditor
+          :projection="child"
+          :label="name"
+        />
       </section>
-      <Button size="small" @click="add">{{ t('projectionEditor.addMappedProperty') }}</Button>
+      <Button
+        ref="addButton"
+        size="small"
+        @click="add"
+        >{{ t('projectionEditor.addMappedProperty') }}</Button
+      >
     </template>
-    <ProjectionEditor v-if="shape === 'array' && projection.items" :projection="projection.items" :label="t('projectionEditor.arrayItemMapping')" />
+    <ProjectionEditor
+      v-if="shape === 'array' && projection.items"
+      :projection="projection.items"
+      :label="t('projectionEditor.arrayItemMapping')"
+    />
   </fieldset>
+  <Modal
+    v-if="pending"
+    :title="t('projectionEditor.discardTitle')"
+    :submit="t('projectionEditor.discardConfirm')"
+    :busy="false"
+    @close="cancelChange"
+    @submit="confirmChange"
+  >
+    <p>{{ t('projectionEditor.discardWarning') }}</p>
+  </Modal>
 </template>
 
 <style scoped>

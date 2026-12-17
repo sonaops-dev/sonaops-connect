@@ -86,7 +86,9 @@ export async function checkCredentialChildAccess(browser, consoleOrigin, portalO
       await page
         .getByRole('button', {
           name:
-            kind === 'portal' ? 'Application credentials for Example app (app-1)' : 'Credentials',
+            kind === 'portal'
+              ? 'Application credentials for Example app (app-1)'
+              : 'Credentials Example (client-id)',
           exact: true,
         })
         .click()

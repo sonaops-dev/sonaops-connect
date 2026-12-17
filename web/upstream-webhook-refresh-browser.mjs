@@ -75,11 +75,15 @@ export async function checkUpstreamWebhookRefresh(browser, origin) {
       })
       await page.goto(origin + '/#' + flow)
       if (flow === 'upstreams') {
-        await page.getByRole('button', { name: 'Manage', exact: true }).click()
+        await page.getByRole('button', { name: /^Manage / }).click()
         await page.getByRole('button', { name: 'Signing credentials', exact: true }).click()
         const modal = page.getByRole('dialog', { name: 'Signing credentials', exact: true })
         fail = true
+        const staleResponse = page.waitForResponse(
+          (response) => new URL(response.url()).pathname === '/manage/admin/upstreams',
+        )
         await page.getByLabel('Refresh', { exact: true }).evaluate((button) => button.click())
+        assert.equal((await staleResponse).status(), 503)
         await modal.getByText(/Data is updating or may be out of date/).waitFor()
         assert.equal(
           await modal
@@ -88,8 +92,15 @@ export async function checkUpstreamWebhookRefresh(browser, origin) {
           true,
         )
         assert.equal(writes, 0)
+        await page.waitForFunction(
+          () => !document.querySelector('button[aria-label="Refresh"]')?.disabled,
+        )
         fail = 401
+        const deniedResponse = page.waitForResponse(
+          (response) => new URL(response.url()).pathname === '/manage/admin/upstreams',
+        )
         await page.getByLabel('Refresh', { exact: true }).evaluate((button) => button.click())
+        assert.equal((await deniedResponse).status(), 401)
         await modal.waitFor({ state: 'hidden' })
         fail = false
         await page.getByLabel('Refresh', { exact: true }).click()
@@ -112,8 +123,13 @@ export async function checkUpstreamWebhookRefresh(browser, origin) {
         await id.fill('my-event')
         await page.getByLabel('Event JSON', { exact: true }).fill('{"value":1}')
         fail = true
+        const staleResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === '/manage/admin/webhook-delivery/targets',
+        )
         page.once('dialog', (dialog) => dialog.accept())
         await page.getByLabel('Refresh', { exact: true }).click()
+        assert.equal((await staleResponse).status(), 503)
         await page.getByText(/Data is updating or may be out of date/).waitFor()
         assert.equal(await id.inputValue(), 'my-event')
         assert.equal(

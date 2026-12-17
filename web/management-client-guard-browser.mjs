@@ -56,7 +56,7 @@ await page.route('**/manage/**', async (route) => {
 })
 try {
   await page.goto(origin + '/#management-clients')
-  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByRole('button', { name: /^Edit / }).click()
   let dialog = page.getByRole('dialog', { name: 'Edit management application' })
   await dialog.getByLabel('Name', { exact: true }).fill('Changed')
   assert.equal(
@@ -78,7 +78,7 @@ try {
   assert.equal(await dialog.getByLabel('Name', { exact: true }).inputValue(), 'Changed')
   page.once('dialog', (prompt) => prompt.accept())
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await page.getByRole('button', { name: 'Credentials', exact: true }).click()
+  await page.getByRole('button', { name: /^Credentials / }).click()
   dialog = page.getByRole('dialog', { name: 'Credentials for Example' })
   await dialog.getByRole('button', { name: 'Issue credential', exact: true }).click()
   await page.waitForTimeout(100)

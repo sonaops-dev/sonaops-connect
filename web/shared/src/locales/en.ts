@@ -324,7 +324,7 @@ export default {
   'apIs.group': 'Group',
   'apIs.importApi': 'Import API',
   'apIs.more': 'More',
-  'apIs.moreActionsFor': 'More actions for {name}',
+  'apIs.moreActionsFor': 'More actions for {name} ({id})',
   'apIs.nameRoute': 'Name / Route',
   'apIs.newApi': 'New API',
   'apIs.noApisConfigured': 'No APIs configured',
@@ -714,6 +714,7 @@ export default {
   'rowActions.manageDeveloper': 'Manage developer {name} ({email})',
   'rowActions.applicationCredentials': 'Application credentials for {name} ({id})',
   'rowActions.editApplication': 'Edit application {name} ({id})',
+  'rowActions.resource': '{action} {name} ({id})',
   'developers.nameEmail': 'Name / Email',
   'developers.noApisAreAvailableToGrantYouCan':
     'No APIs are available to grant. You can add grants after creating the developer.',
@@ -935,6 +936,10 @@ export default {
   'projectionEditor.fieldSourcePath': '{field} source path',
   'projectionEditor.object': 'Object',
   'projectionEditor.outputKind': 'Output kind',
+  'projectionEditor.discardTitle': 'Discard response mapping details?',
+  'projectionEditor.discardConfirm': 'Discard details',
+  'projectionEditor.discardWarning':
+    'This change removes the existing mapping details. Cancel to keep them.',
   'projectionEditor.publicPropertyName': 'Public property name',
   'projectionEditor.removeMapping': 'Remove mapping',
   'projectionEditor.responseConversion': 'Response conversion',

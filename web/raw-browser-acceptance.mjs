@@ -37,7 +37,7 @@ try {
   await login(admin, settings.CONSOLE_ORIGIN, artifact.admin_email, artifact.admin_password)
   await admin.goto(settings.CONSOLE_ORIGIN + '/#apis')
   let row = admin.getByRole('row').filter({ hasText: 'Opaque inspect' })
-  await row.getByRole('button', { name: 'Edit', exact: true }).click()
+  await row.getByRole('button', { name: /^Edit / }).click()
   await admin
     .getByRole('navigation', { name: 'API editor sections' })
     .getByText('Request configuration', { exact: true })
@@ -85,7 +85,7 @@ try {
   assert.equal(edited.public_request.format, 'raw')
   assert.ok(edited.upstream_request.raw.media_types.includes('multipart/form-data'))
   row = admin.getByRole('row').filter({ hasText: 'Opaque inspect' })
-  await row.getByRole('button', { name: 'Test API', exact: true }).click()
+  await row.getByRole('button', { name: /^Test API / }).click()
   await admin
     .getByLabel('Choose body file', { exact: true })
     .setInputFiles({ name: 'report.pdf', mimeType: 'application/pdf', buffer: pdf })

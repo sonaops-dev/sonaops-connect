@@ -64,7 +64,7 @@ try {
   await page
     .getByRole('row')
     .filter({ hasText: 'Example upstream' })
-    .getByRole('button', { name: 'Manage', exact: true })
+    .getByRole('button', { name: /^Manage / })
     .click()
   await page.getByRole('button', { name: 'Inbound webhook profiles', exact: true }).click()
   const profiles = page.getByRole('dialog', { name: 'Inbound webhook profiles', exact: true })

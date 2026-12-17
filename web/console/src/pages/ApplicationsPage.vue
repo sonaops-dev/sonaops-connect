@@ -175,11 +175,19 @@ const { search, matches } = useSearch()
                 <Button
                   type="text"
                   :disabled="!ready"
+                  :aria-label="t('rowActions.editApplication', { name: r.name, id: r.id })"
                   @click="openApplication(r)"
                   >{{ t('apIs.edit') }}</Button
                 ><Button
                   type="text"
                   :disabled="!ready"
+                  :aria-label="
+                    t('rowActions.resource', {
+                      action: t(r.enabled ? 'enableDialog.disable' : 'enableDialog.enable'),
+                      name: r.name,
+                      id: r.id,
+                    })
+                  "
                   @click="requestStatus(r)"
                   >{{ r.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button
                 >

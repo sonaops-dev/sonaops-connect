@@ -55,7 +55,7 @@ export async function checkUpstreamReleaseRefresh(browser, origin) {
       return route.fulfill({ json: [] })
     })
     await page.goto(origin + '/#upstreams')
-    await page.getByRole('button', { name: 'Manage', exact: true }).click()
+    await page.getByRole('button', { name: /^Manage / }).click()
     await page.getByRole('button', { name: 'Roll back upstream', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Roll back upstream', exact: true })
     await dialog.getByText(/Data is updating or may be out of date/).waitFor()

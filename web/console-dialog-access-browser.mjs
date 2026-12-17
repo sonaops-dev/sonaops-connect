@@ -76,12 +76,14 @@ export async function checkConsoleDialogAccess(browser, origin) {
         await page.getByRole('button', { name: /Manage developer Protected developer/ }).click()
       const action =
         kind === 'schemas'
-          ? 'Inspect / edit'
+          ? `Inspect / edit ${schema.name} (${schema.key})`
           : kind === 'operators'
             ? `Edit operation scopes for ${operator.email}`
             : kind === 'developers'
               ? 'Edit developer'
-              : 'Edit'
+              : kind === 'groups'
+                ? `Edit ${group.name} (${group.id})`
+                : `Edit application ${app.name} (${app.id})`
       await page.getByRole('button', { name: action, exact: true }).first().click()
       const dialogName =
         kind === 'groups'

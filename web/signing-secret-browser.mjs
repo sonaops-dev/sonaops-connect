@@ -43,7 +43,10 @@ export async function checkSigningSecret(browser, origin) {
   })
   try {
     await page.goto(origin + '/#upstreams')
-    await page.getByRole('button', { name: 'Manage', exact: true }).first().click()
+    await page
+      .getByRole('button', { name: /^Manage / })
+      .first()
+      .click()
     await page.getByRole('button', { name: 'Signing credentials', exact: true }).click()
     await page.getByRole('button', { name: 'Generate signing key', exact: true }).click()
     await started

@@ -624,6 +624,13 @@ function releaseSaved() {
               v-if="column === 3"
               type="text"
               :disabled="blocked"
+              :aria-label="
+                t('rowActions.resource', {
+                  action: t('upstreams.manage'),
+                  name: row.name,
+                  id: row.identifier,
+                })
+              "
               @click="selectUpstream(row)"
               >{{ t('upstreams.manage') }}</Button
             >

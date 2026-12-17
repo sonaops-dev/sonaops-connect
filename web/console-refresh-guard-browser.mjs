@@ -59,8 +59,7 @@ export async function checkConsoleRefreshGuards(browser, origin) {
       await page.getByText(row.name, { exact: true }).waitFor()
       const edit = page
         .getByRole('button', {
-          name: kind === 'applications' ? 'Edit' : 'Inspect / edit',
-          exact: true,
+          name: kind === 'applications' ? /^Edit application / : /^Inspect \/ edit /,
         })
         .first()
       assert.equal(await edit.isDisabled(), true)
@@ -72,7 +71,7 @@ export async function checkConsoleRefreshGuards(browser, origin) {
       )
       assert.equal(await edit.isDisabled(), false)
       if (kind === 'applications') {
-        await page.getByRole('button', { name: 'Disable', exact: true }).click()
+        await page.getByRole('button', { name: /^Disable Example app / }).click()
         const confirmation = page.getByRole('dialog', { name: 'Disable Example app', exact: true })
         row = { ...row, enabled: false }
         await page

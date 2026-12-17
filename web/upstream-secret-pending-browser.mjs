@@ -42,7 +42,7 @@ export async function checkUpstreamPendingSecret(browser, origin) {
       return route.fulfill({ json: [] })
     })
     await page.goto(origin + '/#upstreams')
-    await page.getByRole('button', { name: 'Manage', exact: true }).click()
+    await page.getByRole('button', { name: /^Manage / }).click()
     await page.getByRole('button', { name: 'Signing credentials', exact: true }).click()
     const secret = page.getByRole('dialog', { name: 'Signing credentials', exact: true })
     await secret.getByRole('button', { name: 'Generate signing key', exact: true }).click()

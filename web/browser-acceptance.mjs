@@ -36,6 +36,10 @@ import { checkHiddenDrawerFocus, checkNestedSecretFocus } from './hidden-drawer-
 import { checkResponsiveHeader } from './header-responsive-browser.mjs'
 import { checkConsumerVersionGuard } from './consumer-version-guard-browser.mjs'
 import { checkContentContrast } from './content-contrast-browser.mjs'
+import { checkResourceRowActions } from './resource-row-actions-browser.mjs'
+import { checkSettingsResponsive } from './settings-responsive-browser.mjs'
+import { checkCollapsedNavigation } from './collapsed-navigation-browser.mjs'
+import { checkProjectionChange } from './projection-change-browser.mjs'
 import { checkGroupsRefresh } from './groups-refresh-browser.mjs'
 import { checkConsoleRefreshGuards } from './console-refresh-guard-browser.mjs'
 import { checkPortalReadonlyRefresh } from './portal-readonly-refresh-browser.mjs'
@@ -481,7 +485,7 @@ try {
   await response.getByLabel('Response mapping property', { exact: true }).blur()
   await response.getByLabel('value source path', { exact: true }).fill('result.value')
   const created = await (await submit(admin, '/manage/admin/apis', 'Save draft', 201)).json()
-  await admin.getByRole('button', { name: 'More actions for Browser Echo', exact: true }).click()
+  await admin.getByRole('button', { name: /^More actions for Browser Echo \(/ }).click()
   await admin.getByText('Copy API', { exact: true }).click()
   assert.equal(await admin.getByLabel('Stable API key', { exact: true }).inputValue(), '')
   await admin.getByLabel('API Name', { exact: true }).fill('Browser Copy')
@@ -495,9 +499,7 @@ try {
   await button(admin, 'Disable')
   await admin.getByText('Disable Browser Echo', { exact: true }).waitFor()
   await locator(admin.getByRole('dialog'), 'button', 'Cancel').click()
-  await (await row(admin, 'Browser Echo'))
-    .getByRole('button', { name: 'Test API', exact: true })
-    .click()
+  await (await row(admin, 'Browser Echo')).getByRole('button', { name: /^Test API / }).click()
   await admin.getByLabel('Public input (JSON)', { exact: true }).fill(
     JSON.stringify({
       path: { segment: 'browser' },
@@ -596,9 +598,7 @@ try {
   )
   await link(admin, 'API groups')
   await link(admin, 'APIs')
-  await (await row(admin, 'Browser Stream'))
-    .getByRole('button', { name: 'Test API', exact: true })
-    .click()
+  await (await row(admin, 'Browser Stream')).getByRole('button', { name: /^Test API / }).click()
   await admin.getByLabel('Test mode', { exact: true }).first().click()
   await admin
     .locator('.arco-select-option:visible')
@@ -952,13 +952,11 @@ try {
       (p) => p.resource_id === created.id && p.scope === 'apis:write',
     ),
   )
-  await (await row(operatorPage, 'Browser Echo'))
-    .getByRole('button', { name: 'Edit', exact: true })
-    .click()
+  await (await row(operatorPage, 'Browser Echo')).getByRole('button', { name: /^Edit / }).click()
   await operatorPage.getByLabel('API description', { exact: true }).fill('Scoped operator update')
   await submit(operatorPage, '/manage/admin/apis/' + created.id, 'Save draft')
   await (await row(operatorPage, 'Browser Echo'))
-    .getByRole('button', { name: 'Test API', exact: true })
+    .getByRole('button', { name: /^Test API / })
     .click()
   await operatorPage.getByLabel('Public input (JSON)', { exact: true }).fill(
     JSON.stringify({
@@ -1045,9 +1043,7 @@ try {
   assert.deepEqual(denied, [403, 403, 403, 403, 403])
   operatorPage.once('dialog', (dialog) => dialog.accept())
   await button(operatorPage, 'Back to APIs')
-  await (await row(operatorPage, 'Browser Echo'))
-    .getByRole('button', { name: 'Edit', exact: true })
-    .click()
+  await (await row(operatorPage, 'Browser Echo')).getByRole('button', { name: /^Edit / }).click()
   await operatorPage.getByLabel('API description', { exact: true }).fill(created.description ?? '')
   await submit(operatorPage, '/manage/admin/apis/' + created.id, 'Save draft')
   await operatorPage.close()
@@ -1060,7 +1056,11 @@ try {
   const management = await (
     await submit(admin, '/manage/admin/management-clients', 'Save application', 201)
   ).json()
-  await locator(await row(admin, management.name), 'button', 'Credentials').click()
+  await locator(
+    await row(admin, management.name),
+    'button',
+    `Credentials ${management.name} (${management.client_id})`,
+  ).click()
   const credentialPath = '/manage/admin/management-clients/' + management.id + '/credentials'
   const managementCredential = await (
     await submit(admin, credentialPath, 'Issue credential', 201)
@@ -1312,7 +1312,7 @@ try {
 
   await link(admin, 'Applications')
   await (await row(admin, 'Browser Application'))
-    .getByRole('button', { name: 'Edit', exact: true })
+    .getByRole('button', { name: `Edit application Browser Application (${app.id})`, exact: true })
     .click()
   const adminApplication = admin.getByRole('dialog', { name: 'Edit application', exact: true })
   await adminApplication.getByRole('textbox', { name: 'Name', exact: true }).fill('Unsaved change')
@@ -1705,9 +1705,7 @@ try {
   await admin.getByLabel('Allowed CIDRs').fill(settings.FIXTURE_SECONDARY_IP + '/32')
   await submit(admin, '/manage/admin/upstreams/' + upstream.id, 'Save draft')
   await link(admin, 'APIs')
-  await (await row(admin, 'Browser Echo'))
-    .getByRole('button', { name: 'Test API', exact: true })
-    .click()
+  await (await row(admin, 'Browser Echo')).getByRole('button', { name: /^Test API / }).click()
   await admin.getByLabel('Test mode', { exact: true }).first().click()
   await admin
     .locator('.arco-select-option:visible')
@@ -1741,18 +1739,14 @@ try {
   admin.once('dialog', (dialog) => dialog.accept())
   await button(admin, 'Back to APIs')
   await link(admin, 'Upstreams')
-  await (await row(admin, 'Browser Fixture'))
-    .getByRole('button', { name: 'Manage', exact: true })
-    .click()
+  await (await row(admin, 'Browser Fixture')).getByRole('button', { name: /^Manage / }).click()
 
   await submit(admin, '/manage/admin/upstreams/' + upstream.id + '/test', 'Test connection')
   await admin.getByText('Connection succeeded', { exact: true }).waitFor()
   await locator(admin.getByRole('dialog'), 'button', 'Close').click()
   await publishUpstream(upstream.id, 'Change browser upstream address')
   await link(admin, 'APIs')
-  await (await row(admin, 'Browser Echo'))
-    .getByRole('button', { name: 'Edit', exact: true })
-    .click()
+  await (await row(admin, 'Browser Echo')).getByRole('button', { name: /^Edit / }).click()
   await admin.getByLabel('Pinned upstream revision', { exact: true }).first().click()
   await admin
     .locator('.arco-select-option:visible')
@@ -1763,9 +1757,7 @@ try {
     await submit(admin, '/manage/admin/apis/' + created.id, 'Save draft')
   ).json()
   assert.notEqual(rebound.upstream_revision, created.upstream_revision)
-  await (await row(admin, 'Browser Echo'))
-    .getByRole('button', { name: 'Test API', exact: true })
-    .click()
+  await (await row(admin, 'Browser Echo')).getByRole('button', { name: /^Test API / }).click()
   await admin.getByLabel('Test mode', { exact: true }).first().click()
   await admin
     .locator('.arco-select-option:visible')
@@ -1788,9 +1780,7 @@ try {
   admin.once('dialog', (dialog) => dialog.accept())
   await button(admin, 'Back to APIs')
   await link(admin, 'Upstreams')
-  await (await row(admin, 'Browser Fixture'))
-    .getByRole('button', { name: 'Manage', exact: true })
-    .click()
+  await (await row(admin, 'Browser Fixture')).getByRole('button', { name: /^Manage / }).click()
 
   await activateSigningKey(upstream)
   await submit(portal, '/api/v1/browser/browser', 'Send request')
@@ -1943,6 +1933,10 @@ try {
   await checkResponsiveHeader(browser, consoleOrigin, portalOrigin)
   await checkConsumerVersionGuard(browser, consoleOrigin)
   await checkContentContrast(browser, consoleOrigin)
+  await checkResourceRowActions(browser, consoleOrigin)
+  await checkSettingsResponsive(browser, consoleOrigin)
+  await checkCollapsedNavigation(browser, consoleOrigin, portalOrigin)
+  await checkProjectionChange(browser, consoleOrigin)
   await checkGroupsRefresh(browser, consoleOrigin)
   await checkConsoleRefreshGuards(browser, consoleOrigin)
   await checkPortalReadonlyRefresh(browser, portalOrigin)

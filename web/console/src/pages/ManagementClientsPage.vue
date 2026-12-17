@@ -327,11 +327,25 @@ function revoke() {
               ><Button
                 type="text"
                 :disabled="status !== 'ready' || saving"
+                :aria-label="
+                  t('rowActions.resource', {
+                    action: t('apIs.edit'),
+                    name: client.name,
+                    id: client.client_id,
+                  })
+                "
                 @click="edit(client)"
                 >{{ t('apIs.edit') }}</Button
               ><Button
                 type="text"
                 :disabled="status !== 'ready' || saving"
+                :aria-label="
+                  t('rowActions.resource', {
+                    action: t('managementClients.credentials'),
+                    name: client.name,
+                    id: client.client_id,
+                  })
+                "
                 @click="openCredentials(client)"
                 >{{ t('managementClients.credentials') }}</Button
               ></template

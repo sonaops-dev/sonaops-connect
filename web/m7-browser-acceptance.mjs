@@ -82,7 +82,7 @@ export async function checkM7(page) {
       r.request().method() === 'POST' &&
       new URL(r.url()).pathname.endsWith('/schemas/' + entry.id + '/publish'),
   )
-  await click('Publish schema revision', row)
+  await click(`Publish schema revision ${name} (${key})`, row)
   assert.ok((await saved).ok())
   const revisions = await send('schemas/' + entry.id + '/versions')
   assert.equal(revisions.length, 1)
@@ -105,7 +105,7 @@ export async function checkM7(page) {
   const nested = (await send('schemas')).find((x) => x.key === secondKey)
   assert.deepEqual(nested.definition, { reference: { key, revision } })
   await click(
-    'Publish schema revision',
+    `Publish schema revision Nested ${suffix} (${secondKey})`,
     page.getByRole('row').filter({ hasText: 'Nested ' + suffix }),
   )
   await page
@@ -130,7 +130,10 @@ export async function checkM7(page) {
     caller_identity: { type: 'none' },
   })
   await page.getByRole('link', { name: 'Upstreams', exact: true }).click()
-  await click('Manage', page.getByRole('row').filter({ hasText: 'Auth UI ' + suffix }))
+  await click(
+    `Manage Auth UI ${suffix} (auth-ui-${suffix})`,
+    page.getByRole('row').filter({ hasText: 'Auth UI ' + suffix }),
+  )
   await click('Authentication credentials')
   const dialog = page.getByRole('dialog', { name: 'Authentication credentials', exact: true })
   await dialog.getByLabel('Name', { exact: true }).fill('Basic ' + suffix)

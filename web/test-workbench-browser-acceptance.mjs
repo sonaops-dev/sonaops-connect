@@ -94,7 +94,7 @@ try {
       await route.fulfill({ json: data })
     })
     await page.goto(settings.CONSOLE_ORIGIN + '/#apis')
-    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    await page.getByRole('button', { name: /^Edit / }).click()
     await page.getByText('Test and publish', { exact: true }).click()
     if (!allowed) {
       await page.getByText('You do not have permission to simulate or test this API.').waitFor()
@@ -138,7 +138,7 @@ try {
       assert.equal(await input.inputValue(), sample)
       page.once('dialog', (prompt) => prompt.accept())
       await page.getByRole('button', { name: 'Back to APIs', exact: true }).click()
-      await page.getByRole('button', { name: 'Test API', exact: true }).click()
+      await page.getByRole('button', { name: /^Test API / }).click()
       const standalone = page.getByLabel('Public input (JSON)')
       await standalone.fill(sample)
       await page.getByRole('button', { name: 'Run simulation', exact: true }).click()

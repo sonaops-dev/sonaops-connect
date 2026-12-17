@@ -82,7 +82,7 @@ try {
   await page
     .getByRole('row')
     .filter({ hasText: upstream.name })
-    .getByRole('button', { name: 'Manage', exact: true })
+    .getByRole('button', { name: /^Manage / })
     .click()
   await page.getByRole('button', { name: 'Authentication credentials', exact: true }).click()
   let modal = page.getByRole('dialog', { name: 'Authentication credentials', exact: true })

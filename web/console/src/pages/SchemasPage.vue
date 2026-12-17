@@ -129,11 +129,25 @@ function publish(row: SharedSchema) {
           >
             <Button
               :disabled="!ready"
+              :aria-label="
+                t('rowActions.resource', {
+                  action: t('schemas.inspect'),
+                  name: row.name,
+                  id: row.key,
+                })
+              "
               @click="edit(row)"
               >{{ t('schemas.inspect') }}</Button
             ><Button
               :disabled="saving || !ready"
               v-if="access.can('schemas:publish', 'schema', row.id)"
+              :aria-label="
+                t('rowActions.resource', {
+                  action: t('schemas.publish'),
+                  name: row.name,
+                  id: row.key,
+                })
+              "
               @click="publish(row)"
               >{{ t('schemas.publish') }}</Button
             >

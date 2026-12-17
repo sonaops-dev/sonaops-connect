@@ -44,7 +44,7 @@ try {
   await consolePage
     .getByRole('row')
     .filter({ hasText: 'NDJSON complete' })
-    .getByRole('button', { name: 'Test API', exact: true })
+    .getByRole('button', { name: /^Test API / })
     .click()
   await consolePage.getByLabel('Upstream NDJSON records (JSON array)', { exact: true }).fill(
     JSON.stringify([

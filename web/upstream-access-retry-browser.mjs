@@ -61,7 +61,7 @@ export async function checkUpstreamAccessRetry(browser, origin) {
         return route.fulfill({ json: [] })
       })
       await page.goto(origin + '/#upstreams')
-      await page.getByRole('button', { name: 'Manage', exact: true }).click()
+      await page.getByRole('button', { name: /^Manage / }).click()
       if (flow === 'drawer') {
         await page.getByRole('button', { name: 'Edit draft', exact: true }).click()
         const name = page.getByLabel('Upstream name')

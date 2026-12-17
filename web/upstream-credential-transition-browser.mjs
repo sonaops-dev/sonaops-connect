@@ -52,7 +52,7 @@ export async function checkUpstreamCredentialTransitions(browser, origin) {
         return route.fulfill({ json: [] })
       })
       await page.goto(origin + '/#upstreams')
-      await page.getByRole('button', { name: 'Manage', exact: true }).click()
+      await page.getByRole('button', { name: /^Manage / }).click()
       await page.getByRole('button', { name: 'Signing credentials', exact: true }).click()
       const modal = page.getByRole('dialog', { name: 'Signing credentials', exact: true })
       const discard = scenario === 'discard'

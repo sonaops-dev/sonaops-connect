@@ -57,7 +57,7 @@ export async function checkProfileRefresh(browser, origin) {
         return route.fulfill({ json: [] })
       })
       await page.goto(origin + '/#upstreams')
-      await page.getByRole('button', { name: 'Manage', exact: true }).click()
+      await page.getByRole('button', { name: /^Manage / }).click()
       const label = kind === 'auth' ? 'Authentication credentials' : 'Inbound webhook profiles'
       await page.getByRole('button', { name: label, exact: true }).click()
       const dialog = page.getByRole('dialog', { name: label, exact: true })

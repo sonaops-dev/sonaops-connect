@@ -38,7 +38,9 @@ export async function checkGroupsRefresh(browser, origin) {
     })
     await page.goto(origin + '/#groups')
     await page.getByText('Orders', { exact: true }).waitFor()
-    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    await page
+      .getByRole('button', { name: `Edit ${group.name} (${group.id})`, exact: true })
+      .click()
     const dialog = page.getByRole('dialog', { name: 'Edit API group', exact: true })
     await dialog.getByLabel('Name', { exact: true }).fill('Edited')
     mode = 'pending'
@@ -90,7 +92,9 @@ export async function checkGroupsRefresh(browser, origin) {
     assert.equal(await page.getByText('Orders', { exact: true }).isVisible(), false)
     mode = 'ok'
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
-    await page.getByRole('button', { name: 'Edit', exact: true }).click()
+    await page
+      .getByRole('button', { name: `Edit ${group.name} (${group.id})`, exact: true })
+      .click()
     await dialog.getByLabel('Name', { exact: true }).fill('Keep this draft')
     mode = '403'
     await page.locator('button[aria-label="Refresh"]').evaluate((button) => button.click())

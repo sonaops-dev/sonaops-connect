@@ -95,7 +95,7 @@ export async function checkConsoleAccessRefresh(browser, origin) {
           true,
         )
       } else {
-        await page.getByRole('button', { name: 'Credentials', exact: true }).click()
+        await page.getByRole('button', { name: /^Credentials Example / }).click()
         const dialog = page.getByRole('dialog', { name: 'Credentials for Example', exact: true })
         await dialog.getByRole('button', { name: 'Issue credential', exact: true }).click()
         await dialog.getByLabel('Client secret', { exact: true }).waitFor()

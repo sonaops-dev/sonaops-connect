@@ -79,6 +79,16 @@ function closeNavigation() {
   open.value = false
   nextTick(() => openButton.value?.$el?.focus())
 }
+function revealKeyboardNavigation(event: FocusEvent) {
+  const target = event.target
+  if (
+    collapsed.value &&
+    !open.value &&
+    target instanceof HTMLElement &&
+    target.matches('a:focus-visible')
+  )
+    collapsed.value = false
+}
 function onKeydown(event: KeyboardEvent) {
   if (accountOpen.value && event.key === 'Escape') {
     event.preventDefault()
@@ -168,6 +178,7 @@ function navigate(name: string | number | Record<string, any> | undefined) {
       class="sidebar"
       :class="{ 'sidebar-open': open }"
       :aria-label="t('appFrame.mainNavigation')"
+      @focusin="revealKeyboardNavigation"
     >
       <div class="side-brand">
         <span class="logomark"><IconApps /></span>

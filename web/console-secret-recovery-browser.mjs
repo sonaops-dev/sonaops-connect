@@ -92,7 +92,7 @@ export async function checkConsoleSecretRecovery(browser, origin) {
   })
   try {
     await page.goto(origin + '/#management-clients')
-    await page.getByRole('button', { name: 'Credentials', exact: true }).click()
+    await page.getByRole('button', { name: /^Credentials / }).click()
     let dialog = page.getByRole('dialog', { name: 'Credentials for Example' })
     const issue = dialog.getByRole('button', { name: 'Issue credential', exact: true })
     await issue.click()
@@ -110,7 +110,10 @@ export async function checkConsoleSecretRecovery(browser, origin) {
     assert.equal(await issue.isDisabled(), false)
     await dialog.getByRole('button', { name: 'Close', exact: true }).click()
     await page.goto(origin + '/#upstreams')
-    await page.getByRole('button', { name: 'Manage', exact: true }).first().click()
+    await page
+      .getByRole('button', { name: /^Manage / })
+      .first()
+      .click()
     await page.getByRole('button', { name: 'Signing credentials', exact: true }).click()
     dialog = page.getByRole('dialog', { name: 'Signing credentials', exact: true })
     await dialog.getByRole('button', { name: 'Generate signing key' }).click()

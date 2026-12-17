@@ -26,7 +26,9 @@ export async function checkHiddenDrawerFocus(browser, origin) {
       return route.fulfill({ json: [] })
     })
     await page.goto(origin + '/#applications')
-    await page.getByRole('button', { name: 'Edit', exact: true }).first().click()
+    await page
+      .getByRole('button', { name: 'Edit application Application (app-1)', exact: true })
+      .click()
     const dialog = page.getByRole('dialog', { name: 'Edit application', exact: true })
     await dialog.getByLabel('Name', { exact: true }).fill('Preserved draft')
     denied = true
@@ -174,7 +176,22 @@ export async function checkNestedSecretFocus(browser, origin) {
     await page.waitForFunction(
       () => document.activeElement?.textContent?.trim() === 'Application credentials',
     )
+    // The nested confirmation can finish its enter transition after it closes.
+    await page.waitForTimeout(500)
     assert.equal(await credentialButton.evaluate((el) => el === document.activeElement), true)
+    const saveButton = editor.getByRole('button', { name: 'Save application', exact: true })
+    await saveButton.focus()
+    await page.waitForTimeout(100)
+    assert.equal(await saveButton.evaluate((el) => el === document.activeElement), true)
+    // Headless Chromium keeps the page focused across tabs; simulate window focus loss.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false })
+    })
+    await saveButton.evaluate((button) => button.blur())
+    await page.waitForTimeout(100)
+    assert.equal(await page.evaluate(() => document.activeElement === document.body), true)
+    await page.evaluate(() => delete document.hasFocus)
+    await saveButton.focus()
     page.once('dialog', (dialog) => dialog.accept())
     await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
     await editor.waitFor({ state: 'hidden' })

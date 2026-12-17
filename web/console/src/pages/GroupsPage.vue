@@ -123,6 +123,9 @@ const { search, matches } = useSearch()
                 v-if="access.can('groups:write', 'api_group', r.id)"
                 type="text"
                 :disabled="status !== 'ready' || saving"
+                :aria-label="
+                  t('rowActions.resource', { action: t('apIs.edit'), name: r.name, id: r.id })
+                "
                 @click="openGroup(r)"
                 >{{ t('apIs.edit') }}</Button
               ></template
