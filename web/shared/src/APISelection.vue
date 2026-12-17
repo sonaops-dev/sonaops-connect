@@ -40,13 +40,13 @@ const options = computed(() => {
     api.id &&
     (!group.value || api.group_id === group.value) &&
     (!upstream.value || api.upstream_id === upstream.value)
-      ? [{ id: api.id, name: api.name, path: api.method + ' ' + api.path }]
+      ? [{ id: api.id, name: api.name, path: api.method + ' ' + api.path, unavailable: false }]
       : [],
   )
   const listed = new Set(props.apis.map((api) => api.id))
   const retained = selection.value
     .filter((id) => !listed.has(id))
-    .map((id) => ({ id, name: t('apiSelection.unavailableApi'), path: id }))
+    .map((id) => ({ id, name: t('apiSelection.unavailableApi'), path: id, unavailable: true }))
   return [...available, ...retained].filter((api) =>
     (api.name + ' ' + api.path).toLowerCase().includes(search),
   )
@@ -109,7 +109,9 @@ const options = computed(() => {
         v-for="api in options"
         :key="api.id"
         :value="api.id"
-        :aria-label="`${api.name} ${api.path}`"
+        :aria-label="
+          api.unavailable ? `${api.name} ${api.path}` : `${api.name} ${api.path} (${api.id})`
+        "
         class="api-option"
       >
         <span
@@ -141,6 +143,14 @@ const options = computed(() => {
 .api-option input {
   width: auto;
   flex-shrink: 0;
+}
+.api-option:has(:deep(input:focus-visible)) {
+  outline: 2px solid var(--api-selection-focus, #006a70);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+:global(body[arco-theme='dark']) {
+  --api-selection-focus: #9de0d8;
 }
 .api-option small {
   margin-inline-start: 4px;

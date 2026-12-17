@@ -44,6 +44,11 @@ import { checkAPISelection } from './api-selection-browser.mjs'
 import { checkCatalogLongContent } from './catalog-long-content-browser.mjs'
 import { checkLogRowAccess } from './log-row-access-browser.mjs'
 import { checkRequestParameterGuard } from './request-parameter-guard-browser.mjs'
+import { checkAPITableScroll } from './api-table-scroll-browser.mjs'
+import { checkAPISelectionIdentities } from './api-selection-identities-browser.mjs'
+import { checkExpressionInputGuard } from './expression-input-guard-browser.mjs'
+import { checkPortalCreatedOverflow } from './portal-created-overflow-browser.mjs'
+import { checkNestedTableScroll } from './nested-table-scroll-browser.mjs'
 import { checkGroupsRefresh } from './groups-refresh-browser.mjs'
 import { checkConsoleRefreshGuards } from './console-refresh-guard-browser.mjs'
 import { checkPortalReadonlyRefresh } from './portal-readonly-refresh-browser.mjs'
@@ -1945,6 +1950,11 @@ try {
   await checkCatalogLongContent(browser, portalOrigin)
   await checkLogRowAccess(browser, consoleOrigin, portalOrigin)
   await checkRequestParameterGuard(browser, consoleOrigin)
+  await checkAPITableScroll(browser, consoleOrigin)
+  await checkAPISelectionIdentities(browser, portalOrigin)
+  await checkExpressionInputGuard(browser, consoleOrigin)
+  await checkPortalCreatedOverflow(browser, portalOrigin)
+  await checkNestedTableScroll(browser, consoleOrigin, portalOrigin)
   await checkGroupsRefresh(browser, consoleOrigin)
   await checkConsoleRefreshGuards(browser, consoleOrigin)
   await checkPortalReadonlyRefresh(browser, portalOrigin)

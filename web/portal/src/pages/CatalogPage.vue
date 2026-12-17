@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TableScrollRegion from '../../../shared/src/TableScrollRegion.vue'
 import { t } from '../../../shared/src/locale'
 import { computed, ref, watch } from 'vue'
 import {
@@ -416,22 +417,26 @@ const errorColumns = computed(() => [
             <pre class="code-block">{{ requestExample }}</pre>
           </details>
           <h3>{{ t('catalog.requestParameters') }}</h3>
-          <Table
+          <TableScrollRegion
             v-if="parameters.length"
-            :columns="parameterColumns"
-            :data="parameters"
-            row-key="key"
-            :scroll="{ x: 640 }"
-            :bordered="false"
-            :pagination="false"
-            size="small"
+            :name="t('catalog.requestParameters')"
           >
-            <template #required="{ record }"
-              ><Tag :color="record.required ? 'orangered' : 'gray'">{{
-                record.required ? t('common.required') : t('catalog.optional')
-              }}</Tag></template
+            <Table
+              :columns="parameterColumns"
+              :data="parameters"
+              row-key="key"
+              :scroll="{ x: 640 }"
+              :bordered="false"
+              :pagination="false"
+              size="small"
             >
-          </Table>
+              <template #required="{ record }"
+                ><Tag :color="record.required ? 'orangered' : 'gray'">{{
+                  record.required ? t('common.required') : t('catalog.optional')
+                }}</Tag></template
+              >
+            </Table>
+          </TableScrollRegion>
           <Empty
             v-else
             :description="t('catalog.noRequestParameters')"
@@ -590,14 +595,15 @@ const errorColumns = computed(() => [
           <p v-else>{{ t('catalog.theSuccessEnvelopeHasANullDataValue') }}</p>
           <template v-if="selectedApi.error_responses?.length"
             ><h3>{{ t('catalog.errorCodes') }}</h3>
-            <Table
-              :columns="errorColumns"
-              :data="selectedApi.error_responses"
-              :scroll="{ x: 480 }"
-              :bordered="false"
-              :pagination="false"
-              size="small"
-          /></template>
+            <TableScrollRegion :name="t('catalog.errorCodes')"
+              ><Table
+                :columns="errorColumns"
+                :data="selectedApi.error_responses"
+                :scroll="{ x: 480 }"
+                :bordered="false"
+                :pagination="false"
+                size="small" /></TableScrollRegion
+          ></template>
         </article>
         <div
           v-else

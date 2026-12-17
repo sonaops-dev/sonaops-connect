@@ -8,6 +8,7 @@ import JSONValue from './JSONValue.vue'
 import SchemaEditor from './SchemaEditor.vue'
 import RawBodyEditor from './RawBodyEditor.vue'
 import Modal from '../../../shared/src/Modal.vue'
+import TableScrollRegion from '../../../shared/src/TableScrollRegion.vue'
 
 const props = defineProps<{
   spec: RequestSpec
@@ -207,62 +208,66 @@ function toggleBody(checked: boolean) {
       >
         {{ t('requestEditor.declareEachPlaceholderInTheUrlTemplate') }}
       </p>
-      <Table
+      <TableScrollRegion
         v-if="parameterRows(key).length"
-        class="parameter-table"
-        :data="parameterRows(key)"
-        :columns="parameterColumns"
-        row-key="id"
-        :pagination="false"
-        :bordered="false"
-        :scroll="{ x: 830 }"
+        :name="`${title} · ${t(legend)}`"
       >
-        <template #name="{ record }"
-          ><input
-            :value="draftNames[record.id] ?? record.name"
-            :placeholder="t('requestEditor.parameterNameExample')"
-            :aria-label="t(name, { title })"
-            required
-            @input="change(key, record.name, record.id, $event)"
-            @change="change(key, record.name, record.id, $event, true)"
-        /></template>
-        <template #required="{ record }"
-          ><Checkbox
-            :model-value="record.parameter.required"
-            :disabled="key === 'path'"
-            @change="
-              (value) => requireParameter(key, record.name, record.parameter, record.id, !!value)
-            "
-            >{{ t('common.required') }}</Checkbox
-          ></template
+        <Table
+          class="parameter-table"
+          :data="parameterRows(key)"
+          :columns="parameterColumns"
+          row-key="id"
+          :pagination="false"
+          :bordered="false"
+          :scroll="{ x: 830 }"
         >
-        <template #schema="{ record }">
-          <div
-            class="parameter-schema"
-            :data-parameter-key="record.id"
+          <template #name="{ record }"
+            ><input
+              :value="draftNames[record.id] ?? record.name"
+              :placeholder="t('requestEditor.parameterNameExample')"
+              :aria-label="t(name, { title })"
+              required
+              @input="change(key, record.name, record.id, $event)"
+              @change="change(key, record.name, record.id, $event, true)"
+          /></template>
+          <template #required="{ record }"
+            ><Checkbox
+              :model-value="record.parameter.required"
+              :disabled="key === 'path'"
+              @change="
+                (value) => requireParameter(key, record.name, record.parameter, record.id, !!value)
+              "
+              >{{ t('common.required') }}</Checkbox
+            ></template
           >
-            <JSONValue
-              v-if="publicInput && !record.parameter.required"
-              v-model="record.parameter.default"
-              :label="t('requestEditor.defaultValueJson')"
-            />
-            <SchemaEditor
-              :schema="record.parameter.schema"
-              :label="t(schema)"
-              :types="key === 'query' ? queryTypes : scalars"
-              :can-be-null="false"
-            />
-          </div>
-        </template>
-        <template #actions="{ record }"
-          ><Button
-            type="text"
-            status="danger"
-            @click="removeParameter(key, record.name, record.parameter, record.id, $event)"
-            >{{ t('requestEditor.removeParameter') }}</Button
-          ></template
-        >
-      </Table>
+          <template #schema="{ record }">
+            <div
+              class="parameter-schema"
+              :data-parameter-key="record.id"
+            >
+              <JSONValue
+                v-if="publicInput && !record.parameter.required"
+                v-model="record.parameter.default"
+                :label="t('requestEditor.defaultValueJson')"
+              />
+              <SchemaEditor
+                :schema="record.parameter.schema"
+                :label="t(schema)"
+                :types="key === 'query' ? queryTypes : scalars"
+                :can-be-null="false"
+              />
+            </div>
+          </template>
+          <template #actions="{ record }"
+            ><Button
+              type="text"
+              status="danger"
+              @click="removeParameter(key, record.name, record.parameter, record.id, $event)"
+              >{{ t('requestEditor.removeParameter') }}</Button
+            ></template
+          >
+        </Table>
+      </TableScrollRegion>
       <Button
         size="small"
         @click="add(key)"

@@ -297,6 +297,9 @@ export default {
   'draftGuard.upstream': 'Discard unsaved upstream changes?',
   'draftGuard.schema': 'Discard unsaved schema changes?',
   'dataTable.scrollRegion': 'Scrollable table',
+  'dataTable.scrollRegionFor': 'Scrollable table: {name}',
+  'dataTable.scrollBackFor': 'Scroll left: {name}',
+  'dataTable.scrollForwardFor': 'Scroll right: {name}',
   'dataTable.moreColumns': 'More columns are available horizontally.',
   'dataTable.scrollBack': 'Scroll left',
   'dataTable.scrollForward': 'Scroll right',
@@ -1369,6 +1372,13 @@ export default {
   'expression.field': 'Source field',
   'expression.type': 'Input type',
   'expression.add': 'Add input',
+  'expression.removeInput': 'Remove input {alias}',
+  'expression.discardTitle': 'Remove expression input?',
+  'expression.discardWarning':
+    'Removing {alias} discards its source field and type settings. The expression may need to be updated.',
+  'expression.discardConfirm': 'Remove input',
+  'expression.invalidAlias':
+    'Use a unique variable name beginning with a letter or underscore, followed by letters, numbers or underscores.',
   'selection.group': 'Business module',
   'selection.upstream': 'Upstream service',
   'selection.addVisible': 'Select visible APIs',

@@ -224,7 +224,7 @@ async function checkDeferredCreation(browser, origin) {
     await dialog.waitFor()
     await dialog.getByText('API scope', { exact: true }).click()
     const availableApi = dialog.getByRole('checkbox', {
-      name: 'Example API GET /api/example',
+      name: 'Example API GET /api/example (api1)',
       exact: true,
     })
     await availableApi.locator('..').click()

@@ -520,8 +520,18 @@ function save() {
 .created-application {
   margin-bottom: 20px;
 }
+.created-application :deep(.arco-alert-body) {
+  min-width: 0;
+}
 .created-application p {
   margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.created-application .action-row :deep(.arco-btn) {
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
 }
 .application-help {
   margin: 0 0 16px;

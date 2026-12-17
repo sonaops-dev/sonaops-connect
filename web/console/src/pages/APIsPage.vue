@@ -18,6 +18,7 @@ import Modal from '../../../shared/src/Modal.vue'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import PageView from '../../../shared/src/PageView.vue'
+import TableScrollRegion from '../../../shared/src/TableScrollRegion.vue'
 import type {
   APIRoute,
   EffectiveGovernance,
@@ -794,143 +795,144 @@ function save(stay = false) {
         >
       </div>
       <div class="table-wrap">
-        <Table
-          v-if="entries.length"
-          :data="pageEntries"
-          :columns="columns"
-          row-key="id"
-          :bordered="false"
-          column-resizable
-          :scroll="{ x: 1070 }"
-          :pagination="false"
-        >
-          <template #selectionHeader>
-            <label class="api-selection-control">
-              <input
-                type="checkbox"
-                :aria-label="t('apIs.selectAllPage')"
-                :checked="allOnPageSelected"
-                :indeterminate.prop="selectedOnPage > 0 && !allOnPageSelected"
-                @change="selectPage(($event.target as HTMLInputElement).checked)"
-              />
-            </label>
-          </template>
-          <template #selection="{ record: row }">
-            <label class="api-selection-control">
-              <input
-                type="checkbox"
-                :aria-label="
-                  t('apIs.selectApi', {
-                    name: row.name,
-                    method: row.method,
-                    path: row.path,
-                    id: row.id,
-                  })
-                "
-                :checked="selected.includes(row.id)"
-                @change="selectRow(row.id, ($event.target as HTMLInputElement).checked)"
-              />
-            </label>
-          </template>
-          <template #route="{ record: row }">
-            <strong>{{ row.name }}</strong>
-            <small class="path"
-              ><Tag
-                :color="
-                  row.method === 'GET' ? 'green' : row.method === 'POST' ? 'arcoblue' : 'orange'
-                "
-                size="small"
-                >{{ row.method }}</Tag
-              ><code>{{ row.path }}</code></small
-            >
-          </template>
-          <template #group="{ record: row }">{{ row.group || '—' }}</template>
-          <template #release="{ record: row }"
-            ><Tag :color="row.published ? 'arcoblue' : 'orange'">{{
-              row.publication_status === 'unpublished_changes'
-                ? t('workspace.unpublished')
-                : row.published
-                  ? t('upstreamChanges.published')
-                  : t('upstreamRelease.draft')
-            }}</Tag></template
+        <TableScrollRegion v-if="entries.length">
+          <Table
+            :data="pageEntries"
+            :columns="columns"
+            row-key="id"
+            :bordered="false"
+            column-resizable
+            :scroll="{ x: 1070 }"
+            :pagination="false"
           >
-          <template #availability="{ record: row }"
-            ><Badge
-              :status="row.enabled ? 'success' : 'normal'"
-              :text="row.enabled ? t('common.enabled') : t('common.disabled')"
-          /></template>
-          <template #rate="{ record: row }">{{
-            row.rate_per_minute
-              ? row.rate_per_minute + ' / min'
-              : t('upstreamChanges.platformDefault')
-          }}</template>
-          <template #actions="{ record: row }"
-            ><div class="table-actions">
-              <Button
-                v-if="access.can('apis:write', 'api', row.id)"
-                type="text"
-                :disabled="status !== 'ready'"
-                :aria-label="
-                  t('rowActions.resource', {
-                    action: t('apIs.edit'),
-                    name: row.name,
-                    id: `${row.method} ${row.path} · ${row.id}`,
-                  })
-                "
-                @click="open(row)"
-                >{{ t('apIs.edit') }}</Button
+            <template #selectionHeader>
+              <label class="api-selection-control">
+                <input
+                  type="checkbox"
+                  :aria-label="t('apIs.selectAllPage')"
+                  :checked="allOnPageSelected"
+                  :indeterminate.prop="selectedOnPage > 0 && !allOnPageSelected"
+                  @change="selectPage(($event.target as HTMLInputElement).checked)"
+                />
+              </label>
+            </template>
+            <template #selection="{ record: row }">
+              <label class="api-selection-control">
+                <input
+                  type="checkbox"
+                  :aria-label="
+                    t('apIs.selectApi', {
+                      name: row.name,
+                      method: row.method,
+                      path: row.path,
+                      id: row.id,
+                    })
+                  "
+                  :checked="selected.includes(row.id)"
+                  @change="selectRow(row.id, ($event.target as HTMLInputElement).checked)"
+                />
+              </label>
+            </template>
+            <template #route="{ record: row }">
+              <strong>{{ row.name }}</strong>
+              <small class="path"
+                ><Tag
+                  :color="
+                    row.method === 'GET' ? 'green' : row.method === 'POST' ? 'arcoblue' : 'orange'
+                  "
+                  size="small"
+                  >{{ row.method }}</Tag
+                ><code>{{ row.path }}</code></small
               >
-              <Button
-                v-if="
-                  access.can('apis:simulate', 'api', row.id) ||
-                  access.can('apis:test', 'api', row.id)
-                "
-                type="text"
-                :disabled="status !== 'ready'"
-                :aria-label="
-                  t('rowActions.resource', {
-                    action: t('apIs.testApi'),
-                    name: row.name,
-                    id: `${row.method} ${row.path} · ${row.id}`,
-                  })
-                "
-                @click="startWorkspace() && (testing = row)"
-                >{{ t('apIs.testApi') }}</Button
-              >
-              <Dropdown
-                v-if="access.isAdmin()"
-                trigger="click"
-                position="br"
-              >
+            </template>
+            <template #group="{ record: row }">{{ row.group || '—' }}</template>
+            <template #release="{ record: row }"
+              ><Tag :color="row.published ? 'arcoblue' : 'orange'">{{
+                row.publication_status === 'unpublished_changes'
+                  ? t('workspace.unpublished')
+                  : row.published
+                    ? t('upstreamChanges.published')
+                    : t('upstreamRelease.draft')
+              }}</Tag></template
+            >
+            <template #availability="{ record: row }"
+              ><Badge
+                :status="row.enabled ? 'success' : 'normal'"
+                :text="row.enabled ? t('common.enabled') : t('common.disabled')"
+            /></template>
+            <template #rate="{ record: row }">{{
+              row.rate_per_minute
+                ? row.rate_per_minute + ' / min'
+                : t('upstreamChanges.platformDefault')
+            }}</template>
+            <template #actions="{ record: row }"
+              ><div class="table-actions">
                 <Button
+                  v-if="access.can('apis:write', 'api', row.id)"
                   type="text"
                   :disabled="status !== 'ready'"
                   :aria-label="
-                    t('apIs.moreActionsFor', {
+                    t('rowActions.resource', {
+                      action: t('apIs.edit'),
                       name: row.name,
                       id: `${row.method} ${row.path} · ${row.id}`,
                     })
                   "
-                  >{{ t('apIs.more') }}</Button
+                  @click="open(row)"
+                  >{{ t('apIs.edit') }}</Button
                 >
-                <template #content
-                  ><Doption @click="copy(row)">{{ t('workspace.copy') }}</Doption
-                  ><Doption @click="preview([row.id])">{{ t('workspace.publish') }}</Doption
-                  ><Doption
-                    ><Button
-                      type="text"
-                      :disabled="status !== 'ready'"
-                      @click="startWorkspace() && toggle(row.id, row.name, !!row.enabled)"
-                      >{{
-                        row.enabled ? t('enableDialog.disable') : t('enableDialog.enable')
-                      }}</Button
-                    ></Doption
-                  ></template
+                <Button
+                  v-if="
+                    access.can('apis:simulate', 'api', row.id) ||
+                    access.can('apis:test', 'api', row.id)
+                  "
+                  type="text"
+                  :disabled="status !== 'ready'"
+                  :aria-label="
+                    t('rowActions.resource', {
+                      action: t('apIs.testApi'),
+                      name: row.name,
+                      id: `${row.method} ${row.path} · ${row.id}`,
+                    })
+                  "
+                  @click="startWorkspace() && (testing = row)"
+                  >{{ t('apIs.testApi') }}</Button
                 >
-              </Dropdown>
-            </div></template
-          >
-        </Table>
+                <Dropdown
+                  v-if="access.isAdmin()"
+                  trigger="click"
+                  position="br"
+                >
+                  <Button
+                    type="text"
+                    :disabled="status !== 'ready'"
+                    :aria-label="
+                      t('apIs.moreActionsFor', {
+                        name: row.name,
+                        id: `${row.method} ${row.path} · ${row.id}`,
+                      })
+                    "
+                    >{{ t('apIs.more') }}</Button
+                  >
+                  <template #content
+                    ><Doption @click="copy(row)">{{ t('workspace.copy') }}</Doption
+                    ><Doption @click="preview([row.id])">{{ t('workspace.publish') }}</Doption
+                    ><Doption
+                      ><Button
+                        type="text"
+                        :disabled="status !== 'ready'"
+                        @click="startWorkspace() && toggle(row.id, row.name, !!row.enabled)"
+                        >{{
+                          row.enabled ? t('enableDialog.disable') : t('enableDialog.enable')
+                        }}</Button
+                      ></Doption
+                    ></template
+                  >
+                </Dropdown>
+              </div></template
+            >
+          </Table>
+        </TableScrollRegion>
         <EmptyState
           v-else-if="!busy && !error"
           :title="
