@@ -69,7 +69,9 @@ export async function checkCallLogsAccess(browser, consoleOrigin, portalOrigin) 
       await page.getByRole('button', { name: 'Search', exact: true }).click()
       await started
       assert.equal(await row.isVisible(), true)
-      await row.getByRole('button', { name: 'View details', exact: true }).click()
+      await row
+        .getByRole('button', { name: 'View details: request example-request', exact: true })
+        .click()
       const details = page.getByRole('dialog', { name: 'Request details', exact: true })
       await details.waitFor()
       release()
@@ -80,7 +82,9 @@ export async function checkCallLogsAccess(browser, consoleOrigin, portalOrigin) 
       reset('401')
       await page.getByRole('button', { name: 'Search', exact: true }).click()
       await started
-      await row.getByRole('button', { name: 'View details', exact: true }).click()
+      await row
+        .getByRole('button', { name: 'View details: request example-request', exact: true })
+        .click()
       await details.waitFor()
       release()
       await details.waitFor({ state: 'hidden' })

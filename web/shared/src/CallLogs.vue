@@ -234,6 +234,7 @@ onMounted(reload)
             <Button
               v-if="column === 6"
               type="text"
+              :aria-label="t('audit.viewRequestDetails', { id: row.request_id })"
               @click="selected = row"
               >{{ t('audit.viewDetails') }}</Button
             >

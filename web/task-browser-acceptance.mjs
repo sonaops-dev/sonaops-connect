@@ -265,7 +265,12 @@ try {
   await admin.getByRole('button', { name: 'Search', exact: true }).click()
   const unknown = admin.getByRole('row').filter({ hasText: artifact.unknown_request_id })
   await unknown.getByText('Write outcome unknown', { exact: true }).waitFor()
-  await unknown.getByRole('button', { name: 'View details', exact: true }).click()
+  await unknown
+    .getByRole('button', {
+      name: `View details: request ${artifact.unknown_request_id}`,
+      exact: true,
+    })
+    .click()
   await admin.getByText('Termination reason', { exact: true }).waitFor()
   await admin.getByText('OUTCOME_UNKNOWN', { exact: true }).last().waitFor()
   assert.deepEqual(errors, [])

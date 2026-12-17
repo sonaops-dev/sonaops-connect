@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
 import { Button, Checkbox, Table } from '@arco-design/web-vue'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, toRaw } from 'vue'
 import type { Parameter, RequestSpec, SchemaType } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
 import JSONValue from './JSONValue.vue'
 import SchemaEditor from './SchemaEditor.vue'
 import RawBodyEditor from './RawBodyEditor.vue'
+import Modal from '../../../shared/src/Modal.vue'
 
 const props = defineProps<{
   spec: RequestSpec
@@ -48,6 +49,13 @@ const parameterColumns = computed(() => [
   { title: t('common.actions'), slotName: 'actions', width: 120 },
 ])
 const parameterKeys = new WeakMap<Parameter, number>()
+const newParameters = new WeakMap<Parameter, { name: string; initial: string }>()
+const root = ref<HTMLElement>()
+const pending = ref<
+  { kind: 'remove' | 'require'; location: Location; name: string } | { kind: 'requireBody' }
+>()
+const bodyContainer = ref<HTMLElement>()
+let addAfterRemoval: HTMLElement | null = null
 let nextParameterKey = 0
 const draftNames = ref<Record<number, string>>({})
 const bodyToggleKey = ref(0)
@@ -71,10 +79,91 @@ function parameterRows(location: Location) {
 function add(location: Location) {
   const values = params(location)
   const name = newKey(values, location === 'headers' ? 'X-Api-Param-Name-' : 'parameter')
+  const parameter: Parameter = { schema: { type: 'string' }, required: location === 'path' }
+  newParameters.set(parameter, { name, initial: JSON.stringify(parameter) })
   props.spec[location] = {
     ...values,
-    [name]: { schema: { type: 'string' }, required: location === 'path' },
+    [name]: parameter,
   }
+}
+
+function invalidParameter(id: number) {
+  return !!root.value?.querySelector(`[data-parameter-key="${id}"] textarea:invalid`)
+}
+
+function removeParameter(
+  location: Location,
+  name: string,
+  parameter: Parameter,
+  id: number,
+  event: Event,
+) {
+  addAfterRemoval =
+    (event.currentTarget as HTMLElement).closest('fieldset')?.querySelector(':scope > button') ??
+    null
+  const initial = newParameters.get(toRaw(parameter))
+  if (
+    initial &&
+    initial.name === name &&
+    initial.initial === JSON.stringify(parameter) &&
+    !invalidParameter(id)
+  ) {
+    delete props.spec[location]?.[name]
+    focusAddAfterRemoval()
+    return
+  }
+  pending.value = { kind: 'remove', location, name }
+}
+function focusAddAfterRemoval() {
+  void nextTick(() =>
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) addAfterRemoval?.focus({ preventScroll: true })
+    }),
+  )
+}
+
+function requireParameter(
+  location: Location,
+  name: string,
+  parameter: Parameter,
+  id: number,
+  required: boolean,
+) {
+  if (required && (parameter.default !== undefined || invalidParameter(id))) {
+    pending.value = { kind: 'require', location, name }
+    return
+  }
+  parameter.required = required
+}
+
+function confirmChange() {
+  const change = pending.value
+  pending.value = undefined
+  if (!change) return
+  if (change.kind === 'requireBody') {
+    props.spec.body_required = true
+    if (props.spec.body) delete props.spec.body.default
+    return
+  }
+  const parameter = props.spec[change.location]?.[change.name]
+  if (!parameter) return
+  if (change.kind === 'remove') {
+    delete props.spec[change.location]?.[change.name]
+    focusAddAfterRemoval()
+  } else {
+    parameter.required = true
+    delete parameter.default
+  }
+}
+function requireBody(required: boolean) {
+  const defaultInput = [...(bodyContainer.value?.querySelectorAll('textarea:invalid') ?? [])].find(
+    (element) => element.getAttribute('aria-label') === t('requestEditor.defaultValueJson'),
+  )
+  if (required && (props.spec.body?.default !== undefined || defaultInput)) {
+    pending.value = { kind: 'requireBody' }
+    return
+  }
+  props.spec.body_required = required
 }
 
 function change(location: Location, name: string, id: number, event: Event, final = false) {
@@ -103,7 +192,10 @@ function toggleBody(checked: boolean) {
 </script>
 
 <template>
-  <div class="request-editor">
+  <div
+    ref="root"
+    class="request-editor"
+  >
     <fieldset
       v-for="{ key, legend, name, schema, add: addParameter } in sections"
       :key="key"
@@ -136,14 +228,19 @@ function toggleBody(checked: boolean) {
         /></template>
         <template #required="{ record }"
           ><Checkbox
-            v-model="record.parameter.required"
+            :model-value="record.parameter.required"
             :disabled="key === 'path'"
-            @change="record.parameter.required && delete record.parameter.default"
+            @change="
+              (value) => requireParameter(key, record.name, record.parameter, record.id, !!value)
+            "
             >{{ t('common.required') }}</Checkbox
           ></template
         >
         <template #schema="{ record }">
-          <div class="parameter-schema">
+          <div
+            class="parameter-schema"
+            :data-parameter-key="record.id"
+          >
             <JSONValue
               v-if="publicInput && !record.parameter.required"
               v-model="record.parameter.default"
@@ -161,7 +258,7 @@ function toggleBody(checked: boolean) {
           ><Button
             type="text"
             status="danger"
-            @click="delete spec[key]?.[record.name]"
+            @click="removeParameter(key, record.name, record.parameter, record.id, $event)"
             >{{ t('requestEditor.removeParameter') }}</Button
           ></template
         >
@@ -172,7 +269,7 @@ function toggleBody(checked: boolean) {
         >{{ t(addParameter) }}</Button
       >
     </fieldset>
-    <fieldset>
+    <fieldset ref="bodyContainer">
       <legend>{{ t('requestEditor.jsonBody') }}</legend>
       <label
         >{{ t('raw.format')
@@ -207,8 +304,8 @@ function toggleBody(checked: boolean) {
       </p>
       <template v-if="spec.body">
         <Checkbox
-          v-model="spec.body_required"
-          @change="spec.body_required && spec.body && delete spec.body.default"
+          :model-value="!!spec.body_required"
+          @change="(value) => requireBody(!!value)"
           >{{ t('requestEditor.requireBody') }}</Checkbox
         >
         <SchemaEditor
@@ -220,6 +317,26 @@ function toggleBody(checked: boolean) {
       </template>
     </fieldset>
   </div>
+  <Modal
+    v-if="pending"
+    :title="t('requestEditor.discardTitle')"
+    :submit="t('requestEditor.discardConfirm')"
+    :busy="false"
+    @close="pending = undefined"
+    @submit="confirmChange"
+  >
+    <p v-if="pending.kind === 'requireBody'">{{ t('requestEditor.requireBodyWarning') }}</p>
+    <p v-else>
+      {{
+        t(
+          pending.kind === 'remove'
+            ? 'requestEditor.removeWarning'
+            : 'requestEditor.requireWarning',
+          { name: pending.name },
+        )
+      }}
+    </p>
+  </Modal>
 </template>
 
 <style scoped>

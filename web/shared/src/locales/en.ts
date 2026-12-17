@@ -325,6 +325,10 @@ export default {
   'apIs.importApi': 'Import API',
   'apIs.more': 'More',
   'apIs.moreActionsFor': 'More actions for {name} ({id})',
+  'apIs.selectAllPage': 'Select all APIs on this page',
+  'apIs.selectApi': 'Select {name} ({method} {path} · {id})',
+  'apIs.selectionHelp': '{count} selected across pages and filters.',
+  'apIs.clearSelection': 'Clear selection',
   'apIs.nameRoute': 'Name / Route',
   'apIs.newApi': 'New API',
   'apIs.noApisConfigured': 'No APIs configured',
@@ -445,6 +449,9 @@ export default {
   'audit.subject': 'Subject',
   'audit.time': 'Time',
   'audit.viewDetails': 'View details',
+  'audit.viewRequestDetails': 'View details: request {id}',
+  'audit.viewEventDetails':
+    'View details: {action} {subject} by {actor} at {time} ({request}), row {row}',
 
   'callLogs.clearFilters': 'Clear filters',
   'callLogs.appliedFilters': 'Applied filters',
@@ -715,6 +722,14 @@ export default {
   'rowActions.applicationCredentials': 'Application credentials for {name} ({id})',
   'rowActions.editApplication': 'Edit application {name} ({id})',
   'rowActions.resource': '{action} {name} ({id})',
+  'requestEditor.discardTitle': 'Discard parameter settings?',
+  'requestEditor.discardConfirm': 'Discard settings',
+  'requestEditor.removeWarning':
+    'Removing {name} deletes its schema and default value. This cannot be undone.',
+  'requestEditor.requireWarning':
+    'Making {name} required removes its default value. This cannot be undone.',
+  'requestEditor.requireBodyWarning':
+    'Making the body required removes its default value. This cannot be undone.',
   'developers.nameEmail': 'Name / Email',
   'developers.noApisAreAvailableToGrantYouCan':
     'No APIs are available to grant. You can add grants after creating the developer.',

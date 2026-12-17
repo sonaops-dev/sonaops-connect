@@ -54,7 +54,7 @@ watch(
             t('common.actions'),
           ]"
         >
-          <template #default="{ row: r, column }">
+          <template #default="{ row: r, column, index }">
             <template v-if="column === 0">{{ timestamp(r.occurred_at) }}</template>
             <template v-if="column === 1">
               <strong>{{ r.operator_subject || r.actor }}</strong>
@@ -74,6 +74,16 @@ watch(
             <Button
               v-if="column === 5"
               type="text"
+              :aria-label="
+                t('audit.viewEventDetails', {
+                  action: r.action,
+                  subject: r.subject,
+                  actor: r.operator_subject || r.actor,
+                  time: timestamp(r.occurred_at),
+                  request: r.request_id || '—',
+                  row: index + 1,
+                })
+              "
               @click="selected = r"
               >{{ t('audit.viewDetails') }}</Button
             >

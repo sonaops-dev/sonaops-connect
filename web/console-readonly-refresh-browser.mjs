@@ -75,7 +75,7 @@ export async function checkConsoleReadonlyRefresh(browser, origin) {
       await page.getByRole('button', { name: 'Refresh', exact: true }).click()
       await starts[1].promise
       if (area === 'audit') {
-        await page.getByRole('button', { name: 'View details', exact: true }).click()
+        await page.getByRole('button', { name: /^View details: resource\.updated / }).click()
         await page.getByRole('dialog', { name: 'Audit event details', exact: true }).waitFor()
       }
       second.resolve()

@@ -47,7 +47,7 @@ const access = useConsoleAccess()
 const { data, busy, error, status, refresh } = usePageData(
   async () => {
     const [apis, groups, upstreams] = await Promise.all([
-      admin.list<APIRoute>('apis'),
+      admin.list<APIRoute & { id: string }>('apis'),
       access.can('groups:read') ? admin.list<Group>('groups') : Promise.resolve([]),
       access.can('upstreams:read') ? admin.list<Upstream>('upstreams') : Promise.resolve([]),
     ])
@@ -271,7 +271,35 @@ const entries = computed(() =>
 watch([search, method, group, publication], () => {
   currentPage.value = 1
 })
+const pageCount = computed(() => Math.max(1, Math.ceil(entries.value.length / 10)))
+watch(pageCount, (count) => {
+  currentPage.value = Math.min(currentPage.value, count)
+})
+const pageEntries = computed(() =>
+  entries.value.slice((currentPage.value - 1) * 10, currentPage.value * 10),
+)
+const selectedOnPage = computed(
+  () => pageEntries.value.filter((row) => selected.value.includes(row.id)).length,
+)
+const allOnPageSelected = computed(
+  () => pageEntries.value.length > 0 && selectedOnPage.value === pageEntries.value.length,
+)
+function selectPage(checked: boolean) {
+  const next = new Set(selected.value)
+  for (const row of pageEntries.value) {
+    if (checked) next.add(row.id)
+    else next.delete(row.id)
+  }
+  selected.value = [...next]
+}
+function selectRow(id: string, checked: boolean) {
+  const next = new Set(selected.value)
+  if (checked) next.add(id)
+  else next.delete(id)
+  selected.value = [...next]
+}
 const columns = computed(() => [
+  { titleSlotName: 'selectionHeader', slotName: 'selection', width: 48 },
   { title: t('apIs.nameRoute'), dataIndex: 'name', slotName: 'route', width: 300, minWidth: 180 },
   { title: t('apIs.group'), dataIndex: 'group', slotName: 'group', width: 150, minWidth: 100 },
   {
@@ -754,20 +782,56 @@ function save(stay = false) {
           style="width: 160px"
         />
       </div>
+      <div
+        v-if="selected.length"
+        class="api-selection-summary"
+      >
+        <span role="status">{{ t('apIs.selectionHelp', { count: selected.length }) }}</span>
+        <Button
+          type="text"
+          @click="selected = []"
+          >{{ t('apIs.clearSelection') }}</Button
+        >
+      </div>
       <div class="table-wrap">
         <Table
           v-if="entries.length"
-          v-model:selected-keys="selected"
-          :row-selection="{ type: 'checkbox', showCheckedAll: true, onlyCurrent: false }"
-          :data="entries"
+          :data="pageEntries"
           :columns="columns"
           row-key="id"
           :bordered="false"
           column-resizable
           :scroll="{ x: 1070 }"
-          :pagination="{ current: currentPage, pageSize: 10, showTotal: true }"
-          @page-change="currentPage = $event"
+          :pagination="false"
         >
+          <template #selectionHeader>
+            <label class="api-selection-control">
+              <input
+                type="checkbox"
+                :aria-label="t('apIs.selectAllPage')"
+                :checked="allOnPageSelected"
+                :indeterminate.prop="selectedOnPage > 0 && !allOnPageSelected"
+                @change="selectPage(($event.target as HTMLInputElement).checked)"
+              />
+            </label>
+          </template>
+          <template #selection="{ record: row }">
+            <label class="api-selection-control">
+              <input
+                type="checkbox"
+                :aria-label="
+                  t('apIs.selectApi', {
+                    name: row.name,
+                    method: row.method,
+                    path: row.path,
+                    id: row.id,
+                  })
+                "
+                :checked="selected.includes(row.id)"
+                @change="selectRow(row.id, ($event.target as HTMLInputElement).checked)"
+              />
+            </label>
+          </template>
           <template #route="{ record: row }">
             <strong>{{ row.name }}</strong>
             <small class="path"
@@ -901,6 +965,33 @@ function save(stay = false) {
             >
           </template>
         </EmptyState>
+        <nav
+          v-if="entries.length > 10"
+          class="api-pagination"
+          :aria-label="t('dataTable.pagination')"
+        >
+          <span aria-live="polite">{{
+            t('dataTable.pageStatus', {
+              page: currentPage,
+              pages: pageCount,
+              total: entries.length,
+            })
+          }}</span>
+          <button
+            type="button"
+            :aria-disabled="currentPage <= 1"
+            @click="currentPage > 1 && currentPage--"
+          >
+            {{ t('dataTable.previous') }}
+          </button>
+          <button
+            type="button"
+            :aria-disabled="currentPage >= pageCount"
+            @click="currentPage < pageCount && currentPage++"
+          >
+            {{ t('dataTable.next') }}
+          </button>
+        </nav>
       </div>
     </section>
     <template #dialogs>
@@ -976,6 +1067,46 @@ function save(stay = false) {
 </template>
 
 <style scoped>
+.api-selection-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 0 16px 8px;
+  color: var(--color-text-2);
+}
+.api-selection-control {
+  display: inline-flex;
+  min-width: 32px;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.api-selection-control input {
+  width: 16px;
+  height: 16px;
+  accent-color: rgb(var(--primary-6));
+}
+.api-pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  color: var(--color-text-2);
+  font-size: 13px;
+}
+.api-pagination button {
+  color: var(--color-text-1);
+  background: var(--color-bg-2);
+  border: 1px solid var(--color-border-3);
+  border-radius: 4px;
+  padding: 5px 8px;
+}
+.api-pagination button[aria-disabled='true'] {
+  opacity: 0.5;
+}
 .import-warnings {
   margin-bottom: 16px;
 }

@@ -261,7 +261,7 @@ const errorColumns = computed(() => [
                     :color="api.method === 'GET' ? 'green' : 'arcoblue'"
                     >{{ api.method }}</Tag
                   >
-                  {{ api.name }}</span
+                  <span>{{ api.name }}</span></span
                 >
               </MenuItem>
             </MenuItemGroup>
@@ -649,19 +649,37 @@ const errorColumns = computed(() => [
 .catalog-sidebar :deep(.arco-menu) {
   margin-top: 12px;
 }
+.catalog-sidebar :deep(.arco-menu-item),
+.catalog-sidebar :deep(.arco-menu-group-title) {
+  height: auto;
+  min-height: 40px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.catalog-sidebar :deep(.arco-menu-item-inner) {
+  min-width: 0;
+  width: 100%;
+  white-space: normal;
+}
 .catalog-search-empty {
   margin-top: 16px;
   color: var(--color-text-2);
 }
 .catalog-menu-item {
-  display: inline-flex;
+  display: flex;
   vertical-align: middle;
   gap: 8px;
   align-items: center;
-  overflow: hidden;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.catalog-menu-item :deep(.arco-tag) {
+  flex: none;
 }
 .catalog-document {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .catalog-empty {
   align-self: start;
@@ -682,6 +700,10 @@ const errorColumns = computed(() => [
 }
 .document-heading {
   justify-content: space-between;
+}
+.document-heading > div {
+  min-width: 0;
+  max-width: 100%;
 }
 .document-heading h2 {
   margin: 0;

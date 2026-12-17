@@ -40,6 +40,10 @@ import { checkResourceRowActions } from './resource-row-actions-browser.mjs'
 import { checkSettingsResponsive } from './settings-responsive-browser.mjs'
 import { checkCollapsedNavigation } from './collapsed-navigation-browser.mjs'
 import { checkProjectionChange } from './projection-change-browser.mjs'
+import { checkAPISelection } from './api-selection-browser.mjs'
+import { checkCatalogLongContent } from './catalog-long-content-browser.mjs'
+import { checkLogRowAccess } from './log-row-access-browser.mjs'
+import { checkRequestParameterGuard } from './request-parameter-guard-browser.mjs'
 import { checkGroupsRefresh } from './groups-refresh-browser.mjs'
 import { checkConsoleRefreshGuards } from './console-refresh-guard-browser.mjs'
 import { checkPortalReadonlyRefresh } from './portal-readonly-refresh-browser.mjs'
@@ -1937,6 +1941,10 @@ try {
   await checkSettingsResponsive(browser, consoleOrigin)
   await checkCollapsedNavigation(browser, consoleOrigin, portalOrigin)
   await checkProjectionChange(browser, consoleOrigin)
+  await checkAPISelection(browser, consoleOrigin)
+  await checkCatalogLongContent(browser, portalOrigin)
+  await checkLogRowAccess(browser, consoleOrigin, portalOrigin)
+  await checkRequestParameterGuard(browser, consoleOrigin)
   await checkGroupsRefresh(browser, consoleOrigin)
   await checkConsoleRefreshGuards(browser, consoleOrigin)
   await checkPortalReadonlyRefresh(browser, portalOrigin)
