@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
-import { vDialogFocus } from '../../../shared/src/dialogFocus'
+import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Button, Input, Textarea, Drawer, Alert, Tag } from '@arco-design/web-vue'
+import { Button, Input, Textarea, Alert, Tag } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
@@ -122,7 +122,7 @@ function publish(row: SharedSchema) {
           ><template v-if="column === 0"
             ><strong>{{ row.name }}</strong
             ><small>{{ row.key }}</small></template
-          ><code v-if="column === 1">{{ row.published_revision ?? '—' }}</code>
+          ><code v-if="column === 1">{{ row.published_revision ?? '-' }}</code>
           <div
             v-if="column === 2"
             class="action-row"
@@ -156,96 +156,94 @@ function publish(row: SharedSchema) {
       >
     </section>
     <template #dialogs
-      ><Drawer
+      ><WorkspaceDrawer
         v-if="draft"
         :visible="['ready', 'refreshing', 'stale'].includes(status)"
         :unmount-on-close="false"
         :width="'min(900px,100vw)'"
-        :footer="false"
-        :closable="false"
-        :esc-to-close="!saving"
         :title="t('schemas.schema')"
-        :mask-closable="false"
+        :busy="saving"
         @cancel="closeEditor"
-        ><section
-          v-dialog-focus="['ready', 'refreshing', 'stale'].includes(status)"
-          tabindex="-1"
-          role="dialog"
-          aria-modal="true"
-          :aria-label="t('schemas.schema')"
+      >
+        <PageRefreshNotice :disabled="saving" />
+        <Alert>{{ t('schemas.pinHelp') }}</Alert>
+        <Alert
+          v-if="!ready || recordChanged"
+          type="warning"
+          role="status"
         >
-          <PageRefreshNotice :disabled="saving" />
-          <Alert>{{ t('schemas.pinHelp') }}</Alert>
-          <Alert
-            v-if="!ready || recordChanged"
-            type="warning"
-            role="status"
-          >
-            {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
-          </Alert>
-          <fieldset :disabled="!!draft.id && !access.can('schemas:write', 'schema', draft.id)">
-            <div class="form-grid">
-              <label
-                >{{ t('common.name')
-                }}<Input
-                  v-model="draft.name"
-                  :input-attrs="{ 'aria-label': t('common.name') }" /></label
-              ><label
-                >{{ t('schemas.key')
-                }}<Input
-                  v-model="draft.key"
-                  :readonly="!!draft.id"
-                  :input-attrs="{ 'aria-label': t('schemas.key') }" /></label
-              ><label class="full"
-                >{{ t('common.description') }}<Textarea v-model="draft.description"
-              /></label>
-            </div>
-            <SchemaEditor
-              v-if="!draft.id || access.can('schemas:write', 'schema', draft.id)"
-              :schema="draft.definition"
-              :label="t('schemas.definition')"
-            />
-            <pre v-else>{{ JSON.stringify(draft.definition, null, 2) }}</pre>
-            <Button
-              v-if="!draft.id || access.can('schemas:write', 'schema', draft.id)"
-              :loading="saving"
-              :disabled="!ready || recordChanged"
-              type="primary"
-              @click="save"
-              >{{ t('apIs.saveDraft') }}</Button
-            >
-          </fieldset>
-          <Alert
-            v-if="actionError"
-            type="error"
-            >{{ actionError }}</Alert
-          >
-          <section v-if="impact">
-            <h3>{{ t('schemas.impact') }}</h3>
-            <p>{{ t('schemas.noAutoUpdate') }}</p>
-            <pre>{{ JSON.stringify(impact, null, 2) }}</pre>
-          </section>
-          <section>
-            <h3>{{ t('schemas.revisions') }}</h3>
-            <details
-              v-for="version in versions"
-              :key="version.revision"
-            >
-              <summary>
-                <code>{{ version.revision }}</code>
-              </summary>
-              <pre>{{ JSON.stringify(version.definition, null, 2) }}</pre>
-            </details>
-          </section>
-          <div class="dialog-actions">
-            <Button
-              :disabled="saving"
-              @click="closeEditor"
-              >{{ t('common.close') }}</Button
-            >
+          {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
+        </Alert>
+        <fieldset
+          class="schema-draft"
+          :disabled="!!draft.id && !access.can('schemas:write', 'schema', draft.id)"
+        >
+          <div class="form-grid">
+            <label
+              >{{ t('common.name')
+              }}<Input
+                v-model="draft.name"
+                :input-attrs="{ 'aria-label': t('common.name') }" /></label
+            ><label
+              >{{ t('schemas.key')
+              }}<Input
+                v-model="draft.key"
+                :readonly="!!draft.id"
+                :input-attrs="{ 'aria-label': t('schemas.key') }" /></label
+            ><label class="full"
+              >{{ t('common.description') }}<Textarea v-model="draft.description"
+            /></label>
           </div>
-        </section></Drawer
-      ></template
+          <SchemaEditor
+            v-if="!draft.id || access.can('schemas:write', 'schema', draft.id)"
+            :schema="draft.definition"
+            :label="t('schemas.definition')"
+          />
+          <pre v-else>{{ JSON.stringify(draft.definition, null, 2) }}</pre>
+        </fieldset>
+        <Alert
+          v-if="actionError"
+          type="error"
+          >{{ actionError }}</Alert
+        >
+        <section v-if="impact">
+          <h3>{{ t('schemas.impact') }}</h3>
+          <p>{{ t('schemas.noAutoUpdate') }}</p>
+          <pre>{{ JSON.stringify(impact, null, 2) }}</pre>
+        </section>
+        <section>
+          <h3>{{ t('schemas.revisions') }}</h3>
+          <details
+            v-for="version in versions"
+            :key="version.revision"
+          >
+            <summary>
+              <code>{{ version.revision }}</code>
+            </summary>
+            <pre>{{ JSON.stringify(version.definition, null, 2) }}</pre>
+          </details>
+        </section>
+        <template
+          v-if="!draft.id || access.can('schemas:write', 'schema', draft.id)"
+          #actions
+        >
+          <Button
+            :loading="saving"
+            :disabled="!ready || recordChanged"
+            type="primary"
+            @click="save"
+            >{{ t('apIs.saveDraft') }}</Button
+          >
+        </template>
+      </WorkspaceDrawer></template
     ></PageView
   >
 </template>
+
+<style scoped>
+.schema-draft {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+</style>

@@ -8,10 +8,13 @@ import {
   Menu,
   MenuItem,
   MenuItemGroup,
+  Card,
 } from '@arco-design/web-vue'
 import {
   IconApps,
   IconClose,
+  IconExport,
+  IconHome,
   IconMenuFold,
   IconMenuUnfold,
   IconMoon,
@@ -32,8 +35,19 @@ const props = defineProps<{
   navigation: { name: string; title: string; icon: Component; group: string }[]
 }>()
 const emit = defineEmits<{ page: [name: string]; logout: [] }>()
-const groups = computed(() => [...new Set(props.navigation.map((item) => item.group))])
-const title = computed(() => props.navigation.find((item) => item.name === props.page)?.title)
+const groups = computed(() => {
+  const groups = new Map<string, typeof props.navigation>()
+  for (const item of props.navigation) {
+    const entries = groups.get(item.group)
+    if (entries) entries.push(item)
+    else groups.set(item.group, [item])
+  }
+  return [...groups]
+})
+const current = computed(() => props.navigation.find((item) => item.name === props.page))
+const workspaceName = computed(() =>
+  t(props.mode === 'console' ? 'common.adminConsole' : 'common.developerPortal'),
+)
 const open = ref(false)
 const collapsed = ref(false)
 const openButton = ref<InstanceType<typeof Button>>()
@@ -44,14 +58,14 @@ const mainContent = ref<HTMLElement>()
 const accountOpen = ref(false)
 const accountContainer = ref<HTMLElement>()
 const accountButton = ref<InstanceType<typeof Button>>()
-const signOutButton = ref<HTMLButtonElement>()
+const signOutButton = ref<InstanceType<typeof Button>>()
 function closeAccount(restoreFocus = false) {
   accountOpen.value = false
   if (restoreFocus) accountButton.value?.$el?.focus()
 }
 function openAccountAndFocus() {
   accountOpen.value = true
-  void nextTick(() => signOutButton.value?.focus())
+  void nextTick(() => signOutButton.value?.$el?.focus())
 }
 function onAccountFocusout(event: FocusEvent) {
   if (
@@ -149,8 +163,9 @@ watch(
   },
   { immediate: true },
 )
-function navigate(name: string | number | Record<string, any> | undefined) {
-  if (typeof name !== 'string') return
+function navigate(event: MouseEvent, name: string) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
   if (open.value) closeNavigation()
   emit('page', name)
 }
@@ -173,6 +188,80 @@ function navigate(name: string | number | Record<string, any> | undefined) {
       aria-hidden="true"
       @click="closeNavigation"
     ></div>
+    <header
+      class="topbar"
+      :inert="open || undefined"
+    >
+      <Button
+        ref="openButton"
+        class="mobile-toggle"
+        type="text"
+        :aria-label="t('appFrame.openNavigation')"
+        :aria-expanded="open"
+        aria-controls="workspace-navigation"
+        @click="openNavigation"
+        ><IconMenuUnfold
+      /></Button>
+      <div class="topbar-brand">
+        <span
+          class="logomark"
+          aria-hidden="true"
+          ><IconApps
+        /></span>
+        <strong :title="platform.title">{{ platform.title }}</strong>
+      </div>
+      <div class="topbar-actions">
+        <LanguageSelect />
+        <Button
+          type="outline"
+          shape="circle"
+          class="theme-button"
+          :aria-label="dark ? t('appFrame.switchToLightTheme') : t('appFrame.switchToDarkTheme')"
+          @click="dark = !dark"
+        >
+          <template #icon><IconMoon v-if="dark" /><IconSun v-else /></template>
+        </Button>
+        <div
+          ref="accountContainer"
+          class="account-menu"
+          @focusout="onAccountFocusout"
+        >
+          <Button
+            ref="accountButton"
+            type="text"
+            shape="circle"
+            class="account-button"
+            :aria-label="t('common.accountMenu', { email: session.email })"
+            :aria-expanded="accountOpen"
+            aria-controls="account-menu-actions"
+            @click="accountOpen = !accountOpen"
+            @keydown.down.prevent="openAccountAndFocus"
+            ><Avatar
+              :size="32"
+              aria-hidden="true"
+              ><IconUser
+            /></Avatar>
+          </Button>
+          <Card
+            v-if="accountOpen"
+            id="account-menu-actions"
+            class="account-popup"
+            :title="session.email"
+            :body-style="{ padding: '8px' }"
+          >
+            <Button
+              ref="signOutButton"
+              long
+              @click="signOut"
+              @keydown.up.prevent="accountButton?.$el?.focus()"
+            >
+              <template #icon><IconExport /></template>
+              {{ t('appFrame.signOut') }}
+            </Button>
+          </Card>
+        </div>
+      </div>
+    </header>
     <aside
       ref="sidebar"
       class="sidebar"
@@ -180,15 +269,20 @@ function navigate(name: string | number | Record<string, any> | undefined) {
       :aria-label="t('appFrame.mainNavigation')"
       @focusin="revealKeyboardNavigation"
     >
-      <div class="side-brand">
-        <span class="logomark"><IconApps /></span>
-        <strong
-          v-if="!collapsed || open"
-          class="brand-name"
-          >{{ platform.title }}</strong
-        >
+      <div
+        v-if="open"
+        class="side-brand"
+      >
+        <span
+          class="logomark"
+          aria-hidden="true"
+          ><IconApps
+        /></span>
+        <div class="brand-name">
+          <strong>{{ platform.title }}</strong>
+          <span>{{ workspaceName }}</span>
+        </div>
         <Button
-          v-if="open"
           ref="closeButton"
           class="mobile-close"
           type="text"
@@ -203,117 +297,67 @@ function navigate(name: string | number | Record<string, any> | undefined) {
       >
         <Menu
           :selected-keys="[page]"
-          :collapsed="collapsed && !open"
-          @menu-item-click="navigate"
+          :class="{ 'arco-menu-collapsed': collapsed && !open }"
+          :auto-scroll-into-view="false"
         >
           <MenuItemGroup
-            v-for="group in groups"
+            v-for="[group, entries] in groups"
             :key="group"
             :title="group"
           >
             <MenuItem
-              v-for="item in navigation.filter((entry) => entry.group === group)"
+              v-for="item in entries"
               :key="item.name"
             >
-              <template #icon
-                ><component
-                  :is="item.icon"
-                  :size="17" /></template
-              ><a
+              <a
+                class="nav-link"
                 :href="'#' + item.name"
                 :aria-current="page === item.name ? 'page' : undefined"
-                @click.prevent.stop="navigate(item.name)"
-                >{{ item.title }}</a
+                :title="collapsed && !open ? item.title : undefined"
+                @click.stop="navigate($event, item.name)"
               >
+                <component
+                  :is="item.icon"
+                  :size="16"
+                  aria-hidden="true"
+                />
+                <span>{{ item.title }}</span>
+              </a>
             </MenuItem>
           </MenuItemGroup>
         </Menu>
       </nav>
+      <Button
+        ref="desktopButton"
+        class="desktop-toggle"
+        type="secondary"
+        size="small"
+        :aria-expanded="!collapsed"
+        aria-controls="workspace-navigation"
+        :aria-label="collapsed ? t('appFrame.expandNavigation') : t('appFrame.collapseNavigation')"
+        @click="collapsed = !collapsed"
+      >
+        <IconMenuUnfold v-if="collapsed" /><IconMenuFold v-else />
+      </Button>
     </aside>
     <div
       class="work-body"
       :inert="open || undefined"
     >
-      <header class="topbar">
-        <Button
-          ref="desktopButton"
-          class="desktop-toggle"
-          type="text"
-          :aria-label="
-            collapsed ? t('appFrame.expandNavigation') : t('appFrame.collapseNavigation')
-          "
-          @click="collapsed = !collapsed"
-        >
-          <IconMenuUnfold v-if="collapsed" /><IconMenuFold v-else />
-        </Button>
-        <Button
-          ref="openButton"
-          class="mobile-toggle"
-          type="text"
-          :aria-label="t('appFrame.openNavigation')"
-          :aria-expanded="open"
-          aria-controls="workspace-navigation"
-          @click="openNavigation"
-          ><IconMenuUnfold
-        /></Button>
-        <Breadcrumb
-          ><BreadcrumbItem>{{
-            mode === 'console' ? t('common.adminConsole') : t('common.developerPortal')
-          }}</BreadcrumbItem
-          ><BreadcrumbItem>{{ title }}</BreadcrumbItem></Breadcrumb
-        >
-        <div class="topbar-actions">
-          <LanguageSelect />
-          <Button
-            type="text"
-            :aria-label="dark ? t('appFrame.switchToLightTheme') : t('appFrame.switchToDarkTheme')"
-            @click="dark = !dark"
-            ><IconSun v-if="dark" /><IconMoon v-else
-          /></Button>
-          <div
-            ref="accountContainer"
-            class="account-menu"
-            @focusout="onAccountFocusout"
-          >
-            <Button
-              ref="accountButton"
-              type="text"
-              class="account-button"
-              :aria-label="t('common.accountMenu', { email: session.email })"
-              :aria-expanded="accountOpen"
-              aria-controls="account-menu-actions"
-              @click="accountOpen = !accountOpen"
-              @keydown.down.prevent="openAccountAndFocus"
-              ><Avatar
-                :size="28"
-                aria-hidden="true"
-                ><IconUser
-              /></Avatar>
-              <span>{{ session.email }}</span></Button
-            >
-            <div
-              v-if="accountOpen"
-              id="account-menu-actions"
-              class="account-popup"
-            >
-              <button
-                ref="signOutButton"
-                type="button"
-                @click="signOut"
-                @keydown.up.prevent="accountButton?.$el?.focus()"
-              >
-                {{ t('appFrame.signOut') }}
-              </button>
-            </div>
-          </div>
-        </div>
-      </header>
       <main
         id="main-content"
         ref="mainContent"
         class="content"
         tabindex="-1"
       >
+        <Breadcrumb
+          v-if="current"
+          class="workspace-breadcrumb"
+        >
+          <BreadcrumbItem><IconHome aria-hidden="true" /> {{ workspaceName }}</BreadcrumbItem>
+          <BreadcrumbItem>{{ current.group }}</BreadcrumbItem>
+          <BreadcrumbItem>{{ current.title }}</BreadcrumbItem>
+        </Breadcrumb>
         <slot />
       </main>
     </div>
@@ -329,25 +373,8 @@ function navigate(name: string | number | Record<string, any> | undefined) {
   right: 0;
   top: calc(100% + 4px);
   z-index: 10;
-  min-width: 144px;
-  padding: 4px;
-  background: var(--color-bg-popup);
-  border: 1px solid var(--color-border-2);
-  border-radius: 6px;
-  box-shadow: 0 4px 14px rgb(0 0 0 / 15%);
-}
-.account-popup button {
-  display: block;
-  width: 100%;
-  padding: 8px 12px;
-  text-align: start;
-  color: var(--color-text-1);
-  background: transparent;
-  border: 0;
-  border-radius: 4px;
-  cursor: pointer;
-}
-.account-popup button:hover {
-  background: var(--color-fill-2);
+  min-width: 180px;
+  max-width: min(280px, 90vw);
+  width: max-content;
 }
 </style>

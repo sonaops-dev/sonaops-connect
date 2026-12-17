@@ -28,14 +28,14 @@ const fields = computed<{ key: keyof UpstreamConfig; label: string }[]>(() => [
 
 function display(config: UpstreamConfig | null, key: keyof UpstreamConfig) {
   const value = config?.[key]
-  if (!config) return '—'
+  if (!config) return '-'
   if (key === 'allow_cidrs')
     return config.allow_cidrs?.length
       ? [...config.allow_cidrs].sort().join(', ')
       : t('common.unrestricted')
   if (value && typeof value === 'object') return JSON.stringify(value)
   if (value === 0) return t('upstreamChanges.platformDefault')
-  return String(value ?? '—') || '—'
+  return String(value ?? '-') || '-'
 }
 
 const changes = computed(() =>

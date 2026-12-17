@@ -3,7 +3,8 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Button, Input, Textarea } from '@arco-design/web-vue'
+import { Button, Card, Input, Textarea } from '@arco-design/web-vue'
+import { IconSearch } from '@arco-design/web-vue/es/icon'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -95,19 +96,21 @@ const { search, matches } = useSearch()
         >{{ t('groups.newGroup') }}</Button
       >
     </template>
-    <section class="panel">
-      <div class="toolbar">
+    <Card :bordered="false">
+      <div class="group-filter">
         <Input
           v-model="search"
           :placeholder="t('common.filterList')"
           :input-attrs="{ 'aria-label': t('common.filterList') }"
           allow-clear
-        />
+          ><template #prefix><IconSearch /></template
+        ></Input>
       </div>
       <div class="table-wrap">
         <DataTable
           v-if="groups.filter((r) => matches([r.name, r.description])).length"
           :rows="groups.filter((r) => matches([r.name, r.description]))"
+          :column-widths="[220, undefined, 96]"
           :columns="[t('groups.groupName'), t('common.description'), t('common.actions')]"
         >
           <template #default="{ row: r, column }">
@@ -117,7 +120,7 @@ const { search, matches } = useSearch()
                 ><code>{{ r.key }}</code></small
               ></template
             >
-            <template v-if="column === 1">{{ r.description || '—' }}</template>
+            <template v-if="column === 1">{{ r.description || '-' }}</template>
             <template v-if="column === 2"
               ><Button
                 v-if="access.can('groups:write', 'api_group', r.id)"
@@ -138,7 +141,7 @@ const { search, matches } = useSearch()
           :detail="t('groups.createAnApiGroupBeforeAssigningApisTo')"
         />
       </div>
-    </section>
+    </Card>
     <template #dialogs>
       <Modal
         v-if="record"
@@ -193,3 +196,10 @@ const { search, matches } = useSearch()
     </template>
   </PageView>
 </template>
+
+<style scoped>
+.group-filter {
+  width: min(100%, 280px);
+  margin-bottom: 16px;
+}
+</style>

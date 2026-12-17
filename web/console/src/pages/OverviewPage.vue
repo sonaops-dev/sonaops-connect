@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
 import { computed } from 'vue'
-import { Alert, Button, Card, Col, Row, Statistic } from '@arco-design/web-vue'
+import {
+  IconApps,
+  IconCloud,
+  IconCode,
+  IconExclamationCircle,
+  IconImport,
+  IconThunderbolt,
+  IconUserGroup,
+} from '@arco-design/web-vue/es/icon'
+import { Alert, Avatar, Button, Card, Statistic } from '@arco-design/web-vue'
 import { usePageData } from '../../../shared/src/pageData'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import PageView from '../../../shared/src/PageView.vue'
@@ -22,16 +31,30 @@ const {
 } = usePageData(() => admin.get<Overview>('overview'), undefined)
 providePageVisibility(status, refresh)
 const resources = computed(() => [
-  { title: t('overviewConsole.apiCount'), count: overview.value?.apis },
-  { title: t('overview.developerApplications'), count: overview.value?.applications },
-  { title: t('common.developers'), count: overview.value?.developers },
+  { icon: IconCode, title: t('overviewConsole.apiCount'), count: overview.value?.apis },
+  {
+    icon: IconApps,
+    title: t('overview.developerApplications'),
+    count: overview.value?.applications,
+  },
+  { icon: IconUserGroup, title: t('common.developers'), count: overview.value?.developers },
 ])
 const actions = computed(() =>
   [
-    { page: 'apis', scope: 'apis:read', label: t('overview.manageApis') },
-    { page: 'bundles', scope: 'bundles:read', label: t('overview.importApis') },
-    { page: 'upstreams', scope: 'upstreams:read', label: t('overview.registerUpstream') },
-    { page: 'developers', scope: 'developers:read', label: t('overview.manageAccess') },
+    { icon: IconCode, page: 'apis', scope: 'apis:read', label: t('overview.manageApis') },
+    { icon: IconImport, page: 'bundles', scope: 'bundles:read', label: t('overview.importApis') },
+    {
+      icon: IconCloud,
+      page: 'upstreams',
+      scope: 'upstreams:read',
+      label: t('overview.registerUpstream'),
+    },
+    {
+      icon: IconUserGroup,
+      page: 'developers',
+      scope: 'developers:read',
+      label: t('overview.manageAccess'),
+    },
   ].filter((action) => access.can(action.scope)),
 )
 </script>
@@ -59,91 +82,111 @@ const actions = computed(() =>
           >{{ t('overviewConsole.viewLogs') }}</Button
         >
       </Alert>
-      <section aria-labelledby="overview-traffic">
-        <div class="section-heading">
-          <h2 id="overview-traffic">{{ t('overviewConsole.traffic') }}</h2>
-          <p>{{ t('overviewConsole.last24Hours') }}</p>
-        </div>
-        <Row :gutter="[16, 16]">
-          <Col
-            :xs="12"
-            :md="12"
-            ><Card
-              ><Statistic
-                :title="t('overview.requests')"
-                :value="overview.calls" /></Card
-          ></Col>
-          <Col
-            :xs="12"
-            :md="12"
-            ><Card
-              ><Statistic
-                :title="t('overviewConsole.nonSuccess')"
-                :value="overview.errors" /></Card
-          ></Col>
-        </Row>
-      </section>
-      <section
-        class="overview-section"
-        aria-labelledby="overview-resources"
-      >
-        <div class="section-heading">
-          <h2 id="overview-resources">{{ t('overviewConsole.resources') }}</h2>
-          <p>{{ t('overviewConsole.accessScope') }}</p>
-        </div>
-        <Row :gutter="[16, 16]">
-          <Col
-            v-for="metric in resources"
-            :key="metric.title"
-            :xs="24"
-            :md="8"
+      <div class="workplace-grid">
+        <Card
+          :bordered="false"
+          class="workplace-main"
+        >
+          <section aria-labelledby="overview-traffic">
+            <div class="section-heading">
+              <h2 id="overview-traffic">{{ t('overviewConsole.traffic') }}</h2>
+              <p>{{ t('overviewConsole.last24Hours') }}</p>
+            </div>
+            <div class="workplace-stats">
+              <div class="workplace-stat">
+                <Avatar :size="48"><IconThunderbolt /></Avatar>
+                <Statistic
+                  :title="t('overview.requests')"
+                  :value="overview.calls"
+                  show-group-separator
+                />
+              </div>
+              <div class="workplace-stat">
+                <Avatar :size="48"><IconExclamationCircle /></Avatar>
+                <Statistic
+                  :title="t('overviewConsole.nonSuccess')"
+                  :value="overview.errors"
+                  show-group-separator
+                />
+              </div>
+            </div>
+          </section>
+          <section aria-labelledby="overview-resources">
+            <div class="section-heading">
+              <h2 id="overview-resources">{{ t('overviewConsole.resources') }}</h2>
+              <p>{{ t('overviewConsole.accessScope') }}</p>
+            </div>
+            <div class="workplace-stats">
+              <div
+                v-for="metric in resources"
+                :key="metric.title"
+                class="workplace-stat"
+              >
+                <Avatar :size="48"><component :is="metric.icon" /></Avatar>
+                <Statistic
+                  :title="metric.title"
+                  :value="metric.count"
+                  show-group-separator
+                >
+                  <template
+                    v-if="metric.count == null"
+                    #value
+                    >-</template
+                  >
+                </Statistic>
+              </div>
+            </div>
+          </section>
+        </Card>
+        <div
+          v-if="actions.length || access.isAdmin()"
+          class="workplace-side"
+        >
+          <Card
+            v-if="actions.length"
+            :bordered="false"
+            :title="t('overview.quickActions')"
           >
-            <Card
-              ><Statistic
-                v-if="metric.count != null"
-                :title="metric.title"
-                :value="metric.count"
-              /><Statistic
-                v-else
-                :title="metric.title"
-                ><template #value>—</template></Statistic
-              ></Card
+            <div class="workplace-shortcuts">
+              <Button
+                v-for="action in actions"
+                :key="action.page"
+                type="text"
+                @click="emit('navigate', action.page)"
+              >
+                <component
+                  :is="action.icon"
+                  aria-hidden="true"
+                />
+                <span>{{ action.label }}</span>
+              </Button>
+            </div>
+          </Card>
+          <Card
+            v-if="access.isAdmin()"
+            :bordered="false"
+            :title="t('overview.currentRelease')"
+          >
+            <p>
+              {{
+                overview.active_version
+                  ? t('overview.activeReleaseNumber', { id: overview.active_version })
+                  : t('overview.noReleasePublishedYet')
+              }}
+            </p>
+            <p class="muted">{{ t('overviewConsole.releaseHelp') }}</p>
+            <Button
+              type="outline"
+              @click="emit('navigate', 'versions')"
+              >{{ t('overview.manageReleases') }}</Button
             >
-          </Col>
-        </Row>
-      </section>
-      <Card
-        v-if="access.isAdmin()"
-        :title="t('overview.currentRelease')"
-        class="overview-section"
-      >
-        <p>
-          {{
-            overview.active_version
-              ? t('overview.activeReleaseNumber', { id: overview.active_version })
-              : t('overview.noReleasePublishedYet')
-          }}
-        </p>
-        <p class="muted">{{ t('overviewConsole.releaseHelp') }}</p>
-        <Button @click="emit('navigate', 'versions')">{{ t('overview.manageReleases') }}</Button>
-      </Card>
-      <Card
-        v-if="actions.length"
-        :title="t('overview.quickActions')"
-        class="overview-section"
-      >
-        <div class="action-row">
-          <Button
-            v-for="action in actions"
-            :key="action.page"
-            @click="emit('navigate', action.page)"
-            >{{ action.label }}</Button
-          >
+          </Card>
         </div>
-      </Card>
+      </div>
       <Card
         v-if="access.isAdmin() && !overview.active_version"
         :title="t('overview.getStarted')"
+        :bordered="false"
         class="overview-section"
       >
         <ol class="setup-steps">
@@ -167,13 +210,40 @@ const actions = computed(() =>
 
 <style scoped>
 .overview-section {
-  margin-top: 24px;
-}
-.overview-section p {
-  margin-bottom: 12px;
+  margin-top: 16px;
 }
 .overview-alert {
-  margin-bottom: 24px;
+  margin-bottom: 16px;
+}
+.workplace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
+  align-items: start;
+  gap: 16px;
+}
+.workplace-grid:has(.workplace-main:only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.workplace-main :deep(.arco-card-body) {
+  padding: 20px;
+  display: grid;
+  gap: 20px;
+}
+.workplace-main section + section {
+  border-top: 1px solid var(--color-border-2);
+  padding-top: 20px;
+}
+.workplace-side {
+  display: grid;
+  gap: 16px;
+}
+.workplace-side p {
+  margin-bottom: 12px;
+}
+@container workspace (max-width: 760px) {
+  .workplace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .section-heading {
   display: flex;

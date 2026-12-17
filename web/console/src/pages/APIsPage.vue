@@ -845,7 +845,7 @@ function save(stay = false) {
                 ><code>{{ row.path }}</code></small
               >
             </template>
-            <template #group="{ record: row }">{{ row.group || '—' }}</template>
+            <template #group="{ record: row }">{{ row.group || '-' }}</template>
             <template #release="{ record: row }"
               ><Tag :color="row.published ? 'arcoblue' : 'orange'">{{
                 row.publication_status === 'unpublished_changes'

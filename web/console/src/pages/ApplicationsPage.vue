@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
-import { vDialogFocus } from '../../../shared/src/dialogFocus'
+import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import GovernanceEditor from '../../../shared/src/GovernanceEditor.vue'
 import { t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -11,7 +11,6 @@ import {
   Descriptions,
   DescriptionsItem,
   Divider,
-  Drawer,
   Form,
   FormItem,
   Input,
@@ -216,25 +215,15 @@ const { search, matches } = useSearch()
       </div>
     </section>
     <template #dialogs>
-      <Drawer
+      <WorkspaceDrawer
         :visible="!!record && ['ready', 'refreshing', 'stale'].includes(status)"
         :title="t('applications.editApplication')"
         :width="'min(640px, 100vw)'"
-        :footer="false"
-        :closable="!saving"
-        :esc-to-close="!saving"
-        :mask-closable="false"
         :unmount-on-close="false"
+        :busy="saving"
         @cancel="closeApplication"
       >
-        <section
-          v-dialog-focus="!!record && ['ready', 'refreshing', 'stale'].includes(status)"
-          tabindex="-1"
-          v-if="record"
-          role="dialog"
-          aria-modal="true"
-          :aria-label="t('applications.editApplication')"
-        >
+        <template v-if="record">
           <PageRefreshNotice :disabled="saving" />
           <Descriptions
             :column="1"
@@ -254,6 +243,7 @@ const { search, matches } = useSearch()
             >
           </Descriptions>
           <Form
+            id="console-application-form"
             :model="record"
             layout="vertical"
             @submit="save"
@@ -301,22 +291,20 @@ const { search, matches } = useSearch()
               role="alert"
               >{{ actionError }}</Alert
             >
-            <div class="application-actions">
-              <Button
-                :disabled="saving"
-                @click="closeApplication"
-                >{{ t('common.cancel') }}</Button
-              ><Button
-                type="primary"
-                html-type="submit"
-                :disabled="!ready || recordChanged"
-                :loading="saving"
-                >{{ t('common.save') }}</Button
-              >
-            </div>
           </Form>
-        </section>
-      </Drawer>
+        </template>
+
+        <template #actions
+          ><Button
+            type="primary"
+            html-type="submit"
+            form="console-application-form"
+            :disabled="!ready || recordChanged"
+            :loading="saving"
+            >{{ t('common.save') }}</Button
+          ></template
+        >
+      </WorkspaceDrawer>
       <EnableDialog
         v-if="pendingStatus"
         entity="applications"
@@ -337,13 +325,5 @@ const { search, matches } = useSearch()
 h3 {
   margin: 0 0 16px;
   font-size: 16px;
-}
-.application-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  border-top: 1px solid var(--color-border-2);
-  margin-top: 24px;
-  padding-top: 16px;
 }
 </style>

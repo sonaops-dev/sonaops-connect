@@ -1,10 +1,14 @@
 <script setup lang="ts" generic="Row extends object">
-import { Table } from '@arco-design/web-vue'
+import { Button, Table } from '@arco-design/web-vue'
 import { computed, ref, watch } from 'vue'
 import { t } from './locale'
 import TableScrollRegion from './TableScrollRegion.vue'
 
-const props = defineProps<{ rows: Row[]; columns: string[] }>()
+const props = defineProps<{
+  rows: Row[]
+  columns: string[]
+  columnWidths?: (number | undefined)[]
+}>()
 const page = ref(1)
 const pageSize = ref(10)
 const pageCount = computed(() => Math.max(1, Math.ceil(props.rows.length / pageSize.value)))
@@ -25,6 +29,7 @@ const slotColumns = computed(() =>
     title,
     dataIndex: String(index),
     slotName: String(index),
+    width: props.columnWidths?.[index],
   })),
 )
 const annotatedRows = computed(() =>
@@ -89,20 +94,22 @@ defineSlots<{
           </option>
         </select></label
       >
-      <button
-        type="button"
+      <Button
+        size="small"
+        html-type="button"
         :aria-disabled="page <= 1"
         @click="page > 1 && page--"
       >
         {{ t('dataTable.previous') }}
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        size="small"
+        html-type="button"
         :aria-disabled="page >= pageCount"
         @click="page < pageCount && page++"
       >
         {{ t('dataTable.next') }}
-      </button>
+      </Button>
     </nav>
   </div>
 </template>
@@ -112,11 +119,11 @@ defineSlots<{
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 8px 12px;
+  justify-content: flex-end;
+  padding: 12px 16px;
   color: var(--color-text-2);
   font-size: 13px;
 }
-.table-pagination button,
 .table-pagination select {
   color: var(--color-text-1);
   background: var(--color-bg-2);

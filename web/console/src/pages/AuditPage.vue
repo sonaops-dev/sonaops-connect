@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { vDialogFocus } from '../../../shared/src/dialogFocus'
+import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import { t } from '../../../shared/src/locale'
 import { ref, watch } from 'vue'
-import { Button, Descriptions, DescriptionsItem, Drawer } from '@arco-design/web-vue'
+import { Button, Descriptions, DescriptionsItem } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import { usePageData } from '../../../shared/src/pageData'
@@ -80,7 +80,7 @@ watch(
                   subject: r.subject,
                   actor: r.operator_subject || r.actor,
                   time: timestamp(r.occurred_at),
-                  request: r.request_id || '—',
+                  request: r.request_id || '-',
                   row: index + 1,
                 })
               "
@@ -96,62 +96,48 @@ watch(
         />
       </div>
     </section>
-    <Drawer
+    <WorkspaceDrawer
       :visible="!!selected"
       :title="t('audit.auditEventDetails')"
       :width="'min(560px, 100vw)'"
-      :footer="false"
-      :closable="false"
       unmount-on-close
       @cancel="selected = undefined"
     >
-      <section
+      <Descriptions
         v-if="selected"
-        v-dialog-focus
-        tabindex="-1"
-        role="dialog"
-        aria-modal="true"
-        :aria-label="t('audit.auditEventDetails')"
+        :column="1"
+        bordered
       >
-        <Descriptions
-          v-if="selected"
-          :column="1"
-          bordered
+        <DescriptionsItem :label="t('audit.time')">{{
+          timestamp(selected.occurred_at)
+        }}</DescriptionsItem>
+        <DescriptionsItem :label="t('audit.action')"
+          ><code>{{ selected.action }}</code></DescriptionsItem
         >
-          <DescriptionsItem :label="t('audit.time')">{{
-            timestamp(selected.occurred_at)
-          }}</DescriptionsItem>
-          <DescriptionsItem :label="t('audit.action')"
-            ><code>{{ selected.action }}</code></DescriptionsItem
-          >
-          <DescriptionsItem :label="t('audit.subject')">{{
-            selected.subject || '—'
-          }}</DescriptionsItem>
-          <DescriptionsItem :label="t('audit.actor')">{{ selected.actor || '—' }}</DescriptionsItem>
-          <DescriptionsItem :label="t('audit.actorType')">{{
-            selected.actor_type || '—'
-          }}</DescriptionsItem>
-          <DescriptionsItem :label="t('audit.operatorSubject')">{{
-            selected.operator_subject || '—'
-          }}</DescriptionsItem>
-          <DescriptionsItem :label="t('audit.operatorIssuer')">{{
-            selected.operator_issuer || '—'
-          }}</DescriptionsItem>
-          <DescriptionsItem :label="t('audit.oauthClientId')">{{
-            selected.oauth_client_id || '—'
-          }}</DescriptionsItem>
-          <DescriptionsItem :label="t('audit.credentialId')">{{
-            selected.credential_id || '—'
-          }}</DescriptionsItem>
-          <DescriptionsItem :label="t('audit.requestId')"
-            ><code>{{ selected.request_id || '—' }}</code></DescriptionsItem
-          >
-        </Descriptions>
-        <div class="dialog-actions">
-          <Button @click="selected = undefined">{{ t('common.close') }}</Button>
-        </div>
-      </section>
-    </Drawer>
+        <DescriptionsItem :label="t('audit.subject')">{{
+          selected.subject || '-'
+        }}</DescriptionsItem>
+        <DescriptionsItem :label="t('audit.actor')">{{ selected.actor || '-' }}</DescriptionsItem>
+        <DescriptionsItem :label="t('audit.actorType')">{{
+          selected.actor_type || '-'
+        }}</DescriptionsItem>
+        <DescriptionsItem :label="t('audit.operatorSubject')">{{
+          selected.operator_subject || '-'
+        }}</DescriptionsItem>
+        <DescriptionsItem :label="t('audit.operatorIssuer')">{{
+          selected.operator_issuer || '-'
+        }}</DescriptionsItem>
+        <DescriptionsItem :label="t('audit.oauthClientId')">{{
+          selected.oauth_client_id || '-'
+        }}</DescriptionsItem>
+        <DescriptionsItem :label="t('audit.credentialId')">{{
+          selected.credential_id || '-'
+        }}</DescriptionsItem>
+        <DescriptionsItem :label="t('audit.requestId')"
+          ><code>{{ selected.request_id || '-' }}</code></DescriptionsItem
+        >
+      </Descriptions>
+    </WorkspaceDrawer>
   </PageView>
 </template>
 <style scoped>

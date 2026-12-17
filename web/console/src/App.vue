@@ -18,6 +18,7 @@ import { arcoLocale, t } from '../../shared/src/locale'
 import { uiMessage } from '../../shared/src/api'
 import AppFrame from '../../shared/src/AppFrame.vue'
 import Gate from '../../shared/src/Gate.vue'
+import EmptyState from '../../shared/src/EmptyState.vue'
 import { consoleAccessKey, sessionCan } from './access'
 import { usePlatform } from '../../shared/src/usePlatform'
 import { useWorkspace } from '../../shared/src/useWorkspace'
@@ -196,6 +197,7 @@ const heading = computed(() => ({
 
 <template>
   <ConfigProvider :locale="arcoLocale">
+    <template #empty><EmptyState /></template>
     <div
       v-if="loading"
       class="loading"

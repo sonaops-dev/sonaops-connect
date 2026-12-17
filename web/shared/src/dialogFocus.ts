@@ -91,20 +91,41 @@ function activate(element: HTMLElement) {
   })
 }
 
+function syncDialog(element: HTMLElement, visible: boolean | undefined, drawer?: boolean) {
+  const target = drawer ? element.closest<HTMLElement>('.arco-drawer') : element
+  if (!target) return
+  if (visible === false) {
+    cleanup.get(target)?.()
+    cleanup.delete(target)
+    if (drawer) {
+      target.removeAttribute('role')
+      target.removeAttribute('aria-modal')
+      target.removeAttribute('aria-label')
+      target.setAttribute('inert', '')
+    }
+    return
+  }
+  if (drawer) {
+    target.setAttribute('role', 'dialog')
+    target.setAttribute('aria-modal', 'true')
+    target.setAttribute('aria-label', element.dataset.drawerTitle ?? '')
+    target.tabIndex = -1
+    if (!cleanup.has(target)) target.removeAttribute('inert')
+  }
+  activate(target)
+}
+
 export const vDialogFocus: ObjectDirective<HTMLElement, boolean | undefined> = {
   mounted(element, binding) {
-    if (binding.value !== false) activate(element)
+    syncDialog(element, binding.value, binding.modifiers.drawer)
   },
   updated(element, binding) {
-    if (binding.value === false) {
-      cleanup.get(element)?.()
-      cleanup.delete(element)
-    } else {
-      activate(element)
-    }
+    syncDialog(element, binding.value, binding.modifiers.drawer)
   },
-  unmounted(element) {
-    cleanup.get(element)?.()
-    cleanup.delete(element)
+  beforeUnmount(element, binding) {
+    if (binding.modifiers.drawer) syncDialog(element, false, true)
+  },
+  unmounted(element, binding) {
+    if (!binding.modifiers.drawer) syncDialog(element, false, false)
   },
 }

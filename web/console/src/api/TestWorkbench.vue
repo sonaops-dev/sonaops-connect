@@ -466,7 +466,7 @@ function test() {
       </p>
       <template v-if="testedStream && testedMode === 'live'">
         <p>
-          {{ t('stream.firstEvent') }} {{ firstEvent === undefined ? '—' : firstEvent + ' ms' }}
+          {{ t('stream.firstEvent') }} {{ firstEvent === undefined ? '-' : firstEvent + ' ms' }}
         </p>
         <small>{{ t('stream.displayLimit') }}</small>
         <pre class="code-block">{{

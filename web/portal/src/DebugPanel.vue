@@ -896,7 +896,7 @@ function confirmCancel() {
             </p>
             <p>
               {{ t('stream.firstEvent') }}
-              {{ firstEvent === undefined ? '—' : firstEvent + ' ms' }}
+              {{ firstEvent === undefined ? '-' : firstEvent + ' ms' }}
             </p>
             <small>{{ t('stream.displayLimit') }}</small>
             <pre class="code-block">{{

@@ -243,7 +243,7 @@ function save() {
               ><strong>#{{ r.id }}</strong></template
             >
             <template v-if="column === 1"
-              >{{ timestamp(r.created_at) }}<small>{{ r.note || '—' }}</small></template
+              >{{ timestamp(r.created_at) }}<small>{{ r.note || '-' }}</small></template
             >
             <template v-if="column === 2">{{ r.actor }}</template>
             <template v-if="column === 3">{{ r.route_count }}</template>
@@ -304,7 +304,7 @@ function save() {
         <p v-if="!versions.find((v) => v.id === viewing?.id)?.deployment.instances.length">
           {{ t('deployment.noTargets') }}
         </p>
-        <ul>
+        <ul class="deployment-instances">
           <li
             v-for="instance in versions.find((v) => v.id === viewing?.id)?.deployment.instances"
             :key="instance.id"
@@ -320,11 +320,11 @@ function save() {
             </p>
             <p>{{ t('deployment.deadline') }} {{ timestamp(instance.deadline) }}</p>
             <p>
-              {{ t('deployment.loadedDigest') }} <code>{{ instance.snapshot_digest || '—' }}</code>
+              {{ t('deployment.loadedDigest') }} <code>{{ instance.snapshot_digest || '-' }}</code>
             </p>
             <p>
               {{ t('deployment.expectedDigest') }}
-              <code>{{ instance.expected_digest || '—' }}</code>
+              <code>{{ instance.expected_digest || '-' }}</code>
             </p>
             <p
               v-if="instance.error"
@@ -515,5 +515,14 @@ function save() {
   display: grid;
   gap: 4px;
   padding-block: 6px;
+}
+</style>
+
+<style scoped>
+.deployment-instances {
+  display: grid;
+  gap: 16px;
+  padding-inline-start: 20px;
+  overflow-wrap: anywhere;
 }
 </style>

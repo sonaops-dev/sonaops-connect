@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
-import { vDialogFocus } from '../../../shared/src/dialogFocus'
+import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Alert, Badge, Button, Drawer, Form, Input, Message, Tag } from '@arco-design/web-vue'
+import { Alert, Badge, Button, Form, Input, Message, Tag } from '@arco-design/web-vue'
 import { APIError, uiMessage } from '../../../shared/src/api'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -474,7 +474,7 @@ function releaseSaved() {
           </div>
           <div>
             <h3>{{ t('upstreams.publishedAddress') }}</h3>
-            <code>{{ selected.published_config ? endpoint(selected.published_config) : '—' }}</code>
+            <code>{{ selected.published_config ? endpoint(selected.published_config) : '-' }}</code>
           </div>
           <div v-if="selected.caller_identity.type === 'signed_jwt'">
             <h3>{{ t('upstreams.signingKey') }}</h3>
@@ -699,66 +699,53 @@ function releaseSaved() {
           >
         </Alert>
       </Modal>
-      <Drawer
+      <WorkspaceDrawer
         v-if="form"
         :visible="!restricted"
         :title="form.id ? t('upstreams.editUpstreamDraft') : t('overview.registerUpstream')"
         :width="'min(760px, 100vw)'"
-        :footer="false"
-        :closable="!saving"
-        :esc-to-close="!saving"
-        :mask-closable="false"
+        :busy="saving"
         @cancel="closeForm"
       >
-        <section
-          v-dialog-focus="!restricted"
-          tabindex="-1"
-          role="dialog"
-          aria-modal="true"
-          :aria-label="form.id ? t('upstreams.editUpstreamDraft') : t('overview.registerUpstream')"
+        <PageRefreshNotice :disabled="saving" />
+        <Form
+          id="upstream-editor-form"
+          :model="{}"
+          layout="vertical"
+          class="dialog-form"
+          @submit="save"
         >
-          <PageRefreshNotice :disabled="saving" />
-          <Form
-            :model="{}"
-            layout="vertical"
-            class="dialog-form"
-            @submit="save"
+          <Alert
+            v-if="blocked"
+            type="warning"
+            role="status"
+            >{{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}</Alert
           >
-            <Alert
-              v-if="blocked"
-              type="warning"
-              role="status"
-              >{{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}</Alert
-            >
-            <UpstreamForm
-              v-model:networks="networks"
-              :draft="form.draft"
-              :editing="Boolean(form.id)"
-              :profiles="profiles"
-            />
-            <Alert
-              v-if="actionError"
-              type="error"
-              role="alert"
-              >{{ actionError }}</Alert
-            >
-            <div class="upstream-form-actions">
-              <Button
-                :disabled="saving"
-                @click="closeForm"
-                >{{ t('common.cancel') }}</Button
-              >
-              <Button
-                type="primary"
-                html-type="submit"
-                :disabled="blocked"
-                :loading="saving"
-                >{{ form.id ? t('apIs.saveDraft') : t('upstreams.register') }}</Button
-              >
-            </div>
-          </Form>
-        </section>
-      </Drawer>
+          <UpstreamForm
+            v-model:networks="networks"
+            :draft="form.draft"
+            :editing="Boolean(form.id)"
+            :profiles="profiles"
+          />
+          <Alert
+            v-if="actionError"
+            type="error"
+            role="alert"
+            >{{ actionError }}</Alert
+          >
+        </Form>
+
+        <template #actions
+          ><Button
+            type="primary"
+            html-type="submit"
+            form="upstream-editor-form"
+            :disabled="blocked"
+            :loading="saving"
+            >{{ form?.id ? t('apIs.saveDraft') : t('upstreams.register') }}</Button
+          ></template
+        >
+      </WorkspaceDrawer>
       <Modal
         v-if="dialog === 'probe'"
         :visible="!restricted"
@@ -845,12 +832,6 @@ function releaseSaved() {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
-}
-.upstream-form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 12px;
 }
 .upstream-content,
 .upstream-detail,

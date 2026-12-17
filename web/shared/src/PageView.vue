@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { uiMessage } from './api'
 import { t } from './locale'
-import { Alert, Button, Spin } from '@arco-design/web-vue'
+import { Alert, Button, Card, Spin } from '@arco-design/web-vue'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import { computed, ref, watch } from 'vue'
 import type { LoadStatus } from './pageData'
@@ -35,29 +35,34 @@ const mayShow = computed(
 </script>
 
 <template>
-  <div class="page-title">
-    <div>
-      <h1>{{ title }}</h1>
-      <p>{{ description }}</p>
+  <Card
+    :bordered="false"
+    class="page-heading"
+  >
+    <div class="page-title">
+      <div>
+        <h1>{{ title }}</h1>
+        <p>{{ description }}</p>
+      </div>
+      <div
+        v-if="reload || ($slots.actions && !loadError)"
+        class="action-row"
+      >
+        <Button
+          v-if="reload"
+          :aria-label="t('pageView.refresh')"
+          :loading="reloadBusy"
+          :disabled="reloadBusy"
+          @click="reload"
+          ><IconRefresh
+        /></Button>
+        <slot
+          v-if="mayShow && hadSnapshot"
+          name="actions"
+        />
+      </div>
     </div>
-    <div
-      v-if="reload || ($slots.actions && !loadError)"
-      class="action-row"
-    >
-      <Button
-        v-if="reload"
-        :aria-label="t('pageView.refresh')"
-        :loading="reloadBusy"
-        :disabled="reloadBusy"
-        @click="reload"
-        ><IconRefresh
-      /></Button>
-      <slot
-        v-if="mayShow && hadSnapshot"
-        name="actions"
-      />
-    </div>
-  </div>
+  </Card>
   <Alert
     v-if="loadError || error || loadStatus === 'forbidden'"
     type="error"

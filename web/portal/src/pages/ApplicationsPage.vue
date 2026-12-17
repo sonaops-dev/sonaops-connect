@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
-import { vDialogFocus } from '../../../shared/src/dialogFocus'
+import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import { t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
@@ -9,7 +9,6 @@ import {
   Button,
   Descriptions,
   DescriptionsItem,
-  Drawer,
   Form,
   FormItem,
   Input,
@@ -307,7 +306,7 @@ function save() {
                   >
                 </li>
               </ul>
-              <span v-else>—</span>
+              <span v-else>-</span>
             </template>
             <template v-if="column === 3">{{
               row.ip_allowlist?.length ? row.ip_allowlist.join(', ') : t('common.unrestricted')
@@ -338,30 +337,19 @@ function save() {
     </section>
 
     <template #dialogs>
-      <Drawer
+      <WorkspaceDrawer
         :visible="!!draft && mayViewSnapshot && !credentialApp"
         :unmount-on-close="false"
         :title="draft?.id ? t('applications.editApplication') : t('applications.createApplication')"
         :width="'min(640px, 100vw)'"
-        :footer="false"
-        :mask-closable="false"
-        :closable="!saving && !credentialApp"
-        :esc-to-close="!saving && !credentialApp"
         @open="onDrawerOpen"
+        :busy="saving"
         @cancel="closeApplication"
       >
-        <section
-          v-dialog-focus="!!draft && mayViewSnapshot && !credentialApp"
-          tabindex="-1"
-          v-if="draft"
-          role="dialog"
-          aria-modal="true"
-          :aria-label="
-            draft.id ? t('applications.editApplication') : t('applications.createApplication')
-          "
-        >
+        <template v-if="draft">
           <PageRefreshNotice :disabled="saving" />
           <Form
+            id="portal-application-form"
             :model="draft"
             layout="vertical"
             @submit="save"
@@ -478,22 +466,20 @@ function save() {
               role="alert"
               >{{ actionError }}</Alert
             >
-            <div class="application-actions">
-              <Button
-                :disabled="saving"
-                @click="closeApplication"
-                >{{ t('common.cancel') }}</Button
-              ><Button
-                type="primary"
-                html-type="submit"
-                :loading="saving"
-                :disabled="status !== 'ready' || draftConflict"
-                >{{ t('managementClients.saveApplication') }}</Button
-              >
-            </div>
           </Form>
-        </section>
-      </Drawer>
+        </template>
+
+        <template #actions
+          ><Button
+            type="primary"
+            html-type="submit"
+            form="portal-application-form"
+            :loading="saving"
+            :disabled="status !== 'ready' || draftConflict"
+            >{{ t('managementClients.saveApplication') }}</Button
+          ></template
+        >
+      </WorkspaceDrawer>
       <CredentialsDialog
         v-if="credentialApp"
         ref="credentialsDialog"
@@ -536,13 +522,5 @@ function save() {
 .application-help {
   margin: 0 0 16px;
   color: var(--color-text-2);
-}
-.application-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  border-top: 1px solid var(--color-border-2);
-  margin-top: 24px;
-  padding-top: 16px;
 }
 </style>

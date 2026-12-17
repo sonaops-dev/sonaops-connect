@@ -364,11 +364,11 @@ function saveAccount() {
           </div>
           <div>
             <dt>{{ t('developerDetails.contact') }}</dt>
-            <dd>{{ developer.contact || '—' }}</dd>
+            <dd>{{ developer.contact || '-' }}</dd>
           </div>
           <div>
             <dt>{{ t('developerDetails.phone') }}</dt>
-            <dd>{{ developer.phone || '—' }}</dd>
+            <dd>{{ developer.phone || '-' }}</dd>
           </div>
           <div>
             <dt>{{ t('common.created') }}</dt>
@@ -507,7 +507,7 @@ function saveAccount() {
               >{{ row.enabled ? t('common.enabled') : t('common.disabled') }}</Tag
             >
             <template v-if="column === 2">{{
-              row.api_ids.map((id) => apiNames.get(id) ?? id).join(', ') || '—'
+              row.api_ids.map((id) => apiNames.get(id) ?? id).join(', ') || '-'
             }}</template>
           </template>
         </DataTable>

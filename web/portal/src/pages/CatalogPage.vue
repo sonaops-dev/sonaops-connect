@@ -7,7 +7,6 @@ import {
   Card,
   Collapse,
   CollapseItem,
-  Empty,
   InputSearch,
   Menu,
   MenuItem,
@@ -21,6 +20,7 @@ import {
 import { usePageData } from '../../../shared/src/pageData'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import PageView from '../../../shared/src/PageView.vue'
+import EmptyState from '../../../shared/src/EmptyState.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 import type { PublicAPI, Schema } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
@@ -166,7 +166,7 @@ const parameters = computed(() => {
         ? parameter.schema.type.join(' | ')
         : parameter.schema.type,
       required: !!parameter.required,
-      description: parameter.schema.description || '—',
+      description: parameter.schema.description || '-',
       parameter,
     })),
   )
@@ -437,9 +437,9 @@ const errorColumns = computed(() => [
               >
             </Table>
           </TableScrollRegion>
-          <Empty
+          <EmptyState
             v-else
-            :description="t('catalog.noRequestParameters')"
+            :title="t('catalog.noRequestParameters')"
           />
           <Collapse
             v-if="parameters.length"
@@ -609,8 +609,8 @@ const errorColumns = computed(() => [
           v-else
           class="catalog-empty"
         >
-          <Empty
-            :description="
+          <EmptyState
+            :title="
               props.selected
                 ? t('catalog.selectionUnavailable')
                 : search

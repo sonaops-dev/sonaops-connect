@@ -134,7 +134,7 @@ async function submit() {
             value=""
             disabled
           >
-            —
+            -
           </option>
           <option
             v-for="upstream in upstreams.filter(

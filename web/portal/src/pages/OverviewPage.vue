@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
 import { computed } from 'vue'
-import { Alert, Button, Card, Col, Row, Statistic } from '@arco-design/web-vue'
+import {
+  IconApps,
+  IconBook,
+  IconCode,
+  IconExperiment,
+  IconExclamationCircle,
+  IconThunderbolt,
+} from '@arco-design/web-vue/es/icon'
+import { Alert, Avatar, Button, Card, Statistic, Steps, Step } from '@arco-design/web-vue'
 import { usePageData } from '../../../shared/src/pageData'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import PageView from '../../../shared/src/PageView.vue'
@@ -19,11 +27,20 @@ const {
 } = usePageData(() => portal.get<Overview>('overview'), undefined)
 providePageVisibility(status, refresh)
 const metrics = computed(() => [
-  { title: t('portal.myApplications'), count: overview.value?.applications },
-  { title: t('overview.availableApis'), count: overview.value?.apis },
-  { title: t('overviewPortal.requests24'), count: overview.value?.calls },
-  { title: t('overviewPortal.nonSuccess24'), count: overview.value?.errors },
+  { icon: IconApps, title: t('portal.myApplications'), count: overview.value?.applications },
+  { icon: IconCode, title: t('overview.availableApis'), count: overview.value?.apis },
+  { icon: IconThunderbolt, title: t('overviewPortal.requests24'), count: overview.value?.calls },
+  {
+    icon: IconExclamationCircle,
+    title: t('overviewPortal.nonSuccess24'),
+    count: overview.value?.errors,
+  },
 ])
+const shortcuts = [
+  { page: 'applications', label: 'portal.myApplications', icon: IconApps },
+  { page: 'catalog', label: 'portal.apiDocumentation', icon: IconBook },
+  { page: 'debug', label: 'portal.apiDebugger', icon: IconExperiment },
+] as const
 </script>
 <template>
   <PageView
@@ -51,7 +68,6 @@ const metrics = computed(() => [
       class="getting-started"
     >
       <div class="getting-started-copy">
-        <span class="eyebrow">{{ t('portal.gettingStarted') }}</span>
         <h2>{{ t('portal.onboardingTitle') }}</h2>
         <p>{{ t('portal.onboardingDescription') }}</p>
         <div class="quick-actions">
@@ -63,55 +79,62 @@ const metrics = computed(() => [
           <Button @click="emit('navigate', 'catalog')">{{ t('overview.browseApis') }}</Button>
         </div>
       </div>
-      <ol class="getting-started-steps">
-        <li>
-          <span>01</span>
-          <div>
-            <strong>{{ t('overview.browseApis') }}</strong>
-            <p>{{ t('overview.reviewTheAvailableApiDocumentation') }}</p>
-          </div>
-        </li>
-        <li>
-          <span>02</span>
-          <div>
-            <strong>{{ t('applications.createApplication') }}</strong>
-            <p>{{ t('overview.chooseApiScopeAndCreateCredentials') }}</p>
-          </div>
-        </li>
-        <li>
-          <span>03</span>
-          <div>
-            <strong>{{ t('overview.sendARequest') }}</strong>
-            <p>{{ t('overview.useAShortLivedTokenToCallThe') }}</p>
-          </div>
-        </li>
-      </ol>
+      <Steps
+        direction="vertical"
+        :current="1"
+      >
+        <Step
+          :title="t('overview.browseApis')"
+          :description="t('overview.reviewTheAvailableApiDocumentation')"
+        />
+        <Step
+          :title="t('applications.createApplication')"
+          :description="t('overview.chooseApiScopeAndCreateCredentials')"
+        />
+        <Step
+          :title="t('overview.sendARequest')"
+          :description="t('overview.useAShortLivedTokenToCallThe')"
+        />
+      </Steps>
     </section>
-    <Row
+    <Card
       v-if="overview"
-      :gutter="16"
+      :bordered="false"
       class="overview-metrics"
     >
-      <Col
-        v-for="metric in metrics"
-        :key="metric.title"
-        :xs="12"
-        :lg="6"
-        ><Card :bordered="false"
-          ><Statistic
+      <div class="workplace-stats">
+        <div
+          v-for="metric in metrics"
+          :key="metric.title"
+          class="workplace-stat"
+        >
+          <Avatar :size="48"><component :is="metric.icon" /></Avatar>
+          <Statistic
             :title="metric.title"
-            :value="metric.count ?? 0" /></Card
-      ></Col>
-    </Row>
+            :value="metric.count ?? 0"
+            show-group-separator
+          />
+        </div>
+      </div>
+    </Card>
     <Card
       v-if="overview && overview.applications"
       :title="t('overview.quickAccess')"
       :bordered="false"
     >
-      <div class="quick-actions">
-        <Button @click="emit('navigate', 'applications')">{{ t('portal.myApplications') }}</Button
-        ><Button @click="emit('navigate', 'catalog')">{{ t('portal.apiDocumentation') }}</Button
-        ><Button @click="emit('navigate', 'debug')">{{ t('portal.apiDebugger') }}</Button>
+      <div class="workplace-shortcuts">
+        <Button
+          v-for="shortcut in shortcuts"
+          :key="shortcut.page"
+          type="text"
+          @click="emit('navigate', shortcut.page)"
+        >
+          <component
+            :is="shortcut.icon"
+            aria-hidden="true"
+          />
+          <span>{{ t(shortcut.label) }}</span>
+        </Button>
       </div>
     </Card>
   </PageView>
@@ -121,7 +144,6 @@ const metrics = computed(() => [
   margin-bottom: 20px;
 }
 .overview-metrics {
-  row-gap: 16px;
   margin-bottom: 16px;
 }
 .quick-actions {
@@ -132,11 +154,10 @@ const metrics = computed(() => [
 .getting-started {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 36px;
-  padding: 32px;
-  margin-bottom: 20px;
-  border: 1px solid var(--color-border-2);
-  border-radius: 12px;
+  gap: 24px;
+  padding: 20px;
+  margin-bottom: 16px;
+  border-radius: 4px;
   background: var(--color-bg-2);
 }
 .getting-started-copy h2 {
@@ -149,43 +170,5 @@ const metrics = computed(() => [
   margin: 0 0 24px;
   color: var(--color-text-2);
   line-height: 1.7;
-}
-.eyebrow {
-  color: rgb(var(--primary-6));
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.getting-started-steps {
-  display: grid;
-  gap: 16px;
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-.getting-started-steps li {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-}
-.getting-started-steps li > span {
-  color: rgb(var(--primary-6));
-  font-size: 13px;
-  font-weight: 600;
-}
-.getting-started-steps strong {
-  font-size: 14px;
-}
-.getting-started-steps p {
-  margin: 4px 0 0;
-  color: var(--color-text-2);
-  line-height: 1.5;
-}
-@media (max-width: 700px) {
-  .getting-started {
-    padding: 24px;
-    gap: 24px;
-  }
 }
 </style>
