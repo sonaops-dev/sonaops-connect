@@ -9,7 +9,12 @@ import ConversionEditor from './ConversionEditor.vue'
 import PredicateEditor from './PredicateEditor.vue'
 import Modal from '../../../shared/src/Modal.vue'
 
-const props = defineProps<{ projection: Projection; schema?: Schema; label: string }>()
+const props = defineProps<{
+  projection: Projection
+  schema?: Schema
+  label: string
+  message?: boolean
+}>()
 const mappingKeys = new WeakMap<Projection, number>()
 const newMappingNames = new WeakMap<Projection, string>()
 const pendingNames = ref<Record<number, string>>({})
@@ -133,8 +138,12 @@ function confirmChange() {
   >
     <div class="fields">
       <div class="columns heading">
-        <span>{{ t('projectionEditor.upstreamSourcePath') }}</span
-        ><span>{{ t('projectionEditor.publicPropertyName') }}</span
+        <span>{{
+          t(message ? 'workspace.socketSource' : 'projectionEditor.upstreamSourcePath')
+        }}</span
+        ><span>{{
+          t(message ? 'workspace.socketTarget' : 'projectionEditor.publicPropertyName')
+        }}</span
         ><span>{{ locale === 'zh-CN' ? '类型' : 'Type' }}</span>
       </div>
       <button
@@ -167,7 +176,7 @@ function confirmChange() {
       >
         <strong>{{ row.name }}</strong>
         <label v-if="row.parent"
-          >{{ t('projectionEditor.publicPropertyName') }}
+          >{{ t(message ? 'workspace.socketTarget' : 'projectionEditor.publicPropertyName') }}
           <Input
             :model-value="pendingNames[row.key] ?? row.name"
             :input-attrs="{
@@ -193,7 +202,7 @@ function confirmChange() {
             />
           </div>
           <label v-if="!row.node.expression"
-            >{{ t('projectionEditor.upstreamSourcePath')
+            >{{ t(message ? 'workspace.socketSource' : 'projectionEditor.upstreamSourcePath')
             }}<Input
               v-model.trim="row.node.from"
               :input-attrs="{
@@ -254,6 +263,7 @@ function confirmChange() {
 </template>
 <style scoped>
 .mapping {
+  min-width: 0;
   display: grid;
   gap: 16px;
   grid-template-columns: repeat(auto-fit, minmax(min(370px, 100%), 1fr));
@@ -303,5 +313,19 @@ button.columns[aria-pressed='true'] {
 .editor label {
   display: grid;
   gap: 6px;
+}
+@container (min-width: 960px) {
+  .mapping {
+    grid-template-columns: minmax(0, 1fr) clamp(380px, 36%, 570px);
+  }
+}
+.editor {
+  border-radius: 6px;
+  background: var(--color-bg-2);
+}
+.heading {
+  font-size: 13px;
+  color: var(--color-text-2);
+  background: var(--color-fill-1);
 }
 </style>

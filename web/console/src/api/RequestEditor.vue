@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { IconDelete } from '@arco-design/web-vue/es/icon'
 import { t } from '../../../shared/src/locale'
 import { Button, Checkbox, Input, Select } from '@arco-design/web-vue'
 import { computed, watch, nextTick, ref, toRaw } from 'vue'
@@ -331,8 +332,8 @@ function reveal(event: Event) {
                   "
                   :title="t('requestEditor.removeParameter')"
                   @click="removeParameter(key, record.name, record.parameter, record.id, $event)"
-                  >×</Button
-                >
+                  ><template #icon><IconDelete /></template
+                ></Button>
               </template>
             </SchemaEditor>
           </div>
@@ -456,7 +457,7 @@ function reveal(event: Event) {
 }
 .header {
   display: grid;
-  grid-template-columns: minmax(155px, 1.2fr) 118px 72px minmax(118px, 1fr) 172px;
+  grid-template-columns: minmax(155px, 1fr) 136px 84px minmax(118px, 1.2fr) 120px;
   gap: 8px;
   align-items: center;
   min-height: 36px;
@@ -472,5 +473,9 @@ function reveal(event: Event) {
   .rows:has(.schema-editor .active) {
     padding-right: 390px;
   }
+}
+.header span:last-child,
+.header:not(.path) span:nth-child(3) {
+  text-align: center;
 }
 </style>

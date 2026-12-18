@@ -6,8 +6,8 @@ const props = defineProps<{ streaming: boolean }>()
 const policy = defineModel<CallPolicy>()
 </script>
 <template>
-  <details>
-    <summary>{{ t('callPolicy.title') }}</summary>
+  <section class="call-policy">
+    <h3>{{ t('callPolicy.title') }}</h3>
     <p>{{ t('callPolicy.help') }}</p>
     <Checkbox
       :model-value="!!policy"
@@ -101,10 +101,21 @@ const policy = defineModel<CallPolicy>()
         /></label>
       </template>
     </div>
-  </details>
+  </section>
 </template>
 
 <style scoped>
+.call-policy {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.call-policy :is(p, h3) {
+  margin: 0;
+}
+.call-policy .form-grid {
+  width: 100%;
+}
 .select-field {
   display: grid;
   gap: 6px;

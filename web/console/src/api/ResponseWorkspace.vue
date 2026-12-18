@@ -142,7 +142,7 @@ function confirmChange() {
       />
     </section>
     <section>
-      <h2>{{ t('routeForm.publicResponse') }}</h2>
+      <h2 v-if="!route.websocket_policy">{{ t('routeForm.publicResponse') }}</h2>
       <RawBodyEditor
         v-if="route.public_response.format === 'raw' && route.public_response.raw"
         :spec="route.public_response.raw"

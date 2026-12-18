@@ -2,21 +2,12 @@
 import { IconFile, IconSwap, IconSettings } from '@arco-design/web-vue/es/icon'
 import HttpMethod from '../../shared/src/HttpMethod.vue'
 import { t } from '../../shared/src/locale'
-import {
-  Button,
-  Collapse,
-  CollapseItem,
-  Input,
-  InputNumber,
-  Select,
-  TabPane,
-  Tabs,
-  Textarea,
-} from '@arco-design/web-vue'
+import { Button, Input, Select, TabPane, Tabs, Textarea } from '@arco-design/web-vue'
 import { computed, ref, watch } from 'vue'
-import GovernanceEditor from '../../shared/src/GovernanceEditor.vue'
+import GovernanceFields from '../../shared/src/GovernanceFields.vue'
 import Modal from '../../shared/src/Modal.vue'
 import CallPolicyEditor from './api/CallPolicyEditor.vue'
+import LimitField from '../../shared/src/LimitField.vue'
 import OptionalNumber from '../../shared/src/OptionalNumber.vue'
 import type {
   APIRoute,
@@ -360,13 +351,6 @@ const activeSection = defineModel<string>('section', { default: 'api-base' })
 watch(activeSection, () => {
   document.querySelector('#api-editor-form')?.closest('.page-view__body')?.scrollTo(0, 0)
 })
-const expandedAdvanced = ref<string[]>([])
-watch(
-  () => props.route,
-  () => {
-    expandedAdvanced.value = []
-  },
-)
 </script>
 
 <template>
@@ -550,74 +534,68 @@ watch(
         />
       </div>
     </div>
-    <Collapse
-      v-model:active-key="expandedAdvanced"
-      class="policy-settings"
-      :bordered="false"
-      ><CollapseItem key="advanced">
-        <template #header
-          ><span class="policy-title"
-            ><IconSettings />{{ t('routeForm.advancedSettings') }}</span
-          ></template
-        >
-        <div class="form-grid">
-          <label
-            >{{ t('routeForm.requestTimeoutMs')
-            }}<OptionalNumber
+    <details class="policy-settings">
+      <summary>
+        <span class="policy-title"><IconSettings />{{ t('routeForm.advancedSettings') }}</span>
+      </summary>
+      <div class="policy-body">
+        <section>
+          <h3>{{ t('workspace.baselineLimits') }}</h3>
+          <div class="form-grid">
+            <LimitField
+              kind="time"
+              :label="t('workspace.requestTimeout')"
+              :placeholder="t('workspace.inheritTimeout')"
               v-model="route.timeout_ms"
               :min="100"
               :max="10000"
-          /></label>
-          <label
-            >{{ t('routeForm.rateLimitPerApplicationRequestsMin')
-            }}<OptionalNumber
-              v-model="route.rate_per_minute"
-              :min="1"
-              :max="60000"
-          /></label>
-        </div>
-        <GovernanceEditor v-model="route.governance" />
-        <div
-          v-if="route.transfer_policy"
-          class="form-grid"
-        >
-          <label
-            >{{ t('raw.duration')
-            }}<InputNumber
-              :placeholder="t('forms.enterNumber')"
+            />
+            <label
+              >{{ t('routeForm.rateLimitPerApplicationRequestsMin')
+              }}<OptionalNumber
+                v-model="route.rate_per_minute"
+                :min="1"
+                :max="60000"
+            /></label>
+          </div>
+        </section>
+        <section>
+          <h3>{{ t('governance.title') }}</h3>
+          <GovernanceFields v-model="route.governance" />
+        </section>
+        <section v-if="route.transfer_policy">
+          <h3>{{ t('workspace.transferLimits') }}</h3>
+          <div class="form-grid">
+            <LimitField
+              kind="time"
+              :label="t('workspace.transferDuration')"
               v-model="route.transfer_policy.max_duration_ms"
-              :precision="0"
               :min="100"
               :max="3600000"
-              :input-attrs="{ required: true }"
-          /></label>
-          <label
-            >{{ t('raw.idle')
-            }}<InputNumber
-              :placeholder="t('forms.enterNumber')"
+            />
+            <LimitField
+              kind="time"
+              :label="t('workspace.transferIdle')"
               v-model="route.transfer_policy.idle_timeout_ms"
-              :precision="0"
               :min="100"
               :max="300000"
-              :input-attrs="{ required: true }"
-          /></label>
-          <label
-            >{{ t('raw.write')
-            }}<InputNumber
-              :placeholder="t('forms.enterNumber')"
+            />
+            <LimitField
+              kind="time"
+              :label="t('workspace.transferWrite')"
               v-model="route.transfer_policy.write_timeout_ms"
-              :precision="0"
               :min="100"
               :max="30000"
-              :input-attrs="{ required: true }"
-          /></label>
-        </div>
+            />
+          </div>
+        </section>
         <CallPolicyEditor
           v-if="!route.inbound_webhook && !route.websocket_policy"
           v-model="route.call_policy"
           :streaming="route.public_response.mode !== 'single'"
-        /> </CollapseItem
-    ></Collapse>
+        />
+      </div>
+    </details>
   </section>
 
   <section
@@ -918,10 +896,59 @@ watch(
 }
 .policy-settings {
   border-top: 1px solid var(--line);
-}
-.policy-settings :deep(.arco-collapse-item-header) {
   background: var(--color-bg-2);
-  padding-block: 14px;
+}
+#api-base .policy-settings > summary {
+  background: var(--color-bg-2);
+  padding: 16px 24px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#api-base .policy-settings > summary:hover {
+  background: var(--color-fill-1);
+}
+.policy-body {
+  padding-inline: 24px;
+}
+.policy-body > section {
+  padding-block: 18px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.policy-body :deep(h3) {
+  font-size: 14px;
+  color: var(--color-text-1);
+  margin: 0;
+}
+.policy-body :deep(.form-grid) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.policy-body :deep(.arco-input-wrapper),
+.policy-body :deep(.arco-select-view-single) {
+  background: var(--color-bg-2);
+  border-color: var(--color-border-2);
+  border-radius: 5px;
+}
+.policy-body :deep(.arco-input-wrapper:focus-within) {
+  border-color: rgb(var(--primary-6));
+}
+@container workspace (max-width:1100px) {
+  .policy-body :deep(.form-grid) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container workspace (max-width:590px) {
+  .policy-body :deep(.form-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .policy-body {
+    padding-inline: 16px;
+  }
 }
 @container workspace (min-width: 1520px) {
   .identity-fields {

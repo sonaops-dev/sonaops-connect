@@ -1,90 +1,271 @@
 <script setup lang="ts">
-import { Button, Input, InputNumber } from '@arco-design/web-vue'
-import type { WebSocketLimits, WebSocketPolicy } from '../../../shared/src/api'
+import { ref } from 'vue'
+import { Button, Input } from '@arco-design/web-vue'
+import { IconPlus, IconDelete } from '@arco-design/web-vue/es/icon'
+import type { WebSocketPolicy } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
-import ProjectionEditor from './ProjectionEditor.vue'
+import { ui } from './schemaTools'
+import LimitField from '../../../shared/src/LimitField.vue'
 import SchemaEditor from './SchemaEditor.vue'
+import ProjectionEditor from './ProjectionEditor.vue'
 
 const props = defineProps<{ policy: WebSocketPolicy }>()
 const directions = ['client_to_upstream', 'upstream_to_client'] as const
-const limits = [
-  ['max_message_bytes', 'workspace.websocket.messageBytes'],
-  ['max_messages', 'workspace.websocket.messages'],
-  ['max_bytes', 'workspace.websocket.totalBytes'],
-  ['max_duration_ms', 'workspace.websocket.duration'],
-  ['idle_timeout_ms', 'workspace.websocket.idle'],
-  ['heartbeat_interval_ms', 'workspace.websocket.heartbeat'],
-  ['write_timeout_ms', 'workspace.websocket.write'],
-] as const satisfies ReadonlyArray<readonly [keyof WebSocketLimits, string]>
-
+const parts = ['input', 'output', 'mapping'] as const
+const current = ref<(typeof directions)[number]>(directions[0])
+const part = ref<(typeof parts)[number]>('input')
+const titles = {
+  input: 'workspace.websocket.messageInput',
+  output: 'workspace.websocket.messageOutput',
+  mapping: 'workspace.websocket.mapping',
+} as const
 function addOrigin() {
   const origins = (props.policy.allowed_origins ??= [])
   origins.push('')
 }
 </script>
-
 <template>
-  <div class="form-grid">
-    <label
-      v-for="[field, label] in limits"
-      :key="field"
-    >
-      {{ t(label) }}
-      <InputNumber
-        :placeholder="t('forms.enterNumber')"
-        v-model="policy[field]"
-        :input-attrs="{ required: true }"
-        :precision="0"
-        :min="1"
-      />
-    </label>
-    <div class="full">
-      <label
+  <div class="socket">
+    <div class="limits">
+      <section>
+        <h3>{{ ui('消息与容量', 'Message limits') }}</h3>
+        <div class="sizes">
+          <LimitField
+            :label="ui('单条消息上限', 'Message size')"
+            kind="bytes"
+            :min="1"
+            :max="1048576"
+            v-model="policy.max_message_bytes"
+          />
+          <LimitField
+            :label="t('workspace.websocket.totalBytes')"
+            kind="bytes"
+            :min="Math.max(1, policy.max_message_bytes)"
+            :max="1073741824"
+            v-model="policy.max_bytes"
+          />
+          <LimitField
+            :label="t('workspace.websocket.messages')"
+            kind="count"
+            :min="1"
+            :max="1000000"
+            v-model="policy.max_messages"
+          />
+        </div>
+      </section>
+      <section>
+        <h3>{{ ui('会话与超时', 'Session timeouts') }}</h3>
+        <div class="times">
+          <LimitField
+            :label="t('workspace.websocket.duration')"
+            kind="time"
+            :min="100"
+            :max="3600000"
+            v-model="policy.max_duration_ms"
+          />
+          <LimitField
+            :label="t('workspace.websocket.idle')"
+            kind="time"
+            :min="200"
+            :max="Math.min(policy.max_duration_ms, 300000)"
+            v-model="policy.idle_timeout_ms"
+          />
+          <LimitField
+            :label="t('workspace.websocket.heartbeat')"
+            kind="time"
+            :min="100"
+            :max="Math.min(policy.idle_timeout_ms - 1, 30000)"
+            v-model="policy.heartbeat_interval_ms"
+          />
+          <LimitField
+            :label="t('workspace.websocket.write')"
+            kind="time"
+            :min="100"
+            :max="Math.min(policy.max_duration_ms, 30000)"
+            v-model="policy.write_timeout_ms"
+          />
+        </div>
+      </section>
+    </div>
+    <div class="origins">
+      <strong>{{ t('workspace.websocket.origin') }}</strong>
+      <div
         v-for="(_, index) in policy.allowed_origins"
         :key="index"
+        class="origin"
       >
-        {{ t('workspace.websocket.origin') }}
         <Input
           v-model.trim="policy.allowed_origins![index]"
           placeholder="https://app.example.com"
-          :input-attrs="{ required: true }"
+          :input-attrs="{
+            required: true,
+            'aria-label': t('workspace.websocket.origin') + ' ' + (index + 1),
+          }"
         />
         <Button
-          html-type="button"
+          :aria-label="t('common.remove')"
           @click="policy.allowed_origins!.splice(index, 1)"
-        >
-          {{ t('common.remove') }}
-        </Button>
-      </label>
+          ><template #icon><IconDelete /></template
+        ></Button>
+      </div>
       <Button
-        html-type="button"
+        type="text"
+        size="small"
+        :disabled="(policy.allowed_origins?.length ?? 0) >= 16"
         @click="addOrigin"
-        >{{ t('workspace.websocket.addOrigin') }}</Button
+        ><template #icon><IconPlus /></template>{{ t('workspace.websocket.addOrigin') }}</Button
       >
     </div>
+    <div class="message-bar">
+      <h3>{{ ui('消息处理', 'Message handling') }}</h3>
+      <div class="directions">
+        <Button
+          v-for="dir in directions"
+          :key="dir"
+          size="small"
+          :aria-pressed="current === dir"
+          @click="current = dir"
+          >{{
+            t(
+              dir === 'client_to_upstream'
+                ? 'workspace.websocket.client'
+                : 'workspace.websocket.server',
+            )
+          }}</Button
+        >
+      </div>
+    </div>
+    <div class="parts">
+      <button
+        type="button"
+        v-for="item in parts"
+        :key="item"
+        :aria-pressed="part === item"
+        @click="part = item"
+      >
+        {{ t(titles[item]) }}
+      </button>
+    </div>
+    <template
+      v-for="dir in directions"
+      :key="dir"
+    >
+      <div
+        v-for="item in parts"
+        :key="item"
+        v-show="current === dir && part === item"
+        @reveal-field="
+          () => {
+            current = dir
+            part = item
+          }
+        "
+      >
+        <ProjectionEditor
+          v-if="item === 'mapping'"
+          message
+          :schema="policy[dir].output"
+          :projection="policy[dir].mapping"
+          :label="t(titles[item])"
+        />
+        <SchemaEditor
+          v-else
+          :schema="policy[dir][item]"
+          :label="t(titles[item])"
+          message-root
+        />
+      </div>
+    </template>
   </div>
-  <section
-    v-for="direction in directions"
-    :key="direction"
-  >
-    <h3>
-      {{
-        direction === 'client_to_upstream'
-          ? t('workspace.websocket.client')
-          : t('workspace.websocket.server')
-      }}
-    </h3>
-    <SchemaEditor
-      :schema="policy[direction].input"
-      :label="t('workspace.websocket.messageInput')"
-    />
-    <SchemaEditor
-      :schema="policy[direction].output"
-      :label="t('workspace.websocket.messageOutput')"
-    />
-    <ProjectionEditor
-      :projection="policy[direction].mapping"
-      :label="t('workspace.websocket.mapping')"
-    />
-  </section>
 </template>
+<style scoped>
+.socket {
+  container-type: inline-size;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.limits,
+.sizes,
+.times {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sizes,
+.times {
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+}
+@container (min-width:1440px) {
+  .limits {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 4fr);
+    gap: 28px;
+  }
+}
+h3 {
+  font-size: 15px;
+  margin: 0;
+}
+.limits h3 {
+  margin-bottom: 14px;
+}
+.origins,
+.origin,
+.directions,
+.parts,
+.message-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.origin {
+  flex-wrap: nowrap;
+  width: min(360px, 100%);
+}
+.origins {
+  font-size: 13px;
+}
+.message-bar {
+  gap: 20px;
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+}
+.directions {
+  gap: 3px;
+  padding: 3px;
+  background: var(--color-fill-2);
+  border-radius: 6px;
+}
+.directions button {
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: var(--color-text-2);
+}
+.directions button[aria-pressed='true'] {
+  background: var(--color-bg-2);
+  color: rgb(var(--primary-6));
+  box-shadow: 0 1px 4px #0001;
+}
+.parts {
+  border-bottom: 1px solid var(--line);
+  gap: 18px;
+}
+.parts button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--color-text-2);
+  padding: 0 0 10px;
+  cursor: pointer;
+  font: inherit;
+}
+.parts button[aria-pressed='true'] {
+  color: rgb(var(--primary-6));
+  border-color: currentColor;
+  font-weight: 600;
+}
+</style>

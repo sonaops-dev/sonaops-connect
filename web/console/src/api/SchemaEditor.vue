@@ -10,6 +10,7 @@ function schemaNodeKey(schema: SchemaNode) {
 </script>
 
 <script setup lang="ts">
+import { IconPlus, IconSettings, IconDelete } from '@arco-design/web-vue/es/icon'
 import { t } from '../../../shared/src/locale'
 import { watch, computed, nextTick, ref, toRaw } from 'vue'
 import { Textarea, Button, Checkbox, Input, InputNumber, Select } from '@arco-design/web-vue'
@@ -32,6 +33,7 @@ const props = defineProps<{
   optionalPublicBody?: boolean
   publicBody?: boolean
   depth?: number
+  messageRoot?: boolean
   parameter?: boolean
   path?: boolean
 }>()
@@ -313,19 +315,19 @@ function setNumber(
     >
       <Button
         size="small"
-        :type="view === 'fields' ? 'primary' : 'secondary'"
+        :aria-pressed="view === 'fields'"
         @click="view = 'fields'"
         >{{ ui('字段结构', 'Fields') }}</Button
       >
       <Button
         size="small"
-        :type="view === 'json' ? 'primary' : 'secondary'"
+        :aria-pressed="view === 'json'"
         @click="view = 'json'"
         >JSON Schema</Button
       >
       <Button
         size="small"
-        :type="view === 'example' ? 'primary' : 'secondary'"
+        :aria-pressed="view === 'example'"
         @click="view = 'example'"
         >{{ ui('示例数据', 'Example') }}</Button
       >
@@ -414,7 +416,25 @@ function setNumber(
           @click="selected = schemaNodeKey(schema)"
           >{{ schema.reference.key || t('schemas.useShared') }}</Button
         >
-        <div v-if="!path"><slot name="required" /></div>
+        <div
+          v-if="!path"
+          class="required-cell"
+        >
+          <slot name="required">
+            <span
+              v-if="messageRoot"
+              class="fixed-required"
+              :title="ui('消息根节点始终必填', 'The message root is required')"
+              >{{ t('common.required') }}</span
+            >
+            <span
+              v-else
+              class="muted"
+              :title="ui('仅对象属性可设置必填', 'Only object properties can be marked required')"
+              >—</span
+            >
+          </slot>
+        </div>
         <Input
           size="small"
           v-if="!schema.reference"
@@ -432,16 +452,18 @@ function setNumber(
             :aria-label="t('schemaEditor.addProperty')"
             :title="t('schemaEditor.addProperty')"
             @click="addProperty"
-            >＋</Button
-          >
+            ><template #icon><IconPlus /></template
+          ></Button>
           <Button
             ref="trigger"
             type="text"
             size="small"
+            :aria-label="label + ' · ' + t('requestEditor.editConstraints')"
+            :title="t('requestEditor.editConstraints')"
             :aria-expanded="active"
             @click="selected = active ? 0 : schemaNodeKey(schema)"
-            >{{ t('requestEditor.editConstraints') }}</Button
-          >
+            ><template #icon><IconSettings /></template
+          ></Button>
           <slot name="actions" />
         </div>
       </div>
@@ -484,9 +506,8 @@ function setNumber(
                 :aria-label="t('schemaEditor.removeProperty')"
                 :title="t('schemaEditor.removeProperty')"
                 @click="removeProperty(key)"
-                >×</Button
-              ></template
-            >
+                ><template #icon><IconDelete /></template></Button
+            ></template>
           </SchemaEditor>
         </div>
         <SchemaEditor
@@ -691,7 +712,7 @@ function setNumber(
 }
 .field {
   display: grid;
-  grid-template-columns: minmax(155px, 1.2fr) 118px 72px minmax(118px, 1fr) 172px;
+  grid-template-columns: minmax(155px, 1fr) 136px 84px minmax(118px, 1.2fr) 120px;
   gap: 8px;
   align-items: center;
   min-height: 46px;
@@ -713,7 +734,7 @@ function setNumber(
   background: var(--color-fill-1);
 }
 .actions {
-  justify-content: flex-end;
+  justify-content: center;
 }
 .active {
   background: rgb(var(--primary-1));
@@ -760,5 +781,45 @@ function setNumber(
   .rootSchema > .grid-region:has(.active) {
     padding-right: 390px;
   }
+}
+
+.views {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.views button {
+  border-radius: 5px;
+}
+.views button[aria-pressed='true'] {
+  color: rgb(var(--primary-6));
+  background: var(--color-primary-light-1);
+  font-weight: 600;
+}
+.required-cell,
+.header span:nth-child(3),
+.header span:last-child {
+  text-align: center;
+}
+.fixed-required {
+  font-size: 12px;
+  color: var(--color-text-2);
+  background: var(--color-fill-2);
+  border-radius: 4px;
+  padding: 3px 7px;
+}
+.actions :deep(button) {
+  width: 30px;
+  height: 30px;
+  color: var(--color-text-2);
+  border-radius: 5px;
+}
+.actions :deep(button:hover),
+.actions :deep(button[aria-expanded='true']) {
+  background: var(--color-primary-light-1);
+  color: rgb(var(--primary-6));
+}
+.actions :deep(button:has(.arco-icon-delete):hover) {
+  background: var(--color-danger-light-1);
+  color: rgb(var(--danger-6));
 }
 </style>
