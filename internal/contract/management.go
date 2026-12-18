@@ -40,7 +40,7 @@ var managementScopes = []string{
 	"releases:publish", "releases:read", "releases:review", "releases:rollback",
 	"schemas:read", "schemas:write", "schemas:publish",
 	"settings:read", "settings:write",
-	"upstreams:publish", "upstreams:read", "upstreams:rollback", "upstreams:test", "upstreams:write",
+	"upstreams:apply", "upstreams:read", "upstreams:restore", "upstreams:test", "upstreams:write",
 	"webhooks:read", "webhooks:replay", "webhooks:send", "webhooks:targets",
 }
 

@@ -45,10 +45,10 @@ CREATE TABLE management.api_groups (
 );
 CREATE TABLE management.upstreams (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  name text NOT NULL UNIQUE,
+  name text NOT NULL UNIQUE CHECK (octet_length(name) BETWEEN 1 AND 120),
   identifier text NOT NULL UNIQUE CHECK (identifier ~ '^[a-z][a-z0-9-]{0,62}$'),
-  description text NOT NULL DEFAULT '',
-  draft jsonb NOT NULL CHECK (jsonb_typeof(draft) = 'object'),
+  description text NOT NULL DEFAULT '' CHECK (octet_length(description) <= 4000),
+  draft jsonb NOT NULL CHECK (jsonb_typeof(draft) = 'object' AND NOT (draft ?| ARRAY['name', 'description', 'timeout_ms'])),
   draft_generation bigint NOT NULL DEFAULT 1 CHECK (draft_generation > 0),
   enabled bool NOT NULL DEFAULT true
 );
@@ -133,7 +133,7 @@ CREATE TABLE management.upstream_revisions (
   upstream_id uuid NOT NULL REFERENCES management.upstreams,
   draft_generation bigint NOT NULL CHECK (draft_generation > 0),
   digest text NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),
-  definition jsonb NOT NULL CHECK (jsonb_typeof(definition) = 'object'),
+  definition jsonb NOT NULL CHECK (jsonb_typeof(definition) = 'object' AND NOT (definition ?| ARRAY['name', 'description', 'timeout_ms'])),
   actor_id uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (upstream_id, digest),
@@ -164,7 +164,7 @@ CREATE TABLE management.test_evidence (
   case_key text NOT NULL DEFAULT '',
   successful_case bool NOT NULL DEFAULT false,
   upstream_revision_id uuid REFERENCES management.upstream_revisions,
-  upstream_target text NOT NULL DEFAULT 'published' CHECK(upstream_target IN ('published','draft')),
+  upstream_target text NOT NULL DEFAULT 'applied' CHECK(upstream_target IN ('applied','pending')),
   upstream_digest text NOT NULL CHECK(upstream_digest ~ '^sha256:[0-9a-f]{64}$'),
   policy_digest text NOT NULL CHECK (policy_digest ~ '^sha256:[0-9a-f]{64}$'),
   compiler_digest text NOT NULL CHECK (compiler_digest ~ '^sha256:[0-9a-f]{64}$'),
@@ -174,7 +174,7 @@ CREATE TABLE management.test_evidence (
   passed bool NOT NULL,
   actor_id uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  CHECK((upstream_target='published' AND upstream_revision_id IS NOT NULL) OR (upstream_target='draft' AND upstream_revision_id IS NULL))
+  CHECK((upstream_target='applied' AND upstream_revision_id IS NOT NULL) OR (upstream_target='pending' AND upstream_revision_id IS NULL))
 );
 CREATE INDEX evidence_revision ON management.test_evidence(api_revision_id, upstream_revision_id, created_at DESC);
 -- +goose StatementBegin
@@ -188,8 +188,6 @@ $$;
 CREATE TRIGGER immutable_api_revision BEFORE UPDATE OR DELETE ON management.api_revisions
   FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
 CREATE TRIGGER immutable_upstream_revision BEFORE UPDATE OR DELETE ON management.upstream_revisions
-  FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
-CREATE TRIGGER immutable_test_evidence BEFORE UPDATE OR DELETE ON management.test_evidence
   FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
 
 CREATE TABLE management.resource_permissions (
@@ -219,8 +217,8 @@ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $function$
         'gateway:read', 'grants:write', 'groups:read', 'groups:write',
         'logs:read', 'overview:read', 'releases:publish', 'releases:read',
         'releases:review', 'releases:rollback', 'schemas:read', 'schemas:write',
-        'schemas:publish', 'settings:read', 'settings:write', 'upstreams:publish',
-        'upstreams:read', 'upstreams:rollback', 'upstreams:test', 'upstreams:write',
+        'schemas:publish', 'settings:read', 'settings:write', 'upstreams:apply',
+        'upstreams:read', 'upstreams:restore', 'upstreams:test', 'upstreams:write',
         'webhooks:read', 'webhooks:replay', 'webhooks:send', 'webhooks:targets'
       ]::text[]));
 $function$;
@@ -336,10 +334,21 @@ INSERT INTO gateway.management_api_baseline DEFAULT VALUES;
 CREATE TABLE gateway.versions (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   snapshot jsonb NOT NULL CHECK (jsonb_typeof(snapshot) = 'object'),
+  kind text NOT NULL CHECK (kind IN ('api', 'bundle', 'rollback', 'upstream', 'policy', 'system')),
   actor uuid NOT NULL,
   note text NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+CREATE TABLE management.upstream_applications (
+  release_id bigint PRIMARY KEY REFERENCES gateway.versions,
+  upstream_id uuid NOT NULL REFERENCES management.upstreams,
+  config_id uuid NOT NULL,
+  FOREIGN KEY (config_id, upstream_id) REFERENCES management.upstream_revisions(id, upstream_id)
+);
+CREATE INDEX upstream_application_history ON management.upstream_applications(upstream_id, release_id DESC);
+CREATE TRIGGER immutable_upstream_application BEFORE UPDATE OR DELETE ON management.upstream_applications
+  FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
+
 CREATE TABLE gateway.active (
   singleton bool PRIMARY KEY DEFAULT true CHECK (singleton),
   version_id bigint REFERENCES gateway.versions,
@@ -375,13 +384,62 @@ CREATE TABLE management.change_set_reviews (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE management.test_evidence ADD FOREIGN KEY (change_set_id) REFERENCES management.change_sets;
+CREATE INDEX test_evidence_change_set ON management.test_evidence(change_set_id) WHERE change_set_id IS NOT NULL;
+CREATE INDEX test_evidence_temporary_expiry ON management.test_evidence(created_at, id) WHERE change_set_id IS NULL;
+CREATE INDEX change_review_by_set ON management.change_set_reviews(change_set_id);
+CREATE INDEX change_review_evidence ON management.change_set_reviews USING gin(evidence_ids);
+
+-- +goose StatementBegin
+CREATE FUNCTION management.guard_test_evidence_retention() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF NOT EXISTS (
+      SELECT FROM management.change_set_reviews WHERE evidence_ids @> ARRAY[OLD.id]
+    ) AND (
+      (OLD.change_set_id IS NULL AND OLD.created_at < now() - interval '30 days') OR
+      EXISTS (
+        SELECT FROM management.change_sets
+        WHERE id = OLD.change_set_id AND status = 'planned' AND expires_at < now() - interval '1 day'
+      )
+    ) THEN
+      RETURN OLD;
+    END IF;
+  END IF;
+  RAISE check_violation USING MESSAGE = 'Referenced or current test evidence is immutable';
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER immutable_test_evidence BEFORE UPDATE OR DELETE ON management.test_evidence
+  FOR EACH ROW EXECUTE FUNCTION management.guard_test_evidence_retention();
+
+-- +goose StatementBegin
+CREATE FUNCTION management.guard_change_review_retention() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+  IF TG_OP = 'DELETE' AND EXISTS (
+    SELECT FROM management.change_sets
+    WHERE id = OLD.change_set_id AND status = 'planned' AND expires_at < now() - interval '1 day'
+  ) THEN
+    RETURN OLD;
+  END IF;
+  RAISE check_violation USING MESSAGE = 'Published or current reviews are immutable';
+END;
+$$;
+-- +goose StatementEnd
 CREATE TRIGGER immutable_change_review BEFORE UPDATE OR DELETE ON management.change_set_reviews
- FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
+ FOR EACH ROW EXECUTE FUNCTION management.guard_change_review_retention();
 
 -- +goose StatementBegin
 CREATE FUNCTION management.keep_change_set_preview() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.status = 'planned' AND OLD.expires_at < now() - interval '1 day' THEN
+      RETURN OLD;
+    END IF;
+    RAISE check_violation USING MESSAGE = 'Published or current change sets are immutable';
+  END IF;
   IF ROW(NEW.id, NEW.actor_id, NEW.base_version_id, NEW.digest, NEW.selections, NEW.preview,
          NEW.expires_at, NEW.created_at)
      IS DISTINCT FROM
@@ -394,7 +452,7 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER keep_change_set_preview BEFORE UPDATE ON management.change_sets
+CREATE TRIGGER keep_change_set_preview BEFORE UPDATE OR DELETE ON management.change_sets
   FOR EACH ROW EXECUTE FUNCTION management.keep_change_set_preview();
 CREATE TRIGGER immutable_release BEFORE UPDATE OR DELETE ON gateway.versions
   FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
@@ -403,11 +461,19 @@ CREATE TABLE gateway.instances (
   instance_id uuid PRIMARY KEY,
   desired_generation bigint NOT NULL CHECK (desired_generation >= 0),
   loaded_generation bigint NOT NULL CHECK (loaded_generation >= 0),
+  loaded_version_id bigint REFERENCES gateway.versions,
+  attempted_version_id bigint REFERENCES gateway.versions,
   snapshot_digest text NOT NULL CHECK (snapshot_digest = '' OR snapshot_digest ~ '^sha256:[0-9a-f]{64}$'),
   ready bool NOT NULL,
+  serving bool NOT NULL,
+  first_seen_at timestamptz NOT NULL DEFAULT now(),
   last_seen_at timestamptz NOT NULL DEFAULT now(),
+  stopped_at timestamptz,
   load_error text NOT NULL DEFAULT '' CHECK (length(load_error) <= 1000),
-  CHECK (NOT ready OR loaded_generation = desired_generation)
+  CHECK ((loaded_generation = 0) = (loaded_version_id IS NULL)),
+  CHECK ((desired_generation = 0) = (attempted_version_id IS NULL)),
+  CHECK (NOT ready OR loaded_generation = desired_generation),
+  CHECK (NOT serving OR (loaded_version_id IS NOT NULL AND stopped_at IS NULL))
 );
 CREATE INDEX instance_heartbeat ON gateway.instances(last_seen_at);
 CREATE TABLE gateway.release_targets (
@@ -415,8 +481,61 @@ CREATE TABLE gateway.release_targets (
   instance_id uuid NOT NULL,
   required_generation bigint NOT NULL CHECK (required_generation > 0),
   deadline timestamptz NOT NULL,
+  confirmed_at timestamptz,
+  observed_generation bigint NOT NULL DEFAULT 0 CHECK (observed_generation >= 0),
+  observed_digest text NOT NULL DEFAULT '' CHECK (observed_digest = '' OR observed_digest ~ '^sha256:[0-9a-f]{64}$'),
+  observed_at timestamptz,
+  load_error text NOT NULL DEFAULT '' CHECK (length(load_error) <= 1000),
   PRIMARY KEY (version_id, instance_id)
 );
+CREATE INDEX release_target_observations ON gateway.release_targets(instance_id, required_generation)
+  WHERE confirmed_at IS NULL;
+
+-- +goose StatementBegin
+CREATE FUNCTION management.prune_temporary_state() RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+DECLARE
+  expired_sets uuid[];
+BEGIN
+  SELECT ARRAY(
+    SELECT c.id FROM management.change_sets c
+    WHERE c.status = 'planned' AND c.expires_at < now() - interval '1 day' AND NOT EXISTS (
+      SELECT FROM management.test_evidence e
+      JOIN management.change_set_reviews r ON r.evidence_ids @> ARRAY[e.id]
+      WHERE e.change_set_id = c.id AND r.change_set_id <> c.id
+    )
+    ORDER BY c.expires_at LIMIT 100 FOR UPDATE OF c SKIP LOCKED
+  ) INTO expired_sets;
+
+  DELETE FROM management.change_set_reviews WHERE change_set_id = ANY(expired_sets);
+  DELETE FROM management.test_evidence e
+    WHERE e.change_set_id = ANY(expired_sets) AND NOT EXISTS (
+      SELECT FROM management.change_set_reviews r WHERE r.evidence_ids @> ARRAY[e.id]
+    );
+  DELETE FROM management.change_sets c WHERE c.id = ANY(expired_sets) AND NOT EXISTS (
+    SELECT FROM management.test_evidence e WHERE e.change_set_id = c.id
+  );
+  DELETE FROM management.resource_permissions p
+    WHERE p.resource_kind = 'change_set' AND p.resource_id = ANY(expired_sets) AND NOT EXISTS (
+      SELECT FROM management.change_sets c WHERE c.id = p.resource_id
+    );
+
+  DELETE FROM management.test_evidence WHERE id IN (
+    SELECT e.id FROM management.test_evidence e
+    WHERE e.change_set_id IS NULL AND e.created_at < now() - interval '30 days' AND NOT EXISTS (
+      SELECT FROM management.change_set_reviews r WHERE r.evidence_ids @> ARRAY[e.id]
+    )
+    ORDER BY e.created_at, e.id LIMIT 10000 FOR UPDATE OF e SKIP LOCKED
+  );
+  DELETE FROM gateway.instances WHERE instance_id IN (
+    SELECT instance_id FROM gateway.instances WHERE last_seen_at < now() - interval '7 days'
+    ORDER BY last_seen_at LIMIT 1000 FOR UPDATE SKIP LOCKED
+  );
+END;
+$$;
+-- +goose StatementEnd
+REVOKE ALL ON FUNCTION management.prune_temporary_state() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION management.prune_temporary_state() TO sona_server;
 
 CREATE TABLE audit.events (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -486,7 +605,7 @@ GRANT SELECT ON auth.active_operating_policy TO sona_auth, sona_server;
 GRANT USAGE ON SCHEMA management, auth, gateway, audit TO sona_server;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA management TO sona_server;
 REVOKE INSERT,UPDATE ON management.operator_accounts FROM sona_server;
-REVOKE UPDATE ON management.api_revisions, management.upstream_revisions, management.test_evidence, management.change_set_reviews FROM sona_server;
+REVOKE UPDATE ON management.upstream_applications, management.api_revisions, management.upstream_revisions, management.test_evidence, management.change_set_reviews FROM sona_server;
 GRANT DELETE ON management.resource_permissions TO sona_server;
 REVOKE SELECT, INSERT, UPDATE ON management.upstream_credentials FROM sona_server;
 GRANT SELECT (id, upstream_id, state), INSERT (id, upstream_id, ciphertext, state), UPDATE (state)
@@ -497,7 +616,7 @@ GRANT SELECT (id, client_id, created_at, expires_at, revoked_at),
   ON auth.management_credentials TO sona_server;
 REVOKE INSERT, UPDATE ON management.developers FROM sona_server;
 GRANT UPDATE (name, kind, contact, phone, note, grant_generation) ON management.developers TO sona_server;
-GRANT DELETE ON management.developer_api_permissions, management.application_apis, management.change_sets TO sona_server;
+GRANT DELETE ON management.developer_api_permissions, management.application_apis TO sona_server;
 GRANT SELECT, INSERT ON gateway.versions TO sona_server;
 GRANT USAGE ON SEQUENCE gateway.versions_id_seq TO sona_server;
 GRANT SELECT, UPDATE ON gateway.active TO sona_server;
@@ -752,6 +871,10 @@ GRANT SELECT ON gateway.versions, gateway.active TO sona_gateway;
 GRANT SELECT, INSERT, UPDATE ON gateway.instances TO sona_gateway;
 GRANT SELECT ON gateway.instances TO sona_server;
 GRANT SELECT, INSERT ON gateway.release_targets TO sona_server;
+GRANT SELECT ON gateway.release_targets TO sona_gateway;
+GRANT UPDATE(confirmed_at, observed_generation, observed_digest, observed_at, load_error)
+  ON gateway.release_targets TO sona_gateway;
+GRANT DELETE ON gateway.instances TO sona_server;
 GRANT INSERT ON audit.calls TO sona_gateway;
 GRANT USAGE ON SEQUENCE audit.calls_id_seq TO sona_gateway;
 

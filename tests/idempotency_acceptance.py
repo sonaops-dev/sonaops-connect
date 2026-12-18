@@ -12,7 +12,6 @@ def check_idempotency(a, admin, base_api, upstream):
         "name": "Durable write",
         "group_id": base_api["group_id"],
         "upstream_id": upstream["id"],
-        "upstream_revision": a.published_upstream(admin, upstream)["revision"],
         "method": "POST",
         "path": "/api/idem/write",
         "upstream_method": "POST",

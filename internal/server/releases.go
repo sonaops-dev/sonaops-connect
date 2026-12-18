@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -366,27 +365,39 @@ func (s *service) catalog(w http.ResponseWriter, r *http.Request) {
 }
 
 type version struct {
-	Deployment    deploymentView `json:"deployment"`
-	ID            int64          `json:"id"`
-	CreatedAt     time.Time      `json:"created_at"`
-	Actor         string         `json:"actor"`
-	Note          string         `json:"note"`
-	Active        bool           `json:"active"`
-	Count         int            `json:"route_count"`
-	UpstreamCount int            `json:"upstream_count"`
+	Deployment        deploymentView  `json:"deployment"`
+	CurrentDeployment *deploymentView `json:"current_deployment,omitempty"`
+	Kind              string          `json:"kind"`
+	CanRestore        bool            `json:"can_restore"`
+	ID                int64           `json:"id"`
+	CreatedAt         time.Time       `json:"created_at"`
+	Actor             string          `json:"actor"`
+	Note              string          `json:"note"`
+	Active            bool            `json:"active"`
+	Count             int             `json:"route_count"`
+	UpstreamCount     int             `json:"upstream_count"`
 }
 
 func (s *service) versions(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.DB.Query(r.Context(), `SELECT v.id,v.created_at,v.actor::text,v.note,coalesce(v.id=a.version_id,false),
-jsonb_array_length(v.snapshot->'payload'->'routes'),jsonb_array_length(v.snapshot->'payload'->'upstreams')
-FROM gateway.versions v CROSS JOIN gateway.active a ORDER BY v.id DESC LIMIT 100`)
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `SELECT v.id,v.created_at,v.actor::text,v.note,coalesce(v.id=a.version_id,false),
+jsonb_array_length(v.snapshot->'payload'->'routes'),jsonb_array_length(v.snapshot->'payload'->'upstreams'),
+ v.kind, (v.snapshot->'payload'->'routes') IS DISTINCT FROM (active_version.snapshot->'payload'->'routes')
+FROM gateway.versions v CROSS JOIN gateway.active a JOIN gateway.versions active_version ON active_version.id=a.version_id
+ORDER BY v.id DESC LIMIT 100`)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (version, error) {
 		var item version
-		err := row.Scan(&item.ID, &item.CreatedAt, &item.Actor, &item.Note, &item.Active, &item.Count, &item.UpstreamCount)
+		err := row.Scan(&item.ID, &item.CreatedAt, &item.Actor, &item.Note, &item.Active, &item.Count, &item.UpstreamCount, &item.Kind, &item.CanRestore)
 		return item, err
 	})
 	if err != nil {
@@ -396,19 +407,31 @@ FROM gateway.versions v CROSS JOIN gateway.active a ORDER BY v.id DESC LIMIT 100
 	if items == nil {
 		items = []version{}
 	}
+	ids := make([]int64, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	deployments, err := readReleaseDeployments(ctx, tx, ids)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	for i := range items {
-		items[i].Deployment, err = s.releaseDeployment(r.Context(), items[i].ID)
-		if err != nil {
-			s.fail(w, r, err)
-			return
+		items[i].Deployment = deployments[items[i].ID]
+		if items[i].Active {
+			current, err := readCurrentReleaseDeployment(ctx, tx, items[i].ID)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			items[i].CurrentDeployment = &current
 		}
 	}
+	if err := tx.Commit(ctx); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	platform.JSON(w, 200, items)
-}
-
-type releaseInput struct {
-	Note      string `json:"note"`
-	VersionID int64  `json:"version_id,omitempty"`
 }
 
 type releaseResult struct {
@@ -419,47 +442,6 @@ type releaseResult struct {
 type releaseFault struct{ string }
 
 func (f releaseFault) Error() string { return f.string }
-
-func (s *service) publishUpstream(w http.ResponseWriter, r *http.Request) {
-	s.upstreamRelease(w, r, false)
-}
-
-func (s *service) rollbackUpstream(w http.ResponseWriter, r *http.Request) {
-	s.upstreamRelease(w, r, true)
-}
-
-func (s *service) upstreamRelease(w http.ResponseWriter, r *http.Request, rollback bool) {
-	if id := entityID(w, r); id != "" {
-		s.release(w, r, id, rollback, 0)
-	}
-}
-
-func (s *service) release(w http.ResponseWriter, r *http.Request, upstreamID string, rollback bool, versionID int64) {
-	var in releaseInput
-	if !decode(w, r, &in) {
-		return
-	}
-	in.Note = strings.TrimSpace(in.Note)
-	if len(in.Note) > 500 {
-		platform.Problem(w, 400, "Release notes are too long")
-		return
-	}
-	if upstreamID != "" && rollback {
-		versionID = in.VersionID
-	}
-	if rollback && versionID < 1 {
-		platform.Problem(w, 400, "Select a release to restore")
-		return
-	}
-	ctx := r.Context()
-	result, err := s.setRelease(ctx, upstreamID, versionID, in.Note)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	s.notifyRelease(ctx, result)
-	platform.JSON(w, 200, result)
-}
 
 func (s *service) notifyRelease(ctx context.Context, result releaseResult) {
 	notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
@@ -480,49 +462,17 @@ func loadRelease(ctx context.Context, tx pgx.Tx, id int64) (contract.Snapshot, e
 	return contract.DecodeSnapshot(raw)
 }
 
-func (s *service) setRelease(ctx context.Context, upstreamID string, rollbackID int64, note string) (releaseResult, error) {
-	var out releaseResult
-	if !platform.IsUUID(upstreamID) {
-		return out, bundleInputError("Select an upstream resource")
-	}
-	tx, err := s.DB.Begin(ctx)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback(ctx)
-	var currentID int64
-	if err = tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active FOR UPDATE").Scan(&currentID); err != nil {
-		return out, err
-	}
-	snapshot, err := loadRelease(ctx, tx, currentID)
-	if err != nil {
-		return out, err
-	}
-	if err = s.replaceUpstream(ctx, tx, &snapshot, upstreamID, rollbackID); err != nil {
-		return out, err
-	}
-	action := "upstream.published"
-	if rollbackID > 0 {
-		action = "upstream.rolled_back"
-	}
-	if err = validateReleaseRoutes(snapshot.Routes, snapshot.Upstreams); err != nil {
-		return out, err
-	}
-	if err = persistRelease(ctx, tx, snapshot, note, action, upstreamID, &out); err != nil {
-		return out, err
-	}
-	return out, tx.Commit(ctx)
-}
-
-func persistRelease(ctx context.Context, tx pgx.Tx, snapshot contract.Snapshot, note, action, subject string, out *releaseResult) error {
+func persistReleaseKind(ctx context.Context, tx pgx.Tx, snapshot contract.Snapshot, note, kind, action, subject string, out *releaseResult) error {
 	raw, err := contract.EncodeSnapshot(snapshot)
 	if err != nil {
 		return releaseFault{err.Error()}
 	}
-	if err := saveConsumerLifecycle(ctx, tx, snapshot.Routes); err != nil {
-		return err
+	if kind != "upstream" && kind != "policy" {
+		if err := saveConsumerLifecycle(ctx, tx, snapshot.Routes); err != nil {
+			return err
+		}
 	}
-	if err := tx.QueryRow(ctx, "INSERT INTO gateway.versions(snapshot,actor,note) VALUES($1,$2,$3) RETURNING id", raw, actor(ctx).ID, note).
+	if err := tx.QueryRow(ctx, "INSERT INTO gateway.versions(snapshot,kind,actor,note) VALUES($1,$2,$3,$4) RETURNING id", raw, kind, actor(ctx).ID, note).
 		Scan(&out.VersionID); err != nil {
 		return err
 	}
@@ -530,8 +480,9 @@ func persistRelease(ctx context.Context, tx pgx.Tx, snapshot contract.Snapshot, 
 		Scan(&out.Generation); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO gateway.release_targets(version_id,instance_id,required_generation,deadline)
-SELECT $1,instance_id,$2,now()+interval '30 seconds' FROM gateway.instances WHERE last_seen_at>now()-interval '15 seconds'`, out.VersionID, out.Generation); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO gateway.release_targets(version_id,instance_id,required_generation,deadline,observed_generation,observed_digest,observed_at)
+SELECT $1,instance_id,$2,clock_timestamp()+interval '30 seconds',loaded_generation,snapshot_digest,last_seen_at
+FROM gateway.instances WHERE stopped_at IS NULL AND last_seen_at>clock_timestamp()-interval '15 seconds'`, out.VersionID, out.Generation); err != nil {
 		return err
 	}
 	if subject == "" {
@@ -555,18 +506,18 @@ func validateReleaseRoutes(routes []contract.Route, upstreams []contract.Upstrea
 	published := make(map[string]bool, len(upstreams))
 	targets := make(map[string]contract.Upstream, len(upstreams))
 	for _, upstream := range upstreams {
-		published[contract.UpstreamKey(upstream.ID, upstream.Revision)] = true
-		targets[contract.UpstreamKey(upstream.ID, upstream.Revision)] = upstream
+		published[upstream.ID] = true
+		targets[upstream.ID] = upstream
 	}
 	candidates := make(map[string][]contract.Route)
 	for _, route := range routes {
 		if err := validateDraft(route); err != nil {
 			return releaseFault{fmt.Sprintf("API %s uses an invalid route", route.Name)}
 		}
-		if !published[contract.UpstreamKey(route.UpstreamID, route.UpstreamRevision)] {
+		if !published[route.UpstreamID] {
 			return releaseFault{fmt.Sprintf("Publish the upstream for API %s first", route.Name)}
 		}
-		if err := contract.ValidateRouteUpstream(route, targets[contract.UpstreamKey(route.UpstreamID, route.UpstreamRevision)]); err != nil {
+		if err := contract.ValidateRouteUpstream(route, targets[route.UpstreamID]); err != nil {
 			return releaseFault{err.Error()}
 		}
 		for _, previous := range candidates[route.Method] {
@@ -575,57 +526,6 @@ func validateReleaseRoutes(routes []contract.Route, upstreams []contract.Upstrea
 			}
 		}
 		candidates[route.Method] = append(candidates[route.Method], route)
-	}
-	return nil
-}
-
-func (s *service) replaceUpstream(ctx context.Context, tx pgx.Tx, snapshot *contract.Snapshot, id string, rollbackID int64) error {
-	upstream, err := loadUpstreamDraft(ctx, tx, id, true)
-	if err != nil {
-		return err
-	}
-	if rollbackID > 0 {
-		previous, err := loadRelease(ctx, tx, rollbackID)
-		if err != nil {
-			return err
-		}
-		idx := slices.IndexFunc(previous.Upstreams, func(item contract.Upstream) bool { return item.ID == id })
-		if idx < 0 {
-			return releaseFault{"This release has no configuration for the upstream"}
-		}
-		upstream = previous.Upstreams[idx]
-	}
-	if err := validateUpstreamCredentials(ctx, tx, upstream); err != nil {
-		return err
-	}
-
-	if err := s.validateUpstreamPolicy(ctx, upstream); err != nil {
-		return err
-	}
-	upstream.Revision = ""
-	digest, err := configDigest(upstream)
-	if err != nil {
-		return err
-	}
-	var revisionID string
-	err = tx.QueryRow(ctx, "SELECT id::text FROM management.upstream_revisions WHERE upstream_id=$1 AND digest=$2", id, digest).Scan(&revisionID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		err = tx.QueryRow(ctx, `INSERT INTO management.upstream_revisions(upstream_id,draft_generation,digest,definition,actor_id)
-SELECT id,draft_generation,$2,$3,$4 FROM management.upstreams WHERE id=$1 RETURNING id::text`, id, digest, upstream, actor(ctx).ID).Scan(&revisionID)
-	}
-	if err != nil {
-		return err
-	}
-	upstream.Revision = revisionID
-	if _, err := tx.Exec(ctx, "UPDATE management.upstreams SET published_revision_id=$2 WHERE id=$1", id, revisionID); err != nil {
-		return err
-	}
-	idx := slices.IndexFunc(snapshot.Upstreams, func(item contract.Upstream) bool { return item.ID == id && item.Revision == upstream.Revision })
-	if idx >= 0 {
-		snapshot.Upstreams[idx] = upstream
-	} else {
-		snapshot.Upstreams = append(snapshot.Upstreams, upstream)
-		slices.SortFunc(snapshot.Upstreams, func(a, b contract.Upstream) int { return strings.Compare(a.ID, b.ID) })
 	}
 	return nil
 }

@@ -33,9 +33,10 @@ type taskTemplateInput struct {
 	MaxUploadBytes   int64    `json:"max_upload_bytes,omitempty"`
 }
 type taskTemplatePlan struct {
-	Input    taskTemplateInput `json:"input"`
-	Revision string            `json:"revision"`
-	APIs     []apiDraftForm    `json:"apis"`
+	upstreamConfigID string
+	Input            taskTemplateInput `json:"input"`
+	Revision         string            `json:"revision"`
+	APIs             []apiDraftForm    `json:"apis"`
 }
 type taskTemplateApply struct {
 	Input    taskTemplateInput `json:"input"`
@@ -266,13 +267,14 @@ WHERE u.id=$1 AND u.enabled`, in.UpstreamID).Scan(&revision, &upstream); err != 
 		if err := contract.ValidateRouteUpstream(apis[i].Route, upstream); err != nil {
 			return out, bundleInputError(err.Error())
 		}
-		apis[i].UpstreamRevision = revision
 	}
 	out.APIs = apis
+	out.upstreamConfigID = revision
 	out.Revision, err = configDigest(struct {
-		APIs     []apiDraftForm
-		Compiler string
-	}{apis, contract.CompilerDigest()})
+		APIs             []apiDraftForm
+		Compiler         string
+		UpstreamConfigID string
+	}{apis, contract.CompilerDigest(), revision})
 	return out, err
 }
 
@@ -289,13 +291,13 @@ func (s *service) createTaskTemplate(ctx context.Context, in taskTemplateApply) 
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	// Pin the upstream revision until the entire draft family has been created.
+	// Hold the current upstream configuration until the entire draft family has been created.
 	var revision string
 	if err = tx.QueryRow(ctx, "SELECT published_revision_id::text FROM management.upstreams WHERE id=$1 AND enabled FOR SHARE", in.Input.UpstreamID).Scan(&revision); err != nil {
 		return nil, err
 	}
-	if revision != plan.APIs[0].UpstreamRevision {
-		return nil, releaseFault{"Upstream revision changed; preview it again"}
+	if revision != plan.upstreamConfigID {
+		return nil, releaseFault{"The upstream configuration changed; preview again"}
 	}
 	out := []api{}
 	for _, draft := range plan.APIs {

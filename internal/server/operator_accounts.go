@@ -207,7 +207,7 @@ func (s *service) watchOperatorTest(ctx context.Context, r *http.Request, apiID,
  WHERE b.digest=$1 AND b.client_id=$2 AND b.expires_at>now() AND a.enabled
  AND 'apis:test'=ANY(a.scopes)
  AND EXISTS(SELECT 1 FROM management.resource_permissions p WHERE p.actor_type='operator_account' AND p.actor_key=a.id::text AND p.scope='apis:test' AND p.resource_kind='api' AND p.resource_id=$3)
- AND ($4!='draft' OR ('upstreams:test'=ANY(a.scopes) AND EXISTS(SELECT 1 FROM management.resource_permissions p WHERE p.actor_type='operator_account' AND p.actor_key=a.id::text AND p.scope='upstreams:test' AND p.resource_kind='upstream' AND p.resource_id=$5))))`, platform.Digest(cookie.Value), client.id, apiID, target, upstreamID).Scan(&allowed)
+ AND ($4!='pending' OR ('upstreams:test'=ANY(a.scopes) AND EXISTS(SELECT 1 FROM management.resource_permissions p WHERE p.actor_type='operator_account' AND p.actor_key=a.id::text AND p.scope='upstreams:test' AND p.resource_kind='upstream' AND p.resource_id=$5))))`, platform.Digest(cookie.Value), client.id, apiID, target, upstreamID).Scan(&allowed)
 			checkCancel()
 			if err != nil || !allowed {
 				cancel()

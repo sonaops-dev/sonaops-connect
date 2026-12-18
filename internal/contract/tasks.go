@@ -241,8 +241,8 @@ func validateTaskFamilies(routes []Route, requireComplete bool) error {
 			a, b := *peer.Task, *t
 			a.Role = ""
 			b.Role = ""
-			if a != b || peer.GroupID != r.GroupID || peer.UpstreamID != r.UpstreamID || peer.UpstreamRevision != r.UpstreamRevision {
-				return fmt.Errorf("task family %s@%s: %s (%s@%s) conflicts with %s (%s@%s); publish the affected members together with consistent group, upstream revision, path, retention and polling settings", key.family, key.version, peer.Task.Role, peer.UpstreamID, peer.UpstreamRevision, t.Role, r.UpstreamID, r.UpstreamRevision)
+			if a != b || peer.GroupID != r.GroupID || peer.UpstreamID != r.UpstreamID {
+				return fmt.Errorf("task family %s@%s: %s (%s) conflicts with %s (%s); publish the affected members together with consistent group, upstream, path, retention and polling settings", key.family, key.version, peer.Task.Role, peer.UpstreamID, t.Role, r.UpstreamID)
 			}
 		}
 		members[t.Role] = r

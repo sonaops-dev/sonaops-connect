@@ -5,10 +5,8 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"errors"
-	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"strings"
 	"time"
 
@@ -56,7 +54,7 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 		platform.JSON(w, http.StatusOK, status)
 		return
 	}
-	if r.Method != http.MethodPost || (r.URL.Path != "/internal/upstreams/probe" && r.URL.Path != "/internal/upstreams/validate") {
+	if r.Method != http.MethodPost || r.URL.Path != "/internal/upstreams/probe" {
 		http.NotFound(w, r)
 		return
 	}
@@ -70,41 +68,6 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-s.probes }()
 	default:
 		platform.Problem(w, http.StatusTooManyRequests, "Gateway probe capacity is busy")
-		return
-	}
-	if r.URL.Path == "/internal/upstreams/validate" {
-		if spec.Authentication.Type == "oauth2_client_credentials" {
-			endpoint, _ := url.Parse(spec.Authentication.TokenEndpoint)
-			authSpec := spec
-			authSpec.Host = endpoint.Hostname()
-			authSpec.AllowCIDRs = spec.Authentication.TokenAllowCIDRs
-			cidrs, err := s.egress.upstreamCIDRs(authSpec)
-			if err == nil {
-				ctx, cancel := context.WithTimeout(r.Context(), upstreamDialTimeout)
-				_, err = s.egress.resolve(ctx, net.DefaultResolver, authSpec.Host, cidrs)
-				cancel()
-			}
-			if err != nil {
-				platform.Problem(w, http.StatusUnprocessableEntity, "OAuth token endpoint is unavailable or restricted")
-				return
-			}
-		}
-
-		cidrs, err := s.egress.upstreamCIDRs(spec)
-		if err == nil {
-			ctx, cancel := context.WithTimeout(r.Context(), upstreamDialTimeout)
-			_, err = s.egress.resolve(ctx, net.DefaultResolver, spec.Host, cidrs)
-			cancel()
-		}
-		if err != nil {
-			if errors.Is(err, errResolve) {
-				platform.Problem(w, http.StatusUnprocessableEntity, "Gateway could not resolve the destination")
-			} else {
-				platform.Problem(w, http.StatusUnprocessableEntity, "Destination is restricted by Gateway network protection")
-			}
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	defaults := contract.DefaultRuntimePolicy()
@@ -140,8 +103,7 @@ func probe(parent context.Context, u *upstream) probeResult { return probeWithAu
 
 func probeWithAuth(parent context.Context, u *upstream, auth *outboundAuth) probeResult {
 	start := time.Now()
-	timeout := min(5*time.Second, time.Duration(u.spec.TimeoutMS)*time.Millisecond)
-	ctx, cancel := context.WithTimeout(parent, timeout)
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	destination := u.origin
 	destination.Path = u.spec.HealthPath

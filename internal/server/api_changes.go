@@ -23,6 +23,7 @@ type apiSelection struct {
 }
 
 type apiChangePreview struct {
+	Upstream            *upstreamChange                         `json:"upstream,omitempty"`
 	Candidates          []changeCandidate                       `json:"candidates"`
 	EffectiveGovernance map[string]contract.EffectiveGovernance `json:"effective_governance"`
 	Kind                string                                  `json:"kind"`
@@ -33,15 +34,16 @@ type apiChangePreview struct {
 	PublishedVersionID  int64                                   `json:"published_version_id,omitempty"`
 	releaseComparison
 	ID        string    `json:"id"`
-	Revision  string    `json:"revision"`
+	Revision  string    `json:"revision,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
 type apiChangeDocument struct {
-	Kind     string                `json:"kind"`
-	Bundle   *bundleChangeDocument `json:"bundle,omitempty"`
-	Snapshot contract.Snapshot     `json:"snapshot"`
-	Preview  apiChangePreview      `json:"preview"`
+	ConnectionProof string                `json:"connection_proof,omitempty"`
+	Kind            string                `json:"kind"`
+	Bundle          *bundleChangeDocument `json:"bundle,omitempty"`
+	Snapshot        contract.Snapshot     `json:"snapshot,omitzero"`
+	Preview         apiChangePreview      `json:"preview"`
 }
 
 func configDigest(value any) (string, error) {
@@ -132,12 +134,6 @@ func (s *service) planSelectedAPIs(ctx context.Context, ids []string) (apiChange
 			return out, bundleInputError(err.Error())
 		}
 
-		if route.UpstreamRevision == "" {
-			return out, bundleInputError("Publish and select an upstream revision first")
-		}
-		if err = ensureSnapshotUpstream(ctx, tx, &snapshot, route.UpstreamID, route.UpstreamRevision); err != nil {
-			return out, err
-		}
 		digest, err := draftRevision(route)
 		if err != nil {
 			return out, err
@@ -232,7 +228,7 @@ func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, 
 	}
 	for _, route := range snapshot.Routes {
 		for _, upstream := range snapshot.Upstreams {
-			if contract.UpstreamKey(upstream.ID, upstream.Revision) == contract.UpstreamKey(route.UpstreamID, route.UpstreamRevision) {
+			if upstream.ID == route.UpstreamID {
 				resolved, err := contract.ResolveGovernance(snapshot.Policy, upstream, route, nil)
 				if err != nil {
 					return out, err
@@ -332,6 +328,9 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 			}
 		}
 	}
+	if doc.Kind == "upstream" {
+		return out, releaseFault{"Confirm this preview through the upstream apply operation"}
+	}
 	if err = s.verifyCandidateReview(ctx, tx, id, digest, in.Revision, doc); err != nil {
 		return out, err
 	}
@@ -351,11 +350,11 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 	}
 	for _, selection := range selections {
 		if remaining[selection.APIID] {
-			selectedTargets[contract.UpstreamKey(selection.Route.UpstreamID, selection.Route.UpstreamRevision)] = true
+			selectedTargets[selection.Route.UpstreamID] = true
 		}
 	}
 	for _, upstream := range doc.Snapshot.Upstreams {
-		if selectedTargets[contract.UpstreamKey(upstream.ID, upstream.Revision)] {
+		if selectedTargets[upstream.ID] {
 			if err = validateUpstreamCredentials(ctx, tx, upstream); err != nil {
 				return out, err
 			}
@@ -418,7 +417,11 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 			return out, err
 		}
 	} else {
-		if err = persistRelease(ctx, tx, doc.Snapshot, in.Note, "change-set.published", id, &out); err != nil {
+		kind := doc.Kind
+		if kind == "selected" {
+			kind = "api"
+		}
+		if err = persistReleaseKind(ctx, tx, doc.Snapshot, in.Note, kind, "change-set.published", id, &out); err != nil {
 			return out, err
 		}
 	}

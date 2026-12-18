@@ -37,11 +37,11 @@
 
 编辑运营账号的操作范围、资源权限，或开发者资料和直接 API 授权时，关闭编辑窗口或离开页面会在存在未保存更改时请求确认。刷新页面时浏览器也会提示。授权预览尚未提交，仍需保存才能生效。
 
-运营会话每次请求复核当前 Scope 与资源权限。修改 Scope、禁用、改密或撤销会话后，旧会话失效。控制台按权限显示导航和按钮，服务端对列表、单项及批量操作执行相同检查。编辑、模拟、真实联调、审核和发布使用独立 Scope。真实联调默认使用 API 绑定的已发布上游修订，可明确选择上游草稿并查看其摘要，草稿联调证据不能认证正式发布目标。
+运营会话每次请求复核当前 Scope 与资源权限。修改 Scope、禁用、改密或撤销会话后，旧会话失效。控制台按权限显示导航和按钮，服务端对列表、单项及批量操作执行相同检查。编辑、模拟、真实联调、审核和发布使用独立 Scope。真实联调默认使用所选上游的当前已应用配置。有权限时可选择待应用配置执行联调，两种目标分别记录配置摘要。
 
 控制台对操作员的启停、密码重置与全端会话撤销显示目标账号及会话失效提示，确认后才提交。密码重置后的临时密码仅展示一次，需安全保存。
 
-API 编辑器的测试使用已保存的配置，并要求对应 API 的模拟或真实联调权限。修改配置后，先保存才能继续测试。工作台保留当前输入和测试结果，保存新修订后会提示旧结果需要重新验证。
+API 编辑器的内嵌工作台和独立测试入口使用已保存的 API 契约。模拟测试需要 `apis:simulate`，使用应用中的上游配置做离线兼容检查。尚未应用上游时，模拟可用已保存的待应用配置，证据随测试目标一起记录。模拟请求由系统选择配置，提交 `upstream_target` 会被拒绝。真实测试需要 `apis:test` 和发送前确认，默认选择 `applied`。只有存在已保存的待应用连接更改且操作者有对应上游的 `upstreams:test` 权限时，才可明确传 `pending`。读取目标连接详情还需要上游读取权限。连接测试在上游服务中执行。
 
 控制台在离开含测试输入或结果的工作台前要求确认，刷新也会提示；测试进行中需等待完成，真实流式联调可以主动停止。保存 API 草稿时，已有测试输入和结果会留在编辑器中。
 
@@ -109,6 +109,29 @@ schema 为独立资源权限类型。拥有 API 的权限不会自动获得任�
 
 在 Schema 编辑器中，更改类型或切换内联定义和公共引用会在即将删除已有内容时要求确认；取消会保留原定义和控件选择。空白定义可直接切换。
 
+## 上游连接配置
+
+API 定义保存稳定的 `upstream_id`。编辑连接配置时，`PUT /v1/upstreams/{id}` 接受已读取的 `generation`。读取配置可获得 `draft_generation`、`pending_changes`、`can_apply`、目标连接配置和实例部署摘要。同一响应中的关联 API 仅包含当前操作者有权读取的记录。对已发布版本和草稿使用不同上游的 API，按所查上游返回相关版本的公开路径、上游路径和发布状态。名称和描述单独审计，保存后立即显示，连接配置代次保持原值。
+
+| 操作 | REST | Scope | MCP |
+| --- | --- | --- | --- |
+| 查看配置 | GET /v1/upstreams/{id} | upstreams:read | get_upstream_configuration |
+| 保存待应用配置 | PUT /v1/upstreams/{id} | upstreams:write | save_upstream_configuration |
+| 测试连接 | POST /v1/upstreams/{id}/test | upstreams:test | test_upstream_connection |
+| 自动检查并预览 | POST /v1/upstreams/{id}/preview | upstreams:apply | plan_upstream_apply |
+| 确认应用 | POST /v1/upstreams/{id}/apply | upstreams:apply | apply_upstream_configuration |
+| 查看变更记录 | GET /v1/upstreams/{id}/history | upstreams:read | list_upstream_history |
+| 恢复为待应用配置 | POST /v1/upstreams/{id}/restore | upstreams:restore、upstreams:write | restore_upstream_configuration |
+| 查看部署状态 | GET /v1/upstreams/{id}/deployment | upstreams:read | get_upstream_deployment |
+
+预览提交 `generation`，返回受影响的已发布 API 及有效治理配置。连接设置变化时，网关执行探测并返回类别、结果、HTTP 状态和耗时。连接检查失败返回 HTTP 200，且不创建可应用的预览。纯策略变化只执行已发布 API 兼容性检查。确认应用提交 `preview_id` 和可选的 `note`，成功返回发布 ID 和代次。预览有效期为 15 分钟。同一操作者重复确认同一预览会返回上次提交结果。
+
+操作者需要目标上游的应用权限，以及全部已发布引用的 `apis:read`、`upstreams:apply` 资源授权。确认时复核活动快照、配置代次与摘要、关联权限以及探测绑定的活动凭证。连接探测和业务 API 联调各有独立用途。普通 API 契约发布仍要求样例证据及审核。REST 可用 `GET /v1/change-sets?kind=upstream` 筛选上游预览。
+
+上游的 `referenced_apis` 仅包含调用者有权读取的 API。每个 API 在同一上游只有一行，字段为 `id`、`name`、`method`、`path`、`upstream_path` 和 `status`。`published` 和 `pending_switch` 行显示已发布的名称和路径，后者表示工作草稿已改用其他上游。`unpublished` 和 `pending_attach` 行显示草稿内容，后者表示已发布 API 的草稿计划切换至当前上游。
+
+从历史恢复时提交 `record_id` 和 `generation`。恢复只保存历史连接配置，当前名称、描述、运行配置和凭证状态继续有效。服务部署状态按各在线网关实际加载的上游配置评估，各发布的首次确认结果可在发布记录中查看。
+
 ## 上游认证配置管理
 
 GET /v1/upstreams/{id}/auth-profiles 需要 upstreams:read，仅返回元数据。以下操作需要 credentials:rotate，并受目标上游资源权限约束：
@@ -140,6 +163,6 @@ API 分组和发布审核中的未保存输入也受离开保护。发布预览�
 | 预览确切模板 | POST /v1/task-templates/plan | apis:write | plan_task_template |
 | 原子创建草稿 | POST /v1/task-templates | apis:write | create_task_template |
 
-预览输入包括 name、key、group_id、upstream_id、public_base_path、upstream_base_path、include_events 和 result_format（json/raw）。返回 revision 和全部草稿定义；创建传入原 input 与 revision。MCP 创建返回 items，REST 返回 API 数组。摘要绑定上游修订与编译器，内容变化时需重新预览。
+预览输入包括 name、key、group_id、upstream_id、public_base_path、upstream_base_path、include_events 和 result_format（json/raw）。返回 revision 和全部草稿定义；创建传入原 input 与 revision。MCP 创建返回 items，REST 返回 API 数组。摘要绑定当前上游配置记录与编译器，内容变化时需重新预览。
 
 Scope 和对应分组/上游资源权都必须满足。创建继承权限交集，冲突整体回滚，不发布或扩大调用权。随后沿用普通变更集的样例测试、审核及发布。模板协议、错误和持久化责任见 [异步任务](ASYNC_TASKS.md)。

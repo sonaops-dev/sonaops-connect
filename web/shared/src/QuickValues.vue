@@ -66,7 +66,7 @@ function display(n: number) {
   return n
 }
 const menuLabel = computed(() =>
-  [props.label, currentUnit, locale.value === 'zh-CN' ? '常用值' : 'Presets']
+  [props.label, currentUnit.value, locale.value === 'zh-CN' ? '常用值' : 'Presets']
     .filter(Boolean)
     .join(' · '),
 )

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
@@ -29,22 +28,8 @@ func loadUpstreamControl() upstreamControl {
 	}
 }
 
-func (s *service) validateUpstreamPolicy(ctx context.Context, upstream contract.Upstream) error {
-	status, err := s.request(ctx, http.MethodPost, "/internal/upstreams/validate", &upstream, nil)
-	if err != nil {
-		return err
-	}
-	switch status {
-	case http.StatusNoContent:
-		return nil
-	case http.StatusUnprocessableEntity:
-		return releaseFault{"The upstream is protected or its address could not be verified"}
-	default:
-		return errors.New("gateway upstream validation unavailable")
-	}
-}
-
 type upstreamProbe struct {
+	Kind      string `json:"kind"`
 	Code      string `json:"code"`
 	LatencyMS int64  `json:"latency_ms"`
 	Status    int    `json:"status,omitempty"`
@@ -55,31 +40,57 @@ func (s *service) testUpstream(w http.ResponseWriter, r *http.Request) {
 	if id == "" || !decode(w, r, &struct{}{}) {
 		return
 	}
-	ctx := r.Context()
-	upstream, err := loadUpstreamDraft(ctx, s.DB, id, false)
-	if err != nil {
-		s.fail(w, r, err)
-		return
+	out, err := s.testUpstreamConnection(r.Context(), id)
+	s.writeBundleResult(w, r, out, http.StatusOK, err)
+}
+
+func (s *service) testUpstreamConnection(ctx context.Context, id string) (upstreamProbe, error) {
+	var result upstreamProbe
+	if err := s.requireResource(ctx, "upstreams:test", "upstream", id); err != nil {
+		return result, err
 	}
+	change, _, err := readUpstreamChange(ctx, s.DB, id, false)
+	if err != nil {
+		return result, err
+	}
+	before, err := upstreamConnectionProof(ctx, s.DB, change.Proposed)
+	if err != nil {
+		return result, err
+	}
+	result, err = s.probeUpstreamConfiguration(ctx, change.Proposed)
+	if err != nil {
+		return result, err
+	}
+	current, _, err := readUpstreamChange(ctx, s.DB, id, false)
+	if err != nil {
+		return result, err
+	}
+	after, err := upstreamConnectionProof(ctx, s.DB, current.Proposed)
+	if err != nil {
+		return result, err
+	}
+	if before != after {
+		return result, releaseFault{"The connection settings or active credentials changed during the test"}
+	}
+	return result, s.writeManagementAudit(ctx, "upstream.tested", id+"/"+result.Code)
+}
+
+func (s *service) probeUpstreamConfiguration(ctx context.Context, upstream contract.Upstream) (upstreamProbe, error) {
 	var result upstreamProbe
 	status, err := s.request(ctx, http.MethodPost, "/internal/upstreams/probe", &upstream, &result)
 	if err != nil || status != http.StatusOK {
-		platform.Problem(w, 503, "Gateway connection test is unavailable")
-		return
+		return result, errors.New("gateway connection check is unavailable")
 	}
-	// The Gateway reports a fixed code rather than the target URL, response
-	// body, headers or raw transport error.
 	switch result.Code {
 	case "ok", "egress_denied", "dns_failed", "timeout", "connection_failed", "tls_failed", "unexpected_status", "credential_unavailable":
 	default:
-		platform.Problem(w, 503, "Gateway connection test returned an invalid result")
-		return
+		return result, errors.New("gateway connection check returned an invalid result")
 	}
-	if s.change(w, r, func(tx pgx.Tx) error {
-		return audit(ctx, tx, "upstream.tested", id+"/"+result.Code)
-	}) {
-		platform.JSON(w, 200, result)
+	result.Kind = "reachability"
+	if upstream.HealthPath != "" {
+		result.Kind = "health"
 	}
+	return result, nil
 }
 
 type gatewayStatusView struct {

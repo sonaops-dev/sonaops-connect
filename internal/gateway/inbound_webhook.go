@@ -79,7 +79,7 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 	}
 
 	item := *base
-	effective, err := contract.ResolveGovernance(current.policy, item.upstream.governanceSpec(), item.governanceSpec(), nil)
+	effective, err := contract.ResolveGovernance(current.policy, item.upstream.spec, item.governanceSpec(), nil)
 	if err != nil {
 		webhookUnavailable(w, record)
 		return

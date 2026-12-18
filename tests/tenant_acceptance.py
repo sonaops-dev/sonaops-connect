@@ -7,8 +7,9 @@ from urllib.parse import urlencode
 def check_tenant_isolation(a, admin, base_api, upstream):
     suffix = secrets.token_hex(4)
     prefix = "/api/tenant-" + suffix + "/tasks"
-    pin = a.published_upstream(admin, upstream)["revision"]
-    item_schema = a.object_schema({"id": {"type": "string"}, "value": {"type": "integer"}}, "id", "value")
+    item_schema = a.object_schema(
+        {"id": {"type": "string"}, "value": {"type": "integer"}}, "id", "value"
+    )
     specs = {
         "create": ("POST", prefix, "/tenant/tasks", 201, item_schema),
         "result": ("GET", prefix + "/{id}", "/tenant/tasks/{id}", 200, item_schema),
@@ -43,14 +44,30 @@ def check_tenant_isolation(a, admin, base_api, upstream):
             response = {"mode": "single", "format": "json", "status": status, "schema": schema,
                         "mapping": {"properties": {key: {"from": key} for key in schema["properties"]}}}
         spec = {
-            "name": "Tenant " + name + " " + suffix, "group_id": base_api["group_id"],
-            "upstream_id": upstream["id"], "upstream_revision": pin,
-            "method": method, "path": path, "upstream_method": method, "upstream_path": target,
-            "timeout_ms": 3000, "rate_per_minute": 1000, "public_request": public,
-            "upstream_request": remote, "bindings": bindings, "public_response": response,
-            "outcome": {"success_statuses": [status], "errors": [
-                {"upstream_status": 403, "status": 403, "code": "RESOURCE_DENIED", "message": "Resource unavailable"},
-            ]},
+            "name": "Tenant " + name + " " + suffix,
+            "group_id": base_api["group_id"],
+            "upstream_id": upstream["id"],
+            "method": method,
+            "path": path,
+            "upstream_method": method,
+            "upstream_path": target,
+            "timeout_ms": 3000,
+            "rate_per_minute": 1000,
+            "public_request": public,
+            "upstream_request": remote,
+            "bindings": bindings,
+            "public_response": response,
+            "outcome": {
+                "success_statuses": [status],
+                "errors": [
+                    {
+                        "upstream_status": 403,
+                        "status": 403,
+                        "code": "RESOURCE_DENIED",
+                        "message": "Resource unavailable",
+                    },
+                ],
+            },
         }
         if name == "events":
             spec["stream_policy"] = {

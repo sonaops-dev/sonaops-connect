@@ -59,7 +59,7 @@ func TestRetryOnlyReplaysSafeOperationsOrUnsentWrites(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
-			item := &route{upstream: &upstream{http: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+			item := &route{upstream: &upstream{breaker: &circuit{}, http: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
 				if test.sent || calls > 1 {
 					httptrace.ContextClientTrace(r.Context()).WroteHeaders()

@@ -183,7 +183,6 @@ def check_schema_bundle_transfer(a, browsers, phase, bundle_path):
     )
     assert imported["id"] != metadata["api_id"]
     assert imported["upstream_id"] == upstream["id"]
-    assert imported["upstream_revision"] == a.published_upstream(admin, upstream)["revision"]
     assert (
         imported["public_response"]["schema"]
         == bundle["apis"][0]["definition"]["public_response"]["schema"]

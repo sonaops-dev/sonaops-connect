@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
@@ -34,18 +35,32 @@ func (s *service) planHistoricalRelease(ctx context.Context, id int64) (apiChang
 	if err != nil {
 		return out, err
 	}
-	desired, err := loadRelease(ctx, tx, id)
+	desired, err := loadHistoricalAPIState(ctx, tx, id, current)
 	if err != nil {
 		return out, err
 	}
-	desired.Policy = current.Policy
+	comparison, err := diffRoutes(current.Routes, desired.Routes)
+	if err != nil {
+		return out, err
+	}
+	if len(comparison.Added)+len(comparison.Changed)+len(comparison.Removed) == 0 {
+		return out, releaseFault{"The release has no API changes to restore"}
+	}
 	selections := []apiSelection{}
-	selected := map[string]bool{}
+	changed := make(map[string]bool, len(comparison.Added)+len(comparison.Changed))
+	for _, item := range comparison.Added {
+		changed[item.ID] = true
+	}
+	for _, item := range comparison.Changed {
+		changed[item.ID] = true
+	}
 	for _, route := range desired.Routes {
-		if err = s.requireResource(ctx, "releases:rollback", "api", route.ID); err != nil {
+		if !changed[route.ID] {
+			continue
+		}
+		if err = requireResourceWith(ctx, tx.QueryRow, "releases:rollback", "api", route.ID); err != nil {
 			return out, err
 		}
-		selected[route.ID] = true
 		digest, err := draftRevision(route)
 		if err != nil {
 			return out, err
@@ -56,11 +71,15 @@ func (s *service) planHistoricalRelease(ctx context.Context, id int64) (apiChang
 		}
 		selections = append(selections, apiSelection{APIID: route.ID, RevisionID: revisionID, Route: route})
 	}
+	removed := make(map[string]bool, len(comparison.Removed))
+	for _, item := range comparison.Removed {
+		removed[item.ID] = true
+	}
 	for _, route := range current.Routes {
-		if selected[route.ID] {
+		if !removed[route.ID] {
 			continue
 		}
-		if err = s.requireResource(ctx, "releases:rollback", "api", route.ID); err != nil {
+		if err = requireResourceWith(ctx, tx.QueryRow, "releases:rollback", "api", route.ID); err != nil {
 			return out, err
 		}
 		selections = append(selections, apiSelection{APIID: route.ID, Route: route})
@@ -70,4 +89,30 @@ func (s *service) planHistoricalRelease(ctx context.Context, id int64) (apiChang
 		return out, err
 	}
 	return out, tx.Commit(ctx)
+}
+
+func loadHistoricalAPIState(ctx context.Context, tx pgx.Tx, id int64, current contract.Snapshot) (contract.Snapshot, error) {
+	historical, err := loadRelease(ctx, tx, id)
+	historical.Upstreams = current.Upstreams
+	historical.Policy = current.Policy
+	return historical, err
+}
+
+func (s *service) validateHistoricalAPIState(ctx context.Context, tx pgx.Tx, current, desired contract.Snapshot, comparison releaseComparison) error {
+	if len(comparison.Added)+len(comparison.Changed)+len(comparison.Removed) == 0 {
+		return releaseFault{"The release has no API changes to restore"}
+	}
+	if err := validateReleaseRoutes(desired.Routes, desired.Upstreams); err != nil {
+		return err
+	}
+	if err := validateConsumerVersionChanges(ctx, tx, current.Routes, desired.Routes); err != nil {
+		return err
+	}
+	if err := validateChangedTaskGrants(ctx, tx, current.Routes, desired.Routes); err != nil {
+		return err
+	}
+	if err := s.validateInboundProfiles(ctx, tx, current.Routes, desired.Routes); err != nil {
+		return err
+	}
+	return checkPublicChanges(comparison)
 }

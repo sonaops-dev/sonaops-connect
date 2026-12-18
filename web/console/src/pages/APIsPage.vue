@@ -41,10 +41,21 @@ import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
 import TestEvidence from '../api/TestEvidence.vue'
 import TestWorkbench from '../api/TestWorkbench.vue'
 import { admin } from '../consoleAPI'
-import type { Group, Upstream, UpstreamChoice } from '../consoleAPI'
+import type { Group, Upstream, UpstreamChoice, WorkbenchUpstream } from '../consoleAPI'
 import { useEnable } from '../useEnable'
 
-defineProps<{ heading: PageHeading }>()
+const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
+const emit = defineEmits<{ navigate: [page: string, params: URLSearchParams] }>()
+const linkedAPIID = computed(() => props.params.get('id') || '')
+const upstreamFilter = computed(() => props.params.get('upstream') || '')
+
+function apiParams(id = '', upstream = upstreamFilter.value) {
+  const params = new URLSearchParams()
+  if (id) params.set('id', id)
+  if (upstream) params.set('upstream', upstream)
+  return params
+}
+
 const access = useConsoleAccess()
 const { data, busy, error, status, refresh } = usePageData(
   async () => {
@@ -78,9 +89,21 @@ const { data, busy, error, status, refresh } = usePageData(
             ]),
           ).values(),
         ]
-    return { apis, groups: knownGroups, upstreams: knownUpstreams }
+    const upstreamReferences: Record<string, Set<string>> = Object.fromEntries(
+      upstreams.map((upstream) => [
+        upstream.id,
+        new Set(upstream.referenced_apis.map((api) => api.id)),
+      ]),
+    )
+    return {
+      apis,
+      groups: knownGroups,
+      upstreams: knownUpstreams,
+      upstreamDetails: upstreams,
+      upstreamReferences,
+    }
   },
-  { apis: [], groups: [], upstreams: [] },
+  { apis: [], groups: [], upstreams: [], upstreamDetails: [], upstreamReferences: {} },
 )
 
 providePageVisibility(status, refresh)
@@ -99,7 +122,58 @@ const warnings = ref<string[]>([])
 const saveImportReview = ref<(route: APIRoute) => void>()
 const importedResponse = ref<{ schema: Schema; mapping: Projection }>()
 const importedRequest = ref<{ request: RequestSpec; bindings: APIRoute['bindings'] }>()
-const testing = ref<APIRoute>()
+const testingID = ref('')
+const testing = computed(() => data.value.apis.find((api) => api.id === testingID.value))
+
+function canTestAPI(id?: string) {
+  return !!id && (access.can('apis:simulate', 'api', id) || access.can('apis:test', 'api', id))
+}
+
+function upstreamForTest(id?: string): WorkbenchUpstream | undefined {
+  if (!id || !access.can('upstreams:read', 'upstream', id)) return
+  const upstream = data.value.upstreamDetails.find((item) => item.id === id)
+  if (!upstream) return
+  const result: WorkbenchUpstream = {
+    name: upstream.name,
+    enabled: upstream.enabled,
+    applied: upstream.published_config,
+  }
+  if (upstream.pending_changes && access.can('upstreams:test', 'upstream', id)) {
+    const {
+      authentication,
+      caller_identity,
+      client_tls,
+      governance,
+      identifier,
+      scheme,
+      host,
+      port,
+      allow_cidrs,
+      health_path,
+      breaker_failures,
+      breaker_cooldown_ms,
+    } = upstream
+    result.pending = {
+      authentication,
+      caller_identity,
+      client_tls,
+      governance,
+      identifier,
+      scheme,
+      host,
+      port,
+      allow_cidrs,
+      health_path,
+      breaker_failures,
+      breaker_cooldown_ms,
+    }
+    result.pendingGeneration = upstream.draft_generation
+  }
+  return result
+}
+
+const standaloneTestUpstream = computed(() => upstreamForTest(testing.value?.upstream_id))
+
 const restricted = computed(() => !['ready', 'refreshing', 'stale'].includes(status.value))
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
 const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
@@ -107,7 +181,9 @@ const emptyFilters = { method: '', group: '', publication: '' }
 const draftFilters = ref({ ...emptyFilters })
 const appliedFilters = ref({ ...emptyFilters })
 const hasFilters = computed(
-  () => Boolean(search.value) || Object.values(appliedFilters.value).some(Boolean),
+  () =>
+    Boolean(upstreamFilter.value || search.value) ||
+    Object.values(appliedFilters.value).some(Boolean),
 )
 function applyFilters() {
   applySearch()
@@ -117,6 +193,7 @@ function clearFilters() {
   clearSearch()
   draftFilters.value = { ...emptyFilters }
   appliedFilters.value = { ...emptyFilters }
+  if (upstreamFilter.value || linkedAPIID.value) emit('navigate', 'apis', apiParams('', ''))
 }
 const reviewRevision = ref<string>()
 const plan = ref<
@@ -147,7 +224,7 @@ const dependencies = computed(() => {
   }
   add('api', routeID.value)
   addRoute(route.value)
-  add('api', testing.value?.id)
+  add('api', testingID.value)
   addRoute(testing.value)
   for (const id of planIds.value) {
     add('api', id)
@@ -165,9 +242,17 @@ function signature(key: string) {
   const separator = key.indexOf(':')
   const kind = key.slice(0, separator)
   const id = key.slice(separator + 1)
-  const rows =
-    kind === 'api' ? data.value.apis : kind === 'group' ? data.value.groups : data.value.upstreams
-  return JSON.stringify(rows.find((item) => item.id === id) ?? null)
+  if (kind === 'api') {
+    const api = data.value.apis.find((item) => item.id === id)
+    if (!api) return 'null'
+    return JSON.stringify([api.generation, api.revision, api.enabled, api.publication_status])
+  }
+  if (kind === 'upstream') {
+    const upstream = data.value.upstreams.find((item) => item.id === id)
+    if (!upstream) return 'null'
+    return JSON.stringify([upstream.enabled, upstream.published_config?.revision])
+  }
+  return JSON.stringify(data.value.groups.find((item) => item.id === id) ?? null)
 }
 function resetDependencies() {
   dependencySnapshot.value = Object.fromEntries(
@@ -265,17 +350,23 @@ function publish() {
   })
 }
 const currentPage = ref(1)
-const entries = computed(() =>
-  data.value.apis.filter(
+const filterUpstreamName = computed(
+  () => data.value.upstreams.find((upstream) => upstream.id === upstreamFilter.value)?.name,
+)
+const entries = computed(() => {
+  const id = upstreamFilter.value
+  const referenced = data.value.upstreamReferences[id]
+  return data.value.apis.filter(
     (row) =>
+      (!id || row.upstream_id === id || referenced?.has(row.id)) &&
       matches([row.name, row.path, row.group, row.method]) &&
       (!appliedFilters.value.method || row.method === appliedFilters.value.method) &&
       (!appliedFilters.value.group || row.group_id === appliedFilters.value.group) &&
       (!appliedFilters.value.publication ||
         row.publication_status === appliedFilters.value.publication),
-  ),
-)
-watch([search, appliedFilters], () => {
+  )
+})
+watch([search, appliedFilters, upstreamFilter], () => {
   currentPage.value = 1
 })
 const pageSize = ref(10)
@@ -293,7 +384,7 @@ function resizeColumn(key: string, width: number) {
 }
 
 const columns = computed(() => [
-  { title: t('common.name'), dataIndex: 'name', width: 220, minWidth: 160 },
+  { title: t('common.name'), dataIndex: 'name', slotName: 'name', width: 220, minWidth: 160 },
   { title: t('callLogs.method'), dataIndex: 'method', slotName: 'method', width: 106 },
   {
     title: t('routeForm.publicPath'),
@@ -360,12 +451,7 @@ function confirmEditorLeave() {
   return !testDirty || window.confirm(t('apiWorkbench.discard'))
 }
 const dirty = computed(() => !!route.value && JSON.stringify(route.value) !== initialRoute.value)
-const canTestCurrent = computed(
-  () =>
-    !!routeID.value &&
-    (access.can('apis:simulate', 'api', routeID.value) ||
-      access.can('apis:test', 'api', routeID.value)),
-)
+const canTestCurrent = computed(() => canTestAPI(routeID.value))
 function canLeave() {
   if (saving.value || workbenchBusy()) return false
   if (plan.value && !canClosePlan()) return false
@@ -384,11 +470,15 @@ watch(route, (value, previous) => {
     listReturn = undefined
   }
 })
+function hideEditor() {
+  route.value = undefined
+  if (linkedAPIID.value) emit('navigate', 'apis', apiParams())
+}
 function closeEditor() {
-  if (!saving.value && !workbenchBusy() && confirmEditorLeave()) route.value = undefined
+  if (!saving.value && !workbenchBusy() && confirmEditorLeave()) hideEditor()
 }
 function closeTest() {
-  if (!workbenchBusy() && confirmEditorLeave()) testing.value = undefined
+  if (!workbenchBusy() && confirmEditorLeave()) testingID.value = ''
 }
 function closeImport() {
   if (!importForm.value?.hasChanges() || window.confirm(t('apiDraft.discardImport')))
@@ -456,6 +546,27 @@ function open(row?: APIRoute, id = row?.id ?? '', afterSave = false) {
   return route.value
 }
 
+watch(
+  [linkedAPIID, upstreamFilter, status],
+  ([id, upstream, loadStatus], [previous, previousUpstream]) => {
+    if (id !== previous || upstream !== previousUpstream) {
+      route.value = undefined
+      routeID.value = ''
+      if (id) {
+        testingID.value = ''
+        importOpen.value = false
+        taskOpen.value = false
+        plan.value = undefined
+        planIds.value = []
+        pendingStatus.value = undefined
+      }
+    }
+    if (!id || loadStatus !== 'ready' || route.value || saving.value) return
+    const entry = data.value.apis.find((api) => api.id === id)
+    if (entry && access.can('apis:read', 'api', id)) open(entry)
+  },
+  { immediate: true },
+)
 function copy(row: APIRoute) {
   const draft = open(row, '')
   if (!draft) return
@@ -491,6 +602,10 @@ function review(
 }
 
 const currentApi = computed(() => data.value.apis.find((api) => api.id === routeID.value))
+const editorTestUpstream = computed(() => upstreamForTest(currentApi.value?.upstream_id))
+const canEditCurrent = computed(
+  () => !routeID.value || access.can('apis:write', 'api', routeID.value),
+)
 const missingTargets = computed(() => {
   const draft = route.value
   return draft
@@ -501,10 +616,17 @@ const missingTargets = computed(() => {
     : []
 })
 function reviewSaved() {
-  if (!routeID.value || dirty.value || blocked.value || workbenchBusy() || !confirmEditorLeave())
-    return
   const id = routeID.value
-  route.value = undefined
+  if (
+    !id ||
+    !access.can('releases:publish', 'api', id) ||
+    dirty.value ||
+    blocked.value ||
+    workbenchBusy() ||
+    !confirmEditorLeave()
+  )
+    return
+  hideEditor()
   preview([id])
 }
 const editorForm = ref<HTMLFormElement>()
@@ -603,7 +725,8 @@ const saveForTest = computed(
 )
 function save(stay = false) {
   const draft = route.value
-  if (!draft || workbenchBusy() || blocked.value || !validateEditor(draft)) return
+  if (!draft || !canEditCurrent.value || workbenchBusy() || blocked.value || !validateEditor(draft))
+    return
   if (saveImportReview.value) {
     saveImportReview.value(draft)
     saveImportReview.value = undefined
@@ -645,9 +768,13 @@ function save(stay = false) {
     class="registration"
     v-if="route"
     :title="
-      routeID ? [t('apIs.editApi'), route.name].filter(Boolean).join(' · ') : t('apIs.newApi')
+      routeID
+        ? canEditCurrent
+          ? [t('apIs.editApi'), route.name].filter(Boolean).join(' · ')
+          : currentApi?.name || t('apiSelection.unavailableApi')
+        : t('apIs.newApi')
     "
-    :description="t('apIs.configureAndSaveADraftApiContract')"
+    :description="canEditCurrent ? t('apIs.configureAndSaveADraftApiContract') : ''"
     :load-status="status"
     :load-error="error"
     :reload-busy="busy"
@@ -662,10 +789,11 @@ function save(stay = false) {
       <span
         class="muted"
         role="status"
-        v-if="dirty || routeID"
+        v-if="canEditCurrent && (dirty || routeID)"
         >{{ dirty ? t('workspace.dirty') : t('workspace.saved') }}</span
       >
       <Button
+        v-if="canEditCurrent"
         type="primary"
         html-type="submit"
         form="api-editor-form"
@@ -682,14 +810,59 @@ function save(stay = false) {
         }}</Button
       >
     </template>
+    <section
+      v-if="!canEditCurrent && currentApi"
+      class="panel padded api-read-details"
+    >
+      <p v-if="currentApi.description">{{ currentApi.description }}</p>
+      <dl>
+        <div>
+          <dt>{{ t('routeForm.apiGroup') }}</dt>
+          <dd>{{ currentApi.group || '—' }}</dd>
+        </div>
+        <div>
+          <dt>{{ t('routeForm.upstream') }}</dt>
+          <dd>{{ currentApi.upstream || '—' }}</dd>
+        </div>
+        <div>
+          <dt>{{ t('apIs.release') }}</dt>
+          <dd>
+            {{
+              t(
+                currentApi.publication_status === 'unpublished_changes'
+                  ? 'workspace.unpublished'
+                  : currentApi.published
+                    ? 'upstreamChanges.published'
+                    : 'upstreamRelease.draft',
+              )
+            }}
+          </dd>
+        </div>
+        <div>
+          <dt>{{ t('routeForm.publicPath') }}</dt>
+          <dd class="action-row">
+            <HttpMethod :method="currentApi.method" /><code>{{ currentApi.path }}</code>
+          </dd>
+        </div>
+        <div>
+          <dt>{{ t('routeForm.upstreamPath') }}</dt>
+          <dd class="action-row">
+            <HttpMethod :method="currentApi.upstream_method" /><code>{{
+              currentApi.upstream_path
+            }}</code>
+          </dd>
+        </div>
+      </dl>
+    </section>
+    <EmptyState v-else-if="!canEditCurrent" />
     <Alert
-      v-if="actionError"
+      v-if="canEditCurrent && actionError"
       type="error"
       role="alert"
       >{{ actionError }}</Alert
     >
     <Alert
-      v-if="blocked"
+      v-if="canEditCurrent && blocked"
       type="warning"
       role="status"
       >{{ t(workspaceChanged ? 'pageView.recordChanged' : 'pageView.writeUnavailable') }}
@@ -715,6 +888,7 @@ function save(stay = false) {
       </ul>
     </section>
     <form
+      v-if="canEditCurrent"
       id="api-editor-form"
       ref="editorForm"
       class="dialog-form api-editor-form"
@@ -774,7 +948,7 @@ function save(stay = false) {
             <div class="review-row">
               <strong>{{ t('workspace.test') }}</strong>
               <Button
-                v-if="routeID"
+                v-if="routeID && access.can('releases:publish', 'api', routeID)"
                 :disabled="dirty || blocked || saving || workbenchBusy()"
                 @click="reviewSaved"
                 >{{ t('workspace.publish') }}</Button
@@ -797,7 +971,7 @@ function save(stay = false) {
             <TestEvidence
               :evidence="currentApi?.test_evidence"
               :revision="dirty ? undefined : route.revision"
-              :upstream-revision="route.upstream_revision"
+              :upstream-config-id="editorTestUpstream?.applied?.revision"
             />
             <p v-if="!routeID">{{ t('workspace.saveBeforeTestPermission') }}</p>
             <p v-else-if="!canTestCurrent">{{ t('workspace.noTestPermission') }}</p>
@@ -806,12 +980,13 @@ function save(stay = false) {
               {{ t('workspace.testingSavedRevision') }}
             </p>
             <div
-              v-if="routeID && canTestCurrent && !currentApi?.validation_error"
+              v-if="currentApi && canTestCurrent && !currentApi.validation_error"
               v-show="!dirty || workbenchBusy()"
             >
               <TestWorkbench
                 ref="embeddedWorkbench"
-                :route="{ ...route, id: routeID }"
+                :route="currentApi"
+                :upstream="editorTestUpstream"
                 :blocked="blocked"
                 embedded
               />
@@ -839,9 +1014,10 @@ function save(stay = false) {
   />
 
   <TestWorkbench
-    v-else-if="testing"
+    v-else-if="testing && canTestAPI(testing.id)"
     ref="standaloneWorkbench"
     :route="testing"
+    :upstream="standaloneTestUpstream"
     :blocked="blocked"
     :load-status="status"
     :load-error="error"
@@ -877,7 +1053,32 @@ function save(stay = false) {
         >{{ t('apiUx.manageGroups') }}</a
       >
     </Alert>
+    <Alert
+      v-if="linkedAPIID && status === 'ready'"
+      type="warning"
+    >
+      {{ t('apiSelection.unavailableApi') }}
+      <Button
+        type="text"
+        @click="emit('navigate', 'apis', apiParams())"
+      >
+        {{ t('importCandidates.backToApis') }}
+      </Button>
+    </Alert>
     <section class="panel list-surface">
+      <div
+        v-if="upstreamFilter"
+        class="action-row api-upstream-filter"
+      >
+        <span>{{ t('routeForm.upstream') }} · {{ filterUpstreamName || '—' }}</span>
+        <Button
+          type="text"
+          @click="emit('navigate', 'apis', apiParams('', ''))"
+          >{{
+            t('callLogs.removeFilter', { name: filterUpstreamName || t('routeForm.upstream') })
+          }}</Button
+        >
+      </div>
       <SearchForm
         :reload="refresh"
         :reload-busy="busy"
@@ -973,6 +1174,9 @@ function save(stay = false) {
             @column-resize="resizeColumn"
             :pagination="false"
           >
+            <template #name="{ record: row }">
+              <a :href="'#apis?' + apiParams(row.id).toString()">{{ row.name }}</a>
+            </template>
             <template #method="{ record }"><HttpMethod :method="record.method" /></template>
             <template #path="{ record: row }">
               <code
@@ -1027,14 +1231,11 @@ function save(stay = false) {
                       id: `${row.method} ${row.path} · ${row.id}`,
                     })
                   "
-                  @click="open(row)"
+                  @click="emit('navigate', 'apis', apiParams(row.id))"
                   >{{ t('apIs.edit') }}</Button
                 >
                 <Button
-                  v-if="
-                    access.can('apis:simulate', 'api', row.id) ||
-                    access.can('apis:test', 'api', row.id)
-                  "
+                  v-if="canTestAPI(row.id)"
                   type="text"
                   :disabled="status !== 'ready'"
                   :aria-label="
@@ -1044,7 +1245,7 @@ function save(stay = false) {
                       id: `${row.method} ${row.path} · ${row.id}`,
                     })
                   "
-                  @click="startWorkspace() && (testing = row)"
+                  @click="startWorkspace() && (testingID = row.id)"
                   >{{ t('apIs.testShort') }}</Button
                 >
                 <Dropdown
@@ -1189,6 +1390,23 @@ function save(stay = false) {
 </template>
 
 <style scoped>
+.api-upstream-filter {
+  padding: 8px 16px 0;
+}
+.api-read-details dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 16px;
+  margin: 0;
+}
+.api-read-details dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+.api-read-details dt {
+  color: var(--color-text-2);
+}
+
 .import-warnings {
   margin-bottom: 16px;
 }

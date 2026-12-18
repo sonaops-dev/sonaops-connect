@@ -3,6 +3,7 @@ import LimitField from './LimitField.vue'
 import { computed } from 'vue'
 import type { GovernanceLimits } from './api'
 import { t } from './locale'
+const props = defineProps<{ upstream?: boolean }>()
 const policy = defineModel<GovernanceLimits>()
 const fields = computed(
   () =>
@@ -16,7 +17,11 @@ const fields = computed(
       { key: 'max_streams_per_upstream', label: t('settings.upstreamStreams'), max: 100000 },
       { key: 'max_streams_per_instance', label: t('settings.instanceStreams'), max: 100000 },
       { key: 'rate_per_minute', label: t('apIs.rateLimit'), max: 100000 },
-      { key: 'timeout_ms', label: t('workspace.requestTimeout'), max: 10000 },
+      {
+        key: 'timeout_ms',
+        label: t(props.upstream ? 'governance.upstreamTimeoutCap' : 'workspace.requestTimeout'),
+        max: 10000,
+      },
       { key: 'max_stream_bytes', label: t('workspace.streamSize'), max: 1073741824 },
       { key: 'max_stream_duration_ms', label: t('workspace.streamDuration'), max: 3600000 },
     ] as const,
@@ -24,7 +29,7 @@ const fields = computed(
 </script>
 <template>
   <div class="limit-fields">
-    <p class="muted">{{ t('governance.help') }}</p>
+    <p class="muted">{{ t(upstream ? 'governance.upstreamHelp' : 'governance.help') }}</p>
     <div class="form-grid">
       <LimitField
         v-for="field in fields"

@@ -5,7 +5,6 @@ import ipaddress
 import json
 import secrets
 import subprocess
-import time
 from urllib.parse import urlsplit
 
 from sample_fixtures import sample_for, review_change_set
@@ -33,9 +32,26 @@ except Exception as error:
 
 
 def check_multi_gateway(a, admin, base_api, upstream):
-    fields = {"name", "description", "group_id", "upstream_id", "upstream_revision", "method", "path",
-              "upstream_method", "upstream_path", "timeout_ms", "rate_per_minute", "public_request",
-              "upstream_request", "bindings", "public_response", "outcome", "stream_policy", "governance", "call_policy"}
+    fields = {
+        "name",
+        "description",
+        "group_id",
+        "upstream_id",
+        "method",
+        "path",
+        "upstream_method",
+        "upstream_path",
+        "timeout_ms",
+        "rate_per_minute",
+        "public_request",
+        "upstream_request",
+        "bindings",
+        "public_response",
+        "outcome",
+        "stream_policy",
+        "governance",
+        "call_policy",
+    }
     current = next(api for api in admin.json(a.console, "/manage/admin/apis") if api["id"] == base_api["id"])
     original = {key: deepcopy(value) for key, value in current.items() if key in fields}
     assert original["upstream_path"] == "/protocol/{segment}"
@@ -69,9 +85,15 @@ def check_multi_gateway(a, admin, base_api, upstream):
         for peer in peers:
             peer["status"] = control(peer)
         assert len({peer["status"]["instance_id"] for peer in peers}) == 2
+
         def current_membership():
-            active = set(a.sql("SELECT instance_id::text FROM gateway.instances WHERE last_seen_at>now()-interval '15 seconds'").stdout.split())
+            active = set(
+                a.sql(
+                    "SELECT instance_id::text FROM gateway.instances WHERE stopped_at IS NULL AND last_seen_at>now()-interval '15 seconds'"
+                ).stdout.split()
+            )
             assert active == {peer["status"]["instance_id"] for peer in peers}, active
+
         a.eventually(current_membership)
 
         owner = a.provision(admin, "replicas-" + secrets.token_hex(4) + "@fixture.invalid",
@@ -110,38 +132,77 @@ def check_multi_gateway(a, admin, base_api, upstream):
 
         healthy, frozen = peers
         frozen_before = control(frozen)
-        subprocess.run(["docker", "pause", frozen["container"]], check=True, capture_output=True, text=True)
+        subprocess.run(
+            ["docker", "pause", frozen["container"]], check=True, capture_output=True, text=True
+        )
         paused = frozen["container"]
-        release = admin.post(a.console, f"/manage/admin/change-sets/{preview['id']}/publish",
-                             {"revision": review["revision"], "note": "Two-process convergence verification"})
+        release = admin.post(
+            a.console,
+            f"/manage/admin/change-sets/{preview['id']}/publish",
+            {"revision": review["revision"], "note": "Two-process convergence verification"},
+        )
+
+        def deployment_record():
+            return next(
+                row
+                for row in admin.json(a.console, "/manage/admin/versions")
+                if row["id"] == release["version_id"]
+            )
 
         def deployment():
-            version = next(row for row in admin.json(a.console, "/manage/admin/versions")
-                           if row["id"] == release["version_id"])
-            return version["deployment"]
+            return deployment_record()["deployment"]
+
+        def upstream_deployment():
+            return admin.json(a.console, f"/manage/admin/upstreams/{upstream['id']}/deployment")
 
         def healthy_updated():
             state = control(healthy)
-            assert state["generation"] == release["generation"] and state["release_id"] == release["version_id"], state
+            assert (
+                state["generation"] == release["generation"]
+                and state["release_id"] == release["version_id"]
+            ), state
             probe(healthy, "***")
+
         a.eventually(healthy_updated)
 
         initial = deployment()
         assert len(initial["instances"]) == 2, initial
-        assert {row["id"] for row in initial["instances"]} == {peer["status"]["instance_id"] for peer in peers}
+        assert {row["id"] for row in initial["instances"]} == {
+            peer["status"]["instance_id"] for peer in peers
+        }
         assert initial["status"] == "deploying", initial
 
         def partial_failure():
             state = deployment()
             assert state["status"] == "partially_failed", state
-            frozen_row = next(row for row in state["instances"] if row["id"] == frozen_before["instance_id"])
-            assert frozen_row["loaded_generation"] == frozen_before["generation"] < release["generation"], state
-            assert any(row["loaded_generation"] == release["generation"] and row["ready"]
-                       for row in state["instances"]), state
-        a.eventually(partial_failure, timeout=45)
-        print("PASS two live Gateway processes publish independently; paused peer cannot make deployment effective", flush=True)
+            frozen_row = next(
+                row for row in state["instances"] if row["id"] == frozen_before["instance_id"]
+            )
+            assert (
+                frozen_row["loaded_generation"]
+                == frozen_before["generation"]
+                < release["generation"]
+            ), state
+            assert any(
+                row["loaded_generation"] == release["generation"] and row["ready"]
+                for row in state["instances"]
+            ), state
 
-        subprocess.run(["docker", "unpause", frozen["container"]], check=True, capture_output=True, text=True)
+        a.eventually(partial_failure, timeout=45)
+        upstream_state = upstream_deployment()
+        assert upstream_state["status"] == "effective" and upstream_state["total"] == 1, (
+            upstream_state
+        )
+        assert upstream_state["offline"] == 1, upstream_state
+        assert upstream_state["target_release_id"] < release["version_id"], upstream_state
+        print(
+            "PASS two live Gateway processes publish independently; paused peer cannot make deployment effective",
+            flush=True,
+        )
+
+        subprocess.run(
+            ["docker", "unpause", frozen["container"]], check=True, capture_output=True, text=True
+        )
         paused = None
 
         def converged():
@@ -150,9 +211,19 @@ def check_multi_gateway(a, admin, base_api, upstream):
                 assert state["generation"] == release["generation"], state
                 assert state["release_id"] == release["version_id"] and not state.get("error"), state
                 probe(peer, "***")
-            state = deployment()
+            record = deployment_record()
+            assert record["deployment"]["status"] == "partially_failed", record
+            state = record["current_deployment"]
             assert state["status"] == "effective" and len(state["instances"]) == 2, state
-            assert all(row["ready"] and row["loaded_generation"] == release["generation"] for row in state["instances"]), state
+            assert all(
+                row["ready"] and row["loaded_generation"] == release["generation"]
+                for row in state["instances"]
+            ), state
+            upstream_state = upstream_deployment()
+            assert upstream_state["status"] == "effective" and upstream_state["ready"] == 2, (
+                upstream_state
+            )
+
         a.eventually(converged)
         print("PASS resumed Gateway loads the exact target generation, serves the reviewed result, and acknowledges convergence", flush=True)
         a.update_api(admin, base_api, original)

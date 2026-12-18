@@ -98,6 +98,14 @@ type candidateReview struct {
 }
 
 func (s *service) changeCandidates(ctx context.Context, tx pgx.Tx, id string, base int64, current, desired contract.Snapshot, selections []apiSelection, bundle *bundleChangeDocument) ([]changeCandidate, error) {
+	priorUpstreams := map[string]string{}
+	for _, upstream := range current.Upstreams {
+		priorUpstreams[upstream.ID] = upstream.Revision
+	}
+	requestUpstreams := map[string]string{}
+	for _, upstream := range desired.Upstreams {
+		requestUpstreams[upstream.ID] = upstream.Revision
+	}
 	before := map[string]string{}
 	for _, route := range current.Routes {
 		digest, err := draftRevision(route)
@@ -125,7 +133,7 @@ func (s *service) changeCandidates(ctx context.Context, tx pgx.Tx, id string, ba
 		if err != nil {
 			return nil, err
 		}
-		if bundle == nil && before[route.ID] == digest {
+		if bundle == nil && before[route.ID] == digest && priorUpstreams[route.UpstreamID] == requestUpstreams[route.UpstreamID] {
 			continue
 		}
 		out = append(out, changeCandidate{APIID: route.ID, Name: route.Name, Definition: route})
@@ -149,6 +157,9 @@ func readCandidateDocument(ctx context.Context, tx pgx.Tx, id string) (apiChange
 	err := tx.QueryRow(ctx, "SELECT preview,digest,status='planned' AND expires_at>now() FROM management.change_sets WHERE id=$1 FOR SHARE", id).Scan(&doc, &digest, &available)
 	if err != nil {
 		return doc, digest, err
+	}
+	if doc.Kind == "upstream" {
+		return doc, digest, releaseFault{"Upstream configuration previews use automatic checks"}
 	}
 	if !available {
 		return doc, digest, releaseFault{"Change set is published or expired"}
@@ -251,23 +262,16 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	if err != nil {
 		return out, err
 	}
-	var upstreamDigest string
-	for _, upstream := range doc.Snapshot.Upstreams {
-		if upstream.ID == route.UpstreamID && upstream.Revision == route.UpstreamRevision {
-			upstream.Revision = ""
-			upstreamDigest, _ = configDigest(upstream)
-			break
-		}
-	}
-	if upstreamDigest == "" {
-		return out, releaseFault{"Candidate upstream revision is missing"}
+	upstream, upstreamDigest, err := candidateUpstream(doc.Snapshot, route.UpstreamID)
+	if err != nil {
+		return out, err
 	}
 	successful := in.ExpectedValidation == nil && in.Expected.Code == "OK" &&
 		(in.Expected.Status >= 200 && in.Expected.Status < 300 || route.WebSocketPolicy != nil && in.Expected.Status == 101)
-	evidence := &testEvidenceView{UpstreamTarget: "published", UpstreamDigest: upstreamDigest, Asserted: true, CaseKey: in.CaseKey, ChangeSetID: id, SuccessfulCase: successful, APIDigest: digest, UpstreamRevisionID: route.UpstreamRevision, UpstreamRevision: route.UpstreamRevision, CompilerDigest: contract.CompilerDigest(), PolicyDigest: policy, Mode: "simulate", Passed: out.Passed}
+	evidence := &testEvidenceView{UpstreamTarget: "applied", UpstreamDigest: upstreamDigest, Asserted: true, CaseKey: in.CaseKey, ChangeSetID: id, SuccessfulCase: successful, APIDigest: digest, UpstreamRevisionID: upstream.Revision, CompilerDigest: contract.CompilerDigest(), PolicyDigest: policy, Mode: "simulate", Passed: out.Passed}
 	err = tx.QueryRow(ctx, `INSERT INTO management.test_evidence(candidate_digest,change_set_id,candidate_api_id,upstream_revision_id,policy_digest,compiler_digest,input_digest,result_digest,mode,passed,asserted,successful_case,actor_id,case_key,upstream_target,upstream_digest)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,'simulate',$9,true,$10,$11,$12,'published',$13) RETURNING id::text,created_at`,
-		digest, id, in.APIID, route.UpstreamRevision, policy, contract.CompilerDigest(), inputDigest, resultDigest, out.Passed, successful, actor(ctx).ID, in.CaseKey, upstreamDigest).Scan(&evidence.ID, &evidence.CreatedAt)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,'simulate',$9,true,$10,$11,$12,'applied',$13) RETURNING id::text,created_at`,
+		digest, id, in.APIID, upstream.Revision, policy, contract.CompilerDigest(), inputDigest, resultDigest, out.Passed, successful, actor(ctx).ID, in.CaseKey, upstreamDigest).Scan(&evidence.ID, &evidence.CreatedAt)
 	if err != nil {
 		return out, err
 	}
@@ -443,6 +447,17 @@ func normalizeSampleUpstream(request *sampleUpstream) {
 	}
 }
 
+func candidateUpstream(snapshot contract.Snapshot, id string) (contract.Upstream, string, error) {
+	upstream, ok := snapshot.UpstreamByID(id)
+	if !ok {
+		return upstream, "", releaseFault{"Candidate upstream configuration is missing"}
+	}
+	config := upstream
+	config.Revision = ""
+	digest, err := configDigest(config)
+	return upstream, digest, err
+}
+
 func candidateEvidence(ctx context.Context, tx pgx.Tx, id string, doc apiChangeDocument) ([]string, error) {
 	policy, err := configDigest(doc.Snapshot.Policy)
 	if err != nil {
@@ -454,9 +469,13 @@ func candidateEvidence(ctx context.Context, tx pgx.Tx, id string, doc apiChangeD
 		if err != nil {
 			return nil, err
 		}
+		upstream, upstreamDigest, err := candidateUpstream(doc.Snapshot, candidate.Definition.UpstreamID)
+		if err != nil {
+			return nil, err
+		}
 		rows, err := tx.Query(ctx, `SELECT DISTINCT ON(case_key) id::text,passed,successful_case FROM management.test_evidence
  WHERE change_set_id=$1 AND candidate_api_id=$2 AND candidate_digest=$3 AND upstream_revision_id=$4
- AND policy_digest=$5 AND compiler_digest=$6 AND asserted AND upstream_target='published' ORDER BY case_key,created_at DESC,id DESC`, id, candidate.APIID, digest, candidate.Definition.UpstreamRevision, policy, contract.CompilerDigest())
+ AND policy_digest=$5 AND compiler_digest=$6 AND upstream_digest=$7 AND asserted AND upstream_target='applied' ORDER BY case_key,created_at DESC,id DESC`, id, candidate.APIID, digest, upstream.Revision, policy, contract.CompilerDigest(), upstreamDigest)
 		if err != nil {
 			return nil, err
 		}

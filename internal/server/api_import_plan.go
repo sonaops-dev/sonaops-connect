@@ -11,13 +11,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/contract"
-	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
 type apiImportPlanInput struct {
-	Source           importInput          `json:"source"`
-	UpstreamRevision string               `json:"upstream_revision"`
-	Selections       []apiImportSelection `json:"selections"`
+	Source     importInput          `json:"source"`
+	Selections []apiImportSelection `json:"selections"`
 }
 
 type apiImportSelection struct {
@@ -34,9 +32,8 @@ type apiImportDraft struct {
 }
 
 type apiImportPlan struct {
-	Digest           string           `json:"digest"`
-	UpstreamRevision string           `json:"upstream_revision"`
-	Drafts           []apiImportDraft `json:"drafts"`
+	Digest string           `json:"digest"`
+	Drafts []apiImportDraft `json:"drafts"`
 }
 
 type apiImportApply struct {
@@ -63,8 +60,8 @@ func (s *service) importAPIApply(w http.ResponseWriter, r *http.Request) {
 }
 
 func selectImportDrafts(in apiImportPlanInput, candidates []importCandidate) ([]apiImportDraft, error) {
-	if len(in.Selections) == 0 || len(in.Selections) > 100 || !platform.IsUUID(in.UpstreamRevision) {
-		return nil, bundleInputError("Select up to 100 operations and the published upstream revision")
+	if len(in.Selections) == 0 || len(in.Selections) > 100 {
+		return nil, bundleInputError("Select up to 100 operations")
 	}
 	byID := make(map[string]importCandidate, len(candidates))
 	for _, candidate := range candidates {
@@ -83,7 +80,6 @@ func selectImportDrafts(in apiImportPlanInput, candidates []importCandidate) ([]
 		r := selection.Route
 		if r.ID != "" || r.Group != "" || len(r.SchemaCatalog) > 0 ||
 			r.GroupID != in.Source.GroupID || r.UpstreamID != in.Source.UpstreamID ||
-			(r.UpstreamRevision != "" && r.UpstreamRevision != in.UpstreamRevision) ||
 			r.Method != candidate.Source.Method || r.UpstreamMethod != candidate.Source.Method || r.UpstreamPath != candidate.Source.Path {
 			return nil, bundleInputError("An imported operation must retain its source method, upstream path and selected scope")
 		}
@@ -104,7 +100,6 @@ func selectImportDrafts(in apiImportPlanInput, candidates []importCandidate) ([]
 		if err := candidate.validateExtensions(r); err != nil {
 			return nil, bundleInputError(err.Error())
 		}
-		r.UpstreamRevision = in.UpstreamRevision
 		r.Name = strings.TrimSpace(r.Name)
 		shape := contract.Shape(r)
 		if seenRoutes[shape] {
@@ -148,11 +143,12 @@ func prepareAPIImport(ctx context.Context, tx pgx.Tx, in apiImportPlanInput, can
 		return out, err
 	}
 	var upstream contract.Upstream
+	var configID string
 	err = tx.QueryRow(ctx, `SELECT u.published_revision_id::text,r.definition
 FROM management.upstreams u JOIN management.upstream_revisions r ON r.id=u.published_revision_id
-WHERE u.id=$1 AND u.enabled FOR SHARE OF u`, in.Source.UpstreamID).Scan(&out.UpstreamRevision, &upstream)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && in.UpstreamRevision != out.UpstreamRevision {
-		return out, releaseFault{"The upstream's published revision changed or is unavailable. Select its current published revision and preview again."}
+WHERE u.id=$1 AND u.enabled FOR SHARE OF u`, in.Source.UpstreamID).Scan(&configID, &upstream)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, releaseFault{"The current upstream configuration is unavailable."}
 	}
 	if err != nil {
 		return out, err
@@ -197,7 +193,7 @@ WHERE key=$1 OR method=$2 AND regexp_replace(path,'\{[^{}]+\}', '{}', 'g') = $3)
 		Candidates      []importCandidate
 		Revision        string
 		Drafts          []apiImportDraft
-	}{actor(ctx).ID, contract.CompilerDigest(), in.Source, candidates, out.UpstreamRevision, out.Drafts})
+	}{actor(ctx).ID, contract.CompilerDigest(), in.Source, candidates, configID, out.Drafts})
 	return out, err
 }
 

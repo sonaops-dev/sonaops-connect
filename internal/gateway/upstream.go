@@ -29,13 +29,12 @@ type signingKey struct {
 }
 
 type upstream struct {
-	authMu            sync.Mutex
-	tlsPools          []tlsPoolEntry
-	declaredTimeoutMS int
-	spec              contract.Upstream
-	origin            url.URL
-	http              *http.Client
-	breaker           circuit
+	authMu   sync.Mutex
+	tlsPools []tlsPoolEntry
+	spec     contract.Upstream
+	origin   url.URL
+	http     *http.Client
+	breaker  *circuit
 }
 
 func newUpstream(spec contract.Upstream, policy egressPolicy, defaults contract.RuntimePolicy) (*upstream, error) {
@@ -45,10 +44,6 @@ func newUpstream(spec contract.Upstream, policy egressPolicy, defaults contract.
 	cidrs, err := policy.upstreamCIDRs(spec)
 	if err != nil {
 		return nil, err
-	}
-	declaredTimeout := spec.TimeoutMS
-	if spec.TimeoutMS == 0 {
-		spec.TimeoutMS = defaults.DefaultTimeoutMS
 	}
 	if spec.BreakerFailures == 0 {
 		spec.BreakerFailures = defaults.DefaultBreakerFailures
@@ -62,8 +57,8 @@ func newUpstream(spec contract.Upstream, policy egressPolicy, defaults contract.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return &upstream{
-		declaredTimeoutMS: declaredTimeout, spec: spec, origin: origin, http: client,
-		breaker: circuit{threshold: spec.BreakerFailures, cooldown: time.Duration(spec.BreakerCooldownMS) * time.Millisecond},
+		spec: spec, origin: origin, http: client,
+		breaker: &circuit{threshold: spec.BreakerFailures, cooldown: time.Duration(spec.BreakerCooldownMS) * time.Millisecond},
 	}, nil
 }
 
@@ -255,7 +250,7 @@ func (item *route) observeUpstream(record *callRecord) bool {
 		record.terminate(reasonUpstreamUnavailable)
 		return false
 	}
-	record.sample = &circuitSample{breaker: &item.upstream.breaker, epoch: epoch}
+	record.sample = &circuitSample{breaker: item.upstream.breaker, epoch: epoch}
 	return true
 }
 
@@ -381,12 +376,6 @@ func (c *circuit) record(epoch int, now time.Time, observation circuitObservatio
 		c.probe = false
 		c.epoch++
 	}
-}
-
-func (t *upstream) governanceSpec() contract.Upstream {
-	spec := t.spec
-	spec.TimeoutMS = t.declaredTimeoutMS
-	return spec
 }
 
 func (u *upstream) closeAuthClients() {

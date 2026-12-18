@@ -48,6 +48,7 @@ type route struct {
 
 func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy) (*snapshot, error) {
 	contents := contract.Snapshot{Policy: contract.DefaultRuntimePolicy()}
+	var routes []contract.SnapshotRoute
 	if generation == 0 && version == 0 && len(raw) == 0 {
 		// The singleton has no release until the first publication.
 	} else {
@@ -55,7 +56,7 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 			return nil, errors.New("invalid release identity")
 		}
 		var err error
-		contents, err = contract.DecodeSnapshot(raw)
+		contents, routes, err = contract.DecodeCompiledSnapshot(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -64,26 +65,28 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		generation: generation, version: version, schema: contract.SnapshotSchemaVersion, policy: contents.Policy,
 		routes: map[string][]*route{}, upstreams: map[string]*upstream{},
 	}
+	complete := false
+	defer func() {
+		if !complete {
+			result.retire()
+		}
+	}()
 	for _, spec := range contents.Upstreams {
 		upstream, err := newUpstream(spec, policy, contents.Policy)
 		if err != nil {
 			return nil, fmt.Errorf("upstream validation failed: %w", err)
 		}
-		result.upstreams[contract.UpstreamKey(spec.ID, spec.Revision)] = upstream
+		result.upstreams[spec.ID] = upstream
 	}
 	taskDependencies := contract.TaskDependencies(contents.Routes)
-	for _, item := range contents.Routes {
-		expanded, resolveErr := contract.ResolveRouteSchemas(item, contents.Schemas)
-		if resolveErr != nil {
-			return nil, resolveErr
-		}
-		item = expanded
+	for _, resolved := range routes {
+		item := resolved.Route
 		id, ok := platform.ParseUUID(item.ID)
 		upstreamID, validUpstream := platform.ParseUUID(item.UpstreamID)
 		if !ok || !validUpstream {
 			return nil, errors.New("invalid route or upstream identity")
 		}
-		upstream := result.upstreams[contract.UpstreamKey(item.UpstreamID, item.UpstreamRevision)]
+		upstream := result.upstreams[item.UpstreamID]
 		if upstream == nil {
 			return nil, errors.New("route references an unavailable upstream")
 		}
@@ -97,10 +100,6 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		if item.RatePerMinute == 0 {
 			item.RatePerMinute = contents.Policy.DefaultRatePerMinute
 		}
-		plan, err := contract.Compile(item)
-		if err != nil {
-			return nil, fmt.Errorf("compile API contract: %w", err)
-		}
 		var required []pgtype.UUID
 		for _, dependency := range taskDependencies[item.ID] {
 			dependencyID, ok := platform.ParseUUID(dependency)
@@ -111,7 +110,7 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		}
 		specificity := strings.Count(item.Path, "/") - strings.Count(item.Path, "{")
 		result.routes[item.Method] = append(result.routes[item.Method], &route{
-			declaredTimeoutMS: declaredTimeout, declaredRatePerMinute: declaredRate, spec: item, id: id, upstreamID: upstreamID, upstream: upstream, plan: plan, specificity: specificity,
+			declaredTimeoutMS: declaredTimeout, declaredRatePerMinute: declaredRate, spec: item, id: id, upstreamID: upstreamID, upstream: upstream, plan: resolved.Plan, specificity: specificity,
 			taskDependencies: required,
 		})
 	}
@@ -123,7 +122,25 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 			return strings.Compare(a.spec.Path, b.spec.Path)
 		})
 	}
+	complete = true
 	return result, nil
+}
+
+// A circuit belongs to one immutable upstream configuration and its resolved
+// settings. Keep sharing its observations across a snapshot handoff without
+// sharing transports or auth clients, which have their own snapshot lifetime.
+func (s *snapshot) inheritCircuits(previous *snapshot) {
+	if previous == nil {
+		return
+	}
+	for id, candidate := range s.upstreams {
+		prior := previous.upstreams[id]
+		if prior != nil && prior.spec.Revision == candidate.spec.Revision &&
+			prior.breaker.threshold == candidate.breaker.threshold &&
+			prior.breaker.cooldown == candidate.breaker.cooldown {
+			candidate.breaker = prior.breaker
+		}
+	}
 }
 
 func (s *snapshot) match(r *http.Request) (*route, map[string]string) {

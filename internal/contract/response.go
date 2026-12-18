@@ -26,7 +26,10 @@ func Compile(route Route) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	route = expanded
+	return compileResolvedRoute(expanded)
+}
+
+func compileResolvedRoute(route Route) (*Plan, error) {
 	if err := validateRoute(route); err != nil {
 		return nil, err
 	}

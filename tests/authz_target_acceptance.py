@@ -15,14 +15,13 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
     definition.update(
         name="Authorization A " + suffix,
         path="/api/authz-" + suffix + "/a/{type}",
-        upstream_revision=a.published_upstream(admin, upstream)["revision"],
     )
     for key in ("id", "key", "generation", "revision"):
         definition.pop(key, None)
     first = admin.post(console, "/manage/admin/apis", definition, 201)
     a.publish_apis(admin, [first], "Authorization fixture A")
 
-    # A15: the selected published pin and persisted upstream draft are separate test targets.
+    # A15: the current applied connection configuration and persisted upstream draft are separate test targets.
     current = next(
         item
         for item in admin.json(console, "/manage/admin/upstreams")
@@ -39,7 +38,6 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
     )
     for field in (
         "health_path",
-        "timeout_ms",
         "breaker_failures",
         "breaker_cooldown_ms",
         "governance",
@@ -61,7 +59,7 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
         "address": "http://" + alternate + ":8080",
         "allow_cidrs": [address + "/32"],
     }
-    admin.json(console, f"/manage/admin/upstreams/{upstream['id']}", method="PUT", payload=draft)
+    a.update_upstream(admin, upstream, draft)
     form = {
         "mode": "live",
         "confirm_live": True,
@@ -69,23 +67,39 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
         "query": {"in": "protocol"},
         "body": {"input": 12, "flag": False},
     }
+    admin.post(
+        console,
+        f"/manage/admin/apis/{first['id']}/test",
+        {"mode": "simulate", "upstream_target": "pending", "path": {"type": "plain"}},
+        400,
+    )
+    admin.post(
+        console,
+        f"/manage/admin/apis/{first['id']}/test",
+        {**form, "upstream_target": "draft"},
+        400,
+    )
     try:
         pinned = admin.post(
             console,
             f"/manage/admin/apis/{first['id']}/test",
-            {**form, "upstream_target": "published"},
+            form,
         )
         edited = admin.post(
-            console, f"/manage/admin/apis/{first['id']}/test", {**form, "upstream_target": "draft"}
+            console,
+            f"/manage/admin/apis/{first['id']}/test",
+            {**form, "upstream_target": "pending"},
         )
         assert (
-            pinned["target"]["kind"] == "published"
-            and pinned["target"]["revision"] == definition["upstream_revision"]
+            pinned["target"]["kind"] == "applied"
+            and pinned["target"]["revision"] == published["revision"]
         )
-        assert edited["target"]["kind"] == "draft" and "revision" not in edited["target"]
+        assert edited["target"]["kind"] == "pending" and "revision" not in edited["target"]
         assert pinned["target"]["digest"] != edited["target"]["digest"]
-        assert pinned["evidence"]["upstream_target"] == "published"
-        assert edited["evidence"]["upstream_target"] == "draft" and not edited["evidence"].get(
+        assert pinned["execution"] == edited["execution"] == "responded"
+        assert pinned["duration_ms"] >= 0 and edited["duration_ms"] >= 0
+        assert pinned["evidence"]["upstream_target"] == "applied"
+        assert edited["evidence"]["upstream_target"] == "pending" and not edited["evidence"].get(
             "upstream_revision_id"
         )
         for result, destination in ((pinned, published["host"]), (edited, alternate)):
@@ -97,9 +111,7 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
                 "live test must execute against its selected target"
             )
     finally:
-        admin.json(
-            console, f"/manage/admin/upstreams/{upstream['id']}", method="PUT", payload=original
-        )
+        a.update_upstream(admin, upstream, original)
 
     # A17: group additions and moving an API cannot change explicit developer/application API IDs.
     owner = a.provision(admin, "fixed-grants-" + suffix + "@fixture.invalid", [first["id"]])

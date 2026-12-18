@@ -12,8 +12,9 @@ import {
   Badge,
   Tag,
   Textarea,
+  Select,
 } from '@arco-design/web-vue'
-import { IconMore, IconStorage } from '@arco-design/web-vue/es/icon'
+import { IconMore } from '@arco-design/web-vue/es/icon'
 import { useConsoleAccess } from '../access'
 import CandidateReview from '../api/CandidateReview.vue'
 import MockRecovery from '../api/MockRecovery.vue'
@@ -33,7 +34,9 @@ import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading }>()
 import { admin } from '../consoleAPI'
-import type { Deployment, Version } from '../consoleAPI'
+import type { Version } from '../consoleAPI'
+import DeploymentEvidence from '../DeploymentEvidence.vue'
+import { deploymentLabels } from '../deploymentPresentation'
 const access = useConsoleAccess()
 const publishers = ref(new Map<string, string>())
 onMounted(async () => {
@@ -60,27 +63,23 @@ providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const viewingId = ref<number>()
 const viewing = computed(() => versions.value.find((version) => version.id === viewingId.value))
-const deploymentLabels: Record<
-  Deployment['status'],
-  | 'deployment.submitted'
-  | 'deployment.deploying'
-  | 'deployment.effective'
-  | 'deployment.partiallyFailed'
-> = {
-  submitted: 'deployment.submitted',
-  deploying: 'deployment.deploying',
-  effective: 'deployment.effective',
-  partially_failed: 'deployment.partiallyFailed',
-}
-const deploymentBadge: Record<
-  Deployment['status'],
-  'normal' | 'processing' | 'success' | 'danger'
-> = {
-  submitted: 'normal',
-  deploying: 'processing',
-  effective: 'success',
-  partially_failed: 'danger',
-}
+const changeKinds = {
+  api: 'versions.changeKindApi',
+  bundle: 'versions.changeKindBundle',
+  rollback: 'versions.changeKindRollback',
+  upstream: 'versions.changeKindUpstream',
+  policy: 'versions.changeKindPolicy',
+  system: 'versions.changeKindSystem',
+} as const satisfies Record<Version['kind'], string>
+const kindFilter = ref<Version['kind'] | ''>('')
+const kindOptions = computed(() =>
+  Object.entries(changeKinds).map(([value, key]) => ({ value, label: t(key) })),
+)
+const filteredVersions = computed(() =>
+  kindFilter.value
+    ? versions.value.filter((version) => version.kind === kindFilter.value)
+    : versions.value,
+)
 let polling: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   polling = setInterval(() => {
@@ -88,11 +87,11 @@ onMounted(() => {
       saving.value ||
       record.value ||
       candidateReview.value?.isBusy() ||
-      !versions.value.some((v) => v.active && v.deployment.status !== 'effective')
+      document.visibilityState !== 'visible'
     )
       return
     void refreshInBackground()
-  }, 3000)
+  }, 5000)
 })
 onBeforeUnmount(() => {
   clearInterval(polling)
@@ -246,7 +245,16 @@ function save() {
         :loading="busy"
       >
         <template #commands>
+          <Select
+            v-model="kindFilter"
+            :options="kindOptions"
+            :placeholder="t('versions.allChangeTypes')"
+            :aria-label="t('versions.changeKind')"
+            allow-clear
+            class="version-kind-filter"
+          />
           <Button
+            v-if="access.can('releases:publish')"
             type="primary"
             :disabled="status !== 'ready'"
             @click="openRelease()"
@@ -257,18 +265,20 @@ function save() {
       <div class="table-wrap">
         <DataTable
           :action-column-width="160"
-          :numeric-columns="[3, 4]"
-          :column-widths="[180, 212, undefined, 110, 140, 180]"
-          :column-min-widths="[undefined, undefined, 180]"
-          v-if="versions.length"
-          :rows="versions"
+          :numeric-columns="[4, 5]"
+          :column-widths="[150, 148, 190, undefined, 100, 100, 140, 140]"
+          :column-min-widths="[undefined, undefined, undefined, 160]"
+          v-if="filteredVersions.length"
+          :rows="filteredVersions"
           :columns="[
             t('versions.number'),
+            t('versions.changeKind'),
             t('versions.publishedAt'),
             t('versions.publishedBy'),
             t('versions.routes'),
             t('console.upstreams'),
-            t('deployment.status'),
+            t('deployment.historicalState'),
+            t('deployment.currentState'),
             t('common.actions'),
           ]"
         >
@@ -285,24 +295,31 @@ function save() {
                 >{{ t('versions.activeRelease') }}</small
               ></template
             >
-            <template v-if="column === 1">{{ timestamp(r.created_at) }}</template>
-            <template v-if="column === 2">{{ publisher(r.actor) }}</template>
-            <template v-if="column === 3">{{ r.route_count }}</template>
-            <template v-if="column === 4">{{ r.upstream_count }}</template>
-            <template v-if="column === 5">
+            <template v-if="column === 1">{{ t(changeKinds[r.kind]) }}</template>
+            <template v-if="column === 2">{{ timestamp(r.created_at) }}</template>
+            <template v-if="column === 3">{{ publisher(r.actor) }}</template>
+            <template v-if="column === 4">{{ r.route_count }}</template>
+            <template v-if="column === 5">{{ r.upstream_count }}</template>
+            <template v-if="column === 6">
               <Badge
-                :status="deploymentBadge[r.deployment.status]"
-                :text="t(deploymentLabels[r.deployment.status])"
+                :status="deploymentLabels[r.deployment.status].status"
+                :text="t(deploymentLabels[r.deployment.status].text)"
               />
             </template>
-            <template v-if="column === 6"
+            <template v-if="column === 7 && r.current_deployment">
+              <Badge
+                :status="deploymentLabels[r.current_deployment.status].status"
+                :text="t(deploymentLabels[r.current_deployment.status].text)"
+              />
+            </template>
+            <template v-if="column === 8"
               ><Button
                 type="text"
                 @click="viewingId = r.id"
                 >{{ t('deployment.viewInstances') }}</Button
               >
               <Dropdown
-                v-if="!r.active"
+                v-if="r.can_restore && access.can('releases:rollback')"
                 trigger="click"
               >
                 <Button
@@ -340,10 +357,7 @@ function save() {
         <section class="deployment-summary">
           <div class="deployment-heading">
             <strong>#{{ viewing.id }}</strong>
-            <Badge
-              :status="deploymentBadge[viewing.deployment.status]"
-              :text="t(deploymentLabels[viewing.deployment.status])"
-            />
+            <span>{{ t(changeKinds[viewing.kind]) }}</span>
           </div>
           <dl class="deployment-fields">
             <div>
@@ -362,46 +376,11 @@ function save() {
             {{ viewing.note }}
           </p>
         </section>
-        <ul
-          v-if="viewing.deployment.instances.length"
-          class="deployment-instances"
-        >
-          <li
-            v-for="instance in viewing.deployment.instances"
-            :key="instance.id"
-          >
-            <div class="deployment-heading">
-              <div class="deployment-instance-id">
-                <IconStorage aria-hidden="true" />
-                <code>{{ instance.id }}</code>
-              </div>
-              <Tag :color="instance.ready ? 'green' : 'orange'">
-                {{ t(instance.ready ? 'deployment.ready' : 'deployment.notReady') }}
-              </Tag>
-            </div>
-            <dl class="deployment-fields">
-              <div>
-                <dt>{{ t('deployment.generation') }}</dt>
-                <dd class="deployment-generation">
-                  {{ instance.loaded_generation }} / {{ instance.required_generation }}
-                </dd>
-              </div>
-              <div>
-                <dt>{{ t('deployment.lastSeen') }}</dt>
-                <dd>{{ timestamp(instance.last_seen) }}</dd>
-              </div>
-            </dl>
-            <p
-              v-if="instance.error"
-              class="error-notice"
-            >
-              {{ instance.error }}
-            </p>
-          </li>
-        </ul>
-        <EmptyState
-          v-else
-          :description="t('deployment.noTargets')"
+        <DeploymentEvidence :deployment="viewing.deployment" />
+        <DeploymentEvidence
+          v-if="viewing.current_deployment"
+          :deployment="viewing.current_deployment"
+          current
         />
       </Modal>
       <Modal
@@ -413,7 +392,7 @@ function save() {
         :submit="
           diff && !diff.validation_error && reviewRevision
             ? record.id
-              ? t('upstreamRelease.confirmRollback')
+              ? t('versions.confirmApiRecovery')
               : t('console.publishRelease')
             : undefined
         "
@@ -574,6 +553,10 @@ function save() {
 </template>
 
 <style scoped>
+.version-kind-filter {
+  min-width: 10rem;
+  width: auto;
+}
 .diff-loading {
   display: flex;
   align-items: center;
@@ -587,8 +570,7 @@ function save() {
   gap: 4px;
   padding-block: 6px;
 }
-.deployment-summary,
-.deployment-instances > li {
+.deployment-summary {
   display: grid;
   gap: 14px;
   padding: 16px;
@@ -599,8 +581,7 @@ function save() {
 .deployment-summary {
   background: var(--color-fill-1);
 }
-.deployment-heading,
-.deployment-instance-id {
+.deployment-heading {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -610,11 +591,6 @@ function save() {
 }
 .deployment-heading > strong {
   font-size: 22px;
-}
-.deployment-instance-id svg {
-  flex: none;
-  color: var(--color-text-3);
-  font-size: 18px;
 }
 .deployment-fields {
   display: grid;
@@ -630,22 +606,8 @@ function save() {
 .deployment-fields dd {
   margin: 0;
 }
-.deployment-generation {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.deployment-note,
-.deployment-instances .error-notice {
-  margin: 0;
-}
 .deployment-note {
-  white-space: pre-wrap;
-}
-.deployment-instances {
-  display: grid;
-  gap: 12px;
   margin: 0;
-  padding: 0;
-  list-style: none;
+  white-space: pre-wrap;
 }
 </style>

@@ -2,9 +2,16 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"github.com/sonaops/sonaops-connect/internal/contract"
@@ -53,7 +60,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	up, group := seedBundleDeployment(t, ctx, s, "orders.test", "orders", "orders")
 	verifyAPIImportLifecycle(t, ctx, s, up, group)
 	route := fixtureBundle().APIs[0].Definition.Route(group, up.ID)
-	route.UpstreamRevision = up.Revision
+
 	a, err := s.persistAPIDraft(ctx, route, "", "orders.a", "", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +116,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if err != nil || len(active) != 1 || active[0].ID != a.ID {
 		t.Fatalf("unselected B %s escaped: %+v %v", b.ID, active, err)
 	}
-	// Publish B at R1, then introduce R2 and explicitly move only A.
+	// Publish B and stage an upstream connection change while A has an unpublished edit.
 	publishB, err := s.planSelectedAPIs(ctx, []string{b.ID})
 	if err != nil {
 		t.Fatal(err)
@@ -117,76 +124,148 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if _, err = s.commitAPIChanges(ctx, publishB.ID, bundlePublishInput{Revision: reviewLifecyclePlan(t, s, ctx, publishB)}); err != nil {
 		t.Fatal(err)
 	}
-	secondUpstream := up
-	secondUpstream.Revision = platform.UUID()
-	secondUpstream.Host = "orders-v2.test"
+	pending := a.Route
+	pending.Description = "unpublished edit"
+	a, err = s.persistAPIDraft(ctx, pending, a.ID, a.Key, a.Revision, a.Generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var probes atomic.Int32
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		probes.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(upstreamProbe{Code: "ok", Status: http.StatusOK})
+	}))
+	defer gateway.Close()
+	s.upstreamControl.controlClient = controlClient{origin: gateway.URL, http: gateway.Client()}
+	config := up
+	config.Revision = ""
+	config.Host = "orders-v2.test"
+	if _, err = pool.Exec(ctx, "UPDATE management.upstreams SET draft=$2 WHERE id=$1", up.ID, config); err != nil {
+		t.Fatal(err)
+	}
+	change, err := s.planUpstreamApply(ctx, up.ID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(change.Candidates) != 0 || len(change.Upstream.AffectedAPIs) != 2 || probes.Load() != 1 {
+		t.Fatalf("expected one probe for every published reference, without candidates: %+v", change)
+	}
+	modified := config
+	modified.BreakerFailures = 4
+	if _, err = pool.Exec(ctx, "UPDATE management.upstreams SET draft=$2 WHERE id=$1", up.ID, modified); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.commitUpstreamApply(ctx, up.ID, upstreamApplyInput{PreviewID: change.ID}); err == nil {
+		t.Fatal("stale reviewed configuration applied")
+	}
+	if _, err = pool.Exec(ctx, "UPDATE management.upstreams SET draft=$2 WHERE id=$1", up.ID, config); err != nil {
+		t.Fatal(err)
+	}
+	operatorID := platform.UUID()
+	limited := context.WithValue(ctx, identityKey{}, identity{ID: operatorID, Role: "operator"})
+	limited = context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{
+		CredentialID: platform.UUID(),
+		Scopes:       []string{"upstreams:apply", "apis:read"},
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
+ VALUES ('management_client',$1,'upstreams:apply','upstream',$2,$4),
+        ('management_client',$1,'upstreams:apply','api',$3,$4),
+        ('management_client',$1,'apis:read','api',$3,$4)`, operatorID, up.ID, a.ID, actor(ctx).ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.planUpstreamApply(limited, up.ID, 4)
+	var denied *pgconn.PgError
+	if !errors.As(err, &denied) || denied.Code != "42501" || probes.Load() != 1 {
+		t.Fatalf("hidden published reference did not block preview before the probe: %v", err)
+	}
+
+	newPlan, err := s.planUpstreamApply(ctx, up.ID, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.reviewCandidates(ctx, newPlan.ID, newPlan.Revision); err == nil {
+		t.Fatal("upstream preview accepted API review")
+	}
+	verifyUpstreamMetadataSave(t, ctx, s, up.ID)
+	publish := upstreamApplyInput{PreviewID: newPlan.ID}
+	type applyOutcome struct {
+		result releaseResult
+		err    error
+	}
+	completed := make(chan applyOutcome, 2)
+	start := make(chan struct{})
+	for range 2 {
+		go func() {
+			<-start
+			result, err := s.commitUpstreamApply(ctx, up.ID, publish)
+			completed <- applyOutcome{result: result, err: err}
+		}()
+	}
+	close(start)
+	firstApply, secondApply := <-completed, <-completed
+	if firstApply.err != nil || secondApply.err != nil || firstApply.result != secondApply.result {
+		t.Fatalf("concurrent confirmation did not return a single result: %+v %+v", firstApply, secondApply)
+	}
+	result := firstApply.result
+	history, err := s.readUpstreamHistory(ctx, up.ID)
+	if err != nil || len(history) != 1 || history[0].ID != result.VersionID {
+		t.Fatalf("expected one application record: %+v, %v", history, err)
+	}
+	var raw []byte
+	if err = pool.QueryRow(ctx, "SELECT snapshot FROM gateway.versions WHERE id=$1", result.VersionID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := contract.DecodeSnapshot(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Upstreams) != 1 || snapshot.Upstreams[0].Host != config.Host || len(snapshot.Routes) != 2 {
+		t.Fatalf("upstream configuration did not apply atomically: %+v", snapshot)
+	}
+	for _, route := range snapshot.Routes {
+		if route.UpstreamID != up.ID || route.Description == pending.Description {
+			t.Fatalf("unexpected change to published API: %+v", route)
+		}
+	}
+	// Seed a published fan-out without building 98 independent review fixtures.
+	// Applying the same upstream still requires one confirmation, with no API samples.
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored := secondUpstream
-	stored.Revision = ""
-	digest, _ := configDigest(stored)
-	if _, err = tx.Exec(ctx, `INSERT INTO management.upstream_revisions(id,upstream_id,draft_generation,digest,definition,actor_id)
- VALUES($1,$2,2,$3,$4,$5)`, secondUpstream.Revision, up.ID, digest, stored, actor(ctx).ID); err != nil {
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SELECT version_id FROM gateway.active FOR UPDATE"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = tx.Exec(ctx, "UPDATE management.upstreams SET published_revision_id=$2 WHERE id=$1", up.ID, secondUpstream.Revision); err != nil {
-		t.Fatal(err)
+	for i := len(snapshot.Routes); i < 100; i++ {
+		fanOut := route
+		fanOut.Path = fmt.Sprintf("/api/orders/fan-out-%d", i)
+		item, err := s.persistAPIDraftTx(ctx, tx, fanOut, "", fmt.Sprintf("orders.fan-out-%d", i), "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot.Routes = append(snapshot.Routes, item.Route)
 	}
-	var current int64
-	if err = tx.QueryRow(ctx, "SELECT version_id FROM gateway.active FOR UPDATE").Scan(&current); err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := loadRelease(ctx, tx, current)
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot.Upstreams = append(snapshot.Upstreams, secondUpstream)
-	if err = persistRelease(ctx, tx, snapshot, "second upstream revision", "fixture.seed", "", &releaseResult{}); err != nil {
+	if err = persistReleaseKind(ctx, tx, snapshot, "Test 100 published references", "system", "fixture.seed", "", &releaseResult{}); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	active, err = s.activeRoutes(ctx)
-	if err != nil {
+	// Policy-only changes run static checks without another outbound request.
+	config.BreakerFailures = 5
+	if _, err = pool.Exec(ctx, "UPDATE management.upstreams SET draft=$2 WHERE id=$1", up.ID, config); err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range active {
-		if item.UpstreamRevision != up.Revision {
-			t.Fatal("upstream publication moved a pinned API")
-		}
+	policyPreview, err := s.planUpstreamApply(ctx, up.ID, 5)
+	if err != nil || policyPreview.Upstream == nil || policyPreview.Upstream.Probe != nil || len(policyPreview.Upstream.AffectedAPIs) != 100 || probes.Load() != 2 {
+		t.Fatalf("policy change unexpectedly probed: %+v %v", policyPreview, err)
 	}
-	moved := a.Route
-	moved.UpstreamRevision = secondUpstream.Revision
-	a, err = s.persistAPIDraft(ctx, moved, a.ID, a.Key, a.Revision, a.Generation)
-	if err != nil {
+	if _, err = s.commitUpstreamApply(ctx, up.ID, upstreamApplyInput{PreviewID: policyPreview.ID}); err != nil {
 		t.Fatal(err)
 	}
-	selected, err := s.planSelectedAPIs(ctx, []string{a.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(selected.EffectiveGovernance) != 1 || selected.EffectiveGovernance[a.ID].Limits.TimeoutMS == 0 {
-		t.Fatalf("selected preview exposed unrelated API policy metadata: %+v", selected.EffectiveGovernance)
-	}
-	if _, err = s.commitAPIChanges(ctx, selected.ID, bundlePublishInput{Revision: reviewLifecyclePlan(t, s, ctx, selected)}); err != nil {
-		t.Fatal(err)
-	}
-	active, err = s.activeRoutes(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range active {
-		expected := up.Revision
-		if item.ID == a.ID {
-			expected = secondUpstream.Revision
-		}
-		if item.UpstreamRevision != expected {
-			t.Fatalf("shared upstream target moved unexpectedly: %+v", item)
-		}
-	}
+	verifyUpstreamHistoryRestorePreservesMetadata(t, ctx, s, up.ID, result.VersionID)
 	updated := a.Route
 	updated.Description = "changed"
 	saved, err := s.persistAPIDraft(ctx, updated, a.ID, a.Key, a.Revision, a.Generation)
@@ -214,4 +293,6 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 		t.Fatal("disabled API published")
 	}
 	verifySharedSchemaLifecycle(t, ctx, s)
+	verifyWorkbenchTargets(t, ctx, s, up, saved)
+	verifyUpstreamReferences(t, ctx, s, saved, b, savedPartial)
 }

@@ -82,7 +82,6 @@ def check_m7_schemas(a, admin, base_api, upstream, spec):
         definition.update(
             name="Schema " + name.upper() + " " + suffix,
             path="/api/m7-schema-" + suffix + "/" + name + "/{type}",
-            upstream_revision=a.published_upstream(admin, upstream)["revision"],
         )
         definition["public_response"]["schema"] = ref(root_r1)
         definition["public_request"]["body"] = ref(request_r1)
@@ -231,7 +230,6 @@ def check_m7_schemas(a, admin, base_api, upstream, spec):
         "name": "Schema SSE " + suffix,
         "group_id": base_api["group_id"],
         "upstream_id": upstream["id"],
-        "upstream_revision": a.published_upstream(admin, upstream)["revision"],
         "method": "GET",
         "path": "/api/m7-schema-" + suffix + "/events",
         "upstream_method": "GET",

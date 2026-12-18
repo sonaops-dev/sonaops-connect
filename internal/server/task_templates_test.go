@@ -124,7 +124,7 @@ func TestTaskTemplateLifecycleContract(t *testing.T) {
 	}
 }
 
-func TestTaskFamilyPinsUpstreamRevisionAndAllowsImplementationChanges(t *testing.T) {
+func TestTaskFamilySharesUpstreamAndAllowsImplementationChanges(t *testing.T) {
 	drafts, err := buildTaskTemplate(taskTemplateInput{
 		Name: "Export", Key: "exports", GroupID: platform.UUID(), UpstreamID: platform.UUID(),
 		PublicBasePath: "/api/exports", UpstreamBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw",
@@ -135,7 +135,6 @@ func TestTaskFamilyPinsUpstreamRevisionAndAllowsImplementationChanges(t *testing
 	routes := make([]contract.Route, len(drafts))
 	for i, draft := range drafts {
 		routes[i] = draft.Route
-		routes[i].UpstreamRevision = "revision-one"
 	}
 	if err := validateReleaseRoutes(routes, nil); err == nil {
 		// No upstream definitions is not a valid release; family checks below isolate the invariant.
@@ -145,15 +144,15 @@ func TestTaskFamilyPinsUpstreamRevisionAndAllowsImplementationChanges(t *testing
 	if err := contract.ValidateTaskFamilies(routes); err != nil {
 		t.Fatal("independent implementation change rejected", err)
 	}
-	routes[0].UpstreamRevision = "revision-two"
+	routes[0].UpstreamID = "second-upstream"
 	if err := contract.ValidateTaskFamilies(routes); err == nil {
-		t.Fatal("submit-only upstream revision switch accepted")
+		t.Fatal("submit-only upstream switch accepted")
 	}
 	for i := range routes {
-		routes[i].UpstreamRevision = "revision-two"
+		routes[i].UpstreamID = "second-upstream"
 	}
 	if err := contract.ValidateTaskFamilies(routes); err != nil {
-		t.Fatal("atomic family revision switch rejected", err)
+		t.Fatal("atomic family upstream switch rejected", err)
 	}
 	for _, role := range []string{"status", "cancel", "lookup", "events"} {
 		for _, route := range routes {

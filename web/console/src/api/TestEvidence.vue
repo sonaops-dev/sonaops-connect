@@ -8,33 +8,33 @@ import { computed } from 'vue'
 const props = defineProps<{
   evidence?: TestEvidence | null
   revision?: string
-  upstreamRevision?: string
+  upstreamConfigId?: string
 }>()
 const text = (zh: string, en: string) => (locale.value === 'zh-CN' ? zh : en)
 const mode = computed(() =>
   props.evidence?.mode === 'simulate'
-    ? text('模拟测试', 'Simulation')
+    ? t('testWorkbench.simulation')
     : props.evidence?.mode === 'live'
-      ? text('真实测试', 'Live test')
+      ? t('testWorkbench.liveTest')
       : props.evidence?.mode,
 )
 const changed = computed(
   () =>
-    props.evidence?.upstream_target === 'draft' ||
+    props.evidence?.upstream_target === 'pending' ||
     (props.revision &&
       props.evidence?.api_digest &&
       props.evidence.api_digest !== props.revision) ||
-    (props.upstreamRevision &&
-      props.evidence?.upstream_revision &&
-      props.evidence.upstream_revision !== props.upstreamRevision),
+    (props.upstreamConfigId &&
+      props.evidence?.upstream_revision_id &&
+      props.evidence.upstream_revision_id !== props.upstreamConfigId),
 )
 const matches = computed(
   () =>
-    Boolean(props.upstreamRevision) &&
+    Boolean(props.upstreamConfigId) &&
     props.evidence?.api_digest !== undefined &&
-    props.evidence.upstream_target !== 'draft' &&
+    props.evidence.upstream_target === 'applied' &&
     props.evidence.api_digest === props.revision &&
-    props.evidence.upstream_revision === props.upstreamRevision,
+    props.evidence.upstream_revision_id === props.upstreamConfigId,
 )
 </script>
 <template>
@@ -79,14 +79,14 @@ const matches = computed(
             :value="evidence.api_revision_id"
           />
         </dd>
-        <dt>{{ t('workspace.upstreamRevision') }}</dt>
+        <dt>{{ t('workspace.upstreamConfigRecord') }}</dt>
         <dd>
           <code>{{
             evidence.upstream_revision_id || text('未记录修订 ID', 'No recorded revision ID')
           }}</code
           ><CopyButton
             v-if="evidence.upstream_revision_id"
-            :name="t('workspace.upstreamRevision')"
+            :name="t('workspace.upstreamConfigRecord')"
             :value="evidence.upstream_revision_id"
           />
         </dd>

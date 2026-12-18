@@ -163,11 +163,11 @@ paths:
 		t.Fatalf("OpenAPI SSE data string contents were lost: %+v", stream.PublicResponse)
 	}
 	plan := apiImportPlanInput{
-		Source: in, UpstreamRevision: platform.UUID(),
+		Source:     in,
 		Selections: []apiImportSelection{{got["/basic"].ID, "import.basic", got["/basic"].Route, true}},
 	}
 	drafts, err := selectImportDrafts(plan, operations)
-	if err != nil || len(drafts) != 1 || drafts[0].Route.UpstreamRevision != plan.UpstreamRevision {
+	if err != nil || len(drafts) != 1 || drafts[0].Route.UpstreamID != plan.Source.UpstreamID {
 		t.Fatalf("safe operation could not be selected independently: %+v %v", drafts, err)
 	}
 	plan.Selections = []apiImportSelection{{got["/complex"].ID, "import.complex", got["/complex"].Route, true}}

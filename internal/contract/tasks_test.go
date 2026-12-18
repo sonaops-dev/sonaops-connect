@@ -78,7 +78,7 @@ func taskRoute(role, version, mode string, recoverByKey bool) Route {
 		projection.From = "$"
 	}
 	out := Route{
-		ID: version + "-" + role, Name: "Jobs " + role, UpstreamID: "jobs-upstream", UpstreamRevision: "r1",
+		ID: version + "-" + role, Name: "Jobs " + role, UpstreamID: "jobs-upstream",
 		GroupID: "jobs-group", Method: method, UpstreamMethod: method, Path: path, UpstreamPath: path,
 		PublicRequest: RequestSpec{Format: "none"}, UpstreamRequest: RequestSpec{Format: "none"},
 		PublicResponse: ResponseSpec{Mode: "single", Format: "json", Status: http.StatusOK, Schema: &schema, Mapping: &projection},
@@ -168,7 +168,7 @@ func TestTaskFamilyUsesDeclaredRolesAndPinsVersion(t *testing.T) {
 	}
 	for _, modify := range []func(*Route){
 		func(row *Route) { row.Task.Version = "v3" },
-		func(row *Route) { row.UpstreamRevision = "other" },
+		func(row *Route) { row.UpstreamID = "other" },
 		func(row *Route) { row.GroupID = "other" },
 		func(row *Route) { row.Task.StatusRetentionSeconds++ },
 	} {

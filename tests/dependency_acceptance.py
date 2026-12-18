@@ -9,21 +9,50 @@ import urllib.request
 def check_dependencies(a, admin, base_api, upstream):
     a_ref = a
     schema = a.object_schema({"text": {"type": "string"}}, "text")
-    stream = admin.post(a.console, "/manage/admin/apis", {
-        "name": "Dependency stream", "group_id": base_api["group_id"], "upstream_id": upstream["id"],
-        "upstream_revision": a.published_upstream(admin, upstream)["revision"],
-        "method": "GET", "path": "/api/dependencies/events", "upstream_method": "GET",
-        "upstream_path": "/sse/cancel", "timeout_ms": 3000, "rate_per_minute": 1000,
-        "public_request": {"format": "none"}, "upstream_request": {"format": "none"}, "bindings": [],
-        "public_response": {"mode": "events", "format": "sse", "status": 200, "events": {
-            "delta": {"from": "token", "schema": schema, "mapping": {"properties": {"text": {"from": "content"}}}},
-        }},
-        "outcome": {"success_statuses": [200], "errors": []},
-        "stream_policy": {"kind": "subscription", "resume": "none", "error_event": "stream_error",
-                          "first_event_timeout_ms": 0, "idle_timeout_ms": 45000,
-                          "heartbeat_interval_ms": 1000, "max_duration_ms": 120000,
-                          "max_event_bytes": 4096, "max_events": 1000, "max_bytes": 1048576},
-    }, 201)
+    stream = admin.post(
+        a.console,
+        "/manage/admin/apis",
+        {
+            "name": "Dependency stream",
+            "group_id": base_api["group_id"],
+            "upstream_id": upstream["id"],
+            "method": "GET",
+            "path": "/api/dependencies/events",
+            "upstream_method": "GET",
+            "upstream_path": "/sse/cancel",
+            "timeout_ms": 3000,
+            "rate_per_minute": 1000,
+            "public_request": {"format": "none"},
+            "upstream_request": {"format": "none"},
+            "bindings": [],
+            "public_response": {
+                "mode": "events",
+                "format": "sse",
+                "status": 200,
+                "events": {
+                    "delta": {
+                        "from": "token",
+                        "schema": schema,
+                        "mapping": {"properties": {"text": {"from": "content"}}},
+                    },
+                },
+            },
+            "outcome": {"success_statuses": [200], "errors": []},
+            "stream_policy": {
+                "kind": "subscription",
+                "resume": "none",
+                "error_event": "stream_error",
+                "first_event_timeout_ms": 0,
+                "idle_timeout_ms": 45000,
+                "heartbeat_interval_ms": 1000,
+                "max_duration_ms": 120000,
+                "max_event_bytes": 4096,
+                "max_events": 1000,
+                "max_bytes": 1048576,
+            },
+        },
+        201,
+    )
     a.publish_apis(admin, [stream], "Dependency failure fixture")
     owner = a.provision(admin, "dependencies-" + secrets.token_hex(4) + "@fixture.invalid",
                         [base_api["id"], stream["id"]], name="Dependency checks")

@@ -70,13 +70,18 @@ func (s *service) compareReleases(ctx context.Context, candidate int64) (release
 	if err != nil {
 		return releaseComparison{}, err
 	}
-	desired, err := loadRelease(ctx, tx, candidate)
+	desired, err := loadHistoricalAPIState(ctx, tx, candidate, current)
 	if err != nil {
 		return releaseComparison{}, err
 	}
 	result, err := diffRoutes(current.Routes, desired.Routes)
 	if err != nil {
 		return releaseComparison{}, err
+	}
+
+	result.ActiveVersion, result.VersionID = currentID, candidate
+	if err := s.validateHistoricalAPIState(ctx, tx, current, desired, result); err != nil {
+		result.ValidationError = err.Error()
 	}
 	result.Added, err = filterResourceRows(ctx, s, "releases:read", "api", result.Added)
 	if err != nil {
@@ -89,10 +94,6 @@ func (s *service) compareReleases(ctx context.Context, candidate int64) (release
 	result.Removed, err = filterResourceRows(ctx, s, "releases:read", "api", result.Removed)
 	if err != nil {
 		return result, err
-	}
-	result.ActiveVersion, result.VersionID = currentID, candidate
-	if err := validateReleaseRoutes(desired.Routes, desired.Upstreams); err != nil {
-		result.ValidationError = err.Error()
 	}
 	return result, tx.Commit(ctx)
 }

@@ -152,6 +152,7 @@ const currentPage = ref<{ canLeave?: () => boolean }>()
 const { page, params, session, loading, error, setPage, logout, restoreSession } = useWorkspace(
   navigation.value.map((item) => item.name),
   () => currentPage.value?.canLeave?.() ?? true,
+  (name) => name !== 'apis' || (currentPage.value?.canLeave?.() ?? true),
 )
 useWorkspaceLoading(loading)
 const scopeForPage: Record<string, string> = {
@@ -253,11 +254,11 @@ const heading = computed(() => ({
         v-bind="
           page === 'settings'
             ? { accountEmail: session.email, refreshPlatform }
-            : page === 'logs' || page === 'overview' || page === 'applications'
+            : page === 'logs' || page === 'overview' || page === 'applications' || page === 'apis'
               ? { params }
               : {}
         "
-        v-on="page === 'overview' ? { navigate } : {}"
+        v-on="page === 'overview' || page === 'apis' ? { navigate } : {}"
       />
     </AppFrame>
   </ConfigProvider>

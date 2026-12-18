@@ -21,7 +21,6 @@ type testEvidenceView struct {
 	APIRevisionID      string    `json:"api_revision_id"`
 	APIDigest          string    `json:"api_digest"`
 	UpstreamRevisionID string    `json:"upstream_revision_id"`
-	UpstreamRevision   string    `json:"upstream_revision"`
 	CompilerDigest     string    `json:"compiler_digest"`
 	PolicyDigest       string    `json:"policy_digest"`
 	CreatedAt          time.Time `json:"created_at"`
@@ -46,6 +45,10 @@ func (s *service) recordTestEvidence(ctx context.Context, route contract.Route, 
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	var current int64
+	if err = tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active FOR SHARE").Scan(&current); err != nil {
+		return nil, err
+	}
 	compiler := contract.CompilerDigest()
 	digest, err := draftRevision(route)
 	if err != nil {
@@ -58,10 +61,6 @@ func (s *service) recordTestEvidence(ctx context.Context, route contract.Route, 
 SELECT id,draft_generation,$2,$3,$4,$5 FROM management.apis WHERE id=$1 RETURNING id::text`, route.ID, digest, storageRoute(route), compiler, actor(ctx).ID).Scan(&apiRevision)
 	}
 	if err != nil {
-		return nil, err
-	}
-	var current int64
-	if err = tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active FOR SHARE").Scan(&current); err != nil {
 		return nil, err
 	}
 	snapshot, err := loadRelease(ctx, tx, current)
@@ -78,6 +77,16 @@ SELECT id,draft_generation,$2,$3,$4,$5 FROM management.apis WHERE id=$1 RETURNIN
 	if result.PolicyDigest != "" {
 		policyDigest = result.PolicyDigest
 	}
+	var currentUpstreamRevision string
+	var currentUpstreamGeneration int64
+	if err = tx.QueryRow(ctx, `SELECT coalesce(published_revision_id::text,''),draft_generation
+ FROM management.upstreams WHERE id=$1 FOR SHARE`, route.UpstreamID).Scan(&currentUpstreamRevision, &currentUpstreamGeneration); err != nil {
+		return nil, err
+	}
+	if result.Target.Kind == "applied" && result.Target.Revision != currentUpstreamRevision ||
+		result.Target.Kind == "pending" && result.Target.DraftGeneration != currentUpstreamGeneration {
+		passed = false
+	}
 	inputDigest, err := configDigest(form)
 	if err != nil {
 		return nil, err
@@ -86,7 +95,7 @@ SELECT id,draft_generation,$2,$3,$4,$5 FROM management.apis WHERE id=$1 RETURNIN
 	if err != nil {
 		return nil, err
 	}
-	out := &testEvidenceView{APIRevisionID: apiRevision, APIDigest: digest, UpstreamRevisionID: result.Target.Revision, UpstreamRevision: result.Target.Revision, UpstreamTarget: result.Target.Kind, UpstreamDigest: result.Target.Digest,
+	out := &testEvidenceView{APIRevisionID: apiRevision, APIDigest: digest, UpstreamRevisionID: result.Target.Revision, UpstreamTarget: result.Target.Kind, UpstreamDigest: result.Target.Digest,
 		CompilerDigest: compiler, PolicyDigest: policyDigest, Mode: form.Mode, Passed: passed}
 	err = tx.QueryRow(ctx, `INSERT INTO management.test_evidence(api_revision_id,upstream_revision_id,policy_digest,compiler_digest,input_digest,result_digest,mode,passed,actor_id,candidate_digest,upstream_target,upstream_digest)
 VALUES($1,nullif($2,'')::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id::text,created_at`, apiRevision, result.Target.Revision, policyDigest, compiler, inputDigest, resultDigest, form.Mode, passed, actor(ctx).ID, digest, result.Target.Kind, result.Target.Digest).Scan(&out.ID, &out.CreatedAt)
@@ -103,6 +112,5 @@ FROM management.test_evidence e LEFT JOIN management.api_revisions r ON r.id=e.a
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
-	out.UpstreamRevision = out.UpstreamRevisionID
 	return &out, err
 }

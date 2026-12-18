@@ -18,7 +18,7 @@ import (
 func rawTarget(t *testing.T, handler http.HandlerFunc, rawOutput bool) *route {
 	t.Helper()
 	spec := contract.Route{
-		ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(), UpstreamRevision: "r1",
+		ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(),
 		Name: "Opaque transfer", Method: "POST", Path: "/api/files", UpstreamMethod: "POST", UpstreamPath: "/files", TimeoutMS: 1000,
 		PublicRequest:   contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf", "multipart/form-data"}, MaxBytes: 1 << 20}},
 		UpstreamRequest: contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf", "multipart/form-data"}, MaxBytes: 1 << 20}},
@@ -36,7 +36,7 @@ func rawTarget(t *testing.T, handler http.HandlerFunc, rawOutput bool) *route {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	origin, _ := url.Parse(server.URL)
-	item := &route{spec: spec, plan: plan, evaluation: contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit), upstream: &upstream{origin: *origin, http: server.Client(), spec: fixtureUpstream(spec.UpstreamID)}}
+	item := &route{spec: spec, plan: plan, evaluation: contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit), upstream: &upstream{breaker: &circuit{}, origin: *origin, http: server.Client(), spec: fixtureUpstream(spec.UpstreamID)}}
 	item.media = parseAccept(nil).negotiate(item)
 	return item
 }

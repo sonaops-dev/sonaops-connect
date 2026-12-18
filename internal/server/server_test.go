@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -237,10 +236,10 @@ func TestReleaseRejectsEquivalentRouteShapes(t *testing.T) {
 	}
 }
 
-func TestGatewayPolicyReportsOnlySanitizedDenial(t *testing.T) {
+func TestGatewayProbeReportsOnlySanitizedDenial(t *testing.T) {
 	upstream := contract.Upstream{ID: platform.UUID()}
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/internal/upstreams/validate" {
+		if r.Method != http.MethodPost || r.URL.Path != "/internal/upstreams/probe" {
 			t.Errorf("unexpected control operation: %s %s", r.Method, r.URL.Path)
 		}
 		if r.Header.Get("Authorization") != "Bearer control-test" {
@@ -256,10 +255,9 @@ func TestGatewayPolicyReportsOnlySanitizedDenial(t *testing.T) {
 	s := service{upstreamControl: upstreamControl{controlClient: controlClient{
 		origin: gateway.URL, controlKey: "control-test", http: gateway.Client(),
 	}}}
-	err := s.validateUpstreamPolicy(context.Background(), upstream)
-	var failed releaseFault
-	if !errors.As(err, &failed) || err.Error() != "The upstream is protected or its address could not be verified" {
-		t.Fatalf("expected a sanitized release conflict, got %v", err)
+	_, err := s.probeUpstreamConfiguration(context.Background(), upstream)
+	if err == nil || err.Error() != "gateway connection check is unavailable" {
+		t.Fatalf("expected a sanitized control error, got %v", err)
 	}
 }
 

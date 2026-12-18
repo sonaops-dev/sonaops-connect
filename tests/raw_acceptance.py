@@ -36,7 +36,6 @@ def check_raw(a):
     prefix = "/manage/admin"
     media = ["application/pdf", "multipart/form-data", "application/x-www-form-urlencoded"]
     raw_spec = {"media_types": media, "max_bytes": 524288}
-    identity = a.published_upstream(admin, upstream)["revision"]
     rows = []
     cases = {}
     for mode in (
@@ -89,7 +88,6 @@ def check_raw(a):
             "name": "Opaque " + mode,
             "group_id": base["group_id"],
             "upstream_id": upstream["id"],
-            "upstream_revision": identity,
             "method": "POST" if upload else "GET",
             "path": "/api/opaque/" + suffix + "/" + mode,
             "upstream_method": "POST" if upload else "GET",

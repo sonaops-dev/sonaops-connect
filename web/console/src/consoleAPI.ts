@@ -1,5 +1,5 @@
 import { manageAPI } from '../../shared/src/pageData'
-import type { Application, GovernanceLimits } from '../../shared/src/api'
+import type { Application, EffectiveGovernance, GovernanceLimits } from '../../shared/src/api'
 import type { PlatformBrand } from '../../shared/src/usePlatform'
 
 export const admin = manageAPI('/manage/admin')
@@ -54,21 +54,21 @@ export interface UpstreamConfig {
   client_tls?: { profile_id: string }
   governance?: GovernanceLimits
   revision?: string
-  name: string
   identifier: string
-  description: string
   scheme: 'http' | 'https'
   host: string
   port: number
   allow_cidrs: string[]
-  timeout_ms: number
   health_path: string
   breaker_failures: number
   breaker_cooldown_ms: number
 }
 export type UpstreamInput = Omit<UpstreamConfig, 'identifier' | 'scheme' | 'host' | 'port'> & {
   address: string
+  generation?: number
   identifier?: string
+  name: string
+  description: string
 }
 export interface UpstreamCredential {
   id: string
@@ -80,21 +80,83 @@ export interface UpstreamRegistration {
   credential?: UpstreamCredential
 }
 export interface Upstream extends UpstreamConfig {
+  draft_generation: number
+  pending_changes: boolean
+  can_apply: boolean
   id: string
+  name: string
+  description: string
   enabled: boolean
   published: boolean
   published_config: UpstreamConfig | null
-  referenced_apis: { id: string; name: string; published: boolean; draft: boolean }[] | null
+  deployment?: UpstreamDeployment
+  referenced_apis: UpstreamAPIReference[]
   has_active_credential: boolean
   active_credential_id?: string
   pending_credential_id?: string
 }
-export interface UpstreamVersion {
+export interface WorkbenchUpstream {
+  name: string
+  enabled: boolean
+  applied: UpstreamConfig | null
+  pending?: UpstreamConfig
+  pendingGeneration?: number
+}
+
+export interface UpstreamAPIReference {
+  id: string
+  name: string
+  method: string
+  path: string
+  upstream_path: string
+  status: 'published' | 'unpublished' | 'pending_attach' | 'pending_switch'
+}
+export interface UpstreamProbe {
+  code: string
+  kind: 'health' | 'reachability'
+  latency_ms: number
+  status?: number
+}
+export interface UpstreamApplyPreview {
+  id: string
+  validation_error?: string
+  upstream: {
+    current: UpstreamConfig | null
+    proposed: UpstreamConfig
+    affected_apis: { id: string; name: string; method: string; path: string }[]
+    probe?: UpstreamProbe
+  }
+  effective_governance: Record<string, EffectiveGovernance>
+}
+export interface UpstreamHistoryRecord {
   id: number
   created_at: string
   note: string
-  active: boolean
+  current: boolean
   config: UpstreamConfig
+}
+export type DeploymentStatus =
+  | 'submitted'
+  | 'deploying'
+  | 'effective'
+  | 'partially_failed'
+  | 'offline'
+  | 'unavailable'
+  | 'superseded'
+
+export interface UpstreamDeployment {
+  status: DeploymentStatus
+  ready: number
+  total: number
+  serving: number
+  offline: number
+  target_release_id: number
+  instances: {
+    id: string
+    state: 'effective' | 'deploying' | 'failed' | 'unavailable'
+    serving: boolean
+    loaded_address?: string
+  }[]
 }
 export interface GatewayStatus {
   instance_id: string
@@ -140,7 +202,7 @@ export interface TemporaryLogin {
   expires_at: string
 }
 export interface Deployment {
-  status: 'submitted' | 'deploying' | 'effective' | 'partially_failed'
+  status: DeploymentStatus
   instances: {
     id: string
     snapshot_digest: string
@@ -149,12 +211,16 @@ export interface Deployment {
     loaded_generation: number
     ready: boolean
     last_seen?: string
+    confirmed_at?: string
     deadline: string
     error?: string
   }[]
 }
 export interface Version {
   deployment: Deployment
+  current_deployment?: Deployment
+  kind: 'api' | 'bundle' | 'rollback' | 'upstream' | 'policy' | 'system'
+  can_restore: boolean
   id: number
   active: boolean
   actor: string

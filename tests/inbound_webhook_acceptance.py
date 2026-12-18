@@ -14,7 +14,6 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 def check_inbound_webhook(a):
     admin, _, _ = a.setup()
     base, upstream, _, _ = a.add_api(admin)
-    revision = a.published_upstream(admin, upstream)["revision"]
     prefix = "/manage/admin"
     profiles = f"{prefix}/upstreams/{upstream['id']}/webhook-profiles"
     profile = admin.post(a.console, profiles, {"key": "example", "name": "example"}, 201)
@@ -41,7 +40,6 @@ def check_inbound_webhook(a):
             "name": "Inbound webhook",
             "group_id": base["group_id"],
             "upstream_id": upstream["id"],
-            "upstream_revision": revision,
             "method": "POST",
             "path": path,
             "upstream_method": "POST",

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	SnapshotSchemaVersion = 10
+	SnapshotSchemaVersion = 11
 	maxSnapshotSize       = 32 << 20
 	maxSnapshotValues     = 2_000_000
 )
@@ -36,7 +36,7 @@ type snapshotDocument struct {
 
 // NormalizeSnapshot gives snapshot collections one representation before hashing
 // or persistence. Collection order has no routing meaning; each route and
-// upstream revision keeps its identity. Clone both slices before sorting so
+// upstream keeps its stable identity. Clone both slices before sorting so
 // normalization never changes a caller's working snapshot.
 func NormalizeSnapshot(snapshot Snapshot) Snapshot {
 	snapshot.Schemas = slices.Clone(snapshot.Schemas)
@@ -47,12 +47,7 @@ func NormalizeSnapshot(snapshot Snapshot) Snapshot {
 	snapshot.Routes = append([]Route{}, snapshot.Routes...)
 	snapshot.Upstreams = append([]Upstream{}, snapshot.Upstreams...)
 	slices.SortFunc(snapshot.Routes, func(a, b Route) int { return strings.Compare(a.ID, b.ID) })
-	slices.SortFunc(snapshot.Upstreams, func(a, b Upstream) int {
-		if order := strings.Compare(a.ID, b.ID); order != 0 {
-			return order
-		}
-		return strings.Compare(a.Revision, b.Revision)
-	})
+	slices.SortFunc(snapshot.Upstreams, func(a, b Upstream) int { return strings.Compare(a.ID, b.ID) })
 	for i := range snapshot.Routes {
 		snapshot.Routes[i].SchemaCatalog = snapshot.Schemas
 	}
@@ -61,7 +56,7 @@ func NormalizeSnapshot(snapshot Snapshot) Snapshot {
 
 func EncodeSnapshot(snapshot Snapshot) ([]byte, error) {
 	snapshot = NormalizeSnapshot(snapshot)
-	if err := snapshot.validate(); err != nil {
+	if err := snapshot.validate(nil); err != nil {
 		return nil, err
 	}
 	raw, err := json.Marshal(snapshot)
@@ -91,6 +86,37 @@ func EncodeSnapshot(snapshot Snapshot) ([]byte, error) {
 }
 
 func DecodeSnapshot(data []byte) (Snapshot, error) {
+	snapshot, err := decodeSnapshot(data)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return snapshot, snapshot.validate(nil)
+}
+
+// SnapshotRoute carries the fully resolved declaration and the plan produced
+// during snapshot validation. They share the same sorted order as the payload.
+type SnapshotRoute struct {
+	Route Route
+	Plan  *Plan
+}
+
+// DecodeCompiledSnapshot verifies the release and returns the plans created
+// during validation for the Gateway to install atomically.
+func DecodeCompiledSnapshot(data []byte) (Snapshot, []SnapshotRoute, error) {
+	snapshot, err := decodeSnapshot(data)
+	if err != nil {
+		return Snapshot{}, nil, err
+	}
+	routes := make([]SnapshotRoute, 0, len(snapshot.Routes))
+	if err := snapshot.validate(func(route Route, plan *Plan) {
+		routes = append(routes, SnapshotRoute{route, plan})
+	}); err != nil {
+		return Snapshot{}, nil, err
+	}
+	return snapshot, routes, nil
+}
+
+func decodeSnapshot(data []byte) (Snapshot, error) {
 	tree, err := parseSnapshotJSON(data)
 	if err != nil {
 		return Snapshot{}, err
@@ -157,11 +183,10 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	if err != nil || !bytes.Equal(canonical, payload) {
 		return Snapshot{}, errors.New("release payload differs from the current format")
 	}
-	snapshot = NormalizeSnapshot(snapshot)
-	return snapshot, snapshot.validate()
+	return NormalizeSnapshot(snapshot), nil
 }
 
-func (snapshot Snapshot) validate() error {
+func (snapshot Snapshot) validate(onCompile func(Route, *Plan)) error {
 	if err := ValidateTaskFamilies(snapshot.Routes); err != nil {
 		return err
 	}
@@ -184,24 +209,32 @@ func (snapshot Snapshot) validate() error {
 	upstreams := make(map[string]bool, len(snapshot.Upstreams))
 	audiences := make(map[string]string, len(snapshot.Upstreams))
 	for _, upstream := range snapshot.Upstreams {
-		if upstream.ID == "" || upstream.Revision == "" || upstreams[UpstreamKey(upstream.ID, upstream.Revision)] || (audiences[upstream.Identifier] != "" && audiences[upstream.Identifier] != upstream.ID) {
+		if upstream.ID == "" || upstream.Revision == "" || upstreams[upstream.ID] || (audiences[upstream.Identifier] != "" && audiences[upstream.Identifier] != upstream.ID) {
 			return errors.New("missing or duplicate upstream identity")
 		}
 		if err := upstream.Validate(); err != nil {
 			return err
 		}
-		upstreams[UpstreamKey(upstream.ID, upstream.Revision)] = true
+		upstreams[upstream.ID] = true
 		audiences[upstream.Identifier] = upstream.ID
 	}
 	routes := make(map[string]bool, len(snapshot.Routes))
 	buckets := make(map[routeBucket][]Route)
 	for _, route := range snapshot.Routes {
 		if !uuidPattern.MatchString(route.ID) || !uuidPattern.MatchString(route.GroupID) ||
-			routes[route.ID] || !upstreams[UpstreamKey(route.UpstreamID, route.UpstreamRevision)] {
+			routes[route.ID] || !upstreams[route.UpstreamID] {
 			return errors.New("invalid route identity or upstream reference")
 		}
-		if err := Validate(route); err != nil {
+		expanded, err := ResolveRouteSchemas(route, snapshot.Schemas)
+		if err != nil {
 			return err
+		}
+		plan, err := compileResolvedRoute(expanded)
+		if err != nil {
+			return err
+		}
+		if onCompile != nil {
+			onCompile(expanded, plan)
 		}
 		key := routeBucket{route.Method, countSegments(route.Path)}
 		for _, prior := range buckets[key] {
@@ -244,4 +277,12 @@ type routeBucket struct {
 
 func countSegments(path string) int { return strings.Count(path, "/") }
 
-func UpstreamKey(id, revision string) string { return id + "@" + revision }
+// UpstreamByID resolves the current connection configuration within a snapshot.
+func (snapshot Snapshot) UpstreamByID(id string) (Upstream, bool) {
+	for _, upstream := range snapshot.Upstreams {
+		if upstream.ID == id {
+			return upstream, true
+		}
+	}
+	return Upstream{}, false
+}

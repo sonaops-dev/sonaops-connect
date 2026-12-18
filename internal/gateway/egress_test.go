@@ -107,24 +107,12 @@ func TestControlAuthenticationAndProbeRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rejected := request(http.MethodPost, "/internal/upstreams/validate", token, string(raw))
-	if rejected.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("validation admitted a prohibited address: %d", rejected.Code)
-	}
 	result = request(http.MethodPost, "/internal/upstreams/probe", token, string(raw))
 	if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "egress_denied") ||
 		strings.Contains(result.Body.String(), spec.Host) {
 		t.Fatalf("unexpected probe result %d %q", result.Code, result.Body.String())
 	}
-	spec.Host = "198.51.100.4"
-	raw, err = json.Marshal(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	approved := request(http.MethodPost, "/internal/upstreams/validate", token, string(raw))
-	if approved.Code != http.StatusNoContent {
-		t.Fatalf("validation declined an approved address: %d", approved.Code)
-	}
+
 }
 
 func TestProbeUsesHeadAndRefusesRedirect(t *testing.T) {

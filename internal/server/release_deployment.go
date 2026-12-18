@@ -2,9 +2,18 @@ package server
 
 import (
 	"context"
-	"github.com/jackc/pgx/v5"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
+
+type deploymentReader interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
 
 type deploymentInstance struct {
 	SnapshotDigest     string     `json:"snapshot_digest"`
@@ -14,9 +23,12 @@ type deploymentInstance struct {
 	LoadedGeneration   int64      `json:"loaded_generation"`
 	Ready              bool       `json:"ready"`
 	LastSeen           *time.Time `json:"last_seen,omitempty"`
+	ConfirmedAt        *time.Time `json:"confirmed_at,omitempty"`
 	Deadline           time.Time  `json:"deadline"`
 	Error              string     `json:"error,omitempty"`
+	Superseded         bool       `json:"-"`
 }
+
 type deploymentView struct {
 	Status     string               `json:"status"`
 	Instances  []deploymentInstance `json:"instances"`
@@ -28,22 +40,30 @@ func deploymentReadiness(instances []deploymentInstance, now time.Time) (string,
 		return "submitted", 0
 	}
 	var ready int
-	var failed bool
-	for _, instance := range instances {
-		matches := instance.ExpectedDigest != "" && instance.SnapshotDigest == instance.ExpectedDigest && instance.Ready && instance.LoadedGeneration == instance.RequiredGeneration && instance.LastSeen != nil && now.Sub(*instance.LastSeen) < 15*time.Second
-		if matches {
+	var failed, superseded bool
+	for _, item := range instances {
+		switch {
+		case item.Ready && item.RequiredGeneration == item.LoadedGeneration &&
+			item.ExpectedDigest != "" && item.SnapshotDigest == item.ExpectedDigest:
 			ready++
-		} else if !now.Before(instance.Deadline) || instance.Error != "" {
+		case item.Error != "":
+			failed = true
+		case item.Superseded:
+			superseded = true
+		case !now.Before(item.Deadline):
 			failed = true
 		}
 	}
-	if failed {
+	switch {
+	case failed:
 		return "partially_failed", ready
-	}
-	if ready == len(instances) {
+	case ready == len(instances):
 		return "effective", ready
+	case superseded:
+		return "superseded", ready
+	default:
+		return "deploying", ready
 	}
-	return "deploying", ready
 }
 
 func classifyDeployment(instances []deploymentInstance, now time.Time) string {
@@ -51,17 +71,252 @@ func classifyDeployment(instances []deploymentInstance, now time.Time) string {
 	return status
 }
 
-func (s *service) releaseDeployment(ctx context.Context, id int64) (deploymentView, error) {
-	out := deploymentView{Instances: []deploymentInstance{}}
-	rows, err := s.DB.Query(ctx, `SELECT coalesce(i.snapshot_digest,''),coalesce('sha256:'||(v.snapshot->>'payload_hash'),''),t.instance_id::text,t.required_generation,coalesce(i.loaded_generation,0),coalesce(i.ready,false),i.last_seen_at,t.deadline,coalesce(i.load_error,'')
-FROM gateway.release_targets t JOIN gateway.versions v ON v.id=t.version_id LEFT JOIN gateway.instances i ON i.instance_id=t.instance_id WHERE t.version_id=$1 ORDER BY t.instance_id`, id)
-	if err != nil {
-		return out, err
+// Historical status is derived from observations recorded on the original
+// targets. Later heartbeats and replacements affect only current status.
+func readReleaseDeployments(ctx context.Context, reader deploymentReader, ids []int64) (map[int64]deploymentView, error) {
+	out := make(map[int64]deploymentView, len(ids))
+	for _, id := range ids {
+		out[id] = deploymentView{Status: "submitted", Instances: []deploymentInstance{}}
 	}
-	out.Instances, err = pgx.AppendRows(out.Instances, rows, pgx.RowToStructByPos[deploymentInstance])
-	if err != nil {
-		return out, err
+	if len(ids) == 0 {
+		return out, nil
 	}
-	out.Status, out.ReadyCount = deploymentReadiness(out.Instances, time.Now().UTC())
+	rows, err := reader.Query(ctx, `SELECT t.version_id,t.observed_digest,coalesce('sha256:'||(v.snapshot->>'payload_hash'),''),t.instance_id::text,
+ t.required_generation,t.observed_generation,t.confirmed_at IS NOT NULL,t.observed_at,t.confirmed_at,t.deadline,t.load_error,
+ coalesce(successor.created_at < t.deadline,false)
+FROM gateway.release_targets t JOIN gateway.versions v ON v.id=t.version_id
+LEFT JOIN LATERAL (SELECT created_at FROM gateway.versions WHERE id>v.id ORDER BY id LIMIT 1) successor ON true
+WHERE t.version_id=ANY($1::bigint[]) ORDER BY t.version_id,t.instance_id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var item deploymentInstance
+		if err := rows.Scan(&id, &item.SnapshotDigest, &item.ExpectedDigest, &item.ID,
+			&item.RequiredGeneration, &item.LoadedGeneration, &item.Ready, &item.LastSeen, &item.ConfirmedAt,
+			&item.Deadline, &item.Error, &item.Superseded); err != nil {
+			return nil, err
+		}
+		view := out[id]
+		view.Instances = append(view.Instances, item)
+		out[id] = view
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	for id, view := range out {
+		view.Status, view.ReadyCount = deploymentReadiness(view.Instances, now)
+		out[id] = view
+	}
 	return out, nil
+}
+
+func (s *service) releaseDeployment(ctx context.Context, id int64) (deploymentView, error) {
+	views, err := readReleaseDeployments(ctx, s.DB, []int64{id})
+	return views[id], err
+}
+
+func (s *service) currentReleaseDeployment(ctx context.Context, id int64) (deploymentView, error) {
+	return readCurrentReleaseDeployment(ctx, s.DB, id)
+}
+
+func readCurrentReleaseDeployment(ctx context.Context, reader deploymentReader, id int64) (deploymentView, error) {
+	view := deploymentView{Instances: []deploymentInstance{}}
+	rows, err := reader.Query(ctx, `SELECT i.snapshot_digest,coalesce('sha256:'||(v.snapshot->>'payload_hash'),''),i.instance_id::text,
+ a.generation,i.loaded_generation,i.ready AND i.serving AND i.loaded_version_id=a.version_id,
+ i.last_seen_at,NULL::timestamptz,
+ greatest(v.created_at,i.first_seen_at)+interval '30 seconds',
+ CASE WHEN i.attempted_version_id=a.version_id THEN i.load_error ELSE '' END,false
+FROM gateway.active a JOIN gateway.versions v ON v.id=a.version_id
+CROSS JOIN gateway.instances i
+WHERE a.version_id=$1 AND i.stopped_at IS NULL AND i.last_seen_at>now()-interval '15 seconds'
+ORDER BY i.instance_id`, id)
+	if err != nil {
+		return view, err
+	}
+	view.Instances, err = pgx.AppendRows(view.Instances, rows, pgx.RowToStructByPos[deploymentInstance])
+	if err != nil {
+		return view, err
+	}
+	view.Status, view.ReadyCount = deploymentReadiness(view.Instances, time.Now())
+	if len(view.Instances) == 0 {
+		view.Status = "offline"
+	}
+	return view, nil
+}
+
+type upstreamDeploymentInstance struct {
+	ID            string `json:"id"`
+	State         string `json:"state"`
+	Serving       bool   `json:"serving"`
+	LoadedAddress string `json:"loaded_address,omitempty"`
+}
+
+type upstreamDeploymentView struct {
+	Status          string                       `json:"status"`
+	Ready           int                          `json:"ready"`
+	Total           int                          `json:"total"`
+	Serving         int                          `json:"serving"`
+	Offline         int                          `json:"offline"`
+	TargetReleaseID int64                        `json:"target_release_id"`
+	Instances       []upstreamDeploymentInstance `json:"instances"`
+}
+
+func (s *service) upstreamDeployment(w http.ResponseWriter, r *http.Request) {
+	id := entityID(w, r)
+	if id == "" {
+		return
+	}
+	out, err := s.readUpstreamDeployment(r.Context(), id)
+	s.writeBundleResult(w, r, out, http.StatusOK, err)
+}
+
+func (s *service) readUpstreamDeployment(ctx context.Context, id string) (upstreamDeploymentView, error) {
+	if err := s.requireResource(ctx, "upstreams:read", "upstream", id); err != nil {
+		return upstreamDeploymentView{}, err
+	}
+	views, err := s.readUpstreamDeployments(ctx, []string{id})
+	if err != nil {
+		return upstreamDeploymentView{}, err
+	}
+	view, ok := views[id]
+	if !ok {
+		return view, pgx.ErrNoRows
+	}
+	return view, nil
+}
+
+func upstreamInstanceState(matches, serving, failed bool) string {
+	switch {
+	case matches && serving:
+		return "effective"
+	case matches:
+		return "unavailable"
+	case failed:
+		return "failed"
+	default:
+		return "deploying"
+	}
+}
+
+func (s *service) readUpstreamDeployments(ctx context.Context, ids []string) (map[string]upstreamDeploymentView, error) {
+	out := make(map[string]upstreamDeploymentView, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	// Compare the immutable upstream configuration in each actually loaded
+	// snapshot. Global readiness can lag while the requested upstream is already
+	// in service. Keep absence, a different configuration, and fencing distinct.
+	rows, err := s.DB.Query(ctx, `
+WITH requested AS (
+ SELECT u.id, u.published_revision_id, r.release_id, v.created_at,
+   v.created_at > now()-interval '30 seconds'
+   AND NOT EXISTS(SELECT 1 FROM gateway.release_targets t WHERE t.version_id=r.release_id)
+   AND NOT EXISTS(SELECT 1 FROM gateway.instances i WHERE i.loaded_version_id>=r.release_id) AS awaiting_first_instance
+ FROM management.upstreams u
+ CROSS JOIN LATERAL (SELECT a.release_id FROM management.upstream_applications a
+   WHERE a.upstream_id=u.id ORDER BY a.release_id DESC LIMIT 1) r
+ JOIN gateway.versions v ON v.id=r.release_id
+ WHERE u.id=ANY($1::uuid[])
+), observed AS (
+ SELECT i.*, loaded.snapshot->'payload'->'upstreams' AS loaded_config,
+   attempted.snapshot->'payload'->'upstreams' AS attempted_config
+ FROM gateway.instances i
+ LEFT JOIN gateway.versions loaded ON loaded.id=i.loaded_version_id
+   AND i.snapshot_digest='sha256:'||(loaded.snapshot->>'payload_hash')
+ LEFT JOIN gateway.versions attempted ON attempted.id=i.attempted_version_id
+ WHERE i.stopped_at IS NULL AND i.last_seen_at>now()-interval '1 hour'
+)
+SELECT r.id::text,r.release_id,r.awaiting_first_instance,coalesce(i.instance_id::text,''),
+ coalesce(i.last_seen_at>now()-interval '15 seconds',false),
+ coalesce(i.serving,false),
+ coalesce(c.spec->>'revision'=r.published_revision_id::text,false),
+ coalesce(
+   (i.load_error<>'' AND i.attempted_config @> jsonb_build_array(
+     jsonb_build_object('id',r.id::text,'revision',r.published_revision_id::text)))
+   OR greatest(r.created_at,i.first_seen_at)+interval '30 seconds'<=now(),false),
+ coalesce(c.spec->>'scheme',''),coalesce(c.spec->>'host',''),coalesce((c.spec->>'port')::integer,0)
+FROM requested r LEFT JOIN observed i ON true
+LEFT JOIN LATERAL (
+ SELECT jsonb_path_query_first(i.loaded_config,'$[*] ? (@.id == $id)',jsonb_build_object('id',r.id::text)) AS spec
+) c ON true
+ORDER BY r.id,i.instance_id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, instanceID, scheme, host string
+		var releaseID int64
+		var port int
+		var awaitingFirstInstance, online, serving, matches, failed bool
+		if err := rows.Scan(&id, &releaseID, &awaitingFirstInstance, &instanceID, &online, &serving, &matches, &failed,
+			&scheme, &host, &port); err != nil {
+			return nil, err
+		}
+		view, exists := out[id]
+		if !exists {
+			view = upstreamDeploymentView{Status: "submitted", TargetReleaseID: releaseID, Instances: []upstreamDeploymentInstance{}}
+			if !awaitingFirstInstance {
+				view.Status = "offline"
+			}
+		}
+		switch {
+		case instanceID == "":
+		case !online:
+			view.Offline++
+			view.Status = "offline"
+		default:
+			view.Total++
+			if serving {
+				view.Serving++
+			}
+			state := upstreamInstanceState(matches, serving, failed)
+			if state == "effective" {
+				view.Ready++
+			}
+			view.Instances = append(view.Instances, upstreamDeploymentInstance{
+				instanceID, state, serving, loadedUpstreamAddress(scheme, host, port),
+			})
+		}
+		out[id] = view
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for id, view := range out {
+		if view.Total != 0 {
+			view.Status = "deploying"
+			if view.Ready == view.Total {
+				view.Status = "effective"
+			}
+			for _, row := range view.Instances {
+				if row.State == "unavailable" {
+					view.Status = "unavailable"
+				}
+				if row.State == "failed" {
+					view.Status = "partially_failed"
+					break
+				}
+			}
+		}
+		out[id] = view
+	}
+	return out, nil
+}
+
+func loadedUpstreamAddress(scheme, host string, port int) string {
+	if scheme == "" || host == "" || port == 0 {
+		return ""
+	}
+	if (scheme == "http" && port == 80) || (scheme == "https" && port == 443) {
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		return scheme + "://" + host
+	}
+	return scheme + "://" + net.JoinHostPort(host, strconv.Itoa(port))
 }

@@ -279,7 +279,7 @@ func (s *service) updateSettings(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		snapshot.Policy = in
-		return persistRelease(ctx, tx, snapshot, "Operating settings updated", "settings.updated", "", &result)
+		return persistReleaseKind(ctx, tx, snapshot, "Operating settings updated", "policy", "settings.updated", "", &result)
 	}) {
 		return
 	}

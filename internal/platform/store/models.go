@@ -9,13 +9,30 @@ import (
 )
 
 type GatewayInstance struct {
-	InstanceID        pgtype.UUID
-	DesiredGeneration int64
-	LoadedGeneration  int64
-	SnapshotDigest    string
-	Ready             bool
-	LastSeenAt        pgtype.Timestamptz
-	LoadError         string
+	InstanceID         pgtype.UUID
+	DesiredGeneration  int64
+	LoadedGeneration   int64
+	LoadedVersionID    pgtype.Int8
+	AttemptedVersionID pgtype.Int8
+	SnapshotDigest     string
+	Ready              bool
+	Serving            bool
+	FirstSeenAt        pgtype.Timestamptz
+	LastSeenAt         pgtype.Timestamptz
+	StoppedAt          pgtype.Timestamptz
+	LoadError          string
+}
+
+type GatewayReleaseTarget struct {
+	VersionID          int64
+	InstanceID         pgtype.UUID
+	RequiredGeneration int64
+	Deadline           pgtype.Timestamptz
+	ConfirmedAt        pgtype.Timestamptz
+	ObservedGeneration int64
+	ObservedDigest     string
+	ObservedAt         pgtype.Timestamptz
+	LoadError          string
 }
 
 type ManagementApiRevision struct {

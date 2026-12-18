@@ -21,9 +21,23 @@ type openAPIOperation struct {
 	response any
 }
 
+var upstreamReferencesSchema = func() *jsonschema.Schema {
+	item, err := jsonschema.For[upstreamReference](&jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+		reflect.TypeFor[upstreamReferenceStatus](): {Type: "string", Enum: []any{
+			upstreamReferencePublished, upstreamReferenceUnpublished,
+			upstreamReferencePendingAttach, upstreamReferencePendingSwitch,
+		}},
+	}})
+	if err != nil {
+		panic(err)
+	}
+	return &jsonschema.Schema{Type: "array", Items: item}
+}()
+
 func managementSchema[T any]() *jsonschema.Schema {
 	schema, err := managementmcp.SchemaFor[T](map[reflect.Type]*jsonschema.Schema{
-		reflect.TypeFor[time.Time](): {Type: "string", Format: "date-time"},
+		reflect.TypeFor[time.Time]():          {Type: "string", Format: "date-time"},
+		reflect.TypeFor[upstreamReferences](): upstreamReferencesSchema,
 		reflect.TypeFor[parameterValues](): {Type: "object", AdditionalProperties: &jsonschema.Schema{
 			AnyOf: []*jsonschema.Schema{{Type: "string"}, {Type: "array", Items: &jsonschema.Schema{Type: "string"}}},
 		}},
@@ -42,7 +56,6 @@ func managementShapes() map[string]openAPIOperation {
 	apiSchema := managementSchema[api]()
 	draft := managementSchema[apiDraftForm]()
 	release := managementSchema[releaseResult]()
-	releaseRequest := managementSchema[releaseInput]()
 	upstream := managementSchema[upstreamInput]()
 	enabled := managementSchema[enabledInput]()
 	policy := managementSchema[contract.RuntimePolicy]()
@@ -75,12 +88,15 @@ func managementShapes() map[string]openAPIOperation {
 		"PUT /groups/{id}":                                   {"200", groupForm, groupSchema},
 		"GET /upstreams":                                     {"200", nil, managementSchema[[]upstreamView]()},
 		"POST /upstreams":                                    {"201", upstream, managementSchema[upstreamRegistration]()},
+		"GET /upstreams/{id}":                                {"200", nil, managementSchema[upstreamView]()},
 		"PUT /upstreams/{id}":                                {"200", upstream, managementSchema[contract.Upstream]()},
 		"PATCH /upstreams/{id}":                              {"204", enabled, nil},
 		"POST /upstreams/{id}/test":                          {"200", nil, managementSchema[upstreamProbe]()},
-		"POST /upstreams/{id}/publish":                       {"200", releaseRequest, release},
-		"POST /upstreams/{id}/rollback":                      {"200", releaseRequest, release},
-		"GET /upstreams/{id}/versions":                       {"200", nil, managementSchema[[]upstreamVersion]()},
+		"POST /upstreams/{id}/preview":                       {"201", managementSchema[upstreamDraftInput](), managementSchema[apiChangePreview]()},
+		"POST /upstreams/{id}/apply":                         {"200", managementSchema[upstreamApplyInput](), release},
+		"POST /upstreams/{id}/restore":                       {"200", managementSchema[upstreamRestoreInput](), managementSchema[struct{}]()},
+		"GET /upstreams/{id}/deployment":                     {"200", nil, managementSchema[upstreamDeploymentView]()},
+		"GET /upstreams/{id}/history":                        {"200", nil, managementSchema[[]upstreamHistoryRecord]()},
 		"GET /upstreams/{id}/auth-profiles":                  {"200", nil, managementSchema[[]authProfileView]()},
 		"GET /upstreams/{id}/webhook-profiles":               {"200", nil, managementSchema[[]webhookProfileView]()},
 		"POST /upstreams/{id}/webhook-profiles":              {"201", managementSchema[webhookProfileInput](), managementSchema[webhookProfileView]()},
@@ -200,6 +216,9 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 		if route.path == "/developers/{id}/account" {
 			responses["204"] = map[string]string{"description": "Account updated"}
 		}
+		if route.path == "/upstreams/{id}/preview" {
+			responses["200"] = managementResponse("Connection check failed; no preview was created", shape.response, schemas)
+		}
 		operation := map[string]any{
 			"operationId": id, "responses": responses,
 			"security": []map[string][]string{{"ManagementOAuth": scopes}},
@@ -266,7 +285,7 @@ func managementParameters(path string) []map[string]any {
 		parameters = append(parameters, map[string]any{"name": "page_size", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "default": 10}})
 	}
 	if path == "/change-sets" {
-		parameters = append(parameters, map[string]any{"name": "kind", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"selected", "bundle", "rollback"}}})
+		parameters = append(parameters, map[string]any{"name": "kind", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"selected", "bundle", "rollback", "upstream"}}})
 	}
 	if path == "/audit" || path == "/logs" {
 		parameters = append(parameters, map[string]any{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "maximum": 200}})

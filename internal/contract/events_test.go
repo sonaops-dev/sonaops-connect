@@ -96,23 +96,19 @@ func TestSubscriptionHeartbeatStaysWithinProxyReadTimeout(t *testing.T) {
 	}
 }
 
-func TestSnapshotAllowsPinnedUpstreamRevisions(t *testing.T) {
+func TestSnapshotRequiresOneConfigurationPerUpstream(t *testing.T) {
 	s := snapshotFixture()
-	u := s.Upstreams[0]
-	u.Revision = "second"
-	u.Host = "second.example.invalid"
-	s.Upstreams = append(s.Upstreams, u)
-	r := s.Routes[0]
-	r.ID = "00000000-0000-4000-8000-000000000004"
-	r.Path = "/api/second"
-	r.UpstreamRevision = "second"
-	s.Routes = append(s.Routes, r)
-	if _, err := EncodeSnapshot(s); err != nil {
-		t.Fatal(err)
-	}
-	s.Routes[0].UpstreamRevision = "missing"
+	second := s.Upstreams[0]
+	second.Revision = "second"
+	second.Host = "second.example.invalid"
+	s.Upstreams = append(s.Upstreams, second)
 	if _, err := EncodeSnapshot(s); err == nil {
-		t.Fatal("dangling upstream revision accepted")
+		t.Fatal("duplicate upstream identity accepted")
+	}
+	s.Upstreams = s.Upstreams[:1]
+	s.Routes[0].UpstreamID = "00000000-0000-4000-8000-000000000004"
+	if _, err := EncodeSnapshot(s); err == nil {
+		t.Fatal("dangling upstream identity accepted")
 	}
 }
 

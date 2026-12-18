@@ -71,6 +71,15 @@ func TestInheritedPolicyProvenanceRemainsPlatform(t *testing.T) {
 	if policy.Limits.TimeoutMS != 5000 || policy.Sources["timeout_ms"] != "api" {
 		t.Fatal(policy)
 	}
+	upstream := Upstream{Governance: &GovernanceLimits{TimeoutMS: 3000}}
+	policy, err = ResolveGovernance(platform, upstream, Route{}, nil)
+	if err != nil || policy.Limits.TimeoutMS != 2000 || policy.Sources["timeout_ms"] != "platform" {
+		t.Fatalf("an upstream cap must not raise the inherited default: %+v, %v", policy, err)
+	}
+	policy, err = ResolveGovernance(platform, upstream, Route{TimeoutMS: 5000}, nil)
+	if err != nil || policy.Limits.TimeoutMS != 3000 || policy.Sources["timeout_ms"] != "upstream" {
+		t.Fatalf("an upstream cap must bound the API override: %+v, %v", policy, err)
+	}
 }
 
 func TestGovernanceDetectsEffectiveTightening(t *testing.T) {

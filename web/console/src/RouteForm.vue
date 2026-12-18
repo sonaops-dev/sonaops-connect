@@ -43,29 +43,6 @@ watch(
     inferPathParameters(props.route)
   },
 )
-watch(
-  () => props.route.upstream_id,
-  (id, previous) => {
-    if (id && (previous !== undefined || !props.route.upstream_revision))
-      props.route.upstream_revision = props.upstreams.find(
-        (u) => u.id === id,
-      )?.published_config?.revision
-  },
-  { immediate: true },
-)
-const upstreamRevisionOptions = computed(() => {
-  const current = props.upstreams.find((u) => u.id === props.route.upstream_id)?.published_config
-    ?.revision
-  const choices: { value: string; label: string }[] = []
-  if (props.route.upstream_revision)
-    choices.push({
-      value: props.route.upstream_revision,
-      label: t('workspace.boundRevision') + ' · ' + props.route.upstream_revision,
-    })
-  if (current && current !== props.route.upstream_revision)
-    choices.push({ value: current, label: t('workspace.latestRevision') + ' · ' + current })
-  return choices
-})
 const obsolete = computed(() => affectedPaths(props.route))
 const confirmingPaths = ref(false)
 function clearPaths() {
@@ -499,15 +476,6 @@ watch(activeSection, () => {
           :options="
             upstreams.map((row) => ({ label: row.name, value: row.id, disabled: !row.enabled }))
           "
-        />
-      </div>
-      <div class="select-field">
-        <span>{{ t('workspace.upstreamRevision') }}</span
-        ><Select
-          v-model="route.upstream_revision"
-          :disabled="importFixed || !route.upstream_id"
-          :aria-label="t('workspace.upstreamRevision')"
-          :options="upstreamRevisionOptions"
         />
       </div>
       <div class="endpoint-fields full">

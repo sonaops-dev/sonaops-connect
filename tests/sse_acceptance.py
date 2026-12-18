@@ -16,7 +16,6 @@ from runtime_comparison import check_runtime_comparison
 def check_sse(a, admin, base_api, upstream):
     public, console, portal = a.public, a.console, a.portal
     published = a.published_upstream(admin, upstream)
-    upstream_revision = published["revision"]
     fixture_service = (
         "fixture-secondary"
         if published["host"] in {"fixture-secondary", a.settings["FIXTURE_SECONDARY_IP"]}
@@ -37,7 +36,6 @@ def check_sse(a, admin, base_api, upstream):
         "description",
         "group_id",
         "upstream_id",
-        "upstream_revision",
         "method",
         "path",
         "upstream_method",
@@ -65,7 +63,6 @@ def check_sse(a, admin, base_api, upstream):
             "name": "SSE " + kind,
             "group_id": base_api["group_id"],
             "upstream_id": upstream["id"],
-            "upstream_revision": upstream_revision,
             "method": "POST" if kind == "finite" else "GET",
             "path": "/api/sse/" + kind,
             "upstream_method": "POST" if kind == "finite" else "GET",

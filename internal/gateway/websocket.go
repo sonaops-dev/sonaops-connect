@@ -303,7 +303,7 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 		return
 	}
 	// The exact Origin allowlist was checked before dialing. Upgrade is accepted
-	// only after the pinned upstream has successfully negotiated its own socket.
+	// only after the upstream has successfully negotiated its own socket.
 	downstream, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		record.terminate(reasonDisconnected)

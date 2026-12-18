@@ -95,7 +95,7 @@ BEGIN
     UPDATE management.change_sets SET preview='{"changed":true}' WHERE id=change_key;
     RAISE EXCEPTION 'Reviewed preview was mutable';
   EXCEPTION WHEN check_violation THEN NULL; END;
-  INSERT INTO gateway.versions(snapshot,actor,note) VALUES('{}',actor_key,'Test release') RETURNING id INTO release_key;
+  INSERT INTO gateway.versions(snapshot,kind,actor,note) VALUES('{}','system',actor_key,'Test release') RETURNING id INTO release_key;
   UPDATE management.change_sets SET status='published',published_version_id=release_key,published_generation=1 WHERE id=change_key;
   BEGIN
     UPDATE management.change_sets SET published_generation=2 WHERE id=change_key;
@@ -106,8 +106,8 @@ BEGIN
     RAISE EXCEPTION 'Release snapshot was mutable';
   EXCEPTION WHEN check_violation THEN NULL; END;
   BEGIN
-    INSERT INTO gateway.instances(instance_id,desired_generation,loaded_generation,snapshot_digest,ready)
-      VALUES(gen_random_uuid(),2,1,digest_value,true);
+    INSERT INTO gateway.instances(instance_id,desired_generation,loaded_generation,loaded_version_id,attempted_version_id,snapshot_digest,ready,serving)
+      VALUES(gen_random_uuid(),2,1,release_key,release_key,digest_value,true,true);
     RAISE EXCEPTION 'Stale instance reported ready';
   EXCEPTION WHEN check_violation THEN NULL; END;
   IF has_table_privilege('sona_gateway','management.api_revisions','UPDATE') OR
@@ -120,5 +120,73 @@ BEGIN
     NOT has_table_privilege('sona_server','management.change_set_reviews','INSERT') OR
     NOT has_table_privilege('sona_server','management.change_set_reviews','SELECT') THEN
     RAISE EXCEPTION 'Unexpected revision or test evidence privileges'; END IF;
+END $$;
+DO $$
+DECLARE
+  actor_key uuid := gen_random_uuid();
+  fresh_preview uuid;
+  abandoned_preview uuid;
+  published_preview uuid;
+  abandoned_evidence uuid;
+  temporary_evidence uuid;
+  retained_evidence uuid;
+  release_key bigint;
+  old_instance uuid := gen_random_uuid();
+  live_instance uuid := gen_random_uuid();
+  digest_value text := 'sha256:' || repeat('c', 64);
+BEGIN
+  INSERT INTO management.change_sets(actor_id,digest,selections,preview,expires_at)
+    VALUES(actor_key,digest_value,'[]','{}',now()+interval '1 hour') RETURNING id INTO fresh_preview;
+  INSERT INTO management.change_sets(actor_id,digest,selections,preview,created_at,expires_at)
+    VALUES(actor_key,digest_value,'[]','{}',now()-interval '3 days',now()-interval '2 days') RETURNING id INTO abandoned_preview;
+  INSERT INTO gateway.versions(snapshot,kind,actor,note)
+    VALUES('{}','system',actor_key,'Retention release') RETURNING id INTO release_key;
+  INSERT INTO management.change_sets(actor_id,digest,selections,preview,status,created_at,expires_at,published_version_id,published_generation)
+    VALUES(actor_key,digest_value,'[]','{}','published',now()-interval '3 days',now()-interval '2 days',release_key,1)
+    RETURNING id INTO published_preview;
+  INSERT INTO management.test_evidence(candidate_digest,change_set_id,upstream_target,upstream_digest,policy_digest,
+    compiler_digest,input_digest,result_digest,mode,passed,actor_id)
+    VALUES(digest_value,abandoned_preview,'pending',digest_value,digest_value,digest_value,digest_value,digest_value,
+      'simulate',true,actor_key) RETURNING id INTO abandoned_evidence;
+  INSERT INTO management.change_set_reviews(change_set_id,digest,plan_digest,evidence_ids,actor_id,expires_at)
+    VALUES(abandoned_preview,digest_value,digest_value,ARRAY[abandoned_evidence],actor_key,now()-interval '2 days');
+  INSERT INTO management.test_evidence(candidate_digest,upstream_target,upstream_digest,policy_digest,
+    compiler_digest,input_digest,result_digest,mode,passed,actor_id,created_at)
+    VALUES(digest_value,'pending',digest_value,digest_value,digest_value,digest_value,digest_value,
+      'simulate',true,actor_key,now()-interval '31 days') RETURNING id INTO temporary_evidence;
+  INSERT INTO management.test_evidence(candidate_digest,upstream_target,upstream_digest,policy_digest,
+    compiler_digest,input_digest,result_digest,mode,passed,actor_id,created_at)
+    VALUES(digest_value,'pending',digest_value,digest_value,digest_value,digest_value,digest_value,
+      'simulate',true,actor_key,now()-interval '31 days') RETURNING id INTO retained_evidence;
+  INSERT INTO management.change_set_reviews(change_set_id,digest,plan_digest,evidence_ids,actor_id,expires_at)
+    VALUES(published_preview,'sha256:' || repeat('d',64),digest_value,ARRAY[retained_evidence],actor_key,now()-interval '2 days');
+  INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
+    VALUES('operator_account',actor_key,'releases:read','change_set',abandoned_preview,actor_key);
+  INSERT INTO gateway.instances(instance_id,desired_generation,loaded_generation,snapshot_digest,ready,serving,last_seen_at)
+    VALUES(old_instance,0,0,'',true,false,now()-interval '8 days'), (live_instance,0,0,'',true,false,now());
+  INSERT INTO gateway.release_targets(version_id,instance_id,required_generation,deadline,confirmed_at)
+    VALUES(release_key,old_instance,1,now()-interval '8 days',now()-interval '8 days');
+
+  PERFORM management.prune_temporary_state();
+  IF EXISTS(SELECT FROM management.change_sets WHERE id=abandoned_preview) OR
+    EXISTS(SELECT FROM management.change_set_reviews WHERE change_set_id=abandoned_preview) OR
+    EXISTS(SELECT FROM management.test_evidence WHERE id IN (abandoned_evidence,temporary_evidence)) OR
+    EXISTS(SELECT FROM management.resource_permissions WHERE resource_id=abandoned_preview) OR
+    EXISTS(SELECT FROM gateway.instances WHERE instance_id=old_instance) THEN
+    RAISE EXCEPTION 'Expired temporary state was retained';
+  END IF;
+  IF (SELECT count(*) FROM management.change_sets WHERE id IN (fresh_preview,published_preview))<>2 OR
+    NOT EXISTS(SELECT FROM management.change_set_reviews WHERE change_set_id=published_preview) OR
+    NOT EXISTS(SELECT FROM management.test_evidence WHERE id=retained_evidence) OR
+    NOT EXISTS(SELECT FROM gateway.instances WHERE instance_id=live_instance) OR
+    NOT EXISTS(SELECT FROM gateway.release_targets WHERE version_id=release_key AND instance_id=old_instance AND confirmed_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'Retention removed current state or published history';
+  END IF;
+  IF has_table_privilege('sona_server','management.change_sets','DELETE') OR
+    NOT has_function_privilege('sona_server','management.prune_temporary_state()','EXECUTE') OR
+    has_function_privilege('sona_gateway','management.prune_temporary_state()','EXECUTE') OR
+    has_function_privilege('sona_auth','management.prune_temporary_state()','EXECUTE') THEN
+    RAISE EXCEPTION 'Unexpected retention permission';
+  END IF;
 END $$;
 ROLLBACK;

@@ -34,7 +34,7 @@ paths:
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := apiImportPlanInput{Source: source, UpstreamRevision: upstream.Revision}
+	plan := apiImportPlanInput{Source: source}
 	for i, key := range []string{"orders.import-one", "orders.import-two"} {
 		plan.Selections = append(plan.Selections, apiImportSelection{candidates[i].ID, key, candidates[i].Route, true})
 	}

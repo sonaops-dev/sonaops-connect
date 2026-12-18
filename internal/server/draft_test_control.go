@@ -97,6 +97,8 @@ type testTargetInfo struct {
 }
 
 type draftTestResult struct {
+	Execution        string            `json:"execution"`
+	DurationMS       int64             `json:"duration_ms"`
 	Target           *testTargetInfo   `json:"target"`
 	PolicyDigest     string            `json:"policy_digest"`
 	Evidence         *testEvidenceView `json:"evidence,omitempty"`
@@ -163,10 +165,16 @@ func (s *service) runDraftTest(ctx context.Context, target draftTestTarget, clie
 	var result draftTestResult
 	switch form.Mode {
 	case "simulate":
+		if form.UpstreamTarget != "" || form.ConfirmLive {
+			return result, draftTestProblem{400, "Simulation selects its configuration automatically"}
+		}
 		if form.UpstreamStatus != 0 && (form.UpstreamStatus < 200 || form.UpstreamStatus > 599) {
 			return result, draftTestProblem{400, "Select an upstream fixture status between 200 and 599"}
 		}
 	case "live":
+		if !validLiveTestTarget(form.UpstreamTarget) {
+			return result, draftTestProblem{400, "Select the applied or pending upstream configuration"}
+		}
 		if !form.ConfirmLive || form.UpstreamStatus != 0 || len(form.UpstreamBody) != 0 || len(form.UpstreamEvents) > 0 || form.UpstreamRaw != nil || form.UpstreamRecords != nil {
 			return result, draftTestProblem{400, "Confirm the live test and remove any simulated upstream response"}
 		}
@@ -207,7 +215,7 @@ func (s *service) runDraftTest(ctx context.Context, target draftTestTarget, clie
 	if err := validateDraft(route); err != nil {
 		return result, draftTestProblem{400, err.Error()}
 	}
-	upstream, testTarget, err := s.resolveTestUpstream(ctx, route, form.UpstreamTarget)
+	upstream, testTarget, err := s.resolveTestUpstream(ctx, route, form.Mode, form.UpstreamTarget)
 	if err != nil {
 		return result, err
 	}
@@ -262,52 +270,49 @@ func (s *service) writeManagementAudit(ctx context.Context, action, subject stri
 	return tx.Commit(ctx)
 }
 
-func (s *service) testUpstreamRevision(ctx context.Context, route contract.Route) (contract.Upstream, error) {
-	var upstream contract.Upstream
-	if route.UpstreamRevision == "" {
-		return upstream, draftTestProblem{400, "Select a published upstream revision before testing"}
-	}
-	err := s.DB.QueryRow(ctx, "SELECT definition FROM management.upstream_revisions WHERE upstream_id=$1 AND id=$2", route.UpstreamID, route.UpstreamRevision).Scan(&upstream)
-	upstream.Revision = route.UpstreamRevision
-	return upstream, err
+func validLiveTestTarget(target string) bool {
+	return target == "" || target == "applied" || target == "pending"
 }
 
-// Published tests bind the API's chosen immutable dependency. Draft tests bind
-// a distinct digest and never claim that a published upstream was exercised.
-func (s *service) resolveTestUpstream(ctx context.Context, route contract.Route, kind string) (contract.Upstream, *testTargetInfo, error) {
-	if kind == "" {
-		kind = "published"
-	}
-	info := &testTargetInfo{Kind: kind, UpstreamID: route.UpstreamID}
-	var upstream contract.Upstream
-	if kind == "published" {
-		var err error
-		upstream, err = s.testUpstreamRevision(ctx, route)
-		if err != nil {
-			return upstream, nil, err
-		}
-		info.Revision = route.UpstreamRevision
-	} else if kind == "draft" {
-		if actor(ctx).Role != "admin" && !hasManagementScopes(ctx, "upstreams:test") {
-			return upstream, nil, draftTestProblem{403, "Testing an upstream draft requires upstreams:test"}
-		}
-		if err := s.requireResource(ctx, "upstreams:test", "upstream", route.UpstreamID); err != nil {
-			return upstream, nil, err
-		}
-		if err := s.DB.QueryRow(ctx, "SELECT draft,draft_generation FROM management.upstreams WHERE id=$1", route.UpstreamID).Scan(&upstream, &info.DraftGeneration); err != nil {
-			return upstream, nil, err
-		}
-		upstream.ID = route.UpstreamID
-		upstream.Revision = ""
-	} else {
-		return upstream, nil, draftTestProblem{400, "Select published or draft upstream target"}
-	}
-	source := upstream
-	source.Revision = ""
-	digest, err := configDigest(source)
+func (s *service) resolveTestUpstream(ctx context.Context, route contract.Route, mode, requested string) (contract.Upstream, *testTargetInfo, error) {
+	var pending contract.Upstream
+	var applied *contract.Upstream
+	var enabled, pendingChanges bool
+	var generation int64
+	var revision string
+	err := s.DB.QueryRow(ctx, `SELECT u.draft,u.draft_generation,u.enabled,r.definition,coalesce(r.id::text,''),
+ u.draft IS DISTINCT FROM r.definition
+ FROM management.upstreams u LEFT JOIN management.upstream_revisions r ON r.id=u.published_revision_id
+ WHERE u.id=$1`, route.UpstreamID).Scan(&pending, &generation, &enabled, &applied, &revision, &pendingChanges)
 	if err != nil {
-		return upstream, nil, err
+		return pending, nil, err
 	}
-	info.Digest = digest
-	return upstream, info, nil
+	if mode == "live" && !enabled {
+		return pending, nil, draftTestProblem{409, "Enable the upstream service before running a real test"}
+	}
+	usePending := mode == "simulate" && applied == nil || mode == "live" && requested == "pending"
+	var config contract.Upstream
+	info := &testTargetInfo{Kind: "applied", UpstreamID: route.UpstreamID}
+	if usePending {
+		if mode == "live" {
+			if actor(ctx).Role != "admin" && !hasManagementScopes(ctx, "upstreams:test") {
+				return pending, nil, draftTestProblem{403, "Testing a pending upstream configuration requires upstreams:test"}
+			}
+			if err := s.requireResource(ctx, "upstreams:test", "upstream", route.UpstreamID); err != nil {
+				return pending, nil, err
+			}
+			if !pendingChanges {
+				return pending, nil, draftTestProblem{409, "There is no pending upstream configuration to test"}
+			}
+		}
+		config = pending
+		info.Kind, info.DraftGeneration = "pending", generation
+	} else {
+		if applied == nil {
+			return pending, nil, draftTestProblem{409, "Apply the upstream configuration or explicitly select a pending configuration"}
+		}
+		config, info.Revision = *applied, revision
+	}
+	info.Digest, err = configDigest(config)
+	return config, info, err
 }

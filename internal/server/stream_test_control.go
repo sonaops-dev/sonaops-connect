@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -31,6 +32,10 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 403, "Live stream tests require confirmation and apis:test permission")
 		return
 	}
+	if !validLiveTestTarget(form.UpstreamTarget) {
+		platform.Problem(w, 400, "Select the applied or pending upstream configuration")
+		return
+	}
 	if form.UpstreamStatus != 0 || len(form.UpstreamBody) > 0 || len(form.UpstreamEvents) > 0 || form.UpstreamRecords != nil || form.UpstreamRaw != nil {
 		platform.Problem(w, 400, "Remove simulated response before live testing")
 		return
@@ -49,7 +54,12 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, err.Error())
 		return
 	}
-	upstream, testTarget, err := s.resolveTestUpstream(r.Context(), draft.Route, form.UpstreamTarget)
+	upstream, testTarget, err := s.resolveTestUpstream(r.Context(), draft.Route, form.Mode, form.UpstreamTarget)
+	var problem draftTestProblem
+	if errors.As(err, &problem) {
+		platform.Problem(w, problem.status, problem.message)
+		return
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return

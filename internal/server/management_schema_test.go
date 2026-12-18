@@ -64,3 +64,32 @@ func TestPredicateExpressionSurvivesWireRoundTrip(t *testing.T) {
 	}
 	validateWire(t, managementSchema[contract.Predicate](), p)
 }
+
+func TestUpstreamReferencesUseStrictProjection(t *testing.T) {
+	schema := managementSchema[upstreamReferences]()
+	validateWire(t, schema, upstreamReferences{})
+	for _, status := range []upstreamReferenceStatus{
+		upstreamReferencePublished, upstreamReferenceUnpublished, upstreamReferencePendingAttach, upstreamReferencePendingSwitch,
+	} {
+		validateWire(t, schema, upstreamReferences{{
+			ID: "a", Name: "Orders", Method: "GET", Path: "/api/orders", UpstreamPath: "/orders", Status: status,
+		}})
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{
+		`null`,
+		`[{"id":"a","name":"Orders","published":true,"draft":false}]`,
+		`[{"id":"a","name":"Orders","method":"GET","path":"/api/orders","upstream_path":"/orders","status":"other"}]`,
+	} {
+		var decoded any
+		if err := json.Unmarshal([]byte(invalid), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if err := resolved.Validate(decoded); err == nil {
+			t.Fatalf("wire schema accepted an invalid upstream reference: %s", invalid)
+		}
+	}
+}

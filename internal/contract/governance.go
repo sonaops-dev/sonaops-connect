@@ -125,11 +125,9 @@ func ResolveGovernance(platform RuntimePolicy, upstream Upstream, api Route, app
 		rate = platform.DefaultRatePerMinute
 		rateSource = "platform"
 	}
+	// The API can override the platform default. Governance limits only tighten
+	// that requested timeout.
 	timeout, timeoutSource := api.TimeoutMS, "api"
-	if timeout == 0 {
-		timeout = upstream.TimeoutMS
-		timeoutSource = "upstream"
-	}
 	if timeout == 0 {
 		timeout = platform.DefaultTimeoutMS
 		timeoutSource = "platform"
@@ -139,11 +137,6 @@ func ResolveGovernance(platform RuntimePolicy, upstream Upstream, api Route, app
 	}
 	if err := apply(timeoutSource, &GovernanceLimits{TimeoutMS: timeout}); err != nil {
 		return out, err
-	}
-	if upstream.TimeoutMS > 0 {
-		if err := apply("upstream", &GovernanceLimits{TimeoutMS: upstream.TimeoutMS}); err != nil {
-			return out, err
-		}
 	}
 	for _, layer := range []struct {
 		name   string

@@ -19,6 +19,18 @@ const options = computed(() =>
       items: ['apis:read', 'apis:simulate'],
     },
     {
+      value: 'upstream',
+      label: zh.value ? '维护上游服务' : 'Operate upstream services',
+      items: [
+        'upstreams:read',
+        'upstreams:write',
+        'upstreams:test',
+        'upstreams:apply',
+        'upstreams:restore',
+        'apis:read',
+      ],
+    },
+    {
       value: 'health',
       label: zh.value ? '查看运行概况' : 'Check gateway health',
       items: ['overview:read', 'gateway:read'],
@@ -59,10 +71,15 @@ function apply() {
     <small
       v-if="choice"
       role="status"
-      >{{
-        additions.length ? additions.join(' · ') : zh ? '已全部选择' : 'Already selected'
-      }}</small
-    >
+      >{{ additions.length ? additions.join(' · ') : zh ? '已全部选择' : 'Already selected' }}
+      <template v-if="choice === 'upstream'">
+        {{
+          zh
+            ? '请为操作者授予具体上游及受影响 API 的资源权限。'
+            : 'Grant access to the specific upstream and affected APIs separately.'
+        }}
+      </template>
+    </small>
   </div>
 </template>
 <style scoped>

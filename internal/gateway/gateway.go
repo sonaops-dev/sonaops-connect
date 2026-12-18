@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 	"github.com/sonaops/sonaops-connect/internal/platform/store"
@@ -41,6 +42,7 @@ type Service struct {
 	lifecycle        context.Context
 	releaseMu        sync.Mutex
 	status           controlStatus
+	attemptedVersion int64
 	release          atomic.Pointer[snapshot]
 	verifier         *verifier
 	logger           *callLogger
@@ -124,6 +126,11 @@ func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL str
 func (s *Service) Close() {
 	s.cancelWatch()
 	<-s.watchDone
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	if id, ok := platform.ParseUUID(s.status.InstanceID); ok {
+		_ = s.queries.StopGatewayInstance(ctx, id)
+	}
+	cancel()
 	s.logger.close()
 	if current := s.release.Swap(nil); current != nil {
 		current.retire()
@@ -294,7 +301,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		record.respond(w, 503, "POLICY_UNAVAILABLE", "Application policy unavailable", nil, nil)
 		return
 	}
-	effective, err := contract.ResolveGovernance(current.policy, route.upstream.governanceSpec(), route.governanceSpec(), &applicationGovernance)
+	effective, err := contract.ResolveGovernance(current.policy, route.upstream.spec, route.governanceSpec(), &applicationGovernance)
 	if err != nil {
 		record.terminate(reasonDependency)
 		record.respond(w, 503, "POLICY_UNAVAILABLE", "Effective policy unavailable", nil, nil)
@@ -446,7 +453,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			if latest := s.release.Load(); latest != nil {
 				policy = latest.policy
 			}
-			latest, err := contract.ResolveGovernance(policy, route.upstream.governanceSpec(), route.governanceSpec(), &latestApplication)
+			latest, err := contract.ResolveGovernance(policy, route.upstream.spec, route.governanceSpec(), &latestApplication)
 			if err != nil {
 				return errors.Join(errLiveDependency, err)
 			}
@@ -599,6 +606,7 @@ func (s *Service) applyRelease(row store.ActiveVersionRow) error {
 		return nil
 	}
 	s.status.AttemptedGeneration = row.Generation
+	s.attemptedVersion = row.VersionID.Int64
 	if s.pendingSince.IsZero() {
 		s.pendingSince = time.Now()
 	}
@@ -608,6 +616,7 @@ func (s *Service) applyRelease(row store.ActiveVersionRow) error {
 		s.status.Error = err.Error()
 		return fmt.Errorf("validate release %d: %w", row.VersionID.Int64, err)
 	}
+	candidate.inheritCircuits(current)
 	s.release.Store(candidate)
 	s.status.Generation = candidate.generation
 	s.status.ReleaseID = candidate.version
@@ -650,14 +659,23 @@ func (s *Service) instanceReady() bool {
 func (s *Service) reportInstance(parent context.Context) {
 	s.releaseMu.Lock()
 	status := s.status
+	attempted := s.attemptedVersion
+	serving := status.ReleaseID > 0 && (s.pendingSince.IsZero() || time.Since(s.pendingSince) < 30*time.Second)
 	s.releaseMu.Unlock()
 	id, ok := platform.ParseUUID(status.InstanceID)
 	if !ok {
 		return
 	}
+	details := []rune(status.Error)
 	ctx, cancel := context.WithTimeout(parent, time.Second)
 	defer cancel()
-	err := s.queries.ReportGatewayInstance(ctx, store.ReportGatewayInstanceParams{InstanceID: id, DesiredGeneration: status.AttemptedGeneration, LoadedGeneration: status.Generation, SnapshotDigest: status.SnapshotDigest, Ready: status.Error == "" && status.Generation == status.AttemptedGeneration, LoadError: status.Error})
+	err := s.queries.ReportGatewayInstance(ctx, store.ReportGatewayInstanceParams{
+		InstanceID: id, DesiredGeneration: status.AttemptedGeneration, LoadedGeneration: status.Generation,
+		LoadedVersionID:    pgtype.Int8{Int64: status.ReleaseID, Valid: status.ReleaseID > 0},
+		AttemptedVersionID: pgtype.Int8{Int64: attempted, Valid: attempted > 0},
+		SnapshotDigest:     status.SnapshotDigest, Ready: status.Error == "" && status.Generation == status.AttemptedGeneration,
+		Serving: serving, LoadError: string(details[:min(1000, len(details))]),
+	})
 	if err != nil {
 		slog.Warn("gateway instance acknowledgement failed", "instance_id", status.InstanceID)
 	}

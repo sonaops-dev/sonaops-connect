@@ -55,6 +55,9 @@ type apiTest struct {
 }
 
 type apiTestResult struct {
+	started      time.Time
+	Execution    string              `json:"execution"`
+	DurationMS   int64               `json:"duration_ms"`
 	PolicyDigest string              `json:"policy_digest"`
 	Mode         string              `json:"mode"`
 	RequestID    string              `json:"request_id"`
@@ -98,6 +101,7 @@ const testAPIID = "00000000-0000-4000-8000-000000000003"
 const testClientIP = "192.0.2.1"
 
 func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	var request apiTest
 	if err := platform.ReadJSON(w, r, &request, maxAPITestControlBytes); err != nil {
 		platform.Problem(w, http.StatusBadRequest, "Invalid API test request")
@@ -140,7 +144,7 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	input, inputErr := request.Input.values(request.Route.PublicRequest, request.Route.Task.UsesRawFile())
 	policy := s.testPolicy()
-	result := apiTestResult{Mode: request.Mode, RequestID: platform.RequestID(r), PolicyDigest: testPolicyDigest(policy)}
+	result := apiTestResult{started: started, Mode: request.Mode, RequestID: platform.RequestID(r), PolicyDigest: testPolicyDigest(policy)}
 	w.Header().Set("X-Request-ID", result.RequestID)
 	if inputErr != nil {
 		result.setProblem(inputErr)
@@ -228,6 +232,15 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeTestResult(w http.ResponseWriter, result apiTestResult) {
+	result.DurationMS = time.Since(result.started).Milliseconds()
+	switch {
+	case result.Validation != nil:
+		result.Execution = "rejected"
+	case result.Response != nil:
+		result.Execution = "responded"
+	default:
+		result.Execution = "prepared"
+	}
 	payload, err := json.Marshal(result)
 	if err != nil {
 		platform.Problem(w, http.StatusInternalServerError, "Could not encode API test result")
@@ -236,6 +249,8 @@ func writeTestResult(w http.ResponseWriter, result apiTestResult) {
 	if len(payload) > maxPayload-1 {
 		result.Upstream, result.Response = nil, nil
 		result.setProblem(&inputError{413, "TEST_OUTPUT_TOO_LARGE", "API test result exceeds the response limit", ""})
+		result.Diagnostic = nil
+		result.Execution = "rejected"
 		platform.JSON(w, http.StatusOK, result)
 		return
 	}
@@ -427,8 +442,7 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	if err := platform.ReadJSON(w, r, &request, maxAPITestControlBytes); err != nil ||
 		request.Mode != "live" || !request.ConfirmLive || request.Fixture != nil ||
 		!platform.IsUUID(request.ActorID) || request.Upstream.Validate() != nil ||
-		request.Route.UpstreamID != request.Upstream.ID ||
-		request.Route.UpstreamRevision != request.Upstream.Revision {
+		request.Route.UpstreamID != request.Upstream.ID {
 		platform.Problem(w, 400, "Confirmed live stream test configuration required")
 		return
 	}

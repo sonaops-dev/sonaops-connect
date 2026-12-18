@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// ValidateRouteUpstream checks the contract against the exact pinned backend.
+// ValidateRouteUpstream checks the API contract against the selected upstream configuration.
 // Credential material remains outside the authored request and expression data.
 func ValidateRouteUpstream(route Route, upstream Upstream) error {
 	if route.InboundWebhook != nil && upstream.CallerIdentity.Type != "signed_jwt" {

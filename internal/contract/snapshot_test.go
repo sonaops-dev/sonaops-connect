@@ -10,16 +10,16 @@ import (
 
 func snapshotFixture() Snapshot {
 	upstream := Upstream{Authentication: UpstreamAuthentication{Type: "signed_identity"}, CallerIdentity: CallerIdentity{Type: "signed_jwt"}, Revision: "test-revision",
-		ID: "00000000-0000-4000-8000-000000000001", Name: "Fixture", Identifier: "fixture",
+		ID: "00000000-0000-4000-8000-000000000001", Identifier: "fixture",
 		Scheme: "https", Host: "provider.example.invalid", Port: 443, HealthPath: "/health",
-		AllowCIDRs: []string{"192.0.2.10/32"}, TimeoutMS: 500, BreakerFailures: 2, BreakerCooldownMS: 1000,
+		AllowCIDRs: []string{"192.0.2.10/32"}, Governance: &GovernanceLimits{TimeoutMS: 500}, BreakerFailures: 2, BreakerCooldownMS: 1000,
 	}
 	return Snapshot{
 		Policy:    DefaultRuntimePolicy(),
 		Upstreams: []Upstream{upstream},
 		Routes: []Route{{
 			ID: "00000000-0000-4000-8000-000000000002", GroupID: "00000000-0000-4000-8000-000000000003",
-			UpstreamRevision: "test-revision", UpstreamID: upstream.ID, Name: "café & <label>", Method: "GET", Path: "/api/v1/fixture",
+			UpstreamID: upstream.ID, Name: "café & <label>", Method: "GET", Path: "/api/v1/fixture",
 			UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 500, RatePerMinute: 60,
 			PublicRequest: RequestSpec{Format: "none"}, UpstreamRequest: RequestSpec{Format: "none"}, PublicResponse: ResponseSpec{Mode: "single", Format: "json", Status: 200}, Outcome: Outcome{SuccessStatuses: []int{200}},
 		}},
@@ -76,7 +76,7 @@ func TestSnapshotRejectsCorruptionAndAmbiguity(t *testing.T) {
 		"unknown version":         strings.Replace(raw, version, `"schema_version":999`, 1),
 		"case alias":              strings.Replace(raw, "schema_version", "SCHEMA_VERSION", 1),
 		"duplicate version":       strings.Replace(raw, version, version+","+version, 1),
-		"duplicate nested field":  strings.Replace(raw, `"name":"Fixture"`, `"name":"Fixture","name":"Fixture"`, 1),
+		"duplicate nested field":  strings.Replace(raw, `"host":"provider.example.invalid"`, `"host":"provider.example.invalid","host":"provider.example.invalid"`, 1),
 		"trailing object":         raw + "{}",
 		"unknown root field":      strings.Replace(raw, "{", `{"extra":null,`, 1),
 		"unknown upstream field":  fmt.Sprintf(`{"schema_version":%d,"compiler_digest":%q,"policy_hash":%q,"payload_hash":%q,"payload":%s}`, SnapshotSchemaVersion, CompilerDigest(), document.PolicyHash, hashSnapshotPayload([]byte(unknown)), unknown),
@@ -113,15 +113,13 @@ func TestSnapshotCollectionPermutationHasOneEncodingWithoutMutation(t *testing.T
 	secondRoute.ID = "00000000-0000-4000-8000-000000000004"
 	secondRoute.Path = "/api/another"
 	first.Routes = append(first.Routes, secondRoute)
-	nextRevision := first.Upstreams[0]
-	nextRevision.Revision = "another-revision"
 	otherUpstream := first.Upstreams[0]
 	otherUpstream.ID = "00000000-0000-4000-8000-000000000005"
 	otherUpstream.Identifier = "another-provider"
-	first.Upstreams = append(first.Upstreams, nextRevision, otherUpstream)
+	first.Upstreams = append(first.Upstreams, otherUpstream)
 	permuted := first
 	permuted.Routes = []Route{first.Routes[1], first.Routes[0]}
-	permuted.Upstreams = []Upstream{otherUpstream, first.Upstreams[0], nextRevision}
+	permuted.Upstreams = []Upstream{otherUpstream, first.Upstreams[0]}
 	before, _ := json.Marshal(permuted)
 	encoded, err := EncodeSnapshot(first)
 	if err != nil {
@@ -140,7 +138,7 @@ func TestSnapshotCollectionPermutationHasOneEncodingWithoutMutation(t *testing.T
 	}
 	normalized := NormalizeSnapshot(permuted)
 	normalized.Routes[0].Name = "changed copy"
-	normalized.Upstreams[0].Name = "changed copy"
+	normalized.Upstreams[0].Host = "changed-copy.example.invalid"
 	untouched, _ := json.Marshal(permuted)
 	if string(before) != string(untouched) {
 		t.Fatal("normalized collections alias caller slices")
@@ -173,7 +171,7 @@ func TestSnapshotCollectionPermutationHasOneEncodingWithoutMutation(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if decoded.Routes[0].ID != first.Routes[0].ID || decoded.Upstreams[0].Revision != nextRevision.Revision {
+	if decoded.Routes[0].ID != first.Routes[0].ID || decoded.Upstreams[0].ID != first.Upstreams[0].ID {
 		t.Fatal("decoded snapshot collections are not ordered by identity")
 	}
 	empty, err := EncodeSnapshot(Snapshot{Policy: DefaultRuntimePolicy()})
@@ -184,4 +182,47 @@ func TestSnapshotCollectionPermutationHasOneEncodingWithoutMutation(t *testing.T
 	if err != nil || string(empty) != string(arrays) {
 		t.Fatal("nil and empty snapshot collections differ")
 	}
+}
+
+func BenchmarkDecodeSnapshot100Routes(b *testing.B) {
+	fixture := snapshotFixture()
+	base := fixture.Routes[0]
+	fixture.Routes = nil
+	for i := range 100 {
+		route := base
+		route.ID = fmt.Sprintf("00000000-0000-4000-8000-%012x", i+100)
+		route.Path = fmt.Sprintf("/api/v1/fixture-%d", i)
+		fixture.Routes = append(fixture.Routes, route)
+	}
+	raw, err := EncodeSnapshot(fixture)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("SeparateValidationAndCompile", func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			snapshot, err := DecodeSnapshot(raw)
+			if err != nil {
+				b.Fatal(err)
+			}
+			for _, route := range snapshot.Routes {
+				expanded, err := ResolveRouteSchemas(route, snapshot.Schemas)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if _, err := Compile(expanded); err != nil {
+					b.Fatal(err)
+				}
+			}
+		}
+	})
+	b.Run("ReuseValidatedPlans", func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			_, routes, err := DecodeCompiledSnapshot(raw)
+			if err != nil || len(routes) != len(fixture.Routes) {
+				b.Fatalf("unexpected compiled snapshot: %d routes: %v", len(routes), err)
+			}
+		}
+	})
 }

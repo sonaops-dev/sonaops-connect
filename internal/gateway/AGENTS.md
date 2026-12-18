@@ -6,6 +6,6 @@
 - Keep finite SSE streams and long-lived subscriptions distinct. Validate and project each event. Use the declared error event or terminate after output begins. End a failed Raw transfer without appending an error envelope.
 - Treat HTTP status, public diagnostic code, typed termination reason, and upstream health as distinct. Finalize audit, metrics, and the three-state circuit observation after delivery. Count actual bytes at the response writer. Public business codes must never drive internal classification.
 - Preserve `OUTCOME_UNKNOWN` when an unsafe request may have been sent and its effect is unconfirmed. Use declared recovery identifiers. Never automatically replay a possibly sent write, an opaque upload, or an output stream that has started.
-- Keep task templates optional. Validate each task family's pinned upstream revision and check visible task identity against the public path. Upstreams own task persistence, deduplication, file storage, and result ownership.
+- Keep task templates optional. Validate that each task family shares one stable upstream ID and check visible task identity against the public path. Upstreams own task persistence, deduplication, file storage, and result ownership.
 
 Verify transport changes with focused Go regressions and the applicable HTTP and TLS acceptance scenarios. [Runtime consistency](../../docs/RUNTIME_CONSISTENCY.md) / [Raw bodies](../../docs/RAW_BODIES.md) / [Async tasks](../../docs/ASYNC_TASKS.md)

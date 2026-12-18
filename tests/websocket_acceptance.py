@@ -14,7 +14,6 @@ from websocket_fixture import accept_key, read_frame, write_frame
 def check_websocket(a):
     admin, developer, client = a.setup()
     base, upstream, _, _ = a.add_api(admin)
-    revision = a.published_upstream(admin, upstream)["revision"]
     prefix = "/manage/admin"
     path = "/api/socket"
     origin = "https://ws-client.fixture.invalid"
@@ -29,7 +28,6 @@ def check_websocket(a):
             "name": "Protected WebSocket session",
             "group_id": base["group_id"],
             "upstream_id": upstream["id"],
-            "upstream_revision": revision,
             "method": "GET",
             "path": path,
             "upstream_method": "GET",

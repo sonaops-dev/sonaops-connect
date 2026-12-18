@@ -23,7 +23,11 @@ const actionLabels: Record<string, MessageKey> = {
   'developer.created': 'audit.createdDeveloper',
   'developer.updated': 'audit.updatedDeveloper',
   'schema.published': 'audit.publishedSchema',
-  'upstream.updated': 'audit.updatedUpstream',
+  'upstream.metadata_updated': 'audit.updatedUpstreamMetadata',
+  'upstream.configuration_updated': 'audit.savedUpstreamConfiguration',
+  'upstream.tested': 'audit.testedUpstreamConnection',
+  'upstream.applied': 'audit.appliedUpstreamConfiguration',
+  'upstream.restored-draft': 'audit.restoredPendingUpstreamConfiguration',
   'management.resource_permissions.updated': 'audit.updatedPermissions',
 }
 function displayAction(action: string) {

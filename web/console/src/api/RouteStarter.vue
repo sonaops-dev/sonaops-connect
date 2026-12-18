@@ -51,7 +51,6 @@ function create() {
   route.name =
     resource.value + ' · ' + scenarios.find((x) => x[0] === scenario.value)![zh.value ? 2 : 3]
   route.upstream_id = service.id
-  route.upstream_revision = service.published_config?.revision
   route.group_id = group.value
   emit('create', route)
   visible.value = false

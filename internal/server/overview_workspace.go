@@ -74,7 +74,7 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if out.ActiveVersion != nil {
-		deployment, err := s.releaseDeployment(ctx, *out.ActiveVersion)
+		deployment, err := s.currentReleaseDeployment(ctx, *out.ActiveVersion)
 		if err != nil {
 			s.fail(w, r, err)
 			return

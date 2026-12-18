@@ -51,11 +51,40 @@ WHERE id = sqlc.arg(id)::uuid AND status = 'planned' AND digest = sqlc.arg(diges
 RETURNING *;
 
 -- name: ReportGatewayInstance :exec
-INSERT INTO gateway.instances(instance_id, desired_generation, loaded_generation, snapshot_digest, ready, load_error)
-VALUES (sqlc.arg(instance_id)::uuid, sqlc.arg(desired_generation), sqlc.arg(loaded_generation), sqlc.arg(snapshot_digest), sqlc.arg(ready), sqlc.arg(load_error))
-ON CONFLICT (instance_id) DO UPDATE SET desired_generation = EXCLUDED.desired_generation,
-  loaded_generation = EXCLUDED.loaded_generation, snapshot_digest = EXCLUDED.snapshot_digest,
-  ready = EXCLUDED.ready, load_error = EXCLUDED.load_error, last_seen_at = now();
+WITH heartbeat AS (
+  INSERT INTO gateway.instances(
+    instance_id, desired_generation, loaded_generation, loaded_version_id, attempted_version_id,
+    snapshot_digest, ready, serving, load_error
+  )
+  VALUES (
+    sqlc.arg(instance_id)::uuid, sqlc.arg(desired_generation), sqlc.arg(loaded_generation),
+    sqlc.narg(loaded_version_id)::bigint, sqlc.narg(attempted_version_id)::bigint,
+    sqlc.arg(snapshot_digest), sqlc.arg(ready), sqlc.arg(serving), sqlc.arg(load_error)
+  )
+  ON CONFLICT (instance_id) DO UPDATE SET
+    desired_generation = EXCLUDED.desired_generation, loaded_generation = EXCLUDED.loaded_generation,
+    loaded_version_id = EXCLUDED.loaded_version_id, attempted_version_id = EXCLUDED.attempted_version_id,
+    snapshot_digest = EXCLUDED.snapshot_digest, ready = EXCLUDED.ready, serving = EXCLUDED.serving,
+    load_error = EXCLUDED.load_error, last_seen_at = now()
+  WHERE gateway.instances.stopped_at IS NULL
+  RETURNING *
+)
+UPDATE gateway.release_targets target SET
+  confirmed_at = CASE WHEN i.ready AND i.loaded_version_id = target.version_id
+    AND i.snapshot_digest = 'sha256:' || (v.snapshot->>'payload_hash') THEN i.last_seen_at END,
+  observed_generation = i.loaded_generation,
+  observed_digest = i.snapshot_digest,
+  observed_at = i.last_seen_at,
+  load_error = i.load_error
+FROM heartbeat i, gateway.versions v
+WHERE target.instance_id = i.instance_id
+  AND target.version_id = v.id AND target.version_id = i.attempted_version_id
+  AND target.required_generation = i.desired_generation
+  AND target.confirmed_at IS NULL AND target.deadline >= i.last_seen_at;
+
+-- name: StopGatewayInstance :exec
+UPDATE gateway.instances SET stopped_at = now(), ready = false, serving = false
+WHERE instance_id = sqlc.arg(instance_id)::uuid;
 
 -- name: ListGatewayInstances :many
 SELECT * FROM gateway.instances ORDER BY instance_id;
@@ -65,10 +94,10 @@ INSERT INTO gateway.release_targets(version_id, instance_id, required_generation
 VALUES (sqlc.arg(version_id), sqlc.arg(instance_id)::uuid, sqlc.arg(required_generation), sqlc.arg(deadline)::timestamptz);
 
 -- name: ListReleaseTargets :many
-SELECT t.version_id, t.instance_id, t.required_generation, t.deadline,
-  i.loaded_generation, i.snapshot_digest, i.ready, i.last_seen_at, i.load_error
-FROM gateway.release_targets t LEFT JOIN gateway.instances i ON i.instance_id = t.instance_id
-WHERE t.version_id = sqlc.arg(version_id) ORDER BY t.instance_id;
+SELECT version_id, instance_id, required_generation, deadline, confirmed_at,
+  observed_generation, observed_digest, observed_at, load_error
+FROM gateway.release_targets
+WHERE version_id = sqlc.arg(version_id) ORDER BY instance_id;
 
 -- name: HasResourcePermission :one
 SELECT EXISTS (SELECT 1 FROM management.resource_permissions

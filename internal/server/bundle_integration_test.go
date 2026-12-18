@@ -40,7 +40,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	sourceUpstream, sourceGroup := seedBundleDeployment(t, ctx, source, "order-test.internal", fixture.UpstreamKey, fixture.GroupKey)
 	targetUpstream, targetGroup := seedBundleDeployment(t, ctx, target, "order-prod.internal", "target-order-service", fixture.GroupKey)
 	route := fixture.Definition.Route(sourceGroup, sourceUpstream.ID)
-	route.UpstreamRevision = sourceUpstream.Revision
+
 	sourceAPI, err := source.persistAPIDraft(ctx, route, "", fixture.Key, "", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	}
 
 	pendingRoute := fixture.Definition.Route(targetGroup, targetUpstream.ID)
-	pendingRoute.UpstreamRevision = targetUpstream.Revision
+
 	pendingRoute.Path = "/api/unrelated"
 	pending, err := target.persistAPIDraft(ctx, pendingRoute, "", "unrelated.draft", "", 0)
 	if err != nil {
@@ -173,14 +173,17 @@ func seedBundleDeployment(t *testing.T, ctx context.Context, s *service, host, u
 	upstream := contract.Upstream{
 		Authentication: contract.UpstreamAuthentication{Type: "signed_identity"},
 		CallerIdentity: contract.CallerIdentity{Type: "signed_jwt"},
-		ID:             platform.UUID(), Revision: platform.UUID(), Name: "Order Service",
+		ID:             platform.UUID(), Revision: platform.UUID(),
 		Identifier: upstreamKey, Scheme: "https", Host: host, Port: 443,
+		AllowCIDRs: []string{},
 	}
 	var groupID string
 	if err := s.DB.QueryRow(ctx, "INSERT INTO management.api_groups(key,name) VALUES ($1,'Orders') RETURNING id::text", groupKey).Scan(&groupID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(ctx, `INSERT INTO management.upstreams(id,name,identifier,draft) VALUES ($1,$2,$3,$4)`, upstream.ID, upstream.Name, upstream.Identifier, upstream); err != nil {
+	stored := upstream
+	stored.Revision = ""
+	if _, err := s.DB.Exec(ctx, `INSERT INTO management.upstreams(id,name,identifier,draft) VALUES ($1,$2,$3,$4)`, upstream.ID, "Order Service", upstream.Identifier, stored); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := s.DB.Begin(ctx)
@@ -199,8 +202,6 @@ func seedBundleDeployment(t *testing.T, ctx context.Context, s *service, host, u
 	if _, err = tx.Exec(ctx, "INSERT INTO management.upstream_credentials(id,upstream_id,ciphertext,state) VALUES($1,$2,$3,'active')", keyID, upstream.ID, ciphertext); err != nil {
 		t.Fatal(err)
 	}
-	stored := upstream
-	stored.Revision = ""
 	digest, _ := configDigest(stored)
 	if _, err := tx.Exec(ctx, `INSERT INTO management.upstream_revisions(id,upstream_id,draft_generation,digest,definition,actor_id) VALUES($1,$2,1,$3,$4,$5)`, upstream.Revision, upstream.ID, digest, stored, actor(ctx).ID); err != nil {
 		t.Fatal(err)
@@ -209,7 +210,7 @@ func seedBundleDeployment(t *testing.T, ctx context.Context, s *service, host, u
 		t.Fatal(err)
 	}
 	snapshot := contract.Snapshot{Upstreams: []contract.Upstream{upstream}, Policy: contract.DefaultRuntimePolicy()}
-	if err := persistRelease(ctx, tx, snapshot, "publish fixture upstream", "fixture.seed", "", &releaseResult{}); err != nil {
+	if err := persistReleaseKind(ctx, tx, snapshot, "publish fixture upstream", "system", "fixture.seed", "", &releaseResult{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {

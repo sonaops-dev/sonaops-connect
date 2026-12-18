@@ -6,11 +6,11 @@ M8–M10 的最终设计统一任务关系、公开对象身份、传输预算�
 
 ## 最终执行规则
 
-### 任务组与固定修订
+### 任务组与共享上游
 
-同一任务组的 UpstreamID、UpstreamRevision、公开基础路径及轮询间隔必须一致；角色不重复，完整目标快照必须包含 submit、status、lookup、cancel、result，可选 events。提交必须使用必填持久幂等键、202 及同组查询恢复路径。普通 API 仍可各自固定同一技术上游的不同修订。
+同一任务组的 上游 ID、公开基础路径及轮询间隔必须一致；角色不重复，完整目标快照必须包含 submit、status、lookup、cancel、result，可选 events。提交必须使用必填持久幂等键、202 及同组查询恢复路径。连接配置应用统一更新同一上游的已发布引用。
 
-只修改单个成员的实现而不改变共同约定，允许单独发布。切换上游修订、基础路径或共同轮询约定时，必须将受影响成员放入同一变更集。冲突信息列明任务组、角色和双方上游修订。普通发布、Bundle 合并后的完整候选、回滚及快照加载共用完整任务组校验；便携 Bundle 可以只导出获准成员，包内已有成员仍须一致，缺失成员由目标活动配置补齐后再次校验，不能发布半组。
+只修改单个成员的实现而不改变共同约定，允许单独发布。切换上游 ID、基础路径或共同轮询约定时，必须将受影响成员放入同一变更集。冲突信息列明任务组、角色和双方上游服务。普通发布、Bundle 合并后的完整候选、回滚及快照加载共用完整任务组校验；便携 Bundle 可以只导出获准成员，包内已有成员仍须一致，缺失成员由目标活动配置补齐后再次校验，不能发布半组。
 
 ### 公开任务身份
 
@@ -56,7 +56,7 @@ response_length <= min(response_declared_max_bytes,
 | dependency_failure | 授权依赖、并发租约、凭证或治理依赖不可用 |
 | internal_failure | 平台内部执行失败 |
 
-熔断采用 success、failure、ignored 三态。客户端取消、断开、撤权、令牌过期、平台资源限制和依赖故障均 ignored，不增加也不清空已有上游失败数；半开探测忽略时释放探测资格，保留原有打开状态。有效成功才恢复健康。连接、超时、损坏响应及当前策略纳入的全部上游 5xx 记 failure。
+熔断采用 success、failure、ignored 三态。客户端取消、断开、撤权、令牌过期、平台资源限制和依赖故障均 ignored，不增加也不清空已有上游失败数；半开探测忽略时释放探测资格，保留原有打开状态。有效成功才恢复健康。连接、超时、损坏响应及当前策略纳入的全部上游 5xx 记 failure。 同一上游配置及其有效熔断参数在快照切换时保留熔断状态，在途请求继续记录同一熔断器。认证客户端和连接池按快照回收，已取得旧快照的请求结束后才释放。
 
 授权检查保留具体取消原因：对象/API/应用调用权撤销、来源限制或凭证版本失效属于撤权；数据库查询/Redis 租约/策略解析失败属于依赖故障。有限流与长期订阅原有首业务事件、保活及完成规则保持独立。
 
@@ -78,7 +78,7 @@ Raw 上传完成后开始计算上游响应头时限。有限 SSE 在握手成�
 
 | 编号 | 验收约束 | 主要入口 |
 | --- | --- | --- |
-| R01–R02 | 混用上游修订和仅切 submit 拒绝；单成员实现变更允许、全组修订切换允许 | TestTaskFamilyPinsUpstreamRevisionAndAllowsImplementationChanges；完整候选/快照校验 |
+| R01–R02 | 混用上游和仅切 submit 拒绝；单成员实现变更允许、全组上游切换允许 | TestTaskFamilySharesUpstreamAndAllowsImplementationChanges；完整候选/快照校验 |
 | R03 | status/cancel JSON ID 错配拒绝；lookup 不混淆请求键和任务 ID；样例不能成为成功证据 | contract 任务测试；TestR03CandidateEvidenceRejectsTaskIdentityMismatch |
 | R04 | SSE 中途换 ID 不泄露错配事件，受控错误终止 | TestR04TaskStreamRejectsIdentityChangeWithoutExposingPayload |
 | R05–R06 | 已知下载超有效额度、上传消耗额度后下载、恰好等值、提前响应计量一致 | Raw Go 回归；真实应用额度 HTTP/TLS 验收 |

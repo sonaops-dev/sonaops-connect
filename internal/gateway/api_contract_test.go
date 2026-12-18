@@ -15,7 +15,7 @@ import (
 
 func wireRoute(t *testing.T) contract.Route {
 	t.Helper()
-	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(), UpstreamRevision: "r1"}
+	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID()}
 	err := json.Unmarshal([]byte(`{
 		"name":"Protocol mapping",
 		"method":"POST","path":"/api/fixture/{id}",

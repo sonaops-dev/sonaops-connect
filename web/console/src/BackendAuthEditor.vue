@@ -1,23 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Select, Input, Textarea, Alert, Checkbox, FormItem } from '@arco-design/web-vue'
-import { locale, t } from '../../shared/src/locale'
+import { t } from '../../shared/src/locale'
 import type { UpstreamInput, AuthProfile, BackendAuthType } from './consoleAPI'
+import { callerIdentityOptions, upstreamAuthOptions } from './upstreamPresentation'
 const props = defineProps<{ draft: UpstreamInput; profiles: AuthProfile[] }>()
-const types = computed(() => [
-  {
-    value: 'signed_identity',
-    label: locale.value === 'zh-CN' ? '签名身份 JWT' : 'Signed identity (JWT)',
-  },
-  { value: 'none', label: locale.value === 'zh-CN' ? '无 HTTP 认证' : 'No HTTP authentication' },
-  { value: 'basic', label: 'HTTP Basic' },
-  { value: 'bearer', label: 'Bearer Token' },
-  { value: 'api_key', label: 'API Key' },
-  {
-    value: 'oauth2_client_credentials',
-    label: locale.value === 'zh-CN' ? 'OAuth 2.0 客户端凭证' : 'OAuth 2.0 client credentials',
-  },
-])
+const types = computed(upstreamAuthOptions)
+const identities = computed(callerIdentityOptions)
 function setType(value: unknown) {
   const type = String(value) as BackendAuthType
   props.draft.authentication = { type }
@@ -64,13 +53,7 @@ const mtls = computed({
         <Select
           v-model="draft.caller_identity.type"
           :disabled="draft.authentication.type === 'signed_identity'"
-          :options="[
-            {
-              value: 'signed_jwt',
-              label: locale === 'zh-CN' ? '传递签名身份 JWT' : 'Send signed JWT',
-            },
-            { value: 'none', label: locale === 'zh-CN' ? '不传递身份' : 'No caller identity' },
-          ]"
+          :options="identities"
           :aria-label="t('backendAuth.identity')"
         />
       </FormItem>

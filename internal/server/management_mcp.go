@@ -30,10 +30,9 @@ type mcpDraftInput struct {
 }
 
 type mcpSimulationInput struct {
-	UpstreamTarget string           `json:"upstream_target,omitempty"`
-	Key            string           `json:"key"`
-	Input          draftTestInput   `json:"input"`
-	Fixture        draftTestFixture `json:"fixture"`
+	Key     string           `json:"key"`
+	Input   draftTestInput   `json:"input"`
+	Fixture draftTestFixture `json:"fixture"`
 }
 
 type mcpLiveTestInput struct {
@@ -43,6 +42,8 @@ type mcpLiveTestInput struct {
 }
 
 type mcpDraftTestResult struct {
+	Execution  string            `json:"execution"`
+	DurationMS int64             `json:"duration_ms"`
 	Target     *testTargetInfo   `json:"target"`
 	Evidence   *testEvidenceView `json:"evidence,omitempty"`
 	Mode       string            `json:"mode"`
@@ -99,6 +100,14 @@ func (s *service) managementMCP(resource string) http.Handler {
 	simulate.InputSchema = mcpTestSchema[mcpSimulationInput]()
 	live := managementmcp.BuildTool("test_api_live", "Send a live GET request through the gateway. The persisted draft must use GET for both public and upstream methods.", []string{"apis:read", "apis:test"}, false, s.testMCPDraftLive)
 	live.InputSchema = mcpTestSchema[mcpLiveTestInput]()
+	upstreamConfiguration := managementmcp.BuildTool("get_upstream_configuration", "Read applied and pending upstream settings, edit generation and authorized API associations.", []string{"upstreams:read"}, true,
+		func(ctx context.Context, in struct {
+			ID string `json:"id"`
+		}) (upstreamView, error) {
+			out, err := s.readUpstream(ctx, in.ID)
+			return out, mcpServiceError(err)
+		})
+	upstreamConfiguration.OutputSchema = managementSchema[upstreamView]()
 	tools := []managementmcp.Tool{
 		managementmcp.BuildTool("get_schema_impact", "Preview authorized API and schema dependents without changing their pins.", []string{"schemas:read"}, true, func(ctx context.Context, in struct {
 			ID string `json:"id"`
@@ -145,6 +154,61 @@ func (s *service) managementMCP(resource string) http.Handler {
 		managementmcp.BuildTool("list_upstreams", "Find registered upstreams by identifier. Returns identifiers and labels.", []string{"upstreams:read"}, true,
 			func(ctx context.Context, _ struct{}) (mcpItems[mcpResource], error) {
 				return s.mcpResources(ctx, "SELECT id::text, identifier, name FROM management.upstreams WHERE enabled ORDER BY identifier LIMIT 200")
+			}),
+		upstreamConfiguration,
+		managementmcp.BuildTool("save_upstream_configuration", "Save connection settings as pending changes using the current edit generation.", []string{"upstreams:write"}, false,
+			func(ctx context.Context, in struct {
+				ID            string        `json:"id"`
+				Configuration upstreamInput `json:"configuration"`
+			}) (contract.Upstream, error) {
+				out, err := s.saveUpstreamConfiguration(ctx, in.ID, in.Configuration)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("list_upstream_history", "Read application records for a single upstream.", []string{"upstreams:read"}, true,
+			func(ctx context.Context, in struct {
+				ID string `json:"id"`
+			}) (mcpItems[upstreamHistoryRecord], error) {
+				items, err := s.readUpstreamHistory(ctx, in.ID)
+				return mcpItems[upstreamHistoryRecord]{Items: items}, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("get_upstream_deployment", "Check the deployment status of an applied upstream configuration.", []string{"upstreams:read"}, true,
+			func(ctx context.Context, in struct {
+				ID string `json:"id"`
+			}) (upstreamDeploymentView, error) {
+				out, err := s.readUpstreamDeployment(ctx, in.ID)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("test_upstream_connection", "Test the saved upstream connection and record its result.", []string{"upstreams:test"}, false,
+			func(ctx context.Context, in struct {
+				ID string `json:"id"`
+			}) (upstreamProbe, error) {
+				out, err := s.testUpstreamConnection(ctx, in.ID)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("plan_upstream_apply", "Automatically check the pending configuration and preview all published API references.", []string{"upstreams:apply"}, false,
+			func(ctx context.Context, in struct {
+				ID         string `json:"id"`
+				Generation int64  `json:"generation"`
+			}) (apiChangePreview, error) {
+				out, err := s.planUpstreamApply(ctx, in.ID, in.Generation)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("apply_upstream_configuration", "Confirm the exact upstream preview and deploy all affected published APIs.", []string{"upstreams:apply"}, false,
+			func(ctx context.Context, in struct {
+				ID        string `json:"id"`
+				PreviewID string `json:"preview_id"`
+				Note      string `json:"note,omitempty"`
+			}) (releaseResult, error) {
+				out, err := s.commitUpstreamApply(ctx, in.ID, upstreamApplyInput{PreviewID: in.PreviewID, Note: in.Note})
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("restore_upstream_configuration", "Copy an exact application record to the pending upstream configuration for testing and review.", []string{"upstreams:restore", "upstreams:write"}, false,
+			func(ctx context.Context, in struct {
+				ID         string `json:"id"`
+				Generation int64  `json:"generation"`
+				RecordID   int64  `json:"record_id"`
+			}) (struct{}, error) {
+				return struct{}{}, mcpServiceError(s.restoreUpstreamDraft(ctx, in.ID, upstreamRestoreInput{Generation: in.Generation, RecordID: in.RecordID}))
 			}),
 		managementmcp.BuildTool("list_webhook_targets", "List authorized outbound webhook destinations.", []string{"webhooks:read"}, true,
 			func(ctx context.Context, _ struct{}) (mcpItems[webhook.Target], error) {
@@ -391,8 +455,8 @@ func mcpTestSchema[T any]() *jsonschema.Schema {
 
 func (s *service) simulateMCPDraft(ctx context.Context, in mcpSimulationInput) (mcpDraftTestResult, error) {
 	return s.runMCPDraftTest(ctx, draftTestTarget{key: in.Key}, draftTestForm{
-		UpstreamTarget: in.UpstreamTarget, Mode: "simulate", Path: in.Input.Path, Query: in.Input.Query, Headers: in.Input.Headers,
-		Body: in.Input.Body, UpstreamStatus: in.Fixture.Status, UpstreamBody: in.Fixture.Body, UpstreamEvents: in.Fixture.Events,
+		Mode: "simulate", Path: in.Input.Path, Query: in.Input.Query, Headers: in.Input.Headers,
+		Body: in.Input.Body, Raw: in.Input.Raw, UpstreamRaw: in.Fixture.Raw, UpstreamStatus: in.Fixture.Status, UpstreamBody: in.Fixture.Body, UpstreamEvents: in.Fixture.Events,
 		UpstreamRecords: in.Fixture.Records,
 	})
 }
@@ -400,7 +464,7 @@ func (s *service) simulateMCPDraft(ctx context.Context, in mcpSimulationInput) (
 func (s *service) testMCPDraftLive(ctx context.Context, in mcpLiveTestInput) (mcpDraftTestResult, error) {
 	return s.runMCPDraftTest(ctx, draftTestTarget{key: in.Key, liveGETOnly: true}, draftTestForm{
 		UpstreamTarget: in.UpstreamTarget, Mode: "live", ConfirmLive: true, Path: in.Input.Path, Query: in.Input.Query,
-		Headers: in.Input.Headers, Body: in.Input.Body,
+		Headers: in.Input.Headers, Body: in.Input.Body, Raw: in.Input.Raw,
 	})
 }
 
@@ -409,7 +473,7 @@ func (s *service) runMCPDraftTest(ctx context.Context, target draftTestTarget, f
 		return mcpDraftTestResult{}, managementmcp.ToolError{Code: "INVALID_KEY", Message: "Supply a valid API resource key.", Field: "key"}
 	}
 	result, err := s.runDraftTest(ctx, target, "", form)
-	return mcpDraftTestResult{Target: result.Target, Evidence: result.Evidence, Mode: result.Mode, RequestID: result.RequestID, Response: result.Response, Validation: result.Validation}, mcpServiceError(err)
+	return mcpDraftTestResult{Execution: result.Execution, DurationMS: result.DurationMS, Target: result.Target, Evidence: result.Evidence, Mode: result.Mode, RequestID: result.RequestID, Response: result.Response, Validation: result.Validation}, mcpServiceError(err)
 }
 
 func mcpServiceError(err error) error {

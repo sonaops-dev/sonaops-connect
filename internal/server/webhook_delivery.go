@@ -252,7 +252,7 @@ func (s *service) validateInboundProfiles(ctx context.Context, tx pgx.Tx, curren
 		}
 		previous := before[route.ID]
 		if previous.InboundWebhook != nil && *previous.InboundWebhook == *route.InboundWebhook &&
-			previous.UpstreamID == route.UpstreamID && previous.UpstreamRevision == route.UpstreamRevision &&
+			previous.UpstreamID == route.UpstreamID &&
 			previous.Path == route.Path {
 			continue
 		}

@@ -7,7 +7,7 @@ VERSION = "sonaops_gateway_release_version"
 GENERATION = "sonaops_gateway_release_generation"
 SCHEMA = "sonaops_gateway_release_schema_version"
 FAILURES = "sonaops_gateway_release_load_failures_total"
-CURRENT_SCHEMA = 10
+CURRENT_SCHEMA = 11
 
 
 def _release_metrics(compose):
@@ -52,8 +52,8 @@ def _wait_for_release(compose, version, generation, schema):
 def _inject_release(sql, original, snapshot_expression):
     chosen = sql(f"""
         WITH replacement AS (
-            INSERT INTO gateway.versions(snapshot, actor, note)
-            SELECT {snapshot_expression}, actor, 'Isolated snapshot acceptance'
+            INSERT INTO gateway.versions(snapshot, kind, actor, note)
+            SELECT {snapshot_expression}, 'system', actor, 'Isolated snapshot acceptance'
             FROM gateway.versions
             WHERE id = {original} AND snapshot->>'schema_version' = '{CURRENT_SCHEMA}'
             RETURNING id

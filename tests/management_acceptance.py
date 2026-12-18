@@ -209,17 +209,33 @@ def check_management(admin, anonymous, console, management, public, portal, api,
     admin.json(console, f"/manage/admin/apis/{saved['id']}", method="PATCH", payload={"enabled": False}, status=204)
 
     live_route = {
-        "name": "MCP Live Read Draft", "group_id": spec["group_id"], "upstream_id": spec["upstream_id"],
-        "upstream_revision": spec["upstream_revision"],
-        "method": "GET", "path": "/api/v1/mcp-read", "upstream_method": "GET", "upstream_path": "/mcp-read",
-        "timeout_ms": 3000, "rate_per_minute": 100,
+        "name": "MCP Live Read Draft",
+        "group_id": spec["group_id"],
+        "upstream_id": spec["upstream_id"],
+        "method": "GET",
+        "path": "/api/v1/mcp-read",
+        "upstream_method": "GET",
+        "upstream_path": "/mcp-read",
+        "timeout_ms": 3000,
+        "rate_per_minute": 100,
         "public_request": {"query": {"label": {"schema": {"type": "string"}, "required": True}}},
-        "upstream_request": {"query": {"requested": {"schema": {"type": "string"}, "required": True}}},
-        "bindings": [{"target": "query.requested", "source": {"kind": "public", "ref": "query.label"}}],
-        "public_response": {"mode": "single", "format": "json","status": 200,
-                            "schema": {"type": "object", "properties": {"label": {"type": "string"}},
-                                       "required": ["label"]},
-                            "mapping": {"properties": {"label": {"from": "label"}}}},
+        "upstream_request": {
+            "query": {"requested": {"schema": {"type": "string"}, "required": True}}
+        },
+        "bindings": [
+            {"target": "query.requested", "source": {"kind": "public", "ref": "query.label"}}
+        ],
+        "public_response": {
+            "mode": "single",
+            "format": "json",
+            "status": 200,
+            "schema": {
+                "type": "object",
+                "properties": {"label": {"type": "string"}},
+                "required": ["label"],
+            },
+            "mapping": {"properties": {"label": {"from": "label"}}},
+        },
         "outcome": {"success_statuses": [200]},
     }
     live_key = "mcp-live-read"

@@ -62,7 +62,7 @@ func streamFixture(t *testing.T, kind string, handler http.HandlerFunc) *route {
 	t.Helper()
 	object := contract.Schema{Type: "object", Properties: map[string]contract.Schema{"text": {Type: "string"}}, Required: []string{"text"}}
 	spec := contract.Route{
-		ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(), UpstreamRevision: "r1",
+		ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(),
 		Name: "Events", Method: "GET", Path: "/api/events", UpstreamMethod: "GET", UpstreamPath: "/events",
 		TimeoutMS:     1000,
 		PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"},
@@ -99,10 +99,11 @@ func streamFixture(t *testing.T, kind string, handler http.HandlerFunc) *route {
 	return &route{
 		spec: spec, plan: plan,
 		upstream: &upstream{
-			origin: *origin, http: server.Client(),
+			breaker: &circuit{},
+			origin:  *origin, http: server.Client(),
 			spec: contract.Upstream{
 				Authentication: contract.UpstreamAuthentication{Type: "signed_identity"},
-				CallerIdentity: contract.CallerIdentity{Type: "signed_jwt"}, TimeoutMS: 1000,
+				CallerIdentity: contract.CallerIdentity{Type: "signed_jwt"},
 			},
 		},
 	}

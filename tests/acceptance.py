@@ -482,14 +482,37 @@ def upstream_action(admin, upstream, action, value, status=200):
     return admin.post(console, f"/manage/admin/upstreams/{upstream['id']}/{action}", value, status)
 
 
-def published_upstream(admin, upstream):
-    current = next(
+def read_upstream(admin, upstream):
+    return next(
         item
         for item in admin.json(console, "/manage/admin/upstreams")
         if item["id"] == upstream["id"]
     )
-    assert current["published_config"]["revision"]
-    return current["published_config"]
+
+
+def published_upstream(admin, upstream):
+    return read_upstream(admin, upstream)["published_config"]
+
+
+def update_upstream(admin, upstream, configuration):
+    generation = read_upstream(admin, upstream)["draft_generation"]
+    return admin.json(
+        console,
+        f"/manage/admin/upstreams/{upstream['id']}",
+        method="PUT",
+        payload={**configuration, "generation": generation},
+    )
+
+
+def preview_upstream(admin, upstream, status=201):
+    generation = read_upstream(admin, upstream)["draft_generation"]
+    return upstream_action(admin, upstream, "preview", {"generation": generation}, status)
+
+
+def apply_upstream(admin, upstream, note):
+    preview = preview_upstream(admin, upstream)
+    assert not preview["candidates"]
+    return upstream_action(admin, upstream, "apply", {"preview_id": preview["id"], "note": note})
 
 
 def publish_apis(admin, apis, note):
@@ -566,12 +589,11 @@ def add_api(
     diagnostic = upstream_action(admin, upstream, "test", {})
     assert diagnostic["code"] == "ok", diagnostic
     install_upstream_key(admin, upstream, upstream["credential"])
-    upstream_action(admin, upstream, "publish", {"note": "Publish first upstream"})
+    apply_upstream(admin, upstream, "Apply first upstream configuration")
     spec = {
         "name": "Protocol Echo",
         "group_id": group["id"],
         "upstream_id": upstream["id"],
-        "upstream_revision": published_upstream(admin, upstream)["revision"],
         "method": "POST",
         "path": public_path,
         "upstream_method": "POST",
@@ -830,11 +852,6 @@ def main():
     second_app_credential = dev.post(portal, f"/auth/apps/{second_app['id']}/credentials", {}, 201)
     token, basic = token_for(anon, credential)
     check_management(admin, anon, console, management, public, portal, api, spec, token)
-    check_authz_targets(
-        a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec
-    )
-    check_m7_auth(sys.modules[__name__], admin, api, upstream, spec)
-    check_m7_schemas(sys.modules[__name__], admin, api, upstream, spec)
     second_token, _ = token_for(anon, second_app_credential)
     eventually(lambda: call(anon, second_token, expected=403))
     call(anon, oidc["access_token"], expected=401)
@@ -932,49 +949,39 @@ def main():
         if item["id"] == app["id"]
     )
     set_grants(admin, owner, api)
-    # Keep a second operation at the original upstream revision throughout
-    # the selected switch, credential rotation and emergency stop checks.
+    # Check the destination switch on two published references to the same upstream.
     set_grants(admin, owner, api, added)
     set_app_scope(dev, app, api, added)
     updated = dict(spec, description="Second durable revision")
     update_api(admin, api, updated)
     ids_before = compose("ps", "-q", "gateway", "server", capture=True).stdout
     denied_destination = upstream_draft("127.0.0.1")
-    upstream_path = f"/manage/admin/upstreams/{upstream['id']}"
-    admin.json(console, upstream_path, method="PUT", payload=denied_destination)
+    update_upstream(admin, upstream, denied_destination)
     assert upstream_action(admin, upstream, "test", {})["code"] == "egress_denied"
-    upstream_action(admin, upstream, "publish", {"note": "Reject loopback"}, 409)
+    assert preview_upstream(admin, upstream, 200)["upstream"]["probe"]["code"] == "egress_denied"
     call(anon, token)
 
-    admin.json(console, upstream_path, method="PUT", payload=upstream_draft("postgres"))
+    update_upstream(admin, upstream, upstream_draft("postgres"))
     assert upstream_action(admin, upstream, "test", {})["code"] == "egress_denied"
-    admin.json(
-        console,
-        upstream_path,
-        method="PUT",
-        payload=upstream_draft("fixture-secondary", settings["FIXTURE_IP"]),
-    )
+    update_upstream(admin, upstream, upstream_draft("fixture-secondary", settings["FIXTURE_IP"]))
     assert upstream_action(admin, upstream, "test", {})["code"] == "egress_denied"
-    admin.json(
-        console,
-        upstream_path,
-        method="PUT",
-        payload=upstream_draft("fixture-secondary", settings["FIXTURE_SECONDARY_IP"]),
+    update_upstream(
+        admin, upstream, upstream_draft("fixture-secondary", settings["FIXTURE_SECONDARY_IP"])
     )
     diagnostic = upstream_action(admin, upstream, "test", {})
     assert diagnostic["code"] == "ok", diagnostic
-    second = upstream_action(admin, upstream, "publish", {"note": "Change upstream address"})
+    second = apply_upstream(admin, upstream, "Change upstream address for all published references")
     assert second["generation"] > release["generation"]
     published = sql(f"""SELECT route->>'description' FROM gateway.versions,
       jsonb_array_elements(snapshot->'payload'->'routes') route
       WHERE id={int(second["version_id"])} AND route->>'id'='{UUID(api["id"])}'""").stdout.strip()
     assert published != updated["description"]
 
-    def wait_for_destination(service, pinned=False):
-        if pinned:
+    def wait_for_destination(service, second_api=False):
+        if second_api:
             response, _ = anon.send(
                 public,
-                added["path"].replace("{type}", "plain") + "?in=pinned",
+                added["path"].replace("{type}", "plain") + "?in=second-api",
                 method="POST",
                 payload={"input": 12},
                 headers={"Authorization": "Bearer " + token},
@@ -984,17 +991,12 @@ def main():
         logs = compose("logs", "--no-color", "--no-log-prefix", service, capture=True).stdout
         assert response["request_id"] in logs
 
-    # Publishing a new upstream revision leaves every pinned API at its target.
-    eventually(lambda: wait_for_destination("fixture"))
-    new_target = published_upstream(admin, upstream)["revision"]
-    assert new_target != spec["upstream_revision"]
-    revised = update_api(admin, api, dict(updated, upstream_revision=new_target))
-    publish_apis(admin, [revised], "Move selected API to the new upstream revision")
+    # Both API routes resolve the same upstream ID after the atomic switch.
     eventually(lambda: wait_for_destination("fixture-secondary"))
-    eventually(lambda: wait_for_destination("fixture", pinned=True))
+    eventually(lambda: wait_for_destination("fixture-secondary", second_api=True))
     active_key = issue_upstream_key(admin, upstream)
     eventually(lambda: wait_for_destination("fixture-secondary"))
-    eventually(lambda: wait_for_destination("fixture", pinned=True))
+    eventually(lambda: wait_for_destination("fixture-secondary", second_api=True))
     for file in active_key.parent.iterdir():
         if (
             file != active_key
@@ -1002,7 +1004,7 @@ def main():
         ):
             file.unlink()
     call(anon, token)
-    wait_for_destination("fixture", pinned=True)
+    wait_for_destination("fixture-secondary", second_api=True)
     patch(admin, f"upstreams/{upstream['id']}", {"enabled": False})
     anon.send(
         public,
@@ -1015,13 +1017,18 @@ def main():
     call(anon, token, expected=403)
     patch(admin, f"upstreams/{upstream['id']}", {"enabled": True})
     eventually(lambda: wait_for_destination("fixture-secondary"))
-    eventually(lambda: wait_for_destination("fixture", pinned=True))
+    eventually(lambda: wait_for_destination("fixture-secondary", second_api=True))
     set_grants(admin, owner, api)
     assert ids_before == compose("ps", "-q", "gateway", "server", capture=True).stdout
     print(
         "PASS egress denial, scoped release, live destination change and signing key rotation",
         flush=True,
     )
+
+    check_authz_targets(
+        a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec
+    )
+    check_m7_auth(sys.modules[__name__], admin, api, upstream, spec)
 
     for segment in (
         f"applications/{app['id']}",
@@ -1074,7 +1081,10 @@ def main():
     dev.json(portal, f"/manage/portal/catalog/{api['id']}/openapi.json", status=404)
     call(dev, token, origin=portal, expected=403)
     call(anon, token, expected=403)
-    admin.post(console, f"/manage/admin/versions/{release['version_id']}/plan", {}, 409)
+    active_id = next(
+        row["id"] for row in admin.json(console, "/manage/admin/versions") if row["active"]
+    )
+    admin.post(console, f"/manage/admin/versions/{active_id}/plan", {}, 409)
     preview = admin.post(
         console, f"/manage/admin/versions/{rollback_target['version_id']}/plan", {}, 201
     )
@@ -1093,7 +1103,7 @@ def main():
     call(anon, token, expected=403)
     set_app_scope(dev, app, api)
     call(anon, token)
-    eventually(lambda: wait_for_destination("fixture"))
+    eventually(lambda: wait_for_destination("fixture-secondary"))
     check_snapshot_integrity(
         sql,
         compose,
@@ -1138,6 +1148,7 @@ def main():
         "PASS Compose restart preserves sessions, release, permissions and credentials", flush=True
     )
     check_restore(rolled_back["version_id"], app["id"], api["id"])
+    check_m7_schemas(sys.modules[__name__], admin, api, upstream, spec)
     check_bundles(admin, console, api, spec, release, sql)
     check_tenant_isolation(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
     check_sse(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
@@ -1393,7 +1404,6 @@ def check_tls_proxy():
     app = dev.post(portal, "/manage/portal/applications", app_spec("Protocol Client", api), 201)
     credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     token, _ = token_for(anon, credential)
-    check_management(admin, anon, console, management, public, portal, api, spec, token)
     check_authz_targets(
         a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec
     )

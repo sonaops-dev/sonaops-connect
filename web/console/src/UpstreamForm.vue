@@ -16,6 +16,12 @@ const networks = defineModel<string>('networks', { required: true })
   <div class="upstream-form">
     <section class="upstream-fields">
       <h3 class="full">{{ t('apiUx.basicInfo') }}</h3>
+      <p
+        v-if="editing"
+        class="full muted metadata-help"
+      >
+        {{ t('upstreams.metadataSaveHelp') }}
+      </p>
       <FormItem
         :label="t('upstreamForm.upstreamName')"
         required
@@ -68,9 +74,10 @@ const networks = defineModel<string>('networks', { required: true })
           placeholder="https://service.example.com"
         />
         <template #extra>
-          <span id="upstream-address-help">{{
-            t('upstreamForm.useHttpOrHttpsWithAnOptionalPort')
-          }}</span>
+          <span id="upstream-address-help">
+            {{ t('upstreamForm.useHttpOrHttpsWithAnOptionalPort') }}
+            {{ t('upstreamForm.addressTakesEffectOnDeployment') }}
+          </span>
         </template>
       </FormItem>
       <FormItem
@@ -122,15 +129,6 @@ const networks = defineModel<string>('networks', { required: true })
               }}</span>
             </template>
           </FormItem>
-          <FormItem :label="t('routeForm.requestTimeoutMs')">
-            <OptionalNumber
-              v-model="draft.timeout_ms"
-              :min="100"
-              :max="10000"
-              :label="t('routeForm.requestTimeoutMs')"
-              kind="ms"
-            />
-          </FormItem>
           <FormItem :label="t('upstreamChanges.healthCheckPath')">
             <Input
               v-model.trim="draft.health_path"
@@ -166,7 +164,10 @@ const networks = defineModel<string>('networks', { required: true })
           </FormItem>
         </div>
         <h3>{{ t('governance.title') }}</h3>
-        <GovernanceFields v-model="draft.governance" />
+        <GovernanceFields
+          v-model="draft.governance"
+          upstream
+        />
       </CollapseItem>
     </Collapse>
   </div>
@@ -186,6 +187,9 @@ const networks = defineModel<string>('networks', { required: true })
 }
 .upstream-fields > .full {
   grid-column: 1 / -1;
+}
+.metadata-help {
+  margin: 0;
 }
 .upstream-fields :deep(.arco-form-item) {
   margin-bottom: 0;

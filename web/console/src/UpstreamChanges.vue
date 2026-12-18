@@ -1,83 +1,218 @@
 <script setup lang="ts">
 import { t } from '../../shared/src/locale'
+import type { MessageKey } from '../../shared/src/locale'
 import { computed } from 'vue'
-import DataTable from '../../shared/src/DataTable.vue'
-import type { UpstreamConfig } from './consoleAPI'
+import type { GovernanceLimits } from '../../shared/src/api'
+import type { AuthProfile, UpstreamConfig } from './consoleAPI'
+import { callerIdentityOptions, upstreamAddress, upstreamAuthOptions } from './upstreamPresentation'
 
 const props = defineProps<{
   current: UpstreamConfig | null
   next: UpstreamConfig
   nextLabel: string
+  currentLabel: string
+  profiles: AuthProfile[]
 }>()
-const fields = computed<{ key: keyof UpstreamConfig; label: string }[]>(() => [
-  { key: 'authentication', label: t('backendAuth.title') },
-  { key: 'caller_identity', label: t('backendAuth.identity') },
-  { key: 'client_tls', label: t('backendAuth.tls') },
-  { key: 'name', label: t('common.name') },
-  { key: 'identifier', label: t('upstreamChanges.jwtAudience') },
-  { key: 'description', label: t('common.description') },
-  { key: 'scheme', label: t('upstreamChanges.protocol') },
-  { key: 'host', label: t('upstreamChanges.host') },
-  { key: 'port', label: t('upstreamChanges.port') },
-  { key: 'allow_cidrs', label: t('upstreamChanges.allowedCidrs') },
-  { key: 'timeout_ms', label: t('upstreamChanges.timeoutMs') },
-  { key: 'health_path', label: t('upstreamChanges.healthCheckPath') },
-  { key: 'breaker_failures', label: t('upstreamChanges.consecutiveFailures') },
-  { key: 'breaker_cooldown_ms', label: t('upstreamChanges.cooldownMs') },
-])
 
-function display(config: UpstreamConfig | null, key: keyof UpstreamConfig) {
-  const value = config?.[key]
-  if (!config) return '-'
-  if (key === 'allow_cidrs')
-    return config.allow_cidrs?.length
-      ? [...config.allow_cidrs].sort().join(', ')
-      : t('common.unrestricted')
-  if (value && typeof value === 'object') return JSON.stringify(value)
-  if (value === 0) return t('upstreamChanges.platformDefault')
-  return String(value ?? '-') || '-'
+type Value = string | number | undefined
+type Field = {
+  label: MessageKey
+  read: (config: UpstreamConfig) => Value
+  format?: (value: Value) => string
+}
+
+function sortedList(values?: string[]) {
+  return values?.length ? [...values].sort().join(', ') : undefined
+}
+
+function profileName(value: Value) {
+  if (!value) return t('upstreamChanges.notConfigured')
+  const name = props.profiles.find((profile) => profile.id === value)?.name
+  if (name && props.profiles.filter((profile) => profile.name === name).length === 1) return name
+  return name ? name + ' · ' + String(value).slice(-6) : t('upstreamChanges.profileUnavailable')
+}
+
+function inherited(value: Value) {
+  return value ? String(value) : t('upstreamChanges.platformDefault')
+}
+
+const limits: [keyof GovernanceLimits, MessageKey, string?][] = [
+  ['application_rate_per_minute', 'governance.applicationRate'],
+  ['api_rate_per_minute', 'governance.apiRate'],
+  ['upstream_rate_per_minute', 'governance.upstreamRate'],
+  ['instance_rate_per_minute', 'governance.instanceRate'],
+  ['max_streams_per_application', 'settings.applicationStreams'],
+  ['max_streams_per_api', 'settings.apiStreams'],
+  ['max_streams_per_upstream', 'settings.upstreamStreams'],
+  ['max_streams_per_instance', 'settings.instanceStreams'],
+  ['rate_per_minute', 'apIs.rateLimit'],
+  ['timeout_ms', 'governance.upstreamTimeoutCap', ' ms'],
+  ['max_stream_bytes', 'workspace.streamSize', ' B'],
+  ['max_stream_duration_ms', 'workspace.streamDuration', ' ms'],
+]
+
+const fields: Field[] = [
+  { label: 'upstreamForm.serviceAddress', read: upstreamAddress },
+  {
+    label: 'backendAuth.title',
+    read: (config) => config.authentication.type,
+    format: (value) =>
+      upstreamAuthOptions().find((option) => option.value === value)?.label ??
+      t('upstreamChanges.notConfigured'),
+  },
+  {
+    label: 'backendAuth.profile',
+    read: (config) => config.authentication.profile_id,
+    format: profileName,
+  },
+  { label: 'backendAuth.header', read: (config) => config.authentication.header },
+  { label: 'backendAuth.endpoint', read: (config) => config.authentication.token_endpoint },
+  {
+    label: 'backendAuth.clientAuth',
+    read: (config) => config.authentication.client_authentication,
+    format: (value) => {
+      if (value === 'client_secret_basic') return 'HTTP Basic'
+      if (value === 'client_secret_post') return t('upstreamChanges.clientCredentialsInBody')
+      return t('upstreamChanges.notConfigured')
+    },
+  },
+  {
+    label: 'backendAuth.scopes',
+    read: (config) => sortedList(config.authentication.scopes),
+  },
+  {
+    label: 'backendAuth.tokenCidrs',
+    read: (config) => sortedList(config.authentication.token_allow_cidrs),
+  },
+  {
+    label: 'backendAuth.identity',
+    read: (config) => config.caller_identity.type,
+    format: (value) =>
+      callerIdentityOptions().find((option) => option.value === value)?.label ??
+      t('upstreamChanges.notConfigured'),
+  },
+  {
+    label: 'backendAuth.clientCertificateProfile',
+    read: (config) => config.client_tls?.profile_id,
+    format: profileName,
+  },
+  {
+    label: 'upstreamChanges.allowedCidrs',
+    read: (config) => sortedList(config.allow_cidrs),
+    format: (value) => String(value ?? t('common.unrestricted')),
+  },
+  { label: 'upstreamChanges.healthCheckPath', read: (config) => config.health_path || undefined },
+  {
+    label: 'upstreamChanges.consecutiveFailures',
+    read: (config) => config.breaker_failures,
+    format: inherited,
+  },
+  {
+    label: 'upstreamChanges.cooldownMs',
+    read: (config) => config.breaker_cooldown_ms,
+    format: inherited,
+  },
+  ...limits.map(
+    ([key, label, unit = '']): Field => ({
+      label,
+      read: (config) => config.governance?.[key] || undefined,
+      format: (value) => (value ? String(value) + unit : t('upstreamChanges.platformDefault')),
+    }),
+  ),
+]
+
+function configuredValue(value: Value) {
+  return String(value ?? t('upstreamChanges.notConfigured'))
 }
 
 const changes = computed(() =>
-  fields.value
-    .map(({ key, label }) => ({
-      label,
-      current: display(props.current, key),
-      next: display(props.next, key),
-    }))
-    .filter((field) => field.current !== field.next),
+  fields.flatMap(({ label, read, format = configuredValue }) => {
+    const before = props.current ? read(props.current) : undefined
+    const after = read(props.next)
+    return before === after
+      ? []
+      : [
+          {
+            key: label,
+            label: t(label),
+            before: props.current ? format(before) : undefined,
+            after: format(after),
+          },
+        ]
+  }),
 )
 </script>
 
 <template>
-  <div
+  <ul
     v-if="changes.length"
-    class="table-wrap"
+    class="upstream-changes"
   >
-    <DataTable
-      :rows="changes"
-      :columns="[t('upstreamChanges.setting'), t('upstreamChanges.published'), nextLabel]"
+    <li
+      v-for="change in changes"
+      :key="change.key"
+      class="change"
     >
-      <template #default="{ row, column }">
-        <strong v-if="column === 0">{{ row.label }}</strong>
-        <span
-          v-else
-          class="setting-value"
-          >{{ column === 1 ? row.current : row.next }}</span
-        >
-      </template>
-    </DataTable>
-  </div>
+      <strong>{{ change.label }}</strong>
+      <dl class="change-values">
+        <div v-if="change.before !== undefined">
+          <dt>{{ currentLabel }}</dt>
+          <dd>{{ change.before }}</dd>
+        </div>
+        <div class="change-proposed">
+          <dt>{{ nextLabel }}</dt>
+          <dd>{{ change.after }}</dd>
+        </div>
+      </dl>
+    </li>
+  </ul>
   <p
     v-else
-    class="muted"
+    class="muted no-changes"
   >
     {{ t('upstreamChanges.noConfigurationDifferences') }}
   </p>
 </template>
 
 <style scoped>
-.setting-value {
+.upstream-changes {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.change {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, 3fr);
+  gap: 10px 20px;
+  padding: 12px 0;
   overflow-wrap: anywhere;
+}
+.change + .change {
+  border-top: 1px solid var(--line);
+}
+.change-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 10px 20px;
+  margin: 0;
+}
+.change-values dt {
+  color: var(--color-text-2);
+  font-size: 12px;
+}
+.change-values dd {
+  margin: 3px 0 0;
+  white-space: pre-wrap;
+}
+.change-proposed dd {
+  font-weight: 600;
+}
+.no-changes {
+  margin: 0;
+}
+@media (max-width: 760px) {
+  .change {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

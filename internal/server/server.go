@@ -296,8 +296,15 @@ func (s *service) prune(ctx context.Context) {
 	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(802551)").Scan(&acquired); err != nil || !acquired {
 		return
 	}
+	if _, err := tx.Exec(ctx, "SELECT management.prune_temporary_state()"); err != nil {
+		slog.Warn("temporary management and instance retention failed", "error", err)
+		return
+	}
 	policy, ok := s.policy.Current()
 	if !ok {
+		if err := tx.Commit(ctx); err != nil {
+			slog.Warn("retention transaction commit failed", "error", err)
+		}
 		return
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM audit.calls WHERE id IN (

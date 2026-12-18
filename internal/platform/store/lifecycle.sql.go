@@ -303,7 +303,7 @@ func (q *Queries) InsertUpstreamRevision(ctx context.Context, arg InsertUpstream
 }
 
 const listGatewayInstances = `-- name: ListGatewayInstances :many
-SELECT instance_id, desired_generation, loaded_generation, snapshot_digest, ready, last_seen_at, load_error FROM gateway.instances ORDER BY instance_id
+SELECT instance_id, desired_generation, loaded_generation, loaded_version_id, attempted_version_id, snapshot_digest, ready, serving, first_seen_at, last_seen_at, stopped_at, load_error FROM gateway.instances ORDER BY instance_id
 `
 
 func (q *Queries) ListGatewayInstances(ctx context.Context) ([]GatewayInstance, error) {
@@ -319,9 +319,14 @@ func (q *Queries) ListGatewayInstances(ctx context.Context) ([]GatewayInstance, 
 			&i.InstanceID,
 			&i.DesiredGeneration,
 			&i.LoadedGeneration,
+			&i.LoadedVersionID,
+			&i.AttemptedVersionID,
 			&i.SnapshotDigest,
 			&i.Ready,
+			&i.Serving,
+			&i.FirstSeenAt,
 			&i.LastSeenAt,
+			&i.StoppedAt,
 			&i.LoadError,
 		); err != nil {
 			return nil, err
@@ -335,42 +340,30 @@ func (q *Queries) ListGatewayInstances(ctx context.Context) ([]GatewayInstance, 
 }
 
 const listReleaseTargets = `-- name: ListReleaseTargets :many
-SELECT t.version_id, t.instance_id, t.required_generation, t.deadline,
-  i.loaded_generation, i.snapshot_digest, i.ready, i.last_seen_at, i.load_error
-FROM gateway.release_targets t LEFT JOIN gateway.instances i ON i.instance_id = t.instance_id
-WHERE t.version_id = $1 ORDER BY t.instance_id
+SELECT version_id, instance_id, required_generation, deadline, confirmed_at,
+  observed_generation, observed_digest, observed_at, load_error
+FROM gateway.release_targets
+WHERE version_id = $1 ORDER BY instance_id
 `
 
-type ListReleaseTargetsRow struct {
-	VersionID          int64
-	InstanceID         pgtype.UUID
-	RequiredGeneration int64
-	Deadline           pgtype.Timestamptz
-	LoadedGeneration   pgtype.Int8
-	SnapshotDigest     pgtype.Text
-	Ready              pgtype.Bool
-	LastSeenAt         pgtype.Timestamptz
-	LoadError          pgtype.Text
-}
-
-func (q *Queries) ListReleaseTargets(ctx context.Context, versionID int64) ([]ListReleaseTargetsRow, error) {
+func (q *Queries) ListReleaseTargets(ctx context.Context, versionID int64) ([]GatewayReleaseTarget, error) {
 	rows, err := q.db.Query(ctx, listReleaseTargets, versionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListReleaseTargetsRow
+	var items []GatewayReleaseTarget
 	for rows.Next() {
-		var i ListReleaseTargetsRow
+		var i GatewayReleaseTarget
 		if err := rows.Scan(
 			&i.VersionID,
 			&i.InstanceID,
 			&i.RequiredGeneration,
 			&i.Deadline,
-			&i.LoadedGeneration,
-			&i.SnapshotDigest,
-			&i.Ready,
-			&i.LastSeenAt,
+			&i.ConfirmedAt,
+			&i.ObservedGeneration,
+			&i.ObservedDigest,
+			&i.ObservedAt,
 			&i.LoadError,
 		); err != nil {
 			return nil, err
@@ -496,20 +489,48 @@ func (q *Queries) PublishChangeSet(ctx context.Context, arg PublishChangeSetPara
 }
 
 const reportGatewayInstance = `-- name: ReportGatewayInstance :exec
-INSERT INTO gateway.instances(instance_id, desired_generation, loaded_generation, snapshot_digest, ready, load_error)
-VALUES ($1::uuid, $2, $3, $4, $5, $6)
-ON CONFLICT (instance_id) DO UPDATE SET desired_generation = EXCLUDED.desired_generation,
-  loaded_generation = EXCLUDED.loaded_generation, snapshot_digest = EXCLUDED.snapshot_digest,
-  ready = EXCLUDED.ready, load_error = EXCLUDED.load_error, last_seen_at = now()
+WITH heartbeat AS (
+  INSERT INTO gateway.instances(
+    instance_id, desired_generation, loaded_generation, loaded_version_id, attempted_version_id,
+    snapshot_digest, ready, serving, load_error
+  )
+  VALUES (
+    $1::uuid, $2, $3,
+    $4::bigint, $5::bigint,
+    $6, $7, $8, $9
+  )
+  ON CONFLICT (instance_id) DO UPDATE SET
+    desired_generation = EXCLUDED.desired_generation, loaded_generation = EXCLUDED.loaded_generation,
+    loaded_version_id = EXCLUDED.loaded_version_id, attempted_version_id = EXCLUDED.attempted_version_id,
+    snapshot_digest = EXCLUDED.snapshot_digest, ready = EXCLUDED.ready, serving = EXCLUDED.serving,
+    load_error = EXCLUDED.load_error, last_seen_at = now()
+  WHERE gateway.instances.stopped_at IS NULL
+  RETURNING instance_id, desired_generation, loaded_generation, loaded_version_id, attempted_version_id, snapshot_digest, ready, serving, first_seen_at, last_seen_at, stopped_at, load_error
+)
+UPDATE gateway.release_targets target SET
+  confirmed_at = CASE WHEN i.ready AND i.loaded_version_id = target.version_id
+    AND i.snapshot_digest = 'sha256:' || (v.snapshot->>'payload_hash') THEN i.last_seen_at END,
+  observed_generation = i.loaded_generation,
+  observed_digest = i.snapshot_digest,
+  observed_at = i.last_seen_at,
+  load_error = i.load_error
+FROM heartbeat i, gateway.versions v
+WHERE target.instance_id = i.instance_id
+  AND target.version_id = v.id AND target.version_id = i.attempted_version_id
+  AND target.required_generation = i.desired_generation
+  AND target.confirmed_at IS NULL AND target.deadline >= i.last_seen_at
 `
 
 type ReportGatewayInstanceParams struct {
-	InstanceID        pgtype.UUID
-	DesiredGeneration int64
-	LoadedGeneration  int64
-	SnapshotDigest    string
-	Ready             bool
-	LoadError         string
+	InstanceID         pgtype.UUID
+	DesiredGeneration  int64
+	LoadedGeneration   int64
+	LoadedVersionID    pgtype.Int8
+	AttemptedVersionID pgtype.Int8
+	SnapshotDigest     string
+	Ready              bool
+	Serving            bool
+	LoadError          string
 }
 
 func (q *Queries) ReportGatewayInstance(ctx context.Context, arg ReportGatewayInstanceParams) error {
@@ -517,10 +538,23 @@ func (q *Queries) ReportGatewayInstance(ctx context.Context, arg ReportGatewayIn
 		arg.InstanceID,
 		arg.DesiredGeneration,
 		arg.LoadedGeneration,
+		arg.LoadedVersionID,
+		arg.AttemptedVersionID,
 		arg.SnapshotDigest,
 		arg.Ready,
+		arg.Serving,
 		arg.LoadError,
 	)
+	return err
+}
+
+const stopGatewayInstance = `-- name: StopGatewayInstance :exec
+UPDATE gateway.instances SET stopped_at = now(), ready = false, serving = false
+WHERE instance_id = $1::uuid
+`
+
+func (q *Queries) StopGatewayInstance(ctx context.Context, instanceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, stopGatewayInstance, instanceID)
 	return err
 }
 

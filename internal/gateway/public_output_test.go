@@ -31,7 +31,7 @@ func TestJSONCredentialRedactionCannotViolatePublicSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	origin, _ := url.Parse(server.URL)
-	item := &route{spec: spec, plan: plan, upstream: &upstream{origin: *origin, http: server.Client()}}
+	item := &route{spec: spec, plan: plan, upstream: &upstream{breaker: &circuit{}, origin: *origin, http: server.Client()}}
 	record := callRecord{}
 	result := item.sendWithDiagnostics(context.Background(), contract.BuiltRequest{Path: map[string]string{"identifier": "safe"}}, platform.UUID(), secret, nil, &record)
 	record.settle()

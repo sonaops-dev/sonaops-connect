@@ -10,7 +10,6 @@ from urllib.parse import urlsplit
 def check_ndjson(a):
     admin, developer, client = a.setup()
     base, upstream, _, _ = a.add_api(admin)
-    revision = a.published_upstream(admin, upstream)["revision"]
     admin_prefix = "/manage/admin"
     media = "application/x-ndjson"
     routes = {}
@@ -38,7 +37,6 @@ def check_ndjson(a):
                 "name": "NDJSON " + kind,
                 "group_id": base["group_id"],
                 "upstream_id": upstream["id"],
-                "upstream_revision": revision,
                 "method": "GET",
                 "path": "/api/ndjson/" + kind,
                 "upstream_method": "GET",

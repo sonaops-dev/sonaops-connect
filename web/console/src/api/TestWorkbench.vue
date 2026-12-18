@@ -1,21 +1,48 @@
 <script setup lang="ts">
-import { useConsoleAccess } from '../access'
-import { locale, t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { InputNumber, Button, Checkbox, Input, Select, Textarea } from '@arco-design/web-vue'
+import { Badge, Button, Checkbox, Input, Radio, RadioGroup } from '@arco-design/web-vue'
+import { useConsoleAccess } from '../access'
+import { t } from '../../../shared/src/locale'
 import PageView from '../../../shared/src/PageView.vue'
-import type { APIRoute, TestEvidence as EvidenceRecord } from '../../../shared/src/api'
+import type { APIRoute, RawSample, TestEvidence as EvidenceRecord } from '../../../shared/src/api'
+import { uiMessage } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
 import { readEvents } from '../../../shared/src/sse'
 import { readRecords } from '../../../shared/src/ndjson'
-import TestEvidence from './TestEvidence.vue'
-import { admin } from '../consoleAPI'
-import OpaqueInput from '../../../shared/src/OpaqueInput.vue'
 import { opaqueDraft, opaqueSample } from '../../../shared/src/opaque'
+import OpaqueInput from '../../../shared/src/OpaqueInput.vue'
+import TestEvidence from './TestEvidence.vue'
+import TestRequestEditor from './TestRequestEditor.vue'
+import TestFixtureEditor from './TestFixtureEditor.vue'
+import { admin, type WorkbenchUpstream } from '../consoleAPI'
+import { upstreamAddress, upstreamAuthOptions } from '../upstreamPresentation'
+
+type Mode = 'simulate' | 'live'
+type Target = 'applied' | 'pending'
+type ServerExecution = 'prepared' | 'responded' | 'rejected'
+type Execution = ServerExecution | 'failed' | 'streaming' | 'ended' | 'cancelled'
+type TestTarget = {
+  kind: Target
+  upstream_id: string
+  revision?: string
+  digest: string
+  draft_generation?: number
+}
+type TestResult = {
+  mode: Mode
+  evidence?: EvidenceRecord | null
+  target?: TestTarget
+  request_id: string
+  upstream_request?: unknown
+  upstream_response?: unknown
+  response?: { status: number; code: string; message: string; data: unknown; headers?: unknown }
+  validation?: { code: string; message: string; field?: string }
+}
 
 const access = useConsoleAccess()
 const props = defineProps<{
   route: APIRoute
+  upstream?: WorkbenchUpstream
   embedded?: boolean
   blocked?: boolean
   loadStatus?: import('../../../shared/src/pageData').LoadStatus
@@ -24,62 +51,184 @@ const props = defineProps<{
   reload?: () => void
 }>()
 const emit = defineEmits<{ close: [] }>()
-const mode = ref<'simulate' | 'live'>(
-  access.can('apis:simulate', 'api', props.route.id) ? 'simulate' : 'live',
+const canSimulate = computed(() => access.can('apis:simulate', 'api', props.route.id))
+const canInvoke = computed(() => access.can('apis:test', 'api', props.route.id))
+const mode = ref<Mode>(canSimulate.value ? 'simulate' : 'live')
+const modeAllowed = computed(() =>
+  mode.value === 'simulate' ? canSimulate.value : canInvoke.value,
 )
-const upstreamTarget = ref<'published' | 'draft'>('published')
-const input = ref('{}')
+const usePending = ref(false)
+const canTestPending = computed(
+  () =>
+    !!props.upstream?.pending && access.can('upstreams:test', 'upstream', props.route.upstream_id),
+)
+const liveTarget = computed<Target>(() =>
+  usePending.value && canTestPending.value ? 'pending' : 'applied',
+)
+const liveConfiguration = computed(() =>
+  liveTarget.value === 'pending' ? props.upstream?.pending : props.upstream?.applied,
+)
+const liveTargetUnavailable = computed(() => {
+  if (mode.value !== 'live' || !props.upstream) return ''
+  if (!props.upstream.enabled) return 'testWorkbench.upstreamDisabled'
+  if (liveTarget.value === 'applied' && !props.upstream.applied)
+    return 'testWorkbench.noAppliedTarget'
+  return ''
+})
+const liveAuth = computed(
+  () =>
+    upstreamAuthOptions().find(
+      (option) => option.value === liveConfiguration.value?.authentication.type,
+    )?.label,
+)
+const liveConfirmation = ref(false)
+const input = ref<string | null>(null)
+const fixture = ref<string | null>(null)
+const fixtureScenario = ref<'success' | 'error' | 'custom'>('success')
+const sse = computed(() => props.route.public_response.mode === 'events')
+const initialFixtureStatus = computed(() => {
+  const status = props.route.outcome.success_statuses?.[0] ?? 200
+  return sse.value || status < 200 ? 200 : status
+})
+const fixtureStatus = ref(initialFixtureStatus.value)
+const requestEditor = ref<InstanceType<typeof TestRequestEditor>>()
+const fixtureEditor = ref<InstanceType<typeof TestFixtureEditor>>()
 const idempotencyKey = ref('')
 const cursor = ref('')
 const bodyDigest = ref('')
-const fixture = ref('')
 const rawInput = ref(opaqueDraft(props.route.public_request.raw))
-const exactUpload = computed(() => props.route.task?.file_input === 'raw_sha256_atomic')
-const records = computed(() => props.route.public_response.mode === 'records')
-const streaming = computed(() => props.route.public_response.mode !== 'single')
-const fixtureLabel = computed(() =>
-  t(
-    records.value
-      ? 'stream.fixtureRecords'
-      : streaming.value
-        ? 'stream.fixtureEvents'
-        : 'testWorkbench.upstreamFixtureJson',
-  ),
-)
 const rawFixture = ref(opaqueDraft(props.route.public_response.raw))
-const fixtureStatus = ref(200)
-const liveConfirmation = ref(false)
+const exactUpload = computed(() => props.route.task?.file_input === 'raw_sha256_atomic')
+const allowsCursor = computed(() => props.route.stream_policy?.resume === 'upstream_cursor')
+const needsIdempotency = computed(() => !!props.route.call_policy?.idempotency)
+const records = computed(() => props.route.public_response.mode === 'records')
+const streaming = computed(() => records.value || sse.value)
+
+const result = ref<TestResult>()
 const submitted = ref<unknown>()
-const testedRevision = ref<string>()
-const testedStream = ref(false)
-const testedMode = ref<'simulate' | 'live'>('simulate')
-const simulatedResponse = ref<{ status: number; body?: unknown }>()
-const result = ref<{
-  mode: string
-  evidence?: EvidenceRecord | null
-  target?: {
-    kind: 'published' | 'draft'
-    upstream_id: string
-    revision?: string
-    digest: string
-    draft_generation?: number
-  }
-  request_id: string
-  upstream_request?: unknown
-  upstream_response?: unknown
-  response?: { status: number; code: string; message: string; data: unknown }
-  validation?: { code: string; message: string; field?: string }
-}>()
-const selected = ref('public-response')
-const events = ref<{ event: string; data: string; id: string; ms: number }[]>([])
+const simulatedResponse = ref<unknown>()
+const execution = ref<Execution>()
+const elapsed = ref<number>()
+const streamHTTPStatus = ref<number>()
+const events = ref<{ event: string; data: string; ms: number }[]>([])
 const firstEvent = ref<number>()
 const controller = shallowRef<AbortController>()
-onBeforeUnmount(() => controller.value?.abort())
 const { busy, error, run } = useAction()
+const disabled = computed(() => !!props.blocked || busy.value)
+const canRun = computed(
+  () =>
+    !disabled.value &&
+    modeAllowed.value &&
+    !liveTargetUnavailable.value &&
+    (mode.value !== 'live' || liveConfirmation.value),
+)
+const executionPresentation = {
+  prepared: { label: 'testWorkbench.executionPrepared', badge: 'normal' },
+  responded: { label: 'testWorkbench.executionResponded', badge: 'normal' },
+  rejected: { label: 'testWorkbench.executionRejected', badge: 'warning' },
+  failed: { label: 'testWorkbench.executionFailed', badge: 'danger' },
+  streaming: { label: 'testWorkbench.executionStreaming', badge: 'processing' },
+  ended: { label: 'testWorkbench.executionEnded', badge: 'normal' },
+  cancelled: { label: 'testWorkbench.executionCancelled', badge: 'normal' },
+} as const
+const streamPresentation = computed(() => streamHTTPStatus.value !== undefined)
+const responseStatus = computed(() => result.value?.response?.status ?? streamHTTPStatus.value)
+const diagnostics = computed(() => result.value?.upstream_response ?? simulatedResponse.value)
+const routeIdentity = computed(() =>
+  JSON.stringify([
+    props.route.id,
+    props.route.revision,
+    props.route.generation,
+    props.route.method,
+    props.route.path,
+    props.route.upstream_id,
+    props.route.upstream_method,
+    props.route.upstream_path,
+  ]),
+)
+const targetIdentity = computed(() =>
+  JSON.stringify([
+    mode.value === 'live' ? props.upstream?.enabled : undefined,
+    props.upstream?.applied?.revision,
+    liveTarget.value === 'pending' ? props.upstream?.pendingGeneration : undefined,
+    liveConfiguration.value && [
+      upstreamAddress(liveConfiguration.value),
+      liveConfiguration.value.authentication,
+      liveConfiguration.value.client_tls,
+      liveConfiguration.value.caller_identity,
+    ],
+  ]),
+)
+let contextVersion = 0
+
+function resetResult() {
+  result.value = undefined
+  submitted.value = undefined
+  simulatedResponse.value = undefined
+  execution.value = undefined
+  elapsed.value = undefined
+  streamHTTPStatus.value = undefined
+  events.value = []
+  firstEvent.value = undefined
+  error.value = ''
+}
+
+function invalidateRequest() {
+  contextVersion++
+  controller.value?.abort()
+  liveConfirmation.value = false
+  resetResult()
+}
+
+watch(
+  [mode, () => props.route.id, () => props.route.upstream_id],
+  () => {
+    usePending.value = false
+  },
+  { flush: 'sync' },
+)
+watch([sse, initialFixtureStatus], ([isSSE, status], [, previous]) => {
+  if (isSSE || fixtureStatus.value === previous) fixtureStatus.value = status
+  if (isSSE) fixtureScenario.value = 'success'
+})
+watch(
+  canTestPending,
+  (allowed) => {
+    if (!allowed) usePending.value = false
+  },
+  { flush: 'sync' },
+)
+watch(
+  [
+    mode,
+    liveTarget,
+    modeAllowed,
+    routeIdentity,
+    targetIdentity,
+    () => props.blocked,
+    () => requestEditor.value?.requestText,
+    idempotencyKey,
+    cursor,
+    bodyDigest,
+    rawInput,
+    () => (mode.value === 'simulate' ? fixtureEditor.value?.fixtureText : undefined),
+    () => (mode.value === 'simulate' ? fixtureScenario.value : undefined),
+    () => (mode.value === 'simulate' ? fixtureStatus.value : undefined),
+    () => (mode.value === 'simulate' ? rawFixture.value : undefined),
+  ],
+  invalidateRequest,
+  { deep: true, flush: 'sync' },
+)
+onBeforeUnmount(() => {
+  contextVersion++
+  controller.value?.abort()
+})
+
 function hasWork() {
   return (
-    input.value.trim() !== '{}' ||
-    !!fixture.value ||
+    input.value !== null ||
+    fixture.value !== null ||
+    fixtureScenario.value !== 'success' ||
     !!idempotencyKey.value ||
     !!cursor.value ||
     !!bodyDigest.value ||
@@ -87,352 +236,469 @@ function hasWork() {
     !!rawInput.value.text ||
     !!rawFixture.value.file ||
     !!rawFixture.value.text ||
-    fixtureStatus.value !== 200 ||
+    fixtureStatus.value !== initialFixtureStatus.value ||
     !!result.value ||
     !!events.value.length
   )
 }
-function isBusy() {
-  return busy.value
-}
-defineExpose({ hasWork, isBusy })
-watch(upstreamTarget, () => {
-  result.value = undefined
-  events.value = []
-  liveConfirmation.value = false
-})
-const tabs = computed(() => [
-  { id: 'public-input', label: t('testWorkbench.publicInput'), value: submitted.value },
-  {
-    id: 'upstream-request',
-    label: t('routeForm.upstreamRequest'),
-    value: result.value?.upstream_request,
-  },
-  {
-    id: 'upstream-response',
-    label: t('testWorkbench.upstreamResponse'),
-    value: result.value?.upstream_response ?? simulatedResponse.value,
-  },
-  { id: 'public-response', label: t('routeForm.publicResponse'), value: result.value?.response },
-])
-const activeView = computed(() => tabs.value.find((tab) => tab.id === selected.value))
+defineExpose({ hasWork, isBusy: () => busy.value })
 
-function parse(raw: string, label: string) {
-  try {
-    return JSON.parse(raw) as unknown
-  } catch {
-    throw new Error(t('testWorkbench.invalidJson', { label }))
+function rawSummary(sample: RawSample | undefined) {
+  if (!sample) return undefined
+  return {
+    content_type: sample.content_type,
+    bytes:
+      3 * (sample.base64.length / 4) -
+      (sample.base64.endsWith('==') ? 2 : sample.base64.endsWith('=') ? 1 : 0),
   }
 }
 
-function test() {
-  if (busy.value || props.blocked) return
-  if (mode.value === 'live' && !liveConfirmation.value) return
-  testedRevision.value = props.route.revision
-  testedStream.value = streaming.value
-  testedMode.value = mode.value
-  result.value = undefined
-  submitted.value = undefined
-  simulatedResponse.value = undefined
-  selected.value = 'public-response'
-  return run(async () => {
-    const parsed = parse(input.value, t('testWorkbench.publicInput'))
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-      throw new Error(t('testWorkbench.publicInputMustBeAJsonObject'))
-    const publicInput = parsed as Record<string, unknown>
-    const publicFields = ['path', 'query', 'headers', 'body', 'raw']
-    if (Object.keys(publicInput).some((field) => !publicFields.includes(field)))
-      throw new Error(t('testWorkbench.publicInputAcceptsOnlyPathQueryHeadersAnd'))
-    if (props.route.public_request.raw && (rawInput.value.file || rawInput.value.text))
-      publicInput.raw = await opaqueSample(
-        rawInput.value,
-        props.route.public_request.raw,
-        exactUpload.value,
-      )
-    const fixtureValue =
-      mode.value === 'simulate' && props.route.public_response.raw
-        ? await opaqueSample(rawFixture.value, props.route.public_response.raw)
-        : mode.value === 'simulate' && fixture.value.trim()
-          ? parse(fixture.value, t('testWorkbench.upstreamFixture'))
-          : undefined
-    if (mode.value === 'simulate' && streaming.value && !Array.isArray(fixtureValue))
-      throw new Error(t(records.value ? 'stream.fixtureRecords' : 'stream.fixtureArray'))
-    const test = {
-      upstream_target: upstreamTarget.value,
-      idempotency_key: idempotencyKey.value.trim() || undefined,
-      ...(mode.value === 'live'
-        ? { confirm_live: true }
-        : {
-            upstream_status: fixtureStatus.value,
-            ...(props.route.public_response.raw
-              ? { upstream_raw: fixtureValue }
-              : streaming.value
-                ? records.value
-                  ? { upstream_records: fixtureValue }
-                  : { upstream_events: fixtureValue }
-                : { upstream_body: fixtureValue }),
-          }),
-    }
-    const requestHeaders = { ...(publicInput.headers as Record<string, unknown> | undefined) }
-    const showHeaders = Object.fromEntries(
-      Object.entries(requestHeaders).filter(
-        ([name]) => !['last-event-id', 'content-digest'].includes(name.toLowerCase()),
-      ),
+function submittedRequest(publicInput: Record<string, unknown>, sample?: RawSample) {
+  const privateHeaders = new Set([
+    'authorization',
+    'proxy-authorization',
+    'cookie',
+    'set-cookie',
+    'x-api-key',
+    'last-event-id',
+    'content-digest',
+    'idempotency-key',
+  ])
+  const credentialHeader = liveConfiguration.value?.authentication.header
+  if (credentialHeader) privateHeaders.add(credentialHeader.toLowerCase())
+  const { raw, headers, ...values } = publicInput
+  return {
+    ...values,
+    ...(headers
+      ? {
+          headers: Object.fromEntries(
+            Object.entries(headers).map(([name, value]) => [
+              name,
+              privateHeaders.has(name.toLowerCase()) ? '[redacted]' : value,
+            ]),
+          ),
+        }
+      : {}),
+    ...(raw ? { raw: rawSummary(sample) ?? { present: true } } : {}),
+  }
+}
+
+function setSpecialHeaders(publicInput: Record<string, unknown>) {
+  const headers = { ...(publicInput.headers as Record<string, unknown> | undefined) }
+  if (allowsCursor.value && cursor.value) {
+    if (!/^[!-~]{1,256}$/.test(cursor.value) || cursor.value.includes(','))
+      throw new Error(t('stream.invalidCursor'))
+    headers['Last-Event-ID'] = [cursor.value]
+  }
+  if (exactUpload.value && bodyDigest.value.trim()) {
+    const digest = bodyDigest.value.trim()
+    if (!/^sha-256=:[A-Za-z0-9+/]{43}=:$/.test(digest)) throw new Error(t('task.digestRequired'))
+    headers['Content-Digest'] = [digest]
+  }
+  if (Object.keys(headers).length) publicInput.headers = headers
+}
+
+async function sendStream(
+  apiID: string,
+  payload: Record<string, unknown>,
+  active: number,
+  start: number,
+  signal: AbortSignal,
+) {
+  const media = records.value ? 'application/x-ndjson' : 'text/event-stream'
+  const isRecords = records.value
+  const response = await fetch('/manage/admin/apis/' + apiID + '/test/stream', {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'error',
+    cache: 'no-store',
+    headers: { Accept: media, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  })
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null)
+    throw new Error(problem?.message || 'common.requestFailed')
+  }
+  if (!response.body || !response.headers.get('Content-Type')?.startsWith(media))
+    throw new Error(t('stream.invalidResponse'))
+  if (active !== contextVersion) {
+    await response.body.cancel().catch(() => undefined)
+    return
+  }
+  const kind = response.headers.get('X-Sonaops-Test-Upstream-Target')
+  result.value = {
+    mode: 'live',
+    request_id: response.headers.get('X-Request-ID') ?? '',
+    target:
+      kind === 'pending' || kind === 'applied'
+        ? {
+            kind,
+            upstream_id: props.route.upstream_id,
+            revision: response.headers.get('X-Sonaops-Test-Upstream-Revision') || undefined,
+            digest: response.headers.get('X-Sonaops-Test-Upstream-Digest') || '',
+            draft_generation:
+              Number(response.headers.get('X-Sonaops-Test-Upstream-Draft-Generation')) || undefined,
+          }
+        : undefined,
+  }
+  streamHTTPStatus.value = response.status
+  execution.value = 'streaming'
+  const add = (event: { event: string; data: string }) => {
+    if (active !== contextVersion) return
+    const ms = Math.round(performance.now() - start)
+    firstEvent.value ??= ms
+    events.value.push({ event: event.event, data: event.data, ms })
+    if (events.value.length > 200) events.value.shift()
+  }
+  if (isRecords)
+    await readRecords(
+      response.body,
+      (record) => add({ event: '', data: JSON.stringify(record) }),
+      signal,
     )
-    if (props.route.stream_policy?.resume === 'upstream_cursor' && cursor.value) {
-      if (!/^[!-~]{1,256}$/.test(cursor.value) || cursor.value.includes(','))
-        throw new Error(t('stream.invalidCursor'))
-      requestHeaders['Last-Event-ID'] = [cursor.value]
-    }
-    if (exactUpload.value && bodyDigest.value.trim()) {
-      const digest = bodyDigest.value.trim()
-      if (!/^sha-256=:[A-Za-z0-9+/]{43}=:$/.test(digest)) throw new Error(t('task.digestRequired'))
-      requestHeaders['Content-Digest'] = [digest]
-    }
-    if (Object.keys(requestHeaders).length) publicInput.headers = requestHeaders
-    submitted.value = { ...publicInput, headers: showHeaders }
-    if (mode.value === 'simulate')
-      simulatedResponse.value = { status: fixtureStatus.value, body: fixtureValue }
-    if (mode.value === 'live' && streaming.value) {
-      controller.value = new AbortController()
-      const signal = controller.value.signal
-      events.value = []
-      firstEvent.value = undefined
-      const start = performance.now()
-      const media = records.value ? 'application/x-ndjson' : 'text/event-stream'
-      const response = await fetch('/manage/admin/apis/' + props.route.id + '/test/stream', {
-        method: 'POST',
-        credentials: 'same-origin',
-        redirect: 'error',
-        cache: 'no-store',
-        headers: { Accept: media, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...publicInput, ...test, mode: 'live' }),
-        signal,
-      })
-      if (!response.ok) {
-        const error = await response.json()
-        throw new Error(error.message || 'Request failed')
-      }
-      if (!response.body || !response.headers.get('Content-Type')?.startsWith(media))
-        throw new Error(t('stream.invalidResponse'))
-      result.value = {
-        mode: 'live',
-        request_id: response.headers.get('X-Request-ID') ?? '',
-        target: {
-          kind: response.headers.get('X-Sonaops-Test-Upstream-Target') as 'published' | 'draft',
-          upstream_id: props.route.upstream_id,
-          revision: response.headers.get('X-Sonaops-Test-Upstream-Revision') || undefined,
-          digest: response.headers.get('X-Sonaops-Test-Upstream-Digest') || '',
-          draft_generation:
-            Number(response.headers.get('X-Sonaops-Test-Upstream-Draft-Generation')) || undefined,
-        },
-      }
-      const add = (event: { event: string; data: string; id: string }) => {
-        const ms = Math.round(performance.now() - start)
-        firstEvent.value ??= ms
-        events.value.push({ ...event, ms })
-        if (events.value.length > 200) events.value.shift()
-      }
-      if (records.value)
-        await readRecords(
-          response.body,
-          (record) => add({ event: '', data: JSON.stringify(record), id: '' }),
-          signal,
+  else await readEvents(response.body, add, signal)
+  if (active === contextVersion) execution.value = signal.aborted ? 'cancelled' : 'ended'
+}
+
+function test() {
+  const editor = requestEditor.value
+  const fixtureForm = fixtureEditor.value
+  const requestedMode = mode.value
+  const apiID = props.route.id
+  if (!canRun.value || !apiID || !editor || (requestedMode === 'simulate' && !fixtureForm)) return
+  const active = ++contextVersion
+  const target = liveTarget.value
+  const signalOwner =
+    requestedMode === 'live' && streaming.value ? new AbortController() : undefined
+  liveConfirmation.value = false
+  resetResult()
+  return run(async () => {
+    let start: number | undefined
+    let serverDuration: number | undefined
+    try {
+      const publicInput = editor.validate()
+      const fixtureValue = requestedMode === 'simulate' ? fixtureForm?.validate() : undefined
+      let requestSample: RawSample | undefined
+      if (props.route.public_request.raw && (rawInput.value.file || rawInput.value.text)) {
+        requestSample = await opaqueSample(
+          rawInput.value,
+          props.route.public_request.raw,
+          exactUpload.value,
         )
-      else await readEvents(response.body, add, signal)
-      liveConfirmation.value = false
-      return
+        if (requestSample) publicInput.raw = requestSample
+      }
+
+      const fixtureSample =
+        requestedMode === 'simulate' && props.route.public_response.raw
+          ? await opaqueSample(rawFixture.value, props.route.public_response.raw)
+          : undefined
+      if (active !== contextVersion) return
+
+      setSpecialHeaders(publicInput)
+      const payload = {
+        ...publicInput,
+        mode: requestedMode,
+        ...(needsIdempotency.value && idempotencyKey.value.trim()
+          ? { idempotency_key: idempotencyKey.value.trim() }
+          : {}),
+        ...(requestedMode === 'live'
+          ? { upstream_target: target, confirm_live: true }
+          : {
+              upstream_status: fixtureStatus.value,
+              ...(props.route.public_response.raw
+                ? { upstream_raw: fixtureSample }
+                : records.value && fixtureStatus.value === 200
+                  ? { upstream_records: fixtureValue }
+                  : sse.value
+                    ? { upstream_events: fixtureValue }
+                    : { upstream_body: fixtureValue }),
+            }),
+      }
+      submitted.value = submittedRequest(publicInput, requestSample)
+      if (requestedMode === 'simulate')
+        simulatedResponse.value = {
+          status: fixtureStatus.value,
+          body: fixtureSample ? rawSummary(fixtureSample) : fixtureValue,
+        }
+      start = performance.now()
+      if (signalOwner) {
+        controller.value = signalOwner
+        await sendStream(apiID, payload, active, start, signalOwner.signal)
+      } else {
+        const response = await admin.send<
+          TestResult & { execution: ServerExecution; duration_ms: number }
+        >('apis/' + apiID + '/test', 'POST', payload)
+        if (active !== contextVersion) return
+        result.value = response
+        execution.value = response.execution
+        serverDuration = response.duration_ms
+      }
+    } catch (cause) {
+      if (active !== contextVersion) return
+      if (signalOwner?.signal.aborted) {
+        execution.value = 'cancelled'
+        return
+      }
+      execution.value = start === undefined ? 'rejected' : 'failed'
+      throw cause
+    } finally {
+      if (active === contextVersion && start !== undefined) {
+        elapsed.value = serverDuration ?? Math.round(performance.now() - start)
+      }
+      if (controller.value === signalOwner) controller.value = undefined
     }
-    result.value = await admin.send('apis/' + props.route.id + '/test', 'POST', {
-      ...publicInput,
-      ...test,
-      mode: mode.value,
-    })
-    liveConfirmation.value = false
-  }).finally(() => {
-    controller.value = undefined
   })
 }
 </script>
 
 <template>
-  <PageView
-    :title="t('testWorkbench.testRoute', { name: route.name })"
-    :description="route.method + ' ' + route.path"
-    :load-status="loadStatus"
-    :load-error="loadError"
-    :reload-busy="reloadBusy"
-    :reload="reload"
+  <component
+    :is="embedded ? 'div' : PageView"
+    v-bind="
+      embedded
+        ? {}
+        : {
+            title: route.name,
+            description: route.method + ' ' + route.path,
+            loadStatus,
+            loadError,
+            reloadBusy,
+            reload,
+          }
+    "
   >
     <template
       v-if="!embedded"
       #actions
-      ><Button @click="emit('close')">{{ t('importCandidates.backToApis') }}</Button></template
     >
+      <Button @click="emit('close')">{{ t('importCandidates.backToApis') }}</Button>
+    </template>
+    <div class="workbench-heading">
+      <div class="workbench-api">
+        <h2 v-if="embedded">{{ route.name }}</h2>
+        <code
+          ><strong>{{ route.method }}</strong> {{ route.path }}</code
+        >
+      </div>
+      <RadioGroup
+        v-model="mode"
+        type="button"
+        :aria-label="t('testWorkbench.testMode')"
+        :disabled="busy"
+      >
+        <Radio
+          value="simulate"
+          :disabled="!canSimulate"
+          >{{ t('testWorkbench.simulation') }}</Radio
+        >
+        <Radio
+          value="live"
+          :disabled="!canInvoke"
+          >{{ t('testWorkbench.liveTest') }}</Radio
+        >
+      </RadioGroup>
+    </div>
+
     <div class="test-layout">
-      <section class="panel padded">
-        <h2>{{ locale === 'zh-CN' ? '测试请求' : 'Test request' }}</h2>
+      <section class="panel padded request-panel">
+        <h2>{{ t('testWorkbench.request') }}</h2>
         <p
           v-if="blocked"
           role="status"
         >
           {{ t('pageView.writeUnavailable') }}
         </p>
+        <p
+          v-else-if="!modeAllowed"
+          role="status"
+        >
+          {{ t('workspace.noTestPermission') }}
+        </p>
         <component
           :is="embedded ? 'div' : 'form'"
-          class="dialog-form"
+          class="dialog-form workbench-form"
           @submit.prevent="test"
         >
-          <div class="form-grid">
-            <div style="display: grid; gap: 6px; font-size: 13px">
-              <span>{{ t('testWorkbench.testMode') }}</span
-              ><Select
-                v-model="mode"
-                :disabled="busy"
-                :aria-label="t('testWorkbench.testMode')"
-                :options="[
-                  {
-                    label: t('testWorkbench.simulateWithAJsonFixture'),
-                    value: 'simulate',
-                    disabled: !access.can('apis:simulate', 'api', route.id),
-                  },
-                  {
-                    label: t('testWorkbench.invokeTheRegisteredUpstream'),
-                    value: 'live',
-                    disabled: !access.can('apis:test', 'api', route.id),
-                  },
-                ]"
+          <p
+            v-if="mode === 'simulate'"
+            class="muted mode-note"
+          >
+            {{ t('testWorkbench.simulationNote') }}
+          </p>
+          <section
+            v-else
+            class="live-target"
+          >
+            <div class="action-row">
+              <h3>{{ t('testWorkbench.target') }}</h3>
+              <Badge
+                :status="liveTarget === 'pending' ? 'warning' : 'normal'"
+                :text="
+                  t(
+                    liveTarget === 'pending'
+                      ? 'testWorkbench.pendingTarget'
+                      : 'testWorkbench.appliedTarget',
+                  )
+                "
               />
             </div>
-            <div class="select-field">
-              <span>{{ t('testWorkbench.target') }}</span
-              ><Select
-                v-model="upstreamTarget"
-                :disabled="busy"
-                :aria-label="t('testWorkbench.target')"
-                :options="[
-                  { value: 'published', label: t('testWorkbench.publishedTarget') },
-                  {
-                    value: 'draft',
-                    label: t('testWorkbench.draftTarget'),
-                    disabled: !access.can('upstreams:test', 'upstream', route.upstream_id),
-                  },
-                ]"
-              />
-            </div>
-            <label v-if="mode === 'simulate'"
-              >{{ t('testWorkbench.upstreamFixtureStatus')
-              }}<InputNumber
-                :placeholder="t('forms.enterNumber')"
-                v-model="fixtureStatus"
-                :precision="0"
-                :min="200"
-                :max="599"
-                :input-attrs="{ required: true }"
-            /></label>
-          </div>
-          <small v-if="mode === 'simulate'">{{
-            locale === 'zh-CN'
-              ? '使用下方模拟响应，不访问真实上游。'
-              : 'Uses the fixture below without contacting the upstream.'
-          }}</small>
-          <label
-            >{{ t('testWorkbench.idempotencyKey')
-            }}<Input
-              :placeholder="t('forms.enterValue', { field: t('testWorkbench.idempotencyKey') })"
-              v-model="idempotencyKey"
-              :aria-label="t('testWorkbench.idempotencyKey')"
-              :max-length="128"
-          /></label>
-          <label>
-            {{ t('testWorkbench.publicInputJson') }}
-            <Textarea
-              v-model="input"
-              placeholder='{"path":{},"query":{},"headers":{}}'
-              :textarea-attrs="{
-                'aria-label': t('testWorkbench.publicInputJson'),
-                rows: 5,
-                required: true,
-                spellcheck: false,
-              }"
-            />
-            <small>{{ t('testWorkbench.usePathQueryHeadersAndBodyKeysQuery') }}</small>
-          </label>
-          <OpaqueInput
-            v-if="route.public_request.raw"
-            v-model="rawInput"
-            :spec="route.public_request.raw"
-            :exact-file="exactUpload"
-            sample
+            <dl class="workbench-facts">
+              <div v-if="upstream">
+                <dt>{{ t('routeForm.upstream') }}</dt>
+                <dd>{{ upstream.name }}</dd>
+              </div>
+              <div>
+                <dt>{{ t('routeForm.upstreamMethod') }}</dt>
+                <dd>
+                  <code>{{ route.upstream_method }} {{ route.upstream_path }}</code>
+                </dd>
+              </div>
+              <div v-if="liveConfiguration">
+                <dt>{{ t('upstreamForm.serviceAddress') }}</dt>
+                <dd>
+                  <code>{{ upstreamAddress(liveConfiguration) }}</code>
+                </dd>
+              </div>
+              <div v-if="liveAuth">
+                <dt>{{ t('backendAuth.title') }}</dt>
+                <dd>{{ liveAuth }}<span v-if="liveConfiguration?.client_tls"> · mTLS</span></dd>
+              </div>
+            </dl>
+            <p
+              v-if="liveTargetUnavailable"
+              class="error-notice"
+              role="status"
+            >
+              {{ t(liveTargetUnavailable) }}
+            </p>
+            <p
+              v-else-if="!upstream"
+              class="muted"
+            >
+              {{ t('testWorkbench.targetDetailsUnavailable') }}
+            </p>
+            <details
+              v-if="canTestPending"
+              class="test-disclosure"
+            >
+              <summary>{{ t('testWorkbench.advancedTarget') }}</summary>
+              <Checkbox
+                v-model="usePending"
+                :disabled="disabled || !upstream?.enabled"
+              >
+                {{ t('testWorkbench.usePendingTarget') }}
+              </Checkbox>
+            </details>
+          </section>
+
+          <TestRequestEditor
+            ref="requestEditor"
+            v-model="input"
+            :request="route.public_request"
+            :disabled="disabled"
           />
-          <label v-if="route.stream_policy?.resume === 'upstream_cursor'">
+
+          <label v-if="needsIdempotency">
+            {{ t('testWorkbench.idempotencyKey') }}
+            <Input
+              v-model="idempotencyKey"
+              :input-attrs="{
+                'aria-label': t('testWorkbench.idempotencyKey'),
+                required: true,
+                autocomplete: 'off',
+              }"
+              :placeholder="t('forms.enterValue', { field: t('testWorkbench.idempotencyKey') })"
+              :max-length="128"
+              :disabled="disabled"
+            />
+          </label>
+
+          <fieldset
+            v-if="route.public_request.raw"
+            :disabled="disabled"
+            class="workbench-opaque"
+          >
+            <legend>{{ t('testWorkbench.publicBody') }}</legend>
+            <OpaqueInput
+              v-model="rawInput"
+              :spec="route.public_request.raw"
+              :exact-file="exactUpload"
+              sample
+            />
+          </fieldset>
+          <label v-if="allowsCursor">
             {{ t('stream.lastEventID') }}
             <Input
-              :placeholder="t('forms.enterValue', { field: t('stream.lastEventID') })"
               v-model="cursor"
+              :placeholder="t('forms.enterValue', { field: t('stream.lastEventID') })"
               type="password"
               :input-attrs="{
                 'aria-label': t('stream.lastEventID'),
                 autocomplete: 'off',
                 maxlength: 256,
               }"
+              :disabled="disabled"
             />
           </label>
           <label v-if="exactUpload">
             Content-Digest
             <Input
-              :placeholder="t('forms.digestExample')"
               v-model="bodyDigest"
+              :placeholder="t('forms.digestExample')"
               :input-attrs="{ 'aria-label': 'Content-Digest' }"
+              :disabled="disabled"
             />
           </label>
-          <fieldset v-if="mode === 'simulate' && route.public_response.raw">
-            <legend>{{ t('raw.upstreamFixture') }}</legend>
-            <OpaqueInput
-              v-model="rawFixture"
-              :spec="route.public_response.raw"
-              sample
-            />
-          </fieldset>
-          <label v-else-if="mode === 'simulate'">
-            {{ fixtureLabel }}
-            <Textarea
-              v-model="fixture"
-              placeholder='{"id":"123"}'
-              :textarea-attrs="{
-                'aria-label': fixtureLabel,
-                rows: 5,
-                spellcheck: false,
-              }"
-            />
-          </label>
+          <TestFixtureEditor
+            v-if="mode === 'simulate'"
+            ref="fixtureEditor"
+            v-model="fixture"
+            v-model:scenario="fixtureScenario"
+            v-model:status="fixtureStatus"
+            :route="route"
+            :disabled="disabled"
+          >
+            <fieldset
+              v-if="route.public_response.raw"
+              :disabled="disabled"
+              class="workbench-opaque"
+            >
+              <legend>{{ t('raw.upstreamFixture') }}</legend>
+              <OpaqueInput
+                v-model="rawFixture"
+                :spec="route.public_response.raw"
+                sample
+              />
+            </fieldset>
+          </TestFixtureEditor>
           <Checkbox
             v-if="mode === 'live'"
             v-model="liveConfirmation"
-            >{{
-              t('testWorkbench.confirmLiveRequest', { method: route.upstream_method })
-            }}</Checkbox
+            :disabled="disabled || !!liveTargetUnavailable || !modeAllowed"
           >
+            {{ t('testWorkbench.confirmLiveRequest', { method: route.upstream_method }) }}
+          </Checkbox>
           <p
             v-if="error"
             class="error-notice"
             role="alert"
           >
-            {{ error }}
+            {{ uiMessage(error) }}
           </p>
-          <div>
+          <div class="action-row">
             <Button
               type="primary"
               :html-type="embedded ? 'button' : 'submit'"
               :loading="busy"
+              :disabled="!canRun"
               @click="embedded && test()"
-              :disabled="blocked || (mode === 'live' && !liveConfirmation)"
-              >{{
-                mode === 'live'
-                  ? t('testWorkbench.sendLiveRequest')
-                  : t('testWorkbench.runSimulation')
-              }}</Button
-            ><Button
+            >
+              {{
+                t(mode === 'live' ? 'testWorkbench.sendLiveRequest' : 'testWorkbench.runSimulation')
+              }}
+            </Button>
+            <Button
               v-if="busy && controller"
               @click="controller?.abort()"
               >{{ t('stream.stop') }}</Button
@@ -440,100 +706,206 @@ function test() {
           </div>
         </component>
       </section>
+
       <section
-        v-if="result"
-        class="panel padded"
+        class="panel padded result-panel"
+        :aria-label="t('testWorkbench.testResult')"
       >
-        <div class="action-row">
-          <h2>{{ t('testWorkbench.testResult') }}</h2>
-          <code>{{ result.request_id }}</code>
-        </div>
-        <div
-          class="action-row"
-          v-if="result.response"
-        >
-          <span
-            >HTTP <strong>{{ result.response.status }}</strong></span
-          >
-          <span
-            >{{ locale === 'zh-CN' ? '公开结果码' : 'Public result code' }}
-            <code>{{ result.response.code }}</code></span
-          >
-        </div>
+        <h2>{{ t('testWorkbench.testResult') }}</h2>
         <p
-          v-if="testedRevision !== route.revision"
-          class="error-notice"
+          v-if="busy && !execution"
           role="status"
+          class="muted"
         >
-          {{ t('testWorkbench.resultPreviousRevision') }}
+          {{ t('testWorkbench.running') }}
         </p>
-        <details v-if="result.target">
-          <summary>
-            <strong>{{
-              result.target.kind === 'draft'
-                ? t('testWorkbench.draftTarget')
-                : t('testWorkbench.publishedTarget')
-            }}</strong>
-          </summary>
-          <code>{{ result.target.revision || result.target.digest }}</code>
-        </details>
-        <p v-if="result.target?.kind === 'draft'">{{ t('testWorkbench.draftEvidence') }}</p>
-        <TestEvidence
-          :evidence="result.evidence"
-          :revision="route.revision"
-          :upstream-revision="route.upstream_revision"
-        />
         <p
-          v-if="result.validation"
-          class="error-notice"
-          role="alert"
+          v-else-if="!execution"
+          class="muted"
         >
-          {{ result.validation.code }} · {{ result.validation.message }}
-          <code v-if="result.validation.field">{{ result.validation.field }}</code>
+          {{ t('testWorkbench.resultEmpty') }}
         </p>
-        <template v-if="testedStream && testedMode === 'live'">
-          <p>
-            {{ t('stream.firstEvent') }} {{ firstEvent === undefined ? '-' : firstEvent + ' ms' }}
-          </p>
-          <small>{{ t('stream.displayLimit') }}</small>
-          <pre class="code-block">{{
-            events.map((e) => e.ms + ' ms ' + e.event + '\n' + e.data).join('\n\n')
-          }}</pre>
-        </template>
-        <div
-          class="action-row result-views"
-          role="group"
-          :aria-label="t('testWorkbench.testResultViews')"
-        >
-          <Button
-            v-for="tab in tabs"
-            :key="tab.id"
-            :aria-pressed="selected === tab.id"
-            :type="selected === tab.id ? 'primary' : 'outline'"
-            @click="selected = tab.id"
+        <template v-if="execution">
+          <dl class="workbench-facts response-facts">
+            <div>
+              <dt>{{ t('testWorkbench.execution') }}</dt>
+              <dd>
+                <Badge
+                  :status="executionPresentation[execution].badge"
+                  :text="t(executionPresentation[execution].label)"
+                />
+              </dd>
+            </div>
+            <div v-if="responseStatus !== undefined">
+              <dt>{{ t('testWorkbench.httpStatus') }}</dt>
+              <dd>
+                <strong>{{ responseStatus }}</strong>
+              </dd>
+            </div>
+            <div v-if="result?.response?.code">
+              <dt>{{ t('testWorkbench.publicCode') }}</dt>
+              <dd>
+                <code>{{ result.response.code }}</code>
+              </dd>
+            </div>
+            <div v-if="elapsed !== undefined">
+              <dt>{{ t('testWorkbench.duration') }}</dt>
+              <dd>{{ elapsed }} ms</dd>
+            </div>
+            <div v-if="firstEvent !== undefined">
+              <dt>{{ t('stream.firstEvent') }}</dt>
+              <dd>{{ firstEvent }} ms</dd>
+            </div>
+          </dl>
+
+          <section
+            v-if="result?.response || streamPresentation"
+            class="public-result"
           >
-            {{ tab.label }}
-          </Button>
-        </div>
-        <template v-if="activeView">
-          <pre
-            v-if="activeView.value !== undefined"
-            class="code-block"
-            >{{ JSON.stringify(activeView.value, null, 2) }}</pre
+            <h3>{{ t('routeForm.publicResponse') }}</h3>
+            <template v-if="streamPresentation">
+              <small class="muted">{{ t('stream.displayLimit') }}</small>
+              <pre
+                v-if="events.length"
+                class="code-block"
+                >{{
+                  events
+                    .map((event) =>
+                      [event.ms + ' ms', event.event, '\n' + event.data].filter(Boolean).join(' '),
+                    )
+                    .join('\n\n')
+                }}</pre
+              >
+              <p
+                v-else
+                class="muted"
+              >
+                {{ t('testWorkbench.noStreamResults') }}
+              </p>
+            </template>
+            <template v-else-if="result?.response">
+              <p
+                v-if="result.response.message"
+                class="muted"
+              >
+                {{ result.response.message }}
+              </p>
+              <pre class="code-block">{{ JSON.stringify(result.response.data, null, 2) }}</pre>
+            </template>
+          </section>
+          <p
+            v-if="result?.validation"
+            class="error-notice"
+            role="status"
           >
-          <p v-else>
-            {{ t('testWorkbench.noResultForView', { view: activeView.label.toLowerCase() }) }}
+            {{ result.validation.message }}
           </p>
+
+          <details
+            v-if="submitted"
+            class="test-disclosure"
+          >
+            <summary>{{ t('testWorkbench.publicInput') }}</summary>
+            <pre class="code-block">{{ JSON.stringify(submitted, null, 2) }}</pre>
+          </details>
+          <details
+            v-if="result?.upstream_request"
+            class="test-disclosure"
+          >
+            <summary>{{ t('routeForm.upstreamRequest') }}</summary>
+            <pre class="code-block">{{ JSON.stringify(result.upstream_request, null, 2) }}</pre>
+          </details>
+          <details
+            v-if="diagnostics"
+            class="test-disclosure"
+          >
+            <summary>
+              {{
+                t(
+                  result?.upstream_response
+                    ? 'testWorkbench.upstreamResponse'
+                    : 'testWorkbench.upstreamFixture',
+                )
+              }}
+            </summary>
+            <pre class="code-block">{{ JSON.stringify(diagnostics, null, 2) }}</pre>
+          </details>
+          <details
+            v-if="
+              result?.target ||
+              result?.request_id ||
+              result?.validation ||
+              result?.response?.headers ||
+              result?.evidence
+            "
+            class="test-disclosure"
+          >
+            <summary>{{ t('testWorkbench.diagnostics') }}</summary>
+            <dl class="diagnostic-facts">
+              <div v-if="result.request_id">
+                <dt>{{ t('testWorkbench.requestId') }}</dt>
+                <dd>
+                  <code>{{ result.request_id }}</code>
+                </dd>
+              </div>
+              <div v-if="result.target">
+                <dt>{{ t('testWorkbench.target') }}</dt>
+                <dd>
+                  {{
+                    t(
+                      result.target.kind === 'pending'
+                        ? 'testWorkbench.pendingTarget'
+                        : 'testWorkbench.appliedTarget',
+                    )
+                  }}
+                  <code v-if="result.target.revision || result.target.digest">{{
+                    result.target.revision || result.target.digest
+                  }}</code>
+                </dd>
+              </div>
+              <div v-if="result.validation">
+                <dt>{{ t('testWorkbench.validationCode') }}</dt>
+                <dd>
+                  <code>{{ result.validation.code }}</code>
+                  <code v-if="result.validation.field">{{ result.validation.field }}</code>
+                </dd>
+              </div>
+            </dl>
+            <pre
+              v-if="result.response?.headers"
+              class="code-block"
+              >{{ JSON.stringify(result.response.headers, null, 2) }}</pre
+            >
+            <TestEvidence
+              v-if="result.evidence"
+              :evidence="result.evidence"
+              :revision="route.revision"
+              :upstream-config-id="upstream?.applied?.revision"
+            />
+          </details>
         </template>
       </section>
-    </div></PageView
-  >
+    </div>
+  </component>
 </template>
 
 <style scoped>
+.workbench-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+}
+.workbench-api h2 {
+  margin: 0 0 6px;
+}
+.workbench-api code {
+  overflow-wrap: anywhere;
+}
 .test-layout {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(450px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
   gap: 16px;
   align-items: start;
   overflow-wrap: anywhere;
@@ -541,30 +913,73 @@ function test() {
 .test-layout section {
   min-width: 0;
 }
-.test-layout .form-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
-}
-.test-layout h2 {
+.test-layout h2,
+.test-layout h3 {
+  margin: 0;
   font-size: 16px;
-  margin: 0 0 12px;
 }
-.test-layout .dialog-form {
-  max-width: 920px;
+.request-panel > h2 {
+  margin-bottom: 12px;
 }
-.test-layout :deep(textarea) {
-  font-family: ui-monospace, monospace;
-}
-.select-field {
+.workbench-form,
+.result-panel,
+.public-result,
+.live-target {
   display: grid;
-  gap: 6px;
+  gap: 12px;
+  min-width: 0;
 }
-.live-confirm {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
+.mode-note,
+.live-target p,
+.result-panel p {
+  margin: 0;
 }
-.result-views {
-  margin-block: 12px;
+.live-target {
+  padding: 12px;
+  border: 1px solid var(--color-border-2);
+  border-radius: 6px;
+}
+.workbench-facts,
+.diagnostic-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: 8px 14px;
+  margin: 0;
+}
+.workbench-facts dt,
+.diagnostic-facts dt {
+  color: var(--color-text-2);
+  font-size: 12px;
+}
+.workbench-facts dd,
+.diagnostic-facts dd {
+  margin: 4px 0 0;
+}
+.response-facts {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.test-disclosure {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.test-disclosure summary {
+  cursor: pointer;
+  margin-bottom: 6px;
+}
+.test-disclosure code + code,
+.test-disclosure dd code {
+  display: block;
+}
+.workbench-opaque {
+  border: 1px solid var(--line);
+  padding: 10px;
+  margin: 0;
+  min-width: 0;
+}
+.result-panel .code-block {
+  max-block-size: 32rem;
+  overflow: auto;
+  margin: 0;
 }
 </style>

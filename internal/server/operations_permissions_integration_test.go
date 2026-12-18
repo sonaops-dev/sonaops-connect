@@ -37,7 +37,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	s := &service{Resources: &platform.Resources{DB: pool}}
 	up, group := seedBundleDeployment(t, ctx, s, "operations.test", "operations", "operations")
 	route := fixtureBundle().APIs[0].Definition.Route(group, up.ID)
-	route.UpstreamRevision = up.Revision
+
 	one, err := s.persistAPIDraft(ctx, route, "", "operations.one", "", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -342,7 +342,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot.Routes = []contract.Route{one.Route, two.Route}
-	if err = persistRelease(ctx, tx, snapshot, "operational diff", "fixture.publish", "", &releaseResult{}); err != nil {
+	if err = persistReleaseKind(ctx, tx, snapshot, "operational diff", "system", "fixture.publish", "", &releaseResult{}); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(ctx); err != nil {

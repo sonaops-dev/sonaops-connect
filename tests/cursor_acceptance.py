@@ -2,7 +2,6 @@
 
 import http.client
 import json
-import secrets
 import subprocess
 import time
 import urllib.request
@@ -28,7 +27,6 @@ def frames(response):
 def check_cursor(a):
     admin, developer, client = a.setup()
     base, upstream, _, _ = a.add_api(admin)
-    revision = a.published_upstream(admin, upstream)["revision"]
     prefix = "/manage/admin"
     routes = {}
     for version in ("v1", "v2", "none"):
@@ -53,7 +51,6 @@ def check_cursor(a):
                 "name": "SSE resume " + version,
                 "group_id": base["group_id"],
                 "upstream_id": upstream["id"],
-                "upstream_revision": revision,
                 "method": "GET",
                 "path": "/api/cursor/" + version,
                 "upstream_method": "GET",

@@ -5,9 +5,11 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
 func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
@@ -27,50 +29,152 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 	}
 	defer fixture.Close()
 	s := &service{Resources: &platform.Resources{DB: pool}}
-	one, two := platform.UUID(), platform.UUID()
-	for _, id := range []string{one, two} {
-		if _, err = fixture.Exec(ctx, `INSERT INTO gateway.instances(instance_id,desired_generation,loaded_generation,snapshot_digest,ready)
- VALUES($1,0,0,'',true)`, id); err != nil {
+	publish := func(upstream *contract.Upstream, applied bool) releaseResult {
+		t.Helper()
+		snapshot := contract.Snapshot{Policy: contract.DefaultRuntimePolicy()}
+		if upstream != nil {
+			snapshot.Upstreams = []contract.Upstream{*upstream}
+		}
+		tx, err := pool.Begin(ctx)
+		if err != nil {
 			t.Fatal(err)
 		}
+		defer tx.Rollback(ctx)
+		var result releaseResult
+		if err := persistReleaseKind(ctx, tx, snapshot, "deployment test", "system", "fixture.publish", "", &result); err != nil {
+			t.Fatal(err)
+		}
+		if applied {
+			if _, err := tx.Exec(ctx, "UPDATE management.upstreams SET published_revision_id=$2 WHERE id=$1", upstream.ID, upstream.Revision); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO management.upstream_applications(release_id,upstream_id,config_id) VALUES($1,$2,$3)", result.VersionID, upstream.ID, upstream.Revision); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return result
 	}
-	tx, err := pool.Begin(ctx)
+
+	gatewayConfig, err := pgxpool.ParseConfig(fixtureURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var published releaseResult
-	if err = persistRelease(ctx, tx, contract.Snapshot{Policy: contract.DefaultRuntimePolicy()}, "deployment test", "fixture.publish", "", &published); err != nil {
+	gatewayConfig.ConnConfig.User = "sona_gateway"
+	reportingPool, err := pgxpool.NewWithConfig(ctx, gatewayConfig)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err = tx.Commit(ctx); err != nil {
-		t.Fatal(err)
+	defer reportingPool.Close()
+	fixtureQueries := store.New(reportingPool)
+	report := func(id string, loaded, attempted releaseResult, serving bool, loadError string) {
+		t.Helper()
+		var digest string
+		if loaded.VersionID > 0 {
+			if err := fixture.QueryRow(ctx, "SELECT 'sha256:'||(snapshot->>'payload_hash') FROM gateway.versions WHERE id=$1", loaded.VersionID).Scan(&digest); err != nil {
+				t.Fatal(err)
+			}
+		}
+		instanceID, _ := platform.ParseUUID(id)
+		params := store.ReportGatewayInstanceParams{
+			InstanceID: instanceID, DesiredGeneration: attempted.Generation, LoadedGeneration: loaded.Generation,
+			LoadedVersionID:    pgtype.Int8{Int64: loaded.VersionID, Valid: loaded.VersionID > 0},
+			AttemptedVersionID: pgtype.Int8{Int64: attempted.VersionID, Valid: attempted.VersionID > 0},
+			SnapshotDigest:     digest, Ready: attempted == loaded && loadError == "", Serving: serving, LoadError: loadError,
+		}
+		if err := fixtureQueries.ReportGatewayInstance(ctx, params); err != nil {
+			t.Fatal(err)
+		}
 	}
-	view, err := s.releaseDeployment(ctx, published.VersionID)
-	if err != nil || view.Status != "deploying" || len(view.Instances) != 2 {
-		t.Fatalf("%+v %v", view, err)
+	current := publish(nil, false)
+	one, two := platform.UUID(), platform.UUID()
+	historical := func(release releaseResult, want string) {
+		t.Helper()
+		view, err := s.releaseDeployment(ctx, release.VersionID)
+		if err != nil || view.Status != want {
+			t.Fatalf("expected historical status %s, got %+v %v", want, view, err)
+		}
 	}
-	if _, err = fixture.Exec(ctx, "UPDATE gateway.instances SET desired_generation=$2,loaded_generation=$2,ready=true,snapshot_digest=(SELECT 'sha256:'||(snapshot->>'payload_hash') FROM gateway.versions WHERE id=$3),last_seen_at=now() WHERE instance_id=$1", one, published.Generation, published.VersionID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = fixture.Exec(ctx, "UPDATE gateway.instances SET desired_generation=$2,ready=false,load_error='rejected contract',last_seen_at=now() WHERE instance_id=$1", two, published.Generation); err != nil {
-		t.Fatal(err)
-	}
-	view, err = s.releaseDeployment(ctx, published.VersionID)
-	if err != nil || view.Status != "partially_failed" {
-		t.Fatalf("%+v %v", view, err)
-	}
-	if _, err = fixture.Exec(ctx, "UPDATE gateway.instances SET loaded_generation=$2,ready=true,load_error='',snapshot_digest=(SELECT 'sha256:'||(snapshot->>'payload_hash') FROM gateway.versions WHERE id=$3),last_seen_at=now() WHERE instance_id=$1", two, published.Generation, published.VersionID); err != nil {
-		t.Fatal(err)
-	}
-	view, err = s.releaseDeployment(ctx, published.VersionID)
+	historical(current, "submitted")
+	report(one, current, current, true, "")
+	view, err := s.currentReleaseDeployment(ctx, current.VersionID)
 	if err != nil || view.Status != "effective" {
-		t.Fatalf("%+v %v", view, err)
+		t.Fatalf("late boot did not serve active release: %+v %v", view, err)
 	}
-	if _, err = fixture.Exec(ctx, "UPDATE gateway.instances SET last_seen_at=now()-interval '1 minute' WHERE instance_id=$1", two); err != nil {
+	historical(current, "submitted")
+	report(two, current, current, true, "")
+
+	upstream := contract.Upstream{
+		ID: platform.UUID(), Identifier: "test-target", Scheme: "https", Host: "old.example.test", Port: 443,
+		Authentication: contract.UpstreamAuthentication{Type: "none"}, CallerIdentity: contract.CallerIdentity{Type: "none"},
+	}
+	if _, err := fixture.Exec(ctx, "INSERT INTO management.upstreams(id,name,identifier,draft) VALUES($1,$2,$3,$4)",
+		upstream.ID, "Test deployment", upstream.Identifier, upstream); err != nil {
 		t.Fatal(err)
 	}
-	view, err = s.releaseDeployment(ctx, published.VersionID)
-	if err != nil || view.Status == "effective" {
-		t.Fatalf("stale instance reported effective: %+v %v", view, err)
+	recordConfiguration := func(u contract.Upstream) contract.Upstream {
+		t.Helper()
+		digest, err := configDigest(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		if err := fixture.QueryRow(ctx, "INSERT INTO management.upstream_revisions(upstream_id,draft_generation,digest,definition,actor_id) VALUES($1,1,$2,$3,$4) RETURNING id::text",
+			u.ID, digest, u, actor(ctx).ID).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		u.Revision = id
+		return u
 	}
+	prior := recordConfiguration(upstream)
+	first := publish(&prior, true)
+	report(one, first, first, true, "")
+	report(two, first, first, true, "")
+	historical(first, "effective")
+	upstream.Host = "new.example.test"
+	target := recordConfiguration(upstream)
+	second := publish(&target, true)
+	historical(second, "deploying")
+	report(one, second, second, true, "")
+	report(two, first, second, true, "rejected snapshot")
+	historical(second, "partially_failed")
+	upstreamStatus := func(want string, total, ready, offline int) upstreamDeploymentView {
+		t.Helper()
+		view, err := s.readUpstreamDeployment(ctx, upstream.ID)
+		if err != nil || view.Status != want || view.Total != total || view.Ready != ready || view.Offline != offline {
+			t.Fatalf("expected upstream %s %d/%d, offline %d; got %+v %v", want, ready, total, offline, view, err)
+		}
+		if view.TargetReleaseID != second.VersionID {
+			t.Fatalf("upstream deployment target changed to unrelated release: %+v", view)
+		}
+		return view
+	}
+	state := upstreamStatus("partially_failed", 2, 1, 0)
+	for _, row := range state.Instances {
+		if row.ID == two && (row.LoadedAddress != "https://old.example.test" || !row.Serving) {
+			t.Fatalf("failed gateway lost actual running address: %+v", row)
+		}
+	}
+	report(two, second, second, true, "")
+	historical(second, "effective")
+	newer := publish(&target, false)
+	report(two, second, newer, true, "unrelated release failed")
+	upstreamStatus("effective", 2, 2, 0)
+	report(two, second, newer, false, "unrelated release failed")
+	upstreamStatus("unavailable", 2, 1, 0)
+	if _, err := fixture.Exec(ctx, "UPDATE gateway.instances SET last_seen_at=now()-interval '1 minute' WHERE instance_id=$1", two); err != nil {
+		t.Fatal(err)
+	}
+	upstreamStatus("effective", 1, 1, 1)
+	three := platform.UUID()
+	report(three, newer, newer, true, "")
+	upstreamStatus("effective", 2, 2, 1)
+	oneID, _ := platform.ParseUUID(one)
+	if err := fixtureQueries.StopGatewayInstance(ctx, oneID); err != nil {
+		t.Fatal(err)
+	}
+	upstreamStatus("effective", 1, 1, 1)
+	historical(second, "effective")
 }

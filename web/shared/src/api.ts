@@ -335,13 +335,12 @@ export interface StreamPolicy {
 }
 
 export interface TestEvidence {
-  upstream_target?: 'published' | 'draft'
+  upstream_target: 'applied' | 'pending'
   upstream_digest?: string
   id: string
   api_revision_id: string
   upstream_revision_id: string
   api_digest?: string
-  upstream_revision?: string
   compiler_digest: string
   policy_digest: string
   created_at: string
@@ -362,7 +361,6 @@ export interface APIRoute extends APIIdentity {
   revision?: string
   group_key?: string
   upstream_id: string
-  upstream_revision?: string
   upstream_method: string
   upstream_path: string
   timeout_ms: number

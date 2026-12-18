@@ -75,7 +75,7 @@ func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contr
 	groups := make(map[string]contract.BundleGroup)
 	upstreams := make(map[string]contract.Upstream, len(snapshot.Upstreams))
 	for _, upstream := range snapshot.Upstreams {
-		upstreams[contract.UpstreamKey(upstream.ID, upstream.Revision)] = upstream
+		upstreams[upstream.ID] = upstream
 	}
 	for _, route := range snapshot.Routes {
 		apiKey := apiKeys[route.ID]
@@ -86,7 +86,7 @@ func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contr
 			return bundle, err
 		}
 		groupKey := groupKeys[route.GroupID]
-		upstream := upstreams[contract.UpstreamKey(route.UpstreamID, route.UpstreamRevision)]
+		upstream := upstreams[route.UpstreamID]
 		item := contract.BundleAPI{Key: apiKey, GroupKey: groupKey, UpstreamKey: upstream.Identifier, Definition: contract.DefinitionOf(route)}
 		bundle.APIs = append(bundle.APIs, item)
 		groups[groupKey] = contract.BundleGroup{Key: groupKey, Name: route.Group}

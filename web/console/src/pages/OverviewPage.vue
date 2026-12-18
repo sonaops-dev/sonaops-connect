@@ -24,6 +24,7 @@ import { locale, t } from '../../../shared/src/locale'
 import { usePageData, type PageHeading } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
 import { useConsoleAccess } from '../access'
+import { deploymentLabels } from '../deploymentPresentation'
 
 type Range = '24h' | '7d'
 type TimeWindow = { from: string; to: string }
@@ -38,7 +39,7 @@ type Overview = Bucket & {
   developers: number
   applications: number
   active_version: number | null
-  deployment: { status: keyof typeof deployments; ready: number; total: number } | null
+  deployment: { status: keyof typeof deploymentLabels; ready: number; total: number } | null
 }
 
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
@@ -46,13 +47,6 @@ const emit = defineEmits<{ navigate: [page: string, params?: URLSearchParams] }>
 const access = useConsoleAccess()
 const range = computed<Range>(() => (props.params.get('range') === '7d' ? '7d' : '24h'))
 const showAllReasons = ref(false)
-const deployments = {
-  submitted: { label: 'deployment.submitted', status: 'normal' },
-  deploying: { label: 'deployment.deploying', status: 'processing' },
-  effective: { label: 'deployment.effective', status: 'success' },
-  partially_failed: { label: 'deployment.partiallyFailed', status: 'danger' },
-} as const
-
 const { data, busy, error, status, refresh } = usePageData(
   () => admin.get<Overview>('overview/workspace?range=' + range.value),
   undefined,
@@ -336,7 +330,9 @@ function axisLabel(bucket: Bucket) {
                     :stroke-width="8"
                     :percent="deployment.ready / deployment.total"
                     :show-text="false"
-                    :status="deployment.status === 'partially_failed' ? 'danger' : undefined"
+                    :status="
+                      deploymentLabels[deployment.status].status === 'danger' ? 'danger' : undefined
+                    "
                     aria-hidden="true"
                   />
                   <span class="readiness-count">
@@ -354,8 +350,8 @@ function axisLabel(bucket: Bucket) {
                 <strong>#{{ data.active_version }}</strong>
               </div>
               <Badge
-                :status="deployments[deployment.status].status"
-                :text="t(deployments[deployment.status].label)"
+                :status="deploymentLabels[deployment.status].status"
+                :text="t(deploymentLabels[deployment.status].text)"
               />
             </div>
           </div>

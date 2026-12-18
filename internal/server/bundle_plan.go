@@ -55,14 +55,14 @@ type bundleTarget struct {
 
 func (target bundleTarget) revision(planID, contentDigest string) (string, error) {
 	type apiFingerprint struct {
-		ID, GroupID, UpstreamID, UpstreamRevision, DraftRevision string
-		Live, Disabled                                           bool
-		AffectedDevelopers, AffectedApplications                 int64
+		ID, GroupID, UpstreamID, DraftRevision   string
+		Live, Disabled                           bool
+		AffectedDevelopers, AffectedApplications int64
 	}
 	apis := make([]apiFingerprint, 0, len(target.APIs))
 	for _, api := range target.APIs {
 		apis = append(apis, apiFingerprint{
-			ID: api.Route.ID, GroupID: api.Route.GroupID, UpstreamID: api.Route.UpstreamID, UpstreamRevision: api.Route.UpstreamRevision, DraftRevision: api.DraftRevision,
+			ID: api.Route.ID, GroupID: api.Route.GroupID, UpstreamID: api.Route.UpstreamID, DraftRevision: api.DraftRevision,
 			Live: api.Live, Disabled: api.Disabled, AffectedDevelopers: api.Change.AffectedDevelopers,
 			AffectedApplications: api.Change.AffectedApplications,
 		})
@@ -125,14 +125,7 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, bundle c
 		if !ok {
 			return target, releaseFault{fmt.Sprintf("API %q requires a published, enabled target upstream %q", item.Key, targetKey)}
 		}
-		var upstreamRevision string
-		if err := tx.QueryRow(ctx, "SELECT published_revision_id::text FROM management.upstreams WHERE id=$1", upstream).Scan(&upstreamRevision); err != nil {
-			return target, err
-		}
-		if err := ensureSnapshotUpstream(ctx, tx, &target.Snapshot, upstream, upstreamRevision); err != nil {
-			return target, err
-		}
-		api, err := resolveBundleAPI(ctx, tx, planID, item, groups[item.GroupKey], upstream, upstreamRevision, active, bundle.Schemas)
+		api, err := resolveBundleAPI(ctx, tx, planID, item, groups[item.GroupKey], upstream, active, bundle.Schemas)
 		if err != nil {
 			return target, err
 		}
@@ -198,44 +191,9 @@ func publishedBundleUpstreams(ctx context.Context, tx pgx.Tx) (map[string]string
 	return out, nil
 }
 
-// Include the exact immutable dependency even when a historical business
-// snapshot no longer contains the latest published upstream revision.
-func ensureSnapshotUpstream(ctx context.Context, tx pgx.Tx, snapshot *contract.Snapshot, id, revision string) error {
-	for _, u := range snapshot.Upstreams {
-		if u.ID == id && u.Revision == revision {
-			return nil
-		}
-	}
-	var upstream contract.Upstream
-	var expected string
-	if err := tx.QueryRow(ctx, "SELECT definition,digest FROM management.upstream_revisions WHERE upstream_id=$1 AND id=$2", id, revision).Scan(&upstream, &expected); err != nil {
-		return err
-	}
-	if upstream.ID != id || upstream.Revision != "" {
-		return releaseFault{"Upstream revision identity is invalid"}
-	}
-	digest, err := configDigest(upstream)
-	if err != nil {
-		return err
-	}
-	if digest != expected {
-		return releaseFault{"Upstream revision digest is invalid"}
-	}
-	if err = upstream.Validate(); err != nil {
-		return err
-	}
-	upstream.Revision = revision
-	snapshot.Upstreams = append(snapshot.Upstreams, upstream)
-	slices.SortFunc(snapshot.Upstreams, func(a, b contract.Upstream) int {
-		return strings.Compare(contract.UpstreamKey(a.ID, a.Revision), contract.UpstreamKey(b.ID, b.Revision))
-	})
-	return nil
-}
-
-func resolveBundleAPI(ctx context.Context, tx pgx.Tx, planID string, item contract.BundleAPI, group bundleGroupTarget, upstreamID, upstreamRevision string, active map[string]contract.Route, catalog []contract.SchemaRevision) (bundleAPITarget, error) {
+func resolveBundleAPI(ctx context.Context, tx pgx.Tx, planID string, item contract.BundleAPI, group bundleGroupTarget, upstreamID string, active map[string]contract.Route, catalog []contract.SchemaRevision) (bundleAPITarget, error) {
 	route := item.Definition.Route(group.ID, upstreamID)
 	route.SchemaCatalog = catalog
-	route.UpstreamRevision = upstreamRevision
 	route.Group = group.Name
 	target := bundleAPITarget{Key: item.Key, Route: route, Live: true,
 		Change: bundleChange{Warnings: rawExposureWarnings(route), Key: item.Key, Action: "create", Method: route.Method, Path: route.Path}}

@@ -60,19 +60,16 @@ function dependencies() {
   return { group: draft.value.group_id, upstream: draft.value.upstream_id }
 }
 defineExpose({ hasChanges, dependencies })
-const upstreamRevision = computed(
-  () =>
-    props.upstreams.find((row) => row.id === draft.value.upstream_id)?.published_config?.revision,
+const upstreamAvailable = computed(
+  () => props.upstreams.find((row) => row.id === draft.value.upstream_id)?.published_config,
 )
 interface PlanInput {
   source: typeof draft.value
-  upstream_revision: string
   selections: ImportSelection[]
 }
 const plan = ref<{
   input: PlanInput
   digest: string
-  upstream_revision: string
   drafts: ImportDraft[]
 }>()
 const { busy, error, run } = useAction()
@@ -103,7 +100,7 @@ async function readDocument(file?: File) {
 
 function analyze() {
   if (props.blocked) return
-  if (!draft.value.group_id || !upstreamRevision.value) {
+  if (!draft.value.group_id || !upstreamAvailable.value) {
     error.value = t('importCandidates.selectAnApiGroupAndUpstreamBeforePreviewing')
     return
   }
@@ -145,8 +142,7 @@ function review(candidate: Candidate) {
 
 function previewBatch() {
   if (props.blocked) return
-  const revision = upstreamRevision.value
-  if (!revision || !selected.value.length) return
+  if (!upstreamAvailable.value || !selected.value.length) return
   return run(async () => {
     const selections = selected.value.map((id): ImportSelection => {
       const draft = reviewed.value[id]
@@ -154,7 +150,7 @@ function previewBatch() {
       const { key, ...route } = draft
       return { candidate_id: id, key, route, confirm_public_fields: true }
     })
-    const input: PlanInput = { source: { ...draft.value }, upstream_revision: revision, selections }
+    const input: PlanInput = { source: { ...draft.value }, selections }
     const preview = await admin.send<Omit<NonNullable<typeof plan.value>, 'input'>>(
       'import/plan',
       'POST',
@@ -408,9 +404,6 @@ function requestFields(route: APIRoute) {
       class="panel padded"
     >
       <h2>{{ t('importCandidates.previewBatch') }}</h2>
-      <p>
-        {{ t('workspace.upstreamRevision') }} <code>{{ plan.upstream_revision }}</code>
-      </p>
       <p>
         {{ t('importCandidates.digest') }} <code>{{ plan.digest }}</code>
       </p>
