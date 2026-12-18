@@ -20,6 +20,8 @@
 
 已选择分组和上游时，可用普通 JSON API 的当前表单预览请求映射与响应投影。公开请求可无正文，或使用 JSON 正文。点击「编辑样例」可填写路径、查询、业务请求头和正文，响应页还可切换上游状态及样例。两列按文本行标出差异，长内容可展开。仅输入脱敏样例。视图展示声明的业务字段和映射结果，省略传输层细节，不代表网络抓包。
 
+管理接口 `POST /apis/limits` 仅预估草稿限制。请求上限 8 KiB，包含 `upstream_id`、`timeout_ms`、`rate_per_minute`，可选 `governance` 和 `stream`（`max_bytes`、`max_duration_ms`）。操作者须有目标上游的 `apis:write` 权限。服务端使用当前生效的平台策略和已发布的上游修订，按网关的限制计算规则返回 `default_timeout_ms`、`default_rate_per_minute`、`effective.limits` 与 `effective.sources`。结果未计入待应用的上游改动或特定应用的限制。该请求不访问上游，不保存草稿，不生成测试证据。
+
 管理接口 `POST /apis/preview` 接收 `route`、`input` 及可选 `fixture`（`status`、`body`）。请求和结果分别限制为 1 MiB。操作者须有 `apis:write`、`apis:simulate`，对选择的分组和上游有 API 写权限，且能读取引用的 Schema 修订。已有 API 同时检查该 API 两项权限。服务端用契约编译器、模拟身份、凭证占位值和受限表达式预算计算。不会读取实际上游连接配置、发送上游请求、保存草稿或产生测试证据。Raw、流式、WebSocket、入站 Webhook 仍走各自的测试路径。
 
 测试页使用已保存版本。模拟测试的对照左侧来自操作者提交的样例，实测只显示可用的上游诊断摘要。执行状态、HTTP 状态和公开结果码分开。离开时仅切换预设或查看结果无需确认，自定义输入和文件仍有丢弃提醒。

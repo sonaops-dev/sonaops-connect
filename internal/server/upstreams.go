@@ -479,6 +479,7 @@ func loadUpstreamDraft(ctx context.Context, q interface {
 }
 
 type upstreamHistoryRecord struct {
+	ActorName string            `json:"actor_name,omitempty"`
 	ID        int64             `json:"id"`
 	CreatedAt time.Time         `json:"created_at"`
 	Note      string            `json:"note"`
@@ -499,11 +500,13 @@ func (s *service) readUpstreamHistory(ctx context.Context, id string) ([]upstrea
 	if err := s.requireResource(ctx, "upstreams:read", "upstream", id); err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.Query(ctx, `SELECT v.id,v.created_at,v.note,
+	rows, err := s.DB.Query(ctx, `SELECT
+ CASE WHEN $2::boolean OR (v.actor=$3 AND v.actor_type=$4) THEN v.actor_name ELSE '' END,
+ v.id,v.created_at,v.note,
  a.release_id=max(a.release_id) OVER (),r.definition
  FROM management.upstream_applications a JOIN gateway.versions v ON v.id=a.release_id
  JOIN management.upstream_revisions r ON r.id=a.config_id
- WHERE a.upstream_id=$1 ORDER BY v.id DESC LIMIT 100`, id)
+ WHERE a.upstream_id=$1 ORDER BY v.id DESC LIMIT 100`, id, actor(ctx).Role == "admin", actor(ctx).ID, managementAccess(ctx).ActorType())
 	if err != nil {
 		return nil, err
 	}
