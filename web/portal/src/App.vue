@@ -32,7 +32,7 @@ const pages: Record<string, ReturnType<typeof defineWorkspacePage>> = {
 const navigation = computed(() => [
   {
     name: 'overview',
-    title: t('common.overview'),
+    title: t('workbench.title'),
     icon: IconDashboard,
     group: t('common.workspace'),
   },
@@ -85,14 +85,21 @@ const details = computed<Record<string, string>>(() => ({
 
 const currentPage = ref<{
   canLeave?: () => boolean | Promise<boolean>
-  canChangeSelection?: (id: string) => boolean | Promise<boolean>
+  canChangeSelection?: (id: string, application: string) => boolean | Promise<boolean>
 }>()
 const { page, params, session, loading, error, setPage, logout, restoreSession } = useWorkspace(
   navigation.value.map((item) => item.name),
   () => currentPage.value?.canLeave?.() ?? true,
-  (name, nextParams) =>
-    name !== 'debug' ||
-    (currentPage.value?.canChangeSelection?.(nextParams.get('api') ?? '') ?? true),
+  (name, nextParams) => {
+    if (name === 'applications') return currentPage.value?.canLeave?.() ?? true
+    if (name !== 'debug') return true
+    return (
+      currentPage.value?.canChangeSelection?.(
+        nextParams.get('api') ?? '',
+        nextParams.get('application_id') ?? '',
+      ) ?? true
+    )
+  },
 )
 useWorkspaceLoading(loading)
 const { platform } = usePlatform('common.developerPortal', () =>
@@ -109,23 +116,40 @@ const catalogSelection = computed(() =>
   page.value === 'catalog' ? (params.value.get('api') ?? '') : '',
 )
 const createApplication = ref(false)
-function navigate(name: string) {
+function updateLogFilters(next: URLSearchParams) {
+  if (page.value === 'logs') setPage('logs', next, true)
+}
+function navigate(name: string, query = new URLSearchParams()) {
   if (name === 'create-application') {
     createApplication.value = true
     setPage('applications')
     return
   }
+  if (name === 'debug' && page.value === 'debug') return
   createApplication.value = false
-  setPage(name)
+  setPage(name, query, name === 'overview' && page.value === 'overview')
 }
+function clearApplicationSelection() {
+  setPage('applications', new URLSearchParams(), true)
+}
+function debugQuery(id: string, application: string) {
+  const query = new URLSearchParams()
+  if (id) query.set('api', id)
+  if (application) query.set('application_id', application)
+  return query
+}
+const selectedApplication = computed(() => params.value.get('application_id') ?? '')
 function openDebug(id: string) {
-  setPage('debug', new URLSearchParams(id ? { api: id } : {}))
+  setPage('debug', debugQuery(id, selectedApplication.value))
 }
 function selectDebugApi(id: string) {
-  setPage('debug', new URLSearchParams(id ? { api: id } : {}), true)
+  setPage('debug', debugQuery(id, selectedApplication.value), true)
+}
+function selectDebugApplication(id: string) {
+  setPage('debug', debugQuery(debugSelection.value, id), true)
 }
 function selectCatalogApi(id: string, replace = false) {
-  setPage('catalog', new URLSearchParams(id ? { api: id } : {}), replace)
+  setPage('catalog', debugQuery(id, selectedApplication.value), replace)
 }
 </script>
 
@@ -169,32 +193,41 @@ function selectCatalogApi(id: string, replace = false) {
         :key="page"
         :heading="heading"
         v-bind="
-          page === 'logs'
-            ? { params }
-            : page === 'debug'
-              ? { selected: debugSelection }
-              : page === 'catalog'
-                ? { selected: catalogSelection }
-                : page === 'account'
-                  ? { email: session.email }
-                  : page === 'applications'
-                    ? { createOnMount: createApplication }
-                    : {}
+          page === 'overview'
+            ? { params, supportEmail: platform.support_email }
+            : page === 'logs'
+              ? { params }
+              : page === 'debug'
+                ? { selected: debugSelection, selectedApplication }
+                : page === 'catalog'
+                  ? { selected: catalogSelection }
+                  : page === 'account'
+                    ? { email: session.email }
+                    : page === 'applications'
+                      ? {
+                          createOnMount: createApplication,
+                          selected: selectedApplication,
+                          tab: params.get('tab'),
+                        }
+                      : {}
         "
         v-on="
-          page === 'overview'
-            ? { navigate }
-            : page === 'debug'
-              ? { navigate, selectApi: selectDebugApi }
-              : page === 'catalog'
-                ? { debug: openDebug, selectApi: selectCatalogApi }
-                : page === 'applications'
-                  ? {
-                      createOpened: () => {
-                        createApplication = false
-                      },
-                    }
-                  : {}
+          page === 'logs'
+            ? { filters: updateLogFilters }
+            : page === 'overview'
+              ? { navigate }
+              : page === 'debug'
+                ? { navigate, selectApi: selectDebugApi, selectApplication: selectDebugApplication }
+                : page === 'catalog'
+                  ? { debug: openDebug, selectApi: selectCatalogApi }
+                  : page === 'applications'
+                    ? {
+                        selectionOpened: clearApplicationSelection,
+                        createOpened: () => {
+                          createApplication = false
+                        },
+                      }
+                    : {}
         "
       />
     </AppFrame>

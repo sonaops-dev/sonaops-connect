@@ -21,7 +21,7 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { timestamp, uiMessage } from '../../../shared/src/api'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
-const props = defineProps<{ heading: PageHeading }>()
+const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 import { admin } from '../consoleAPI'
 import type { Version } from '../consoleAPI'
 import DeploymentEvidence from '../DeploymentEvidence.vue'
@@ -47,6 +47,13 @@ const {
 providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const viewingId = ref<number>()
+watch(
+  () => props.params.get('deployment'),
+  (id) => {
+    viewingId.value = id ? Number(id) : undefined
+  },
+  { immediate: true },
+)
 const viewing = computed(() => versions.value.find((version) => version.id === viewingId.value))
 const changeKinds = {
   api: 'versions.changeKindApi',

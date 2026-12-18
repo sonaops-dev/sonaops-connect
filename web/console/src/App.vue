@@ -178,6 +178,9 @@ function allowedPage(name: string) {
   )
 }
 const visibleNavigation = computed(() => navigation.value.filter((item) => allowedPage(item.name)))
+function updateLogFilters(next: URLSearchParams) {
+  if (page.value === 'logs') setPage('logs', next, true)
+}
 function navigate(name: string, nextParams?: URLSearchParams) {
   if (allowedPage(name)) setPage(name, nextParams)
 }
@@ -250,16 +253,26 @@ const heading = computed(() => ({
         v-if="allowedPage(page)"
         ref="currentPage"
         :is="pages[page]"
-        :key="page === 'logs' ? page + '?' + params.toString() : page"
+        :key="page"
         :heading="heading"
         v-bind="
           page === 'settings'
             ? { accountEmail: session.email, refreshPlatform }
-            : page === 'logs' || page === 'overview' || page === 'applications' || page === 'apis'
+            : page === 'logs' ||
+                page === 'versions' ||
+                page === 'overview' ||
+                page === 'applications' ||
+                page === 'apis'
               ? { params }
               : {}
         "
-        v-on="page === 'overview' || page === 'apis' ? { navigate } : {}"
+        v-on="
+          page === 'logs'
+            ? { filters: updateLogFilters }
+            : page === 'overview' || page === 'apis'
+              ? { navigate }
+              : {}
+        "
       />
     </AppFrame>
     <DecisionDialog />

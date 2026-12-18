@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "@arco-design/web-vue": "2.59.0",
+    "echarts": "6.1.0",
     "petite-vue-i18n": "11.5.1",
     "vue": "3.5.47"
   }

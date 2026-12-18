@@ -89,6 +89,7 @@ watch(
   () =>
     nextTick(() => {
       if (pageScroll.value) pageScroll.value.scrollTop = 0
+      if (mainContent.value) mainContent.value.scrollTop = 0
       mainContent.value?.focus({ preventScroll: true })
     }),
 )
@@ -376,6 +377,7 @@ function deactivatePage(element: Element) {
         id="main-content"
         ref="mainContent"
         class="content"
+        :class="{ 'overview-scroll': page === 'overview' }"
         tabindex="-1"
       >
         <div class="workspace-breadcrumb">
@@ -408,6 +410,18 @@ function deactivatePage(element: Element) {
 </template>
 
 <style scoped>
+.overview-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.overview-scroll > .workspace-page {
+  overflow: visible;
+  flex: none;
+}
+.overview-scroll > .workspace-breadcrumb {
+  width: min(100%, 1760px);
+  margin-inline: auto;
+}
 .workspace-page-enter-active {
   transition: opacity 160ms ease-out;
 }

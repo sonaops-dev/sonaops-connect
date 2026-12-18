@@ -37,9 +37,10 @@ const props = defineProps<{
   catalog: PublicAPI[]
   applications: Application[]
   selected: string
+  selectedApplication: string
   dataReady: boolean
 }>()
-const emit = defineEmits<{ selectApi: [id: string] }>()
+const emit = defineEmits<{ selectApi: [id: string]; selectApplication: [id: string] }>()
 const apiID = ref(props.selected)
 const apiSelectKey = ref(0)
 const requestTab = ref('parameters')
@@ -73,6 +74,35 @@ const token = ref('')
 const idempotencyKey = ref('')
 const application = computed(() => taskApplication(token.value, props.applications))
 const task = ref<{ id?: string; state?: string; key?: string; unknown?: boolean }>()
+const enabledApps = computed(() => props.applications.filter((app) => app.enabled))
+const selectedApp = computed(() =>
+  enabledApps.value.find((app) => app.id === props.selectedApplication),
+)
+const availableAPIs = computed(() =>
+  props.selectedApplication
+    ? props.catalog.filter((api) => api.id && selectedApp.value?.api_ids.includes(api.id))
+    : props.catalog,
+)
+const documentation = computed(() => {
+  const params = new URLSearchParams({ api: apiID.value })
+  if (selectedApp.value?.api_ids.includes(apiID.value))
+    params.set('application_id', selectedApp.value.id)
+  return '#catalog?' + params
+})
+const appError = computed(() => {
+  if (props.selectedApplication && !selectedApp.value) return t('workbench.appUnavailable')
+  if (route.value && !availableAPIs.value.includes(route.value))
+    return t('workbench.apiUnavailable')
+  if (
+    token.value.trim() &&
+    route.value?.id &&
+    (!application.value?.api_ids.includes(route.value.id) ||
+      (selectedApp.value && application.value.id !== selectedApp.value.id))
+  ) {
+    return t('workbench.tokenMismatch')
+  }
+  return ''
+})
 const taskAuthorized = computed(
   () =>
     !!route.value?.id &&
@@ -147,7 +177,8 @@ async function canLeave() {
   if (!hasWork()) return true
   return await confirmDiscard(t(busy.value ? 'debugDraft.running' : 'debugDraft.leave'))
 }
-async function canChangeSelection(value: string) {
+async function canChangeSelection(value: string, app = props.selectedApplication) {
+  if (app !== props.selectedApplication) return canLeave()
   return (
     value === apiID.value ||
     !hasRequestWork() ||
@@ -163,6 +194,20 @@ async function selectApi(value: unknown) {
   }
   apiID.value = value
 }
+const applicationSelectKey = ref(0)
+async function selectApplication(value: unknown) {
+  const id = typeof value === 'string' ? value : ''
+  if (id === props.selectedApplication) return
+  if (await canChangeSelection(apiID.value, id)) emit('selectApplication', id)
+  else applicationSelectKey.value++
+}
+watch(
+  () => props.selectedApplication,
+  () => {
+    token.value = ''
+    resetApiInputs()
+  },
+)
 function invalidAttrs(label: string) {
   return errorTarget.value === label
     ? { 'aria-invalid': true, 'aria-describedby': 'debug-error' }
@@ -230,7 +275,7 @@ async function useLatestApi() {
 watch(
   apiID,
   (id) => {
-    emit('selectApi', id)
+    if (props.selected !== id) emit('selectApi', id)
     resetApiInputs()
   },
   { flush: 'sync' },
@@ -298,7 +343,7 @@ watch(
 )
 async function run(confirmedCancel = false) {
   const active = route.value
-  if (!props.dataReady || !active || routeChanged.value || busy.value) return
+  if (!props.dataReady || !active || routeChanged.value || busy.value || appError.value) return
   error.value = ''
   errorTarget.value = ''
   if (!token.value.trim()) {
@@ -319,11 +364,6 @@ async function run(confirmedCancel = false) {
     )
     error.value =
       t('debugPanel.queryParameters') + ' · ' + missing[0] + ' · ' + t('common.required')
-    return
-  }
-  if (active.task && !taskAuthorized.value) {
-    focusInvalid(t('debugPanel.bearerToken'), 'authentication')
-    error.value = t('task.applicationRequired')
     return
   }
   if (
@@ -601,12 +641,7 @@ function confirmCancel() {
                 type="primary"
                 html-type="submit"
                 :loading="busy"
-                :disabled="
-                  !dataReady ||
-                  !route ||
-                  routeChanged ||
-                  (!!route.task && !!token && !taskAuthorized)
-                "
+                :disabled="!dataReady || !route || routeChanged || !!appError"
                 >{{ t('debugPanel.sendRequest') }}</Button
               ><Button
                 v-if="busy"
@@ -615,20 +650,34 @@ function confirmCancel() {
               >
             </div>
           </div>
+          <FormItem :label="t('common.application')">
+            <Select
+              :key="applicationSelectKey"
+              :model-value="selectedApp?.id ?? ''"
+              allow-search
+              :disabled="busy"
+              :aria-label="t('common.application')"
+              :options="[
+                { value: '', label: t('workbench.autoApp') },
+                ...enabledApps.map((app) => ({ value: app.id, label: app.name })),
+              ]"
+              @change="selectApplication"
+            />
+          </FormItem>
           <FormItem
             label="API"
             required
           >
             <Select
               :key="apiSelectKey"
-              :model-value="apiID"
+              :model-value="availableAPIs.some((api) => api.id === apiID) ? apiID : undefined"
               @change="selectApi"
               :disabled="busy"
               allow-search
               aria-label="API"
               :placeholder="t('debugPanel.selectAPublishedApi')"
               :options="
-                catalog.map((item) => ({
+                availableAPIs.map((item) => ({
                   value: item.id ?? '',
                   label: [item.method, item.path, item.name].join('  '),
                 }))
@@ -643,7 +692,7 @@ function confirmCancel() {
             <HttpMethod :method="displayRoute.method" />
             <code>{{ displayRoute.path }}</code
             ><a
-              :href="'#catalog?api=' + encodeURIComponent(apiID)"
+              :href="documentation"
               target="_blank"
               rel="noopener"
               >{{ t('portal.apiDocumentation') }}</a
@@ -662,10 +711,18 @@ function confirmCancel() {
             >
           </Alert>
           <Alert
-            v-if="displayRoute?.task && token && !taskAuthorized && !routeChanged"
+            v-if="appError && dataReady && !routeChanged"
             type="warning"
           >
-            {{ t('task.applicationRequired') }}
+            {{ appError }}
+            <Button
+              v-if="selectedApplication && !selectedApp"
+              type="text"
+              :disabled="busy"
+              @click="selectApplication('')"
+            >
+              {{ t('workbench.autoApp') }}
+            </Button>
           </Alert>
           <Alert v-if="displayRoute?.task">{{ t('task.semantics') }}</Alert>
           <FormItem

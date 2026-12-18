@@ -7,8 +7,12 @@ import PageView from '../../../shared/src/PageView.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import { Alert, Button } from '@arco-design/web-vue'
 import type { PageHeading } from '../../../shared/src/pageData'
-const props = defineProps<{ heading: PageHeading; selected: string }>()
-const emit = defineEmits<{ navigate: [name: string]; selectApi: [id: string] }>()
+const props = defineProps<{ heading: PageHeading; selected: string; selectedApplication: string }>()
+const emit = defineEmits<{
+  navigate: [name: string]
+  selectApi: [id: string]
+  selectApplication: [id: string]
+}>()
 import DebugPanel from '../DebugPanel.vue'
 import type { Application, PublicAPI } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
@@ -32,8 +36,8 @@ const panel = useTemplateRef('panel')
 async function canLeave() {
   return (await panel.value?.canLeave()) ?? true
 }
-async function canChangeSelection(id: string) {
-  return (await panel.value?.canChangeSelection(id)) ?? true
+async function canChangeSelection(id: string, application = props.selectedApplication) {
+  return (await panel.value?.canChangeSelection(id, application)) ?? true
 }
 async function clearSelection() {
   if (await canChangeSelection('')) emit('selectApi', '')
@@ -81,6 +85,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
       :applications="data.applications"
       :data-ready="status === 'ready'"
       :selected="props.selected"
+      :selected-application="props.selectedApplication"
+      @select-application="emit('selectApplication', $event)"
       @select-api="emit('selectApi', $event)"
     />
     <section

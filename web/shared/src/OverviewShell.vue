@@ -1,0 +1,164 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import {
+  Alert,
+  Button,
+  RadioGroup,
+  Radio,
+  Switch,
+  Skeleton,
+  SkeletonLine,
+} from '@arco-design/web-vue'
+import { IconRefresh } from '@arco-design/web-vue/es/icon'
+import { locale, t } from './locale'
+import { uiMessage } from './api'
+import type { Period } from './overview'
+import type { LoadStatus } from './pageData'
+const props = defineProps<{
+  title: string
+  range: Period
+  busy: boolean
+  status: LoadStatus
+  error: string
+  updated?: string
+}>()
+const emit = defineEmits<{ range: [range: Period]; refresh: []; auto: [] }>()
+const zh = computed(() => locale.value === 'zh-CN')
+const auto = ref(false)
+const show = computed(() => ['ready', 'refreshing', 'stale'].includes(props.status))
+watch(auto, (enabled, _, cleanup) => {
+  if (!enabled) return
+  const timer = window.setInterval(() => {
+    if (!document.hidden && !props.busy) emit('auto')
+  }, 60000)
+  cleanup(() => window.clearInterval(timer))
+})
+</script>
+<template>
+  <div class="overview-shell">
+    <header>
+      <h1>{{ title }}</h1>
+      <div class="controls">
+        <slot name="filters" />
+        <RadioGroup
+          type="button"
+          :model-value="range"
+          @change="emit('range', $event as Period)"
+        >
+          <Radio value="1h">{{ zh ? '近 1 小时' : '1 hour' }}</Radio
+          ><Radio value="24h">{{ zh ? '近 24 小时' : '24 hours' }}</Radio
+          ><Radio value="7d">{{ zh ? '近 7 天' : '7 days' }}</Radio>
+        </RadioGroup>
+        <div class="controls">
+          <small v-if="updated && show"
+            >{{ zh ? '更新于' : 'Updated' }}
+            {{ new Date(updated).toLocaleTimeString(locale, { hourCycle: 'h23' }) }}</small
+          >
+          <span class="auto"
+            ><Switch
+              v-model="auto"
+              size="small"
+              :aria-label="zh ? '每分钟自动刷新' : 'Refresh every minute'"
+            />{{ zh ? '每分钟刷新' : 'Auto · 1 min' }}</span
+          >
+          <Button
+            :loading="busy"
+            :aria-label="t('pageView.refresh')"
+            :title="t('pageView.refresh')"
+            shape="square"
+            @click="emit('refresh')"
+            ><template #icon><IconRefresh /></template
+          ></Button>
+        </div>
+      </div>
+    </header>
+    <Alert
+      v-if="error"
+      type="error"
+      ><span v-if="status === 'stale'">{{ t('pageView.stale') }} </span>{{ uiMessage(error)
+      }}<template #action
+        ><Button
+          @click="emit('refresh')"
+          :disabled="busy"
+          >{{ t('pageView.retryPage') }}</Button
+        ></template
+      ></Alert
+    >
+    <div
+      v-if="status === 'initial-loading'"
+      class="loading"
+      role="status"
+      :aria-label="t('common.loading')"
+    >
+      <Skeleton
+        v-for="n in 5"
+        :key="n"
+        ><SkeletonLine
+          :rows="n === 1 ? 2 : 5"
+          :line-spacing="18"
+          :line-height="22"
+      /></Skeleton>
+    </div>
+    <slot v-else-if="show" />
+  </div>
+</template>
+<style scoped>
+.overview-shell {
+  margin-inline: auto;
+  width: min(100%, 1760px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  container: overview / inline-size;
+  padding-bottom: 16px;
+}
+header,
+.controls,
+.auto {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+header {
+  justify-content: space-between;
+}
+.auto,
+small {
+  color: var(--color-text-2);
+  font-size: 12px;
+  gap: 6px;
+}
+h1 {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 500;
+  margin: 0;
+}
+.loading {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: 2fr 1fr;
+  animation: reveal 0.18s 0.18s both;
+}
+.loading > * {
+  background: var(--color-bg-2);
+  padding: 20px;
+}
+.loading > :first-child {
+  grid-column: 1/-1;
+}
+@keyframes reveal {
+  from {
+    opacity: 0;
+  }
+}
+@container overview (max-width:740px) {
+  .loading {
+    grid-template-columns: 1fr;
+  }
+  .controls {
+    gap: 8px;
+  }
+}
+</style>

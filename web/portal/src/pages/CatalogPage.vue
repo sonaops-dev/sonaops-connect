@@ -191,59 +191,6 @@ const groupMigrations = computed(() =>
       api.id !== selectedApi.value.id,
   ),
 )
-function shellWord(value: string) {
-  return "'" + value.replaceAll("'", "'\"'\"'") + "'"
-}
-const requestExample = computed(() => {
-  const api = selectedApi.value
-  if (!api) return ''
-  const request = api.public_request
-  const path = api.path.replace(/\{([^}]+)\}/g, (_, name) => encodeURIComponent(name.toUpperCase()))
-  const query = new URLSearchParams()
-  for (const [name, parameter] of Object.entries(request.query ?? {})) {
-    if (parameter.required) query.set(name, 'VALUE')
-  }
-  if (api.websocket_policy) {
-    const headers = Object.entries(request.headers ?? {})
-      .filter(([, field]) => field.required)
-      .map(([name]) => '-H ' + shellWord(name + ': VALUE'))
-    return [
-      'websocat -t -H "Authorization: Bearer $ACCESS_TOKEN"',
-      ...headers,
-      '"$WEBSOCKET_ORIGIN"' + shellWord(path + (query.size ? '?' + query : '')),
-    ].join(' \\\n  ')
-  }
-  const records = api.public_response.mode === 'records'
-  const streaming = api.public_response.mode !== 'single'
-  const accept = records
-    ? 'application/x-ndjson'
-    : streaming
-      ? 'text/event-stream'
-      : api.public_response.raw?.media_types.join(', ') || 'application/json'
-  const lines = [
-    'curl' + (streaming ? ' --no-buffer' : '') + ' --request ' + shellWord(api.method),
-    '--url "$API_ORIGIN"' + shellWord(path + (query.size ? '?' + query : '')),
-    '--header "Authorization: Bearer $ACCESS_TOKEN"',
-    '--header ' + shellWord('Accept: ' + accept),
-  ]
-  if (api.call_policy?.idempotency) lines.push("--header 'Idempotency-Key: ORIGINAL_KEY'")
-  for (const [name, parameter] of Object.entries(request.headers ?? {})) {
-    if (parameter.required) lines.push('--header ' + shellWord(name + ': VALUE'))
-  }
-  if (api.task?.role === 'submit' && api.task.file_input === 'raw_sha256_atomic')
-    lines.push("--header 'Content-Digest: sha-256=:BASE64_SHA256:'")
-  if (request.raw) {
-    const type = request.raw.media_types[0]
-    const boundary = type === 'multipart/form-data' ? '; boundary=EXACT_BODY_BOUNDARY' : ''
-    lines.push(
-      '--header ' + shellWord('Content-Type: ' + type + boundary),
-      '--data-binary @body.bin',
-    )
-  } else if (request.body) {
-    lines.push("--header 'Content-Type: application/json'", '--data-binary @request.json')
-  }
-  return lines.join(' \\' + '\n  ')
-})
 const parameters = computed(() => {
   const request = selectedApi.value?.public_request
   if (!request) return []
@@ -314,7 +261,7 @@ const errorColumns = computed(() => [
         class="catalog-layout"
         :class="{
           'catalog-layout--choosing': chooseOpen,
-          'catalog-layout--with-example': showExampleColumn && requestExample,
+          'catalog-layout--with-example': showExampleColumn,
         }"
       >
         <aside
@@ -749,9 +696,9 @@ const errorColumns = computed(() => [
             <TabPane
               key="example"
               :title="t('catalog.callExample')"
-              v-if="requestExample && !showExampleColumn"
+              v-if="!showExampleColumn"
             >
-              <CatalogCallExample :value="requestExample" />
+              <CatalogCallExample :api="selectedApi" />
             </TabPane>
           </Tabs>
           <Collapse
@@ -848,13 +795,13 @@ const errorColumns = computed(() => [
           >
         </div>
         <aside
-          v-if="showExampleColumn && requestExample"
+          v-if="showExampleColumn && selectedApi"
           class="catalog-example-column workspace-scrollbar"
           :aria-label="t('catalog.callExample')"
           tabindex="0"
         >
           <h3>{{ t('catalog.callExample') }}</h3>
-          <CatalogCallExample :value="requestExample" />
+          <CatalogCallExample :api="selectedApi" />
         </aside>
       </div>
     </Card>

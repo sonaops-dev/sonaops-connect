@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { confirmDiscard } from '../../../shared/src/decision'
+import CopyButton from '../../../shared/src/CopyButton.vue'
 import NetworkList from '../../../shared/src/NetworkList.vue'
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
@@ -9,8 +10,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Alert,
   Button,
-  Descriptions,
-  DescriptionsItem,
   Form,
   FormItem,
   Input,
@@ -27,8 +26,13 @@ import { useAction, usePageData } from '../../../shared/src/pageData'
 import { timestamp } from '../../../shared/src/api'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
-const props = defineProps<{ heading: PageHeading; createOnMount?: boolean }>()
-const emit = defineEmits<{ createOpened: [] }>()
+const props = defineProps<{
+  heading: PageHeading
+  createOnMount?: boolean
+  selected?: string
+  tab?: string | null
+}>()
+const emit = defineEmits<{ createOpened: []; selectionOpened: [] }>()
 const pendingCreate = ref(!!props.createOnMount)
 import CredentialsDialog from '../CredentialsDialog.vue'
 import GovernanceEditor from '../../../shared/src/GovernanceEditor.vue'
@@ -154,6 +158,21 @@ function openApplication(application?: Application) {
   initialDraft.value = JSON.stringify(draft.value)
   initialApplication.value = JSON.stringify(application) ?? ''
 }
+const selectionMissing = ref(false)
+watch(
+  [status, () => props.selected],
+  ([state, id]) => {
+    if (state !== 'ready' || !id) return
+    const app = data.value.applications.find((item) => item.id === id)
+    selectionMissing.value = !app
+    if (app) {
+      openApplication(app)
+      if (props.tab === 'scope' || props.tab === 'credentials') activeTab.value = props.tab
+    }
+    emit('selectionOpened')
+  },
+  { immediate: true },
+)
 function showCredentials(application: Application) {
   if (status.value !== 'ready') return
   const current = data.value.applications.find((item) => item.id === application.id)
@@ -220,6 +239,14 @@ async function save() {
     :reload="status === 'initial-error' ? refresh : undefined"
     :reload-busy="busy"
   >
+    <Alert
+      v-if="selectionMissing"
+      type="warning"
+      closable
+      @close="selectionMissing = false"
+    >
+      {{ t('workbench.missingApplication') }}
+    </Alert>
     <Alert
       v-if="createdApplication"
       type="success"
@@ -349,6 +376,23 @@ async function save() {
       >
         <template v-if="draft">
           <PageRefreshNotice :disabled="saving" />
+          <div
+            v-if="editingApplication"
+            class="application-summary"
+          >
+            <span>{{ editingApplication.name }}</span>
+            <Badge
+              :status="editingApplication.enabled ? 'success' : 'normal'"
+              :text="editingApplication.enabled ? t('common.enabled') : t('common.disabled')"
+            />
+            <span class="muted"
+              >{{ t('common.created') }} · {{ timestamp(editingApplication.created_at) }}</span
+            >
+            <CopyButton
+              :value="editingApplication.id"
+              :name="t('applications.applicationId')"
+            />
+          </div>
           <Form
             id="portal-application-form"
             :model="draft"
@@ -361,26 +405,6 @@ async function save() {
                   key="details"
                   :title="t('applications.details')"
                 >
-                  <Descriptions
-                    v-if="editingApplication"
-                    :column="1"
-                    size="small"
-                    class="application-summary"
-                  >
-                    <DescriptionsItem :label="t('applications.applicationId')"
-                      ><code>{{ editingApplication.id }}</code></DescriptionsItem
-                    >
-                    <DescriptionsItem :label="t('common.status')"
-                      ><Badge
-                        :status="editingApplication.enabled ? 'success' : 'normal'"
-                        :text="
-                          editingApplication.enabled ? t('common.enabled') : t('common.disabled')
-                        "
-                    /></DescriptionsItem>
-                    <DescriptionsItem :label="t('common.created')">{{
-                      timestamp(editingApplication.created_at)
-                    }}</DescriptionsItem>
-                  </Descriptions>
                   <FormItem
                     :label="t('applications.applicationName')"
                     required
@@ -489,11 +513,12 @@ async function save() {
 
 <style scoped>
 .application-summary {
-  margin-bottom: 20px;
-}
-
-.application-apis code {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   overflow-wrap: anywhere;
+  margin-bottom: 12px;
 }
 .created-application {
   margin-bottom: 20px;

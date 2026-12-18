@@ -1,799 +1,674 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Button, Badge, RadioGroup, Radio } from '@arco-design/web-vue'
+import { IconRight } from '@arco-design/web-vue/es/icon'
+import OverviewShell from '../../../shared/src/OverviewShell.vue'
+import OverviewMetrics from '../../../shared/src/OverviewMetrics.vue'
+import OverviewTrend from '../../../shared/src/OverviewTrend.vue'
+import HttpMethod from '../../../shared/src/HttpMethod.vue'
 import {
-  Button,
-  Card,
-  Progress,
-  Radio,
-  RadioGroup,
-  Statistic,
-  Badge,
-  Tooltip,
-} from '@arco-design/web-vue'
-import {
-  IconApps,
-  IconCloud,
-  IconCode,
-  IconImport,
-  IconUserGroup,
-} from '@arco-design/web-vue/es/icon'
-import EmptyState from '../../../shared/src/EmptyState.vue'
-import PageView from '../../../shared/src/PageView.vue'
-import type { CallLog } from '../../../shared/src/api'
+  colors,
+  period,
+  rate,
+  type Traffic,
+  type Rank,
+  type Period,
+  type Metric,
+} from '../../../shared/src/overview'
 import { locale, t } from '../../../shared/src/locale'
+import { timestamp, type CallLog } from '../../../shared/src/api'
 import { usePageData, type PageHeading } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
 import { useConsoleAccess } from '../access'
 import { deploymentLabels } from '../deploymentPresentation'
-
-type Range = '24h' | '7d'
-type TimeWindow = { from: string; to: string }
-type Bucket = TimeWindow & { total: number; failed: number }
-type Overview = Bucket & {
-  buckets: Bucket[]
-  reasons: { reason: CallLog['termination_reason']; count: number }[]
-  top_apis: { id: string; name: string; total: number; failed: number }[]
-  upstreams: number
-  groups: number
+type Deployment = { status: keyof typeof deploymentLabels; ready: number; total: number }
+type Sort = 'volume' | 'errors' | 'latency'
+type Overview = Traffic & {
+  unavailable: string[]
   apis: number
+  published_apis: number
+  draft_apis: number
+  groups: number
+  upstreams: number
   developers: number
   applications: number
   active_version: number | null
-  deployment: { status: keyof typeof deploymentLabels; ready: number; total: number } | null
+  deployment: Deployment | null
+  confirmation: Deployment | null
+  published_at: string | null
+  published_by: string | null
+  reasons: {
+    reason: CallLog['termination_reason']
+    category: 'errors' | 'rejected' | 'canceled'
+    count: number
+  }[]
+  top_apis: Record<Sort, Rank[]>
+  changes: { occurred_at: string; action: string; actor: string; subject: string }[]
 }
-
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 const emit = defineEmits<{ navigate: [page: string, params?: URLSearchParams] }>()
 const access = useConsoleAccess()
-const range = computed<Range>(() => (props.params.get('range') === '7d' ? '7d' : '24h'))
-const showAllReasons = ref(false)
-const { data, busy, error, status, refresh } = usePageData(
-  () => admin.get<Overview>('overview/workspace?range=' + range.value),
-  undefined,
-)
-const period = computed(() =>
-  data.value && Date.parse(data.value.to) - Date.parse(data.value.from) > 24 * 60 * 60 * 1000
-    ? '7d'
-    : '24h',
-)
-const totalFormatter = computed(() => new Intl.NumberFormat(locale.value))
-const successRate = computed(() => {
-  const totals = data.value
-  if (!totals?.total) return '-'
-  return new Intl.NumberFormat(locale.value, {
-    style: 'percent',
-    maximumFractionDigits: 1,
-  }).format((totals.total - totals.failed) / totals.total)
-})
-const resources = [
-  { key: 'upstreams', title: 'console.upstreams', scope: 'upstreams:read', icon: IconCloud },
-  { key: 'groups', title: 'console.apiGroups', scope: 'groups:read', icon: IconApps },
-  { key: 'apis', title: 'overviewConsole.apiCount', scope: 'apis:read', icon: IconCode },
-  { key: 'developers', title: 'common.developers', scope: 'developers:read', icon: IconUserGroup },
-  {
-    key: 'applications',
-    title: 'overview.developerApplications',
-    scope: 'applications:read',
-    icon: IconApps,
-  },
-] as const
-const shortcuts = [
-  { icon: IconCode, page: 'apis', scope: 'apis:read', label: 'overview.manageApis' },
-  { icon: IconImport, page: 'bundles', scope: 'bundles:read', label: 'overview.importApis' },
-  {
-    icon: IconCloud,
-    page: 'upstreams',
-    scope: 'upstreams:read',
-    label: 'overview.registerUpstream',
-  },
-  {
-    icon: IconUserGroup,
-    page: 'developers',
-    scope: 'developers:read',
-    label: 'overview.manageAccess',
-  },
-] as const
-const visibleShortcuts = computed(() => shortcuts.filter((action) => access.can(action.scope)))
-const deployment = computed(() => data.value?.deployment)
-const chartScale = computed(() => {
-  const largest = Math.max(0, ...(data.value?.buckets.map((bucket) => bucket.total) ?? []))
-  const unit = 10 ** Math.floor(Math.log10(Math.max(1, largest / 4)))
-  const interval = Math.ceil(largest / (4 * unit)) * unit || 1
-  return interval * 4
-})
-const visibleReasons = computed(() =>
-  showAllReasons.value ? data.value?.reasons : data.value?.reasons.slice(0, 5),
-)
-const maxReasonCount = computed(() => data.value?.reasons[0]?.count || 1)
-
-function changeRange(value: string | number | boolean) {
-  if ((value !== '24h' && value !== '7d') || value === range.value) return
-  emit('navigate', 'overview', value === '7d' ? new URLSearchParams({ range: value }) : undefined)
-}
+const zh = computed(() => locale.value === 'zh-CN')
+const range = computed(() => period(props.params))
+const sort = ref<Sort>('volume')
+const expanded = ref(false)
+const { data, busy, status, error, refresh, refreshInBackground } = usePageData(async () => {
+  const selected = range.value
+  const snapshot = await admin.get<Overview>('overview/workspace?range=' + selected)
+  return { ...snapshot, selected }
+}, undefined)
 watch(range, () => {
-  showAllReasons.value = false
+  expanded.value = false
   void refresh()
 })
-function openLogs(window: TimeWindow, api?: string) {
-  if (!access.can('logs:read')) return
-  const params = new URLSearchParams({ from: window.from, to: window.to })
-  if (api) params.set('api_id', api)
-  emit('navigate', 'logs', params)
+function changeRange(value: Period) {
+  if (value !== range.value) emit('navigate', 'overview', new URLSearchParams({ range: value }))
 }
-function utcDate(value: string) {
-  return new Intl.DateTimeFormat(locale.value, {
-    dateStyle: 'short',
-    timeStyle: 'medium',
-    timeZone: 'UTC',
-  }).format(new Date(value))
+const metrics = computed<Metric[]>(() => {
+  const d = data.value
+  if (!d) return []
+  const prev = d.previous
+  return [
+    {
+      label: zh.value ? '请求总量' : 'Requests',
+      value: d.total,
+      current: d.total,
+      previous: prev.total,
+    },
+    {
+      label: zh.value ? '调用成功率' : 'Success rate',
+      value: rate(d.success, d.total),
+      current: d.total ? (100 * d.success) / d.total : null,
+      previous: prev.total ? (100 * prev.success) / prev.total : null,
+      points: true,
+    },
+    {
+      label: zh.value ? 'HTTP P95 耗时' : 'HTTP P95 latency',
+      value: ms(d.http.p95_ms),
+      current: d.http.p95_ms,
+      previous: prev.http.p95_ms,
+    },
+    {
+      label: zh.value ? '系统异常' : 'System errors',
+      value: d.errors,
+      current: d.errors,
+      previous: prev.errors,
+    },
+  ]
+})
+const resources = computed(
+  () =>
+    [
+      { key: 'apis', label: 'API' },
+      { key: 'groups', label: t('console.apiGroups') },
+      { key: 'upstreams', label: t('console.upstreams') },
+      { key: 'developers', label: t('common.developers') },
+      { key: 'applications', label: t('overview.developerApplications') },
+    ] as const,
+)
+const visibleResources = computed(() => resources.value.filter((r) => access.can(r.key + ':read')))
+const actions = computed<Record<string, string>>(() => ({
+  'release.api': t('versions.changeKindApi'),
+  'release.bundle': t('versions.changeKindBundle'),
+  'release.rollback': t('versions.changeKindRollback'),
+  'release.upstream': t('versions.changeKindUpstream'),
+  'release.policy': t('versions.changeKindPolicy'),
+  'release.system': t('versions.changeKindSystem'),
+  'api.created': zh.value ? '新建 API' : 'Created API',
+  'api.updated': zh.value ? '更新 API' : 'Updated API',
+  'upstream.configuration_updated': zh.value ? '更新上游' : 'Updated upstream',
+  'application.created': zh.value ? '创建应用' : 'Created app',
+  'application.updated': zh.value ? '更新应用' : 'Updated app',
+  'developer.updated': zh.value ? '更新开发者' : 'Updated developer',
+}))
+const canLogs = computed(() => access.can('logs:read'))
+const deployment = computed(() => data.value?.deployment)
+const failure = computed(() => {
+  const d = deployment.value
+  if (!d || d.status === 'effective') return ''
+  if (d.status === 'offline' || !d.total)
+    return zh.value
+      ? '未检测到在线实例，请检查网关心跳。'
+      : 'No online instances. Check gateway heartbeats.'
+  if (d.status === 'partially_failed' || d.status === 'unavailable')
+    return zh.value
+      ? '存在未就绪的实例，请展开部署详情排查。'
+      : 'Inspect deployment details for unready instances.'
+  return zh.value ? '等待网关加载当前版本。' : 'Waiting for gateways to load the current version.'
+})
+function navigate(page: string, params: Record<string, string>) {
+  emit('navigate', page, new URLSearchParams(params))
 }
-function bucketLabel(bucket: Bucket) {
-  return t('overviewConsole.bucketLabel', {
-    from: utcDate(bucket.from),
-    to: utcDate(bucket.to),
-    total: totalFormatter.value.format(bucket.total),
-    failed: totalFormatter.value.format(bucket.failed),
-  })
+function ms(n: number | null) {
+  return n === null ? '—' : n.toLocaleString(locale.value) + ' ms'
 }
-function axisLabel(bucket: Bucket) {
-  return new Intl.DateTimeFormat(
-    locale.value,
-    period.value === '24h'
-      ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' }
-      : { month: 'numeric', day: 'numeric', timeZone: 'UTC' },
-  ).format(new Date(bucket.from))
+function logs(params: URLSearchParams) {
+  if (canLogs.value) emit('navigate', 'logs', params)
 }
+function drill(filters: Record<string, string> = {}) {
+  if (data.value)
+    logs(new URLSearchParams({ from: data.value.from, to: data.value.to, ...filters }))
+}
+function metricLogs(index: number) {
+  if (!data.value) return
+  if (index === 1) return drill({ result_group: 'success' })
+  if (index === 2)
+    return drill({ protocol: 'http', min_latency_ms: String(data.value.http.p95_ms) })
+  if (index === 3) return drill({ result_group: 'errors' })
+  drill()
+}
+function unavailable(part: string) {
+  return data.value?.unavailable.includes(part)
+}
+const recentVisible = computed(() => access.isAdmin() || access.can('audit:read'))
+const showTraffic = computed(() => !unavailable('traffic'))
 </script>
-
 <template>
-  <PageView
-    :title="heading.title"
-    :description="heading.description"
-    :load-status="status"
-    :reload-busy="busy"
-    :load-error="error"
-    :reload="refresh"
+  <OverviewShell
+    :title="zh ? '运行概览' : 'Operations overview'"
+    :busy="busy"
+    :error="error"
+    :status="status"
+    :range="data?.selected ?? range"
+    :updated="data?.to"
+    @range="changeRange"
+    @refresh="refresh"
+    @auto="refreshInBackground"
   >
-    <template #actions>
-      <RadioGroup
-        :model-value="range"
-        type="button"
-        @change="changeRange"
+    <template v-if="data">
+      <OverviewMetrics
+        v-if="showTraffic"
+        :items="metrics"
       >
-        <Radio value="24h">{{ t('overviewConsole.last24Hours') }}</Radio>
-        <Radio value="7d">{{ t('overviewConsole.last7Days') }}</Radio>
-      </RadioGroup>
-    </template>
-    <div
-      v-if="data"
-      class="dashboard"
-    >
-      <div class="summary-grid">
-        <Card :bordered="false">
-          <Statistic
-            :title="t('overview.requests')"
-            :value="data.total"
-            show-group-separator
-          />
-        </Card>
-        <Card :bordered="false">
-          <Statistic
-            :title="t('overviewConsole.nonSuccess')"
-            :value="data.failed"
-            show-group-separator
-          />
-        </Card>
-        <Card :bordered="false">
-          <p class="rate-label">{{ t('overviewConsole.successRate') }}</p>
-          <p class="rate-value">{{ successRate }}</p>
-        </Card>
-        <Card
-          v-if="access.isAdmin()"
-          :bordered="false"
-        >
-          <Statistic
-            :title="t('overview.currentRelease')"
-            :value="data.active_version ?? undefined"
-            placeholder="-"
+        <template #value="{ item, index }">
+          <button
+            class="number"
+            :disabled="!canLogs || item.current == null"
+            :class="{ danger: index === 3 && data.errors > 0 }"
+            @click="metricLogs(index)"
           >
-            <template #prefix>#</template>
-          </Statistic>
-        </Card>
-      </div>
-
-      <div
-        class="traffic-grid"
-        :class="{ 'has-deployment': access.isAdmin() }"
-      >
-        <Card
-          class="traffic-card trend-card"
-          :title="t('overviewConsole.trend')"
-          :bordered="false"
+            {{ item.value.toLocaleString(locale) }}
+          </button>
+        </template>
+      </OverviewMetrics>
+      <div class="row">
+        <OverviewTrend
+          v-if="showTraffic"
+          :data="data"
+          :disabled="!canLogs"
+          @logs="logs"
         >
-          <template
-            v-if="access.can('logs:read')"
-            #extra
-          >
+          <template #empty>
+            <span>{{ zh ? '所选时段没有请求。' : 'No requests in this range.' }}</span>
             <Button
+              v-if="range !== '7d'"
               type="text"
-              @click="openLogs(data)"
-              >{{ t('overviewConsole.viewLogs') }}</Button
+              @click="changeRange('7d')"
+              >{{ zh ? '查看近 7 天' : 'Show last 7 days' }}</Button
+            >
+            <Button
+              v-else-if="access.can('apis:read')"
+              type="text"
+              @click="emit('navigate', 'apis')"
+              >{{ zh ? '查看已配置的 API' : 'View configured APIs' }}</Button
             >
           </template>
-          <p class="period-caption">{{ utcDate(data.from) }} – {{ utcDate(data.to) }} UTC</p>
-          <div class="legend">
-            <span><i class="success-color" />{{ t('callLogs.completed') }}</span>
-            <span><i class="failed-color" />{{ t('overviewConsole.nonSuccess') }}</span>
-          </div>
-          <div
-            class="chart"
-            :style="{ '--buckets': data.buckets.length }"
-          >
-            <div
-              class="chart-ticks"
-              aria-hidden="true"
-            >
-              <span
-                v-for="step in [4, 3, 2, 1, 0]"
-                :key="step"
-              >
-                {{ totalFormatter.format((chartScale * step) / 4) }}
-              </span>
-            </div>
-            <div
-              class="chart-plot"
-              :class="{ 'zero-trend': !data.total }"
-            >
-              <div
-                class="gridlines"
-                aria-hidden="true"
-              >
-                <i
-                  v-for="line in 5"
-                  :key="line"
-                />
-              </div>
-              <Tooltip
-                v-for="bucket in data.buckets"
-                :key="bucket.from"
-                :content="bucketLabel(bucket)"
-              >
-                <button
-                  type="button"
-                  class="chart-column"
-                  :class="{ 'opens-logs': access.can('logs:read') }"
-                  :aria-label="bucketLabel(bucket)"
-                  :aria-disabled="!access.can('logs:read')"
-                  @click="openLogs(bucket)"
-                >
-                  <span
-                    class="chart-bar"
-                    :style="{ height: `${(100 * bucket.total) / chartScale}%` }"
-                  >
-                    <i
-                      class="failed-color"
-                      :style="{ flexGrow: bucket.failed }"
-                    />
-                    <i
-                      class="success-color"
-                      :style="{ flexGrow: bucket.total - bucket.failed }"
-                    />
-                  </span>
-                </button>
-              </Tooltip>
-            </div>
-            <div
-              class="chart-labels"
-              aria-hidden="true"
-            >
-              <template
-                v-for="(bucket, index) in data.buckets"
-                :key="bucket.from"
-              >
-                <span
-                  v-if="index % Math.ceil(data.buckets.length / 5) === 0"
-                  :style="{ gridColumnStart: index + 1 }"
-                >
-                  {{ axisLabel(bucket) }}
-                </span>
-              </template>
-            </div>
-          </div>
-        </Card>
-
-        <Card
-          v-if="access.isAdmin()"
-          class="traffic-card deployment-card"
-          :title="t('overviewConsole.gatewayDeployment')"
-          :bordered="false"
-        >
-          <template
-            v-if="access.can('releases:read')"
-            #extra
-          >
-            <Button
-              type="text"
-              @click="emit('navigate', 'versions')"
-              >{{ t('overview.manageReleases') }}</Button
-            >
-          </template>
-          <div
-            v-if="deployment"
-            class="deployment-content"
-          >
-            <div class="deployment-readiness">
-              <template v-if="deployment.total">
-                <div class="readiness-ring">
-                  <Progress
-                    type="circle"
-                    :width="112"
-                    :stroke-width="8"
-                    :percent="deployment.ready / deployment.total"
-                    :show-text="false"
-                    :status="
-                      deploymentLabels[deployment.status].status === 'danger' ? 'danger' : undefined
-                    "
-                    aria-hidden="true"
-                  />
-                  <span class="readiness-count">
-                    <strong>{{ totalFormatter.format(deployment.ready) }}</strong>
-                    / {{ totalFormatter.format(deployment.total) }}
-                  </span>
-                </div>
-                <p>{{ t('overviewConsole.instancesReady') }}</p>
-              </template>
-              <p v-else>{{ t('deployment.noTargets') }}</p>
-            </div>
-            <div class="deployment-release">
-              <div class="deployment-version">
-                <span>{{ t('overview.currentRelease') }}</span>
-                <strong>#{{ data.active_version }}</strong>
-              </div>
-              <Badge
-                :status="deploymentLabels[deployment.status].status"
-                :text="t(deploymentLabels[deployment.status].text)"
-              />
-            </div>
-          </div>
-          <div
-            v-else
-            class="deployment-readiness"
-          >
-            <EmptyState />
-          </div>
-        </Card>
-      </div>
-
-      <div class="detail-grid">
-        <Card
-          :title="t('overviewConsole.failureReasons')"
-          :bordered="false"
-        >
-          <ul class="reason-list">
-            <li v-if="!data.reasons.length">
-              <div>
-                <span>{{ t('overviewConsole.nonSuccess') }}</span>
-                <strong>{{ totalFormatter.format(data.failed) }}</strong>
-              </div>
-              <div
-                class="reason-track"
-                aria-hidden="true"
-              />
-            </li>
-            <li
-              v-for="reason in visibleReasons"
-              :key="reason.reason"
-            >
-              <div>
-                <span>{{ t(`callLogs.reason.${reason.reason}`) }}</span
-                ><strong>{{ totalFormatter.format(reason.count) }}</strong>
-              </div>
-              <div
-                class="reason-track"
-                aria-hidden="true"
-              >
-                <i :style="{ width: `${(100 * reason.count) / maxReasonCount}%` }" />
-              </div>
-            </li>
-          </ul>
+        </OverviewTrend>
+        <section v-else>
+          <h2>{{ zh ? '请求统计' : 'Traffic' }}</h2>
           <Button
-            v-if="data.reasons.length > 5"
-            type="text"
-            :aria-expanded="showAllReasons"
-            @click="showAllReasons = !showAllReasons"
+            :loading="busy"
+            @click="refresh"
+            >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
           >
-            {{
-              t(
-                showAllReasons
-                  ? 'overviewConsole.showFewerReasons'
-                  : 'overviewConsole.showAllReasons',
-              )
-            }}
-          </Button>
-        </Card>
-
-        <Card
-          :title="t('overviewConsole.topAPIs')"
-          :bordered="false"
-        >
-          <table class="api-ranking">
+        </section>
+        <section v-if="access.isAdmin()">
+          <header>
+            <h2>{{ zh ? '网关运行状态' : 'Gateway health' }}</h2>
+            <Button
+              v-if="data.active_version"
+              type="text"
+              size="small"
+              @click="navigate('versions', { deployment: String(data.active_version) })"
+              >{{ zh ? '部署详情' : 'Details' }}<IconRight
+            /></Button>
+          </header>
+          <Button
+            v-if="unavailable('deployment')"
+            :loading="busy"
+            @click="refresh"
+            >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
+          >
+          <template v-else-if="deployment">
+            <div class="readiness">
+              <strong>{{ deployment.ready }} / {{ deployment.total }}</strong
+              >{{ zh ? '实例就绪' : 'instances ready' }}
+            </div>
+            <dl class="facts">
+              <div>
+                <dt>{{ zh ? '当前在线' : 'Live status' }}</dt>
+                <dd>
+                  <Badge
+                    v-bind="{
+                      status: deploymentLabels[deployment.status].status,
+                      text: t(deploymentLabels[deployment.status].text),
+                    }"
+                  />
+                </dd>
+              </div>
+              <div>
+                <dt>{{ zh ? '当前版本' : 'Current release' }}</dt>
+                <dd>#{{ data.active_version }}</dd>
+              </div>
+              <div v-if="data.confirmation">
+                <dt>{{ zh ? '发布确认' : 'At release' }}</dt>
+                <dd>
+                  <Badge
+                    :status="deploymentLabels[data.confirmation.status].status"
+                    :text="t(deploymentLabels[data.confirmation.status].text)"
+                  />
+                </dd>
+              </div>
+              <div v-if="data.published_by">
+                <dt>{{ zh ? '发布人' : 'Released by' }}</dt>
+                <dd>{{ data.published_by }}</dd>
+              </div>
+              <div v-if="data.published_at">
+                <dt>{{ zh ? '发布时间' : 'Published' }}</dt>
+                <dd>{{ timestamp(data.published_at) }}</dd>
+              </div>
+            </dl>
+            <p v-if="failure">{{ failure }}</p>
+          </template>
+          <p v-else>{{ zh ? '尚无发布版本。' : 'No releases yet.' }}</p>
+        </section>
+      </div>
+      <div
+        v-if="showTraffic && data.total"
+        class="row"
+      >
+        <section>
+          <header>
+            <h2>{{ zh ? 'API 分析 · 前 5' : 'Top 5 APIs' }}</h2>
+            <RadioGroup
+              v-model="sort"
+              size="small"
+              type="button"
+            >
+              <Radio value="volume">{{ zh ? '调用量' : 'Volume' }}</Radio
+              ><Radio value="errors">{{ zh ? '系统异常' : 'Errors' }}</Radio
+              ><Radio value="latency">{{ zh ? '响应耗时' : 'Latency' }}</Radio>
+            </RadioGroup>
+          </header>
+          <table
+            v-if="data.top_apis[sort].length"
+            class="ranking"
+          >
             <thead>
               <tr>
-                <th scope="col">API</th>
-                <th scope="col">{{ t('overview.requests') }}</th>
-                <th scope="col">{{ t('overviewConsole.nonSuccess') }}</th>
+                <th>API</th>
+                <th>{{ zh ? '调用量' : 'Requests' }}</th>
+                <th>{{ zh ? '成功率' : 'Success' }}</th>
+                <th>{{ zh ? '系统异常' : 'Errors' }}</th>
+                <th>HTTP P95</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-if="!data.top_apis.length">
-                <td
-                  colspan="3"
-                  class="ranking-empty"
-                >
-                  <EmptyState />
-                </td>
-              </tr>
               <tr
-                v-for="api in data.top_apis"
-                :key="api.id"
+                v-for="r in data.top_apis[sort]"
+                :key="r.id"
               >
-                <th scope="row">
-                  <Button
-                    v-if="access.can('logs:read')"
-                    type="text"
-                    @click="openLogs(data, api.id)"
+                <th>
+                  <button
+                    :disabled="!access.can('apis:read', 'api', r.id)"
+                    @click="navigate('apis', { id: r.id })"
                   >
-                    {{ api.name }}
-                  </Button>
-                  <span v-else>{{ api.name }}</span>
+                    {{ r.name }}</button
+                  ><small><HttpMethod :method="r.method" /> {{ r.path }}</small>
                 </th>
-                <td>{{ totalFormatter.format(api.total) }}</td>
-                <td>{{ totalFormatter.format(api.failed) }}</td>
+                <td>
+                  <button
+                    :disabled="!canLogs"
+                    @click="drill({ api_id: r.id })"
+                  >
+                    {{ r.total.toLocaleString(locale) }}
+                  </button>
+                </td>
+                <td>
+                  <button
+                    :disabled="!canLogs"
+                    @click="drill({ api_id: r.id, result_group: 'success' })"
+                  >
+                    {{ rate(r.success, r.total) }}
+                  </button>
+                </td>
+                <td>
+                  <button
+                    :class="{ danger: r.errors }"
+                    :disabled="!canLogs"
+                    @click="drill({ api_id: r.id, result_group: 'errors' })"
+                  >
+                    {{ r.errors }}
+                  </button>
+                </td>
+                <td>
+                  <button
+                    :disabled="!canLogs || r.p95_ms === null"
+                    @click="
+                      drill({ api_id: r.id, protocol: 'http', min_latency_ms: String(r.p95_ms) })
+                    "
+                  >
+                    {{ ms(r.p95_ms) }}
+                  </button>
+                </td>
               </tr>
             </tbody>
           </table>
-        </Card>
-      </div>
-
-      <Card
-        :title="t('overviewConsole.resources')"
-        :bordered="false"
-      >
-        <ul class="resource-grid">
-          <li
-            v-for="resource in resources"
-            :key="resource.key"
+          <p v-else>{{ zh ? '没有符合条件的 API。' : 'No matching APIs.' }}</p>
+        </section>
+        <section>
+          <header>
+            <h2>{{ zh ? '未成功原因' : 'Unsuccessful requests' }}</h2>
+            <span>{{ (data.total - data.success).toLocaleString(locale) }}</span>
+          </header>
+          <p v-if="!data.reasons.length">
+            {{ zh ? '此时段所有请求均成功。' : 'All requests succeeded.' }}
+          </p>
+          <button
+            v-for="r in data.reasons.slice(0, expanded ? undefined : 5)"
+            :key="r.category + r.reason"
+            class="reason"
+            :disabled="!canLogs"
+            @click="drill({ termination_reason: r.reason, result_group: r.category })"
           >
-            <component
-              :is="resource.icon"
-              aria-hidden="true"
-            />
+            <span>{{ t(`callLogs.reason.${r.reason}`) }}</span
+            ><span>{{ r.count }} · {{ rate(r.count, data.total - data.success) }}</span>
+            <i
+              ><b
+                :style="{
+                  width: (r.count * 100) / (data.total - data.success) + '%',
+                  background: colors[r.category],
+                }"
+            /></i>
+          </button>
+          <Button
+            v-if="data.reasons.length > 5"
+            type="text"
+            size="small"
+            @click="expanded = !expanded"
+            >{{ expanded ? (zh ? '收起' : 'Less') : zh ? '查看全部' : 'Show all' }}</Button
+          >
+        </section>
+      </div>
+      <div
+        v-if="recentVisible || visibleResources.length"
+        class="row"
+      >
+        <section v-if="recentVisible">
+          <header>
+            <h2>{{ zh ? '最近发布与变更' : 'Recent releases and changes' }}</h2>
             <Button
-              v-if="access.can(resource.scope)"
+              v-if="access.can('audit:read')"
               type="text"
-              @click="emit('navigate', resource.key)"
+              size="small"
+              @click="emit('navigate', 'audit')"
+              >{{ t('console.auditLog') }}<IconRight
+            /></Button>
+          </header>
+          <Button
+            v-if="unavailable('changes')"
+            :loading="busy"
+            @click="refresh"
+            >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
+          >
+          <p v-else-if="!data.changes.length">
+            {{ zh ? '暂无可见变更。' : 'No changes to show.' }}
+          </p>
+          <ul v-else>
+            <li
+              v-for="(c, i) in data.changes"
+              :key="i"
             >
-              {{ t(resource.title) }}
-            </Button>
-            <span v-else>{{ t(resource.title) }}</span>
-            <strong>{{ totalFormatter.format(data[resource.key]) }}</strong>
-          </li>
-        </ul>
-        <template v-if="visibleShortcuts.length">
-          <h3 class="shortcuts-title">{{ t('overview.quickActions') }}</h3>
-          <div class="dashboard-shortcuts">
-            <Button
-              v-for="action in visibleShortcuts"
-              :key="action.page"
-              @click="emit('navigate', action.page)"
+              <span
+                >{{ actions[c.action] || (zh ? '配置变更' : 'Configuration change') }}
+                {{ c.action.startsWith('release.') ? '#' + c.subject : c.subject }}</span
+              ><small>{{ c.actor }}</small
+              ><time :datetime="c.occurred_at">{{ timestamp(c.occurred_at) }}</time>
+            </li>
+          </ul>
+        </section>
+        <section v-if="visibleResources.length">
+          <h2>{{ zh ? '资源概况' : 'Resources' }}</h2>
+          <Button
+            v-if="unavailable('resources')"
+            :loading="busy"
+            @click="refresh"
+            >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
+          >
+          <dl
+            v-else
+            class="facts"
+          >
+            <div
+              v-for="resource in visibleResources"
+              :key="resource.key"
             >
-              <template #icon><component :is="action.icon" /></template>
-              {{ t(action.label) }}
-            </Button>
-          </div>
-        </template>
-      </Card>
-    </div>
-  </PageView>
+              <dt>
+                <button @click="emit('navigate', resource.key)">{{ resource.label }}</button>
+              </dt>
+              <dd>
+                {{ data[resource.key]
+                }}<small v-if="resource.key === 'apis'"
+                  >{{ zh ? '已发布' : 'Published' }} {{ data.published_apis }} ·
+                  {{ zh ? '草稿' : 'Drafts' }} {{ data.draft_apis }}</small
+                >
+              </dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    </template>
+  </OverviewShell>
 </template>
-
 <style scoped>
-.dashboard,
-.summary-grid,
-.traffic-grid,
-.detail-grid {
+.row {
   display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.row > :only-child {
+  grid-column: 1/-1;
+}
+section:not(.trend) {
+  background: var(--color-bg-2);
+  padding: 20px;
   min-width: 0;
+  container: panel / inline-size;
 }
-.summary-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+header,
+.readiness,
+.facts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
-.rate-label {
+header {
+  margin-bottom: 16px;
+}
+h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+.readiness {
+  justify-content: start;
   color: var(--color-text-2);
-  font-size: 14px;
-  margin: 0 0 8px;
+  margin: 8px 0 12px;
+}
+strong {
+  font-size: 26px;
+  font-weight: 500;
+  color: var(--color-text-1);
+}
+.facts,
+ul {
+  margin: 0;
+  padding: 0;
+}
+h2 + .facts {
+  margin-top: 16px;
+}
+.facts > div {
+  padding: 6px 0;
   line-height: 22px;
 }
-.rate-value {
-  margin: 0;
-  color: var(--color-text-1);
-  font-size: 26px;
-  font-weight: 500;
-  line-height: 1.5;
-}
-.traffic-grid {
-  grid-template-columns: minmax(0, 1fr);
-}
-.traffic-card {
-  block-size: 360px;
-  display: flex;
-  flex-direction: column;
-}
-.traffic-card :deep(.arco-card-body) {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-block-size: 0;
-}
-.traffic-grid.has-deployment {
-  grid-template-columns: minmax(0, 2.5fr) minmax(250px, 1fr);
-}
-.detail-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.period-caption {
-  margin: 0 0 12px;
-  color: var(--color-text-2);
-  font-size: 12px;
-}
-.legend,
-.dashboard-shortcuts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-}
-.legend {
-  margin: 0 0 14px;
-  font-size: 12px;
-}
-.legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.legend i {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-}
-.success-color {
-  background: rgb(var(--primary-6));
-}
-.failed-color {
-  background: rgb(var(--red-6));
-}
-.chart {
-  display: grid;
-  flex: 1;
-  min-block-size: 0;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto;
-  gap: 8px;
-  padding: 6px 0 0;
-}
-.chart-ticks {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: end;
-  margin: -7px 0;
-  font-variant-numeric: tabular-nums;
-}
-.chart-ticks,
-.chart-labels {
-  font-size: 11px;
+dt,
+p,
+small,
+time {
   color: var(--color-text-2);
 }
-.chart-plot {
-  display: grid;
-  grid-template-columns: repeat(var(--buckets), minmax(0, 1fr));
-  position: relative;
+small,
+time {
+  font-size: 12px;
 }
-.gridlines {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  pointer-events: none;
+dd {
+  margin: 0 0 0 auto;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
-.gridlines i {
-  border-top: 1px solid var(--color-border-2);
+small {
+  display: block;
+  line-height: 20px;
 }
-.zero-trend .gridlines i:last-child {
-  border-color: rgb(var(--primary-6));
-}
-.chart-column {
-  z-index: 1;
-  display: flex;
-  align-items: end;
-  justify-content: center;
-  padding: 0 1px;
-  border: 0;
+button:not(.arco-btn) {
+  padding: 0;
+  border: none;
   background: transparent;
-  cursor: default;
-  min-width: 0;
-}
-.chart-column.opens-logs {
+  color: inherit;
+  font: inherit;
   cursor: pointer;
+  text-align: inherit;
 }
-.chart-column:hover,
-.chart-column:focus-visible {
-  background: var(--color-fill-2);
+button:not(.arco-btn):disabled {
+  cursor: default;
 }
-.chart-bar {
-  width: min(100%, 32px);
-  display: flex;
-  flex-direction: column;
-  border-radius: 2px 2px 0 0;
-  overflow: hidden;
-  pointer-events: none;
+button:not(.arco-btn):enabled:hover,
+th button:enabled {
+  color: rgb(var(--primary-6));
 }
-.chart-bar i {
-  flex-basis: 0;
+button.danger:not(.arco-btn) {
+  color: rgb(var(--red-6));
 }
-.chart-labels {
-  grid-column: 2;
-  display: grid;
-  grid-template-columns: repeat(var(--buckets), minmax(0, 1fr));
+.ranking {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.ranking :is(th, td) {
+  text-align: right;
+  padding: 9px 8px;
+  border-bottom: 1px solid var(--color-border-2);
+  font-weight: 400;
   white-space: nowrap;
 }
-.deployment-content {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-}
-.deployment-readiness {
-  display: grid;
-  flex: 1;
-  align-content: center;
-  justify-items: center;
-  gap: 12px;
-  text-align: center;
-}
-.deployment-readiness p {
-  margin: 0;
-  color: var(--color-text-2);
-}
-.readiness-ring {
-  display: grid;
-  place-items: center;
-}
-.readiness-ring > * {
-  grid-area: 1 / 1;
-}
-.readiness-count {
-  color: var(--color-text-2);
-  font-variant-numeric: tabular-nums;
-}
-.readiness-count strong {
-  color: var(--color-text-1);
-  font-size: 26px;
-  font-weight: 600;
-}
-.deployment-release {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  padding-block-start: 16px;
-  border-block-start: 1px solid var(--color-border-2);
-}
-.deployment-version {
-  display: grid;
-  gap: 4px;
-  color: var(--color-text-2);
-  font-size: 12px;
-}
-.deployment-version strong {
-  color: var(--color-text-1);
-  font-size: 18px;
+.ranking th:first-child {
+  width: 42%;
+  text-align: left;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
-.reason-list,
-.resource-grid {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.ranking thead {
+  background: var(--color-fill-1);
+  color: var(--color-text-2);
 }
-.reason-list li {
-  margin-bottom: 12px;
+.ranking tbody tr:hover {
+  background: var(--color-fill-1);
 }
-.reason-list li > div:first-child {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 4px;
-}
-.reason-track {
-  height: 6px;
-  background: var(--color-fill-2);
-  border-radius: 4px;
-}
-.reason-track i {
-  display: block;
-  height: 100%;
-  background: rgb(var(--red-6));
-  border-radius: inherit;
-}
-.api-ranking {
+button.reason {
+  display: grid;
+  grid-template-columns: 1fr auto;
   width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
-}
-.api-ranking th,
-.api-ranking td {
-  padding: 6px;
-  text-align: end;
-  overflow-wrap: anywhere;
-}
-.api-ranking tbody :is(th, td) {
-  border-bottom: 1px solid var(--color-border-1);
-}
-.api-ranking tbody tr:hover :is(th, td) {
-  background: var(--color-fill-1);
-}
-.api-ranking th:first-child {
-  width: 50%;
-  text-align: start;
-}
-.api-ranking .ranking-empty {
-  padding: 0;
-  border-bottom: 0;
-  text-align: center;
-}
-.api-ranking :deep(.arco-btn) {
-  white-space: normal;
-  height: auto;
-  text-align: start;
-  padding-inline: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-.resource-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
-  gap: 12px;
-}
-.resource-grid li {
-  display: flex;
+  gap: 8px;
+  margin: 16px 0;
   align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  background: var(--color-fill-1);
 }
-.resource-grid :deep(.arco-btn) {
-  padding-inline: 0;
-  white-space: normal;
-  height: auto;
-  min-width: 0;
+.reason i,
+.reason b {
+  display: block;
+  height: 5px;
+  border-radius: 2px;
 }
-.resource-grid strong {
-  margin-inline-start: auto;
-  font-size: 16px;
+.reason i {
+  grid-column: 1/-1;
+  background: var(--color-fill-2);
 }
-.shortcuts-title {
-  margin: 18px 0 10px;
-  font-size: 14px;
-  font-weight: 500;
+li {
+  display: grid;
+  grid-template-columns: 1fr minmax(60px, 24%) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-border-1);
+  overflow-wrap: anywhere;
+  line-height: 22px;
 }
-@container workspace (max-width: 760px) {
-  .traffic-grid.has-deployment,
-  .detail-grid {
+@container overview (max-width:1439px) {
+  .row {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 3fr);
+  }
+}
+@container overview (max-width:999px) {
+  .row {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .row:last-child {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container overview (max-width:959px) {
+  .row:last-child {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container panel (max-width:580px) {
+  .ranking,
+  .ranking tbody {
+    display: block;
+  }
+  .ranking tr {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 8px 0;
+    gap: 8px;
+    border-bottom: 1px solid var(--color-border-2);
+  }
+  .ranking :is(th, td) {
+    padding: 0;
+    border: 0;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+  }
+  .ranking th:first-child {
+    grid-column: 1/-1;
+    width: auto;
+    font-size: 14px;
+  }
+  .ranking thead th:first-child {
+    display: none;
+  }
+  li {
+    grid-template-columns: 1fr auto;
+    gap: 4px;
+  }
+  li > span {
+    grid-column: 1/-1;
   }
 }
 </style>

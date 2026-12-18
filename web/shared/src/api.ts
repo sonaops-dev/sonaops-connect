@@ -406,14 +406,53 @@ export interface ReviewablePlan {
   }[]
 }
 
-export interface Overview {
-  developers?: number
-  applications: number
-  apis: number
-  calls: number
-  errors: number
-  active_version?: number | null
-}
+export const callOutcomes = [
+  'success',
+  'rejected',
+  'cancelled',
+  'disconnected',
+  'revoked',
+  'expired',
+  'resource_limit',
+  'upstream_failure',
+  'dependency_failure',
+  'internal_failure',
+] as const
+export const callReasons = [
+  'completed',
+  'stream_closed',
+  'request_rejected',
+  'business_rejected',
+  'authentication',
+  'authorization',
+  'rate_limit',
+  'concurrency_limit',
+  'client_cancelled',
+  'client_disconnected',
+  'authorization_revoked',
+  'token_expired',
+  'evaluation_budget',
+  'upload_limit',
+  'transfer_budget',
+  'stream_budget',
+  'lifetime_limit',
+  'upload_idle',
+  'upstream_response_limit',
+  'invalid_upstream_response',
+  'upstream_status',
+  'upstream_timeout',
+  'upstream_transport',
+  'upstream_idle',
+  'first_event_timeout',
+  'stream_incomplete',
+  'upload_incomplete',
+  'upstream_unavailable',
+  'dependency_unavailable',
+  'upstream_authentication',
+  'internal_failure',
+] as const
+export const callProtocols = ['http', 'stream', 'websocket', 'unmatched'] as const
+export const callResultGroups = ['success', 'rejected', 'canceled', 'errors'] as const
 
 export interface CallLog {
   cursor: string
@@ -421,50 +460,12 @@ export interface CallLog {
   api_name: string
   api_path: string
   event_count: number
-  outcome:
-    | 'success'
-    | 'rejected'
-    | 'cancelled'
-    | 'disconnected'
-    | 'revoked'
-    | 'expired'
-    | 'resource_limit'
-    | 'upstream_failure'
-    | 'dependency_failure'
-    | 'internal_failure'
-  upstream_observation: 'success' | 'failure' | 'ignored'
-  termination_reason:
-    | 'completed'
-    | 'stream_closed'
-    | 'request_rejected'
-    | 'business_rejected'
-    | 'authentication'
-    | 'authorization'
-    | 'rate_limit'
-    | 'concurrency_limit'
-    | 'client_cancelled'
-    | 'client_disconnected'
-    | 'authorization_revoked'
-    | 'token_expired'
-    | 'evaluation_budget'
-    | 'upload_limit'
-    | 'transfer_budget'
-    | 'stream_budget'
-    | 'lifetime_limit'
-    | 'upload_idle'
-    | 'upstream_response_limit'
-    | 'invalid_upstream_response'
-    | 'upstream_status'
-    | 'upstream_timeout'
-    | 'upstream_transport'
-    | 'upstream_idle'
-    | 'first_event_timeout'
-    | 'stream_incomplete'
-    | 'upload_incomplete'
-    | 'upstream_unavailable'
-    | 'dependency_unavailable'
-    | 'upstream_authentication'
-    | 'internal_failure'
+  protocol: (typeof callProtocols)[number]
+  response_format: 'json' | 'raw' | 'sse' | 'ndjson' | 'websocket' | 'unmatched'
+  result_group: (typeof callResultGroups)[number]
+  outcome: (typeof callOutcomes)[number]
+  upstream_observation?: 'success' | 'failure' | 'ignored'
+  termination_reason: (typeof callReasons)[number]
   write_outcome_unknown: boolean
   response_bytes: number
   first_event_ms: number

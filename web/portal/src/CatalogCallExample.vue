@@ -1,32 +1,92 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Checkbox } from '@arco-design/web-vue'
+import { computed, ref, watch } from 'vue'
+import { Button, Checkbox, RadioGroup, Radio } from '@arco-design/web-vue'
 import CopyButton from '../../shared/src/CopyButton.vue'
-import { t } from '../../shared/src/locale'
-const props = defineProps<{ value: string }>()
+import { locale, t } from '../../shared/src/locale'
+import type { PublicAPI } from '../../shared/src/api'
+import { publicRequest } from './publicRequest'
+const props = defineProps<{ api: PublicAPI; compact?: boolean }>()
+const mode = ref('http')
+const example = computed(() => publicRequest(props.api))
+const source = computed(() =>
+  mode.value === 'http' && example.value.http ? example.value.http : example.value.command,
+)
 const wrap = ref(true)
-const parts = computed(() => props.value.split(/(\$[A-Z_]+|--[\w-]+|\bcurl\b)/g))
+const expanded = ref(false)
+watch(source, () => {
+  expanded.value = false
+})
+const lines = computed(() => source.value.trimEnd().split(/\r?\n/))
+const canExpand = computed(() => props.compact && lines.value.length > 3)
+const preview = computed(() =>
+  canExpand.value && !expanded.value
+    ? lines.value.slice(0, 3).join('\n') + ' …'
+    : source.value.trimEnd(),
+)
+const parts = computed(() => preview.value.split(/(\$[A-Z_]+|--[\w-]+|\bcurl\b)/g))
 </script>
 <template>
   <div class="call-example">
     <div class="example-actions">
-      <strong>cURL</strong><Checkbox v-model="wrap">{{ t('catalog.wrap') }}</Checkbox
+      <RadioGroup
+        v-if="example.http"
+        v-model="mode"
+        type="button"
+        size="small"
+        :aria-label="t('catalog.callExample')"
+      >
+        <Radio value="http">HTTP</Radio>
+        <Radio value="curl">cURL</Radio>
+      </RadioGroup>
+      <span v-else>WebSocket</span>
+      <Button
+        v-if="canExpand"
+        type="text"
+        size="small"
+        :aria-expanded="expanded"
+        @click="expanded = !expanded"
+      >
+        {{
+          locale === 'zh-CN'
+            ? expanded
+              ? '收起示例'
+              : '查看完整示例'
+            : expanded
+              ? 'Collapse'
+              : 'Show full example'
+        }}
+      </Button>
+      <Checkbox
+        v-if="!compact || expanded"
+        v-model="wrap"
+        >{{ t('catalog.wrap') }}</Checkbox
       ><CopyButton
-        :value="value"
+        :value="source"
         :name="t('catalog.callExample')"
       />
     </div>
     <pre
-      :class="{ wrap }"
+      :class="{ wrap: wrap || (compact && !expanded), preview: compact && !expanded }"
       tabindex="0"
     ><code><span v-for="(part,index) in parts" :key="index" :class="{syntax:index%2, variable:index%2 && part.startsWith('$')}">{{part}}</span></code></pre>
-    <p>{{ t('catalog.callExampleHelp') }}</p>
+    <p v-if="!canExpand || expanded">
+      {{
+        t(
+          api.websocket_policy
+            ? 'workbench.socketHelp'
+            : mode === 'http'
+              ? 'workbench.httpHelp'
+              : 'catalog.callExampleHelp',
+        )
+      }}
+    </p>
   </div>
 </template>
 <style scoped>
 .example-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 4px 8px 4px 16px;
   border-bottom: 1px solid var(--color-border-2);
@@ -35,7 +95,7 @@ const parts = computed(() => props.value.split(/(\$[A-Z_]+|--[\w-]+|\bcurl\b)/g)
 pre {
   background: var(--color-fill-1);
 }
-strong {
+.example-actions > :first-child {
   margin-right: auto;
 }
 pre {
@@ -45,6 +105,9 @@ pre {
   padding: 16px;
   font-size: 13px;
   line-height: 22px;
+}
+.preview {
+  padding: 10px 12px;
 }
 .wrap {
   white-space: pre-wrap;

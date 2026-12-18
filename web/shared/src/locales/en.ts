@@ -530,6 +530,26 @@ export default {
     'View details: {action} {subject} by {actor} at {time} ({request}), row {row}',
 
   'callLogs.clearFilters': 'Reset',
+  'callLogs.protocol': 'Protocol',
+  'callLogs.protocol.http': 'HTTP',
+  'callLogs.protocol.stream': 'Streaming',
+  'callLogs.protocol.websocket': 'WebSocket',
+  'callLogs.protocol.unmatched': 'Unmatched',
+  'callLogs.group.success': 'Success',
+  'callLogs.group.rejected': 'Rejected',
+  'callLogs.group.canceled': 'Client interruption',
+  'callLogs.group.errors': 'System errors',
+  'callLogs.group.unsuccessful': 'All unsuccessful',
+  'callLogs.advanced': 'More filters',
+  'callLogs.collapse': 'Fewer filters',
+  'callLogs.minLatency': 'Min. duration',
+  'callLogs.minFirstEvent': 'Min. time to first event',
+  'callLogs.firstEventShort': 'First event',
+  'callLogs.session': 'Session',
+  'callLogs.latencyHint':
+    'Streams use time to first event and exclude requests without an event. WebSocket uses session duration.',
+  'callLogs.noEvent': 'No events',
+  'callLogs.responseFormat': 'Response format',
   'callLogs.appliedFilters': 'Applied filters',
   'callLogs.previousResults': 'The previous results are still shown.',
   'callLogs.apiId': 'API ID',
@@ -965,8 +985,6 @@ export default {
   'overview.registerUpstream': 'Register upstream',
   'overview.releaseTheApiAndGrantDeveloperAccess': 'Release the API and grant developer access.',
   'overview.requestErrors': 'Request errors',
-  'overviewPortal.requests24': 'Requests · last 24 hours',
-  'overviewPortal.nonSuccess24': 'Non-successful requests · last 24 hours',
   'overview.requests': 'Requests',
   'overview.reviewTheAvailableApiDocumentation': 'Review the available API documentation.',
   'overview.sendARequest': 'Send a request',
@@ -986,6 +1004,19 @@ export default {
   'pageView.sessionExpired': 'Session expired',
   'pageView.signIn': 'Sign in',
 
+  'workbench.title': 'My workspace',
+  'workbench.missingApplication': 'This application is unavailable. Choose another from the list.',
+  'workbench.appUnavailable':
+    'This application is disabled or unavailable. Choose another application.',
+  'workbench.apiUnavailable':
+    'This API is outside the selected application’s scope. Select an authorized API.',
+  'workbench.tokenMismatch':
+    'Use a short-lived token from the selected application. Check that the application is enabled and can call this API.',
+  'workbench.autoApp': 'Identify by access token',
+  'workbench.socketHelp':
+    'Set WEBSOCKET_ORIGIN and ACCESS_TOKEN and replace the example values before connecting.',
+  'workbench.httpHelp':
+    'Replace the gateway host, access token and example parameters before sending.',
   'portal.account': 'Account',
   'portal.apiDebugger': 'API debugger',
   'portal.apiDocumentation': 'API documentation',
