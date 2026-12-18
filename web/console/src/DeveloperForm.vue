@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../shared/src/locale'
-import { FormItem, Input, Textarea } from '@arco-design/web-vue'
+import { FormItem, Input, Select, Textarea } from '@arco-design/web-vue'
 import type { InputInstance } from '@arco-design/web-vue'
 import { computed, nextTick, ref, useId, useTemplateRef } from 'vue'
 import type { DeveloperIdentity } from './consoleAPI'
@@ -28,14 +28,17 @@ defineExpose({ validate })
       :label="t('common.type')"
       :label-attrs="{ for: id + '-type' }"
     >
-      <select
+      <Select
         :id="id + '-type'"
         v-model="profile.kind"
         :disabled="disabled"
-      >
-        <option value="individual">{{ t('developerDetails.individual') }}</option>
-        <option value="organization">{{ t('developerDetails.organization') }}</option>
-      </select>
+        :aria-label="t('common.type')"
+        :placeholder="t('common.type')"
+        :options="[
+          { value: 'individual', label: t('developerDetails.individual') },
+          { value: 'organization', label: t('developerDetails.organization') },
+        ]"
+      />
     </FormItem>
     <FormItem
       :label="t('common.name')"

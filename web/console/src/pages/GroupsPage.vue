@@ -128,11 +128,12 @@ watch(search, () => {
       </SearchForm>
       <div class="table-wrap">
         <DataTable
+          :action-column-width="96"
           v-model:page="page"
           v-model:page-size="pageSize"
           :scroll-key="`${search}/${page}/${pageSize}`"
           :rows="visibleGroups"
-          :column-widths="[220, undefined, 96]"
+          :column-widths="[220]"
           :columns="[t('groups.groupName'), t('common.description'), t('common.actions')]"
         >
           <template #default="{ row: r, column }">

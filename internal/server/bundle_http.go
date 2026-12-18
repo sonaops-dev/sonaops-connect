@@ -27,12 +27,20 @@ func (s *service) bundleImportPlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *service) bundleChangeSets(w http.ResponseWriter, r *http.Request) {
-	result, err := s.listBundleChangeSets(r.Context())
+	query := r.URL.Query()
+	kind := query.Get("kind")
+	page, pageErr := positiveFilter(query.Get("page"), 1_000_000, 1)
+	size, sizeErr := positiveFilter(query.Get("page_size"), 100, 10)
+	if pageErr != nil || sizeErr != nil || (kind != "" && kind != "selected" && kind != "bundle" && kind != "rollback") {
+		s.writeBundleResult(w, r, nil, 0, bundleInputError("Invalid change set filters"))
+		return
+	}
+	result, err := s.listAPIChangeSets(r.Context(), kind, page, size)
 	s.writeBundleResult(w, r, result, http.StatusOK, err)
 }
 
 func (s *service) bundleChangeSet(w http.ResponseWriter, r *http.Request) {
-	result, err := s.getBundleChangeSet(r.Context(), chi.URLParam(r, "id"))
+	result, err := s.getAPIChangeSet(r.Context(), chi.URLParam(r, "id"))
 	s.writeBundleResult(w, r, result, http.StatusOK, err)
 }
 

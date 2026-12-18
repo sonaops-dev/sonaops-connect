@@ -132,11 +132,12 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="refresh"
+    :reload="status === 'initial-error' ? refresh : undefined"
   >
     <section class="panel list-surface">
       <SearchForm
-        class="toolbar"
+        :reload="refresh"
+        :reload-busy="busy"
         @search="applySearch"
       >
         <Input
@@ -148,6 +149,7 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
       </SearchForm>
       <div class="table-wrap">
         <DataTable
+          :action-column-width="144"
           v-if="applications.filter((r) => matches([r.name, r.id, r.developer_name])).length"
           :key="search"
           :rows="applications.filter((r) => matches([r.name, r.id, r.developer_name]))"
@@ -174,29 +176,27 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
             <template v-if="column === 3">{{
               r.ip_allowlist?.length ? r.ip_allowlist.join(', ') : t('common.unrestricted')
             }}</template>
-            <template v-if="column === 4"
-              ><div class="table-actions">
-                <Button
-                  type="text"
-                  :disabled="!ready"
-                  :aria-label="t('rowActions.editApplication', { name: r.name, id: r.id })"
-                  @click="openApplication(r)"
-                  >{{ t('apIs.edit') }}</Button
-                ><Button
-                  type="text"
-                  :disabled="!ready"
-                  :aria-label="
-                    t('rowActions.resource', {
-                      action: t(r.enabled ? 'enableDialog.disable' : 'enableDialog.enable'),
-                      name: r.name,
-                      id: r.id,
-                    })
-                  "
-                  @click="requestStatus(r)"
-                  >{{ r.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button
-                >
-              </div></template
-            >
+            <template v-if="column === 4">
+              <Button
+                type="text"
+                :disabled="!ready"
+                :aria-label="t('rowActions.editApplication', { name: r.name, id: r.id })"
+                @click="openApplication(r)"
+                >{{ t('apIs.edit') }}</Button
+              ><Button
+                type="text"
+                :disabled="!ready"
+                :aria-label="
+                  t('rowActions.resource', {
+                    action: t(r.enabled ? 'enableDialog.disable' : 'enableDialog.enable'),
+                    name: r.name,
+                    id: r.id,
+                  })
+                "
+                @click="requestStatus(r)"
+                >{{ r.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button
+              >
+            </template>
           </template>
         </DataTable>
         <EmptyState v-else

@@ -85,8 +85,7 @@ pre {
   gap: 8px;
   align-items: center;
 }
-.action-row .arco-btn + .arco-btn,
-.table-actions .arco-btn + .arco-btn {
+.action-row .arco-btn + .arco-btn {
   margin-left: 0;
 }
 .panel {
@@ -162,11 +161,6 @@ td small {
   display: block;
   color: var(--muted);
   margin-top: 4px;
-}
-.table-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
 }
 .pill {
   display: inline-flex;
@@ -395,11 +389,6 @@ legend {
   min-height: 48px;
   flex-wrap: wrap;
   align-items: center;
-}
-.toolbar > input,
-.toolbar > select {
-  width: auto;
-  max-width: 100%;
 }
 .code-block {
   margin: 0;
@@ -776,6 +765,26 @@ body[arco-theme='dark'] .workspace {
 .list-surface > .toolbar {
   margin-bottom: 8px;
 }
+.list-toolbar__filters,
+.list-toolbar__commands {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.list-toolbar__filters {
+  gap: 12px;
+}
+.list-toolbar__commands {
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.list-toolbar__filters > .list-toolbar__field {
+  flex: 0 1 200px;
+  width: 200px;
+  max-width: 100%;
+  min-width: 0;
+}
 .table-scroll-region .arco-table-th {
   background-color: var(--workspace-table-header, var(--color-fill-2));
 }
@@ -809,9 +818,7 @@ body[arco-theme='dark'] .workspace {
   .page-view--list > .page-view__body,
   .list-surface,
   .list-surface > .table-wrap,
-  .list-surface .data-table,
-  .list-card > .arco-card-body,
-  .list-card > .arco-card-body > .table-wrap {
+  .list-surface .data-table {
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -899,21 +906,25 @@ body[arco-theme='dark'] .workspace {
   border-color: var(--line);
   border-radius: 6px;
 }
-.table-actions .arco-btn-text,
-.table-action-column .arco-btn-text {
-  height: auto;
-  min-height: 32px;
-  padding-inline: 4px;
-  white-space: normal;
+.table-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  vertical-align: middle;
+  width: max-content;
+  white-space: nowrap;
 }
-.table-actions .arco-btn-text:hover,
-.table-action-column .arco-btn-text:hover {
-  background: transparent;
-  text-decoration: underline;
+.table-actions .arco-btn-text {
+  flex: none;
+  padding-inline: 4px;
+  white-space: nowrap;
+}
+.table-actions .arco-btn + .arco-btn {
+  margin-inline-start: 0;
 }
 @media (pointer: coarse) {
-  .table-actions .arco-btn-text,
-  .table-action-column .arco-btn-text {
+  .table-actions .arco-btn-text {
     min-height: 44px;
   }
 }
@@ -1200,7 +1211,7 @@ body[arco-theme='dark'] .sidebar .arco-menu-group-title {
     margin-block-start: 6px;
   }
 }
-.toolbar > .arco-input-wrapper {
+.list-toolbar__filters > .arco-input-wrapper {
   width: min(100%, 200px);
 }
 .workspace-drawer-body {
@@ -1225,11 +1236,69 @@ body.workspace-dialog-open
 .table-scroll-region--bounded :is(.arco-table-th, .arco-table-td) {
   white-space: nowrap;
 }
-.table-scroll-region--bounded .arco-table-td :is(small, .table-actions, .action-row) {
+.table-scroll-region--bounded .arco-table-column-handle {
+  inset-inline-end: 0;
+}
+.table-scroll-region--bounded .arco-table-td :is(small, .action-row) {
   display: inline-flex;
   flex-wrap: nowrap;
   margin-inline: 4px;
   white-space: nowrap;
+}
+
+.workspace
+  :is(
+    .workspace-scrollbar,
+    .workspace-page,
+    .sidebar nav,
+    .table-scroll-region .arco-table-content
+  ),
+.workspace-drawer-body {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-neutral-3) transparent;
+}
+.workspace
+  :is(
+    .workspace-scrollbar,
+    .workspace-page,
+    .sidebar nav,
+    .table-scroll-region .arco-table-content
+  ):hover,
+.workspace-drawer-body:hover {
+  scrollbar-color: var(--color-neutral-5) transparent;
+}
+.workspace .arco-scrollbar-track-direction-vertical {
+  width: 8px;
+}
+.workspace .arco-scrollbar-track-direction-horizontal {
+  height: 8px;
+}
+.workspace .arco-scrollbar-thumb-direction-vertical .arco-scrollbar-thumb-bar {
+  width: 6px;
+  margin-inline: 1px;
+}
+.workspace .arco-scrollbar-thumb-direction-horizontal .arco-scrollbar-thumb-bar {
+  height: 6px;
+  margin-block: 1px;
+}
+.workspace .arco-scrollbar-thumb-bar {
+  background-color: var(--color-neutral-3);
+}
+.workspace .arco-scrollbar-thumb:hover .arco-scrollbar-thumb-bar,
+.workspace .arco-scrollbar-thumb:active .arco-scrollbar-thumb-bar {
+  background-color: var(--color-neutral-5);
+}
+@media (forced-colors: active) {
+  .workspace
+    :is(
+      .workspace-scrollbar,
+      .workspace-page,
+      .sidebar nav,
+      .table-scroll-region .arco-table-content
+    ),
+  .workspace-drawer-body {
+    scrollbar-color: auto;
+  }
 }
 
 .visually-hidden {

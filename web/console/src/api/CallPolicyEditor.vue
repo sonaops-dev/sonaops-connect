@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Select, Input } from '@arco-design/web-vue'
+import { Checkbox, InputNumber, Select, Input } from '@arco-design/web-vue'
 import type { CallPolicy } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
 const props = defineProps<{ streaming: boolean }>()
@@ -9,16 +9,13 @@ const policy = defineModel<CallPolicy>()
   <details>
     <summary>{{ t('callPolicy.title') }}</summary>
     <p>{{ t('callPolicy.help') }}</p>
-    <label
-      ><input
-        type="checkbox"
-        :checked="!!policy"
-        @change="
-          policy = ($event.target as HTMLInputElement).checked
-            ? { public_semantics: 'write', upstream_semantics: 'write' }
-            : undefined
-        "
-      />{{ t('governance.configure') }}</label
+    <Checkbox
+      :model-value="!!policy"
+      @update:model-value="
+        policy =
+          $event === true ? { public_semantics: 'write', upstream_semantics: 'write' } : undefined
+      "
+      >{{ t('governance.configure') }}</Checkbox
     >
     <div
       v-if="policy"
@@ -38,26 +35,25 @@ const policy = defineModel<CallPolicy>()
           :options="['safe', 'idempotent', 'write']"
         />
       </div>
-      <label
-        ><input
-          type="checkbox"
-          :checked="!!policy.idempotency"
-          @change="
-            policy.idempotency = ($event.target as HTMLInputElement).checked
+      <Checkbox
+        :model-value="!!policy.idempotency"
+        @update:model-value="
+          policy.idempotency =
+            $event === true
               ? { required: true, retention_seconds: 86400, result_path: '/api/v1/results/{key}' }
               : undefined
-          "
-        />{{ t('callPolicy.idempotency') }}</label
+        "
+        >{{ t('callPolicy.idempotency') }}</Checkbox
       >
       <template v-if="policy.idempotency">
         <label
           >{{ t('callPolicy.retention')
-          }}<input
+          }}<InputNumber
             :placeholder="t('forms.enterNumber')"
-            v-model.number="policy.idempotency.retention_seconds"
-            type="number"
-            min="60"
-            max="604800"
+            v-model="policy.idempotency.retention_seconds"
+            :precision="0"
+            :min="60"
+            :max="604800"
         /></label>
         <label
           >{{ t('callPolicy.result')
@@ -66,44 +62,42 @@ const policy = defineModel<CallPolicy>()
             placeholder="/api/v1/results/{key}"
         /></label>
       </template>
-      <label v-if="!streaming"
-        ><input
-          type="checkbox"
-          :checked="!!policy.retry"
-          @change="
-            policy.retry = ($event.target as HTMLInputElement).checked
-              ? { max_attempts: 2, backoff_ms: 100, budget_ms: 1000 }
-              : undefined
-          "
-        />{{ t('callPolicy.retry') }}</label
+      <Checkbox
+        v-if="!streaming"
+        :model-value="!!policy.retry"
+        @update:model-value="
+          policy.retry =
+            $event === true ? { max_attempts: 2, backoff_ms: 100, budget_ms: 1000 } : undefined
+        "
+        >{{ t('callPolicy.retry') }}</Checkbox
       >
       <template v-if="policy.retry && !streaming">
         <label
           >{{ t('callPolicy.attempts')
-          }}<input
+          }}<InputNumber
             :placeholder="t('forms.enterNumber')"
-            v-model.number="policy.retry.max_attempts"
-            type="number"
-            min="2"
-            max="3"
+            v-model="policy.retry.max_attempts"
+            :precision="0"
+            :min="2"
+            :max="3"
         /></label>
         <label
           >{{ t('callPolicy.backoff')
-          }}<input
+          }}<InputNumber
             :placeholder="t('forms.enterNumber')"
-            v-model.number="policy.retry.backoff_ms"
-            type="number"
-            min="10"
-            max="1000"
+            v-model="policy.retry.backoff_ms"
+            :precision="0"
+            :min="10"
+            :max="1000"
         /></label>
         <label
           >{{ t('callPolicy.budget')
-          }}<input
+          }}<InputNumber
             :placeholder="t('forms.enterNumber')"
-            v-model.number="policy.retry.budget_ms"
-            type="number"
-            min="100"
-            max="10000"
+            v-model="policy.retry.budget_ms"
+            :precision="0"
+            :min="100"
+            :max="10000"
         /></label>
       </template>
     </div>

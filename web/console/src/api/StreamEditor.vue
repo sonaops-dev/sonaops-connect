@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button, Input, Select } from '@arco-design/web-vue'
+import { Checkbox, InputNumber, Button, Input, Select } from '@arco-design/web-vue'
 import { computed, watch } from 'vue'
 import type { APIRoute } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
@@ -120,12 +120,9 @@ function rename(name: string, value: string) {
             v-model="route.stream_policy.terminal_value"
         /></label>
       </template>
-      <label
-        ><input
-          v-model="route.stream_policy.emit_error_record"
-          type="checkbox"
-        />{{ t('stream.emitErrorRecord') }}</label
-      >
+      <Checkbox v-model="route.stream_policy.emit_error_record">{{
+        t('stream.emitErrorRecord')
+      }}</Checkbox>
       <SchemaEditor
         v-if="route.public_response.schema"
         :schema="route.public_response.schema"
@@ -150,24 +147,20 @@ function rename(name: string, value: string) {
           v-model="route.stream_policy.error_event"
           placeholder="stream_error"
       /></label>
-      <label v-if="canResume">
-        <input
-          type="checkbox"
-          :checked="route.stream_policy.resume === 'upstream_cursor'"
-          @change="
-            changeResume(($event.target as HTMLInputElement).checked ? 'upstream_cursor' : 'none')
-          "
-        />
-        {{ t('stream.upstreamCursor') }}
-      </label>
+      <Checkbox
+        v-if="canResume"
+        :model-value="route.stream_policy.resume === 'upstream_cursor'"
+        @update:model-value="changeResume($event === true ? 'upstream_cursor' : 'none')"
+        >{{ t('stream.upstreamCursor') }}</Checkbox
+      >
       <label v-if="route.stream_policy.resume === 'upstream_cursor'">
         {{ t('stream.cursorRetention') }}
-        <input
+        <InputNumber
           :placeholder="t('forms.enterNumber')"
-          v-model.number="route.stream_policy.cursor_retention_seconds"
-          type="number"
-          min="1"
-          max="31622400"
+          v-model="route.stream_policy.cursor_retention_seconds"
+          :precision="0"
+          :min="1"
+          :max="31622400"
         />
       </label>
       <p class="muted">{{ t('stream.whitelist') }}</p>
@@ -224,10 +217,10 @@ function rename(name: string, value: string) {
           <label
             v-if="!records || (key !== 'first_event_timeout_ms' && key !== 'heartbeat_interval_ms')"
             >{{ key
-            }}<input
+            }}<InputNumber
               :placeholder="t('forms.enterNumber')"
-              v-model.number="route.stream_policy[key]"
-              type="number"
+              v-model="route.stream_policy[key]"
+              :precision="0"
               :min="key === 'first_event_timeout_ms' ? 0 : 1"
               :disabled="
                 key === 'first_event_timeout_ms' && route.stream_policy.kind === 'subscription'

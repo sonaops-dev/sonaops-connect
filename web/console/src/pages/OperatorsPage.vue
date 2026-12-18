@@ -13,6 +13,8 @@ import {
 } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
+import ListToolbar from '../../../shared/src/ListToolbar.vue'
+import { useDesktopColumns } from '../../../shared/src/useDesktopColumns'
 import Modal from '../../../shared/src/Modal.vue'
 import { APIError, type APIRoute } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
@@ -20,6 +22,7 @@ import { useAction, usePageData, type PageHeading } from '../../../shared/src/pa
 import { admin, type TemporaryLogin } from '../consoleAPI'
 import TemporaryLoginDialog from '../TemporaryLogin.vue'
 defineProps<{ heading: PageHeading }>()
+const desktopColumns = useDesktopColumns()
 interface Permission {
   scope: string
   resource_kind: string
@@ -265,18 +268,26 @@ function resources(kind: string) {
     :load-status="status"
     :load-error="error"
     :reload-busy="busy"
-    :reload="refresh"
+    :reload="status === 'initial-error' ? refresh : undefined"
   >
-    <template #actions
-      ><Button
-        type="primary"
-        :disabled="status !== 'ready' || saving"
-        @click="edit()"
-        >{{ t('operators.create') }}</Button
-      ></template
-    >
     <section class="panel list-surface">
+      <ListToolbar
+        :reload="refresh"
+        :loading="busy"
+        :disabled="saving"
+      >
+        <template #commands>
+          <Button
+            type="primary"
+            :disabled="status !== 'ready' || saving"
+            @click="edit()"
+          >
+            {{ t('operators.create') }}
+          </Button>
+        </template>
+      </ListToolbar>
       <DataTable
+        :action-column-width="desktopColumns ? 248 : 144"
         :rows="data.accounts"
         :columns="[
           t('common.signInEmail'),
@@ -295,10 +306,7 @@ function resources(kind: string) {
           <span v-if="column === 2">{{
             t('operators.scopeCount', { count: row.scopes.length })
           }}</span>
-          <div
-            v-if="column === 3"
-            class="action-row"
-          >
+          <template v-if="column === 3">
             <Button
               type="text"
               :disabled="status !== 'ready' || saving"
@@ -306,16 +314,17 @@ function resources(kind: string) {
                 t('operators.actionFor', { action: t('operators.editScopes'), email: row.email })
               "
               @click="edit(row)"
-              >{{ t('operators.editScopes') }}</Button
+              >{{ t('operators.scopesShort') }}</Button
             >
             <Button
+              v-if="desktopColumns"
               type="text"
               :disabled="status !== 'ready' || saving"
               :aria-label="
                 t('operators.actionFor', { action: t('operators.permissions'), email: row.email })
               "
               @click="editPermissions(row)"
-              >{{ t('operators.permissions') }}</Button
+              >{{ t('operators.permissionsShort') }}</Button
             >
             <Dropdown trigger="click">
               <Button
@@ -325,6 +334,12 @@ function resources(kind: string) {
                 >{{ t('apIs.more') }}</Button
               >
               <template #content>
+                <Doption
+                  v-if="!desktopColumns"
+                  @click="editPermissions(row)"
+                >
+                  {{ t('operators.permissions') }}
+                </Doption>
                 <Doption @click="requestAccountAction(row, 'set_enabled')">{{
                   row.enabled ? t('enableDialog.disable') : t('enableDialog.enable')
                 }}</Doption>
@@ -336,7 +351,7 @@ function resources(kind: string) {
                 }}</Doption>
               </template>
             </Dropdown>
-          </div>
+          </template>
         </template>
       </DataTable>
     </section>

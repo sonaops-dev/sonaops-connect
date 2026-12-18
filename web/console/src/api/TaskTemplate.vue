@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { Checkbox, Input, InputNumber, Select, Textarea } from '@arco-design/web-vue'
 import Modal from '../../../shared/src/Modal.vue'
 import { t } from '../../../shared/src/locale'
 import { admin } from '../consoleAPI'
@@ -33,6 +34,21 @@ const input = ref({
   request_media_types: 'application/octet-stream',
   max_upload_bytes: 16777216,
 })
+const validUpstreams = computed(() =>
+  props.upstreams
+    .filter(
+      ({ enabled, published_config }) =>
+        enabled &&
+        published_config?.revision &&
+        published_config?.caller_identity?.type === 'signed_jwt',
+    )
+    .map(({ id, name }) => ({ value: id, label: name })),
+)
+const missingContext = computed(
+  () =>
+    !props.groups.some(({ id }) => id === input.value.group_id) ||
+    !validUpstreams.value.some(({ value }) => value === input.value.upstream_id),
+)
 const initialInput = JSON.stringify(input.value)
 function hasChanges() {
   return JSON.stringify(input.value) !== initialInput || !!plan.value
@@ -44,7 +60,7 @@ defineExpose({ hasChanges, dependencies })
 const plan = ref<{ revision: string; apis: APIRoute[] }>()
 const { busy, error, run } = useAction()
 async function submit() {
-  if (props.blocked) return
+  if (props.blocked || missingContext.value) return
   await run(async () => {
     const payload = {
       ...input.value,
@@ -76,7 +92,7 @@ async function submit() {
     :visible="!restricted"
     :title="t('task.template')"
     :busy="busy"
-    :submit-disabled="blocked"
+    :submit-disabled="blocked || missingContext"
     :error="error"
     :submit="plan ? t('task.createDrafts') : t('workspace.preview')"
     wide
@@ -93,195 +109,155 @@ async function submit() {
     <template v-if="!plan">
       <label
         >{{ t('common.name')
-        }}<input
+        }}<Input
           :placeholder="t('forms.enterValue', { field: t('common.name') })"
           v-model="input.name"
-          :aria-label="t('common.name')"
-          required
-          maxlength="100"
+          :input-attrs="{ 'aria-label': t('common.name'), required: true, maxlength: '100' }"
       /></label>
       <label
         >{{ t('task.key')
-        }}<input
+        }}<Input
           :placeholder="t('forms.enterValue', { field: t('task.key') })"
           v-model="input.key"
-          :aria-label="t('task.key')"
-          required
-          pattern="[a-z][a-z0-9._\-]{0,64}"
+          :input-attrs="{
+            'aria-label': t('task.key'),
+            required: true,
+            pattern: '[a-z][a-z0-9._\\-]{0,64}',
+          }"
       /></label>
       <label
         >{{ t('task.group')
-        }}<select
+        }}<Select
           v-model="input.group_id"
           :aria-label="t('task.group')"
-          required
-        >
-          <option
-            v-for="group in groups"
-            :key="group.id"
-            :value="group.id"
-          >
-            {{ group.name }}
-          </option>
-        </select></label
-      >
+          :placeholder="t('forms.enterValue', { field: t('task.group') })"
+          :options="groups.map(({ id, name }) => ({ value: id, label: name }))"
+      /></label>
       <label
         >{{ t('task.upstream')
-        }}<select
+        }}<Select
           v-model="input.upstream_id"
           :aria-label="t('task.upstream')"
-          required
-        >
-          <option
-            value=""
-            disabled
-          >
-            -
-          </option>
-          <option
-            v-for="upstream in upstreams.filter(
-              (u) =>
-                u.enabled &&
-                u.published_config?.revision &&
-                u.published_config?.caller_identity?.type === 'signed_jwt',
-            )"
-            :key="upstream.id"
-            :value="upstream.id"
-          >
-            {{ upstream.name }}
-          </option>
-        </select></label
-      >
+          :placeholder="t('forms.enterValue', { field: t('task.upstream') })"
+          :options="validUpstreams"
+      /></label>
       <label
         >{{ t('task.publicBase')
-        }}<input
+        }}<Input
           :placeholder="t('forms.enterValue', { field: t('task.publicBase') })"
           v-model="input.public_base_path"
-          :aria-label="t('task.publicBase')"
-          required
+          :input-attrs="{ 'aria-label': t('task.publicBase'), required: true }"
       /></label>
       <label
         >{{ t('task.upstreamBase')
-        }}<input
+        }}<Input
           :placeholder="t('forms.enterValue', { field: t('task.upstreamBase') })"
           v-model="input.upstream_base_path"
-          :aria-label="t('task.upstreamBase')"
-          required
+          :input-attrs="{ 'aria-label': t('task.upstreamBase'), required: true }"
       /></label>
       <label>
         {{ t('task.version') }}
-        <input
+        <Input
           :placeholder="t('forms.enterValue', { field: t('task.version') })"
           v-model="input.version"
-          :aria-label="t('task.version')"
-          required
-          pattern="[a-z][a-z0-9._\-]{0,31}"
+          :input-attrs="{
+            'aria-label': t('task.version'),
+            required: true,
+            pattern: '[a-z][a-z0-9._\\-]{0,31}',
+          }"
         />
       </label>
       <label>
         {{ t('task.resultMode') }}
-        <select
+        <Select
           v-model="input.result_mode"
           :aria-label="t('task.resultMode')"
-        >
-          <option value="none">{{ t('task.resultModeNone') }}</option>
-          <option value="inline">{{ t('task.resultModeInline') }}</option>
-          <option value="resource">{{ t('task.resultModeResource') }}</option>
-        </select>
+          :placeholder="t('forms.enterValue', { field: t('task.resultMode') })"
+          :options="[
+            { value: 'none', label: t('task.resultModeNone') },
+            { value: 'inline', label: t('task.resultModeInline') },
+            { value: 'resource', label: t('task.resultModeResource') },
+          ]"
+        />
       </label>
       <label>
         {{ t('task.fileInput') }}
-        <select v-model="input.file_input">
-          <option value="">{{ t('task.ordinaryInput') }}</option>
-          <option value="reference">{{ t('task.fileReference') }}</option>
-          <option value="raw_sha256_atomic">{{ t('task.rawFile') }}</option>
-        </select>
+        <Select
+          v-model="input.file_input"
+          :aria-label="t('task.fileInput')"
+          :placeholder="t('forms.enterValue', { field: t('task.fileInput') })"
+          :options="[
+            { value: '', label: t('task.ordinaryInput') },
+            { value: 'reference', label: t('task.fileReference') },
+            { value: 'raw_sha256_atomic', label: t('task.rawFile') },
+          ]"
+        />
       </label>
       <template v-if="input.file_input === 'raw_sha256_atomic'">
         <label
           >{{ t('raw.allowedMedia')
-          }}<textarea
+          }}<Textarea
             :placeholder="t('forms.enterValue', { field: t('raw.allowedMedia') })"
             v-model="input.request_media_types"
-            required
+            :textarea-attrs="{ required: true }"
           />
         </label>
         <label>
           {{ t('raw.maxBytes') }}
-          <input
+          <InputNumber
             :placeholder="t('forms.enterNumber')"
-            v-model.number="input.max_upload_bytes"
-            type="number"
-            min="1"
-            max="1073741824"
-            required
+            v-model="input.max_upload_bytes"
+            :precision="0"
+            :min="1"
+            :max="1073741824"
+            :input-attrs="{ required: true }"
           />
         </label>
       </template>
       <label v-if="input.result_mode === 'resource'"
         >{{ t('task.resultFormat')
-        }}<select
+        }}<Select
           v-model="input.result_format"
           :aria-label="t('task.resultFormat')"
-        >
-          <option value="json">JSON</option>
-          <option value="raw">PDF</option>
-        </select></label
-      >
-      <label
-        ><input
-          v-model="input.recover_by_key"
-          type="checkbox"
-        />{{ t('task.includeLookup') }}</label
-      >
-      <label
-        ><input
-          v-model="input.include_cancel"
-          type="checkbox"
-        />{{ t('task.includeCancel') }}</label
-      >
-      <label
-        ><input
-          v-model="input.include_events"
-          type="checkbox"
-        />{{ t('task.includeEvents') }}</label
-      >
+          :placeholder="t('forms.enterValue', { field: t('task.resultFormat') })"
+          :options="[
+            { value: 'json', label: 'JSON' },
+            { value: 'raw', label: 'PDF' },
+          ]"
+      /></label>
+      <Checkbox v-model="input.recover_by_key">{{ t('task.includeLookup') }}</Checkbox>
+      <Checkbox v-model="input.include_cancel">{{ t('task.includeCancel') }}</Checkbox>
+      <Checkbox v-model="input.include_events">{{ t('task.includeEvents') }}</Checkbox>
       <label>
         {{ t('task.statusRetention') }}
-        <input
+        <InputNumber
           :placeholder="t('forms.enterNumber')"
-          v-model.number="input.status_retention_seconds"
-          :aria-label="t('task.statusRetention')"
-          type="number"
-          required
+          v-model="input.status_retention_seconds"
+          :precision="0"
           :min="input.recover_by_key ? input.key_retention_seconds || 60 : 1"
-          step="1"
+          :input-attrs="{ 'aria-label': t('task.statusRetention'), required: true }"
         />
       </label>
       <label v-if="input.result_mode !== 'none'">
         {{ t('task.resultRetention') }}
-        <input
+        <InputNumber
           :placeholder="t('forms.enterNumber')"
-          v-model.number="input.result_retention_seconds"
-          :aria-label="t('task.resultRetention')"
-          type="number"
-          required
-          min="1"
+          v-model="input.result_retention_seconds"
+          :precision="0"
+          :min="1"
           :max="input.result_mode === 'inline' ? input.status_retention_seconds : undefined"
-          step="1"
+          :input-attrs="{ 'aria-label': t('task.resultRetention'), required: true }"
         />
       </label>
       <label>
         {{ t('task.keyRetention') }}
-        <input
+        <InputNumber
           :placeholder="t('forms.enterNumber')"
-          v-model.number="input.key_retention_seconds"
-          :aria-label="t('task.keyRetention')"
-          type="number"
-          required
-          min="60"
-          max="604800"
-          step="1"
+          v-model="input.key_retention_seconds"
+          :precision="0"
+          :min="60"
+          :max="604800"
+          :input-attrs="{ 'aria-label': t('task.keyRetention'), required: true }"
         />
       </label>
     </template>

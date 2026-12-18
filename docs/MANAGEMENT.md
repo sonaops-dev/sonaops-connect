@@ -84,6 +84,8 @@ curl --fail-with-body --silent --show-error \
 
 ## 自动化导入和发布
 
+变更集列表 `GET /v1/change-sets` 需要 `releases:read`。可传 `kind=bundle` 仅查看 API 配置包变更集，也可选 `selected` 或 `rollback`。页码 `page` 从 1 开始，默认 1。每页 `page_size` 默认 10，允许 1–100。服务端先应用类型、可见期和资源权限筛选，再按创建时间与 ID 降序分页，返回 `{rows, total}`。已过期的待发布预览不计入总数，已发布记录仍可查询。列表只提供识别变更集和状态所需的摘要，审核时通过 `GET /v1/change-sets/{id}` 获取候选项、差异和完整审核版本。
+
 REST 使用 `POST /v1/bundles/plan` 提交 `{"bundle": {...}}`，可选附带 `upstream_bindings`。对有变化的候选先提交断言样例并验证通过，再调用 `POST /v1/change-sets/{id}/review` 绑定预览摘要与测试证据。最后将审核返回的 `revision` 交给 `POST /v1/change-sets/{id}/publish`，请求体为 `{"revision": "...", "note": "..."}`。MCP 对应 `plan_bundle_import`、`test_change_set_candidate`、`review_change_set` 和 `publish_change_set`。预览、测试、审核、发布分别需要 `bundles:import`、`apis:simulate`、`releases:review`、`releases:publish`，并逐项验证目标资源权限。
 
 可移植文件使用 `api_version`、`kind`、`name`、`groups`、`schemas` 和 `apis`。api_version 固定为 sonaops.io/v7，schemas 必填（无依赖时为空数组），每项包含稳定 key、sha256 修订和定义。结构定义见管理 OpenAPI 的导入请求模型。服务端从导入内容和目标状态计算校验摘要。保存的预览可重复提交。同样内容再次导入时，服务端会报告无变化并返回当前发布版本。

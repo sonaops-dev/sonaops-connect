@@ -18,6 +18,7 @@ type bundleImportPlan = apiChangePreview
 
 type bundleChange struct {
 	Key                    string   `json:"key"`
+	Name                   string   `json:"name,omitempty"`
 	Action                 string   `json:"action"`
 	Method                 string   `json:"method"`
 	Path                   string   `json:"path"`

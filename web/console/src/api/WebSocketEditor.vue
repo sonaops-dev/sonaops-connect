@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button } from '@arco-design/web-vue'
+import { Button, Input, InputNumber } from '@arco-design/web-vue'
 import type { WebSocketLimits, WebSocketPolicy } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
 import ProjectionEditor from './ProjectionEditor.vue'
@@ -30,12 +30,12 @@ function addOrigin() {
       :key="field"
     >
       {{ t(label) }}
-      <input
+      <InputNumber
         :placeholder="t('forms.enterNumber')"
-        v-model.number="policy[field]"
-        required
-        type="number"
-        min="1"
+        v-model="policy[field]"
+        :input-attrs="{ required: true }"
+        :precision="0"
+        :min="1"
       />
     </label>
     <div class="full">
@@ -44,10 +44,10 @@ function addOrigin() {
         :key="index"
       >
         {{ t('workspace.websocket.origin') }}
-        <input
+        <Input
           v-model.trim="policy.allowed_origins![index]"
           placeholder="https://app.example.com"
-          required
+          :input-attrs="{ required: true }"
         />
         <Button
           html-type="button"

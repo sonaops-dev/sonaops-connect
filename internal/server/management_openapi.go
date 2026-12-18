@@ -139,7 +139,7 @@ func managementShapes() map[string]openAPIOperation {
 		"PATCH /settings":                {"200", policy, policy},
 		"POST /bundles/export":           {"200", managementSchema[bundleExportInput](), bundle},
 		"POST /bundles/plan":             {"201", managementSchema[bundlePlanInput](), plan},
-		"GET /change-sets":               {"200", nil, managementSchema[[]bundleImportPlan]()},
+		"GET /change-sets":               {"200", nil, managementSchema[changeSetPage]()},
 		"GET /change-sets/{id}":          {"200", nil, plan},
 		"POST /change-sets/{id}/test":    {"200", managementSchema[candidateSample](), managementSchema[candidateTestResult]()},
 		"POST /change-sets/{id}/review":  {"201", managementSchema[candidateReviewInput](), managementSchema[candidateReview]()},
@@ -261,9 +261,12 @@ func managementParameters(path string) []map[string]any {
 		}
 		parameters = append(parameters, map[string]any{"name": match[1], "in": "path", "required": true, "schema": schema})
 	}
-	if path == "/webhook-delivery/targets/{key}/deliveries" {
+	if path == "/webhook-delivery/targets/{key}/deliveries" || path == "/change-sets" {
 		parameters = append(parameters, map[string]any{"name": "page", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 1_000_000, "default": 1}})
 		parameters = append(parameters, map[string]any{"name": "page_size", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "default": 10}})
+	}
+	if path == "/change-sets" {
+		parameters = append(parameters, map[string]any{"name": "kind", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"selected", "bundle", "rollback"}}})
 	}
 	if path == "/audit" || path == "/logs" {
 		parameters = append(parameters, map[string]any{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "maximum": 200}})

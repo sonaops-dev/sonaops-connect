@@ -136,12 +136,11 @@ onMounted(reload)
     :aria-busy="loading"
   >
     <SearchForm
-      class="toolbar log-filters"
       :loading="loading"
       @search="reload"
     >
       <label class="log-filter"
-        ><span>{{ t('common.application') }}</span>
+        ><span class="visually-hidden">{{ t('common.application') }}</span>
         <Input
           v-model="filter.application"
           :max-length="256"
@@ -153,7 +152,7 @@ onMounted(reload)
       </label>
       <template #secondary>
         <label class="log-filter"
-          ><span>{{ t('common.api') }}</span>
+          ><span class="visually-hidden">{{ t('common.api') }}</span>
           <Input
             v-model="filter.api"
             :max-length="256"
@@ -191,30 +190,32 @@ onMounted(reload)
             :placeholder="t('callLogs.requestExample')"
           />
         </label>
-        <label class="log-filter">
-          <span>{{ t('callLogs.fromUTC') }}</span>
-          <DatePicker
-            :model-value="filter.from || undefined"
-            :placeholder="t('callLogs.fromUTC')"
-            show-time
-            allow-clear
-            value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
-            :disabled="loading"
-            @change="filter.from = String($event ?? '')"
-          />
-        </label>
-        <label class="log-filter">
-          <span>{{ t('callLogs.toUTC') }}</span>
-          <DatePicker
-            :model-value="filter.to || undefined"
-            :placeholder="t('callLogs.toUTC')"
-            show-time
-            allow-clear
-            value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
-            :disabled="loading"
-            @change="filter.to = String($event ?? '')"
-          />
-        </label>
+        <div class="log-date-range">
+          <label>
+            <span>{{ t('callLogs.fromUTC') }}</span>
+            <DatePicker
+              :model-value="filter.from || undefined"
+              :placeholder="t('callLogs.fromUTC')"
+              show-time
+              allow-clear
+              value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
+              :disabled="loading"
+              @change="filter.from = String($event ?? '')"
+            />
+          </label>
+          <label>
+            <span>{{ t('callLogs.toUTC') }}</span>
+            <DatePicker
+              :model-value="filter.to || undefined"
+              :placeholder="t('callLogs.toUTC')"
+              show-time
+              allow-clear
+              value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
+              :disabled="loading"
+              @change="filter.to = String($event ?? '')"
+            />
+          </label>
+        </div>
       </template>
       <template #actions>
         <Button
@@ -290,6 +291,7 @@ onMounted(reload)
         class="table-wrap"
       >
         <DataTable
+          :action-column-width="132"
           unpaginated
           :scroll-key="batchRevision"
           :rows="rows"
@@ -446,15 +448,16 @@ onMounted(reload)
   </section>
 </template>
 <style scoped>
-.log-filters {
-  align-items: end;
-  gap: 12px 16px;
-  padding: 8px 16px;
-}
 .log-filter {
   display: grid;
   width: min(200px, 100%);
   min-width: 0;
+}
+.log-date-range {
+  width: min(412px, 100%);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 12px;
 }
 .log-pagination {
   display: flex;

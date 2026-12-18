@@ -146,20 +146,12 @@ function create() {
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="refresh"
+    :reload="status === 'initial-error' ? refresh : undefined"
   >
-    <template #actions
-      ><Button
-        type="primary"
-        :disabled="!ready"
-        @click="openDeveloper"
-        >{{ t('developers.createDeveloper') }}</Button
-      ></template
-    >
     <section class="panel list-surface">
       <SearchForm
-        v-if="data.developers.length"
-        class="toolbar"
+        :reload="refresh"
+        :reload-busy="busy"
         @search="applySearch"
       >
         <Input
@@ -168,8 +160,17 @@ function create() {
           :input-attrs="{ 'aria-label': t('common.filterList') }"
           allow-clear
         />
+        <template #tools>
+          <Button
+            type="primary"
+            :disabled="!ready"
+            @click="openDeveloper"
+            >{{ t('developers.createDeveloper') }}</Button
+          >
+        </template>
       </SearchForm>
       <DataTable
+        :action-column-width="168"
         v-if="filtered.length"
         :key="search"
         :rows="filtered"

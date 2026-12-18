@@ -375,20 +375,16 @@ function releaseSaved() {
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="reload"
+    :reload="selected || status === 'initial-error' ? reload : undefined"
   >
-    <template #actions>
+    <template
+      v-if="selected"
+      #actions
+    >
       <Button
         v-if="selected"
         @click="allUpstreams"
         >{{ t('upstreams.allUpstreams') }}</Button
-      >
-      <Button
-        v-else-if="access.isAdmin()"
-        type="primary"
-        :disabled="blocked"
-        @click="openForm()"
-        >{{ t('overview.registerUpstream') }}</Button
       >
     </template>
     <section class="panel padded">
@@ -595,8 +591,8 @@ function releaseSaved() {
       class="panel list-surface"
     >
       <SearchForm
-        v-if="upstreams.length"
-        class="toolbar"
+        :reload="reload"
+        :reload-busy="busy"
         @search="applySearch"
       >
         <Input
@@ -605,9 +601,21 @@ function releaseSaved() {
           :input-attrs="{ 'aria-label': t('common.filterList') }"
           allow-clear
         />
+        <template
+          v-if="access.isAdmin()"
+          #tools
+        >
+          <Button
+            type="primary"
+            :disabled="blocked"
+            @click="openForm()"
+            >{{ t('overview.registerUpstream') }}</Button
+          >
+        </template>
       </SearchForm>
       <div class="table-wrap">
         <DataTable
+          :action-column-width="104"
           v-if="filtered.length"
           v-model:page="listPage"
           v-model:page-size="listPageSize"

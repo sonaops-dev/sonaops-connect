@@ -11,12 +11,39 @@ const predicate = defineModel<Predicate>()
 
 <template>
   <div class="predicate">
-    <Checkbox :model-value="!!predicate" @change="predicate = $event ? { path: '', equals: true } : undefined">{{ label }}</Checkbox>
-    <label v-if="predicate"><input type="checkbox" :checked="!!predicate.expression" @change="predicate = ($event.target as HTMLInputElement).checked ? {expression:{code:'',inputs:{}}} : {path:'',equals:true}" /> CEL</label>
-    <ExpressionEditor v-if="predicate?.expression" v-model="predicate.expression" />
-    <div v-else-if="predicate" class="form-grid">
-      <label>{{ t('predicateEditor.relativePath') }}<Input v-model.trim="predicate.path" :input-attrs="{ 'aria-label': t('predicateEditor.relativePath'), required: true }" placeholder="status.code" /></label>
-      <JSONValue v-model="predicate.equals" :label="t('predicateEditor.equalsJsonScalar')" />
+    <Checkbox
+      :model-value="!!predicate"
+      @change="predicate = $event ? { path: '', equals: true } : undefined"
+      >{{ label }}</Checkbox
+    >
+    <Checkbox
+      v-if="predicate"
+      :model-value="!!predicate.expression"
+      @update:model-value="
+        predicate =
+          $event === true ? { expression: { code: '', inputs: {} } } : { path: '', equals: true }
+      "
+      >CEL</Checkbox
+    >
+    <ExpressionEditor
+      v-if="predicate?.expression"
+      v-model="predicate.expression"
+    />
+    <div
+      v-else-if="predicate"
+      class="form-grid"
+    >
+      <label
+        >{{ t('predicateEditor.relativePath')
+        }}<Input
+          v-model.trim="predicate.path"
+          :input-attrs="{ 'aria-label': t('predicateEditor.relativePath'), required: true }"
+          placeholder="status.code"
+      /></label>
+      <JSONValue
+        v-model="predicate.equals"
+        :label="t('predicateEditor.equalsJsonScalar')"
+      />
     </div>
   </div>
 </template>

@@ -227,6 +227,7 @@ function revoke() {
       class="table-wrap"
     >
       <DataTable
+        :action-column-width="104"
         :rows="credentials"
         :columns="[
           t('audit.credentialId'),

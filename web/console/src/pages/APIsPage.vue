@@ -8,6 +8,7 @@ import {
   Alert,
   Badge,
   Button,
+  Checkbox,
   Doption,
   Dropdown,
   Input,
@@ -22,6 +23,7 @@ import PageView from '../../../shared/src/PageView.vue'
 import { useDesktopColumns } from '../../../shared/src/useDesktopColumns'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import TablePagination from '../../../shared/src/TablePagination.vue'
+import TableActions from '../../../shared/src/TableActions.vue'
 import TableScrollRegion from '../../../shared/src/TableScrollRegion.vue'
 import type {
   APIRoute,
@@ -313,6 +315,11 @@ function selectRow(id: string, checked: boolean) {
   selected.value = [...next]
 }
 const desktopColumns = useDesktopColumns()
+const resizedColumns = ref<Record<string, number>>({})
+function resizeColumn(key: string, width: number) {
+  resizedColumns.value[key] = width
+}
+
 const columns = computed(() => [
   { titleSlotName: 'selectionHeader', slotName: 'selection', width: 48 },
   { title: t('common.name'), dataIndex: 'name', width: 220, minWidth: 160 },
@@ -351,10 +358,19 @@ const columns = computed(() => [
     dataIndex: 'actions',
     slotName: 'actions',
     headerCellClass: 'table-action-column',
-    width: 168,
+    bodyCellClass: 'table-action-column',
+    width: 184,
+    minWidth: 184,
     fixed: desktopColumns.value ? ('right' as const) : undefined,
   },
 ])
+const tableScroll = computed(() => ({
+  x: '100%',
+  minWidth: columns.value.reduce(
+    (total, column) => total + (resizedColumns.value[column.dataIndex ?? ''] ?? column.width),
+    0,
+  ),
+}))
 const initialRoute = ref('')
 const activeSection = ref('api-base')
 const embeddedWorkbench = ref<{ hasWork: () => boolean; isBusy: () => boolean }>()
@@ -804,35 +820,8 @@ function save(stay = false) {
     :load-status="status"
     :load-error="error"
     :reload-busy="busy"
-    :reload="refresh"
+    :reload="status === 'initial-error' ? refresh : undefined"
   >
-    <template #actions>
-      <Button
-        v-if="access.can('apis:write')"
-        :disabled="status !== 'ready'"
-        @click="startWorkspace() && (taskOpen = true)"
-        >{{ t('task.template') }}</Button
-      >
-      <Button
-        v-if="selected.length && access.can('releases:publish')"
-        :disabled="status !== 'ready'"
-        @click="preview(selected)"
-        >{{ t('workspace.publishSelected') }} ({{ selected.length }})</Button
-      >
-      <Button
-        v-if="access.isAdmin()"
-        :disabled="status !== 'ready'"
-        @click="startWorkspace() && (importOpen = true)"
-        >{{ t('apIs.importApi') }}</Button
-      >
-      <Button
-        v-if="access.isAdmin()"
-        type="primary"
-        :disabled="status !== 'ready'"
-        @click="open()"
-        ><template #icon><IconPlus /></template>{{ t('apIs.newApi') }}</Button
-      >
-    </template>
     <Alert
       v-if="access.isAdmin() && (!data.groups.length || !data.upstreams.length)"
       type="info"
@@ -852,7 +841,8 @@ function save(stay = false) {
     </Alert>
     <section class="panel list-surface">
       <SearchForm
-        class="toolbar"
+        :reload="refresh"
+        :reload-busy="busy"
         @search="applyFilters"
       >
         <Input
@@ -891,6 +881,33 @@ function save(stay = false) {
             style="width: 200px"
           />
         </template>
+        <template #tools>
+          <Button
+            v-if="access.can('apis:write')"
+            :disabled="status !== 'ready'"
+            @click="startWorkspace() && (taskOpen = true)"
+            >{{ t('task.template') }}</Button
+          >
+          <Button
+            v-if="selected.length && access.can('releases:publish')"
+            :disabled="status !== 'ready'"
+            @click="preview(selected)"
+            >{{ t('workspace.publishSelected') }} ({{ selected.length }})</Button
+          >
+          <Button
+            v-if="access.isAdmin()"
+            :disabled="status !== 'ready'"
+            @click="startWorkspace() && (importOpen = true)"
+            >{{ t('apIs.importApi') }}</Button
+          >
+          <Button
+            v-if="access.isAdmin()"
+            type="primary"
+            :disabled="status !== 'ready'"
+            @click="open()"
+            ><template #icon><IconPlus /></template>{{ t('apIs.newApi') }}</Button
+          >
+        </template>
       </SearchForm>
       <div
         v-if="selected.length"
@@ -916,24 +933,23 @@ function save(stay = false) {
             :bordered="false"
             :scrollbar="false"
             column-resizable
-            :scroll="{ x: 1332 }"
+            :scroll="tableScroll"
+            @column-resize="resizeColumn"
             :pagination="false"
           >
             <template #selectionHeader>
-              <label class="api-selection-control">
-                <input
-                  type="checkbox"
+              <div class="api-selection-control">
+                <Checkbox
                   :aria-label="t('apIs.selectAllPage')"
-                  :checked="allOnPageSelected"
-                  :indeterminate.prop="selectedOnPage > 0 && !allOnPageSelected"
-                  @change="selectPage(($event.target as HTMLInputElement).checked)"
+                  :model-value="allOnPageSelected"
+                  :indeterminate="selectedOnPage > 0 && !allOnPageSelected"
+                  @update:model-value="selectPage($event === true)"
                 />
-              </label>
+              </div>
             </template>
             <template #selection="{ record: row }">
-              <label class="api-selection-control">
-                <input
-                  type="checkbox"
+              <div class="api-selection-control">
+                <Checkbox
                   :aria-label="
                     t('apIs.selectApi', {
                       name: row.name,
@@ -942,10 +958,10 @@ function save(stay = false) {
                       id: row.id,
                     })
                   "
-                  :checked="selected.includes(row.id)"
-                  @change="selectRow(row.id, ($event.target as HTMLInputElement).checked)"
+                  :model-value="selected.includes(row.id)"
+                  @update:model-value="selectRow(row.id, $event === true)"
                 />
-              </label>
+              </div>
             </template>
             <template #path="{ record: row }">
               <code
@@ -980,7 +996,7 @@ function save(stay = false) {
                 : t('upstreamChanges.platformDefault')
             }}</template>
             <template #actions="{ record: row }"
-              ><div class="table-actions">
+              ><TableActions>
                 <Button
                   v-if="access.can('apis:write', 'api', row.id)"
                   type="text"
@@ -1010,7 +1026,7 @@ function save(stay = false) {
                     })
                   "
                   @click="startWorkspace() && (testing = row)"
-                  >{{ t('apIs.testApi') }}</Button
+                  >{{ t('apIs.testShort') }}</Button
                 >
                 <Dropdown
                   v-if="access.isAdmin()"
@@ -1043,7 +1059,7 @@ function save(stay = false) {
                     ></template
                   >
                 </Dropdown>
-              </div></template
+              </TableActions></template
             >
           </Table>
         </TableScrollRegion>
@@ -1169,11 +1185,6 @@ function save(stay = false) {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-}
-.api-selection-control input {
-  width: 16px;
-  height: 16px;
-  accent-color: rgb(var(--primary-6));
 }
 .import-warnings {
   margin-bottom: 16px;

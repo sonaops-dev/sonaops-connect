@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Input, Select, Textarea } from '@arco-design/web-vue'
+import { Button, Input, Select, Textarea, Upload } from '@arco-design/web-vue'
 import { t } from './locale'
 import type { RawBodySpec } from './api'
 import type { OpaqueDraft } from './opaque'
@@ -10,9 +10,6 @@ const props = defineProps<{
   errorId?: string
 }>()
 const draft = defineModel<OpaqueDraft>({ required: true })
-function chooseFile(event: Event) {
-  draft.value.file = (event.target as HTMLInputElement).files?.[0]
-}
 </script>
 <template>
   <div class="opaque-input">
@@ -58,15 +55,32 @@ function chooseFile(event: Event) {
           { value: 'text', label: t('raw.text') },
         ]"
     /></label>
-    <label v-if="exactFile || draft.mode === 'file' || draft.mediaType === 'multipart/form-data'"
-      >{{ t('raw.file')
-      }}<input
-        type="file"
-        :aria-label="t('raw.file')"
-        :aria-invalid="errorId ? true : undefined"
-        :aria-describedby="errorId"
-        @change="chooseFile"
-    /></label>
+    <div
+      v-if="exactFile || draft.mode === 'file' || draft.mediaType === 'multipart/form-data'"
+      class="opaque-file"
+    >
+      <Upload
+        :file-list="[]"
+        :auto-upload="false"
+        :show-file-list="false"
+        :limit="1"
+        @change="(_, item) => (draft.file = item.file)"
+      >
+        <template #upload-button>
+          <Button
+            :aria-invalid="errorId ? true : undefined"
+            :aria-describedby="errorId"
+          >
+            {{ t('raw.file') }}
+          </Button>
+        </template>
+      </Upload>
+      <span
+        v-if="draft.file"
+        role="status"
+        >{{ draft.file.name }}</span
+      >
+    </div>
     <label v-else
       >{{ t('raw.body')
       }}<Textarea
@@ -91,9 +105,14 @@ function chooseFile(event: Event) {
 </template>
 <style scoped>
 .opaque-input,
-.opaque-input label {
+.opaque-input label,
+.opaque-file {
   display: grid;
   gap: 8px;
+}
+.opaque-file {
+  justify-items: start;
+  overflow-wrap: anywhere;
 }
 .opaque-input {
   padding-block: 12px;

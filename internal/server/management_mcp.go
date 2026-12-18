@@ -243,7 +243,7 @@ func (s *service) managementMCP(resource string) http.Handler {
 			func(ctx context.Context, in struct {
 				ID string `json:"id"`
 			}) (bundleImportPlan, error) {
-				out, err := s.getBundleChangeSet(ctx, in.ID)
+				out, err := s.getAPIChangeSet(ctx, in.ID)
 				return out, mcpServiceError(err)
 			}),
 	}

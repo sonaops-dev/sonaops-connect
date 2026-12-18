@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { Input, InputNumber, Alert } from '@arco-design/web-vue'
+import { Input, InputNumber, Alert, Textarea } from '@arco-design/web-vue'
 import { t } from '../../../shared/src/locale'
 import type { RawBodySpec } from '../../../shared/src/api'
 const props = defineProps<{ spec: RawBodySpec; response?: boolean }>()
-function media(event: Event) {
-  props.spec.media_types = (event.target as HTMLTextAreaElement).value
+function media(text: string) {
+  props.spec.media_types = text
     .split(/[\n,]/)
     .map((value) => value.trim())
     .filter(Boolean)
@@ -17,11 +17,10 @@ function media(event: Event) {
     }}</Alert>
     <label
       >{{ t('raw.allowedMedia')
-      }}<textarea
+      }}<Textarea
         :placeholder="t('forms.enterValue', { field: t('raw.allowedMedia') })"
-        :value="spec.media_types.join('\n')"
-        :aria-label="t('raw.allowedMedia')"
-        rows="3"
+        :model-value="spec.media_types.join('\n')"
+        :textarea-attrs="{ 'aria-label': t('raw.allowedMedia'), rows: 3 }"
         @change="media"
       />
     </label>

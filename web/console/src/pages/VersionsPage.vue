@@ -1,16 +1,7 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
-import {
-  Alert,
-  Button,
-  Card,
-  Collapse,
-  CollapseItem,
-  Spin,
-  Tag,
-  Textarea,
-} from '@arco-design/web-vue'
+import { Alert, Button, Collapse, CollapseItem, Spin, Tag, Textarea } from '@arco-design/web-vue'
 import CandidateReview from '../api/CandidateReview.vue'
 import MockRecovery from '../api/MockRecovery.vue'
 import type { ReviewablePlan } from '../../../shared/src/api'
@@ -18,6 +9,7 @@ import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
 import type { EffectiveGovernance } from '../../../shared/src/api'
 import APISelection from '../../../shared/src/APISelection.vue'
 import type { APIRoute } from '../../../shared/src/api'
+import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -210,23 +202,25 @@ function save() {
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="refresh"
+    :reload="status === 'initial-error' ? refresh : undefined"
   >
-    <template #actions>
-      <Button
-        type="primary"
-        :disabled="status !== 'ready'"
-        @click="openRelease()"
-        >{{ t('console.publishRelease') }}</Button
+    <section class="panel list-surface">
+      <ListToolbar
+        :reload="refresh"
+        :loading="busy"
       >
-    </template>
-    <Card
-      class="list-surface list-card"
-      :title="t('versions.releaseHistory')"
-      :body-style="{ padding: 0 }"
-    >
+        <template #commands>
+          <Button
+            type="primary"
+            :disabled="status !== 'ready'"
+            @click="openRelease()"
+            >{{ t('console.publishRelease') }}</Button
+          >
+        </template>
+      </ListToolbar>
       <div class="table-wrap">
         <DataTable
+          :action-column-width="184"
           v-if="versions.length"
           :rows="versions"
           :columns="[
@@ -242,7 +236,7 @@ function save() {
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
-              ><strong>#{{ r.id }}</strong></template
+              ><span>#{{ r.id }}</span></template
             >
             <template v-if="column === 1"
               >{{ timestamp(r.created_at) }}<small>{{ r.note || '-' }}</small></template
@@ -278,14 +272,14 @@ function save() {
                 type="text"
                 :disabled="status !== 'ready'"
                 @click="openRelease(r.id)"
-                >{{ t('versions.rollBackToThisRelease') }}</Button
+                >{{ t('versions.rollbackShort') }}</Button
               ></template
             >
           </template>
         </DataTable>
         <EmptyState v-else />
       </div>
-    </Card>
+    </section>
     <template #dialogs>
       <MockRecovery
         v-if="recoveryMock"

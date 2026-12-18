@@ -2,9 +2,11 @@
 import { t } from '../../shared/src/locale'
 import {
   Button,
+  Checkbox,
   Collapse,
   CollapseItem,
   Input,
+  InputNumber,
   Select,
   TabPane,
   Tabs,
@@ -335,8 +337,8 @@ watch(
   },
 )
 
-function toggleResponse(event: Event) {
-  if ((event.target as HTMLInputElement).checked) {
+function toggleResponse(checked: boolean) {
+  if (checked) {
     props.route.public_response.schema = { type: 'object', properties: {} }
     props.route.public_response.mapping = { properties: {} }
   } else {
@@ -372,7 +374,7 @@ function syncResponseMapping() {
   props.route.public_response.mapping = build(schema, props.route.public_response.mapping)
 }
 
-function setSuccessStatuses(event: Event) {
+function setSuccessStatuses(_value: string, event: Event) {
   const field = event.target as HTMLInputElement
   const values = field.value
     .split(/[\s,]+/)
@@ -411,17 +413,17 @@ function setSuccessStatuses(event: Event) {
       <p>{{ t('task.boundary') }}</p>
       <label
         >{{ t('task.key')
-        }}<input
+        }}<Input
           :placeholder="t('forms.keyExample')"
           v-model="route.task.family"
-          :aria-label="t('task.key')"
+          :input-attrs="{ 'aria-label': t('task.key') }"
       /></label>
       <label
         >{{ t('task.publicBase')
-        }}<input
+        }}<Input
           :placeholder="t('forms.pathExample')"
           v-model="route.task.base_path"
-          :aria-label="t('task.publicBase')"
+          :input-attrs="{ 'aria-label': t('task.publicBase') }"
       /></label>
       <p>{{ t('task.operation') }}: {{ route.task.role }}</p>
     </fieldset>
@@ -571,33 +573,33 @@ function setSuccessStatuses(event: Event) {
         >
           <label
             >{{ t('raw.duration')
-            }}<input
+            }}<InputNumber
               :placeholder="t('forms.enterNumber')"
-              v-model.number="route.transfer_policy.max_duration_ms"
-              type="number"
-              min="100"
-              max="3600000"
-              required
+              v-model="route.transfer_policy.max_duration_ms"
+              :precision="0"
+              :min="100"
+              :max="3600000"
+              :input-attrs="{ required: true }"
           /></label>
           <label
             >{{ t('raw.idle')
-            }}<input
+            }}<InputNumber
               :placeholder="t('forms.enterNumber')"
-              v-model.number="route.transfer_policy.idle_timeout_ms"
-              type="number"
-              min="100"
-              max="300000"
-              required
+              v-model="route.transfer_policy.idle_timeout_ms"
+              :precision="0"
+              :min="100"
+              :max="300000"
+              :input-attrs="{ required: true }"
           /></label>
           <label
             >{{ t('raw.write')
-            }}<input
+            }}<InputNumber
               :placeholder="t('forms.enterNumber')"
-              v-model.number="route.transfer_policy.write_timeout_ms"
-              type="number"
-              min="100"
-              max="30000"
-              required
+              v-model="route.transfer_policy.write_timeout_ms"
+              :precision="0"
+              :min="100"
+              :max="30000"
+              :input-attrs="{ required: true }"
           /></label>
         </div>
         <CallPolicyEditor
@@ -683,22 +685,20 @@ function setSuccessStatuses(event: Event) {
       <div class="form-grid">
         <label
           >{{ t('routeForm.publicSuccessStatus')
-          }}<input
+          }}<InputNumber
             :placeholder="t('forms.enterNumber')"
-            v-model.number="route.public_response.status"
-            type="number"
-            min="200"
-            max="299"
-            required
+            v-model="route.public_response.status"
+            :precision="0"
+            :min="200"
+            :max="299"
+            :input-attrs="{ required: true }"
         /></label>
-        <label class="api-checkbox"
-          ><input
-            type="checkbox"
-            :checked="!!route.public_response.schema"
-            @change="toggleResponse"
-          />
-          {{ t('routeForm.defineResponseData') }}</label
+        <Checkbox
+          :model-value="!!route.public_response.schema"
+          @update:model-value="toggleResponse($event === true)"
         >
+          {{ t('routeForm.defineResponseData') }}
+        </Checkbox>
       </div>
       <div
         v-if="route.public_response.schema && route.public_response.mapping"
@@ -730,11 +730,11 @@ function setSuccessStatuses(event: Event) {
     <h2>{{ t('routeForm.upstreamOutcomes') }}</h2>
     <label
       >{{ t('routeForm.upstreamSuccessStatuses')
-      }}<input
+      }}<Input
         :value="route.outcome.success_statuses.join(', ')"
         placeholder="200, 201"
-        required
         @change="setSuccessStatuses"
+        :input-attrs="{ required: true }"
     /></label>
     <PredicateEditor
       v-if="route.public_response.format !== 'raw'"
@@ -750,39 +750,37 @@ function setSuccessStatuses(event: Event) {
       <div class="form-grid">
         <label
           >{{ t('routeForm.upstreamStatus')
-          }}<input
+          }}<InputNumber
             :placeholder="t('forms.httpExample')"
-            v-model.number="rule.upstream_status"
-            type="number"
-            min="100"
-            max="599"
-            required
+            v-model="rule.upstream_status"
+            :precision="0"
+            :min="100"
+            :max="599"
+            :input-attrs="{ required: true }"
         /></label>
         <label
           >{{ t('routeForm.publicStatus')
-          }}<input
+          }}<InputNumber
             :placeholder="t('forms.httpExample')"
-            v-model.number="rule.status"
-            type="number"
-            min="400"
-            max="599"
-            required
+            v-model="rule.status"
+            :precision="0"
+            :min="400"
+            :max="599"
+            :input-attrs="{ required: true }"
         /></label>
         <label
           >{{ t('routeForm.errorCode')
-          }}<input
+          }}<Input
             v-model.trim="rule.code"
             placeholder="ORDER_NOT_FOUND"
-            required
-            pattern="[A-Z][A-Z0-9_]{1,63}"
+            :input-attrs="{ required: true, pattern: '[A-Z][A-Z0-9_]{1,63}' }"
         /></label>
         <label
           >{{ t('routeForm.message')
-          }}<input
+          }}<Input
             v-model.trim="rule.message"
             :placeholder="t('routeForm.errorMessageExample')"
-            required
-            maxlength="200"
+            :input-attrs="{ required: true, maxlength: '200' }"
         /></label>
       </div>
       <PredicateEditor

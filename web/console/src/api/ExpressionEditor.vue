@@ -124,17 +124,19 @@ function confirmRemove() {
     >
       <label
         >{{ t('expression.alias')
-        }}<input
+        }}<Input
           :placeholder="t('forms.enterValue', { field: t('expression.alias') })"
-          :value="draftNames[inputKey(input)] ?? alias"
-          :data-expression-instance="instanceID"
-          :data-alias="alias"
-          :aria-invalid="invalidAlias(alias, input)"
-          :aria-describedby="
-            invalidAlias(alias, input) ? `${instanceID}-${inputKey(input)}-error` : undefined
-          "
-          required
-          @input="setAlias(alias, input, $event)"
+          :model-value="draftNames[inputKey(input)] ?? alias"
+          :input-attrs="{
+            'data-expression-instance': instanceID,
+            'data-alias': alias,
+            'aria-invalid': invalidAlias(alias, input),
+            'aria-describedby': invalidAlias(alias, input)
+              ? `${instanceID}-${inputKey(input)}-error`
+              : undefined,
+            required: true,
+          }"
+          @input="(_, event) => setAlias(alias, input, event)"
           @blur="rename(alias, input, $event)"
           @keydown.enter="submitAlias(alias, input, $event)"
       /></label>

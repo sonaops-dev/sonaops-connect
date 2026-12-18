@@ -1,10 +1,10 @@
 <script setup lang="ts" generic="Row extends object">
 import { Table } from '@arco-design/web-vue'
-import { computed, watch } from 'vue'
-import { t } from './locale'
+import { computed, reactive, watch } from 'vue'
 import { useDesktopColumns } from './useDesktopColumns'
 import TablePagination from './TablePagination.vue'
 import TableScrollRegion from './TableScrollRegion.vue'
+import TableActions from './TableActions.vue'
 
 const props = defineProps<{
   rows: Row[]
@@ -13,6 +13,7 @@ const props = defineProps<{
   total?: number
   scrollKey?: string | number
   columnWidths?: (number | undefined)[]
+  actionColumnWidth?: number
 }>()
 const page = defineModel<number>('page', { default: 1 })
 const pageSize = defineModel<number>('pageSize', { default: 10 })
@@ -23,22 +24,34 @@ watch(pageCount, (count) => {
   page.value = Math.min(page.value, count)
 })
 const desktopColumns = useDesktopColumns()
+const resized = reactive<Record<string, number>>({})
+function isAction(index: number) {
+  return props.actionColumnWidth !== undefined && index === props.columns.length - 1
+}
 const slotColumns = computed(() =>
   props.columns.map((title, index) => ({
     title,
     dataIndex: String(index),
     slotName: String(index),
-    width: props.columnWidths?.[index] ?? (title === t('common.actions') ? 144 : undefined),
-    fixed:
-      desktopColumns.value && index === props.columns.length - 1 && title === t('common.actions')
-        ? ('right' as const)
-        : undefined,
-    ellipsis: index !== props.columns.length - 1,
-    tooltip: index !== props.columns.length - 1,
-    headerCellClass: title === t('common.actions') ? 'table-action-column' : undefined,
-    bodyCellClass: title === t('common.actions') ? 'table-action-column' : undefined,
+    width: isAction(index) ? props.actionColumnWidth : props.columnWidths?.[index],
+    minWidth: isAction(index) ? props.actionColumnWidth : undefined,
+    fixed: desktopColumns.value && isAction(index) ? ('right' as const) : undefined,
+    ellipsis: !isAction(index),
+    tooltip: !isAction(index),
+    headerCellClass: isAction(index) ? 'table-action-column' : undefined,
+    bodyCellClass: isAction(index) ? 'table-action-column' : undefined,
   })),
 )
+const scroll = computed(() => ({
+  x: '100%',
+  minWidth: slotColumns.value.reduce(
+    (total, column) => total + (resized[column.dataIndex] ?? column.width ?? 140),
+    0,
+  ),
+}))
+function resizeColumn(index: string, width: number) {
+  if (!isAction(Number(index))) resized[index] = width
+}
 const annotatedRows = computed(() =>
   (props.unpaginated || props.total !== undefined
     ? props.rows
@@ -74,7 +87,8 @@ defineSlots<{
         :scrollbar="false"
         column-resizable
         :pagination="false"
-        :scroll="{ x: Math.max(480, columns.length * 125) }"
+        :scroll="scroll"
+        @column-resize="resizeColumn"
       >
         <template
           v-if="$slots.empty"
@@ -86,7 +100,15 @@ defineSlots<{
           :key="column"
           #[String(column)]="{ record }"
         >
+          <TableActions v-if="isAction(column)">
+            <slot
+              :row="record.row"
+              :index="record.index"
+              :column="column"
+            />
+          </TableActions>
           <slot
+            v-else
             :row="record.row"
             :index="record.index"
             :column="column"
@@ -102,8 +124,3 @@ defineSlots<{
     />
   </div>
 </template>
-<style scoped>
-:deep(.arco-table-td .arco-btn-text) {
-  padding-inline: 4px;
-}
-</style>

@@ -4,7 +4,7 @@ import CopyButton from '../../../shared/src/CopyButton.vue'
 import CodePreview from '../../../shared/src/CodePreview.vue'
 import TableScrollRegion from '../../../shared/src/TableScrollRegion.vue'
 import { t } from '../../../shared/src/locale'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import {
   Button,
   Card,
@@ -24,11 +24,12 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import PageView from '../../../shared/src/PageView.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
-import type { PublicAPI } from '../../../shared/src/api'
+import type { Parameter, PublicAPI } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
 import { taskPeers } from '../taskOperations'
 import { timestamp } from '../../../shared/src/api'
 import SchemaTreeTable from '../SchemaTreeTable.vue'
+import CatalogCallExample from '../CatalogCallExample.vue'
 
 const props = defineProps<{ heading: PageHeading; selected: string }>()
 const emit = defineEmits<{ debug: [id: string]; selectApi: [id: string, replace?: boolean] }>()
@@ -51,6 +52,26 @@ const matching = computed(() =>
 )
 const chooseOpen = ref(false)
 const selectedHeading = ref<HTMLElement>()
+const catalogLayout = ref<HTMLElement>()
+const showExampleColumn = ref(false)
+const documentTab = ref<string | number>('request')
+const catalogListId = useId()
+const documentTitleId = useId()
+watch(
+  catalogLayout,
+  (element, _, onCleanup) => {
+    if (!element) {
+      showExampleColumn.value = false
+      return
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      showExampleColumn.value = Boolean(entry && entry.contentRect.width >= 1180)
+    })
+    observer.observe(element)
+    onCleanup(() => observer.disconnect())
+  },
+  { flush: 'post' },
+)
 const openGroups = ref<string[]>([])
 const grouped = computed(() => {
   const groups = new Map<string, { key: string; title: string; entries: PublicAPI[] }>()
@@ -68,6 +89,15 @@ const grouped = computed(() => {
 const selectedApi = computed(() =>
   props.selected ? apis.value.find((api) => api.id === props.selected) : apis.value[0],
 )
+watch(
+  () => selectedApi.value?.id,
+  () => {
+    documentTab.value = 'request'
+  },
+)
+watch(showExampleColumn, (visible) => {
+  if (visible && documentTab.value === 'example') documentTab.value = 'request'
+})
 watch(
   [selectedApi, search],
   ([api, query]) => {
@@ -95,16 +125,21 @@ watch(
     }
   },
 )
-function selectApi(id: string) {
+function selectApi(id?: string) {
   if (!id) return
   const shouldFocus = chooseOpen.value
   chooseOpen.value = false
   emit('selectApi', id)
   void nextTick(() => {
     const heading = selectedHeading.value
-    heading?.closest('.page-view__body')?.scrollTo({ top: 0 })
+    heading?.closest('.catalog-document')?.scrollTo({ top: 0 })
     if (shouldFocus) heading?.focus({ preventScroll: true })
   })
+}
+function toggleGroup(key: string) {
+  openGroups.value = openGroups.value.includes(key)
+    ? openGroups.value.filter((group) => group !== key)
+    : [...openGroups.value, key]
 }
 const relatedTasks = computed(() =>
   taskPeers(apis.value, selectedApi.value).filter((peer) => peer.id !== selectedApi.value?.id),
@@ -197,6 +232,16 @@ const parameters = computed(() => {
     })),
   )
 })
+function hasParameterDetails({ schema, default: defaultValue }: Parameter) {
+  return (
+    defaultValue !== undefined ||
+    Object.keys(schema).some((key) => !['type', 'description'].includes(key))
+  )
+}
+
+const parameterDetails = computed(() =>
+  parameters.value.filter(({ parameter }) => hasParameterDetails(parameter)),
+)
 const parameterColumns = computed(() => [
   { title: t('common.name'), dataIndex: 'name', width: 180, ellipsis: true, tooltip: true },
   { title: t('catalog.location'), dataIndex: 'location', width: 96 },
@@ -214,6 +259,7 @@ const errorColumns = computed(() => [
 <template>
   <PageView
     layout="editor"
+    class="catalog-page"
     :title="props.heading.title"
     :description="props.heading.description"
     :load-status="status"
@@ -233,7 +279,14 @@ const errorColumns = computed(() => [
       :bordered="false"
       class="catalog-workspace"
     >
-      <div class="catalog-layout">
+      <div
+        ref="catalogLayout"
+        class="catalog-layout"
+        :class="{
+          'catalog-layout--choosing': chooseOpen,
+          'catalog-layout--with-example': showExampleColumn && requestExample,
+        }"
+      >
         <aside
           class="catalog-sidebar"
           :aria-label="t('catalog.apiDocumentationNavigation')"
@@ -241,10 +294,12 @@ const errorColumns = computed(() => [
           <Button
             class="catalog-choose"
             :aria-expanded="chooseOpen"
+            :aria-controls="catalogListId"
             @click="chooseOpen = !chooseOpen"
             >{{ t('catalog.choose') }}</Button
           >
           <div
+            :id="catalogListId"
             class="catalog-choices"
             :class="{ 'catalog-choices-open': chooseOpen }"
           >
@@ -256,31 +311,56 @@ const errorColumns = computed(() => [
               @search="applySearch"
               @clear="clearSearch"
             />
-            <Menu
+            <div
               v-if="matching.length"
-              v-model:open-keys="openGroups"
-              :selected-keys="selectedApi?.id ? [selectedApi.id] : []"
-              @menu-item-click="(key: string) => selectApi(String(key))"
+              class="catalog-navigation-scroll workspace-scrollbar"
+              role="region"
+              :aria-label="t('catalog.apiDocumentationNavigation')"
+              tabindex="0"
             >
-              <SubMenu
-                v-for="group in grouped"
-                :key="group.key"
+              <Menu
+                v-model:open-keys="openGroups"
+                :selected-keys="selectedApi?.id ? [selectedApi.id] : []"
+                @menu-item-click="(key: string) => selectApi(String(key))"
               >
-                <template #title>{{ group.title }}</template>
-                <template v-if="openGroups.includes(group.key)">
-                  <MenuItem
-                    v-for="api in group.entries"
-                    :key="api.id"
-                    :title="api.name"
-                  >
-                    <span class="catalog-menu-item"
-                      ><Tag size="small">{{ api.method }}</Tag
-                      ><span>{{ api.name }}</span></span
+                <SubMenu
+                  v-for="group in grouped"
+                  :key="group.key"
+                >
+                  <template #title>
+                    <span
+                      role="button"
+                      tabindex="0"
+                      :aria-expanded="openGroups.includes(group.key)"
+                      @keydown.enter.prevent.stop="toggleGroup(group.key)"
+                      @keydown.space.prevent.stop="toggleGroup(group.key)"
+                      >{{ group.title }}</span
                     >
-                  </MenuItem>
-                </template>
-              </SubMenu>
-            </Menu>
+                  </template>
+                  <template v-if="openGroups.includes(group.key)">
+                    <MenuItem
+                      v-for="api in group.entries"
+                      :key="api.id"
+                      :title="api.name"
+                      role="button"
+                      tabindex="0"
+                      :aria-current="selectedApi?.id === api.id ? 'true' : undefined"
+                      @keydown.enter.prevent.stop="selectApi(api.id)"
+                      @keydown.space.prevent.stop="selectApi(api.id)"
+                    >
+                      <template #icon>
+                        <Tag
+                          class="catalog-method"
+                          size="small"
+                          >{{ api.method }}</Tag
+                        >
+                      </template>
+                      <span class="catalog-menu-name">{{ api.name }}</span>
+                    </MenuItem>
+                  </template>
+                </SubMenu>
+              </Menu>
+            </div>
             <div
               v-else-if="search && selectedApi"
               class="catalog-search-empty"
@@ -297,11 +377,14 @@ const errorColumns = computed(() => [
         </aside>
         <article
           v-if="selectedApi"
-          class="catalog-document"
+          class="catalog-document workspace-scrollbar"
+          :aria-labelledby="documentTitleId"
+          tabindex="0"
         >
           <div class="document-heading">
             <div>
               <h2
+                :id="documentTitleId"
                 ref="selectedHeading"
                 tabindex="-1"
               >
@@ -447,7 +530,7 @@ const errorColumns = computed(() => [
           </section>
           <Tabs
             :key="selectedApi.id"
-            default-active-key="request"
+            v-model:active-key="documentTab"
             lazy-load
             destroy-on-hide
           >
@@ -477,11 +560,11 @@ const errorColumns = computed(() => [
               </TableScrollRegion>
               <EmptyState v-else />
               <Collapse
-                v-if="parameters.length"
+                v-if="parameterDetails.length"
                 class="request-schema"
               >
                 <CollapseItem
-                  v-for="parameter in parameters"
+                  v-for="parameter in parameterDetails"
                   :key="parameter.key"
                   :header="parameter.location + ' · ' + parameter.name"
                 >
@@ -671,13 +754,9 @@ const errorColumns = computed(() => [
             <TabPane
               key="example"
               :title="t('catalog.callExample')"
-              v-if="requestExample"
+              v-if="requestExample && !showExampleColumn"
             >
-              <p>{{ t('catalog.callExampleHelp') }}</p>
-              <CodePreview
-                :value="requestExample"
-                :title="t('common.api')"
-              />
+              <CatalogCallExample :value="requestExample" />
             </TabPane>
           </Tabs>
         </article>
@@ -699,70 +778,95 @@ const errorColumns = computed(() => [
             >{{ t('catalog.clearSearch') }}</Button
           >
         </div>
+        <aside
+          v-if="showExampleColumn && requestExample"
+          class="catalog-example-column workspace-scrollbar"
+          :aria-label="t('catalog.callExample')"
+          tabindex="0"
+        >
+          <h3>{{ t('catalog.callExample') }}</h3>
+          <CatalogCallExample :value="requestExample" />
+        </aside>
       </div>
     </Card>
   </PageView>
 </template>
 
 <style scoped>
+.catalog-page > :deep(.page-view__body),
+.catalog-workspace,
+.catalog-workspace > :deep(.arco-card-body),
+.catalog-sidebar,
+.catalog-choices {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.catalog-workspace,
+.catalog-workspace > :deep(.arco-card-body),
+.catalog-choices {
+  flex: 1;
+}
 .catalog-workspace {
   container-type: inline-size;
 }
 .catalog-layout {
   display: grid;
+  flex: 1;
+  min-height: 0;
   grid-template-columns: 240px minmax(0, 1fr);
-  gap: 24px;
+  grid-template-rows: minmax(0, 1fr);
+  column-gap: 16px;
+}
+.catalog-layout--with-example {
+  grid-template-columns: 240px minmax(0, 1fr) minmax(270px, min(30%, 380px));
 }
 .catalog-choose {
   display: none;
 }
 .catalog-sidebar {
-  min-width: 0;
-  border-right: 1px solid var(--color-border-2);
-  padding-right: 16px;
+  border-inline-end: 1px solid var(--color-border-2);
+  padding-inline-end: 12px;
 }
-.catalog-sidebar :deep(.arco-menu) {
-  max-height: min(65dvh, 640px);
-  margin-top: 8px;
+.catalog-choices {
+  gap: 8px;
+}
+.catalog-choices > :deep(.arco-input-wrapper) {
+  flex-shrink: 0;
+}
+.catalog-navigation-scroll {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
 }
-.catalog-menu-item > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.catalog-navigation-scroll :deep(.arco-menu-icon) {
+  display: flex;
 }
-.catalog-sidebar :deep(.arco-menu-item),
-.catalog-sidebar :deep(.arco-menu-group-title) {
-  height: auto;
-  min-height: 40px;
-  line-height: 1.4;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.catalog-sidebar :deep(.arco-menu-item-inner) {
-  min-width: 0;
-  width: 100%;
-  white-space: normal;
+.catalog-method {
+  width: 58px;
+  justify-content: center;
 }
 .catalog-search-empty {
-  margin-top: 16px;
+  margin: 8px 0;
   color: var(--color-text-2);
 }
-.catalog-menu-item {
-  display: flex;
-  vertical-align: middle;
-  gap: 8px;
-  align-items: center;
+.catalog-document,
+.catalog-example-column {
   min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   overflow-wrap: anywhere;
 }
-.catalog-menu-item :deep(.arco-tag) {
-  flex: none;
+.catalog-example-column {
+  border-inline-start: 1px solid var(--color-border-2);
+  padding-inline-start: 16px;
 }
-.catalog-document {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.catalog-example-column h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
 }
 .catalog-empty {
   align-self: start;
@@ -811,22 +915,29 @@ const errorColumns = computed(() => [
   margin: 12px 0 8px;
 }
 @container (max-width: 700px) {
-  .catalog-choose {
-    display: inline-flex;
+  .catalog-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    row-gap: 10px;
   }
+  .catalog-layout--choosing {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .catalog-layout--choosing .catalog-document,
+  .catalog-layout--choosing .catalog-empty,
   .catalog-choices:not(.catalog-choices-open) {
     display: none;
   }
-  .catalog-choices {
-    margin-top: 12px;
+  .catalog-choose {
+    display: inline-flex;
+    align-self: flex-start;
   }
-  .catalog-layout {
-    grid-template-columns: 1fr;
+  .catalog-choices {
+    margin-top: 8px;
   }
   .catalog-sidebar {
-    border-right: 0;
-    border-bottom: 1px solid var(--color-border-2);
-    padding: 0 0 16px;
+    border: 0;
+    padding: 0;
   }
 }
 </style>

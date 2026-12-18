@@ -104,6 +104,8 @@ export default {
   'webhookDelivery.history': 'Delivery history',
   'webhookDelivery.attempts': 'Attempts',
   'webhookDelivery.replay': 'Replay delivery',
+  'webhookDelivery.replayShort': 'Replay',
+  'rowActions.details': 'Details',
   'webhookDelivery.credential': 'Webhook signing secret',
   'webhookDelivery.storeCredential': 'Store this signing secret securely. It is shown once.',
   'webhookDelivery.pending': 'Pending',
@@ -340,6 +342,7 @@ export default {
   'apIs.selectAnApiGroupAndUpstreamBeforeSaving': 'Select an API group and upstream before saving.',
   'apIs.stableApiKey': 'Stable API key',
   'apIs.testApi': 'Test API',
+  'apIs.testShort': 'Test',
 
   'apiBundles.bundle': 'Bundle',
   'apiBundles.mappingChanged':
@@ -778,6 +781,7 @@ export default {
   'managementClients.clientSecret': 'Client secret',
   'managementClients.credentialRevoked': 'Credential revoked',
   'managementClients.credentials': 'Credentials',
+  'rowActions.credentials': 'Credentials',
   'managementClients.credentialsFor': 'Credentials for {name}',
   'managementClients.descriptionExample': 'e.g. Publishes approved API releases',
   'managementClients.editManagementApplication': 'Edit management application',
@@ -1265,6 +1269,7 @@ export default {
   'versions.restoreThisReleaseSRoutesAndUpstreamsCurrent':
     'Restore this release’s routes and upstreams. Current grants, availability, and signing keys still apply.',
   'versions.rollBackToThisRelease': 'Roll back to this release',
+  'versions.rollbackShort': 'Roll back',
   'versions.rollbackTo': 'Roll back to release #{id}',
   'versions.routes': 'Routes',
   'versions.timeNotes': 'Time / Notes',
@@ -1439,6 +1444,8 @@ export default {
   'operators.create': 'Create operator',
   'operators.scopes': 'Operation scopes',
   'operators.editScopes': 'Edit operation scopes',
+  'operators.scopesShort': 'Scopes',
+  'operators.permissionsShort': 'Permissions',
   'operators.actionFor': '{action} for {email}',
   'operators.permissions': 'Resource permissions',
   'operators.revoke': 'Revoke sessions',
@@ -1668,4 +1675,9 @@ export default {
   'webhookDelivery.eventName': 'Event',
   'groups.searchExample': 'Search group name or description',
   'applications.apiCount': '{count} APIs',
+  'apiBundles.planPending': 'Pending publication',
+  'apiBundles.createApi': 'Create',
+  'apiBundles.updateApi': 'Update',
+  'apiBundles.unchangedApi': 'Unchanged',
+  'apiBundles.continue': 'Continue',
 }

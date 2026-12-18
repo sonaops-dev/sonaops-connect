@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Select } from '@arco-design/web-vue'
+import { Checkbox, InputNumber, Select } from '@arco-design/web-vue'
 import { ref, watch } from 'vue'
 import type { APIRoute } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
@@ -29,12 +29,10 @@ watch(
   { immediate: true },
 )
 
-function toggle(event: Event) {
-  const input = event.target as HTMLInputElement
-  pendingToggle.value = input.checked
-  input.checked = !!props.route.inbound_webhook
+function toggle(enabled: boolean) {
+  pendingToggle.value = enabled
   const route = props.route
-  const unchangedDefaults = input.checked
+  const unchangedDefaults = !!route.inbound_webhook
     ? JSON.stringify(route.inbound_webhook) ===
       JSON.stringify({
         protocol: 'standard_webhooks',
@@ -93,14 +91,12 @@ function confirmToggle() {
 
 <template>
   <div class="form-grid">
-    <label class="api-checkbox">
-      <input
-        :checked="!!route.inbound_webhook"
-        type="checkbox"
-        @change="toggle"
-      />
-      {{ t('workspace.webhook.inbound') }}
-    </label>
+    <Checkbox
+      class="api-checkbox"
+      :model-value="!!route.inbound_webhook"
+      @update:model-value="toggle($event === true)"
+      >{{ t('workspace.webhook.inbound') }}</Checkbox
+    >
     <template v-if="route.inbound_webhook">
       <p class="full">{{ t('workspace.webhook.profileHelp') }}</p>
       <label>
@@ -119,35 +115,35 @@ function confirmToggle() {
       </p>
       <label>
         {{ t('workspace.webhook.tolerance') }}
-        <input
+        <InputNumber
           :placeholder="t('forms.enterNumber')"
-          v-model.number="route.inbound_webhook.tolerance_seconds"
-          type="number"
-          min="30"
-          max="300"
-          required
+          v-model="route.inbound_webhook.tolerance_seconds"
+          :precision="0"
+          :min="30"
+          :max="300"
+          :input-attrs="{ required: true }"
         />
       </label>
       <label>
         {{ t('workspace.webhook.retention') }}
-        <input
+        <InputNumber
           :placeholder="t('forms.enterNumber')"
-          v-model.number="route.inbound_webhook.retention_seconds"
-          type="number"
-          min="3600"
-          max="2592000"
-          required
+          v-model="route.inbound_webhook.retention_seconds"
+          :precision="0"
+          :min="3600"
+          :max="2592000"
+          :input-attrs="{ required: true }"
         />
       </label>
       <label>
         {{ t('workspace.websocket.messageBytes') }}
-        <input
+        <InputNumber
           :placeholder="t('forms.enterNumber')"
-          v-model.number="route.inbound_webhook.max_body_bytes"
-          type="number"
-          min="1"
-          max="1048576"
-          required
+          v-model="route.inbound_webhook.max_body_bytes"
+          :precision="0"
+          :min="1"
+          :max="1048576"
+          :input-attrs="{ required: true }"
         />
       </label>
     </template>

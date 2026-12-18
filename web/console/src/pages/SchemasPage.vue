@@ -9,6 +9,7 @@ import CodePreview from '../../../shared/src/CodePreview.vue'
 import PageView from '../../../shared/src/PageView.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
+import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
 import { admin, type SharedSchema, type SharedSchemaRevision } from '../consoleAPI'
 import SchemaEditor from '../api/SchemaEditor.vue'
@@ -116,21 +117,16 @@ function publish(row: SharedSchema) {
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="refresh"
-    ><template #actions
+    :reload="draft || status === 'initial-error' ? refresh : undefined"
+    ><template
+      v-if="draft"
+      #actions
       ><Button
         v-if="draft"
         :disabled="saving"
         @click="closeEditor"
         >{{ t('schemas.backToList') }}</Button
-      >
-      <Button
-        v-else-if="access.can('schemas:write')"
-        type="primary"
-        :disabled="!ready"
-        @click="edit()"
-        >{{ t('schemas.create') }}</Button
-      ></template
+      > </template
     ><Alert
       v-if="actionError"
       type="error"
@@ -140,20 +136,25 @@ function publish(row: SharedSchema) {
       v-if="!draft"
       class="panel list-surface"
     >
-      <EmptyState
-        v-if="!data.length"
-        :description="t('schemas.empty')"
+      <ListToolbar
+        :reload="refresh"
+        :loading="busy"
+        :disabled="saving"
       >
-        <Button
+        <template
           v-if="access.can('schemas:write')"
-          type="text"
-          :disabled="!ready"
-          @click="edit()"
-          >{{ t('schemas.create') }}</Button
+          #commands
         >
-      </EmptyState>
+          <Button
+            type="primary"
+            :disabled="!ready"
+            @click="edit()"
+            >{{ t('schemas.create') }}</Button
+          >
+        </template>
+      </ListToolbar>
       <DataTable
-        v-else
+        :action-column-width="152"
         v-model:page="listPage"
         v-model:page-size="listPageSize"
         :rows="data"
@@ -161,10 +162,7 @@ function publish(row: SharedSchema) {
         ><template #default="{ row, column }"
           ><template v-if="column === 0">{{ row.name }}</template
           ><code v-if="column === 1">{{ row.published_revision ?? '-' }}</code>
-          <div
-            v-if="column === 2"
-            class="action-row"
-          >
+          <template v-if="column === 2">
             <Button
               type="text"
               :disabled="!ready"
@@ -176,7 +174,7 @@ function publish(row: SharedSchema) {
                 })
               "
               @click="edit(row)"
-              >{{ t('schemas.inspect') }}</Button
+              >{{ t('rowActions.details') }}</Button
             ><Button
               type="text"
               :disabled="saving || !ready"
@@ -189,11 +187,11 @@ function publish(row: SharedSchema) {
                 })
               "
               @click="publish(row)"
-              >{{ t('schemas.publish') }}</Button
+              >{{ t('workspace.publish') }}</Button
             >
-          </div></template
-        ></DataTable
-      >
+          </template></template
+        ><template #empty><EmptyState :description="t('schemas.empty')" /></template
+      ></DataTable>
     </section>
     <section
       v-else

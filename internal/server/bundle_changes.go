@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -26,6 +27,18 @@ type bundleChangeDocument struct {
 	TargetRevision string          `json:"target_revision"`
 	Name           string          `json:"name"`
 	Changes        []bundleChange  `json:"changes"`
+}
+
+// Add display names from the immutable import document to the response.
+// These fields do not participate in the review fingerprint.
+func (bundle *bundleChangeDocument) labelChanges(changes []bundleChange) {
+	names := make(map[string]string, len(bundle.Input.Bundle.APIs))
+	for _, api := range bundle.Input.Bundle.APIs {
+		names[api.Key] = api.Definition.Name
+	}
+	for i := range changes {
+		changes[i].Name = names[changes[i].Key]
+	}
 }
 
 func (s *service) planBundleImport(ctx context.Context, in bundlePlanInput) (bundleImportPlan, error) {
@@ -72,6 +85,7 @@ func (s *service) planBundleImport(ctx context.Context, in bundlePlanInput) (bun
 	if err != nil {
 		return out, err
 	}
+	meta.labelChanges(out.Changes)
 	return out, tx.Commit(ctx)
 }
 
@@ -205,14 +219,6 @@ func (s *service) publishBundleChangeSet(ctx context.Context, id string, in bund
 	return s.commitAPIChanges(ctx, id, in)
 }
 
-func (s *service) getBundleChangeSet(ctx context.Context, id string) (bundleImportPlan, error) {
-	return s.getAPIChangeSet(ctx, id)
-}
-
-func (s *service) listBundleChangeSets(ctx context.Context) ([]bundleImportPlan, error) {
-	return s.listAPIChangeSets(ctx)
-}
-
 func (s *service) getAPIChangeSet(ctx context.Context, id string) (apiChangePreview, error) {
 	var out apiChangePreview
 	if !platform.IsUUID(id) {
@@ -226,25 +232,64 @@ func (s *service) getAPIChangeSet(ctx context.Context, id string) (apiChangePrev
 	status, published := out.Status, out.PublishedVersionID
 	out = doc.Preview
 	out.Status, out.PublishedVersionID = status, published
+	if doc.Bundle != nil {
+		doc.Bundle.labelChanges(out.Changes)
+	}
 	return out, err
 }
 
-func (s *service) listAPIChangeSets(ctx context.Context) ([]apiChangePreview, error) {
-	rows, err := s.DB.Query(ctx, `SELECT preview,status,coalesce(published_version_id,0) FROM management.change_sets
- WHERE (status='published' OR expires_at>now()) AND ($1::boolean OR actor_id=$2::uuid OR EXISTS(
- SELECT 1 FROM management.resource_permissions p WHERE p.actor_type=$3 AND p.actor_key=$4 AND p.scope='releases:read' AND p.resource_kind='change_set' AND p.resource_id=management.change_sets.id))
- ORDER BY created_at DESC,id DESC LIMIT 50`, actor(ctx).Role == "admin", actor(ctx).ID, managementAccess(ctx).ActorType(), actor(ctx).ID)
+type changeSetSummary struct {
+	ID                 string    `json:"id"`
+	Kind               string    `json:"kind"`
+	Name               string    `json:"name,omitempty"`
+	Status             string    `json:"status"`
+	BaseVersionID      int64     `json:"base_version_id"`
+	ExpiresAt          time.Time `json:"expires_at"`
+	PublishedVersionID int64     `json:"published_version_id,omitempty"`
+}
+
+type changeSetPage struct {
+	Rows  []changeSetSummary `json:"rows"`
+	Total int64              `json:"total"`
+}
+
+const visibleChangeSets = ` FROM management.change_sets changes
+WHERE (changes.status='published' OR changes.expires_at>now())
+  AND ($5='' OR changes.preview->>'kind'=$5)
+  AND ($1::boolean OR changes.actor_id=$2::uuid OR EXISTS(
+    SELECT 1 FROM management.resource_permissions p
+    WHERE p.actor_type=$3 AND p.actor_key=$4 AND p.scope='releases:read'
+      AND p.resource_kind='change_set' AND p.resource_id=changes.id))`
+
+func (s *service) listAPIChangeSets(ctx context.Context, kind string, page, size int) (changeSetPage, error) {
+	out := changeSetPage{Rows: []changeSetSummary{}}
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (apiChangePreview, error) {
-		var doc apiChangeDocument
-		var status string
-		var published int64
-		err := row.Scan(&doc, &status, &published)
-		doc.Preview.Status, doc.Preview.PublishedVersionID = status, published
-		return doc.Preview, err
-	})
+	defer tx.Rollback(ctx)
+	current := actor(ctx)
+	args := []any{current.Role == "admin", current.ID, managementAccess(ctx).ActorType(), current.ID, kind}
+	if err := tx.QueryRow(ctx, "SELECT count(*)"+visibleChangeSets, args...).Scan(&out.Total); err != nil {
+		return out, err
+	}
+	offset := int64(page-1) * int64(size)
+	if offset >= out.Total {
+		return out, tx.Commit(ctx)
+	}
+	rows, err := tx.Query(ctx, `SELECT changes.id::text, changes.preview->>'kind',
+  coalesce(changes.preview->'preview'->>'name',''), changes.status,
+  coalesce(changes.base_version_id,0), changes.expires_at, coalesce(changes.published_version_id,0)`+
+		visibleChangeSets+" ORDER BY changes.created_at DESC, changes.id DESC LIMIT $6 OFFSET $7",
+		append(args, size, offset)...)
+	if err != nil {
+		return out, err
+	}
+	out.Rows, err = pgx.CollectRows(rows, pgx.RowToStructByPos[changeSetSummary])
+	if err != nil {
+		return out, err
+	}
+	return out, tx.Commit(ctx)
 }
 
 func writeBundleConfiguration(ctx context.Context, tx pgx.Tx, target bundleTarget) (bool, error) {

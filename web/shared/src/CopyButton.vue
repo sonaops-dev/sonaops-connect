@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button } from '@arco-design/web-vue'
+import { Button, Input } from '@arco-design/web-vue'
 import { IconCopy } from '@arco-design/web-vue/es/icon'
 import { ref, watch } from 'vue'
 import { t } from './locale'
@@ -62,12 +62,11 @@ async function copy() {
       class="manual-copy"
     >
       {{ t('copyValue.manual', { name }) }}
-      <input
+      <Input
         :type="masked ? 'password' : 'text'"
-        :value="value"
+        :model-value="value"
         readonly
-        spellcheck="false"
-        autocomplete="off"
+        :input-attrs="{ spellcheck: false, autocomplete: 'off' }"
         @focus="($event.target as HTMLInputElement).select()"
       />
     </label>
@@ -93,14 +92,5 @@ async function copy() {
   gap: 4px;
   max-width: 100%;
   font-size: 13px;
-}
-.manual-copy input {
-  min-width: 0;
-  max-width: 100%;
-  color: var(--color-text-1);
-  background: var(--color-bg-2);
-  border: 1px solid var(--color-border-3);
-  border-radius: 4px;
-  padding: 6px 8px;
 }
 </style>

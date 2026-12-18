@@ -3,6 +3,7 @@ import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import { t, type MessageKey } from '../../../shared/src/locale'
 import { ref, watch } from 'vue'
 import { Button, Descriptions, DescriptionsItem } from '@arco-design/web-vue'
+import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import { usePageData } from '../../../shared/src/pageData'
@@ -53,11 +54,16 @@ watch(
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="refresh"
+    :reload="status === 'initial-error' ? refresh : undefined"
   >
     <section class="panel list-surface">
+      <ListToolbar
+        :reload="refresh"
+        :loading="busy"
+      />
       <div class="table-wrap">
         <DataTable
+          :action-column-width="132"
           v-if="audits.length"
           :rows="audits"
           :columns="[

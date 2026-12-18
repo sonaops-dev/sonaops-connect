@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Button, Checkbox, Input, Select, Tag, Textarea } from '@arco-design/web-vue'
+import { Button, Checkbox, Input, Select, Tag, Textarea, Upload } from '@arco-design/web-vue'
 import { t } from '../../../shared/src/locale'
 import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute, Projection, Schema } from '../../../shared/src/api'
@@ -93,8 +93,7 @@ watch(
   { deep: true },
 )
 
-async function readDocument(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0]
+async function readDocument(file?: File) {
   if (!file) return
   await run(async () => {
     if (file.size > 512 * 1024) throw new Error(t('importCandidates.useAFileOf512KbOrLess'))
@@ -283,14 +282,19 @@ function requestFields(route: APIRoute) {
               "
             />
           </div>
-          <label>
-            {{ t('importCandidates.chooseFile') }}
-            <input
-              type="file"
-              accept=".yaml,.yml,.json"
-              @change="readDocument"
-            />
-          </label>
+          <Upload
+            :file-list="[]"
+            :auto-upload="false"
+            :show-file-list="false"
+            :limit="1"
+            :disabled="busy || blocked"
+            accept=".yaml,.yml,.json"
+            @change="(_, item) => readDocument(item.file)"
+          >
+            <template #upload-button>
+              <Button :disabled="busy || blocked">{{ t('importCandidates.chooseFile') }}</Button>
+            </template>
+          </Upload>
         </fieldset>
         <label>
           {{ t('importCandidates.sourceDocument') }}

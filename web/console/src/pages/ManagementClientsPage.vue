@@ -2,11 +2,20 @@
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Button, Checkbox, CheckboxGroup, Input, Textarea, Tag, Alert } from '@arco-design/web-vue'
+import {
+  InputNumber,
+  Button,
+  Checkbox,
+  CheckboxGroup,
+  Input,
+  Textarea,
+  Tag,
+  Alert,
+} from '@arco-design/web-vue'
 import Modal from '../../../shared/src/Modal.vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
-import EmptyState from '../../../shared/src/EmptyState.vue'
+import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import PageView from '../../../shared/src/PageView.vue'
 import { APIError, message, timestamp } from '../../../shared/src/api'
 import {
@@ -274,34 +283,36 @@ function revoke() {
     :load-status="status"
     :load-error="error"
     :reload-busy="busy"
-    :reload="refresh"
+    :reload="status === 'initial-error' ? refresh : undefined"
   >
-    <template #actions
-      ><Button
-        type="primary"
-        :disabled="status !== 'ready' || saving"
-        @click="edit()"
-        >{{ t('managementClients.newManagementApplication') }}</Button
-      ></template
-    >
-    <section class="panel padded list-surface">
-      <p v-if="data.origin">
-        <strong>{{ t('managementClients.managementOrigin') }}</strong>
-        <code>{{ data.origin }}</code>
-      </p>
-      <p
-        v-else
-        class="muted"
+    <section class="panel list-surface">
+      <ListToolbar
+        :reload="refresh"
+        :loading="busy"
+        :disabled="saving"
+      >
+        <template #commands>
+          <Button
+            type="primary"
+            :disabled="status !== 'ready' || saving"
+            @click="edit()"
+          >
+            {{ t('managementClients.newManagementApplication') }}
+          </Button>
+        </template>
+      </ListToolbar>
+      <Alert
+        v-if="!data.origin"
+        type="warning"
       >
         {{ t('managementClients.setManagementOriginInTheDeploymentToEnable') }}
-      </p>
+      </Alert>
       <div class="table-wrap">
         <DataTable
-          v-if="data.clients.length"
+          :action-column-width="176"
           :rows="data.clients"
           :columns="[
             t('common.application'),
-            t('managementClients.clientId'),
             t('managementClients.access'),
             t('common.status'),
             t('common.actions'),
@@ -312,15 +323,14 @@ function revoke() {
               ><span>{{ client.name }}</span
               ><small v-if="client.description">{{ client.description }}</small></template
             >
-            <code v-else-if="column === 1">{{ client.client_id }}</code>
-            <template v-else-if="column === 2"
+            <template v-else-if="column === 1"
               >{{
                 [client.allow_rest && 'REST', client.allow_mcp && 'MCP'].filter(Boolean).join(', ')
               }}
-              · {{ client.scopes.length }} scopes</template
+              · {{ t('operators.scopeCount', { count: client.scopes.length }) }}</template
             >
             <Tag
-              v-else-if="column === 3"
+              v-else-if="column === 2"
               :color="client.enabled ? 'green' : 'gray'"
               >{{ client.enabled ? t('common.enabled') : t('common.disabled') }}</Tag
             >
@@ -353,7 +363,6 @@ function revoke() {
             >
           </template>
         </DataTable>
-        <EmptyState v-else />
       </div>
     </section>
     <template #dialogs>
@@ -424,13 +433,13 @@ function revoke() {
         >
         <label
           >{{ t('managementClients.requestsPerMinute')
-          }}<input
+          }}<InputNumber
             :placeholder="t('forms.enterNumber')"
-            v-model.number="editor.policy.requests_per_minute"
-            type="number"
-            min="1"
-            max="60000"
-            required
+            v-model="editor.policy.requests_per_minute"
+            :precision="0"
+            :min="1"
+            :max="60000"
+            :input-attrs="{ required: true }"
         /></label>
         <fieldset
           v-for="(scopes, group) in scopeGroups"
@@ -461,6 +470,31 @@ function revoke() {
         wide
         @close="closeCredentials"
       >
+        <dl
+          v-if="!restricted"
+          class="management-connection"
+        >
+          <div v-if="data.origin">
+            <dt>{{ t('managementClients.managementOrigin') }}</dt>
+            <dd>
+              <code>{{ data.origin }}</code>
+              <CopyButton
+                :value="data.origin"
+                :name="t('managementClients.managementOrigin')"
+              />
+            </dd>
+          </div>
+          <div>
+            <dt>{{ t('managementClients.clientId') }}</dt>
+            <dd>
+              <code>{{ selected.client_id }}</code>
+              <CopyButton
+                :value="selected.client_id"
+                :name="t('managementClients.clientId')"
+              />
+            </dd>
+          </div>
+        </dl>
         <p
           v-if="status !== 'ready'"
           role="status"
@@ -532,10 +566,10 @@ function revoke() {
           }}</Alert>
           <label
             >{{ t('managementClients.clientId')
-            }}<input
+            }}<Input
               :value="issued.client_id"
-              :aria-label="t('managementClients.clientId')"
               readonly
+              :input-attrs="{ 'aria-label': t('managementClients.clientId') }"
           /></label>
           <CopyButton
             :value="issued.client_id"
@@ -543,12 +577,14 @@ function revoke() {
           />
           <label
             >{{ t('managementClients.clientSecret')
-            }}<input
+            }}<Input
               :value="issued.client_secret"
-              :aria-label="t('managementClients.clientSecret')"
               readonly
-              autocomplete="off"
-              spellcheck="false"
+              :input-attrs="{
+                'aria-label': t('managementClients.clientSecret'),
+                autocomplete: 'off',
+                spellcheck: false,
+              }"
           /></label>
           <CopyButton
             :value="issued.client_secret"
@@ -579,12 +615,12 @@ function revoke() {
         </ul>
         <label v-if="!restricted"
           >{{ t('managementClients.newCredentialLifetimeInDays')
-          }}<input
+          }}<InputNumber
             :placeholder="t('forms.enterNumber')"
-            v-model.number="expiresInDays"
-            type="number"
-            min="1"
-            max="365"
+            v-model="expiresInDays"
+            :precision="0"
+            :min="1"
+            :max="365"
         /></label>
         <template #actions>
           <Button
@@ -633,6 +669,15 @@ function revoke() {
 </template>
 
 <style scoped>
+.management-connection {
+  display: grid;
+  gap: 12px;
+}
+.management-connection dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .scope-list label {
   display: inline-flex;
   align-items: center;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Checkbox, Input, Select, Textarea } from '@arco-design/web-vue'
+import { Checkbox, DatePicker, Input, Select, Textarea } from '@arco-design/web-vue'
 import { nextTick, ref } from 'vue'
 import { t } from '../../../shared/src/locale'
 import type { ConsumerVersion } from '../../../shared/src/api'
@@ -100,17 +100,13 @@ function confirmChange() {
   }
 }
 
-function localDate(value?: string) {
-  if (!value) return ''
-  const date = new Date(value)
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-}
-
-function updateDate(field: (typeof timestampFields)[number][0], event: Event) {
+function updateDate(
+  field: (typeof timestampFields)[number][0],
+  value: string | number | Date | undefined,
+) {
   if (!version.value) return
-  const input = event.target as HTMLInputElement
-  const date = new Date(input.value)
-  if (input.value && Number.isFinite(date.getTime())) version.value[field] = date.toISOString()
+  const date = value != null ? new Date(value) : undefined
+  if (date && Number.isFinite(date.getTime())) version.value[field] = date.toISOString()
   else delete version.value[field]
 }
 </script>
@@ -153,9 +149,13 @@ function updateDate(field: (typeof timestampFields)[number][0], event: Event) {
           :key="field"
         >
           {{ t(label) }}
-          <input
-            :value="localDate(version[field])"
-            type="datetime-local"
+          <DatePicker
+            :model-value="version[field] ? new Date(version[field]!) : undefined"
+            :placeholder="t(label)"
+            show-time
+            allow-clear
+            format="YYYY-MM-DD HH:mm"
+            value-format="timestamp"
             @change="updateDate(field, $event)"
           />
         </label>

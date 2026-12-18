@@ -2,7 +2,7 @@
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { Button, Checkbox, Input, Select, Textarea } from '@arco-design/web-vue'
+import { InputNumber, Button, Checkbox, Input, Select, Textarea } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute, TestEvidence as EvidenceRecord } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
@@ -320,13 +320,13 @@ function test() {
           </div>
           <label v-if="mode === 'simulate'"
             >{{ t('testWorkbench.upstreamFixtureStatus')
-            }}<input
+            }}<InputNumber
               :placeholder="t('forms.enterNumber')"
-              v-model.number="fixtureStatus"
-              type="number"
-              min="200"
-              max="599"
-              required
+              v-model="fixtureStatus"
+              :precision="0"
+              :min="200"
+              :max="599"
+              :input-attrs="{ required: true }"
           /></label>
         </div>
         <label

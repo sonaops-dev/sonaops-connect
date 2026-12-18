@@ -116,7 +116,8 @@ def check_bundles(admin, console, api, spec, original_release, sql):
     assert preview["status"] == "planned" and active() == active_before
     assert admin.json(console, root + f"/change-sets/{preview['id']}") == preview
     assert any(
-        change["id"] == preview["id"] for change in admin.json(console, root + "/change-sets")
+        change["id"] == preview["id"]
+        for change in admin.json(console, root + "/change-sets?kind=bundle")["rows"]
     )
     publish(preview, 409, revision="invalid")
     result = publish(preview)
@@ -137,6 +138,9 @@ def check_bundles(admin, console, api, spec, original_release, sql):
 
     noop = plan(transferable)
     assert noop["changes"][0]["action"] == "unchanged"
+    assert noop["changes"][0]["name"] == changed["name"]
+    detail = admin.json(console, root + f"/change-sets/{noop['id']}")
+    assert detail["changes"][0]["name"] == changed["name"]
     assert publish(noop) == result
     print(
         "PASS portable bundle, expired preview, revision conflicts, selective publication, stable API and grants",
@@ -264,6 +268,7 @@ def check_bundle_target(
     preview = request_json("/v1/bundles/plan", request, status=201)
     [change] = preview["changes"]
     assert preview["status"] == "planned" and change["action"] == "update"
+    assert change["name"] == bundle["apis"][0]["definition"]["name"]
     assert change["target_upstream"] == "protocol-target"
     assert change["key"] == api["key"]
     competing = request_json("/v1/bundles/plan", request, status=201)
@@ -327,7 +332,118 @@ def check_bundle_target(
     )
     assert reverted["version_id"] > version
     eventually(lambda: verify_live(reverted["version_id"], "protocol"))
+    check_bundle_history(admin, anonymous, console, management, preview, sql)
     print(
         "PASS independent target preview, scoped and expired plans, concurrent release conflict, live publish, replay and rollback",
+        flush=True,
+    )
+
+
+def check_bundle_history(admin, caller, console, management, preview, sql):
+    from uuid import UUID
+
+    from management_acceptance import bearer, token_request
+
+    root = "/manage/admin"
+    clients = root + "/management-clients"
+    client = admin.post(
+        console,
+        clients,
+        {
+            "name": "Read bundle history",
+            "enabled": True,
+            "allow_rest": True,
+            "allow_mcp": False,
+            "scopes": ["releases:read"],
+        },
+        201,
+    )
+    credential = admin.post(console, f"{clients}/{client['id']}/credentials", {}, 201)
+    headers = bearer(
+        token_request(
+            caller,
+            management,
+            client["client_id"],
+            credential["client_secret"],
+            resource=management + "/v1",
+        )["access_token"]
+    )
+    preview_id = UUID(preview["id"])
+    client_id = UUID(client["id"])
+
+    # Populate a disposable database with newer mixed and ungranted plans.
+    # The granted published plan must survive both filters before paging.
+    seeded = sql(
+        f"""
+        WITH source AS (
+            SELECT * FROM management.change_sets WHERE id = '{preview_id}'
+        ), seeds AS (
+            SELECT i, gen_random_uuid() AS id,
+              CASE WHEN i > 60 THEN 'bundle'
+                   WHEN i % 2 = 0 THEN 'selected' ELSE 'rollback' END AS kind
+            FROM generate_series(1, 115) i
+        )
+        INSERT INTO management.change_sets(id,actor_id,base_version_id,digest,selections,preview,created_at,expires_at)
+        SELECT seeds.id, CASE WHEN i <= 60 THEN '{client_id}'::uuid ELSE source.actor_id END,
+          source.base_version_id,source.digest,source.selections,
+          (CASE WHEN kind = 'bundle' THEN source.preview ELSE source.preview - 'bundle' END)
+          || jsonb_build_object('kind',kind,'preview',
+            ((source.preview->'preview') - 'published_version_id')
+            || jsonb_build_object('kind',kind,'id',seeds.id,'status','planned','name','History fixture '||i,
+                'expires_at',now()+interval '30 minutes')),
+          now()+(i||' seconds')::interval, now()+interval '30 minutes'
+        FROM source CROSS JOIN seeds
+    """,
+        check=False,
+    )
+    assert seeded.returncode == 0, seeded.stderr
+    list_path = "/v1/change-sets?kind=bundle"
+    detail_path = f"/v1/change-sets/{preview_id}"
+    assert caller.json(management, list_path, headers=headers) == {"rows": [], "total": 0}
+    caller.json(management, detail_path, headers=headers, status=403)
+    admin.json(
+        console,
+        root + "/resource-permissions",
+        method="PUT",
+        status=204,
+        payload={
+            "actor_type": "management_client",
+            "actor_key": client["id"],
+            "permissions": [
+                {
+                    "scope": "releases:read",
+                    "resource_kind": "change_set",
+                    "resource_id": preview["id"],
+                }
+            ],
+        },
+    )
+    page = caller.json(management, list_path + "&page=1&page_size=1", headers=headers)
+    assert page["total"] == 1
+    [row] = page["rows"]
+    assert row["id"] == preview["id"] and row["kind"] == "bundle"
+    assert row["name"] == preview["name"] and row["status"] == "published"
+    assert "candidates" not in row and "revision" not in row
+    detail = caller.json(management, detail_path, headers=headers)
+    assert (
+        detail["revision"] == preview["revision"] and detail["candidates"] == preview["candidates"]
+    )
+    assert caller.json(management, list_path + "&page=2&page_size=1", headers=headers) == {
+        "rows": [],
+        "total": 1,
+    }
+
+    # Validate that the general listing applies ownership to the count too.
+    general = caller.json(management, "/v1/change-sets?page=7&page_size=10", headers=headers)
+    assert general["total"] == 61 and [item["id"] for item in general["rows"]] == [preview["id"]]
+    all_bundles = admin.json(console, root + "/change-sets?kind=bundle&page=2&page_size=50")
+    assert all_bundles["total"] >= 56 and all(
+        item["kind"] == "bundle" for item in all_bundles["rows"]
+    )
+    assert any(item["id"] == preview["id"] for item in all_bundles["rows"])
+    caller.json(management, "/v1/change-sets?kind=invalid", headers=headers, status=400)
+    caller.json(management, list_path + "&page_size=101", headers=headers, status=400)
+    print(
+        "PASS bundle history type and permission filters, stable pages, exact totals and detail",
         flush=True,
     )

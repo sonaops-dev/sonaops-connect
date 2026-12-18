@@ -17,6 +17,7 @@ import {
   Tag,
   Textarea,
 } from '@arco-design/web-vue'
+import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import APISelection from '../../../shared/src/APISelection.vue'
@@ -214,17 +215,9 @@ function save() {
     :description="props.heading.description"
     :load-status="status"
     :load-error="error"
-    :reload="refresh"
+    :reload="status === 'initial-error' ? refresh : undefined"
     :reload-busy="busy"
   >
-    <template #actions>
-      <Button
-        type="primary"
-        :disabled="status !== 'ready'"
-        @click="openApplication()"
-        >{{ t('applications.createApplication') }}</Button
-      >
-    </template>
     <Alert
       v-if="createdApplication"
       type="success"
@@ -253,6 +246,19 @@ function save() {
       </div>
     </Alert>
     <section class="panel list-surface">
+      <ListToolbar
+        :reload="refresh"
+        :loading="busy"
+      >
+        <template #commands>
+          <Button
+            type="primary"
+            :disabled="status !== 'ready'"
+            @click="openApplication()"
+            >{{ t('applications.createApplication') }}</Button
+          >
+        </template>
+      </ListToolbar>
       <Alert
         v-if="!data.apis.length"
         type="info"
@@ -271,6 +277,7 @@ function save() {
         class="table-wrap"
       >
         <DataTable
+          :action-column-width="168"
           :rows="data.applications"
           :columns="[
             t('common.application'),
@@ -308,25 +315,21 @@ function save() {
                 : t('common.unrestricted')
             }}</template>
             <template v-if="column === 4">{{ timestamp(row.created_at) }}</template>
-            <template v-if="column === 5"
-              ><div class="table-actions">
-                <Button
-                  type="text"
-                  :disabled="status !== 'ready'"
-                  :aria-label="
-                    t('rowActions.applicationCredentials', { name: row.name, id: row.id })
-                  "
-                  @click="showCredentials(row)"
-                  >{{ t('credentialsDialog.applicationCredentials') }}</Button
-                ><Button
-                  type="text"
-                  :disabled="status !== 'ready'"
-                  :aria-label="t('rowActions.editApplication', { name: row.name, id: row.id })"
-                  @click="openApplication(row)"
-                  >{{ t('apIs.edit') }}</Button
-                >
-              </div></template
-            >
+            <template v-if="column === 5">
+              <Button
+                type="text"
+                :disabled="status !== 'ready'"
+                :aria-label="t('rowActions.applicationCredentials', { name: row.name, id: row.id })"
+                @click="showCredentials(row)"
+                >{{ t('rowActions.credentials') }}</Button
+              ><Button
+                type="text"
+                :disabled="status !== 'ready'"
+                :aria-label="t('rowActions.editApplication', { name: row.name, id: row.id })"
+                @click="openApplication(row)"
+                >{{ t('apIs.edit') }}</Button
+              >
+            </template>
           </template>
         </DataTable>
       </div>

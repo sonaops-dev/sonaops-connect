@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { Button, Checkbox, Table } from '@arco-design/web-vue'
+import { Button, Checkbox, Input, Select, Table } from '@arco-design/web-vue'
 import { computed, useId, nextTick, ref, toRaw } from 'vue'
 import type { Parameter, RequestSpec, SchemaType } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
@@ -181,10 +181,7 @@ function change(location: Location, name: string, id: number, event: Event, fina
   }
 }
 
-function chooseFormat(event: Event) {
-  const input = event.target as HTMLSelectElement
-  const format = input.value as RequestSpec['format']
-  input.value = props.spec.format
+function chooseFormat(format: RequestSpec['format']) {
   emit('format', format)
 }
 function toggleBody(checked: boolean) {
@@ -223,13 +220,12 @@ function toggleBody(checked: boolean) {
           :scroll="{ x: 830 }"
         >
           <template #name="{ record }"
-            ><input
-              :value="draftNames[record.id] ?? record.name"
+            ><Input
+              :model-value="draftNames[record.id] ?? record.name"
               :placeholder="t('requestEditor.parameterNameExample')"
-              :aria-label="t(name, { title })"
-              required
-              @input="change(key, record.name, record.id, $event)"
-              @change="change(key, record.name, record.id, $event, true)"
+              :input-attrs="{ 'aria-label': t(name, { title }), required: true }"
+              @input="(_, event) => change(key, record.name, record.id, event)"
+              @change="(_, event) => change(key, record.name, record.id, event, true)"
           /></template>
           <template #required="{ record }"
             ><Checkbox
@@ -296,16 +292,17 @@ function toggleBody(checked: boolean) {
       <legend>{{ t('requestEditor.jsonBody') }}</legend>
       <label
         >{{ t('raw.format')
-        }}<select
-          :value="spec.format"
+        }}<Select
+          :model-value="spec.format"
           :aria-label="title + ' ' + t('raw.format')"
-          @change="chooseFormat"
-        >
-          <option value="none">{{ t('raw.none') }}</option>
-          <option value="json">{{ t('raw.contract') }}</option>
-          <option value="raw">{{ t('raw.pass') }}</option>
-        </select></label
-      >
+          :placeholder="t('raw.format')"
+          :options="[
+            { value: 'none', label: t('raw.none') },
+            { value: 'json', label: t('raw.contract') },
+            { value: 'raw', label: t('raw.pass') },
+          ]"
+          @change="chooseFormat($event as RequestSpec['format'])"
+      /></label>
       <RawBodyEditor
         v-if="spec.format === 'raw' && spec.raw"
         :spec="spec.raw"

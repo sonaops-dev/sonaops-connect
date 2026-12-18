@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button } from '@arco-design/web-vue'
+import { Button, Input, InputNumber } from '@arco-design/web-vue'
 import { computed, ref, watch } from 'vue'
 import Modal from '../../shared/src/Modal.vue'
 import { t } from '../../shared/src/locale'
@@ -188,19 +188,19 @@ async function confirmControl() {
       >
         <label
           >{{ t('common.name')
-          }}<input
+          }}<Input
             :placeholder="t('forms.enterValue', { field: t('common.name') })"
             v-model.trim="name"
             :disabled="busy"
-            maxlength="120"
+            :max-length="120"
         /></label>
         <label
           >{{ t('workspace.webhook.key')
-          }}<input
+          }}<Input
             :placeholder="t('forms.enterValue', { field: t('workspace.webhook.key') })"
             v-model.trim="key"
             :disabled="busy"
-            maxlength="80"
+            :max-length="80"
         /></label>
         <Button
           html-type="button"
@@ -231,12 +231,12 @@ async function confirmControl() {
         >
           <label
             >{{ t('workspace.webhook.secret')
-            }}<input
+            }}<Input
               :placeholder="t('forms.enterValue', { field: t('workspace.webhook.secret') })"
               v-model="secret"
               :disabled="busy"
               type="password"
-              autocomplete="off"
+              :input-attrs="{ autocomplete: 'off' }"
           /></label>
           <p
             v-if="stageMessage"
@@ -262,13 +262,13 @@ async function confirmControl() {
         </Button>
         <label v-if="canRotate && profile.versions.some((version) => version.state === 'pending')">
           {{ t('workspace.webhook.overlap') }}
-          <input
+          <InputNumber
             :placeholder="t('forms.enterNumber')"
-            v-model.number="overlap"
+            v-model="overlap"
             :disabled="busy"
-            type="number"
-            min="0"
-            max="3600"
+            :precision="0"
+            :min="0"
+            :max="3600"
           />
         </label>
         <ul>

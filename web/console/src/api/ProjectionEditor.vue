@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
 import { computed, nextTick, ref, toRaw, useId } from 'vue'
-import { Button, Input, Select } from '@arco-design/web-vue'
+import { Button, Checkbox, Input, Select } from '@arco-design/web-vue'
 import type { Projection } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
 import ExpressionEditor from './ExpressionEditor.vue'
@@ -70,10 +70,7 @@ function changeShape(next: string) {
     restoreFocus(() => shapeControl.value?.querySelector('input'))
   }
 }
-function changeExpression(event: Event) {
-  const input = event.target as HTMLInputElement
-  const enabled = input.checked
-  input.checked = !!props.projection.expression
+function changeExpression(enabled: boolean) {
   if (
     props.projection.from?.trim() ||
     props.projection.conversion ||
@@ -192,13 +189,11 @@ function change(name: string, value: string) {
         :label="t('projectionEditor.responseConversion')"
       />
     </div>
-    <label v-if="shape === 'value'"
-      ><input
-        type="checkbox"
-        :checked="!!projection.expression"
-        @change="changeExpression"
-      />
-      CEL</label
+    <Checkbox
+      v-if="shape === 'value'"
+      :model-value="!!projection.expression"
+      @update:model-value="changeExpression($event === true)"
+      >CEL</Checkbox
     >
     <ExpressionEditor
       v-if="projection.expression"

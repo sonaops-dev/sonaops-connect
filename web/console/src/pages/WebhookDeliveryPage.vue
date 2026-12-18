@@ -12,6 +12,7 @@ import {
 } from '@arco-design/web-vue'
 import { APIError, message, timestamp, uiMessage } from '../../../shared/src/api'
 import DataTable from '../../../shared/src/DataTable.vue'
+import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -161,8 +162,11 @@ function beforeUnload(event: BeforeUnloadEvent) {
 }
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
-function reload() {
-  if (canLeave()) return refresh()
+async function reload() {
+  if (!canLeave()) return
+  const current = selectedKey.value
+  await refresh()
+  if (ready.value && current && current === selectedKey.value) await refreshDeliveries()
 }
 function closeSecret() {
   credential.value = undefined
@@ -421,60 +425,60 @@ async function showAttempts(delivery: Delivery) {
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="reload"
+    :reload="status === 'initial-error' ? reload : undefined"
   >
-    <template #actions>
-      <Button
-        v-if="access.isAdmin()"
-        type="primary"
-        :disabled="!ready"
-        @click="createOpen = true"
-        >{{ t('webhookDelivery.addTarget') }}</Button
-      >
-    </template>
     <section class="panel list-surface">
-      <div
-        v-if="targets.length"
-        class="toolbar"
+      <ListToolbar
+        :reload="reload"
+        :loading="busy || (!!target && deliveryState === 'loading')"
+        :disabled="working"
       >
-        <Select
-          :model-value="selectedKey"
-          :aria-label="t('webhookDelivery.target')"
-          :placeholder="t('webhookDelivery.target')"
-          :disabled="working || !ready"
-          :options="targets.map((item) => ({ label: item.key, value: item.key }))"
-          class="webhook-target"
-          @change="changeTarget"
-        />
-        <Tag v-if="target">{{ t(target.enabled ? 'common.enabled' : 'common.disabled') }}</Tag>
-        <Button
-          v-if="target?.enabled && allow('webhooks:send')"
-          type="primary"
-          :disabled="!ready || working"
-          @click="eventOpen = true"
-          >{{ t('webhookDelivery.queue') }}</Button
+        <template
+          v-if="targets.length"
+          #default
         >
-        <Dropdown
-          v-if="target?.enabled && allow('webhooks:targets')"
-          trigger="click"
-        >
-          <Button :disabled="working || !ready">{{ t('apIs.more') }}</Button>
-          <template #content>
-            <Doption @click="requestConfirmation('rotate', target!.key)">{{
-              t('webhookDelivery.rotate')
-            }}</Doption>
-            <Doption @click="requestConfirmation('disable', target!.key)">{{
-              t('enableDialog.disable')
-            }}</Doption>
-          </template>
-        </Dropdown>
-        <Button
-          v-if="target"
-          :loading="deliveryState === 'loading'"
-          @click="refreshDeliveries"
-          >{{ t('pageView.refresh') }}</Button
-        >
-      </div>
+          <Select
+            :model-value="selectedKey"
+            :aria-label="t('webhookDelivery.target')"
+            :placeholder="t('webhookDelivery.target')"
+            :disabled="working || !ready"
+            :options="targets.map((item) => ({ label: item.key, value: item.key }))"
+            class="list-toolbar__field"
+            @change="changeTarget"
+          />
+          <Tag v-if="target">{{ t(target.enabled ? 'common.enabled' : 'common.disabled') }}</Tag>
+        </template>
+        <template #commands>
+          <Button
+            v-if="target?.enabled && allow('webhooks:send')"
+            type="primary"
+            :disabled="!ready || working"
+            @click="eventOpen = true"
+            >{{ t('webhookDelivery.queue') }}</Button
+          >
+          <Button
+            v-if="access.isAdmin()"
+            :type="target?.enabled && allow('webhooks:send') ? 'secondary' : 'primary'"
+            :disabled="!ready || working"
+            @click="createOpen = true"
+            >{{ t('webhookDelivery.addTarget') }}</Button
+          >
+          <Dropdown
+            v-if="target?.enabled && allow('webhooks:targets')"
+            trigger="click"
+          >
+            <Button :disabled="working || !ready">{{ t('apIs.more') }}</Button>
+            <template #content>
+              <Doption @click="requestConfirmation('rotate', target!.key)">{{
+                t('webhookDelivery.rotate')
+              }}</Doption>
+              <Doption @click="requestConfirmation('disable', target!.key)">{{
+                t('enableDialog.disable')
+              }}</Doption>
+            </template>
+          </Dropdown>
+        </template>
+      </ListToolbar>
       <Alert
         v-if="(actionError && !eventOpen) || loadError"
         type="error"
@@ -497,6 +501,7 @@ async function showAttempts(delivery: Delivery) {
         {{ t(receipt.replayed ? 'webhookDelivery.existingEvent' : 'webhookDelivery.eventQueued') }}
       </Alert>
       <DataTable
+        :action-column-width="168"
         v-if="target && !deliveryRestricted"
         v-model:page="deliveryPage"
         v-model:page-size="deliveryPageSize"
@@ -521,10 +526,7 @@ async function showAttempts(delivery: Delivery) {
             >
           </template>
           <span v-if="column === 2">{{ row.attempts }}</span>
-          <div
-            v-if="column === 3"
-            class="table-actions"
-          >
+          <template v-if="column === 3">
             <Button
               type="text"
               :aria-label="
@@ -535,29 +537,28 @@ async function showAttempts(delivery: Delivery) {
                 })
               "
               @click="showAttempts(row)"
-              >{{ t('audit.viewDetails') }}</Button
+              >{{ t('rowActions.details') }}</Button
             >
-            <Dropdown
+            <Button
               v-if="
                 target.enabled &&
                 row.state === 'failed' &&
                 row.replays < 3 &&
                 allow('webhooks:replay')
               "
-              trigger="click"
+              type="text"
+              :aria-label="
+                t('rowActions.resource', {
+                  action: t('webhookDelivery.replay'),
+                  name: row.event_key,
+                  id: row.id,
+                })
+              "
+              :disabled="working || !ready || deliveryState !== 'ready'"
+              @click="requestConfirmation('replay', row.id)"
+              >{{ t('webhookDelivery.replayShort') }}</Button
             >
-              <Button
-                type="text"
-                :disabled="working || !ready || deliveryState !== 'ready'"
-                >{{ t('apIs.more') }}</Button
-              >
-              <template #content
-                ><Doption @click="requestConfirmation('replay', row.id)">{{
-                  t('webhookDelivery.replay')
-                }}</Doption></template
-              >
-            </Dropdown>
-          </div>
+          </template>
         </template>
         <template #empty>
           <EmptyState
@@ -825,9 +826,3 @@ async function showAttempts(delivery: Delivery) {
     </template>
   </PageView>
 </template>
-
-<style scoped>
-.webhook-target {
-  width: min(200px, 100%);
-}
-</style>
