@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Button, Input } from '@arco-design/web-vue'
-import { computed, ref, nextTick } from 'vue'
+import { computed, ref, nextTick, watch } from 'vue'
 import { t, locale } from '../../../shared/src/locale'
 import type { APIRoute, Source, RequestSpec } from '../../../shared/src/api'
 import SourceEditor from './SourceEditor.vue'
@@ -41,6 +41,12 @@ const missingBindings = computed(() =>
 const tr = (zh: string, en: string) => (locale.value === 'zh-CN' ? zh : en)
 const selected = ref<number>()
 const preview = ref(false)
+watch(
+  () => props.route.bindings.length,
+  (count) => {
+    if (!count) closeInspector()
+  },
+)
 const active = computed(() =>
   props.route.bindings.find((row) => bindingKey(row) === selected.value),
 )
@@ -49,6 +55,7 @@ const suggestions = computed(() => {
   matchBindings(route)
   return route.bindings.slice(props.route.bindings.length)
 })
+const hasRows = computed(() => props.route.bindings.length > 0 || upstreamPaths.value.length > 0)
 const unassigned = computed(() =>
   upstreamPaths.value.filter((field) => !props.route.bindings.some((row) => row.target === field)),
 )
@@ -172,14 +179,22 @@ const sample = computed(() => {
   >
     <div class="toolbar">
       <h2>{{ tr('参数映射', 'Parameter mapping') }}</h2>
+      <span
+        v-if="!hasRows"
+        class="muted"
+        >{{
+          tr('暂无上游字段，可在上方添加参数。', 'No upstream fields yet. Add parameters above.')
+        }}</span
+      >
       <Button
         size="small"
-        :disabled="!suggestions.length"
+        v-if="suggestions.length"
         @click="route.bindings.push(...suggestions)"
         >{{ t('workspace.matchBindings') }} ({{ suggestions.length }})</Button
       >
       <Button
         size="small"
+        v-if="route.bindings.length"
         @click="preview = !preview"
         :aria-pressed="preview"
         >{{ tr('预览请求', 'Preview request') }}</Button
@@ -190,10 +205,6 @@ const sample = computed(() => {
         @click="add()"
         >{{ t('routeForm.addBinding') }}</Button
       >
-    </div>
-    <div class="direction">
-      <code>{{ route.method }} {{ route.path }}</code> →
-      <code>{{ route.upstream_method }} {{ route.upstream_path }}</code>
     </div>
     <div
       v-if="missingBindings.length"
@@ -230,7 +241,8 @@ const sample = computed(() => {
     </datalist>
 
     <div
-      class="workspace"
+      v-if="hasRows"
+      class="mapping-layout"
       :class="{ split: preview || active }"
     >
       <div class="list">
@@ -292,17 +304,6 @@ const sample = computed(() => {
             </tr>
           </tbody>
         </table>
-        <p
-          v-if="!route.bindings.length && !unassigned.length"
-          class="muted"
-        >
-          {{
-            tr(
-              '先声明上游字段，再为每个目标选择数据来源。',
-              'Declare upstream fields, then choose a source for each target.',
-            )
-          }}
-        </p>
       </div>
       <aside v-show="preview || active">
         <div class="toolbar">
@@ -387,12 +388,13 @@ const sample = computed(() => {
 }
 
 #api-bindings {
+  border-top: 1px solid var(--color-border-2);
+  padding-top: 16px;
   container-type: inline-size;
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
 }
 .toolbar,
-.direction,
 .missing {
   display: flex;
   align-items: center;
@@ -403,10 +405,14 @@ const sample = computed(() => {
 .toolbar :is(h2, strong) {
   margin: 0 auto 0 0;
 }
-.direction {
-  color: var(--color-text-2);
+.toolbar:has(.muted) h2 {
+  margin-right: 4px;
 }
-.workspace {
+.toolbar .muted {
+  margin-right: auto;
+  font-size: 13px;
+}
+.mapping-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
