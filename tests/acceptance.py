@@ -873,9 +873,8 @@ def main():
     call(other, token, origin=portal, expected=403)
     assert call(anon, token, expected=422, variant="conflict")["code"] == "FIXTURE_CONFLICT"
     assert call(anon, token, expected=400, payload={"input": "invalid"})["data"] is None
-    assert (
-        call(anon, token, expected=422, variant="business")["code"] == "FIXTURE_BUSINESS_CONFLICT"
-    )
+    rejected = call(anon, token, expected=422, variant="business")
+    assert rejected["code"] == "FIXTURE_BUSINESS_CONFLICT"
     for malformed_write in ("drift", "unrecognized"):
         unknown = call(anon, token, expected=504, variant=malformed_write)
         assert unknown["code"] == "OUTCOME_UNKNOWN" and unknown["data"] is None, unknown
@@ -916,6 +915,30 @@ def main():
         calls = dev.json(portal, endpoint + urllib.parse.urlencode({"request_id": request_id}))
         assert len(calls) == 1 and calls[0]["status"] == 200
         entry = calls[0]
+        assert entry["protocol"] == "http" and entry["response_format"] == "json"
+        assert entry["result_group"] == "success" and "upstream_observation" not in entry
+        filters = {
+            "application_id": app["id"],
+            "api_id": api["id"],
+            "request_id": request_id,
+            "protocol": "http",
+            "result_group": "success",
+            "outcome": entry["outcome"],
+            "termination_reason": entry["termination_reason"],
+            "min_latency_ms": entry["latency_ms"],
+            "from": entry["occurred_at"],
+        }
+        assert dev.json(portal, endpoint + urllib.parse.urlencode(filters)) == calls
+        filters["result_group"] = "unsuccessful"
+        assert dev.json(portal, endpoint + urllib.parse.urlencode(filters)) == []
+        rejected_filter = {
+            "request_id": rejected["request_id"],
+            "result_group": "rejected",
+            "termination_reason": "business_rejected",
+        }
+        business_log = dev.json(portal, endpoint + urllib.parse.urlencode(rejected_filter))
+        assert len(business_log) == 1 and business_log[0]["status"] == 422
+        assert other.json(portal, endpoint + urllib.parse.urlencode(rejected_filter)) == []
         assert entry["app_name"] == app["name"]
         assert entry["api_name"] == api["name"] and entry["api_path"] == api["path"]
         query = {"application": entry["app_name"], "api": entry["api_path"], "limit": 2}

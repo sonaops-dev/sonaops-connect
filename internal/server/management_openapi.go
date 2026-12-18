@@ -302,7 +302,13 @@ func managementParameters(path string) []map[string]any {
 		for _, filter := range []string{"from", "to"} {
 			parameters = append(parameters, map[string]any{"name": filter, "in": "query", "schema": map[string]string{"type": "string", "format": "date-time"}})
 		}
-		parameters = append(parameters, map[string]any{"name": "status", "in": "query", "schema": map[string]string{"type": "integer"}})
+		for _, filter := range callLogFilters {
+			parameters = append(parameters, map[string]any{"name": filter.name, "in": "query", "schema": map[string]any{"type": "string", "enum": filter.values}})
+		}
+		parameters = append(parameters,
+			map[string]any{"name": "status", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 100, "maximum": 599}},
+			map[string]any{"name": "min_latency_ms", "in": "query", "description": "Minimum elapsed milliseconds. Streams use time to first event and exclude streams without events.", "schema": map[string]any{"type": "integer", "minimum": 0, "maximum": 2147483647}},
+		)
 	}
 	return parameters
 }

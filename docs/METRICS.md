@@ -77,8 +77,18 @@ go test -race ./internal/gateway ./internal/platform
 
 ## 传输终态与上游观察
 
-`sonaops_gateway_execution_outcomes_total{format,outcome}` 与 `sonaops_gateway_upstream_observations_total{format,result}` 使用固定枚举标签。前者区分完成、拒绝、取消、断开、撤权、过期、资源限制、上游/依赖/内部故障；后者仅 success、failure、ignored。JSON、SSE、Raw 共享执行分类，在公开响应写出结束后记录。实际成功写出的响应字节与 HTTP 提交状态分别统计。审计 API 提供必填的 `outcome`、`termination_reason`、`upstream_observation` 和 `write_outcome_unknown`，界面和概览直接读取执行结果。取消、下游写失败、撤权、过期、资源限制及依赖故障不清空也不累加上游失败数，半开探测忽略后可重新探测。
+`sonaops_gateway_execution_outcomes_total{format,outcome}` 与 `sonaops_gateway_upstream_observations_total{format,result}` 使用固定枚举标签。前者区分完成、拒绝、取消、断开、撤权、过期、资源限制、上游/依赖/内部故障；后者仅 success、failure、ignored。JSON、SSE、NDJSON、Raw 共享执行分类，在公开响应写出结束后记录。实际成功写出的响应字节与 HTTP 提交状态分别统计。控制台请求日志 API 提供必填的 `outcome`、`termination_reason`、`upstream_observation` 和 `write_outcome_unknown`，界面和概览直接读取执行结果。取消、下游写失败、撤权、过期、资源限制及依赖故障不清空也不累加上游失败数，半开探测忽略后可重新探测。
 
-控制台工作台通过 `GET /manage/admin/overview/workspace` 读取审计聚合。查询参数 `range` 支持 `24h`（默认，按 UTC 小时分桶）和 `7d`（按 UTC 日分桶）。首尾桶裁剪到查询窗口，空桶计为 0。请求总量、趋势及终止原因基于该窗口内授权可见的审计调用记录，“未成功请求”包含所有 `outcome` 不为 `success` 的记录。API 排行仅包含当前存在且在概览授权范围内的 API，资源数量受概览授权范围约束，API 数量包括草稿。管理员可查看当前提交版本及网关部署状态。日志下钻通过 `from` 和 `to` 传入 RFC 3339 时间边界，分别包含起点与排除终点，并按日志读取权限查询。
+### 两端工作台与请求日志
+
+Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/overview` 聚合 PostgreSQL 审计数据。控制台应用概览授权范围，管理员可见网关当前状态与历史发布确认。门户只统计所属应用对当前已发布、已授权公开 API 的访问，可按 `application_id` 筛选。首次成功时间由写入审计记录时维护的应用记录提供，清理日志不会重置接入进度。
+
+`range` 采用滚动 UTC 窗口，1h 为 12 × 5 分钟，24h（默认）为 24 × 1 小时，7d 为 28 × 6 小时。当前窗口和紧邻的等长上一窗口均为左闭右开区间。空桶计数为零，成功率和分位数无样本则缺省。
+
+`audit.call_category` 将调用互斥归组，HTTP 状态独立记录。success 且以 completed 或 stream_closed 结束计成功。cancelled、disconnected 计客户端中断。rejected、revoked、expired、resource_limit 计拒绝，包含业务拒绝、参数、权限和限制。其余计系统异常，包括上游、依赖和内部故障。未成功包含后三组。
+
+按网关写入的历史协议计算离散分位数 P50、P95、P99。普通 HTTP 取 JSON 和 Raw 请求总耗时，SSE 和 NDJSON 只取实际产生事件的首事件耗时（可为 0 ms）。WebSocket 与未匹配请求单列。协议及首次成功字段随空库基线创建。
+
+日志查询独立鉴权，支持 RFC 3339 的 `from`、`to`、应用和 API 条件，以及 `result_group`（success、rejected、canceled、errors、unsuccessful）、`outcome`、`termination_reason`、`protocol`（http、stream、websocket、unmatched）和 `min_latency_ms`。流式耗时阈值仅匹配有事件的请求。门户不返回内部上游观测。
 
 完整规则与回归映射见 [运行一致性定稿](RUNTIME_CONSISTENCY.md)。

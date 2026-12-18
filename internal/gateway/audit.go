@@ -19,6 +19,7 @@ type callRecord struct {
 	sample          *circuitSample
 	responseHeaders http.Header
 	execution       executionResult
+	responseFormat  string
 	format          string
 	streamKind      string
 	streamHandshake bool
@@ -130,6 +131,7 @@ func (l *callLogger) write(batch []callRecord) {
 	appIDs := make([]string, len(batch))
 	apiIDs := make([]string, len(batch))
 	methods := make([]string, len(batch))
+	formats := make([]string, len(batch))
 	statuses := make([]int32, len(batch))
 	codes := make([]string, len(batch))
 	latencies := make([]int32, len(batch))
@@ -141,6 +143,7 @@ func (l *callLogger) write(batch []callRecord) {
 	reasons := make([]string, len(batch))
 	unknownWrites := make([]bool, len(batch))
 	for i, call := range batch {
+		formats[i] = call.responseFormat
 		at[i], requestIDs[i], appIDs[i], apiIDs[i] = call.occurred, call.requestID, call.appID, call.apiID
 		methods[i], statuses[i], codes[i], latencies[i] = call.method, int32(call.status), call.code, call.latency
 		events[i], bytes[i], first[i] = call.events, call.bytes, call.firstEventMS
@@ -151,12 +154,12 @@ func (l *callLogger) write(batch []callRecord) {
 	defer cancel()
 	_, err := l.resources.DB.Exec(ctx, `INSERT INTO audit.calls(
   occurred_at, request_id, app_id, api_id, method, status, code, latency_ms, event_count, response_bytes,
-  first_event_ms, outcome, upstream_observation, termination_reason, write_outcome_unknown
+  first_event_ms, outcome, upstream_observation, termination_reason, write_outcome_unknown, response_format
 )
 SELECT * FROM unnest(
   $1::timestamptz[], $2::text[], $3::text[], $4::text[], $5::text[], $6::int[], $7::text[], $8::int[], $9::bigint[],
-  $10::bigint[], $11::bigint[], $12::text[], $13::text[], $14::text[], $15::boolean[]
-)`, at, requestIDs, appIDs, apiIDs, methods, statuses, codes, latencies, events, bytes, first, outcomes, observations, reasons, unknownWrites)
+  $10::bigint[], $11::bigint[], $12::text[], $13::text[], $14::text[], $15::boolean[], $16::text[]
+)`, at, requestIDs, appIDs, apiIDs, methods, statuses, codes, latencies, events, bytes, first, outcomes, observations, reasons, unknownWrites, formats)
 	if err != nil {
 		l.dropped.Add(uint64(len(batch)))
 		slog.Warn("gateway call audit batch unavailable", "count", len(batch))

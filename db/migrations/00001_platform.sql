@@ -33,6 +33,7 @@ CREATE TABLE management.applications (
   ip_allowlist text[] NOT NULL DEFAULT '{}',
   governance jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(governance)='object'),
   created_at timestamptz NOT NULL DEFAULT now(),
+  first_success_at timestamptz,
   UNIQUE (developer_id, name),
   UNIQUE (id, developer_id)
 );
@@ -556,6 +557,20 @@ CREATE TABLE audit.events (
   oauth_client_id text
 );
 CREATE INDEX events_time ON audit.events(occurred_at);
+-- +goose StatementBegin
+CREATE FUNCTION audit.call_category(outcome text, termination_reason text)
+RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN outcome = 'success' AND termination_reason IN ('completed', 'stream_closed') THEN 'success'
+    WHEN outcome IN ('cancelled', 'disconnected') THEN 'canceled'
+    WHEN outcome IN ('rejected', 'revoked', 'expired', 'resource_limit') THEN 'rejected'
+    ELSE 'errors'
+  END
+$$;
+-- +goose StatementEnd
+REVOKE ALL ON FUNCTION audit.call_category(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION audit.call_category(text, text) TO sona_server;
+
 CREATE TABLE audit.calls (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   occurred_at timestamptz NOT NULL DEFAULT now(),
@@ -563,6 +578,16 @@ CREATE TABLE audit.calls (
   app_id text NOT NULL,
   api_id text NOT NULL,
   method text NOT NULL,
+  response_format text NOT NULL CHECK (response_format IN ('json', 'raw', 'sse', 'ndjson', 'websocket', 'unmatched')),
+  protocol text GENERATED ALWAYS AS (
+    CASE response_format
+      WHEN 'json' THEN 'http'
+      WHEN 'raw' THEN 'http'
+      WHEN 'sse' THEN 'stream'
+      WHEN 'ndjson' THEN 'stream'
+      ELSE response_format
+    END
+  ) STORED,
   status int NOT NULL,
   code text NOT NULL,
   latency_ms int NOT NULL,
@@ -581,8 +606,34 @@ CREATE TABLE audit.calls (
   )),
   write_outcome_unknown boolean NOT NULL
 );
-CREATE INDEX calls_time ON audit.calls(occurred_at);
-CREATE INDEX app_calls_time ON audit.calls(app_id, occurred_at DESC);
+CREATE INDEX calls_time ON audit.calls(occurred_at DESC, id DESC);
+CREATE INDEX app_calls_time ON audit.calls(app_id, occurred_at DESC, id DESC);
+CREATE INDEX api_calls_time ON audit.calls(api_id, occurred_at DESC, id DESC);
+
+-- One update per newly successful application per batch. Late batches may
+-- move the milestone earlier. Log retention never moves it forward.
+-- +goose StatementBegin
+CREATE FUNCTION audit.record_first_success()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+BEGIN
+  UPDATE management.applications AS app
+  SET first_success_at = batch.first_at
+  FROM (
+    SELECT app_id::uuid AS id, min(occurred_at) AS first_at
+    FROM new_calls
+    WHERE app_id <> '' AND api_id <> ''
+      AND audit.call_category(outcome, termination_reason) = 'success'
+    GROUP BY app_id
+  ) AS batch
+  WHERE app.id = batch.id AND (app.first_success_at IS NULL OR batch.first_at < app.first_success_at);
+  RETURN NULL;
+END
+$$;
+-- +goose StatementEnd
+REVOKE ALL ON FUNCTION audit.record_first_success() FROM PUBLIC;
+CREATE TRIGGER record_application_success AFTER INSERT ON audit.calls
+  REFERENCING NEW TABLE AS new_calls
+  FOR EACH STATEMENT EXECUTE FUNCTION audit.record_first_success();
 
 CREATE VIEW auth.browser_sessions AS
 SELECT s.digest, s.client_id, s.expires_at, a.id AS account_id, a.email, a.role, a.developer_id, a.credential_version, a.scopes
@@ -609,6 +660,10 @@ GRANT SELECT ON auth.active_operating_policy TO sona_auth, sona_server;
 GRANT USAGE ON SCHEMA management, auth, gateway, audit TO sona_server;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA management TO sona_server;
 REVOKE INSERT,UPDATE ON management.operator_accounts FROM sona_server;
+REVOKE INSERT, UPDATE ON management.applications FROM sona_server;
+GRANT INSERT (developer_id, name, description, ip_allowlist, governance),
+      UPDATE (name, description, enabled, ip_allowlist, governance)
+  ON management.applications TO sona_server;
 REVOKE UPDATE ON management.upstream_applications, management.api_revisions, management.upstream_revisions, management.test_evidence, management.change_set_reviews FROM sona_server;
 GRANT DELETE ON management.resource_permissions TO sona_server;
 REVOKE SELECT, INSERT, UPDATE ON management.upstream_credentials FROM sona_server;
@@ -637,6 +692,10 @@ REVOKE UPDATE, DELETE ON auth.initialization FROM sona_auth;
 REVOKE INSERT, UPDATE, DELETE ON auth.management_credentials FROM sona_auth;
 GRANT INSERT ON audit.events TO sona_auth;
 GRANT USAGE ON SEQUENCE audit.events_id_seq TO sona_auth;
+
+CREATE VIEW auth.credentialed_applications AS
+SELECT DISTINCT application_id FROM auth.credentials WHERE revoked_at IS NULL;
+GRANT SELECT ON auth.credentialed_applications TO sona_server;
 
 -- +goose StatementBegin
 CREATE FUNCTION management.has_operator_permission(actor_id uuid, access_context jsonb, required_scopes text[])

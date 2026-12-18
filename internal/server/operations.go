@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -10,11 +11,15 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
 type call struct {
+	ResultGroup         string    `json:"result_group"`
+	Protocol            string    `json:"protocol"`
+	ResponseFormat      string    `json:"response_format"`
 	Outcome             string    `json:"outcome"`
-	UpstreamObservation string    `json:"upstream_observation"`
+	UpstreamObservation string    `json:"upstream_observation,omitempty"`
 	TerminationReason   string    `json:"termination_reason"`
 	WriteOutcomeUnknown bool      `json:"write_outcome_unknown"`
 	EventCount          int64     `json:"event_count"`
@@ -34,8 +39,39 @@ type call struct {
 	LatencyMS           int       `json:"latency_ms"`
 }
 
+var callLogFilters = []struct {
+	name   string
+	values []string
+}{
+	{"result_group", []string{"success", "rejected", "canceled", "errors", "unsuccessful"}},
+	{"protocol", []string{"http", "stream", "websocket", "unmatched"}},
+	{"outcome", contract.CallOutcomes[:]},
+	{"termination_reason", contract.CallTerminationReasons[:]},
+}
+
 func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
+	for _, values := range query {
+		if len(values) > 1 {
+			platform.Problem(w, http.StatusBadRequest, "Invalid log filters")
+			return
+		}
+	}
+	for _, filter := range callLogFilters {
+		if value := query.Get(filter.name); value != "" && !slices.Contains(filter.values, value) {
+			platform.Problem(w, http.StatusBadRequest, "Invalid log filters")
+			return
+		}
+	}
+	var minLatency *int64
+	if value := query.Get("min_latency_ms"); value != "" {
+		ms, err := strconv.ParseInt(value, 10, 32)
+		if err != nil || ms < 0 {
+			platform.Problem(w, http.StatusBadRequest, "Invalid log filters")
+			return
+		}
+		minLatency = &ms
+	}
 	limit, err := positiveFilter(query.Get("limit"), 200, 50)
 	status, statusErr := positiveFilter(query.Get("status"), 599, 0)
 	appID, apiID := query.Get("application_id"), query.Get("api_id")
@@ -51,6 +87,10 @@ func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	identity := actor(ctx)
+	if identity.Role == "developer" && identity.DeveloperID == "" {
+		platform.Problem(w, http.StatusForbidden, "Developer identity required")
+		return
+	}
 	// Use the same published, authorized routes as the portal catalog.
 	type logResource struct {
 		ID   string `json:"id"`
@@ -58,8 +98,17 @@ func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 		Path string `json:"path"`
 	}
 	resources := []logResource{}
+	var db store.DBTX = s.DB
 	if identity.DeveloperID != "" {
-		routes, err := s.publicRoutes(ctx, identity.DeveloperID)
+		// A revocation or new publication cannot race the log query.
+		tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		defer tx.Rollback(ctx)
+		db = tx
+		routes, err := publicRoutesFrom(ctx, tx, identity.DeveloperID)
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -68,14 +117,15 @@ func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 			resources = append(resources, logResource{route.ID, route.Name, route.Path})
 		}
 	}
-	list[call](w, r, s, `SELECT c.outcome,c.upstream_observation,c.termination_reason,c.write_outcome_unknown,
+	rows, err := db.Query(ctx, `SELECT audit.call_category(c.outcome,c.termination_reason),c.protocol,c.response_format,
+c.outcome,CASE WHEN $1='' THEN c.upstream_observation ELSE '' END,c.termination_reason,c.write_outcome_unknown,
 c.event_count,c.response_bytes,c.first_event_ms,c.occurred_at,c.request_id,
 coalesce(app.name,''),coalesce(exposed.name,api.name,''),coalesce(exposed.path,api.path,''),
 to_char(c.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '/' || c.id::text,
 c.app_id,c.api_id,c.method,c.status,c.code,c.latency_ms
 FROM audit.calls c
 LEFT JOIN management.applications app ON app.id::text=c.app_id AND (
-  $11 OR app.developer_id::text=$1 OR ($12 AND EXISTS (
+  $11 OR app.developer_id::text=$1 OR ($1='' AND $12 AND EXISTS (
     SELECT 1 FROM management.resource_permissions p WHERE p.actor_type=$7 AND p.actor_key=$8
     AND p.scope='applications:read' AND p.resource_kind='application' AND p.resource_id=app.id)))
 LEFT JOIN management.apis api ON api.id::text=c.api_id AND $1='' AND (
@@ -83,7 +133,7 @@ LEFT JOIN management.apis api ON api.id::text=c.api_id AND $1='' AND (
     SELECT 1 FROM management.resource_permissions p WHERE p.actor_type=$7 AND p.actor_key=$8
     AND p.scope='apis:read' AND p.resource_kind='api' AND p.resource_id=api.id)))
 LEFT JOIN jsonb_to_recordset($14::jsonb) AS exposed(id text,name text,path text) ON exposed.id=c.api_id
-WHERE ($1='' OR app.id IS NOT NULL)
+WHERE ($1='' OR (app.id IS NOT NULL AND exposed.id IS NOT NULL))
 AND ($2='' OR c.app_id=$2) AND ($3='' OR c.api_id=$3) AND ($4=0 OR c.status=$4)
 AND ($9::timestamptz IS NULL OR c.occurred_at >= $9) AND ($10::timestamptz IS NULL OR c.occurred_at < $10)
 AND ($6::boolean OR EXISTS(SELECT 1 FROM management.resource_permissions p
@@ -95,10 +145,27 @@ AND ($16='' OR lower(c.api_id)=lower($16) OR strpos(lower(coalesce(exposed.name,
  OR strpos(lower(coalesce(exposed.path,api.path)),lower($16)) > 0)
 AND ($17='' OR c.request_id=$17)
 AND ($18::timestamptz IS NULL OR (c.occurred_at,c.id) < ($18,$19::bigint))
+AND ($20='' OR audit.call_category(c.outcome,c.termination_reason)=$20
+  OR ($20='unsuccessful' AND audit.call_category(c.outcome,c.termination_reason)<>'success'))
+AND ($21='' OR c.outcome=$21) AND ($22='' OR c.termination_reason=$22)
+AND ($23='' OR c.protocol=$23)
+AND ($24::bigint IS NULL OR CASE WHEN c.protocol='stream'
+  THEN c.event_count>0 AND c.first_event_ms >= $24 ELSE c.latency_ms >= $24 END)
 ORDER BY c.occurred_at DESC,c.id DESC LIMIT $5`, identity.DeveloperID, appID, apiID, status, limit,
 		identity.Role == "admin" || identity.Role == "developer", managementAccess(ctx).ActorType(), identity.ID, from, to,
 		identity.Role == "admin", hasManagementScopes(ctx, "applications:read"), hasManagementScopes(ctx, "apis:read"),
-		resources, appSearch, apiSearch, requestID, before, beforeID)
+		resources, appSearch, apiSearch, requestID, before, beforeID,
+		query.Get("result_group"), query.Get("outcome"), query.Get("termination_reason"), query.Get("protocol"), minLatency)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[call])
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	platform.JSON(w, http.StatusOK, items)
 }
 
 func logCursor(value string) (*time.Time, int64, error) {
@@ -188,50 +255,34 @@ type dashboard struct {
 	ActiveVersion *int64 `json:"active_version"`
 }
 
+// overview serves the compact management API. The two browser workspaces
+// have dedicated handlers and never share developer or operator scope.
 func (s *service) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	a := actor(ctx)
 	var out dashboard
-	err := s.DB.QueryRow(ctx, `WITH permitted AS (
- SELECT scope,resource_kind,resource_id FROM management.resource_permissions
- WHERE actor_type=$3 AND actor_key=$4 AND scope='overview:read'
-), own_apps AS (
- SELECT app.id FROM management.applications app WHERE $2::boolean
- OR ($1<>'' AND app.developer_id::text=$1)
- OR ($1='' AND EXISTS(SELECT 1 FROM permitted p WHERE p.resource_kind='application' AND p.resource_id=app.id))
-), calls AS (
- SELECT count(*) AS total,count(*) FILTER(WHERE outcome<>'success') AS failures FROM audit.calls c
- WHERE occurred_at>now()-interval '24 hours' AND ($2::boolean
- OR ($1<>'' AND c.app_id IN(SELECT id::text FROM own_apps))
- OR ($1='' AND EXISTS(SELECT 1 FROM permitted p WHERE
- (p.resource_kind='api' AND p.resource_id::text=c.api_id) OR
- (p.resource_kind='application' AND p.resource_id::text=c.app_id))))
-)
+	err := s.DB.QueryRow(ctx, overviewPermissionsSQL+`
 SELECT
- (SELECT count(*) FROM management.developers d WHERE $2::boolean OR
- ($1='' AND EXISTS(SELECT 1 FROM permitted p WHERE p.resource_kind='developer' AND p.resource_id=d.id))),
- (SELECT count(*) FROM own_apps),total,failures,
- CASE WHEN $2::boolean THEN (SELECT version_id FROM gateway.active) ELSE NULL END
-FROM calls`, a.DeveloperID, a.Role == "admin", managementAccess(ctx).ActorType(), a.ID).Scan(&out.Developers, &out.Applications, &out.Calls, &out.Errors, &out.ActiveVersion)
-	if err == nil {
-		if a.Role != "developer" {
-			err = s.DB.QueryRow(ctx, `SELECT count(*) FROM management.apis a WHERE $1::boolean OR EXISTS(
- SELECT 1 FROM management.resource_permissions p WHERE p.actor_type=$2 AND p.actor_key=$3
- AND p.scope='overview:read' AND p.resource_kind='api' AND p.resource_id=a.id)`, a.Role == "admin", managementAccess(ctx).ActorType(), a.ID).Scan(&out.APIs)
-		} else {
-			var routes int
-			catalog, readErr := s.publicRoutes(ctx, a.DeveloperID)
-			if readErr == nil {
-				routes = len(catalog)
-			}
-			out.APIs, err = int64(routes), readErr
-		}
-	}
+ (SELECT count(*) FROM management.developers d WHERE $1 OR EXISTS (
+    SELECT 1 FROM permitted p WHERE p.resource_kind='developer' AND p.resource_id=d.id)),
+ (SELECT count(*) FROM management.applications a WHERE $1 OR EXISTS (
+    SELECT 1 FROM permitted p WHERE p.resource_kind='application' AND p.resource_id=a.id)),
+ (SELECT count(*) FROM management.apis a WHERE $1 OR EXISTS (
+    SELECT 1 FROM permitted p WHERE p.resource_kind='api' AND p.resource_id=a.id)),
+ count(*),count(*) FILTER(WHERE audit.call_category(c.outcome,c.termination_reason)<>'success'),
+ CASE WHEN $1 THEN (SELECT version_id FROM gateway.active) END
+FROM audit.calls c
+WHERE occurred_at>=now()-interval '24 hours' AND occurred_at<now()
+AND ($1 OR EXISTS (SELECT 1 FROM permitted p WHERE
+ (p.resource_kind='api' AND p.resource_id::text=c.api_id) OR
+ (p.resource_kind='application' AND p.resource_id::text=c.app_id)))`,
+		a.Role == "admin", managementAccess(ctx).ActorType(), a.ID).
+		Scan(&out.Developers, &out.Applications, &out.APIs, &out.Calls, &out.Errors, &out.ActiveVersion)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	platform.JSON(w, 200, out)
+	platform.JSON(w, http.StatusOK, out)
 }
 
 func (s *service) platformInfo(w http.ResponseWriter, r *http.Request) {

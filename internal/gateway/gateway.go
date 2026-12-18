@@ -183,7 +183,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	s.metrics.requests.active.Add(1)
 	record := callRecord{
 		occurred: start.UTC(), requestID: platform.RequestID(r), method: knownMethod(r.Method),
-		status: 500, code: "INTERNAL_ERROR",
+		status: 500, code: "INTERNAL_ERROR", responseFormat: "unmatched",
 	}
 	w.Header().Set("X-Request-ID", record.requestID)
 	w.Header().Set("Cache-Control", "no-store")
@@ -237,7 +237,8 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record.apiID = route.spec.ID
-	record.format = route.spec.PublicResponse.Format
+	record.responseFormat = route.spec.PublicResponse.Format
+	record.format = record.responseFormat
 	if route.plan.IsTransfer() {
 		record.format = "raw"
 	}

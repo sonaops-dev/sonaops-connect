@@ -426,8 +426,20 @@ def check_raw(a):
     )
 
     def terminal_logs():
-        for mode in ("inspect", "download", "events"):
-            records = developer.json(a.portal, "/manage/portal/logs?api_id=" + by_mode[mode]["id"])
+        for mode, protocol, response_format in (
+            ("inspect", "http", "json"),
+            ("download", "http", "raw"),
+            ("events", "stream", "sse"),
+        ):
+            query = urllib.parse.urlencode({"api_id": by_mode[mode]["id"], "protocol": protocol})
+            public = developer.json(a.portal, "/manage/portal/logs?" + query)
+            assert public and all(
+                row["protocol"] == protocol
+                and row["response_format"] == response_format
+                and "upstream_observation" not in row
+                for row in public
+            ), (mode, public)
+            records = admin.json(a.console, "/manage/admin/logs?" + query)
             assert any(
                 row["code"] == "OK"
                 and row["outcome"] == "success"
@@ -435,9 +447,7 @@ def check_raw(a):
                 and row["response_bytes"] > 0
                 for row in records
             ), (mode, records)
-        records = developer.json(
-            a.portal, "/manage/portal/logs?api_id=" + by_mode["download"]["id"]
-        )
+        records = admin.json(a.console, "/manage/admin/logs?api_id=" + by_mode["download"]["id"])
         assert any(
             row["code"] == "TRANSFER_BUDGET_EXCEEDED"
             and row["outcome"] == "resource_limit"
@@ -456,7 +466,7 @@ def check_raw(a):
             ),
             ("slow", governance_limit_id, "resource_limit", "transfer_budget", "ignored", False),
         ):
-            records = developer.json(a.portal, "/manage/portal/logs?api_id=" + by_mode[mode]["id"])
+            records = admin.json(a.console, "/manage/admin/logs?api_id=" + by_mode[mode]["id"])
             entry = next((row for row in records if row["request_id"] == request_id), None)
             assert entry is not None, (mode, records)
             assert (

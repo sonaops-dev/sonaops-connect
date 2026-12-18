@@ -85,7 +85,7 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 		})
 		r.Route("/portal", func(r chi.Router) {
 			r.Use(require("developer"))
-			r.Get("/overview", s.overview)
+			r.Get("/overview", s.portalOverview)
 			r.Get("/applications", s.applications)
 			r.Post("/applications", s.createApplication)
 			r.Put("/applications/{id}", s.updateApplication)

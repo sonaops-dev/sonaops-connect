@@ -481,8 +481,8 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 				return
 			}
 			record.events = int64(count)
-			if record.firstEventMS == 0 {
-				record.firstEventMS = max(1, time.Since(started).Milliseconds())
+			if count == 1 {
+				record.firstEventMS = time.Since(started).Milliseconds()
 				if firstTimer != nil {
 					firstTimer.Stop()
 				}

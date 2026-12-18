@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
 type api struct {
@@ -277,7 +278,11 @@ VALUES ($1,$2,$3,$4,$5,$6,coalesce(nullif($7,''),'api-' || replace(gen_random_uu
 }
 
 func (s *service) activeRoutes(ctx context.Context) ([]contract.Route, error) {
-	row, err := s.store.ActiveVersion(ctx)
+	return activeRoutesFrom(ctx, s.DB)
+}
+
+func activeRoutesFrom(ctx context.Context, db store.DBTX) ([]contract.Route, error) {
+	row, err := store.New(db).ActiveVersion(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +297,11 @@ func (s *service) activeRoutes(ctx context.Context) ([]contract.Route, error) {
 }
 
 func (s *service) publicRoutes(ctx context.Context, developerID string) ([]contract.PublicAPI, error) {
-	routes, err := s.activeRoutes(ctx)
+	return publicRoutesFrom(ctx, s.DB, developerID)
+}
+
+func publicRoutesFrom(ctx context.Context, db store.DBTX, developerID string) ([]contract.PublicAPI, error) {
+	routes, err := activeRoutesFrom(ctx, db)
 	if err != nil || len(routes) == 0 {
 		return nil, err
 	}
@@ -302,7 +311,7 @@ func (s *service) publicRoutes(ctx context.Context, developerID string) ([]contr
 		apiIDs = append(apiIDs, route.ID)
 		upstreamIDs = append(upstreamIDs, route.UpstreamID)
 	}
-	rows, err := s.DB.Query(ctx, `SELECT route.api_id FROM unnest($1::text[],$2::text[]) route(api_id,upstream_id)
+	rows, err := db.Query(ctx, `SELECT route.api_id FROM unnest($1::text[],$2::text[]) route(api_id,upstream_id)
 JOIN management.apis a ON a.id=route.api_id::uuid AND a.enabled AND a.consumer_retired_at IS NULL
   AND (a.consumer_sunset_at IS NULL OR a.consumer_sunset_at > now())
 JOIN management.upstreams u ON u.id=route.upstream_id::uuid AND u.enabled

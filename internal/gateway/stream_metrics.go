@@ -59,7 +59,7 @@ func (m *streamMetrics) observe(record callRecord, now time.Time) {
 		return
 	}
 	series := &m.series[index]
-	if i := slices.Index(executionReasons[:], record.execution.reason); i >= 0 {
+	if i := slices.Index(executionReasons[:], string(record.execution.reason)); i >= 0 {
 		series.outcomes[i].Add(1)
 	}
 	if !record.streamHandshake {
@@ -77,7 +77,7 @@ func (m *streamMetrics) observe(record callRecord, now time.Time) {
 			break
 		}
 	}
-	if record.firstEventMS > 0 {
+	if record.events > 0 {
 		first := float64(record.firstEventMS) / 1000
 		series.firstCount.Add(1)
 		series.firstMillis.Add(uint64(record.firstEventMS))

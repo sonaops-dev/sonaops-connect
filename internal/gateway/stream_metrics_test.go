@@ -86,3 +86,15 @@ func TestOldGenerationStreamGaugeTracksSnapshotSwitchAndDrain(t *testing.T) {
 		t.Fatal("stream gauges leaked after drain")
 	}
 }
+
+func TestStreamFirstEventIncludesZeroMillisecondDelivery(t *testing.T) {
+	var m streamMetrics
+	now := time.Now()
+	for _, count := range []int64{0, 1} {
+		m.observe(callRecord{streamKind: "finite", streamHandshake: true, handshakeAt: now, events: count, firstEventMS: 0}, now)
+	}
+	index, _ := streamKindIndex("finite")
+	if got := m.series[index].firstCount.Load(); got != 1 {
+		t.Fatalf("zero-millisecond event should produce exactly one observation, got %d", got)
+	}
+}

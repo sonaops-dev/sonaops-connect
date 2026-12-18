@@ -67,8 +67,8 @@ func TestRestrictedOperationalViews(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err = writer.Exec(ctx, `INSERT INTO audit.calls(
-  request_id,app_id,api_id,method,status,code,latency_ms,outcome,upstream_observation,termination_reason,write_outcome_unknown
-) VALUES($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10)`, platform.UUID(), application, sample.api, sample.method, sample.status, sample.code,
+  request_id,app_id,api_id,method,status,code,latency_ms,outcome,upstream_observation,termination_reason,write_outcome_unknown,response_format
+) VALUES($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,'json')`, platform.UUID(), application, sample.api, sample.method, sample.status, sample.code,
 			sample.outcome, sample.observation, sample.reason, sample.unknown); err != nil {
 			t.Fatal(err)
 		}
@@ -252,22 +252,46 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		namedCalls[0].RequestID != calls[0].RequestID {
 		t.Fatalf("admin logs did not resolve visible resources: %+v", namedCalls)
 	}
-	if got := calls[0]; got.Outcome != "expired" || got.TerminationReason != "token_expired" || !got.WriteOutcomeUnknown || got.UpstreamObservation != "ignored" {
+	if got := calls[0]; got.ResultGroup != "rejected" || got.Protocol != "http" || got.ResponseFormat != "json" ||
+		got.Outcome != "expired" || got.TerminationReason != "token_expired" || !got.WriteOutcomeUnknown || got.UpstreamObservation != "ignored" {
 		t.Fatalf("logs lost execution details: %+v", got)
+	}
+	for _, test := range []struct {
+		query string
+		count int
+	}{
+		{"result_group=rejected&outcome=expired&termination_reason=token_expired&protocol=http&min_latency_ms=1&status=504", 1},
+		{"result_group=unsuccessful", 1},
+		{"result_group=errors", 0},
+		{"result_group=success", 0},
+		{"protocol=websocket", 0},
+		{"min_latency_ms=2", 0},
+		{"termination_reason=business_rejected", 0},
+		{"outcome=upstream_failure", 0},
+	} {
+		var filtered []call
+		invoke(func(w http.ResponseWriter, r *http.Request) {
+			r.URL.RawQuery = test.query
+			s.calls(w, r)
+		}, &filtered)
+		if len(filtered) != test.count {
+			t.Fatalf("log filter %q returned unexpected calls: %+v", test.query, filtered)
+		}
 	}
 	var workspace overviewWorkspace
 	invoke(s.overviewWorkspace, &workspace)
-	if workspace.Total != 1 || workspace.Failed != 1 || workspace.APIs != 1 ||
+	if workspace.Total != 1 || workspace.Rejected != 1 || workspace.Errors != 0 || workspace.APIs != 1 ||
+		workspace.Confirmation != nil || workspace.PublishedAt != nil || workspace.PublishedBy != nil || len(workspace.Changes) > 0 ||
 		workspace.Groups != 0 || workspace.Upstreams != 0 || workspace.Applications != 0 ||
 		workspace.Developers != 0 || workspace.ActiveVersion != nil || workspace.Deployment != nil {
 		t.Fatalf("workspace exposed ungranted aggregates: %+v", workspace)
 	}
-	if len(workspace.Reasons) != 1 || workspace.Reasons[0] != (overviewReason{Reason: "token_expired", Count: 1}) ||
-		len(workspace.TopAPIs) != 1 || workspace.TopAPIs[0].ID != one.ID ||
-		workspace.TopAPIs[0].Total != 1 || workspace.TopAPIs[0].Failed != 1 || workspace.TopAPIs[0].Name == "" {
+	if len(workspace.Reasons) != 1 || workspace.Reasons[0] != (overviewReason{Reason: "token_expired", Category: "rejected", Count: 1}) ||
+		len(workspace.TopAPIs.Volume) != 1 || workspace.TopAPIs.Volume[0].ID != one.ID ||
+		workspace.TopAPIs.Volume[0].Total != 1 || workspace.TopAPIs.Volume[0].Success != 0 || workspace.TopAPIs.Volume[0].Name == "" {
 		t.Fatalf("unexpected workspace breakdown: %+v", workspace)
 	}
-	if workspace.To.Sub(workspace.From) != 24*time.Hour || len(workspace.Buckets) < 24 || len(workspace.Buckets) > 25 {
+	if workspace.To.Sub(workspace.From) != 24*time.Hour || len(workspace.Buckets) != 24 || len(workspace.Unavailable) > 0 {
 		t.Fatalf("invalid hourly workspace: %+v", workspace)
 	}
 	from := workspace.From
@@ -278,9 +302,9 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		}
 		from = bucket.To
 		total += bucket.Total
-		failed += bucket.Failed
+		failed += bucket.Rejected
 	}
-	if !from.Equal(workspace.To) || total != workspace.Total || failed != workspace.Failed {
+	if !from.Equal(workspace.To) || total != workspace.Total || failed != workspace.Rejected {
 		t.Fatalf("bucket totals or boundaries do not match workspace: %+v", workspace)
 	}
 
@@ -288,7 +312,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		r.URL.RawQuery = "range=7d"
 		s.overviewWorkspace(w, r)
 	}, &workspace)
-	if workspace.To.Sub(workspace.From) != 7*24*time.Hour || len(workspace.Buckets) < 7 || len(workspace.Buckets) > 8 || workspace.Total != 1 {
+	if workspace.To.Sub(workspace.From) != 7*24*time.Hour || len(workspace.Buckets) != 28 || workspace.Total != 1 {
 		t.Fatalf("invalid seven-day workspace: %+v", workspace)
 	}
 
@@ -313,6 +337,14 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		query   string
 	}{
 		{s.overviewWorkspace, "range=30d"},
+		{s.calls, "result_group=failed"},
+		{s.calls, "result_group=rejected&result_group=success"},
+		{s.calls, "outcome=unknown"},
+		{s.calls, "termination_reason=other"},
+		{s.calls, "protocol=unknown"},
+		{s.calls, "min_latency_ms=-1"},
+		{s.calls, "min_latency_ms=1.5"},
+		{s.calls, "min_latency_ms=2147483648"},
 		{s.calls, url.Values{"from": {"invalid"}}.Encode()},
 		{s.calls, url.Values{"from": {occurredAt}, "to": {occurredAt}}.Encode()},
 	} {
@@ -413,6 +445,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 			t.Fatalf("rejected rollback mutatedactive/status: %d %s", afterRollback, state)
 		}
 	}
+	verifyOverviewWindows(t, ctx, limited, s, writer, one, two)
 }
 
 // Verify atomic family creation and permission inheritance through the same
@@ -456,5 +489,38 @@ func verifyTaskTemplateDrafts(t *testing.T, s *service, ctx context.Context, gro
 	input.GroupID = platform.UUID()
 	if _, err = s.planTaskTemplate(ctx, input); err == nil {
 		t.Fatal("cross-group task template accepted")
+	}
+}
+
+// Compare the portal's exact drill-downs with the same published-route and
+// application grants as its overview. Streaming filters use time to first event.
+func verifyPortalCallFilters(t *testing.T, s *service, portal context.Context, first, second, visible, hidden string) {
+	t.Helper()
+	for _, test := range []struct {
+		query string
+		count int
+	}{
+		{"application_id=" + first + "&api_id=" + visible + "&protocol=http&result_group=rejected&termination_reason=business_rejected&status=200", 14},
+		{"application_id=" + first + "&result_group=errors", 0},
+		{"application_id=" + second + "&protocol=stream", 2},
+		{"protocol=stream&min_latency_ms=0", 1},
+		{"protocol=stream&min_latency_ms=9", 1},
+		{"protocol=stream&min_latency_ms=10", 0},
+		{"protocol=websocket&result_group=success", 1},
+		{"protocol=http&min_latency_ms=9000", 0},
+		{"api_id=" + hidden, 0},
+		{"request_id=forbidden-request", 0},
+	} {
+		rec := httptest.NewRecorder()
+		s.calls(rec, httptest.NewRequest(http.MethodGet, "/?"+test.query, nil).WithContext(portal))
+		var rows []call
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &rows) != nil || rows == nil || len(rows) != test.count {
+			t.Fatalf("portal logs for %s returned %d %s", test.query, rec.Code, rec.Body.String())
+		}
+		for _, row := range rows {
+			if row.APIID != visible || (row.AppID != first && row.AppID != second) || row.UpstreamObservation != "" {
+				t.Fatalf("portal logs exposed private metadata: %+v", row)
+			}
+		}
 	}
 }

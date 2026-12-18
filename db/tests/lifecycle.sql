@@ -190,4 +190,42 @@ BEGIN
     RAISE EXCEPTION 'Unexpected retention permission';
   END IF;
 END $$;
+DO $$
+DECLARE
+  developer_key uuid := gen_random_uuid();
+  application_key uuid := gen_random_uuid();
+  api_key uuid := gen_random_uuid();
+  first_at timestamptz := now() - interval '30 days';
+BEGIN
+  IF has_column_privilege('sona_server','management.applications','first_success_at','UPDATE')
+    OR has_column_privilege('sona_server','management.applications','first_success_at','INSERT')
+    OR has_column_privilege('sona_server','auth.credentials','digest','SELECT')
+    OR NOT has_table_privilege('sona_server','auth.credentialed_applications','SELECT')
+    OR has_table_privilege('sona_gateway','auth.credentialed_applications','SELECT') THEN
+    RAISE EXCEPTION 'Unexpected application milestone or credential permissions';
+  END IF;
+  INSERT INTO management.developers(id,name,kind) VALUES(developer_key,'Call log owner','organization');
+  INSERT INTO management.applications(id,developer_id,name) VALUES(application_key,developer_key,'Consumer');
+  INSERT INTO audit.calls(occurred_at,request_id,app_id,api_id,method,response_format,status,code,latency_ms,
+    outcome,upstream_observation,termination_reason,write_outcome_unknown) VALUES
+    (first_at,'rejection',application_key,api_key,'GET','json',200,'DENIED',1,'rejected','success','business_rejected',false),
+    (first_at,'cancel',application_key,api_key,'GET','websocket',101,'CANCELED',100,'disconnected','ignored','client_disconnected',false),
+    (first_at,'error',application_key,api_key,'GET','sse',200,'ERROR',500,'upstream_failure','failure','upstream_timeout',false);
+  IF (SELECT first_success_at FROM management.applications WHERE id=application_key) IS NOT NULL
+    OR NOT EXISTS(SELECT FROM audit.calls WHERE protocol='http' AND audit.call_category(outcome,termination_reason)='rejected')
+    OR NOT EXISTS(SELECT FROM audit.calls WHERE protocol='websocket' AND audit.call_category(outcome,termination_reason)='canceled')
+    OR NOT EXISTS(SELECT FROM audit.calls WHERE protocol='stream' AND audit.call_category(outcome,termination_reason)='errors') THEN
+    RAISE EXCEPTION 'Terminal result grouping was inferred from status or response format';
+  END IF;
+  INSERT INTO audit.calls(occurred_at,request_id,app_id,api_id,method,response_format,status,code,latency_ms,
+    outcome,upstream_observation,termination_reason,write_outcome_unknown) VALUES
+    (now(),'success',application_key,api_key,'GET','raw',200,'OK',1,'success','success','completed',false);
+  INSERT INTO audit.calls(occurred_at,request_id,app_id,api_id,method,response_format,status,code,latency_ms,
+    outcome,upstream_observation,termination_reason,write_outcome_unknown) VALUES
+    (first_at,'stream',application_key,api_key,'GET','ndjson',200,'OK',5,'success','success','stream_closed',false);
+  DELETE FROM audit.calls WHERE app_id=application_key::text;
+  IF (SELECT first_success_at FROM management.applications WHERE id=application_key) IS DISTINCT FROM first_at THEN
+    RAISE EXCEPTION 'Late audit batches or log retention lost the first successful call';
+  END IF;
+END $$;
 ROLLBACK;

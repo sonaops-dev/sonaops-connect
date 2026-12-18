@@ -7,18 +7,13 @@ import (
 	"slices"
 	"sync/atomic"
 	"time"
+
+	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
-var requestFormats = [...]string{"json", "sse", "raw", "websocket", "unmatched"}
-var executionReasons = [...]executionReason{
-	reasonCompleted, reasonStreamClosed, reasonRequestRejected, reasonBusinessRejected, reasonAuthentication, reasonAuthorization,
-	reasonRate, reasonConcurrency, reasonCancelled, reasonDisconnected, reasonRevoked, reasonExpired,
-	reasonEvaluation, reasonUploadLimit, reasonTransferBudget, reasonStreamBudget, reasonLifetime, reasonUploadIdle,
-	reasonResponseLimit, reasonInvalidResponse, reasonUpstreamStatus, reasonUpstreamTimeout, reasonUpstreamTransport,
-	reasonUpstreamIdle, reasonFirstEvent, reasonStreamIncomplete, reasonUploadIncomplete, reasonUpstreamUnavailable,
-	reasonDependency, reasonUpstreamAuth, reasonInternal,
-}
-var executionOutcomes = [...]string{"success", "rejected", "cancelled", "disconnected", "revoked", "expired", "resource_limit", "upstream_failure", "dependency_failure", "internal_failure"}
+var requestFormats = [...]string{"json", "sse", "ndjson", "raw", "websocket", "unmatched"}
+var executionReasons = contract.CallTerminationReasons
+var executionOutcomes = contract.CallOutcomes
 
 var requestDurationBounds = [...]float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300, 3600}
 var backendAuthenticationKinds = [...]string{"none", "signed_identity", "basic", "bearer", "api_key", "oauth2_client_credentials"}
@@ -53,7 +48,7 @@ func (m *requestMetrics) observe(record callRecord, elapsed time.Duration) {
 	series.count.Add(1)
 	series.bytes.Add(uint64(max(int64(0), record.bytes)))
 	series.micros.Add(uint64(max(int64(0), elapsed.Microseconds())))
-	if i := slices.Index(executionReasons[:], record.execution.reason); i >= 0 {
+	if i := slices.Index(executionReasons[:], string(record.execution.reason)); i >= 0 {
 		series.reasons[i].Add(1)
 	}
 	if i := slices.Index(executionOutcomes[:], record.execution.outcome); i >= 0 {
