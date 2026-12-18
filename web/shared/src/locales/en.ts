@@ -1029,8 +1029,8 @@ export default {
   'routeForm.upstreamStatus': 'Upstream status',
   'routeForm.upstreamSuccessStatuses': 'Upstream success statuses',
   'routeForm.upstreamTarget': 'Upstream target',
-  'routeForm.useABusinessErrorCondition': 'Use a business error condition',
-  'routeForm.useABusinessSuccessCondition': 'Use a business success condition',
+  'routeForm.useABusinessErrorCondition': 'Error condition',
+  'routeForm.useABusinessSuccessCondition': 'Success condition',
 
   'schemaEditor.addProperty': 'Add property',
   'schemaChange.title': 'Change schema?',

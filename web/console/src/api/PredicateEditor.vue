@@ -7,7 +7,7 @@ import JSONValue from './JSONValue.vue'
 
 import { ref } from 'vue'
 import Modal from '../../../shared/src/Modal.vue'
-defineProps<{ label: string; field?: boolean }>()
+defineProps<{ label: string; field?: boolean; statusOnly?: boolean }>()
 const text = (zh: string, en: string) => (locale.value === 'zh-CN' ? zh : en)
 const pending = ref<string>()
 function apply(mode: string) {
@@ -29,44 +29,50 @@ const predicate = defineModel<Predicate>()
 <template>
   <div class="predicate">
     <div class="mode">
-      <span>{{ label }}</span>
-      <Select
-        :aria-label="label"
-        :model-value="!predicate ? 'none' : predicate.expression ? 'cel' : 'field'"
-        @change="change(String($event))"
-        :options="[
-          {
-            value: 'none',
-            label: field
-              ? text('始终返回', 'Always include')
-              : text('仅判断 HTTP 状态码', 'HTTP status only'),
-          },
-          { value: 'field', label: text('响应字段等于指定值', 'Response field equals a value') },
-          { value: 'cel', label: text('CEL 布尔表达式', 'Boolean CEL expression') },
-        ]"
-      />
+      <slot />
+      <div
+        v-if="!statusOnly"
+        class="choice"
+      >
+        <span>{{ label }}</span>
+        <Select
+          :aria-label="label"
+          :model-value="!predicate ? 'none' : predicate.expression ? 'cel' : 'field'"
+          @change="change(String($event))"
+          :options="[
+            {
+              value: 'none',
+              label: field
+                ? text('始终返回', 'Always include')
+                : text('仅判断 HTTP 状态码', 'HTTP status only'),
+            },
+            { value: 'field', label: text('响应字段等于指定值', 'Response field equals a value') },
+            { value: 'cel', label: text('CEL 布尔表达式', 'Boolean CEL expression') },
+          ]"
+        />
+      </div>
+      <div
+        v-if="!statusOnly && predicate && !predicate.expression"
+        class="comparison"
+      >
+        <label
+          >{{ t('predicateEditor.relativePath')
+          }}<Input
+            v-model.trim="predicate.path"
+            :input-attrs="{ 'aria-label': t('predicateEditor.relativePath'), required: true }"
+            placeholder="status.code"
+        /></label>
+        <JSONValue
+          v-model="predicate.equals"
+          :label="t('predicateEditor.equalsJsonScalar')"
+        />
+      </div>
     </div>
     <ExpressionEditor
       condition
-      v-if="predicate?.expression"
+      v-if="!statusOnly && predicate?.expression"
       v-model="predicate.expression"
     />
-    <div
-      v-else-if="predicate"
-      class="form-grid"
-    >
-      <label
-        >{{ t('predicateEditor.relativePath')
-        }}<Input
-          v-model.trim="predicate.path"
-          :input-attrs="{ 'aria-label': t('predicateEditor.relativePath'), required: true }"
-          placeholder="status.code"
-      /></label>
-      <JSONValue
-        v-model="predicate.equals"
-        :label="t('predicateEditor.equalsJsonScalar')"
-      />
-    </div>
   </div>
   <Modal
     v-if="pending"
@@ -88,18 +94,33 @@ const predicate = defineModel<Predicate>()
 </template>
 <style scoped>
 .predicate,
-.mode {
+.choice,
+.comparison label {
   display: grid;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  max-width: 900px;
 }
-.mode {
+.predicate {
+  gap: 16px;
+}
+.mode,
+.comparison {
   display: flex;
-  align-items: center;
+  gap: 16px;
+  align-items: start;
   flex-wrap: wrap;
+  min-width: 0;
 }
-.mode .arco-select {
-  max-width: 310px;
+.choice {
+  width: min(100%, 300px);
+}
+.comparison {
+  flex: 1 1 380px;
+}
+.comparison label {
+  flex: 1 1 165px;
+}
+.choice span {
+  color: var(--color-text-2);
 }
 </style>

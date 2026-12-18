@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { IconPlus, IconDelete } from '@arco-design/web-vue/es/icon'
 import { ref } from 'vue'
 import { Button, Checkbox, Input, InputNumber, Select } from '@arco-design/web-vue'
 import { locale, t } from '../../../shared/src/locale'
@@ -120,26 +121,27 @@ function confirmChange() {
             : text('成功判断', 'Success criteria')
         }}
       </h2>
-      <div class="statuses">
-        <span>{{ t('routeForm.upstreamSuccessStatuses') }}</span>
-        <Select
-          multiple
-          allow-search
-          :aria-label="t('routeForm.upstreamSuccessStatuses')"
-          :options="statuses"
-          v-model="route.outcome.success_statuses"
-        />
-        <small
-          role="alert"
-          v-if="!route.outcome.success_statuses.length"
-          >{{ t('routeForm.enterOneOrMore2xxStatuses') }}</small
-        >
-      </div>
       <PredicateEditor
-        v-if="route.public_response.format !== 'raw'"
+        :status-only="route.public_response.format === 'raw'"
         v-model="route.outcome.success"
         :label="t('routeForm.useABusinessSuccessCondition')"
-      />
+      >
+        <div class="statuses">
+          <span>{{ t('routeForm.upstreamSuccessStatuses') }}</span>
+          <Select
+            multiple
+            allow-search
+            :aria-label="t('routeForm.upstreamSuccessStatuses')"
+            :options="statuses"
+            v-model="route.outcome.success_statuses"
+          />
+          <small
+            role="alert"
+            v-if="!route.outcome.success_statuses.length"
+            >{{ t('routeForm.enterOneOrMore2xxStatuses') }}</small
+          >
+        </div>
+      </PredicateEditor>
     </section>
     <section>
       <h2 v-if="!route.websocket_policy">{{ t('routeForm.publicResponse') }}</h2>
@@ -163,10 +165,10 @@ function confirmChange() {
           :candidate="importedResponse"
           @select="applySelectedResponse"
         />
-        <div class="form-grid">
+        <div class="public-status">
           <label
-            >{{ t('routeForm.publicSuccessStatus')
-            }}<InputNumber
+            ><span>{{ t('routeForm.publicSuccessStatus') }}<i aria-hidden="true"> *</i></span
+            ><InputNumber
               :placeholder="t('forms.enterNumber')"
               v-model="route.public_response.status"
               :precision="0"
@@ -233,26 +235,28 @@ function confirmChange() {
     </section>
 
     <section v-if="route.public_response.mode === 'single'">
-      <div class="action-row">
+      <div class="action-row errors-heading">
         <h2>{{ t('routeForm.errorMapping') }} ({{ route.outcome.errors.length }})</h2>
         <Button
           size="small"
           @click="
             route.outcome.errors.push({ upstream_status: 400, status: 400, code: '', message: '' })
           "
-          >{{ t('routeForm.addErrorMapping') }}</Button
+          type="text"
+          ><template #icon><IconPlus /></template>{{ t('routeForm.addErrorMapping') }}</Button
         >
       </div>
-      <fieldset
+      <div
+        role="group"
+        :aria-label="t('routeForm.errorMapping') + (index + 1)"
         v-for="(rule, index) in route.outcome.errors"
         :key="id(rule)"
         class="error-rule"
       >
-        <legend>{{ t('routeForm.errorMapping') }} {{ index + 1 }}</legend>
         <div class="rule-fields">
           <label
-            >{{ t('routeForm.upstreamStatus')
-            }}<InputNumber
+            ><span>{{ t('routeForm.upstreamStatus') }}<i aria-hidden="true"> *</i></span
+            ><InputNumber
               :placeholder="t('forms.httpExample')"
               v-model="rule.upstream_status"
               :precision="0"
@@ -261,8 +265,8 @@ function confirmChange() {
               :input-attrs="{ required: true }"
           /></label>
           <label
-            >{{ t('routeForm.publicStatus')
-            }}<InputNumber
+            ><span>{{ t('routeForm.publicStatus') }}<i aria-hidden="true"> *</i></span
+            ><InputNumber
               :placeholder="t('forms.httpExample')"
               v-model="rule.status"
               :precision="0"
@@ -271,32 +275,34 @@ function confirmChange() {
               :input-attrs="{ required: true }"
           /></label>
           <label
-            >{{ t('routeForm.errorCode')
-            }}<Input
+            ><span>{{ t('routeForm.errorCode') }}<i aria-hidden="true"> *</i></span
+            ><Input
               v-model.trim="rule.code"
               placeholder="ORDER_NOT_FOUND"
               :input-attrs="{ required: true, pattern: '[A-Z][A-Z0-9_]{1,63}' }"
           /></label>
           <label
-            >{{ t('routeForm.message')
-            }}<Input
+            ><span>{{ t('routeForm.message') }}<i aria-hidden="true"> *</i></span
+            ><Input
               v-model.trim="rule.message"
               :placeholder="t('routeForm.errorMessageExample')"
               :input-attrs="{ required: true, maxlength: '200' }"
           /></label>
+          <Button
+            type="text"
+            status="danger"
+            :aria-label="t('routeForm.removeErrorMapping')"
+            :title="t('routeForm.removeErrorMapping')"
+            @click="removeError(index)"
+            ><template #icon><IconDelete /></template
+          ></Button>
         </div>
         <PredicateEditor
           v-if="route.public_response.format !== 'raw'"
           v-model="rule.business"
           :label="t('routeForm.useABusinessErrorCondition')"
         />
-        <Button
-          type="text"
-          status="danger"
-          @click="removeError(index)"
-          >{{ t('routeForm.removeErrorMapping') }}</Button
-        >
-      </fieldset>
+      </div>
     </section>
     <Modal
       v-if="pending"
@@ -335,33 +341,63 @@ section,
   padding-top: 18px;
 }
 .statuses {
-  max-width: 420px;
+  width: min(100%, 300px);
+  color: var(--color-text-2);
   gap: 6px;
 }
 h2 {
   margin: 0;
   font-size: 16px;
 }
-.form-grid {
-  max-width: 620px;
-  align-items: center;
+i {
+  color: rgb(var(--danger-6));
+  font-style: normal;
+}
+.public-status {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  align-items: end;
+}
+.public-status > label:first-child {
+  width: min(100%, 300px);
+  display: grid;
+  gap: 6px;
+}
+.public-status > .arco-checkbox {
+  min-height: 32px;
 }
 .error-rule {
-  max-width: 1040px;
-  border: 1px solid var(--line);
-  padding: 12px;
-  border-radius: 6px;
+  border-left: 3px solid var(--color-border-2);
+  padding: 4px 0 4px 16px;
+  gap: 16px;
+  container: rule / inline-size;
 }
-.error-rule > .arco-btn {
-  justify-self: start;
+.error-rule:focus-within {
+  border-color: rgb(var(--primary-5));
 }
 .rule-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 2fr) auto;
+  gap: 16px;
+  align-items: end;
 }
 .rule-fields label {
   display: grid;
   gap: 6px;
+  min-width: 0;
+}
+@container rule (max-width:760px) {
+  .rule-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+    gap: 12px;
+  }
+  .rule-fields button {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .rule-fields label:nth-child(n + 3) {
+    grid-column: 1/-1;
+  }
 }
 </style>

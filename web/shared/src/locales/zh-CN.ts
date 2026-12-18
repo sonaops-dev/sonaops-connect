@@ -948,8 +948,8 @@ export default {
   'routeForm.upstreamStatus': '上游状态码',
   'routeForm.upstreamSuccessStatuses': '上游成功状态码',
   'routeForm.upstreamTarget': '上游目标字段',
-  'routeForm.useABusinessErrorCondition': '使用业务错误条件',
-  'routeForm.useABusinessSuccessCondition': '使用业务成功条件',
+  'routeForm.useABusinessErrorCondition': '错误条件',
+  'routeForm.useABusinessSuccessCondition': '成功条件',
 
   'schemaEditor.addProperty': '添加属性',
   'schemaChange.title': '更改 Schema？',

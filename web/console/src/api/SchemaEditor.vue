@@ -33,6 +33,7 @@ const props = defineProps<{
   optionalPublicBody?: boolean
   publicBody?: boolean
   depth?: number
+  inline?: boolean
   messageRoot?: boolean
   parameter?: boolean
   path?: boolean
@@ -305,7 +306,7 @@ function setNumber(
   <div
     ref="nodeElement"
     class="schema-editor"
-    :class="{ rootSchema: !depth && !parameter }"
+    :class="{ inline, rootSchema: !depth && !parameter }"
     @invalid.capture="revealInvalid"
     @reveal-field.capture="revealInvalid"
   >
@@ -474,6 +475,7 @@ function setNumber(
           :data-schema-property="propertyKey(child)"
         >
           <SchemaEditor
+            :inline="inline"
             v-model:selected="selected"
             :schema="child"
             :label="key"
@@ -512,6 +514,7 @@ function setNumber(
         </div>
         <SchemaEditor
           v-if="type === 'array' && schema.items"
+          :inline="inline"
           v-model:selected="selected"
           :depth="(depth ?? 0) + 1"
           :schema="schema.items"
@@ -778,7 +781,7 @@ function setNumber(
   container: schema / inline-size;
 }
 @container schema (min-width:1100px) {
-  .rootSchema > .grid-region:has(.active) {
+  .rootSchema:not(.inline) > .grid-region:has(.active) {
     padding-right: 390px;
   }
 }
@@ -821,5 +824,38 @@ function setNumber(
 .actions :deep(button:has(.arco-icon-delete):hover) {
   background: var(--color-danger-light-1);
   color: rgb(var(--danger-6));
+}
+
+.inline > .properties {
+  position: static;
+  width: 100%;
+  box-shadow: none;
+  border: none;
+  border-left: 2px solid rgb(var(--primary-5));
+  padding: 14px;
+  gap: 12px;
+}
+.inline > .properties .constraints {
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+}
+@container schema (max-width: 690px) {
+  .inline > .grid-region > .header {
+    display: none;
+  }
+  .inline > .grid-region > .field:not(.header) {
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr) 42px auto;
+    padding: 10px 0;
+  }
+  .inline .name {
+    grid-column: 1/-1;
+  }
+  .inline .actions {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  .inline .field > :nth-child(4) {
+    grid-column: 1/-1;
+  }
 }
 </style>

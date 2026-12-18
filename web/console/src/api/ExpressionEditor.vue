@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { IconPlus, IconDelete, IconDown } from '@arco-design/web-vue/es/icon'
 import type { Expression } from '../../../shared/src/api'
 import { locale, t } from '../../../shared/src/locale'
 import { Button, Input, Textarea } from '@arco-design/web-vue'
@@ -21,6 +22,12 @@ function inputKey(input: ExpressionInput) {
   if (!keys.has(raw)) keys.set(raw, ++nextKey)
   return keys.get(raw)!
 }
+const expanded = ref(new Set<number>())
+function toggle(input: ExpressionInput) {
+  const key = inputKey(input)
+  if (expanded.value.has(key)) expanded.value.delete(key)
+  else expanded.value.add(key)
+}
 function add() {
   let n = 1
   while (expression.value.inputs['value' + n]) n++
@@ -28,6 +35,13 @@ function add() {
   const input: ExpressionInput = { ref: '', schema: { type: 'string' } }
   newInputs.set(input, { alias, initial: JSON.stringify(input) })
   expression.value.inputs[alias] = input
+  void nextTick(() =>
+    document
+      .querySelector<HTMLInputElement>(
+        `[data-expression-instance="${instanceID}"][data-alias="${alias}"]`,
+      )
+      ?.select(),
+  )
 }
 function invalidAlias(key: string, input: ExpressionInput) {
   const name = (draftNames.value[inputKey(input)] ?? key).trim()
@@ -92,6 +106,7 @@ function remove(alias: string, input: ExpressionInput, event: Event) {
     (nameDraft === undefined || nameDraft === alias) &&
     !invalid
   ) {
+    expanded.value.delete(inputKey(input))
     delete draftNames.value[inputKey(input)]
     delete expression.value.inputs[alias]
     focusAdd()
@@ -100,7 +115,10 @@ function remove(alias: string, input: ExpressionInput, event: Event) {
 function confirmRemove() {
   if (pending.value !== undefined) {
     const input = expression.value.inputs[pending.value]
-    if (input) delete draftNames.value[inputKey(input)]
+    if (input) {
+      expanded.value.delete(inputKey(input))
+      delete draftNames.value[inputKey(input)]
+    }
     delete expression.value.inputs[pending.value]
   }
   pending.value = undefined
@@ -108,76 +126,116 @@ function confirmRemove() {
 }
 </script>
 <template>
-  <fieldset class="expression-editor">
-    <legend>CEL</legend>
-    <label
-      >{{ t('expression.code')
-      }}<Textarea
-        v-model="expression.code"
-        :placeholder="condition ? 'code == 0' : 'pageSize * (page - 1)'"
-        :textarea-attrs="{ spellcheck: false }"
-    /></label>
-    <p class="muted">{{ t('expression.help') }}</p>
-    <div
-      v-for="(input, alias) in expression.inputs"
-      :key="inputKey(input)"
-      class="form-grid expression-input"
-    >
+  <div class="expression-editor">
+    <div class="code">
       <label
-        >{{ t('expression.alias')
-        }}<Input
-          :placeholder="t('forms.enterValue', { field: t('expression.alias') })"
-          :model-value="draftNames[inputKey(input)] ?? alias"
-          :input-attrs="{
-            'data-expression-instance': instanceID,
-            'data-alias': alias,
-            'aria-invalid': invalidAlias(alias, input),
-            'aria-describedby': invalidAlias(alias, input)
-              ? `${instanceID}-${inputKey(input)}-error`
-              : undefined,
-            required: true,
-          }"
-          @input="(_, event) => setAlias(alias, input, event)"
-          @blur="rename(alias, input, $event)"
-          @keydown.enter="submitAlias(alias, input, $event)"
-      /></label>
-      <p
-        v-if="invalidAlias(alias, input)"
-        :id="`${instanceID}-${inputKey(input)}-error`"
-        role="alert"
-      >
-        {{ t('expression.invalidAlias') }}
-      </p>
-      <label
-        >{{ t('expression.field')
-        }}<Input
-          v-model="input.ref"
-          placeholder="body.page"
-      /></label>
-      <SchemaEditor
-        :schema="input.schema"
-        :label="t('expression.type')"
-      />
-      <Button
-        status="danger"
-        type="text"
-        :aria-label="t('expression.removeInput', { alias })"
-        @click="remove(alias, input, $event)"
-        >{{ t('common.remove') }}</Button
+        ><span>CEL {{ t('expression.code') }}<i aria-hidden="true"> *</i></span>
+        <Textarea
+          v-model="expression.code"
+          :placeholder="condition ? 'code == 0' : 'pageSize * (page - 1)'"
+          :textarea-attrs="{ spellcheck: false, rows: 3, required: true }"
+        />
+      </label>
+      <span
+        v-if="condition"
+        class="muted"
+        >{{
+          locale === 'zh-CN'
+            ? '表达式返回 true 时满足条件。'
+            : 'The condition matches when the expression returns true.'
+        }}</span
       >
     </div>
-    <small v-if="condition">{{
-      locale === 'zh-CN'
-        ? '表达式须返回布尔值。返回 true 时满足条件。'
-        : 'Return a boolean. The condition matches when true.'
-    }}</small>
-    <Button
-      ref="addButton"
-      style="justify-self: start"
-      @click="add"
-      >{{ t('expression.add') }}</Button
-    >
-  </fieldset>
+    <div class="variables">
+      <div class="variable-heading">
+        <strong>{{ locale === 'zh-CN' ? '输入变量' : 'Input variables' }}</strong>
+        <Button
+          type="text"
+          size="small"
+          ref="addButton"
+          @click="add"
+          ><template #icon><IconPlus /></template>{{ t('expression.add') }}</Button
+        >
+      </div>
+      <span class="muted">{{ t('expression.help') }}</span>
+      <div
+        v-for="(input, alias) in expression.inputs"
+        :key="inputKey(input)"
+        class="expression-input"
+      >
+        <label
+          ><span>{{ t('expression.alias') }}<i aria-hidden="true"> *</i></span
+          ><Input
+            :placeholder="t('forms.enterValue', { field: t('expression.alias') })"
+            :model-value="draftNames[inputKey(input)] ?? alias"
+            :input-attrs="{
+              'data-expression-instance': instanceID,
+              'data-alias': alias,
+              'aria-invalid': invalidAlias(alias, input),
+              'aria-describedby': invalidAlias(alias, input)
+                ? `${instanceID}-${inputKey(input)}-error`
+                : undefined,
+              required: true,
+            }"
+            @input="(_, event) => setAlias(alias, input, event)"
+            @blur="rename(alias, input, $event)"
+            @keydown.enter="submitAlias(alias, input, $event)"
+        /></label>
+        <label
+          ><span>{{ t('expression.field') }}<i aria-hidden="true"> *</i></span
+          ><Input
+            v-model="input.ref"
+            :input-attrs="{ required: true }"
+            placeholder="body.page"
+        /></label>
+        <div class="input-type">
+          <span>{{ t('expression.type') }}</span>
+          <Button
+            :aria-controls="`${instanceID}-type-${inputKey(input)}`"
+            :aria-label="
+              alias +
+              ' · ' +
+              t('expression.type') +
+              ' · ' +
+              (input.schema.reference?.key || input.schema.type)
+            "
+            :aria-expanded="expanded.has(inputKey(input))"
+            @click="toggle(input)"
+          >
+            {{ input.schema.reference?.key || [input.schema.type].flat().join(' | ') }} <IconDown />
+          </Button>
+        </div>
+        <Button
+          type="text"
+          status="danger"
+          :title="t('expression.removeInput', { alias })"
+          :aria-label="t('expression.removeInput', { alias })"
+          @click="remove(alias, input, $event)"
+          ><template #icon><IconDelete /></template
+        ></Button>
+        <p
+          v-if="invalidAlias(alias, input)"
+          :id="`${instanceID}-${inputKey(input)}-error`"
+          role="alert"
+        >
+          {{ t('expression.invalidAlias') }}
+        </p>
+        <div
+          class="type-editor"
+          :id="`${instanceID}-type-${inputKey(input)}`"
+          v-show="expanded.has(inputKey(input))"
+          @reveal-field.capture="expanded.add(inputKey(input))"
+          @invalid.capture="expanded.add(inputKey(input))"
+        >
+          <SchemaEditor
+            inline
+            :schema="input.schema"
+            :label="t('expression.type')"
+          />
+        </div>
+      </div>
+    </div>
+  </div>
   <Modal
     v-if="pending !== undefined"
     :title="t('expression.discardTitle')"
@@ -191,7 +249,97 @@ function confirmRemove() {
 </template>
 <style scoped>
 .expression-editor {
+  container: expression / inline-size;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-columns: minmax(0, 2.25fr);
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.code,
+.variables,
+.expression-input label,
+.input-type {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  align-content: start;
+}
+i {
+  color: rgb(var(--danger-6));
+  font-style: normal;
+}
+.code label,
+.variables strong {
+  font-size: 14px;
+  color: var(--color-text-1);
+  font-weight: 600;
+}
+.code :deep(textarea) {
+  font-family: ui-monospace, monospace;
+  font-weight: 400;
+  line-height: 1.6;
+}
+.variable-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.expression-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(130px, 0.8fr) auto;
   gap: 10px;
+  align-items: end;
+  padding-top: 8px;
+}
+.expression-input [role='alert'],
+.type-editor {
+  grid-column: 1/-1;
+  min-width: 0;
+}
+.expression-input [role='alert'] {
+  color: rgb(var(--danger-6));
+  margin: 0;
+}
+.input-type button {
+  justify-content: space-between;
+  overflow: hidden;
+  min-width: 0;
+}
+.input-type button[aria-expanded='true'] {
+  background: var(--color-primary-light-1);
+  color: rgb(var(--primary-6));
+}
+.input-type button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.type-editor {
+  border-block: 1px solid var(--line);
+  padding: 12px 0;
+}
+@container expression (min-width:1050px) {
+  .code {
+    grid-column: 1;
+    grid-row: 1;
+    padding-right: 18px;
+  }
+  .variables {
+    grid-column: 2;
+    grid-row: 1;
+    border-left: 1px solid var(--line);
+    padding-left: 24px;
+  }
+}
+@container expression (max-width:560px) {
+  .expression-input {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .expression-input label {
+    grid-column: 1/-1;
+  }
 }
 </style>
