@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { IconDown, IconRight } from '@arco-design/web-vue/es/icon'
+import HttpMethod from '../../../shared/src/HttpMethod.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import CodePreview from '../../../shared/src/CodePreview.vue'
 import TableScrollRegion from '../../../shared/src/TableScrollRegion.vue'
-import { t } from '../../../shared/src/locale'
+import { locale, t } from '../../../shared/src/locale'
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import {
   Button,
@@ -11,13 +13,12 @@ import {
   Collapse,
   CollapseItem,
   InputSearch,
-  SubMenu,
-  Menu,
-  MenuItem,
+  Tooltip,
   Table,
   TabPane,
   Tabs,
-  Tag,
+  Descriptions,
+  DescriptionsItem,
 } from '@arco-design/web-vue'
 import { usePageData } from '../../../shared/src/pageData'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
@@ -50,6 +51,30 @@ const versionState = {
 const matching = computed(() =>
   apis.value.filter((api) => matches([api.name, api.path, api.group, api.method])),
 )
+watch(draftSearch, applySearch)
+const duplicateNames = computed(() => {
+  const names = new Set<string>(),
+    duplicates = new Set<string>()
+  for (const api of apis.value) {
+    const key = api.group_id + '|' + api.name
+    if (names.has(key)) duplicates.add(key)
+    names.add(key)
+  }
+  return duplicates
+})
+function showPath(api: PublicAPI) {
+  return (
+    duplicateNames.value.has(api.group_id + '|' + api.name) ||
+    (!!search.value && matches([api.path]))
+  )
+}
+function duration(seconds: number) {
+  const unit =
+    seconds && seconds % 86400 === 0 ? 'day' : seconds && seconds % 3600 === 0 ? 'hour' : 'second'
+  return new Intl.NumberFormat(locale.value, { style: 'unit', unit, unitDisplay: 'long' }).format(
+    seconds / (unit === 'day' ? 86400 : unit === 'hour' ? 3600 : 1),
+  )
+}
 const chooseOpen = ref(false)
 const selectedHeading = ref<HTMLElement>()
 const catalogLayout = ref<HTMLElement>()
@@ -93,6 +118,11 @@ watch(
   () => selectedApi.value?.id,
   () => {
     documentTab.value = 'request'
+    nextTick(() =>
+      catalogLayout.value
+        ?.querySelector('[aria-current="true"]')
+        ?.scrollIntoView({ block: 'nearest' }),
+    )
   },
 )
 watch(showExampleColumn, (visible) => {
@@ -102,8 +132,7 @@ watch(
   [selectedApi, search],
   ([api, query]) => {
     const currentGroup = grouped.value.find((group) => group.key === 'group:' + api?.group_id)
-    const initialGroup = currentGroup ?? grouped.value[0]
-    if (query) openGroups.value = initialGroup ? [initialGroup.key] : []
+    if (query) openGroups.value = grouped.value.map((group) => group.key)
     else if (currentGroup && !openGroups.value.includes(currentGroup.key))
       openGroups.value = [...openGroups.value, currentGroup.key]
   },
@@ -201,7 +230,7 @@ const requestExample = computed(() => {
   for (const [name, parameter] of Object.entries(request.headers ?? {})) {
     if (parameter.required) lines.push('--header ' + shellWord(name + ': VALUE'))
   }
-  if (api.task?.file_input === 'raw_sha256_atomic')
+  if (api.task?.role === 'submit' && api.task.file_input === 'raw_sha256_atomic')
     lines.push("--header 'Content-Digest: sha-256=:BASE64_SHA256:'")
   if (request.raw) {
     const type = request.raw.media_types[0]
@@ -243,10 +272,10 @@ const parameterDetails = computed(() =>
   parameters.value.filter(({ parameter }) => hasParameterDetails(parameter)),
 )
 const parameterColumns = computed(() => [
-  { title: t('common.name'), dataIndex: 'name', width: 180, ellipsis: true, tooltip: true },
-  { title: t('catalog.location'), dataIndex: 'location', width: 96 },
+  { title: t('common.name'), slotName: 'identity', width: 200, ellipsis: true, tooltip: true },
+
   { title: t('common.type'), dataIndex: 'type', width: 108, ellipsis: true, tooltip: true },
-  { title: t('common.required'), slotName: 'required', width: 96 },
+
   { title: t('common.description'), dataIndex: 'description', ellipsis: true, tooltip: true },
 ])
 const errorColumns = computed(() => [
@@ -259,6 +288,7 @@ const errorColumns = computed(() => [
 <template>
   <PageView
     layout="editor"
+    compact-heading
     class="catalog-page"
     :title="props.heading.title"
     :description="props.heading.description"
@@ -306,8 +336,6 @@ const errorColumns = computed(() => [
             <InputSearch
               v-model="draftSearch"
               allow-clear
-              search-button
-              :button-text="t('common.search')"
               :placeholder="t('catalog.searchApis')"
               :input-attrs="{ 'aria-label': t('catalog.searchApis') }"
               @search="applySearch"
@@ -320,48 +348,43 @@ const errorColumns = computed(() => [
               :aria-label="t('catalog.apiDocumentationNavigation')"
               tabindex="0"
             >
-              <Menu
-                v-model:open-keys="openGroups"
-                :selected-keys="selectedApi?.id ? [selectedApi.id] : []"
-                @menu-item-click="(key: string) => selectApi(String(key))"
+              <nav
+                v-for="group in grouped"
+                :key="group.key"
+                :aria-label="group.title"
               >
-                <SubMenu
-                  v-for="group in grouped"
-                  :key="group.key"
+                <button
+                  type="button"
+                  class="group-toggle"
+                  :aria-expanded="openGroups.includes(group.key)"
+                  @click="toggleGroup(group.key)"
                 >
-                  <template #title>
-                    <span
-                      role="button"
-                      tabindex="0"
-                      :aria-expanded="openGroups.includes(group.key)"
-                      @keydown.enter.prevent.stop="toggleGroup(group.key)"
-                      @keydown.space.prevent.stop="toggleGroup(group.key)"
-                      >{{ group.title }}</span
-                    >
-                  </template>
-                  <template v-if="openGroups.includes(group.key)">
-                    <MenuItem
-                      v-for="api in group.entries"
-                      :key="api.id"
-                      :title="api.name"
-                      role="button"
-                      tabindex="0"
+                  <IconDown v-if="openGroups.includes(group.key)" /><IconRight v-else /><span>{{
+                    group.title
+                  }}</span
+                  ><small>{{ group.entries.length }}</small>
+                </button>
+                <template v-if="openGroups.includes(group.key)">
+                  <Tooltip
+                    v-for="api in group.entries"
+                    :key="api.id"
+                    :content="api.name + ' · ' + api.method + ' ' + api.path"
+                    position="right"
+                  >
+                    <button
+                      type="button"
+                      class="api-link"
                       :aria-current="selectedApi?.id === api.id ? 'true' : undefined"
-                      @keydown.enter.prevent.stop="selectApi(api.id)"
-                      @keydown.space.prevent.stop="selectApi(api.id)"
+                      @click="selectApi(api.id)"
                     >
-                      <template #icon>
-                        <Tag
-                          class="catalog-method"
-                          size="small"
-                          >{{ api.method }}</Tag
-                        >
-                      </template>
-                      <span class="catalog-menu-name">{{ api.name }}</span>
-                    </MenuItem>
-                  </template>
-                </SubMenu>
-              </Menu>
+                      <code>{{ api.method }}</code
+                      ><span class="catalog-menu-name"
+                        >{{ api.name }}<code v-if="showPath(api)">{{ api.path }}</code></span
+                      >
+                    </button></Tooltip
+                  ></template
+                >
+              </nav>
             </div>
             <div
               v-else-if="search && selectedApi"
@@ -392,10 +415,10 @@ const errorColumns = computed(() => [
               >
                 {{ selectedApi.name }}
               </h2>
-              <p v-if="selectedApi.group">{{ selectedApi.group }}</p>
             </div>
             <div class="document-actions">
               <Button
+                type="text"
                 :href="'/manage/portal/catalog/' + selectedApi.id + '/openapi.json'"
                 download="openapi.json"
                 >{{ t('catalog.downloadOpenapi') }}</Button
@@ -409,11 +432,9 @@ const errorColumns = computed(() => [
             </div>
           </div>
           <p class="endpoint">
-            <Tag :color="selectedApi.method === 'GET' ? 'green' : 'arcoblue'">{{
-              selectedApi.method
-            }}</Tag
-            ><code>{{ selectedApi.path }}</code>
+            <HttpMethod :method="selectedApi.method" /><code>{{ selectedApi.path }}</code>
             <CopyButton
+              icon-only
               :value="selectedApi.path"
               :name="t('routeForm.publicPath')"
             />
@@ -423,28 +444,32 @@ const errorColumns = computed(() => [
             <h3>WebSocket</h3>
             <p>{{ t('workspace.websocket.credentials') }}</p>
             <p>{{ t('workspace.websocket.protocol') }}</p>
-            <details>
-              <summary>{{ t('workspace.websocket.client') }}</summary>
-              <SchemaTreeTable
-                :schema="selectedApi.websocket_policy.client_message"
-                :name="t('workspace.websocket.client')"
-              />
-              <CodePreview
-                :value="JSON.stringify(selectedApi.websocket_policy.client_message, null, 2)"
-                :title="t('catalog.jsonSchema')"
-              />
-            </details>
-            <details>
-              <summary>{{ t('workspace.websocket.server') }}</summary>
-              <SchemaTreeTable
-                :schema="selectedApi.websocket_policy.server_message"
-                :name="t('workspace.websocket.server')"
-              />
-              <CodePreview
-                :value="JSON.stringify(selectedApi.websocket_policy.server_message, null, 2)"
-                :title="t('catalog.jsonSchema')"
-              />
-            </details>
+            <Collapse
+              :bordered="false"
+              expand-icon-position="right"
+              ><CollapseItem :header="t('workspace.websocket.client')">
+                <SchemaTreeTable
+                  :schema="selectedApi.websocket_policy.client_message"
+                  :name="t('workspace.websocket.client')"
+                />
+                <CodePreview
+                  :value="JSON.stringify(selectedApi.websocket_policy.client_message, null, 2)"
+                  :title="t('catalog.jsonSchema')"
+                /> </CollapseItem
+            ></Collapse>
+            <Collapse
+              :bordered="false"
+              expand-icon-position="right"
+              ><CollapseItem :header="t('workspace.websocket.server')">
+                <SchemaTreeTable
+                  :schema="selectedApi.websocket_policy.server_message"
+                  :name="t('workspace.websocket.server')"
+                />
+                <CodePreview
+                  :value="JSON.stringify(selectedApi.websocket_policy.server_message, null, 2)"
+                  :title="t('catalog.jsonSchema')"
+                /> </CollapseItem
+            ></Collapse>
           </section>
           <section v-if="selectedApi.consumer_version">
             <h3>{{ t('apiVersion.title') }}</h3>
@@ -485,51 +510,7 @@ const errorColumns = computed(() => [
               </li>
             </ul>
           </section>
-          <section v-if="selectedApi.task">
-            <h3>{{ t('task.lifecycle') }}</h3>
-            <p>{{ t('task.boundary') }}</p>
-            <p v-if="selectedApi.task.file_input === 'reference'">{{ t('task.fileReference') }}</p>
-            <p v-if="selectedApi.task.file_input === 'raw_sha256_atomic'">
-              {{ t('task.rawFileHelp') }}
-            </p>
-            <p>{{ t('task.semantics') }}</p>
-            <p
-              v-if="
-                selectedApi.task.role === 'submit' &&
-                relatedTasks.some(
-                  (peer) =>
-                    peer.task?.role === 'lookup' &&
-                    peer.path === selectedApi?.call_policy?.idempotency?.result_path,
-                )
-              "
-            >
-              {{ t('task.recoveryAvailable') }}
-            </p>
-            <p>
-              {{ t('task.operation') }}: <code>{{ selectedApi.task.role }}</code> ·
-              {{ t('task.version') }} <code>{{ selectedApi.task.version }}</code>
-            </p>
-            <p>
-              {{ t('task.statusRetention') }} {{ selectedApi.task.status_retention_seconds }}
-              <template v-if="selectedApi.task.result_retention_seconds">
-                · {{ t('task.resultRetention') }} {{ selectedApi.task.result_retention_seconds }}
-              </template>
-            </p>
-            <h4 v-if="relatedTasks.length">{{ t('task.related') }}</h4>
-            <ul v-if="relatedTasks.length">
-              <li
-                v-for="peer in relatedTasks"
-                :key="peer.id"
-              >
-                <Button
-                  type="text"
-                  @click="openCatalogOperation(peer.id)"
-                >
-                  {{ peer.name }} · {{ peer.method }} {{ peer.path }}
-                </Button>
-              </li>
-            </ul>
-          </section>
+
           <Tabs
             :key="selectedApi.id"
             v-model:active-key="documentTab"
@@ -545,24 +526,30 @@ const errorColumns = computed(() => [
                 :name="t('catalog.requestParameters')"
               >
                 <Table
-                  stripe
                   :columns="parameterColumns"
                   :data="parameters"
                   row-key="key"
-                  :scroll="{ x: 640 }"
+                  :scroll="{ x: 460 }"
                   :bordered="false"
                   :pagination="false"
                   size="small"
                 >
-                  <template #required="{ record }"
-                    ><Tag :color="record.required ? 'orangered' : 'gray'">{{
-                      record.required ? t('common.required') : t('catalog.optional')
-                    }}</Tag></template
-                  >
-                </Table>
+                  <template #identity="{ record }"
+                    ><code>{{ record.name }}</code
+                    ><span
+                      v-if="record.required"
+                      class="required"
+                      :aria-label="t('common.required')"
+                    >
+                      *</span
+                    ><small class="location">{{ record.location }}</small></template
+                  ></Table
+                >
               </TableScrollRegion>
               <EmptyState v-else />
               <Collapse
+                :bordered="false"
+                expand-icon-position="right"
                 v-if="parameterDetails.length"
                 class="request-schema"
               >
@@ -589,20 +576,20 @@ const errorColumns = computed(() => [
                 <p>
                   {{ t('raw.uploadLimit', { bytes: selectedApi.public_request.raw.max_bytes }) }}
                 </p>
-                <Tag
+                <code
                   v-for="media in selectedApi.public_request.raw.media_types"
                   :key="media"
-                  >{{ media }}</Tag
+                  >{{ media }}</code
                 >
               </section>
               <template v-if="selectedApi.public_request.body">
                 <h3>
                   {{ t('catalog.requestBody') }}
-                  <Tag>{{
+                  <code>{{
                     selectedApi.public_request.body_required
                       ? t('common.required')
                       : t('catalog.optional')
-                  }}</Tag>
+                  }}</code>
                 </h3>
                 <Tabs
                   :key="selectedApi.id"
@@ -628,7 +615,10 @@ const errorColumns = computed(() => [
                   </TabPane>
                 </Tabs>
               </template>
-              <Collapse class="request-schema"
+              <Collapse
+                :bordered="false"
+                expand-icon-position="right"
+                class="request-schema"
                 ><CollapseItem
                   key="request"
                   :header="t('catalog.completeRequestSchema')"
@@ -645,7 +635,7 @@ const errorColumns = computed(() => [
             >
               <h3>{{ t('catalog.responseHttp') }} {{ selectedApi.public_response.status }}</h3>
               <template v-if="selectedApi.public_response.mode === 'records'">
-                <Tag>application/x-ndjson</Tag>
+                <code>application/x-ndjson</code>
                 <p>{{ t('stream.ndjsonHelp') }}</p>
                 <p v-if="selectedApi.stream_policy?.completion === 'eof'">
                   {{ t('stream.eofCompletion') }}
@@ -659,7 +649,7 @@ const errorColumns = computed(() => [
                 </p>
               </template>
               <template v-if="selectedApi.public_response.mode === 'events'">
-                <Tag>text/event-stream</Tag>
+                <code>text/event-stream</code>
                 <p>{{ t('catalog.streamHelp') }}</p>
                 <template v-if="selectedApi.stream_policy?.resume === 'upstream_cursor'">
                   <p>{{ t('stream.cursorHelp') }}</p>
@@ -684,7 +674,10 @@ const errorColumns = computed(() => [
                   {{ t('stream.errorEvent') }}
                   <code>{{ selectedApi.stream_policy.error_event }}</code>
                 </p>
-                <Collapse>
+                <Collapse
+                  :bordered="false"
+                  expand-icon-position="right"
+                >
                   <CollapseItem
                     v-for="(event, name) in selectedApi.public_response.events"
                     :key="name"
@@ -706,10 +699,10 @@ const errorColumns = computed(() => [
                 <p>
                   {{ t('raw.uploadLimit', { bytes: selectedApi.public_response.raw.max_bytes }) }}
                 </p>
-                <Tag
+                <code
                   v-for="media in selectedApi.public_response.raw.media_types"
                   :key="media"
-                  >{{ media }}</Tag
+                  >{{ media }}</code
                 >
               </section>
               <Tabs
@@ -745,7 +738,6 @@ const errorColumns = computed(() => [
                 v-if="selectedApi.error_responses?.length"
                 :name="t('catalog.errorCodes')"
                 ><Table
-                  stripe
                   :columns="errorColumns"
                   :data="selectedApi.error_responses"
                   :scroll="{ x: 480 }"
@@ -763,6 +755,80 @@ const errorColumns = computed(() => [
               <CatalogCallExample :value="requestExample" />
             </TabPane>
           </Tabs>
+          <Collapse
+            :bordered="false"
+            expand-icon-position="right"
+            v-if="selectedApi.task"
+            :key="'task-' + selectedApi.id"
+            class="request-schema"
+            ><CollapseItem :header="t('task.lifecycle')">
+              <Descriptions :column="1">
+                <DescriptionsItem :label="t('task.operation')">{{
+                  selectedApi.task.role
+                }}</DescriptionsItem>
+                <DescriptionsItem :label="t('task.version')">{{
+                  selectedApi.task.version
+                }}</DescriptionsItem>
+                <DescriptionsItem :label="t('catalog.statusDuration')"
+                  ><span :title="selectedApi.task.status_retention_seconds + ' s'">{{
+                    duration(selectedApi.task.status_retention_seconds)
+                  }}</span></DescriptionsItem
+                >
+                <DescriptionsItem
+                  v-if="selectedApi.task.result_retention_seconds != null"
+                  :label="t('catalog.resultDuration')"
+                  ><span :title="selectedApi.task.result_retention_seconds + ' s'">{{
+                    duration(selectedApi.task.result_retention_seconds)
+                  }}</span></DescriptionsItem
+                >
+              </Descriptions>
+              <p>{{ t('task.boundary') }}</p>
+              <p
+                v-if="
+                  selectedApi.task.role === 'submit' && selectedApi.task.file_input === 'reference'
+                "
+              >
+                {{ t('task.fileReference') }}
+              </p>
+              <p
+                v-if="
+                  selectedApi.task.role === 'submit' &&
+                  selectedApi.task.file_input === 'raw_sha256_atomic'
+                "
+              >
+                {{ t('task.rawFileHelp') }}
+              </p>
+              <p>{{ t('task.semantics') }}</p>
+              <p
+                v-if="
+                  selectedApi.task.role === 'submit' &&
+                  relatedTasks.some(
+                    (peer) =>
+                      peer.task?.role === 'lookup' &&
+                      peer.path === selectedApi?.call_policy?.idempotency?.result_path,
+                  )
+                "
+              >
+                {{ t('task.recoveryAvailable') }}
+              </p> </CollapseItem
+            ><CollapseItem
+              v-if="relatedTasks.length"
+              :header="t('task.related') + ' (' + relatedTasks.length + ')'"
+              ><ul v-if="relatedTasks.length">
+                <li
+                  v-for="peer in relatedTasks"
+                  :key="peer.id"
+                >
+                  <Button
+                    type="text"
+                    @click="openCatalogOperation(peer.id)"
+                  >
+                    {{ peer.name }} <code>{{ peer.method }} {{ peer.path }}</code>
+                  </Button>
+                </li>
+              </ul>
+            </CollapseItem></Collapse
+          >
         </article>
         <div
           v-else
@@ -819,12 +885,12 @@ const errorColumns = computed(() => [
   display: grid;
   flex: 1;
   min-height: 0;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: clamp(240px, 28%, 320px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  column-gap: 16px;
+  column-gap: 24px;
 }
 .catalog-layout--with-example {
-  grid-template-columns: 240px minmax(0, 1fr) minmax(270px, min(30%, 380px));
+  grid-template-columns: clamp(260px, 18%, 300px) minmax(0, 1fr) clamp(360px, 31%, 520px);
 }
 .catalog-choose {
   display: none;
@@ -845,12 +911,98 @@ const errorColumns = computed(() => [
   overflow: auto;
   overscroll-behavior: contain;
 }
-.catalog-navigation-scroll :deep(.arco-menu-icon) {
-  display: flex;
+.catalog-navigation-scroll nav + nav {
+  margin-top: 12px;
 }
-.catalog-method {
-  width: 58px;
-  justify-content: center;
+.group-toggle,
+.api-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  min-height: 38px;
+  cursor: pointer;
+  color: var(--color-text-2);
+  font: inherit;
+  text-align: start;
+  padding: 6px 12px;
+}
+.group-toggle {
+  font-weight: 500;
+  color: var(--color-text-1);
+  padding-inline: 4px;
+}
+.group-toggle small {
+  margin-inline-start: auto;
+  color: var(--color-text-3);
+}
+.api-link > code {
+  flex: 0 0 48px;
+  font-size: 12px;
+  color: var(--color-text-3);
+}
+.api-link:hover,
+.group-toggle:hover {
+  background: var(--color-fill-1);
+}
+.api-link[aria-current] {
+  background: var(--color-fill-2);
+  color: rgb(var(--primary-6));
+  font-weight: 500;
+}
+.required {
+  color: rgb(var(--danger-6));
+}
+.location {
+  display: block;
+  color: var(--color-text-3);
+  margin-top: 4px;
+}
+.catalog-document :deep(.arco-collapse-item-header) {
+  background: transparent;
+  min-height: 44px;
+  font-weight: 500;
+}
+.catalog-document :deep(.arco-collapse-item-content) {
+  background: transparent;
+}
+.catalog-document :deep(.arco-collapse-item-content-box p) {
+  line-height: 24px;
+  margin: 12px 0;
+}
+.catalog-document ul {
+  list-style: none;
+  padding: 0;
+}
+.catalog-document li button {
+  height: auto;
+  white-space: normal;
+  text-align: start;
+  padding: 8px;
+}
+.catalog-document li code {
+  color: var(--color-text-3);
+  margin-left: 12px;
+  overflow-wrap: anywhere;
+}
+.catalog-menu-name,
+.catalog-menu-name code {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 20px;
+}
+.catalog-menu-name code {
+  font-size: 12px;
+  color: var(--color-text-3);
+}
+.catalog-document > p {
+  max-width: min(85ch, 800px);
+  margin: 0 0 24px;
+  line-height: 1.7;
 }
 .catalog-search-empty {
   margin: 8px 0;
@@ -898,7 +1050,9 @@ const errorColumns = computed(() => [
 }
 .document-heading h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: 22px;
+  line-height: 32px;
+  color: var(--color-text-1);
 }
 .document-heading p {
   color: var(--color-text-3);
@@ -909,7 +1063,7 @@ const errorColumns = computed(() => [
   font-size: 16px;
 }
 .endpoint {
-  margin: 16px 0;
+  margin: 12px 0 16px;
 }
 .request-schema {
   margin-top: 20px;

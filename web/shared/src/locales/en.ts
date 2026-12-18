@@ -1,4 +1,9 @@
 export default {
+  'catalog.resultDuration': 'Result retention',
+  'catalog.statusDuration': 'Status retention',
+  'catalog.wrap': 'Wrap lines',
+  'query.raw': 'Raw text',
+  'query.table': 'Table',
   'webhookToggle.enableTitle': 'Enable signed webhooks?',
   'webhookToggle.enable': 'Enable signed webhooks',
   'webhookToggle.enableWarning':
@@ -478,7 +483,7 @@ export default {
     'This API is unavailable in the debugger. Select an available API to continue.',
   'debug.chooseAnotherApi': 'Choose an API',
   'catalog.clearSearch': 'Clear search',
-  'catalog.searchApis': 'Search APIs',
+  'catalog.searchApis': 'Search name or path',
   'catalog.theSuccessEnvelopeHasANullDataValue': 'The success envelope has a null data value.',
 
   'common.accountMenu': 'Account menu for {email}',
@@ -1287,7 +1292,8 @@ export default {
   'testWorkbench.resultPreviousRevision':
     'This result was produced using an earlier saved API configuration. Run the test again to verify the current configuration.',
   'workspace.saveBeforeTest': 'Save the current configuration before testing.',
-  'workspace.saveAndTest': 'Save and test',
+  'workspace.saveAndTest': 'Save and open tests',
+  'workspace.dirty': 'Unsaved changes',
   'workspace.publishSelected': 'Publish selected APIs',
   'workspace.unpublished': 'Unpublished changes',
   'workspace.copy': 'Copy API',

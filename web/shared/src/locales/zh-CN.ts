@@ -1,6 +1,11 @@
 import type en from './en'
 
 export default {
+  'catalog.resultDuration': '结果保留时间',
+  'catalog.statusDuration': '状态保留时间',
+  'catalog.wrap': '自动换行',
+  'query.raw': '原始文本',
+  'query.table': '表格',
   'webhookToggle.enableTitle': '启用签名 Webhook？',
   'webhookToggle.enable': '启用签名 Webhook',
   'webhookToggle.enableWarning':
@@ -435,7 +440,7 @@ export default {
   'debug.selectionUnavailable': '此 API 当前无法在调试器中使用，请选择可用的 API 继续。',
   'debug.chooseAnotherApi': '选择 API',
   'catalog.clearSearch': '清除搜索',
-  'catalog.searchApis': '搜索 API',
+  'catalog.searchApis': '搜索名称或路径',
   'catalog.theSuccessEnvelopeHasANullDataValue': '成功响应中的 data 值为 null。',
 
   'common.accountMenu': '{email} 的账户菜单',
@@ -1194,7 +1199,8 @@ export default {
   'testWorkbench.resultPreviousRevision':
     '此结果来自之前保存的 API 配置。请重新测试以验证当前配置。',
   'workspace.saveBeforeTest': '测试前保存当前配置。',
-  'workspace.saveAndTest': '保存并测试',
+  'workspace.saveAndTest': '保存并进入测试',
+  'workspace.dirty': '有未保存的修改',
   'workspace.publishSelected': '发布选中 API',
   'workspace.unpublished': '有未发布变更',
   'workspace.copy': '复制 API',

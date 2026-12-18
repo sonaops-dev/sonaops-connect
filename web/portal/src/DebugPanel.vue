@@ -9,6 +9,7 @@ import {
   FormItem,
   Input,
   Select,
+  Split,
   TabPane,
   Table,
   Tabs,
@@ -19,6 +20,9 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import { readEvents } from '../../shared/src/sse'
 import { readRecords } from '../../shared/src/ndjson'
 import EmptyState from '../../shared/src/EmptyState.vue'
+import HttpMethod from '../../shared/src/HttpMethod.vue'
+import CopyButton from '../../shared/src/CopyButton.vue'
+import QueryEditor from './QueryEditor.vue'
 import SecretInput from '../../shared/src/SecretInput.vue'
 import Modal from '../../shared/src/Modal.vue'
 import { message } from '../../shared/src/api'
@@ -304,6 +308,21 @@ async function run(confirmedCancel = false) {
     error.value = t('debugPanel.enterABearerToken')
     return
   }
+  const entered = new URLSearchParams(query.value.trim())
+  const missing = Object.entries(active.public_request.query ?? {}).find(
+    ([name, field]) => field.required && !entered.has(name),
+  )
+  if (missing) {
+    focusInvalid(
+      document.querySelector('.query-editor .query-row')
+        ? missing[0]
+        : t('debugPanel.queryParameters'),
+      'parameters',
+    )
+    error.value =
+      t('debugPanel.queryParameters') + ' · ' + missing[0] + ' · ' + t('common.required')
+    return
+  }
   if (active.task && !taskAuthorized.value) {
     focusInvalid(t('debugPanel.bearerToken'), 'authentication')
     error.value = t('task.applicationRequired')
@@ -563,403 +582,447 @@ function confirmCancel() {
 <template>
   <Card :bordered="false">
     <EmptyState v-if="!catalog.length && !displayRoute" />
-    <div
+    <Split
       v-else
       class="debug-grid"
+      :default-size="0.46"
+      :min="0.3"
+      :max="0.7"
     >
-      <Form
-        class="debug-request"
-        :model="{}"
-        layout="vertical"
-        @submit="run()"
-      >
-        <h2>{{ t('audit.request') }}</h2>
-        <FormItem
-          label="API"
-          required
+      <template #first>
+        <Form
+          class="debug-request"
+          :model="{}"
+          layout="vertical"
+          @submit="run()"
         >
-          <Select
-            :key="apiSelectKey"
-            :model-value="apiID"
-            @change="selectApi"
-            :disabled="busy"
-            allow-search
-            aria-label="API"
-            :placeholder="t('debugPanel.selectAPublishedApi')"
-            :options="
-              catalog.map((item) => ({
-                value: item.id ?? '',
-                label: item.method + ' ' + item.path,
-              }))
-            "
-          />
-        </FormItem>
-        <div
-          v-if="displayRoute"
-          class="endpoint-preview"
-          :aria-label="t('audit.request')"
-        >
-          <Tag color="blue">{{ displayRoute.method }}</Tag>
-          <code>{{ displayRoute.path }}</code>
-        </div>
-        <Alert
-          v-if="routeChanged"
-          type="warning"
-        >
-          {{ t('debugDraft.apiChanged') }}
-          <Button
-            type="text"
-            :disabled="busy"
-            @click="useLatestApi"
-            >{{ t('debugDraft.useLatest') }}</Button
-          >
-        </Alert>
-        <Alert
-          v-if="displayRoute?.task && token && !taskAuthorized && !routeChanged"
-          type="warning"
-        >
-          {{ t('task.applicationRequired') }}
-        </Alert>
-        <Alert v-if="displayRoute?.task">{{ t('task.semantics') }}</Alert>
-        <FormItem
-          v-if="displayRoute?.call_policy?.idempotency"
-          label="Idempotency-Key"
-          required
-        >
-          <SecretInput
-            v-model="idempotencyKey"
-            name="Idempotency-Key"
-            :input-attrs="{
-              'aria-label': 'Idempotency-Key',
-              maxlength: 128,
-              autocomplete: 'off',
-              ...invalidAttrs('Idempotency-Key'),
-            }"
-          />
-        </FormItem>
-        <section v-if="task">
-          <Alert
-            v-if="task.unknown"
-            type="warning"
-          >
-            {{
-              t(
-                relatedTasks.some((peer) => peer.task?.role === 'lookup')
-                  ? 'task.recoveryRequired'
-                  : 'task.recoveryUnavailable',
-              )
-            }}
-          </Alert>
-          <p v-if="task.id">
-            <code>{{ task.id }}</code> · {{ task.state }}
-          </p>
-          <Button
-            v-for="peer in relatedTasks"
-            :key="peer.id"
-            :disabled="busy"
-            @click="chooseTaskOperation(peer)"
-            >{{ peer.task?.role }}</Button
-          >
-        </section>
-        <Tabs
-          v-model:active-key="requestTab"
-          class="request-tabs"
-        >
-          <TabPane
-            key="parameters"
-            :title="t('debugPanel.parameters')"
-          >
-            <FormItem
-              v-for="parameter in placeholders"
-              :key="parameter"
-              :label="t('debugPanel.pathParameter', { name: parameter })"
-              required
-            >
-              <SecretInput
-                v-if="displayRoute?.task?.role === 'lookup' && parameter === 'key'"
-                v-model="parameters[parameter]"
-                :name="t('debugPanel.pathParameter', { name: parameter })"
-                :input-attrs="{
-                  'aria-label': t('debugPanel.pathParameter', { name: parameter }),
-                  autocomplete: 'off',
-                  ...invalidAttrs(t('debugPanel.pathParameter', { name: parameter })),
-                }"
-              />
-              <Input
-                v-else
-                v-model="parameters[parameter]"
-                :placeholder="t('debugPanel.enterAPathValue')"
-                :input-attrs="{
-                  'aria-label': t('debugPanel.pathParameter', { name: parameter }),
-                  ...invalidAttrs(t('debugPanel.pathParameter', { name: parameter })),
-                }"
-              />
-            </FormItem>
-            <FormItem :label="t('debugPanel.queryParameters')"
-              ><Input
-                v-model="query"
-                placeholder="key=value&limit=10"
-                :input-attrs="{ 'aria-label': t('debugPanel.queryParameters') }"
-            /></FormItem>
-            <FormItem
-              v-if="displayRoute?.stream_policy?.resume === 'upstream_cursor'"
-              :label="t('stream.lastEventID')"
-            >
-              <SecretInput
-                v-model="cursor"
-                :name="t('stream.lastEventID')"
-                :input-attrs="{
-                  'aria-label': t('stream.lastEventID'),
-                  maxlength: 256,
-                  autocomplete: 'off',
-                  ...invalidAttrs(t('stream.lastEventID')),
-                }"
-              />
+          <div class="request-bar">
+            <h2>{{ t('audit.request') }}</h2>
+            <div class="action-row">
               <Button
-                v-if="latestCursor"
-                :disabled="busy"
-                @click="cursor = latestCursor"
-                >{{ t('stream.useCursor') }}</Button
+                type="primary"
+                html-type="submit"
+                :loading="busy"
+                :disabled="
+                  !dataReady ||
+                  !route ||
+                  routeChanged ||
+                  (!!route.task && !!token && !taskAuthorized)
+                "
+                >{{ t('debugPanel.sendRequest') }}</Button
+              ><Button
+                v-if="busy"
+                @click="stop"
+                >{{ t('stream.stop') }}</Button
               >
-            </FormItem>
-          </TabPane>
-          <TabPane
-            key="headers"
-            :title="t('debugPanel.headers')"
-          >
-            <Alert
-              v-if="unsupportedHeaders.length"
-              type="warning"
-              >{{
-                t('debugPanel.blockedHeaders', { names: unsupportedHeaders.join(', ') })
-              }}.</Alert
-            >
-            <p
-              v-if="!supportedHeaders.length"
-              class="request-help"
-            >
-              {{ t('debugPanel.thisApiHasNoConfigurableRequestHeaders') }}
-            </p>
-            <div
-              v-for="[name, header] in supportedHeaders"
-              :key="name"
-              class="header-parameter"
-            >
-              <Checkbox
-                v-if="!header.required"
-                v-model="sendHeaders[name]"
-                >{{ t('debugPanel.include') }} {{ name }}</Checkbox
-              >
-              <FormItem
-                v-if="header.required || sendHeaders[name]"
-                :label="String(name)"
-                :required="header.required"
-                ><Input
-                  v-model="headerValues[name]"
-                  :placeholder="t('debugPanel.enterAHeaderValue')"
-                  :input-attrs="{ 'aria-label': String(name) }"
-              /></FormItem>
             </div>
-          </TabPane>
-          <TabPane
-            key="body"
-            :title="t('debugPanel.body')"
+          </div>
+          <FormItem
+            label="API"
+            required
           >
-            <OpaqueInput
-              v-if="displayRoute?.public_request.raw"
-              v-model="rawInput"
-              :spec="displayRoute.public_request.raw"
-              :exact-file="exactUpload"
-              :error-id="
-                errorTarget === t('raw.file') || errorTarget === t('raw.body')
-                  ? 'debug-error'
-                  : undefined
+            <Select
+              :key="apiSelectKey"
+              :model-value="apiID"
+              @change="selectApi"
+              :disabled="busy"
+              allow-search
+              aria-label="API"
+              :placeholder="t('debugPanel.selectAPublishedApi')"
+              :options="
+                catalog.map((item) => ({
+                  value: item.id ?? '',
+                  label: [item.method, item.path, item.name].join('  '),
+                }))
               "
             />
-            <FormItem
-              v-if="exactUpload"
-              label="Content-Digest"
-              required
-            >
-              <Input
-                :placeholder="t('forms.digestExample')"
-                v-model="bodyDigest"
-                :input-attrs="{
-                  'aria-label': 'Content-Digest',
-                  autocomplete: 'off',
-                  ...invalidAttrs('Content-Digest'),
-                }"
-              />
-            </FormItem>
-            <FormItem
-              v-else-if="displayRoute?.public_request.body"
-              :label="t('requestEditor.jsonBody')"
-              :required="displayRoute.public_request.body_required"
-            >
-              <Textarea
-                v-model="body"
-                :auto-size="{ minRows: 6 }"
-                placeholder="{}"
-                :textarea-attrs="{
-                  'aria-label': t('requestEditor.jsonBody'),
-                  spellcheck: false,
-                  ...invalidAttrs(t('requestEditor.jsonBody')),
-                }"
-              />
-            </FormItem>
-            <p
-              v-else
-              class="request-help"
-            >
-              {{ t('debugPanel.thisApiDoesNotAcceptARequestBody') }}
-            </p>
-          </TabPane>
-          <TabPane
-            key="authentication"
-            :title="t('debugPanel.authentication')"
+          </FormItem>
+          <div
+            v-if="displayRoute"
+            class="endpoint-preview"
+            :aria-label="t('audit.request')"
           >
-            <FormItem
-              :label="t('debugPanel.bearerToken')"
-              required
-              :help="t('debugPanel.useTheClientCredentialsGrantToGetA')"
+            <HttpMethod :method="displayRoute.method" />
+            <code>{{ displayRoute.path }}</code
+            ><a
+              :href="'#catalog?api=' + encodeURIComponent(apiID)"
+              target="_blank"
+              rel="noopener"
+              >{{ t('portal.apiDocumentation') }}</a
             >
-              <SecretInput
-                v-model="token"
-                :name="t('debugPanel.bearerToken')"
-                :input-attrs="{
-                  'aria-label': t('debugPanel.bearerToken'),
-                  autocomplete: 'off',
-                  ...invalidAttrs(t('debugPanel.bearerToken')),
-                }"
-              />
-            </FormItem>
-            <Button
-              :disabled="!token"
-              @click="token = ''"
-              >{{ t('debugPanel.clearToken') }}</Button
-            >
-          </TabPane>
-        </Tabs>
-        <Alert
-          v-if="!dataReady"
-          type="warning"
-          >{{ t('pageView.writeUnavailable') }}</Alert
-        >
-        <div class="action-row">
-          <Button
-            type="primary"
-            html-type="submit"
-            :loading="busy"
-            :disabled="
-              !dataReady || !route || routeChanged || (!!route.task && !!token && !taskAuthorized)
-            "
-            >{{ t('debugPanel.sendRequest') }}</Button
-          ><Button
-            v-if="busy"
-            @click="stop"
-            >{{ t('stream.stop') }}</Button
-          >
-        </div>
-      </Form>
-      <div class="debug-response">
-        <h2>{{ t('debugPanel.response') }}</h2>
-        <Alert
-          v-if="error"
-          id="debug-error"
-          type="error"
-          role="alert"
-          >{{ error }}</Alert
-        >
-        <template v-if="result">
-          <div class="action-row">
-            <Tag
-              role="status"
-              color="gray"
-              >HTTP {{ result.status }}</Tag
-            ><span class="muted">{{ result.ms }} ms</span>
           </div>
-          <p v-if="result.requestID">
-            {{ t('audit.requestId') }} <code>{{ result.requestID }}</code>
-          </p>
-          <template
-            v-if="
-              displayRoute?.public_response.mode !== 'single' &&
-              result.status >= 200 &&
-              result.status < 300
-            "
+          <Alert
+            v-if="routeChanged"
+            type="warning"
           >
-            <p role="status">
-              {{ busy ? t('stream.connected') : stopped ? t('stream.stopped') : t('stream.ended') }}
-            </p>
-            <p>
-              {{ t('stream.firstEvent') }}
-              {{ firstEvent === undefined ? '-' : firstEvent + ' ms' }}
-            </p>
-            <small>{{ t('stream.displayLimit') }}</small>
-            <pre class="code-block">{{
-              events
-                .map(
-                  (e) => e.ms + ' ms  ' + e.event + (e.id ? ' [' + e.id + ']' : '') + '\n' + e.data,
+            {{ t('debugDraft.apiChanged') }}
+            <Button
+              type="text"
+              :disabled="busy"
+              @click="useLatestApi"
+              >{{ t('debugDraft.useLatest') }}</Button
+            >
+          </Alert>
+          <Alert
+            v-if="displayRoute?.task && token && !taskAuthorized && !routeChanged"
+            type="warning"
+          >
+            {{ t('task.applicationRequired') }}
+          </Alert>
+          <Alert v-if="displayRoute?.task">{{ t('task.semantics') }}</Alert>
+          <FormItem
+            v-if="displayRoute?.call_policy?.idempotency"
+            label="Idempotency-Key"
+            required
+          >
+            <SecretInput
+              v-model="idempotencyKey"
+              name="Idempotency-Key"
+              :input-attrs="{
+                'aria-label': 'Idempotency-Key',
+                maxlength: 128,
+                autocomplete: 'off',
+                ...invalidAttrs('Idempotency-Key'),
+              }"
+            />
+          </FormItem>
+          <section v-if="task">
+            <Alert
+              v-if="task.unknown"
+              type="warning"
+            >
+              {{
+                t(
+                  relatedTasks.some((peer) => peer.task?.role === 'lookup')
+                    ? 'task.recoveryRequired'
+                    : 'task.recoveryUnavailable',
                 )
-                .join('\n\n')
-            }}</pre>
-          </template>
-          <a
-            v-if="download"
-            :href="download.url"
-            :download="download.name"
-            >{{ t('raw.download') }} · {{ download.name }} · {{ download.bytes }} B</a
-          >
+              }}
+            </Alert>
+            <p v-if="task.id">
+              <code>{{ task.id }}</code> · {{ task.state }}
+            </p>
+            <Button
+              v-for="peer in relatedTasks"
+              :key="peer.id"
+              :disabled="busy"
+              @click="chooseTaskOperation(peer)"
+              >{{ peer.task?.role }}</Button
+            >
+          </section>
           <Tabs
-            v-if="
-              displayRoute?.public_response.mode === 'single' ||
-              result.status < 200 ||
-              result.status >= 300
-            "
-            default-active-key="body"
+            v-if="displayRoute"
+            v-model:active-key="requestTab"
+            class="request-tabs"
           >
             <TabPane
-              key="body"
-              :title="t('debugPanel.responseBody')"
+              key="parameters"
+              :title="t('debugPanel.parameters')"
             >
-              <pre class="code-block">{{
-                result.payload || t('debugPanel.emptyResponseBody')
-              }}</pre>
+              <FormItem
+                v-for="parameter in placeholders"
+                :key="parameter"
+                :label="t('debugPanel.pathParameter', { name: parameter })"
+                required
+              >
+                <SecretInput
+                  v-if="displayRoute?.task?.role === 'lookup' && parameter === 'key'"
+                  v-model="parameters[parameter]"
+                  :name="t('debugPanel.pathParameter', { name: parameter })"
+                  :input-attrs="{
+                    'aria-label': t('debugPanel.pathParameter', { name: parameter }),
+                    autocomplete: 'off',
+                    ...invalidAttrs(t('debugPanel.pathParameter', { name: parameter })),
+                  }"
+                />
+                <Input
+                  v-else
+                  v-model="parameters[parameter]"
+                  :placeholder="t('debugPanel.enterAPathValue')"
+                  :input-attrs="{
+                    'aria-label': t('debugPanel.pathParameter', { name: parameter }),
+                    ...invalidAttrs(t('debugPanel.pathParameter', { name: parameter })),
+                  }"
+                />
+              </FormItem>
+              <QueryEditor
+                :key="apiID"
+                v-model="query"
+                :fields="displayRoute?.public_request.query"
+              />
+              <FormItem
+                v-if="displayRoute?.stream_policy?.resume === 'upstream_cursor'"
+                :label="t('stream.lastEventID')"
+              >
+                <SecretInput
+                  v-model="cursor"
+                  :name="t('stream.lastEventID')"
+                  :input-attrs="{
+                    'aria-label': t('stream.lastEventID'),
+                    maxlength: 256,
+                    autocomplete: 'off',
+                    ...invalidAttrs(t('stream.lastEventID')),
+                  }"
+                />
+                <Button
+                  v-if="latestCursor"
+                  :disabled="busy"
+                  @click="cursor = latestCursor"
+                  >{{ t('stream.useCursor') }}</Button
+                >
+              </FormItem>
             </TabPane>
             <TabPane
               key="headers"
-              :title="t('debugPanel.responseHeaders')"
+              :title="t('debugPanel.headers')"
             >
-              <Table
-                stripe
-                v-if="result.headers.length"
-                :data="result.headers"
-                :columns="[
-                  { title: t('requestEditor.header'), dataIndex: 'name' },
-                  { title: t('projectionEditor.value'), dataIndex: 'value' },
-                ]"
-                row-key="name"
-                :bordered="false"
-                :pagination="false"
-                size="small"
-              />
-              <p v-else>{{ t('debugPanel.noResponseHeadersAvailable') }}</p>
+              <Alert
+                v-if="unsupportedHeaders.length"
+                type="warning"
+                >{{
+                  t('debugPanel.blockedHeaders', { names: unsupportedHeaders.join(', ') })
+                }}.</Alert
+              >
+              <p
+                v-if="!supportedHeaders.length"
+                class="request-help"
+              >
+                {{ t('debugPanel.thisApiHasNoConfigurableRequestHeaders') }}
+              </p>
+              <div
+                v-for="[name, header] in supportedHeaders"
+                :key="name"
+                class="header-parameter"
+              >
+                <Checkbox
+                  v-if="!header.required"
+                  v-model="sendHeaders[name]"
+                  >{{ t('debugPanel.include') }} {{ name }}</Checkbox
+                >
+                <FormItem
+                  v-if="header.required || sendHeaders[name]"
+                  :label="String(name)"
+                  :required="header.required"
+                  ><Input
+                    v-model="headerValues[name]"
+                    :placeholder="t('debugPanel.enterAHeaderValue')"
+                    :input-attrs="{ 'aria-label': String(name) }"
+                /></FormItem>
+              </div>
             </TabPane>
-          </Tabs>
-        </template>
-        <EmptyState
-          v-else-if="!error && !busy"
-          :description="t('debugPanel.awaitResponse')"
-        />
-        <p
-          v-else-if="busy && !result"
-          class="request-help"
-          role="status"
-        >
-          {{ t('common.loading') }}
-        </p>
-      </div>
-    </div>
+            <TabPane
+              key="body"
+              :title="t('debugPanel.body')"
+            >
+              <OpaqueInput
+                v-if="displayRoute?.public_request.raw"
+                v-model="rawInput"
+                :spec="displayRoute.public_request.raw"
+                :exact-file="exactUpload"
+                :error-id="
+                  errorTarget === t('raw.file') || errorTarget === t('raw.body')
+                    ? 'debug-error'
+                    : undefined
+                "
+              />
+              <FormItem
+                v-if="exactUpload"
+                label="Content-Digest"
+                required
+              >
+                <Input
+                  :placeholder="t('forms.digestExample')"
+                  v-model="bodyDigest"
+                  :input-attrs="{
+                    'aria-label': 'Content-Digest',
+                    autocomplete: 'off',
+                    ...invalidAttrs('Content-Digest'),
+                  }"
+                />
+              </FormItem>
+              <FormItem
+                v-else-if="displayRoute?.public_request.body"
+                :label="t('requestEditor.jsonBody')"
+                :required="displayRoute.public_request.body_required"
+              >
+                <Textarea
+                  v-model="body"
+                  :auto-size="{ minRows: 6 }"
+                  placeholder="{}"
+                  :textarea-attrs="{
+                    'aria-label': t('requestEditor.jsonBody'),
+                    spellcheck: false,
+                    ...invalidAttrs(t('requestEditor.jsonBody')),
+                  }"
+                />
+              </FormItem>
+              <p
+                v-else
+                class="request-help"
+              >
+                {{ t('debugPanel.thisApiDoesNotAcceptARequestBody') }}
+              </p>
+            </TabPane>
+            <TabPane
+              key="authentication"
+              :title="t('debugPanel.authentication')"
+            >
+              <FormItem
+                :label="t('debugPanel.bearerToken')"
+                required
+                :help="t('debugPanel.useTheClientCredentialsGrantToGetA')"
+              >
+                <SecretInput
+                  v-model="token"
+                  :name="t('debugPanel.bearerToken')"
+                  :input-attrs="{
+                    'aria-label': t('debugPanel.bearerToken'),
+                    autocomplete: 'off',
+                    ...invalidAttrs(t('debugPanel.bearerToken')),
+                  }"
+                />
+              </FormItem>
+              <Button
+                :disabled="!token"
+                @click="token = ''"
+                >{{ t('debugPanel.clearToken') }}</Button
+              >
+            </TabPane> </Tabs
+          ><EmptyState
+            v-else
+            :description="t('debugPanel.selectAPublishedApi')"
+            ><a
+              href="#catalog"
+              target="_blank"
+              rel="noopener"
+              >{{ t('portal.apiDocumentation') }}</a
+            ></EmptyState
+          >
+          <Alert
+            v-if="!dataReady"
+            type="warning"
+            >{{ t('pageView.writeUnavailable') }}</Alert
+          >
+        </Form></template
+      ><template #second>
+        <div class="debug-response">
+          <h2>{{ t('debugPanel.response') }}</h2>
+          <Alert
+            v-if="error"
+            id="debug-error"
+            type="error"
+            role="alert"
+            >{{ error }}</Alert
+          >
+          <template v-if="result">
+            <div class="action-row">
+              <Tag
+                role="status"
+                :color="result.status >= 400 ? 'red' : result.status >= 300 ? 'orange' : 'green'"
+                >HTTP {{ result.status }}</Tag
+              ><span class="muted">{{ result.ms }} ms</span>
+            </div>
+            <p v-if="result.requestID">
+              {{ t('audit.requestId') }} <code>{{ result.requestID }}</code
+              ><CopyButton
+                :name="t('audit.requestId')"
+                :value="result.requestID"
+                icon-only
+              />
+              <a
+                :href="'#logs?request_id=' + encodeURIComponent(result.requestID)"
+                target="_blank"
+                rel="noopener"
+                >{{ t('common.requestLogs') }} ↗</a
+              >
+            </p>
+            <template
+              v-if="
+                displayRoute?.public_response.mode !== 'single' &&
+                result.status >= 200 &&
+                result.status < 300
+              "
+            >
+              <p role="status">
+                {{
+                  busy ? t('stream.connected') : stopped ? t('stream.stopped') : t('stream.ended')
+                }}
+              </p>
+              <p>
+                {{ t('stream.firstEvent') }}
+                {{ firstEvent === undefined ? '-' : firstEvent + ' ms' }}
+              </p>
+              <small>{{ t('stream.displayLimit') }}</small>
+              <pre class="code-block">{{
+                events
+                  .map(
+                    (e) =>
+                      e.ms + ' ms  ' + e.event + (e.id ? ' [' + e.id + ']' : '') + '\n' + e.data,
+                  )
+                  .join('\n\n')
+              }}</pre>
+            </template>
+            <a
+              v-if="download"
+              :href="download.url"
+              :download="download.name"
+              >{{ t('raw.download') }} · {{ download.name }} · {{ download.bytes }} B</a
+            >
+            <Tabs
+              v-if="
+                displayRoute?.public_response.mode === 'single' ||
+                result.status < 200 ||
+                result.status >= 300
+              "
+              default-active-key="body"
+            >
+              <TabPane
+                key="body"
+                :title="t('debugPanel.responseBody')"
+              >
+                <CopyButton
+                  v-if="result.payload && !download"
+                  :value="result.payload"
+                  :name="t('debugPanel.responseBody')"
+                />
+                <pre class="code-block">{{
+                  result.payload || t('debugPanel.emptyResponseBody')
+                }}</pre>
+              </TabPane>
+              <TabPane
+                key="headers"
+                :title="t('debugPanel.responseHeaders')"
+              >
+                <Table
+                  v-if="result.headers.length"
+                  :data="result.headers"
+                  :columns="[
+                    { title: t('requestEditor.header'), dataIndex: 'name' },
+                    { title: t('projectionEditor.value'), dataIndex: 'value' },
+                  ]"
+                  row-key="name"
+                  :bordered="false"
+                  :pagination="false"
+                  size="small"
+                />
+                <p v-else>{{ t('debugPanel.noResponseHeadersAvailable') }}</p>
+              </TabPane>
+            </Tabs>
+          </template>
+          <EmptyState
+            v-else-if="!error && !busy"
+            :description="t('debugPanel.awaitResponse')"
+          />
+          <p
+            v-else-if="busy && !result"
+            class="request-help"
+            role="status"
+          >
+            {{ t('common.loading') }}
+          </p>
+        </div>
+      </template></Split
+    >
     <Modal
       v-if="cancelPath"
       :title="t('task.confirmCancel')"
@@ -998,12 +1061,50 @@ function confirmCancel() {
   gap: 8px;
 }
 .debug-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 24px;
+  height: max(480px, calc(100dvh - 220px));
+}
+.debug-request,
+.debug-response {
+  height: 100%;
+  overflow: auto;
+  min-width: 0;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.debug-grid a {
+  color: rgb(var(--primary-6));
+  white-space: nowrap;
+}
+.endpoint-preview a {
+  margin-inline-start: auto;
+}
+.request-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--color-bg-2);
+  padding-block: 8px 16px;
+}
+.debug-request .request-bar h2 {
+  margin: 0;
 }
 .debug-request {
-  min-width: 0;
+  padding-inline-end: 8px;
+}
+.debug-response > :deep(.arco-empty) {
+  margin-block: auto;
+}
+.debug-request :deep(.arco-form-item-help) {
+  margin-top: 6px;
+}
+.debug-request :deep(.arco-form-item:has(.secret-input)) {
+  margin-bottom: 20px;
+}
+.debug-response {
+  overflow-wrap: anywhere;
 }
 .debug-request h2,
 .debug-response h2 {
@@ -1019,7 +1120,6 @@ function confirmCancel() {
   padding: 12px;
   margin-bottom: 20px;
   border: 1px solid var(--color-border-2);
-  border-radius: 8px;
   background: var(--color-fill-1);
 }
 .endpoint-preview code {
@@ -1032,7 +1132,6 @@ function confirmCancel() {
   min-width: 0;
   padding: 20px;
   border: 1px solid var(--color-border-2);
-  border-radius: 8px;
   background: var(--color-fill-1);
 }
 .debug-response h2 {
@@ -1044,7 +1143,25 @@ function confirmCancel() {
 }
 @media (max-width: 820px) {
   .debug-grid {
-    grid-template-columns: 1fr;
+    display: block;
+    height: auto;
+  }
+  .debug-grid :deep(.arco-split-pane) {
+    width: 100% !important;
+    height: auto;
+  }
+  .debug-grid :deep(.arco-resizebox-trigger),
+  .debug-grid :deep(.arco-split-trigger) {
+    display: none;
+  }
+  .debug-request,
+  .debug-response {
+    height: auto;
+    overflow: visible;
+  }
+  .debug-response {
+    margin-top: 16px;
+    min-height: 240px;
   }
 }
 </style>

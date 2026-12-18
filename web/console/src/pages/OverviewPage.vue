@@ -779,7 +779,6 @@ function axisLabel(bucket: Bucket) {
   gap: 6px;
   padding: 8px 10px;
   background: var(--color-fill-1);
-  border-radius: 4px;
 }
 .resource-grid :deep(.arco-btn) {
   padding-inline: 0;

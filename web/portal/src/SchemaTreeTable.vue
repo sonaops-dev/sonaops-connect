@@ -46,7 +46,6 @@ const columns = computed(() => [
 <template>
   <TableScrollRegion :name="name">
     <Table
-      stripe
       :columns="columns"
       :data="rows"
       :default-expanded-keys="['[]']"

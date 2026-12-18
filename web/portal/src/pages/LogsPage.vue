@@ -2,7 +2,7 @@
 import CallLogs from '../../../shared/src/CallLogs.vue'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
-const props = defineProps<{ heading: PageHeading }>()
+const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 </script>
 
 <template>
@@ -11,6 +11,10 @@ const props = defineProps<{ heading: PageHeading }>()
     :title="props.heading.title"
     :description="props.heading.description"
   >
-    <CallLogs endpoint="/manage/portal/logs" />
+    <CallLogs
+      :key="props.params.toString()"
+      :params="props.params"
+      endpoint="/manage/portal/logs"
+    />
   </PageView>
 </template>

@@ -46,6 +46,7 @@ const inputID = computed(() => String(props.inputAttrs?.id || `secret-${generate
 
 <style scoped>
 .secret-input {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;

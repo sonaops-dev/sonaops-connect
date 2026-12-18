@@ -17,6 +17,7 @@ import { t } from '../../../shared/src/locale'
 import { scrollBehavior } from '../../../shared/src/motion'
 import { computed, inject, nextTick, provide, ref, toRaw, useId } from 'vue'
 import { Button, Checkbox, Input, InputNumber, Select, Tree } from '@arco-design/web-vue'
+import CodePreview from '../../../shared/src/CodePreview.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import type { Schema, SchemaType } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
@@ -473,8 +474,9 @@ function setNumber(
             :name="`schema-properties-${instanceID}`"
           >
             <summary>
-              <code>{{ key }}</code> · {{ child.reference?.key || child.type }}
-              <span v-if="schema.required?.includes(key)"> · {{ t('common.required') }}</span>
+              <code>{{ key }}</code
+              ><span>{{ child.reference?.key || child.type }}</span>
+              <span v-if="schema.required?.includes(key)">{{ t('common.required') }}</span>
             </summary>
             <div class="named-row">
               <label
@@ -527,6 +529,13 @@ function setNumber(
         />
       </fieldset>
     </div>
+    <details v-if="!treeRootIsNested">
+      <summary>{{ t('catalog.jsonSchema') }}</summary>
+      <CodePreview
+        :title="t('catalog.jsonSchema')"
+        :value="JSON.stringify(schema, null, 2)"
+      />
+    </details>
   </div>
   <Modal
     v-if="pendingProperty"
@@ -577,6 +586,8 @@ function setNumber(
   min-width: 0;
 }
 .schema-editor--root {
+  display: grid;
+  gap: 16px;
   container: schema-editor / inline-size;
 }
 .schema-editor-layout--complex {
@@ -607,13 +618,35 @@ function setNumber(
   display: grid;
   gap: 10px;
 }
+.schema-node {
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+.schema-node > legend {
+  margin-bottom: 12px;
+  padding: 0;
+}
+.schema-children > button,
+.schema-node > button {
+  justify-self: start;
+}
 .schema-children > details {
   border-top: 1px solid var(--line);
   padding-block: 8px;
 }
 .schema-children > details > summary {
+  gap: 12px;
   cursor: pointer;
   overflow-wrap: anywhere;
+}
+.schema-children summary code {
+  flex: 1;
+  min-width: 0;
+}
+.schema-children summary span {
+  font-size: 12px;
+  color: var(--color-text-2);
 }
 .schema-children > details[open] > .named-row {
   margin-block: 12px;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HttpMethod from '../../shared/src/HttpMethod.vue'
 import { t } from '../../shared/src/locale'
 import {
   Button,
@@ -407,7 +408,21 @@ function setSuccessStatuses(_value: string, event: Event) {
     id="api-base"
     class="panel padded editor-section"
   >
-    <h2>{{ t('routeForm.endpoint') }}</h2>
+    <aside class="route-preview">
+      <strong>{{ t('apiUx.publicAccess') }}</strong>
+      <div>
+        <HttpMethod :method="route.method" /> <code>{{ route.path }}</code>
+      </div>
+      <span class="muted">↓</span>
+      <strong>{{ t('apiUx.upstreamRequest') }}</strong>
+      <span>{{
+        upstreams.find((item) => item.id === route.upstream_id)?.name ||
+        t('routeForm.selectUpstream')
+      }}</span>
+      <div>
+        <HttpMethod :method="route.upstream_method" /> <code>{{ route.upstream_path }}</code>
+      </div>
+    </aside>
     <fieldset v-if="route.task">
       <legend>{{ t('task.lifecycle') }}</legend>
       <p>{{ t('task.boundary') }}</p>
@@ -831,8 +846,31 @@ function setSuccessStatuses(_value: string, event: Event) {
 </template>
 
 <style scoped>
-#api-base {
-  width: min(100%, 960px);
+.route-preview {
+  display: grid;
+  gap: 10px;
+  padding: 20px;
+  background: var(--color-fill-1);
+  overflow-wrap: anywhere;
+  align-self: start;
+}
+@container workspace (min-width: 1000px) {
+  #api-base {
+    grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+    column-gap: 32px;
+  }
+  #api-base > :not(.route-preview) {
+    grid-column: 1;
+  }
+  #api-base:has(> fieldset) .route-preview {
+    grid-row: 1 / span 2;
+  }
+  .route-preview {
+    grid-column: 2;
+    grid-row: 1;
+    position: sticky;
+    top: 60px;
+  }
 }
 #api-base .route-method {
   max-width: 144px;
@@ -866,10 +904,8 @@ function setSuccessStatuses(_value: string, event: Event) {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 18px;
-  padding: 12px 18px;
+  padding: 0 16px;
   background: var(--color-bg-2);
-  border: 1px solid var(--line);
-  border-radius: 10px;
 }
 .api-sections :deep(.arco-tabs) {
   width: 100%;
@@ -879,7 +915,7 @@ function setSuccessStatuses(_value: string, event: Event) {
 }
 .editor-section {
   display: grid;
-  gap: 12px;
+  gap: 20px;
   scroll-margin-top: 64px;
 }
 .editor-section > .arco-btn {

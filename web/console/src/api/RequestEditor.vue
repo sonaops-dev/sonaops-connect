@@ -199,9 +199,9 @@ function toggleBody(checked: boolean) {
       v-for="{ key, legend, name, schema, add: addParameter } in sections"
       :key="key"
     >
-      <legend>{{ t(legend) }}</legend>
+      <legend>{{ t(legend) }} ({{ parameterRows(key).length }})</legend>
       <p
-        v-if="key === 'path'"
+        v-if="key === 'path' && parameterRows(key).length"
         class="muted"
       >
         {{ t('requestEditor.declareEachPlaceholderInTheUrlTemplate') }}
@@ -211,7 +211,6 @@ function toggleBody(checked: boolean) {
         :name="`${title} · ${t(legend)}`"
       >
         <Table
-          stripe
           class="parameter-table"
           :data="parameterRows(key)"
           :columns="parameterColumns"
@@ -364,6 +363,31 @@ function toggleBody(checked: boolean) {
 .request-editor {
   display: grid;
   gap: 12px;
+}
+.request-editor > fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.request-editor > fieldset > legend {
+  float: left;
+  line-height: 32px;
+  padding: 0;
+  font-size: 14px;
+}
+.request-editor > fieldset > :not(legend, button) {
+  clear: both;
+}
+.request-editor > fieldset > button {
+  float: right;
+}
+.request-editor > fieldset:last-child > label:first-of-type {
+  max-width: 360px;
+  margin-block: 12px 16px;
+}
+.request-editor > fieldset:last-child > .arco-checkbox {
+  margin: 0 16px 16px 0;
 }
 .parameter-schema summary {
   cursor: pointer;

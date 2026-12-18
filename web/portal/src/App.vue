@@ -168,15 +168,17 @@ function selectCatalogApi(id: string, replace = false) {
         :key="page"
         :heading="heading"
         v-bind="
-          page === 'debug'
-            ? { selected: debugSelection }
-            : page === 'catalog'
-              ? { selected: catalogSelection }
-              : page === 'account'
-                ? { email: session.email }
-                : page === 'applications'
-                  ? { createOnMount: createApplication }
-                  : {}
+          page === 'logs'
+            ? { params }
+            : page === 'debug'
+              ? { selected: debugSelection }
+              : page === 'catalog'
+                ? { selected: catalogSelection }
+                : page === 'account'
+                  ? { email: session.email }
+                  : page === 'applications'
+                    ? { createOnMount: createApplication }
+                    : {}
         "
         v-on="
           page === 'overview'

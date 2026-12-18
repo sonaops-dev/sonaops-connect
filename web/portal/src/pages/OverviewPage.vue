@@ -157,7 +157,6 @@ const shortcuts = [
   gap: 24px;
   padding: 20px;
   margin-bottom: 16px;
-  border-radius: 4px;
   background: var(--color-bg-2);
 }
 .getting-started-copy h2 {

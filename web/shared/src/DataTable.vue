@@ -86,7 +86,6 @@ defineSlots<{
       :scroll-key="scrollKey ?? `${page}/${pageSize}`"
     >
       <Table
-        stripe
         :data="annotatedRows"
         :columns="slotColumns"
         row-key="id"

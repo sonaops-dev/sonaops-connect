@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HttpMethod from './HttpMethod.vue'
 import CopyButton from './CopyButton.vue'
 import WorkspaceDrawer from './WorkspaceDrawer.vue'
 import { callOutcome } from './callOutcome'
@@ -6,7 +7,7 @@ import { t } from './locale'
 import {
   Alert,
   Button,
-  DatePicker,
+  RangePicker,
   Descriptions,
   DescriptionsItem,
   Input,
@@ -22,9 +23,18 @@ import type { CallLog } from './api'
 import type { LoadStatus } from './pageData'
 
 const props = defineProps<{ endpoint: string; params?: URLSearchParams }>()
+const ranges = [15, 60, 1440].map((minutes) => ({
+  label: minutes < 60 ? '15 min' : minutes / 60 + ' h',
+  value: () => {
+    const now = new Date()
+    const end = new Date(now.getTime() + now.getTimezoneOffset() * 60000)
+    return [new Date(end.getTime() - minutes * 60000), end] as [Date, Date]
+  },
+}))
 const emptyFilter = { application: '', api: '', request_id: '', status: '', from: '', to: '' }
 const filter = ref({
   ...emptyFilter,
+  request_id: props.params?.get('request_id') ?? '',
   application: props.params?.get('application_id') ?? '',
   api: props.params?.get('api_id') ?? '',
   from: utcInput(props.params?.get('from')),
@@ -171,30 +181,22 @@ onMounted(reload)
         }"
         :disabled="loading"
       />
-      <label class="list-toolbar__field">
-        <span class="visually-hidden">{{ t('callLogs.fromUTC') }}</span>
-        <DatePicker
-          :model-value="filter.from || undefined"
-          :placeholder="t('callLogs.fromUTC')"
-          show-time
-          allow-clear
-          value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
-          :disabled="loading"
-          @change="filter.from = String($event ?? '')"
-        />
-      </label>
-      <label class="list-toolbar__field">
-        <span class="visually-hidden">{{ t('callLogs.toUTC') }}</span>
-        <DatePicker
-          :model-value="filter.to || undefined"
-          :placeholder="t('callLogs.toUTC')"
-          show-time
-          allow-clear
-          value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
-          :disabled="loading"
-          @change="filter.to = String($event ?? '')"
-        />
-      </label>
+      <RangePicker
+        class="list-toolbar__field log-range"
+        :model-value="filter.from && filter.to ? [filter.from, filter.to] : undefined"
+        :placeholder="[t('callLogs.fromUTC'), t('callLogs.toUTC')]"
+        show-time
+        allow-clear
+        :shortcuts="ranges"
+        value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
+        :disabled="loading"
+        @change="
+          (value) => {
+            filter.from = String(value?.[0] ?? '')
+            filter.to = String(value?.[1] ?? '')
+          }
+        "
+      />
       <template #query>
         <Input
           v-model="filter.request_id"
@@ -207,7 +209,6 @@ onMounted(reload)
       </template>
       <template #actions>
         <Button
-          v-if="hasAppliedFilter || Object.values(filter).some(Boolean)"
           :disabled="loading"
           @click="clearFilters"
           >{{ t('callLogs.clearFilters') }}</Button
@@ -279,7 +280,9 @@ onMounted(reload)
         class="table-wrap"
       >
         <DataTable
-          :action-column-width="132"
+          :action-column-width="108"
+          :column-widths="[182, undefined, 170, 110, 100, 170]"
+          :column-min-widths="[undefined, 320]"
           unpaginated
           :scroll-key="batchRevision"
           :rows="rows"
@@ -289,6 +292,7 @@ onMounted(reload)
             t('callLogs.result'),
             t('catalog.httpStatus'),
             t('callLogs.duration'),
+            t('audit.requestId'),
             t('common.actions'),
           ]"
         >
@@ -301,15 +305,26 @@ onMounted(reload)
               ></template
             >
             <template v-if="column === 1">
-              <span>{{ row.api_name || t('callLogs.unknownApi') }}</span>
-              <small>{{ row.app_name || t('callLogs.unknownApp') }}</small>
-              <small v-if="row.method || row.api_path"
-                ><code>{{ row.method }} {{ row.api_path }}</code></small
-              >
+              <div class="log-api">
+                <HttpMethod
+                  v-if="row.method"
+                  :method="row.method"
+                />
+                {{ row.api_name || t('callLogs.unknownApi') }}
+              </div>
+              <div class="log-context">
+                {{ row.app_name || t('callLogs.unknownApp') }}
+                <code v-if="row.api_path"> · {{ row.api_path }}</code>
+              </div>
             </template>
             <template v-if="column === 2">
               <Tag :color="tone(row)">{{ outcomeLabel(row) }}</Tag>
-              <small>{{ row.code }}</small>
+              <div
+                v-if="row.code && row.code !== 'OK'"
+                class="log-context"
+              >
+                {{ row.code }}
+              </div>
               <Tag
                 v-if="row.write_outcome_unknown"
                 color="orange"
@@ -318,8 +333,15 @@ onMounted(reload)
             </template>
             <template v-if="column === 3">{{ row.status || '–' }}</template>
             <template v-if="column === 4">{{ row.latency_ms }} ms</template>
+            <template v-if="column === 5 && row.request_id"
+              ><code :title="row.request_id">{{ row.request_id.slice(0, 10) }}…</code
+              ><CopyButton
+                icon-only
+                :name="t('audit.requestId')"
+                :value="row.request_id"
+            /></template>
             <Button
-              v-if="column === 5"
+              v-if="column === 6"
               type="text"
               :aria-label="t('audit.viewRequestDetails', { id: row.request_id })"
               @click="selected = row"
@@ -353,7 +375,7 @@ onMounted(reload)
     <WorkspaceDrawer
       :visible="!!selected"
       :title="t('callLogs.requestDetails')"
-      :width="'min(560px, 100vw)'"
+      :width="'min(720px, 100vw)'"
       unmount-on-close
       @cancel="selected = undefined"
     >
@@ -363,6 +385,23 @@ onMounted(reload)
       >
         {{ t('callLogs.completionHelp') }}
       </p>
+      <div
+        class="action-row"
+        v-if="selected?.api_id && selected.api_name && endpoint === '/manage/portal/logs'"
+      >
+        <a
+          :href="'#catalog?api=' + encodeURIComponent(selected.api_id)"
+          target="_blank"
+          rel="noopener"
+          >{{ t('portal.apiDocumentation') }} ↗</a
+        >
+        <a
+          :href="'#debug?api=' + encodeURIComponent(selected.api_id)"
+          target="_blank"
+          rel="noopener"
+          >{{ t('catalog.openDebugger') }} ↗</a
+        >
+      </div>
       <Descriptions
         v-if="selected"
         :column="1"
@@ -436,11 +475,39 @@ onMounted(reload)
   </section>
 </template>
 <style scoped>
+.log-api,
+.log-context {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log-api {
+  font-weight: 500;
+}
+.log-context {
+  margin-top: 4px;
+  color: var(--color-text-3);
+  font-size: 12px;
+}
+
 .list-toolbar__field.log-status {
   flex-basis: 116px;
 }
-.list-toolbar__field :deep(.arco-picker) {
-  width: 100%;
+.list-toolbar__field.log-range {
+  flex-basis: 360px;
+  min-width: min(100%, 300px);
+}
+@container workspace (min-width: 980px) and (max-width: 1350px) {
+  .list-surface :deep(.list-toolbar__filters) {
+    flex-wrap: nowrap;
+  }
+  .list-surface :deep(.list-toolbar__field) {
+    min-width: 0;
+  }
+  .list-surface :deep(.log-range) {
+    min-width: 270px;
+  }
 }
 .log-pagination {
   display: flex;

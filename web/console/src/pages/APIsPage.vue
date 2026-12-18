@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HttpMethod from '../../../shared/src/HttpMethod.vue'
 import { captureWorkspacePosition } from '../../../shared/src/workspaceScroll'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
@@ -299,7 +300,7 @@ function resizeColumn(key: string, width: number) {
 
 const columns = computed(() => [
   { title: t('common.name'), dataIndex: 'name', width: 220, minWidth: 160 },
-  { title: t('callLogs.method'), dataIndex: 'method', width: 86 },
+  { title: t('callLogs.method'), dataIndex: 'method', slotName: 'method', width: 106 },
   {
     title: t('routeForm.publicPath'),
     dataIndex: 'path',
@@ -569,6 +570,12 @@ function validateEditor(draft: APIRoute) {
   return !fields.length
 }
 
+const saveForTest = computed(
+  () =>
+    activeSection.value === 'api-test' &&
+    !saveImportReview.value &&
+    (!routeID.value || (canTestCurrent.value && dirty.value)),
+)
 function save(stay = false) {
   const draft = route.value
   if (!draft || workbenchBusy() || blocked.value || !validateEditor(draft)) return
@@ -613,7 +620,9 @@ function save(stay = false) {
   <PageView
     layout="editor"
     v-if="route"
-    :title="routeID ? t('apIs.editApi') : t('apIs.newApi')"
+    :title="
+      routeID ? [t('apIs.editApi'), route.name].filter(Boolean).join(' · ') : t('apIs.newApi')
+    "
     :description="t('apIs.configureAndSaveADraftApiContract')"
     :load-status="status"
     :load-error="error"
@@ -658,7 +667,7 @@ function save(stay = false) {
       ref="editorForm"
       class="dialog-form api-editor-form"
       novalidate
-      @submit.prevent="save(false)"
+      @submit.prevent="save(saveForTest)"
     >
       <section
         v-if="invalidFields.length"
@@ -712,13 +721,6 @@ function save(stay = false) {
             <p v-else-if="!canTestCurrent">{{ t('workspace.noTestPermission') }}</p>
             <p v-else-if="dirty">{{ t('workspace.saveBeforeTest') }}</p>
             <p v-else>{{ t('workspace.testingSavedRevision') }}</p>
-            <Button
-              v-if="!routeID || (canTestCurrent && dirty)"
-              :loading="saving"
-              :disabled="workbenchBusy() || blocked"
-              @click="save(true)"
-              >{{ t(routeID ? 'workspace.saveAndTest' : 'apIs.saveDraft') }}</Button
-            >
             <div
               v-if="routeID && canTestCurrent"
               v-show="!dirty || workbenchBusy()"
@@ -736,6 +738,12 @@ function save(stay = false) {
     </form>
     <template #footer>
       <footer class="editor-actions">
+        <span
+          v-if="dirty && !actionError"
+          class="muted"
+          style="margin-inline-end: auto"
+          >{{ t('workspace.dirty') }}</span
+        >
         <p
           v-if="actionError"
           class="error-notice"
@@ -754,7 +762,15 @@ function save(stay = false) {
           form="api-editor-form"
           :loading="saving"
           :disabled="workbenchBusy() || blocked"
-          >{{ t(saveImportReview ? 'importCandidates.saveReview' : 'apIs.saveDraft') }}</Button
+          >{{
+            t(
+              saveImportReview
+                ? 'importCandidates.saveReview'
+                : saveForTest && routeID
+                  ? 'workspace.saveAndTest'
+                  : 'apIs.saveDraft',
+            )
+          }}</Button
         >
       </footer>
     </template>
@@ -886,7 +902,6 @@ function save(stay = false) {
           :scroll-key="`${currentPage}/${pageSize}`"
         >
           <Table
-            stripe
             :data="pageEntries"
             :columns="columns"
             row-key="id"
@@ -897,6 +912,7 @@ function save(stay = false) {
             @column-resize="resizeColumn"
             :pagination="false"
           >
+            <template #method="{ record }"><HttpMethod :method="record.method" /></template>
             <template #path="{ record: row }">
               <code
                 class="api-path"
@@ -1142,7 +1158,6 @@ function save(stay = false) {
   padding-bottom: max(12px, env(safe-area-inset-bottom));
   background: var(--color-bg-2);
   border: 1px solid var(--color-border-2);
-  border-radius: var(--border-radius-medium);
   box-shadow: 0 -2px 8px rgb(0 0 0 / 6%);
 }
 .editor-actions .error-notice {

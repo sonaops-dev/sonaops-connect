@@ -378,14 +378,17 @@ function deactivatePage(element: Element) {
         class="content"
         tabindex="-1"
       >
-        <Breadcrumb
-          v-if="current"
-          class="workspace-breadcrumb"
-        >
-          <BreadcrumbItem><IconHome aria-hidden="true" /> {{ workspaceName }}</BreadcrumbItem>
-          <BreadcrumbItem v-if="current.group">{{ current.group }}</BreadcrumbItem>
-          <BreadcrumbItem>{{ current.title }}</BreadcrumbItem>
-        </Breadcrumb>
+        <div class="workspace-breadcrumb">
+          <Breadcrumb v-if="current">
+            <BreadcrumbItem><IconHome aria-hidden="true" /> {{ workspaceName }}</BreadcrumbItem>
+            <BreadcrumbItem v-if="current.group">{{ current.group }}</BreadcrumbItem>
+            <BreadcrumbItem>{{ current.title }}</BreadcrumbItem>
+          </Breadcrumb>
+          <div
+            id="workspace-heading-actions"
+            style="margin-inline-start: auto"
+          ></div>
+        </div>
         <Transition
           name="workspace-page"
           mode="out-in"

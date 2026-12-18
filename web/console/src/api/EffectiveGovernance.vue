@@ -40,7 +40,6 @@ const rows=computed(()=>Object.entries(props.policies).map(([id,policy])=>({
     <details v-for="api in rows" :key="api.id">
       <summary>{{ api.name }}</summary>
       <Table
-        stripe
         :data="api.fields"
         :columns="[
           { title: t('governance.limit'), dataIndex: 'label' },

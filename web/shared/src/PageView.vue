@@ -9,6 +9,7 @@ import { beginWorkspaceLoad } from './workspaceLoading'
 import type { LoadStatus } from './pageData'
 const props = withDefaults(
   defineProps<{
+    compactHeading?: boolean
     layout?: 'list' | 'editor'
     title: string
     description: string
@@ -58,31 +59,34 @@ async function refresh() {
     </h1>
     <header
       v-else
-      class="page-heading"
+      :class="compactHeading ? 'visually-hidden' : 'page-heading'"
     >
       <div class="page-title">
         <div>
           <h1>{{ title }}</h1>
         </div>
-        <div
-          v-if="reload || ($slots.actions && !loadError)"
-          class="action-row"
-        >
-          <Button
-            v-if="reload"
-            shape="square"
-            :aria-label="t(reloadBusy ? 'pageView.refreshing' : 'pageView.refresh')"
-            :loading="reloadBusy"
-            :disabled="reloadBusy"
-            @click="refresh"
+        <Teleport
+          to="#workspace-heading-actions"
+          :disabled="!compactHeading"
+          ><div
+            v-if="reload || ($slots.actions && !loadError)"
+            class="action-row"
           >
-            <template #icon><IconRefresh /></template>
-          </Button>
-          <slot
-            v-if="mayShow && hadSnapshot"
-            name="actions"
-          />
-        </div>
+            <Button
+              v-if="reload"
+              shape="square"
+              :aria-label="t(reloadBusy ? 'pageView.refreshing' : 'pageView.refresh')"
+              :loading="reloadBusy"
+              :disabled="reloadBusy"
+              @click="refresh"
+            >
+              <template #icon><IconRefresh /></template>
+            </Button>
+            <slot
+              v-if="mayShow && hadSnapshot"
+              name="actions"
+            /></div
+        ></Teleport>
       </div>
     </header>
     <Alert
