@@ -5,17 +5,7 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import {
-  Alert,
-  Badge,
-  Button,
-  Doption,
-  Dropdown,
-  Input,
-  Select,
-  Table,
-  Tag,
-} from '@arco-design/web-vue'
+import { Alert, Badge, Button, Doption, Dropdown, Input, Select, Table } from '@arco-design/web-vue'
 import Modal from '../../../shared/src/Modal.vue'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -927,14 +917,22 @@ function save(stay = false) {
             </template>
             <template #group="{ record: row }">{{ row.group || '-' }}</template>
             <template #release="{ record: row }"
-              ><Tag :color="row.published ? 'arcoblue' : 'orange'">{{
-                row.publication_status === 'unpublished_changes'
-                  ? t('workspace.unpublished')
-                  : row.published
-                    ? t('upstreamChanges.published')
-                    : t('upstreamRelease.draft')
-              }}</Tag></template
-            >
+              ><Badge
+                :status="
+                  row.publication_status === 'unpublished_changes'
+                    ? 'warning'
+                    : row.published
+                      ? 'success'
+                      : 'normal'
+                "
+                :text="
+                  row.publication_status === 'unpublished_changes'
+                    ? t('workspace.unpublished')
+                    : row.published
+                      ? t('upstreamChanges.published')
+                      : t('upstreamRelease.draft')
+                "
+            /></template>
             <template #availability="{ record: row }"
               ><Badge
                 :status="row.enabled ? 'success' : 'normal'"

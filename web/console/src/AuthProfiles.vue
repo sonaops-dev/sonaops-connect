@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onBeforeUnmount, watch } from 'vue'
-import { Button, Input, Textarea, Select, Alert, Tag } from '@arco-design/web-vue'
+import { Button, Input, Textarea, Select, Alert, Badge } from '@arco-design/web-vue'
 import Modal from '../../shared/src/Modal.vue'
 import { useAction, usePageData } from '../../shared/src/pageData'
 import { admin, type AuthProfile } from './consoleAPI'
@@ -242,7 +242,10 @@ function confirmControl() {
       <template v-if="selected"
         ><p>
           <code>{{ selected.id }}</code>
-          <Tag>{{ selected.enabled ? t('common.enabled') : t('common.disabled') }}</Tag>
+          <Badge
+            :status="selected.enabled ? 'success' : 'normal'"
+            :text="selected.enabled ? t('common.enabled') : t('common.disabled')"
+          />
         </p>
         <Button
           :status="selected.enabled ? 'danger' : 'normal'"
@@ -301,8 +304,10 @@ function confirmControl() {
           class="action-row"
         >
           <code>{{ credential.id }}</code
-          ><Tag>{{ credential.state }}</Tag
-          ><Button
+          ><Badge
+            :status="'normal'"
+            :text="credential.state"
+          /><Button
             v-if="credential.state === 'pending'"
             :disabled="saving || writeBlocked"
             @click="requestControl('activate', credential.id)"

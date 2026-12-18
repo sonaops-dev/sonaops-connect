@@ -7,7 +7,7 @@ import {
   Radio,
   RadioGroup,
   Statistic,
-  Tag,
+  Badge,
   Tooltip,
 } from '@arco-design/web-vue'
 import {
@@ -46,10 +46,10 @@ const access = useConsoleAccess()
 const range = computed<Range>(() => (props.params.get('range') === '7d' ? '7d' : '24h'))
 const showAllReasons = ref(false)
 const deployments = {
-  submitted: { label: 'deployment.submitted', color: 'gray' },
-  deploying: { label: 'deployment.deploying', color: 'arcoblue' },
-  effective: { label: 'deployment.effective', color: 'green' },
-  partially_failed: { label: 'deployment.partiallyFailed', color: 'red' },
+  submitted: { label: 'deployment.submitted', status: 'normal' },
+  deploying: { label: 'deployment.deploying', status: 'processing' },
+  effective: { label: 'deployment.effective', status: 'success' },
+  partially_failed: { label: 'deployment.partiallyFailed', status: 'danger' },
 } as const
 
 const { data, busy, error, status, refresh } = usePageData(
@@ -355,9 +355,10 @@ function axisLabel(bucket: Bucket) {
                 <span>{{ t('overview.currentRelease') }}</span>
                 <strong>#{{ data.active_version }}</strong>
               </div>
-              <Tag :color="deployments[deployment.status].color">
-                {{ t(deployments[deployment.status].label) }}
-              </Tag>
+              <Badge
+                :status="deployments[deployment.status].status"
+                :text="t(deployments[deployment.status].label)"
+              />
             </div>
           </div>
           <div
@@ -746,9 +747,9 @@ function axisLabel(bucket: Bucket) {
   overflow-wrap: anywhere;
 }
 .api-ranking tbody :is(th, td) {
-  border-bottom: 0;
+  border-bottom: 1px solid var(--color-border-1);
 }
-.api-ranking tbody tr:nth-child(even) :is(th, td) {
+.api-ranking tbody tr:hover :is(th, td) {
   background: var(--color-fill-1);
 }
 .api-ranking th:first-child {

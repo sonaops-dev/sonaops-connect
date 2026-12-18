@@ -3,15 +3,18 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
+  Descriptions,
+  DescriptionsItem,
   InputNumber,
   Button,
   Checkbox,
   CheckboxGroup,
   Input,
   Textarea,
-  Tag,
+  Badge,
   Alert,
 } from '@arco-design/web-vue'
+import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -70,6 +73,8 @@ const { busy: saving, error: actionError, run } = useAction()
 const editor = ref<{ id?: string; policy: ClientPolicy }>()
 const cidrs = ref('')
 const initialEditor = ref('')
+const detailId = ref<string>()
+const detail = computed(() => data.value.clients.find((client) => client.id === detailId.value))
 const selected = ref<ManagementClient>()
 const credentials = ref<Credential[]>([])
 const issued = ref<IssuedCredential>()
@@ -310,30 +315,35 @@ function revoke() {
       <div class="table-wrap">
         <DataTable
           :action-column-width="176"
+          :numeric-columns="[2]"
+          :column-widths="[undefined, undefined, 160, 140]"
           :rows="data.clients"
           :columns="[
             t('common.application'),
             t('managementClients.access'),
+            t('managementClients.permissions'),
             t('common.status'),
             t('common.actions'),
           ]"
         >
           <template #default="{ row: client, column }">
             <template v-if="column === 0"
-              ><span>{{ client.name }}</span
-              ><small v-if="client.description">{{ client.description }}</small></template
+              ><Button
+                type="text"
+                @click="detailId = client.id"
+                >{{ client.name }}</Button
+              ></template
             >
             <template v-else-if="column === 1"
               >{{
                 [client.allow_rest && 'REST', client.allow_mcp && 'MCP'].filter(Boolean).join(', ')
-              }}
-              · {{ t('operators.scopeCount', { count: client.scopes.length }) }}</template
-            >
-            <Tag
-              v-else-if="column === 2"
-              :color="client.enabled ? 'green' : 'gray'"
-              >{{ client.enabled ? t('common.enabled') : t('common.disabled') }}</Tag
-            >
+              }} </template
+            ><template v-else-if="column === 2">{{ client.scopes.length }}</template>
+            <Badge
+              v-else-if="column === 3"
+              :status="client.enabled ? 'success' : 'normal'"
+              :text="client.enabled ? t('common.enabled') : t('common.disabled')"
+            />
             <template v-else
               ><Button
                 type="text"
@@ -366,6 +376,39 @@ function revoke() {
       </div>
     </section>
     <template #dialogs>
+      <WorkspaceDrawer
+        :visible="!!detail && !restricted"
+        :title="t('common.application')"
+        width="min(640px,100vw)"
+        mask-closable
+        @cancel="detailId = undefined"
+      >
+        <Descriptions
+          v-if="detail && !restricted"
+          :column="1"
+        >
+          <DescriptionsItem :label="t('common.name')">{{ detail.name }}</DescriptionsItem>
+          <DescriptionsItem :label="t('common.description')">{{
+            detail.description || '-'
+          }}</DescriptionsItem>
+          <DescriptionsItem :label="t('managementClients.clientId')"
+            ><code>{{ detail.client_id }}</code
+            ><CopyButton
+              icon-only
+              :name="t('managementClients.clientId')"
+              :value="detail.client_id"
+          /></DescriptionsItem>
+          <DescriptionsItem :label="t('managementClients.allowedSourceCidrs')">{{
+            detail.allowed_cidrs?.join(', ') || t('common.unrestricted')
+          }}</DescriptionsItem>
+          <DescriptionsItem :label="t('managementClients.requestsPerMinute')">{{
+            detail.requests_per_minute
+          }}</DescriptionsItem>
+          <DescriptionsItem :label="t('operators.scopes')">{{
+            detail.scopes.join(', ') || '-'
+          }}</DescriptionsItem>
+        </Descriptions>
+      </WorkspaceDrawer>
       <Modal
         v-if="editor"
         :title="
@@ -459,21 +502,19 @@ function revoke() {
       </Modal>
       <Modal
         v-if="selected && (!revokeTarget || (restricted && issued) || credentialRestricted)"
-        :title="
-          restricted
-            ? t('managementClients.credentials')
-            : t('managementClients.credentialsFor', { name: selected.name })
-        "
+        :title="t('managementClients.credentials')"
         :allow-when-restricted="!!issued"
         :busy="saving"
         :error="actionError"
         wide
         @close="closeCredentials"
       >
+        <strong v-if="!restricted">{{ selected.name }}</strong>
         <dl
           v-if="!restricted"
           class="management-connection"
         >
+          <dt class="credential-heading">{{ t('managementClients.connection') }}</dt>
           <div v-if="data.origin">
             <dt>{{ t('managementClients.managementOrigin') }}</dt>
             <dd>
@@ -592,31 +633,61 @@ function revoke() {
           />
           <p>{{ t('temporaryLogin.expires') }} {{ timestamp(issued.expires_at) }}</p>
         </section>
-        <ul v-if="!restricted && !credentialRestricted && credentials.length">
-          <li
-            v-for="credential in credentials"
-            :key="credential.id"
+        <section v-if="!restricted && !credentialRestricted && credentials.length">
+          <h3 class="credential-heading">{{ t('managementClients.existing') }}</h3>
+          <DataTable
+            unpaginated
+            :rows="credentials"
+            :columns="[
+              t('audit.credentialId'),
+              t('temporaryLogin.expires'),
+              t('common.status'),
+              t('common.actions'),
+            ]"
+            :column-widths="[undefined, 210, 110]"
+            :action-column-width="100"
           >
-            <code>{{ credential.id }}</code> ·
-            <span>{{
-              credential.revoked_at
-                ? t('managementClients.revoked')
-                : t('managementClients.expiresAt', { time: timestamp(credential.expires_at) })
-            }}</span>
-            <Button
-              v-if="!credential.revoked_at"
-              type="text"
-              status="danger"
-              :disabled="saving || credentialWriteBlocked || !!credentialLoadError"
-              @click="revokeTarget = credential"
-              >{{ t('managementClients.revoke') }}</Button
-            >
-          </li>
-        </ul>
+            <template #default="{ row: credential, column }">
+              <template v-if="column === 0"
+                ><code :title="credential.id"
+                  >{{ credential.id.slice(0, 8) }}…{{ credential.id.slice(-4) }}</code
+                ><CopyButton
+                  icon-only
+                  :name="credential.id"
+                  :value="credential.id"
+              /></template>
+              <template v-else-if="column === 1">{{ timestamp(credential.expires_at) }}</template>
+              <Badge
+                v-else-if="column === 2"
+                :status="
+                  credential.revoked_at || Date.parse(credential.expires_at) <= Date.now()
+                    ? 'normal'
+                    : 'success'
+                "
+                :text="
+                  credential.revoked_at
+                    ? t('managementClients.revoked')
+                    : Date.parse(credential.expires_at) <= Date.now()
+                      ? t('managementClients.expired')
+                      : t('credentialsDialog.active')
+                "
+              />
+              <Button
+                v-else-if="!credential.revoked_at"
+                type="text"
+                status="danger"
+                :disabled="saving || credentialWriteBlocked || !!credentialLoadError"
+                @click="revokeTarget = credential"
+                >{{ t('managementClients.revoke') }}</Button
+              >
+            </template></DataTable
+          >
+        </section>
         <label v-if="!restricted"
           >{{ t('managementClients.newCredentialLifetimeInDays')
           }}<InputNumber
             :placeholder="t('forms.enterNumber')"
+            style="width: min(200px, 100%)"
             v-model="expiresInDays"
             :precision="0"
             :min="1"
@@ -672,6 +743,22 @@ function revoke() {
 .management-connection {
   display: grid;
   gap: 12px;
+  margin: 0;
+}
+.credential-heading {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.management-connection > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.management-connection div dt {
+  width: 150px;
+  color: var(--color-text-2);
 }
 .management-connection dd {
   margin: 0;
@@ -683,8 +770,5 @@ function revoke() {
   align-items: center;
   gap: 0.35rem;
   margin: 0.3rem 0.7rem 0.3rem 0;
-}
-ul {
-  padding-left: 1.2rem;
 }
 </style>

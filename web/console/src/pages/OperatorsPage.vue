@@ -9,7 +9,7 @@ import {
   Doption,
   Input,
   Select,
-  Tag,
+  Badge,
 } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -298,11 +298,11 @@ function resources(kind: string) {
       >
         <template #default="{ row, column }">
           <span v-if="column === 0">{{ row.email }}</span>
-          <Tag
+          <Badge
             v-if="column === 1"
-            :color="row.enabled ? 'green' : 'gray'"
-            >{{ row.enabled ? t('common.enabled') : t('common.disabled') }}</Tag
-          >
+            :status="row.enabled ? 'success' : 'normal'"
+            :text="row.enabled ? t('common.enabled') : t('common.disabled')"
+          />
           <span v-if="column === 2">{{
             t('operators.scopeCount', { count: row.scopes.length })
           }}</span>

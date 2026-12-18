@@ -6,7 +6,7 @@ import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { watch } from 'vue'
-import { Alert, Badge, Button, Form, Input, Message, Tag } from '@arco-design/web-vue'
+import { Alert, Badge, Button, Form, Input, Message } from '@arco-design/web-vue'
 import { APIError, uiMessage } from '../../../shared/src/api'
 import { captureWorkspacePosition } from '../../../shared/src/workspaceScroll'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -390,19 +390,19 @@ function releaseSaved() {
     <section class="panel padded">
       <div class="action-row">
         <h2>{{ t('upstreams.gatewayConfiguration') }}</h2>
-        <Tag
+        <Badge
           v-if="runtime.data.value?.error"
-          color="red"
-          >{{ t('upstreams.loadFailed') }}</Tag
-        >
-        <Tag
+          status="danger"
+          :text="t('upstreams.loadFailed')"
+        />
+        <Badge
           v-else-if="
             runtime.data.value?.desired_generation &&
             runtime.data.value.generation !== runtime.data.value.desired_generation
           "
-          color="orange"
-          >{{ t('upstreams.applyingRelease') }}</Tag
-        >
+          status="processing"
+          :text="t('upstreams.applyingRelease')"
+        />
       </div>
       <Alert
         v-if="runtime.error.value"
@@ -416,15 +416,24 @@ function releaseSaved() {
         {{ t('settings.checkingGateway') }}
       </p>
       <template v-else-if="runtime.data.value">
-        <p>
-          {{ t('upstreams.instance') }} <code>{{ runtime.data.value.instance_id }}</code>
-          <template v-if="runtime.data.value.release_id">
-            · {{ t('apiUx.loadedRelease') }} #{{ runtime.data.value.release_id }} ·
-            {{ t('upstreams.generation') }} {{ runtime.data.value.generation }} ·
-            {{ t('apiUx.format') }} {{ runtime.data.value.schema_version }}
-          </template>
-          <template v-else> · {{ t('apiUx.noReleaseLoaded') }}</template>
-        </p>
+        <details>
+          <summary>
+            {{
+              runtime.data.value.release_id
+                ? t('apiUx.loadedRelease') + ' #' + runtime.data.value.release_id
+                : t('apiUx.noReleaseLoaded')
+            }}
+          </summary>
+          <p>
+            {{ t('upstreams.instance') }} <code>{{ runtime.data.value.instance_id }}</code>
+            <template v-if="runtime.data.value.release_id">
+              · {{ t('apiUx.loadedRelease') }} #{{ runtime.data.value.release_id }} ·
+              {{ t('upstreams.generation') }} {{ runtime.data.value.generation }} ·
+              {{ t('apiUx.format') }} {{ runtime.data.value.schema_version }}
+            </template>
+            <template v-else> · {{ t('apiUx.noReleaseLoaded') }}</template>
+          </p>
+        </details>
         <p
           v-if="runtime.data.value.error"
           role="alert"
@@ -451,9 +460,12 @@ function releaseSaved() {
                 :status="selected.enabled ? 'success' : 'normal'"
                 :text="selected.enabled ? t('common.enabled') : t('common.disabled')"
               />
-              <Tag :color="selected.published ? 'arcoblue' : 'orange'">{{
-                selected.published ? t('upstreamChanges.published') : t('upstreams.draftOnly')
-              }}</Tag>
+              <Badge
+                :status="selected.published ? 'success' : 'normal'"
+                :text="
+                  selected.published ? t('upstreamChanges.published') : t('upstreams.draftOnly')
+                "
+              />
             </div>
             <p v-if="selected.caller_identity.type === 'signed_jwt'">
               {{ t('upstreamChanges.jwtAudience') }} <code>{{ selected.identifier }}</code>
@@ -493,9 +505,14 @@ function releaseSaved() {
           </div>
           <div v-if="selected.caller_identity.type === 'signed_jwt'">
             <h3>{{ t('upstreams.signingKey') }}</h3>
-            <Tag :color="selected.has_active_credential ? 'green' : 'orange'">{{
-              selected.has_active_credential ? t('upstreams.activeKey') : t('upstreams.noActiveKey')
-            }}</Tag>
+            <Badge
+              :status="selected.has_active_credential ? 'success' : 'warning'"
+              :text="
+                selected.has_active_credential
+                  ? t('upstreams.activeKey')
+                  : t('upstreams.noActiveKey')
+              "
+            />
           </div>
         </div>
         <div class="upstream-detail-actions action-row">
@@ -568,16 +585,16 @@ function releaseSaved() {
                 v-else
                 class="action-row"
               >
-                <Tag
+                <Badge
                   v-if="row.draft"
-                  color="orange"
-                  >{{ t('upstreamRelease.draft') }}</Tag
-                >
-                <Tag
+                  status="warning"
+                  :text="t('upstreamRelease.draft')"
+                />
+                <Badge
                   v-if="row.published"
-                  color="arcoblue"
-                  >{{ t('upstreamChanges.published') }}</Tag
-                >
+                  status="processing"
+                  :text="t('upstreamChanges.published')"
+                />
               </div>
             </template>
           </DataTable>
@@ -617,7 +634,8 @@ function releaseSaved() {
       </SearchForm>
       <div class="table-wrap">
         <DataTable
-          :action-column-width="104"
+          :action-column-width="120"
+          :column-widths="[undefined, undefined, 220]"
           v-if="filtered.length"
           v-model:page="listPage"
           v-model:page-size="listPageSize"
@@ -631,22 +649,22 @@ function releaseSaved() {
         >
           <template #default="{ row, column }">
             <template v-if="column === 0"
-              ><span>{{ row.name }}</span
-              ><small>{{ row.identifier }}</small></template
+              ><span>{{ row.name }}</span></template
             >
             <code v-if="column === 1">{{ endpoint(row) }}</code>
             <div
               v-if="column === 2"
               class="action-row"
             >
-              <Tag :color="row.published ? 'arcoblue' : 'orange'">{{
-                row.published ? t('upstreamChanges.published') : t('upstreams.draftOnly')
-              }}</Tag>
-              <Tag
+              <Badge
+                :status="row.published ? 'success' : 'normal'"
+                :text="row.published ? t('upstreamChanges.published') : t('upstreams.draftOnly')"
+              />
+              <Badge
                 v-if="!row.enabled"
-                color="red"
-                >{{ t('common.disabled') }}</Tag
-              >
+                status="danger"
+                :text="t('common.disabled')"
+              />
             </div>
             <Button
               v-if="column === 3"

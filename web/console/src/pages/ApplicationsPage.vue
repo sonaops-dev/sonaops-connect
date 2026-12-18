@@ -14,6 +14,7 @@ import {
   Form,
   FormItem,
   Input,
+  Badge,
   Tag,
   Textarea,
 } from '@arco-design/web-vue'
@@ -174,7 +175,8 @@ function resetFilters() {
       </SearchForm>
       <div class="table-wrap">
         <DataTable
-          :action-column-width="144"
+          :action-column-width="176"
+          :column-widths="[undefined, undefined, 140, 180]"
           v-if="filtered.length"
           :key="JSON.stringify([search, developerId])"
           :rows="filtered"
@@ -194,12 +196,14 @@ function resetFilters() {
               r.developer_name || t('applications.unknownDeveloper')
             }}</template>
             <template v-if="column === 2"
-              ><Tag :color="r.enabled ? 'green' : 'gray'">{{
-                r.enabled ? t('common.enabled') : t('common.disabled')
-              }}</Tag></template
-            >
+              ><Badge
+                :status="r.enabled ? 'success' : 'normal'"
+                :text="r.enabled ? t('common.enabled') : t('common.disabled')"
+            /></template>
             <template v-if="column === 3">{{
-              r.ip_allowlist?.length ? r.ip_allowlist.join(', ') : t('common.unrestricted')
+              r.ip_allowlist?.length
+                ? t('applications.ipCount', { count: r.ip_allowlist.length })
+                : t('common.unrestricted')
             }}</template>
             <template v-if="column === 4">
               <Button
@@ -256,10 +260,10 @@ function resetFilters() {
               record.developer
             }}</DescriptionsItem>
             <DescriptionsItem :label="t('common.status')"
-              ><Tag :color="record.enabled ? 'green' : 'gray'">{{
-                record.enabled ? t('common.enabled') : t('common.disabled')
-              }}</Tag></DescriptionsItem
-            >
+              ><Badge
+                :status="record.enabled ? 'success' : 'normal'"
+                :text="record.enabled ? t('common.enabled') : t('common.disabled')"
+            /></DescriptionsItem>
           </Descriptions>
           <Form
             id="console-application-form"

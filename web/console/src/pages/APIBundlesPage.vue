@@ -10,7 +10,7 @@ import {
   Select,
   Step,
   Steps,
-  Tag,
+  Badge,
   Textarea,
   Upload,
 } from '@arco-design/web-vue'
@@ -452,12 +452,11 @@ function download() {
       >
         <template #default="{ row, column }">
           <span v-if="column === 0">{{ row.name }}</span>
-          <Tag
+          <Badge
             v-else-if="column === 1"
-            :color="row.status === 'published' ? 'green' : 'orange'"
-          >
-            {{ planLabel(row) }}
-          </Tag>
+            :status="row.status === 'published' ? 'success' : 'normal'"
+            :text="planLabel(row)"
+          />
           <template v-else-if="column === 2">#{{ row.base_version_id }}</template>
           <Button
             v-else

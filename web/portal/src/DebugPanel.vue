@@ -13,7 +13,7 @@ import {
   TabPane,
   Table,
   Tabs,
-  Tag,
+  Badge,
   Textarea,
 } from '@arco-design/web-vue'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
@@ -916,11 +916,13 @@ function confirmCancel() {
           >
           <template v-if="result">
             <div class="action-row">
-              <Tag
+              <Badge
                 role="status"
-                :color="result.status >= 400 ? 'red' : result.status >= 300 ? 'orange' : 'green'"
-                >HTTP {{ result.status }}</Tag
-              ><span class="muted">{{ result.ms }} ms</span>
+                :status="
+                  result.status >= 400 ? 'danger' : result.status >= 300 ? 'warning' : 'success'
+                "
+                :text="'HTTP ' + result.status"
+              /><span class="muted">{{ result.ms }} ms</span>
             </div>
             <p v-if="result.requestID">
               {{ t('audit.requestId') }} <code>{{ result.requestID }}</code

@@ -80,8 +80,7 @@ function activate(event: KeyboardEvent) {
   min-width: 0;
   display: flex;
   justify-content: flex-end;
-  padding: 8px 16px;
-  border-top: 1px solid var(--color-border-2);
+  padding-top: 16px;
 }
 .table-pagination :deep(.arco-pagination) {
   min-width: 0;

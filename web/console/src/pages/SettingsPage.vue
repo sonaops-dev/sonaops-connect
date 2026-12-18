@@ -11,7 +11,7 @@ import {
   Input,
   Menu,
   MenuItem,
-  Tag,
+  Badge,
 } from '@arco-design/web-vue'
 import AccountSecurity from '../../../shared/src/AccountSecurity.vue'
 import { useAction, usePageData } from '../../../shared/src/pageData'
@@ -402,12 +402,18 @@ function useLatestSettings() {
                 <code>{{ gateway.data.value.instance_id }}</code>
               </p>
               <p v-if="gateway.data.value.release_id">
-                <Tag color="green">{{ t('settings.loaded') }}</Tag>
+                <Badge
+                  status="success"
+                  :text="t('settings.loaded')"
+                />
                 {{ t('settings.releaseNumber', { id: gateway.data.value.release_id }) }} ·
                 {{ t('upstreams.generation') }} {{ gateway.data.value.generation }}
               </p>
               <p v-else>
-                <Tag>{{ t('settings.noPublishedReleaseLoaded') }}</Tag>
+                <Badge
+                  :status="'normal'"
+                  :text="t('settings.noPublishedReleaseLoaded')"
+                />
               </p>
               <Alert
                 v-if="gateway.data.value.error"

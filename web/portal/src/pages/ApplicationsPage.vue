@@ -14,7 +14,7 @@ import {
   Input,
   TabPane,
   Tabs,
-  Tag,
+  Badge,
   Textarea,
 } from '@arco-design/web-vue'
 import ListToolbar from '../../../shared/src/ListToolbar.vue'
@@ -277,7 +277,8 @@ function save() {
         class="table-wrap"
       >
         <DataTable
-          :action-column-width="168"
+          :action-column-width="180"
+          :column-widths="[undefined, 140, 160, 160, 210]"
           :rows="data.applications"
           :columns="[
             t('common.application'),
@@ -291,13 +292,12 @@ function save() {
           <template #default="{ row, column }">
             <template v-if="column === 0"
               ><span>{{ row.name }}</span>
-              <small v-if="row.description">{{ row.description }}</small></template
-            >
+            </template>
             <template v-if="column === 1"
-              ><Tag :color="row.enabled ? 'green' : 'gray'">{{
-                row.enabled ? t('common.enabled') : t('common.disabled')
-              }}</Tag></template
-            >
+              ><Badge
+                :status="row.enabled ? 'success' : 'normal'"
+                :text="row.enabled ? t('common.enabled') : t('common.disabled')"
+            /></template>
             <template v-if="column === 2">
               <Button
                 v-if="row.api_ids.length"
@@ -369,10 +369,12 @@ function save() {
                       ><code>{{ editingApplication.id }}</code></DescriptionsItem
                     >
                     <DescriptionsItem :label="t('common.status')"
-                      ><Tag :color="editingApplication.enabled ? 'green' : 'gray'">{{
-                        editingApplication.enabled ? t('common.enabled') : t('common.disabled')
-                      }}</Tag></DescriptionsItem
-                    >
+                      ><Badge
+                        :status="editingApplication.enabled ? 'success' : 'normal'"
+                        :text="
+                          editingApplication.enabled ? t('common.enabled') : t('common.disabled')
+                        "
+                    /></DescriptionsItem>
                     <DescriptionsItem :label="t('common.created')">{{
                       timestamp(editingApplication.created_at)
                     }}</DescriptionsItem>

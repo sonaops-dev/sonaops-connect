@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Button, Textarea, Tag } from '@arco-design/web-vue'
+import { Button, Textarea, Badge } from '@arco-design/web-vue'
 import SecretInput from '../../../shared/src/SecretInput.vue'
 import { t } from '../../../shared/src/locale'
 import { timestamp, type ReviewablePlan } from '../../../shared/src/api'
@@ -143,9 +143,10 @@ function review() {
         >{{ t('review.test') }}</Button
       >
       <template v-if="results[candidate.api_id]">
-        <Tag :color="results[candidate.api_id].passed ? 'green' : 'red'">{{
-          results[candidate.api_id].passed ? t('evidence.passed') : t('evidence.failed')
-        }}</Tag>
+        <Badge
+          :status="results[candidate.api_id].passed ? 'success' : 'danger'"
+          :text="results[candidate.api_id].passed ? t('evidence.passed') : t('evidence.failed')"
+        />
         <p
           v-if="results[candidate.api_id].validation"
           class="error-notice"

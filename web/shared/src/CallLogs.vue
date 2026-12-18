@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import HttpMethod from './HttpMethod.vue'
 import CopyButton from './CopyButton.vue'
 import WorkspaceDrawer from './WorkspaceDrawer.vue'
 import { callOutcome } from './callOutcome'
@@ -11,7 +10,7 @@ import {
   Descriptions,
   DescriptionsItem,
   Input,
-  Tag,
+  Badge,
 } from '@arco-design/web-vue'
 import { computed, onMounted, ref } from 'vue'
 import DataTable from './DataTable.vue'
@@ -132,7 +131,7 @@ function clearFilters() {
 }
 function tone(row: CallLog) {
   const outcome = callOutcome(row)
-  return outcome === 'success' ? 'green' : outcome === 'failure' ? 'red' : 'gray'
+  return outcome === 'success' ? 'success' : outcome === 'failure' ? 'danger' : 'normal'
 }
 function outcomeLabel(row: CallLog) {
   return t(`callLogs.outcome.${row.outcome}`)
@@ -207,7 +206,7 @@ onMounted(reload)
           :input-attrs="{ 'aria-label': t('audit.requestId') }"
         />
       </template>
-      <template #actions>
+      <template #query-actions>
         <Button
           :disabled="loading"
           @click="clearFilters"
@@ -280,19 +279,20 @@ onMounted(reload)
         class="table-wrap"
       >
         <DataTable
-          :action-column-width="108"
-          :column-widths="[182, undefined, 170, 110, 100, 170]"
-          :column-min-widths="[undefined, 320]"
+          :action-column-width="120"
+          :numeric-columns="[4, 5]"
+          :column-widths="[204, undefined, undefined, 180, 132, 110]"
+          :column-min-widths="[undefined, 160, 180]"
           unpaginated
           :scroll-key="batchRevision"
           :rows="rows"
           :columns="[
             t('audit.time'),
-            t('callLogs.applicationApi'),
+            t('common.application'),
+            t('common.api'),
             t('callLogs.result'),
             t('catalog.httpStatus'),
             t('callLogs.duration'),
-            t('audit.requestId'),
             t('common.actions'),
           ]"
         >
@@ -304,42 +304,22 @@ onMounted(reload)
                 >{{ timestamp(row.occurred_at) }}</time
               ></template
             >
-            <template v-if="column === 1">
-              <div class="log-api">
-                <HttpMethod
-                  v-if="row.method"
-                  :method="row.method"
+            <template v-if="column === 1">{{ row.app_name || t('callLogs.unknownApp') }}</template>
+            <template v-if="column === 2">{{ row.api_name || t('callLogs.unknownApi') }}</template>
+            <template v-if="column === 3">
+              <Badge
+                :status="tone(row)"
+                :text="outcomeLabel(row)"
+              />
+              <div v-if="row.write_outcome_unknown">
+                <Badge
+                  status="warning"
+                  :text="t('callLogs.unknownWriteOutcome')"
                 />
-                {{ row.api_name || t('callLogs.unknownApi') }}
-              </div>
-              <div class="log-context">
-                {{ row.app_name || t('callLogs.unknownApp') }}
-                <code v-if="row.api_path"> · {{ row.api_path }}</code>
               </div>
             </template>
-            <template v-if="column === 2">
-              <Tag :color="tone(row)">{{ outcomeLabel(row) }}</Tag>
-              <div
-                v-if="row.code && row.code !== 'OK'"
-                class="log-context"
-              >
-                {{ row.code }}
-              </div>
-              <Tag
-                v-if="row.write_outcome_unknown"
-                color="orange"
-                >{{ t('callLogs.unknownWriteOutcome') }}</Tag
-              >
-            </template>
-            <template v-if="column === 3">{{ row.status || '–' }}</template>
-            <template v-if="column === 4">{{ row.latency_ms }} ms</template>
-            <template v-if="column === 5 && row.request_id"
-              ><code :title="row.request_id">{{ row.request_id.slice(0, 10) }}…</code
-              ><CopyButton
-                icon-only
-                :name="t('audit.requestId')"
-                :value="row.request_id"
-            /></template>
+            <template v-if="column === 4">{{ row.status || '–' }}</template>
+            <template v-if="column === 5">{{ row.latency_ms }} ms</template>
             <Button
               v-if="column === 6"
               type="text"
@@ -417,6 +397,15 @@ onMounted(reload)
             :name="t('audit.requestId')"
           /><code>{{ selected.request_id }}</code></DescriptionsItem
         >
+        <DescriptionsItem :label="t('common.application')">{{
+          selected.app_name || t('callLogs.unknownApp')
+        }}</DescriptionsItem>
+        <DescriptionsItem :label="t('common.api')">{{
+          selected.api_name || t('callLogs.unknownApi')
+        }}</DescriptionsItem>
+        <DescriptionsItem :label="t('routeForm.publicPath')"
+          ><code>{{ selected.api_path || '-' }}</code></DescriptionsItem
+        >
         <DescriptionsItem :label="t('applications.applicationId')"
           ><CopyButton
             v-if="selected.app_id"
@@ -434,12 +423,12 @@ onMounted(reload)
         <DescriptionsItem :label="t('callLogs.method')">{{
           selected.method || '-'
         }}</DescriptionsItem>
-        <DescriptionsItem :label="t('catalog.httpStatus')"
-          ><Tag>{{ selected.status }}</Tag></DescriptionsItem
-        >
+        <DescriptionsItem :label="t('catalog.httpStatus')">{{ selected.status }}</DescriptionsItem>
         <DescriptionsItem :label="t('callLogs.terminalOutcome')"
-          ><Tag :color="tone(selected)">{{ outcomeLabel(selected) }}</Tag></DescriptionsItem
-        >
+          ><Badge
+            :status="tone(selected)"
+            :text="outcomeLabel(selected)"
+        /></DescriptionsItem>
         <DescriptionsItem :label="t('callLogs.termination')">{{
           selected.outcome
         }}</DescriptionsItem>
@@ -450,7 +439,10 @@ onMounted(reload)
           v-if="selected.write_outcome_unknown"
           :label="t('callLogs.writeOutcome')"
         >
-          <Tag color="orange">{{ t('callLogs.unknownWriteOutcome') }}</Tag>
+          <Badge
+            status="warning"
+            :text="t('callLogs.unknownWriteOutcome')"
+          />
         </DescriptionsItem>
         <DescriptionsItem :label="t('callLogs.upstreamObservation')">{{
           selected.upstream_observation
@@ -475,39 +467,20 @@ onMounted(reload)
   </section>
 </template>
 <style scoped>
-.log-api,
-.log-context {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.log-api {
-  font-weight: 500;
-}
-.log-context {
-  margin-top: 4px;
-  color: var(--color-text-3);
-  font-size: 12px;
-}
-
 .list-toolbar__field.log-status {
-  flex-basis: 116px;
+  flex: 0 1 132px;
 }
 .list-toolbar__field.log-range {
-  flex-basis: 360px;
+  flex: 1 1 380px;
+  min-width: min(100%, 320px);
+  max-width: 440px;
+}
+.list-surface :deep(.search-form__query) {
+  flex-basis: min(100%, 360px);
   min-width: min(100%, 300px);
 }
-@container workspace (min-width: 980px) and (max-width: 1350px) {
-  .list-surface :deep(.list-toolbar__filters) {
-    flex-wrap: nowrap;
-  }
-  .list-surface :deep(.list-toolbar__field) {
-    min-width: 0;
-  }
-  .list-surface :deep(.log-range) {
-    min-width: 270px;
-  }
+.list-surface :deep(.arco-table-td) {
+  height: 48px;
 }
 .log-pagination {
   display: flex;

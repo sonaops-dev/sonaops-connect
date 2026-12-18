@@ -7,7 +7,7 @@ import {
   Doption,
   Input,
   Select,
-  Tag,
+  Badge,
   Textarea,
 } from '@arco-design/web-vue'
 import { APIError, message, timestamp, uiMessage } from '../../../shared/src/api'
@@ -446,7 +446,11 @@ async function showAttempts(delivery: Delivery) {
             class="list-toolbar__field"
             @change="changeTarget"
           />
-          <Tag v-if="target">{{ t(target.enabled ? 'common.enabled' : 'common.disabled') }}</Tag>
+          <Badge
+            v-if="target"
+            :status="target.enabled ? 'success' : 'normal'"
+            :text="t(target.enabled ? 'common.enabled' : 'common.disabled')"
+          />
         </template>
         <template #commands>
           <Button
@@ -517,7 +521,20 @@ async function showAttempts(delivery: Delivery) {
         <template #default="{ row, column }">
           <span v-if="column === 0">{{ row.event_key }}</span>
           <template v-if="column === 1">
-            <Tag>{{ t(statuses[row.state]) }}</Tag>
+            <Badge
+              :status="
+                row.state === 'succeeded'
+                  ? 'success'
+                  : row.state === 'sending'
+                    ? 'processing'
+                    : row.state === 'failed'
+                      ? 'danger'
+                      : row.state === 'pending'
+                        ? 'normal'
+                        : 'warning'
+              "
+              :text="t(statuses[row.state])"
+            />
             <small v-if="row.last_reason">{{ reasonLabel(row.last_reason) }}</small>
             <time
               v-if="row.state === 'pending'"

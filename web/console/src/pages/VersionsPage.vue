@@ -1,7 +1,20 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
-import { Alert, Button, Collapse, CollapseItem, Spin, Tag, Textarea } from '@arco-design/web-vue'
+import {
+  Alert,
+  Button,
+  Dropdown,
+  Doption,
+  Collapse,
+  CollapseItem,
+  Spin,
+  Badge,
+  Tag,
+  Textarea,
+} from '@arco-design/web-vue'
+import { IconMore } from '@arco-design/web-vue/es/icon'
+import { useConsoleAccess } from '../access'
 import CandidateReview from '../api/CandidateReview.vue'
 import MockRecovery from '../api/MockRecovery.vue'
 import type { ReviewablePlan } from '../../../shared/src/api'
@@ -21,6 +34,23 @@ import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading }>()
 import { admin } from '../consoleAPI'
 import type { Deployment, Version } from '../consoleAPI'
+const access = useConsoleAccess()
+const publishers = ref(new Map<string, string>())
+onMounted(async () => {
+  if (!access.isAdmin()) return
+  try {
+    const accounts = await admin.list<{ id: string; email: string }>('operator-accounts')
+    publishers.value = new Map(accounts.map((account) => [account.id, account.email]))
+  } catch {
+    // Release history remains usable when the account directory is unavailable.
+  }
+})
+function publisher(actor: string) {
+  return (
+    publishers.value.get(actor) ||
+    (/^[a-f0-9-]{36}$/i.test(actor) || !actor ? t('versions.publisherUnknown') : actor)
+  )
+}
 const {
   data: versions,
   busy,
@@ -220,60 +250,76 @@ function save() {
       </ListToolbar>
       <div class="table-wrap">
         <DataTable
-          :action-column-width="184"
+          :action-column-width="160"
+          :numeric-columns="[3, 4]"
+          :column-widths="[180, 212, undefined, 110, 140, 180]"
+          :column-min-widths="[undefined, undefined, 180]"
           v-if="versions.length"
           :rows="versions"
           :columns="[
-            t('apIs.release'),
-            t('versions.timeNotes'),
+            t('versions.number'),
+            t('versions.publishedAt'),
             t('versions.publishedBy'),
             t('versions.routes'),
             t('console.upstreams'),
-            t('common.status'),
             t('deployment.status'),
             t('common.actions'),
           ]"
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
-              ><span>#{{ r.id }}</span></template
+              ><Button
+                type="text"
+                @click="viewing = r"
+                >#{{ r.id }}</Button
+              >
+              <small
+                style="margin-inline-start: 8px"
+                v-if="r.active"
+                >{{ t('versions.activeRelease') }}</small
+              ></template
             >
-            <template v-if="column === 1"
-              >{{ timestamp(r.created_at) }}<small>{{ r.note || '-' }}</small></template
-            >
-            <template v-if="column === 2">{{ r.actor }}</template>
+            <template v-if="column === 1">{{ timestamp(r.created_at) }}</template>
+            <template v-if="column === 2">{{ publisher(r.actor) }}</template>
             <template v-if="column === 3">{{ r.route_count }}</template>
             <template v-if="column === 4">{{ r.upstream_count }}</template>
-            <template v-if="column === 5"
-              ><Tag :color="r.active ? 'green' : undefined">{{
-                r.active ? t('versions.activeRelease') : t('upstreamRelease.previousRelease')
-              }}</Tag></template
-            >
-            <template v-if="column === 6">
-              <Tag
-                :color="
+            <template v-if="column === 5">
+              <Badge
+                :status="
                   r.deployment.status === 'effective'
-                    ? 'green'
+                    ? 'success'
                     : r.deployment.status === 'partially_failed'
-                      ? 'red'
-                      : 'orange'
+                      ? 'danger'
+                      : r.deployment.status === 'deploying'
+                        ? 'processing'
+                        : 'normal'
                 "
-                >{{ t(deploymentLabels[r.deployment.status]) }}</Tag
-              >
+                :text="t(deploymentLabels[r.deployment.status])"
+              />
             </template>
-            <template v-if="column === 7"
+            <template v-if="column === 6"
               ><Button
                 type="text"
                 @click="viewing = r"
                 >{{ t('deployment.viewInstances') }}</Button
               >
-              <Button
+              <Dropdown
                 v-if="!r.active"
-                type="text"
-                :disabled="status !== 'ready'"
-                @click="openRelease(r.id)"
-                >{{ t('versions.rollbackShort') }}</Button
-              ></template
+                trigger="click"
+              >
+                <Button
+                  type="text"
+                  :aria-label="t('versions.rollbackTo', { id: r.id })"
+                  ><template #icon><IconMore /></template
+                ></Button>
+                <template #content
+                  ><Doption
+                    :disabled="status !== 'ready'"
+                    @click="openRelease(r.id)"
+                    >{{ t('versions.rollbackShort') }}</Doption
+                  ></template
+                >
+              </Dropdown></template
             >
           </template>
         </DataTable>
@@ -292,6 +338,12 @@ function save() {
         :title="t('deployment.instances')"
         @close="viewing = undefined"
       >
+        <strong>#{{ viewing.id }} · {{ timestamp(viewing.created_at) }}</strong>
+        <p>
+          {{ t('versions.publishedBy') }} · {{ publisher(viewing.actor) }}
+          <code>{{ viewing.actor }}</code>
+        </p>
+        <p v-if="viewing.note">{{ viewing.note }}</p>
         <p>{{ t('deployment.details') }}</p>
         <p v-if="!versions.find((v) => v.id === viewing?.id)?.deployment.instances.length">
           {{ t('deployment.noTargets') }}

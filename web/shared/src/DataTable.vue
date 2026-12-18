@@ -14,6 +14,7 @@ const props = defineProps<{
   scrollKey?: string | number
   columnWidths?: (number | undefined)[]
   columnMinWidths?: (number | undefined)[]
+  numericColumns?: number[]
   actionColumnWidth?: number
   pinActionsOnMobile?: boolean
 }>()
@@ -33,6 +34,7 @@ function isAction(index: number) {
 const slotColumns = computed(() =>
   props.columns.map((title, index) => ({
     title,
+    align: props.numericColumns?.includes(index) ? ('right' as const) : undefined,
     dataIndex: String(index),
     slotName: String(index),
     width: isAction(index) ? props.actionColumnWidth : props.columnWidths?.[index],

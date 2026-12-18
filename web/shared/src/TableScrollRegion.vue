@@ -110,10 +110,18 @@ function scroll(direction: number) {
 </template>
 
 <style scoped>
-.table-scroll-controls {
-  flex: none;
+@media (hover: hover) and (pointer: fine) {
+  .table-scroll-controls:not(:focus-within) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    padding: 0;
+  }
 }
 .table-scroll-controls {
+  flex: none;
   display: flex;
   align-items: center;
   flex-wrap: wrap;

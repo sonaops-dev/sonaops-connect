@@ -2,7 +2,7 @@
 import type { TestEvidence } from '../../../shared/src/api'
 import { timestamp } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
-import { Tag } from '@arco-design/web-vue'
+import { Badge } from '@arco-design/web-vue'
 import { computed } from 'vue'
 const props = defineProps<{
   evidence?: TestEvidence | null
@@ -23,13 +23,15 @@ const matches = computed(
     class="test-evidence"
   >
     <div class="action-row">
-      <Tag :color="evidence.passed ? (matches ? 'green' : 'gray') : 'red'">{{
-        evidence.passed ? t('evidence.passed') : t('evidence.failed')
-      }}</Tag>
+      <Badge
+        :status="evidence.passed ? (matches ? 'success' : 'normal') : 'danger'"
+        :text="evidence.passed ? t('evidence.passed') : t('evidence.failed')"
+      />
       <span>{{ evidence.mode }} · {{ timestamp(evidence.created_at) }}</span>
-      <Tag :color="matches ? 'green' : 'orange'">{{
-        matches ? t('evidence.matches') : t('evidence.verifyTarget')
-      }}</Tag>
+      <Badge
+        :status="matches ? 'success' : 'warning'"
+        :text="matches ? t('evidence.matches') : t('evidence.verifyTarget')"
+      />
     </div>
     <details>
       <summary>{{ t('evidence.target') }}</summary>

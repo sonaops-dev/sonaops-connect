@@ -19,7 +19,6 @@ import {
   SkeletonLine,
   Tabs,
   TabPane,
-  Tag,
   TypographyText,
 } from '@arco-design/web-vue'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
@@ -620,7 +619,10 @@ function saveAccount() {
               v-if="developer.must_change_password"
               class="action-row"
             >
-              <Tag color="orange">{{ t('developerDetails.temporaryPassword') }}</Tag>
+              <Badge
+                status="warning"
+                :text="t('developerDetails.temporaryPassword')"
+              />
               <TypographyText
                 v-if="developer.temporary_password_expires_at"
                 type="secondary"

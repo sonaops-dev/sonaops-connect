@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../shared/src/locale'
-import { Alert, Button, Tag } from '@arco-design/web-vue'
+import { Alert, Button, Badge } from '@arco-design/web-vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useAction } from '../../shared/src/pageData'
 import Modal from '../../shared/src/Modal.vue'
@@ -232,11 +232,14 @@ function apply() {
       class="action-row"
     >
       <strong>{{ upstream.name }}</strong>
-      <Tag :color="upstream.has_active_credential ? 'green' : 'orange'">{{
-        upstream.has_active_credential
-          ? t('upstreamCredentials.activeSigningKey')
-          : t('upstreamCredentials.noActiveSigningKey')
-      }}</Tag>
+      <Badge
+        :status="upstream.has_active_credential ? 'success' : 'warning'"
+        :text="
+          upstream.has_active_credential
+            ? t('upstreamCredentials.activeSigningKey')
+            : t('upstreamCredentials.noActiveSigningKey')
+        "
+      />
       <code v-if="upstream.active_credential_id">{{ upstream.active_credential_id }}</code>
     </div>
     <p v-if="!effectiveRestricted">
@@ -280,7 +283,10 @@ function apply() {
       v-if="pendingID && !effectiveRestricted"
       class="action-row"
     >
-      <Tag color="orange">{{ t('upstreamCredentials.stagedKey') }}</Tag>
+      <Badge
+        status="warning"
+        :text="t('upstreamCredentials.stagedKey')"
+      />
       <code>{{ pendingID }}</code>
       <Button
         type="primary"

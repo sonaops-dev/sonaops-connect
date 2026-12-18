@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../shared/src/locale'
-import { Alert, Button, Tag } from '@arco-design/web-vue'
+import { Alert, Button, Badge } from '@arco-design/web-vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Application } from '../../shared/src/api'
 import { APIError, request, timestamp } from '../../shared/src/api'
@@ -242,10 +242,12 @@ function revoke() {
           >
           <template v-if="column === 1">{{ timestamp(row.created_at) }}</template>
           <template v-if="column === 2"
-            ><Tag :color="row.revoked_at ? 'gray' : 'green'">{{
-              row.revoked_at ? t('managementClients.revoked') : t('credentialsDialog.active')
-            }}</Tag></template
-          >
+            ><Badge
+              :status="row.revoked_at ? 'normal' : 'success'"
+              :text="
+                row.revoked_at ? t('managementClients.revoked') : t('credentialsDialog.active')
+              "
+          /></template>
           <template v-if="column === 3"
             ><Button
               v-if="!row.revoked_at"
