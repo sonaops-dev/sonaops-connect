@@ -1,120 +1,92 @@
 <script setup lang="ts">
-import { Button, Input, Message, Tooltip } from '@arco-design/web-vue'
-import { IconCopy } from '@arco-design/web-vue/es/icon'
-import { ref, watch } from 'vue'
+import { Button, Input, Popover, Tooltip } from '@arco-design/web-vue'
+import { IconCheck, IconCopy } from '@arco-design/web-vue/es/icon'
+import { onUnmounted, ref, watch } from 'vue'
 import { t } from './locale'
 
-const props = defineProps<{ value: string; name: string; masked?: boolean; iconOnly?: boolean }>()
-const state = ref<'idle' | 'copied' | 'failed'>('idle')
-const copying = ref(false)
-watch(
-  () => props.value,
-  () => {
-    state.value = 'idle'
-  },
-)
-async function copy() {
-  if (copying.value) return
-  copying.value = true
+const props = defineProps<{ value: string; name: string; masked?: boolean }>()
+const state = ref<'idle' | 'copying' | 'copied' | 'failed'>('idle')
+let timer: ReturnType<typeof setTimeout> | undefined
+
+function reset() {
+  clearTimeout(timer)
   state.value = 'idle'
+}
+watch(() => props.value, reset)
+onUnmounted(reset)
+
+async function copy() {
+  if (state.value === 'copying') return
+  clearTimeout(timer)
+  state.value = 'copying'
   const value = props.value
   try {
-    if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
     await navigator.clipboard.writeText(value)
-    if (props.value === value) {
-      state.value = 'copied'
-      if (props.iconOnly) Message.success(t('copyValue.copied'))
-    }
+    if (props.value !== value || state.value !== 'copying') return
+    state.value = 'copied'
+    timer = setTimeout(reset, 1500)
   } catch {
-    if (props.value === value) {
-      state.value = 'failed'
-      if (props.iconOnly) Message.error(t('copyValue.failed'))
-    }
-  } finally {
-    copying.value = false
+    if (props.value === value && state.value === 'copying') state.value = 'failed'
   }
 }
 </script>
 
 <template>
-  <Tooltip
-    v-if="iconOnly"
-    :content="t('copyValue.named', { name })"
+  <Popover
+    trigger="click"
+    :popup-visible="state === 'failed'"
+    @popup-visible-change="
+      (visible) => {
+        if (!visible && state === 'failed') reset()
+      }
+    "
   >
-    <Button
-      type="text"
-      size="mini"
-      shape="square"
-      :loading="copying"
-      :aria-label="t('copyValue.named', { name })"
-      @click="copy"
+    <Tooltip
+      :content="t('copyValue.named', { name })"
+      :disabled="state !== 'idle'"
     >
-      <template #icon><IconCopy /></template>
-    </Button>
-  </Tooltip>
-  <span
-    v-else
-    class="copy-control"
-  >
-    <Button
-      type="text"
-      size="small"
-      :loading="copying"
-      :aria-label="t('copyValue.named', { name })"
-      @click="copy"
-    >
-      <template #icon><IconCopy /></template>{{ t('copyValue.copy') }}
-    </Button>
-    <span
-      v-if="state !== 'idle'"
-      class="copy-feedback"
-      :class="{ 'copy-failed': state === 'failed' }"
-      role="status"
-    >
-      {{
-        t(
-          state === 'copied'
-            ? 'copyValue.copied'
-            : masked
-              ? 'copyValue.failedMasked'
-              : 'copyValue.failed',
-        )
-      }}
-    </span>
-    <label
-      v-if="state === 'failed'"
-      class="manual-copy"
-    >
-      {{ t('copyValue.manual', { name }) }}
-      <Input
-        :type="masked ? 'password' : 'text'"
-        :model-value="value"
-        readonly
-        :input-attrs="{ spellcheck: false, autocomplete: 'off' }"
-        @focus="($event.target as HTMLInputElement).select()"
-      />
-    </label>
-  </span>
+      <Button
+        class="copy-button"
+        type="text"
+        size="mini"
+        shape="square"
+        :loading="state === 'copying'"
+        :aria-label="t('copyValue.named', { name })"
+        @click="copy"
+      >
+        <template #icon>
+          <IconCheck v-if="state === 'copied'" />
+          <IconCopy v-else />
+        </template>
+      </Button>
+    </Tooltip>
+    <template #content>
+      <label class="manual-copy">
+        {{ t(masked ? 'copyValue.failedMasked' : 'copyValue.failed') }}
+        <Input
+          :type="masked ? 'password' : 'text'"
+          :model-value="value"
+          readonly
+          :input-attrs="{
+            'aria-label': t('copyValue.manual', { name }),
+            spellcheck: false,
+            autocomplete: 'off',
+          }"
+          @focus="($event.target as HTMLInputElement).select()"
+        />
+      </label>
+    </template>
+  </Popover>
 </template>
 
 <style scoped>
-.copy-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.copy-feedback {
-  font-size: 13px;
-  color: var(--color-text-2);
-}
-.copy-failed {
-  color: var(--error-text);
+.copy-button {
+  flex: none;
+  vertical-align: middle;
 }
 .manual-copy {
   display: grid;
-  gap: 4px;
-  max-width: 100%;
-  font-size: 13px;
+  gap: 8px;
+  width: min(300px, 75vw);
 }
 </style>

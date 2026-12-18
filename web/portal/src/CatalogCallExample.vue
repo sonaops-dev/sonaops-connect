@@ -12,7 +12,6 @@ const parts = computed(() => props.value.split(/(\$[A-Z_]+|--[\w-]+|\bcurl\b)/g)
     <div class="example-actions">
       <strong>cURL</strong><Checkbox v-model="wrap">{{ t('catalog.wrap') }}</Checkbox
       ><CopyButton
-        icon-only
         :value="value"
         :name="t('catalog.callExample')"
       />

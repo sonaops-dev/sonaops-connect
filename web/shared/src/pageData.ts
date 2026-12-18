@@ -26,11 +26,14 @@ export function usePageData<T>(
   const status = ref<LoadStatus>('initial-loading')
   let hasSnapshot = false
   let nextRequest = 0
-  async function refresh() {
+  let backgroundRunning = false
+  async function loadSnapshot(background: boolean) {
     const requestID = ++nextRequest
-    busy.value = true
-    error.value = ''
-    status.value = hasSnapshot ? 'refreshing' : 'initial-loading'
+    if (!background) {
+      busy.value = true
+      error.value = ''
+      status.value = hasSnapshot ? 'refreshing' : 'initial-loading'
+    }
     try {
       const latest = await load()
       if (requestID === nextRequest) {
@@ -56,11 +59,23 @@ export function usePageData<T>(
       if (requestID === nextRequest) busy.value = false
     }
   }
+  function refresh() {
+    return loadSnapshot(false)
+  }
+  async function refreshInBackground() {
+    if (status.value !== 'ready' || busy.value || backgroundRunning) return
+    backgroundRunning = true
+    try {
+      await loadSnapshot(true)
+    } finally {
+      backgroundRunning = false
+    }
+  }
   if (immediate) onMounted(refresh)
   onScopeDispose(() => {
     nextRequest++
   })
-  return { data, busy, error, status, refresh }
+  return { data, busy, error, status, refresh, refreshInBackground }
 }
 
 export function useAction() {

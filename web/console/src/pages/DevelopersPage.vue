@@ -266,7 +266,6 @@ function create() {
               <CopyButton
                 :value="row.email"
                 :name="t('common.signInEmail')"
-                icon-only
               />
             </div>
           </div>

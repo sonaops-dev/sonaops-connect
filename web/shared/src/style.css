@@ -304,27 +304,6 @@ label:not([class*='arco-']) small {
   color: var(--muted);
   font-weight: 400;
 }
-input:not([type='checkbox']):not([class*='arco-']),
-select:not([class*='arco-']),
-textarea:not([class*='arco-']) {
-  color: #23392f;
-  font-size: 13px;
-  background: #fff;
-  border: 1px solid #cddbd3;
-  border-radius: 7px;
-  padding: 9px 11px;
-  min-width: 0;
-  width: 100%;
-}
-input[type='checkbox']:not([class*='arco-']) {
-  accent-color: var(--accent);
-  width: 17px;
-  height: 17px;
-}
-textarea:not([class*='arco-']) {
-  line-height: 1.55;
-  resize: vertical;
-}
 fieldset {
   border: 1px solid var(--line);
   min-width: 0;
@@ -1106,14 +1085,6 @@ table:not(.arco-table-element) th {
 label:not([class*='arco-']) {
   color: var(--color-text-2);
 }
-input:not([type='checkbox']):not([class*='arco-']),
-select:not([class*='arco-']),
-textarea:not([class*='arco-']) {
-  color: var(--color-text-1);
-  background: var(--color-bg-2);
-  border: 1px solid var(--color-border-3);
-  border-radius: 6px;
-}
 legend {
   color: var(--color-text-2);
 }
@@ -1264,11 +1235,19 @@ details[open] > summary::after {
 }
 
 /* Form fields show focus through a change in fill. */
-body :is(.arco-input, .arco-textarea, .arco-select-view, .arco-select-view-input):focus {
+body
+  :is(
+    .arco-picker input,
+    .arco-input,
+    .arco-textarea,
+    .arco-select-view,
+    .arco-select-view-input
+  ):focus {
   outline: none;
 }
 body
-  :is(.arco-input-wrapper, .arco-textarea-wrapper, .arco-select-view):is(
+  :is(.arco-picker, .arco-input-wrapper, .arco-textarea-wrapper, .arco-select-view):is(
+    .arco-picker-focused,
     :focus-within,
     .arco-input-focus,
     .arco-textarea-focus,
@@ -1276,25 +1255,6 @@ body
   ) {
   background-color: var(--color-fill-3);
   border-color: transparent;
-}
-body
-  :is(
-    input:not(
-      [type='checkbox'],
-      [type='radio'],
-      [type='file'],
-      [type='range'],
-      [type='color'],
-      [type='button'],
-      [type='submit'],
-      [type='reset'],
-      [type='image']
-    ),
-    textarea,
-    select
-  ):not([class*='arco-']):focus {
-  outline: none;
-  background-color: var(--color-fill-2);
 }
 .topbar-actions .theme-button,
 .topbar-actions .account-button {

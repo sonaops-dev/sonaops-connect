@@ -3,15 +3,8 @@ import CopyButton from './CopyButton.vue'
 import WorkspaceDrawer from './WorkspaceDrawer.vue'
 import { callOutcome } from './callOutcome'
 import { t } from './locale'
-import {
-  Alert,
-  Button,
-  RangePicker,
-  Descriptions,
-  DescriptionsItem,
-  Input,
-  Badge,
-} from '@arco-design/web-vue'
+import { Alert, Button, RangePicker, Input, Badge } from '@arco-design/web-vue'
+import { IconClose } from '@arco-design/web-vue/es/icon'
 import { computed, onMounted, ref } from 'vue'
 import DataTable from './DataTable.vue'
 import EmptyState from './EmptyState.vue'
@@ -30,12 +23,30 @@ const ranges = [15, 60, 1440].map((minutes) => ({
     return [new Date(end.getTime() - minutes * 60000), end] as [Date, Date]
   },
 }))
-const emptyFilter = { application: '', api: '', request_id: '', status: '', from: '', to: '' }
+const resourceFilters = [
+  {
+    field: 'application',
+    id: 'application_id',
+    label: 'common.application',
+    placeholder: 'callLogs.applicationExample',
+  },
+  { field: 'api', id: 'api_id', label: 'common.api', placeholder: 'callLogs.apiExample' },
+] as const
+const emptyFilter = {
+  application_id: '',
+  api_id: '',
+  application: '',
+  api: '',
+  request_id: '',
+  status: '',
+  from: '',
+  to: '',
+}
 const filter = ref({
   ...emptyFilter,
   request_id: props.params?.get('request_id') ?? '',
-  application: props.params?.get('application_id') ?? '',
-  api: props.params?.get('api_id') ?? '',
+  application_id: props.params?.get('application_id') ?? '',
+  api_id: props.params?.get('api_id') ?? '',
   from: utcInput(props.params?.get('from')),
   to: utcInput(props.params?.get('to')),
 })
@@ -80,6 +91,8 @@ async function load(page?: number) {
       page !== undefined
         ? appliedFilter.value
         : {
+            application_id: filter.value.application_id,
+            api_id: filter.value.api_id,
             application: filter.value.application.trim(),
             api: filter.value.api.trim(),
             request_id: filter.value.request_id.trim(),
@@ -136,6 +149,21 @@ function tone(row: CallLog) {
 function outcomeLabel(row: CallLog) {
   return t(`callLogs.outcome.${row.outcome}`)
 }
+function applicationName(row: CallLog) {
+  return row.app_name || t(row.app_id ? 'callLogs.unknownApp' : 'callLogs.unidentifiedApp')
+}
+function apiName(row: CallLog) {
+  return row.api_name || t(row.api_id ? 'callLogs.unknownApi' : 'callLogs.unmatchedApi')
+}
+function resourceLabel(query: typeof emptyFilter, field: 'application' | 'api') {
+  if (field === 'application' && query.application_id) {
+    return rows.value[0]?.app_name || t('callLogs.selectedApp')
+  }
+  if (field === 'api' && query.api_id) {
+    return rows.value[0]?.api_name || t('callLogs.selectedApi')
+  }
+  return query[field]
+}
 onMounted(reload)
 </script>
 
@@ -148,24 +176,31 @@ onMounted(reload)
       :loading="loading"
       @search="reload"
     >
-      <Input
-        v-model="filter.application"
-        class="list-toolbar__field"
-        :max-length="256"
-        :placeholder="t('callLogs.applicationExample')"
-        :input-attrs="{ 'aria-label': t('common.application') }"
-        :disabled="loading"
-        allow-clear
-      />
-      <Input
-        v-model="filter.api"
-        class="list-toolbar__field"
-        :max-length="256"
-        :placeholder="t('callLogs.apiExample')"
-        :input-attrs="{ 'aria-label': t('common.api') }"
-        :disabled="loading"
-        allow-clear
-      />
+      <template
+        v-for="{ field, id, label, placeholder } in resourceFilters"
+        :key="field"
+      >
+        <Button
+          v-if="filter[id]"
+          class="list-toolbar__field exact-filter"
+          :aria-label="t('callLogs.removeFilter', { name: resourceLabel(filter, field) })"
+          :disabled="loading"
+          @click="filter[id] = ''"
+        >
+          <span>{{ t(label) }} · {{ resourceLabel(filter, field) }}</span>
+          <IconClose />
+        </Button>
+        <Input
+          v-else
+          v-model="filter[field]"
+          class="list-toolbar__field"
+          :max-length="256"
+          :placeholder="t(placeholder)"
+          :input-attrs="{ 'aria-label': t(label) }"
+          :disabled="loading"
+          allow-clear
+        />
+      </template>
       <Input
         v-model="filter.status"
         class="list-toolbar__field log-status"
@@ -180,22 +215,29 @@ onMounted(reload)
         }"
         :disabled="loading"
       />
-      <RangePicker
+      <div
         class="list-toolbar__field log-range"
-        :model-value="filter.from && filter.to ? [filter.from, filter.to] : undefined"
-        :placeholder="[t('callLogs.fromUTC'), t('callLogs.toUTC')]"
-        show-time
-        allow-clear
-        :shortcuts="ranges"
-        value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
-        :disabled="loading"
-        @change="
-          (value) => {
-            filter.from = String(value?.[0] ?? '')
-            filter.to = String(value?.[1] ?? '')
-          }
-        "
-      />
+        role="group"
+        :aria-label="t('callLogs.rangeUTC')"
+      >
+        <RangePicker
+          separator="→"
+          :model-value="filter.from && filter.to ? [filter.from, filter.to] : undefined"
+          :placeholder="[t('callLogs.start'), t('callLogs.end')]"
+          show-time
+          allow-clear
+          :shortcuts="ranges"
+          value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
+          :disabled="loading"
+          @change="
+            (value) => {
+              filter.from = String(value?.[0] ?? '')
+              filter.to = String(value?.[1] ?? '')
+            }
+          "
+        />
+        <span>UTC</span>
+      </div>
       <template #query>
         <Input
           v-model="filter.request_id"
@@ -241,10 +283,14 @@ onMounted(reload)
       >
         <p>
           {{ t('callLogs.appliedFilters') }}
-          <span v-if="appliedFilter.application"
-            >{{ t('common.application') }} · {{ appliedFilter.application }}
-          </span>
-          <span v-if="appliedFilter.api">{{ t('common.api') }} · {{ appliedFilter.api }} </span>
+          <template
+            v-for="{ field, id, label } in resourceFilters"
+            :key="field"
+          >
+            <span v-if="appliedFilter[id] || appliedFilter[field]"
+              >{{ t(label) }} · {{ resourceLabel(appliedFilter, field) }}
+            </span>
+          </template>
           <span v-if="appliedFilter.request_id"
             >{{ t('audit.requestId') }} · <code>{{ appliedFilter.request_id }}</code></span
           >
@@ -304,8 +350,8 @@ onMounted(reload)
                 >{{ timestamp(row.occurred_at) }}</time
               ></template
             >
-            <template v-if="column === 1">{{ row.app_name || t('callLogs.unknownApp') }}</template>
-            <template v-if="column === 2">{{ row.api_name || t('callLogs.unknownApi') }}</template>
+            <template v-if="column === 1">{{ applicationName(row) }}</template>
+            <template v-if="column === 2">{{ apiName(row) }}</template>
             <template v-if="column === 3">
               <Badge
                 :status="tone(row)"
@@ -359,121 +405,133 @@ onMounted(reload)
       unmount-on-close
       @cancel="selected = undefined"
     >
-      <p
-        v-if="selected"
-        class="muted"
-      >
-        {{ t('callLogs.completionHelp') }}
-      </p>
-      <div
-        class="action-row"
-        v-if="selected?.api_id && selected.api_name && endpoint === '/manage/portal/logs'"
-      >
-        <a
-          :href="'#catalog?api=' + encodeURIComponent(selected.api_id)"
-          target="_blank"
-          rel="noopener"
-          >{{ t('portal.apiDocumentation') }} ↗</a
+      <template v-if="selected">
+        <header class="request-heading">
+          <h3>{{ apiName(selected) }}</h3>
+          <code v-if="selected.method || selected.api_path"
+            >{{ selected.method === 'OTHER' ? t('callLogs.otherMethod') : selected.method }}
+            {{ selected.api_path }}</code
+          >
+        </header>
+        <div
+          class="action-row"
+          v-if="selected.api_id && selected.api_name && endpoint === '/manage/portal/logs'"
         >
-        <a
-          :href="'#debug?api=' + encodeURIComponent(selected.api_id)"
-          target="_blank"
-          rel="noopener"
-          >{{ t('catalog.openDebugger') }} ↗</a
-        >
-      </div>
-      <Descriptions
-        v-if="selected"
-        :column="1"
-        bordered
-      >
-        <DescriptionsItem :label="t('audit.time')">{{
-          timestamp(selected.occurred_at)
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('audit.requestId')"
-          ><CopyButton
-            v-if="selected.request_id"
-            :value="selected.request_id"
-            :name="t('audit.requestId')"
-          /><code>{{ selected.request_id }}</code></DescriptionsItem
-        >
-        <DescriptionsItem :label="t('common.application')">{{
-          selected.app_name || t('callLogs.unknownApp')
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('common.api')">{{
-          selected.api_name || t('callLogs.unknownApi')
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('routeForm.publicPath')"
-          ><code>{{ selected.api_path || '-' }}</code></DescriptionsItem
-        >
-        <DescriptionsItem :label="t('applications.applicationId')"
-          ><CopyButton
-            v-if="selected.app_id"
-            :value="selected.app_id"
-            :name="t('applications.applicationId')"
-          /><code>{{ selected.app_id || '-' }}</code></DescriptionsItem
-        >
-        <DescriptionsItem :label="t('callLogs.apiId')"
-          ><CopyButton
-            v-if="selected.api_id"
-            :value="selected.api_id"
-            :name="t('callLogs.apiId')"
-          /><code>{{ selected.api_id || '-' }}</code></DescriptionsItem
-        >
-        <DescriptionsItem :label="t('callLogs.method')">{{
-          selected.method || '-'
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('catalog.httpStatus')">{{ selected.status }}</DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.terminalOutcome')"
-          ><Badge
-            :status="tone(selected)"
-            :text="outcomeLabel(selected)"
-        /></DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.termination')">{{
-          selected.outcome
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.terminationReason')"
-          ><code>{{ selected.termination_reason }}</code></DescriptionsItem
-        >
-        <DescriptionsItem
-          v-if="selected.write_outcome_unknown"
-          :label="t('callLogs.writeOutcome')"
-        >
-          <Badge
-            status="warning"
-            :text="t('callLogs.unknownWriteOutcome')"
-          />
-        </DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.upstreamObservation')">{{
-          selected.upstream_observation
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.resultCode')">{{
-          selected.code || '-'
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.firstEvent')">{{
-          selected.event_count ? selected.first_event_ms + ' ms' : '-'
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.eventCount')">{{
-          selected.event_count
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.responseBytes')">{{
-          selected.response_bytes
-        }}</DescriptionsItem>
-        <DescriptionsItem :label="t('callLogs.duration')"
-          >{{ selected.latency_ms }} ms</DescriptionsItem
-        >
-      </Descriptions>
+          <a
+            :href="'#catalog?api=' + encodeURIComponent(selected.api_id)"
+            target="_blank"
+            rel="noopener"
+            >{{ t('portal.apiDocumentation') }} ↗</a
+          >
+          <a
+            :href="'#debug?api=' + encodeURIComponent(selected.api_id)"
+            target="_blank"
+            rel="noopener"
+            >{{ t('catalog.openDebugger') }} ↗</a
+          >
+        </div>
+        <dl class="request-fields">
+          <dt>{{ t('common.application') }}</dt>
+          <dd>{{ applicationName(selected) }}</dd>
+          <dt>{{ t('audit.time') }}</dt>
+          <dd>
+            <time :datetime="selected.occurred_at">{{ timestamp(selected.occurred_at) }}</time>
+          </dd>
+          <dt>{{ t('callLogs.terminalOutcome') }}</dt>
+          <dd>
+            <Badge
+              :status="tone(selected)"
+              :text="outcomeLabel(selected)"
+            />
+          </dd>
+          <template v-if="selected.write_outcome_unknown">
+            <dt>{{ t('callLogs.writeOutcome') }}</dt>
+            <dd>
+              <Badge
+                status="warning"
+                :text="t('callLogs.unknownWriteOutcome')"
+              />
+            </dd>
+          </template>
+          <dt>{{ t('catalog.httpStatus') }}</dt>
+          <dd>{{ selected.status || '–' }}</dd>
+          <dt>{{ t('callLogs.terminationReason') }}</dt>
+          <dd>{{ t(`callLogs.reason.${selected.termination_reason}`) }}</dd>
+          <dt>{{ t('callLogs.upstreamObservation') }}</dt>
+          <dd>{{ t(`callLogs.observation.${selected.upstream_observation}`) }}</dd>
+        </dl>
+        <p class="muted request-help">{{ t('callLogs.completionHelp') }}</p>
+        <section class="request-section">
+          <h4>{{ t('callLogs.metrics') }}</h4>
+          <dl class="request-fields">
+            <dt>{{ t('callLogs.duration') }}</dt>
+            <dd>{{ selected.latency_ms }} ms</dd>
+            <dt>{{ t('callLogs.responseBytes') }}</dt>
+            <dd>{{ selected.response_bytes }}</dd>
+            <dt>{{ t('callLogs.eventCount') }}</dt>
+            <dd>{{ selected.event_count }}</dd>
+            <template v-if="selected.event_count">
+              <dt>{{ t('callLogs.firstEvent') }}</dt>
+              <dd>{{ selected.first_event_ms }} ms</dd>
+            </template>
+          </dl>
+        </section>
+        <details class="request-section">
+          <summary>{{ t('callLogs.diagnostics') }}</summary>
+          <dl class="request-fields">
+            <template
+              v-for="[label, value] in [
+                [t('callLogs.resultCode'), selected.code],
+                [t('audit.requestId'), selected.request_id],
+                [t('applications.applicationId'), selected.app_id],
+                [t('callLogs.apiId'), selected.api_id],
+              ]"
+              :key="label"
+            >
+              <template v-if="value">
+                <dt>{{ label }}</dt>
+                <dd class="diagnostic-value">
+                  <code>{{ value }}</code
+                  ><CopyButton
+                    :value="value"
+                    :name="label"
+                  />
+                </dd>
+              </template>
+            </template>
+          </dl>
+        </details>
+      </template>
     </WorkspaceDrawer>
   </section>
 </template>
 <style scoped>
+.exact-filter {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.exact-filter span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .list-toolbar__field.log-status {
   flex: 0 1 132px;
 }
 .list-toolbar__field.log-range {
-  flex: 1 1 380px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-3);
+  font-size: 12px;
+  flex: 1 1 420px;
   min-width: min(100%, 320px);
   max-width: 440px;
+}
+.log-range .arco-picker {
+  flex: 1;
+  min-width: 0;
 }
 .list-surface :deep(.search-form__query) {
   flex-basis: min(100%, 360px);
@@ -494,8 +552,50 @@ onMounted(reload)
 .log-pagination span {
   margin-inline-end: auto;
 }
-code {
+.request-heading,
+.request-section,
+.request-fields {
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+.request-heading h3 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+.request-heading code,
+.request-fields dt {
+  color: var(--color-text-2);
+}
+.request-fields {
+  display: grid;
+  grid-template-columns: min(34%, 180px) minmax(0, 1fr);
+  gap: 14px 16px;
+  margin: 0;
+}
+.request-fields dd,
+.request-help,
+.request-section h4 {
+  margin: 0;
+}
+.request-help {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.request-section {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.request-section summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.request-section .request-fields {
+  margin-top: 16px;
+}
+.diagnostic-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .results-note {
   padding-inline: 20px;

@@ -13,7 +13,7 @@ import {
   Tag,
   Textarea,
 } from '@arco-design/web-vue'
-import { IconMore } from '@arco-design/web-vue/es/icon'
+import { IconMore, IconStorage } from '@arco-design/web-vue/es/icon'
 import { useConsoleAccess } from '../access'
 import CandidateReview from '../api/CandidateReview.vue'
 import MockRecovery from '../api/MockRecovery.vue'
@@ -46,21 +46,20 @@ onMounted(async () => {
   }
 })
 function publisher(actor: string) {
-  return (
-    publishers.value.get(actor) ||
-    (/^[a-f0-9-]{36}$/i.test(actor) || !actor ? t('versions.publisherUnknown') : actor)
-  )
+  return publishers.value.get(actor) || t('versions.publisherUnknown')
 }
 const {
   data: versions,
   busy,
   error,
   refresh,
+  refreshInBackground,
   status,
 } = usePageData(() => admin.list<Version>('versions'), [])
 providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
-const viewing = ref<Version>()
+const viewingId = ref<number>()
+const viewing = computed(() => versions.value.find((version) => version.id === viewingId.value))
 const deploymentLabels: Record<
   Deployment['status'],
   | 'deployment.submitted'
@@ -73,19 +72,26 @@ const deploymentLabels: Record<
   effective: 'deployment.effective',
   partially_failed: 'deployment.partiallyFailed',
 }
+const deploymentBadge: Record<
+  Deployment['status'],
+  'normal' | 'processing' | 'success' | 'danger'
+> = {
+  submitted: 'normal',
+  deploying: 'processing',
+  effective: 'success',
+  partially_failed: 'danger',
+}
 let polling: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   polling = setInterval(() => {
     if (
-      status.value !== 'ready' ||
-      busy.value ||
       saving.value ||
       record.value ||
       candidateReview.value?.isBusy() ||
       !versions.value.some((v) => v.active && v.deployment.status !== 'effective')
     )
       return
-    void refresh()
+    void refreshInBackground()
   }, 3000)
 })
 onBeforeUnmount(() => {
@@ -138,7 +144,7 @@ watch(
   status,
   (value) => {
     if (value === 'unauthenticated' || value === 'forbidden') {
-      viewing.value = undefined
+      viewingId.value = undefined
       recoveryMock.value = candidateReview.value?.getMock()
     } else if (value === 'ready') recoveryMock.value = undefined
   },
@@ -270,7 +276,7 @@ function save() {
             <template v-if="column === 0"
               ><Button
                 type="text"
-                @click="viewing = r"
+                @click="viewingId = r.id"
                 >#{{ r.id }}</Button
               >
               <small
@@ -285,22 +291,14 @@ function save() {
             <template v-if="column === 4">{{ r.upstream_count }}</template>
             <template v-if="column === 5">
               <Badge
-                :status="
-                  r.deployment.status === 'effective'
-                    ? 'success'
-                    : r.deployment.status === 'partially_failed'
-                      ? 'danger'
-                      : r.deployment.status === 'deploying'
-                        ? 'processing'
-                        : 'normal'
-                "
+                :status="deploymentBadge[r.deployment.status]"
                 :text="t(deploymentLabels[r.deployment.status])"
               />
             </template>
             <template v-if="column === 6"
               ><Button
                 type="text"
-                @click="viewing = r"
+                @click="viewingId = r.id"
                 >{{ t('deployment.viewInstances') }}</Button
               >
               <Dropdown
@@ -336,40 +334,63 @@ function save() {
         v-if="viewing"
         :busy="false"
         :title="t('deployment.instances')"
-        @close="viewing = undefined"
+        wide
+        @close="viewingId = undefined"
       >
-        <strong>#{{ viewing.id }} · {{ timestamp(viewing.created_at) }}</strong>
-        <p>
-          {{ t('versions.publishedBy') }} · {{ publisher(viewing.actor) }}
-          <code>{{ viewing.actor }}</code>
-        </p>
-        <p v-if="viewing.note">{{ viewing.note }}</p>
-        <p>{{ t('deployment.details') }}</p>
-        <p v-if="!versions.find((v) => v.id === viewing?.id)?.deployment.instances.length">
-          {{ t('deployment.noTargets') }}
-        </p>
-        <ul class="deployment-instances">
+        <section class="deployment-summary">
+          <div class="deployment-heading">
+            <strong>#{{ viewing.id }}</strong>
+            <Badge
+              :status="deploymentBadge[viewing.deployment.status]"
+              :text="t(deploymentLabels[viewing.deployment.status])"
+            />
+          </div>
+          <dl class="deployment-fields">
+            <div>
+              <dt>{{ t('versions.publishedBy') }}</dt>
+              <dd>{{ publisher(viewing.actor) }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('versions.publishedAt') }}</dt>
+              <dd>{{ timestamp(viewing.created_at) }}</dd>
+            </div>
+          </dl>
+          <p
+            v-if="viewing.note"
+            class="deployment-note"
+          >
+            {{ viewing.note }}
+          </p>
+        </section>
+        <ul
+          v-if="viewing.deployment.instances.length"
+          class="deployment-instances"
+        >
           <li
-            v-for="instance in versions.find((v) => v.id === viewing?.id)?.deployment.instances"
+            v-for="instance in viewing.deployment.instances"
             :key="instance.id"
           >
-            <code>{{ instance.id }}</code>
-            <p>
-              {{ t('deployment.generation') }} {{ instance.loaded_generation }} /
-              {{ instance.required_generation }}
-            </p>
-            <p>
-              {{ instance.ready ? t('deployment.ready') : t('deployment.notReady') }} ·
-              {{ t('deployment.lastSeen') }} {{ timestamp(instance.last_seen) }}
-            </p>
-            <p>{{ t('deployment.deadline') }} {{ timestamp(instance.deadline) }}</p>
-            <p>
-              {{ t('deployment.loadedDigest') }} <code>{{ instance.snapshot_digest || '-' }}</code>
-            </p>
-            <p>
-              {{ t('deployment.expectedDigest') }}
-              <code>{{ instance.expected_digest || '-' }}</code>
-            </p>
+            <div class="deployment-heading">
+              <div class="deployment-instance-id">
+                <IconStorage aria-hidden="true" />
+                <code>{{ instance.id }}</code>
+              </div>
+              <Tag :color="instance.ready ? 'green' : 'orange'">
+                {{ t(instance.ready ? 'deployment.ready' : 'deployment.notReady') }}
+              </Tag>
+            </div>
+            <dl class="deployment-fields">
+              <div>
+                <dt>{{ t('deployment.generation') }}</dt>
+                <dd class="deployment-generation">
+                  {{ instance.loaded_generation }} / {{ instance.required_generation }}
+                </dd>
+              </div>
+              <div>
+                <dt>{{ t('deployment.lastSeen') }}</dt>
+                <dd>{{ timestamp(instance.last_seen) }}</dd>
+              </div>
+            </dl>
             <p
               v-if="instance.error"
               class="error-notice"
@@ -378,6 +399,10 @@ function save() {
             </p>
           </li>
         </ul>
+        <EmptyState
+          v-else
+          :description="t('deployment.noTargets')"
+        />
       </Modal>
       <Modal
         v-if="record"
@@ -562,13 +587,65 @@ function save() {
   gap: 4px;
   padding-block: 6px;
 }
-</style>
-
-<style scoped>
+.deployment-summary,
+.deployment-instances > li {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--color-border-2);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.deployment-summary {
+  background: var(--color-fill-1);
+}
+.deployment-heading,
+.deployment-instance-id {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.deployment-heading {
+  justify-content: space-between;
+}
+.deployment-heading > strong {
+  font-size: 22px;
+}
+.deployment-instance-id svg {
+  flex: none;
+  color: var(--color-text-3);
+  font-size: 18px;
+}
+.deployment-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px 16px;
+  margin: 0;
+}
+.deployment-fields dt {
+  margin-bottom: 4px;
+  color: var(--color-text-3);
+  font-size: 12px;
+}
+.deployment-fields dd {
+  margin: 0;
+}
+.deployment-generation {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.deployment-note,
+.deployment-instances .error-notice {
+  margin: 0;
+}
+.deployment-note {
+  white-space: pre-wrap;
+}
 .deployment-instances {
   display: grid;
-  gap: 16px;
-  padding-inline-start: 20px;
-  overflow-wrap: anywhere;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 </style>

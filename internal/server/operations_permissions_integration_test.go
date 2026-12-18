@@ -63,7 +63,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		if _, err = writer.Exec(ctx, "INSERT INTO management.developers(id,name,kind) VALUES($1,$2,'organization')", developer, developer); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = writer.Exec(ctx, "INSERT INTO management.applications(id,developer_id,name) VALUES($1,$2,$3)", application, developer, application); err != nil {
+		if _, err = writer.Exec(ctx, "INSERT INTO management.applications(id,developer_id,name) VALUES($1,$2,$3)", application, developer, "Operations "+sample.method); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = writer.Exec(ctx, `INSERT INTO audit.calls(
@@ -238,6 +238,19 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	invoke(s.calls, &calls)
 	if len(calls) != 1 || calls[0].APIID != one.ID {
 		t.Fatalf("logs exposed ungranted API: %+v", calls)
+	}
+	if got := calls[0]; got.AppName != "" || got.APIName != "" || got.APIPath != "" {
+		t.Fatalf("log access alone exposed resource metadata: %+v", got)
+	}
+	var namedCalls []call
+	invoke(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.RawQuery = url.Values{"application": {"Operations POST"}, "api_id": {one.ID}}.Encode()
+		s.calls(w, r.WithContext(ctx))
+	}, &namedCalls)
+	if len(namedCalls) != 1 || namedCalls[0].AppName != "Operations POST" ||
+		namedCalls[0].APIName != one.Route.Name || namedCalls[0].APIPath != one.Route.Path ||
+		namedCalls[0].RequestID != calls[0].RequestID {
+		t.Fatalf("admin logs did not resolve visible resources: %+v", namedCalls)
 	}
 	if got := calls[0]; got.Outcome != "expired" || got.TerminationReason != "token_expired" || !got.WriteOutcomeUnknown || got.UpstreamObservation != "ignored" {
 		t.Fatalf("logs lost execution details: %+v", got)

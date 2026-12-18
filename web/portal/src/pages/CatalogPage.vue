@@ -434,7 +434,6 @@ const errorColumns = computed(() => [
           <p class="endpoint">
             <HttpMethod :method="selectedApi.method" /><code>{{ selectedApi.path }}</code>
             <CopyButton
-              icon-only
               :value="selectedApi.path"
               :name="t('routeForm.publicPath')"
             />

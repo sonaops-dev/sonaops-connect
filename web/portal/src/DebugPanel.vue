@@ -929,7 +929,6 @@ function confirmCancel() {
               ><CopyButton
                 :name="t('audit.requestId')"
                 :value="result.requestID"
-                icon-only
               />
               <a
                 :href="'#logs?request_id=' + encodeURIComponent(result.requestID)"

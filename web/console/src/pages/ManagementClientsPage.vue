@@ -394,7 +394,6 @@ function revoke() {
           <DescriptionsItem :label="t('managementClients.clientId')"
             ><code>{{ detail.client_id }}</code
             ><CopyButton
-              icon-only
               :name="t('managementClients.clientId')"
               :value="detail.client_id"
           /></DescriptionsItem>
@@ -652,7 +651,6 @@ function revoke() {
                 ><code :title="credential.id"
                   >{{ credential.id.slice(0, 8) }}…{{ credential.id.slice(-4) }}</code
                 ><CopyButton
-                  icon-only
                   :name="credential.id"
                   :value="credential.id"
               /></template>

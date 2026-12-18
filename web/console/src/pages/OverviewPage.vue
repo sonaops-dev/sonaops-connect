@@ -19,7 +19,8 @@ import {
 } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import PageView from '../../../shared/src/PageView.vue'
-import { locale, t, type MessageKey } from '../../../shared/src/locale'
+import type { CallLog } from '../../../shared/src/api'
+import { locale, t } from '../../../shared/src/locale'
 import { usePageData, type PageHeading } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
 import { useConsoleAccess } from '../access'
@@ -29,7 +30,7 @@ type TimeWindow = { from: string; to: string }
 type Bucket = TimeWindow & { total: number; failed: number }
 type Overview = Bucket & {
   buckets: Bucket[]
-  reasons: { reason: string; count: number }[]
+  reasons: { reason: CallLog['termination_reason']; count: number }[]
   top_apis: { id: string; name: string; total: number; failed: number }[]
   upstreams: number
   groups: number
@@ -111,9 +112,6 @@ const visibleReasons = computed(() =>
 )
 const maxReasonCount = computed(() => data.value?.reasons[0]?.count || 1)
 
-function reasonLabel(reason: string) {
-  return t(('overviewConsole.reason.' + reason) as MessageKey)
-}
 function changeRange(value: string | number | boolean) {
   if ((value !== '24h' && value !== '7d') || value === range.value) return
   emit('navigate', 'overview', value === '7d' ? new URLSearchParams({ range: value }) : undefined)
@@ -391,7 +389,7 @@ function axisLabel(bucket: Bucket) {
               :key="reason.reason"
             >
               <div>
-                <span>{{ reasonLabel(reason.reason) }}</span
+                <span>{{ t(`callLogs.reason.${reason.reason}`) }}</span
                 ><strong>{{ totalFormatter.format(reason.count) }}</strong>
               </div>
               <div
