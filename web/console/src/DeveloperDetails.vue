@@ -3,13 +3,32 @@ import { providePageVisibility } from '../../shared/src/pageVisibility'
 import { apiSelectionFingerprint } from './apiSelectionFingerprint'
 import { t } from '../../shared/src/locale'
 import { computed, ref, watch, useId, useTemplateRef, onMounted, onBeforeUnmount } from 'vue'
-import { Alert, Button, Card, FormItem, Input, Tag } from '@arco-design/web-vue'
+import {
+  Alert,
+  Badge,
+  Button,
+  Descriptions,
+  DescriptionsItem,
+  Form,
+  FormItem,
+  Input,
+  List,
+  ListItem,
+  ListItemMeta,
+  Skeleton,
+  SkeletonLine,
+  Tabs,
+  TabPane,
+  Tag,
+  TypographyText,
+} from '@arco-design/web-vue'
+import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import APISelection from '../../shared/src/APISelection.vue'
 import DataTable from '../../shared/src/DataTable.vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import Modal from '../../shared/src/Modal.vue'
-import PageView from '../../shared/src/PageView.vue'
-import { APIError, timestamp } from '../../shared/src/api'
+import WorkspaceDrawer from '../../shared/src/WorkspaceDrawer.vue'
+import { APIError, timestamp, uiMessage } from '../../shared/src/api'
 import type { APIRoute } from '../../shared/src/api'
 import { useAction, usePageData, type LoadStatus } from '../../shared/src/pageData'
 import DeveloperForm from './DeveloperForm.vue'
@@ -18,19 +37,22 @@ import { countCodePoints, sliceCodePoints } from './developerText'
 import EnableDialog from './EnableDialog.vue'
 import TemporaryLoginDialog from './TemporaryLogin.vue'
 import { admin } from './consoleAPI'
-import type { DeveloperDetail, DeveloperProfile, TemporaryLogin } from './consoleAPI'
+import { useConsoleAccess } from './access'
+import type { Developer, DeveloperDetail, DeveloperProfile, TemporaryLogin } from './consoleAPI'
 import { useEnable } from './useEnable'
 
 const props = defineProps<{
-  id: string
+  row: Developer
+  visible: boolean
   apis: APIRoute[]
-  parentReady: boolean
-  parentStatus: LoadStatus
-  parentError: string
-  refreshParent: () => Promise<void>
+  catalogStatus: LoadStatus
+  catalogError: string
+  loadCatalog: () => Promise<void> | undefined
+  refreshCatalog: () => Promise<void>
 }>()
-const emit = defineEmits<{ back: [] }>()
-const path = 'developers/' + props.id
+const emit = defineEmits<{ dismiss: []; closed: []; updated: [developer: DeveloperDetail] }>()
+const access = useConsoleAccess()
+const path = 'developers/' + props.row.id
 const {
   data: developer,
   busy,
@@ -39,31 +61,62 @@ const {
   refresh,
 } = usePageData(() => admin.get<DeveloperDetail>(path), undefined)
 const { busy: saving, error: actionError, run } = useAction()
-const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
+const { pendingStatus, toggle, statusSaved } = useEnable(refreshDeveloper)
 const profile = ref<DeveloperProfile>()
 const profileInitial = ref('')
 const grantsInitial = ref('')
 const accountInitial = ref('')
 const baseline = ref('')
 const baselineApis = ref<Record<string, string>>({})
-const ready = computed(() => props.parentReady && status.value === 'ready')
-const effectiveStatus = computed<LoadStatus>(() => {
-  const states = [props.parentStatus, status.value]
-  for (const state of [
-    'unauthenticated',
-    'forbidden',
-    'initial-loading',
-    'initial-error',
-    'refreshing',
-    'stale',
-  ] as const) {
-    if (states.includes(state)) return state
+const ready = computed(() => status.value === 'ready')
+const safeToShow = computed(
+  () => status.value !== 'unauthenticated' && status.value !== 'forbidden',
+)
+const identity = computed(() => (safeToShow.value ? (developer.value ?? props.row) : undefined))
+providePageVisibility(status, refreshDeveloper)
+
+type Tab = 'profile' | 'account' | 'grants' | 'applications'
+const activeTab = ref<Tab>('profile')
+const pendingLeave = ref<Tab | 'dismiss'>()
+const grantSearch = ref('')
+const formId = 'developer-profile-' + useId()
+const applicationLink = '#applications?' + new URLSearchParams({ developer: props.row.id })
+const canManageApplications = computed(() => access.can('applications:read'))
+const catalogLoading = computed(() => props.catalogStatus === 'initial-loading')
+const catalogBusy = computed(() => catalogLoading.value || props.catalogStatus === 'refreshing')
+async function refreshDeveloper() {
+  await refresh()
+  if (ready.value && developer.value) emit('updated', developer.value)
+}
+function refreshCurrentTab() {
+  void refreshDeveloper()
+  if (activeTab.value === 'grants' || activeTab.value === 'applications')
+    void props.refreshCatalog()
+}
+function changeTab(next: string | number) {
+  if (next !== 'profile' && next !== 'account' && next !== 'grants' && next !== 'applications')
+    return
+  if (next !== activeTab.value) requestLeave(next)
+}
+function requestLeave(next: Tab | 'dismiss') {
+  if (drawerBusy.value) return
+  if (dirty.value) {
+    pendingLeave.value = next
+    return
   }
-  return 'ready'
-})
-providePageVisibility(effectiveStatus, refreshBoth)
-function refreshBoth() {
-  return Promise.all([props.refreshParent(), refresh()])
+  leave(next)
+}
+function leave(next: Tab | 'dismiss') {
+  pendingLeave.value = undefined
+  profile.value = undefined
+  apiIDs.value = undefined
+  actionError.value = ''
+  if (next === 'dismiss') {
+    emit('dismiss')
+    return
+  }
+  activeTab.value = next
+  if (next === 'grants' || next === 'applications') void props.loadCatalog()
 }
 const recordChanged = computed(
   () =>
@@ -143,14 +196,26 @@ function closeGrants() {
 function closeAccount() {
   if (!saving.value && discardChanges(accountDirty.value)) account.value = undefined
 }
+const dirty = computed(() => profileDirty.value || grantsDirty.value || accountDirty.value)
+const drawerBusy = computed(
+  () =>
+    saving.value ||
+    !!(
+      account.value ||
+      pendingStatus.value ||
+      login.value ||
+      unknownReset.value ||
+      pendingLeave.value
+    ),
+)
 function canLeave() {
-  if (saving.value) return false
+  if (saving.value || pendingStatus.value) return false
   if (login.value && !(temporaryLoginDialog.value?.canLeave() ?? false)) return false
-  return discardChanges(profileDirty.value || grantsDirty.value || accountDirty.value)
+  return discardChanges(dirty.value)
 }
 defineExpose({ canLeave })
 function beforeUnload(event: BeforeUnloadEvent) {
-  if (saving.value || profileDirty.value || grantsDirty.value || accountDirty.value) {
+  if (saving.value || dirty.value) {
     event.preventDefault()
     event.returnValue = ''
   }
@@ -195,7 +260,30 @@ const accountCopy = computed(() => {
       return undefined
   }
 })
-const apiNames = computed(() => new Map(props.apis.map((api) => [api.id, api.name])))
+const apisById = computed(() => new Map(props.apis.map((api) => [api.id, api])))
+const apiName = (id: string) => apisById.value.get(id)?.name ?? id
+const visibleGrants = computed(() => {
+  const query = grantSearch.value.trim().toLocaleLowerCase()
+  return (developer.value?.api_ids ?? [])
+    .map((id) => {
+      const api = apisById.value.get(id)
+      return { id, name: api?.name ?? id, path: api?.path, method: api?.method, group: api?.group }
+    })
+    .filter((api) =>
+      [api.name, api.path, api.method, api.group].some((value) =>
+        value?.toLocaleLowerCase().includes(query),
+      ),
+    )
+})
+const profileColumns = computed(() => (narrow.value ? 1 : 2))
+const narrowViewport = window.matchMedia('(max-width: 480px)')
+const narrow = ref(narrowViewport.matches)
+function resizeProfile(event: MediaQueryListEvent) {
+  narrow.value = event.matches
+}
+onMounted(() => narrowViewport.addEventListener('change', resizeProfile))
+onBeforeUnmount(() => narrowViewport.removeEventListener('change', resizeProfile))
+
 const removed = computed(
   () => new Set(developer.value?.api_ids.filter((id) => !apiIDs.value?.includes(id))),
 )
@@ -222,7 +310,7 @@ function editProfile() {
 }
 
 function editGrants() {
-  if (!ready.value || !developer.value) return
+  if (!ready.value || props.catalogStatus !== 'ready' || !developer.value) return
   captureBaseline()
   actionError.value = ''
   grantPreview.value = undefined
@@ -241,17 +329,17 @@ function openAccount(action: AccountAction) {
 }
 
 function saveProfile() {
-  if (!ready.value || recordChanged.value) return
+  if (!profile.value || !ready.value || recordChanged.value) return
   if (!profileFields.value?.validate()) return
   return run(async () => {
     await admin.send(path, 'PUT', profile.value)
     profile.value = undefined
-    await refresh()
+    await refreshDeveloper()
   }, t('developerDetails.developerUpdated'))
 }
 
 function saveGrants() {
-  if (!ready.value || grantsChanged.value) return
+  if (!ready.value || props.catalogStatus !== 'ready' || grantsChanged.value) return
   const committing = !!grantPreview.value
   return run(
     async () => {
@@ -270,7 +358,7 @@ function saveGrants() {
       const { api_ids, generation, revision, expires_at } = grantPreview.value
       await admin.send(path + '/apis', 'PUT', { api_ids, generation, revision, expires_at })
       apiIDs.value = undefined
-      await refresh()
+      await refreshDeveloper()
     },
     committing ? t('developerDetails.directGrantsUpdated') : undefined,
   )
@@ -296,12 +384,12 @@ function saveAccount() {
           throw err
         unknownReset.value = operation.email
         account.value = undefined
-        await refresh()
+        await refreshDeveloper()
         return
       }
       account.value = undefined
       login.value = credentials
-      await refresh()
+      await refreshDeveloper()
     },
     operation.action === 'reset_password'
       ? undefined
@@ -311,415 +399,717 @@ function saveAccount() {
 </script>
 
 <template>
-  <PageView
-    :title="
-      effectiveStatus === 'unauthenticated' ||
-      effectiveStatus === 'forbidden' ||
-      effectiveStatus === 'initial-loading' ||
-      effectiveStatus === 'initial-error'
-        ? t('developerDetails.developer')
-        : (developer?.name ?? t('developerDetails.developer'))
-    "
-    :description="t('developerDetails.manageThisDeveloperSProfileAccountAndApi')"
-    :load-status="effectiveStatus"
-    :reload-busy="busy || parentStatus === 'refreshing' || parentStatus === 'initial-loading'"
-    :load-error="effectiveStatus === status ? error : parentError"
-    :reload="refreshBoth"
+  <WorkspaceDrawer
+    :visible="visible"
+    :title="identity?.name || t('developerDetails.developer')"
+    width="min(760px, 100vw)"
+    :busy="drawerBusy"
+    mask-closable
+    @cancel="requestLeave('dismiss')"
+    @close="emit('closed')"
   >
-    <template #actions
-      ><Button @click="canLeave() && emit('back')">{{
-        t('developerDetails.allDevelopers')
-      }}</Button></template
-    >
+    <template #header>
+      <div class="developer-drawer-identity">
+        <div
+          class="arco-drawer-title"
+          :title="identity?.name"
+        >
+          {{ identity?.name || t('developerDetails.developer') }}
+        </div>
+        <TypographyText
+          v-if="identity"
+          type="secondary"
+          :title="identity.email"
+          class="developer-drawer-email"
+        >
+          {{ identity.email }}
+        </TypographyText>
+        <Badge
+          v-if="identity"
+          :status="identity.enabled ? 'success' : 'normal'"
+          :text="t(identity.enabled ? 'common.enabled' : 'common.disabled')"
+        />
+      </div>
+    </template>
 
     <Alert
-      v-if="!parentReady"
-      type="warning"
-      role="status"
-      >{{ t('pageView.writeUnavailable') }}</Alert
+      v-if="error"
+      type="error"
+      role="alert"
     >
+      {{ uiMessage(error) }}
+      <template #action>
+        <Button
+          size="small"
+          @click="refreshCurrentTab"
+          >{{ t('developerDetails.retry') }}</Button
+        >
+      </template>
+    </Alert>
 
-    <template v-if="developer">
-      <Card
-        :title="t('developerDetails.developerProfile')"
-        class="developer-card"
-      >
-        <div class="action-row">
-          <Tag :color="developer.enabled ? 'green' : 'red'">{{
-            developer.enabled
-              ? t('developerDetails.developerEnabled')
-              : t('developerDetails.developerDisabled')
-          }}</Tag>
-        </div>
-        <dl class="developer-fields">
-          <div>
-            <dt>{{ t('common.type') }}</dt>
-            <dd>
-              {{
-                developer.kind === 'organization'
-                  ? t('developerDetails.organization')
-                  : t('developerDetails.individual')
-              }}
-            </dd>
-          </div>
-          <div>
-            <dt>{{ t('developerDetails.contact') }}</dt>
-            <dd>{{ developer.contact || '-' }}</dd>
-          </div>
-          <div>
-            <dt>{{ t('developerDetails.phone') }}</dt>
-            <dd>{{ developer.phone || '-' }}</dd>
-          </div>
-          <div>
-            <dt>{{ t('common.created') }}</dt>
-            <dd>{{ timestamp(developer.created_at) }}</dd>
-          </div>
-          <div v-if="developer.note">
-            <dt>{{ t('common.notes') }}</dt>
-            <dd>{{ developer.note }}</dd>
-          </div>
-        </dl>
-        <div class="action-row">
-          <Button
-            :disabled="!ready"
-            @click="editProfile"
-            >{{ t('developerDetails.editDeveloper') }}</Button
-          >
-          <Button
-            :status="developer.enabled ? 'danger' : 'normal'"
-            :disabled="!ready"
-            @click="toggleDeveloper"
-          >
-            {{
-              developer.enabled
-                ? t('developerDetails.disableDeveloper')
-                : t('developerDetails.enableDeveloper')
-            }}
-          </Button>
-        </div>
-      </Card>
-      <Card
-        :title="t('developerDetails.portalLogin')"
-        class="developer-card"
-      >
-        <div class="action-row">
-          <Tag :color="developer.account_enabled ? 'green' : 'red'">{{
-            developer.account_enabled
-              ? t('developerDetails.loginEnabled')
-              : t('developerDetails.loginDisabled')
-          }}</Tag>
-          <Tag
-            v-if="developer.must_change_password"
-            color="orange"
-            >{{ t('developerDetails.temporaryPassword') }}</Tag
-          >
-        </div>
-        <dl class="developer-fields">
-          <div>
-            <dt>{{ t('common.signInEmail') }}</dt>
-            <dd>{{ developer.email }}</dd>
-          </div>
-          <div v-if="developer.temporary_password_expires_at">
-            <dt>{{ t('developerDetails.temporaryPasswordExpiry') }}</dt>
-            <dd>{{ timestamp(developer.temporary_password_expires_at) }}</dd>
-          </div>
-        </dl>
-        <div class="action-row">
-          <Button
-            :disabled="!ready"
-            @click="openAccount('set_email')"
-            >{{ t('developerDetails.changeEmail') }}</Button
-          >
-          <Button
-            :disabled="!ready"
-            @click="openAccount('reset_password')"
-            >{{ t('developerDetails.resetPassword') }}</Button
-          >
-          <Button
-            :disabled="!ready"
-            @click="openAccount('revoke_sessions')"
-            >{{ t('developerDetails.revokeSessions') }}</Button
-          >
-          <Button
-            :status="developer.account_enabled ? 'danger' : 'normal'"
-            :disabled="!ready"
-            @click="openAccount('set_enabled')"
-          >
-            {{
-              developer.account_enabled
-                ? t('developerDetails.disableLogin')
-                : t('developerDetails.enableLogin')
-            }}
-          </Button>
-        </div>
-      </Card>
-      <Card
-        :title="t('developerDetails.directApiGrants')"
-        class="developer-card"
-      >
-        <template #extra
-          ><Button
-            :disabled="!ready"
-            @click="editGrants"
-            >{{ t('developerDetails.editApiGrants') }}</Button
-          ></template
-        >
-        <ul
-          v-if="developer.api_ids.length"
-          class="developer-list"
-        >
-          <li
-            v-for="id in developer.api_ids"
-            :key="id"
-          >
-            {{ apiNames.get(id) ?? id }}
-          </li>
-        </ul>
-        <p v-else>{{ t('developerDetails.thisDeveloperHasNoApiGrants') }}</p>
-      </Card>
-      <Card
-        :title="t('common.applications')"
-        class="developer-card"
-        :body-style="{ padding: 0 }"
-      >
-        <template #extra
-          ><a href="#applications">{{ t('developerDetails.manageApplications') }}</a></template
-        >
-        <DataTable
-          v-if="developer.applications?.length"
-          :rows="developer.applications"
-          :columns="[
-            t('common.application'),
-            t('common.status'),
-            t('developerDetails.selectedApis'),
-          ]"
-        >
-          <template #default="{ row, column }">
-            <template v-if="column === 0"
-              ><strong>{{ row.name }}</strong
-              ><small
-                ><code>{{ row.id }}</code></small
-              ></template
-            >
-            <Tag
-              v-if="column === 1"
-              :color="row.enabled ? 'green' : 'red'"
-              >{{ row.enabled ? t('common.enabled') : t('common.disabled') }}</Tag
-            >
-            <template v-if="column === 2">{{
-              row.api_ids.map((id) => apiNames.get(id) ?? id).join(', ') || '-'
-            }}</template>
-          </template>
-        </DataTable>
-        <EmptyState v-else />
-      </Card>
-    </template>
+    <Alert
+      v-if="
+        (profile && (!ready || recordChanged)) ||
+        (apiIDs && (!ready || grantsChanged || catalogStatus !== 'ready'))
+      "
+      type="warning"
+    >
+      {{
+        t(
+          !ready || (apiIDs && catalogStatus !== 'ready')
+            ? 'pageView.writeUnavailable'
+            : 'pageView.recordChanged',
+        )
+      }}
+    </Alert>
+    <Alert
+      v-if="(profile || apiIDs) && actionError"
+      type="error"
+      role="alert"
+    >
+      {{ uiMessage(actionError) }}
+    </Alert>
 
-    <template #dialogs>
-      <Modal
-        v-if="unknownReset"
-        :title="t('temporaryRecovery.title')"
-        :busy="false"
-        @close="unknownReset = ''"
+    <Tabs
+      :active-key="activeTab"
+      lazy-load
+      class="developer-tabs"
+      @update:active-key="changeTab"
+    >
+      <template #extra>
+        <Button
+          v-if="developer && safeToShow"
+          type="text"
+          shape="square"
+          :aria-label="t('pageView.refresh')"
+          :loading="busy || (activeTab !== 'profile' && activeTab !== 'account' && catalogBusy)"
+          :disabled="drawerBusy"
+          @click="refreshCurrentTab"
+          ><template #icon><IconRefresh /></template
+        ></Button>
+      </template>
+      <TabPane
+        key="profile"
+        :title="t('developerDetails.basicInformation')"
       >
-        <p>
-          <strong>{{ unknownReset }}</strong>
-        </p>
-        <p>{{ t('temporaryRecovery.reset') }}</p>
-      </Modal>
-      <Modal
-        v-if="profile"
-        :title="t('developerDetails.editDeveloper')"
-        :submit="t('developerDetails.saveDeveloper')"
-        :busy="saving"
-        :submit-disabled="!ready || recordChanged"
-        :error="actionError"
-        novalidate
-        @close="closeProfile"
-        @submit="saveProfile"
-      >
-        <p
-          v-if="!ready || recordChanged"
-          role="status"
+        <Skeleton
+          v-if="status === 'initial-loading'"
+          animation
         >
-          {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
-        </p>
-        <DeveloperForm
-          ref="profileFields"
-          :profile="profile"
-          :disabled="saving"
+          <SkeletonLine :rows="4" />
+        </Skeleton>
+        <div
+          v-else-if="developer && safeToShow"
+          class="developer-tab-content"
         >
-          <FormItem
-            :label="t('developerDetails.contact')"
-            :label-attrs="{ for: id + '-contact' }"
-          >
-            <Input
-              v-model.trim="profile.contact"
-              :disabled="saving"
-              :placeholder="t('developerForm.individualExample')"
-              :input-attrs="{ id: id + '-contact' }"
-              :max-length="120"
-              :word-length="countCodePoints"
-              :word-slice="sliceCodePoints"
-            />
-          </FormItem>
-          <FormItem
-            :label="t('developerDetails.phone')"
-            :label-attrs="{ for: id + '-phone' }"
-          >
-            <Input
-              v-model.trim="profile.phone"
-              :disabled="saving"
-              placeholder="+1 202 555 0142"
-              :max-length="40"
-              :input-attrs="{ id: id + '-phone', type: 'tel' }"
-            />
-          </FormItem>
-        </DeveloperForm>
-      </Modal>
-      <Modal
-        v-if="apiIDs"
-        :title="t('developerDetails.editApiGrants')"
-        :submit="t(grantPreview ? 'developerDetails.saveGrants' : 'workspace.preview')"
-        :busy="saving"
-        :submit-disabled="!ready || grantsChanged"
-        :error="actionError"
-        wide
-        @close="closeGrants"
-        @submit="saveGrants"
-      >
-        <p
-          v-if="!ready || grantsChanged"
-          role="status"
-        >
-          {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
-        </p>
-        <APISelection
-          v-model="apiIDs"
-          :disabled="saving"
-          :apis="apis"
-          :legend="t('developerDetails.directApiGrants')"
-          :empty="t('developerDetails.createApisBeforeAssigningGrants')"
-        />
-        <template v-if="grantPreview">
-          <p>{{ t('grants.review') }} {{ grantPreview.api_ids.length }}</p>
-          <h3>{{ t('grants.added') }}</h3>
-          <ul>
-            <li
-              v-for="api in grantPreview.added"
-              :key="api"
+          <template v-if="!profile">
+            <Descriptions
+              :column="profileColumns"
+              layout="vertical"
             >
-              {{ apiNames.get(api) || api }}
-            </li>
-          </ul>
-          <h3>{{ t('grants.removed') }}</h3>
-          <ul>
-            <li
-              v-for="api in grantPreview.removed"
-              :key="api"
-            >
-              {{ apiNames.get(api) || api }}
-            </li>
-          </ul>
-          <template v-if="grantPreview.affected_applications.length">
-            <h3>{{ t('grants.affectedApplications') }}</h3>
-            <ul>
-              <li
-                v-for="app in grantPreview.affected_applications"
-                :key="app"
+              <DescriptionsItem :label="t('common.name')">{{ developer.name }}</DescriptionsItem>
+              <DescriptionsItem :label="t('common.type')">
+                {{
+                  t(
+                    developer.kind === 'organization'
+                      ? 'developerDetails.organization'
+                      : 'developerDetails.individual',
+                  )
+                }}
+              </DescriptionsItem>
+              <DescriptionsItem :label="t('developerDetails.contact')">{{
+                developer.contact || '–'
+              }}</DescriptionsItem>
+              <DescriptionsItem :label="t('developerDetails.phone')">{{
+                developer.phone || '–'
+              }}</DescriptionsItem>
+              <DescriptionsItem :label="t('common.created')">{{
+                timestamp(developer.created_at)
+              }}</DescriptionsItem>
+              <DescriptionsItem
+                :label="t('common.notes')"
+                :span="profileColumns"
               >
-                {{ developer?.applications.find((item) => item.id === app)?.name || app }}
-              </li>
-            </ul>
+                <span class="developer-notes">{{ developer.note || '–' }}</span>
+              </DescriptionsItem>
+            </Descriptions>
           </template>
-          <p>{{ t('grants.expiry') }} {{ timestamp(grantPreview.expires_at) }}</p>
+          <Form
+            v-else
+            :id="formId"
+            :model="profile"
+            layout="vertical"
+            novalidate
+            @submit="saveProfile"
+          >
+            <DeveloperForm
+              ref="profileFields"
+              :profile="profile"
+              :disabled="saving"
+            >
+              <FormItem
+                :label="t('developerDetails.contact')"
+                :label-attrs="{ for: id + '-contact' }"
+              >
+                <Input
+                  v-model.trim="profile.contact"
+                  :disabled="saving"
+                  :placeholder="t('developerForm.individualExample')"
+                  :input-attrs="{ id: id + '-contact' }"
+                  :max-length="120"
+                  :word-length="countCodePoints"
+                  :word-slice="sliceCodePoints"
+                />
+              </FormItem>
+              <FormItem
+                :label="t('developerDetails.phone')"
+                :label-attrs="{ for: id + '-phone' }"
+              >
+                <Input
+                  v-model.trim="profile.phone"
+                  :disabled="saving"
+                  placeholder="+1 202 555 0142"
+                  :max-length="40"
+                  :input-attrs="{ id: id + '-phone', type: 'tel' }"
+                />
+              </FormItem>
+            </DeveloperForm>
+          </Form>
+        </div>
+      </TabPane>
+      <TabPane
+        key="account"
+        :title="t('developerDetails.portalAccount')"
+      >
+        <Skeleton
+          v-if="status === 'initial-loading'"
+          animation
+        >
+          <SkeletonLine :rows="4" />
+        </Skeleton>
+        <List
+          v-else-if="developer && safeToShow"
+          :bordered="false"
+          class="developer-account-settings"
+        >
+          <ListItem>
+            <template #meta>
+              <ListItemMeta
+                :title="t('common.signInEmail')"
+                :description="developer.email"
+              />
+            </template>
+            <template #actions>
+              <Button
+                type="text"
+                :disabled="!ready"
+                @click="openAccount('set_email')"
+              >
+                {{ t('developerDetails.changeEmail') }}
+              </Button>
+            </template>
+          </ListItem>
+          <ListItem>
+            <template #meta>
+              <ListItemMeta
+                :title="t('developerDetails.password')"
+                :description="t('developerDetails.endExistingPortalSessionsAndIssueATemporary')"
+              />
+            </template>
+            <div
+              v-if="developer.must_change_password"
+              class="action-row"
+            >
+              <Tag color="orange">{{ t('developerDetails.temporaryPassword') }}</Tag>
+              <TypographyText
+                v-if="developer.temporary_password_expires_at"
+                type="secondary"
+              >
+                {{ t('developerDetails.temporaryPasswordExpiry') }}
+                {{ timestamp(developer.temporary_password_expires_at) }}
+              </TypographyText>
+            </div>
+            <template #actions>
+              <Button
+                type="text"
+                :disabled="!ready"
+                @click="openAccount('reset_password')"
+              >
+                {{ t('developerDetails.resetPassword') }}
+              </Button>
+            </template>
+          </ListItem>
+          <ListItem>
+            <template #meta>
+              <ListItemMeta
+                :title="t('developerDetails.portalSessions')"
+                :description="t('developerDetails.signOutThisDeveloperOnEveryDevice')"
+              />
+            </template>
+            <template #actions>
+              <Button
+                type="text"
+                status="danger"
+                :disabled="!ready"
+                @click="openAccount('revoke_sessions')"
+              >
+                {{ t('developerDetails.revokeSessions') }}
+              </Button>
+            </template>
+          </ListItem>
+          <ListItem>
+            <template #meta>
+              <ListItemMeta :title="t('developerDetails.portalLogin')">
+                <template #description>
+                  <Badge
+                    :status="developer.account_enabled ? 'success' : 'normal'"
+                    :text="
+                      t(
+                        developer.account_enabled
+                          ? 'developerDetails.loginEnabled'
+                          : 'developerDetails.loginDisabled',
+                      )
+                    "
+                  />
+                </template>
+              </ListItemMeta>
+            </template>
+            <template #actions>
+              <Button
+                type="text"
+                :status="developer.account_enabled ? 'danger' : 'normal'"
+                :disabled="!ready"
+                @click="openAccount('set_enabled')"
+              >
+                {{
+                  t(
+                    developer.account_enabled
+                      ? 'developerDetails.disableLogin'
+                      : 'developerDetails.enableLogin',
+                  )
+                }}
+              </Button>
+            </template>
+          </ListItem>
+        </List>
+      </TabPane>
+      <TabPane
+        key="grants"
+        :title="
+          t('developerDetails.withCount', {
+            label: t('developerDetails.apiAccess'),
+            count: identity?.api_ids.length ?? 0,
+          })
+        "
+      >
+        <Skeleton
+          v-if="status === 'initial-loading' || catalogLoading"
+          animation
+        >
+          <SkeletonLine :rows="4" />
+        </Skeleton>
+        <div
+          v-else-if="developer && safeToShow"
+          class="developer-tab-content"
+        >
+          <Alert
+            v-if="catalogError"
+            type="warning"
+            role="alert"
+          >
+            {{ uiMessage(catalogError) }}
+            <template #action>
+              <Button
+                size="small"
+                @click="refreshCatalog"
+                >{{ t('developerDetails.retry') }}</Button
+              >
+            </template>
+          </Alert>
+          <template v-if="apiIDs">
+            <APISelection
+              v-model="apiIDs"
+              :disabled="saving"
+              :apis="apis"
+              :legend="t('developerDetails.directApiGrants')"
+              :empty="t('developerDetails.createApisBeforeAssigningGrants')"
+            />
+            <template v-if="grantPreview">
+              <p>{{ t('grants.review') }} {{ grantPreview.api_ids.length }}</p>
+              <h3>{{ t('grants.added') }}</h3>
+              <ul>
+                <li
+                  v-for="api in grantPreview.added"
+                  :key="api"
+                >
+                  {{ apiName(api) }}
+                </li>
+              </ul>
+              <h3>{{ t('grants.removed') }}</h3>
+              <ul>
+                <li
+                  v-for="api in grantPreview.removed"
+                  :key="api"
+                >
+                  {{ apiName(api) }}
+                </li>
+              </ul>
+              <template v-if="grantPreview.affected_applications.length">
+                <h3>{{ t('grants.affectedApplications') }}</h3>
+                <ul>
+                  <li
+                    v-for="app in grantPreview.affected_applications"
+                    :key="app"
+                  >
+                    {{ developer?.applications.find((item) => item.id === app)?.name || app }}
+                  </li>
+                </ul>
+              </template>
+              <p>{{ t('grants.expiry') }} {{ timestamp(grantPreview.expires_at) }}</p>
+            </template>
+            <template v-if="affected.length && !grantPreview">
+              <Alert type="warning">{{
+                t(
+                  affected.length === 1
+                    ? 'developerDetails.removeGrantFromApplication'
+                    : 'developerDetails.removeGrantFromApplications',
+                )
+              }}</Alert>
+              <ul class="developer-list">
+                <li
+                  v-for="app in affected"
+                  :key="app.id"
+                >
+                  {{ app.name }}
+                </li>
+              </ul>
+            </template>
+          </template>
+          <template v-else>
+            <Input
+              v-model="grantSearch"
+              allow-clear
+              :placeholder="t('developerDetails.searchGrants')"
+              :input-attrs="{ 'aria-label': t('developerDetails.searchGrants') }"
+            />
+            <DataTable
+              :rows="visibleGrants"
+              :column-min-widths="[224]"
+              :column-widths="[undefined, 104, 144]"
+              :columns="[t('common.api'), t('routeForm.publicMethod'), t('routeForm.apiGroup')]"
+            >
+              <template #default="{ row, column }">
+                <div
+                  v-if="column === 0"
+                  class="developer-resource"
+                >
+                  <TypographyText :title="row.name">{{ row.name }}</TypographyText>
+                  <TypographyText
+                    v-if="row.path"
+                    type="secondary"
+                    :title="row.path"
+                    >{{ row.path }}</TypographyText
+                  >
+                </div>
+                <template v-else-if="column === 1">{{ row.method || '–' }}</template>
+                <template v-else>{{ row.group || '–' }}</template>
+              </template>
+              <template #empty><EmptyState /></template>
+            </DataTable>
+          </template>
+        </div>
+      </TabPane>
+      <TabPane
+        key="applications"
+        :title="
+          t('developerDetails.withCount', {
+            label: t('common.applications'),
+            count: identity?.application_count ?? 0,
+          })
+        "
+      >
+        <Skeleton
+          v-if="status === 'initial-loading' || catalogLoading"
+          animation
+        >
+          <SkeletonLine :rows="4" />
+        </Skeleton>
+        <div
+          v-else-if="developer && safeToShow"
+          class="developer-tab-content"
+        >
+          <Alert
+            v-if="catalogError"
+            type="warning"
+            role="alert"
+          >
+            {{ uiMessage(catalogError) }}
+            <template #action>
+              <Button
+                size="small"
+                @click="refreshCatalog"
+                >{{ t('developerDetails.retry') }}</Button
+              >
+            </template>
+          </Alert>
+          <DataTable
+            :rows="developer.applications"
+            :column-min-widths="[220, undefined, 180]"
+            :column-widths="[undefined, 112]"
+            :columns="[
+              t('common.application'),
+              t('common.status'),
+              t('developerDetails.selectedApis'),
+            ]"
+          >
+            <template #default="{ row, column }">
+              <div
+                v-if="column === 0"
+                class="developer-resource"
+              >
+                <TypographyText :title="row.name">{{ row.name }}</TypographyText>
+                <TypographyText
+                  type="secondary"
+                  :title="row.id"
+                  >{{ row.id }}</TypographyText
+                >
+              </div>
+              <Badge
+                v-else-if="column === 1"
+                :status="row.enabled ? 'success' : 'normal'"
+                :text="t(row.enabled ? 'common.enabled' : 'common.disabled')"
+              />
+              <TypographyText
+                v-else
+                class="developer-api-names"
+                :title="row.api_ids.map(apiName).join(', ')"
+                >{{ row.api_ids.map(apiName).join(', ') || '–' }}</TypographyText
+              >
+            </template>
+            <template #empty><EmptyState /></template>
+          </DataTable>
+        </div>
+      </TabPane>
+    </Tabs>
+
+    <template #footer>
+      <div class="developer-footer-actions">
+        <template v-if="profile">
           <Button
             :disabled="saving"
+            @click="closeProfile"
+            >{{ t('common.cancel') }}</Button
+          >
+          <Button
+            type="primary"
+            html-type="submit"
+            :form="formId"
+            :loading="saving"
+            :disabled="!ready || recordChanged"
+          >
+            {{ t('common.save') }}
+          </Button>
+        </template>
+        <template v-else-if="apiIDs">
+          <Button
+            :disabled="saving"
+            @click="closeGrants"
+            >{{ t('common.cancel') }}</Button
+          >
+          <Button
+            v-if="grantPreview"
+            :disabled="saving"
             @click="grantPreview = undefined"
-            >{{ t('grants.reviewAgain') }}</Button
+          >
+            {{ t('grants.reviewAgain') }}
+          </Button>
+          <Button
+            type="primary"
+            :loading="saving"
+            :disabled="!ready || grantsChanged || catalogStatus !== 'ready'"
+            @click="saveGrants"
+          >
+            {{ t(grantPreview ? 'developerDetails.saveGrants' : 'workspace.preview') }}
+          </Button>
+        </template>
+        <template v-else>
+          <Button
+            :disabled="drawerBusy"
+            @click="requestLeave('dismiss')"
+            >{{ t('common.close') }}</Button
+          >
+          <template v-if="developer && safeToShow && activeTab === 'profile'">
+            <Button
+              :status="developer.enabled ? 'danger' : 'normal'"
+              :disabled="!ready || drawerBusy"
+              @click="toggleDeveloper"
+            >
+              {{
+                t(
+                  developer.enabled
+                    ? 'developerDetails.disableDeveloper'
+                    : 'developerDetails.enableDeveloper',
+                )
+              }}
+            </Button>
+            <Button
+              type="primary"
+              :disabled="!ready || drawerBusy"
+              @click="editProfile"
+            >
+              {{ t('developerDetails.editDeveloper') }}
+            </Button>
+          </template>
+          <Button
+            v-if="developer && safeToShow && activeTab === 'grants'"
+            type="primary"
+            :disabled="!ready || drawerBusy || catalogStatus !== 'ready'"
+            @click="editGrants"
+            >{{ t('developerDetails.editApiGrants') }}</Button
+          >
+          <Button
+            v-if="developer && safeToShow && activeTab === 'applications' && canManageApplications"
+            type="primary"
+            :href="applicationLink"
+            >{{ t('developerDetails.manageApplications') }}</Button
           >
         </template>
-        <template v-if="affected.length && !grantPreview">
-          <Alert type="warning">{{
-            t(
-              affected.length === 1
-                ? 'developerDetails.removeGrantFromApplication'
-                : 'developerDetails.removeGrantFromApplications',
-            )
-          }}</Alert>
-          <ul class="developer-list">
-            <li
-              v-for="app in affected"
-              :key="app.id"
-            >
-              {{ app.name }}
-            </li>
-          </ul>
-        </template>
-      </Modal>
-      <Modal
-        v-if="account && accountCopy"
-        :title="accountCopy.title"
-        :submit="accountCopy.confirm"
-        :busy="saving"
-        :submit-disabled="!ready || recordChanged"
-        :error="actionError"
-        novalidate
-        @close="closeAccount"
-        @submit="saveAccount"
-      >
-        <p
-          v-if="!ready || recordChanged"
-          role="status"
-        >
-          {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
-        </p>
-        <p>{{ accountCopy.detail }}</p>
-        <DeveloperSignInEmail
-          v-if="account.action === 'set_email'"
-          ref="emailField"
-          v-model.trim="account.email"
-          :disabled="saving"
-        />
-      </Modal>
-      <TemporaryLoginDialog
-        v-if="login"
-        ref="temporaryLoginDialog"
-        :login="login"
-        @close="login = undefined"
-      />
-      <EnableDialog
-        v-if="pendingStatus"
-        entity="developers"
-        :item="pendingStatus"
-        :blocked="!ready || recordChanged"
-        :changed="ready && recordChanged"
-        @close="pendingStatus = undefined"
-        @saved="statusSaved"
-      />
+      </div>
     </template>
-  </PageView>
+  </WorkspaceDrawer>
+
+  <Modal
+    v-if="pendingLeave"
+    :title="t('developerDetails.discardTitle')"
+    :submit="t('developerDetails.discard')"
+    :busy="false"
+    danger
+    @close="pendingLeave = undefined"
+    @submit="pendingLeave && leave(pendingLeave)"
+    ><p>{{ t('draftSafety.discard') }}</p></Modal
+  >
+  <Modal
+    v-if="unknownReset"
+    :title="t('temporaryRecovery.title')"
+    :busy="false"
+    @close="unknownReset = ''"
+  >
+    <p>
+      <strong>{{ unknownReset }}</strong>
+    </p>
+    <p>{{ t('temporaryRecovery.reset') }}</p>
+  </Modal>
+  <Modal
+    v-if="account && accountCopy"
+    :danger="
+      (account.action === 'set_enabled' && !account.enabled) || account.action === 'revoke_sessions'
+    "
+    :title="accountCopy.title"
+    :submit="accountCopy.confirm"
+    :busy="saving"
+    :submit-disabled="!ready || recordChanged"
+    :error="actionError"
+    novalidate
+    @close="closeAccount"
+    @submit="saveAccount"
+  >
+    <p
+      v-if="!ready || recordChanged"
+      role="status"
+    >
+      {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
+    </p>
+    <p>{{ accountCopy.detail }}</p>
+    <DeveloperSignInEmail
+      v-if="account.action === 'set_email'"
+      ref="emailField"
+      v-model.trim="account.email"
+      :disabled="saving"
+    />
+  </Modal>
+  <TemporaryLoginDialog
+    v-if="login"
+    ref="temporaryLoginDialog"
+    :login="login"
+    @close="login = undefined"
+  />
+  <EnableDialog
+    v-if="pendingStatus"
+    entity="developers"
+    :item="pendingStatus"
+    :blocked="!ready || recordChanged"
+    :changed="ready && recordChanged"
+    @close="pendingStatus = undefined"
+    @saved="statusSaved"
+  />
 </template>
 
 <style scoped>
-.developer-card + .developer-card {
-  margin-top: 16px;
-}
-.developer-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+:global(.arco-drawer-header:has(.developer-drawer-identity)) {
+  height: auto;
+  padding: 16px 24px;
+  justify-content: space-between;
   gap: 12px;
-  margin-block: 14px;
 }
-.developer-fields dt {
-  color: var(--muted);
+.developer-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.developer-drawer-identity {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.developer-drawer-identity :is(.arco-drawer-title, .developer-drawer-email) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+}
+.developer-drawer-email,
+.developer-resource .arco-typography-secondary {
   font-size: 12px;
 }
-.developer-fields dd {
-  margin: 4px 0 0;
+.developer-tabs {
+  min-width: 0;
+}
+.developer-tabs :deep(.arco-tabs-content-item:not(.arco-tabs-content-item-active)) {
+  visibility: hidden;
+}
+.developer-tab-content {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+  padding-block-start: 8px;
+}
+.developer-tab-content :deep(.arco-form) {
+  min-width: 0;
+}
+.developer-notes {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.developer-tab-content :deep(.arco-descriptions-item-value),
+.developer-account-settings :deep(.arco-list-item-meta-description) {
+  overflow-wrap: anywhere;
+}
+.developer-resource {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.developer-resource .arco-typography,
+.developer-api-names {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .developer-list {
+  margin-block: 0;
   padding-inline-start: 20px;
 }
 </style>

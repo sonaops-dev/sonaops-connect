@@ -12,6 +12,7 @@ const props = withDefaults(
     busy: boolean
     error?: string
     submit?: string
+    danger?: boolean
     submitDisabled?: boolean
     visible?: boolean
     allowWhenRestricted?: boolean
@@ -73,6 +74,7 @@ const emit = defineEmits<{ close: []; submit: [] }>()
         <Button
           v-if="submit"
           type="primary"
+          :status="danger ? 'danger' : 'normal'"
           html-type="submit"
           :form="formId"
           :loading="busy"

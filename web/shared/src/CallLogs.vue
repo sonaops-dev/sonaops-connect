@@ -139,83 +139,71 @@ onMounted(reload)
       :loading="loading"
       @search="reload"
     >
-      <label class="log-filter"
-        ><span class="visually-hidden">{{ t('common.application') }}</span>
-        <Input
-          v-model="filter.application"
-          :max-length="256"
-          :placeholder="t('callLogs.applicationExample')"
-          :input-attrs="{ 'aria-label': t('common.application') }"
-          :disabled="loading"
+      <Input
+        v-model="filter.application"
+        class="list-toolbar__field"
+        :max-length="256"
+        :placeholder="t('callLogs.applicationExample')"
+        :input-attrs="{ 'aria-label': t('common.application') }"
+        :disabled="loading"
+        allow-clear
+      />
+      <Input
+        v-model="filter.api"
+        class="list-toolbar__field"
+        :max-length="256"
+        :placeholder="t('callLogs.apiExample')"
+        :input-attrs="{ 'aria-label': t('common.api') }"
+        :disabled="loading"
+        allow-clear
+      />
+      <Input
+        v-model="filter.status"
+        class="list-toolbar__field log-status"
+        :placeholder="t('catalog.httpStatus')"
+        :input-attrs="{
+          type: 'number',
+          inputmode: 'numeric',
+          min: 100,
+          max: 599,
+          step: 1,
+          'aria-label': t('catalog.httpStatus'),
+        }"
+        :disabled="loading"
+      />
+      <label class="list-toolbar__field">
+        <span class="visually-hidden">{{ t('callLogs.fromUTC') }}</span>
+        <DatePicker
+          :model-value="filter.from || undefined"
+          :placeholder="t('callLogs.fromUTC')"
+          show-time
           allow-clear
+          value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
+          :disabled="loading"
+          @change="filter.from = String($event ?? '')"
         />
       </label>
-      <template #secondary>
-        <label class="log-filter"
-          ><span class="visually-hidden">{{ t('common.api') }}</span>
-          <Input
-            v-model="filter.api"
-            :max-length="256"
-            :placeholder="t('callLogs.apiExample')"
-            :input-attrs="{ 'aria-label': t('common.api') }"
-            :disabled="loading"
-            allow-clear
-          />
-        </label>
-      </template>
-      <template #advanced>
-        <label class="log-filter"
-          ><span>{{ t('catalog.httpStatus') }}</span>
-          <Input
-            v-model="filter.status"
-            placeholder="200"
-            :input-attrs="{
-              type: 'number',
-              inputmode: 'numeric',
-              min: 100,
-              max: 599,
-              step: 1,
-              'aria-label': t('catalog.httpStatus'),
-            }"
-            :disabled="loading"
-          />
-        </label>
-        <label class="log-filter">
-          <span>{{ t('audit.requestId') }}</span>
-          <Input
-            v-model="filter.request_id"
-            :disabled="loading"
-            allow-clear
-            :max-length="256"
-            :placeholder="t('callLogs.requestExample')"
-          />
-        </label>
-        <div class="log-date-range">
-          <label>
-            <span>{{ t('callLogs.fromUTC') }}</span>
-            <DatePicker
-              :model-value="filter.from || undefined"
-              :placeholder="t('callLogs.fromUTC')"
-              show-time
-              allow-clear
-              value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
-              :disabled="loading"
-              @change="filter.from = String($event ?? '')"
-            />
-          </label>
-          <label>
-            <span>{{ t('callLogs.toUTC') }}</span>
-            <DatePicker
-              :model-value="filter.to || undefined"
-              :placeholder="t('callLogs.toUTC')"
-              show-time
-              allow-clear
-              value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
-              :disabled="loading"
-              @change="filter.to = String($event ?? '')"
-            />
-          </label>
-        </div>
+      <label class="list-toolbar__field">
+        <span class="visually-hidden">{{ t('callLogs.toUTC') }}</span>
+        <DatePicker
+          :model-value="filter.to || undefined"
+          :placeholder="t('callLogs.toUTC')"
+          show-time
+          allow-clear
+          value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
+          :disabled="loading"
+          @change="filter.to = String($event ?? '')"
+        />
+      </label>
+      <template #query>
+        <Input
+          v-model="filter.request_id"
+          :disabled="loading"
+          allow-clear
+          :max-length="256"
+          :placeholder="t('callLogs.requestExample')"
+          :input-attrs="{ 'aria-label': t('audit.requestId') }"
+        />
       </template>
       <template #actions>
         <Button
@@ -448,16 +436,11 @@ onMounted(reload)
   </section>
 </template>
 <style scoped>
-.log-filter {
-  display: grid;
-  width: min(200px, 100%);
-  min-width: 0;
+.list-toolbar__field.log-status {
+  flex-basis: 116px;
 }
-.log-date-range {
-  width: min(412px, 100%);
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
-  gap: 12px;
+.list-toolbar__field :deep(.arco-picker) {
+  width: 100%;
 }
 .log-pagination {
   display: flex;

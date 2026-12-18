@@ -327,10 +327,6 @@ export default {
   'apIs.importApi': 'Import API',
   'apIs.more': 'More',
   'apIs.moreActionsFor': 'More actions for {name} ({id})',
-  'apIs.selectAllPage': 'Select all APIs on this page',
-  'apIs.selectApi': 'Select {name} ({method} {path} · {id})',
-  'apIs.selectionHelp': '{count} selected across pages and filters.',
-  'apIs.clearSelection': 'Clear selection',
   'apIs.nameRoute': 'Name / Route',
   'apIs.newApi': 'New API',
   'apIs.noApisConfigured': 'No APIs configured',
@@ -399,6 +395,7 @@ export default {
   'appFrame.switchToDarkTheme': 'Switch to dark theme',
   'appFrame.switchToLightTheme': 'Switch to light theme',
 
+  'applications.developerFilter': 'Developer: {name}',
   'applications.apiScope': 'API scope',
   'applications.applicationApiScope': 'Application API scope',
   'applications.applicationAppkey': 'Application / AppKey',
@@ -555,13 +552,12 @@ export default {
   'console.publishConfigurationSnapshotsOrRestoreAPreviousRelease':
     'Publish configuration snapshots or restore a previous release. Access changes take effect separately.',
   'console.publishRelease': 'Publish release',
-  'console.releaseManagement': 'Release management',
   'console.reviewAuditEventsForApiGrantsCredentialsAnd':
     'Review audit events for API grants, credentials, and configuration.',
   'console.reviewDeveloperApplicationsAndManageTheirAccessAnd':
     'Review developer applications and manage their access and IP allowlists.',
   'console.settings': 'Settings',
-  'console.system': 'System',
+  'console.system': 'System management',
   'console.trackReleasesApplicationOnboardingAndRequestMetrics':
     'Track releases, application onboarding, and request metrics.',
   'console.transferApiConfigurationBetweenDeploymentsAndReviewThe':
@@ -614,7 +610,16 @@ export default {
   'debugPanel.useTheClientCredentialsGrantToGetA':
     'Use the Client Credentials grant to get a short-lived token for an authorized application.',
 
-  'developerDetails.allDevelopers': 'All developers',
+  'developerDetails.basicInformation': 'Basic information',
+  'developerDetails.portalAccount': 'Portal account',
+  'developerDetails.apiAccess': 'API access',
+  'developerDetails.password': 'Password',
+  'developerDetails.portalSessions': 'Portal sessions',
+  'developerDetails.searchGrants': 'Search API name, path, method, or group',
+  'developerDetails.withCount': '{label} ({count})',
+  'developerDetails.retry': 'Retry',
+  'developerDetails.discardTitle': 'Unsaved changes',
+  'developerDetails.discard': 'Discard changes',
   'developerDetails.allowThisDeveloperToSignInToThe':
     'Allow this developer to sign in to the portal.',
   'developerDetails.changeEmail': 'Change email',
@@ -625,9 +630,6 @@ export default {
   'developerDetails.createApisBeforeAssigningGrants': 'Create APIs before assigning grants.',
   'developerDetails.developer': 'Developer',
   'developerDetails.developerAccountUpdated': 'Developer account updated',
-  'developerDetails.developerDisabled': 'Developer disabled',
-  'developerDetails.developerEnabled': 'Developer enabled',
-  'developerDetails.developerProfile': 'Developer profile',
   'developerDetails.developerUpdated': 'Developer updated',
   'developerDetails.directApiGrants': 'Direct API grants',
   'developerDetails.directGrantsUpdated': 'Direct grants updated',
@@ -661,14 +663,12 @@ export default {
   'developerDetails.resetPassword': 'Reset password',
   'developerDetails.revokePortalSessions': 'Revoke portal sessions',
   'developerDetails.revokeSessions': 'Revoke sessions',
-  'developerDetails.saveDeveloper': 'Save developer',
   'developerDetails.saveEmail': 'Save email',
   'developerDetails.saveGrants': 'Save grants',
   'developerDetails.selectedApis': 'Selected APIs',
   'developerDetails.signOutThisDeveloperOnEveryDevice': 'Sign out this developer on every device.',
   'developerDetails.temporaryPassword': 'Temporary password',
   'developerDetails.temporaryPasswordExpiry': 'Temporary password expiry',
-  'developerDetails.thisDeveloperHasNoApiGrants': 'This developer has no API grants.',
 
   'developerForm.emailInvalid': 'Enter a valid email address with no more than 254 characters.',
   'developerForm.emailRequired': 'Enter the sign-in email.',
@@ -678,10 +678,12 @@ export default {
   'developerForm.optionalNotes': 'Notes (optional)',
   'developerForm.organizationExample': 'e.g. Northstar Systems',
 
+  'developers.search': 'Search name or email',
+  'developers.reset': 'Reset',
+  'developers.manage': 'Manage',
   'developers.createAndGeneratePassword': 'Create and generate password',
   'developers.createDeveloper': 'Create developer',
   'developers.developerCreated': 'Developer created',
-  'developers.manageDeveloper': 'Manage developer',
   'rowActions.manageDeveloper': 'Manage developer {name} ({email})',
   'rowActions.applicationCredentials': 'Application credentials for {name} ({id})',
   'rowActions.editApplication': 'Edit application {name} ({id})',
@@ -694,7 +696,6 @@ export default {
     'Making {name} required removes its default value. This cannot be undone.',
   'requestEditor.requireBodyWarning':
     'Making the body required removes its default value. This cannot be undone.',
-  'developers.nameEmail': 'Name / Email',
   'developers.noApisAreAvailableToGrantYouCan':
     'No APIs are available to grant. You can add grants after creating the developer.',
   'developers.theDeveloperUsesThisEmailToSignIn': 'The developer uses this email to sign in.',
@@ -1487,6 +1488,7 @@ export default {
   'backendAuth.scopes': 'OAuth scopes',
   'backendAuth.clientAuth': 'OAuth client authentication',
   'backendAuth.tls': 'Client certificate profile (mTLS)',
+  'backendAuth.clientCertificateProfile': 'Client certificate profile',
   'backendAuth.createProfile': 'Create credential profile',
   'backendAuth.kind': 'Credential kind',
   'backendAuth.addVersion': 'Stage credential version',
@@ -1501,6 +1503,7 @@ export default {
   'backendAuth.disableProfile': 'Disable profile',
   'backendAuth.enableProfile': 'Enable profile',
   'apiUx.search': 'Search API name, path, group or method',
+  'apiUx.searchPlaceholder': 'API name or path',
   'apiUx.clearFilters': 'Clear filters',
   'apiUx.basicInfo': 'Basic information',
   'apiUx.publicAccess': 'Public endpoint',
@@ -1657,7 +1660,6 @@ export default {
   'audit.updatedUpstream': 'Updated upstream',
   'audit.updatedPermissions': 'Updated resource permissions',
   'codePreview.viewFull': 'View full content',
-  'search.advanced': 'More filters',
   'catalog.responseTab': 'Response',
   'webhookDelivery.reasonTargetRestricted': 'Blocked by target security policy',
   'webhookDelivery.reasonTargetUnavailable': 'Target disabled or unavailable',

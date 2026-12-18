@@ -743,8 +743,13 @@ function axisLabel(bucket: Bucket) {
 .api-ranking td {
   padding: 6px;
   text-align: end;
-  border-bottom: 1px solid var(--color-border-2);
   overflow-wrap: anywhere;
+}
+.api-ranking tbody :is(th, td) {
+  border-bottom: 0;
+}
+.api-ranking tbody tr:nth-child(even) :is(th, td) {
+  background: var(--color-fill-1);
 }
 .api-ranking th:first-child {
   width: 50%;

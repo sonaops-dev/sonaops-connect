@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { Button, Input } from '@arco-design/web-vue'
+import { Button, Input, Message, Tooltip } from '@arco-design/web-vue'
 import { IconCopy } from '@arco-design/web-vue/es/icon'
 import { ref, watch } from 'vue'
 import { t } from './locale'
 
-const props = defineProps<{ value: string; name: string; masked?: boolean }>()
+const props = defineProps<{ value: string; name: string; masked?: boolean; iconOnly?: boolean }>()
 const state = ref<'idle' | 'copied' | 'failed'>('idle')
 const copying = ref(false)
 watch(
@@ -21,9 +21,15 @@ async function copy() {
   try {
     if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
     await navigator.clipboard.writeText(value)
-    if (props.value === value) state.value = 'copied'
+    if (props.value === value) {
+      state.value = 'copied'
+      if (props.iconOnly) Message.success(t('copyValue.copied'))
+    }
   } catch {
-    if (props.value === value) state.value = 'failed'
+    if (props.value === value) {
+      state.value = 'failed'
+      if (props.iconOnly) Message.error(t('copyValue.failed'))
+    }
   } finally {
     copying.value = false
   }
@@ -31,7 +37,25 @@ async function copy() {
 </script>
 
 <template>
-  <span class="copy-control">
+  <Tooltip
+    v-if="iconOnly"
+    :content="t('copyValue.named', { name })"
+  >
+    <Button
+      type="text"
+      size="mini"
+      shape="square"
+      :loading="copying"
+      :aria-label="t('copyValue.named', { name })"
+      @click="copy"
+    >
+      <template #icon><IconCopy /></template>
+    </Button>
+  </Tooltip>
+  <span
+    v-else
+    class="copy-control"
+  >
     <Button
       type="text"
       size="small"

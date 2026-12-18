@@ -931,6 +931,7 @@ function confirmCancel() {
               :title="t('debugPanel.responseHeaders')"
             >
               <Table
+                stripe
                 v-if="result.headers.length"
                 :data="result.headers"
                 :columns="[

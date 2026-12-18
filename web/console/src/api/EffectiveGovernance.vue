@@ -39,7 +39,19 @@ const rows=computed(()=>Object.entries(props.policies).map(([id,policy])=>({
     <p>{{ t('governance.applicationRestricts') }}</p>
     <details v-for="api in rows" :key="api.id">
       <summary>{{ api.name }}</summary>
-      <Table :data="api.fields" :columns="[{title:t('governance.limit'),dataIndex:'label'},{title:t('governance.effectiveValue'),dataIndex:'value'},{title:t('governance.source'),dataIndex:'source'}]" row-key="key" :pagination="false" :bordered="false" size="small" />
+      <Table
+        stripe
+        :data="api.fields"
+        :columns="[
+          { title: t('governance.limit'), dataIndex: 'label' },
+          { title: t('governance.effectiveValue'), dataIndex: 'value' },
+          { title: t('governance.source'), dataIndex: 'source' },
+        ]"
+        row-key="key"
+        :pagination="false"
+        :bordered="false"
+        size="small"
+      />
     </details>
   </section>
 </template>

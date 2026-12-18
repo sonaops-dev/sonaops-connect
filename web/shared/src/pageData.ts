@@ -15,7 +15,11 @@ export type LoadStatus =
   | 'unauthenticated'
   | 'forbidden'
 
-export function usePageData<T>(load: () => Promise<T>, initial: T) {
+export function usePageData<T>(
+  load: () => Promise<T>,
+  initial: T,
+  { immediate = true }: { immediate?: boolean } = {},
+) {
   const data = shallowRef(initial)
   const busy = ref(true)
   const error = ref('')
@@ -52,7 +56,7 @@ export function usePageData<T>(load: () => Promise<T>, initial: T) {
       if (requestID === nextRequest) busy.value = false
     }
   }
-  onMounted(refresh)
+  if (immediate) onMounted(refresh)
   onScopeDispose(() => {
     nextRequest++
   })

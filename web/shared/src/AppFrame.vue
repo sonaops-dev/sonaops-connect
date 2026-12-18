@@ -8,6 +8,7 @@ import {
   Menu,
   MenuItem,
   MenuItemGroup,
+  Tooltip,
   Card,
 } from '@arco-design/web-vue'
 import {
@@ -31,15 +32,16 @@ const props = defineProps<{
   page: string
   session: Session
   platform: PlatformBrand
-  navigation: { name: string; title: string; icon: Component; group: string }[]
+  navigation: { name: string; title: string; icon: Component; group?: string }[]
 }>()
 const emit = defineEmits<{ page: [name: string]; logout: [] }>()
 const groups = computed(() => {
   const groups = new Map<string, typeof props.navigation>()
   for (const item of props.navigation) {
-    const entries = groups.get(item.group)
+    const group = item.group ?? ''
+    const entries = groups.get(group)
     if (entries) entries.push(item)
-    else groups.set(item.group, [item])
+    else groups.set(group, [item])
   }
   return [...groups]
 })
@@ -317,34 +319,40 @@ function deactivatePage(element: Element) {
       >
         <Menu
           :selected-keys="[page]"
-          :class="{ 'arco-menu-collapsed': collapsed && !open }"
           :auto-scroll-into-view="false"
         >
-          <MenuItemGroup
+          <component
             v-for="[group, entries] in groups"
             :key="group"
-            :title="group"
+            :is="group ? MenuItemGroup : 'div'"
+            :title="group || undefined"
+            class="workspace-nav-section"
           >
             <MenuItem
               v-for="item in entries"
               :key="item.name"
             >
-              <a
-                class="nav-link"
-                :href="'#' + item.name"
-                :aria-current="page === item.name ? 'page' : undefined"
-                :title="collapsed && !open ? item.title : undefined"
-                @click.stop="navigate($event, item.name)"
+              <Tooltip
+                :content="item.title"
+                position="right"
+                :disabled="!collapsed || open"
               >
-                <component
-                  :is="item.icon"
-                  :size="16"
-                  aria-hidden="true"
-                />
-                <span>{{ item.title }}</span>
-              </a>
+                <a
+                  class="nav-link"
+                  :href="'#' + item.name"
+                  :aria-current="page === item.name ? 'page' : undefined"
+                  @click.stop="navigate($event, item.name)"
+                >
+                  <component
+                    :is="item.icon"
+                    :size="16"
+                    aria-hidden="true"
+                  />
+                  <span>{{ item.title }}</span>
+                </a>
+              </Tooltip>
             </MenuItem>
-          </MenuItemGroup>
+          </component>
         </Menu>
       </nav>
       <Button
@@ -375,7 +383,7 @@ function deactivatePage(element: Element) {
           class="workspace-breadcrumb"
         >
           <BreadcrumbItem><IconHome aria-hidden="true" /> {{ workspaceName }}</BreadcrumbItem>
-          <BreadcrumbItem>{{ current.group }}</BreadcrumbItem>
+          <BreadcrumbItem v-if="current.group">{{ current.group }}</BreadcrumbItem>
           <BreadcrumbItem>{{ current.title }}</BreadcrumbItem>
         </Breadcrumb>
         <Transition

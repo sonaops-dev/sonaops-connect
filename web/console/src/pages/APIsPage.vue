@@ -8,7 +8,6 @@ import {
   Alert,
   Badge,
   Button,
-  Checkbox,
   Doption,
   Dropdown,
   Input,
@@ -124,7 +123,6 @@ function clearFilters() {
   draftFilters.value = { ...emptyFilters }
   appliedFilters.value = { ...emptyFilters }
 }
-const selected = ref<string[]>([])
 const reviewRevision = ref<string>()
 const plan = ref<
   ReviewablePlan & {
@@ -268,7 +266,6 @@ function publish() {
     })
     plan.value = undefined
     planIds.value = []
-    selected.value = []
     await refresh()
   })
 }
@@ -294,26 +291,6 @@ watch(pageCount, (count) => {
 const pageEntries = computed(() =>
   entries.value.slice((currentPage.value - 1) * pageSize.value, currentPage.value * pageSize.value),
 )
-const selectedOnPage = computed(
-  () => pageEntries.value.filter((row) => selected.value.includes(row.id)).length,
-)
-const allOnPageSelected = computed(
-  () => pageEntries.value.length > 0 && selectedOnPage.value === pageEntries.value.length,
-)
-function selectPage(checked: boolean) {
-  const next = new Set(selected.value)
-  for (const row of pageEntries.value) {
-    if (checked) next.add(row.id)
-    else next.delete(row.id)
-  }
-  selected.value = [...next]
-}
-function selectRow(id: string, checked: boolean) {
-  const next = new Set(selected.value)
-  if (checked) next.add(id)
-  else next.delete(id)
-  selected.value = [...next]
-}
 const desktopColumns = useDesktopColumns()
 const resizedColumns = ref<Record<string, number>>({})
 function resizeColumn(key: string, width: number) {
@@ -321,7 +298,6 @@ function resizeColumn(key: string, width: number) {
 }
 
 const columns = computed(() => [
-  { titleSlotName: 'selectionHeader', slotName: 'selection', width: 48 },
   { title: t('common.name'), dataIndex: 'name', width: 220, minWidth: 160 },
   { title: t('callLogs.method'), dataIndex: 'method', width: 86 },
   {
@@ -845,40 +821,40 @@ function save(stay = false) {
         :reload-busy="busy"
         @search="applyFilters"
       >
-        <Input
-          v-model="draftSearch"
+        <Select
+          class="list-toolbar__field"
+          v-model="draftFilters.method"
           allow-clear
-          :placeholder="t('apiUx.search')"
-          :input-attrs="{ 'aria-label': t('apiUx.search') }"
+          :placeholder="t('apIs.allMethods')"
+          :aria-label="t('apIs.filterByMethod')"
+          :options="['GET', 'POST', 'PUT', 'PATCH', 'DELETE']"
         />
-        <template #advanced>
-          <Select
-            v-model="draftFilters.method"
+        <Select
+          class="list-toolbar__field"
+          v-model="draftFilters.group"
+          allow-clear
+          :placeholder="t('apIs.allGroups')"
+          :aria-label="t('apIs.filterByGroup')"
+          :options="data.groups.map((row) => ({ label: row.name, value: row.id }))"
+        />
+        <Select
+          class="list-toolbar__field"
+          v-model="draftFilters.publication"
+          allow-clear
+          :placeholder="t('apIs.allReleases')"
+          :aria-label="t('apIs.filterByRelease')"
+          :options="[
+            { label: t('upstreamChanges.published'), value: 'published' },
+            { label: t('upstreamRelease.draft'), value: 'draft' },
+            { label: t('workspace.unpublished'), value: 'unpublished_changes' },
+          ]"
+        />
+        <template #query>
+          <Input
+            v-model="draftSearch"
             allow-clear
-            :placeholder="t('apIs.allMethods')"
-            :aria-label="t('apIs.filterByMethod')"
-            :options="['GET', 'POST', 'PUT', 'PATCH', 'DELETE']"
-            style="width: 200px"
-          />
-          <Select
-            v-model="draftFilters.group"
-            allow-clear
-            :placeholder="t('apIs.allGroups')"
-            :aria-label="t('apIs.filterByGroup')"
-            :options="data.groups.map((row) => ({ label: row.name, value: row.id }))"
-            style="width: 200px"
-          />
-          <Select
-            v-model="draftFilters.publication"
-            allow-clear
-            :placeholder="t('apIs.allReleases')"
-            :aria-label="t('apIs.filterByRelease')"
-            :options="[
-              { label: t('upstreamChanges.published'), value: 'published' },
-              { label: t('upstreamRelease.draft'), value: 'draft' },
-              { label: t('workspace.unpublished'), value: 'unpublished_changes' },
-            ]"
-            style="width: 200px"
+            :placeholder="t('apiUx.searchPlaceholder')"
+            :input-attrs="{ 'aria-label': t('apiUx.search') }"
           />
         </template>
         <template #tools>
@@ -887,12 +863,6 @@ function save(stay = false) {
             :disabled="status !== 'ready'"
             @click="startWorkspace() && (taskOpen = true)"
             >{{ t('task.template') }}</Button
-          >
-          <Button
-            v-if="selected.length && access.can('releases:publish')"
-            :disabled="status !== 'ready'"
-            @click="preview(selected)"
-            >{{ t('workspace.publishSelected') }} ({{ selected.length }})</Button
           >
           <Button
             v-if="access.isAdmin()"
@@ -909,17 +879,6 @@ function save(stay = false) {
           >
         </template>
       </SearchForm>
-      <div
-        v-if="selected.length"
-        class="api-selection-summary"
-      >
-        <span role="status">{{ t('apIs.selectionHelp', { count: selected.length }) }}</span>
-        <Button
-          type="text"
-          @click="selected = []"
-          >{{ t('apIs.clearSelection') }}</Button
-        >
-      </div>
       <div class="table-wrap">
         <TableScrollRegion
           v-if="entries.length"
@@ -927,6 +886,7 @@ function save(stay = false) {
           :scroll-key="`${currentPage}/${pageSize}`"
         >
           <Table
+            stripe
             :data="pageEntries"
             :columns="columns"
             row-key="id"
@@ -937,32 +897,6 @@ function save(stay = false) {
             @column-resize="resizeColumn"
             :pagination="false"
           >
-            <template #selectionHeader>
-              <div class="api-selection-control">
-                <Checkbox
-                  :aria-label="t('apIs.selectAllPage')"
-                  :model-value="allOnPageSelected"
-                  :indeterminate="selectedOnPage > 0 && !allOnPageSelected"
-                  @update:model-value="selectPage($event === true)"
-                />
-              </div>
-            </template>
-            <template #selection="{ record: row }">
-              <div class="api-selection-control">
-                <Checkbox
-                  :aria-label="
-                    t('apIs.selectApi', {
-                      name: row.name,
-                      method: row.method,
-                      path: row.path,
-                      id: row.id,
-                    })
-                  "
-                  :model-value="selected.includes(row.id)"
-                  @update:model-value="selectRow(row.id, $event === true)"
-                />
-              </div>
-            </template>
             <template #path="{ record: row }">
               <code
                 class="api-path"
@@ -1170,22 +1104,6 @@ function save(stay = false) {
 </template>
 
 <style scoped>
-.api-selection-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  padding: 0 16px 8px;
-  color: var(--color-text-2);
-}
-.api-selection-control {
-  display: inline-flex;
-  min-width: 32px;
-  min-height: 32px;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
 .import-warnings {
   margin-bottom: 16px;
 }

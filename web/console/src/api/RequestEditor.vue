@@ -211,6 +211,7 @@ function toggleBody(checked: boolean) {
         :name="`${title} · ${t(legend)}`"
       >
         <Table
+          stripe
           class="parameter-table"
           :data="parameterRows(key)"
           :columns="parameterColumns"

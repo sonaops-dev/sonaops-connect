@@ -13,7 +13,9 @@ const props = defineProps<{
   total?: number
   scrollKey?: string | number
   columnWidths?: (number | undefined)[]
+  columnMinWidths?: (number | undefined)[]
   actionColumnWidth?: number
+  pinActionsOnMobile?: boolean
 }>()
 const page = defineModel<number>('page', { default: 1 })
 const pageSize = defineModel<number>('pageSize', { default: 10 })
@@ -34,8 +36,11 @@ const slotColumns = computed(() =>
     dataIndex: String(index),
     slotName: String(index),
     width: isAction(index) ? props.actionColumnWidth : props.columnWidths?.[index],
-    minWidth: isAction(index) ? props.actionColumnWidth : undefined,
-    fixed: desktopColumns.value && isAction(index) ? ('right' as const) : undefined,
+    minWidth: isAction(index) ? props.actionColumnWidth : props.columnMinWidths?.[index],
+    fixed:
+      (desktopColumns.value || props.pinActionsOnMobile) && isAction(index)
+        ? ('right' as const)
+        : undefined,
     ellipsis: !isAction(index),
     tooltip: !isAction(index),
     headerCellClass: isAction(index) ? 'table-action-column' : undefined,
@@ -45,7 +50,8 @@ const slotColumns = computed(() =>
 const scroll = computed(() => ({
   x: '100%',
   minWidth: slotColumns.value.reduce(
-    (total, column) => total + (resized[column.dataIndex] ?? column.width ?? 140),
+    (total, column) =>
+      total + (resized[column.dataIndex] ?? column.width ?? column.minWidth ?? 140),
     0,
   ),
 }))
@@ -80,6 +86,7 @@ defineSlots<{
       :scroll-key="scrollKey ?? `${page}/${pageSize}`"
     >
       <Table
+        stripe
         :data="annotatedRows"
         :columns="slotColumns"
         row-key="id"

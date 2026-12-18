@@ -9,26 +9,31 @@ defineProps<{
   title: string
   width: string
   busy?: boolean
+  maskClosable?: boolean
   unmountOnClose?: boolean
 }>()
-const emit = defineEmits<{ cancel: []; open: [] }>()
+const emit = defineEmits<{ cancel: []; open: []; close: [] }>()
 </script>
 
 <template>
   <Drawer
     :visible="visible"
     :width="width"
-    :mask-closable="false"
+    :mask-closable="maskClosable && !busy"
     :closable="false"
-    :footer="Boolean($slots.actions)"
-    :esc-to-close="!busy"
+    :footer="Boolean($slots.footer || $slots.actions)"
+    :esc-to-close="false"
     :unmount-on-close="unmountOnClose"
     body-class="workspace-drawer-body"
     @cancel="!busy && emit('cancel')"
+    @keydown.esc="visible && !busy && !$event.defaultPrevented && emit('cancel')"
     @open="emit('open')"
+    @close="emit('close')"
   >
     <template #header>
-      <div class="arco-drawer-title">{{ title }}</div>
+      <slot name="header"
+        ><div class="arco-drawer-title">{{ title }}</div></slot
+      >
       <Button
         type="text"
         shape="square"
@@ -47,13 +52,15 @@ const emit = defineEmits<{ cancel: []; open: [] }>()
       <slot />
     </section>
     <template #footer>
-      <Button
-        :disabled="busy"
-        @click="emit('cancel')"
-      >
-        {{ t('common.cancel') }}
-      </Button>
-      <slot name="actions" />
+      <slot name="footer">
+        <Button
+          :disabled="busy"
+          @click="emit('cancel')"
+        >
+          {{ t('common.cancel') }}
+        </Button>
+        <slot name="actions" />
+      </slot>
     </template>
   </Drawer>
 </template>
@@ -61,7 +68,7 @@ const emit = defineEmits<{ cancel: []; open: [] }>()
 <style scoped>
 .drawer-content {
   display: grid;
-  gap: 16px;
+  gap: 20px;
   min-width: 0;
 }
 </style>

@@ -24,7 +24,7 @@ import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
-const props = defineProps<{ heading: PageHeading }>()
+const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 import EnableDialog from '../EnableDialog.vue'
 import { useEnable } from '../useEnable'
 import type { Application, GovernanceLimits } from '../../../shared/src/api'
@@ -122,6 +122,23 @@ function requestStatus(row: Application & { developer_name?: string }) {
 }
 
 const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
+const developerId = computed(() => props.params.get('developer') ?? '')
+const developerLabel = computed(
+  () =>
+    applications.value.find((row) => row.developer_id === developerId.value)?.developer_name ||
+    developerId.value,
+)
+const filtered = computed(() =>
+  applications.value.filter(
+    (row) =>
+      (!developerId.value || row.developer_id === developerId.value) &&
+      matches([row.name, row.id, row.developer_name]),
+  ),
+)
+function resetFilters() {
+  clearSearch()
+  if (developerId.value) location.hash = '#applications'
+}
 </script>
 
 <template>
@@ -140,19 +157,27 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
         :reload-busy="busy"
         @search="applySearch"
       >
-        <Input
-          v-model="draftSearch"
-          :placeholder="t('common.filterList')"
-          :input-attrs="{ 'aria-label': t('common.filterList') }"
-          allow-clear
-        />
+        <Tag
+          v-if="developerId"
+          closable
+          @close="resetFilters"
+          >{{ t('applications.developerFilter', { name: developerLabel }) }}</Tag
+        >
+        <template #query>
+          <Input
+            v-model="draftSearch"
+            :placeholder="t('common.filterList')"
+            :input-attrs="{ 'aria-label': t('common.filterList') }"
+            allow-clear
+          />
+        </template>
       </SearchForm>
       <div class="table-wrap">
         <DataTable
           :action-column-width="144"
-          v-if="applications.filter((r) => matches([r.name, r.id, r.developer_name])).length"
-          :key="search"
-          :rows="applications.filter((r) => matches([r.name, r.id, r.developer_name]))"
+          v-if="filtered.length"
+          :key="JSON.stringify([search, developerId])"
+          :rows="filtered"
           :columns="[
             t('applications.applicationAppkey'),
             t('developerDetails.developer'),
@@ -201,8 +226,8 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
         </DataTable>
         <EmptyState v-else
           ><Button
-            v-if="search"
-            @click="clearSearch"
+            v-if="search || developerId"
+            @click="resetFilters"
             >{{ t('apiUx.clearFilters') }}</Button
           ></EmptyState
         >

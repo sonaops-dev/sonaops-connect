@@ -98,16 +98,15 @@ watch(search, () => {
     :reload="status === 'initial-error' ? refresh : undefined"
   >
     <section class="panel list-surface">
-      <SearchForm
-        class="toolbar"
-        @search="applySearch"
-      >
-        <Input
-          v-model="draftSearch"
-          :placeholder="t('groups.searchExample')"
-          :input-attrs="{ 'aria-label': t('groups.searchExample') }"
-          allow-clear
-        />
+      <SearchForm @search="applySearch">
+        <template #query>
+          <Input
+            v-model="draftSearch"
+            :placeholder="t('groups.searchExample')"
+            :input-attrs="{ 'aria-label': t('groups.searchExample') }"
+            allow-clear
+          />
+        </template>
         <template #tools>
           <Button
             v-if="access.isAdmin()"

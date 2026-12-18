@@ -595,12 +595,14 @@ function releaseSaved() {
         :reload-busy="busy"
         @search="applySearch"
       >
-        <Input
-          v-model="draftSearch"
-          :placeholder="t('common.filterList')"
-          :input-attrs="{ 'aria-label': t('common.filterList') }"
-          allow-clear
-        />
+        <template #query>
+          <Input
+            v-model="draftSearch"
+            :placeholder="t('common.filterList')"
+            :input-attrs="{ 'aria-label': t('common.filterList') }"
+            allow-clear
+          />
+        </template>
         <template
           v-if="access.isAdmin()"
           #tools

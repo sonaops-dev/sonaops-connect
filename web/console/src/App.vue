@@ -50,7 +50,11 @@ const navigation = computed(() => [
     name: 'overview',
     title: t('common.overview'),
     icon: IconDashboard,
-    group: t('common.workspace'),
+  },
+  {
+    name: 'versions',
+    title: t('console.publishRelease'),
+    icon: IconBranch,
   },
   { name: 'apis', title: t('console.apis'), icon: IconCode, group: t('console.apiManagement') },
   {
@@ -82,12 +86,6 @@ const navigation = computed(() => [
     title: t('webhookDelivery.title'),
     icon: IconSend,
     group: t('console.apiManagement'),
-  },
-  {
-    name: 'versions',
-    title: t('console.publishRelease'),
-    icon: IconBranch,
-    group: t('console.releaseManagement'),
   },
   {
     name: 'developers',
@@ -255,7 +253,7 @@ const heading = computed(() => ({
         v-bind="
           page === 'settings'
             ? { accountEmail: session.email, refreshPlatform }
-            : page === 'logs' || page === 'overview'
+            : page === 'logs' || page === 'overview' || page === 'applications'
               ? { params }
               : {}
         "

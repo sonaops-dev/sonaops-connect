@@ -306,6 +306,8 @@ const errorColumns = computed(() => [
             <InputSearch
               v-model="draftSearch"
               allow-clear
+              search-button
+              :button-text="t('common.search')"
               :placeholder="t('catalog.searchApis')"
               :input-attrs="{ 'aria-label': t('catalog.searchApis') }"
               @search="applySearch"
@@ -543,6 +545,7 @@ const errorColumns = computed(() => [
                 :name="t('catalog.requestParameters')"
               >
                 <Table
+                  stripe
                   :columns="parameterColumns"
                   :data="parameters"
                   row-key="key"
@@ -742,6 +745,7 @@ const errorColumns = computed(() => [
                 v-if="selectedApi.error_responses?.length"
                 :name="t('catalog.errorCodes')"
                 ><Table
+                  stripe
                   :columns="errorColumns"
                   :data="selectedApi.error_responses"
                   :scroll="{ x: 480 }"
