@@ -3,7 +3,7 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { apiSelectionFingerprint } from '../apiSelectionFingerprint'
 import { t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { Button, Card, Input, Message, Tag } from '@arco-design/web-vue'
+import { Button, Input, Message, Tag } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -155,10 +155,7 @@ function create() {
         >{{ t('developers.createDeveloper') }}</Button
       ></template
     >
-    <Card
-      :title="t('common.developers')"
-      :body-style="{ padding: 0 }"
-    >
+    <section class="panel">
       <SearchForm
         v-if="data.developers.length"
         class="toolbar"
@@ -173,6 +170,7 @@ function create() {
       </SearchForm>
       <DataTable
         v-if="filtered.length"
+        :key="search"
         :rows="filtered"
         :columns="[
           t('developers.nameEmail'),
@@ -239,7 +237,7 @@ function create() {
           >{{ t('apiUx.clearFilters') }}</Button
         >
       </EmptyState>
-    </Card>
+    </section>
     <template #dialogs>
       <Modal
         v-if="unknownCreation"

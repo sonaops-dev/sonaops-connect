@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { computed, nextTick, ref, toRaw } from 'vue'
+import { computed, nextTick, ref, toRaw, useId } from 'vue'
 import { Button, Input, Select } from '@arco-design/web-vue'
 import type { Projection } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
@@ -9,11 +9,13 @@ import ConversionEditor from './ConversionEditor.vue'
 import PredicateEditor from './PredicateEditor.vue'
 import Modal from '../../../shared/src/Modal.vue'
 
+const propertyGroup = useId()
 const props = defineProps<{ projection: Projection; label: string }>()
 const mappingKeys = new WeakMap<Projection, number>()
 const newMappingNames = new WeakMap<Projection, string>()
 let nextMappingKey = 0
 function mappingKey(projection: Projection) {
+  projection = toRaw(projection)
   if (!mappingKeys.has(projection)) mappingKeys.set(projection, ++nextMappingKey)
   return mappingKeys.get(projection)!
 }
@@ -92,7 +94,7 @@ function remove(name: string, event: Event) {
     child &&
     newMappingNames.get(toRaw(child)) === name &&
     !hasContent(child) &&
-    !hasInvalidInput((event.currentTarget as HTMLElement).closest('section'))
+    !hasInvalidInput((event.currentTarget as HTMLElement).closest('details'))
   ) {
     delete props.projection.properties![name]
     restoreFocus(() => addButton.value?.$el)
@@ -134,6 +136,14 @@ function add() {
   const child: Projection = { from: '' }
   newMappingNames.set(child, name)
   props.projection.properties = { ...fields, [name]: child }
+  void nextTick(() => {
+    const field = root.value?.querySelector<HTMLDetailsElement>(
+      `[data-mapping-key="${mappingKey(child)}"]`,
+    )
+    if (!field) return
+    field.open = true
+    field.querySelector('input')?.focus()
+  })
 }
 
 function change(name: string, event: Event) {
@@ -198,11 +208,22 @@ function change(name: string, event: Event) {
       :label="t('projectionEditor.conditionalField')"
     />
     <template v-if="shape === 'object' && projection.properties">
-      <section
+      <details
         v-for="(child, name) in projection.properties"
         :key="mappingKey(child)"
-        class="projection"
+        :data-mapping-key="mappingKey(child)"
+        :name="`projection-${propertyGroup}`"
+        class="projection-property"
       >
+        <summary>
+          <code>{{ name }}</code>
+          <span v-if="child.from">
+            · <code>{{ child.from }}</code></span
+          >
+          <span v-else-if="child.expression"> · CEL</span>
+          <span v-else-if="child.properties"> · {{ t('projectionEditor.object') }}</span>
+          <span v-else-if="child.items"> · {{ t('projectionEditor.array') }}</span>
+        </summary>
         <div class="named-row">
           <label
             >{{ t('projectionEditor.publicPropertyName')
@@ -224,7 +245,7 @@ function change(name: string, event: Event) {
           :projection="child"
           :label="name"
         />
-      </section>
+      </details>
       <Button
         ref="addButton"
         size="small"
@@ -251,6 +272,17 @@ function change(name: string, event: Event) {
 </template>
 
 <style scoped>
+.projection-property {
+  border-top: 1px solid var(--line);
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}
+.projection-property > summary {
+  cursor: pointer;
+}
+.projection-property[open] > .named-row {
+  margin-block: 12px;
+}
 .projection {
   display: grid;
   gap: 10px;

@@ -94,6 +94,7 @@ async function submit() {
       <label
         >{{ t('common.name')
         }}<input
+          :placeholder="t('forms.enterValue', { field: t('common.name') })"
           v-model="input.name"
           :aria-label="t('common.name')"
           required
@@ -102,6 +103,7 @@ async function submit() {
       <label
         >{{ t('task.key')
         }}<input
+          :placeholder="t('forms.enterValue', { field: t('task.key') })"
           v-model="input.key"
           :aria-label="t('task.key')"
           required
@@ -153,6 +155,7 @@ async function submit() {
       <label
         >{{ t('task.publicBase')
         }}<input
+          :placeholder="t('forms.enterValue', { field: t('task.publicBase') })"
           v-model="input.public_base_path"
           :aria-label="t('task.publicBase')"
           required
@@ -160,6 +163,7 @@ async function submit() {
       <label
         >{{ t('task.upstreamBase')
         }}<input
+          :placeholder="t('forms.enterValue', { field: t('task.upstreamBase') })"
           v-model="input.upstream_base_path"
           :aria-label="t('task.upstreamBase')"
           required
@@ -167,6 +171,7 @@ async function submit() {
       <label>
         {{ t('task.version') }}
         <input
+          :placeholder="t('forms.enterValue', { field: t('task.version') })"
           v-model="input.version"
           :aria-label="t('task.version')"
           required
@@ -196,6 +201,7 @@ async function submit() {
         <label
           >{{ t('raw.allowedMedia')
           }}<textarea
+            :placeholder="t('forms.enterValue', { field: t('raw.allowedMedia') })"
             v-model="input.request_media_types"
             required
           />
@@ -203,6 +209,7 @@ async function submit() {
         <label>
           {{ t('raw.maxBytes') }}
           <input
+            :placeholder="t('forms.enterNumber')"
             v-model.number="input.max_upload_bytes"
             type="number"
             min="1"
@@ -242,6 +249,7 @@ async function submit() {
       <label>
         {{ t('task.statusRetention') }}
         <input
+          :placeholder="t('forms.enterNumber')"
           v-model.number="input.status_retention_seconds"
           :aria-label="t('task.statusRetention')"
           type="number"
@@ -253,6 +261,7 @@ async function submit() {
       <label v-if="input.result_mode !== 'none'">
         {{ t('task.resultRetention') }}
         <input
+          :placeholder="t('forms.enterNumber')"
           v-model.number="input.result_retention_seconds"
           :aria-label="t('task.resultRetention')"
           type="number"
@@ -265,6 +274,7 @@ async function submit() {
       <label>
         {{ t('task.keyRetention') }}
         <input
+          :placeholder="t('forms.enterNumber')"
           v-model.number="input.key_retention_seconds"
           :aria-label="t('task.keyRetention')"
           type="number"

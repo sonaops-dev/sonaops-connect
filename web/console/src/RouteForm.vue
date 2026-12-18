@@ -412,12 +412,14 @@ function setSuccessStatuses(event: Event) {
       <label
         >{{ t('task.key')
         }}<input
+          :placeholder="t('forms.keyExample')"
           v-model="route.task.family"
           :aria-label="t('task.key')"
       /></label>
       <label
         >{{ t('task.publicBase')
         }}<input
+          :placeholder="t('forms.pathExample')"
           v-model="route.task.base_path"
           :aria-label="t('task.publicBase')"
       /></label>
@@ -445,22 +447,24 @@ function setSuccessStatuses(event: Event) {
         />
       </div>
       <h3 class="full">{{ t('apiUx.publicAccess') }}</h3>
-      <div class="select-field">
-        <span>{{ t('routeForm.publicMethod') }}</span
-        ><Select
-          v-model="route.method"
-          :disabled="importFixed"
-          :aria-label="t('routeForm.publicMethod')"
-          :options="methods"
-        />
+      <div class="endpoint-fields full">
+        <div class="select-field route-method">
+          <span>{{ t('routeForm.publicMethod') }}</span
+          ><Select
+            v-model="route.method"
+            :disabled="importFixed"
+            :aria-label="t('routeForm.publicMethod')"
+            :options="methods"
+          />
+        </div>
+        <label
+          >{{ t('routeForm.publicPath')
+          }}<Input
+            v-model.trim="route.path"
+            :input-attrs="{ 'aria-label': t('routeForm.publicPath'), required: true }"
+            placeholder="/api/v1/…"
+        /></label>
       </div>
-      <label
-        >{{ t('routeForm.publicPath')
-        }}<Input
-          v-model.trim="route.path"
-          :input-attrs="{ 'aria-label': t('routeForm.publicPath'), required: true }"
-          placeholder="/api/v1/…"
-      /></label>
       <h3 class="full">{{ t('apiUx.upstreamRequest') }}</h3>
       <div class="select-field">
         <span>{{ t('routeForm.upstream') }}</span
@@ -483,23 +487,25 @@ function setSuccessStatuses(event: Event) {
           :options="upstreamRevisionOptions"
         />
       </div>
-      <div class="select-field">
-        <span>{{ t('routeForm.upstreamMethod') }}</span
-        ><Select
-          v-model="route.upstream_method"
-          :disabled="importFixed"
-          :aria-label="t('routeForm.upstreamMethod')"
-          :options="methods"
-        />
+      <div class="endpoint-fields full">
+        <div class="select-field route-method">
+          <span>{{ t('routeForm.upstreamMethod') }}</span
+          ><Select
+            v-model="route.upstream_method"
+            :disabled="importFixed"
+            :aria-label="t('routeForm.upstreamMethod')"
+            :options="methods"
+          />
+        </div>
+        <label
+          >{{ t('routeForm.upstreamPath')
+          }}<Input
+            v-model.trim="route.upstream_path"
+            :readonly="importFixed"
+            :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
+            placeholder="/…"
+        /></label>
       </div>
-      <label class="full"
-        >{{ t('routeForm.upstreamPath')
-        }}<Input
-          v-model.trim="route.upstream_path"
-          :readonly="importFixed"
-          :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
-          placeholder="/…"
-      /></label>
       <h3 class="full">{{ t('apiUx.responseAndDescription') }}</h3>
       <div class="select-field">
         <span>{{ t('workspace.responseMode') }}</span
@@ -566,6 +572,7 @@ function setSuccessStatuses(event: Event) {
           <label
             >{{ t('raw.duration')
             }}<input
+              :placeholder="t('forms.enterNumber')"
               v-model.number="route.transfer_policy.max_duration_ms"
               type="number"
               min="100"
@@ -575,6 +582,7 @@ function setSuccessStatuses(event: Event) {
           <label
             >{{ t('raw.idle')
             }}<input
+              :placeholder="t('forms.enterNumber')"
               v-model.number="route.transfer_policy.idle_timeout_ms"
               type="number"
               min="100"
@@ -584,6 +592,7 @@ function setSuccessStatuses(event: Event) {
           <label
             >{{ t('raw.write')
             }}<input
+              :placeholder="t('forms.enterNumber')"
               v-model.number="route.transfer_policy.write_timeout_ms"
               type="number"
               min="100"
@@ -675,6 +684,7 @@ function setSuccessStatuses(event: Event) {
         <label
           >{{ t('routeForm.publicSuccessStatus')
           }}<input
+            :placeholder="t('forms.enterNumber')"
             v-model.number="route.public_response.status"
             type="number"
             min="200"
@@ -741,6 +751,7 @@ function setSuccessStatuses(event: Event) {
         <label
           >{{ t('routeForm.upstreamStatus')
           }}<input
+            :placeholder="t('forms.httpExample')"
             v-model.number="rule.upstream_status"
             type="number"
             min="100"
@@ -750,6 +761,7 @@ function setSuccessStatuses(event: Event) {
         <label
           >{{ t('routeForm.publicStatus')
           }}<input
+            :placeholder="t('forms.httpExample')"
             v-model.number="rule.status"
             type="number"
             min="400"
@@ -821,14 +833,38 @@ function setSuccessStatuses(event: Event) {
 </template>
 
 <style scoped>
+#api-base {
+  width: min(100%, 960px);
+}
+#api-base .route-method {
+  max-width: 144px;
+}
+.endpoint-fields {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 16px;
+}
+#api-base > .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@container workspace (max-width: 400px) {
+  .endpoint-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container workspace (max-width: 640px) {
+  #api-base > .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .select-field {
   display: grid;
   gap: 6px;
 }
 .api-sections {
   position: sticky;
-  top: 0;
-  z-index: 2;
+  top: var(--header-height, 60px);
+  z-index: 3;
   display: flex;
   flex-wrap: wrap;
   gap: 8px 18px;
@@ -846,7 +882,7 @@ function setSuccessStatuses(event: Event) {
 .editor-section {
   display: grid;
   gap: 12px;
-  scroll-margin-top: 64px;
+  scroll-margin-top: calc(var(--header-height, 60px) + 64px);
 }
 .editor-section > .arco-btn {
   justify-self: start;

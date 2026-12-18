@@ -895,8 +895,20 @@ def main():
     request_id = response["request_id"]
 
     def check_log():
-        calls = dev.json(portal, "/manage/portal/logs")
-        assert any(item["request_id"] == request_id and item["status"] == 200 for item in calls)
+        endpoint = "/manage/portal/logs?"
+        calls = dev.json(portal, endpoint + urllib.parse.urlencode({"request_id": request_id}))
+        assert len(calls) == 1 and calls[0]["status"] == 200
+        entry = calls[0]
+        assert entry["app_name"] == app["name"]
+        assert entry["api_name"] == api["name"] and entry["api_path"] == api["path"]
+        query = {"application": entry["app_name"], "api": entry["api_path"], "limit": 2}
+        first = dev.json(portal, endpoint + urllib.parse.urlencode(query))
+        assert len(first) == 2
+        query["before"] = first[0]["cursor"]
+        second = dev.json(portal, endpoint + urllib.parse.urlencode(query))
+        assert second and second[0]["cursor"] == first[1]["cursor"]
+        assert first[0]["cursor"] not in {item["cursor"] for item in second}
+        assert dev.json(portal, endpoint + "before=invalid", status=400)
 
     eventually(check_log)
     for service in ("edge", "fixture"):

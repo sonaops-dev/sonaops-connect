@@ -148,6 +148,7 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
       <div class="table-wrap">
         <DataTable
           v-if="applications.filter((r) => matches([r.name, r.id, r.developer_name])).length"
+          :key="search"
           :rows="applications.filter((r) => matches([r.name, r.id, r.developer_name]))"
           :columns="[
             t('applications.applicationAppkey'),
@@ -159,12 +160,11 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
-              ><strong>{{ r.name }}</strong
-              ><small
-                ><code>{{ r.id }}</code></small
-              ></template
+              ><strong>{{ r.name }}</strong></template
             >
-            <template v-if="column === 1">{{ r.developer_name || r.developer_id }}</template>
+            <template v-if="column === 1">{{
+              r.developer_name || t('applications.unknownDeveloper')
+            }}</template>
             <template v-if="column === 2"
               ><Tag :color="r.enabled ? 'green' : 'gray'">{{
                 r.enabled ? t('common.enabled') : t('common.disabled')

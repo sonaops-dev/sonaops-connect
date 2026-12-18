@@ -173,6 +173,7 @@ export interface Audit {
   oauth_client_id?: string
   action: string
   subject: string
+  subject_name: string
   occurred_at: string
 }
 export interface SettingsData extends PlatformBrand {

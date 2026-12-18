@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { t } from './locale'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Checkbox, CheckboxGroup, Input, Select, Button } from '@arco-design/web-vue'
+import TablePagination from './TablePagination.vue'
 import type { APIIdentity } from './api'
 
 const props = defineProps<{
@@ -14,6 +15,15 @@ const selection = defineModel<string[]>({ required: true })
 const filter = ref('')
 const group = ref('')
 const upstream = ref('')
+const page = ref(1)
+const pageSize = ref(10)
+const pageOptions = computed(() =>
+  options.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
+)
+watch([filter, group, upstream], () => {
+  page.value = 1
+})
+
 const groups = computed(() => [
   ...new Map(
     props.apis
@@ -29,7 +39,7 @@ const upstreams = computed(() => [
   ).values(),
 ])
 function selectVisible(include: boolean) {
-  const ids = new Set(options.value.map((a) => a.id))
+  const ids = new Set(pageOptions.value.map((a) => a.id))
   selection.value = include
     ? [...new Set([...selection.value, ...ids])]
     : selection.value.filter((id) => !ids.has(id))
@@ -51,6 +61,12 @@ const options = computed(() => {
     (api.name + ' ' + api.path).toLowerCase().includes(search),
   )
 })
+watch(
+  () => options.value.length,
+  (length) => {
+    page.value = Math.min(page.value, Math.max(1, Math.ceil(length / pageSize.value)))
+  },
+)
 </script>
 
 <template>
@@ -89,13 +105,13 @@ const options = computed(() => {
         size="small"
         :disabled="disabled"
         @click="selectVisible(true)"
-        >{{ t('selection.addVisible') }}</Button
+        >{{ t('selection.addPage') }}</Button
       >
       <Button
         size="small"
         :disabled="disabled"
         @click="selectVisible(false)"
-        >{{ t('selection.removeVisible') }}</Button
+        >{{ t('selection.removePage') }}</Button
       >
       <span role="status">{{ t('selection.count') }} {{ selection.length }}</span>
     </div>
@@ -106,7 +122,7 @@ const options = computed(() => {
       class="api-options"
     >
       <Checkbox
-        v-for="api in options"
+        v-for="api in pageOptions"
         :key="api.id"
         :value="api.id"
         :aria-label="
@@ -119,7 +135,13 @@ const options = computed(() => {
         >
       </Checkbox>
     </CheckboxGroup>
-    <small v-else>{{
+    <TablePagination
+      v-if="options.length > 10 || pageSize !== 10"
+      v-model:page="page"
+      v-model:page-size="pageSize"
+      :total="options.length"
+    />
+    <small v-if="!options.length">{{
       filter || group || upstream ? t('apiSelection.noMatchingApis') : empty
     }}</small>
   </fieldset>
@@ -129,10 +151,6 @@ const options = computed(() => {
 .api-selection {
   display: grid;
   gap: 8px;
-}
-.api-options {
-  max-height: 240px;
-  overflow: auto;
 }
 .api-option {
   display: flex;

@@ -120,6 +120,7 @@ function confirmToggle() {
       <label>
         {{ t('workspace.webhook.tolerance') }}
         <input
+          :placeholder="t('forms.enterNumber')"
           v-model.number="route.inbound_webhook.tolerance_seconds"
           type="number"
           min="30"
@@ -130,6 +131,7 @@ function confirmToggle() {
       <label>
         {{ t('workspace.webhook.retention') }}
         <input
+          :placeholder="t('forms.enterNumber')"
           v-model.number="route.inbound_webhook.retention_seconds"
           type="number"
           min="3600"
@@ -140,6 +142,7 @@ function confirmToggle() {
       <label>
         {{ t('workspace.websocket.messageBytes') }}
         <input
+          :placeholder="t('forms.enterNumber')"
           v-model.number="route.inbound_webhook.max_body_bytes"
           type="number"
           min="1"

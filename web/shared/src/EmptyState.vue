@@ -3,6 +3,8 @@ import { Empty } from '@arco-design/web-vue'
 import emptyDataImage from './assets/empty-data.png'
 import { t } from './locale'
 
+defineProps<{ description?: string }>()
+
 defineOptions({ inheritAttrs: false })
 </script>
 
@@ -17,7 +19,7 @@ defineOptions({ inheritAttrs: false })
       />
     </template>
     <template #default>
-      <p class="empty-title">{{ t('common.noData') }}</p>
+      <p class="empty-title">{{ description || t('common.noData') }}</p>
       <div
         v-if="$slots.default"
         class="empty-actions"

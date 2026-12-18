@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
-import { t } from '../../../shared/src/locale'
+import { t, type MessageKey } from '../../../shared/src/locale'
 import { ref, watch } from 'vue'
 import { Button, Descriptions, DescriptionsItem } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -14,6 +14,20 @@ const props = defineProps<{ heading: PageHeading }>()
 import { admin } from '../consoleAPI'
 import type { Audit } from '../consoleAPI'
 const selected = ref<Audit>()
+const actionLabels: Record<string, MessageKey> = {
+  'api.created': 'audit.createdApi',
+  'api.updated': 'audit.updatedApi',
+  'application.created': 'audit.createdApplication',
+  'application.updated': 'audit.updatedApplication',
+  'developer.created': 'audit.createdDeveloper',
+  'developer.updated': 'audit.updatedDeveloper',
+  'schema.published': 'audit.publishedSchema',
+  'upstream.updated': 'audit.updatedUpstream',
+  'management.resource_permissions.updated': 'audit.updatedPermissions',
+}
+function displayAction(action: string) {
+  return Object.hasOwn(actionLabels, action) ? t(actionLabels[action]!) : action
+}
 const {
   data: audits,
   busy,
@@ -50,7 +64,6 @@ watch(
             t('audit.actor'),
             t('audit.action'),
             t('audit.subject'),
-            t('audit.request'),
             t('common.actions'),
           ]"
         >
@@ -58,26 +71,16 @@ watch(
             <template v-if="column === 0">{{ timestamp(r.occurred_at) }}</template>
             <template v-if="column === 1">
               <strong>{{ r.operator_subject || r.actor }}</strong>
-              <small v-if="r.operator_issuer">{{ r.operator_issuer }}</small>
-              <small v-if="r.oauth_client_id">{{ r.oauth_client_id }}</small>
-              <small v-if="r.credential_id"
-                >{{ t('audit.credential') }} {{ r.credential_id }}</small
-              >
             </template>
-            <template v-if="column === 2"
-              ><code>{{ r.action }}</code></template
-            >
-            <template v-if="column === 3">{{ r.subject }}</template>
-            <template v-if="column === 4"
-              ><code v-if="r.request_id">{{ r.request_id }}</code></template
-            >
+            <template v-if="column === 2">{{ displayAction(r.action) }}</template>
+            <template v-if="column === 3">{{ r.subject_name || '–' }}</template>
             <Button
-              v-if="column === 5"
+              v-if="column === 4"
               type="text"
               :aria-label="
                 t('audit.viewEventDetails', {
-                  action: r.action,
-                  subject: r.subject,
+                  action: displayAction(r.action),
+                  subject: r.subject_name || r.subject,
                   actor: r.operator_subject || r.actor,
                   time: timestamp(r.occurred_at),
                   request: r.request_id || '-',

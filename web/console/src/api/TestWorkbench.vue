@@ -321,6 +321,7 @@ function test() {
           <label v-if="mode === 'simulate'"
             >{{ t('testWorkbench.upstreamFixtureStatus')
             }}<input
+              :placeholder="t('forms.enterNumber')"
               v-model.number="fixtureStatus"
               type="number"
               min="200"
@@ -331,6 +332,7 @@ function test() {
         <label
           >{{ t('testWorkbench.idempotencyKey')
           }}<Input
+            :placeholder="t('forms.enterValue', { field: t('testWorkbench.idempotencyKey') })"
             v-model="idempotencyKey"
             :aria-label="t('testWorkbench.idempotencyKey')"
             :max-length="128"
@@ -359,6 +361,7 @@ function test() {
         <label v-if="route.stream_policy?.resume === 'upstream_cursor'">
           {{ t('stream.lastEventID') }}
           <Input
+            :placeholder="t('forms.enterValue', { field: t('stream.lastEventID') })"
             v-model="cursor"
             type="password"
             :input-attrs="{
@@ -371,6 +374,7 @@ function test() {
         <label v-if="exactUpload">
           Content-Digest
           <Input
+            :placeholder="t('forms.digestExample')"
             v-model="bodyDigest"
             :input-attrs="{ 'aria-label': 'Content-Digest' }"
           />

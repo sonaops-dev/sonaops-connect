@@ -424,6 +424,7 @@ function revoke() {
         <label
           >{{ t('managementClients.requestsPerMinute')
           }}<input
+            :placeholder="t('forms.enterNumber')"
             v-model.number="editor.policy.requests_per_minute"
             type="number"
             min="1"
@@ -578,6 +579,7 @@ function revoke() {
         <label v-if="!restricted"
           >{{ t('managementClients.newCredentialLifetimeInDays')
           }}<input
+            :placeholder="t('forms.enterNumber')"
             v-model.number="expiresInDays"
             type="number"
             min="1"

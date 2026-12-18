@@ -414,6 +414,10 @@ export interface Overview {
 }
 
 export interface CallLog {
+  cursor: string
+  app_name: string
+  api_name: string
+  api_path: string
   event_count: number
   outcome:
     | 'success'

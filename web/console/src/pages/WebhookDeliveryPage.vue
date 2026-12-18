@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Alert, Button, Input, Tag, Textarea } from '@arco-design/web-vue'
 import { APIError, message, timestamp, uiMessage } from '../../../shared/src/api'
+import TablePagination from '../../../shared/src/TablePagination.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
@@ -88,6 +89,23 @@ const confirmationChanged = computed(
 const allow = (scope: string) =>
   !!target.value && access.can(scope, 'webhook_target', target.value.id)
 const deliveries = ref<Delivery[]>([])
+const deliveryPage = ref(1)
+const deliveryPageSize = ref(10)
+const visibleDeliveries = computed(() =>
+  deliveries.value.slice(
+    (deliveryPage.value - 1) * deliveryPageSize.value,
+    deliveryPage.value * deliveryPageSize.value,
+  ),
+)
+watch(
+  () => deliveries.value.length,
+  (length) => {
+    deliveryPage.value = Math.min(
+      deliveryPage.value,
+      Math.max(1, Math.ceil(length / deliveryPageSize.value)),
+    )
+  },
+)
 const loadError = ref('')
 const deliveryState = ref<'loading' | 'ready' | 'stale' | 'unauthenticated' | 'forbidden'>(
   'loading',
@@ -203,6 +221,7 @@ async function refreshDeliveries() {
   }
 }
 watch(selectedKey, () => {
+  deliveryPage.value = 1
   deliveries.value = []
   viewing.value = undefined
   receipt.value = undefined
@@ -463,6 +482,7 @@ async function showAttempts(delivery: Delivery) {
         <label
           >{{ t('webhookDelivery.eventID') }}
           <input
+            :placeholder="t('forms.enterValue', { field: t('webhookDelivery.eventID') })"
             v-model="event.id"
             :disabled="working"
             :aria-label="t('webhookDelivery.eventID')"
@@ -473,6 +493,7 @@ async function showAttempts(delivery: Delivery) {
         <label
           >{{ t('webhookDelivery.payload') }}
           <Textarea
+            :placeholder="t('forms.enterValue', { field: t('webhookDelivery.payload') })"
             v-model="event.payload"
             :disabled="working"
             :max-length="65536"
@@ -547,7 +568,7 @@ async function showAttempts(delivery: Delivery) {
             </thead>
             <tbody>
               <tr
-                v-for="delivery in deliveries"
+                v-for="delivery in visibleDeliveries"
                 :key="delivery.id"
               >
                 <td>
@@ -565,9 +586,11 @@ async function showAttempts(delivery: Delivery) {
                 </td>
                 <td>{{ delivery.attempts }}</td>
                 <td>
-                  <Button @click="showAttempts(delivery)">{{
-                    t('webhookDelivery.attempts')
-                  }}</Button>
+                  <Button
+                    type="text"
+                    @click="showAttempts(delivery)"
+                    >{{ t('webhookDelivery.attempts') }}</Button
+                  >
                   <Button
                     v-if="
                       target.enabled &&
@@ -577,6 +600,7 @@ async function showAttempts(delivery: Delivery) {
                     "
                     :loading="working"
                     :disabled="!ready || deliveryState !== 'ready'"
+                    type="text"
                     @click="requestConfirmation('replay', delivery.id)"
                     >{{ t('webhookDelivery.replay') }}</Button
                   >
@@ -586,6 +610,12 @@ async function showAttempts(delivery: Delivery) {
           </table>
         </div>
         <EmptyState v-else-if="deliveryState === 'ready'" />
+        <TablePagination
+          v-if="deliveries.length"
+          v-model:page="deliveryPage"
+          v-model:page-size="deliveryPageSize"
+          :total="deliveries.length"
+        />
       </div>
     </section>
     <template #dialogs>
@@ -665,6 +695,7 @@ async function showAttempts(delivery: Delivery) {
         <label
           >{{ t('webhookDelivery.targetKey') }}
           <input
+            :placeholder="t('forms.enterValue', { field: t('webhookDelivery.targetKey') })"
             v-model.trim="newTarget.key"
             :disabled="working"
             :aria-label="t('webhookDelivery.targetKey')"

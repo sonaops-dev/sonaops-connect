@@ -782,6 +782,7 @@ function confirmCancel() {
               required
             >
               <Input
+                :placeholder="t('forms.digestExample')"
                 v-model="bodyDigest"
                 :input-attrs="{
                   'aria-label': 'Content-Digest',
@@ -873,7 +874,7 @@ function confirmCancel() {
           <div class="action-row">
             <Tag
               role="status"
-              :color="result.status < 400 ? 'green' : 'red'"
+              color="gray"
               >HTTP {{ result.status }}</Tag
             ><span class="muted">{{ result.ms }} ms</span>
           </div>
@@ -945,7 +946,10 @@ function confirmCancel() {
             </TabPane>
           </Tabs>
         </template>
-        <EmptyState v-else-if="!error && !busy" />
+        <EmptyState
+          v-else-if="!error && !busy"
+          :description="t('debugPanel.awaitResponse')"
+        />
         <p
           v-else-if="busy && !result"
           class="request-help"

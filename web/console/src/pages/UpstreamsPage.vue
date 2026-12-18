@@ -591,6 +591,7 @@ function releaseSaved() {
       <div class="table-wrap">
         <DataTable
           v-if="filtered.length"
+          :key="search"
           :rows="filtered"
           :columns="[
             t('routeForm.upstream'),

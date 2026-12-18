@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
 import { Button, Checkbox, Table } from '@arco-design/web-vue'
-import { computed, nextTick, ref, toRaw } from 'vue'
+import { computed, useId, nextTick, ref, toRaw } from 'vue'
 import type { Parameter, RequestSpec, SchemaType } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
 import JSONValue from './JSONValue.vue'
@@ -10,6 +10,7 @@ import RawBodyEditor from './RawBodyEditor.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import TableScrollRegion from '../../../shared/src/TableScrollRegion.vue'
 
+const parameterGroup = useId()
 const props = defineProps<{
   spec: RequestSpec
   title: string
@@ -244,10 +245,17 @@ function toggleBody(checked: boolean) {
             ></template
           >
           <template #schema="{ record }">
-            <div
+            <details
               class="parameter-schema"
               :data-parameter-key="record.id"
+              :name="`request-fields-${parameterGroup}`"
             >
+              <summary>
+                <code>{{
+                  record.parameter.schema.reference?.key || record.parameter.schema.type
+                }}</code>
+                · {{ t('requestEditor.editConstraints') }}
+              </summary>
               <JSONValue
                 v-if="publicInput && !record.parameter.required"
                 v-model="record.parameter.default"
@@ -259,7 +267,7 @@ function toggleBody(checked: boolean) {
                 :types="key === 'query' ? queryTypes : scalars"
                 :can-be-null="false"
               />
-            </div>
+            </details>
           </template>
           <template #actions="{ record }"
             ><Button
@@ -359,9 +367,11 @@ function toggleBody(checked: boolean) {
   display: grid;
   gap: 12px;
 }
-.parameter-schema {
-  display: grid;
-  gap: 8px;
+.parameter-schema summary {
+  cursor: pointer;
+}
+.parameter-schema[open] > summary {
+  margin-bottom: 10px;
 }
 .parameter-table {
   margin-block: 10px;

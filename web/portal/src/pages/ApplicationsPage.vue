@@ -166,6 +166,11 @@ function onDrawerOpen() {
   restoreCredentialFocus.value = false
   credentialButton.value?.$el?.focus()
 }
+function openScope(application: Application) {
+  if (status.value !== 'ready') return
+  openApplication(application)
+  activeTab.value = 'scope'
+}
 function editCreatedScope() {
   if (!currentCreatedApplication.value || status.value !== 'ready') return
   openApplication(currentCreatedApplication.value)
@@ -278,10 +283,8 @@ function save() {
         >
           <template #default="{ row, column }">
             <template v-if="column === 0"
-              ><strong>{{ row.name }}</strong
-              ><small
-                ><code>{{ row.id }}</code></small
-              ><small v-if="row.description">{{ row.description }}</small></template
+              ><strong>{{ row.name }}</strong>
+              <small v-if="row.description">{{ row.description }}</small></template
             >
             <template v-if="column === 1"
               ><Tag :color="row.enabled ? 'green' : 'gray'">{{
@@ -294,19 +297,25 @@ function save() {
                 class="application-apis"
               >
                 <li
-                  v-for="id in row.api_ids"
+                  v-for="id in row.api_ids.slice(0, 2)"
                   :key="id"
                 >
                   <template v-if="apiNames.has(id)">{{ apiNames.get(id) }}</template>
-                  <template v-else
-                    >{{ t('apiSelection.unavailableApi') }} <code>{{ id }}</code></template
-                  >
+                  <template v-else>{{ t('apiSelection.unavailableApi') }}</template>
                 </li>
               </ul>
-              <span v-else>-</span>
+              <Button
+                v-if="row.api_ids.length > 2"
+                type="text"
+                @click="openScope(row)"
+                >{{ t('applications.moreApis', { count: row.api_ids.length - 2 }) }}</Button
+              >
+              <span v-if="!row.api_ids.length">–</span>
             </template>
             <template v-if="column === 3">{{
-              row.ip_allowlist?.length ? row.ip_allowlist.join(', ') : t('common.unrestricted')
+              row.ip_allowlist?.length
+                ? t('applications.ipCount', { count: row.ip_allowlist.length })
+                : t('common.unrestricted')
             }}</template>
             <template v-if="column === 4">{{ timestamp(row.created_at) }}</template>
             <template v-if="column === 5"

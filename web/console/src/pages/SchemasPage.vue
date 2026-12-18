@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
-import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Button, Input, Textarea, Alert, Tag } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
+import EmptyState from '../../../shared/src/EmptyState.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
 import { admin, type SharedSchema, type SharedSchemaRevision } from '../consoleAPI'
@@ -35,6 +35,30 @@ function canLeave() {
   return !saving.value && (!dirty.value || window.confirm(t('draftGuard.schema')))
 }
 defineExpose({ canLeave })
+const listPage = ref(1)
+const schemaWorkspace = ref<HTMLElement>()
+let listPosition: { top: number; trigger: string | null } | undefined
+watch(draft, (value, previous) => {
+  if (value && !previous) {
+    listPosition = {
+      top: window.scrollY,
+      trigger: document.activeElement?.getAttribute('aria-label') ?? null,
+    }
+    void nextTick(() => {
+      window.scrollTo(0, 0)
+      schemaWorkspace.value?.focus({ preventScroll: true })
+    })
+  } else if (!value && previous && listPosition) {
+    const { top, trigger } = listPosition
+    listPosition = undefined
+    void nextTick(() => {
+      Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label]'))
+        .find((button) => button.getAttribute('aria-label') === trigger)
+        ?.focus({ preventScroll: true })
+      window.scrollTo(0, top)
+    })
+  }
+})
 function closeEditor() {
   if (canLeave()) draft.value = undefined
 }
@@ -95,7 +119,7 @@ function publish(row: SharedSchema) {
 </script>
 <template>
   <PageView
-    :title="heading.title"
+    :title="draft ? draft.name || t('schemas.create') : heading.title"
     :description="heading.description"
     :load-status="status"
     :reload-busy="busy"
@@ -103,7 +127,13 @@ function publish(row: SharedSchema) {
     :reload="refresh"
     ><template #actions
       ><Button
-        v-if="access.can('schemas:write')"
+        v-if="draft"
+        :disabled="saving"
+        @click="closeEditor"
+        >{{ t('schemas.backToList') }}</Button
+      >
+      <Button
+        v-else-if="access.can('schemas:write')"
         type="primary"
         :disabled="!ready"
         @click="edit()"
@@ -114,8 +144,25 @@ function publish(row: SharedSchema) {
       type="error"
       >{{ actionError }}</Alert
     >
-    <section class="panel">
+    <section
+      v-if="!draft"
+      class="panel"
+    >
+      <EmptyState
+        v-if="!data.length"
+        :description="t('schemas.empty')"
+      >
+        <Button
+          v-if="access.can('schemas:write')"
+          type="text"
+          :disabled="!ready"
+          @click="edit()"
+          >{{ t('schemas.create') }}</Button
+        >
+      </EmptyState>
       <DataTable
+        v-else
+        v-model:page="listPage"
         :rows="data"
         :columns="[t('common.name'), t('schemas.revision'), t('common.actions')]"
         ><template #default="{ row, column }"
@@ -128,6 +175,7 @@ function publish(row: SharedSchema) {
             class="action-row"
           >
             <Button
+              type="text"
               :disabled="!ready"
               :aria-label="
                 t('rowActions.resource', {
@@ -139,6 +187,7 @@ function publish(row: SharedSchema) {
               @click="edit(row)"
               >{{ t('schemas.inspect') }}</Button
             ><Button
+              type="text"
               :disabled="saving || !ready"
               v-if="access.can('schemas:publish', 'schema', row.id)"
               :aria-label="
@@ -155,25 +204,26 @@ function publish(row: SharedSchema) {
         ></DataTable
       >
     </section>
-    <template #dialogs
-      ><WorkspaceDrawer
-        v-if="draft"
-        :visible="['ready', 'refreshing', 'stale'].includes(status)"
-        :unmount-on-close="false"
-        :width="'min(900px,100vw)'"
-        :title="t('schemas.schema')"
-        :busy="saving"
-        @cancel="closeEditor"
+    <section
+      v-else
+      ref="schemaWorkspace"
+      tabindex="-1"
+      class="panel padded schema-workspace"
+      :aria-label="t('schemas.schema')"
+    >
+      <PageRefreshNotice :disabled="saving" />
+      <Alert>{{ t('schemas.pinHelp') }}</Alert>
+      <Alert
+        v-if="!ready || recordChanged"
+        type="warning"
+        role="status"
       >
-        <PageRefreshNotice :disabled="saving" />
-        <Alert>{{ t('schemas.pinHelp') }}</Alert>
-        <Alert
-          v-if="!ready || recordChanged"
-          type="warning"
-          role="status"
-        >
-          {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
-        </Alert>
+        {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
+      </Alert>
+      <form
+        id="shared-schema-form"
+        @submit.prevent="save"
+      >
         <fieldset
           class="schema-draft"
           :disabled="!!draft.id && !access.can('schemas:write', 'schema', draft.id)"
@@ -182,16 +232,21 @@ function publish(row: SharedSchema) {
             <label
               >{{ t('common.name')
               }}<Input
+                :placeholder="t('forms.nameExample')"
                 v-model="draft.name"
-                :input-attrs="{ 'aria-label': t('common.name') }" /></label
+                :input-attrs="{ 'aria-label': t('common.name'), required: true }" /></label
             ><label
               >{{ t('schemas.key')
               }}<Input
                 v-model="draft.key"
+                placeholder="orders.details"
                 :readonly="!!draft.id"
-                :input-attrs="{ 'aria-label': t('schemas.key') }" /></label
+                :input-attrs="{ 'aria-label': t('schemas.key'), required: !draft.id }" /></label
             ><label class="full"
-              >{{ t('common.description') }}<Textarea v-model="draft.description"
+              >{{ t('common.description')
+              }}<Textarea
+                :placeholder="t('forms.descriptionExample')"
+                v-model="draft.description"
             /></label>
           </div>
           <SchemaEditor
@@ -199,48 +254,76 @@ function publish(row: SharedSchema) {
             :schema="draft.definition"
             :label="t('schemas.definition')"
           />
-          <pre v-else>{{ JSON.stringify(draft.definition, null, 2) }}</pre>
+          <pre
+            v-else
+            class="code-block"
+            >{{ JSON.stringify(draft.definition, null, 2) }}</pre
+          >
         </fieldset>
-        <Alert
-          v-if="actionError"
-          type="error"
-          >{{ actionError }}</Alert
+      </form>
+      <Alert
+        v-if="actionError"
+        type="error"
+        >{{ actionError }}</Alert
+      >
+      <section v-if="impact">
+        <h3>{{ t('schemas.impact') }}</h3>
+        <p>{{ t('schemas.noAutoUpdate') }}</p>
+        <pre class="code-block">{{ JSON.stringify(impact, null, 2) }}</pre>
+      </section>
+      <section>
+        <h3>{{ t('schemas.revisions') }}</h3>
+        <details
+          v-for="version in versions"
+          :key="version.revision"
         >
-        <section v-if="impact">
-          <h3>{{ t('schemas.impact') }}</h3>
-          <p>{{ t('schemas.noAutoUpdate') }}</p>
-          <pre>{{ JSON.stringify(impact, null, 2) }}</pre>
-        </section>
-        <section>
-          <h3>{{ t('schemas.revisions') }}</h3>
-          <details
-            v-for="version in versions"
-            :key="version.revision"
-          >
-            <summary>
-              <code>{{ version.revision }}</code>
-            </summary>
-            <pre>{{ JSON.stringify(version.definition, null, 2) }}</pre>
-          </details>
-        </section>
-        <template
-          v-if="!draft.id || access.can('schemas:write', 'schema', draft.id)"
-          #actions
+          <summary>
+            <code>{{ version.revision }}</code>
+          </summary>
+          <pre class="code-block">{{ JSON.stringify(version.definition, null, 2) }}</pre>
+        </details>
+      </section>
+      <footer
+        v-if="!draft.id || access.can('schemas:write', 'schema', draft.id)"
+        class="action-row schema-actions"
+      >
+        <Button
+          :disabled="saving"
+          @click="closeEditor"
+          >{{ t('common.cancel') }}</Button
         >
-          <Button
-            :loading="saving"
-            :disabled="!ready || recordChanged"
-            type="primary"
-            @click="save"
-            >{{ t('apIs.saveDraft') }}</Button
-          >
-        </template>
-      </WorkspaceDrawer></template
-    ></PageView
-  >
+        <Button
+          :loading="saving"
+          :disabled="!ready || recordChanged"
+          type="primary"
+          form="shared-schema-form"
+          html-type="submit"
+          >{{ t('apIs.saveDraft') }}</Button
+        >
+      </footer>
+    </section>
+  </PageView>
 </template>
 
 <style scoped>
+.schema-workspace {
+  display: grid;
+  width: min(100%, 960px);
+  gap: 16px;
+}
+.schema-actions {
+  position: sticky;
+  bottom: 0;
+  justify-content: end;
+  background: var(--color-bg-2);
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+}
+@media (max-height: 600px) {
+  .schema-actions {
+    position: static;
+  }
+}
 .schema-draft {
   display: grid;
   gap: 16px;

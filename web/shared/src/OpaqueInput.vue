@@ -26,6 +26,7 @@ function chooseFile(event: Event) {
     <label v-if="exactFile && draft.mediaType === 'multipart/form-data'">
       {{ t('raw.boundary') }}
       <Input
+        :placeholder="t('forms.enterValue', { field: t('raw.boundary') })"
         v-model="draft.boundary"
         :max-length="70"
       />
@@ -34,6 +35,7 @@ function chooseFile(event: Event) {
       <label
         >{{ t('raw.fileField')
         }}<Input
+          :placeholder="t('forms.enterValue', { field: t('raw.fileField') })"
           v-model="draft.fieldName"
           :input-attrs="{ 'aria-label': t('raw.fileField') }"
       /></label>
@@ -68,6 +70,7 @@ function chooseFile(event: Event) {
     <label v-else
       >{{ t('raw.body')
       }}<Textarea
+        :placeholder="t('forms.enterValue', { field: t('raw.body') })"
         v-model="draft.text"
         :max-length="65536"
         :textarea-attrs="{

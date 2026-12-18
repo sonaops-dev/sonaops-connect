@@ -128,12 +128,14 @@ function updateDate(field: (typeof timestampFields)[number][0], event: Event) {
       <label
         >{{ t('apiVersion.family')
         }}<Input
+          :placeholder="t('forms.enterValue', { field: t('apiVersion.family') })"
           v-model.trim="version.family_id"
           :max-length="65"
       /></label>
       <label
         >{{ t('apiVersion.version')
         }}<Input
+          :placeholder="t('forms.enterValue', { field: t('apiVersion.version') })"
           v-model.trim="version.version"
           :max-length="32"
       /></label>
@@ -158,17 +160,22 @@ function updateDate(field: (typeof timestampFields)[number][0], event: Event) {
           />
         </label>
         <label
-          >{{ t('apiVersion.replacement') }}<Input v-model.trim="version.replacement_version"
+          >{{ t('apiVersion.replacement')
+          }}<Input
+            :placeholder="t('forms.enterValue', { field: t('apiVersion.replacement') })"
+            v-model.trim="version.replacement_version"
         /></label>
         <label
           >{{ t('apiVersion.guide')
           }}<Textarea
+            :placeholder="t('forms.enterValue', { field: t('apiVersion.guide') })"
             v-model="version.migration_guide"
             :max-length="4000"
         /></label>
         <label v-if="version.state === 'retired'">
           {{ t('apiVersion.drain')
           }}<Textarea
+            :placeholder="t('forms.enterValue', { field: t('apiVersion.drain') })"
             v-model="version.drain_evidence"
             :max-length="1000"
           />

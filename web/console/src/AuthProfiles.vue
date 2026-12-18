@@ -202,6 +202,7 @@ function confirmControl() {
         <label
           >{{ t('common.name')
           }}<Input
+            :placeholder="t('forms.enterValue', { field: t('common.name') })"
             v-model="name"
             :disabled="saving"
             :input-attrs="{ 'aria-label': t('common.name') }"
@@ -258,11 +259,13 @@ function confirmControl() {
           <label
             >{{ field
             }}<Textarea
+              :placeholder="t('forms.enterText')"
               v-if="field.endsWith('_pem')"
               v-model="fields[field]"
               :disabled="saving"
               :textarea-attrs="{ 'aria-label': field, autocomplete: 'off', spellcheck: false }"
               :auto-size="{ minRows: 4, maxRows: 8 }" /><Input
+              :placeholder="t('forms.enterText')"
               v-else
               v-model="fields[field]"
               :disabled="saving"
@@ -276,6 +279,7 @@ function confirmControl() {
         </div>
         <label v-if="selected.kind === 'client_certificate'"
           >ca_pem (optional)<Textarea
+            :placeholder="t('forms.enterText')"
             v-model="fields.ca_pem"
             :disabled="saving"
             :textarea-attrs="{ 'aria-label': 'ca_pem', autocomplete: 'off' }" /></label

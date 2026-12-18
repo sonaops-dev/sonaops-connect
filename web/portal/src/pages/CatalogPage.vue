@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
+import TablePagination from '../../../shared/src/TablePagination.vue'
 import TableScrollRegion from '../../../shared/src/TableScrollRegion.vue'
 import { t } from '../../../shared/src/locale'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import {
   Button,
   Card,
@@ -48,9 +49,28 @@ const versionState = {
 const matching = computed(() =>
   apis.value.filter((api) => matches([api.name, api.path, api.group, api.method])),
 )
+const catalogPage = ref(1)
+const catalogPageSize = ref(10)
+const chooseOpen = ref(false)
+const selectedHeading = ref<HTMLElement>()
+watch(search, () => {
+  catalogPage.value = 1
+})
+watch(
+  () => matching.value.length,
+  (length) => {
+    catalogPage.value = Math.min(
+      catalogPage.value,
+      Math.max(1, Math.ceil(length / catalogPageSize.value)),
+    )
+  },
+)
 const grouped = computed(() => {
   const groups = new Map<string, PublicAPI[]>()
-  for (const api of matching.value) {
+  for (const api of matching.value.slice(
+    (catalogPage.value - 1) * catalogPageSize.value,
+    catalogPage.value * catalogPageSize.value,
+  )) {
     const group = api.group || t('catalog.otherApis')
     groups.set(group, [...(groups.get(group) ?? []), api])
   }
@@ -75,7 +95,11 @@ watch(
   },
 )
 function selectApi(id: string) {
-  if (id) emit('selectApi', id)
+  if (!id) return
+  const shouldFocus = chooseOpen.value
+  chooseOpen.value = false
+  emit('selectApi', id)
+  if (shouldFocus) void nextTick(() => selectedHeading.value?.focus())
 }
 const relatedTasks = computed(() =>
   taskPeers(apis.value, selectedApi.value).filter((peer) => peer.id !== selectedApi.value?.id),
@@ -232,54 +256,71 @@ const errorColumns = computed(() => [
           class="catalog-sidebar"
           :aria-label="t('catalog.apiDocumentationNavigation')"
         >
-          <SearchForm
-            class="catalog-search"
-            @search="applySearch"
+          <Button
+            class="catalog-choose"
+            :aria-expanded="chooseOpen"
+            @click="chooseOpen = !chooseOpen"
+            >{{ t('catalog.choose') }}</Button
           >
-            <Input
-              v-model="draftSearch"
-              allow-clear
-              :placeholder="t('catalog.searchApis')"
-              :input-attrs="{ 'aria-label': t('catalog.searchApis') }"
-            />
-          </SearchForm>
-          <Menu
-            v-if="matching.length"
-            :selected-keys="selectedApi?.id ? [selectedApi.id] : []"
-            @menu-item-click="(key: string) => selectApi(String(key))"
-          >
-            <MenuItemGroup
-              v-for="[group, entries] in grouped"
-              :key="group"
-              :title="group"
-            >
-              <MenuItem
-                v-for="api in entries"
-                :key="api.id"
-                :title="api.name"
-              >
-                <span class="catalog-menu-item"
-                  ><Tag
-                    size="small"
-                    :color="api.method === 'GET' ? 'green' : 'arcoblue'"
-                    >{{ api.method }}</Tag
-                  >
-                  <span>{{ api.name }}</span></span
-                >
-              </MenuItem>
-            </MenuItemGroup>
-          </Menu>
           <div
-            v-else-if="search && selectedApi"
-            class="catalog-search-empty"
-            role="status"
+            class="catalog-choices"
+            :class="{ 'catalog-choices-open': chooseOpen }"
           >
-            <p>{{ t('apIs.noMatchingApis') }}</p>
-            <Button
-              type="text"
-              @click="clearSearch"
-              >{{ t('catalog.clearSearch') }}</Button
+            <SearchForm
+              class="catalog-search"
+              @search="applySearch"
             >
+              <Input
+                v-model="draftSearch"
+                allow-clear
+                :placeholder="t('catalog.searchApis')"
+                :input-attrs="{ 'aria-label': t('catalog.searchApis') }"
+              />
+            </SearchForm>
+            <Menu
+              v-if="matching.length"
+              :selected-keys="selectedApi?.id ? [selectedApi.id] : []"
+              @menu-item-click="(key: string) => selectApi(String(key))"
+            >
+              <MenuItemGroup
+                v-for="[group, entries] in grouped"
+                :key="group"
+                :title="group"
+              >
+                <MenuItem
+                  v-for="api in entries"
+                  :key="api.id"
+                  :title="api.name"
+                >
+                  <span class="catalog-menu-item"
+                    ><Tag
+                      size="small"
+                      color="arcoblue"
+                      >{{ api.method }}</Tag
+                    >
+                    <span>{{ api.name }}</span></span
+                  >
+                </MenuItem>
+              </MenuItemGroup>
+            </Menu>
+            <TablePagination
+              v-if="matching.length"
+              v-model:page="catalogPage"
+              v-model:page-size="catalogPageSize"
+              :total="matching.length"
+            />
+            <div
+              v-else-if="search && selectedApi"
+              class="catalog-search-empty"
+              role="status"
+            >
+              <p>{{ t('apIs.noMatchingApis') }}</p>
+              <Button
+                type="text"
+                @click="clearSearch"
+                >{{ t('catalog.clearSearch') }}</Button
+              >
+            </div>
           </div>
         </aside>
         <article
@@ -288,7 +329,12 @@ const errorColumns = computed(() => [
         >
           <div class="document-heading">
             <div>
-              <h2>{{ selectedApi.name }}</h2>
+              <h2
+                ref="selectedHeading"
+                tabindex="-1"
+              >
+                {{ selectedApi.name }}
+              </h2>
               <p v-if="selectedApi.group">{{ selectedApi.group }}</p>
             </div>
             <div class="document-actions">
@@ -636,6 +682,9 @@ const errorColumns = computed(() => [
   grid-template-columns: 240px minmax(0, 1fr);
   gap: 24px;
 }
+.catalog-choose {
+  display: none;
+}
 .catalog-sidebar {
   min-width: 0;
   border-right: 1px solid var(--color-border-2);
@@ -727,6 +776,15 @@ const errorColumns = computed(() => [
   margin: 12px 0 8px;
 }
 @container (max-width: 700px) {
+  .catalog-choose {
+    display: inline-flex;
+  }
+  .catalog-choices:not(.catalog-choices-open) {
+    display: none;
+  }
+  .catalog-choices {
+    margin-top: 12px;
+  }
   .catalog-layout {
     grid-template-columns: 1fr;
   }

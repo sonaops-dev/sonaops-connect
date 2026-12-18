@@ -352,6 +352,7 @@ function useLatestSettings() {
                     ]"
                   >
                     <Input
+                      :placeholder="t('forms.enterText')"
                       :model-value="
                         Number.isNaN(setting[field.key]) ? '' : String(setting[field.key])
                       "

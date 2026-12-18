@@ -189,6 +189,7 @@ async function confirmControl() {
         <label
           >{{ t('common.name')
           }}<input
+            :placeholder="t('forms.enterValue', { field: t('common.name') })"
             v-model.trim="name"
             :disabled="busy"
             maxlength="120"
@@ -196,6 +197,7 @@ async function confirmControl() {
         <label
           >{{ t('workspace.webhook.key')
           }}<input
+            :placeholder="t('forms.enterValue', { field: t('workspace.webhook.key') })"
             v-model.trim="key"
             :disabled="busy"
             maxlength="80"
@@ -230,6 +232,7 @@ async function confirmControl() {
           <label
             >{{ t('workspace.webhook.secret')
             }}<input
+              :placeholder="t('forms.enterValue', { field: t('workspace.webhook.secret') })"
               v-model="secret"
               :disabled="busy"
               type="password"
@@ -260,6 +263,7 @@ async function confirmControl() {
         <label v-if="canRotate && profile.versions.some((version) => version.state === 'pending')">
           {{ t('workspace.webhook.overlap') }}
           <input
+            :placeholder="t('forms.enterNumber')"
             v-model.number="overlap"
             :disabled="busy"
             type="number"

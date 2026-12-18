@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyButton from './CopyButton.vue'
 import WorkspaceDrawer from './WorkspaceDrawer.vue'
 import { callOutcome } from './callOutcome'
 import { t } from './locale'
@@ -13,10 +14,11 @@ import type { CallLog } from './api'
 import type { LoadStatus } from './pageData'
 
 const props = defineProps<{ endpoint: string; params?: URLSearchParams }>()
-const emptyFilter = { application_id: '', api_id: '', status: '', from: '', to: '' }
+const emptyFilter = { application: '', api: '', request_id: '', status: '', from: '', to: '' }
 const filter = ref({
   ...emptyFilter,
-  api_id: props.params?.get('api_id') ?? '',
+  application: props.params?.get('application_id') ?? '',
+  api: props.params?.get('api_id') ?? '',
   from: utcInput(props.params?.get('from')),
   to: utcInput(props.params?.get('to')),
 })
@@ -28,15 +30,15 @@ function utcInput(value?: string | null) {
   return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, -1)
 }
 const hasAppliedFilter = computed(() => Object.values(appliedFilter.value).some(Boolean))
-const showAppliedFilters = computed(
-  () =>
-    hasAppliedFilter.value &&
-    (filter.value.application_id.trim() !== appliedFilter.value.application_id ||
-      filter.value.api_id.trim() !== appliedFilter.value.api_id ||
-      filter.value.status.trim() !== appliedFilter.value.status ||
-      utcInput(filter.value.from && filter.value.from + 'Z') !==
-        utcInput(appliedFilter.value.from) ||
-      utcInput(filter.value.to && filter.value.to + 'Z') !== utcInput(appliedFilter.value.to)),
+const showAppliedFilters = computed(() =>
+  Object.keys(emptyFilter).some((name) => {
+    const key = name as keyof typeof emptyFilter
+    return (
+      (key === 'from' || key === 'to'
+        ? utcInput(appliedFilter.value[key])
+        : appliedFilter.value[key]) !== filter.value[key].trim()
+    )
+  }),
 )
 const loading = ref(false)
 const error = ref('')
@@ -44,32 +46,51 @@ const rows = ref<CallLog[]>([])
 const hasLoaded = ref(false)
 const loadStatus = ref<LoadStatus>('initial-loading')
 const selected = ref<CallLog>()
-async function reload() {
+const pageSize = 20
+const cursors = ref([''])
+const hasOlder = ref(false)
+const failedPage = ref<number>()
+async function load(page?: number) {
   if (loading.value) return
   loading.value = true
   error.value = ''
+  failedPage.value = undefined
   loadStatus.value = hasLoaded.value ? 'refreshing' : 'initial-loading'
   try {
-    const params = new URLSearchParams({ limit: '100' })
-    const submitted = {
-      application_id: filter.value.application_id.trim(),
-      api_id: filter.value.api_id.trim(),
-      status: filter.value.status.trim(),
-      from: filter.value.from ? new Date(filter.value.from + 'Z').toISOString() : '',
-      to: filter.value.to ? new Date(filter.value.to + 'Z').toISOString() : '',
-    }
+    const params = new URLSearchParams({ limit: String(pageSize + 1) })
+    const submitted =
+      page !== undefined
+        ? appliedFilter.value
+        : {
+            application: filter.value.application.trim(),
+            api: filter.value.api.trim(),
+            request_id: filter.value.request_id.trim(),
+            status: filter.value.status.trim(),
+            from: filter.value.from ? new Date(filter.value.from + 'Z').toISOString() : '',
+            to: filter.value.to ? new Date(filter.value.to + 'Z').toISOString() : '',
+          }
     for (const [key, value] of Object.entries(submitted)) {
       if (value) params.set(key, value)
     }
-    rows.value = await request<CallLog[]>(props.endpoint + '?' + params)
+    const before =
+      page === undefined ? '' : (cursors.value[page] ?? rows.value.at(-1)?.cursor ?? '')
+    if (before) params.set('before', before)
+    const result = await request<CallLog[]>(props.endpoint + '?' + params)
+    rows.value = result.slice(0, pageSize)
+    hasOlder.value = result.length > pageSize
+    cursors.value = [...cursors.value.slice(0, page ?? 0), before]
     appliedFilter.value = submitted
     hasLoaded.value = true
     loadStatus.value = 'ready'
   } catch (err) {
+    failedPage.value = page
     if (err instanceof APIError && (err.status === 401 || err.status === 403)) {
       loadStatus.value = err.status === 401 ? 'unauthenticated' : 'forbidden'
       hasLoaded.value = false
       selected.value = undefined
+      rows.value = []
+      cursors.value = ['']
+      failedPage.value = undefined
       error.value = err.status === 401 ? 'common.sessionExpired' : message(err)
     } else {
       loadStatus.value = hasLoaded.value ? 'stale' : 'initial-error'
@@ -78,6 +99,12 @@ async function reload() {
   } finally {
     loading.value = false
   }
+}
+function reload() {
+  return load()
+}
+function pageBy(offset: number) {
+  return load(cursors.value.length - 1 + offset)
 }
 function clearFilters() {
   filter.value = { ...emptyFilter }
@@ -88,14 +115,7 @@ function tone(row: CallLog) {
   return outcome === 'success' ? 'green' : outcome === 'failure' ? 'red' : 'gray'
 }
 function outcomeLabel(row: CallLog) {
-  const outcome = callOutcome(row)
-  return t(
-    outcome === 'success'
-      ? 'callLogs.completed'
-      : outcome === 'failure'
-        ? 'callLogs.failed'
-        : 'callLogs.closed',
-  )
+  return t(`callLogs.outcome.${row.outcome}`)
 }
 onMounted(reload)
 </script>
@@ -111,19 +131,23 @@ onMounted(reload)
       @search="reload"
     >
       <label class="log-filter"
-        ><span>{{ t('applications.applicationId') }}</span>
+        ><span>{{ t('common.application') }}</span>
         <Input
-          v-model="filter.application_id"
-          :input-attrs="{ 'aria-label': t('applications.applicationId') }"
+          v-model="filter.application"
+          :max-length="256"
+          :placeholder="t('callLogs.applicationExample')"
+          :input-attrs="{ 'aria-label': t('common.application') }"
           :disabled="loading"
           allow-clear
         />
       </label>
       <label class="log-filter"
-        ><span>{{ t('callLogs.apiId') }}</span>
+        ><span>{{ t('common.api') }}</span>
         <Input
-          v-model="filter.api_id"
-          :input-attrs="{ 'aria-label': t('callLogs.apiId') }"
+          v-model="filter.api"
+          :max-length="256"
+          :placeholder="t('callLogs.apiExample')"
+          :input-attrs="{ 'aria-label': t('common.api') }"
           :disabled="loading"
           allow-clear
         />
@@ -132,6 +156,7 @@ onMounted(reload)
         ><span>{{ t('catalog.httpStatus') }}</span>
         <Input
           v-model="filter.status"
+          placeholder="200"
           :input-attrs="{
             type: 'number',
             inputmode: 'numeric',
@@ -143,24 +168,32 @@ onMounted(reload)
           :disabled="loading"
         />
       </label>
-      <template v-if="params">
-        <label class="log-filter">
-          <span>{{ t('callLogs.fromUTC') }}</span>
-          <Input
-            v-model="filter.from"
-            :input-attrs="{ type: 'datetime-local', step: '0.001' }"
-            :disabled="loading"
-          />
-        </label>
-        <label class="log-filter">
-          <span>{{ t('callLogs.toUTC') }}</span>
-          <Input
-            v-model="filter.to"
-            :input-attrs="{ type: 'datetime-local', step: '0.001' }"
-            :disabled="loading"
-          />
-        </label>
-      </template>
+      <label class="log-filter">
+        <span>{{ t('audit.requestId') }}</span>
+        <Input
+          v-model="filter.request_id"
+          :disabled="loading"
+          allow-clear
+          :max-length="256"
+          :placeholder="t('callLogs.requestExample')"
+        />
+      </label>
+      <label class="log-filter">
+        <span>{{ t('callLogs.fromUTC') }}</span>
+        <Input
+          v-model="filter.from"
+          :input-attrs="{ type: 'datetime-local', step: '0.001' }"
+          :disabled="loading"
+        />
+      </label>
+      <label class="log-filter">
+        <span>{{ t('callLogs.toUTC') }}</span>
+        <Input
+          v-model="filter.to"
+          :input-attrs="{ type: 'datetime-local', step: '0.001' }"
+          :disabled="loading"
+        />
+      </label>
       <template #actions>
         <Button
           v-if="hasAppliedFilter || Object.values(filter).some(Boolean)"
@@ -184,25 +217,26 @@ onMounted(reload)
       >
       <Button
         type="text"
-        @click="reload"
+        @click="load(failedPage)"
         >{{ t('pageView.refresh') }}</Button
       ></Alert
     >
     <PageSkeleton v-if="loadStatus === 'initial-loading'" />
     <template v-if="hasLoaded">
       <div
-        v-if="showAppliedFilters"
+        v-if="showAppliedFilters && hasAppliedFilter"
         class="results-note"
         role="status"
       >
         <p>
           {{ t('callLogs.appliedFilters') }}
-          <span v-if="appliedFilter.application_id"
-            >{{ t('applications.applicationId') }}: <code>{{ appliedFilter.application_id }}</code>
+          <span v-if="appliedFilter.application"
+            >{{ t('common.application') }} · {{ appliedFilter.application }}
           </span>
-          <span v-if="appliedFilter.api_id"
-            >{{ t('callLogs.apiId') }}: <code>{{ appliedFilter.api_id }}</code>
-          </span>
+          <span v-if="appliedFilter.api">{{ t('common.api') }} · {{ appliedFilter.api }} </span>
+          <span v-if="appliedFilter.request_id"
+            >{{ t('audit.requestId') }} · <code>{{ appliedFilter.request_id }}</code></span
+          >
           <span v-if="appliedFilter.status"
             >{{ t('catalog.httpStatus') }}: {{ appliedFilter.status }}</span
           >
@@ -220,7 +254,9 @@ onMounted(reload)
           </span>
         </p>
       </div>
-      <EmptyState v-if="!rows.length"
+      <EmptyState
+        v-if="!rows.length"
+        :description="hasAppliedFilter ? t('callLogs.noMatches') : undefined"
         ><Button
           v-if="hasAppliedFilter"
           @click="clearFilters"
@@ -232,13 +268,13 @@ onMounted(reload)
         class="table-wrap"
       >
         <DataTable
+          unpaginated
           :rows="rows"
           :columns="[
             t('audit.time'),
-            t('audit.requestId'),
             t('callLogs.applicationApi'),
-            t('audit.request'),
             t('callLogs.result'),
+            t('catalog.httpStatus'),
             t('callLogs.duration'),
             t('common.actions'),
           ]"
@@ -251,26 +287,26 @@ onMounted(reload)
                 >{{ timestamp(row.occurred_at) }}</time
               ></template
             >
-            <template v-if="column === 1"
-              ><code>{{ row.request_id }}</code></template
-            >
-            <template v-if="column === 2"
-              ><code>{{ row.app_id || '-' }}</code
-              ><small>{{ row.api_id || '-' }}</small></template
-            >
-            <template v-if="column === 3">{{ row.method }}</template>
-            <template v-if="column === 4"
-              ><Tag>HTTP {{ row.status }}</Tag> <Tag :color="tone(row)">{{ outcomeLabel(row) }}</Tag
-              ><small>{{ row.code }}</small
-              ><Tag
+            <template v-if="column === 1">
+              <strong>{{ row.api_name || t('callLogs.unknownApi') }}</strong>
+              <small>{{ row.app_name || t('callLogs.unknownApp') }}</small>
+              <small v-if="row.method || row.api_path"
+                ><code>{{ row.method }} {{ row.api_path }}</code></small
+              >
+            </template>
+            <template v-if="column === 2">
+              <Tag :color="tone(row)">{{ outcomeLabel(row) }}</Tag>
+              <small>{{ row.code }}</small>
+              <Tag
                 v-if="row.write_outcome_unknown"
                 color="orange"
                 >{{ t('callLogs.unknownWriteOutcome') }}</Tag
-              ></template
-            >
-            <template v-if="column === 5">{{ row.latency_ms }} ms</template>
+              >
+            </template>
+            <template v-if="column === 3">{{ row.status || '–' }}</template>
+            <template v-if="column === 4">{{ row.latency_ms }} ms</template>
             <Button
-              v-if="column === 6"
+              v-if="column === 5"
               type="text"
               :aria-label="t('audit.viewRequestDetails', { id: row.request_id })"
               @click="selected = row"
@@ -279,6 +315,27 @@ onMounted(reload)
           </template>
         </DataTable>
       </div>
+      <nav
+        v-if="rows.length || cursors.length > 1"
+        class="log-pagination"
+        :aria-label="t('dataTable.pagination')"
+      >
+        <span aria-live="polite">{{
+          t('callLogs.batch', { batch: cursors.length, count: rows.length })
+        }}</span>
+        <Button
+          size="small"
+          :disabled="loading || cursors.length <= 1"
+          @click="pageBy(-1)"
+          >{{ t('callLogs.newer') }}</Button
+        >
+        <Button
+          size="small"
+          :disabled="loading || !hasOlder"
+          @click="pageBy(1)"
+          >{{ t('callLogs.older') }}</Button
+        >
+      </nav>
     </template>
     <WorkspaceDrawer
       :visible="!!selected"
@@ -302,13 +359,25 @@ onMounted(reload)
           timestamp(selected.occurred_at)
         }}</DescriptionsItem>
         <DescriptionsItem :label="t('audit.requestId')"
-          ><code>{{ selected.request_id }}</code></DescriptionsItem
+          ><CopyButton
+            v-if="selected.request_id"
+            :value="selected.request_id"
+            :name="t('audit.requestId')"
+          /><code>{{ selected.request_id }}</code></DescriptionsItem
         >
         <DescriptionsItem :label="t('applications.applicationId')"
-          ><code>{{ selected.app_id || '-' }}</code></DescriptionsItem
+          ><CopyButton
+            v-if="selected.app_id"
+            :value="selected.app_id"
+            :name="t('applications.applicationId')"
+          /><code>{{ selected.app_id || '-' }}</code></DescriptionsItem
         >
         <DescriptionsItem :label="t('callLogs.apiId')"
-          ><code>{{ selected.api_id || '-' }}</code></DescriptionsItem
+          ><CopyButton
+            v-if="selected.api_id"
+            :value="selected.api_id"
+            :name="t('callLogs.apiId')"
+          /><code>{{ selected.api_id || '-' }}</code></DescriptionsItem
         >
         <DescriptionsItem :label="t('callLogs.method')">{{
           selected.method || '-'
@@ -371,6 +440,18 @@ onMounted(reload)
   }
 }
 
+.log-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+.log-pagination span {
+  margin-inline-end: auto;
+}
 code {
   overflow-wrap: anywhere;
 }

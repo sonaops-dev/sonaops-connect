@@ -69,12 +69,14 @@ const mtls = computed({
       <label v-if="draft.authentication.type === 'api_key'"
         >{{ t('backendAuth.header')
         }}<Input
+          :placeholder="t('forms.enterValue', { field: t('backendAuth.header') })"
           v-model="draft.authentication.header"
           :input-attrs="{ 'aria-label': t('backendAuth.header') }" /></label
       ><template v-if="draft.authentication.type === 'oauth2_client_credentials'"
         ><label class="full"
           >{{ t('backendAuth.endpoint')
           }}<Input
+            :placeholder="t('forms.enterValue', { field: t('backendAuth.endpoint') })"
             v-model="draft.authentication.token_endpoint"
             :input-attrs="{ type: 'url', 'aria-label': t('backendAuth.endpoint') }"
         /></label>
@@ -86,9 +88,16 @@ const mtls = computed({
             :aria-label="t('backendAuth.clientAuth')"
           />
         </div>
-        <label>{{ t('backendAuth.scopes') }}<Input v-model="scopes" /></label
+        <label
+          >{{ t('backendAuth.scopes')
+          }}<Input
+            :placeholder="t('forms.enterValue', { field: t('backendAuth.scopes') })"
+            v-model="scopes" /></label
         ><label class="full"
-          >{{ t('backendAuth.tokenCidrs') }}<Textarea v-model="cidrs" /></label></template
+          >{{ t('backendAuth.tokenCidrs')
+          }}<Textarea
+            :placeholder="t('forms.enterValue', { field: t('backendAuth.tokenCidrs') })"
+            v-model="cidrs" /></label></template
       ><Checkbox v-model="mtls">{{ t('backendAuth.tls') }}</Checkbox
       ><Select
         v-if="draft.client_tls"

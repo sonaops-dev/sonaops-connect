@@ -18,6 +18,7 @@ import Modal from '../../../shared/src/Modal.vue'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import PageView from '../../../shared/src/PageView.vue'
+import TablePagination from '../../../shared/src/TablePagination.vue'
 import TableScrollRegion from '../../../shared/src/TableScrollRegion.vue'
 import type {
   APIRoute,
@@ -280,12 +281,13 @@ const entries = computed(() =>
 watch([search, appliedFilters], () => {
   currentPage.value = 1
 })
-const pageCount = computed(() => Math.max(1, Math.ceil(entries.value.length / 10)))
+const pageSize = ref(10)
+const pageCount = computed(() => Math.max(1, Math.ceil(entries.value.length / pageSize.value)))
 watch(pageCount, (count) => {
   currentPage.value = Math.min(currentPage.value, count)
 })
 const pageEntries = computed(() =>
-  entries.value.slice((currentPage.value - 1) * 10, currentPage.value * 10),
+  entries.value.slice((currentPage.value - 1) * pageSize.value, currentPage.value * pageSize.value),
 )
 const selectedOnPage = computed(
   () => pageEntries.value.filter((row) => selected.value.includes(row.id)).length,
@@ -373,6 +375,26 @@ function canLeave() {
   return confirmEditorLeave()
 }
 defineExpose({ canLeave })
+let listReturn: { top: number; label: string | null } | undefined
+watch(route, (value, previous) => {
+  if (value && !previous) {
+    listReturn = {
+      top: window.scrollY,
+      label: document.activeElement?.getAttribute('aria-label') ?? null,
+    }
+    void nextTick(() => window.scrollTo(0, 0))
+  } else if (!value && previous && listReturn) {
+    const { top, label } = listReturn
+    listReturn = undefined
+    void nextTick(() => {
+      const trigger = Array.from(
+        document.querySelectorAll<HTMLButtonElement>('button[aria-label]'),
+      ).find((button) => button.getAttribute('aria-label') === label)
+      trigger?.focus({ preventScroll: true })
+      window.scrollTo(0, top)
+    })
+  }
+})
 function closeEditor() {
   if (!saving.value && !workbenchBusy() && confirmEditorLeave()) route.value = undefined
 }
@@ -453,6 +475,7 @@ function open(row?: APIRoute, id = row?.id ?? '', afterSave = false) {
   if (afterSave) resetDependencies()
   else if (!startWorkspace()) return
   activeSection.value = 'api-base'
+  invalidFields.value = []
   actionError.value = ''
   warnings.value = []
   saveImportReview.value = undefined
@@ -498,20 +521,63 @@ function review(
   initialRoute.value = JSON.stringify(imported)
 }
 
+const editorForm = ref<HTMLFormElement>()
+const validationSummary = ref<HTMLElement>()
+const invalidFields = ref<{ label: string; field: HTMLElement; section: string }[]>([])
+
+function focusField(error: (typeof invalidFields.value)[number]) {
+  activeSection.value = error.section
+  void nextTick(() => {
+    for (
+      let details = error.field.closest('details');
+      details;
+      details = details.parentElement?.closest('details') ?? null
+    ) {
+      details.open = true
+    }
+    error.field.focus()
+    error.field.scrollIntoView({ block: 'center' })
+  })
+}
+
+function validateEditor(draft: APIRoute) {
+  const form = editorForm.value
+  if (!form) return true
+  const fields: typeof invalidFields.value = []
+  for (const field of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+    'input:invalid, textarea:invalid',
+  )) {
+    const section = field.closest('section[id^="api-"]')?.id
+    if (!section || section === 'api-test' || field.closest('.arco-modal')) continue
+    const active = section.startsWith('api-request')
+      ? 'api-request'
+      : section === 'api-outcomes'
+        ? 'api-response'
+        : section
+    const label =
+      field.getAttribute('aria-label') ??
+      field.labels?.[0]?.textContent?.trim() ??
+      t('forms.enterText')
+    fields.push({ label, field, section: active })
+  }
+  for (const [empty, label] of [
+    [!draft.group_id, t('routeForm.apiGroup')],
+    [!draft.upstream_id, t('routeForm.upstream')],
+  ] as const) {
+    if (!empty) continue
+    const field = [...form.querySelectorAll<HTMLElement>('[aria-label]')].find(
+      (item) => item.getAttribute('aria-label') === label,
+    )
+    if (field) fields.push({ label, field, section: 'api-base' })
+  }
+  invalidFields.value = fields
+  if (fields.length) void nextTick(() => validationSummary.value?.focus())
+  return !fields.length
+}
+
 function save(stay = false) {
   const draft = route.value
-  if (!draft || workbenchBusy() || blocked.value) return
-  const invalidBinding = document.querySelector<HTMLTextAreaElement>(
-    '#api-bindings textarea:invalid',
-  )
-  if (invalidBinding) {
-    actionError.value = t(
-      invalidBinding.value.trim() ? 'jsonValue.enterValidJson' : 'jsonValue.required',
-    )
-    activeSection.value = 'api-request'
-    void nextTick(() => invalidBinding.reportValidity())
-    return
-  }
+  if (!draft || workbenchBusy() || blocked.value || !validateEditor(draft)) return
   if (saveImportReview.value) {
     saveImportReview.value(draft)
     saveImportReview.value = undefined
@@ -593,10 +659,32 @@ function save(stay = false) {
       </ul>
     </section>
     <form
-      class="dialog-form"
+      ref="editorForm"
+      class="dialog-form api-editor-form"
       novalidate
       @submit.prevent="save(false)"
     >
+      <section
+        v-if="invalidFields.length"
+        ref="validationSummary"
+        tabindex="-1"
+        class="panel padded validation-summary"
+        role="alert"
+      >
+        <h2>{{ t('forms.invalidFields') }}</h2>
+        <ul>
+          <li
+            v-for="(item, index) in invalidFields"
+            :key="index"
+          >
+            <Button
+              type="text"
+              @click="focusField(item)"
+              >{{ item.label }}</Button
+            >
+          </li>
+        </ul>
+      </section>
       <RouteForm
         v-model:section="activeSection"
         :route="route"
@@ -849,9 +937,7 @@ function save(stay = false) {
               <strong>{{ row.name }}</strong>
               <small class="path"
                 ><Tag
-                  :color="
-                    row.method === 'GET' ? 'green' : row.method === 'POST' ? 'arcoblue' : 'orange'
-                  "
+                  color="arcoblue"
                   size="small"
                   >{{ row.method }}</Tag
                 ><code>{{ row.path }}</code></small
@@ -967,33 +1053,11 @@ function save(stay = false) {
             >
           </template>
         </EmptyState>
-        <nav
-          v-if="entries.length > 10"
-          class="api-pagination"
-          :aria-label="t('dataTable.pagination')"
-        >
-          <span aria-live="polite">{{
-            t('dataTable.pageStatus', {
-              page: currentPage,
-              pages: pageCount,
-              total: entries.length,
-            })
-          }}</span>
-          <button
-            type="button"
-            :aria-disabled="currentPage <= 1"
-            @click="currentPage > 1 && currentPage--"
-          >
-            {{ t('dataTable.previous') }}
-          </button>
-          <button
-            type="button"
-            :aria-disabled="currentPage >= pageCount"
-            @click="currentPage < pageCount && currentPage++"
-          >
-            {{ t('dataTable.next') }}
-          </button>
-        </nav>
+        <TablePagination
+          v-model:page="currentPage"
+          v-model:page-size="pageSize"
+          :total="entries.length"
+        />
       </div>
     </section>
     <template #dialogs>
@@ -1053,7 +1117,12 @@ function save(stay = false) {
           :policies="plan.effective_governance"
           :names="Object.fromEntries(data.apis.filter((a) => a.id).map((a) => [a.id!, a.name]))"
         />
-        <label>{{ t('workspace.releaseNote') }}<Input v-model="releaseNote" /></label>
+        <label
+          >{{ t('workspace.releaseNote')
+          }}<Input
+            :placeholder="t('forms.enterValue', { field: t('workspace.releaseNote') })"
+            v-model="releaseNote"
+        /></label>
       </Modal>
       <EnableDialog
         v-if="pendingStatus"
@@ -1090,30 +1159,26 @@ function save(stay = false) {
   height: 16px;
   accent-color: rgb(var(--primary-6));
 }
-.api-pagination {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 12px;
-  color: var(--color-text-2);
-  font-size: 13px;
-}
-.api-pagination button {
-  color: var(--color-text-1);
-  background: var(--color-bg-2);
-  border: 1px solid var(--color-border-3);
-  border-radius: 4px;
-  padding: 5px 8px;
-}
-.api-pagination button[aria-disabled='true'] {
-  opacity: 0.5;
-}
 .import-warnings {
   margin-bottom: 16px;
 }
 .import-warnings ul {
   padding-inline-start: 25px;
+}
+.validation-summary {
+  border-inline-start: 3px solid rgb(var(--danger-6));
+}
+.validation-summary ul {
+  margin-block: 8px 0;
+  padding-inline-start: 20px;
+}
+.api-editor-form :is(input, textarea, button, [role='combobox']) {
+  scroll-margin-block: 130px 75px;
+}
+@media (max-height: 600px) {
+  .api-editor-form :is(input, textarea, button, [role='combobox']) {
+    scroll-margin-block: 115px 12px;
+  }
 }
 .editor-actions {
   position: sticky;

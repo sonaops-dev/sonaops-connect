@@ -3,6 +3,7 @@ import type { Schema as SchemaNode } from '../../../shared/src/api'
 const schemaNodeKeys = new WeakMap<SchemaNode, number>()
 let nextSchemaNodeKey = 0
 function schemaNodeKey(schema: SchemaNode) {
+  schema = toRaw(schema)
   if (!schemaNodeKeys.has(schema)) schemaNodeKeys.set(schema, ++nextSchemaNodeKey)
   return schemaNodeKeys.get(schema)!
 }
@@ -48,11 +49,24 @@ function navigationNode(schema: Schema, name: string): NavigationNode {
   return { key: `${treeRoot}-${schemaNodeKey(schema)}`, title: `${name} · ${kind}`, children }
 }
 const navigation = computed(() => [navigationNode(props.schema, props.label)])
+function revealNode(element: Element) {
+  for (
+    let current = element.closest('details');
+    current;
+    current = current.parentElement?.closest('details') ?? null
+  ) {
+    current.open = true
+  }
+}
 function navigateToNode(keys: (string | number)[]) {
-  if (keys.length)
-    document
-      .getElementById(`schema-node-${keys[0]}`)
-      ?.scrollIntoView({ block: 'center', behavior: scrollBehavior() })
+  if (!keys.length) return
+  const element = document.getElementById(`schema-node-${keys[0]}`)
+  if (!element) return
+  revealNode(element)
+  element.scrollIntoView({ block: 'center', behavior: scrollBehavior() })
+}
+function revealInvalid(event: Event) {
+  if (event.target instanceof Element) revealNode(event.target)
 }
 const types: SchemaType[] = ['string', 'integer', 'number', 'boolean', 'object', 'array', 'null']
 const pendingChange = ref<{ mode: 'type'; next: SchemaType } | { mode: 'reference' | 'inline' }>()
@@ -152,6 +166,7 @@ const pendingProperty = ref<{ mode: 'remove' | 'require'; key: string }>()
 const addPropertyButton = ref<InstanceType<typeof Button>>()
 let nextPropertyKey = 0
 function propertyKey(schema: Schema) {
+  schema = toRaw(schema)
   if (!propertyKeys.has(schema)) propertyKeys.set(schema, ++nextPropertyKey)
   return propertyKeys.get(schema)!
 }
@@ -171,6 +186,14 @@ function addProperty() {
   const child: Schema = { type: 'string' }
   newProperties.set(child, key)
   props.schema.properties = { ...properties, [key]: child }
+  void nextTick(() => {
+    const property = nodeElement.value?.querySelector<HTMLDetailsElement>(
+      `[data-schema-property="${propertyKey(child)}"]`,
+    )
+    if (!property) return
+    property.open = true
+    property.querySelector('input')?.focus()
+  })
 }
 
 function changeProperty(key: string, event: Event) {
@@ -265,10 +288,10 @@ function setNumber(
     v-if="!treeRootIsNested && (type === 'object' || type === 'array')"
     class="schema-navigation"
   >
-    <span class="schema-navigation-title">{{ label }} structure</span>
+    <span class="schema-navigation-title">{{ t('schemaEditor.structure', { name: label }) }}</span>
     <Tree
       :data="navigation"
-      default-expand-all
+      :default-expanded-keys="[navigation[0]!.key]"
       block-node
       @select="navigateToNode"
     />
@@ -277,6 +300,7 @@ function setNumber(
     ref="nodeElement"
     :id="`schema-node-${treeRoot}-${schemaNodeKey(schema)}`"
     class="schema-node"
+    @invalid.capture="revealInvalid"
   >
     <legend>{{ label }}</legend>
     <div class="action-row">
@@ -326,6 +350,7 @@ function setNumber(
         <label
           >{{ t('schemaEditor.minLength')
           }}<InputNumber
+            :placeholder="t('forms.enterNumber')"
             :model-value="schema.minLength"
             :min="0"
             :precision="0"
@@ -335,6 +360,7 @@ function setNumber(
         <label
           >{{ t('schemaEditor.maxLength')
           }}<InputNumber
+            :placeholder="t('forms.enterNumber')"
             :model-value="schema.maxLength"
             :min="0"
             :precision="0"
@@ -353,6 +379,7 @@ function setNumber(
         <label
           >{{ t('schemaEditor.minimum')
           }}<InputNumber
+            :placeholder="t('forms.enterNumber')"
             :model-value="schema.minimum"
             :input-attrs="{ 'aria-label': t('schemaEditor.minimum') }"
             @change="(value) => setNumber('minimum', value)"
@@ -360,6 +387,7 @@ function setNumber(
         <label
           >{{ t('schemaEditor.maximum')
           }}<InputNumber
+            :placeholder="t('forms.enterNumber')"
             :model-value="schema.maximum"
             :input-attrs="{ 'aria-label': t('schemaEditor.maximum') }"
             @change="(value) => setNumber('maximum', value)"
@@ -369,6 +397,7 @@ function setNumber(
         <label
           >{{ t('schemaEditor.minimumItems')
           }}<InputNumber
+            :placeholder="t('forms.enterNumber')"
             :model-value="schema.minItems"
             :min="0"
             :precision="0"
@@ -378,6 +407,7 @@ function setNumber(
         <label
           >{{ t('schemaEditor.maximumItems')
           }}<InputNumber
+            :placeholder="t('forms.enterNumber')"
             :model-value="schema.maxItems"
             :min="0"
             :precision="0"
@@ -401,11 +431,16 @@ function setNumber(
       v-if="type === 'object'"
       class="schema-children"
     >
-      <section
+      <details
         v-for="(child, key) in schema.properties"
         :key="propertyKey(child)"
         :data-schema-property="propertyKey(child)"
+        :name="`schema-properties-${instanceID}`"
       >
+        <summary>
+          <code>{{ key }}</code> · {{ child.reference?.key || child.type }}
+          <span v-if="schema.required?.includes(key)"> · {{ t('common.required') }}</span>
+        </summary>
         <div class="named-row">
           <label
             >{{ t('schemaEditor.propertyName')
@@ -435,7 +470,7 @@ function setNumber(
           :public-body="publicBody"
           :optional-public-body="publicBody && !schema.required?.includes(key)"
         />
-      </section>
+      </details>
       <Button
         ref="addPropertyButton"
         size="small"
@@ -509,8 +544,15 @@ function setNumber(
   display: grid;
   gap: 10px;
 }
-.schema-children > section {
-  display: grid;
-  gap: 6px;
+.schema-children > details {
+  border-top: 1px solid var(--line);
+  padding-block: 8px;
+}
+.schema-children > details > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.schema-children > details[open] > .named-row {
+  margin-block: 12px;
 }
 </style>

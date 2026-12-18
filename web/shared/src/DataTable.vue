@@ -1,28 +1,21 @@
 <script setup lang="ts" generic="Row extends object">
-import { Button, Table } from '@arco-design/web-vue'
+import { Table } from '@arco-design/web-vue'
 import { computed, ref, watch } from 'vue'
 import { t } from './locale'
+import TablePagination from './TablePagination.vue'
 import TableScrollRegion from './TableScrollRegion.vue'
 
 const props = defineProps<{
   rows: Row[]
   columns: string[]
+  unpaginated?: boolean
   columnWidths?: (number | undefined)[]
 }>()
-const page = ref(1)
+const page = defineModel<number>('page', { default: 1 })
 const pageSize = ref(10)
 const pageCount = computed(() => Math.max(1, Math.ceil(props.rows.length / pageSize.value)))
-watch(
-  () => props.rows,
-  () => {
-    page.value = 1
-  },
-)
 watch(pageCount, (count) => {
   page.value = Math.min(page.value, count)
-})
-watch(pageSize, () => {
-  page.value = 1
 })
 const slotColumns = computed(() =>
   props.columns.map((title, index) => ({
@@ -35,15 +28,18 @@ const slotColumns = computed(() =>
   })),
 )
 const annotatedRows = computed(() =>
-  props.rows
-    .slice((page.value - 1) * pageSize.value, page.value * pageSize.value)
-    .map((row, index) => {
-      const key =
-        'id' in row && (typeof row.id === 'string' || typeof row.id === 'number')
-          ? row.id
+  (props.unpaginated
+    ? props.rows
+    : props.rows.slice((page.value - 1) * pageSize.value, page.value * pageSize.value)
+  ).map((row, index) => {
+    const key =
+      'id' in row && (typeof row.id === 'string' || typeof row.id === 'number')
+        ? row.id
+        : 'cursor' in row && typeof row.cursor === 'string'
+          ? row.cursor
           : (page.value - 1) * pageSize.value + index
-      return { row, id: String(key), index: (page.value - 1) * pageSize.value + index }
-    }),
+    return { row, id: String(key), index: (page.value - 1) * pageSize.value + index }
+  }),
 )
 
 defineSlots<{
@@ -76,66 +72,15 @@ defineSlots<{
         </template>
       </Table>
     </TableScrollRegion>
-    <nav
-      v-if="rows.length > 10 || pageSize !== 10"
-      class="table-pagination"
-      :aria-label="t('dataTable.pagination')"
-    >
-      <span aria-live="polite">{{
-        t('dataTable.pageStatus', { page, pages: pageCount, total: rows.length })
-      }}</span>
-      <label
-        >{{ t('dataTable.rowsPerPage') }}
-        <select v-model.number="pageSize">
-          <option
-            v-for="size in [10, 20, 50, 100]"
-            :key="size"
-            :value="size"
-          >
-            {{ size }}
-          </option>
-        </select></label
-      >
-      <Button
-        size="small"
-        html-type="button"
-        :aria-disabled="page <= 1"
-        @click="page > 1 && page--"
-      >
-        {{ t('dataTable.previous') }}
-      </Button>
-      <Button
-        size="small"
-        html-type="button"
-        :aria-disabled="page >= pageCount"
-        @click="page < pageCount && page++"
-      >
-        {{ t('dataTable.next') }}
-      </Button>
-    </nav>
+    <TablePagination
+      v-if="!unpaginated"
+      v-model:page="page"
+      v-model:page-size="pageSize"
+      :total="rows.length"
+    />
   </div>
 </template>
 <style scoped>
-.table-pagination {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
-  padding: 12px 16px;
-  color: var(--color-text-2);
-  font-size: 13px;
-}
-.table-pagination select {
-  color: var(--color-text-1);
-  background: var(--color-bg-2);
-  border: 1px solid var(--color-border-3);
-  border-radius: 4px;
-  padding: 5px 8px;
-}
-.table-pagination button[aria-disabled='true'] {
-  opacity: 0.5;
-}
 :deep(.arco-table-td strong),
 :deep(.arco-table-td small) {
   overflow-wrap: anywhere;

@@ -125,6 +125,7 @@ function confirmRemove() {
       <label
         >{{ t('expression.alias')
         }}<input
+          :placeholder="t('forms.enterValue', { field: t('expression.alias') })"
           :value="draftNames[inputKey(input)] ?? alias"
           :data-expression-instance="instanceID"
           :data-alias="alias"

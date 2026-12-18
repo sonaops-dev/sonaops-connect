@@ -18,6 +18,7 @@ function media(event: Event) {
     <label
       >{{ t('raw.allowedMedia')
       }}<textarea
+        :placeholder="t('forms.enterValue', { field: t('raw.allowedMedia') })"
         :value="spec.media_types.join('\n')"
         :aria-label="t('raw.allowedMedia')"
         rows="3"
@@ -27,6 +28,7 @@ function media(event: Event) {
     <label
       >{{ t('raw.maxBytes')
       }}<InputNumber
+        :placeholder="t('forms.enterNumber')"
         v-model="spec.max_bytes"
         :min="1"
         :max="1073741824"
@@ -35,6 +37,7 @@ function media(event: Event) {
     <label v-if="response"
       >{{ t('raw.filename')
       }}<Input
+        :placeholder="t('forms.enterValue', { field: t('raw.filename') })"
         v-model="spec.filename"
         :max-length="120"
         :input-attrs="{ 'aria-label': t('raw.filename') }"

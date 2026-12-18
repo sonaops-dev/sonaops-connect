@@ -31,6 +31,7 @@ function addOrigin() {
     >
       {{ t(label) }}
       <input
+        :placeholder="t('forms.enterNumber')"
         v-model.number="policy[field]"
         required
         type="number"

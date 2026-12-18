@@ -36,6 +36,7 @@ const fields = computed(
         >
           <span>{{ field.label }}</span>
           <InputNumber
+            :placeholder="t('forms.enterNumber')"
             :model-value="policy?.[field.key] ?? 0"
             :input-attrs="{ 'aria-label': t('governance.title') + ' · ' + field.label }"
             :min="0"

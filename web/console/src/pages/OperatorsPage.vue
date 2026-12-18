@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
-import { Button, Card, Checkbox, CheckboxGroup, Input, Select, Tag } from '@arco-design/web-vue'
+import {
+  Button,
+  Checkbox,
+  CheckboxGroup,
+  Dropdown,
+  Doption,
+  Input,
+  Select,
+  Tag,
+} from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -265,7 +274,7 @@ function resources(kind: string) {
         >{{ t('operators.create') }}</Button
       ></template
     >
-    <Card :bordered="false">
+    <section class="panel">
       <DataTable
         :rows="data.accounts"
         :columns="[
@@ -282,7 +291,9 @@ function resources(kind: string) {
             :color="row.enabled ? 'green' : 'gray'"
             >{{ row.enabled ? t('common.enabled') : t('common.disabled') }}</Tag
           >
-          <span v-if="column === 2">{{ row.scopes.join(', ') }}</span>
+          <span v-if="column === 2">{{
+            t('operators.scopeCount', { count: row.scopes.length })
+          }}</span>
           <div
             v-if="column === 3"
             class="action-row"
@@ -305,43 +316,29 @@ function resources(kind: string) {
               @click="editPermissions(row)"
               >{{ t('operators.permissions') }}</Button
             >
-            <Button
-              type="text"
-              :disabled="saving || status !== 'ready'"
-              :aria-label="
-                t('operators.actionFor', {
-                  action: t(row.enabled ? 'enableDialog.disable' : 'enableDialog.enable'),
-                  email: row.email,
-                })
-              "
-              @click="requestAccountAction(row, 'set_enabled')"
-              >{{ row.enabled ? t('enableDialog.disable') : t('enableDialog.enable') }}</Button
-            >
-            <Button
-              type="text"
-              :disabled="saving || status !== 'ready'"
-              :aria-label="
-                t('operators.actionFor', {
-                  action: t('developerDetails.resetPassword'),
-                  email: row.email,
-                })
-              "
-              @click="requestAccountAction(row, 'reset_password')"
-              >{{ t('developerDetails.resetPassword') }}</Button
-            >
-            <Button
-              type="text"
-              :disabled="saving || status !== 'ready'"
-              :aria-label="
-                t('operators.actionFor', { action: t('operators.revoke'), email: row.email })
-              "
-              @click="requestAccountAction(row, 'revoke_sessions')"
-              >{{ t('operators.revoke') }}</Button
-            >
+            <Dropdown trigger="click">
+              <Button
+                type="text"
+                :disabled="saving || status !== 'ready'"
+                :aria-label="t('operators.actionFor', { action: t('apIs.more'), email: row.email })"
+                >{{ t('apIs.more') }}</Button
+              >
+              <template #content>
+                <Doption @click="requestAccountAction(row, 'set_enabled')">{{
+                  row.enabled ? t('enableDialog.disable') : t('enableDialog.enable')
+                }}</Doption>
+                <Doption @click="requestAccountAction(row, 'reset_password')">{{
+                  t('developerDetails.resetPassword')
+                }}</Doption>
+                <Doption @click="requestAccountAction(row, 'revoke_sessions')">{{
+                  t('operators.revoke')
+                }}</Doption>
+              </template>
+            </Dropdown>
           </div>
         </template>
       </DataTable>
-    </Card>
+    </section>
     <p
       v-if="actionError"
       class="error-notice"

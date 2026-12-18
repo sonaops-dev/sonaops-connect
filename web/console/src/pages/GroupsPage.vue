@@ -3,7 +3,7 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Button, Card, Input, Textarea } from '@arco-design/web-vue'
+import { Button, Input, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -96,7 +96,7 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
         >{{ t('groups.newGroup') }}</Button
       >
     </template>
-    <Card :bordered="false">
+    <section class="panel">
       <SearchForm
         class="toolbar"
         @search="applySearch"
@@ -111,6 +111,7 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
       <div class="table-wrap">
         <DataTable
           v-if="groups.filter((r) => matches([r.name, r.description])).length"
+          :key="search"
           :rows="groups.filter((r) => matches([r.name, r.description]))"
           :column-widths="[220, undefined, 96]"
           :columns="[t('groups.groupName'), t('common.description'), t('common.actions')]"
@@ -145,7 +146,7 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
           ></EmptyState
         >
       </div>
-    </Card>
+    </section>
     <template #dialogs>
       <Modal
         v-if="record"

@@ -108,10 +108,16 @@ function rename(name: string, value: string) {
       </div>
       <template v-if="route.stream_policy.completion === 'record'">
         <label
-          >{{ t('stream.terminalField') }}<Input v-model="route.stream_policy.terminal_field"
+          >{{ t('stream.terminalField')
+          }}<Input
+            :placeholder="t('forms.enterValue', { field: t('stream.terminalField') })"
+            v-model="route.stream_policy.terminal_field"
         /></label>
         <label
-          >{{ t('stream.terminalValue') }}<Input v-model="route.stream_policy.terminal_value"
+          >{{ t('stream.terminalValue')
+          }}<Input
+            :placeholder="t('forms.enterValue', { field: t('stream.terminalValue') })"
+            v-model="route.stream_policy.terminal_value"
         /></label>
       </template>
       <label
@@ -157,6 +163,7 @@ function rename(name: string, value: string) {
       <label v-if="route.stream_policy.resume === 'upstream_cursor'">
         {{ t('stream.cursorRetention') }}
         <input
+          :placeholder="t('forms.enterNumber')"
           v-model.number="route.stream_policy.cursor_retention_seconds"
           type="number"
           min="1"
@@ -172,6 +179,7 @@ function rename(name: string, value: string) {
         <label
           >{{ t('stream.publicEvent')
           }}<Input
+            :placeholder="t('forms.enterValue', { field: t('stream.publicEvent') })"
             :model-value="name"
             @change="(value) => rename(name, value)"
         /></label>
@@ -217,6 +225,7 @@ function rename(name: string, value: string) {
             v-if="!records || (key !== 'first_event_timeout_ms' && key !== 'heartbeat_interval_ms')"
             >{{ key
             }}<input
+              :placeholder="t('forms.enterNumber')"
               v-model.number="route.stream_policy[key]"
               type="number"
               :min="key === 'first_event_timeout_ms' ? 0 : 1"
