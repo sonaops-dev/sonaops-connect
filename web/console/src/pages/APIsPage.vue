@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
 import SuggestKey from '../SuggestKey.vue'
 import HttpMethod from '../../../shared/src/HttpMethod.vue'
@@ -7,9 +8,21 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Alert, Badge, Button, Doption, Dropdown, Input, Select, Table } from '@arco-design/web-vue'
-import Modal from '../../../shared/src/Modal.vue'
-import { IconPlus } from '@arco-design/web-vue/es/icon'
+import {
+  Alert,
+  Badge,
+  Button,
+  Doption,
+  Dropdown,
+  Input,
+  Select,
+  Table,
+  Tag,
+  Textarea,
+} from '@arco-design/web-vue'
+import InboundWebhookProfiles from '../InboundWebhookProfiles.vue'
+import { timestamp, type TestEvidence as EvidenceRecord } from '../../../shared/src/api'
+import { IconArrowLeft, IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import PageView from '../../../shared/src/PageView.vue'
 import { useDesktopColumns } from '../../../shared/src/useDesktopColumns'
@@ -73,7 +86,7 @@ const { data, busy, error, status, refresh } = usePageData(
               api.group_id,
               {
                 id: api.group_id,
-                name: api.group || api.group_id,
+                name: api.group || t('apiTesting.missingGroup'),
                 description: '',
                 key: api.group_key,
               },
@@ -86,7 +99,11 @@ const { data, busy, error, status, refresh } = usePageData(
           ...new Map(
             apis.map((api) => [
               api.upstream_id,
-              { id: api.upstream_id, name: api.upstream || api.upstream_id, enabled: true },
+              {
+                id: api.upstream_id,
+                name: api.upstream || t('apiTesting.missingUpstream'),
+                enabled: true,
+              },
             ]),
           ).values(),
         ]
@@ -112,6 +129,16 @@ const { busy: saving, error: actionError, run } = useAction()
 const route = ref<APIRoute>()
 const routeID = ref('')
 const importOpen = ref(false)
+const backLabel = computed(() =>
+  t(importOpen.value ? 'apIs.backToCandidates' : 'importCandidates.backToApis'),
+)
+const profilesOpen = ref(false)
+const profileVersion = ref(0)
+const profilesEditor = ref<InstanceType<typeof InboundWebhookProfiles>>()
+function closeProfiles() {
+  profilesOpen.value = false
+  profileVersion.value++
+}
 const taskOpen = ref(false)
 type DraftForm = {
   hasChanges: () => boolean
@@ -197,20 +224,49 @@ function clearFilters() {
   if (upstreamFilter.value || linkedAPIID.value) emit('navigate', 'apis', apiParams('', ''))
 }
 const reviewRevision = ref<string>()
+type RouteChange = {
+  id: string
+  name: string
+  method: string
+  path: string
+  fields?: string[]
+  warnings?: string[]
+  exposed_fields?: string[]
+  affected_applications?: number
+}
 const plan = ref<
   ReviewablePlan & {
     id: string
     revision: string
     active_version: number
     effective_governance: Record<string, EffectiveGovernance>
-    added: unknown[]
-    changed: unknown[]
-    removed: unknown[]
+    added: RouteChange[]
+    changed: RouteChange[]
+    removed: RouteChange[]
     validation_error?: string
     expires_at: string
   }
 >()
+const changes = computed(() => {
+  const current = plan.value
+  if (!current) return []
+  return (['added', 'changed', 'removed'] as const).flatMap((kind) =>
+    current[kind].map((row) => ({ ...row, kind })),
+  )
+})
 const releaseNote = ref('')
+const noteTooLong = computed(() => new TextEncoder().encode(releaseNote.value).byteLength > 500)
+const expired = ref(false)
+watch(plan, (value, _, onCleanup) => {
+  expired.value = false
+  if (!value) return
+  const timer = window.setTimeout(
+    () => (expired.value = true),
+    Math.max(0, Date.parse(value.expires_at) - Date.now()),
+  )
+  onCleanup(() => window.clearTimeout(timer))
+})
+
 const planIds = ref<string[]>([])
 const dependencySnapshot = ref<Record<string, string>>({})
 const dependencies = computed(() => {
@@ -282,6 +338,8 @@ function startWorkspace() {
   return true
 }
 const reviewPanel = ref<{
+  canReview: boolean
+  review: () => void
   hasWork: () => boolean
   isBusy: () => boolean
   getMock: () => { url: string; token: string; method: string; expires_at: string } | undefined
@@ -297,6 +355,33 @@ watch(
   },
   { flush: 'sync' },
 )
+const reviewHint = computed(() => {
+  if (expired.value) return t('versions.expired')
+  if (blocked.value)
+    return t(workspaceChanged.value ? 'pageView.recordChanged' : 'pageView.writeUnavailable')
+  if (plan.value?.validation_error) return plan.value.validation_error
+  if (!access.can('releases:review')) return t('versions.reviewRestricted')
+  if (reviewRevision.value)
+    return access.can('releases:publish') ? t('apiTesting.ready') : t('versions.publishRestricted')
+  if (plan.value?.candidates.length && !access.can('apis:simulate'))
+    return t('apiTesting.noCandidatePermission')
+  if (plan.value?.candidates.length && !reviewPanel.value?.canReview)
+    return t('apiTesting.needSuccess')
+  return t('apiTesting.verifyImpact')
+})
+async function regenerate() {
+  if (
+    !plan.value ||
+    blocked.value ||
+    reviewPanel.value?.isBusy() ||
+    (reviewPanel.value?.hasWork() && !(await confirmDiscard(t('versions.discardReview'))))
+  )
+    return
+  const ids = [...planIds.value]
+  const note = releaseNote.value
+  await preview(ids)
+  releaseNote.value = note
+}
 async function canClosePlan() {
   if (saving.value || reviewPanel.value?.isBusy()) return false
   return (
@@ -304,10 +389,19 @@ async function canClosePlan() {
     (await confirmDiscard(t('versions.discardReview')))
   )
 }
+let returnFromPlan: ReturnType<typeof captureWorkspacePosition> | undefined
+function clearPlan() {
+  plan.value = undefined
+  planIds.value = []
+  releaseNote.value = ''
+  reviewRevision.value = undefined
+  actionError.value = ''
+  returnFromPlan?.restore()
+  returnFromPlan = undefined
+}
 async function closePlan() {
   if (await canClosePlan()) {
-    plan.value = undefined
-    planIds.value = []
+    clearPlan()
   }
 }
 function closeRecoveryMock() {
@@ -325,17 +419,25 @@ function importCreated() {
 async function preview(ids: string[]) {
   if (!startWorkspace()) return
   planIds.value = [...ids]
-  return run(async () => {
+  await run(async () => {
+    const next = await admin.send<NonNullable<typeof plan.value>>('publish/plan', 'POST', {
+      api_ids: ids,
+    })
+    returnFromPlan ??= captureWorkspacePosition()
     reviewRevision.value = undefined
-    plan.value = await admin.send('publish/plan', 'POST', { api_ids: ids })
+    plan.value = next
+    returnFromPlan.reset()
     releaseNote.value = ''
   })
+  if (!plan.value) planIds.value = []
 }
 async function publish() {
   if (
     blocked.value ||
     reviewPanel.value?.isBusy() ||
     !plan.value ||
+    expired.value ||
+    noteTooLong.value ||
     plan.value.validation_error ||
     !reviewRevision.value
   )
@@ -345,9 +447,17 @@ async function publish() {
       revision: reviewRevision.value,
       note: releaseNote.value,
     })
-    plan.value = undefined
-    planIds.value = []
+    clearPlan()
     await refresh()
+    if (
+      routeID.value &&
+      currentApi.value &&
+      currentApi.value.generation === route.value?.generation &&
+      currentApi.value.revision === route.value?.revision
+    ) {
+      const key = 'api:' + routeID.value
+      dependencySnapshot.value[key] = signature(key)
+    }
   })
 }
 const currentPage = ref(1)
@@ -434,6 +544,7 @@ const tableScroll = computed(() => ({
     0,
   ),
 }))
+const invalidQuantity = provideLimitValidation()
 const initialRoute = ref('')
 const activeSection = ref('api-base')
 const embeddedWorkbench = ref<{ hasWork: () => boolean; isBusy: () => boolean }>()
@@ -451,10 +562,14 @@ async function confirmEditorLeave() {
   if (editorDirty) return await confirmDiscard(t('apIs.discardUnsavedApiChanges'))
   return !testDirty || (await confirmDiscard(t('apiWorkbench.discard')))
 }
-const dirty = computed(() => !!route.value && JSON.stringify(route.value) !== initialRoute.value)
+const dirty = computed(
+  () =>
+    !!route.value && (invalidQuantity.value || JSON.stringify(route.value) !== initialRoute.value),
+)
 const canTestCurrent = computed(() => canTestAPI(routeID.value))
 async function canLeave() {
-  if (saving.value || workbenchBusy()) return false
+  if (saving.value || workbenchBusy() || profilesEditor.value?.isBusy()) return false
+  if (profilesEditor.value?.hasWork() && !(await profilesEditor.value.canLeave())) return false
   if (plan.value && !(await canClosePlan())) return false
   if (importForm.value?.hasChanges()) return await confirmDiscard(t('apiDraft.discardImport'))
   if (taskForm.value?.hasChanges()) return await confirmDiscard(t('apiDraft.discardTask'))
@@ -492,6 +607,8 @@ async function closeTask() {
 function beforeUnload(event: BeforeUnloadEvent) {
   if (
     saving.value ||
+    profilesEditor.value?.isBusy() ||
+    profilesEditor.value?.hasWork() ||
     reviewPanel.value?.isBusy() ||
     reviewPanel.value?.hasWork() ||
     (plan.value && !!releaseNote.value.trim()) ||
@@ -553,6 +670,7 @@ watch(
     if (id !== previous || upstream !== previousUpstream) {
       route.value = undefined
       routeID.value = ''
+      profilesOpen.value = false
       if (id) {
         testingID.value = ''
         importOpen.value = false
@@ -603,7 +721,38 @@ function review(
 }
 
 const currentApi = computed(() => data.value.apis.find((api) => api.id === routeID.value))
-const editorTestUpstream = computed(() => upstreamForTest(currentApi.value?.upstream_id))
+const editorTestUpstream = computed(() => upstreamForTest(route.value?.upstream_id))
+const testRoute = computed(() => route.value && { ...route.value, id: routeID.value || undefined })
+const needsSave = computed(() => !routeID.value || dirty.value)
+const showWorkbench = computed(
+  () => !saveImportReview.value && (canTestCurrent.value || (!routeID.value && access.isAdmin())),
+)
+const testingSave = ref(false)
+async function prepareTest() {
+  if (saving.value || blocked.value || testingSave.value) return false
+  testingSave.value = true
+  try {
+    await save(true)
+    await nextTick()
+    return (
+      !actionError.value &&
+      !needsSave.value &&
+      !blocked.value &&
+      !!currentApi.value &&
+      !currentApi.value.validation_error &&
+      canTestCurrent.value
+    )
+  } finally {
+    testingSave.value = false
+  }
+}
+function recordEvidence(id: string, record: EvidenceRecord) {
+  data.value = {
+    ...data.value,
+    apis: data.value.apis.map((api) => (api.id === id ? { ...api, test_evidence: record } : api)),
+  }
+}
+
 const canEditCurrent = computed(
   () => !routeID.value || access.can('apis:write', 'api', routeID.value),
 )
@@ -616,19 +765,37 @@ const missingTargets = computed(() => {
       )
     : []
 })
+const testProblem = computed(() => {
+  if (missingTargets.value.length)
+    return t('apiTesting.missingTargets', { fields: missingTargets.value.join(', ') })
+  if (route.value?.inbound_webhook && !route.value.inbound_webhook.profile_key)
+    return t('apiTesting.missingProfile')
+  return !needsSave.value ? currentApi.value?.validation_error : ''
+})
+const publishAllowed = computed(
+  () => !!routeID.value && access.can('releases:publish', 'api', routeID.value),
+)
+const publishProblem = computed(() => {
+  if (needsSave.value) return t('apiTesting.unsaved')
+  if (!publishAllowed.value) return t('versions.publishRestricted')
+  if (currentApi.value?.enabled === false) return t('apiTesting.disabled')
+  if (editorTestUpstream.value && !editorTestUpstream.value.enabled)
+    return t('apiTesting.upstreamDisabled')
+  if (editorTestUpstream.value && !editorTestUpstream.value.applied)
+    return t('apiTesting.pendingUpstream')
+  if (currentApi.value?.publication_status === 'published') return t('apiTesting.unchanged')
+  return ''
+})
 async function reviewSaved() {
-  const id = routeID.value
   if (
-    !id ||
-    !access.can('releases:publish', 'api', id) ||
-    dirty.value ||
+    !publishAllowed.value ||
+    publishProblem.value ||
+    testProblem.value ||
     blocked.value ||
-    workbenchBusy() ||
-    !(await confirmEditorLeave())
+    workbenchBusy()
   )
     return
-  hideEditor()
-  preview([id])
+  await preview([routeID.value])
 }
 const editorForm = ref<HTMLFormElement>()
 watch(
@@ -684,7 +851,7 @@ function validateEditor(draft: APIRoute, moveFocus = true) {
     'input:invalid, textarea:invalid',
   )) {
     const section = field.closest('[id^="api-"]:is(section, #api-response)')?.id
-    if (!section || section === 'api-test' || field.closest('.arco-modal')) continue
+    if (!section || field.closest('.arco-modal')) continue
     const label =
       field.getAttribute('aria-label') ??
       field.labels?.[0]?.textContent?.trim() ??
@@ -721,19 +888,13 @@ function validateEditor(draft: APIRoute, moveFocus = true) {
 }
 
 watch(
-  route,
-  (draft) => {
+  [route, invalidQuantity],
+  ([draft]) => {
     if (draft && invalidFields.value.length) validateEditor(draft, false)
   },
   { deep: true, flush: 'post' },
 )
 
-const saveForTest = computed(
-  () =>
-    activeSection.value === 'api-test' &&
-    !saveImportReview.value &&
-    (!routeID.value || (canTestCurrent.value && dirty.value)),
-)
 async function save(stay = false) {
   const draft = route.value
   if (!draft || !canEditCurrent.value || workbenchBusy() || blocked.value || !validateEditor(draft))
@@ -769,6 +930,7 @@ async function save(stay = false) {
   />
   <PageView
     layout="editor"
+    v-show="!plan"
     class="registration"
     v-if="route"
     :title="
@@ -782,36 +944,37 @@ async function save(stay = false) {
     :load-status="status"
     :load-error="error"
     :reload-busy="busy"
-    :reload="refresh"
+    :reload="routeID ? refresh : undefined"
   >
-    <template #actions
-      ><Button
-        :disabled="saving"
+    <template #before-title>
+      <Button
+        type="text"
+        shape="square"
+        :title="backLabel"
+        :aria-label="backLabel"
+        :disabled="saving || workbenchBusy()"
         @click="closeEditor"
-        >{{ importOpen ? t('apIs.backToCandidates') : t('importCandidates.backToApis') }}</Button
       >
+        <template #icon><IconArrowLeft /></template>
+      </Button>
+    </template>
+    <template #actions>
       <span
         class="muted"
         role="status"
-        v-if="canEditCurrent && (dirty || routeID)"
+        v-if="canEditCurrent && activeSection !== 'api-test' && (dirty || routeID)"
         >{{ dirty ? t('workspace.dirty') : t('workspace.saved') }}</span
       >
       <Button
-        v-if="canEditCurrent"
-        type="primary"
+        v-if="canEditCurrent && (activeSection !== 'api-test' || needsSave || saveImportReview)"
+        :type="
+          activeSection === 'api-test' && showWorkbench && !testProblem ? 'secondary' : 'primary'
+        "
         html-type="submit"
         form="api-editor-form"
-        :loading="saving"
-        :disabled="workbenchBusy() || blocked"
-        >{{
-          t(
-            saveImportReview
-              ? 'importCandidates.saveReview'
-              : saveForTest && routeID
-                ? 'workspace.saveAndTest'
-                : 'apIs.saveDraft',
-          )
-        }}</Button
+        :loading="saving && !testingSave"
+        :disabled="saving || workbenchBusy() || blocked"
+        >{{ t(saveImportReview ? 'importCandidates.saveReview' : 'apIs.saveDraft') }}</Button
       >
     </template>
     <section
@@ -897,7 +1060,7 @@ async function save(stay = false) {
       ref="editorForm"
       class="dialog-form api-editor-form"
       novalidate
-      @submit.prevent="save(saveForTest)"
+      @submit.prevent="save()"
     >
       <section
         v-if="invalidFields.length"
@@ -920,6 +1083,9 @@ async function save(stay = false) {
       </section>
       <RouteForm
         :api-id="routeID"
+        :profile-version="profileVersion"
+        :blocked="blocked || saving"
+        @manage-webhook-profiles="profilesOpen = true"
         v-model:section="activeSection"
         :invalid-sections="invalidFields.map((item) => item.section)"
         :route="route"
@@ -945,59 +1111,100 @@ async function save(stay = false) {
                   prefix="api" /></template></Input
           ></label>
         </template>
-        <template #test>
-          <p v-if="saveImportReview">{{ t('importCandidates.createBeforeTest') }}</p>
-          <template v-else>
-            <div class="review-row">
-              <strong>{{ t('workspace.test') }}</strong>
-              <Button
-                v-if="routeID && access.can('releases:publish', 'api', routeID)"
-                :disabled="dirty || blocked || saving || workbenchBusy()"
-                @click="reviewSaved"
-                >{{ t('workspace.publish') }}</Button
-              >
-            </div>
-            <Alert
-              v-if="!dirty && currentApi?.validation_error"
-              type="warning"
-              >{{ currentApi.validation_error }}</Alert
-            >
-            <div
-              v-if="missingTargets.length"
-              class="review-row"
-            >
-              <span
-                >{{ t('workspace.unmapped') }} <code>{{ missingTargets.join(', ') }}</code></span
-              >
-              <Button @click="activeSection = 'api-request'">{{ t('workspace.forward') }}</Button>
-            </div>
-            <TestEvidence
-              :evidence="currentApi?.test_evidence"
-              :revision="dirty ? undefined : route.revision"
-              :upstream-config-id="editorTestUpstream?.applied?.revision"
-            />
-            <p v-if="!routeID">{{ t('workspace.saveBeforeTestPermission') }}</p>
-            <p v-else-if="!canTestCurrent">{{ t('workspace.noTestPermission') }}</p>
-            <p v-else-if="dirty">{{ t('workspace.saveBeforeTest') }}</p>
-            <p v-else-if="!currentApi?.validation_error">
-              {{ t('workspace.testingSavedRevision') }}
-            </p>
-            <div
-              v-if="currentApi && canTestCurrent && !currentApi.validation_error"
-              v-show="!dirty || workbenchBusy()"
-            >
-              <TestWorkbench
-                ref="embeddedWorkbench"
-                :route="currentApi"
-                :upstream="editorTestUpstream"
-                :blocked="blocked"
-                embedded
-              />
-            </div>
-          </template>
-        </template>
       </RouteForm>
     </form>
+    <section
+      v-if="canEditCurrent"
+      v-show="activeSection === 'api-test'"
+      id="api-test"
+      class="api-test"
+    >
+      <p v-if="saveImportReview">{{ t('importCandidates.createBeforeTest') }}</p>
+      <template v-else>
+        <div
+          v-if="testProblem"
+          class="panel padded review-row"
+          role="alert"
+        >
+          <span>{{ testProblem }}</span>
+          <Button
+            v-if="missingTargets.length"
+            @click="activeSection = 'api-request'"
+            >{{ t('workspace.forward') }}</Button
+          >
+          <Button
+            v-else-if="route.inbound_webhook && !route.inbound_webhook.profile_key"
+            @click="activeSection = 'api-base'"
+            >{{ t('routeForm.endpoint') }}</Button
+          >
+        </div>
+        <TestWorkbench
+          v-if="showWorkbench && testRoute"
+          ref="embeddedWorkbench"
+          :route="testRoute"
+          :upstream="editorTestUpstream"
+          :blocked="blocked || !!testProblem"
+          :locked="saving"
+          :prepare="needsSave ? prepareTest : undefined"
+          :saving="testingSave"
+          :last-evidence="currentApi?.test_evidence"
+          @evidence="recordEvidence(routeID, $event)"
+          embedded
+        >
+          <template #status>
+            <TestEvidence
+              v-if="!testProblem"
+              :evidence="currentApi?.test_evidence"
+              :revision="route.revision"
+              :upstream-config-id="editorTestUpstream?.applied?.revision"
+              :notice="needsSave ? publishProblem : ''"
+              :release-hint="needsSave ? '' : publishProblem || t('apiTesting.reviewRequired')"
+            />
+          </template>
+          <template #release>
+            <Button
+              v-if="publishAllowed && !publishProblem && !testProblem"
+              :disabled="blocked || saving || workbenchBusy()"
+              :loading="saving && !testingSave"
+              @click="reviewSaved"
+              >{{ t('workspace.preview') }}</Button
+            >
+          </template>
+        </TestWorkbench>
+        <div
+          v-else
+          class="panel padded review-row"
+        >
+          <span
+            >{{ t(routeID ? 'workspace.noTestPermission' : 'workspace.saveBeforeTestPermission') }}
+            {{ publishProblem }}</span
+          >
+          <Button
+            v-if="publishAllowed && !publishProblem && !testProblem"
+            type="primary"
+            :disabled="blocked || saving"
+            @click="reviewSaved"
+            >{{ t('workspace.preview') }}</Button
+          >
+        </div>
+      </template>
+    </section>
+    <template #dialogs>
+      <InboundWebhookProfiles
+        v-if="
+          profilesOpen &&
+          route.upstream_id &&
+          access.can('upstreams:read', 'upstream', route.upstream_id)
+        "
+        ref="profilesEditor"
+        :upstream-id="route.upstream_id"
+        :blocked="blocked"
+        :restricted="restricted"
+        :can-write="access.can('upstreams:write', 'upstream', route.upstream_id)"
+        :can-rotate="access.can('credentials:rotate', 'upstream', route.upstream_id)"
+        @close="closeProfiles"
+      />
+    </template>
   </PageView>
 
   <ImportCandidates
@@ -1020,6 +1227,8 @@ async function save(stay = false) {
     v-else-if="testing && canTestAPI(testing.id)"
     ref="standaloneWorkbench"
     :route="testing"
+    :last-evidence="testing.test_evidence"
+    @evidence="recordEvidence(testingID, $event)"
     :upstream="standaloneTestUpstream"
     :blocked="blocked"
     :load-status="status"
@@ -1027,11 +1236,20 @@ async function save(stay = false) {
     :reload-busy="busy"
     :reload="refresh"
     @close="closeTest"
-  />
+  >
+    <template #status>
+      <TestEvidence
+        v-if="testing.test_evidence"
+        :evidence="testing.test_evidence"
+        :revision="testing.revision"
+        :upstream-config-id="standaloneTestUpstream?.applied?.revision"
+      />
+    </template>
+  </TestWorkbench>
 
   <PageView
     layout="list"
-    v-else-if="!route"
+    v-else-if="!route && !plan"
     :title="heading.title"
     :description="heading.description"
     :load-status="status"
@@ -1231,7 +1449,7 @@ async function save(stay = false) {
                     t('rowActions.resource', {
                       action: t('apIs.edit'),
                       name: row.name,
-                      id: `${row.method} ${row.path} · ${row.id}`,
+                      id: `${row.method} ${row.path}`,
                     })
                   "
                   @click="emit('navigate', 'apis', apiParams(row.id))"
@@ -1245,7 +1463,7 @@ async function save(stay = false) {
                     t('rowActions.resource', {
                       action: t('apIs.testApi'),
                       name: row.name,
-                      id: `${row.method} ${row.path} · ${row.id}`,
+                      id: `${row.method} ${row.path}`,
                     })
                   "
                   @click="startWorkspace() && (testingID = row.id)"
@@ -1262,14 +1480,21 @@ async function save(stay = false) {
                     :aria-label="
                       t('apIs.moreActionsFor', {
                         name: row.name,
-                        id: `${row.method} ${row.path} · ${row.id}`,
+                        id: `${row.method} ${row.path}`,
                       })
                     "
                     >{{ t('apIs.more') }}</Button
                   >
                   <template #content
                     ><Doption @click="copy(row)">{{ t('workspace.copy') }}</Doption
-                    ><Doption @click="preview([row.id])">{{ t('workspace.publish') }}</Doption
+                    ><Doption
+                      v-if="
+                        row.enabled &&
+                        row.publication_status !== 'published' &&
+                        !row.validation_error
+                      "
+                      @click="preview([row.id])"
+                      >{{ t('workspace.preview') }}</Doption
                     ><Doption
                       ><Button
                         type="text"
@@ -1316,69 +1541,6 @@ async function save(stay = false) {
       </div>
     </section>
     <template #dialogs>
-      <MockRecovery
-        v-if="recoveryMock"
-        :mock="recoveryMock"
-        @close="closeRecoveryMock"
-      />
-      <Modal
-        v-if="plan"
-        :title="t('workspace.publish')"
-        :submit="plan.validation_error || !reviewRevision ? undefined : t('workspace.publish')"
-        :busy="saving || !!reviewPanel?.isBusy()"
-        :submit-disabled="blocked"
-        :error="plan.validation_error || actionError"
-        @close="closePlan"
-        @submit="publish"
-      >
-        <p
-          v-if="blocked"
-          role="status"
-        >
-          {{ t(workspaceChanged ? 'pageView.recordChanged' : 'pageView.writeUnavailable') }}
-        </p>
-        <p>{{ t('workspace.selectedOnly') }}</p>
-        <template
-          v-for="candidate in plan.candidates"
-          :key="candidate.api_id"
-        >
-          <Alert
-            v-if="candidate.definition.public_request.raw"
-            type="warning"
-            >{{ candidate.name }} · {{ t('raw.requestBoundary') }}</Alert
-          >
-          <Alert
-            v-if="candidate.definition.public_response.raw"
-            type="warning"
-            >{{ candidate.name }} · {{ t('raw.responseBoundary') }}</Alert
-          >
-        </template>
-        <p>{{ t('workspace.baseRelease') }} {{ plan.active_version }}</p>
-        <pre class="code-block">{{
-          JSON.stringify(
-            { added: plan.added, changed: plan.changed, removed: plan.removed },
-            null,
-            2,
-          )
-        }}</pre>
-        <CandidateReview
-          :key="plan.id"
-          ref="reviewPanel"
-          v-model="reviewRevision"
-          :plan="plan"
-          :blocked="blocked"
-        />
-        <EffectiveGovernanceView
-          :policies="plan.effective_governance"
-          :names="Object.fromEntries(data.apis.filter((a) => a.id).map((a) => [a.id!, a.name]))"
-        />
-        <label
-          >{{ t('workspace.releaseNote')
-          }}<Input
-            :placeholder="t('forms.enterValue', { field: t('workspace.releaseNote') })"
-            v-model="releaseNote"
-        /></label>
-      </Modal>
       <EnableDialog
         v-if="pendingStatus"
         entity="apis"
@@ -1389,6 +1551,156 @@ async function save(stay = false) {
         @saved="statusSaved"
       />
     </template>
+  </PageView>
+  <PageView
+    v-if="plan"
+    layout="editor"
+    :title="t('apiTesting.preview')"
+    :description="t('workspace.selectedOnly')"
+    :load-status="status"
+    :load-error="error"
+    :error="actionError || plan.validation_error"
+  >
+    <section class="panel padded publish-review">
+      <div class="review-row">
+        <h2>
+          {{
+            plan.active_version
+              ? t('versions.compareToActive', { id: plan.active_version })
+              : t('versions.compareToEmpty')
+          }}
+        </h2>
+        <span class="muted">{{
+          t('apiTesting.validUntil', { time: timestamp(plan.expires_at) })
+        }}</span>
+      </div>
+      <p v-if="!changes.length">{{ t('apiTesting.unchanged') }}</p>
+      <div
+        v-for="row in changes"
+        :key="row.id"
+        class="change"
+      >
+        <div class="action-row">
+          <Tag :color="row.kind === 'removed' ? 'red' : row.kind === 'added' ? 'green' : 'blue'">{{
+            t(
+              row.kind === 'added'
+                ? 'versions.added'
+                : row.kind === 'removed'
+                  ? 'versions.removed'
+                  : 'versions.changed',
+            )
+          }}</Tag>
+          <span>{{ row.name }}</span>
+          <HttpMethod :method="row.method" /><code>{{ row.path }}</code>
+        </div>
+        <p v-if="row.fields?.length">{{ t('apiTesting.fields') }} · {{ row.fields.join(', ') }}</p>
+        <p v-if="row.affected_applications !== undefined">
+          {{ t('apiTesting.affected', { count: row.affected_applications }) }}
+        </p>
+        <p v-if="row.exposed_fields?.length">
+          {{ t('versions.newPublicResponseFields') }} · {{ row.exposed_fields.join(', ') }}
+        </p>
+        <Alert
+          v-for="warning in row.warnings"
+          :key="warning"
+          type="warning"
+          >{{ warning }}</Alert
+        >
+      </div>
+      <template
+        v-for="candidate in plan.candidates"
+        :key="candidate.api_id"
+      >
+        <Alert
+          v-if="candidate.definition.public_request.raw"
+          type="warning"
+          >{{ candidate.name }} · {{ t('raw.requestBoundary') }}</Alert
+        >
+        <Alert
+          v-if="candidate.definition.public_response.raw"
+          type="warning"
+          >{{ candidate.name }} · {{ t('raw.responseBoundary') }}</Alert
+        >
+      </template>
+      <EffectiveGovernanceView
+        :policies="plan.effective_governance"
+        :names="Object.fromEntries(data.apis.map((a) => [a.id, a.name]))"
+      />
+      <CandidateReview
+        v-if="access.can('apis:simulate') || !plan.candidates.length"
+        ref="reviewPanel"
+        :key="plan.id"
+        v-model="reviewRevision"
+        :plan="plan"
+        :blocked="blocked || expired || saving || !!plan.validation_error"
+        external-action
+      />
+      <label class="release-note"
+        >{{ t('workspace.releaseNote')
+        }}<Textarea
+          v-model="releaseNote"
+          :placeholder="t('apiBundles.releaseNoteExample')"
+          :auto-size="{ minRows: 2, maxRows: 6 }"
+          :textarea-attrs="{ 'aria-label': t('workspace.releaseNote') }"
+          :error="noteTooLong"
+          :disabled="saving"
+        />
+        <span
+          v-if="noteTooLong"
+          class="error-notice"
+          >{{ t('versions.noteLimit') }}</span
+        >
+      </label>
+    </section>
+    <template #footer>
+      <div class="review-row">
+        <span role="status">{{ reviewHint }}</span>
+        <div class="action-row">
+          <Button
+            @click="closePlan"
+            :disabled="saving || reviewPanel?.isBusy()"
+            >{{ t('common.cancel') }}</Button
+          >
+          <Button
+            v-if="expired && !blocked"
+            type="primary"
+            :disabled="reviewPanel?.isBusy()"
+            :loading="saving"
+            @click="regenerate"
+            >{{ t('versions.regenerate') }}</Button
+          >
+          <Button
+            v-else-if="!reviewRevision && access.can('releases:review')"
+            type="primary"
+            :disabled="
+              blocked ||
+              expired ||
+              !reviewPanel?.canReview ||
+              !!plan.validation_error ||
+              reviewPanel?.isBusy()
+            "
+            @click="reviewPanel?.review()"
+            >{{ t(plan.candidates.length ? 'review.confirm' : 'review.impact') }}</Button
+          >
+          <Button
+            v-else-if="reviewRevision && access.can('releases:publish')"
+            type="primary"
+            :disabled="
+              blocked || expired || noteTooLong || reviewPanel?.isBusy() || !!plan.validation_error
+            "
+            :loading="saving"
+            @click="publish"
+            >{{ t('console.publishRelease') }}</Button
+          >
+        </div>
+      </div>
+    </template>
+    <template #dialogs
+      ><MockRecovery
+        v-if="recoveryMock"
+        :mock="recoveryMock"
+        @close="closeRecoveryMock"
+    /></template>
   </PageView>
 </template>
 
@@ -1434,6 +1746,11 @@ async function save(stay = false) {
   font-size: 20px;
   overflow-wrap: anywhere;
 }
+.api-test {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
 .api-editor-form {
   gap: 12px;
   min-width: 0;
@@ -1447,5 +1764,32 @@ async function save(stay = false) {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+}
+.publish-review,
+.change,
+.release-note {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.publish-review {
+  gap: 20px;
+}
+.publish-review h2,
+.publish-review p {
+  margin: 0;
+}
+.publish-review h2 {
+  font-size: 16px;
+  font-weight: 500;
+}
+.change {
+  padding-block: 12px;
+  border-block: 1px solid var(--color-border-2);
+}
+.release-note {
+  max-width: 760px;
 }
 </style>

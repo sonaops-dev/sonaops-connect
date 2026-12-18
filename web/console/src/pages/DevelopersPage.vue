@@ -3,11 +3,14 @@ import { confirmDiscard } from '../../../shared/src/decision'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { apiSelectionFingerprint } from '../apiSelectionFingerprint'
 import { t } from '../../../shared/src/locale'
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import {
   Alert,
   Badge,
   Button,
+  Form,
+  Step,
+  Steps,
   Input,
   Message,
   Select,
@@ -16,6 +19,10 @@ import {
 } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
+import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
+import PageSkeleton from '../../../shared/src/PageSkeleton.vue'
+import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
+import { useConsoleAccess } from '../access'
 import Modal from '../../../shared/src/Modal.vue'
 import APISelection from '../../../shared/src/APISelection.vue'
 import SearchForm from '../../../shared/src/SearchForm.vue'
@@ -84,6 +91,21 @@ function updateDeveloper(developer: Developer) {
   developers.value = developers.value.map((row) => (row.id === developer.id ? developer : row))
 }
 const draft = ref<CreateDeveloper>()
+const access = useConsoleAccess()
+const canCreate = computed(() => access.can('developers:write'))
+const canGrant = computed(() => access.can('grants:write') && access.can('apis:read'))
+const grantable = computed(() =>
+  apis.value.filter((api) => api.id && access.can('grants:write', 'api', api.id)),
+)
+const step = ref(1)
+const stepHeading = useTemplateRef('stepHeading')
+const canSubmit = computed(
+  () =>
+    ready.value &&
+    canCreate.value &&
+    (!draft.value?.api_ids.length ||
+      (canGrant.value && catalogStatus.value === 'ready' && !apisChanged.value)),
+)
 const login = ref<TemporaryLogin>()
 const unknownCreation = ref('')
 const draftInitial = ref('')
@@ -94,7 +116,8 @@ const apisChanged = computed(
     !!draft.value &&
     draft.value.api_ids.some(
       (id) =>
-        draftApis.value[id] !== apiSelectionFingerprint(apis.value.find((api) => api.id === id)),
+        draftApis.value[id] !==
+        apiSelectionFingerprint(grantable.value.find((api) => api.id === id)),
     ),
 )
 watch(
@@ -134,21 +157,47 @@ onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 function openDeveloper() {
-  if (!ready.value) return
+  if (!ready.value || !canCreate.value) return
+  step.value = 1
   actionError.value = ''
   draft.value = { name: '', email: '', kind: 'individual', note: '', api_ids: [] }
   draftInitial.value = JSON.stringify(draft.value)
   draftApis.value = {}
-  void (catalogRequested ? refreshCatalog() : loadCatalog())
 }
+function changeStep(target: 1 | 2) {
+  if (saving.value || !draft.value) return
+  if (target === 2) {
+    if (!developerForm.value?.validate() || !signInEmail.value?.validate()) return
+    void (catalogRequested ? refreshCatalog() : loadCatalog())
+  }
+  step.value = target
+  showStepHeading()
+}
+function showStepHeading() {
+  void nextTick(() => {
+    stepHeading.value?.focus({ preventScroll: true })
+    stepHeading.value?.scrollIntoView({ block: 'start' })
+  })
+}
+watch(actionError, (error) => {
+  if (error) showStepHeading()
+})
 async function closeDeveloper() {
   if (!saving.value && (!draftDirty.value || (await confirmDiscard(t('draftSafety.discard')))))
     draft.value = undefined
 }
 
 async function create() {
-  if (!draft.value || !ready.value || catalogStatus.value !== 'ready' || apisChanged.value) return
-  if (!developerForm.value?.validate() || !signInEmail.value?.validate()) return
+  if (!draft.value || !ready.value || !canCreate.value || saving.value) return
+  if (step.value === 1 && canGrant.value) {
+    changeStep(2)
+    return
+  }
+  if (!canSubmit.value) return
+  if (!developerForm.value?.validate() || !signInEmail.value?.validate()) {
+    step.value = 1
+    return
+  }
   const email = draft.value.email
   return run(async () => {
     try {
@@ -219,6 +268,7 @@ async function create() {
         </template>
         <template #tools>
           <Button
+            v-if="canCreate"
             type="primary"
             :disabled="!ready"
             @click="openDeveloper"
@@ -229,7 +279,6 @@ async function create() {
       </SearchForm>
       <DataTable
         :action-column-width="120"
-        pin-actions-on-mobile
         :column-widths="[undefined, 120, 140, 120, 120, 180]"
         :column-min-widths="[300]"
         v-if="filtered.length"
@@ -298,14 +347,6 @@ async function create() {
           @click="resetFilters"
           >{{ t('apiUx.clearFilters') }}</Button
         >
-        <Button
-          v-else
-          type="primary"
-          :disabled="!ready"
-          @click="openDeveloper"
-        >
-          {{ t('developers.createDeveloper') }}
-        </Button>
       </EmptyState>
     </section>
     <template #dialogs>
@@ -335,62 +376,144 @@ async function create() {
         </p>
         <p>{{ t('temporaryRecovery.creation') }}</p>
       </Modal>
-      <Modal
+      <WorkspaceDrawer
         v-if="draft"
+        :visible="['ready', 'refreshing', 'stale'].includes(status)"
         :title="t('developers.createDeveloper')"
-        :submit="t('developers.createAndGeneratePassword')"
+        width="min(720px, 100vw)"
         :busy="saving"
-        :submit-disabled="!ready || catalogStatus !== 'ready' || apisChanged"
-        :error="actionError"
-        wide
-        novalidate
-        @close="closeDeveloper"
-        @submit="create"
+        @cancel="closeDeveloper"
       >
-        <p
-          v-if="!ready || apisChanged"
-          role="status"
+        <div
+          v-if="canGrant"
+          ref="stepHeading"
+          tabindex="-1"
+          class="step-heading"
+          :aria-label="
+            t(step === 1 ? 'developerDetails.basicInformation' : 'developers.optionalGrants')
+          "
         >
-          {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
-        </p>
-        <DeveloperForm
-          ref="developerForm"
-          :profile="draft"
-          :disabled="saving"
-        >
-          <DeveloperSignInEmail
-            ref="signInEmail"
-            v-model.trim="draft.email"
-            :disabled="saving"
-            class="full"
-            :hint="t('developers.theDeveloperUsesThisEmailToSignIn')"
-          />
-        </DeveloperForm>
-        <Alert
-          v-if="catalogStatus !== 'ready' && catalogStatus !== 'refreshing'"
-          :type="catalogError ? 'warning' : 'info'"
-        >
-          {{ catalogError ? uiMessage(catalogError) : t('pageView.refreshing') }}
-          <template
-            v-if="catalogError"
-            #action
+          <span
+            class="compact-steps"
+            role="status"
+            >{{ step }} / 2 ·
+            {{
+              t(step === 1 ? 'developerDetails.basicInformation' : 'developers.optionalGrants')
+            }}</span
           >
-            <Button
-              size="small"
-              @click="refreshCatalog"
-              >{{ t('pageView.retryPage') }}</Button
+          <Steps
+            class="wide-steps"
+            :current="step"
+            small
+          >
+            <Step :title="t('developerDetails.basicInformation')" />
+            <Step :title="t('developers.optionalGrants')" />
+          </Steps>
+        </div>
+        <PageRefreshNotice :disabled="saving" />
+        <Alert
+          v-if="actionError"
+          type="error"
+          role="alert"
+          >{{ uiMessage(actionError) }}</Alert
+        >
+        <Form
+          v-show="step === 1"
+          id="create-developer"
+          :model="draft"
+          layout="vertical"
+          novalidate
+          @submit="create"
+        >
+          <DeveloperForm
+            ref="developerForm"
+            :profile="draft"
+            :disabled="saving"
+          >
+            <DeveloperSignInEmail
+              ref="signInEmail"
+              v-model.trim="draft.email"
+              :disabled="saving"
+              class="full"
+              :hint="t('developers.theDeveloperUsesThisEmailToSignIn')"
+            />
+          </DeveloperForm>
+        </Form>
+        <div
+          v-if="canGrant"
+          v-show="step === 2"
+          class="grant-step"
+        >
+          <div class="creation-summary">
+            <span>{{ draft.name }}</span
+            ><span class="muted">{{ draft.email }}</span>
+          </div>
+          <p class="muted">{{ t('developers.grantsHelp') }}</p>
+          <PageSkeleton
+            v-if="catalogStatus === 'initial-loading'"
+            layout="list"
+          />
+          <Alert
+            v-if="catalogError"
+            type="warning"
+            role="alert"
+          >
+            {{ uiMessage(catalogError) }}
+            <template #action
+              ><Button @click="refreshCatalog">{{ t('pageView.retryPage') }}</Button></template
             >
-          </template>
-        </Alert>
-        <APISelection
-          v-else
-          v-model="draft.api_ids"
-          :disabled="saving"
-          :apis="apis"
-          :legend="t('developerDetails.directApiGrants')"
-          :empty="t('developers.noApisAreAvailableToGrantYouCan')"
-        />
-      </Modal>
+          </Alert>
+          <Alert
+            v-else-if="apisChanged && catalogStatus === 'ready'"
+            type="warning"
+            role="status"
+            >{{ t('pageView.recordChanged') }}</Alert
+          >
+          <APISelection
+            v-if="['ready', 'refreshing', 'stale'].includes(catalogStatus)"
+            v-model="draft.api_ids"
+            :disabled="saving || catalogStatus !== 'ready'"
+            :apis="grantable"
+            :legend="t('developerDetails.directApiGrants')"
+            :empty="t('developers.noApisAreAvailableToGrantYouCan')"
+          />
+        </div>
+        <p
+          v-if="!canGrant || step === 2"
+          class="muted"
+        >
+          {{ t('developers.passwordHelp') }}
+        </p>
+        <template #footer>
+          <div class="create-actions">
+            <Button
+              :disabled="saving"
+              @click="closeDeveloper"
+              >{{ t('common.cancel') }}</Button
+            >
+            <Button
+              v-if="step === 2"
+              :disabled="saving"
+              @click="changeStep(1)"
+              >{{ t('developers.previous') }}</Button
+            >
+            <Button
+              type="primary"
+              html-type="submit"
+              form="create-developer"
+              :loading="saving"
+              :disabled="step === 1 && canGrant ? !ready : !canSubmit"
+              >{{
+                t(
+                  step === 1 && canGrant
+                    ? 'developers.next'
+                    : 'developers.createAndGeneratePassword',
+                )
+              }}</Button
+            >
+          </div>
+        </template>
+      </WorkspaceDrawer>
       <TemporaryLoginDialog
         v-if="login"
         ref="temporaryLoginDialog"
@@ -402,6 +525,40 @@ async function create() {
 </template>
 
 <style scoped>
+.compact-steps {
+  display: none;
+}
+@container dialog (width < 420px) {
+  .compact-steps {
+    display: block;
+  }
+  .wide-steps {
+    display: none;
+  }
+}
+.step-heading {
+  scroll-margin-top: 24px;
+}
+.creation-summary,
+.create-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.create-actions {
+  justify-content: flex-end;
+}
+.create-actions > :first-child {
+  margin-inline-end: auto;
+}
+.grant-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
 .developer-toolbar :deep(.list-toolbar__filters) {
   flex: 1 1 530px;
 }

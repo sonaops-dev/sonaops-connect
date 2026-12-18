@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '../../shared/src/locale'
-import { FormItem, Input, Select, Textarea } from '@arco-design/web-vue'
+import { FormItem, Input, RadioGroup, Textarea } from '@arco-design/web-vue'
 import type { InputInstance } from '@arco-design/web-vue'
 import { computed, nextTick, ref, useId, useTemplateRef } from 'vue'
 import type { DeveloperIdentity } from './consoleAPI'
@@ -23,23 +23,7 @@ defineExpose({ validate })
 </script>
 
 <template>
-  <div class="form-grid">
-    <FormItem
-      :label="t('common.type')"
-      :label-attrs="{ for: id + '-type' }"
-    >
-      <Select
-        :id="id + '-type'"
-        v-model="profile.kind"
-        :disabled="disabled"
-        :aria-label="t('common.type')"
-        :placeholder="t('common.type')"
-        :options="[
-          { value: 'individual', label: t('developerDetails.individual') },
-          { value: 'organization', label: t('developerDetails.organization') },
-        ]"
-      />
-    </FormItem>
+  <div class="developer-fields">
     <FormItem
       :label="t('common.name')"
       :label-attrs="{ for: id + '-name' }"
@@ -75,6 +59,17 @@ defineExpose({ validate })
         ></template
       >
     </FormItem>
+    <FormItem :label="t('common.type')">
+      <RadioGroup
+        v-model="profile.kind"
+        :disabled="disabled"
+        :aria-label="t('common.type')"
+        :options="[
+          { value: 'individual', label: t('developerDetails.individual') },
+          { value: 'organization', label: t('developerDetails.organization') },
+        ]"
+      />
+    </FormItem>
     <slot />
     <FormItem
       :label="t('developerForm.optionalNotes')"
@@ -96,7 +91,22 @@ defineExpose({ validate })
 </template>
 
 <style scoped>
-select {
-  width: 100%;
+.developer-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.developer-fields :deep(.arco-form-item) {
+  margin: 0;
+  min-width: 0;
+}
+.developer-fields :deep(.full) {
+  grid-column: 1/-1;
+}
+@container dialog (min-width:600px) {
+  .developer-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

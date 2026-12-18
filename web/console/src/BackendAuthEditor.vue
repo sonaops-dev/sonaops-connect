@@ -1,24 +1,54 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { profileLabel } from './upstreamComparison'
 import { Select, Input, Textarea, Alert, Checkbox, FormItem } from '@arco-design/web-vue'
 import { t } from '../../shared/src/locale'
-import type { UpstreamInput, AuthProfile, BackendAuthType } from './consoleAPI'
+import type {
+  UpstreamInput,
+  AuthProfile,
+  BackendAuthType,
+  BackendAuthentication,
+} from './consoleAPI'
 import { callerIdentityOptions, upstreamAuthOptions } from './upstreamPresentation'
-const props = defineProps<{ draft: UpstreamInput; profiles: AuthProfile[] }>()
-const types = computed(upstreamAuthOptions)
+const props = defineProps<{ draft: UpstreamInput; profiles: AuthProfile[]; editing?: boolean }>()
+const types = computed(() =>
+  upstreamAuthOptions().filter(
+    (option) => props.editing || option.value === 'none' || option.value === 'signed_identity',
+  ),
+)
+const previousSettings = new Map<BackendAuthType, BackendAuthentication>()
+let previousIdentity = props.draft.caller_identity
+let previousTLS = props.draft.client_tls
 const identities = computed(callerIdentityOptions)
 function setType(value: unknown) {
   const type = String(value) as BackendAuthType
-  props.draft.authentication = { type }
-  if (type === 'signed_identity') props.draft.caller_identity = { type: 'signed_jwt' }
+  const current = props.draft.authentication
+  if (type === current.type) return
+  previousSettings.set(current.type, current)
+  if (type === 'signed_identity') {
+    previousIdentity = props.draft.caller_identity
+    props.draft.caller_identity = { type: 'signed_jwt' }
+  } else if (current.type === 'signed_identity') props.draft.caller_identity = previousIdentity
+  const saved = previousSettings.get(type)
+  props.draft.authentication = saved ?? { type }
+  if (saved) return
   if (type === 'api_key') props.draft.authentication.header = 'X-Api-Key'
   if (type === 'oauth2_client_credentials')
     props.draft.authentication.client_authentication = 'client_secret_basic'
 }
+function profileOptions(kind: string, id?: string) {
+  const options = props.profiles
+    .filter((p) => p.kind === kind)
+    .map((p) => ({ value: p.id, label: profileLabel(props.profiles, p.id), disabled: !p.enabled }))
+  if (id && !options.some((p) => p.value === id))
+    options.push({ value: id, label: t('upstreamChanges.profileUnavailable'), disabled: true })
+  return options
+}
 const choices = computed(() =>
-  props.profiles
-    .filter((p) => p.kind === props.draft.authentication.type)
-    .map((p) => ({ value: p.id, label: p.name + ' · ' + p.id, disabled: !p.enabled })),
+  profileOptions(props.draft.authentication.type, props.draft.authentication.profile_id),
+)
+const certificates = computed(() =>
+  profileOptions('client_certificate', props.draft.client_tls?.profile_id),
 )
 const scopes = computed({
   get: () => props.draft.authentication.scopes?.join(' ') ?? '',
@@ -31,14 +61,17 @@ const cidrs = computed({
 })
 const mtls = computed({
   get: () => !!props.draft.client_tls,
-  set: (value: boolean) => (props.draft.client_tls = value ? { profile_id: '' } : undefined),
+  set: (value: boolean) => {
+    if (!value) previousTLS = props.draft.client_tls
+    props.draft.client_tls = value ? (previousTLS ?? { profile_id: '' }) : undefined
+  },
 })
 </script>
 <template>
-  <section class="backend-auth">
+  <div class="backend-auth">
     <header>
-      <h3>{{ t('backendAuth.title') }}</h3>
-      <p>{{ t('backendAuth.help') }}</p>
+      <h2>{{ t('upstreams.authenticationAndCredentials') }}</h2>
+      <p>{{ t(editing ? 'backendAuth.help' : 'upstreamForm.afterRegistration') }}</p>
     </header>
     <div class="backend-auth-fields">
       <FormItem :label="t('backendAuth.title')">
@@ -60,17 +93,32 @@ const mtls = computed({
       <FormItem
         v-if="!['none', 'signed_identity'].includes(draft.authentication.type)"
         class="full"
+        field="authentication.profile_id"
+        required
+        :rules="{ required: true, message: t('upstreamForm.selectProfile') }"
         :label="t('backendAuth.profile')"
       >
         <Select
           v-model="draft.authentication.profile_id"
           allow-search
           :options="choices"
+          :placeholder="t('upstreamForm.selectProfile')"
           :aria-label="t('backendAuth.profile')"
         />
+        <template
+          v-if="!choices.some((p) => !p.disabled)"
+          #extra
+          >{{ t('upstreamForm.noProfiles') }}</template
+        >
       </FormItem>
       <FormItem
         v-if="draft.authentication.type === 'api_key'"
+        field="authentication.header"
+        required
+        :rules="{
+          required: true,
+          message: t('forms.enterValue', { field: t('backendAuth.header') }),
+        }"
         :label="t('backendAuth.header')"
       >
         <Input
@@ -82,6 +130,13 @@ const mtls = computed({
       <template v-if="draft.authentication.type === 'oauth2_client_credentials'">
         <FormItem
           class="full"
+          field="authentication.token_endpoint"
+          required
+          :rules="{
+            required: true,
+            match: /^https:\/\//i,
+            message: t('upstreamForm.tokenEndpoint'),
+          }"
           :label="t('backendAuth.endpoint')"
         >
           <Input
@@ -93,7 +148,10 @@ const mtls = computed({
         <FormItem :label="t('backendAuth.clientAuth')">
           <Select
             v-model="draft.authentication.client_authentication"
-            :options="['client_secret_basic', 'client_secret_post']"
+            :options="[
+              { label: 'HTTP Basic', value: 'client_secret_basic' },
+              { label: t('upstreamChanges.clientCredentialsInBody'), value: 'client_secret_post' },
+            ]"
             :aria-label="t('backendAuth.clientAuth')"
           />
         </FormItem>
@@ -114,6 +172,7 @@ const mtls = computed({
         </FormItem>
       </template>
       <Checkbox
+        v-if="editing"
         class="full"
         v-model="mtls"
         >{{ t('backendAuth.tls') }}</Checkbox
@@ -121,40 +180,44 @@ const mtls = computed({
       <FormItem
         v-if="draft.client_tls"
         class="full"
+        field="client_tls.profile_id"
+        required
+        :rules="{ required: true, message: t('upstreamForm.selectProfile') }"
         :label="t('backendAuth.clientCertificateProfile')"
       >
         <Select
           allow-search
           v-model="draft.client_tls.profile_id"
-          :options="
-            profiles
-              .filter((p) => p.kind === 'client_certificate')
-              .map((p) => ({ value: p.id, label: p.name }))
-          "
+          :options="certificates"
+          :placeholder="t('upstreamForm.selectProfile')"
           :aria-label="t('backendAuth.clientCertificateProfile')"
         />
+        <template
+          v-if="!certificates.some((p) => !p.disabled)"
+          #extra
+          >{{ t('upstreamForm.noProfiles') }}</template
+        >
       </FormItem>
     </div>
     <Alert v-if="mtls || !['none', 'signed_identity'].includes(draft.authentication.type)">
       {{ t('backendAuth.https') }}
     </Alert>
-  </section>
+  </div>
 </template>
 
 <style scoped>
 .backend-auth {
   display: grid;
   gap: 16px;
-  padding-block-start: 20px;
-  border-block-start: 1px solid var(--color-border-2);
 }
-.backend-auth h3 {
+.backend-auth h2 {
   margin: 0;
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 24px;
 }
 .backend-auth header p {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   color: var(--color-text-2);
 }
 .backend-auth-fields {
@@ -166,10 +229,10 @@ const mtls = computed({
 .backend-auth-fields > .full {
   grid-column: 1 / -1;
 }
-.backend-auth-fields :deep(.arco-form-item) {
+.backend-auth-fields > .arco-form-item {
   margin-bottom: 0;
 }
-@container (max-width: 470px) {
+@container (max-width: 599px) {
   .backend-auth-fields {
     grid-template-columns: minmax(0, 1fr);
   }

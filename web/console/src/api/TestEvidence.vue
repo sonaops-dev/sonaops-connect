@@ -1,145 +1,123 @@
 <script setup lang="ts">
-import type { TestEvidence } from '../../../shared/src/api'
-import CopyButton from '../../../shared/src/CopyButton.vue'
-import { timestamp } from '../../../shared/src/api'
-import { locale, t } from '../../../shared/src/locale'
-import { Badge } from '@arco-design/web-vue'
 import { computed } from 'vue'
+import { Badge } from '@arco-design/web-vue'
+import { timestamp, type TestEvidence } from '../../../shared/src/api'
+import CopyButton from '../../../shared/src/CopyButton.vue'
+import { t } from '../../../shared/src/locale'
+
 const props = defineProps<{
   evidence?: TestEvidence | null
   revision?: string
   upstreamConfigId?: string
+  technical?: boolean
+  notice?: string
+  releaseHint?: string
 }>()
-const text = (zh: string, en: string) => (locale.value === 'zh-CN' ? zh : en)
-const mode = computed(() =>
-  props.evidence?.mode === 'simulate'
-    ? t('testWorkbench.simulation')
-    : props.evidence?.mode === 'live'
-      ? t('testWorkbench.liveTest')
-      : props.evidence?.mode,
-)
-const changed = computed(
-  () =>
-    props.evidence?.upstream_target === 'pending' ||
-    (props.revision &&
-      props.evidence?.api_digest &&
-      props.evidence.api_digest !== props.revision) ||
-    (props.upstreamConfigId &&
-      props.evidence?.upstream_revision_id &&
-      props.evidence.upstream_revision_id !== props.upstreamConfigId),
-)
-const matches = computed(
-  () =>
-    Boolean(props.upstreamConfigId) &&
-    props.evidence?.api_digest !== undefined &&
-    props.evidence.upstream_target === 'applied' &&
-    props.evidence.api_digest === props.revision &&
-    props.evidence.upstream_revision_id === props.upstreamConfigId,
-)
+const details = computed(() => {
+  const record = props.evidence
+  if (!record) return []
+  return [
+    [t('evidence.apiRevision'), record.api_revision_id],
+    [t('workspace.upstreamConfigRecord'), record.upstream_revision_id],
+    [t('evidence.compiler'), record.compiler_digest],
+    [t('evidence.policy'), record.policy_digest],
+  ].filter(([, value]) => value)
+})
+const summary = computed(() => {
+  if (props.notice) return { status: 'warning', label: props.notice } as const
+  const record = props.evidence
+  if (!record) return { status: 'normal', label: t('apiTesting.noRecord') } as const
+  if (record.upstream_target === 'pending')
+    return { status: 'warning', label: t('apiTesting.pendingRecord') } as const
+  if (
+    (record.api_digest && record.api_digest !== props.revision) ||
+    (props.upstreamConfigId && record.upstream_revision_id !== props.upstreamConfigId)
+  )
+    return { status: 'warning', label: t('apiTesting.outdated') } as const
+  if (!props.upstreamConfigId || !record.api_digest || !props.revision)
+    return { status: 'normal', label: t('apiTesting.unverified') } as const
+  if (record.asserted)
+    return {
+      status: record.passed ? 'success' : 'warning',
+      label: t(record.passed ? 'apiTesting.casePassed' : 'apiTesting.caseFailed'),
+    } as const
+  const mode = t(record.mode === 'live' ? 'testWorkbench.liveTest' : 'testWorkbench.simulation')
+  return {
+    status: record.passed ? 'success' : 'warning',
+    label: t(record.passed ? 'apiTesting.passed' : 'apiTesting.failed', { mode }),
+  } as const
+})
 </script>
 <template>
-  <div
-    v-if="evidence"
-    class="test-evidence"
+  <dl
+    v-if="technical && evidence"
+    class="technical"
   >
-    <div class="action-row">
-      <Badge
-        :status="evidence.passed ? (matches ? 'success' : 'normal') : 'danger'"
-        :text="evidence.passed ? t('evidence.passed') : t('evidence.failed')"
-      />
-      <span>{{ mode }} · {{ timestamp(evidence.created_at) }}</span>
-      <Badge
-        :status="matches ? 'success' : 'warning'"
-        :text="
-          matches
-            ? t('evidence.matches')
-            : changed
-              ? text(
-                  '测试目标不同，请重新测试当前配置',
-                  'Different target. Retest the current configuration.',
-                )
-              : text(
-                  '尚未确认测试记录是否对应当前配置',
-                  'Test target has not been verified against the current configuration.',
-                )
-        "
-      />
+    <div
+      v-for="[label, value] in details"
+      :key="label"
+    >
+      <dt>{{ label }}</dt>
+      <dd>
+        <code>{{ value }}</code
+        ><CopyButton
+          :name="label"
+          :value="value"
+        />
+      </dd>
     </div>
-    <details>
-      <summary>{{ t('evidence.target') }}</summary>
-      <dl>
-        <dt>{{ t('evidence.apiRevision') }}</dt>
-        <dd>
-          <code>{{
-            evidence.api_revision_id || text('未记录修订 ID', 'No recorded revision ID')
-          }}</code
-          ><CopyButton
-            v-if="evidence.api_revision_id"
-            :name="t('evidence.apiRevision')"
-            :value="evidence.api_revision_id"
-          />
-        </dd>
-        <dt>{{ t('workspace.upstreamConfigRecord') }}</dt>
-        <dd>
-          <code>{{
-            evidence.upstream_revision_id || text('未记录修订 ID', 'No recorded revision ID')
-          }}</code
-          ><CopyButton
-            v-if="evidence.upstream_revision_id"
-            :name="t('workspace.upstreamConfigRecord')"
-            :value="evidence.upstream_revision_id"
-          />
-        </dd>
-        <dt>{{ t('evidence.compiler') }}</dt>
-        <dd>
-          <code>{{ evidence.compiler_digest }}</code
-          ><CopyButton
-            v-if="evidence.compiler_digest"
-            :name="t('evidence.compiler')"
-            :value="evidence.compiler_digest"
-          />
-        </dd>
-        <dt>{{ t('evidence.policy') }}</dt>
-        <dd>
-          <code>{{ evidence.policy_digest }}</code
-          ><CopyButton
-            v-if="evidence.policy_digest"
-            :name="t('evidence.policy')"
-            :value="evidence.policy_digest"
-          />
-        </dd>
-      </dl>
-    </details>
-  </div>
-  <p
+  </dl>
+  <div
     v-else
-    class="muted"
+    class="summary"
+    role="status"
   >
-    {{ t('evidence.none') }}
-  </p>
+    <div>
+      <Badge :status="summary.status" /> {{ summary.label }}
+      <span v-if="releaseHint">{{ releaseHint }}</span>
+    </div>
+    <time
+      v-if="evidence && !notice"
+      class="muted"
+      :datetime="evidence.created_at"
+      >{{ timestamp(evidence.created_at) }}</time
+    >
+  </div>
 </template>
 <style scoped>
-.test-evidence {
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-  background: var(--color-fill-1);
-  border-radius: 6px;
-  min-width: 0;
+.summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  background: var(--color-bg-2);
+  font-size: 14px;
+  line-height: 22px;
   overflow-wrap: anywhere;
 }
-.test-evidence summary {
-  cursor: pointer;
+.summary time {
+  font-size: 12px;
+}
+.technical {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+}
+.technical dt {
   color: var(--color-text-2);
+  font-size: 12px;
 }
-.test-evidence dl {
-  display: grid;
+.technical dd {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  grid-template-columns: minmax(100px, 24%) minmax(0, 1fr);
-}
-.test-evidence dd {
   margin: 0;
-  user-select: all;
   overflow-wrap: anywhere;
+}
+.technical code {
+  user-select: all;
+  font-size: 13px;
 }
 </style>

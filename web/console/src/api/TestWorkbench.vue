@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { Badge, Button, Checkbox, Input, Radio, RadioGroup } from '@arco-design/web-vue'
+import { IconArrowLeft } from '@arco-design/web-vue/es/icon'
 import { useConsoleAccess } from '../access'
 import { t, locale } from '../../../shared/src/locale'
 import HttpCompare from './HttpCompare.vue'
@@ -53,12 +54,16 @@ const props = defineProps<{
   upstream?: WorkbenchUpstream
   embedded?: boolean
   blocked?: boolean
+  prepare?: () => Promise<boolean>
+  saving?: boolean
+  locked?: boolean
+  lastEvidence?: EvidenceRecord | null
   loadStatus?: import('../../../shared/src/pageData').LoadStatus
   loadError?: string
   reloadBusy?: boolean
   reload?: () => void
 }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; evidence: [record: EvidenceRecord] }>()
 const canSimulate = computed(() => access.can('apis:simulate', 'api', props.route.id))
 const canInvoke = computed(() => access.can('apis:test', 'api', props.route.id))
 const mode = ref<Mode>(canSimulate.value ? 'simulate' : 'live')
@@ -123,13 +128,13 @@ const events = ref<{ event: string; data: string; ms: number }[]>([])
 const firstEvent = ref<number>()
 const controller = shallowRef<AbortController>()
 const { busy, error, run } = useAction()
-const disabled = computed(() => !!props.blocked || busy.value)
+const disabled = computed(() => !!props.blocked || !!props.saving || !!props.locked || busy.value)
 const canRun = computed(
   () =>
     !disabled.value &&
     modeAllowed.value &&
-    !liveTargetUnavailable.value &&
-    (mode.value !== 'live' || liveConfirmation.value),
+    (!!props.prepare ||
+      (!liveTargetUnavailable.value && (mode.value !== 'live' || liveConfirmation.value))),
 )
 const executionPresentation = {
   prepared: { label: 'testWorkbench.executionPrepared', badge: 'normal' },
@@ -161,6 +166,15 @@ const routeIdentity = computed(() =>
     props.route.upstream_id,
     props.route.upstream_method,
     props.route.upstream_path,
+    props.route.public_request,
+    props.route.upstream_request,
+    props.route.bindings,
+    props.route.public_response,
+    props.route.outcome,
+    props.route.call_policy,
+    props.route.governance,
+    props.route.timeout_ms,
+    props.route.rate_per_minute,
   ]),
 )
 const targetIdentity = computed(() =>
@@ -223,6 +237,7 @@ watch(
     routeIdentity,
     targetIdentity,
     () => props.blocked,
+    () => !!props.prepare,
     () => requestEditor.value?.requestText,
     idempotencyKey,
     cursor,
@@ -375,12 +390,30 @@ async function sendStream(
   if (active === contextVersion) execution.value = signal.aborted ? 'cancelled' : 'ended'
 }
 
-function test() {
+async function test() {
+  if (!canRun.value) return
+  if (props.prepare) {
+    const requested = mode.value
+    if (!(await props.prepare())) return
+    await nextTick()
+    // A live call always requires a separate confirmation of the saved target.
+    if (requested !== 'simulate' || mode.value !== requested || !canRun.value) return
+  }
+  return runTest()
+}
+function runTest() {
   const editor = requestEditor.value
   const fixtureForm = fixtureEditor.value
   const requestedMode = mode.value
   const apiID = props.route.id
-  if (!canRun.value || !apiID || !editor || (requestedMode === 'simulate' && !fixtureForm)) return
+  if (
+    props.prepare ||
+    !canRun.value ||
+    !apiID ||
+    !editor ||
+    (requestedMode === 'simulate' && !fixtureForm)
+  )
+    return
   const active = ++contextVersion
   const target = liveTarget.value
   const signalOwner =
@@ -445,6 +478,7 @@ function test() {
         >('apis/' + apiID + '/test', 'POST', payload)
         if (active !== contextVersion) return
         result.value = response
+        if (response.evidence) emit('evidence', response.evidence)
         execution.value = response.execution
         serverDuration = response.duration_ms
       }
@@ -473,6 +507,7 @@ function test() {
       embedded
         ? {}
         : {
+            layout: 'editor',
             title: route.name,
             description: route.method + ' ' + route.path,
             loadStatus,
@@ -484,22 +519,25 @@ function test() {
   >
     <template
       v-if="!embedded"
-      #actions
+      #before-title
     >
-      <Button @click="emit('close')">{{ t('importCandidates.backToApis') }}</Button>
+      <Button
+        type="text"
+        shape="square"
+        :title="t('importCandidates.backToApis')"
+        :aria-label="t('importCandidates.backToApis')"
+        :disabled="busy"
+        @click="emit('close')"
+      >
+        <template #icon><IconArrowLeft /></template>
+      </Button>
     </template>
     <div class="workbench-heading">
-      <div class="workbench-api">
-        <h2 v-if="embedded">{{ route.name }}</h2>
-        <code
-          ><strong>{{ route.method }}</strong> {{ route.path }}</code
-        >
-      </div>
       <RadioGroup
         v-model="mode"
         type="button"
         :aria-label="t('testWorkbench.testMode')"
-        :disabled="busy"
+        :disabled="disabled"
       >
         <Radio
           value="simulate"
@@ -512,13 +550,41 @@ function test() {
           >{{ t('testWorkbench.liveTest') }}</Radio
         >
       </RadioGroup>
+      <div class="action-row">
+        <slot name="release" />
+        <Button
+          v-if="busy && controller"
+          @click="controller.abort()"
+          >{{ t('stream.stop') }}</Button
+        >
+        <Button
+          v-else
+          type="primary"
+          :loading="busy || saving"
+          :disabled="!canRun"
+          html-type="button"
+          @click="test"
+        >
+          {{
+            t(
+              prepare
+                ? mode === 'simulate'
+                  ? 'apiTesting.saveSimulate'
+                  : 'apiTesting.saveLive'
+                : mode === 'live'
+                  ? 'testWorkbench.sendLiveRequest'
+                  : 'testWorkbench.runSimulation',
+            )
+          }}
+        </Button>
+      </div>
     </div>
-
+    <slot name="status" />
     <div class="test-layout">
       <section class="panel padded request-panel">
         <h2>{{ t('testWorkbench.request') }}</h2>
         <p
-          v-if="blocked"
+          v-if="blocked && !embedded"
           role="status"
         >
           {{ t('pageView.writeUnavailable') }}
@@ -529,10 +595,9 @@ function test() {
         >
           {{ t('workspace.noTestPermission') }}
         </p>
-        <component
-          :is="embedded ? 'div' : 'form'"
+        <form
           class="dialog-form workbench-form"
-          @submit.prevent="test"
+          @submit.prevent="mode === 'simulate' && test()"
         >
           <p
             v-if="mode === 'simulate'"
@@ -604,6 +669,13 @@ function test() {
                 {{ t('testWorkbench.usePendingTarget') }}
               </Checkbox>
             </details>
+            <Checkbox
+              v-if="!prepare"
+              v-model="liveConfirmation"
+              :disabled="disabled || !!liveTargetUnavailable || !modeAllowed"
+            >
+              {{ t('testWorkbench.confirmLiveRequest', { method: route.upstream_method }) }}
+            </Checkbox>
           </section>
 
           <TestRequestEditor
@@ -687,39 +759,7 @@ function test() {
               />
             </fieldset>
           </TestFixtureEditor>
-          <Checkbox
-            v-if="mode === 'live'"
-            v-model="liveConfirmation"
-            :disabled="disabled || !!liveTargetUnavailable || !modeAllowed"
-          >
-            {{ t('testWorkbench.confirmLiveRequest', { method: route.upstream_method }) }}
-          </Checkbox>
-          <p
-            v-if="error"
-            class="error-notice"
-            role="alert"
-          >
-            {{ uiMessage(error) }}
-          </p>
-          <div class="action-row">
-            <Button
-              type="primary"
-              :html-type="embedded ? 'button' : 'submit'"
-              :loading="busy"
-              :disabled="!canRun"
-              @click="embedded && test()"
-            >
-              {{
-                t(mode === 'live' ? 'testWorkbench.sendLiveRequest' : 'testWorkbench.runSimulation')
-              }}
-            </Button>
-            <Button
-              v-if="busy && controller"
-              @click="controller?.abort()"
-              >{{ t('stream.stop') }}</Button
-            >
-          </div>
-        </component>
+        </form>
       </section>
 
       <section
@@ -728,18 +768,28 @@ function test() {
       >
         <h2>{{ t('testWorkbench.testResult') }}</h2>
         <p
-          v-if="busy && !execution"
-          role="status"
-          class="muted"
+          v-if="error"
+          class="error-notice"
+          role="alert"
         >
-          {{ t('testWorkbench.running') }}
+          {{ uiMessage(error) }}
         </p>
         <p
-          v-else-if="!execution"
+          v-if="!execution"
           class="muted"
         >
           {{ t('testWorkbench.resultEmpty') }}
         </p>
+        <details
+          v-if="!execution && lastEvidence && !prepare"
+          class="test-disclosure"
+        >
+          <summary>{{ t('apiTesting.technical') }}</summary>
+          <TestEvidence
+            :evidence="lastEvidence"
+            technical
+          />
+        </details>
         <template v-if="execution">
           <dl class="workbench-facts response-facts">
             <div>
@@ -869,7 +919,7 @@ function test() {
             "
             class="test-disclosure"
           >
-            <summary>{{ t('testWorkbench.diagnostics') }}</summary>
+            <summary>{{ t('apiTesting.diagnostics') }}</summary>
             <dl class="diagnostic-facts">
               <div v-if="result.request_id">
                 <dt>{{ t('testWorkbench.requestId') }}</dt>
@@ -908,8 +958,7 @@ function test() {
             <TestEvidence
               v-if="result.evidence"
               :evidence="result.evidence"
-              :revision="route.revision"
-              :upstream-config-id="upstream?.applied?.revision"
+              technical
             />
           </details>
         </template>
@@ -924,18 +973,30 @@ function test() {
   justify-content: space-between;
   align-items: center;
   gap: 12px 20px;
-  margin-bottom: 16px;
+  padding: 12px 16px;
   flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--color-bg-2);
+  border-bottom: 1px solid var(--color-border-2);
 }
-.workbench-api h2 {
-  margin: 0 0 6px;
+@media (max-height: 640px) {
+  .workbench-heading {
+    position: static;
+  }
 }
-.workbench-api code {
-  overflow-wrap: anywhere;
+@container workspace (max-width:600px) {
+  .workbench-heading {
+    position: static;
+    padding: 12px;
+  }
 }
+
 .test-layout {
   display: grid;
-  grid-template-columns: minmax(330px, 34%) minmax(0, 1fr);
+  margin-top: 16px;
+  grid-template-columns: minmax(390px, 36%) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
   overflow-wrap: anywhere;
@@ -1013,19 +1074,15 @@ function test() {
   min-width: 0;
 }
 .result-panel .code-block {
-  max-block-size: 32rem;
-  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-block-size: none;
+  overflow: visible;
   margin: 0;
 }
 @container workspace (max-width:980px) {
   .test-layout {
     grid-template-columns: minmax(0, 1fr);
-  }
-}
-@container workspace (min-width:981px) {
-  .result-panel {
-    position: sticky;
-    top: 64px;
   }
 }
 </style>

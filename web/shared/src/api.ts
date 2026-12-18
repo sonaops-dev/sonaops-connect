@@ -84,7 +84,7 @@ export interface GovernanceLimits {
   max_stream_duration_ms?: number
 }
 export interface EffectiveGovernance {
-  limits: GovernanceLimits
+  limits: Required<GovernanceLimits>
   sources: Record<string, 'platform' | 'upstream' | 'api' | 'application'>
 }
 export interface CallPolicy {
@@ -336,11 +336,15 @@ export interface StreamPolicy {
 
 export interface TestEvidence {
   upstream_target: 'applied' | 'pending'
-  upstream_digest?: string
+  upstream_digest: string
+  asserted: boolean
+  successful_case: boolean
+  case_key?: string
+  change_set_id?: string
   id: string
   api_revision_id: string
   upstream_revision_id: string
-  api_digest?: string
+  api_digest: string
   compiler_digest: string
   policy_digest: string
   created_at: string

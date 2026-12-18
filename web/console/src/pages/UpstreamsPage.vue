@@ -1,12 +1,11 @@
 <script setup lang="ts">
+import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
 import { IconArrowLeft } from '@arco-design/web-vue/es/icon'
-import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
-import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { watch } from 'vue'
 import {
   Alert,
@@ -17,6 +16,7 @@ import {
   Form,
   Input,
   Message,
+  Tooltip,
   TabPane,
   Tabs,
 } from '@arco-design/web-vue'
@@ -163,6 +163,13 @@ function openDialog(next: 'apply' | 'credentials' | 'auth-profiles' | 'webhook-p
   if (!ready.value || !actualSelected.value) return
   if (next === 'apply' && !actualSelected.value.can_apply) return
   operationBaseline.value = JSON.stringify(upstreamBaseline(actualSelected.value))
+  if (next === 'apply') {
+    captureDetail()
+    void nextTick(() => {
+      const pane = detailRoot.value?.closest<HTMLElement>('.page-view__body')
+      if (pane) pane.scrollTop = 0
+    })
+  }
   dialog.value = next
 }
 async function openAudit() {
@@ -178,9 +185,64 @@ const applyDialog = ref<InstanceType<typeof UpstreamApply>>()
 const historyPanel = ref<InstanceType<typeof UpstreamHistory>>()
 const networks = ref('')
 const initialForm = ref('')
+const editorRoot = ref<HTMLElement>()
+const invalidQuantity = provideLimitValidation()
+function serializedDraft() {
+  if (!form.value) return ''
+  const { governance, authentication, ...rest } = form.value.draft
+  const limits = Object.entries(governance ?? {})
+    .filter(([, value]) => !!value)
+    .sort(([a], [b]) => a.localeCompare(b))
+  return JSON.stringify({
+    ...rest,
+    identifier: rest.identifier || undefined,
+    allow_cidrs: networks.value
+      .split(/[\s,]+/)
+      .filter(Boolean)
+      .sort(),
+    governance: limits,
+    authentication: {
+      ...authentication,
+      scopes: authentication.scopes?.length ? authentication.scopes : undefined,
+      token_allow_cidrs: authentication.token_allow_cidrs?.length
+        ? authentication.token_allow_cidrs
+        : undefined,
+    },
+  })
+}
 const formDirty = computed(
-  () => !!form.value && JSON.stringify([form.value, networks.value]) !== initialForm.value,
+  () => !!form.value && (invalidQuantity.value || serializedDraft() !== initialForm.value),
 )
+function focusInvalid() {
+  void nextTick(() => {
+    const control = editorRoot.value?.querySelector<HTMLElement>(
+      '.arco-form-item-status-error input, .arco-form-item-status-error textarea, .arco-form-item-status-error [role="combobox"], input:invalid',
+    )
+    control?.scrollIntoView({ block: 'center' })
+    control?.focus({ preventScroll: true })
+  })
+}
+let editorOrigin: ReturnType<typeof captureWorkspacePosition> | undefined
+let detailPosition = 0
+const detailRoot = ref<HTMLElement>()
+function captureDetail() {
+  editorOrigin = captureWorkspacePosition()
+  detailPosition = detailRoot.value?.closest<HTMLElement>('.page-view__body')?.scrollTop ?? 0
+}
+function endEditing() {
+  form.value = undefined
+  operationBaseline.value = ''
+  restoreDetail()
+}
+function restoreDetail() {
+  editorOrigin?.restore()
+  editorOrigin = undefined
+  void nextTick(() => {
+    const pane = detailRoot.value?.closest<HTMLElement>('.page-view__body')
+    if (pane) pane.scrollTop = detailPosition
+  })
+}
+
 const credentialDialog = ref<{
   canLeave: () => Promise<boolean>
   expectedPendingId: () => string | undefined
@@ -206,10 +268,7 @@ async function canLeave() {
 }
 defineExpose({ canLeave })
 async function closeForm() {
-  if (await canLeave()) {
-    form.value = undefined
-    operationBaseline.value = ''
-  }
+  if (await canLeave()) endEditing()
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (
@@ -231,7 +290,8 @@ let polling: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   window.addEventListener('beforeunload', beforeUnload)
   polling = setInterval(() => {
-    if (!selectedID.value && document.visibilityState === 'visible') void refreshInBackground()
+    if (!selectedID.value && !form.value && document.visibilityState === 'visible')
+      void refreshInBackground()
   }, 5000)
 })
 onUnmounted(() => {
@@ -268,7 +328,11 @@ function openForm(row?: Upstream) {
   if (!ready.value || (row && !actualSelected.value)) return
   operationBaseline.value = row ? JSON.stringify(upstreamBaseline(row)) : ''
   actionError.value = ''
-  if (row) void run(() => loadProfiles(row.id))
+  if (row)
+    void loadProfiles(row.id).catch(() => {
+      if (selectedID.value === row.id) profiles.value = []
+    })
+  if (!form.value) captureDetail()
   networks.value = row?.allow_cidrs?.join('\n') ?? ''
   form.value = {
     id: row?.id ?? '',
@@ -292,18 +356,41 @@ function openForm(row?: Upstream) {
       breaker_cooldown_ms: row?.breaker_cooldown_ms ?? 0,
     },
   }
-  initialForm.value = JSON.stringify([form.value, networks.value])
+  initialForm.value = serializedDraft()
+  editorOrigin?.reset()
+  void nextTick(() => {
+    const pane = editorRoot.value?.closest<HTMLElement>('.page-view__body')
+    if (pane) pane.scrollTop = 0
+    editorRoot.value?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true })
+  })
+}
+
+async function useLatestConfiguration() {
+  if (!(await canLeave()) || !actualSelected.value || !ready.value) return
+  openForm(actualSelected.value)
 }
 
 async function save() {
   const entry = form.value
-  if (!entry || blocked.value) return
+  if (!entry || blocked.value || saving.value || (entry.id && !formDirty.value)) return
+  if (invalidQuantity.value) {
+    editorRoot.value?.querySelector('input:invalid')?.dispatchEvent(new Event('reveal-field'))
+    return focusInvalid()
+  }
   const draft = { ...entry.draft, allow_cidrs: networks.value.split(/[\s,]+/).filter(Boolean) }
   const signing = draft.caller_identity.type === 'signed_jwt'
   const path = entry.id ? 'upstreams/' + entry.id : 'upstreams'
   return run(async () => {
     if (entry.id) {
-      await admin.send(path, 'PUT', draft)
+      try {
+        await admin.send(path, 'PUT', draft)
+      } catch (error) {
+        if (error instanceof APIError && error.status === 409) {
+          await refresh()
+          if (targetChanged.value) return
+        }
+        throw error
+      }
     } else {
       let registered: UpstreamRegistration
       try {
@@ -326,8 +413,11 @@ async function save() {
         }
       if (registered.credential) dialog.value = 'credentials'
     }
-    form.value = undefined
-    operationBaseline.value = ''
+    if (entry.id) {
+      detailTab.value = 'overview'
+      detailPosition = 0
+    }
+    endEditing()
     await refresh()
     Message.success(entry.id ? t('upstreams.draftSaved') : t('upstreams.upstreamRegistered'))
   })
@@ -379,11 +469,13 @@ async function refreshCredentials(change?: { action: 'activate' | 'discard'; id:
   if (expected) operationBaseline.value = JSON.stringify(upstreamBaseline(current))
 }
 async function closeDialog() {
-  if (dialog.value === 'apply' && !(await canLeave())) return
+  const applying = dialog.value === 'apply'
+  if (applying && !(await canLeave())) return
   if (dialog.value === 'auth-profiles' && selectedID.value)
     void loadProfiles(selectedID.value).catch(() => undefined)
   dialog.value = undefined
   operationBaseline.value = ''
+  if (applying) restoreDetail()
 }
 function finishStatus() {
   operationBaseline.value = ''
@@ -399,7 +491,12 @@ function retryRegistrationRefresh() {
 }
 
 async function reload() {
-  if (!(await canLeave())) return
+  if (
+    saving.value ||
+    applyDialog.value?.isBusy() ||
+    (!form.value && dialog.value !== 'apply' && !(await canLeave()))
+  )
+    return
   return refresh()
 }
 
@@ -420,6 +517,8 @@ function configurationRestored() {
 
 function configurationApplied() {
   dialog.value = undefined
+  detailPosition = 0
+  restoreDetail()
   operationBaseline.value = ''
   void refresh()
 }
@@ -427,33 +526,57 @@ function configurationApplied() {
 
 <template>
   <PageView
-    :layout="selected ? 'editor' : 'list'"
-    :title="selected?.name ?? props.heading.title"
+    :class="{ 'upstream-workspace': selected || form }"
+    :layout="selected || form ? 'editor' : 'list'"
+    :title="
+      restricted
+        ? props.heading.title
+        : form
+          ? form.id
+            ? t('upstreamForm.editService', { name: selected?.name ?? form.draft.name })
+            : t('overview.registerUpstream')
+          : dialog === 'apply'
+            ? t('upstreams.reviewTitle', { name: selected?.name ?? '' })
+            : (selected?.name ?? props.heading.title)
+    "
     :description="props.heading.description"
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="selected || status === 'initial-error' ? reload : undefined"
+    :error="form ? actionError : undefined"
+    :reload="
+      (!form && dialog !== 'apply' && selected) || status === 'stale' || status === 'initial-error'
+        ? reload
+        : undefined
+    "
   >
     <template
-      v-if="selected"
+      v-if="selected && !form && dialog !== 'apply'"
       #before-title
     >
-      <Button
-        type="text"
-        shape="square"
-        :title="t('upstreams.backToList')"
-        :aria-label="t('upstreams.backToList')"
-        @click="allUpstreams"
-      >
-        <template #icon><IconArrowLeft /></template>
-      </Button>
+      <Tooltip :content="t('upstreams.backToList')">
+        <Button
+          type="text"
+          shape="square"
+          :aria-label="t('upstreams.backToList')"
+          @click="allUpstreams"
+        >
+          <template #icon><IconArrowLeft /></template> </Button
+      ></Tooltip>
     </template>
     <template
-      v-if="selected"
+      v-if="(selected || form) && dialog !== 'apply'"
       #after-title
     >
-      <div class="action-row">
+      <Badge
+        v-if="form && formDirty"
+        status="warning"
+        :text="t('workspace.dirty')"
+      />
+      <div
+        v-if="selected && !form"
+        class="action-row"
+      >
         <Badge
           :status="selected.enabled ? 'success' : 'danger'"
           :text="t(selected.enabled ? 'common.enabled' : 'common.disabled')"
@@ -471,52 +594,127 @@ function configurationApplied() {
       </div>
     </template>
     <template
-      v-if="selected"
+      v-if="(selected || form) && dialog !== 'apply'"
       #actions
     >
-      <Button
-        v-if="access.can('upstreams:test', 'upstream', selected.id)"
-        :disabled="blocked"
-        @click="test(selected)"
-      >
-        {{ t('upstreams.testConnection') }}
-      </Button>
-      <Dropdown
-        v-if="access.can('upstreams:write', 'upstream', selected.id) || access.can('audit:read')"
-        trigger="click"
-        position="br"
-      >
-        <Button :aria-label="t('upstreams.moreActions')">{{ t('apIs.more') }}</Button>
-        <template #content>
-          <Doption
-            v-if="access.can('upstreams:write', 'upstream', selected.id)"
-            :disabled="blocked"
-            @click="toggleSelected(selected)"
-          >
-            {{ t(selected.enabled ? 'upstreams.disableUpstream' : 'upstreams.enableUpstream') }}
-          </Doption>
-          <Doption
-            v-if="access.can('audit:read')"
-            @click="openAudit"
-          >
-            {{ t('console.auditLog') }}
-          </Doption>
-        </template>
-      </Dropdown>
-      <Button
-        v-if="access.can('upstreams:write', 'upstream', selected.id)"
-        :type="
-          selected.can_apply && selected.pending_changes && detailTab === 'overview'
-            ? 'secondary'
-            : 'primary'
-        "
-        :disabled="blocked"
-        @click="openForm(selected)"
-      >
-        {{ t('upstreams.editConfiguration') }}
-      </Button>
+      <template v-if="form">
+        <Button
+          :disabled="saving"
+          @click="closeForm"
+          >{{ t('common.cancel') }}</Button
+        >
+        <Button
+          type="primary"
+          html-type="submit"
+          form="upstream-editor-form"
+          :loading="saving"
+          :disabled="blocked || (!!form.id && !formDirty)"
+          >{{ form.id ? t('upstreams.savePending') : t('upstreams.register') }}</Button
+        >
+      </template>
+      <template v-else-if="selected">
+        <Button
+          v-if="access.can('upstreams:test', 'upstream', selected.id)"
+          :disabled="blocked"
+          @click="test(selected)"
+        >
+          {{ t('upstreams.testConnection') }}
+        </Button>
+        <Dropdown
+          v-if="access.can('upstreams:write', 'upstream', selected.id) || access.can('audit:read')"
+          trigger="click"
+          position="br"
+        >
+          <Button :aria-label="t('upstreams.moreActions')">{{ t('apIs.more') }}</Button>
+          <template #content>
+            <Doption
+              v-if="access.can('upstreams:write', 'upstream', selected.id)"
+              :disabled="blocked"
+              @click="toggleSelected(selected)"
+            >
+              {{ t(selected.enabled ? 'upstreams.disableUpstream' : 'upstreams.enableUpstream') }}
+            </Doption>
+            <Doption
+              v-if="access.can('audit:read')"
+              @click="openAudit"
+            >
+              {{ t('console.auditLog') }}
+            </Doption>
+          </template>
+        </Dropdown>
+        <Button
+          v-if="access.can('upstreams:write', 'upstream', selected.id)"
+          :type="
+            selected.can_apply && selected.pending_changes && detailTab === 'overview'
+              ? 'secondary'
+              : 'primary'
+          "
+          :disabled="blocked"
+          :aria-label="t('upstreams.editConfiguration')"
+          @click="openForm(selected)"
+        >
+          {{ t('upstreams.editConfiguration') }}
+        </Button>
+      </template>
     </template>
-    <template v-if="selected">
+    <div
+      v-if="form"
+      ref="editorRoot"
+      class="editor-content"
+    >
+      <Alert
+        v-if="targetChanged || targetMissing"
+        type="warning"
+        role="status"
+      >
+        {{ t('pageView.recordChanged') }}
+        <template
+          v-if="actualSelected"
+          #action
+        >
+          <Button
+            :disabled="!ready || saving"
+            @click="useLatestConfiguration"
+            >{{ t('upstreamForm.useLatest') }}</Button
+          >
+        </template>
+      </Alert>
+      <Form
+        id="upstream-editor-form"
+        :key="form.draft.generation ?? 'new'"
+        :model="form.draft"
+        :disabled="saving"
+        layout="vertical"
+        @submit-success="save"
+        @submit-failed="focusInvalid"
+      >
+        <UpstreamForm
+          v-model:networks="networks"
+          :draft="form.draft"
+          :editing="!!form.id"
+          :profiles="profiles"
+        />
+      </Form>
+    </div>
+    <template v-if="selected && dialog === 'apply'">
+      <Alert
+        v-if="targetChanged || targetMissing"
+        type="warning"
+        >{{ t('pageView.recordChanged') }}</Alert
+      >
+      <UpstreamApply
+        ref="applyDialog"
+        :upstream="selected"
+        :profiles="profiles"
+        :blocked="blocked"
+        @applied="configurationApplied"
+      />
+    </template>
+    <div
+      v-if="selected"
+      v-show="!form && dialog !== 'apply'"
+      ref="detailRoot"
+    >
       <Alert
         v-if="targetChanged || targetMissing"
         type="warning"
@@ -596,6 +794,7 @@ function configurationApplied() {
                   v-if="selected.can_apply"
                   type="primary"
                   :disabled="blocked"
+                  :aria-label="t('upstreams.previewApply')"
                   @click="openDialog('apply')"
                 >
                   {{ t('upstreams.previewApply') }}
@@ -719,10 +918,10 @@ function configurationApplied() {
           />
         </TabPane>
       </Tabs>
-    </template>
+    </div>
 
     <section
-      v-if="!selected"
+      v-if="!selected && !form"
       class="panel list-surface"
     >
       <SearchForm
@@ -746,6 +945,7 @@ function configurationApplied() {
             type="primary"
             :disabled="blocked"
             @click="openForm()"
+            :aria-label="t('overview.registerUpstream')"
             >{{ t('overview.registerUpstream') }}</Button
           >
         </template>
@@ -813,14 +1013,7 @@ function configurationApplied() {
         </DataTable>
         <EmptyState v-else>
           <Button
-            v-if="!search && access.isAdmin()"
-            type="primary"
-            :disabled="blocked"
-            @click="openForm()"
-            >{{ t('overview.registerUpstream') }}</Button
-          >
-          <Button
-            v-else-if="search"
+            v-if="search"
             @click="clearSearch"
             >{{ t('apiUx.clearFilters') }}</Button
           >
@@ -828,6 +1021,34 @@ function configurationApplied() {
       </div>
     </section>
 
+    <template
+      v-if="dialog === 'apply'"
+      #footer
+    >
+      <div class="review-actions">
+        <Button
+          :disabled="applyDialog?.isBusy()"
+          @click="closeDialog"
+          >{{ t('common.cancel') }}</Button
+        >
+        <Button
+          v-if="applyDialog?.retryVisible"
+          type="primary"
+          :loading="applyDialog.refreshing"
+          :disabled="blocked || applyDialog.isBusy()"
+          @click="applyDialog.refreshPreview()"
+          >{{ t('upstreams.refreshPreview') }}</Button
+        >
+        <Button
+          v-else
+          type="primary"
+          :disabled="!applyDialog?.canSubmit || applyDialog?.isBusy()"
+          :loading="applyDialog?.isBusy()"
+          @click="applyDialog?.apply()"
+          >{{ t('upstreams.confirmApply') }}</Button
+        >
+      </div>
+    </template>
     <template #dialogs>
       <Modal
         v-if="registrationUnknown"
@@ -864,53 +1085,6 @@ function configurationApplied() {
           >
         </Alert>
       </Modal>
-      <WorkspaceDrawer
-        v-if="form"
-        :visible="!restricted"
-        :title="form.id ? t('upstreams.editUpstreamConfiguration') : t('overview.registerUpstream')"
-        :width="'min(760px, 100vw)'"
-        :busy="saving"
-        @cancel="closeForm"
-      >
-        <PageRefreshNotice :disabled="saving" />
-        <Form
-          id="upstream-editor-form"
-          :model="{}"
-          layout="vertical"
-          class="dialog-form"
-          @submit="save"
-        >
-          <Alert
-            v-if="blocked"
-            type="warning"
-            role="status"
-            >{{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}</Alert
-          >
-          <UpstreamForm
-            v-model:networks="networks"
-            :draft="form.draft"
-            :editing="Boolean(form.id)"
-            :profiles="profiles"
-          />
-          <Alert
-            v-if="actionError"
-            type="error"
-            role="alert"
-            >{{ actionError }}</Alert
-          >
-        </Form>
-
-        <template #actions
-          ><Button
-            type="primary"
-            html-type="submit"
-            form="upstream-editor-form"
-            :disabled="blocked"
-            :loading="saving"
-            >{{ form?.id ? t('upstreams.savePending') : t('upstreams.register') }}</Button
-          ></template
-        >
-      </WorkspaceDrawer>
       <Modal
         v-if="dialog === 'probe'"
         :visible="!restricted"
@@ -931,16 +1105,6 @@ function configurationApplied() {
           :result="result"
         />
       </Modal>
-      <UpstreamApply
-        v-if="selected && dialog === 'apply'"
-        ref="applyDialog"
-        :upstream="selected"
-        :profiles="profiles"
-        :blocked="blocked"
-        :restricted="restricted"
-        @close="closeDialog"
-        @applied="configurationApplied"
-      />
       <AuthProfiles
         v-if="selected && dialog === 'auth-profiles'"
         ref="authProfileDialog"
@@ -985,6 +1149,26 @@ function configurationApplied() {
 </template>
 
 <style scoped>
+.review-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: var(--color-bg-2);
+  border-top: 1px solid var(--color-border-2);
+  padding: 12px 20px;
+}
+.editor-content {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  padding-bottom: 16px;
+}
+.upstream-workspace {
+  width: min(100%, 1040px);
+  margin-inline: auto;
+}
+
 .service-status {
   margin: 0 0 12px;
   line-height: 22px;

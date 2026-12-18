@@ -3,13 +3,21 @@ import { computed, ref, watch } from 'vue'
 import { Button, Textarea, Badge } from '@arco-design/web-vue'
 import SecretInput from '../../../shared/src/SecretInput.vue'
 import { t } from '../../../shared/src/locale'
-import { timestamp, type ReviewablePlan } from '../../../shared/src/api'
+import { timestamp, type ReviewablePlan, type TestEvidence } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
 const props = defineProps<{ plan: ReviewablePlan; blocked?: boolean; externalAction?: boolean }>()
 const revision = defineModel<string>()
 const samples = ref<Record<string, string>>({})
-const results = ref<Record<string, { passed: boolean; actual?: unknown; validation?: string }>>({})
+type CaseEvidence = Pick<TestEvidence, 'successful_case' | 'passed'> & { case_key: string }
+type CaseResult = {
+  passed: boolean
+  actual?: unknown
+  validation?: string
+  evidence: CaseEvidence
+}
+const results = ref<Record<string, CaseResult>>({})
+const cases = ref(new Map<string, Map<string, CaseEvidence>>())
 const approvedSamples = ref<Record<string, Record<string, unknown>>>({})
 const mock = ref<{ url: string; token: string; method: string; expires_at: string }>()
 const comparisons = computed(() => props.plan.changed?.filter((item) => item.compatibility) ?? [])
@@ -34,11 +42,24 @@ function getMock() {
 function clearMock() {
   mock.value = undefined
 }
+function failedCases(api: string) {
+  return Array.from(cases.value.get(api)?.values() ?? [])
+    .filter((entry) => !entry.passed)
+    .map((entry) => entry.case_key)
+}
+function passedSuccess(api: string) {
+  return Array.from(cases.value.get(api)?.values() ?? []).some(
+    (entry) => entry.passed && entry.successful_case,
+  )
+}
 const canReview = computed(
   () =>
     !props.blocked &&
     !revision.value &&
-    props.plan.candidates.every((api) => results.value[api.api_id]?.passed),
+    props.plan.candidates.every(
+      ({ api_id }) =>
+        results.value[api_id]?.passed && passedSuccess(api_id) && !failedCases(api_id).length,
+    ),
 )
 defineExpose({ hasWork, isBusy, getMock, clearMock, canReview, review })
 watch([revision, () => props.plan.id], () => {
@@ -51,19 +72,25 @@ function sampleChanged(api: string) {
 }
 function test(api: string) {
   if (props.blocked) return
-  revision.value = undefined
-  delete approvedSamples.value[api]
+  sampleChanged(api)
   return run(async () => {
     const input = samples.value[api]
-    const sample = JSON.parse(input || '')
+    let sample
+    try {
+      sample = JSON.parse(input)
+    } catch {
+      throw new Error(t('review.inputRequired'))
+    }
     if (!sample || typeof sample !== 'object' || Array.isArray(sample))
       throw new Error(t('review.inputRequired'))
     const request = { ...sample, api_id: api }
-    const result = await admin.send<{ passed: boolean; actual?: unknown; validation?: string }>(
+    const result = await admin.send<CaseResult>(
       'change-sets/' + props.plan.id + '/test',
       'POST',
       request,
     )
+    if (!cases.value.has(api)) cases.value.set(api, new Map())
+    cases.value.get(api)!.set(result.evidence.case_key, result.evidence)
     if (input !== samples.value[api]) return
     results.value[api] = result
     if (result.passed && request.expected_upstream && !request.expected_validation) {
@@ -136,6 +163,7 @@ function review() {
         >{{ t('review.sample')
         }}<Textarea
           v-model="samples[candidate.api_id]"
+          :disabled="blocked || busy"
           :aria-label="t('review.sampleFor', { name: candidate.name })"
           placeholder='{"input":{"path":{},"query":{},"headers":{}},"fixture":{"status":200,"body":{}},"expected":{"status":200,"code":"OK","data":{}},"expected_upstream":{"path":{},"query":{},"headers":{},"has_body":false}}'
           :auto-size="{ minRows: 6 }"
@@ -166,6 +194,19 @@ function review() {
           }}</pre>
         </details>
       </template>
+      <p
+        v-if="failedCases(candidate.api_id).length"
+        class="error-notice"
+        role="status"
+      >
+        {{ t('apiTesting.failedCases', { cases: failedCases(candidate.api_id).join(', ') }) }}
+      </p>
+      <p
+        v-else-if="results[candidate.api_id] && !passedSuccess(candidate.api_id)"
+        role="status"
+      >
+        {{ t('apiTesting.successMissing') }}
+      </p>
       <Button
         v-if="
           revision &&

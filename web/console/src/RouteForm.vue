@@ -6,7 +6,7 @@ import MappingPreview from './api/MappingPreview.vue'
 import { useConsoleAccess } from './access'
 import { Button, Input, Select, TabPane, Tabs, Textarea } from '@arco-design/web-vue'
 import { computed, nextTick, ref, watch } from 'vue'
-import GovernanceFields from '../../shared/src/GovernanceFields.vue'
+import RuntimeLimits from './api/RuntimeLimits.vue'
 import Modal from '../../shared/src/Modal.vue'
 import CallPolicyEditor from './api/CallPolicyEditor.vue'
 import LimitField from '../../shared/src/LimitField.vue'
@@ -23,6 +23,8 @@ import WebhookIngressEditor from './api/WebhookIngressEditor.vue'
 const props = defineProps<{
   route: APIRoute
   apiId?: string
+  profileVersion?: number
+  blocked?: boolean
   groups: { id: string; name: string }[]
   upstreams: {
     id: string
@@ -35,6 +37,27 @@ const props = defineProps<{
   invalidSections?: string[]
   importFixed?: boolean
 }>()
+const emit = defineEmits<{ manageWebhookProfiles: [] }>()
+const upstreamSelect = ref<HTMLElement>()
+function selectUpstream() {
+  upstreamSelect.value?.scrollIntoView({ block: 'center' })
+  upstreamSelect.value?.querySelector('input')?.focus({ preventScroll: true })
+}
+const webhookBase = '/api/webhooks/'
+const webhookPattern = /[^\{\}?#%\/\s]+(?:\/[^\{\}?#%\/\s]+)*/.source
+const webhookPath = computed({
+  get: () =>
+    props.route.path.startsWith(webhookBase)
+      ? props.route.path.slice(webhookBase.length)
+      : props.route.path,
+  set: (value: string) => {
+    const suffix = value
+      .trim()
+      .replace(/^\/?api\/webhooks\//, '')
+      .replace(/^\/+/, '')
+    props.route.path = webhookBase + suffix
+  },
+})
 watch(
   () => [
     props.route.path,
@@ -66,6 +89,12 @@ const sections = computed(() => [
   { id: 'api-policy', title: t('workspace.policy') },
   { id: 'api-test', title: t('workspace.test') },
 ])
+const sectionOptions = computed(() =>
+  sections.value.map(({ id, title }) => {
+    const errors = props.invalidSections?.filter((section) => section === id).length
+    return { value: id, label: errors ? title + ' (' + errors + ')' : title }
+  }),
+)
 const pendingFormat = ref<
   | { kind: 'method'; direction: 'public' | 'upstream'; effects: string[] }
   | { kind: 'response'; format: APIRoute['public_response']['format']; effects: string[] }
@@ -228,6 +257,7 @@ watch(activeSection, async (current, previous) => {
   <nav
     ref="nav"
     class="api-sections"
+    :class="{ 'test-nav': activeSection === 'api-test' }"
     :aria-label="t('routeForm.apiEditorSections')"
   >
     <div
@@ -256,15 +286,17 @@ watch(activeSection, async (current, previous) => {
             : 'Compare HTTP'
       }}
     </Button>
+    <Select
+      v-model="activeSection"
+      class="section-picker"
+      :aria-label="t('routeForm.apiEditorSections')"
+      :options="sectionOptions"
+    />
     <Tabs v-model:active-key="activeSection">
       <TabPane
-        v-for="section in sections"
-        :key="section.id"
-        :title="
-          [section.title, invalidSections?.filter((id) => id === section.id).length || '']
-            .join(' ')
-            .trim()
-        "
+        v-for="section in sectionOptions"
+        :key="section.value"
+        :title="section.label"
       />
     </Tabs>
   </nav>
@@ -368,13 +400,39 @@ watch(activeSection, async (current, previous) => {
       <div class="basics-column">
         <div class="form-grid access-fields">
           <h3 class="full"><IconSwap />{{ t('apiUx.publicAccess') }}</h3>
-          <div class="endpoint-fields full">
+          <div
+            v-if="route.inbound_webhook"
+            class="select-field full"
+          >
+            <span>{{ t('routeForm.publicPath') }}</span>
+            <Input
+              v-model="webhookPath"
+              :input-attrs="{
+                'aria-label': t('routeForm.publicPath'),
+                required: true,
+                pattern: webhookPattern,
+                title: t('ingress.pathHint'),
+              }"
+              placeholder="orders/created"
+            >
+              <template #prepend
+                ><span class="webhook-prefix"
+                  ><HttpMethod method="POST" /><code>{{ webhookBase }}</code></span
+                ></template
+              >
+            </Input>
+            <small class="muted">{{ t('ingress.pathHint') }}</small>
+          </div>
+          <div
+            v-else
+            class="endpoint-fields full"
+          >
             <div class="select-field route-method">
               <span>{{ t('routeForm.publicMethod') }}</span
               ><Select
                 :model-value="route.method"
                 @change="changeMethod('public', String($event))"
-                :disabled="importFixed || !!route.inbound_webhook || !!route.websocket_policy"
+                :disabled="importFixed || !!route.websocket_policy"
                 :aria-label="t('routeForm.publicMethod')"
                 :options="methods"
               />
@@ -386,20 +444,12 @@ watch(activeSection, async (current, previous) => {
                 :input-attrs="{
                   'aria-label': t('routeForm.publicPath'),
                   required: true,
-                  pattern: route.inbound_webhook ? '/api/webhooks/[^{}]+' : undefined,
-                  title: route.inbound_webhook ? t('workspace.literal') : undefined,
                 }"
                 placeholder="/api/v1/…"
             /></label>
           </div>
-          <p
-            v-if="route.inbound_webhook"
-            class="full"
-          >
-            {{ t('workspace.literal') }}
-          </p>
           <div
-            v-else
+            v-if="!route.inbound_webhook"
             class="select-field full"
           >
             <span>{{ t('workspace.responseMode') }}</span>
@@ -429,13 +479,20 @@ watch(activeSection, async (current, previous) => {
         <WebhookIngressEditor
           v-if="!route.websocket_policy"
           :route="route"
+          :blocked="blocked"
+          :profile-version="profileVersion"
+          @manage="emit('manageWebhookProfiles')"
+          @select-upstream="selectUpstream"
         />
       </div>
     </div>
     <div class="basics-column upstream-target">
       <div class="form-grid upstream-fields">
         <h3 class="full">{{ t('apiUx.upstreamRequest') }}</h3>
-        <div class="select-field">
+        <div
+          class="select-field"
+          ref="upstreamSelect"
+        >
           <span>{{ t('routeForm.upstream') }}</span
           ><Select
             v-model="route.upstream_id"
@@ -448,13 +505,30 @@ watch(activeSection, async (current, previous) => {
             "
           />
         </div>
-        <div class="endpoint-fields full">
+        <div
+          v-if="route.inbound_webhook"
+          class="endpoint-fields full fixed-method"
+        >
+          <label
+            >{{ t('routeForm.upstreamPath')
+            }}<Input
+              v-model.trim="route.upstream_path"
+              :readonly="importFixed"
+              :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
+              placeholder="/events"
+              ><template #prepend><HttpMethod method="POST" /></template></Input
+          ></label>
+        </div>
+        <div
+          v-else
+          class="endpoint-fields full"
+        >
           <div class="select-field route-method">
             <span>{{ t('routeForm.upstreamMethod') }}</span
             ><Select
               :model-value="route.upstream_method"
               @change="changeMethod('upstream', String($event))"
-              :disabled="importFixed || !!route.inbound_webhook || !!route.websocket_policy"
+              :disabled="importFixed || !!route.websocket_policy"
               :aria-label="t('routeForm.upstreamMethod')"
               :options="methods"
             />
@@ -477,31 +551,10 @@ watch(activeSection, async (current, previous) => {
     class="panel padded editor-section"
   >
     <div class="policy-body">
-      <section>
-        <h3>{{ t('workspace.baselineLimits') }}</h3>
-        <div class="form-grid">
-          <LimitField
-            kind="time"
-            :label="t('workspace.requestTimeout')"
-            :placeholder="t('upstreamChanges.platformDefault')"
-            v-model="route.timeout_ms"
-            :min="100"
-            :max="10000"
-          />
-          <LimitField
-            :placeholder="t('upstreamChanges.platformDefault')"
-            kind="rate"
-            :label="t('routeForm.rateLimitPerApplicationRequestsMin')"
-            v-model="route.rate_per_minute"
-            :min="1"
-            :max="60000"
-          />
-        </div>
-      </section>
-      <section>
-        <h3>{{ t('governance.title') }}</h3>
-        <GovernanceFields v-model="route.governance" />
-      </section>
+      <RuntimeLimits
+        :route="route"
+        :visible="activeSection === 'api-policy'"
+      />
       <section v-if="route.transfer_policy">
         <h3>{{ t('workspace.transferLimits') }}</h3>
         <div class="form-grid">
@@ -580,13 +633,6 @@ watch(activeSection, async (current, previous) => {
     :route="route"
     :imported-response="importedResponse"
   />
-  <section
-    v-show="activeSection === 'api-test'"
-    id="api-test"
-    class="editor-section"
-  >
-    <slot name="test" />
-  </section>
   <Modal
     v-if="pendingFormat"
     :title="t('formatChange.title')"
@@ -608,6 +654,18 @@ watch(activeSection, async (current, previous) => {
 </template>
 
 <style scoped>
+.webhook-prefix {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.webhook-prefix code {
+  font-size: 13px;
+}
+.endpoint-fields.fixed-method {
+  grid-template-columns: minmax(0, 1fr);
+}
 #api-base .route-method {
   max-width: 144px;
 }
@@ -645,10 +703,30 @@ watch(activeSection, async (current, previous) => {
   padding: 0 16px;
   background: var(--color-bg-2);
 }
+.api-sections.test-nav {
+  position: static;
+}
 .api-sections :deep(.arco-tabs) {
   flex: 1 1 230px;
   min-width: 0;
   order: -1;
+}
+.api-sections .section-picker {
+  display: none;
+}
+@container workspace (max-width: 640px) {
+  .api-sections {
+    padding: 8px 12px;
+  }
+  .api-sections .section-picker {
+    display: inline-flex;
+    flex: 1 1 144px;
+    min-width: 0;
+    order: -1;
+  }
+  .api-sections :deep(.arco-tabs) {
+    display: none;
+  }
 }
 .api-sections :deep(.arco-tabs-nav) {
   margin: 0;
@@ -773,17 +851,20 @@ watch(activeSection, async (current, previous) => {
 .upstream-target {
   border-top: 1px solid var(--line);
 }
+#api-policy {
+  max-width: 1100px;
+}
 .policy-body {
   display: grid;
   gap: 24px;
-  max-width: 1000px;
+  min-width: 0;
 }
-.policy-body > section {
+.policy-body > :deep(section) {
   display: grid;
   gap: 16px;
   min-width: 0;
 }
-.policy-body > section + section {
+.policy-body > :deep(section + section) {
   border-top: 1px solid var(--line);
   padding-top: 24px;
 }
@@ -842,10 +923,10 @@ watch(activeSection, async (current, previous) => {
 .basics-column :deep(label.option-toggle) {
   display: flex;
   flex-direction: row;
-  justify-content: space-between;
+  gap: 8px;
   align-items: center;
   color: var(--color-text-1);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .mode-options {

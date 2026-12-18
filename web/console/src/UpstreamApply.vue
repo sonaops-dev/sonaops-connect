@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Badge, Button, Textarea } from '@arco-design/web-vue'
+import { computed, ref, watch } from 'vue'
+import { Alert, Badge, Textarea } from '@arco-design/web-vue'
 import { t } from '../../shared/src/locale'
-import Modal from '../../shared/src/Modal.vue'
+import PageSkeleton from '../../shared/src/PageSkeleton.vue'
+import { uiMessage } from '../../shared/src/api'
 import { useAction, usePageData } from '../../shared/src/pageData'
 import EffectiveGovernance from './api/EffectiveGovernance.vue'
 import { admin } from './consoleAPI'
@@ -14,9 +15,8 @@ const props = defineProps<{
   upstream: Upstream
   profiles: AuthProfile[]
   blocked: boolean
-  restricted: boolean
 }>()
-const emit = defineEmits<{ close: []; applied: [] }>()
+const emit = defineEmits<{ applied: [] }>()
 const note = ref('')
 const { busy, error, run } = useAction()
 const path = computed(() => 'upstreams/' + props.upstream.id)
@@ -31,27 +31,57 @@ const plan = computed(() => preview.data.value)
 const names = computed(() =>
   Object.fromEntries((plan.value?.upstream.affected_apis ?? []).map((api) => [api.id, api.name])),
 )
+const expired = ref(false)
+watch(plan, (entry, _previous, cleanup) => {
+  expired.value = false
+  if (!entry?.id) return
+  const timer = setTimeout(
+    () => {
+      expired.value = true
+    },
+    Math.max(0, Date.parse(entry.expires_at) - Date.now()),
+  )
+  cleanup(() => clearTimeout(timer))
+})
+const tooLong = computed(() => new TextEncoder().encode(note.value).length > 500)
+const retryVisible = computed(
+  () =>
+    preview.status.value === 'refreshing' ||
+    !!preview.error.value ||
+    !!error.value ||
+    !!plan.value?.validation_error ||
+    expired.value,
+)
 const canSubmit = computed(
   () =>
     !!plan.value?.id &&
-    !plan.value.validation_error &&
+    !retryVisible.value &&
+    !tooLong.value &&
     !props.blocked &&
     !preview.busy.value &&
-    !preview.error.value &&
     (!plan.value.upstream.probe || plan.value.upstream.probe.code === 'ok'),
 )
 
 function isBusy() {
-  return busy.value || preview.busy.value
+  return busy.value
 }
 function hasWork() {
   return !!note.value
 }
-defineExpose({ isBusy, hasWork })
+defineExpose({
+  isBusy,
+  hasWork,
+  apply,
+  canSubmit,
+  retryVisible,
+  refreshPreview,
+  refreshing: preview.busy,
+})
 
-function refreshPreview() {
+async function refreshPreview() {
+  if (props.blocked || isBusy() || preview.busy.value) return
+  await preview.refresh()
   error.value = ''
-  return preview.refresh()
 }
 
 function apply() {
@@ -68,25 +98,22 @@ function apply() {
 </script>
 
 <template>
-  <Modal
-    :visible="!restricted"
-    :title="t('upstreams.previewApply')"
-    :submit="plan?.id ? t('upstreams.confirmApply') : undefined"
-    :busy="isBusy()"
-    :submit-disabled="!canSubmit"
-    :error="error || preview.error.value"
-    wide
-    @close="emit('close')"
-    @submit="apply"
-  >
-    <p
-      v-if="preview.busy.value"
-      role="status"
+  <section class="application-review">
+    <PageSkeleton
+      v-if="preview.status.value === 'initial-loading'"
+      layout="editor"
+    />
+    <Alert
+      v-if="error || preview.error.value"
+      type="error"
+      >{{ uiMessage(error || preview.error.value) }}</Alert
     >
-      {{ t('upstreams.checkingImpact') }}
-    </p>
-    <template v-else-if="plan && !preview.error.value">
-      <h3>{{ upstream.name }}</h3>
+    <Alert
+      v-if="expired"
+      type="warning"
+      >{{ t('upstreams.previewExpired') }}</Alert
+    >
+    <template v-if="plan && !['forbidden', 'unauthenticated'].includes(preview.status.value)">
       <UpstreamChanges
         :current="plan.upstream.current"
         :next="plan.upstream.proposed"
@@ -129,41 +156,57 @@ function apply() {
             v-for="api in plan.upstream.affected_apis"
             :key="api.id"
           >
-            <strong>{{ api.name }}</strong>
+            <span>{{ api.name }}</span>
             <code>{{ api.method }} {{ api.path }}</code>
           </li>
         </ul>
       </section>
-      <details v-if="!plan.validation_error && Object.keys(plan.effective_governance).length">
-        <summary>{{ t('governance.effective') }}</summary>
+      <section v-if="!plan.validation_error && Object.keys(plan.effective_governance).length">
         <EffectiveGovernance
           :policies="plan.effective_governance"
           :names="names"
-          compact
         />
-      </details>
+      </section>
       <label v-if="plan.id">
         {{ t('common.notes') }}
         <Textarea
           v-model.trim="note"
           :max-length="500"
+          :error="tooLong"
+          :disabled="busy"
           :textarea-attrs="{ 'aria-label': t('common.notes'), rows: 2 }"
         />
+        <small
+          v-if="tooLong"
+          class="error-notice"
+          >{{ t('versions.noteLimit') }}</small
+        >
       </label>
     </template>
-    <template #actions>
-      <Button
-        v-if="preview.error.value || error || plan?.validation_error"
-        :disabled="blocked || isBusy()"
-        @click="refreshPreview"
-      >
-        {{ t('oneTimeRecovery.retryRefresh') }}
-      </Button>
-    </template>
-  </Modal>
+  </section>
 </template>
-
 <style scoped>
+.application-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  background: var(--color-bg-2);
+  padding: 24px;
+}
+.application-review label {
+  display: grid;
+  gap: 8px;
+}
+.application-review h3 {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+@container workspace (max-width:560px) {
+  .application-review {
+    padding: 16px;
+  }
+}
 .apply-checks,
 .apply-impact {
   display: grid;
@@ -179,8 +222,6 @@ function apply() {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-block-size: 14rem;
-  overflow: auto;
 }
 .apply-impact li {
   display: flex;

@@ -1,19 +1,23 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, useId } from 'vue'
 import { Input, Select } from '@arco-design/web-vue'
+import { trackInvalidLimit } from './limitValidation'
 import QuickValues from './QuickValues.vue'
 import { locale } from './locale'
 
 const props = defineProps<{
   label: string
   placeholder?: string
-  kind: 'bytes' | 'time' | 'count' | 'seconds' | 'rate' | 'streams'
+  hideLabel?: boolean
+  hint?: string
+  kind: 'bytes' | 'time' | 'count' | 'seconds' | 'rate' | 'streams' | 'failures'
   min: number
   max: number
 }>()
 const value = defineModel<number>({ required: true })
 const zh = computed(() => locale.value === 'zh-CN')
 const units = computed(() => {
+  if (props.kind === 'failures') return [{ value: 1, label: zh.value ? '次' : 'times' }]
   if (props.kind === 'rate' || props.kind === 'streams') return [{ value: 1, label: '' }]
   if (props.kind === 'seconds')
     return [
@@ -69,19 +73,22 @@ const error = computed(() => {
     return zh.value
       ? '换算为' + units.value[0].label + '后必须是整数'
       : 'Must resolve to whole ' + units.value[0].label
-  if (scaled.value < props.min || scaled.value > props.max)
-    return (
-      (zh.value ? '允许范围 ' : 'Allowed range ') +
-      describe(props.min) +
-      ' – ' +
-      describe(props.max)
-    )
+  if (scaled.value < props.min)
+    return (zh.value ? '不能小于 ' : 'Minimum value is ') + describe(props.min)
+  if (scaled.value > props.max)
+    return (zh.value ? '不能超过 ' : 'Maximum value is ') + describe(props.max)
   return ''
 })
+const edited = ref(false)
+trackInvalidLimit(() => edited.value && !!error.value)
+const errorId = useId()
+const touched = ref(false)
+const visibleError = computed(() => touched.value && error.value)
 watch([input, error], () => input.value?.inputRef?.setCustomValidity(error.value), {
   immediate: true,
 })
 function edit(text: string) {
+  edited.value = true
   draft.value = text
   if (Number.isSafeInteger(scaled.value)) value.value = scaled.value
 }
@@ -99,107 +106,140 @@ function choose(n: number | undefined) {
 }
 function changeUnit(next: unknown) {
   const n = scaled.value
-  if (typeof next !== 'number' || !Number.isSafeInteger(n)) return
+  if (typeof next !== 'number') return
+  if (!draft.value.trim()) {
+    factor.value = next
+    return
+  }
+  if (!Number.isSafeInteger(n)) return
   factor.value = next
   draft.value = format(n)
 }
 </script>
 <template>
-  <div class="limit">
-    <div class="limit-heading">
-      <span
-        >{{ label
-        }}<span
-          v-if="!placeholder"
-          class="required"
-        >
-          *</span
-        ></span
+  <div
+    class="limit"
+    @invalid.capture="touched = true"
+    @reveal-field.capture="touched = true"
+  >
+    <span v-if="!hideLabel"
+      >{{ label
+      }}<span
+        v-if="!placeholder"
+        class="required"
+        aria-hidden="true"
       >
-      <QuickValues
-        :kind="kind === 'time' ? 'ms' : kind"
-        :label="label"
-        :min="min"
-        :max="max"
-        compact
-        :model-value="scaled"
-        @update:model-value="choose"
-      />
-    </div>
+        *</span
+      ></span
+    >
     <div class="limit-control">
       <div class="quantity">
-        <Input
-          ref="input"
-          :error="!!error"
-          :input-attrs="{
-            'aria-label': label,
-            'aria-invalid': !!error,
-            required: !placeholder,
-            inputmode: 'decimal',
-          }"
-          :placeholder="placeholder"
-          :model-value="draft"
-          @update:model-value="edit"
-        >
-          <template
-            v-if="units.length === 1 && units[0].label"
-            #suffix
-            >{{ units[0].label }}</template
+        <div class="amount">
+          <Input
+            ref="input"
+            :error="!!visibleError"
+            :input-attrs="{
+              'aria-label': label,
+              'aria-invalid': !!visibleError,
+              'aria-describedby': visibleError || hint ? errorId : undefined,
+              required: !placeholder,
+              inputmode: units.length === 1 ? 'numeric' : 'decimal',
+            }"
+            :placeholder="placeholder"
+            :model-value="draft"
+            @blur="touched = true"
+            @update:model-value="edit"
           >
-        </Input>
-        <Select
+            <template #suffix>
+              <span v-if="units.length === 1 && units[0].label">{{ units[0].label }}</span>
+              <span class="quick"
+                ><QuickValues
+                  compact
+                  :kind="kind === 'time' ? 'ms' : kind"
+                  :label="label"
+                  :min="min"
+                  :max="max"
+                  :model-value="scaled"
+                  @update:model-value="choose"
+              /></span>
+            </template>
+          </Input>
+        </div>
+        <div
           v-if="units.length > 1"
           class="unit"
-          :aria-label="label + (zh ? ' · 单位' : ' · Unit')"
-          :disabled="!Number.isSafeInteger(scaled)"
-          :options="units"
-          :model-value="factor"
-          @change="changeUnit"
-        />
+        >
+          <Select
+            :aria-label="label + (zh ? ' · 单位' : ' · Unit')"
+            :disabled="!!draft.trim() && !Number.isSafeInteger(scaled)"
+            :options="units"
+            :model-value="factor"
+            @change="changeUnit"
+          />
+        </div>
       </div>
       <small
-        v-if="error"
+        class="invalid"
+        v-if="visibleError"
+        :id="errorId"
         role="alert"
         >{{ error }}</small
+      >
+      <small
+        v-else-if="hint !== undefined"
+        :id="errorId"
+        class="muted"
+        >{{ hint }}</small
       >
     </div>
   </div>
 </template>
 <style scoped>
-.limit {
+.limit,
+.limit-control {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 8px;
   min-width: 0;
+  gap: 8px;
   line-height: 22px;
   color: var(--color-text-2);
 }
 .limit-control {
-  display: grid;
-  min-width: 0;
   gap: 4px;
 }
-.limit-heading,
 .quantity {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 8px;
-  justify-content: space-between;
-}
-.quantity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
+  column-gap: 4px;
 }
-.quantity :deep(.arco-input-wrapper) {
-  flex: 1;
+.quantity:has(.unit) {
+  grid-template-columns: minmax(0, 1fr) 84px;
+}
+.quick {
+  display: inline-flex;
+  align-items: center;
+}
+.amount {
   min-width: 0;
   font-variant-numeric: tabular-nums;
 }
-.quantity .unit {
-  flex: 0 0 88px;
+.unit {
+  width: 84px;
+}
+@media (hover: hover) {
+  .limit:not(:hover, :focus-within) .quick {
+    opacity: 0;
+  }
+}
+.limit-control small {
+  min-block-size: 20px;
+  line-height: 20px;
+  font-size: 12px;
 }
 .required,
-small {
+.invalid {
   color: var(--error-text);
 }
 </style>

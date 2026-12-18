@@ -33,6 +33,7 @@ function save() {
       t(item.enabled ? 'enableDialog.disableItem' : 'enableDialog.enableItem', { name: item.name })
     "
     :submit="item.enabled ? t('enableDialog.disable') : t('enableDialog.enable')"
+    :danger="item.enabled"
     :busy="busy"
     :submit-disabled="blocked"
     :error="error"
@@ -46,7 +47,7 @@ function save() {
       {{ t(changed ? 'pageView.recordChanged' : 'pageView.writeUnavailable') }}
     </p>
     <p>
-      {{ t('enableDialog.confirmStatusChange', { name: item.name }) }}
+      <slot>{{ t('enableDialog.confirmStatusChange', { name: item.name }) }}</slot>
     </p>
   </Modal>
 </template>

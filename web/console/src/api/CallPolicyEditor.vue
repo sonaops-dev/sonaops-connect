@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import QuickValues from '../../../shared/src/QuickValues.vue'
+import LimitField from '../../../shared/src/LimitField.vue'
 import { Checkbox, InputNumber, Select, Input } from '@arco-design/web-vue'
 import type { CallPolicy } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
@@ -37,6 +37,7 @@ const policy = defineModel<CallPolicy>()
         />
       </div>
       <Checkbox
+        class="full"
         :model-value="!!policy.idempotency"
         @update:model-value="
           policy.idempotency =
@@ -47,23 +48,13 @@ const policy = defineModel<CallPolicy>()
         >{{ t('callPolicy.idempotency') }}</Checkbox
       >
       <template v-if="policy.idempotency">
-        <div>
-          <label
-            >{{ t('callPolicy.retention')
-            }}<InputNumber
-              :placeholder="t('forms.enterNumber')"
-              v-model="policy.idempotency.retention_seconds"
-              :precision="0"
-              :min="60"
-              :max="604800" /></label
-          ><QuickValues
-            v-model="policy.idempotency.retention_seconds"
-            kind="seconds"
-            :label="t('callPolicy.retention')"
-            :min="60"
-            :max="604800"
-          />
-        </div>
+        <LimitField
+          v-model="policy.idempotency.retention_seconds"
+          kind="seconds"
+          :label="t('callPolicy.retention')"
+          :min="60"
+          :max="604800"
+        />
         <label
           >{{ t('callPolicy.result')
           }}<Input
@@ -72,6 +63,7 @@ const policy = defineModel<CallPolicy>()
         /></label>
       </template>
       <Checkbox
+        class="full"
         v-if="!streaming"
         :model-value="!!policy.retry"
         @update:model-value="
@@ -90,40 +82,20 @@ const policy = defineModel<CallPolicy>()
             :min="2"
             :max="3"
         /></label>
-        <div>
-          <label
-            >{{ t('callPolicy.backoff')
-            }}<InputNumber
-              :placeholder="t('forms.enterNumber')"
-              v-model="policy.retry.backoff_ms"
-              :precision="0"
-              :min="10"
-              :max="1000" /></label
-          ><QuickValues
-            v-model="policy.retry.backoff_ms"
-            kind="ms"
-            :label="t('callPolicy.backoff')"
-            :min="10"
-            :max="1000"
-          />
-        </div>
-        <div>
-          <label
-            >{{ t('callPolicy.budget')
-            }}<InputNumber
-              :placeholder="t('forms.enterNumber')"
-              v-model="policy.retry.budget_ms"
-              :precision="0"
-              :min="100"
-              :max="10000" /></label
-          ><QuickValues
-            v-model="policy.retry.budget_ms"
-            kind="ms"
-            :label="t('callPolicy.budget')"
-            :min="100"
-            :max="10000"
-          />
-        </div>
+        <LimitField
+          v-model="policy.retry.backoff_ms"
+          kind="time"
+          :label="t('callPolicy.backoff')"
+          :min="10"
+          :max="1000"
+        />
+        <LimitField
+          v-model="policy.retry.budget_ms"
+          kind="time"
+          :label="t('callPolicy.budget')"
+          :min="100"
+          :max="10000"
+        />
       </template>
     </div>
   </section>

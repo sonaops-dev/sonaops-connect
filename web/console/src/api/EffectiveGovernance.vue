@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Table } from '@arco-design/web-vue'
-import { locale, t } from '../../../shared/src/locale'
+import { displayLimit } from '../../../shared/src/limitPresentation'
+import { t } from '../../../shared/src/locale'
 import type { EffectiveGovernance } from '../../../shared/src/api'
 const props = defineProps<{
   policies: Record<string, EffectiveGovernance>
@@ -19,8 +20,8 @@ const labels = computed(() => ({
   max_streams_per_api: t('settings.apiStreams'),
   max_streams_per_upstream: t('settings.upstreamStreams'),
   max_streams_per_instance: t('settings.instanceStreams'),
-  max_stream_bytes: t('governance.bytes'),
-  max_stream_duration_ms: t('governance.duration'),
+  max_stream_bytes: t('workspace.streamSize'),
+  max_stream_duration_ms: t('workspace.streamDuration'),
 }))
 function sourceName(source?: string) {
   if (source === 'platform') return t('governance.platform')
@@ -29,21 +30,14 @@ function sourceName(source?: string) {
   if (source === 'application') return t('applications.applicationName')
   return t('governance.unknownSource')
 }
-function displayValue(key: string, value: number) {
-  const formatter = new Intl.NumberFormat(locale.value)
-  if (key.endsWith('_ms')) return formatter.format(value) + ' ms'
-  if (key.endsWith('_bytes')) return formatter.format(value) + ' B'
-  if (key.endsWith('_per_minute')) return formatter.format(value) + '/min'
-  return formatter.format(value)
-}
 const rows = computed(() =>
   Object.entries(props.policies).map(([id, policy]) => ({
     id,
-    name: props.names?.[id] ?? id,
+    name: props.names?.[id] || t('apiSelection.unavailableApi'),
     fields: Object.entries(policy.limits).map(([key, value]) => ({
       key,
       label: labels.value[key as keyof typeof labels.value] ?? key,
-      value: displayValue(key, value),
+      value: displayLimit(key, value),
       source: sourceName(policy.sources[key]),
     })),
   })),

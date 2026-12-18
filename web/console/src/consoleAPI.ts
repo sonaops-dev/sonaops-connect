@@ -119,6 +119,7 @@ export interface UpstreamProbe {
 }
 export interface UpstreamApplyPreview {
   id: string
+  expires_at: string
   validation_error?: string
   upstream: {
     current: UpstreamConfig | null
@@ -130,6 +131,7 @@ export interface UpstreamApplyPreview {
 }
 export interface UpstreamHistoryRecord {
   id: number
+  actor_name?: string
   created_at: string
   note: string
   current: boolean

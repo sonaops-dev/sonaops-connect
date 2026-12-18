@@ -13,8 +13,18 @@ function schemaNodeKey(schema: SchemaNode) {
 import { IconPlus, IconSettings, IconDelete } from '@arco-design/web-vue/es/icon'
 import { t } from '../../../shared/src/locale'
 import { watch, computed, nextTick, ref, toRaw } from 'vue'
-import { Textarea, Button, Checkbox, Input, InputNumber, Select } from '@arco-design/web-vue'
+import {
+  Textarea,
+  Button,
+  Checkbox,
+  Input,
+  InputNumber,
+  Select,
+  RadioGroup,
+  Radio,
+} from '@arco-design/web-vue'
 import { ui, sample, parseSchema } from './schemaTools'
+import CopyButton from '../../../shared/src/CopyButton.vue'
 import CodePreview from '../../../shared/src/CodePreview.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import type { Schema, SchemaType } from '../../../shared/src/api'
@@ -34,12 +44,17 @@ const props = defineProps<{
   publicBody?: boolean
   depth?: number
   inline?: boolean
+  workspace?: boolean
   messageRoot?: boolean
   parameter?: boolean
   path?: boolean
 }>()
 const selected = defineModel<number>('selected', { default: 0 })
 const view = ref<'fields' | 'json' | 'example'>('fields')
+const previewMode = ref<'json' | 'example'>('json')
+const previewText = computed(() =>
+  JSON.stringify(previewMode.value === 'json' ? props.schema : sample(props.schema), null, 2),
+)
 const source = ref<string>()
 const sourceError = ref('')
 function openSource() {
@@ -306,12 +321,23 @@ function setNumber(
   <div
     ref="nodeElement"
     class="schema-editor"
-    :class="{ inline, rootSchema: !depth && !parameter }"
+    :class="{ inline, workspaceSchema: workspace, rootSchema: !depth && !parameter }"
     @invalid.capture="revealInvalid"
     @reveal-field.capture="revealInvalid"
   >
+    <header
+      v-if="workspace"
+      class="schema-toolbar"
+    >
+      <h2>{{ ui('字段结构', 'Fields') }}</h2>
+      <Button
+        size="small"
+        @click="openSource"
+        >{{ ui('编辑 JSON Schema', 'Edit JSON Schema') }}</Button
+      >
+    </header>
     <div
-      v-if="!depth && !parameter"
+      v-else-if="!depth && !parameter"
       class="views"
     >
       <Button
@@ -360,8 +386,34 @@ function setNumber(
         {{ sourceError }}
       </p>
     </Modal>
+    <aside
+      v-if="workspace"
+      class="live-preview"
+    >
+      <div class="schema-toolbar">
+        <RadioGroup
+          v-model="previewMode"
+          type="button"
+          size="small"
+          :aria-label="ui('实时预览', 'Live preview')"
+        >
+          <Radio value="json">JSON Schema</Radio>
+          <Radio value="example">{{ ui('示例数据', 'Example') }}</Radio>
+        </RadioGroup>
+        <CopyButton
+          :value="previewText"
+          :name="previewMode === 'json' ? 'JSON Schema' : ui('示例数据', 'Example')"
+        />
+      </div>
+      <span
+        v-if="previewMode === 'example'"
+        class="muted"
+        >{{ ui('仅供示意，未经校验', 'Illustration only, not validated') }}</span
+      >
+      <pre><code>{{previewText}}</code></pre>
+    </aside>
     <CodePreview
-      v-if="view !== 'fields'"
+      v-else-if="view !== 'fields'"
       :title="
         view === 'json' ? 'JSON Schema' : ui('示意数据，未校验', 'Illustration, not validated')
       "
@@ -399,7 +451,7 @@ function setNumber(
             >{{ collapsed ? '▸' : '▾' }}</Button
           >
           <slot name="name"
-            ><strong>{{ label }}</strong></slot
+            ><span>{{ label }}</span></slot
           >
         </div>
         <Select
@@ -796,7 +848,7 @@ function setNumber(
 .views button[aria-pressed='true'] {
   color: rgb(var(--primary-6));
   background: var(--color-primary-light-1);
-  font-weight: 600;
+  font-weight: 500;
 }
 .required-cell,
 .header span:nth-child(3),
@@ -856,6 +908,53 @@ function setNumber(
   }
   .inline .field > :nth-child(4) {
     grid-column: 1/-1;
+  }
+}
+
+.workspaceSchema {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px 24px;
+  align-items: start;
+}
+.workspaceSchema > .grid-region {
+  grid-row: 2;
+}
+.schema-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.schema-toolbar h2 {
+  font-size: 16px;
+  line-height: 24px;
+}
+.live-preview {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.live-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: 16px;
+  background: var(--color-fill-1);
+  font-size: 13px;
+  line-height: 22px;
+  tab-size: 2;
+}
+@container definition (min-width: 1080px) {
+  .workspaceSchema {
+    grid-template-columns: minmax(688px, 1.7fr) minmax(340px, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+  .live-preview {
+    grid-column: 2;
+    grid-row: 1 / 3;
   }
 }
 </style>

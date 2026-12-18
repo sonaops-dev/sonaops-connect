@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Button, Dropdown, Doption } from '@arco-design/web-vue'
+import { IconThunderbolt } from '@arco-design/web-vue/es/icon'
 import { locale } from './locale'
 
 const props = defineProps<{
@@ -71,12 +72,15 @@ const menuLabel = computed(() => (locale.value === 'zh-CN' ? '常用值' : 'Pres
   >
     <Button
       type="text"
-      size="mini"
+      shape="square"
+      size="small"
+      :title="menuLabel"
       class="preset-trigger"
       :aria-label="label + ' · ' + menuLabel"
       :disabled="disabled"
-      >{{ menuLabel }}</Button
-    >
+      @click.stop
+      ><template #icon><IconThunderbolt /></template
+    ></Button>
     <template #content>
       <Doption
         v-for="n in options"
@@ -109,7 +113,7 @@ const menuLabel = computed(() => (locale.value === 'zh-CN' ? '常用值' : 'Pres
 <style scoped>
 .preset-trigger {
   flex: none;
-  padding-inline: 4px;
+  font-size: 16px;
   color: var(--color-text-2);
 }
 .preset-trigger:is(:hover, :focus-visible) {

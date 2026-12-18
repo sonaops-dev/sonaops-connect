@@ -17,6 +17,8 @@ import { admin, type SharedSchema, type SharedSchemaRevision } from '../consoleA
 import SchemaEditor from '../api/SchemaEditor.vue'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
+import { ui } from '../api/schemaTools'
+import { IconArrowLeft } from '@arco-design/web-vue/es/icon'
 defineProps<{ heading: PageHeading }>()
 const access = useConsoleAccess()
 const { data, busy, error, status, refresh } = usePageData(
@@ -28,6 +30,13 @@ const { busy: saving, error: actionError, run } = useAction()
 const draft = ref<SharedSchema>(),
   versions = ref<SharedSchemaRevision[]>([]),
   impact = ref<{ api_ids: string[]; schema_keys: string[] }>()
+const writable = computed(
+  () => draft.value && (!draft.value.id || access.can('schemas:write', 'schema', draft.value.id)),
+)
+const referencedAPIs = ref<{ id: string; name: string }[]>([])
+function shortRevision(revision: string) {
+  return revision.replace(/^sha256:/, '').slice(0, 12)
+}
 const initialDraft = ref('')
 const originalRow = ref('')
 const ready = computed(() => status.value === 'ready')
@@ -80,17 +89,24 @@ async function edit(row?: SharedSchema) {
   initialDraft.value = JSON.stringify(draft.value)
   versions.value = []
   impact.value = undefined
+  referencedAPIs.value = []
   if (row)
     void run(async () => {
       ;[versions.value, impact.value] = await Promise.all([
         admin.list<SharedSchemaRevision>('schemas/' + row.id + '/versions'),
         admin.get<{ api_ids: string[]; schema_keys: string[] }>('schemas/' + row.id + '/impact'),
       ])
+      if (impact.value.api_ids.length && access.can('apis:read')) {
+        const ids = new Set(impact.value.api_ids)
+        referencedAPIs.value = (await admin.list<{ id: string; name: string }>('apis')).filter(
+          (row) => ids.has(row.id),
+        )
+      }
     })
 }
 async function save() {
   const value = draft.value
-  if (!value || !ready.value || recordChanged.value) return
+  if (!value || !writable.value || !ready.value || recordChanged.value) return
   return run(async () => {
     const body = {
       name: value.name,
@@ -113,23 +129,49 @@ async function publish(row: SharedSchema) {
 </script>
 <template>
   <PageView
+    :class="{ 'schema-page': draft }"
     :layout="draft ? 'editor' : 'list'"
-    :title="draft ? draft.name || t('schemas.create') : heading.title"
+    :title="draft ? (draft.id ? draft.name : t('schemas.create')) : heading.title"
     :description="heading.description"
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="draft || status === 'initial-error' ? refresh : undefined"
-    ><template
+    :reload="status === 'initial-error' ? refresh : undefined"
+  >
+    <template
       v-if="draft"
-      #actions
-      ><Button
-        v-if="draft"
+      #before-title
+    >
+      <Button
+        type="text"
+        shape="square"
         :disabled="saving"
+        :aria-label="t('schemas.backToList')"
+        :title="t('schemas.backToList')"
         @click="closeEditor"
-        >{{ t('schemas.backToList') }}</Button
-      > </template
-    ><Alert
+      >
+        <template #icon><IconArrowLeft /></template>
+      </Button>
+    </template>
+    <template
+      v-if="writable"
+      #actions
+    >
+      <span
+        v-if="dirty"
+        class="muted"
+        >{{ ui('有未保存的修改', 'Unsaved changes') }}</span
+      >
+      <Button
+        :loading="saving"
+        :disabled="!ready || recordChanged"
+        type="primary"
+        form="shared-schema-form"
+        html-type="submit"
+        >{{ t('apIs.saveDraft') }}</Button
+      >
+    </template>
+    <Alert
       v-if="actionError"
       type="error"
       >{{ actionError }}</Alert
@@ -163,7 +205,18 @@ async function publish(row: SharedSchema) {
         :columns="[t('common.name'), t('schemas.revision'), t('common.actions')]"
         ><template #default="{ row, column }"
           ><template v-if="column === 0">{{ row.name }}</template
-          ><code v-if="column === 1">{{ row.published_revision ?? '-' }}</code>
+          ><template v-if="column === 1"
+            ><template v-if="row.published_revision"
+              ><code>{{ shortRevision(row.published_revision) }}</code
+              ><CopyButton
+                :value="row.published_revision"
+                :name="t('schemas.revision')" /></template
+            ><span
+              class="muted"
+              v-else
+              >{{ ui('未发布', 'Unpublished') }}</span
+            ></template
+          >
           <template v-if="column === 2">
             <Button
               type="text"
@@ -202,7 +255,7 @@ async function publish(row: SharedSchema) {
       :aria-label="t('schemas.schema')"
     >
       <PageRefreshNotice :disabled="saving" />
-      <Alert>{{ t('schemas.pinHelp') }}</Alert>
+
       <Alert
         v-if="!ready || recordChanged"
         type="warning"
@@ -216,7 +269,7 @@ async function publish(row: SharedSchema) {
       >
         <fieldset
           class="schema-draft"
-          :disabled="!!draft.id && !access.can('schemas:write', 'schema', draft.id)"
+          :disabled="!writable || saving"
         >
           <div class="form-grid">
             <label
@@ -244,10 +297,14 @@ async function publish(row: SharedSchema) {
               }}<Textarea
                 :placeholder="t('forms.descriptionExample')"
                 v-model="draft.description"
+                :auto-size="{ minRows: 1, maxRows: 5 }"
             /></label>
           </div>
+          <p class="muted">{{ t('schemas.pinHelp') }}</p>
           <SchemaEditor
-            v-if="!draft.id || access.can('schemas:write', 'schema', draft.id)"
+            v-if="writable"
+            inline
+            workspace
             :schema="draft.definition"
             :label="t('schemas.definition')"
           />
@@ -258,28 +315,53 @@ async function publish(row: SharedSchema) {
           />
         </fieldset>
       </form>
-      <Alert
-        v-if="actionError"
-        type="error"
-        >{{ actionError }}</Alert
+      <section
+        v-if="impact && (impact.api_ids.length || impact.schema_keys.length)"
+        class="schema-history"
       >
-      <section v-if="impact">
-        <h3>{{ t('schemas.impact') }}</h3>
-        <p>{{ t('schemas.noAutoUpdate') }}</p>
-        <CodePreview
-          :value="JSON.stringify(impact, null, 2)"
-          :title="t('schemas.impact')"
-        />
+        <h2>{{ t('schemas.impact') }}</h2>
+        <div
+          class="action-row"
+          v-if="impact.api_ids.length"
+        >
+          <span>API ({{ impact.api_ids.length }})</span>
+          <Tag
+            v-for="item in referencedAPIs"
+            :key="item.id"
+            >{{ item.name }}</Tag
+          >
+        </div>
+        <div
+          class="action-row"
+          v-if="impact.schema_keys.length"
+        >
+          <span>Schema ({{ impact.schema_keys.length }})</span>
+          <Tag
+            v-for="key in impact.schema_keys"
+            :key="key"
+            >{{ data.find((row) => row.key === key)?.name ?? key }}</Tag
+          >
+        </div>
       </section>
-      <section>
-        <h3>{{ t('schemas.revisions') }}</h3>
+      <section
+        v-if="versions.length"
+        class="schema-history"
+      >
+        <h2>{{ t('schemas.revisions') }} ({{ versions.length }})</h2>
         <details
           v-for="version in versions"
           :key="version.revision"
         >
           <summary>
-            <code>{{ version.revision }}</code>
+            <code>{{ shortRevision(version.revision) }}</code>
           </summary>
+          <div class="action-row">
+            {{ t('schemas.revision')
+            }}<CopyButton
+              :value="version.revision"
+              :name="t('schemas.revision')"
+            />
+          </div>
           <CodePreview
             :value="JSON.stringify(version.definition, null, 2)"
             :title="t('schemas.revisions')"
@@ -287,45 +369,46 @@ async function publish(row: SharedSchema) {
         </details>
       </section>
     </section>
-    <template #footer>
-      <footer
-        v-if="draft && (!draft.id || access.can('schemas:write', 'schema', draft.id))"
-        class="action-row schema-actions"
-      >
-        <Button
-          :disabled="saving"
-          @click="closeEditor"
-          >{{ t('common.cancel') }}</Button
-        >
-        <Button
-          :loading="saving"
-          :disabled="!ready || recordChanged"
-          type="primary"
-          form="shared-schema-form"
-          html-type="submit"
-          >{{ t('apIs.saveDraft') }}</Button
-        >
-      </footer>
-    </template>
   </PageView>
 </template>
 
 <style scoped>
-.schema-workspace {
-  display: grid;
-  width: min(100%, 960px);
-  gap: 16px;
+.schema-page {
+  max-width: 1520px;
+  width: 100%;
 }
-.schema-actions {
-  justify-content: end;
-  background: var(--color-bg-2);
-  border-top: 1px solid var(--line);
-  padding-block: 12px;
-}
-
-.schema-draft {
+.schema-workspace,
+.schema-draft,
+.schema-history {
   display: grid;
-  gap: 16px;
   min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.schema-draft {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  container: definition / inline-size;
+}
+.schema-draft .form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+}
+.schema-draft .muted {
+  margin: 0;
+  line-height: 22px;
+}
+.schema-history,
+.schema-draft > .schema-editor {
+  border-top: 1px solid var(--color-border-2);
+  padding-top: 20px;
+}
+@container definition (min-width:1080px) {
+  .schema-draft .form-grid {
+    grid-template-columns: 1fr 1fr 1.2fr;
+  }
+  .schema-draft .form-grid .full {
+    grid-column: auto;
+  }
 }
 </style>
