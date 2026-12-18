@@ -336,6 +336,8 @@ CREATE TABLE gateway.versions (
   snapshot jsonb NOT NULL CHECK (jsonb_typeof(snapshot) = 'object'),
   kind text NOT NULL CHECK (kind IN ('api', 'bundle', 'rollback', 'upstream', 'policy', 'system')),
   actor uuid NOT NULL,
+  actor_type text NOT NULL CHECK (actor_type IN ('account', 'operator_account', 'management_client', 'external_operator')),
+  actor_name text NOT NULL,
   note text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
@@ -459,6 +461,7 @@ CREATE TRIGGER immutable_release BEFORE UPDATE OR DELETE ON gateway.versions
 
 CREATE TABLE gateway.instances (
   instance_id uuid PRIMARY KEY,
+  instance_name text NOT NULL CHECK (length(btrim(instance_name)) BETWEEN 1 AND 120),
   desired_generation bigint NOT NULL CHECK (desired_generation >= 0),
   loaded_generation bigint NOT NULL CHECK (loaded_generation >= 0),
   loaded_version_id bigint REFERENCES gateway.versions,
@@ -479,6 +482,7 @@ CREATE INDEX instance_heartbeat ON gateway.instances(last_seen_at);
 CREATE TABLE gateway.release_targets (
   version_id bigint NOT NULL REFERENCES gateway.versions,
   instance_id uuid NOT NULL,
+  instance_name text NOT NULL CHECK (length(btrim(instance_name)) BETWEEN 1 AND 120),
   required_generation bigint NOT NULL CHECK (required_generation > 0),
   deadline timestamptz NOT NULL,
   confirmed_at timestamptz,
@@ -867,7 +871,8 @@ REVOKE ALL ON FUNCTION gateway.portal_session_developer(bytea) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gateway.portal_session_developer(bytea) TO sona_gateway;
 GRANT USAGE ON SCHEMA gateway, audit TO sona_gateway;
 GRANT EXECUTE ON FUNCTION gateway.upstream_credential(uuid) TO sona_gateway;
-GRANT SELECT ON gateway.versions, gateway.active TO sona_gateway;
+GRANT SELECT (id, snapshot) ON gateway.versions TO sona_gateway;
+GRANT SELECT ON gateway.active TO sona_gateway;
 GRANT SELECT, INSERT, UPDATE ON gateway.instances TO sona_gateway;
 GRANT SELECT ON gateway.instances TO sona_server;
 GRANT SELECT, INSERT ON gateway.release_targets TO sona_server;

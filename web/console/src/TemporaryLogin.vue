@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../shared/src/decision'
 import { t } from '../../shared/src/locale'
 import { timestamp } from '../../shared/src/api'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
@@ -9,8 +10,8 @@ import type { TemporaryLogin } from './consoleAPI'
 defineProps<{ login: TemporaryLogin; title?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const confirmClose = ref(false)
-function canLeave() {
-  return window.confirm(t('temporarySafety.leaveWarning'))
+async function canLeave() {
+  return await confirmDiscard(t('temporarySafety.leaveWarning'), true)
 }
 defineExpose({ canLeave })
 function beforeUnload(event: BeforeUnloadEvent) {

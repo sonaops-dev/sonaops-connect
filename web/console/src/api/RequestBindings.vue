@@ -40,7 +40,6 @@ const missingBindings = computed(() =>
 
 const tr = (zh: string, en: string) => (locale.value === 'zh-CN' ? zh : en)
 const selected = ref<number>()
-const preview = ref(false)
 watch(
   () => props.route.bindings.length,
   (count) => {
@@ -60,12 +59,10 @@ const unassigned = computed(() =>
   upstreamPaths.value.filter((field) => !props.route.bindings.some((row) => row.target === field)),
 )
 function closeInspector() {
-  preview.value = false
   selected.value = undefined
 }
 function edit(binding: object) {
   selected.value = bindingKey(binding)
-  preview.value = false
   nextTick(() =>
     document
       .getElementById('mapping-' + selected.value)
@@ -73,6 +70,11 @@ function edit(binding: object) {
       ?.focus(),
   )
 }
+function locate(target: string) {
+  const row = props.route.bindings.find((b) => b.target === target)
+  if (row) edit(row)
+}
+defineExpose({ locate })
 function add(target = '') {
   const list = props.route.bindings
   list.push({ target, source: { kind: 'public' } })
@@ -138,38 +140,6 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
     return tr('检查类型', 'Check types')
   return ''
 }
-const sample = computed(() => {
-  const result: Record<string, unknown> = Object.create(null)
-  const branches = new Set<unknown>()
-  for (const { target, source } of props.route.bindings) {
-    if (!target) continue
-    const [location, ...parts] = target.split('.')
-    const fields = location === 'body' ? [location, ...parts] : [location, parts.join('.')]
-    let parent = result
-    for (const field of fields.slice(0, -1)) {
-      if (!Object.hasOwn(parent, field)) {
-        parent[field] = Object.create(null)
-        branches.add(parent[field])
-      }
-      if (!branches.has(parent[field])) return tr('目标字段冲突', 'Conflicting target fields')
-      parent = parent[field] as Record<string, unknown>
-    }
-    const key = fields[fields.length - 1]
-    if (Object.hasOwn(parent, key)) return tr('目标字段冲突', 'Conflicting target fields')
-    const model =
-      source.kind === 'public' && source.ref
-        ? schema(props.route.public_request, source.ref)
-        : undefined
-    parent[key] = source.conversion
-      ? '[' + source.conversion.kind + ']'
-      : source.kind === 'fixed'
-        ? source.value === undefined
-          ? '…'
-          : source.value
-        : (model?.default ?? model?.enum?.[0] ?? '[' + (summary(source) || '…') + ']')
-  }
-  return JSON.stringify(result, null, 2)
-})
 </script>
 
 <template>
@@ -194,14 +164,6 @@ const sample = computed(() => {
       >
       <Button
         size="small"
-        v-if="route.bindings.length"
-        @click="preview = !preview"
-        :aria-pressed="preview"
-        >{{ tr('预览请求', 'Preview request') }}</Button
-      >
-      <Button
-        size="small"
-        type="primary"
         @click="add()"
         >{{ t('routeForm.addBinding') }}</Button
       >
@@ -243,7 +205,7 @@ const sample = computed(() => {
     <div
       v-if="hasRows"
       class="mapping-layout"
-      :class="{ split: preview || active }"
+      :class="{ split: active }"
     >
       <div class="list">
         <table>
@@ -259,7 +221,7 @@ const sample = computed(() => {
             <tr
               v-for="binding in route.bindings"
               :key="bindingKey(binding)"
-              :class="{ chosen: active === binding && !preview }"
+              :class="{ chosen: active === binding }"
               @click="edit(binding)"
             >
               <td>
@@ -305,11 +267,9 @@ const sample = computed(() => {
           </tbody>
         </table>
       </div>
-      <aside v-show="preview || active">
+      <aside v-show="active">
         <div class="toolbar">
-          <strong>{{
-            preview ? tr('请求示意', 'Request outline') : tr('映射设置', 'Mapping settings')
-          }}</strong>
+          <strong>{{ tr('映射设置', 'Mapping settings') }}</strong>
           <Button
             size="mini"
             :aria-label="tr('关闭', 'Close')"
@@ -317,23 +277,11 @@ const sample = computed(() => {
             >×</Button
           >
         </div>
-        <template v-if="preview">
-          <p class="muted">
-            {{
-              tr(
-                '仅预览映射字段。动态值以占位符表示，不执行表达式或调用上游。',
-                'Mapped fields only. Dynamic values use placeholders. No expressions run or requests are sent.',
-              )
-            }}
-          </p>
-          <code>{{ route.upstream_method }} {{ route.upstream_path }}</code>
-          <pre>{{ sample }}</pre>
-        </template>
         <fieldset
           v-for="(binding, index) in route.bindings"
           :key="bindingKey(binding)"
           :id="'mapping-' + bindingKey(binding)"
-          v-show="!preview && active === binding"
+          v-show="active === binding"
           class="editor-section"
           @reveal-field="edit(binding)"
         >
@@ -480,18 +428,11 @@ tbody tr.chosen {
 }
 aside {
   position: sticky;
-  top: 12px;
-  max-height: 60vh;
-  overflow: auto;
+  top: 64px;
   border: 1px solid var(--color-border-2);
   padding: 16px;
-  border-radius: 6px;
+  border-radius: var(--border-radius-small);
   overflow-wrap: anywhere;
-}
-aside pre {
-  white-space: pre-wrap;
-  background: var(--color-fill-1);
-  padding: 12px;
 }
 aside > fieldset {
   border: 0;
@@ -509,9 +450,7 @@ aside :deep(fieldset) {
   .split {
     grid-template-columns: minmax(0, 1fr);
   }
-  .split .list {
-    max-height: 38vh;
-  }
+
   aside {
     position: static;
     grid-row: 1;

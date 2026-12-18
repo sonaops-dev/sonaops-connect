@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
 import { t } from '../../../shared/src/locale'
 import { timestamp } from '../../../shared/src/api'
 import Modal from '../../../shared/src/Modal.vue'
@@ -6,8 +7,8 @@ import SecretInput from '../../../shared/src/SecretInput.vue'
 
 defineProps<{ mock: { url: string; token: string; method: string; expires_at: string } }>()
 const emit = defineEmits<{ close: [] }>()
-function close() {
-  if (window.confirm(t('review.mockLeave'))) emit('close')
+async function close() {
+  if (await confirmDiscard(t('review.mockLeave'), true)) emit('close')
 }
 </script>
 

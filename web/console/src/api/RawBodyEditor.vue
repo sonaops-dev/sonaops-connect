@@ -18,8 +18,8 @@ const media = [
     <Alert type="warning">{{
       response ? t('raw.responseBoundary') : t('raw.requestBoundary')
     }}</Alert>
-    <label
-      >{{ t('raw.allowedMedia')
+    <div class="control-field">
+      {{ t('raw.allowedMedia')
       }}<Select
         v-model="spec.media_types"
         allow-create
@@ -29,7 +29,7 @@ const media = [
         :aria-label="t('raw.allowedMedia')"
         :placeholder="t('forms.enterValue', { field: t('raw.allowedMedia') })"
       />
-    </label>
+    </div>
     <LimitField
       kind="bytes"
       :label="locale === 'zh-CN' ? '正文大小上限' : 'Body size limit'"

@@ -109,22 +109,26 @@ const valid = computed(
           placeholder="orders"
           :input-attrs="{ required: true }"
       /></label>
-      <label
-        >{{ t('routeForm.apiGroup')
+      <div class="control-field">
+        {{ t('routeForm.apiGroup')
         }}<Select
+          :aria-label="t('routeForm.apiGroup')"
           v-model="group"
           allow-search
           :placeholder="t('routeForm.selectGroup')"
           :options="groups.map((g) => ({ value: g.id, label: g.name }))"
-      /></label>
-      <label
-        >{{ t('routeForm.upstream')
+        />
+      </div>
+      <div class="control-field">
+        {{ t('routeForm.upstream')
         }}<Select
+          :aria-label="t('routeForm.upstream')"
           v-model="upstream"
           allow-search
           :placeholder="t('routeForm.selectUpstream')"
           :options="services.map((s) => ({ value: s.id, label: s.name }))"
-      /></label>
+        />
+      </div>
     </div>
     <p
       v-if="!groups.length || !services.length"

@@ -355,8 +355,8 @@ function reveal(event: Event) {
       <div class="body-options">
         <strong v-if="webhook">JSON · {{ t('requestEditor.requireBody') }}</strong>
         <template v-else>
-          <label
-            >{{ t('raw.format')
+          <div class="control-field">
+            {{ t('raw.format')
             }}<Select
               :model-value="spec.format"
               :aria-label="title + ' ' + t('raw.format')"
@@ -366,7 +366,8 @@ function reveal(event: Event) {
                 { value: 'raw', label: t('raw.pass') },
               ]"
               @change="emit('format', $event as RequestSpec['format'], true)"
-          /></label>
+            />
+          </div>
           <Checkbox
             v-if="spec.body"
             :model-value="!!spec.body_required"
@@ -439,7 +440,7 @@ function reveal(event: Event) {
 .body-options {
   margin-bottom: 16px;
 }
-.body-options label {
+.body-options .format-select {
   display: flex;
   align-items: center;
   gap: 12px;

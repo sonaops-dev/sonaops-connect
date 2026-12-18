@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
 import ScopePresets from '../ScopePresets.vue'
 import QuickValues from '../../../shared/src/QuickValues.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
@@ -117,14 +118,14 @@ const credentialWriteBlocked = computed(
 const editorDirty = computed(
   () => !!editor.value && JSON.stringify([editor.value, cidrs.value]) !== initialEditor.value,
 )
-function canLeave() {
+async function canLeave() {
   if (saving.value) return false
-  if (issued.value) return window.confirm(t('managementClients.discardIssuedSecret'))
-  return !editorDirty.value || window.confirm(t('managementClients.discardEditor'))
+  if (issued.value) return await confirmDiscard(t('managementClients.discardIssuedSecret'), true)
+  return !editorDirty.value || (await confirmDiscard(t('managementClients.discardEditor')))
 }
 defineExpose({ canLeave })
-function closeEditor() {
-  if (canLeave()) editor.value = undefined
+async function closeEditor() {
+  if (await canLeave()) editor.value = undefined
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (saving.value || issued.value || editorDirty.value) {
@@ -134,8 +135,8 @@ function beforeUnload(event: BeforeUnloadEvent) {
 }
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onUnmounted(() => window.removeEventListener('beforeunload', beforeUnload))
-function closeCredentials() {
-  if (!canLeave()) return
+async function closeCredentials() {
+  if (!(await canLeave())) return
   selected.value = undefined
   issued.value = undefined
 }
@@ -179,7 +180,7 @@ function edit(client?: ManagementClient) {
   cidrs.value = policy.allowed_cidrs.join('\n')
   initialEditor.value = JSON.stringify([editor.value, cidrs.value])
 }
-function save() {
+async function save() {
   const entry = editor.value
   if (!entry || status.value !== 'ready' || editorChanged.value || saving.value) return
   return run(async () => {
@@ -236,7 +237,7 @@ async function refreshCredentials(client: ManagementClient) {
       err instanceof APIError && err.status === 401 ? t('common.sessionExpired') : message(err)
   }
 }
-function issueCredential() {
+async function issueCredential() {
   const client = selected.value
   if (
     !client ||
@@ -246,7 +247,8 @@ function issueCredential() {
     credentialWriteBlocked.value
   )
     return
-  if (issued.value && !window.confirm(t('managementClients.discardIssuedSecret'))) return
+  if (issued.value && !(await confirmDiscard(t('managementClients.discardIssuedSecret'), true)))
+    return
   issued.value = undefined
   return run(async () => {
     try {
@@ -262,7 +264,7 @@ function issueCredential() {
     await refreshCredentials(client)
   })
 }
-function revoke() {
+async function revoke() {
   const client = selected.value
   const credential = revokeTarget.value
   if (

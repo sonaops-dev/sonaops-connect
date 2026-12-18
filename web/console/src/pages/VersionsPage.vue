@@ -1,20 +1,8 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
 import { t } from '../../../shared/src/locale'
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
-import {
-  Alert,
-  Button,
-  Dropdown,
-  Doption,
-  Collapse,
-  CollapseItem,
-  Spin,
-  Badge,
-  Tag,
-  Textarea,
-  Select,
-} from '@arco-design/web-vue'
-import { IconMore } from '@arco-design/web-vue/es/icon'
+import { Alert, Button, Table, Badge, Tag, Textarea, Select } from '@arco-design/web-vue'
 import { useConsoleAccess } from '../access'
 import CandidateReview from '../api/CandidateReview.vue'
 import MockRecovery from '../api/MockRecovery.vue'
@@ -26,10 +14,11 @@ import type { APIRoute } from '../../../shared/src/api'
 import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
-import Modal from '../../../shared/src/Modal.vue'
+import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
+import PageSkeleton from '../../../shared/src/PageSkeleton.vue'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
-import { timestamp } from '../../../shared/src/api'
+import { timestamp, uiMessage } from '../../../shared/src/api'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading }>()
@@ -38,18 +27,14 @@ import type { Version } from '../consoleAPI'
 import DeploymentEvidence from '../DeploymentEvidence.vue'
 import { deploymentLabels } from '../deploymentPresentation'
 const access = useConsoleAccess()
-const publishers = ref(new Map<string, string>())
-onMounted(async () => {
-  if (!access.isAdmin()) return
-  try {
-    const accounts = await admin.list<{ id: string; email: string }>('operator-accounts')
-    publishers.value = new Map(accounts.map((account) => [account.id, account.email]))
-  } catch {
-    // Release history remains usable when the account directory is unavailable.
-  }
-})
-function publisher(actor: string) {
-  return publishers.value.get(actor) || t('versions.publisherUnknown')
+const actorLabels = {
+  account: 'versions.admin',
+  operator_account: 'versions.operator',
+  management_client: 'versions.client',
+  external_operator: 'versions.external',
+} as const
+function publisher(row: Version) {
+  return row.actor_name || t(actorLabels[row.actor_type])
 }
 const {
   data: versions,
@@ -83,9 +68,10 @@ const filteredVersions = computed(() =>
 let polling: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   polling = setInterval(() => {
+    now.value = Date.now()
     if (
       saving.value ||
-      record.value ||
+      (record.value && !diff.value) ||
       candidateReview.value?.isBusy() ||
       document.visibilityState !== 'visible'
     )
@@ -98,6 +84,8 @@ onBeforeUnmount(() => {
 })
 const record = ref<{ id?: number; note: string }>()
 const candidateReview = ref<{
+  canReview: boolean
+  review: () => void
   hasWork: () => boolean
   isBusy: () => boolean
   getMock: () => { url: string; token: string; method: string; expires_at: string } | undefined
@@ -120,6 +108,7 @@ type RouteChange = {
 interface ReleaseDiff extends ReviewablePlan {
   effective_governance: Record<string, EffectiveGovernance>
   active_version: number
+  expires_at: string
   version_id?: number
   added: RouteChange[]
   changed: RouteChange[]
@@ -127,18 +116,23 @@ interface ReleaseDiff extends ReviewablePlan {
   validation_error?: string
 }
 const diff = ref<ReleaseDiff>()
+const changes = computed(() =>
+  diff.value
+    ? (['removed', 'added', 'changed'] as const).flatMap((kind) =>
+        diff.value![kind].map((row) => ({ ...row, kind })),
+      )
+    : [],
+)
+const isRemoval = computed(
+  () => !!diff.value?.removed.length && !diff.value.added.length && !diff.value.changed.length,
+)
+const now = ref(Date.now())
+const expired = computed(() => !!diff.value && Date.parse(diff.value.expires_at) <= now.value)
 const reviewChanged = computed(
   () =>
     !!diff.value && (versions.value.find((v) => v.active)?.id ?? 0) !== diff.value.active_version,
 )
-const blocked = computed(() => status.value !== 'ready' || reviewChanged.value)
-const showDialogs = computed(
-  () =>
-    status.value !== 'unauthenticated' &&
-    status.value !== 'forbidden' &&
-    status.value !== 'initial-loading' &&
-    status.value !== 'initial-error',
-)
+const blocked = computed(() => status.value !== 'ready' || reviewChanged.value || expired.value)
 watch(
   status,
   (value) => {
@@ -164,12 +158,12 @@ function hasWork() {
       !!candidateReview.value?.hasWork())
   )
 }
-function canLeave() {
-  return !reviewBusy() && (!hasWork() || window.confirm(t('draftGuard.release')))
+async function canLeave() {
+  return !reviewBusy() && (!hasWork() || (await confirmDiscard(t('draftGuard.release'))))
 }
 defineExpose({ canLeave })
-function closeRelease() {
-  if (canLeave()) record.value = undefined
+async function closeRelease() {
+  if (await canLeave()) record.value = undefined
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (reviewBusy() || hasWork()) {
@@ -179,27 +173,29 @@ function beforeUnload(event: BeforeUnloadEvent) {
 }
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
-function changeSelection() {
+async function changeSelection() {
   if (reviewBusy()) return
-  if (candidateReview.value?.hasWork() && !window.confirm(t('versions.discardReview'))) return
+  if (candidateReview.value?.hasWork() && !(await confirmDiscard(t('versions.discardReview'))))
+    return
   diff.value = undefined
   reviewRevision.value = undefined
 }
 watch(selected, () => {
   if (!record.value?.id) diff.value = undefined
 })
-function previewSelected() {
+async function previewSelected() {
   if (blocked.value) return
   return run(async () => {
     reviewRevision.value = undefined
     diff.value = await admin.send('publish/plan', 'POST', { api_ids: selected.value })
   })
 }
-function openRelease(id?: number) {
+async function openRelease(id?: number) {
   if (status.value !== 'ready') return
   diff.value = undefined
   reviewRevision.value = undefined
   selected.value = []
+  apis.value = []
   record.value = { id, note: '' }
   return run(async () => {
     if (id) diff.value = await admin.send('versions/' + id + '/plan', 'POST', {})
@@ -208,11 +204,29 @@ function openRelease(id?: number) {
     }
   })
 }
+async function regenerate() {
+  const entry = record.value
+  if (!entry || reviewBusy()) return
+  if (candidateReview.value?.hasWork() && !(await confirmDiscard(t('versions.discardReview'))))
+    return
+  await refresh()
+  if (status.value !== 'ready' || record.value !== entry) return
+  reviewRevision.value = undefined
+  diff.value = undefined
+  if (entry.id)
+    return run(async () => {
+      diff.value = await admin.send('versions/' + entry.id + '/plan', 'POST', {})
+    })
+  return previewSelected()
+}
+const noteTooLong = computed(() => new TextEncoder().encode(record.value?.note ?? '').length > 500)
 function save() {
   const entry = record.value
   if (
     blocked.value ||
     !entry ||
+    !access.can('releases:publish') ||
+    noteTooLong.value ||
     !diff.value ||
     diff.value.validation_error ||
     !reviewRevision.value
@@ -231,28 +245,37 @@ function save() {
 
 <template>
   <PageView
-    layout="list"
-    :title="props.heading.title"
+    :layout="record ? 'editor' : 'list'"
+    :title="
+      record
+        ? record.id
+          ? t('versions.rollbackTo', { id: record.id })
+          : t('versions.publishARelease')
+        : props.heading.title
+    "
     :description="props.heading.description"
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="status === 'initial-error' ? refresh : undefined"
+    :reload="status === 'initial-error' || status === 'stale' ? refresh : undefined"
   >
-    <section class="panel list-surface">
+    <section
+      v-show="!record"
+      class="panel list-surface"
+    >
       <ListToolbar
         :reload="refresh"
         :loading="busy"
       >
+        <Select
+          v-model="kindFilter"
+          :options="kindOptions"
+          :placeholder="t('versions.allChangeTypes')"
+          :aria-label="t('versions.changeKind')"
+          allow-clear
+          class="version-kind-filter"
+        />
         <template #commands>
-          <Select
-            v-model="kindFilter"
-            :options="kindOptions"
-            :placeholder="t('versions.allChangeTypes')"
-            :aria-label="t('versions.changeKind')"
-            allow-clear
-            class="version-kind-filter"
-          />
           <Button
             v-if="access.can('releases:publish')"
             type="primary"
@@ -264,9 +287,9 @@ function save() {
       </ListToolbar>
       <div class="table-wrap">
         <DataTable
-          :action-column-width="160"
+          :action-column-width="144"
           :numeric-columns="[4, 5]"
-          :column-widths="[150, 148, 190, undefined, 100, 100, 140, 140]"
+          :column-widths="[126, 114, 186, undefined, 76, 86, 124, 124]"
           :column-min-widths="[undefined, undefined, undefined, 160]"
           v-if="filteredVersions.length"
           :rows="filteredVersions"
@@ -292,12 +315,12 @@ function save() {
               <small
                 style="margin-inline-start: 8px"
                 v-if="r.active"
-                >{{ t('versions.activeRelease') }}</small
+                >{{ t('versions.activeShort') }}</small
               ></template
             >
             <template v-if="column === 1">{{ t(changeKinds[r.kind]) }}</template>
             <template v-if="column === 2">{{ timestamp(r.created_at) }}</template>
-            <template v-if="column === 3">{{ publisher(r.actor) }}</template>
+            <template v-if="column === 3">{{ publisher(r) }}</template>
             <template v-if="column === 4">{{ r.route_count }}</template>
             <template v-if="column === 5">{{ r.upstream_count }}</template>
             <template v-if="column === 6">
@@ -318,57 +341,236 @@ function save() {
                 @click="viewingId = r.id"
                 >{{ t('deployment.viewInstances') }}</Button
               >
-              <Dropdown
+              <Button
                 v-if="r.can_restore && access.can('releases:rollback')"
-                trigger="click"
-              >
-                <Button
-                  type="text"
-                  :aria-label="t('versions.rollbackTo', { id: r.id })"
-                  ><template #icon><IconMore /></template
-                ></Button>
-                <template #content
-                  ><Doption
-                    :disabled="status !== 'ready'"
-                    @click="openRelease(r.id)"
-                    >{{ t('versions.rollbackShort') }}</Doption
-                  ></template
-                >
-              </Dropdown></template
+                type="text"
+                :aria-label="t('versions.rollbackTo', { id: r.id })"
+                :disabled="status !== 'ready'"
+                @click="openRelease(r.id)"
+                >{{ t('versions.restore') }}</Button
+              ></template
             >
           </template>
         </DataTable>
         <EmptyState v-else />
       </div>
     </section>
+
+    <section
+      v-if="record"
+      class="panel release-editor"
+    >
+      <Alert
+        v-if="reviewChanged || expired"
+        type="warning"
+        >{{ t(expired ? 'versions.expired' : 'versions.snapshotChanged') }}</Alert
+      >
+      <p class="muted">
+        {{
+          t(
+            record.id
+              ? 'versions.restoreThisReleaseSRoutesAndUpstreamsCurrent'
+              : 'workspace.selectedOnly',
+          )
+        }}
+      </p>
+      <Alert
+        v-if="actionError || diff?.validation_error"
+        type="error"
+        >{{ uiMessage(actionError || diff?.validation_error || '') }}</Alert
+      >
+      <PageSkeleton
+        v-if="saving && !diff && (record.id || !apis.length)"
+        layout="editor"
+      />
+      <APISelection
+        v-else-if="!record.id && !diff"
+        v-model="selected"
+        :apis="apis"
+        :legend="t('workspace.publishSelected')"
+        :empty="t('apIs.noApisConfigured')"
+      />
+      <template v-if="diff">
+        <div class="release-baseline">
+          <h3>
+            {{
+              diff.active_version
+                ? t('versions.compareToActive', { id: diff.active_version })
+                : t('versions.compareToEmpty')
+            }}
+          </h3>
+          <Button
+            v-if="!record.id"
+            type="text"
+            :disabled="reviewBusy()"
+            @click="changeSelection"
+            >{{ t('versions.changeSelection') }}</Button
+          >
+        </div>
+        <Alert
+          v-if="diff.removed.length"
+          type="warning"
+          >{{ t('versions.removalImpact', { count: diff.removed.length }) }}</Alert
+        >
+        <Table
+          :data="changes"
+          row-key="id"
+          :pagination="false"
+          :bordered="false"
+          :columns="[
+            { title: t('versions.changeKind'), slotName: 'kind', width: 116 },
+            { title: t('common.name'), dataIndex: 'name', width: 180 },
+            { title: t('versions.endpoint'), slotName: 'route' },
+          ]"
+          :scroll="{ x: 660 }"
+        >
+          <template #kind="{ record: row }">
+            <Tag
+              :color="row.kind === 'removed' ? 'red' : row.kind === 'added' ? 'green' : 'blue'"
+              >{{
+                t(
+                  row.kind === 'removed'
+                    ? 'versions.removed'
+                    : row.kind === 'added'
+                      ? 'versions.added'
+                      : 'versions.changed',
+                )
+              }}</Tag
+            >
+          </template>
+          <template #route="{ record: row }">
+            <code>{{ row.method }} {{ row.path }}</code>
+            <p
+              v-if="row.fields?.length"
+              class="muted"
+            >
+              {{ row.fields.join(', ') }}
+            </p>
+            <p
+              v-for="warning in row.warnings"
+              :key="warning"
+            >
+              {{ warning }}
+            </p>
+            <p v-if="row.exposed_fields?.length">
+              <Tag color="orange">{{ t('versions.newPublicResponseFields') }}</Tag>
+              {{ row.exposed_fields.join(', ') }}
+            </p>
+          </template>
+        </Table>
+        <EffectiveGovernanceView
+          :policies="diff.effective_governance"
+          :names="
+            Object.fromEntries(
+              [
+                ...apis,
+                ...changes,
+                ...diff.candidates.map((c) => ({ id: c.api_id, name: c.name })),
+              ].map((api) => [api.id, api.name]),
+            )
+          "
+        />
+        <CandidateReview
+          ref="candidateReview"
+          :key="diff.id"
+          v-model="reviewRevision"
+          :plan="diff"
+          :blocked="blocked"
+          external-action
+        />
+        <label class="release-note"
+          >{{ t('common.notes') }}
+          <Textarea
+            v-model="record.note"
+            :placeholder="t('apiBundles.releaseNoteExample')"
+            :auto-size="{ minRows: 2, maxRows: 6 }"
+            :error="noteTooLong"
+            :textarea-attrs="{ 'aria-label': t('common.notes') }"
+          />
+          <span
+            v-if="noteTooLong"
+            class="error-notice"
+            >{{ t('versions.noteLimit') }}</span
+          >
+        </label>
+      </template>
+    </section>
+    <template
+      v-if="record"
+      #footer
+    >
+      <div class="release-actions">
+        <span v-if="diff && reviewRevision && !access.can('releases:publish')">{{
+          t('versions.publishRestricted')
+        }}</span>
+        <span v-if="diff && !access.can('releases:review')">{{
+          t('versions.reviewRestricted')
+        }}</span>
+        <Button
+          :disabled="reviewBusy()"
+          @click="closeRelease"
+          >{{ t('common.cancel') }}</Button
+        >
+        <Button
+          v-if="record.id || diff"
+          :disabled="reviewBusy() || busy || status !== 'ready'"
+          @click="regenerate"
+          >{{ t('versions.regenerate') }}</Button
+        >
+        <Button
+          v-if="!record.id && !diff"
+          type="primary"
+          :disabled="blocked || !selected.length"
+          :loading="saving"
+          @click="previewSelected"
+          >{{ t('workspace.preview') }}</Button
+        >
+        <Button
+          v-else-if="diff && !reviewRevision && access.can('releases:review')"
+          type="primary"
+          :disabled="blocked || !candidateReview?.canReview || !!diff.validation_error"
+          :loading="candidateReview?.isBusy()"
+          @click="candidateReview?.review()"
+          >{{
+            t(
+              diff.candidates.length
+                ? 'review.confirm'
+                : isRemoval
+                  ? 'review.removal'
+                  : 'review.impact',
+            )
+          }}</Button
+        >
+        <Button
+          v-else-if="diff && reviewRevision && access.can('releases:publish')"
+          type="primary"
+          :status="diff.removed.length ? 'danger' : 'normal'"
+          :disabled="blocked || noteTooLong || reviewBusy() || !!diff.validation_error"
+          :loading="saving"
+          @click="save"
+          >{{ t(record.id ? 'versions.confirmApiRecovery' : 'console.publishRelease') }}</Button
+        >
+      </div>
+    </template>
     <template #dialogs>
       <MockRecovery
         v-if="recoveryMock"
         :mock="recoveryMock"
         @close="closeRecoveryMock"
       />
-      <Modal
+      <WorkspaceDrawer
         v-if="viewing"
-        :busy="false"
-        :title="t('deployment.instances')"
-        wide
-        @close="viewingId = undefined"
+        visible
+        mask-closable
+        width="min(600px, 100vw)"
+        :title="t('versions.deploymentTitle', { id: viewing.id })"
+        @cancel="viewingId = undefined"
       >
         <section class="deployment-summary">
-          <div class="deployment-heading">
-            <strong>#{{ viewing.id }}</strong>
-            <span>{{ t(changeKinds[viewing.kind]) }}</span>
-          </div>
-          <dl class="deployment-fields">
-            <div>
-              <dt>{{ t('versions.publishedBy') }}</dt>
-              <dd>{{ publisher(viewing.actor) }}</dd>
-            </div>
-            <div>
-              <dt>{{ t('versions.publishedAt') }}</dt>
-              <dd>{{ timestamp(viewing.created_at) }}</dd>
-            </div>
-          </dl>
+          <p>
+            {{ t(changeKinds[viewing.kind]) }} · {{ publisher(viewing) }} ·
+            {{ timestamp(viewing.created_at) }}
+          </p>
           <p
             v-if="viewing.note"
             class="deployment-note"
@@ -376,238 +578,66 @@ function save() {
             {{ viewing.note }}
           </p>
         </section>
-        <DeploymentEvidence :deployment="viewing.deployment" />
         <DeploymentEvidence
           v-if="viewing.current_deployment"
           :deployment="viewing.current_deployment"
           current
         />
-      </Modal>
-      <Modal
-        v-if="record"
-        :visible="showDialogs"
-        :title="
-          record.id ? t('versions.rollbackTo', { id: record.id }) : t('versions.publishARelease')
-        "
-        :submit="
-          diff && !diff.validation_error && reviewRevision
-            ? record.id
-              ? t('versions.confirmApiRecovery')
-              : t('console.publishRelease')
-            : undefined
-        "
-        :busy="reviewBusy()"
-        :submit-disabled="blocked"
-        :error="actionError || diff?.validation_error"
-        wide
-        @close="closeRelease"
-        @submit="save"
-      >
-        <Alert
-          v-if="status !== 'ready'"
-          type="warning"
-        >
-          {{ t(status === 'refreshing' ? 'pageView.refreshing' : 'pageView.stale') }}
-          <Button
-            v-if="status === 'stale'"
-            :disabled="busy || reviewBusy()"
-            @click="refresh"
-            >{{ t('oneTimeRecovery.retryRefresh') }}</Button
-          >
-        </Alert>
-        <Alert
-          v-else-if="reviewChanged"
-          type="warning"
-          >{{ t('versions.snapshotChanged') }}</Alert
-        >
-        <p class="muted">
-          {{
-            record.id
-              ? t('versions.restoreThisReleaseSRoutesAndUpstreamsCurrent')
-              : t('workspace.selectedOnly')
-          }}
-        </p>
-        <template v-if="!record.id">
-          <APISelection
-            v-if="!diff"
-            v-model="selected"
-            :apis="apis"
-            :legend="t('workspace.publishSelected')"
-            :empty="t('apIs.noApisConfigured')"
-          />
-          <p v-if="diff">{{ t('versions.selectionLocked') }}</p>
-          <Button
-            v-if="diff"
-            :disabled="reviewBusy()"
-            @click="changeSelection"
-            >{{ t('versions.changeSelection') }}</Button
-          >
-          <Button
-            v-if="!diff"
-            :disabled="blocked || !selected.length"
-            :loading="saving"
-            @click="previewSelected"
-            >{{ t('workspace.preview') }}</Button
-          >
-          <p v-if="diff">{{ t('workspace.selectionChange') }}</p>
-        </template>
-        <div
-          v-if="saving && !diff"
-          class="diff-loading"
-          role="status"
-        >
-          <Spin /> {{ t('versions.loadingReleaseChanges') }}
-        </div>
-        <template v-if="diff">
-          <p>
-            {{
-              diff.active_version
-                ? t('versions.compareToActive', { id: diff.active_version })
-                : t('versions.compareToEmpty')
-            }}
-          </p>
-          <Collapse :default-active-key="['added', 'changed', 'removed']">
-            <CollapseItem
-              v-for="(rows, label) in {
-                added: diff.added,
-                changed: diff.changed,
-                removed: diff.removed,
-              }"
-              :key="label"
-              :header="`${t(label === 'added' ? 'versions.added' : label === 'changed' ? 'versions.changed' : 'versions.removed')} · ${rows.length}`"
-              class="diff-group"
-            >
-              <p
-                v-if="!rows.length"
-                class="muted"
-              >
-                {{ t('versions.none') }}
-              </p>
-              <ul v-else>
-                <li
-                  v-for="row in rows"
-                  :key="row.id"
-                >
-                  <span>{{ row.name }}</span>
-                  <code>{{ row.method }} {{ row.path }}</code>
-                  <small v-if="row.fields?.length">{{ row.fields.join(', ') }}</small>
-                  <p
-                    v-for="warning in row.warnings"
-                    :key="warning"
-                  >
-                    {{ warning }}
-                  </p>
-                  <div
-                    v-if="row.exposed_fields?.length"
-                    class="action-row"
-                  >
-                    <Tag color="orange">{{ t('versions.newPublicResponseFields') }}</Tag>
-                    <code
-                      v-for="field in row.exposed_fields"
-                      :key="field"
-                      >{{ field }}</code
-                    >
-                  </div>
-                </li>
-              </ul>
-            </CollapseItem>
-          </Collapse>
-        </template>
-        <CandidateReview
-          v-if="diff"
-          ref="candidateReview"
-          :key="diff.id"
-          v-model="reviewRevision"
-          :plan="diff"
-          :blocked="blocked"
-        />
-        <EffectiveGovernanceView
-          v-if="diff"
-          :policies="diff.effective_governance"
-          :names="
-            Object.fromEntries(
-              [...diff.added, ...diff.changed, ...diff.removed].map((api) => [api.id, api.name]),
-            )
-          "
-        />
-        <label
-          >{{ t('common.notes')
-          }}<Textarea
-            v-model="record.note"
-            :placeholder="t('apiBundles.releaseNoteExample')"
-            :auto-size="{ minRows: 3 }"
-            :max-length="500"
-            :textarea-attrs="{ 'aria-label': t('common.notes') }"
-        /></label>
-        <template #actions>
-          <Button
-            v-if="status === 'ready'"
-            :disabled="reviewBusy() || busy"
-            @click="refresh"
-            >{{ t('pageView.refresh') }}</Button
-          >
-        </template>
-      </Modal>
+        <DeploymentEvidence :deployment="viewing.deployment" />
+      </WorkspaceDrawer>
     </template>
   </PageView>
 </template>
-
 <style scoped>
 .version-kind-filter {
-  min-width: 10rem;
-  width: auto;
+  width: min(240px, 100%);
 }
-.diff-loading {
+.release-editor {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+.release-editor p,
+.deployment-summary p,
+.release-editor h3 {
+  margin: 0;
+}
+.release-editor h3 {
+  font-size: 16px;
+  font-weight: 500;
+}
+.release-baseline,
+.release-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+  justify-content: space-between;
 }
-.diff-group ul {
-  list-style: none;
+.release-actions {
+  justify-content: flex-end;
+  background: var(--color-bg-2);
+  padding: 12px 24px;
+  border-top: 1px solid var(--color-border-2);
 }
-.diff-group li {
-  display: grid;
-  gap: 4px;
-  padding-block: 6px;
-}
+.release-note,
 .deployment-summary {
   display: grid;
-  gap: 14px;
-  padding: 16px;
-  border: 1px solid var(--color-border-2);
-  border-radius: 8px;
+  gap: 8px;
   overflow-wrap: anywhere;
 }
 .deployment-summary {
-  background: var(--color-fill-1);
-}
-.deployment-heading {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.deployment-heading {
-  justify-content: space-between;
-}
-.deployment-heading > strong {
-  font-size: 22px;
-}
-.deployment-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
-  gap: 12px 16px;
-  margin: 0;
-}
-.deployment-fields dt {
-  margin-bottom: 4px;
-  color: var(--color-text-3);
-  font-size: 12px;
-}
-.deployment-fields dd {
-  margin: 0;
+  color: var(--color-text-2);
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--color-border-2);
 }
 .deployment-note {
-  margin: 0;
+  color: var(--color-text-1);
   white-space: pre-wrap;
 }
 </style>

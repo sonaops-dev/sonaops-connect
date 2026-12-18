@@ -68,7 +68,8 @@ const emit = defineEmits<{ cancel: []; open: []; close: [] }>()
 <style scoped>
 .drawer-content {
   display: grid;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
   min-width: 0;
 }
 </style>

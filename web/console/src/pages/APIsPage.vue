@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
 import SuggestKey from '../SuggestKey.vue'
 import HttpMethod from '../../../shared/src/HttpMethod.vue'
 import { captureWorkspacePosition } from '../../../shared/src/workspaceScroll'
@@ -296,15 +297,15 @@ watch(
   },
   { flush: 'sync' },
 )
-function canClosePlan() {
+async function canClosePlan() {
   if (saving.value || reviewPanel.value?.isBusy()) return false
   return (
     (!reviewPanel.value?.hasWork() && !releaseNote.value.trim()) ||
-    window.confirm(t('versions.discardReview'))
+    (await confirmDiscard(t('versions.discardReview')))
   )
 }
-function closePlan() {
-  if (canClosePlan()) {
+async function closePlan() {
+  if (await canClosePlan()) {
     plan.value = undefined
     planIds.value = []
   }
@@ -321,7 +322,7 @@ function importCreated() {
   importOpen.value = false
   return refresh()
 }
-function preview(ids: string[]) {
+async function preview(ids: string[]) {
   if (!startWorkspace()) return
   planIds.value = [...ids]
   return run(async () => {
@@ -330,7 +331,7 @@ function preview(ids: string[]) {
     releaseNote.value = ''
   })
 }
-function publish() {
+async function publish() {
   if (
     blocked.value ||
     reviewPanel.value?.isBusy() ||
@@ -443,21 +444,21 @@ function workbenchHasWork() {
 function workbenchBusy() {
   return !!embeddedWorkbench.value?.isBusy() || !!standaloneWorkbench.value?.isBusy()
 }
-function confirmEditorLeave() {
+async function confirmEditorLeave() {
   const editorDirty = dirty.value || !!(route.value && saveImportReview.value)
   const testDirty = workbenchHasWork()
-  if (editorDirty && testDirty) return window.confirm(t('apiWorkbench.discardAll'))
-  if (editorDirty) return window.confirm(t('apIs.discardUnsavedApiChanges'))
-  return !testDirty || window.confirm(t('apiWorkbench.discard'))
+  if (editorDirty && testDirty) return await confirmDiscard(t('apiWorkbench.discardAll'))
+  if (editorDirty) return await confirmDiscard(t('apIs.discardUnsavedApiChanges'))
+  return !testDirty || (await confirmDiscard(t('apiWorkbench.discard')))
 }
 const dirty = computed(() => !!route.value && JSON.stringify(route.value) !== initialRoute.value)
 const canTestCurrent = computed(() => canTestAPI(routeID.value))
-function canLeave() {
+async function canLeave() {
   if (saving.value || workbenchBusy()) return false
-  if (plan.value && !canClosePlan()) return false
-  if (importForm.value?.hasChanges()) return window.confirm(t('apiDraft.discardImport'))
-  if (taskForm.value?.hasChanges()) return window.confirm(t('apiDraft.discardTask'))
-  return confirmEditorLeave()
+  if (plan.value && !(await canClosePlan())) return false
+  if (importForm.value?.hasChanges()) return await confirmDiscard(t('apiDraft.discardImport'))
+  if (taskForm.value?.hasChanges()) return await confirmDiscard(t('apiDraft.discardTask'))
+  return await confirmEditorLeave()
 }
 defineExpose({ canLeave })
 let listReturn: ReturnType<typeof captureWorkspacePosition> | undefined
@@ -474,18 +475,18 @@ function hideEditor() {
   route.value = undefined
   if (linkedAPIID.value) emit('navigate', 'apis', apiParams())
 }
-function closeEditor() {
-  if (!saving.value && !workbenchBusy() && confirmEditorLeave()) hideEditor()
+async function closeEditor() {
+  if (!saving.value && !workbenchBusy() && (await confirmEditorLeave())) hideEditor()
 }
-function closeTest() {
-  if (!workbenchBusy() && confirmEditorLeave()) testingID.value = ''
+async function closeTest() {
+  if (!workbenchBusy() && (await confirmEditorLeave())) testingID.value = ''
 }
-function closeImport() {
-  if (!importForm.value?.hasChanges() || window.confirm(t('apiDraft.discardImport')))
+async function closeImport() {
+  if (!importForm.value?.hasChanges() || (await confirmDiscard(t('apiDraft.discardImport'))))
     importOpen.value = false
 }
-function closeTask() {
-  if (!taskForm.value?.hasChanges() || window.confirm(t('apiDraft.discardTask')))
+async function closeTask() {
+  if (!taskForm.value?.hasChanges() || (await confirmDiscard(t('apiDraft.discardTask'))))
     taskOpen.value = false
 }
 function beforeUnload(event: BeforeUnloadEvent) {
@@ -615,7 +616,7 @@ const missingTargets = computed(() => {
       )
     : []
 })
-function reviewSaved() {
+async function reviewSaved() {
   const id = routeID.value
   if (
     !id ||
@@ -623,7 +624,7 @@ function reviewSaved() {
     dirty.value ||
     blocked.value ||
     workbenchBusy() ||
-    !confirmEditorLeave()
+    !(await confirmEditorLeave())
   )
     return
   hideEditor()
@@ -653,10 +654,9 @@ watch(
   },
   { flush: 'post' },
 )
-const validationSummary = ref<HTMLElement>()
 const invalidFields = ref<{ label: string; field: HTMLElement; section: string }[]>([])
 
-function focusField(error: (typeof invalidFields.value)[number]) {
+async function focusField(error: (typeof invalidFields.value)[number]) {
   activeSection.value = error.section
   void nextTick(async () => {
     error.field.dispatchEvent(new Event('reveal-field', { bubbles: true }))
@@ -668,12 +668,15 @@ function focusField(error: (typeof invalidFields.value)[number]) {
     ) {
       details.open = true
     }
-    error.field.focus()
+    const target =
+      error.field.querySelector<HTMLElement>('input:not([disabled]),textarea,[tabindex]') ??
+      error.field
+    target.focus({ preventScroll: true })
     error.field.scrollIntoView({ block: 'center' })
   })
 }
 
-function validateEditor(draft: APIRoute) {
+function validateEditor(draft: APIRoute, moveFocus = true) {
   const form = editorForm.value
   if (!form) return true
   const fields: typeof invalidFields.value = []
@@ -693,7 +696,7 @@ function validateEditor(draft: APIRoute) {
         section === 'api-outcomes'
           ? 'api-response'
           : section === 'api-bindings'
-            ? 'api-upstream'
+            ? 'api-request'
             : section,
     })
   }
@@ -709,13 +712,21 @@ function validateEditor(draft: APIRoute) {
       fields.push({
         label,
         field,
-        section: field.closest('#api-upstream') ? 'api-upstream' : 'api-base',
+        section: 'api-base',
       })
   }
   invalidFields.value = fields
-  if (fields.length) void nextTick(() => validationSummary.value?.focus())
+  if (fields.length && moveFocus) void focusField(fields[0])
   return !fields.length
 }
+
+watch(
+  route,
+  (draft) => {
+    if (draft && invalidFields.value.length) validateEditor(draft, false)
+  },
+  { deep: true, flush: 'post' },
+)
 
 const saveForTest = computed(
   () =>
@@ -723,7 +734,7 @@ const saveForTest = computed(
     !saveImportReview.value &&
     (!routeID.value || (canTestCurrent.value && dirty.value)),
 )
-function save(stay = false) {
+async function save(stay = false) {
   const draft = route.value
   if (!draft || !canEditCurrent.value || workbenchBusy() || blocked.value || !validateEditor(draft))
     return
@@ -731,13 +742,6 @@ function save(stay = false) {
     saveImportReview.value(draft)
     saveImportReview.value = undefined
     route.value = undefined
-    return
-  }
-  if (!draft.group_id || !draft.upstream_id) {
-    actionError.value = t('apIs.selectAnApiGroupAndUpstreamBeforeSaving')
-    activeSection.value = draft.group_id ? 'api-upstream' : 'api-base'
-    const field = t(!draft.group_id ? 'routeForm.apiGroup' : 'routeForm.upstream')
-    void nextTick(() => document.querySelector<HTMLElement>(`[aria-label="${field}"]`)?.focus())
     return
   }
   return run(async () => {
@@ -897,8 +901,6 @@ function save(stay = false) {
     >
       <section
         v-if="invalidFields.length"
-        ref="validationSummary"
-        tabindex="-1"
         class="panel padded validation-summary"
         role="alert"
       >
@@ -917,6 +919,7 @@ function save(stay = false) {
         </ul>
       </section>
       <RouteForm
+        :api-id="routeID"
         v-model:section="activeSection"
         :invalid-sections="invalidFields.map((item) => item.section)"
         :route="route"
@@ -966,7 +969,7 @@ function save(stay = false) {
               <span
                 >{{ t('workspace.unmapped') }} <code>{{ missingTargets.join(', ') }}</code></span
               >
-              <Button @click="activeSection = 'api-upstream'">{{ t('workspace.forward') }}</Button>
+              <Button @click="activeSection = 'api-request'">{{ t('workspace.forward') }}</Button>
             </div>
             <TestEvidence
               :evidence="currentApi?.test_evidence"

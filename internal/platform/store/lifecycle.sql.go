@@ -187,13 +187,14 @@ func (q *Queries) InsertChangeSet(ctx context.Context, arg InsertChangeSetParams
 }
 
 const insertReleaseTarget = `-- name: InsertReleaseTarget :exec
-INSERT INTO gateway.release_targets(version_id, instance_id, required_generation, deadline)
-VALUES ($1, $2::uuid, $3, $4::timestamptz)
+INSERT INTO gateway.release_targets(version_id, instance_id, instance_name, required_generation, deadline)
+VALUES ($1, $2::uuid, $3, $4, $5::timestamptz)
 `
 
 type InsertReleaseTargetParams struct {
 	VersionID          int64
 	InstanceID         pgtype.UUID
+	InstanceName       string
 	RequiredGeneration int64
 	Deadline           pgtype.Timestamptz
 }
@@ -202,6 +203,7 @@ func (q *Queries) InsertReleaseTarget(ctx context.Context, arg InsertReleaseTarg
 	_, err := q.db.Exec(ctx, insertReleaseTarget,
 		arg.VersionID,
 		arg.InstanceID,
+		arg.InstanceName,
 		arg.RequiredGeneration,
 		arg.Deadline,
 	)
@@ -303,7 +305,7 @@ func (q *Queries) InsertUpstreamRevision(ctx context.Context, arg InsertUpstream
 }
 
 const listGatewayInstances = `-- name: ListGatewayInstances :many
-SELECT instance_id, desired_generation, loaded_generation, loaded_version_id, attempted_version_id, snapshot_digest, ready, serving, first_seen_at, last_seen_at, stopped_at, load_error FROM gateway.instances ORDER BY instance_id
+SELECT instance_id, instance_name, desired_generation, loaded_generation, loaded_version_id, attempted_version_id, snapshot_digest, ready, serving, first_seen_at, last_seen_at, stopped_at, load_error FROM gateway.instances ORDER BY instance_id
 `
 
 func (q *Queries) ListGatewayInstances(ctx context.Context) ([]GatewayInstance, error) {
@@ -317,6 +319,7 @@ func (q *Queries) ListGatewayInstances(ctx context.Context) ([]GatewayInstance, 
 		var i GatewayInstance
 		if err := rows.Scan(
 			&i.InstanceID,
+			&i.InstanceName,
 			&i.DesiredGeneration,
 			&i.LoadedGeneration,
 			&i.LoadedVersionID,
@@ -340,7 +343,7 @@ func (q *Queries) ListGatewayInstances(ctx context.Context) ([]GatewayInstance, 
 }
 
 const listReleaseTargets = `-- name: ListReleaseTargets :many
-SELECT version_id, instance_id, required_generation, deadline, confirmed_at,
+SELECT version_id, instance_id, instance_name, required_generation, deadline, confirmed_at,
   observed_generation, observed_digest, observed_at, load_error
 FROM gateway.release_targets
 WHERE version_id = $1 ORDER BY instance_id
@@ -358,6 +361,7 @@ func (q *Queries) ListReleaseTargets(ctx context.Context, versionID int64) ([]Ga
 		if err := rows.Scan(
 			&i.VersionID,
 			&i.InstanceID,
+			&i.InstanceName,
 			&i.RequiredGeneration,
 			&i.Deadline,
 			&i.ConfirmedAt,
@@ -491,13 +495,13 @@ func (q *Queries) PublishChangeSet(ctx context.Context, arg PublishChangeSetPara
 const reportGatewayInstance = `-- name: ReportGatewayInstance :exec
 WITH heartbeat AS (
   INSERT INTO gateway.instances(
-    instance_id, desired_generation, loaded_generation, loaded_version_id, attempted_version_id,
+    instance_id, instance_name, desired_generation, loaded_generation, loaded_version_id, attempted_version_id,
     snapshot_digest, ready, serving, load_error
   )
   VALUES (
-    $1::uuid, $2, $3,
-    $4::bigint, $5::bigint,
-    $6, $7, $8, $9
+    $1::uuid, $2, $3, $4,
+    $5::bigint, $6::bigint,
+    $7, $8, $9, $10
   )
   ON CONFLICT (instance_id) DO UPDATE SET
     desired_generation = EXCLUDED.desired_generation, loaded_generation = EXCLUDED.loaded_generation,
@@ -505,7 +509,7 @@ WITH heartbeat AS (
     snapshot_digest = EXCLUDED.snapshot_digest, ready = EXCLUDED.ready, serving = EXCLUDED.serving,
     load_error = EXCLUDED.load_error, last_seen_at = now()
   WHERE gateway.instances.stopped_at IS NULL
-  RETURNING instance_id, desired_generation, loaded_generation, loaded_version_id, attempted_version_id, snapshot_digest, ready, serving, first_seen_at, last_seen_at, stopped_at, load_error
+  RETURNING instance_id, instance_name, desired_generation, loaded_generation, loaded_version_id, attempted_version_id, snapshot_digest, ready, serving, first_seen_at, last_seen_at, stopped_at, load_error
 )
 UPDATE gateway.release_targets target SET
   confirmed_at = CASE WHEN i.ready AND i.loaded_version_id = target.version_id
@@ -523,6 +527,7 @@ WHERE target.instance_id = i.instance_id
 
 type ReportGatewayInstanceParams struct {
 	InstanceID         pgtype.UUID
+	InstanceName       string
 	DesiredGeneration  int64
 	LoadedGeneration   int64
 	LoadedVersionID    pgtype.Int8
@@ -536,6 +541,7 @@ type ReportGatewayInstanceParams struct {
 func (q *Queries) ReportGatewayInstance(ctx context.Context, arg ReportGatewayInstanceParams) error {
 	_, err := q.db.Exec(ctx, reportGatewayInstance,
 		arg.InstanceID,
+		arg.InstanceName,
 		arg.DesiredGeneration,
 		arg.LoadedGeneration,
 		arg.LoadedVersionID,

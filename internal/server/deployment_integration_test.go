@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"testing"
 
@@ -17,7 +19,7 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 	if serverURL == "" || fixtureURL == "" {
 		t.Skip("requires separate fresh deployment database and fixture writer")
 	}
-	ctx := context.WithValue(context.Background(), identityKey{}, identity{ID: platform.UUID(), Role: "admin"})
+	ctx := context.WithValue(context.Background(), identityKey{}, identity{ID: platform.UUID(), Role: "admin", Email: "publisher@example.test"})
 	pool, err := pgxpool.New(ctx, serverURL)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +81,7 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 		}
 		instanceID, _ := platform.ParseUUID(id)
 		params := store.ReportGatewayInstanceParams{
-			InstanceID: instanceID, DesiredGeneration: attempted.Generation, LoadedGeneration: loaded.Generation,
+			InstanceID: instanceID, InstanceName: "Warehouse gateway", DesiredGeneration: attempted.Generation, LoadedGeneration: loaded.Generation,
 			LoadedVersionID:    pgtype.Int8{Int64: loaded.VersionID, Valid: loaded.VersionID > 0},
 			AttemptedVersionID: pgtype.Int8{Int64: attempted.VersionID, Valid: attempted.VersionID > 0},
 			SnapshotDigest:     digest, Ready: attempted == loaded && loadError == "", Serving: serving, LoadError: loadError,
@@ -89,10 +91,32 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 		}
 	}
 	current := publish(nil, false)
+	for _, viewer := range []identity{actor(ctx), {ID: platform.UUID(), Role: "operator"}} {
+		req := httptest.NewRequest("GET", "/manage/admin/versions", nil).WithContext(context.WithValue(ctx, identityKey{}, viewer))
+		response := httptest.NewRecorder()
+		s.versions(response, req)
+		var versions []version
+		if err := json.Unmarshal(response.Body.Bytes(), &versions); err != nil || len(versions) != 1 {
+			t.Fatalf("invalid release list: %d %s (%v)", response.Code, response.Body.String(), err)
+		}
+		expected := ""
+		if viewer.Role == "admin" {
+			expected = actor(ctx).Email
+		}
+		if versions[0].ActorName != expected || versions[0].ActorType != "account" {
+			t.Fatalf("incorrect publisher visibility for %s: %+v", viewer.Role, versions[0])
+		}
+	}
+
 	one, two := platform.UUID(), platform.UUID()
 	historical := func(release releaseResult, want string) {
 		t.Helper()
 		view, err := s.releaseDeployment(ctx, release.VersionID)
+		for _, instance := range view.Instances {
+			if instance.Name != "Warehouse gateway" {
+				t.Fatalf("missing target name: %+v", instance)
+			}
+		}
 		if err != nil || view.Status != want {
 			t.Fatalf("expected historical status %s, got %+v %v", want, view, err)
 		}
@@ -100,7 +124,7 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 	historical(current, "submitted")
 	report(one, current, current, true, "")
 	view, err := s.currentReleaseDeployment(ctx, current.VersionID)
-	if err != nil || view.Status != "effective" {
+	if err != nil || view.Status != "effective" || len(view.Instances) != 1 || view.Instances[0].Name != "Warehouse gateway" {
 		t.Fatalf("late boot did not serve active release: %+v %v", view, err)
 	}
 	historical(current, "submitted")

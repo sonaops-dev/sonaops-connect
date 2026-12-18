@@ -10,6 +10,7 @@ import (
 
 type GatewayInstance struct {
 	InstanceID         pgtype.UUID
+	InstanceName       string
 	DesiredGeneration  int64
 	LoadedGeneration   int64
 	LoadedVersionID    pgtype.Int8
@@ -26,6 +27,7 @@ type GatewayInstance struct {
 type GatewayReleaseTarget struct {
 	VersionID          int64
 	InstanceID         pgtype.UUID
+	InstanceName       string
 	RequiredGeneration int64
 	Deadline           pgtype.Timestamptz
 	ConfirmedAt        pgtype.Timestamptz

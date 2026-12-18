@@ -205,6 +205,7 @@ export interface Deployment {
   status: DeploymentStatus
   instances: {
     id: string
+    name: string
     snapshot_digest: string
     expected_digest: string
     required_generation: number
@@ -223,7 +224,8 @@ export interface Version {
   can_restore: boolean
   id: number
   active: boolean
-  actor: string
+  actor_type: 'account' | 'operator_account' | 'management_client' | 'external_operator'
+  actor_name?: string
   note: string
   route_count: number
   upstream_count: number

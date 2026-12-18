@@ -23,6 +23,7 @@ import (
 )
 
 type Service struct {
+	instanceName     string
 	backendAuth      backendAuthState
 	activeChecks     sync.Map
 	pendingSince     time.Time
@@ -50,6 +51,7 @@ type Service struct {
 }
 
 type Config struct {
+	InstanceName  string
 	MasterKey     []byte
 	ControlToken  string
 	ControlCIDR   string
@@ -109,7 +111,8 @@ func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL str
 	policy.protectedNetworks = append(policy.protectedNetworks, controlCIDRs[0])
 	watchContext, cancelWatch := context.WithCancel(ctx)
 	s := &Service{
-		resources: resources, queries: store.New(resources.DB), egress: policy,
+		instanceName: config.InstanceName,
+		resources:    resources, queries: store.New(resources.DB), egress: policy,
 		verifier: keys, logger: newCallLogger(resources), masterKey: config.MasterKey,
 		controlToken: config.ControlToken, controlCIDR: controlCIDRs[0], probes: make(chan struct{}, 4),
 		webhookAdmission: make(chan struct{}, 16),
@@ -670,7 +673,7 @@ func (s *Service) reportInstance(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, time.Second)
 	defer cancel()
 	err := s.queries.ReportGatewayInstance(ctx, store.ReportGatewayInstanceParams{
-		InstanceID: id, DesiredGeneration: status.AttemptedGeneration, LoadedGeneration: status.Generation,
+		InstanceID: id, InstanceName: s.instanceName, DesiredGeneration: status.AttemptedGeneration, LoadedGeneration: status.Generation,
 		LoadedVersionID:    pgtype.Int8{Int64: status.ReleaseID, Valid: status.ReleaseID > 0},
 		AttemptedVersionID: pgtype.Int8{Int64: attempted, Valid: attempted > 0},
 		SnapshotDigest:     status.SnapshotDigest, Ready: status.Error == "" && status.Generation == status.AttemptedGeneration,

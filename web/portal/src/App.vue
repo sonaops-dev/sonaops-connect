@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DecisionDialog from '../../shared/src/DecisionDialog.vue'
 import {
   IconDashboard,
   IconBook,
@@ -83,8 +84,8 @@ const details = computed<Record<string, string>>(() => ({
 }))
 
 const currentPage = ref<{
-  canLeave?: () => boolean
-  canChangeSelection?: (id: string) => boolean
+  canLeave?: () => boolean | Promise<boolean>
+  canChangeSelection?: (id: string) => boolean | Promise<boolean>
 }>()
 const { page, params, session, loading, error, setPage, logout, restoreSession } = useWorkspace(
   navigation.value.map((item) => item.name),
@@ -197,5 +198,6 @@ function selectCatalogApi(id: string, replace = false) {
         "
       />
     </AppFrame>
+    <DecisionDialog />
   </ConfigProvider>
 </template>

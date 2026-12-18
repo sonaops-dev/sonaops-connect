@@ -13,13 +13,14 @@ const draft = defineModel<OpaqueDraft>({ required: true })
 </script>
 <template>
   <div class="opaque-input">
-    <label
-      >{{ t('raw.mediaType')
+    <div class="control-field">
+      {{ t('raw.mediaType')
       }}<Select
         v-model="draft.mediaType"
         :aria-label="t('raw.mediaType')"
         :options="props.spec.media_types"
-    /></label>
+      />
+    </div>
     <label v-if="exactFile && draft.mediaType === 'multipart/form-data'">
       {{ t('raw.boundary') }}
       <Input
@@ -45,8 +46,11 @@ const draft = defineModel<OpaqueDraft>({ required: true })
           placeholder="name=value&amp;enabled=false"
       /></label>
     </template>
-    <label v-else-if="!exactFile"
-      >{{ t('raw.inputMode')
+    <div
+      class="control-field"
+      v-else-if="!exactFile"
+    >
+      {{ t('raw.inputMode')
       }}<Select
         v-model="draft.mode"
         :aria-label="t('raw.inputMode')"
@@ -54,7 +58,8 @@ const draft = defineModel<OpaqueDraft>({ required: true })
           { value: 'file', label: t('raw.file') },
           { value: 'text', label: t('raw.text') },
         ]"
-    /></label>
+      />
+    </div>
     <div
       v-if="exactFile || draft.mode === 'file' || draft.mediaType === 'multipart/form-data'"
       class="opaque-file"

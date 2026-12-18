@@ -371,7 +371,8 @@ type version struct {
 	CanRestore        bool            `json:"can_restore"`
 	ID                int64           `json:"id"`
 	CreatedAt         time.Time       `json:"created_at"`
-	Actor             string          `json:"actor"`
+	ActorType         string          `json:"actor_type"`
+	ActorName         string          `json:"actor_name,omitempty"`
 	Note              string          `json:"note"`
 	Active            bool            `json:"active"`
 	Count             int             `json:"route_count"`
@@ -386,18 +387,20 @@ func (s *service) versions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT v.id,v.created_at,v.actor::text,v.note,coalesce(v.id=a.version_id,false),
+	rows, err := tx.Query(ctx, `SELECT v.id,v.created_at,v.actor_type,
+ CASE WHEN $1::boolean OR (v.actor=$2 AND v.actor_type=$3) THEN v.actor_name ELSE '' END,
+ v.note,coalesce(v.id=a.version_id,false),
 jsonb_array_length(v.snapshot->'payload'->'routes'),jsonb_array_length(v.snapshot->'payload'->'upstreams'),
  v.kind, (v.snapshot->'payload'->'routes') IS DISTINCT FROM (active_version.snapshot->'payload'->'routes')
 FROM gateway.versions v CROSS JOIN gateway.active a JOIN gateway.versions active_version ON active_version.id=a.version_id
-ORDER BY v.id DESC LIMIT 100`)
+ORDER BY v.id DESC LIMIT 100`, actor(ctx).Role == "admin", actor(ctx).ID, managementAccess(ctx).ActorType())
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (version, error) {
 		var item version
-		err := row.Scan(&item.ID, &item.CreatedAt, &item.Actor, &item.Note, &item.Active, &item.Count, &item.UpstreamCount, &item.Kind, &item.CanRestore)
+		err := row.Scan(&item.ID, &item.CreatedAt, &item.ActorType, &item.ActorName, &item.Note, &item.Active, &item.Count, &item.UpstreamCount, &item.Kind, &item.CanRestore)
 		return item, err
 	})
 	if err != nil {
@@ -472,7 +475,19 @@ func persistReleaseKind(ctx context.Context, tx pgx.Tx, snapshot contract.Snapsh
 			return err
 		}
 	}
-	if err := tx.QueryRow(ctx, "INSERT INTO gateway.versions(snapshot,kind,actor,note) VALUES($1,$2,$3,$4) RETURNING id", raw, kind, actor(ctx).ID, note).
+	publisher := actor(ctx)
+	access := managementAccess(ctx)
+	name := publisher.Email
+	switch access.ActorType() {
+	case "management_client":
+		if err := tx.QueryRow(ctx, "SELECT name FROM management.clients WHERE id=$1", publisher.ID).Scan(&name); err != nil {
+			return err
+		}
+	case "external_operator":
+		name = access.OperatorSubject
+	}
+	if err := tx.QueryRow(ctx, `INSERT INTO gateway.versions(snapshot,kind,actor,actor_type,actor_name,note)
+ VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, raw, kind, publisher.ID, access.ActorType(), name, note).
 		Scan(&out.VersionID); err != nil {
 		return err
 	}
@@ -480,8 +495,8 @@ func persistReleaseKind(ctx context.Context, tx pgx.Tx, snapshot contract.Snapsh
 		Scan(&out.Generation); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO gateway.release_targets(version_id,instance_id,required_generation,deadline,observed_generation,observed_digest,observed_at)
-SELECT $1,instance_id,$2,clock_timestamp()+interval '30 seconds',loaded_generation,snapshot_digest,last_seen_at
+	if _, err := tx.Exec(ctx, `INSERT INTO gateway.release_targets(version_id,instance_id,instance_name,required_generation,deadline,observed_generation,observed_digest,observed_at)
+SELECT $1,instance_id,instance_name,$2,clock_timestamp()+interval '30 seconds',loaded_generation,snapshot_digest,last_seen_at
 FROM gateway.instances WHERE stopped_at IS NULL AND last_seen_at>clock_timestamp()-interval '15 seconds'`, out.VersionID, out.Generation); err != nil {
 		return err
 	}

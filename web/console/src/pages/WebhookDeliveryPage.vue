@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
 import SuggestKey from '../SuggestKey.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
@@ -147,11 +148,11 @@ const attempts = ref<Attempt[]>([])
 let attemptLoad = 0
 const { busy: working, error: actionError, run } = useAction()
 const secretCloseConfirm = ref(false)
-function canLeave() {
+async function canLeave() {
   return (
     !working.value &&
-    (!credential.value || window.confirm(t('credentialsSafety.signingWarning'))) &&
-    (!hasDraft.value || window.confirm(t('draftGuard.webhookChanges')))
+    (!credential.value || (await confirmDiscard(t('credentialsSafety.signingWarning'), true))) &&
+    (!hasDraft.value || (await confirmDiscard(t('draftGuard.webhookChanges'))))
   )
 }
 defineExpose({ canLeave })
@@ -164,7 +165,7 @@ function beforeUnload(event: BeforeUnloadEvent) {
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 async function reload() {
-  if (!canLeave()) return
+  if (!(await canLeave())) return
   const current = selectedKey.value
   await refresh()
   if (ready.value && current && current === selectedKey.value) await refreshDeliveries()
@@ -173,18 +174,23 @@ function closeSecret() {
   credential.value = undefined
   secretCloseConfirm.value = false
 }
-function closeTarget() {
-  if (working.value || (targetDirty.value && !window.confirm(t('draftGuard.webhookTarget')))) return
+async function closeTarget() {
+  if (
+    working.value ||
+    (targetDirty.value && !(await confirmDiscard(t('draftGuard.webhookTarget'))))
+  )
+    return
   createOpen.value = false
   newTarget.value = { key: '', url: '' }
 }
-function changeTarget(value: unknown) {
+async function changeTarget(value: unknown) {
   if (typeof value !== 'string' || value === selectedKey.value) return
-  if (eventDirty.value && !window.confirm(t('draftGuard.webhookEvent'))) return
+  if (eventDirty.value && !(await confirmDiscard(t('draftGuard.webhookEvent')))) return
   selectedKey.value = value
 }
-function closeEvent() {
-  if (working.value || (eventDirty.value && !window.confirm(t('draftGuard.webhookEvent')))) return
+async function closeEvent() {
+  if (working.value || (eventDirty.value && !(await confirmDiscard(t('draftGuard.webhookEvent')))))
+    return
   event.value = { id: '', payload: '' }
   sentEvent.value = JSON.stringify(event.value)
   eventOpen.value = false
@@ -273,9 +279,9 @@ watch(targets, (rows) => {
   if (!eventDirty.value) eventTargetBaseline.value = JSON.stringify(target.value) ?? ''
 })
 
-function createTarget() {
+async function createTarget() {
   if (!ready.value || createConflict.value) return
-  if (eventDirty.value && !window.confirm(t('draftGuard.webhookEvent'))) return
+  if (eventDirty.value && !(await confirmDiscard(t('draftGuard.webhookEvent')))) return
   const key = newTarget.value.key
   return run(async () => {
     let issued: Credential
@@ -296,7 +302,7 @@ function createTarget() {
   })
 }
 
-function retrySecretRecovery() {
+async function retrySecretRecovery() {
   const pending = secretRecovery.value
   if (!pending) return
   return run(async () => {
@@ -329,7 +335,7 @@ const confirmationTitle = computed(() => {
   if (confirmation.value?.action === 'disable') return t('enableDialog.disable')
   return t('webhookDelivery.replay')
 })
-function confirmAction() {
+async function confirmAction() {
   const current = confirmation.value
   if (
     !current ||
@@ -367,7 +373,7 @@ function confirmAction() {
   })
 }
 
-function scheduleEvent() {
+async function scheduleEvent() {
   const current = target.value
   if (!current || !ready.value || eventTargetChanged.value) return
   const draft = { ...event.value }

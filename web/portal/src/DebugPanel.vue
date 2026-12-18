@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../shared/src/decision'
 import { t } from '../../shared/src/locale'
 import {
   Alert,
@@ -116,9 +117,6 @@ function hasRequestWork() {
   const initialRaw = opaqueDraft(displayRoute.value?.public_request.raw)
   return (
     busy.value ||
-    !!result.value ||
-    !!task.value ||
-    !!download.value ||
     !!query.value ||
     !!body.value ||
     !!cursor.value ||
@@ -145,21 +143,21 @@ watch(
   },
   { flush: 'sync' },
 )
-function canLeave() {
+async function canLeave() {
   if (!hasWork()) return true
-  return window.confirm(t(busy.value ? 'debugDraft.running' : 'debugDraft.leave'))
+  return await confirmDiscard(t(busy.value ? 'debugDraft.running' : 'debugDraft.leave'))
 }
-function canChangeSelection(value: string) {
+async function canChangeSelection(value: string) {
   return (
     value === apiID.value ||
     !hasRequestWork() ||
-    window.confirm(t(busy.value ? 'debugDraft.running' : 'debugDraft.changeApi'))
+    (await confirmDiscard(t(busy.value ? 'debugDraft.running' : 'debugDraft.changeApi')))
   )
 }
 defineExpose({ hasWork, canLeave, canChangeSelection })
-function selectApi(value: unknown) {
+async function selectApi(value: unknown) {
   if (typeof value !== 'string' || value === apiID.value) return
-  if (!canChangeSelection(value)) {
+  if (!(await canChangeSelection(value))) {
     apiSelectKey.value++
     return
   }
@@ -223,9 +221,9 @@ function resetApiInputs() {
   bodyDigest.value = ''
   cursor.value = ''
 }
-function useLatestApi() {
+async function useLatestApi() {
   if (!route.value || busy.value) return
-  if (hasRequestWork() && !window.confirm(t('debugDraft.changeApi'))) return
+  if (hasRequestWork() && !(await confirmDiscard(t('debugDraft.changeApi')))) return
   lastRoute.value = route.value
   resetApiInputs()
 }

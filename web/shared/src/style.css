@@ -74,6 +74,20 @@ h2,
 h3 {
   margin: 0;
 }
+h1,
+h2,
+h3 {
+  font-weight: 500;
+  line-height: 1.5;
+}
+h2,
+h3 {
+  font-size: 16px;
+}
+small {
+  font-size: 12px;
+  line-height: 20px;
+}
 code,
 pre {
   font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
@@ -94,13 +108,13 @@ pre {
   overflow: hidden;
 }
 .panel.padded {
-  padding: 22px;
+  padding: 20px;
 }
 .panel + .panel {
-  margin-top: 18px;
+  margin-top: 16px;
 }
 .panel-title {
-  padding: 19px 20px;
+  padding: 16px 20px;
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
@@ -115,51 +129,17 @@ pre {
 .panel-title p,
 .panel p {
   color: var(--muted);
-  font-size: 13px;
-  line-height: 1.65;
+  font-size: 14px;
+  line-height: 22px;
 }
 .panel h2 + p {
-  margin-top: 7px;
+  margin-top: 8px;
 }
 .table-wrap {
   overflow: auto;
 }
 .table-wrap:focus-visible {
   outline-offset: -2px;
-}
-table:not(.arco-table-element) {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: left;
-  font-size: 13px;
-}
-table:not(.arco-table-element) th,
-table:not(.arco-table-element) td {
-  padding: 13px 14px;
-  border-bottom: 1px solid var(--color-border-1);
-}
-table:not(.arco-table-element) th {
-  white-space: nowrap;
-  font-size: 12px;
-  font-weight: 600;
-  color: #54665d;
-  background: #f8faf9;
-}
-table:not(.arco-table-element) td:first-child,
-table:not(.arco-table-element) th:first-child {
-  padding-left: 20px;
-}
-table:not(.arco-table-element) td:last-child,
-table:not(.arco-table-element) th:last-child {
-  padding-right: 20px;
-}
-table:not(.arco-table-element) tr:last-child td {
-  border-bottom: 0;
-}
-td small {
-  display: block;
-  color: var(--muted);
-  margin-top: 4px;
 }
 .pill {
   display: inline-flex;
@@ -168,8 +148,8 @@ td small {
   border-radius: 6px;
   background: #eef1f0;
   color: #4f6058;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
 }
 .pill.good {
@@ -226,7 +206,7 @@ td small {
   align-items: center;
   gap: 8px;
   border-radius: 8px;
-  font-weight: 600;
+  font-weight: 500;
 }
 .metrics {
   display: grid;
@@ -270,7 +250,7 @@ td small {
   align-content: start;
 }
 .step a {
-  font-weight: 600;
+  font-weight: 500;
   font-size: 13px;
 }
 .step svg {
@@ -294,7 +274,10 @@ td small {
   text-align: center;
   font-size: 13px;
 }
-label:not([class*='arco-']) {
+label:not([class*='arco-']),
+.control-field {
+  min-width: 0;
+  color: var(--color-text-2);
   display: grid;
   gap: 8px;
   font-size: 14px;
@@ -312,7 +295,7 @@ fieldset {
 legend {
   padding-inline: 5px;
   color: #304b3e;
-  font-weight: 600;
+  font-weight: 500;
 }
 .arco-modal.workspace-modal {
   display: inline-flex;
@@ -340,7 +323,7 @@ legend {
 .dialog-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
+  gap: 16px;
 }
 .dialog-form > * {
   min-width: 0;
@@ -349,6 +332,17 @@ legend {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+  align-items: start;
+}
+.workspace-modal > .arco-modal-body,
+.workspace-drawer-body {
+  container: dialog / inline-size;
+  scroll-padding-block: 16px;
+}
+@container dialog (width < 480px) {
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .advanced-settings {
   border: 1px solid var(--line);
@@ -356,7 +350,7 @@ legend {
 }
 .advanced-settings summary {
   cursor: pointer;
-  font-weight: 600;
+  font-weight: 500;
 }
 .advanced-settings[open] summary {
   margin-bottom: 12px;
@@ -388,6 +382,17 @@ legend {
   font-size: 12px;
   overflow: auto;
   max-height: 380px;
+}
+:is(.workspace-modal, .workspace-drawer-body) .code-block {
+  max-height: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+:is(.page-title, .list-toolbar, .workspace-drawer-body, .workspace-modal)
+  .arco-btn-icon-only
+  .arco-icon,
+.arco-drawer-header .arco-icon {
+  font-size: 16px;
 }
 .muted {
   color: var(--muted);
@@ -431,7 +436,7 @@ legend {
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  font-weight: 600;
+  font-weight: 500;
   font-size: 13px;
 }
 .primary-link {
@@ -460,7 +465,7 @@ legend {
   gap: 8px;
   font-size: 13px;
   color: #386652;
-  font-weight: 600;
+  font-weight: 500;
 }
 .landing-label span {
   display: inline-block;
@@ -554,8 +559,7 @@ legend {
   }
 }
 @media (max-width: 700px) {
-  .steps,
-  .form-grid {
+  .steps {
     grid-template-columns: 1fr;
   }
   .landing-main {
@@ -566,7 +570,6 @@ legend {
 
 /* Application shell and shared surfaces. */
 body {
-  --color-text-3: var(--color-text-2);
   --accent: rgb(var(--primary-6));
   --accent-dark: rgb(var(--link-6));
   --muted: var(--color-text-2);
@@ -577,7 +580,6 @@ body {
   background: var(--color-bg-1);
 }
 body[arco-theme='dark'] {
-  --color-text-3: var(--color-text-2);
   --error-text: #ffb3b0;
 }
 .workspace {
@@ -617,6 +619,7 @@ body[arco-theme='dark'] .workspace {
 }
 .topbar-brand strong {
   font-size: 18px;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -701,7 +704,7 @@ body[arco-theme='dark'] .sidebar {
 .nav-link {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   height: 100%;
   padding-inline: 12px;
   color: inherit;
@@ -716,6 +719,7 @@ body[arco-theme='dark'] .sidebar {
 .sidebar .arco-menu-item .nav-link svg {
   flex: none;
   margin: 0;
+  font-size: 16px;
   color: var(--color-text-3);
 }
 .sidebar .arco-menu-item.arco-menu-selected {
@@ -778,7 +782,7 @@ body[arco-theme='dark'] .sidebar {
 }
 .content {
   container: workspace / size;
-  padding-inline: 14px;
+  padding-inline: 20px;
 }
 .workspace-page {
   flex: 1;
@@ -864,7 +868,7 @@ body[arco-theme='dark'] .sidebar {
 .arco-table tbody tr:last-child .arco-table-td {
   border-bottom: 0;
 }
-@container workspace (min-height: 240px) {
+@container workspace (min-height: 420px) {
   .workspace-page:has(> .page-view--editor),
   .page-view--editor {
     display: flex;
@@ -881,7 +885,7 @@ body[arco-theme='dark'] .sidebar {
     overscroll-behavior: contain;
   }
 }
-@container workspace (min-height: 300px) {
+@container workspace (min-height: 420px) and (min-width: 480px) {
   .workspace-page:has(> .page-view--list) {
     display: flex;
     flex-direction: column;
@@ -943,7 +947,7 @@ body[arco-theme='dark'] .sidebar {
 }
 .page-heading {
   flex: none;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 .page-title {
   display: flex;
@@ -956,13 +960,14 @@ body[arco-theme='dark'] .sidebar {
   flex: 1 1 180px;
   min-width: 0;
 }
-.page-title > .action-row {
+.page-title > .action-row:last-child:not(:first-child) {
   margin-inline-start: auto;
 }
 .page-title h1 {
+  overflow-wrap: anywhere;
   font-size: 20px;
   line-height: 1.4;
-  font-weight: 600;
+  font-weight: 500;
 }
 .page-title p {
   margin-top: 4px;
@@ -1004,31 +1009,11 @@ body[arco-theme='dark'] .sidebar {
     min-height: 44px;
   }
 }
-.panel.padded {
-  padding: 20px;
-}
-.panel + .panel {
-  margin-top: 16px;
-}
 .dialog-form > .panel + .panel {
   margin-top: 0;
 }
 .metrics {
   margin-bottom: 16px;
-}
-.panel-title {
-  padding: 18px 22px;
-}
-.panel h2 {
-  font-weight: 600;
-}
-table:not(.arco-table-element) th,
-table:not(.arco-table-element) td {
-  border-color: var(--color-border-2);
-}
-table:not(.arco-table-element) th {
-  color: var(--color-text-2);
-  background: var(--color-fill-1);
 }
 .pill {
   border-radius: 5px;
@@ -1094,7 +1079,7 @@ fieldset,
 }
 :is(.workspace, .workspace-drawer-body, .arco-modal-body) .arco-collapse-item-header {
   background-color: var(--color-fill-1);
-  font-weight: 600;
+  font-weight: 500;
 }
 :is(.workspace, .workspace-drawer-body, .arco-modal-body) .arco-collapse-item-header:hover {
   background-color: var(--color-fill-2);
@@ -1142,6 +1127,9 @@ details[open] > summary::after {
   background: rgb(var(--primary-5));
 }
 @media (max-width: 700px) {
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .workspace,
   .workspace-collapsed {
     grid-template-columns: minmax(0, 1fr);
@@ -1234,7 +1222,7 @@ details[open] > summary::after {
   white-space: normal;
 }
 
-/* Form fields show focus through a change in fill. */
+/* Arco renders the focus ring on the field wrapper. */
 body
   :is(
     .arco-picker input,
@@ -1244,17 +1232,6 @@ body
     .arco-select-view-input
   ):focus {
   outline: none;
-}
-body
-  :is(.arco-picker, .arco-input-wrapper, .arco-textarea-wrapper, .arco-select-view):is(
-    .arco-picker-focused,
-    :focus-within,
-    .arco-input-focus,
-    .arco-textarea-focus,
-    .arco-select-view-focus
-  ) {
-  background-color: var(--color-fill-3);
-  border-color: transparent;
 }
 .topbar-actions .theme-button,
 .topbar-actions .account-button {
@@ -1279,7 +1256,9 @@ body
   gap: 8px;
 }
 @media (max-width: 480px) {
-  .workspace-drawer-body {
+  .workspace-modal > .arco-modal-body,
+  .workspace-drawer-body,
+  .list-surface {
     padding: 16px;
   }
 }

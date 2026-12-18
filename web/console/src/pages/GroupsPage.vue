@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
 import SuggestKey from '../SuggestKey.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
@@ -42,12 +43,12 @@ const changed = computed(() => {
   )
 })
 const dirty = computed(() => !!record.value && JSON.stringify(record.value) !== initialRecord.value)
-function canLeave() {
-  return !saving.value && (!dirty.value || window.confirm(t('draftGuard.group')))
+async function canLeave() {
+  return !saving.value && (!dirty.value || (await confirmDiscard(t('draftGuard.group'))))
 }
 defineExpose({ canLeave })
-function closeGroup() {
-  if (canLeave()) record.value = undefined
+async function closeGroup() {
+  if (await canLeave()) record.value = undefined
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (saving.value || dirty.value) {
@@ -64,7 +65,7 @@ function openGroup(row?: Group) {
   record.value = row ? { ...row } : { id: '', name: '', description: '' }
   initialRecord.value = JSON.stringify(record.value)
 }
-function save() {
+async function save() {
   const entry = record.value
   if (!entry || status.value !== 'ready' || changed.value || saving.value) return
   return run(async () => {

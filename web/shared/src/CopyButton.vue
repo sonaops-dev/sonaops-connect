@@ -48,7 +48,7 @@ async function copy() {
       <Button
         class="copy-button"
         type="text"
-        size="mini"
+        size="small"
         shape="square"
         :loading="state === 'copying'"
         :aria-label="t('copyValue.named', { name })"
@@ -83,6 +83,7 @@ async function copy() {
 .copy-button {
   flex: none;
   vertical-align: middle;
+  font-size: 16px;
 }
 .manual-copy {
   display: grid;

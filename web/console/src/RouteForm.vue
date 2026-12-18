@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { IconFile, IconSwap, IconSettings } from '@arco-design/web-vue/es/icon'
+import { IconFile, IconSwap } from '@arco-design/web-vue/es/icon'
 import HttpMethod from '../../shared/src/HttpMethod.vue'
-import { t } from '../../shared/src/locale'
+import { locale, t } from '../../shared/src/locale'
+import MappingPreview from './api/MappingPreview.vue'
+import { useConsoleAccess } from './access'
 import { Button, Input, Select, TabPane, Tabs, Textarea } from '@arco-design/web-vue'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import GovernanceFields from '../../shared/src/GovernanceFields.vue'
 import Modal from '../../shared/src/Modal.vue'
 import CallPolicyEditor from './api/CallPolicyEditor.vue'
@@ -20,6 +22,7 @@ import WebhookIngressEditor from './api/WebhookIngressEditor.vue'
 
 const props = defineProps<{
   route: APIRoute
+  apiId?: string
   groups: { id: string; name: string }[]
   upstreams: {
     id: string
@@ -58,9 +61,9 @@ const missingPublicPath = computed(() =>
 const bodyAllowed = (method: string) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
 const sections = computed(() => [
   { id: 'api-base', title: t('routeForm.endpoint') },
-  { id: 'api-request', title: t('workspace.request') },
-  { id: 'api-upstream', title: t('workspace.forward') },
+  { id: 'api-request', title: t('workspace.forward') },
   { id: 'api-response', title: t('workspace.response') },
+  { id: 'api-policy', title: t('workspace.policy') },
   { id: 'api-test', title: t('workspace.test') },
 ])
 const pendingFormat = ref<
@@ -178,18 +181,57 @@ watch(
   { immediate: true },
 )
 const activeSection = defineModel<string>('section', { default: 'api-base' })
-watch(activeSection, () => {
-  document.querySelector('#api-editor-form')?.closest('.page-view__body')?.scrollTo(0, 0)
+const access = useConsoleAccess()
+const bindingEditor = ref<InstanceType<typeof RequestBindings>>()
+const previewOpen = ref(true)
+const previewMounted = ref(false)
+const previewAvailable = computed(
+  () =>
+    ['api-request', 'api-response'].includes(activeSection.value) &&
+    props.route.public_response.format === 'json' &&
+    props.route.public_request.format !== 'raw' &&
+    !props.route.inbound_webhook &&
+    access.can('apis:simulate') &&
+    access.can('apis:write') &&
+    (!props.apiId ||
+      (access.can('apis:simulate', 'api', props.apiId) &&
+        access.can('apis:write', 'api', props.apiId))),
+)
+watch(
+  previewAvailable,
+  (available) => {
+    if (available) previewMounted.value = true
+  },
+  { immediate: true },
+)
+const nav = ref<HTMLElement>()
+const positions = new Map<string, number>()
+function scrollArea() {
+  const body = nav.value?.closest<HTMLElement>('.page-view__body')
+  if (body && ['auto', 'scroll'].includes(getComputedStyle(body).overflowY)) return body
+  return nav.value?.closest<HTMLElement>('.workspace-page') ?? document.scrollingElement
+}
+function togglePreview() {
+  previewOpen.value = !previewOpen.value
+  if (previewOpen.value) scrollArea()?.scrollTo(0, 0)
+}
+watch(activeSection, async (current, previous) => {
+  const area = scrollArea()
+  if (!area) return
+  positions.set(previous, area.scrollTop)
+  await nextTick()
+  if (activeSection.value === current) area.scrollTo(0, positions.get(current) ?? 0)
 })
 </script>
 
 <template>
   <nav
+    ref="nav"
     class="api-sections"
     :aria-label="t('routeForm.apiEditorSections')"
   >
     <div
-      v-if="route.path !== '/api/' || route.upstream_id"
+      v-if="!previewAvailable && (route.path !== '/api/' || route.upstream_id)"
       class="route-line"
     >
       <HttpMethod :method="route.method" /><code :title="route.path">{{ route.path }}</code
@@ -198,6 +240,22 @@ watch(activeSection, () => {
         >{{ route.upstream_path || t('routeForm.selectUpstream') }}</code
       >
     </div>
+    <Button
+      v-if="previewAvailable"
+      size="small"
+      :aria-expanded="previewOpen"
+      @click="togglePreview"
+    >
+      {{
+        locale === 'zh-CN'
+          ? previewOpen
+            ? '收起 HTTP 对照'
+            : 'HTTP 报文对照'
+          : previewOpen
+            ? 'Hide HTTP comparison'
+            : 'Compare HTTP'
+      }}
+    </Button>
     <Tabs v-model:active-key="activeSection">
       <TabPane
         v-for="section in sections"
@@ -210,6 +268,15 @@ watch(activeSection, () => {
       />
     </Tabs>
   </nav>
+  <MappingPreview
+    v-if="previewMounted"
+    @locate="bindingEditor?.locate($event)"
+    v-show="previewAvailable && previewOpen"
+    :visible="previewAvailable && previewOpen"
+    :api-id="apiId"
+    :route="route"
+    :response="activeSection === 'api-response'"
+  />
   <div
     class="path-warning"
     v-if="obsolete.names.length"
@@ -365,69 +432,108 @@ watch(activeSection, () => {
         />
       </div>
     </div>
-    <details class="policy-settings">
-      <summary>
-        <span class="policy-title"><IconSettings />{{ t('routeForm.advancedSettings') }}</span>
-      </summary>
-      <div class="policy-body">
-        <section>
-          <h3>{{ t('workspace.baselineLimits') }}</h3>
-          <div class="form-grid">
-            <LimitField
-              kind="time"
-              :label="t('workspace.requestTimeout')"
-              :placeholder="t('governance.optional')"
-              v-model="route.timeout_ms"
-              :min="100"
-              :max="10000"
-            />
-            <LimitField
-              :placeholder="t('governance.optional')"
-              kind="rate"
-              :label="t('routeForm.rateLimitPerApplicationRequestsMin')"
-              v-model="route.rate_per_minute"
-              :min="1"
-              :max="60000"
-            />
-          </div>
-        </section>
-        <section>
-          <h3>{{ t('governance.title') }}</h3>
-          <GovernanceFields v-model="route.governance" />
-        </section>
-        <section v-if="route.transfer_policy">
-          <h3>{{ t('workspace.transferLimits') }}</h3>
-          <div class="form-grid">
-            <LimitField
-              kind="time"
-              :label="t('workspace.transferDuration')"
-              v-model="route.transfer_policy.max_duration_ms"
-              :min="100"
-              :max="3600000"
-            />
-            <LimitField
-              kind="time"
-              :label="t('workspace.transferIdle')"
-              v-model="route.transfer_policy.idle_timeout_ms"
-              :min="100"
-              :max="300000"
-            />
-            <LimitField
-              kind="time"
-              :label="t('workspace.transferWrite')"
-              v-model="route.transfer_policy.write_timeout_ms"
-              :min="100"
-              :max="30000"
+    <div class="basics-column upstream-target">
+      <div class="form-grid upstream-fields">
+        <h3 class="full">{{ t('apiUx.upstreamRequest') }}</h3>
+        <div class="select-field">
+          <span>{{ t('routeForm.upstream') }}</span
+          ><Select
+            v-model="route.upstream_id"
+            allow-search
+            :disabled="importFixed"
+            :aria-label="t('routeForm.upstream')"
+            :placeholder="t('routeForm.selectUpstream')"
+            :options="
+              upstreams.map((row) => ({ label: row.name, value: row.id, disabled: !row.enabled }))
+            "
+          />
+        </div>
+        <div class="endpoint-fields full">
+          <div class="select-field route-method">
+            <span>{{ t('routeForm.upstreamMethod') }}</span
+            ><Select
+              :model-value="route.upstream_method"
+              @change="changeMethod('upstream', String($event))"
+              :disabled="importFixed || !!route.inbound_webhook || !!route.websocket_policy"
+              :aria-label="t('routeForm.upstreamMethod')"
+              :options="methods"
             />
           </div>
-        </section>
-        <CallPolicyEditor
-          v-if="!route.inbound_webhook && !route.websocket_policy"
-          v-model="route.call_policy"
-          :streaming="route.public_response.mode !== 'single'"
-        />
+          <label
+            >{{ t('routeForm.upstreamPath')
+            }}<Input
+              v-model.trim="route.upstream_path"
+              :readonly="importFixed"
+              :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
+              placeholder="/…"
+          /></label>
+        </div>
       </div>
-    </details>
+    </div>
+  </section>
+  <section
+    v-show="activeSection === 'api-policy'"
+    id="api-policy"
+    class="panel padded editor-section"
+  >
+    <div class="policy-body">
+      <section>
+        <h3>{{ t('workspace.baselineLimits') }}</h3>
+        <div class="form-grid">
+          <LimitField
+            kind="time"
+            :label="t('workspace.requestTimeout')"
+            :placeholder="t('upstreamChanges.platformDefault')"
+            v-model="route.timeout_ms"
+            :min="100"
+            :max="10000"
+          />
+          <LimitField
+            :placeholder="t('upstreamChanges.platformDefault')"
+            kind="rate"
+            :label="t('routeForm.rateLimitPerApplicationRequestsMin')"
+            v-model="route.rate_per_minute"
+            :min="1"
+            :max="60000"
+          />
+        </div>
+      </section>
+      <section>
+        <h3>{{ t('governance.title') }}</h3>
+        <GovernanceFields v-model="route.governance" />
+      </section>
+      <section v-if="route.transfer_policy">
+        <h3>{{ t('workspace.transferLimits') }}</h3>
+        <div class="form-grid">
+          <LimitField
+            kind="time"
+            :label="t('workspace.transferDuration')"
+            v-model="route.transfer_policy.max_duration_ms"
+            :min="100"
+            :max="3600000"
+          />
+          <LimitField
+            kind="time"
+            :label="t('workspace.transferIdle')"
+            v-model="route.transfer_policy.idle_timeout_ms"
+            :min="100"
+            :max="300000"
+          />
+          <LimitField
+            kind="time"
+            :label="t('workspace.transferWrite')"
+            v-model="route.transfer_policy.write_timeout_ms"
+            :min="100"
+            :max="30000"
+          />
+        </div>
+      </section>
+      <CallPolicyEditor
+        v-if="!route.inbound_webhook && !route.websocket_policy"
+        v-model="route.call_policy"
+        :streaming="route.public_response.mode !== 'single'"
+      />
+    </div>
   </section>
 
   <section
@@ -456,49 +562,6 @@ watch(activeSection, () => {
       <code>{{ missingPublicPath.join(', ') }}</code
       >.
     </p>
-  </section>
-
-  <section
-    v-show="activeSection === 'api-upstream'"
-    id="api-upstream"
-    class="panel padded editor-section"
-  >
-    <div class="form-grid upstream-fields">
-      <h3 class="full">{{ t('apiUx.upstreamRequest') }}</h3>
-      <div class="select-field">
-        <span>{{ t('routeForm.upstream') }}</span
-        ><Select
-          v-model="route.upstream_id"
-          allow-search
-          :disabled="importFixed"
-          :aria-label="t('routeForm.upstream')"
-          :placeholder="t('routeForm.selectUpstream')"
-          :options="
-            upstreams.map((row) => ({ label: row.name, value: row.id, disabled: !row.enabled }))
-          "
-        />
-      </div>
-      <div class="endpoint-fields full">
-        <div class="select-field route-method">
-          <span>{{ t('routeForm.upstreamMethod') }}</span
-          ><Select
-            :model-value="route.upstream_method"
-            @change="changeMethod('upstream', String($event))"
-            :disabled="importFixed || !!route.inbound_webhook || !!route.websocket_policy"
-            :aria-label="t('routeForm.upstreamMethod')"
-            :options="methods"
-          />
-        </div>
-        <label
-          >{{ t('routeForm.upstreamPath')
-          }}<Input
-            v-model.trim="route.upstream_path"
-            :readonly="importFixed"
-            :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
-            placeholder="/…"
-        /></label>
-      </div>
-    </div>
     <RequestEditor
       :spec="route.upstream_request"
       :webhook="!!route.inbound_webhook"
@@ -506,7 +569,10 @@ watch(activeSection, () => {
       :body-allowed="bodyAllowed(route.upstream_method)"
       @format="(value, fromToggle) => proposeRequestFormat('upstream', value, fromToggle)"
     />
-    <RequestBindings :route="route" />
+    <RequestBindings
+      ref="bindingEditor"
+      :route="route"
+    />
   </section>
 
   <ResponseWorkspace
@@ -517,7 +583,7 @@ watch(activeSection, () => {
   <section
     v-show="activeSection === 'api-test'"
     id="api-test"
-    class="panel padded editor-section"
+    class="editor-section"
   >
     <slot name="test" />
   </section>
@@ -565,7 +631,7 @@ watch(activeSection, () => {
 }
 .select-field {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 .api-sections {
   position: sticky;
@@ -574,13 +640,13 @@ watch(activeSection, () => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 24px;
+  gap: 8px 16px;
   border-bottom: 1px solid var(--line);
   padding: 0 16px;
   background: var(--color-bg-2);
 }
 .api-sections :deep(.arco-tabs) {
-  flex: 1 1 560px;
+  flex: 1 1 230px;
   min-width: 0;
   order: -1;
 }
@@ -682,20 +748,18 @@ watch(activeSection, () => {
 .basics-column + .basics-column {
   border-inline-start: 1px solid var(--line);
 }
-.basics-column h3,
-.policy-title {
+.basics-column h3 {
   display: flex;
   align-items: center;
   gap: 9px;
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 500;
   color: var(--color-text-1);
 }
-.basics-column h3 svg,
-.policy-title svg {
-  font-size: 18px;
-  color: rgb(var(--primary-6));
+.basics-column h3 svg {
+  font-size: 16px;
+  color: var(--color-text-2);
 }
 .basics-column h3 {
   margin-bottom: 4px;
@@ -706,73 +770,44 @@ watch(activeSection, () => {
 .basics-column :deep(.form-grid > *) {
   min-width: 0;
 }
-.basics-column :deep(.arco-input-wrapper),
-.basics-column :deep(.arco-textarea-wrapper),
-.basics-column :deep(.arco-select-view-single) {
-  border-color: var(--color-border-2);
-  background: var(--color-bg-2);
-  border-radius: 5px;
-}
-.basics-column :deep(.arco-input-wrapper:focus-within),
-.basics-column :deep(.arco-textarea-wrapper:focus-within),
-.basics-column :deep(.arco-select-view-focus) {
-  border-color: rgb(var(--primary-6));
-}
-.policy-settings {
+.upstream-target {
   border-top: 1px solid var(--line);
-  background: var(--color-bg-2);
-}
-#api-base .policy-settings > summary {
-  background: var(--color-bg-2);
-  padding: 16px 24px;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-#api-base .policy-settings > summary:hover {
-  background: var(--color-fill-1);
 }
 .policy-body {
-  padding-inline: 24px;
+  display: grid;
+  gap: 24px;
+  max-width: 1000px;
 }
 .policy-body > section {
-  padding-block: 18px;
-  border-top: 1px solid var(--line);
   display: grid;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
 }
+.policy-body > section + section {
+  border-top: 1px solid var(--line);
+  padding-top: 24px;
+}
 .policy-body :deep(h3) {
-  font-size: 14px;
-  color: var(--color-text-1);
+  font-size: 16px;
+  font-weight: 500;
   margin: 0;
 }
 .policy-body :deep(.form-grid) {
   align-items: start;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 288px), 1fr));
+  gap: 16px 24px;
 }
-.policy-body :deep(.arco-input-wrapper),
-.policy-body :deep(.arco-select-view-single) {
-  background: var(--color-bg-2);
-  border-color: var(--color-border-2);
-  border-radius: 5px;
-}
-.policy-body :deep(.arco-input-wrapper:focus-within) {
-  border-color: rgb(var(--primary-6));
-}
-@container workspace (max-width:1100px) {
-  .policy-body :deep(.form-grid) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@media (max-height: 640px) {
+  .api-sections {
+    position: static;
   }
 }
-@container workspace (max-width:590px) {
-  .policy-body :deep(.form-grid) {
-    grid-template-columns: minmax(0, 1fr);
+@container workspace (min-width: 840px) {
+  .upstream-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   }
-  .policy-body {
-    padding-inline: 16px;
+  .upstream-fields > .endpoint-fields {
+    grid-column: auto;
   }
 }
 @container workspace (min-width: 1520px) {
@@ -780,12 +815,6 @@ watch(activeSection, () => {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .identity-fields > .select-field {
-    grid-column: auto;
-  }
-  .upstream-fields {
-    grid-template-columns: 1fr 1fr 2fr;
-  }
-  .upstream-fields > .endpoint-fields {
     grid-column: auto;
   }
 }
@@ -825,22 +854,18 @@ watch(activeSection, () => {
   flex-wrap: wrap;
 }
 .mode-options button {
-  border-radius: 5px;
-  flex: 1 0 auto;
+  flex: 0 0 auto;
   padding-inline: 10px;
 }
 .mode-options button[aria-pressed='true'] {
   color: rgb(var(--primary-6));
   background: var(--color-primary-light-1);
   border-color: rgb(var(--primary-6));
-  font-weight: 600;
+  font-weight: 500;
 }
 .mode-hint {
   color: var(--color-text-2);
   font-size: 13px;
   line-height: 20px;
-}
-.basics-layout:not(:has(.option-fields > :nth-child(2))) .basics-column :deep(.option-fields) {
-  margin-top: auto;
 }
 </style>

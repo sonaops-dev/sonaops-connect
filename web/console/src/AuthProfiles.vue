@@ -1,7 +1,14 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../shared/src/decision'
 import { ref, computed, onBeforeUnmount, watch } from 'vue'
 import { Button, Input, Textarea, Select, Alert, Badge } from '@arco-design/web-vue'
+import { upstreamAuthOptions } from './upstreamPresentation'
+import WorkspaceDrawer from '../../shared/src/WorkspaceDrawer.vue'
+import PageRefreshNotice from '../../shared/src/PageRefreshNotice.vue'
+import PageSkeleton from '../../shared/src/PageSkeleton.vue'
+import CopyButton from '../../shared/src/CopyButton.vue'
 import Modal from '../../shared/src/Modal.vue'
+import { uiMessage } from '../../shared/src/api'
 import { useAction, usePageData } from '../../shared/src/pageData'
 import { admin, type AuthProfile } from './consoleAPI'
 import { t } from '../../shared/src/locale'
@@ -18,6 +25,20 @@ const name = ref(''),
   kind = ref('basic'),
   selectedID = ref(''),
   message = ref('')
+const kinds = computed(() => [
+  ...upstreamAuthOptions().filter((option) => !['none', 'signed_identity'].includes(option.value)),
+  { value: 'client_certificate', label: t('backendAuth.clientCertificateProfile') },
+])
+const fieldLabels = computed<Record<string, string>>(() => ({
+  username: t('backendAuth.username'),
+  password: t('accountSecurity.password'),
+  client_id: t('managementClients.clientId'),
+  client_secret: t('managementClients.clientSecret'),
+  certificate_pem: t('backendAuth.certificate'),
+  private_key_pem: t('backendAuth.privateKey'),
+  token: t('debugPanel.bearerToken'),
+  value: 'API Key',
+}))
 const selected = computed(() => data.value.find((p) => p.id === selectedID.value))
 const fields = ref<Record<string, string>>({})
 const initialKind = ref('basic')
@@ -32,7 +53,9 @@ const selectKey = ref(0)
 function hasCredentialInput() {
   return Object.values(fields.value).some((value) => value.length > 0)
 }
-watch(data, () => {
+watch(data, (profiles, previous) => {
+  if (!previous.length && profiles.length && !hasWork() && !selectedID.value)
+    selectedID.value = profiles[0].id
   if (!hasCredentialInput() && !pending.value)
     selectedBaseline.value = JSON.stringify(selected.value) ?? ''
 })
@@ -42,16 +65,16 @@ function hasWork() {
 function isBusy() {
   return saving.value
 }
-function canLeave() {
-  return !saving.value && (!hasWork() || window.confirm(t('profileDraft.discard')))
+async function canLeave() {
+  return !saving.value && (!hasWork() || (await confirmDiscard(t('profileDraft.discard'))))
 }
 defineExpose({ canLeave, hasWork, isBusy })
-function close() {
-  if (canLeave()) emit('close')
+async function close() {
+  if (await canLeave()) emit('close')
 }
-function selectProfile(value: unknown) {
+async function selectProfile(value: unknown) {
   if (typeof value !== 'string' || value === selectedID.value) return
-  if (hasCredentialInput() && !window.confirm(t('profileDraft.discardCredential'))) {
+  if (hasCredentialInput() && !(await confirmDiscard(t('profileDraft.discardCredential')))) {
     selectKey.value++
     return
   }
@@ -106,15 +129,16 @@ const fieldNames = computed(() =>
 onBeforeUnmount(() => {
   fields.value = {}
 })
-function create() {
+async function create() {
   if (writeBlocked.value) return
-  if (hasCredentialInput() && !window.confirm(t('profileDraft.discardCredential'))) return
+  if (hasCredentialInput() && !(await confirmDiscard(t('profileDraft.discardCredential')))) return
   return run(async () => {
     const result = await admin.send<AuthProfile>(path, 'POST', {
       name: name.value,
       kind: kind.value,
     })
     name.value = ''
+    message.value = ''
     initialKind.value = kind.value
     fields.value = {}
     await refresh()
@@ -141,7 +165,7 @@ async function stage() {
   })
   if (actionError.value) message.value = t('profileDraft.secretCleared')
 }
-function enable() {
+async function enable() {
   if (writeBlocked.value) return
   const p = selected.value
   if (!p) return
@@ -158,7 +182,7 @@ function requestControl(action: 'disable' | 'activate' | 'revoke', credentialId?
   actionError.value = ''
   pending.value = { action, profileId: profile.id, profileName: profile.name, credentialId }
 }
-function confirmControl() {
+async function confirmControl() {
   if (writeBlocked.value) return
   const action = pending.value
   if (!action) return
@@ -177,159 +201,216 @@ function confirmControl() {
 }
 </script>
 <template>
-  <Modal
+  <WorkspaceDrawer
     :visible="!restricted"
     :title="t('backendAuth.profiles')"
+    width="min(600px, 100vw)"
     :busy="saving"
-    :error="actionError || error"
-    @close="close"
+    @cancel="close"
   >
+    <PageRefreshNotice :disabled="saving" />
+    <PageSkeleton v-if="status === 'initial-loading'" />
     <Alert
-      v-if="writeBlocked"
+      v-else-if="error"
+      type="error"
+      role="alert"
+    >
+      {{ uiMessage(error) }}
+      <Button
+        :loading="busy"
+        :disabled="saving"
+        @click="refresh"
+        >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+      >
+    </Alert>
+    <Alert
+      v-else-if="writeBlocked && !busy"
       type="warning"
       role="status"
-      >{{
+    >
+      {{
         t(
           selectionChanged && status === 'ready'
             ? 'pageView.recordChanged'
             : 'pageView.writeUnavailable',
         )
-      }}</Alert
+      }}
+    </Alert>
+    <div
+      v-show="!childRestricted"
+      class="profile-body"
     >
-    <div v-show="!childRestricted">
-      <Alert>{{ t('backendAuth.secretHelp') }}</Alert>
-      <div class="form-grid">
+      <div
+        v-if="data.length"
+        class="profile-picker"
+      >
+        <span>{{ t('backendAuth.profile') }}</span>
+        <Select
+          :key="selectKey"
+          :model-value="selected?.id ?? ''"
+          :disabled="saving || writeBlocked"
+          :placeholder="t('backendAuth.createProfile')"
+          @change="selectProfile"
+          :options="
+            data.map((p) => ({
+              value: p.id,
+              label: p.name + ' · ' + kinds.find((k) => k.value === p.kind)?.label,
+            }))
+          "
+          :aria-label="t('backendAuth.profile')"
+        />
+        <Button
+          v-if="selected"
+          :disabled="saving || writeBlocked"
+          @click="selectProfile('')"
+          >{{ t('backendAuth.createProfile') }}</Button
+        >
+      </div>
+      <template v-if="!selected">
+        <h3>{{ t('backendAuth.createProfile') }}</h3>
         <label
           >{{ t('common.name')
           }}<Input
-            :placeholder="t('forms.enterValue', { field: t('common.name') })"
             v-model="name"
             :disabled="saving"
+            :placeholder="t('forms.enterValue', { field: t('common.name') })"
             :input-attrs="{ 'aria-label': t('common.name') }"
         /></label>
-        <div>
-          <span>{{ t('backendAuth.kind') }}</span
-          ><Select
+        <div class="control-field">
+          {{ t('backendAuth.kind')
+          }}<Select
             v-model="kind"
             :disabled="saving"
-            :options="[
-              'basic',
-              'bearer',
-              'api_key',
-              'oauth2_client_credentials',
-              'client_certificate',
-            ]"
+            :options="kinds"
             :aria-label="t('backendAuth.kind')"
           />
         </div>
-      </div>
-      <Button
-        :disabled="!name || saving || writeBlocked"
-        @click="create"
-        >{{ t('backendAuth.createProfile') }}</Button
-      >
-      <div>
-        <span>{{ t('backendAuth.profile') }}</span
-        ><Select
-          :key="selectKey"
-          :model-value="selectedID"
-          :disabled="saving || writeBlocked"
-          @change="selectProfile"
-          :options="data.map((p) => ({ value: p.id, label: p.name + ' · ' + p.kind }))"
-          :aria-label="t('backendAuth.profile')"
-        />
-      </div>
-      <template v-if="selected"
-        ><p>
-          <code>{{ selected.id }}</code>
+      </template>
+      <template v-else>
+        <div class="profile-line">
           <Badge
             :status="selected.enabled ? 'success' : 'normal'"
-            :text="selected.enabled ? t('common.enabled') : t('common.disabled')"
+            :text="t(selected.enabled ? 'common.enabled' : 'common.disabled')"
           />
-        </p>
-        <Button
-          :status="selected.enabled ? 'danger' : 'normal'"
-          :disabled="saving"
-          @click="selected.enabled ? requestControl('disable') : enable()"
-          >{{
-            selected.enabled ? t('backendAuth.disableProfile') : t('backendAuth.enableProfile')
-          }}</Button
-        >
+          <CopyButton
+            :name="t('backendAuth.profileId')"
+            :value="selected.id"
+          />
+          <Button
+            type="text"
+            :status="selected.enabled ? 'danger' : 'normal'"
+            :disabled="saving || writeBlocked"
+            @click="selected.enabled ? requestControl('disable') : enable()"
+            >{{
+              t(selected.enabled ? 'backendAuth.disableProfile' : 'backendAuth.enableProfile')
+            }}</Button
+          >
+        </div>
         <div
+          v-for="credential in credentials"
+          :key="credential.id"
+          class="profile-line"
+        >
+          <Badge
+            :status="credential.state === 'pending' ? 'warning' : 'success'"
+            :text="
+              t(credential.state === 'pending' ? 'backendAuth.staged' : 'credentialsDialog.active')
+            "
+          />
+          <CopyButton
+            :name="t('audit.credentialId')"
+            :value="credential.id"
+          />
+          <Button
+            v-if="credential.state === 'pending'"
+            type="text"
+            :disabled="saving || writeBlocked"
+            @click="requestControl('activate', credential.id)"
+            >{{ t('backendAuth.activate') }}</Button
+          >
+          <Button
+            type="text"
+            status="danger"
+            :disabled="saving || writeBlocked"
+            @click="requestControl('revoke', credential.id)"
+            >{{ t('backendAuth.revoke') }}</Button
+          >
+        </div>
+        <h3>{{ t('backendAuth.newSecret') }}</h3>
+        <p class="muted">{{ t('backendAuth.secretHelp') }}</p>
+        <label
           v-for="field in fieldNames"
           :key="field"
         >
-          <label
-            >{{ field
-            }}<Textarea
-              :placeholder="t('forms.enterText')"
-              v-if="field.endsWith('_pem')"
-              v-model="fields[field]"
-              :disabled="saving"
-              :textarea-attrs="{ 'aria-label': field, autocomplete: 'off', spellcheck: false }"
-              :auto-size="{ minRows: 4, maxRows: 8 }" /><Input
-              :placeholder="t('forms.enterText')"
-              v-else
-              v-model="fields[field]"
-              :disabled="saving"
-              :input-attrs="{
-                'aria-label': field,
-                type: ['username', 'client_id'].includes(field) ? 'text' : 'password',
-                autocomplete: 'off',
-                spellcheck: false,
-              }"
-          /></label>
-        </div>
+          {{ fieldLabels[field] }}
+          <Textarea
+            v-if="field.endsWith('_pem')"
+            v-model="fields[field]"
+            :disabled="saving"
+            :textarea-attrs="{
+              'aria-label': fieldLabels[field],
+              autocomplete: 'off',
+              spellcheck: false,
+            }"
+            :auto-size="{ minRows: 4, maxRows: 8 }"
+          />
+          <Input
+            v-else
+            v-model="fields[field]"
+            :disabled="saving"
+            :input-attrs="{
+              'aria-label': fieldLabels[field],
+              type: ['username', 'client_id'].includes(field) ? 'text' : 'password',
+              autocomplete: 'off',
+              spellcheck: false,
+            }"
+          />
+        </label>
         <label v-if="selected.kind === 'client_certificate'"
-          >ca_pem (optional)<Textarea
-            :placeholder="t('forms.enterText')"
+          >{{ t('backendAuth.ca') }}
+          <Textarea
             v-model="fields.ca_pem"
             :disabled="saving"
-            :textarea-attrs="{ 'aria-label': 'ca_pem', autocomplete: 'off' }" /></label
-        ><Button
-          :loading="saving"
-          :disabled="writeBlocked || fieldNames.some((f) => !fields[f])"
-          @click="stage"
-          >{{ t('backendAuth.addVersion') }}</Button
-        >
+            :textarea-attrs="{ 'aria-label': t('backendAuth.ca'), autocomplete: 'off' }"
+        /></label>
         <p
           v-if="message"
           role="status"
         >
           {{ message }}
         </p>
-        <section
-          v-for="credential in credentials"
-          :key="credential.id"
-          class="action-row"
-        >
-          <code>{{ credential.id }}</code
-          ><Badge
-            :status="'normal'"
-            :text="credential.state"
-          /><Button
-            v-if="credential.state === 'pending'"
-            :disabled="saving || writeBlocked"
-            @click="requestControl('activate', credential.id)"
-            >{{ t('backendAuth.activate') }}</Button
-          ><Button
-            status="danger"
-            :disabled="saving || writeBlocked"
-            @click="requestControl('revoke', credential.id)"
-            >{{ t('backendAuth.revoke') }}</Button
-          >
-        </section></template
+      </template>
+      <Alert
+        v-if="actionError && !pending"
+        type="error"
+        role="alert"
+        >{{ uiMessage(actionError) }}</Alert
       >
     </div>
-    <template #actions>
+    <template #footer>
       <Button
-        v-if="status !== 'ready'"
-        :disabled="busy || saving"
-        @click="refresh"
-        >{{ t('oneTimeRecovery.retryRefresh') }}</Button
+        :disabled="saving"
+        @click="close"
+        >{{ t('common.close') }}</Button
+      >
+      <Button
+        v-if="!childRestricted && !selected"
+        type="primary"
+        :loading="saving"
+        :disabled="!name.trim() || writeBlocked"
+        @click="create"
+        >{{ t('backendAuth.createProfile') }}</Button
+      >
+      <Button
+        v-else-if="!childRestricted && selected"
+        type="primary"
+        :loading="saving && !pending"
+        :disabled="saving || writeBlocked || fieldNames.some((f) => !fields[f])"
+        @click="stage"
+        >{{ t('backendAuth.addVersion') }}</Button
       >
     </template>
-  </Modal>
+  </WorkspaceDrawer>
   <Modal
     v-if="pending"
     :visible="!restricted && !childRestricted"
@@ -343,10 +424,56 @@ function confirmControl() {
   >
     <p>{{ confirmationDetail }}</p>
     <p>
-      {{ pending.profileName }} · <code>{{ pending.profileId }}</code>
+      {{ pending.profileName }}
+      <CopyButton
+        :value="pending.profileId"
+        :name="t('backendAuth.profileId')"
+      />
     </p>
     <p v-if="pending.credentialId">
-      <code>{{ pending.credentialId }}</code>
+      {{
+        t(
+          pending.credentialId === selected?.pending_credential_id
+            ? 'backendAuth.staged'
+            : 'credentialsDialog.active',
+        )
+      }}
+      <CopyButton
+        :value="pending.credentialId"
+        :name="t('audit.credentialId')"
+      />
     </p>
   </Modal>
 </template>
+<style scoped>
+.profile-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.profile-body h3:not(:first-child) {
+  border-block-start: 1px solid var(--line);
+  padding-top: 20px;
+}
+.profile-picker,
+.profile-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.profile-picker > span:first-child {
+  width: 100%;
+  color: var(--color-text-2);
+}
+.profile-picker :deep(.arco-select-view) {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.profile-line .copy-button {
+  margin-inline-end: auto;
+}
+.profile-body p {
+  line-height: 22px;
+}
+</style>

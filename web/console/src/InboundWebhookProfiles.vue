@@ -1,11 +1,32 @@
 <script setup lang="ts">
-import { Button, Input, InputNumber } from '@arco-design/web-vue'
+import { confirmDiscard } from '../../shared/src/decision'
+import { Alert, Badge, Button, Input, InputNumber } from '@arco-design/web-vue'
 import { computed, ref, watch } from 'vue'
+import { timestamp, uiMessage } from '../../shared/src/api'
+import WorkspaceDrawer from '../../shared/src/WorkspaceDrawer.vue'
+import PageRefreshNotice from '../../shared/src/PageRefreshNotice.vue'
+import EmptyState from '../../shared/src/EmptyState.vue'
+import PageSkeleton from '../../shared/src/PageSkeleton.vue'
+import CopyButton from '../../shared/src/CopyButton.vue'
 import Modal from '../../shared/src/Modal.vue'
 import { t } from '../../shared/src/locale'
 import { useAction, usePageData } from '../../shared/src/pageData'
 import { admin, type InboundWebhookProfile } from './consoleAPI'
 
+function credentialState(state: string) {
+  switch (state) {
+    case 'pending':
+      return t('backendAuth.staged')
+    case 'active':
+      return t('credentialsDialog.active')
+    case 'retiring':
+      return t('backendAuth.retiring')
+    case 'revoked':
+      return t('managementClients.revoked')
+    default:
+      return state
+  }
+}
 const props = defineProps<{
   upstreamId: string
   canWrite: boolean
@@ -54,12 +75,12 @@ function hasWork() {
 function isBusy() {
   return busy.value
 }
-function canLeave() {
-  return !busy.value && (!hasWork() || window.confirm(t('profileDraft.discard')))
+async function canLeave() {
+  return !busy.value && (!hasWork() || (await confirmDiscard(t('profileDraft.discard'))))
 }
 defineExpose({ canLeave, hasWork, isBusy })
-function close() {
-  if (canLeave()) emit('close')
+async function close() {
+  if (await canLeave()) emit('close')
 }
 const pending = ref<{
   action: 'disable' | 'activate' | 'revoke'
@@ -84,8 +105,12 @@ const confirmationDetail = computed(() =>
       : t('profileConfirm.webhookRevoke'),
 )
 
-function selectProfile(id: string) {
-  if (id !== selected.value && secret.value && !window.confirm(t('profileDraft.discardCredential')))
+async function selectProfile(id: string) {
+  if (
+    id !== selected.value &&
+    secret.value &&
+    !(await confirmDiscard(t('profileDraft.discardCredential')))
+  )
     return
   selected.value = id
   profileBaseline.value = JSON.stringify(profiles.value.find((item) => item.id === id)) ?? ''
@@ -161,16 +186,23 @@ async function confirmControl() {
 </script>
 
 <template>
-  <Modal
+  <WorkspaceDrawer
     :visible="!restricted"
     :title="t('workspace.webhook.profiles')"
-    :error="error || loadError"
     :busy="busy"
-    wide
-    @close="close"
+    width="min(640px, 100vw)"
+    @cancel="close"
   >
+    <PageRefreshNotice :disabled="busy" />
+    <PageSkeleton v-if="status === 'initial-loading'" />
+    <Alert
+      v-else-if="loadError || (error && !pending)"
+      type="error"
+      role="alert"
+      >{{ uiMessage(loadError || error) }}</Alert
+    >
     <p
-      v-if="writeBlocked"
+      v-else-if="writeBlocked && !loading"
       role="status"
     >
       {{
@@ -181,7 +213,10 @@ async function confirmControl() {
         )
       }}
     </p>
-    <div v-show="!childRestricted">
+    <div
+      v-show="!childRestricted"
+      class="profiles"
+    >
       <div
         v-if="canWrite"
         class="form-grid"
@@ -203,6 +238,8 @@ async function confirmControl() {
             :max-length="80"
         /></label>
         <Button
+          type="primary"
+          class="full create-profile"
           html-type="button"
           :disabled="busy || writeBlocked || !name || !key"
           @click="create"
@@ -210,24 +247,49 @@ async function confirmControl() {
           {{ t('workspace.webhook.addProfile') }}
         </Button>
       </div>
+      <EmptyState v-if="!canWrite && !profiles.length" />
       <section
         v-for="profile in profiles"
         :key="profile.id"
       >
-        <h3>
-          {{ profile.name }} · <code>{{ profile.key }}</code>
-        </h3>
-        <Button
+        <div class="action-row">
+          <h3>{{ profile.name }}</h3>
+          <code class="muted">{{ profile.key }}</code>
+          <CopyButton
+            :name="t('backendAuth.profileId')"
+            :value="profile.id"
+          />
+          <Badge
+            :status="profile.enabled ? 'success' : 'normal'"
+            :text="t(profile.enabled ? 'common.enabled' : 'common.disabled')"
+          />
+        </div>
+        <div
+          class="action-row"
           v-if="canRotate"
-          html-type="button"
-          :disabled="busy || writeBlocked"
-          @click="profile.enabled ? requestControl(profile, 'disable') : toggle(profile)"
         >
-          {{ t(profile.enabled ? 'workspace.webhook.disable' : 'workspace.webhook.enable') }}
-        </Button>
+          <Button
+            html-type="button"
+            :disabled="busy || writeBlocked"
+            @click="profile.enabled ? requestControl(profile, 'disable') : toggle(profile)"
+          >
+            {{ t(profile.enabled ? 'workspace.webhook.disable' : 'workspace.webhook.enable') }}
+          </Button>
+          <Button
+            v-if="
+              selected !== profile.id &&
+              !profile.versions.some((version) => version.state === 'pending')
+            "
+            html-type="button"
+            :disabled="busy || writeBlocked"
+            @click="selectProfile(profile.id)"
+          >
+            {{ t('workspace.webhook.stage') }}
+          </Button>
+        </div>
         <div
           v-if="canRotate && selected === profile.id"
-          class="form-grid"
+          class="profile-secret"
         >
           <label
             >{{ t('workspace.webhook.secret')
@@ -252,14 +314,6 @@ async function confirmControl() {
             {{ t('workspace.webhook.stage') }}
           </Button>
         </div>
-        <Button
-          v-else-if="canRotate && !profile.versions.some((version) => version.state === 'pending')"
-          html-type="button"
-          :disabled="busy"
-          @click="selectProfile(profile.id)"
-        >
-          {{ t('workspace.webhook.stage') }}
-        </Button>
         <label v-if="canRotate && profile.versions.some((version) => version.state === 'pending')">
           {{ t('workspace.webhook.overlap') }}
           <InputNumber
@@ -271,15 +325,31 @@ async function confirmControl() {
             :max="3600"
           />
         </label>
-        <ul>
+        <ul v-if="profile.versions.length">
           <li
             v-for="version in profile.versions"
             :key="version.id"
             class="action-row"
           >
-            <code>{{ version.id }}</code>
-            <span>{{ version.state }}</span>
-            <time v-if="version.expires_at">{{ version.expires_at }}</time>
+            <Badge
+              :status="
+                version.state === 'active'
+                  ? 'success'
+                  : version.state === 'pending'
+                    ? 'warning'
+                    : 'normal'
+              "
+              :text="credentialState(version.state)"
+            />
+            <CopyButton
+              :name="t('audit.credentialId')"
+              :value="version.id"
+            />
+            <time
+              v-if="version.expires_at"
+              class="muted"
+              >{{ timestamp(version.expires_at) }}</time
+            >
             <Button
               v-if="canRotate && version.state === 'pending'"
               html-type="button"
@@ -300,15 +370,20 @@ async function confirmControl() {
         </ul>
       </section>
     </div>
-    <template #actions>
+    <template #footer>
       <Button
-        v-if="status !== 'ready'"
+        :disabled="busy"
+        @click="close"
+        >{{ t('common.close') }}</Button
+      >
+      <Button
+        v-if="loadError"
         :disabled="loading || busy"
         @click="refresh"
         >{{ t('oneTimeRecovery.retryRefresh') }}</Button
       >
     </template>
-  </Modal>
+  </WorkspaceDrawer>
   <Modal
     v-if="pending"
     :visible="!restricted && !childRestricted"
@@ -322,14 +397,41 @@ async function confirmControl() {
   >
     <p>{{ confirmationDetail }}</p>
     <p>
-      {{ pending.profileName }} · <code>{{ pending.profileKey }}</code> ·
-      <code>{{ pending.profileId }}</code>
+      {{ pending.profileName }} · <code>{{ pending.profileKey }}</code>
+      <CopyButton
+        :name="t('backendAuth.profileId')"
+        :value="pending.profileId"
+      />
     </p>
     <p v-if="pending.credentialId">
-      <code>{{ pending.credentialId }}</code>
+      {{ t('audit.credentialId') }} · <code>{{ pending.credentialId }}</code>
     </p>
     <p v-if="pending.action === 'activate'">
       {{ t('workspace.webhook.overlap') }}: {{ pending.overlapSeconds }}
     </p>
   </Modal>
 </template>
+<style scoped>
+.profiles,
+.profiles section,
+.profiles ul,
+.profile-secret {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.profiles section:not(:first-child) {
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.profiles ul {
+  padding: 0;
+  margin: 0;
+  gap: 8px;
+}
+.create-profile,
+.profile-secret > button {
+  justify-self: start;
+}
+</style>

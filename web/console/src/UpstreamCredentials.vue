@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../shared/src/decision'
 import { t } from '../../shared/src/locale'
 import { Alert, Button, Badge } from '@arco-design/web-vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -45,8 +46,11 @@ const pendingID = computed(() =>
 )
 const { busy, error, run } = useAction()
 const pendingSecretAction = ref<'close' | 'activate' | 'discard'>()
-function canLeave() {
-  return !busy.value && (!issued.value || window.confirm(t('credentialsSafety.signingWarning')))
+async function canLeave() {
+  return (
+    !busy.value &&
+    (!issued.value || (await confirmDiscard(t('credentialsSafety.signingWarning'), true)))
+  )
 }
 defineExpose({
   canLeave,
@@ -67,7 +71,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 const path = computed(() => 'upstreams/' + props.upstream.id + '/credentials')
 
-function generate() {
+async function generate() {
   if (recoveryUnknown.value || effectiveBlocked.value) return
   knownIssuedId.value = undefined
   return run(async () => {
@@ -135,7 +139,7 @@ function continueAfterSecret() {
   else if (action && id) confirmation.value = { action, id }
 }
 
-function apply() {
+async function apply() {
   if (effectiveBlocked.value) return
   const pending = confirmation.value
   if (!pending) return

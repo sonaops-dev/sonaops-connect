@@ -12,6 +12,7 @@ const props = defineProps<{
   disabled?: boolean
   schemaCatalog?: Map<string, Schema>
 }>()
+const emit = defineEmits<{ customStatus: [edited: boolean] }>()
 const fixture = defineModel<string | null>({ required: true })
 const status = defineModel<number>('status', { required: true })
 const scenario = defineModel<'success' | 'error' | 'custom'>('scenario', { required: true })
@@ -65,6 +66,7 @@ const fixtureText = computed(
 )
 function setScenario(next: string | number | boolean) {
   if (next !== 'success' && next !== 'error' && next !== 'custom') return
+  emit('customStatus', false)
   scenario.value = next
   if (next === 'success') status.value = successStatuses.value[0]
   if (next === 'error') status.value = errorStatuses.value[0] ?? 500
@@ -73,6 +75,7 @@ function setScenario(next: string | number | boolean) {
 
 function setStatus(value: number) {
   if (!Number.isInteger(value)) return
+  if (scenario.value === 'custom' && status.value !== value) emit('customStatus', true)
   status.value = value
   error.value = ''
 }
@@ -152,8 +155,11 @@ defineExpose({ validate, fixtureText })
         <Radio value="custom">{{ t('testFixture.custom') }}</Radio>
       </RadioGroup>
     </div>
-    <label v-if="!events">
-      {{ t('testWorkbench.upstreamFixtureStatus') }}
+    <div
+      v-if="!events"
+      class="fixture-status"
+    >
+      <span>{{ t('testWorkbench.upstreamFixtureStatus') }}</span>
       <InputNumber
         v-if="scenario === 'custom'"
         :model-value="status"
@@ -172,7 +178,7 @@ defineExpose({ validate, fixtureText })
         :options="statusOptions"
         @change="(value) => setStatus(Number(value))"
       />
-    </label>
+    </div>
     <template v-if="!route.public_response.raw">
       <div
         v-if="example.available && fixture !== null"
@@ -223,7 +229,13 @@ defineExpose({ validate, fixtureText })
   border-radius: 4px;
 }
 .fixture-panel legend {
-  font-weight: 600;
+  font-weight: 500;
   padding: 0 4px;
+}
+.fixture-status {
+  display: grid;
+  gap: 8px;
+  max-width: 320px;
+  min-width: 0;
 }
 </style>

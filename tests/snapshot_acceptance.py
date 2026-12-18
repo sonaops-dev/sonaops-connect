@@ -52,8 +52,8 @@ def _wait_for_release(compose, version, generation, schema):
 def _inject_release(sql, original, snapshot_expression):
     chosen = sql(f"""
         WITH replacement AS (
-            INSERT INTO gateway.versions(snapshot, kind, actor, note)
-            SELECT {snapshot_expression}, 'system', actor, 'Isolated snapshot acceptance'
+            INSERT INTO gateway.versions(snapshot, kind, actor, actor_type, actor_name, note)
+            SELECT {snapshot_expression}, 'system', actor, actor_type, actor_name, 'Isolated snapshot acceptance'
             FROM gateway.versions
             WHERE id = {original} AND snapshot->>'schema_version' = '{CURRENT_SCHEMA}'
             RETURNING id

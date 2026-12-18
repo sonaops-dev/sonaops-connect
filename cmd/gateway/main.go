@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sonaops/sonaops-connect/internal/gateway"
 	"github.com/sonaops/sonaops-connect/internal/platform"
@@ -50,7 +52,18 @@ func runtimeConfig() (gateway.Config, error) {
 		return gateway.Config{}, errors.New("upstream control token must contain 32 hex-encoded bytes")
 	}
 	clear(raw)
+	name := strings.TrimSpace(os.Getenv("GATEWAY_INSTANCE_NAME"))
+	if name == "" {
+		name, err = os.Hostname()
+		if err != nil {
+			return gateway.Config{}, err
+		}
+	}
+	if strings.TrimSpace(name) == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > 120 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return gateway.Config{}, errors.New("gateway instance name must contain 1 to 120 printable characters")
+	}
 	return gateway.Config{
+		InstanceName:  name,
 		MasterKey:     master,
 		ControlToken:  token,
 		ControlCIDR:   platform.Required("UPSTREAM_CONTROL_CIDR"),

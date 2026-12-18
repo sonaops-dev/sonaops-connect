@@ -146,12 +146,14 @@ function updateDate(
         />
       </div>
       <template v-if="version.state !== 'active'">
-        <label
+        <div
+          class="control-field"
           v-for="[field, label] in timestampFields"
           :key="field"
         >
           {{ t(label) }}
           <DatePicker
+            :aria-label="t(label)"
             :model-value="version[field] ? new Date(version[field]!) : undefined"
             :placeholder="t(label)"
             show-time
@@ -160,7 +162,7 @@ function updateDate(
             value-format="timestamp"
             @change="updateDate(field, $event)"
           />
-        </label>
+        </div>
         <label
           >{{ t('apiVersion.replacement')
           }}<Input

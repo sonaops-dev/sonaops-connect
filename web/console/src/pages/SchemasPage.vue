@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
 import SuggestKey from '../SuggestKey.vue'
 import { captureWorkspacePosition } from '../../../shared/src/workspaceScroll'
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
@@ -36,8 +37,8 @@ const recordChanged = computed(() => {
   return !current || JSON.stringify(current) !== originalRow.value
 })
 const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== initialDraft.value)
-function canLeave() {
-  return !saving.value && (!dirty.value || window.confirm(t('draftGuard.schema')))
+async function canLeave() {
+  return !saving.value && (!dirty.value || (await confirmDiscard(t('draftGuard.schema'))))
 }
 defineExpose({ canLeave })
 const listPage = ref(1)
@@ -52,8 +53,8 @@ watch(draft, (value, previous) => {
     listPosition = undefined
   }
 })
-function closeEditor() {
-  if (canLeave()) draft.value = undefined
+async function closeEditor() {
+  if (await canLeave()) draft.value = undefined
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (dirty.value || saving.value) {
@@ -63,7 +64,7 @@ function beforeUnload(event: BeforeUnloadEvent) {
 }
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onUnmounted(() => window.removeEventListener('beforeunload', beforeUnload))
-function edit(row?: SharedSchema) {
+async function edit(row?: SharedSchema) {
   if (!ready.value) return
   originalRow.value = row ? JSON.stringify(row) : ''
   draft.value = row
@@ -87,7 +88,7 @@ function edit(row?: SharedSchema) {
       ])
     })
 }
-function save() {
+async function save() {
   const value = draft.value
   if (!value || !ready.value || recordChanged.value) return
   return run(async () => {
@@ -102,7 +103,7 @@ function save() {
     await refresh()
   })
 }
-function publish(row: SharedSchema) {
+async function publish(row: SharedSchema) {
   if (!ready.value) return
   return run(async () => {
     await admin.send('schemas/' + row.id + '/publish', 'POST', { generation: row.generation })

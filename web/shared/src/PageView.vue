@@ -5,7 +5,6 @@ import { Alert, Button } from '@arco-design/web-vue'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import { computed, ref, watch } from 'vue'
 import PageSkeleton from './PageSkeleton.vue'
-import { beginWorkspaceLoad } from './workspaceLoading'
 import type { LoadStatus } from './pageData'
 const props = withDefaults(
   defineProps<{
@@ -36,14 +35,6 @@ const mayShow = computed(
     props.loadStatus === 'refreshing' ||
     props.loadStatus === 'stale',
 )
-async function refresh() {
-  const finish = beginWorkspaceLoad()
-  try {
-    await props.reload?.()
-  } finally {
-    finish()
-  }
-}
 </script>
 
 <template>
@@ -62,8 +53,16 @@ async function refresh() {
       :class="compactHeading ? 'visually-hidden' : 'page-heading'"
     >
       <div class="page-title">
-        <div>
+        <div class="action-row">
+          <slot
+            v-if="mayShow"
+            name="before-title"
+          />
           <h1>{{ title }}</h1>
+          <slot
+            v-if="mayShow"
+            name="after-title"
+          />
         </div>
         <Teleport
           to="#workspace-heading-actions"
@@ -78,7 +77,7 @@ async function refresh() {
               :aria-label="t(reloadBusy ? 'pageView.refreshing' : 'pageView.refresh')"
               :loading="reloadBusy"
               :disabled="reloadBusy"
-              @click="refresh"
+              @click="props.reload?.()"
             >
               <template #icon><IconRefresh /></template>
             </Button>
@@ -104,7 +103,10 @@ async function refresh() {
         >{{ t('pageView.signIn') }}</a
       >
     </Alert>
-    <PageSkeleton v-if="loadStatus === 'initial-loading'" />
+    <PageSkeleton
+      v-if="loadStatus === 'initial-loading'"
+      :layout="layout"
+    />
     <div
       class="page-view__body"
       v-if="hadSnapshot"

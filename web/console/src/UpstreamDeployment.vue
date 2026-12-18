@@ -128,18 +128,16 @@ onUnmounted(() => clearInterval(timer))
 
 <style scoped>
 .gateway-summary h2 {
-  margin: 0 0 10px;
+  margin: 0 0 4px;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 400;
+  color: var(--color-text-2);
 }
 .gateway-state {
   display: grid;
   justify-items: start;
   gap: 6px;
   overflow-wrap: anywhere;
-}
-.gateway-state :deep(.arco-badge-status-text) {
-  font-weight: 600;
 }
 .gateway-retry {
   margin-block-start: 6px;

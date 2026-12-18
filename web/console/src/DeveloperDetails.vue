@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../shared/src/decision'
 import { providePageVisibility } from '../../shared/src/pageVisibility'
 import { apiSelectionFingerprint } from './apiSelectionFingerprint'
 import { t } from '../../shared/src/locale'
@@ -183,17 +184,17 @@ const accountDirty = computed(
     account.value.action === 'set_email' &&
     JSON.stringify(account.value) !== accountInitial.value,
 )
-function discardChanges(dirty: boolean) {
-  return !dirty || window.confirm(t('draftSafety.discard'))
+async function discardChanges(dirty: boolean) {
+  return !dirty || (await confirmDiscard(t('draftSafety.discard')))
 }
-function closeProfile() {
-  if (!saving.value && discardChanges(profileDirty.value)) profile.value = undefined
+async function closeProfile() {
+  if (!saving.value && (await discardChanges(profileDirty.value))) profile.value = undefined
 }
-function closeGrants() {
-  if (!saving.value && discardChanges(grantsDirty.value)) apiIDs.value = undefined
+async function closeGrants() {
+  if (!saving.value && (await discardChanges(grantsDirty.value))) apiIDs.value = undefined
 }
-function closeAccount() {
-  if (!saving.value && discardChanges(accountDirty.value)) account.value = undefined
+async function closeAccount() {
+  if (!saving.value && (await discardChanges(accountDirty.value))) account.value = undefined
 }
 const dirty = computed(() => profileDirty.value || grantsDirty.value || accountDirty.value)
 const drawerBusy = computed(
@@ -207,10 +208,10 @@ const drawerBusy = computed(
       pendingLeave.value
     ),
 )
-function canLeave() {
+async function canLeave() {
   if (saving.value || pendingStatus.value) return false
-  if (login.value && !(temporaryLoginDialog.value?.canLeave() ?? false)) return false
-  return discardChanges(dirty.value)
+  if (login.value && !((await temporaryLoginDialog.value?.canLeave()) ?? false)) return false
+  return await discardChanges(dirty.value)
 }
 defineExpose({ canLeave })
 function beforeUnload(event: BeforeUnloadEvent) {
@@ -327,7 +328,7 @@ function openAccount(action: AccountAction) {
   accountInitial.value = JSON.stringify(account.value)
 }
 
-function saveProfile() {
+async function saveProfile() {
   if (!profile.value || !ready.value || recordChanged.value) return
   if (!profileFields.value?.validate()) return
   return run(async () => {
@@ -337,7 +338,7 @@ function saveProfile() {
   }, t('developerDetails.developerUpdated'))
 }
 
-function saveGrants() {
+async function saveGrants() {
   if (!ready.value || props.catalogStatus !== 'ready' || grantsChanged.value) return
   const committing = !!grantPreview.value
   return run(
@@ -363,7 +364,7 @@ function saveGrants() {
   )
 }
 
-function saveAccount() {
+async function saveAccount() {
   const operation = account.value
   if (!operation || !ready.value || recordChanged.value) return
   if (operation.action === 'set_email' && !emailField.value?.validate()) return

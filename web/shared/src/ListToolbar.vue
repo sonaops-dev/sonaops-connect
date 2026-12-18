@@ -2,7 +2,6 @@
 import { Button } from '@arco-design/web-vue'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import { t } from './locale'
-import { beginWorkspaceLoad } from './workspaceLoading'
 
 const props = defineProps<{
   as?: 'form'
@@ -10,14 +9,6 @@ const props = defineProps<{
   loading?: boolean
   disabled?: boolean
 }>()
-async function refresh() {
-  const finish = beginWorkspaceLoad()
-  try {
-    await props.reload?.()
-  } finally {
-    finish()
-  }
-}
 </script>
 
 <template>
@@ -42,7 +33,7 @@ async function refresh() {
         :aria-label="t(loading ? 'pageView.refreshing' : 'pageView.refresh')"
         :loading="loading"
         :disabled="disabled || loading"
-        @click="refresh"
+        @click="props.reload?.()"
       >
         <template #icon><IconRefresh /></template>
       </Button>

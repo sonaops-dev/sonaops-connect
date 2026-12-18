@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
+import CopyButton from '../../../shared/src/CopyButton.vue'
 import NetworkList from '../../../shared/src/NetworkList.vue'
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
@@ -6,19 +8,7 @@ import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import GovernanceEditor from '../../../shared/src/GovernanceEditor.vue'
 import { t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import {
-  Alert,
-  Button,
-  Descriptions,
-  DescriptionsItem,
-  Divider,
-  Form,
-  FormItem,
-  Input,
-  Badge,
-  Tag,
-  Textarea,
-} from '@arco-design/web-vue'
+import { Alert, Button, Form, FormItem, Input, Badge, Tag, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import SearchForm from '../../../shared/src/SearchForm.vue'
@@ -59,15 +49,15 @@ const recordChanged = computed(() => {
   const current = applications.value.find((item) => item.id === record.value!.id)
   return !current || JSON.stringify(current) !== originalRow.value
 })
-function canLeave() {
+async function canLeave() {
   return (
     !saving.value &&
-    (!dirty.value || window.confirm(t('applications.discardUnsavedApplicationChanges')))
+    (!dirty.value || (await confirmDiscard(t('applications.discardUnsavedApplicationChanges'))))
   )
 }
 defineExpose({ canLeave })
-function closeApplication() {
-  if (!saving.value && canLeave()) record.value = undefined
+async function closeApplication() {
+  if (!saving.value && (await canLeave())) record.value = undefined
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (dirty.value || saving.value) {
@@ -87,12 +77,12 @@ function openApplication(row: Application & { developer_name?: string }) {
     name: row.name,
     description: row.description,
     ip: (row.ip_allowlist ?? []).join('\n'),
-    developer: row.developer_name || row.developer_id,
+    developer: row.developer_name || t('applications.unknownDeveloper'),
     enabled: row.enabled,
   }
   initialRecord.value = JSON.stringify(record.value)
 }
-function save() {
+async function save() {
   const entry = record.value
   if (!entry || !ready.value || recordChanged.value) return
   if (!entry.name.trim()) {
@@ -128,7 +118,7 @@ const developerId = computed(() => props.params.get('developer') ?? '')
 const developerLabel = computed(
   () =>
     applications.value.find((row) => row.developer_id === developerId.value)?.developer_name ||
-    developerId.value,
+    t('applications.unknownDeveloper'),
 )
 const filtered = computed(() =>
   applications.value.filter(
@@ -249,30 +239,25 @@ function resetFilters() {
       >
         <template v-if="record">
           <PageRefreshNotice :disabled="saving" />
-          <Descriptions
-            :column="1"
-            size="small"
-            class="application-summary"
-          >
-            <DescriptionsItem :label="t('applications.applicationId')"
-              ><code>{{ record.id }}</code></DescriptionsItem
-            >
-            <DescriptionsItem :label="t('developerDetails.developer')">{{
-              record.developer
-            }}</DescriptionsItem>
-            <DescriptionsItem :label="t('common.status')"
-              ><Badge
-                :status="record.enabled ? 'success' : 'normal'"
-                :text="record.enabled ? t('common.enabled') : t('common.disabled')"
-            /></DescriptionsItem>
-          </Descriptions>
+          <div class="application-summary">
+            <span class="muted">{{ t('developerDetails.developer') }}</span>
+            <span>{{ record.developer }}</span>
+            <Badge
+              :status="record.enabled ? 'success' : 'normal'"
+              :text="record.enabled ? t('common.enabled') : t('common.disabled')"
+            />
+            <CopyButton
+              :name="t('applications.applicationId')"
+              :value="record.id"
+            />
+          </div>
           <Form
             id="console-application-form"
+            class="application-form"
             :model="record"
             layout="vertical"
             @submit="save"
           >
-            <h3>{{ t('applications.details') }}</h3>
             <FormItem
               :label="t('common.name')"
               required
@@ -289,7 +274,6 @@ function resetFilters() {
                 :auto-size="{ minRows: 3 }"
                 :textarea-attrs="{ 'aria-label': t('common.description') }"
             /></FormItem>
-            <Divider />
             <h3>{{ t('applications.security') }}</h3>
             <FormItem
               :label="t('applications.ipAllowlist')"
@@ -339,10 +323,25 @@ function resetFilters() {
 
 <style scoped>
 .application-summary {
-  margin-bottom: 20px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
-h3 {
-  margin: 0 0 16px;
-  font-size: 16px;
+.application-summary .copy-button {
+  margin-inline-start: auto;
+}
+.application-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.application-form :deep(.arco-form-item) {
+  margin: 0;
+}
+.application-form h3 {
+  padding-top: 20px;
+  border-block-start: 1px solid var(--line);
 }
 </style>

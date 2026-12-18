@@ -134,6 +134,7 @@ func managementShapes() map[string]openAPIOperation {
 		"GET /apis/{id}":              {"200", nil, apiSchema},
 		"POST /apis":                  {"201", draft, apiSchema},
 		"PUT /apis/{id}":              {"200", draft, apiSchema},
+		"POST /apis/preview":          {"200", managementSchema[apiPreviewInput](), managementSchema[apiPreviewResult]()},
 		"POST /apis/{id}/test/stream": {"200", managementSchema[draftTestForm](), nil},
 		"POST /apis/{id}/test":        {"200", managementSchema[draftTestForm](), managementSchema[draftTestResult]()},
 		"PATCH /apis/{id}":            {"204", enabled, nil},

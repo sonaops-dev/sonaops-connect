@@ -29,14 +29,14 @@ watch(data, (value) => {
   if (value.catalog.length) hadPanel.value = true
 })
 const panel = useTemplateRef('panel')
-function canLeave() {
-  return panel.value?.canLeave() ?? true
+async function canLeave() {
+  return (await panel.value?.canLeave()) ?? true
 }
-function canChangeSelection(id: string) {
-  return panel.value?.canChangeSelection(id) ?? true
+async function canChangeSelection(id: string) {
+  return (await panel.value?.canChangeSelection(id)) ?? true
 }
-function clearSelection() {
-  if (canChangeSelection('')) emit('selectApi', '')
+async function clearSelection() {
+  if (await canChangeSelection('')) emit('selectApi', '')
 }
 defineExpose({ canLeave, canChangeSelection })
 function beforeUnload(event: BeforeUnloadEvent) {

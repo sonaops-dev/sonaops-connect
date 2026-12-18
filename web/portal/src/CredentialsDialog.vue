@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../shared/src/decision'
 import { t } from '../../shared/src/locale'
 import { Alert, Button, Badge } from '@arco-design/web-vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -44,9 +45,9 @@ const issued = ref<Issued>()
 const unknownOutcome = ref<'create' | 'revoke'>()
 const pending = ref<Credential>()
 const pendingSecretAction = ref<{ kind: 'close' | 'create' | 'revoke'; credential?: Credential }>()
-function canLeave() {
+async function canLeave() {
   if (mutationBusy.value) return false
-  return !issued.value || window.confirm(t('credentialsSafety.leaveWarning'))
+  return !issued.value || (await confirmDiscard(t('credentialsSafety.leaveWarning'), true))
 }
 defineExpose({ canLeave })
 function beforeUnload(event: BeforeUnloadEvent) {
@@ -73,7 +74,7 @@ function performAction(kind: 'close' | 'create' | 'revoke', credential?: Credent
   else if (kind === 'create') void createCredential()
   else if (credential) confirmRevoke(credential)
 }
-function createCredential() {
+async function createCredential() {
   if (!canMutate.value) return
   issued.value = undefined
   unknownOutcome.value = undefined
@@ -96,7 +97,7 @@ function confirmRevoke(row: Credential) {
   error.value = ''
   pending.value = row
 }
-function revoke() {
+async function revoke() {
   const entry = pending.value
   if (!entry || !canMutate.value) return
   unknownOutcome.value = undefined

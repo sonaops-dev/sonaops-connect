@@ -2,7 +2,15 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { Badge, Button, Checkbox, Input, Radio, RadioGroup } from '@arco-design/web-vue'
 import { useConsoleAccess } from '../access'
-import { t } from '../../../shared/src/locale'
+import { t, locale } from '../../../shared/src/locale'
+import HttpCompare from './HttpCompare.vue'
+import {
+  httpRequest,
+  httpResponse,
+  publicResponse,
+  type MappedRequest,
+  type MappedResponse,
+} from './httpPresentation'
 import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute, RawSample, TestEvidence as EvidenceRecord } from '../../../shared/src/api'
 import { uiMessage } from '../../../shared/src/api'
@@ -33,9 +41,9 @@ type TestResult = {
   evidence?: EvidenceRecord | null
   target?: TestTarget
   request_id: string
-  upstream_request?: unknown
+  upstream_request?: MappedRequest
   upstream_response?: unknown
-  response?: { status: number; code: string; message: string; data: unknown; headers?: unknown }
+  response?: MappedResponse
   validation?: { code: string; message: string; field?: string }
 }
 
@@ -84,6 +92,7 @@ const liveAuth = computed(
 const liveConfirmation = ref(false)
 const input = ref<string | null>(null)
 const fixture = ref<string | null>(null)
+const customStatusEdited = ref(false)
 const fixtureScenario = ref<'success' | 'error' | 'custom'>('success')
 const sse = computed(() => props.route.public_response.mode === 'events')
 const initialFixtureStatus = computed(() => {
@@ -105,8 +114,8 @@ const records = computed(() => props.route.public_response.mode === 'records')
 const streaming = computed(() => records.value || sse.value)
 
 const result = ref<TestResult>()
-const submitted = ref<unknown>()
-const simulatedResponse = ref<unknown>()
+const submitted = ref<Record<string, unknown>>()
+const simulatedResponse = ref<{ status: number; body: unknown }>()
 const execution = ref<Execution>()
 const elapsed = ref<number>()
 const streamHTTPStatus = ref<number>()
@@ -133,7 +142,15 @@ const executionPresentation = {
 } as const
 const streamPresentation = computed(() => streamHTTPStatus.value !== undefined)
 const responseStatus = computed(() => result.value?.response?.status ?? streamHTTPStatus.value)
-const diagnostics = computed(() => result.value?.upstream_response ?? simulatedResponse.value)
+const compareResponse = computed(
+  () =>
+    !!(
+      simulatedResponse.value &&
+      result.value?.response &&
+      props.route.public_response.format === 'json'
+    ),
+)
+const diagnostics = computed(() => simulatedResponse.value ?? result.value?.upstream_response)
 const routeIdentity = computed(() =>
   JSON.stringify([
     props.route.id,
@@ -228,7 +245,6 @@ function hasWork() {
   return (
     input.value !== null ||
     fixture.value !== null ||
-    fixtureScenario.value !== 'success' ||
     !!idempotencyKey.value ||
     !!cursor.value ||
     !!bodyDigest.value ||
@@ -236,9 +252,7 @@ function hasWork() {
     !!rawInput.value.text ||
     !!rawFixture.value.file ||
     !!rawFixture.value.text ||
-    fixtureStatus.value !== initialFixtureStatus.value ||
-    !!result.value ||
-    !!events.value.length
+    (customStatusEdited.value && fixtureScenario.value === 'custom')
   )
 }
 defineExpose({ hasWork, isBusy: () => busy.value })
@@ -656,6 +670,7 @@ function test() {
             v-model="fixture"
             v-model:scenario="fixtureScenario"
             v-model:status="fixtureStatus"
+            @custom-status="customStatusEdited = $event"
             :route="route"
             :disabled="disabled"
           >
@@ -739,7 +754,7 @@ function test() {
             <div v-if="responseStatus !== undefined">
               <dt>{{ t('testWorkbench.httpStatus') }}</dt>
               <dd>
-                <strong>{{ responseStatus }}</strong>
+                {{ responseStatus }}
               </dd>
             </div>
             <div v-if="result?.response?.code">
@@ -758,8 +773,15 @@ function test() {
             </div>
           </dl>
 
+          <HttpCompare
+            v-if="compareResponse && result?.response && simulatedResponse"
+            :from="t('testWorkbench.upstreamFixture')"
+            :to="t('routeForm.publicResponse')"
+            :left="httpResponse(simulatedResponse.status, simulatedResponse.body)"
+            :right="publicResponse(result.response)"
+          />
           <section
-            v-if="result?.response || streamPresentation"
+            v-else-if="result?.response || streamPresentation"
             class="public-result"
           >
             <h3>{{ t('routeForm.publicResponse') }}</h3>
@@ -804,27 +826,34 @@ function test() {
           <details
             v-if="submitted"
             class="test-disclosure"
+            :open="!!result?.upstream_request && !result.response"
           >
-            <summary>{{ t('testWorkbench.publicInput') }}</summary>
-            <pre class="code-block">{{ JSON.stringify(submitted, null, 2) }}</pre>
+            <summary>{{ locale === 'zh-CN' ? '请求报文对照' : 'Compare requests' }}</summary>
+            <HttpCompare
+              v-if="result?.upstream_request"
+              :left="httpRequest(route.method, route.path, submitted)"
+              :right="
+                httpRequest(route.upstream_method, route.upstream_path, result.upstream_request)
+              "
+              :from="t('routeForm.publicRequest')"
+              :to="t('routeForm.upstreamRequest')"
+            />
+            <pre
+              v-else
+              class="code-block"
+              >{{ httpRequest(route.method, route.path, submitted) }}</pre
+            >
           </details>
           <details
-            v-if="result?.upstream_request"
-            class="test-disclosure"
-          >
-            <summary>{{ t('routeForm.upstreamRequest') }}</summary>
-            <pre class="code-block">{{ JSON.stringify(result.upstream_request, null, 2) }}</pre>
-          </details>
-          <details
-            v-if="diagnostics"
+            v-if="diagnostics && !compareResponse"
             class="test-disclosure"
           >
             <summary>
               {{
                 t(
-                  result?.upstream_response
-                    ? 'testWorkbench.upstreamResponse'
-                    : 'testWorkbench.upstreamFixture',
+                  simulatedResponse
+                    ? 'testWorkbench.upstreamFixture'
+                    : 'testWorkbench.upstreamResponse',
                 )
               }}
             </summary>
@@ -895,6 +924,7 @@ function test() {
   justify-content: space-between;
   align-items: center;
   gap: 12px 20px;
+  margin-bottom: 16px;
   flex-wrap: wrap;
 }
 .workbench-api h2 {
@@ -905,10 +935,13 @@ function test() {
 }
 .test-layout {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
+  grid-template-columns: minmax(330px, 34%) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
   overflow-wrap: anywhere;
+}
+.test-layout > .panel {
+  margin: 0;
 }
 .test-layout section {
   min-width: 0;
@@ -917,6 +950,7 @@ function test() {
 .test-layout h3 {
   margin: 0;
   font-size: 16px;
+  font-weight: 500;
 }
 .request-panel > h2 {
   margin-bottom: 12px;
@@ -926,8 +960,9 @@ function test() {
 .public-result,
 .live-target {
   display: grid;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
 .mode-note,
 .live-target p,
@@ -981,5 +1016,16 @@ function test() {
   max-block-size: 32rem;
   overflow: auto;
   margin: 0;
+}
+@container workspace (max-width:980px) {
+  .test-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container workspace (min-width:981px) {
+  .result-panel {
+    position: sticky;
+    top: 64px;
+  }
 }
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DecisionDialog from '../../shared/src/DecisionDialog.vue'
 import {
   IconDashboard,
   IconCode,
@@ -148,7 +149,7 @@ const details = computed<Record<string, string>>(() => ({
   settings: t('console.managePlatformDetailsCredentialLifetimesApiDefaultsAnd'),
 }))
 
-const currentPage = ref<{ canLeave?: () => boolean }>()
+const currentPage = ref<{ canLeave?: () => boolean | Promise<boolean> }>()
 const { page, params, session, loading, error, setPage, logout, restoreSession } = useWorkspace(
   navigation.value.map((item) => item.name),
   () => currentPage.value?.canLeave?.() ?? true,
@@ -261,5 +262,6 @@ const heading = computed(() => ({
         v-on="page === 'overview' || page === 'apis' ? { navigate } : {}"
       />
     </AppFrame>
+    <DecisionDialog />
   </ConfigProvider>
 </template>

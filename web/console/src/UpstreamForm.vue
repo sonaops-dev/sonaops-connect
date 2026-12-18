@@ -197,7 +197,10 @@ const networks = defineModel<string>('networks', { required: true })
 .upstream-form h3 {
   margin: 0;
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 500;
+}
+.upstream-advanced h3 {
+  margin-block: 24px 8px;
 }
 .upstream-advanced :deep(.arco-collapse-item-header) {
   border-radius: var(--border-radius-medium);

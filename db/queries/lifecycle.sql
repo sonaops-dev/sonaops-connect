@@ -53,11 +53,11 @@ RETURNING *;
 -- name: ReportGatewayInstance :exec
 WITH heartbeat AS (
   INSERT INTO gateway.instances(
-    instance_id, desired_generation, loaded_generation, loaded_version_id, attempted_version_id,
+    instance_id, instance_name, desired_generation, loaded_generation, loaded_version_id, attempted_version_id,
     snapshot_digest, ready, serving, load_error
   )
   VALUES (
-    sqlc.arg(instance_id)::uuid, sqlc.arg(desired_generation), sqlc.arg(loaded_generation),
+    sqlc.arg(instance_id)::uuid, sqlc.arg(instance_name), sqlc.arg(desired_generation), sqlc.arg(loaded_generation),
     sqlc.narg(loaded_version_id)::bigint, sqlc.narg(attempted_version_id)::bigint,
     sqlc.arg(snapshot_digest), sqlc.arg(ready), sqlc.arg(serving), sqlc.arg(load_error)
   )
@@ -90,11 +90,11 @@ WHERE instance_id = sqlc.arg(instance_id)::uuid;
 SELECT * FROM gateway.instances ORDER BY instance_id;
 
 -- name: InsertReleaseTarget :exec
-INSERT INTO gateway.release_targets(version_id, instance_id, required_generation, deadline)
-VALUES (sqlc.arg(version_id), sqlc.arg(instance_id)::uuid, sqlc.arg(required_generation), sqlc.arg(deadline)::timestamptz);
+INSERT INTO gateway.release_targets(version_id, instance_id, instance_name, required_generation, deadline)
+VALUES (sqlc.arg(version_id), sqlc.arg(instance_id)::uuid, sqlc.arg(instance_name), sqlc.arg(required_generation), sqlc.arg(deadline)::timestamptz);
 
 -- name: ListReleaseTargets :many
-SELECT version_id, instance_id, required_generation, deadline, confirmed_at,
+SELECT version_id, instance_id, instance_name, required_generation, deadline, confirmed_at,
   observed_generation, observed_digest, observed_at, load_error
 FROM gateway.release_targets
 WHERE version_id = sqlc.arg(version_id) ORDER BY instance_id;

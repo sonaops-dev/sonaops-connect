@@ -11,7 +11,7 @@ const props = defineProps<{
   email: string
   canEditEmail?: boolean
   disabled?: boolean
-  beforeSubmit?: () => boolean
+  beforeSubmit?: () => Promise<boolean>
 }>()
 const action = ref<'email' | 'password' | 'sessions'>()
 const email = ref('')
@@ -52,7 +52,7 @@ function close() {
   unknownOutcome.value = false
 }
 
-function save() {
+async function save() {
   if (busy.value || unknownOutcome.value) return
   if (action.value === 'password') {
     if ([...newPassword.value].length < minimum) {
@@ -64,7 +64,7 @@ function save() {
       return
     }
   }
-  if (props.beforeSubmit && !props.beforeSubmit()) return
+  if (props.beforeSubmit && !(await props.beforeSubmit())) return
   return run(async () => {
     try {
       if (action.value === 'sessions') await request('/auth/logout-all', 'POST')

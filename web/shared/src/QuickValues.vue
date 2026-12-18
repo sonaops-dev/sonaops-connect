@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { IconDown } from '@arco-design/web-vue/es/icon'
-import { Button, Dropdown, Doption, Dgroup } from '@arco-design/web-vue'
+import { Button, Dropdown, Doption } from '@arco-design/web-vue'
 import { locale } from './locale'
 
 const props = defineProps<{
@@ -10,12 +9,8 @@ const props = defineProps<{
   min?: number
   max?: number
   compact?: boolean
-  units?: { value: number; label: string }[]
-  factor?: number
   disabled?: boolean
 }>()
-const emit = defineEmits<{ unit: [number] }>()
-const currentUnit = computed(() => props.units?.find((u) => u.value === props.factor)?.label)
 const model = defineModel<number>()
 const choices = {
   ms: [100, 500, 1000, 3000, 5000, 10000, 30000, 60000, 300000, 900000, 3600000],
@@ -65,53 +60,33 @@ function display(n: number) {
   }
   return n
 }
-const menuLabel = computed(() =>
-  [props.label, currentUnit.value, locale.value === 'zh-CN' ? '常用值' : 'Presets']
-    .filter(Boolean)
-    .join(' · '),
-)
+const menuLabel = computed(() => (locale.value === 'zh-CN' ? '常用值' : 'Presets'))
 </script>
 <template>
   <Dropdown
-    v-if="compact && (options.length || units?.length)"
+    v-if="compact && options.length"
     trigger="click"
     position="br"
-    @select="typeof $event === 'number' ? (model = $event) : emit('unit', Number($event))"
+    @select="model = Number($event)"
   >
-    <button
-      type="button"
+    <Button
+      type="text"
+      size="mini"
       class="preset-trigger"
-      :title="menuLabel"
-      :aria-label="menuLabel"
+      :aria-label="label + ' · ' + menuLabel"
       :disabled="disabled"
+      >{{ menuLabel }}</Button
     >
-      <span v-if="currentUnit">{{ currentUnit }}</span
-      ><IconDown />
-    </button>
-    <template #content
-      ><Dgroup
-        v-if="units && units.length > 1"
-        :title="locale === 'zh-CN' ? '切换单位' : 'Display unit'"
+    <template #content>
+      <Doption
+        v-for="n in options"
+        :key="n"
+        :value="n"
+        :class="{ chosen: model === n }"
       >
-        <Doption
-          v-for="unit in units"
-          :key="unit.value"
-          :value="String(unit.value)"
-          :class="{ chosen: factor === unit.value }"
-          >{{ unit.label }}</Doption
-        > </Dgroup
-      ><Dgroup
-        v-if="options.length"
-        :title="locale === 'zh-CN' ? '常用值' : 'Presets'"
-        ><Doption
-          v-for="n in options"
-          :key="n"
-          :value="n"
-          :class="{ chosen: model === n }"
-          >{{ display(n) }}</Doption
-        ></Dgroup
-      ></template
-    >
+        <span class="preset-value">{{ display(n) }}</span>
+      </Doption>
+    </template>
   </Dropdown>
   <div
     v-else-if="options.length"
@@ -133,31 +108,22 @@ const menuLabel = computed(() =>
 </template>
 <style scoped>
 .preset-trigger {
-  background: transparent;
-  border: none;
-  color: var(--color-text-3);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  justify-content: center;
-  min-width: 30px;
-  padding: 0 9px;
-  height: 30px;
-  font-size: 12px;
-}
-.preset-trigger span {
-  font-size: 13px;
+  flex: none;
+  padding-inline: 4px;
   color: var(--color-text-2);
-  border-left: 1px solid var(--color-border-2);
-  padding-left: 12px;
 }
-.preset-trigger:hover,
+.preset-trigger:is(:hover, :focus-visible) {
+  color: rgb(var(--primary-6));
+}
+.preset-value {
+  display: block;
+  min-width: 104px;
+  font-variant-numeric: tabular-nums;
+}
 .chosen {
   color: rgb(var(--primary-6));
   background: var(--color-primary-light-1);
 }
-
 .quick-values {
   display: flex;
   flex-wrap: wrap;

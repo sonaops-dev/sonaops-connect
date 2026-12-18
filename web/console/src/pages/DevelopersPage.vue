@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { apiSelectionFingerprint } from '../apiSelectionFingerprint'
 import { t } from '../../../shared/src/locale'
@@ -116,11 +117,11 @@ providePageVisibility(status, refreshList)
 const { busy: saving, error: actionError, run } = useAction()
 const temporaryLoginDialog = useTemplateRef('temporaryLoginDialog')
 const developerDetails = useTemplateRef('developerDetails')
-function canLeave() {
+async function canLeave() {
   if (saving.value) return false
-  if (drawerVisible.value) return developerDetails.value?.canLeave() ?? true
-  if (login.value && !(temporaryLoginDialog.value?.canLeave() ?? false)) return false
-  return !draftDirty.value || window.confirm(t('draftSafety.discard'))
+  if (drawerVisible.value) return (await developerDetails.value?.canLeave()) ?? true
+  if (login.value && !((await temporaryLoginDialog.value?.canLeave()) ?? false)) return false
+  return !draftDirty.value || (await confirmDiscard(t('draftSafety.discard')))
 }
 defineExpose({ canLeave })
 function beforeUnload(event: BeforeUnloadEvent) {
@@ -140,12 +141,12 @@ function openDeveloper() {
   draftApis.value = {}
   void (catalogRequested ? refreshCatalog() : loadCatalog())
 }
-function closeDeveloper() {
-  if (!saving.value && (!draftDirty.value || window.confirm(t('draftSafety.discard'))))
+async function closeDeveloper() {
+  if (!saving.value && (!draftDirty.value || (await confirmDiscard(t('draftSafety.discard')))))
     draft.value = undefined
 }
 
-function create() {
+async function create() {
   if (!draft.value || !ready.value || catalogStatus.value !== 'ready' || apisChanged.value) return
   if (!developerForm.value?.validate() || !signInEmail.value?.validate()) return
   const email = draft.value.email

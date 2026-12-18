@@ -126,8 +126,20 @@ function updateBody(value: unknown) {
   update(JSON.stringify(next, null, 2))
 }
 
+const undo = ref<{ previous: string | null }>()
+function resetRequest() {
+  if (undo.value) {
+    authored.value = undo.value.previous
+    undo.value = undefined
+  } else {
+    undo.value = { previous: authored.value }
+    authored.value = '{}'
+  }
+  error.value = ''
+}
 function update(text: string) {
-  authored.value = text
+  undo.value = undefined
+  authored.value = text === JSON.stringify(example.value, null, 2) ? null : text
   error.value = ''
 }
 
@@ -161,11 +173,12 @@ function fillExample() {
         {{ t('testRequest.fillMissing') }}
       </Button>
       <Button
-        :disabled="disabled || input.trim() === '{}'"
+        v-if="undo || input.trim() !== '{}'"
+        :disabled="disabled"
         size="small"
-        @click="update('{}')"
+        @click="resetRequest"
       >
-        {{ t('testRequest.reset') }}
+        {{ t(undo ? 'testRequest.undo' : 'testRequest.reset') }}
       </Button>
     </div>
 

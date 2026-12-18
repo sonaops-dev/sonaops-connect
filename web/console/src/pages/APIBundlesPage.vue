@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
 import { t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import {
@@ -213,12 +214,12 @@ const exportDirty = computed(
       selectedKeys.value.length > 0 ||
       versionID.value !== initialExportVersion.value),
 )
-function discardChanges(dirty: boolean) {
-  return !dirty || window.confirm(t('draftSafety.discard'))
+async function discardChanges(dirty: boolean) {
+  return !dirty || (await confirmDiscard(t('draftSafety.discard')))
 }
-function canLeave() {
+async function canLeave() {
   if (working.value || review.value?.isBusy()) return false
-  return discardChanges(importDirty.value || exportDirty.value || reviewDirty.value)
+  return await discardChanges(importDirty.value || exportDirty.value || reviewDirty.value)
 }
 defineExpose({ canLeave })
 function beforeUnload(event: BeforeUnloadEvent) {
@@ -251,11 +252,11 @@ function openImport() {
   resetImport()
   importOpen.value = true
 }
-function closeReview() {
+async function closeReview() {
   if (
     working.value ||
     review.value?.isBusy() ||
-    !discardChanges(importDirty.value || reviewDirty.value)
+    !(await discardChanges(importDirty.value || reviewDirty.value))
   )
     return
   importOpen.value = false
@@ -264,8 +265,8 @@ function closeReview() {
 function planLabel(plan: ImportSummary) {
   return t(plan.status === 'published' ? 'upstreamChanges.published' : 'apiBundles.planPending')
 }
-function closeExport() {
-  if (!working.value && discardChanges(exportDirty.value)) exportDialog.value = false
+async function closeExport() {
+  if (!working.value && (await discardChanges(exportDirty.value))) exportDialog.value = false
 }
 const activeVersion = computed(() => data.value.releases.find((entry) => entry.active)?.id)
 interface ReleasedAPI {
@@ -289,8 +290,8 @@ async function loadReleasedAPIs() {
   })
 }
 
-function loadFile(file?: File) {
-  if (!file || !discardChanges(importDirty.value)) return
+async function loadFile(file?: File) {
+  if (!file || !(await discardChanges(importDirty.value))) return
   return run(async () => {
     if (file.size > 4 * 1024 * 1024) throw new Error(t('apiBundles.selectABundleSmallerThan4Mib'))
     let document
@@ -314,7 +315,7 @@ function loadFile(file?: File) {
     ].sort()
   })
 }
-function inspect() {
+async function inspect() {
   if (status.value !== 'ready' || mappingChanged.value || !bundleDocument.value) return
   const snapshot = JSON.parse(JSON.stringify(data.value.upstreams)) as Upstream[]
   return run(async () => {
@@ -334,7 +335,7 @@ function inspect() {
     else page.value = 1
   })
 }
-function openPlan(row: ImportSummary) {
+async function openPlan(row: ImportSummary) {
   if (status.value !== 'ready') return
   return run(async () => {
     const plan = await admin.get<ImportPlan>('change-sets/' + row.id)
@@ -345,7 +346,7 @@ function openPlan(row: ImportSummary) {
     importOpen.value = true
   })
 }
-function publish() {
+async function publish() {
   const plan = focused.value
   if (blocked.value || !plan || plan.status !== 'planned' || !reviewRevision.value) return
   return run(async () => {
@@ -368,17 +369,17 @@ function openExport() {
   exportDialog.value = true
   void loadReleasedAPIs()
 }
-function changeExportVersion(value: unknown) {
+async function changeExportVersion(value: unknown) {
   if (status.value !== 'ready') return
   if (typeof value !== 'number' || value === versionID.value) return
-  if (!discardChanges(selectedKeys.value.length > 0)) {
+  if (!(await discardChanges(selectedKeys.value.length > 0))) {
     versionSelectKey.value++
     return
   }
   versionID.value = value
   void loadReleasedAPIs()
 }
-function download() {
+async function download() {
   if (status.value !== 'ready' || exportChanged.value) return
   return run(async () => {
     if (!selectedKeys.value.length) throw new Error(t('apiBundles.selectAtLeastOneApi'))
@@ -534,7 +535,8 @@ function download() {
           class="import-form"
         >
           <p>{{ selectedFile?.name }}</p>
-          <label
+          <div
+            class="control-field"
             v-for="source in sourceUpstreams"
             :key="source"
           >
@@ -549,7 +551,7 @@ function download() {
                 publishedUpstreams.map((entry) => ({ label: entry.name, value: entry.identifier }))
               "
             />
-          </label>
+          </div>
           <Alert
             v-if="mappingChanged && status === 'ready'"
             type="warning"

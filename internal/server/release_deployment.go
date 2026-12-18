@@ -19,6 +19,7 @@ type deploymentInstance struct {
 	SnapshotDigest     string     `json:"snapshot_digest"`
 	ExpectedDigest     string     `json:"expected_digest"`
 	ID                 string     `json:"id"`
+	Name               string     `json:"name"`
 	RequiredGeneration int64      `json:"required_generation"`
 	LoadedGeneration   int64      `json:"loaded_generation"`
 	Ready              bool       `json:"ready"`
@@ -81,7 +82,7 @@ func readReleaseDeployments(ctx context.Context, reader deploymentReader, ids []
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := reader.Query(ctx, `SELECT t.version_id,t.observed_digest,coalesce('sha256:'||(v.snapshot->>'payload_hash'),''),t.instance_id::text,
+	rows, err := reader.Query(ctx, `SELECT t.version_id,t.observed_digest,coalesce('sha256:'||(v.snapshot->>'payload_hash'),''),t.instance_id::text,t.instance_name,
  t.required_generation,t.observed_generation,t.confirmed_at IS NOT NULL,t.observed_at,t.confirmed_at,t.deadline,t.load_error,
  coalesce(successor.created_at < t.deadline,false)
 FROM gateway.release_targets t JOIN gateway.versions v ON v.id=t.version_id
@@ -94,7 +95,7 @@ WHERE t.version_id=ANY($1::bigint[]) ORDER BY t.version_id,t.instance_id`, ids)
 	for rows.Next() {
 		var id int64
 		var item deploymentInstance
-		if err := rows.Scan(&id, &item.SnapshotDigest, &item.ExpectedDigest, &item.ID,
+		if err := rows.Scan(&id, &item.SnapshotDigest, &item.ExpectedDigest, &item.ID, &item.Name,
 			&item.RequiredGeneration, &item.LoadedGeneration, &item.Ready, &item.LastSeen, &item.ConfirmedAt,
 			&item.Deadline, &item.Error, &item.Superseded); err != nil {
 			return nil, err
@@ -125,8 +126,9 @@ func (s *service) currentReleaseDeployment(ctx context.Context, id int64) (deplo
 
 func readCurrentReleaseDeployment(ctx context.Context, reader deploymentReader, id int64) (deploymentView, error) {
 	view := deploymentView{Instances: []deploymentInstance{}}
-	rows, err := reader.Query(ctx, `SELECT i.snapshot_digest,coalesce('sha256:'||(v.snapshot->>'payload_hash'),''),i.instance_id::text,
- a.generation,i.loaded_generation,i.ready AND i.serving AND i.loaded_version_id=a.version_id,
+	rows, err := reader.Query(ctx, `SELECT i.snapshot_digest,coalesce('sha256:'||(v.snapshot->>'payload_hash'),''),i.instance_id::text,i.instance_name,
+ a.generation,i.loaded_generation,i.ready AND i.serving AND i.loaded_version_id=a.version_id
+ AND i.loaded_generation=a.generation AND i.snapshot_digest='sha256:'||(v.snapshot->>'payload_hash'),
  i.last_seen_at,NULL::timestamptz,
  greatest(v.created_at,i.first_seen_at)+interval '30 seconds',
  CASE WHEN i.attempted_version_id=a.version_id THEN i.load_error ELSE '' END,false

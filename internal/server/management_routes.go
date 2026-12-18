@@ -69,6 +69,7 @@ func (s *service) managementRoutes() []managementRoute {
 		{"GET", "/apis", "apis:read", s.apis},
 		{"GET", "/apis/{id}", "apis:read", s.apiDraft},
 		{"POST", "/apis", "apis:write", s.createAPI},
+		{"POST", "/apis/preview", "apis:simulate", s.previewAPI},
 		{"PUT", "/apis/{id}", "apis:write", s.updateAPI},
 		{"POST", "/apis/{id}/test/stream", "apis:test", s.testAPIStream},
 		{"POST", "/apis/{id}/test", "", s.testAPI},

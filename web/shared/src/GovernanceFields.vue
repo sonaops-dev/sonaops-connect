@@ -56,7 +56,7 @@ const fields = computed(
 <style scoped>
 .limit-fields {
   display: grid;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
 }
 .limit-fields p {
@@ -64,5 +64,12 @@ const fields = computed(
 }
 .limit-fields .form-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+}
+@supports (grid-template-rows: subgrid) {
+  .limit-fields .form-grid > .limit {
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    align-self: stretch;
+  }
 }
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
 import QuickValues from '../../../shared/src/QuickValues.vue'
 import { t } from '../../../shared/src/locale'
 import { scrollBehavior } from '../../../shared/src/motion'
@@ -60,17 +61,17 @@ const dirty = computed(() => {
     (key) => !Object.is(setting.value?.[key], data.value?.[key]),
   )
 })
-function canLeave() {
+async function canLeave() {
   return (
     !saving.value &&
-    (accountSecurity.value?.canLeave() ?? true) &&
-    (!dirty.value || window.confirm(t('settings.discardUnsavedChanges')))
+    ((await accountSecurity.value?.canLeave()) ?? true) &&
+    (!dirty.value || (await confirmDiscard(t('settings.discardUnsavedChanges'))))
   )
 }
-function beforeAccountSubmit() {
+async function beforeAccountSubmit() {
   if (saving.value || status.value !== 'ready' || conflict.value) return false
   if (!dirty.value) return true
-  if (!window.confirm(t('settings.discardBeforeAccountChange'))) return false
+  if (!(await confirmDiscard(t('settings.discardBeforeAccountChange')))) return false
   setting.value = data.value ? { ...data.value } : null
   return true
 }
@@ -212,7 +213,7 @@ function setNumericSetting(key: SettingField['key'], value: string) {
   if (setting.value) setting.value[key] = value === '' ? Number.NaN : Number(value)
 }
 
-function saveSettings() {
+async function saveSettings() {
   if (!setting.value || status.value !== 'ready' || conflict.value || saving.value) return
   const changes = { ...setting.value }
   return run(async () => {
@@ -221,12 +222,13 @@ function saveSettings() {
   }, t('settings.settingsSaved'))
 }
 
-function reload() {
-  if (saving.value || !(accountSecurity.value?.canLeave() ?? true)) return
+async function reload() {
+  if (saving.value || !((await accountSecurity.value?.canLeave()) ?? true)) return
   return Promise.all([refresh(), gateway.refresh()])
 }
-function useLatestSettings() {
-  if (!data.value || (dirty.value && !window.confirm(t('settings.discardUnsavedChanges')))) return
+async function useLatestSettings() {
+  if (!data.value || (dirty.value && !(await confirmDiscard(t('settings.discardUnsavedChanges')))))
+    return
   setting.value = { ...data.value }
   conflict.value = false
 }

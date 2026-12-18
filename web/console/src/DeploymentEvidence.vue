@@ -1,60 +1,96 @@
 <script setup lang="ts">
-import { Badge, Tag } from '@arco-design/web-vue'
+import { Badge, TypographyText } from '@arco-design/web-vue'
+import { computed } from 'vue'
 import { timestamp } from '../../shared/src/api'
-import EmptyState from '../../shared/src/EmptyState.vue'
 import { t } from '../../shared/src/locale'
 import type { Deployment } from './consoleAPI'
 import { deploymentLabels } from './deploymentPresentation'
 
-defineProps<{ deployment: Deployment; current?: boolean }>()
+const props = defineProps<{ deployment: Deployment; current?: boolean }>()
+const ready = computed(() => props.deployment.instances.filter((row) => row.ready).length)
+const lastConfirmation = computed(() =>
+  props.deployment.instances.reduce(
+    (latest, row) =>
+      row.confirmed_at && Date.parse(row.confirmed_at) > Date.parse(latest || '1970-01-01')
+        ? row.confirmed_at
+        : latest,
+    '',
+  ),
+)
 </script>
 
 <template>
   <section class="deployment-evidence">
-    <div class="action-row">
+    <header>
       <h3>{{ t(current ? 'deployment.currentState' : 'deployment.historicalState') }}</h3>
       <Badge
         :status="deploymentLabels[deployment.status].status"
         :text="t(deploymentLabels[deployment.status].text)"
       />
-    </div>
-    <ul v-if="deployment.instances.length">
-      <li
-        v-for="instance in deployment.instances"
-        :key="instance.id"
-      >
-        <div class="action-row">
-          <code>{{ instance.id }}</code>
-          <Tag :color="instance.ready ? 'green' : 'orange'">
-            {{ t(instance.ready ? 'deployment.ready' : 'deployment.notReady') }}
-          </Tag>
-        </div>
-        <dl>
-          <div>
-            <dt>{{ t('deployment.generation') }}</dt>
-            <dd>{{ instance.loaded_generation }} / {{ instance.required_generation }}</dd>
-          </div>
-          <div v-if="!current && instance.confirmed_at">
-            <dt>{{ t('deployment.confirmedAt') }}</dt>
-            <dd>{{ timestamp(instance.confirmed_at) }}</dd>
-          </div>
-          <div v-else-if="instance.last_seen">
-            <dt>{{ t(current ? 'deployment.lastSeen' : 'deployment.lastReported') }}</dt>
-            <dd>{{ timestamp(instance.last_seen) }}</dd>
-          </div>
-        </dl>
-        <p
-          v-if="instance.error"
-          class="error-notice"
+    </header>
+    <details
+      v-if="deployment.instances.length"
+      :open="deployment.status !== 'effective'"
+    >
+      <summary>
+        {{
+          t(current ? 'deployment.onlineCount' : 'deployment.confirmedCount', {
+            ready,
+            total: deployment.instances.length,
+          })
+        }}
+        <span v-if="!current && lastConfirmation && deployment.status === 'effective'">
+          · {{ timestamp(lastConfirmation) }}</span
         >
-          {{ instance.error }}
-        </p>
-      </li>
-    </ul>
-    <EmptyState
-      v-else
-      :description="t(current ? 'deployment.noOnlineInstances' : 'deployment.noTargets')"
-    />
+      </summary>
+      <ul>
+        <li
+          v-for="row in deployment.instances"
+          :key="row.id"
+        >
+          <header>
+            <span>{{ row.name }}</span>
+            <Badge
+              :status="row.ready ? 'success' : 'warning'"
+              :text="t(row.ready ? 'deployment.ready' : 'deployment.notReady')"
+            />
+          </header>
+          <p v-if="row.confirmed_at">
+            {{ t('deployment.confirmedAt') }} · {{ timestamp(row.confirmed_at) }}
+          </p>
+          <p v-else-if="row.last_seen">
+            {{ t(current ? 'deployment.lastSeen' : 'deployment.lastReported') }} ·
+            {{ timestamp(row.last_seen) }}
+          </p>
+          <p
+            v-if="row.error"
+            class="error-notice"
+          >
+            {{ row.error }}
+          </p>
+          <details class="diagnostics">
+            <summary>{{ t('deployment.diagnostics') }}</summary>
+            <dl>
+              <dt>{{ t('deployment.instanceID') }}</dt>
+              <dd>
+                <TypographyText copyable>{{ row.id }}</TypographyText>
+              </dd>
+              <dt>{{ t('deployment.generation') }}</dt>
+              <dd>{{ row.loaded_generation }} / {{ row.required_generation }}</dd>
+              <dt>{{ t('deployment.loadedDigest') }}</dt>
+              <dd>
+                <code>{{ row.snapshot_digest || '—' }}</code>
+              </dd>
+              <dt>{{ t('deployment.expectedDigest') }}</dt>
+              <dd>
+                <code>{{ row.expected_digest }}</code>
+              </dd>
+            </dl>
+          </details>
+        </li>
+      </ul>
+    </details>
+    <p v-else>{{ t(current ? 'deployment.noOnlineInstances' : 'deployment.noTargets') }}</p>
   </section>
 </template>
 
@@ -62,32 +98,51 @@ defineProps<{ deployment: Deployment; current?: boolean }>()
 .deployment-evidence {
   display: grid;
   gap: 8px;
-}
-.deployment-evidence h3 {
-  margin: 0;
-}
-.deployment-evidence ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.deployment-evidence li {
-  border-top: 1px solid var(--line);
-  padding: 12px 0 8px;
-}
-.deployment-evidence code {
   overflow-wrap: anywhere;
 }
-.deployment-evidence dl {
+header {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 8px 20px;
-  margin: 8px 0 0;
+  gap: 12px;
 }
-.deployment-evidence dt {
+h3,
+p,
+dd,
+ul {
+  margin: 0;
+}
+h3 {
+  font-size: 16px;
+  font-weight: 500;
+}
+summary {
+  cursor: pointer;
+  color: rgb(var(--primary-6));
+  line-height: 24px;
+}
+ul {
+  list-style: none;
+  padding: 0;
+}
+li {
+  display: grid;
+  gap: 6px;
+  padding-block: 12px;
+  border-top: 1px solid var(--color-border-2);
+  margin-top: 8px;
+}
+p,
+dt {
   color: var(--color-text-2);
 }
-.deployment-evidence dd {
-  margin: 0;
+.diagnostics summary {
+  color: var(--color-text-2);
+}
+dl {
+  display: grid;
+  grid-template-columns: minmax(90px, 25%) minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 8px 0 0;
 }
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
 import NetworkList from '../../../shared/src/NetworkList.vue'
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
@@ -60,7 +61,7 @@ const createdApplication = ref<Application>()
 const currentCreatedApplication = computed(() =>
   data.value.applications.find((item) => item.id === createdApplication.value?.id),
 )
-const credentialsDialog = ref<{ canLeave: () => boolean }>()
+const credentialsDialog = ref<{ canLeave: () => Promise<boolean> }>()
 const currentCredentialApp = computed(() =>
   data.value.applications.find((item) => item.id === credentialApp.value?.id),
 )
@@ -88,16 +89,16 @@ watch(
   { deep: true, flush: 'sync' },
 )
 const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== initialDraft.value)
-function canLeave() {
+async function canLeave() {
   if (saving.value) return false
   return (
-    (!credentialApp.value || (credentialsDialog.value?.canLeave() ?? true)) &&
-    (!dirty.value || window.confirm(t('applications.discardUnsavedApplicationChanges')))
+    (!credentialApp.value || ((await credentialsDialog.value?.canLeave()) ?? true)) &&
+    (!dirty.value || (await confirmDiscard(t('applications.discardUnsavedApplicationChanges'))))
   )
 }
 defineExpose({ canLeave })
-function closeApplication() {
-  if (!saving.value && !credentialApp.value && canLeave()) {
+async function closeApplication() {
+  if (!saving.value && !credentialApp.value && (await canLeave())) {
     restoreCredentialFocus.value = false
     draft.value = undefined
   }
@@ -177,7 +178,7 @@ function editCreatedScope() {
   openApplication(currentCreatedApplication.value)
   activeTab.value = 'scope'
 }
-function save() {
+async function save() {
   const values = draft.value
   if (!values || status.value !== 'ready' || draftConflict.value) return
   if (!values.name.trim()) {

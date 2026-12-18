@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
+import { IconArrowLeft } from '@arco-design/web-vue/es/icon'
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
@@ -151,8 +153,8 @@ function selectUpstream(row: Upstream) {
   selectedID.value = row.id
   operationBaseline.value = ''
 }
-function allUpstreams() {
-  if (!canLeave()) return
+async function allUpstreams() {
+  if (!(await canLeave())) return
   selectedID.value = ''
   selectedSnapshot.value = undefined
   operationBaseline.value = ''
@@ -163,8 +165,8 @@ function openDialog(next: 'apply' | 'credentials' | 'auth-profiles' | 'webhook-p
   operationBaseline.value = JSON.stringify(upstreamBaseline(actualSelected.value))
   dialog.value = next
 }
-function openAudit() {
-  if (canLeave()) location.hash = 'audit'
+async function openAudit() {
+  if (await canLeave()) location.hash = 'audit'
 }
 function toggleSelected(row: Upstream) {
   if (!ready.value || !actualSelected.value) return
@@ -180,27 +182,31 @@ const formDirty = computed(
   () => !!form.value && JSON.stringify([form.value, networks.value]) !== initialForm.value,
 )
 const credentialDialog = ref<{
-  canLeave: () => boolean
+  canLeave: () => Promise<boolean>
   expectedPendingId: () => string | undefined
 }>()
-type ProfileEditor = { canLeave: () => boolean; hasWork: () => boolean; isBusy: () => boolean }
+type ProfileEditor = {
+  canLeave: () => Promise<boolean>
+  hasWork: () => boolean
+  isBusy: () => boolean
+}
 const authProfileDialog = ref<ProfileEditor>()
 const webhookProfileDialog = ref<ProfileEditor>()
-function canLeave() {
+async function canLeave() {
   return (
     !applyDialog.value?.isBusy() &&
     !historyPanel.value?.isBusy() &&
-    (!applyDialog.value?.hasWork() || window.confirm(t('upstreams.discardApplyReview'))) &&
+    (!applyDialog.value?.hasWork() || (await confirmDiscard(t('upstreams.discardApplyReview')))) &&
     !saving.value &&
-    (!formDirty.value || window.confirm(t('draftGuard.upstream'))) &&
-    (credentialDialog.value?.canLeave() ?? true) &&
-    (authProfileDialog.value?.canLeave() ?? true) &&
-    (webhookProfileDialog.value?.canLeave() ?? true)
+    (!formDirty.value || (await confirmDiscard(t('draftGuard.upstream')))) &&
+    ((await credentialDialog.value?.canLeave()) ?? true) &&
+    ((await authProfileDialog.value?.canLeave()) ?? true) &&
+    ((await webhookProfileDialog.value?.canLeave()) ?? true)
   )
 }
 defineExpose({ canLeave })
-function closeForm() {
-  if (canLeave()) {
+async function closeForm() {
+  if (await canLeave()) {
     form.value = undefined
     operationBaseline.value = ''
   }
@@ -289,7 +295,7 @@ function openForm(row?: Upstream) {
   initialForm.value = JSON.stringify([form.value, networks.value])
 }
 
-function save() {
+async function save() {
   const entry = form.value
   if (!entry || blocked.value) return
   const draft = { ...entry.draft, allow_cidrs: networks.value.split(/[\s,]+/).filter(Boolean) }
@@ -372,8 +378,8 @@ async function refreshCredentials(change?: { action: 'activate' | 'discard'; id:
         current.has_active_credential === baseline.has_active_credential
   if (expected) operationBaseline.value = JSON.stringify(upstreamBaseline(current))
 }
-function closeDialog() {
-  if (dialog.value === 'apply' && !canLeave()) return
+async function closeDialog() {
+  if (dialog.value === 'apply' && !(await canLeave())) return
   if (dialog.value === 'auth-profiles' && selectedID.value)
     void loadProfiles(selectedID.value).catch(() => undefined)
   dialog.value = undefined
@@ -392,12 +398,12 @@ function retryRegistrationRefresh() {
   return run(refresh)
 }
 
-function reload() {
-  if (!canLeave()) return
+async function reload() {
+  if (!(await canLeave())) return
   return refresh()
 }
 
-function test(row: Upstream) {
+async function test(row: Upstream) {
   if (!ready.value || !actualSelected.value) return
   dialog.value = 'probe'
   result.value = undefined
@@ -431,17 +437,43 @@ function configurationApplied() {
   >
     <template
       v-if="selected"
+      #before-title
+    >
+      <Button
+        type="text"
+        shape="square"
+        :title="t('upstreams.backToList')"
+        :aria-label="t('upstreams.backToList')"
+        @click="allUpstreams"
+      >
+        <template #icon><IconArrowLeft /></template>
+      </Button>
+    </template>
+    <template
+      v-if="selected"
+      #after-title
+    >
+      <div class="action-row">
+        <Badge
+          :status="selected.enabled ? 'success' : 'danger'"
+          :text="t(selected.enabled ? 'common.enabled' : 'common.disabled')"
+        />
+        <Badge
+          v-if="!selected.published"
+          status="normal"
+          :text="t('upstreams.notPublished')"
+        />
+        <Badge
+          v-if="selected.pending_changes"
+          status="warning"
+          :text="t('upstreams.pendingChanges')"
+        />
+      </div>
+    </template>
+    <template
+      v-if="selected"
       #actions
     >
-      <Button @click="allUpstreams">{{ t('upstreams.backToList') }}</Button>
-      <Button
-        v-if="access.can('upstreams:write', 'upstream', selected.id)"
-        type="primary"
-        :disabled="blocked"
-        @click="openForm(selected)"
-      >
-        {{ t('upstreams.editConfiguration') }}
-      </Button>
       <Button
         v-if="access.can('upstreams:test', 'upstream', selected.id)"
         :disabled="blocked"
@@ -471,6 +503,18 @@ function configurationApplied() {
           </Doption>
         </template>
       </Dropdown>
+      <Button
+        v-if="access.can('upstreams:write', 'upstream', selected.id)"
+        :type="
+          selected.can_apply && selected.pending_changes && detailTab === 'overview'
+            ? 'secondary'
+            : 'primary'
+        "
+        :disabled="blocked"
+        @click="openForm(selected)"
+      >
+        {{ t('upstreams.editConfiguration') }}
+      </Button>
     </template>
     <template v-if="selected">
       <Alert
@@ -479,30 +523,12 @@ function configurationApplied() {
         role="status"
         >{{ t('pageView.recordChanged') }}</Alert
       >
-      <div class="service-status">
-        <div class="action-row">
-          <Badge
-            :status="selected.enabled ? 'success' : 'danger'"
-            :text="t(selected.enabled ? 'common.enabled' : 'common.disabled')"
-          />
-          <Badge
-            v-if="!selected.published"
-            status="normal"
-            :text="t('upstreams.notPublished')"
-          />
-          <Badge
-            v-if="selected.pending_changes"
-            status="warning"
-            :text="t('upstreams.pendingChanges')"
-          />
-        </div>
-        <p
-          v-if="selected.description"
-          class="muted"
-        >
-          {{ selected.description }}
-        </p>
-      </div>
+      <p
+        v-if="selected.description"
+        class="service-status muted"
+      >
+        {{ selected.description }}
+      </p>
       <Tabs
         v-model:active-key="detailTab"
         lazy-load
@@ -545,6 +571,10 @@ function configurationApplied() {
                   <div>
                     <dt>{{ t('governance.upstreamTimeoutCap') }}</dt>
                     <dd>{{ connectionTimeout }}</dd>
+                  </div>
+                  <div>
+                    <dt>{{ t('backendAuth.title') }}</dt>
+                    <dd>{{ shownAuthentication }}</dd>
                   </div>
                 </dl>
               </div>
@@ -956,90 +986,94 @@ function configurationApplied() {
 
 <style scoped>
 .service-status {
-  display: grid;
-  gap: 6px;
+  margin: 0 0 12px;
+  line-height: 22px;
   overflow-wrap: anywhere;
 }
-.service-status p {
-  margin: 0;
+.upstream-tabs {
+  background: var(--color-bg-2);
+  padding-inline: 20px;
 }
-.upstream-tabs :deep(.arco-tabs-nav) {
-  margin: 0 0 12px;
+.upstream-tabs :deep(.arco-tabs-content) {
+  padding-block: 20px;
 }
 .upstream-tab-content {
   display: grid;
-  gap: 12px;
+  gap: 24px;
+}
+.upstream-tab-content > .panel + .panel {
+  margin-top: 0;
 }
 .connection-overview {
   display: grid;
+  gap: 24px;
+  border: 0;
   grid-template-columns: minmax(0, 1fr);
 }
 .connection-overview--deployed {
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 30%);
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 25%);
 }
 .connection-overview__settings {
+  container-type: inline-size;
   display: grid;
   align-content: start;
-  gap: 20px;
-  padding: 24px;
   min-width: 0;
+  gap: 20px;
 }
 .connection-overview__settings h2 {
-  margin: 0 0 8px;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 400;
+  color: var(--color-text-2);
+  margin-bottom: 4px;
 }
 .connection-overview__address {
   display: flex;
+  gap: 8px;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 10px 6px 12px;
   min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--color-fill-1);
 }
 .connection-overview__address code {
-  font-size: 16px;
-  font-weight: 500;
+  font-size: 14px;
+  line-height: 22px;
   overflow-wrap: anywhere;
   user-select: all;
 }
-.connection-overview__address :deep(.copy-button) {
-  flex: none;
-}
 .connection-overview__metadata {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px 26px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin: 0;
-  min-width: 0;
+  gap: 16px;
 }
-.connection-overview__metadata > div {
-  min-width: min(100%, 125px);
-  max-width: 100%;
+@container (min-width: 840px) {
+  .connection-overview__metadata {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container (max-width: 440px) {
+  .connection-overview__metadata {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .connection-overview__metadata dt {
-  margin-bottom: 4px;
-  font-size: 12px;
   color: var(--color-text-2);
+  line-height: 22px;
+  margin-bottom: 4px;
 }
 .connection-overview__metadata dd {
   margin: 0;
   overflow-wrap: anywhere;
+  line-height: 22px;
 }
 .connection-overview__rollout {
-  align-self: stretch;
-  min-width: 0;
-  padding: 24px;
+  padding-inline-start: 24px;
   border-inline-start: 1px solid var(--line);
 }
-@container workspace (max-width: 710px) {
+@container workspace (max-width: 760px) {
   .connection-overview--deployed {
     grid-template-columns: minmax(0, 1fr);
   }
   .connection-overview__rollout {
+    padding: 16px 0 0;
     border-inline-start: 0;
     border-block-start: 1px solid var(--line);
   }
@@ -1055,8 +1089,10 @@ function configurationApplied() {
   gap: 16px;
 }
 .upstream-detail h3 {
-  font-size: 13px;
-  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--color-text-2);
+  margin-bottom: 4px;
 }
 .upstream-detail code {
   overflow-wrap: anywhere;

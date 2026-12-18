@@ -95,7 +95,7 @@ BEGIN
     UPDATE management.change_sets SET preview='{"changed":true}' WHERE id=change_key;
     RAISE EXCEPTION 'Reviewed preview was mutable';
   EXCEPTION WHEN check_violation THEN NULL; END;
-  INSERT INTO gateway.versions(snapshot,kind,actor,note) VALUES('{}','system',actor_key,'Test release') RETURNING id INTO release_key;
+  INSERT INTO gateway.versions(snapshot,kind,actor,actor_type,actor_name,note) VALUES('{}','system',actor_key,'account','Fixture','Test release') RETURNING id INTO release_key;
   UPDATE management.change_sets SET status='published',published_version_id=release_key,published_generation=1 WHERE id=change_key;
   BEGIN
     UPDATE management.change_sets SET published_generation=2 WHERE id=change_key;
@@ -106,11 +106,12 @@ BEGIN
     RAISE EXCEPTION 'Release snapshot was mutable';
   EXCEPTION WHEN check_violation THEN NULL; END;
   BEGIN
-    INSERT INTO gateway.instances(instance_id,desired_generation,loaded_generation,loaded_version_id,attempted_version_id,snapshot_digest,ready,serving)
-      VALUES(gen_random_uuid(),2,1,release_key,release_key,digest_value,true,true);
+    INSERT INTO gateway.instances(instance_id,instance_name,desired_generation,loaded_generation,loaded_version_id,attempted_version_id,snapshot_digest,ready,serving)
+      VALUES(gen_random_uuid(),'Test gateway',2,1,release_key,release_key,digest_value,true,true);
     RAISE EXCEPTION 'Stale instance reported ready';
   EXCEPTION WHEN check_violation THEN NULL; END;
-  IF has_table_privilege('sona_gateway','management.api_revisions','UPDATE') OR
+  IF has_column_privilege('sona_gateway','gateway.versions','actor_name','SELECT') OR
+    has_table_privilege('sona_gateway','management.api_revisions','UPDATE') OR
     has_table_privilege('sona_server','management.api_revisions','UPDATE') OR
     has_table_privilege('sona_gateway','management.test_evidence','SELECT') OR
     has_table_privilege('sona_server','management.change_set_reviews','UPDATE') OR
@@ -139,8 +140,8 @@ BEGIN
     VALUES(actor_key,digest_value,'[]','{}',now()+interval '1 hour') RETURNING id INTO fresh_preview;
   INSERT INTO management.change_sets(actor_id,digest,selections,preview,created_at,expires_at)
     VALUES(actor_key,digest_value,'[]','{}',now()-interval '3 days',now()-interval '2 days') RETURNING id INTO abandoned_preview;
-  INSERT INTO gateway.versions(snapshot,kind,actor,note)
-    VALUES('{}','system',actor_key,'Retention release') RETURNING id INTO release_key;
+  INSERT INTO gateway.versions(snapshot,kind,actor,actor_type,actor_name,note)
+    VALUES('{}','system',actor_key,'account','Fixture','Retention release') RETURNING id INTO release_key;
   INSERT INTO management.change_sets(actor_id,digest,selections,preview,status,created_at,expires_at,published_version_id,published_generation)
     VALUES(actor_key,digest_value,'[]','{}','published',now()-interval '3 days',now()-interval '2 days',release_key,1)
     RETURNING id INTO published_preview;
@@ -162,10 +163,10 @@ BEGIN
     VALUES(published_preview,'sha256:' || repeat('d',64),digest_value,ARRAY[retained_evidence],actor_key,now()-interval '2 days');
   INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
     VALUES('operator_account',actor_key,'releases:read','change_set',abandoned_preview,actor_key);
-  INSERT INTO gateway.instances(instance_id,desired_generation,loaded_generation,snapshot_digest,ready,serving,last_seen_at)
-    VALUES(old_instance,0,0,'',true,false,now()-interval '8 days'), (live_instance,0,0,'',true,false,now());
-  INSERT INTO gateway.release_targets(version_id,instance_id,required_generation,deadline,confirmed_at)
-    VALUES(release_key,old_instance,1,now()-interval '8 days',now()-interval '8 days');
+  INSERT INTO gateway.instances(instance_id,instance_name,desired_generation,loaded_generation,snapshot_digest,ready,serving,last_seen_at)
+    VALUES(old_instance,'Old gateway',0,0,'',true,false,now()-interval '8 days'), (live_instance,'Live gateway',0,0,'',true,false,now());
+  INSERT INTO gateway.release_targets(version_id,instance_id,instance_name,required_generation,deadline,confirmed_at)
+    VALUES(release_key,old_instance,'Old gateway',1,now()-interval '8 days',now()-interval '8 days');
 
   PERFORM management.prune_temporary_state();
   IF EXISTS(SELECT FROM management.change_sets WHERE id=abandoned_preview) OR

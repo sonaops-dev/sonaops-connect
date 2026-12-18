@@ -6,7 +6,7 @@ import { t } from '../../../shared/src/locale'
 import { timestamp, type ReviewablePlan } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
-const props = defineProps<{ plan: ReviewablePlan; blocked?: boolean }>()
+const props = defineProps<{ plan: ReviewablePlan; blocked?: boolean; externalAction?: boolean }>()
 const revision = defineModel<string>()
 const samples = ref<Record<string, string>>({})
 const results = ref<Record<string, { passed: boolean; actual?: unknown; validation?: string }>>({})
@@ -34,7 +34,13 @@ function getMock() {
 function clearMock() {
   mock.value = undefined
 }
-defineExpose({ hasWork, isBusy, getMock, clearMock })
+const canReview = computed(
+  () =>
+    !props.blocked &&
+    !revision.value &&
+    props.plan.candidates.every((api) => results.value[api.api_id]?.passed),
+)
+defineExpose({ hasWork, isBusy, getMock, clearMock, canReview, review })
 watch([revision, () => props.plan.id], () => {
   mock.value = undefined
 })
@@ -81,7 +87,7 @@ function issueMock(api: string) {
   })
 }
 function review() {
-  if (props.blocked) return
+  if (!canReview.value) return
   return run(async () => {
     const response = await admin.send<{ revision: string }>(
       'change-sets/' + props.plan.id + '/review',
@@ -94,8 +100,8 @@ function review() {
 </script>
 <template>
   <section class="candidate-review">
-    <h3>{{ t('review.title') }}</h3>
-    <p>{{ t('review.help') }}</p>
+    <h3 v-if="plan.candidates.length">{{ t('review.title') }}</h3>
+    <p v-if="plan.candidates.length">{{ t('review.help') }}</p>
     <section v-if="comparisons.length">
       <h4>{{ t('review.publicCompatibility') }}</h4>
       <details
@@ -179,7 +185,9 @@ function review() {
     >
       {{ error }}
     </p>
-    <p v-if="revision">{{ t('review.confirmed') }}</p>
+    <p v-if="revision">
+      {{ t(plan.candidates.length ? 'review.confirmed' : 'review.impactReviewed') }}
+    </p>
     <fieldset
       v-if="mock"
       class="candidate-review"
@@ -196,12 +204,11 @@ function review() {
       <Button @click="mock = undefined">{{ t('common.close') }}</Button>
     </fieldset>
     <Button
+      v-if="!externalAction && !revision"
       :loading="busy"
-      :disabled="
-        blocked || !!revision || plan.candidates.some((api) => !results[api.api_id]?.passed)
-      "
+      :disabled="!canReview"
       @click="review"
-      >{{ t('review.confirm') }}</Button
+      >{{ t(plan.candidates.length ? 'review.confirm' : 'review.impact') }}</Button
     >
   </section>
 </template>
@@ -209,5 +216,30 @@ function review() {
 .candidate-review {
   display: grid;
   gap: 12px;
+  min-width: 0;
+  justify-items: start;
+}
+.candidate-review > :is(section, fieldset, label, details, pre) {
+  min-width: 0;
+  width: 100%;
+}
+.candidate-review :is(h3, h4, p) {
+  margin: 0;
+}
+.candidate-review label {
+  display: grid;
+  gap: 8px;
+}
+.candidate-review fieldset {
+  border: 0;
+  border-top: 1px solid var(--color-border-2);
+  padding: 12px 0 0;
+  margin: 0;
+}
+.candidate-review summary {
+  cursor: pointer;
+}
+.candidate-review:empty {
+  display: none;
 }
 </style>

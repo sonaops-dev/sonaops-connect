@@ -126,22 +126,24 @@ async function submit() {
             pattern: '[a-z][a-z0-9._\\-]{0,64}',
           }"
       /></label>
-      <label
-        >{{ t('task.group')
+      <div class="control-field">
+        {{ t('task.group')
         }}<Select
           v-model="input.group_id"
           :aria-label="t('task.group')"
           :placeholder="t('forms.enterValue', { field: t('task.group') })"
           :options="groups.map(({ id, name }) => ({ value: id, label: name }))"
-      /></label>
-      <label
-        >{{ t('task.upstream')
+        />
+      </div>
+      <div class="control-field">
+        {{ t('task.upstream')
         }}<Select
           v-model="input.upstream_id"
           :aria-label="t('task.upstream')"
           :placeholder="t('forms.enterValue', { field: t('task.upstream') })"
           :options="validUpstreams"
-      /></label>
+        />
+      </div>
       <label
         >{{ t('task.publicBase')
         }}<Input
@@ -168,7 +170,7 @@ async function submit() {
           }"
         />
       </label>
-      <label>
+      <div class="control-field">
         {{ t('task.resultMode') }}
         <Select
           v-model="input.result_mode"
@@ -180,8 +182,8 @@ async function submit() {
             { value: 'resource', label: t('task.resultModeResource') },
           ]"
         />
-      </label>
-      <label>
+      </div>
+      <div class="control-field">
         {{ t('task.fileInput') }}
         <Select
           v-model="input.file_input"
@@ -193,7 +195,7 @@ async function submit() {
             { value: 'raw_sha256_atomic', label: t('task.rawFile') },
           ]"
         />
-      </label>
+      </div>
       <template v-if="input.file_input === 'raw_sha256_atomic'">
         <label
           >{{ t('raw.allowedMedia')
@@ -223,8 +225,11 @@ async function submit() {
           />
         </div>
       </template>
-      <label v-if="input.result_mode === 'resource'"
-        >{{ t('task.resultFormat')
+      <div
+        class="control-field"
+        v-if="input.result_mode === 'resource'"
+      >
+        {{ t('task.resultFormat')
         }}<Select
           v-model="input.result_format"
           :aria-label="t('task.resultFormat')"
@@ -233,7 +238,8 @@ async function submit() {
             { value: 'json', label: 'JSON' },
             { value: 'raw', label: 'PDF' },
           ]"
-      /></label>
+        />
+      </div>
       <Checkbox v-model="input.recover_by_key">{{ t('task.includeLookup') }}</Checkbox>
       <Checkbox v-model="input.include_cancel">{{ t('task.includeCancel') }}</Checkbox>
       <Checkbox v-model="input.include_events">{{ t('task.includeEvents') }}</Checkbox>

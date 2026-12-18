@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDiscard } from '../../../shared/src/decision'
 import ScopePresets from '../ScopePresets.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
@@ -143,20 +144,20 @@ const editorDirty = computed(
 const permissionsDirty = computed(
   () => !!permissions.value && JSON.stringify(permissions.value.items) !== permissionsInitial.value,
 )
-function discardChanges(dirty: boolean) {
-  return !dirty || window.confirm(t('draftSafety.discard'))
+async function discardChanges(dirty: boolean) {
+  return !dirty || (await confirmDiscard(t('draftSafety.discard')))
 }
-function closeEditor() {
-  if (!saving.value && discardChanges(editorDirty.value)) editor.value = undefined
+async function closeEditor() {
+  if (!saving.value && (await discardChanges(editorDirty.value))) editor.value = undefined
 }
-function closePermissions() {
-  if (!saving.value && discardChanges(permissionsDirty.value)) permissions.value = undefined
+async function closePermissions() {
+  if (!saving.value && (await discardChanges(permissionsDirty.value))) permissions.value = undefined
 }
 const temporaryLoginDialog = useTemplateRef('temporaryLoginDialog')
-function canLeave() {
+async function canLeave() {
   if (saving.value) return false
-  if (issued.value && !(temporaryLoginDialog.value?.canLeave() ?? false)) return false
-  return discardChanges(editorDirty.value || permissionsDirty.value)
+  if (issued.value && !((await temporaryLoginDialog.value?.canLeave()) ?? false)) return false
+  return await discardChanges(editorDirty.value || permissionsDirty.value)
 }
 defineExpose({ canLeave })
 function beforeUnload(event: BeforeUnloadEvent) {
@@ -177,7 +178,7 @@ function edit(account?: Operator) {
   }
   editorInitial.value = JSON.stringify(editor.value)
 }
-function save() {
+async function save() {
   if (!editor.value || status.value !== 'ready' || editorChanged.value || saving.value) return
   return run(async () => {
     const entry = editor.value!
@@ -214,7 +215,7 @@ function requestAccountAction(
   actionError.value = ''
   pendingAction.value = { account, action }
 }
-function accountAction() {
+async function accountAction() {
   const pending = pendingAction.value
   if (!pending || status.value !== 'ready' || actionChanged.value || saving.value) return
   const { account, action } = pending
@@ -244,7 +245,7 @@ function editPermissions(account: Operator) {
   permissions.value = { account, items: JSON.parse(JSON.stringify(account.permissions)) }
   permissionsInitial.value = JSON.stringify(permissions.value.items)
 }
-function savePermissions() {
+async function savePermissions() {
   if (!permissions.value || status.value !== 'ready' || permissionChanged.value || saving.value)
     return
   return run(async () => {
