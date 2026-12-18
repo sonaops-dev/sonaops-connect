@@ -91,15 +91,17 @@ const metrics = computed<Metric[]>(() => {
   const info = overview.value
   if (!info) return []
   return [
-    { label: t('portal.myApplications'), value: apps.value.length },
-    { label: t('overview.availableApis'), value: info.apis },
+    { kind: 'apps', label: t('portal.myApplications'), value: apps.value.length },
+    { kind: 'apis', label: t('overview.availableApis'), value: info.apis },
     {
+      kind: 'volume',
       label: zh.value ? '请求量' : 'Requests',
       value: traffic.value ? info.total : '—',
       current: info.total,
       previous: traffic.value ? info.previous.total : undefined,
     },
     {
+      kind: 'rate',
       label: t('overviewConsole.successRate'),
       value: traffic.value ? rate(info.success, info.total) : '—',
       current: info.total ? (100 * info.success) / info.total : null,
@@ -434,6 +436,7 @@ const applicationColumns = computed(() => [
 
 <style scoped>
 .activity {
+  align-items: start;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
@@ -442,6 +445,7 @@ const applicationColumns = computed(() => [
   width: min(220px, 100%);
 }
 .surface {
+  border-radius: var(--overview-radius);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
@@ -528,6 +532,7 @@ code {
 }
 @container overview (max-width: 500px) {
   .surface {
+    border-radius: var(--overview-radius);
     padding: 12px;
   }
   .requests li,

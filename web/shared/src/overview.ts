@@ -39,6 +39,7 @@ export function rate(success: number, total: number) {
     : '—'
 }
 export type Metric = {
+  kind: 'volume' | 'rate' | 'latency' | 'errors' | 'apps' | 'apis'
   label: string
   value: string | number
   current?: number | null

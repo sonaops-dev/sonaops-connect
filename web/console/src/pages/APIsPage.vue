@@ -1752,7 +1752,7 @@ async function save(stay = false) {
   grid-template-columns: minmax(0, 1fr);
 }
 .api-editor-form {
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
 }
 .api-editor-form :is(input, textarea, button, [role='combobox']) {

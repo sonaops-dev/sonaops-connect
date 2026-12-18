@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
-import { IconArrowLeft } from '@arco-design/web-vue/es/icon'
+import { IconArrowLeft, IconLink, IconSafe } from '@arco-design/web-vue/es/icon'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
@@ -32,6 +32,7 @@ import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 import EnableDialog from '../EnableDialog.vue'
+import { milliseconds } from '../upstreamComparison'
 import UpstreamChanges from '../UpstreamChanges.vue'
 import UpstreamCredentials from '../UpstreamCredentials.vue'
 import UpstreamForm from '../UpstreamForm.vue'
@@ -90,7 +91,7 @@ const shownAddress = computed(() => (shownConfig.value ? upstreamAddress(shownCo
 const connectionTimeout = computed(() => {
   const timeout = shownConfig.value?.governance?.timeout_ms
   if (!timeout) return t('upstreamChanges.notConfigured')
-  return timeout % 1000 ? `${timeout} ms` : `${timeout / 1000} s`
+  return milliseconds(timeout)
 })
 const shownAuthentication = computed(
   () =>
@@ -526,7 +527,7 @@ function configurationApplied() {
 
 <template>
   <PageView
-    :class="{ 'upstream-workspace': selected || form }"
+    :class="{ 'upstream-editor': form || dialog === 'apply' }"
     :layout="selected || form ? 'editor' : 'list'"
     :title="
       restricted
@@ -737,53 +738,94 @@ function configurationApplied() {
           :title="t('common.overview')"
         >
           <div class="upstream-tab-content">
-            <section
-              class="panel connection-overview"
-              :class="{ 'connection-overview--deployed': selected.published }"
+            <div
+              v-if="shownConfig"
+              class="connection-overview"
             >
-              <div class="connection-overview__settings">
-                <div>
-                  <h2>{{ t('upstreamForm.serviceAddress') }}</h2>
-                  <div class="connection-overview__address">
-                    <code>{{ shownAddress }}</code>
-                    <CopyButton
-                      :value="shownAddress"
-                      :name="t('upstreamForm.serviceAddress')"
-                    />
+              <section class="service-card">
+                <h2><IconLink aria-hidden="true" />{{ t('upstreamForm.connection') }}</h2>
+                <dl class="service-fields">
+                  <div class="endpoint">
+                    <dt>
+                      {{
+                        t(
+                          selected.published
+                            ? 'upstreams.publishedAddress'
+                            : 'upstreamForm.serviceAddress',
+                        )
+                      }}
+                    </dt>
+                    <dd>
+                      <code>{{ shownAddress }}</code>
+                      <CopyButton
+                        :value="shownAddress"
+                        :name="t('upstreamForm.serviceAddress')"
+                      />
+                    </dd>
                   </div>
-                </div>
-                <dl class="connection-overview__metadata">
                   <div>
                     <dt>{{ t('upstreamForm.upstreamIdentifier') }}</dt>
                     <dd>
-                      <code>{{ selected.identifier }}</code>
+                      <code>{{ shownConfig.identifier }}</code>
                     </dd>
                   </div>
                   <div>
                     <dt>{{ t('upstreamChanges.healthCheckPath') }}</dt>
                     <dd>
-                      <code v-if="shownConfig?.health_path">{{ shownConfig.health_path }}</code>
+                      <code v-if="shownConfig.health_path">{{ shownConfig.health_path }}</code>
                       <span v-else>{{ t('upstreamChanges.notConfigured') }}</span>
                     </dd>
-                  </div>
-                  <div>
-                    <dt>{{ t('governance.upstreamTimeoutCap') }}</dt>
-                    <dd>{{ connectionTimeout }}</dd>
                   </div>
                   <div>
                     <dt>{{ t('backendAuth.title') }}</dt>
                     <dd>{{ shownAuthentication }}</dd>
                   </div>
+                  <div>
+                    <dt>{{ t('upstreamChanges.allowedCidrs') }}</dt>
+                    <dd>
+                      <code v-if="shownConfig.allow_cidrs?.length">{{
+                        shownConfig.allow_cidrs.join(', ')
+                      }}</code>
+                      <span v-else>{{ t('common.unrestricted') }}</span>
+                    </dd>
+                  </div>
                 </dl>
+              </section>
+              <div class="operations">
+                <UpstreamDeployment
+                  v-if="selected.published && detailTab === 'overview'"
+                  :key="selected.id + ':' + selected.published_config?.revision"
+                  class="service-card"
+                  :upstream-id="selected.id"
+                  :target-address="shownAddress"
+                />
+                <section class="service-card">
+                  <h2><IconSafe aria-hidden="true" />{{ t('workspace.policy') }}</h2>
+                  <dl class="policy-fields">
+                    <div>
+                      <dt>{{ t('governance.upstreamTimeoutCap') }}</dt>
+                      <dd>{{ connectionTimeout }}</dd>
+                    </div>
+                    <div>
+                      <dt>{{ t('upstreamForm.circuitBreakerFailures') }}</dt>
+                      <dd>
+                        {{ shownConfig.breaker_failures || t('upstreamChanges.platformDefault') }}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{{ t('upstreamForm.circuitBreakerCooldown') }}</dt>
+                      <dd>
+                        {{
+                          shownConfig.breaker_cooldown_ms
+                            ? milliseconds(shownConfig.breaker_cooldown_ms)
+                            : t('upstreamChanges.platformDefault')
+                        }}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
               </div>
-              <UpstreamDeployment
-                v-if="selected.published && detailTab === 'overview'"
-                :key="selected.id + ':' + selected.published_config?.revision"
-                class="connection-overview__rollout"
-                :upstream-id="selected.id"
-                :target-address="shownAddress"
-              />
-            </section>
+            </div>
             <section
               v-if="selected.pending_changes"
               class="panel"
@@ -1164,7 +1206,7 @@ function configurationApplied() {
   grid-template-columns: minmax(0, 1fr);
   padding-bottom: 16px;
 }
-.upstream-workspace {
+.upstream-editor {
   width: min(100%, 1040px);
   margin-inline: auto;
 }
@@ -1175,91 +1217,103 @@ function configurationApplied() {
   overflow-wrap: anywhere;
 }
 .upstream-tabs {
+  container: detail / inline-size;
+}
+.upstream-tabs :deep(.arco-tabs-nav) {
   background: var(--color-bg-2);
-  padding-inline: 20px;
+  border-radius: 8px;
+  padding-inline: 4px;
 }
 .upstream-tabs :deep(.arco-tabs-content) {
-  padding-block: 20px;
+  padding-block-start: 16px;
 }
-.upstream-tab-content {
+.upstream-tab-content,
+.connection-overview,
+.operations {
   display: grid;
-  gap: 24px;
-}
-.upstream-tab-content > .panel + .panel {
-  margin-top: 0;
-}
-.connection-overview {
-  display: grid;
-  gap: 24px;
-  border: 0;
+  gap: 16px;
   grid-template-columns: minmax(0, 1fr);
-}
-.connection-overview--deployed {
-  grid-template-columns: minmax(0, 1fr) minmax(220px, 25%);
-}
-.connection-overview__settings {
-  container-type: inline-size;
-  display: grid;
   align-content: start;
+}
+.service-card,
+.upstream-tabs :deep(.history-content) {
+  padding: 20px;
+  background: var(--color-bg-2);
+  border-radius: 8px;
   min-width: 0;
-  gap: 20px;
 }
-.connection-overview__settings h2 {
-  font-size: 14px;
-  font-weight: 400;
-  color: var(--color-text-2);
-  margin-bottom: 4px;
+.upstream-tabs :deep(.panel) {
+  border: none;
+  border-radius: 8px;
 }
-.connection-overview__address {
+.service-card h2 {
   display: flex;
-  gap: 8px;
   align-items: center;
-  min-width: 0;
+  gap: 8px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  margin: 0;
 }
-.connection-overview__address code {
-  font-size: 14px;
+.service-card h2 svg {
+  color: rgb(var(--primary-6));
+}
+.service-fields,
+.policy-fields {
+  margin: 16px 0 0;
+  display: grid;
+  gap: 16px;
   line-height: 22px;
   overflow-wrap: anywhere;
+}
+.service-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.service-card dt {
+  color: var(--color-text-2);
+}
+.service-card dd {
+  margin: 4px 0 0;
+}
+.endpoint {
+  grid-column: 1/-1;
+  border-bottom: 1px solid var(--color-border-2);
+  padding-bottom: 12px;
+}
+.endpoint dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.endpoint code {
+  font-size: 14px;
   user-select: all;
 }
-.connection-overview__metadata {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.policy-fields {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.policy-fields > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.policy-fields dd {
   margin: 0;
-  gap: 16px;
 }
-@container (min-width: 840px) {
-  .connection-overview__metadata {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+.policy-fields dt {
+  flex: 0 1 160px;
+}
+@container detail (min-width: 900px) {
+  .connection-overview {
+    grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr);
+    align-items: start;
   }
 }
-@container (max-width: 440px) {
-  .connection-overview__metadata {
+@container detail (max-width: 500px) {
+  .service-fields {
     grid-template-columns: minmax(0, 1fr);
-  }
-}
-.connection-overview__metadata dt {
-  color: var(--color-text-2);
-  line-height: 22px;
-  margin-bottom: 4px;
-}
-.connection-overview__metadata dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-  line-height: 22px;
-}
-.connection-overview__rollout {
-  padding-inline-start: 24px;
-  border-inline-start: 1px solid var(--line);
-}
-@container workspace (max-width: 760px) {
-  .connection-overview--deployed {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .connection-overview__rollout {
-    padding: 16px 0 0;
-    border-inline-start: 0;
-    border-block-start: 1px solid var(--line);
   }
 }
 .upstream-content,

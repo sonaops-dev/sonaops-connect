@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted } from 'vue'
 import { Alert, Badge, Button } from '@arco-design/web-vue'
+import { IconCloud } from '@arco-design/web-vue/es/icon'
 import { t } from '../../shared/src/locale'
 import { usePageData } from '../../shared/src/pageData'
 import { admin } from './consoleAPI'
@@ -42,7 +43,7 @@ onUnmounted(() => clearInterval(timer))
 
 <template>
   <div class="gateway-summary">
-    <h2>{{ t('settings.gatewayStatus') }}</h2>
+    <h2><IconCloud aria-hidden="true" />{{ t('settings.gatewayStatus') }}</h2>
     <Alert
       v-if="deployment.error.value"
       type="error"
@@ -128,15 +129,24 @@ onUnmounted(() => clearInterval(timer))
 
 <style scoped>
 .gateway-summary h2 {
-  margin: 0 0 4px;
-  font-size: 14px;
-  font-weight: 400;
-  color: var(--color-text-2);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 12px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+}
+.gateway-summary h2 svg {
+  color: rgb(var(--primary-6));
 }
 .gateway-state {
-  display: grid;
-  justify-items: start;
-  gap: 6px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .gateway-retry {

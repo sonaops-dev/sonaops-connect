@@ -211,6 +211,7 @@ function configure(tab: 'scope' | 'credentials') {
   align-content: start;
   min-width: 0;
   background: var(--color-bg-2);
+  border-radius: var(--overview-radius);
   padding: 20px;
   overflow-wrap: anywhere;
 }

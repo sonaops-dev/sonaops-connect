@@ -418,10 +418,6 @@ function deactivatePage(element: Element) {
   overflow: visible;
   flex: none;
 }
-.overview-scroll > .workspace-breadcrumb {
-  width: min(100%, 1760px);
-  margin-inline: auto;
-}
 .workspace-page-enter-active {
   transition: opacity 160ms ease-out;
 }

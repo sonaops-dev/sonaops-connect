@@ -104,8 +104,8 @@ watch(auto, (enabled, _, cleanup) => {
 </template>
 <style scoped>
 .overview-shell {
-  margin-inline: auto;
-  width: min(100%, 1760px);
+  min-width: 0;
+  --overview-radius: 8px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;

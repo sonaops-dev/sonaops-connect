@@ -17,6 +17,15 @@ const sampleCount = computed(() =>
     : props.data.total,
 )
 const active = computed(() => props.data.buckets.filter((b) => b.total > 0))
+const timeline = ref(false)
+const compact = computed(() => active.value.length <= 2 && !timeline.value)
+const percentiles = ['p50_ms', 'p95_ms', 'p99_ms'] as const
+watch(
+  () => props.data.buckets.length,
+  () => {
+    timeline.value = false
+  },
+)
 const groups = computed(() => ({
   success: zh.value ? '成功' : 'Success',
   rejected: zh.value ? '拒绝' : 'Rejected',
@@ -101,7 +110,7 @@ function draw() {
               data: buckets.map((b) => (b.total ? (b.success / b.total) * 100 : null)),
             },
           ]
-        : (['p50_ms', 'p95_ms', 'p99_ms'] as const).map((p, i) => ({
+        : percentiles.map((p, i) => ({
             type: 'line',
             name: p.slice(0, 3).toUpperCase(),
             color: ['#14C9C9', '#165DFF', '#9B62F6'][i],
@@ -231,7 +240,25 @@ watch(
     </div>
     <template v-else>
       <div class="caption">
-        {{ label(data.from, true) }} – {{ label(data.to, true) }} UTC
+        <span v-if="compact"
+          >{{ zh ? '有请求的时段' : 'Active intervals' }} · {{ active.length }} /
+          {{ data.buckets.length }} · UTC</span
+        >
+        <span v-else>{{ label(data.from, true) }} – {{ label(data.to, true) }} UTC</span>
+        <button
+          v-if="active.length <= 2"
+          @click="timeline = !timeline"
+        >
+          {{
+            compact
+              ? zh
+                ? '查看完整趋势'
+                : 'Full timeline'
+              : zh
+                ? '只看活跃时段'
+                : 'Active intervals'
+          }}
+        </button>
         <span v-if="data.stream_total">{{ zh ? '流式' : 'Streams' }} {{ data.stream_total }}</span>
         <button
           v-if="data.websocket.count"
@@ -247,6 +274,61 @@ watch(
       >
         {{ zh ? '此时段没有可用的耗时样本。' : 'No latency samples for this period.' }}
       </div>
+      <template v-else-if="compact">
+        <div
+          v-for="b in active"
+          :key="b.from"
+          class="bucket"
+        >
+          <button
+            :disabled="disabled"
+            class="interval"
+            @click="open(b, undefined, mode === 'http' || mode === 'stream' ? mode : undefined)"
+          >
+            {{ label(b.from, true) }} – {{ label(b.to, b.from.slice(0, 10) !== b.to.slice(0, 10)) }}
+            <strong>{{ b.total.toLocaleString(locale) }} {{ zh ? '次请求' : 'requests' }}</strong>
+          </button>
+          <template v-if="mode === 'volume' || mode === 'success'">
+            <div
+              class="distribution"
+              aria-hidden="true"
+            >
+              <i
+                v-for="(color, key) in colors"
+                :key="key"
+                :style="{ width: (100 * b[key]) / b.total + '%', background: color }"
+              />
+            </div>
+            <div class="legend">
+              <button
+                v-for="(color, key) in colors"
+                :key="key"
+                :disabled="disabled || !b[key]"
+                @click="open(b, key)"
+              >
+                <i :style="{ background: color }" />{{ groups[key] }}
+                <strong>{{
+                  mode === 'volume' ? b[key].toLocaleString(locale) : rate(b[key], b.total)
+                }}</strong>
+              </button>
+            </div>
+          </template>
+          <div
+            v-else
+            class="legend"
+          >
+            <button
+              v-for="p in percentiles"
+              :key="p"
+              :disabled="disabled || b[mode][p] === null"
+              @click="open(b, undefined, mode)"
+            >
+              {{ p.slice(0, 3).toUpperCase() }}
+              <strong>{{ b[mode][p] === null ? '—' : b[mode][p] + ' ms' }}</strong>
+            </button>
+          </div>
+        </div>
+      </template>
       <div
         v-else-if="failed"
         class="empty"
@@ -280,6 +362,7 @@ watch(
 </template>
 <style scoped>
 .trend {
+  border-radius: var(--overview-radius);
   min-width: 0;
   background: var(--color-bg-2);
   padding: 20px;
@@ -309,6 +392,54 @@ h2 {
 }
 .caption {
   font-size: 12px;
+}
+.bucket {
+  font-variant-numeric: tabular-nums;
+}
+.bucket button {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-2);
+  padding: 0;
+  min-height: 32px;
+  font: inherit;
+}
+.bucket button:enabled {
+  cursor: pointer;
+}
+.bucket button:enabled:hover {
+  color: rgb(var(--primary-6));
+}
+.bucket strong {
+  font-weight: 500;
+  color: var(--color-text-1);
+}
+.bucket .interval,
+.legend,
+.legend button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bucket .interval {
+  justify-content: space-between;
+  width: 100%;
+}
+.distribution {
+  display: flex;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 4px;
+  margin: 8px 0;
+}
+.legend {
+  column-gap: 24px;
+}
+.legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
 }
 .caption button {
   background: none;

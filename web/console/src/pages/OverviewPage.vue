@@ -70,12 +70,14 @@ const metrics = computed<Metric[]>(() => {
   const prev = d.previous
   return [
     {
+      kind: 'volume',
       label: zh.value ? '请求总量' : 'Requests',
       value: d.total,
       current: d.total,
       previous: prev.total,
     },
     {
+      kind: 'rate',
       label: zh.value ? '调用成功率' : 'Success rate',
       value: rate(d.success, d.total),
       current: d.total ? (100 * d.success) / d.total : null,
@@ -83,12 +85,14 @@ const metrics = computed<Metric[]>(() => {
       points: true,
     },
     {
+      kind: 'latency',
       label: zh.value ? 'HTTP P95 耗时' : 'HTTP P95 latency',
       value: ms(d.http.p95_ms),
       current: d.http.p95_ms,
       previous: prev.http.p95_ms,
     },
     {
+      kind: 'errors',
       label: zh.value ? '系统异常' : 'System errors',
       value: d.errors,
       current: d.errors,
@@ -191,303 +195,321 @@ const showTraffic = computed(() => !unavailable('traffic'))
           </button>
         </template>
       </OverviewMetrics>
-      <div class="row">
-        <OverviewTrend
-          v-if="showTraffic"
-          :data="data"
-          :disabled="!canLogs"
-          @logs="logs"
-        >
-          <template #empty>
-            <span>{{ zh ? '所选时段没有请求。' : 'No requests in this range.' }}</span>
-            <Button
-              v-if="range !== '7d'"
-              type="text"
-              @click="changeRange('7d')"
-              >{{ zh ? '查看近 7 天' : 'Show last 7 days' }}</Button
-            >
-            <Button
-              v-else-if="access.can('apis:read')"
-              type="text"
-              @click="emit('navigate', 'apis')"
-              >{{ zh ? '查看已配置的 API' : 'View configured APIs' }}</Button
-            >
-          </template>
-        </OverviewTrend>
-        <section v-else>
-          <h2>{{ zh ? '请求统计' : 'Traffic' }}</h2>
-          <Button
-            :loading="busy"
-            @click="refresh"
-            >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
+      <div class="dashboard">
+        <div class="stack">
+          <OverviewTrend
+            v-if="showTraffic"
+            :data="data"
+            :disabled="!canLogs"
+            @logs="logs"
           >
-        </section>
-        <section v-if="access.isAdmin()">
-          <header>
-            <h2>{{ zh ? '网关运行状态' : 'Gateway health' }}</h2>
+            <template #empty>
+              <span>{{ zh ? '所选时段没有请求。' : 'No requests in this range.' }}</span>
+              <Button
+                v-if="range !== '7d'"
+                type="text"
+                @click="changeRange('7d')"
+                >{{ zh ? '查看近 7 天' : 'Show last 7 days' }}</Button
+              >
+              <Button
+                v-else-if="access.can('apis:read')"
+                type="text"
+                @click="emit('navigate', 'apis')"
+                >{{ zh ? '查看已配置的 API' : 'View configured APIs' }}</Button
+              >
+            </template>
+          </OverviewTrend>
+          <section v-else>
+            <h2>{{ zh ? '请求统计' : 'Traffic' }}</h2>
             <Button
-              v-if="data.active_version"
+              :loading="busy"
+              @click="refresh"
+              >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
+            >
+          </section>
+          <section v-if="showTraffic && data.total">
+            <header>
+              <h2>{{ zh ? 'API 排行 · 前 5' : 'Top 5 APIs' }}</h2>
+              <RadioGroup
+                v-model="sort"
+                size="small"
+                type="button"
+              >
+                <Radio value="volume">{{ zh ? '调用量' : 'Volume' }}</Radio
+                ><Radio value="errors">{{ zh ? '系统异常' : 'Errors' }}</Radio
+                ><Radio value="latency">{{ zh ? '响应耗时' : 'Latency' }}</Radio>
+              </RadioGroup>
+            </header>
+            <table
+              v-if="data.top_apis[sort].length"
+              class="ranking"
+            >
+              <thead>
+                <tr>
+                  <th>API</th>
+                  <th>{{ zh ? '调用量' : 'Requests' }}</th>
+                  <th>{{ zh ? '成功率' : 'Success' }}</th>
+                  <th>{{ zh ? '系统异常' : 'Errors' }}</th>
+                  <th>HTTP P95</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="(r, index) in data.top_apis[sort]"
+                  :key="r.id"
+                >
+                  <th>
+                    <div class="endpoint">
+                      <span class="position">{{ index + 1 }}</span>
+                      <div>
+                        <button
+                          :disabled="!access.can('apis:read', 'api', r.id)"
+                          @click="navigate('apis', { id: r.id })"
+                        >
+                          {{ r.name }}</button
+                        ><small><HttpMethod :method="r.method" /> {{ r.path }}</small>
+                      </div>
+                    </div>
+                  </th>
+                  <td>
+                    <button
+                      :disabled="!canLogs"
+                      @click="drill({ api_id: r.id })"
+                    >
+                      {{ r.total.toLocaleString(locale) }}
+                    </button>
+                  </td>
+                  <td>
+                    <button
+                      :disabled="!canLogs"
+                      @click="drill({ api_id: r.id, result_group: 'success' })"
+                    >
+                      {{ rate(r.success, r.total) }}
+                    </button>
+                  </td>
+                  <td>
+                    <button
+                      :class="{ danger: r.errors }"
+                      :disabled="!canLogs"
+                      @click="drill({ api_id: r.id, result_group: 'errors' })"
+                    >
+                      {{ r.errors }}
+                    </button>
+                  </td>
+                  <td>
+                    <button
+                      :disabled="!canLogs || r.p95_ms === null"
+                      @click="
+                        drill({ api_id: r.id, protocol: 'http', min_latency_ms: String(r.p95_ms) })
+                      "
+                    >
+                      {{ ms(r.p95_ms) }}
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-else>{{ zh ? '没有符合条件的 API。' : 'No matching APIs.' }}</p>
+          </section>
+          <section
+            v-if="recentVisible"
+            class="changes"
+          >
+            <header>
+              <h2>{{ zh ? '最近发布与变更' : 'Recent releases and changes' }}</h2>
+              <Button
+                v-if="access.can('audit:read')"
+                type="text"
+                size="small"
+                @click="emit('navigate', 'audit')"
+                >{{ t('console.auditLog') }}<IconRight
+              /></Button>
+            </header>
+            <Button
+              v-if="unavailable('changes')"
+              :loading="busy"
+              @click="refresh"
+              >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
+            >
+            <p v-else-if="!data.changes.length">
+              {{ zh ? '暂无可见变更。' : 'No changes to show.' }}
+            </p>
+            <ul v-else>
+              <li
+                v-for="(c, i) in data.changes"
+                :key="i"
+              >
+                <span
+                  >{{ actions[c.action] || (zh ? '配置变更' : 'Configuration change') }}
+                  {{ c.action.startsWith('release.') ? '#' + c.subject : c.subject }}</span
+                ><small>{{ c.actor }}</small
+                ><time :datetime="c.occurred_at">{{ timestamp(c.occurred_at) }}</time>
+              </li>
+            </ul>
+          </section>
+        </div>
+        <div
+          v-if="access.isAdmin() || (showTraffic && data.total) || visibleResources.length"
+          class="stack"
+        >
+          <section v-if="access.isAdmin()">
+            <header>
+              <h2>{{ zh ? '网关运行状态' : 'Gateway health' }}</h2>
+              <Button
+                v-if="data.active_version"
+                type="text"
+                size="small"
+                @click="navigate('versions', { deployment: String(data.active_version) })"
+                >{{ zh ? '部署详情' : 'Details' }}<IconRight
+              /></Button>
+            </header>
+            <Button
+              v-if="unavailable('deployment')"
+              :loading="busy"
+              @click="refresh"
+              >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
+            >
+            <template v-else-if="deployment">
+              <div class="health">
+                <div>
+                  <span>{{ zh ? '就绪实例' : 'Ready instances' }}</span
+                  ><strong>{{ deployment.ready }} / {{ deployment.total }}</strong>
+                </div>
+                <div>
+                  <span>{{ zh ? '当前版本' : 'Current release' }}</span
+                  ><strong>{{ data.active_version ? '#' + data.active_version : '—' }}</strong>
+                </div>
+              </div>
+              <dl class="facts">
+                <div>
+                  <dt>{{ zh ? '当前在线' : 'Live status' }}</dt>
+                  <dd>
+                    <Badge
+                      :status="deploymentLabels[deployment.status].status"
+                      :text="t(deploymentLabels[deployment.status].text)"
+                    />
+                  </dd>
+                </div>
+                <div v-if="data.confirmation">
+                  <dt>{{ zh ? '发布确认' : 'At release' }}</dt>
+                  <dd>
+                    <Badge
+                      :status="deploymentLabels[data.confirmation.status].status"
+                      :text="t(deploymentLabels[data.confirmation.status].text)"
+                    />
+                  </dd>
+                </div>
+                <div v-if="data.published_by">
+                  <dt>{{ zh ? '发布人' : 'Released by' }}</dt>
+                  <dd>{{ data.published_by }}</dd>
+                </div>
+                <div v-if="data.published_at">
+                  <dt>{{ zh ? '发布时间' : 'Published' }}</dt>
+                  <dd>{{ timestamp(data.published_at) }}</dd>
+                </div>
+              </dl>
+              <p v-if="failure">{{ failure }}</p>
+            </template>
+            <p v-else>{{ zh ? '尚无发布版本。' : 'No releases yet.' }}</p>
+          </section>
+          <section v-if="showTraffic && data.total">
+            <header>
+              <h2>{{ zh ? '未成功原因' : 'Unsuccessful requests' }}</h2>
+              <Button
+                size="small"
+                type="text"
+                :disabled="!canLogs"
+                @click="drill({ result_group: 'unsuccessful' })"
+                >{{ (data.total - data.success).toLocaleString(locale) }} {{ zh ? '次' : 'requests'
+                }}<IconRight v-if="canLogs"
+              /></Button>
+            </header>
+            <p v-if="!data.reasons.length">
+              {{ zh ? '此时段所有请求均成功。' : 'All requests succeeded.' }}
+            </p>
+            <button
+              v-for="r in data.reasons.slice(0, expanded ? undefined : 5)"
+              :key="r.category + r.reason"
+              class="reason"
+              :disabled="!canLogs"
+              @click="drill({ termination_reason: r.reason, result_group: r.category })"
+            >
+              <span>{{ t(`callLogs.reason.${r.reason}`) }}</span
+              ><span>{{ r.count }} · {{ rate(r.count, data.total - data.success) }}</span>
+              <i
+                ><b
+                  :style="{
+                    width: (r.count * 100) / (data.total - data.success) + '%',
+                    background: colors[r.category],
+                  }"
+              /></i>
+            </button>
+            <Button
+              v-if="data.reasons.length > 5"
               type="text"
               size="small"
-              @click="navigate('versions', { deployment: String(data.active_version) })"
-              >{{ zh ? '部署详情' : 'Details' }}<IconRight
-            /></Button>
-          </header>
-          <Button
-            v-if="unavailable('deployment')"
-            :loading="busy"
-            @click="refresh"
-            >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
-          >
-          <template v-else-if="deployment">
-            <div class="readiness">
-              <strong>{{ deployment.ready }} / {{ deployment.total }}</strong
-              >{{ zh ? '实例就绪' : 'instances ready' }}
-            </div>
-            <dl class="facts">
-              <div>
-                <dt>{{ zh ? '当前在线' : 'Live status' }}</dt>
+              @click="expanded = !expanded"
+              >{{ expanded ? (zh ? '收起' : 'Less') : zh ? '查看全部' : 'Show all' }}</Button
+            >
+          </section>
+          <section v-if="visibleResources.length">
+            <h2>{{ zh ? '资源概况' : 'Resources' }}</h2>
+            <Button
+              v-if="unavailable('resources')"
+              :loading="busy"
+              @click="refresh"
+              >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
+            >
+            <dl
+              v-else
+              class="facts"
+            >
+              <div
+                v-for="resource in visibleResources"
+                :key="resource.key"
+              >
+                <dt>
+                  <button @click="emit('navigate', resource.key)">{{ resource.label }}</button>
+                </dt>
                 <dd>
-                  <Badge
-                    v-bind="{
-                      status: deploymentLabels[deployment.status].status,
-                      text: t(deploymentLabels[deployment.status].text),
-                    }"
-                  />
+                  {{ data[resource.key]
+                  }}<small v-if="resource.key === 'apis'"
+                    >{{ zh ? '已发布' : 'Published' }} {{ data.published_apis }} ·
+                    {{ zh ? '草稿' : 'Drafts' }} {{ data.draft_apis }}</small
+                  >
                 </dd>
-              </div>
-              <div>
-                <dt>{{ zh ? '当前版本' : 'Current release' }}</dt>
-                <dd>#{{ data.active_version }}</dd>
-              </div>
-              <div v-if="data.confirmation">
-                <dt>{{ zh ? '发布确认' : 'At release' }}</dt>
-                <dd>
-                  <Badge
-                    :status="deploymentLabels[data.confirmation.status].status"
-                    :text="t(deploymentLabels[data.confirmation.status].text)"
-                  />
-                </dd>
-              </div>
-              <div v-if="data.published_by">
-                <dt>{{ zh ? '发布人' : 'Released by' }}</dt>
-                <dd>{{ data.published_by }}</dd>
-              </div>
-              <div v-if="data.published_at">
-                <dt>{{ zh ? '发布时间' : 'Published' }}</dt>
-                <dd>{{ timestamp(data.published_at) }}</dd>
               </div>
             </dl>
-            <p v-if="failure">{{ failure }}</p>
-          </template>
-          <p v-else>{{ zh ? '尚无发布版本。' : 'No releases yet.' }}</p>
-        </section>
-      </div>
-      <div
-        v-if="showTraffic && data.total"
-        class="row"
-      >
-        <section>
-          <header>
-            <h2>{{ zh ? 'API 分析 · 前 5' : 'Top 5 APIs' }}</h2>
-            <RadioGroup
-              v-model="sort"
-              size="small"
-              type="button"
-            >
-              <Radio value="volume">{{ zh ? '调用量' : 'Volume' }}</Radio
-              ><Radio value="errors">{{ zh ? '系统异常' : 'Errors' }}</Radio
-              ><Radio value="latency">{{ zh ? '响应耗时' : 'Latency' }}</Radio>
-            </RadioGroup>
-          </header>
-          <table
-            v-if="data.top_apis[sort].length"
-            class="ranking"
-          >
-            <thead>
-              <tr>
-                <th>API</th>
-                <th>{{ zh ? '调用量' : 'Requests' }}</th>
-                <th>{{ zh ? '成功率' : 'Success' }}</th>
-                <th>{{ zh ? '系统异常' : 'Errors' }}</th>
-                <th>HTTP P95</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="r in data.top_apis[sort]"
-                :key="r.id"
-              >
-                <th>
-                  <button
-                    :disabled="!access.can('apis:read', 'api', r.id)"
-                    @click="navigate('apis', { id: r.id })"
-                  >
-                    {{ r.name }}</button
-                  ><small><HttpMethod :method="r.method" /> {{ r.path }}</small>
-                </th>
-                <td>
-                  <button
-                    :disabled="!canLogs"
-                    @click="drill({ api_id: r.id })"
-                  >
-                    {{ r.total.toLocaleString(locale) }}
-                  </button>
-                </td>
-                <td>
-                  <button
-                    :disabled="!canLogs"
-                    @click="drill({ api_id: r.id, result_group: 'success' })"
-                  >
-                    {{ rate(r.success, r.total) }}
-                  </button>
-                </td>
-                <td>
-                  <button
-                    :class="{ danger: r.errors }"
-                    :disabled="!canLogs"
-                    @click="drill({ api_id: r.id, result_group: 'errors' })"
-                  >
-                    {{ r.errors }}
-                  </button>
-                </td>
-                <td>
-                  <button
-                    :disabled="!canLogs || r.p95_ms === null"
-                    @click="
-                      drill({ api_id: r.id, protocol: 'http', min_latency_ms: String(r.p95_ms) })
-                    "
-                  >
-                    {{ ms(r.p95_ms) }}
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-else>{{ zh ? '没有符合条件的 API。' : 'No matching APIs.' }}</p>
-        </section>
-        <section>
-          <header>
-            <h2>{{ zh ? '未成功原因' : 'Unsuccessful requests' }}</h2>
-            <span>{{ (data.total - data.success).toLocaleString(locale) }}</span>
-          </header>
-          <p v-if="!data.reasons.length">
-            {{ zh ? '此时段所有请求均成功。' : 'All requests succeeded.' }}
-          </p>
-          <button
-            v-for="r in data.reasons.slice(0, expanded ? undefined : 5)"
-            :key="r.category + r.reason"
-            class="reason"
-            :disabled="!canLogs"
-            @click="drill({ termination_reason: r.reason, result_group: r.category })"
-          >
-            <span>{{ t(`callLogs.reason.${r.reason}`) }}</span
-            ><span>{{ r.count }} · {{ rate(r.count, data.total - data.success) }}</span>
-            <i
-              ><b
-                :style="{
-                  width: (r.count * 100) / (data.total - data.success) + '%',
-                  background: colors[r.category],
-                }"
-            /></i>
-          </button>
-          <Button
-            v-if="data.reasons.length > 5"
-            type="text"
-            size="small"
-            @click="expanded = !expanded"
-            >{{ expanded ? (zh ? '收起' : 'Less') : zh ? '查看全部' : 'Show all' }}</Button
-          >
-        </section>
-      </div>
-      <div
-        v-if="recentVisible || visibleResources.length"
-        class="row"
-      >
-        <section v-if="recentVisible">
-          <header>
-            <h2>{{ zh ? '最近发布与变更' : 'Recent releases and changes' }}</h2>
-            <Button
-              v-if="access.can('audit:read')"
-              type="text"
-              size="small"
-              @click="emit('navigate', 'audit')"
-              >{{ t('console.auditLog') }}<IconRight
-            /></Button>
-          </header>
-          <Button
-            v-if="unavailable('changes')"
-            :loading="busy"
-            @click="refresh"
-            >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
-          >
-          <p v-else-if="!data.changes.length">
-            {{ zh ? '暂无可见变更。' : 'No changes to show.' }}
-          </p>
-          <ul v-else>
-            <li
-              v-for="(c, i) in data.changes"
-              :key="i"
-            >
-              <span
-                >{{ actions[c.action] || (zh ? '配置变更' : 'Configuration change') }}
-                {{ c.action.startsWith('release.') ? '#' + c.subject : c.subject }}</span
-              ><small>{{ c.actor }}</small
-              ><time :datetime="c.occurred_at">{{ timestamp(c.occurred_at) }}</time>
-            </li>
-          </ul>
-        </section>
-        <section v-if="visibleResources.length">
-          <h2>{{ zh ? '资源概况' : 'Resources' }}</h2>
-          <Button
-            v-if="unavailable('resources')"
-            :loading="busy"
-            @click="refresh"
-            >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
-          >
-          <dl
-            v-else
-            class="facts"
-          >
-            <div
-              v-for="resource in visibleResources"
-              :key="resource.key"
-            >
-              <dt>
-                <button @click="emit('navigate', resource.key)">{{ resource.label }}</button>
-              </dt>
-              <dd>
-                {{ data[resource.key]
-                }}<small v-if="resource.key === 'apis'"
-                  >{{ zh ? '已发布' : 'Published' }} {{ data.published_apis }} ·
-                  {{ zh ? '草稿' : 'Drafts' }} {{ data.draft_apis }}</small
-                >
-              </dd>
-            </div>
-          </dl>
-        </section>
+          </section>
+        </div>
       </div>
     </template>
   </OverviewShell>
 </template>
 <style scoped>
-.row {
+.dashboard {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 16px;
   font-variant-numeric: tabular-nums;
 }
-.row > :only-child {
+.dashboard > :only-child {
   grid-column: 1/-1;
 }
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
 section:not(.trend) {
+  border-radius: var(--overview-radius);
   background: var(--color-bg-2);
   padding: 20px;
   min-width: 0;
   container: panel / inline-size;
 }
 header,
-.readiness,
 .facts > div {
   display: flex;
   align-items: center;
@@ -504,15 +526,48 @@ h2 {
   font-weight: 500;
   line-height: 24px;
 }
-.readiness {
-  justify-content: start;
+.health {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  background: var(--color-fill-1);
+  border-radius: 6px;
+  padding: 12px 16px;
+  margin-bottom: 10px;
   color: var(--color-text-2);
-  margin: 8px 0 12px;
 }
-strong {
-  font-size: 26px;
+.health strong {
+  display: block;
+  font-size: 22px;
   font-weight: 500;
+  line-height: 32px;
   color: var(--color-text-1);
+}
+.endpoint {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.position {
+  flex: none;
+  width: 24px;
+  line-height: 24px;
+  border-radius: 6px;
+  color: var(--color-text-2);
+  background: var(--color-fill-2);
+  text-align: center;
+  font-size: 12px;
+}
+tr:first-child .position {
+  color: rgb(var(--primary-6));
+  background: var(--color-primary-light-1);
+}
+.endpoint small {
+  font-family: monospace;
+  font-size: 13px;
+  color: var(--color-text-3);
+}
+.stack > section > :last-child {
+  margin-bottom: 0;
 }
 .facts,
 ul {
@@ -618,21 +673,19 @@ li {
   line-height: 22px;
 }
 @container overview (max-width:1439px) {
-  .row {
+  .dashboard {
     grid-template-columns: minmax(0, 5fr) minmax(0, 3fr);
   }
 }
 @container overview (max-width:999px) {
-  .row {
+  .dashboard {
     grid-template-columns: minmax(0, 1fr);
   }
-  .row:last-child {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .stack {
+    display: contents;
   }
-}
-@container overview (max-width:959px) {
-  .row:last-child {
-    grid-template-columns: minmax(0, 1fr);
+  .changes {
+    order: 1;
   }
 }
 @container panel (max-width:580px) {

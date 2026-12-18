@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { IconFile, IconSwap } from '@arco-design/web-vue/es/icon'
+import { IconCloud, IconFile, IconSwap } from '@arco-design/web-vue/es/icon'
 import HttpMethod from '../../shared/src/HttpMethod.vue'
 import { locale, t } from '../../shared/src/locale'
 import MappingPreview from './api/MappingPreview.vue'
@@ -234,6 +234,17 @@ watch(
   { immediate: true },
 )
 const nav = ref<HTMLElement>()
+const sectionTabs = ref<HTMLElement>()
+const tabOffset = ref(0)
+// Keep the active section visible as routes, previews and the sidebar change the available width.
+watch(sectionTabs, (element, _, cleanup) => {
+  if (!element) return
+  const observer = new ResizeObserver(([entry]) => {
+    tabOffset.value = Math.round(entry.contentRect.width * 0.2)
+  })
+  observer.observe(element)
+  cleanup(() => observer.disconnect())
+})
 const positions = new Map<string, number>()
 function scrollArea() {
   const body = nav.value?.closest<HTMLElement>('.page-view__body')
@@ -261,7 +272,11 @@ watch(activeSection, async (current, previous) => {
     :aria-label="t('routeForm.apiEditorSections')"
   >
     <div
-      v-if="!previewAvailable && (route.path !== '/api/' || route.upstream_id)"
+      v-if="
+        activeSection !== 'api-base' &&
+        !previewAvailable &&
+        (route.path !== '/api/' || route.upstream_id)
+      "
       class="route-line"
     >
       <HttpMethod :method="route.method" /><code :title="route.path">{{ route.path }}</code
@@ -286,19 +301,21 @@ watch(activeSection, async (current, previous) => {
             : 'Compare HTTP'
       }}
     </Button>
-    <Select
-      v-model="activeSection"
-      class="section-picker"
-      :aria-label="t('routeForm.apiEditorSections')"
-      :options="sectionOptions"
-    />
-    <Tabs v-model:active-key="activeSection">
-      <TabPane
-        v-for="section in sectionOptions"
-        :key="section.value"
-        :title="section.label"
-      />
-    </Tabs>
+    <div
+      ref="sectionTabs"
+      class="section-tabs"
+    >
+      <Tabs
+        v-model:active-key="activeSection"
+        :scroll-position="tabOffset"
+      >
+        <TabPane
+          v-for="section in sectionOptions"
+          :key="section.value"
+          :title="section.label"
+        />
+      </Tabs>
+    </div>
   </nav>
   <MappingPreview
     v-if="previewMounted"
@@ -340,7 +357,7 @@ watch(activeSection, async (current, previous) => {
   <section
     v-show="activeSection === 'api-base'"
     id="api-base"
-    class="panel padded editor-section"
+    class="editor-section"
   >
     <fieldset v-if="route.task">
       <legend>{{ t('task.lifecycle') }}</legend>
@@ -365,7 +382,7 @@ watch(activeSection, async (current, previous) => {
       <div class="basics-column">
         <div class="form-grid identity-fields">
           <h3 class="full"><IconFile />{{ t('workspace.identity') }}</h3>
-          <label
+          <label class="full"
             >{{ t('routeForm.apiName')
             }}<Input
               v-model.trim="route.name"
@@ -397,150 +414,157 @@ watch(activeSection, async (current, previous) => {
         </div>
         <ConsumerVersionEditor v-model="route.consumer_version" />
       </div>
-      <div class="basics-column">
-        <div class="form-grid access-fields">
-          <h3 class="full"><IconSwap />{{ t('apiUx.publicAccess') }}</h3>
-          <div
-            v-if="route.inbound_webhook"
-            class="select-field full"
-          >
-            <span>{{ t('routeForm.publicPath') }}</span>
-            <Input
-              v-model="webhookPath"
-              :input-attrs="{
-                'aria-label': t('routeForm.publicPath'),
-                required: true,
-                pattern: webhookPattern,
-                title: t('ingress.pathHint'),
-              }"
-              placeholder="orders/created"
+      <div class="routing-fields">
+        <div class="basics-column">
+          <div class="form-grid access-fields">
+            <h3 class="full"><IconSwap />{{ t('apiUx.publicAccess') }}</h3>
+            <div
+              v-if="route.inbound_webhook"
+              class="select-field full"
             >
-              <template #prepend
-                ><span class="webhook-prefix"
-                  ><HttpMethod method="POST" /><code>{{ webhookBase }}</code></span
-                ></template
-              >
-            </Input>
-            <small class="muted">{{ t('ingress.pathHint') }}</small>
-          </div>
-          <div
-            v-else
-            class="endpoint-fields full"
-          >
-            <div class="select-field route-method">
-              <span>{{ t('routeForm.publicMethod') }}</span
-              ><Select
-                :model-value="route.method"
-                @change="changeMethod('public', String($event))"
-                :disabled="importFixed || !!route.websocket_policy"
-                :aria-label="t('routeForm.publicMethod')"
-                :options="methods"
-              />
-            </div>
-            <label
-              >{{ t('routeForm.publicPath')
-              }}<Input
-                v-model.trim="route.path"
+              <span>{{ t('routeForm.publicPath') }}</span>
+              <Input
+                v-model="webhookPath"
                 :input-attrs="{
                   'aria-label': t('routeForm.publicPath'),
                   required: true,
+                  pattern: webhookPattern,
+                  title: t('ingress.pathHint'),
                 }"
-                placeholder="/api/v1/…"
-            /></label>
-          </div>
-          <div
-            v-if="!route.inbound_webhook"
-            class="select-field full"
-          >
-            <span>{{ t('workspace.responseMode') }}</span>
-            <div
-              class="mode-options"
-              role="group"
-              :aria-label="t('workspace.responseMode')"
-            >
-              <Button
-                v-for="format in responseModes"
-                :key="format"
-                :aria-pressed="route.public_response.format === format"
-                @click="proposeResponseFormat(format)"
+                placeholder="orders/created"
               >
-                {{
-                  format === 'raw'
-                    ? t('raw.pass')
-                    : format === 'websocket'
-                      ? 'WebSocket'
-                      : format.toUpperCase()
-                }}
-              </Button>
+                <template #prepend
+                  ><span class="webhook-prefix"
+                    ><HttpMethod method="POST" /><code>{{ webhookBase }}</code></span
+                  ></template
+                >
+              </Input>
+              <small class="muted">{{ t('ingress.pathHint') }}</small>
             </div>
-            <small class="mode-hint">{{ t(responseHint[route.public_response.format]) }}</small>
+            <div
+              v-else
+              class="endpoint-fields full"
+            >
+              <div class="select-field route-method">
+                <span>{{ t('routeForm.publicMethod') }}</span
+                ><Select
+                  :model-value="route.method"
+                  @change="changeMethod('public', String($event))"
+                  :disabled="importFixed || !!route.websocket_policy"
+                  :aria-label="t('routeForm.publicMethod')"
+                  :options="methods"
+                />
+              </div>
+              <label
+                >{{ t('routeForm.publicPath')
+                }}<Input
+                  v-model.trim="route.path"
+                  :input-attrs="{
+                    'aria-label': t('routeForm.publicPath'),
+                    required: true,
+                  }"
+                  placeholder="/api/v1/…"
+              /></label>
+            </div>
+            <div
+              v-if="!route.inbound_webhook"
+              class="select-field full"
+            >
+              <span>{{ t('workspace.responseMode') }}</span>
+              <div
+                class="mode-options"
+                role="group"
+                :aria-label="t('workspace.responseMode')"
+              >
+                <Button
+                  v-for="format in responseModes"
+                  :key="format"
+                  :type="route.public_response.format === format ? 'outline' : 'secondary'"
+                  :aria-pressed="route.public_response.format === format"
+                  @click="proposeResponseFormat(format)"
+                >
+                  {{
+                    format === 'raw'
+                      ? t('raw.pass')
+                      : format === 'websocket'
+                        ? 'WebSocket'
+                        : format.toUpperCase()
+                  }}
+                </Button>
+              </div>
+              <small class="mode-hint">{{ t(responseHint[route.public_response.format]) }}</small>
+            </div>
           </div>
-        </div>
-        <WebhookIngressEditor
-          v-if="!route.websocket_policy"
-          :route="route"
-          :blocked="blocked"
-          :profile-version="profileVersion"
-          @manage="emit('manageWebhookProfiles')"
-          @select-upstream="selectUpstream"
-        />
-      </div>
-    </div>
-    <div class="basics-column upstream-target">
-      <div class="form-grid upstream-fields">
-        <h3 class="full">{{ t('apiUx.upstreamRequest') }}</h3>
-        <div
-          class="select-field"
-          ref="upstreamSelect"
-        >
-          <span>{{ t('routeForm.upstream') }}</span
-          ><Select
-            v-model="route.upstream_id"
-            allow-search
-            :disabled="importFixed"
-            :aria-label="t('routeForm.upstream')"
-            :placeholder="t('routeForm.selectUpstream')"
-            :options="
-              upstreams.map((row) => ({ label: row.name, value: row.id, disabled: !row.enabled }))
-            "
+          <WebhookIngressEditor
+            v-if="!route.websocket_policy"
+            :route="route"
+            :blocked="blocked"
+            :profile-version="profileVersion"
+            @manage="emit('manageWebhookProfiles')"
+            @select-upstream="selectUpstream"
           />
         </div>
-        <div
-          v-if="route.inbound_webhook"
-          class="endpoint-fields full fixed-method"
-        >
-          <label
-            >{{ t('routeForm.upstreamPath')
-            }}<Input
-              v-model.trim="route.upstream_path"
-              :readonly="importFixed"
-              :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
-              placeholder="/events"
-              ><template #prepend><HttpMethod method="POST" /></template></Input
-          ></label>
-        </div>
-        <div
-          v-else
-          class="endpoint-fields full"
-        >
-          <div class="select-field route-method">
-            <span>{{ t('routeForm.upstreamMethod') }}</span
-            ><Select
-              :model-value="route.upstream_method"
-              @change="changeMethod('upstream', String($event))"
-              :disabled="importFixed || !!route.websocket_policy"
-              :aria-label="t('routeForm.upstreamMethod')"
-              :options="methods"
-            />
+        <div class="basics-column">
+          <div class="form-grid upstream-fields">
+            <h3 class="full"><IconCloud />{{ t('apiUx.upstreamRequest') }}</h3>
+            <div
+              class="select-field"
+              ref="upstreamSelect"
+            >
+              <span>{{ t('routeForm.upstream') }}</span
+              ><Select
+                v-model="route.upstream_id"
+                allow-search
+                :disabled="importFixed"
+                :aria-label="t('routeForm.upstream')"
+                :placeholder="t('routeForm.selectUpstream')"
+                :options="
+                  upstreams.map((row) => ({
+                    label: row.name,
+                    value: row.id,
+                    disabled: !row.enabled,
+                  }))
+                "
+              />
+            </div>
+            <div
+              v-if="route.inbound_webhook"
+              class="endpoint-fields full fixed-method"
+            >
+              <label
+                >{{ t('routeForm.upstreamPath')
+                }}<Input
+                  v-model.trim="route.upstream_path"
+                  :readonly="importFixed"
+                  :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
+                  placeholder="/events"
+                  ><template #prepend><HttpMethod method="POST" /></template></Input
+              ></label>
+            </div>
+            <div
+              v-else
+              class="endpoint-fields full"
+            >
+              <div class="select-field route-method">
+                <span>{{ t('routeForm.upstreamMethod') }}</span
+                ><Select
+                  :model-value="route.upstream_method"
+                  @change="changeMethod('upstream', String($event))"
+                  :disabled="importFixed || !!route.websocket_policy"
+                  :aria-label="t('routeForm.upstreamMethod')"
+                  :options="methods"
+                />
+              </div>
+              <label
+                >{{ t('routeForm.upstreamPath')
+                }}<Input
+                  v-model.trim="route.upstream_path"
+                  :readonly="importFixed"
+                  :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
+                  placeholder="/…"
+              /></label>
+            </div>
           </div>
-          <label
-            >{{ t('routeForm.upstreamPath')
-            }}<Input
-              v-model.trim="route.upstream_path"
-              :readonly="importFixed"
-              :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
-              placeholder="/…"
-          /></label>
         </div>
       </div>
     </div>
@@ -666,30 +690,17 @@ watch(activeSection, async (current, previous) => {
 .endpoint-fields.fixed-method {
   grid-template-columns: minmax(0, 1fr);
 }
-#api-base .route-method {
-  max-width: 144px;
-}
 .endpoint-fields {
   display: grid;
-  grid-template-columns: 128px minmax(0, 1fr);
+  grid-template-columns: 132px minmax(0, 1fr);
   gap: 16px;
-}
-:is(.identity-fields, .access-fields, .upstream-fields) {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-@container workspace (max-width: 400px) {
-  .endpoint-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-@container workspace (max-width: 640px) {
-  :is(.identity-fields, .access-fields, .upstream-fields) {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  align-items: start;
 }
 .select-field {
   display: grid;
   gap: 8px;
+  min-width: 0;
+  color: var(--color-text-2);
 }
 .api-sections {
   position: sticky;
@@ -699,33 +710,27 @@ watch(activeSection, async (current, previous) => {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-  border-bottom: 1px solid var(--line);
+  border-radius: 8px;
   padding: 0 16px;
   background: var(--color-bg-2);
 }
 .api-sections.test-nav {
   position: static;
 }
-.api-sections :deep(.arco-tabs) {
+.section-tabs {
   flex: 1 1 230px;
   min-width: 0;
   order: -1;
 }
-.api-sections .section-picker {
-  display: none;
-}
-@container workspace (max-width: 640px) {
+@container workspace (max-width: 760px) {
   .api-sections {
-    padding: 8px 12px;
+    padding-inline: 8px;
   }
-  .api-sections .section-picker {
-    display: inline-flex;
-    flex: 1 1 144px;
-    min-width: 0;
-    order: -1;
+  .section-tabs {
+    flex-basis: 100%;
   }
-  .api-sections :deep(.arco-tabs) {
-    display: none;
+  .api-sections > .arco-btn {
+    margin-bottom: 8px;
   }
 }
 .api-sections :deep(.arco-tabs-nav) {
@@ -756,9 +761,6 @@ watch(activeSection, async (current, previous) => {
 #api-base > *,
 .upstream-fields {
   width: 100%;
-  min-width: 0;
-}
-.select-field {
   min-width: 0;
 }
 .api-sections :deep(.arco-tabs-content) {
@@ -804,52 +806,74 @@ watch(activeSection, async (current, previous) => {
   }
 }
 
-#api-base {
-  padding: 0;
-  gap: 0;
-}
-#api-base > fieldset {
-  width: auto;
-  margin: 20px;
-}
-.basics-layout {
+.basics-layout,
+.routing-fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  align-content: start;
+  gap: 16px;
+}
+@container workspace (min-width: 1060px) {
+  .basics-layout {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+}
+.basics-column,
+#api-base > fieldset {
+  background: var(--color-bg-2);
+  padding: 20px;
+  border: 0;
+  border-radius: 8px;
+  margin: 0;
 }
 .basics-column {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
-  min-width: 0;
-  padding: 24px;
-}
-.basics-column + .basics-column {
-  border-inline-start: 1px solid var(--line);
+  container: settings / inline-size;
 }
 .basics-column h3 {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   margin: 0;
   font-size: 16px;
+  line-height: 24px;
   font-weight: 500;
   color: var(--color-text-1);
 }
 .basics-column h3 svg {
-  font-size: 16px;
-  color: var(--color-text-2);
-}
-.basics-column h3 {
-  margin-bottom: 4px;
-}
-.identity-fields > .select-field {
-  grid-column: 1/-1;
+  color: rgb(var(--primary-6));
 }
 .basics-column :deep(.form-grid > *) {
   min-width: 0;
 }
-.upstream-target {
-  border-top: 1px solid var(--line);
+.upstream-fields {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container settings (min-width: 792px) {
+  .upstream-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+  .upstream-fields > .endpoint-fields {
+    grid-column: auto;
+  }
+}
+@container settings (max-width: 539px) {
+  .basics-column :deep(.form-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container settings (max-width: 399px) {
+  .endpoint-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container workspace (max-width: 640px) {
+  .basics-column {
+    padding: 16px;
+  }
 }
 #api-policy {
   max-width: 1100px;
@@ -883,44 +907,13 @@ watch(activeSection, async (current, previous) => {
     position: static;
   }
 }
-@container workspace (min-width: 840px) {
-  .upstream-fields {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  }
-  .upstream-fields > .endpoint-fields {
-    grid-column: auto;
-  }
-}
-@container workspace (min-width: 1520px) {
-  .identity-fields {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .identity-fields > .select-field {
-    grid-column: auto;
-  }
-}
-@container workspace (max-width: 1099px) {
-  .basics-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .basics-column {
-    padding: 18px;
-  }
-  .basics-column + .basics-column {
-    border-inline-start: 0;
-    border-top: 1px solid var(--line);
-  }
-}
-@container workspace (max-width: 640px) {
-  .basics-column :deep(.form-grid) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 .basics-column :deep(.option-fields) {
   padding-top: 16px;
   border-top: 1px solid var(--line);
 }
-.basics-column :deep(label.option-toggle) {
+.basics-column :deep(label.option-toggle),
+.basics-column :deep(.webhook > .action-row:first-child) {
+  justify-content: space-between;
   display: flex;
   flex-direction: row;
   gap: 8px;
@@ -941,7 +934,6 @@ watch(activeSection, async (current, previous) => {
 .mode-options button[aria-pressed='true'] {
   color: rgb(var(--primary-6));
   background: var(--color-primary-light-1);
-  border-color: rgb(var(--primary-6));
   font-weight: 500;
 }
 .mode-hint {
