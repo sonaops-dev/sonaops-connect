@@ -1,8 +1,5 @@
 <script lang="ts">
-import type { InjectionKey } from 'vue'
 import type { Schema as SchemaNode } from '../../../shared/src/api'
-const revealInvalidNodeKey: InjectionKey<(element: Element) => void> =
-  Symbol('revealInvalidSchemaNode')
 const schemaNodeKeys = new WeakMap<SchemaNode, number>()
 let nextSchemaNodeKey = 0
 function schemaNodeKey(schema: SchemaNode) {
@@ -14,9 +11,9 @@ function schemaNodeKey(schema: SchemaNode) {
 
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { scrollBehavior } from '../../../shared/src/motion'
-import { computed, inject, nextTick, provide, ref, toRaw, useId } from 'vue'
-import { Button, Checkbox, Input, InputNumber, Select, Tree } from '@arco-design/web-vue'
+import { watch, computed, nextTick, ref, toRaw } from 'vue'
+import { Textarea, Button, Checkbox, Input, InputNumber, Select } from '@arco-design/web-vue'
+import { ui, sample, parseSchema } from './schemaTools'
 import CodePreview from '../../../shared/src/CodePreview.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import type { Schema, SchemaType } from '../../../shared/src/api'
@@ -34,62 +31,61 @@ const props = defineProps<{
   canBeNull?: boolean
   optionalPublicBody?: boolean
   publicBody?: boolean
-  treeRoot?: string
+  depth?: number
+  parameter?: boolean
+  path?: boolean
 }>()
-const instanceID = useId()
-const treeRoot = props.treeRoot ?? instanceID
-const treeRootIsNested = !!props.treeRoot
-const selectedKeys = ref<(string | number)[]>([])
-const parentReveal = inject(revealInvalidNodeKey, undefined)
-let revealingInvalid = false
-function revealFirstInvalid(element: Element) {
-  if (revealingInvalid) return
-  revealingInvalid = true
-  revealNode(element)
-  queueMicrotask(() => {
-    revealingInvalid = false
-  })
+const selected = defineModel<number>('selected', { default: 0 })
+const view = ref<'fields' | 'json' | 'example'>('fields')
+const source = ref<string>()
+const sourceError = ref('')
+function openSource() {
+  if (hasUnparsedInput()) {
+    view.value = 'fields'
+    nodeElement.value?.querySelector<HTMLTextAreaElement>('textarea:invalid')?.reportValidity()
+    return
+  }
+  selected.value = 0
+  source.value = JSON.stringify(props.schema, null, 2)
+  sourceError.value = ''
 }
-const revealInvalidNode = treeRootIsNested && parentReveal ? parentReveal : revealFirstInvalid
-provide(revealInvalidNodeKey, revealInvalidNode)
-interface NavigationNode {
-  key: string
-  title: string
-  children: NavigationNode[]
-}
-function navigationNode(schema: Schema, name: string): NavigationNode {
-  const kind = Array.isArray(schema.type) ? schema.type.join(' | ') : (schema.type ?? 'reference')
-  const children = Object.entries(schema.properties ?? {}).map(([key, child]) =>
-    navigationNode(child, key),
-  )
-  if (schema.items) children.push(navigationNode(schema.items, t('schemaEditor.arrayItem')))
-  return { key: `${treeRoot}-${schemaNodeKey(schema)}`, title: `${name} · ${kind}`, children }
-}
-const navigation = computed(() => [navigationNode(props.schema, props.label)])
-function revealNode(element: Element) {
-  for (
-    let current = element.closest('details');
-    current;
-    current = current.parentElement?.closest('details') ?? null
-  ) {
-    current.open = true
+function applySource() {
+  try {
+    const replacement = parseSchema(source.value ?? '')
+    for (const key of Object.keys(props.schema)) delete props.schema[key as keyof Schema]
+    Object.assign(props.schema, replacement)
+    source.value = undefined
+  } catch (error) {
+    sourceError.value = (error as Error).message
   }
 }
-function navigateToNode(keys: (string | number)[]) {
-  if (!keys.length) return
-  selectedKeys.value = keys
-  const element = document.getElementById(`schema-node-${keys[0]}`)
-  if (!element) return
-  revealNode(element)
-  element.scrollIntoView({ block: 'center', behavior: scrollBehavior() })
+const collapsed = ref(false)
+const active = computed(() => selected.value === schemaNodeKey(props.schema))
+const panel = ref<HTMLElement>()
+const visited = ref(false)
+watch(active, (visible) => {
+  if (!visible) return
+  visited.value = true
+  void nextTick(() => panel.value?.focus({ preventScroll: true }))
+})
+const trigger = ref<InstanceType<typeof Button>>()
+function close() {
+  selected.value = 0
+  trigger.value?.$el.focus()
 }
 function revealInvalid(event: Event) {
-  if (event.target instanceof Element) revealInvalidNode(event.target)
+  view.value = 'fields'
+  collapsed.value = false
+  if (
+    event.target instanceof Element &&
+    event.target.closest('.properties') === nodeElement.value?.querySelector(':scope > .properties')
+  )
+    selected.value = schemaNodeKey(props.schema)
 }
 const types: SchemaType[] = ['string', 'integer', 'number', 'boolean', 'object', 'array', 'null']
 const pendingChange = ref<{ mode: 'type'; next: SchemaType } | { mode: 'reference' | 'inline' }>()
 const selectKey = ref(0)
-const nodeElement = ref<HTMLFieldSetElement>()
+const nodeElement = ref<HTMLElement>()
 function hasUnparsedInput() {
   return Array.from(nodeElement.value?.querySelectorAll('textarea:invalid') ?? []).some((input) =>
     (input as HTMLTextAreaElement).value.trim(),
@@ -200,6 +196,7 @@ const nullable = computed({
 })
 
 function addProperty() {
+  collapsed.value = false
   const properties = props.schema.properties ?? {}
   const key = newKey(properties, 'field')
   const child: Schema = { type: 'string' }
@@ -210,7 +207,7 @@ function addProperty() {
       `[data-schema-property="${propertyKey(child)}"]`,
     )
     if (!property) return
-    property.open = true
+    collapsed.value = false
     property.querySelector('input')?.focus()
   })
 }
@@ -250,9 +247,7 @@ function invalidPropertyDefault(key: string) {
   const child = props.schema.properties?.[key]
   if (!child) return false
   const section = nodeElement.value?.querySelector(`[data-schema-property="${propertyKey(child)}"]`)
-  const fields = section?.querySelector(
-    ':scope > .schema-editor > .schema-editor-layout > fieldset > .form-grid',
-  )
+  const fields = section?.querySelector(':scope > .schema-editor > .properties')
   return [...(fields?.querySelectorAll('textarea:invalid') ?? [])].some(
     (element) => element.getAttribute('aria-label') === t('requestEditor.defaultValueJson'),
   )
@@ -306,236 +301,332 @@ function setNumber(
 
 <template>
   <div
+    ref="nodeElement"
     class="schema-editor"
-    :class="{ 'schema-editor--root': !treeRootIsNested }"
+    :class="{ rootSchema: !depth && !parameter }"
+    @invalid.capture="revealInvalid"
+    @reveal-field.capture="revealInvalid"
   >
     <div
-      class="schema-editor-layout"
-      :class="{
-        'schema-editor-layout--complex':
-          !treeRootIsNested && (type === 'object' || type === 'array'),
-      }"
+      v-if="!depth && !parameter"
+      class="views"
     >
-      <nav
-        v-if="!treeRootIsNested && (type === 'object' || type === 'array')"
-        class="schema-navigation"
-        :aria-label="t('schemaEditor.structure', { name: label })"
+      <Button
+        size="small"
+        :type="view === 'fields' ? 'primary' : 'secondary'"
+        @click="view = 'fields'"
+        >{{ ui('字段结构', 'Fields') }}</Button
       >
-        <span class="schema-navigation-title">{{
-          t('schemaEditor.structure', { name: label })
-        }}</span>
-        <Tree
-          :data="navigation"
-          :default-expanded-keys="[navigation[0]!.key]"
-          :selected-keys="selectedKeys"
-          block-node
-          @select="navigateToNode"
-        />
-      </nav>
-      <fieldset
-        ref="nodeElement"
-        :id="`schema-node-${treeRoot}-${schemaNodeKey(schema)}`"
-        class="schema-node"
-        @invalid.capture="revealInvalid"
+      <Button
+        size="small"
+        :type="view === 'json' ? 'primary' : 'secondary'"
+        @click="view = 'json'"
+        >JSON Schema</Button
       >
-        <legend>{{ label }}</legend>
-        <div class="action-row">
+      <Button
+        size="small"
+        :type="view === 'example' ? 'primary' : 'secondary'"
+        @click="view = 'example'"
+        >{{ ui('示例数据', 'Example') }}</Button
+      >
+      <Button
+        v-if="view === 'json'"
+        size="small"
+        @click="openSource"
+        >{{ ui('编辑 JSON Schema', 'Edit JSON Schema') }}</Button
+      >
+    </div>
+    <Modal
+      v-if="source !== undefined"
+      wide
+      title="JSON Schema"
+      :busy="false"
+      :submit="ui('应用并替换结构', 'Apply and replace schema')"
+      @close="source = undefined"
+      @submit="applySource"
+    >
+      <Textarea
+        v-model="source"
+        :textarea-attrs="{ 'aria-label': 'JSON Schema', rows: 16 }"
+      />
+      <p
+        role="alert"
+        v-if="sourceError"
+        class="error-notice"
+      >
+        {{ sourceError }}
+      </p>
+    </Modal>
+    <CodePreview
+      v-if="view !== 'fields'"
+      :title="
+        view === 'json' ? 'JSON Schema' : ui('示意数据，未校验', 'Illustration, not validated')
+      "
+      :value="JSON.stringify(view === 'json' ? schema : sample(schema), null, 2)"
+    />
+    <div
+      v-show="view === 'fields'"
+      class="grid-region"
+    >
+      <div
+        v-if="!depth && !parameter"
+        class="field header"
+      >
+        <span>{{ t('common.name') }}</span
+        ><span>{{ t('common.type') }}</span
+        ><span>{{ t('common.required') }}</span
+        ><span>{{ t('common.description') }}</span
+        ><span>{{ t('common.actions') }}</span>
+      </div>
+      <div
+        class="field"
+        :class="{ active, path }"
+      >
+        <div
+          class="name"
+          :style="{ paddingInlineStart: Math.min(depth ?? 0, 8) * 12 + 'px' }"
+        >
           <Button
-            v-if="!schema.reference && access.can('schemas:read')"
-            @click="referenceMode"
-            >{{ t('schemas.useShared') }}</Button
-          ><Button
-            v-if="schema.reference"
-            @click="inlineMode"
-            >{{ t('schemas.useInline') }}</Button
+            size="mini"
+            type="text"
+            v-if="schema.items || Object.keys(schema.properties ?? {}).length"
+            :aria-expanded="!collapsed"
+            :aria-label="label"
+            @click="collapsed = !collapsed"
+            >{{ collapsed ? '▸' : '▾' }}</Button
+          >
+          <slot name="name"
+            ><strong>{{ label }}</strong></slot
           >
         </div>
-        <SchemaReferencePicker
-          v-if="schema.reference && access.can('schemas:read')"
-          :schema="schema"
-        /><code v-else-if="schema.reference"
-          >{{ schema.reference.key }} @ {{ schema.reference.revision }}</code
-        >
-        <div
+        <Select
+          v-if="!schema.reference"
+          size="small"
+          :key="selectKey"
+          :model-value="type"
+          :aria-label="t('schemaEditor.fieldType', { field: label })"
+          :options="props.types ?? types"
+          @change="changeType"
+        />
+        <Button
           v-else
-          class="form-grid"
+          size="small"
+          @click="selected = schemaNodeKey(schema)"
+          >{{ schema.reference.key || t('schemas.useShared') }}</Button
         >
-          <div style="display: grid; gap: 6px; font-size: 13px">
-            <span>{{ t('common.type') }}</span
-            ><Select
-              :key="selectKey"
-              :model-value="type"
-              :aria-label="t('schemaEditor.fieldType', { field: label })"
-              :options="props.types ?? types"
-              @change="changeType"
-            />
-          </div>
-          <Checkbox
-            v-if="type !== 'null' && canBeNull !== false"
-            v-model="nullable"
-            >{{ t('schemaEditor.allowsNull') }}</Checkbox
+        <div v-if="!path"><slot name="required" /></div>
+        <Input
+          size="small"
+          v-if="!schema.reference"
+          v-model.trim="schema.description"
+          :placeholder="t('common.description')"
+          :input-attrs="{ 'aria-label': label + ' · ' + t('common.description') }"
+        />
+        <span v-else>{{ t('schemas.useShared') }}</span>
+        <div class="actions">
+          <Button
+            v-if="type === 'object'"
+            ref="addPropertyButton"
+            type="text"
+            size="small"
+            :aria-label="t('schemaEditor.addProperty')"
+            :title="t('schemaEditor.addProperty')"
+            @click="addProperty"
+            >＋</Button
           >
-          <label class="full"
-            >{{ t('common.description')
-            }}<Input
-              v-model.trim="schema.description"
-              :placeholder="t('schemaEditor.descriptionExample')"
-              :input-attrs="{ 'aria-label': t('common.description') }"
-          /></label>
-          <template v-if="type === 'string'">
-            <label
-              >{{ t('schemaEditor.minLength')
-              }}<InputNumber
-                :placeholder="t('forms.enterNumber')"
-                :model-value="schema.minLength"
-                :min="0"
-                :precision="0"
-                :input-attrs="{ 'aria-label': t('schemaEditor.minLength') }"
-                @change="(value) => setNumber('minLength', value)"
-            /></label>
-            <label
-              >{{ t('schemaEditor.maxLength')
-              }}<InputNumber
-                :placeholder="t('forms.enterNumber')"
-                :model-value="schema.maxLength"
-                :min="0"
-                :precision="0"
-                :input-attrs="{ 'aria-label': t('schemaEditor.maxLength') }"
-                @change="(value) => setNumber('maxLength', value)"
-            /></label>
-            <label
-              >{{ t('importCandidates.format')
-              }}<Input
-                v-model.trim="schema.format"
-                :input-attrs="{ 'aria-label': t('importCandidates.format') }"
-                placeholder="date-time"
-            /></label>
-          </template>
-          <template v-if="type === 'number' || type === 'integer'">
-            <label
-              >{{ t('schemaEditor.minimum')
-              }}<InputNumber
-                :placeholder="t('forms.enterNumber')"
-                :model-value="schema.minimum"
-                :input-attrs="{ 'aria-label': t('schemaEditor.minimum') }"
-                @change="(value) => setNumber('minimum', value)"
-            /></label>
-            <label
-              >{{ t('schemaEditor.maximum')
-              }}<InputNumber
-                :placeholder="t('forms.enterNumber')"
-                :model-value="schema.maximum"
-                :input-attrs="{ 'aria-label': t('schemaEditor.maximum') }"
-                @change="(value) => setNumber('maximum', value)"
-            /></label>
-          </template>
-          <template v-if="type === 'array'">
-            <label
-              >{{ t('schemaEditor.minimumItems')
-              }}<InputNumber
-                :placeholder="t('forms.enterNumber')"
-                :model-value="schema.minItems"
-                :min="0"
-                :precision="0"
-                :input-attrs="{ 'aria-label': t('schemaEditor.minimumItems') }"
-                @change="(value) => setNumber('minItems', value)"
-            /></label>
-            <label
-              >{{ t('schemaEditor.maximumItems')
-              }}<InputNumber
-                :placeholder="t('forms.enterNumber')"
-                :model-value="schema.maxItems"
-                :min="0"
-                :precision="0"
-                :input-attrs="{ 'aria-label': t('schemaEditor.maximumItems') }"
-                @change="(value) => setNumber('maxItems', value)"
-            /></label>
-          </template>
-          <JSONValue
-            v-if="type !== 'object' && type !== 'array'"
-            :model-value="schema.enum"
-            :label="t('schemaEditor.allowedValuesJsonArray')"
-            @update:model-value="schema.enum = $event as unknown[] | undefined"
-          />
-          <JSONValue
-            v-if="optionalPublicBody"
-            v-model="schema.default"
-            :label="t('requestEditor.defaultValueJson')"
-          />
+          <Button
+            ref="trigger"
+            type="text"
+            size="small"
+            :aria-expanded="active"
+            @click="selected = active ? 0 : schemaNodeKey(schema)"
+            >{{ t('requestEditor.editConstraints') }}</Button
+          >
+          <slot name="actions" />
         </div>
+      </div>
+      <div v-show="!collapsed">
         <div
-          v-if="type === 'object'"
-          class="schema-children"
+          v-for="(child, key) in schema.properties"
+          :key="propertyKey(child)"
+          :data-schema-property="propertyKey(child)"
         >
-          <details
-            v-for="(child, key) in schema.properties"
-            :key="propertyKey(child)"
-            :data-schema-property="propertyKey(child)"
-            :name="`schema-properties-${instanceID}`"
+          <SchemaEditor
+            v-model:selected="selected"
+            :schema="child"
+            :label="key"
+            :depth="(depth ?? 0) + 1"
+            :public-body="publicBody"
+            :optional-public-body="publicBody && !schema.required?.includes(key)"
           >
-            <summary>
-              <code>{{ key }}</code
-              ><span>{{ child.reference?.key || child.type }}</span>
-              <span v-if="schema.required?.includes(key)">{{ t('common.required') }}</span>
-            </summary>
-            <div class="named-row">
-              <label
-                >{{ t('schemaEditor.propertyName')
-                }}<Input
-                  :model-value="pendingNames[propertyKey(child)] ?? key"
-                  :input-attrs="{
-                    'aria-label': t('schemaEditor.schemaPropertyName'),
-                    required: true,
-                  }"
-                  placeholder="order_id"
-                  @update:model-value="(value) => (pendingNames[propertyKey(child)] = value)"
-                  @change="(value) => changeProperty(key, value)"
-              /></label>
-              <Checkbox
+            <template #name>
+              <Input
+                size="small"
+                :model-value="pendingNames[propertyKey(child)] ?? key"
+                :input-attrs="{
+                  'aria-label': t('schemaEditor.schemaPropertyName'),
+                  required: true,
+                }"
+                @update:model-value="(value) => (pendingNames[propertyKey(child)] = value)"
+                @change="(value) => changeProperty(key, value)"
+              />
+            </template>
+            <template #required
+              ><Checkbox
+                :aria-label="key + ' ' + t('common.required')"
                 :model-value="!!schema.required?.includes(key)"
                 @change="(value) => setRequired(key, !!value)"
-                >{{ t('common.required') }}</Checkbox
-              >
-              <Button
+            /></template>
+            <template #actions
+              ><Button
                 type="text"
-                status="danger"
+                size="mini"
+                :aria-label="t('schemaEditor.removeProperty')"
+                :title="t('schemaEditor.removeProperty')"
                 @click="removeProperty(key)"
-                >{{ t('schemaEditor.removeProperty') }}</Button
-              >
-            </div>
-            <SchemaEditor
-              :schema="child"
-              :label="key"
-              :tree-root="treeRoot"
-              :public-body="publicBody"
-              :optional-public-body="publicBody && !schema.required?.includes(key)"
-            />
-          </details>
-          <Button
-            ref="addPropertyButton"
-            size="small"
-            @click="addProperty"
-            >{{ t('schemaEditor.addProperty') }}</Button
-          >
+                >×</Button
+              ></template
+            >
+          </SchemaEditor>
         </div>
         <SchemaEditor
           v-if="type === 'array' && schema.items"
+          v-model:selected="selected"
+          :depth="(depth ?? 0) + 1"
           :schema="schema.items"
           :label="t('schemaEditor.arrayItem')"
-          :tree-root="treeRoot"
           :public-body="publicBody"
-          :types="props.types?.filter((type) => type !== 'array')"
+          :types="props.types?.filter((t) => t !== 'array')"
           :can-be-null="canBeNull"
         />
-      </fieldset>
+      </div>
     </div>
-    <details v-if="!treeRootIsNested">
-      <summary>{{ t('catalog.jsonSchema') }}</summary>
-      <CodePreview
-        :title="t('catalog.jsonSchema')"
-        :value="JSON.stringify(schema, null, 2)"
-      />
-    </details>
+    <aside
+      v-if="visited || active"
+      v-show="active"
+      tabindex="-1"
+      ref="panel"
+      class="properties"
+      :aria-label="label"
+      @keydown.esc.stop="close"
+    >
+      <div class="panel-heading">
+        <strong>{{ label }} · {{ type }}</strong
+        ><Button
+          :aria-label="ui('关闭', 'Close')"
+          @click="close"
+          >×</Button
+        >
+      </div>
+      <slot name="defaultValue" />
+      <div class="action-row">
+        <Button
+          v-if="!schema.reference && access.can('schemas:read')"
+          @click="referenceMode"
+          >{{ t('schemas.useShared') }}</Button
+        ><Button
+          v-if="schema.reference"
+          @click="inlineMode"
+          >{{ t('schemas.useInline') }}</Button
+        >
+      </div>
+      <SchemaReferencePicker
+        v-if="schema.reference && access.can('schemas:read')"
+        :schema="schema"
+      /><code v-else-if="schema.reference"
+        >{{ schema.reference.key }} @ {{ schema.reference.revision }}</code
+      >
+      <div
+        v-else
+        class="constraints"
+      >
+        <Checkbox
+          v-if="type !== 'null' && canBeNull !== false"
+          v-model="nullable"
+          >{{ t('schemaEditor.allowsNull') }}</Checkbox
+        >
+        <template v-if="type === 'string'">
+          <label
+            >{{ t('schemaEditor.minLength')
+            }}<InputNumber
+              :placeholder="t('forms.enterNumber')"
+              :model-value="schema.minLength"
+              :min="0"
+              :precision="0"
+              :input-attrs="{ 'aria-label': t('schemaEditor.minLength') }"
+              @change="(value) => setNumber('minLength', value)"
+          /></label>
+          <label
+            >{{ t('schemaEditor.maxLength')
+            }}<InputNumber
+              :placeholder="t('forms.enterNumber')"
+              :model-value="schema.maxLength"
+              :min="0"
+              :precision="0"
+              :input-attrs="{ 'aria-label': t('schemaEditor.maxLength') }"
+              @change="(value) => setNumber('maxLength', value)"
+          /></label>
+          <label
+            >{{ t('importCandidates.format')
+            }}<Input
+              v-model.trim="schema.format"
+              :input-attrs="{ 'aria-label': t('importCandidates.format') }"
+              placeholder="date-time"
+          /></label>
+        </template>
+        <template v-if="type === 'number' || type === 'integer'">
+          <label
+            >{{ t('schemaEditor.minimum')
+            }}<InputNumber
+              :placeholder="t('forms.enterNumber')"
+              :model-value="schema.minimum"
+              :input-attrs="{ 'aria-label': t('schemaEditor.minimum') }"
+              @change="(value) => setNumber('minimum', value)"
+          /></label>
+          <label
+            >{{ t('schemaEditor.maximum')
+            }}<InputNumber
+              :placeholder="t('forms.enterNumber')"
+              :model-value="schema.maximum"
+              :input-attrs="{ 'aria-label': t('schemaEditor.maximum') }"
+              @change="(value) => setNumber('maximum', value)"
+          /></label>
+        </template>
+        <template v-if="type === 'array'">
+          <label
+            >{{ t('schemaEditor.minimumItems')
+            }}<InputNumber
+              :placeholder="t('forms.enterNumber')"
+              :model-value="schema.minItems"
+              :min="0"
+              :precision="0"
+              :input-attrs="{ 'aria-label': t('schemaEditor.minimumItems') }"
+              @change="(value) => setNumber('minItems', value)"
+          /></label>
+          <label
+            >{{ t('schemaEditor.maximumItems')
+            }}<InputNumber
+              :placeholder="t('forms.enterNumber')"
+              :model-value="schema.maxItems"
+              :min="0"
+              :precision="0"
+              :input-attrs="{ 'aria-label': t('schemaEditor.maximumItems') }"
+              @change="(value) => setNumber('maxItems', value)"
+          /></label>
+        </template>
+        <JSONValue
+          v-if="type !== 'object' && type !== 'array'"
+          :model-value="schema.enum"
+          :label="t('schemaEditor.allowedValuesJsonArray')"
+          @update:model-value="schema.enum = $event as unknown[] | undefined"
+        />
+        <JSONValue
+          v-if="optionalPublicBody"
+          v-model="schema.default"
+          :label="t('requestEditor.defaultValueJson')"
+        />
+      </div>
+    </aside>
   </div>
   <Modal
     v-if="pendingProperty"
@@ -580,75 +671,94 @@ function setNumber(
 </template>
 
 <style scoped>
-.schema-editor,
-.schema-editor-layout,
-.schema-node {
+.schema-editor {
   min-width: 0;
 }
-.schema-editor--root {
-  display: grid;
-  gap: 16px;
-  container: schema-editor / inline-size;
-}
-.schema-editor-layout--complex {
-  display: grid;
-  gap: 16px;
-}
-@container schema-editor (min-width: 640px) {
-  .schema-editor-layout--complex {
-    grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
-    align-items: start;
-  }
-  .schema-editor-layout--complex > .schema-navigation {
-    border-inline-end: 1px solid var(--color-border-2);
-    padding-inline-end: 12px;
-  }
-}
-.schema-navigation {
+.views,
+.actions,
+.name,
+.panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
-  overflow-wrap: anywhere;
 }
-.schema-navigation-title {
-  color: var(--color-text-2);
-  font-size: 13px;
-  font-weight: 500;
-}
-.schema-node,
-.schema-children {
-  display: grid;
-  gap: 10px;
-}
-.schema-node {
-  border: none;
-  padding: 0;
-  margin: 0;
-}
-.schema-node > legend {
+.views {
   margin-bottom: 12px;
-  padding: 0;
 }
-.schema-children > button,
-.schema-node > button {
-  justify-self: start;
+.grid-region {
+  overflow-x: auto;
 }
-.schema-children > details {
-  border-top: 1px solid var(--line);
-  padding-block: 8px;
+.field {
+  display: grid;
+  grid-template-columns: minmax(155px, 1.2fr) 118px 72px minmax(118px, 1fr) 172px;
+  gap: 8px;
+  align-items: center;
+  min-height: 46px;
+  border-bottom: 1px solid var(--color-border-2);
+  padding: 4px 8px;
+  min-width: 680px;
 }
-.schema-children > details > summary {
-  gap: 12px;
-  cursor: pointer;
+.field.path {
+  grid-template-columns: minmax(155px, 1.2fr) 118px minmax(118px, 1fr) 172px;
+}
+.field > * {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
-.schema-children summary code {
-  flex: 1;
-  min-width: 0;
-}
-.schema-children summary span {
-  font-size: 12px;
+.header {
+  min-height: 36px;
+  font-size: 13px;
   color: var(--color-text-2);
+  background: var(--color-fill-1);
 }
-.schema-children > details[open] > .named-row {
-  margin-block: 12px;
+.actions {
+  justify-content: flex-end;
+}
+.active {
+  background: rgb(var(--primary-1));
+}
+.properties {
+  position: fixed;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: min(390px, 100vw);
+  z-index: 900;
+  background: var(--color-bg-2);
+  box-shadow: 0 0 20px #0002;
+  overflow: auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+@container workspace (min-width: 1100px) and (min-height: 540px) {
+  .properties {
+    top: var(--panel-top, 0);
+    right: var(--panel-right, 0);
+    bottom: 14px;
+    border: 1px solid var(--color-border-2);
+  }
+}
+.panel-heading {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.constraints {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.constraints > :is(label:has(textarea), .arco-checkbox) {
+  grid-column: 1/-1;
+}
+.rootSchema {
+  container: schema / inline-size;
+}
+@container schema (min-width:1100px) {
+  .rootSchema > .grid-region:has(.active) {
+    padding-right: 390px;
+  }
 }
 </style>

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { Expression } from '../../../shared/src/api'
-import { t } from '../../../shared/src/locale'
+import { locale, t } from '../../../shared/src/locale'
 import { Button, Input, Textarea } from '@arco-design/web-vue'
 import { nextTick, ref, toRaw, useId, watch } from 'vue'
 import Modal from '../../../shared/src/Modal.vue'
 import SchemaEditor from './SchemaEditor.vue'
 
+defineProps<{ condition?: boolean }>()
 const expression = defineModel<Expression>({ required: true })
 type ExpressionInput = Expression['inputs'][string]
 const keys = new WeakMap<ExpressionInput, number>()
@@ -113,7 +114,7 @@ function confirmRemove() {
       >{{ t('expression.code')
       }}<Textarea
         v-model="expression.code"
-        placeholder="pageSize * (page - 1)"
+        :placeholder="condition ? 'code == 0' : 'pageSize * (page - 1)'"
         :textarea-attrs="{ spellcheck: false }"
     /></label>
     <p class="muted">{{ t('expression.help') }}</p>
@@ -165,8 +166,14 @@ function confirmRemove() {
         >{{ t('common.remove') }}</Button
       >
     </div>
+    <small v-if="condition">{{
+      locale === 'zh-CN'
+        ? '表达式须返回布尔值。返回 true 时满足条件。'
+        : 'Return a boolean. The condition matches when true.'
+    }}</small>
     <Button
       ref="addButton"
+      style="justify-self: start"
       @click="add"
       >{{ t('expression.add') }}</Button
     >

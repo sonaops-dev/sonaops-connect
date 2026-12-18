@@ -3,7 +3,6 @@ import HttpMethod from '../../shared/src/HttpMethod.vue'
 import { t } from '../../shared/src/locale'
 import {
   Button,
-  Checkbox,
   Collapse,
   CollapseItem,
   Input,
@@ -25,18 +24,12 @@ import type {
   Schema,
   WebSocketMessage,
 } from '../../shared/src/api'
-import { inferPathParameters, matchBindings } from './api/editor'
+import { inferPathParameters, affectedPaths, removePaths } from './api/editor'
+import ResponseWorkspace from './api/ResponseWorkspace.vue'
 import RequestBindings from './api/RequestBindings.vue'
 import RequestEditor from './api/RequestEditor.vue'
 import RequestSelection from './api/RequestSelection.vue'
-import SchemaEditor from './api/SchemaEditor.vue'
-import ProjectionEditor from './api/ProjectionEditor.vue'
-import ResponseSelection from './api/ResponseSelection.vue'
-import StreamEditor from './api/StreamEditor.vue'
-import PredicateEditor from './api/PredicateEditor.vue'
-import RawBodyEditor from './api/RawBodyEditor.vue'
 import ConsumerVersionEditor from './api/ConsumerVersionEditor.vue'
-import WebSocketEditor from './api/WebSocketEditor.vue'
 import WebhookIngressEditor from './api/WebhookIngressEditor.vue'
 
 const props = defineProps<{
@@ -50,13 +43,18 @@ const props = defineProps<{
   }[]
   importedResponse?: { schema: Schema; mapping: Projection }
   importedRequest?: { request: RequestSpec; bindings: APIRoute['bindings'] }
+  invalidSections?: string[]
   importFixed?: boolean
 }>()
 watch(
-  () => [props.route.path, props.route.upstream_path],
+  () => [
+    props.route.path,
+    props.route.upstream_path,
+    props.route.public_request,
+    props.route.upstream_request,
+  ],
   () => {
     inferPathParameters(props.route)
-    matchBindings(props.route)
   },
 )
 watch(
@@ -82,6 +80,12 @@ const upstreamRevisionOptions = computed(() => {
     choices.push({ value: current, label: t('workspace.latestRevision') + ' · ' + current })
   return choices
 })
+const obsolete = computed(() => affectedPaths(props.route))
+const confirmingPaths = ref(false)
+function clearPaths() {
+  removePaths(props.route, obsolete.value)
+  confirmingPaths.value = false
+}
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 const missingPublicPath = computed(() =>
   Array.from(props.route.path.matchAll(/\{([^}]+)\}/g), (match) => match[1]).filter(
@@ -92,10 +96,12 @@ const bodyAllowed = (method: string) => ['POST', 'PUT', 'PATCH', 'DELETE'].inclu
 const sections = computed(() => [
   { id: 'api-base', title: t('routeForm.endpoint') },
   { id: 'api-request', title: t('workspace.request') },
+  { id: 'api-upstream', title: t('workspace.forward') },
   { id: 'api-response', title: t('workspace.response') },
   { id: 'api-test', title: t('workspace.test') },
 ])
 const pendingFormat = ref<
+  | { kind: 'method'; direction: 'public' | 'upstream'; effects: string[] }
   | { kind: 'response'; format: APIRoute['public_response']['format']; effects: string[] }
   | {
       kind: 'request'
@@ -165,12 +171,26 @@ function proposeRequestFormat(
     pendingFormat.value = { kind: 'request', direction, format, fromToggle, effects }
   else requestFormat(direction, format, fromToggle)
 }
+function changeMethod(direction: 'public' | 'upstream', method: string) {
+  const route = props.route
+  const spec = direction === 'public' ? route.public_request : route.upstream_request
+  if (!bodyAllowed(method) && spec.format !== 'none') {
+    const effects = [t('formatChange.requestBody')]
+    if (spec.format === 'raw') effects.push(t('formatChange.otherRequest'))
+    pendingFormat.value = { kind: 'method', direction, effects }
+    return
+  }
+  route[direction === 'public' ? 'method' : 'upstream_method'] = method
+}
 function confirmFormatChange() {
   const change = pendingFormat.value
   if (!change) return
   pendingFormat.value = undefined
   if (change.kind === 'response') responseMode(change.format)
-  else requestFormat(change.direction, change.format, change.fromToggle)
+  else if (change.kind === 'method') {
+    requestFormat(change.direction, 'none')
+    changeMethod(change.direction, 'GET')
+  } else requestFormat(change.direction, change.format, change.fromToggle)
 }
 function responseMode(format: APIRoute['public_response']['format']) {
   if (format === 'websocket') {
@@ -330,6 +350,9 @@ watch(
   { immediate: true },
 )
 const activeSection = defineModel<string>('section', { default: 'api-base' })
+watch(activeSection, () => {
+  document.querySelector('#api-editor-form')?.closest('.page-view__body')?.scrollTo(0, 0)
+})
 const expandedAdvanced = ref<string[]>([])
 watch(
   () => props.route,
@@ -337,56 +360,6 @@ watch(
     expandedAdvanced.value = []
   },
 )
-
-function toggleResponse(checked: boolean) {
-  if (checked) {
-    props.route.public_response.schema = { type: 'object', properties: {} }
-    props.route.public_response.mapping = { properties: {} }
-  } else {
-    delete props.route.public_response.schema
-    delete props.route.public_response.mapping
-  }
-}
-
-function applySelectedResponse(fields: { schema: Schema; mapping: Projection } | undefined) {
-  props.route.public_response.schema = fields?.schema
-  props.route.public_response.mapping = fields?.mapping
-}
-
-function syncResponseMapping() {
-  const schema = props.route.public_response.schema
-  if (!schema) return
-  function build(node: Schema, previous?: Projection): Projection {
-    const fields = { from: previous?.from, when: previous?.when, expression: previous?.expression }
-    const kind = Array.isArray(node.type) ? node.type[0] : node.type
-    if (kind === 'object') {
-      const mappings = Object.fromEntries(
-        Object.entries(node.properties ?? {}).map(([name, property]) => [
-          name,
-          build(property, previous?.properties?.[name]),
-        ]),
-      )
-      return { ...fields, properties: mappings }
-    }
-    if (kind === 'array' && node.items)
-      return { ...fields, items: build(node.items, previous?.items) }
-    return { ...fields, conversion: previous?.conversion }
-  }
-  props.route.public_response.mapping = build(schema, props.route.public_response.mapping)
-}
-
-function setSuccessStatuses(_value: string, event: Event) {
-  const field = event.target as HTMLInputElement
-  const values = field.value
-    .split(/[\s,]+/)
-    .filter(Boolean)
-    .map(Number)
-  const valid =
-    values.length > 0 &&
-    values.every((value) => Number.isInteger(value) && value >= 200 && value < 300)
-  field.setCustomValidity(valid ? '' : t('routeForm.enterOneOrMore2xxStatuses'))
-  if (valid) props.route.outcome.success_statuses = [...new Set(values)]
-}
 </script>
 
 <template>
@@ -394,35 +367,58 @@ function setSuccessStatuses(_value: string, event: Event) {
     class="api-sections"
     :aria-label="t('routeForm.apiEditorSections')"
   >
+    <div class="route-line">
+      <HttpMethod :method="route.method" /><code :title="route.path">{{ route.path }}</code
+      ><span aria-hidden="true">→</span><HttpMethod :method="route.upstream_method" /><code
+        :title="route.upstream_path"
+        >{{ route.upstream_path || t('routeForm.selectUpstream') }}</code
+      >
+    </div>
     <Tabs v-model:active-key="activeSection">
       <TabPane
         v-for="section in sections"
         :key="section.id"
-        :title="section.title"
+        :title="
+          [section.title, invalidSections?.filter((id) => id === section.id).length || '']
+            .join(' ')
+            .trim()
+        "
       />
     </Tabs>
   </nav>
+  <div
+    class="path-warning"
+    v-if="obsolete.names.length"
+    role="alert"
+  >
+    {{ t('workspace.obsolete') }} <code>{{ obsolete.names.join(', ') }}</code>
+    <Button @click="confirmingPaths = true">{{ t('workspace.clean') }}</Button>
+  </div>
+  <Modal
+    v-if="confirmingPaths"
+    :title="t('workspace.clean')"
+    :busy="false"
+    :submit="t('workspace.clean')"
+    @close="confirmingPaths = false"
+    @submit="clearPaths"
+  >
+    <p>{{ t('workspace.loss') }}</p>
+    <code>{{ obsolete.names.join(', ') }}</code>
+    <ul>
+      <li
+        v-for="binding in obsolete.bindings"
+        :key="binding.target"
+      >
+        {{ binding.target }}
+      </li>
+    </ul>
+  </Modal>
 
   <section
     v-show="activeSection === 'api-base'"
     id="api-base"
     class="panel padded editor-section"
   >
-    <aside class="route-preview">
-      <strong>{{ t('apiUx.publicAccess') }}</strong>
-      <div>
-        <HttpMethod :method="route.method" /> <code>{{ route.path }}</code>
-      </div>
-      <span class="muted">↓</span>
-      <strong>{{ t('apiUx.upstreamRequest') }}</strong>
-      <span>{{
-        upstreams.find((item) => item.id === route.upstream_id)?.name ||
-        t('routeForm.selectUpstream')
-      }}</span>
-      <div>
-        <HttpMethod :method="route.upstream_method" /> <code>{{ route.upstream_path }}</code>
-      </div>
-    </aside>
     <fieldset v-if="route.task">
       <legend>{{ t('task.lifecycle') }}</legend>
       <p>{{ t('task.boundary') }}</p>
@@ -464,12 +460,18 @@ function setSuccessStatuses(_value: string, event: Event) {
         />
       </div>
       <h3 class="full">{{ t('apiUx.publicAccess') }}</h3>
+      <WebhookIngressEditor
+        class="full"
+        v-if="!route.websocket_policy"
+        :route="route"
+      />
       <div class="endpoint-fields full">
         <div class="select-field route-method">
           <span>{{ t('routeForm.publicMethod') }}</span
           ><Select
-            v-model="route.method"
-            :disabled="importFixed"
+            :model-value="route.method"
+            @change="changeMethod('public', String($event))"
+            :disabled="importFixed || !!route.inbound_webhook || !!route.websocket_policy"
             :aria-label="t('routeForm.publicMethod')"
             :options="methods"
           />
@@ -478,53 +480,26 @@ function setSuccessStatuses(_value: string, event: Event) {
           >{{ t('routeForm.publicPath')
           }}<Input
             v-model.trim="route.path"
-            :input-attrs="{ 'aria-label': t('routeForm.publicPath'), required: true }"
+            :input-attrs="{
+              'aria-label': t('routeForm.publicPath'),
+              required: true,
+              pattern: route.inbound_webhook ? '/api/webhooks/[^{}]+' : undefined,
+              title: route.inbound_webhook ? t('workspace.literal') : undefined,
+            }"
             placeholder="/api/v1/…"
         /></label>
       </div>
-      <h3 class="full">{{ t('apiUx.upstreamRequest') }}</h3>
-      <div class="select-field">
-        <span>{{ t('routeForm.upstream') }}</span
-        ><Select
-          v-model="route.upstream_id"
-          :disabled="importFixed"
-          :aria-label="t('routeForm.upstream')"
-          :placeholder="t('routeForm.selectUpstream')"
-          :options="
-            upstreams.map((row) => ({ label: row.name, value: row.id, disabled: !row.enabled }))
-          "
-        />
-      </div>
-      <div class="select-field">
-        <span>{{ t('workspace.upstreamRevision') }}</span
-        ><Select
-          v-model="route.upstream_revision"
-          :disabled="importFixed || !route.upstream_id"
-          :aria-label="t('workspace.upstreamRevision')"
-          :options="upstreamRevisionOptions"
-        />
-      </div>
-      <div class="endpoint-fields full">
-        <div class="select-field route-method">
-          <span>{{ t('routeForm.upstreamMethod') }}</span
-          ><Select
-            v-model="route.upstream_method"
-            :disabled="importFixed"
-            :aria-label="t('routeForm.upstreamMethod')"
-            :options="methods"
-          />
-        </div>
-        <label
-          >{{ t('routeForm.upstreamPath')
-          }}<Input
-            v-model.trim="route.upstream_path"
-            :readonly="importFixed"
-            :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
-            placeholder="/…"
-        /></label>
-      </div>
       <h3 class="full">{{ t('apiUx.responseAndDescription') }}</h3>
-      <div class="select-field">
+      <p
+        v-if="route.inbound_webhook"
+        class="full"
+      >
+        {{ t('workspace.literal') }}
+      </p>
+      <div
+        v-else
+        class="select-field"
+      >
         <span>{{ t('workspace.responseMode') }}</span
         ><Select
           :key="responseSelectKey"
@@ -537,7 +512,6 @@ function setSuccessStatuses(_value: string, event: Event) {
             { value: 'ndjson', label: 'NDJSON' },
             { value: 'websocket', label: 'WebSocket' },
           ]"
-          :disabled="!!route.inbound_webhook"
           @change="
             (format) => proposeResponseFormat(format as APIRoute['public_response']['format'])
           "
@@ -554,10 +528,7 @@ function setSuccessStatuses(_value: string, event: Event) {
       /></label>
     </div>
     <ConsumerVersionEditor v-model="route.consumer_version" />
-    <WebhookIngressEditor
-      v-if="!route.websocket_policy"
-      :route="route"
-    />
+
     <Collapse
       v-model:active-key="expandedAdvanced"
       class="advanced-settings"
@@ -618,6 +589,7 @@ function setSuccessStatuses(_value: string, event: Event) {
           /></label>
         </div>
         <CallPolicyEditor
+          v-if="!route.inbound_webhook && !route.websocket_policy"
           v-model="route.call_policy"
           :streaming="route.public_response.mode !== 'single'"
         /> </CollapseItem
@@ -626,10 +598,9 @@ function setSuccessStatuses(_value: string, event: Event) {
 
   <section
     v-show="activeSection === 'api-request'"
-    id="api-request-public"
+    id="api-request"
     class="panel padded editor-section"
   >
-    <h2>{{ t('routeForm.publicRequest') }}</h2>
     <RequestSelection
       v-if="importedRequest"
       :route="route"
@@ -637,6 +608,7 @@ function setSuccessStatuses(_value: string, event: Event) {
     />
     <RequestEditor
       :spec="route.public_request"
+      :webhook="!!route.inbound_webhook"
       :title="t('routeForm.publicRequest')"
       :body-allowed="bodyAllowed(route.method)"
       public-input
@@ -653,171 +625,69 @@ function setSuccessStatuses(_value: string, event: Event) {
   </section>
 
   <section
-    v-show="activeSection === 'api-request'"
-    id="api-request-upstream"
+    v-show="activeSection === 'api-upstream'"
+    id="api-upstream"
     class="panel padded editor-section"
   >
-    <h2>{{ t('routeForm.upstreamRequest') }}</h2>
+    <div class="form-grid upstream-fields">
+      <h3 class="full">{{ t('apiUx.upstreamRequest') }}</h3>
+      <div class="select-field">
+        <span>{{ t('routeForm.upstream') }}</span
+        ><Select
+          v-model="route.upstream_id"
+          :disabled="importFixed"
+          :aria-label="t('routeForm.upstream')"
+          :placeholder="t('routeForm.selectUpstream')"
+          :options="
+            upstreams.map((row) => ({ label: row.name, value: row.id, disabled: !row.enabled }))
+          "
+        />
+      </div>
+      <div class="select-field">
+        <span>{{ t('workspace.upstreamRevision') }}</span
+        ><Select
+          v-model="route.upstream_revision"
+          :disabled="importFixed || !route.upstream_id"
+          :aria-label="t('workspace.upstreamRevision')"
+          :options="upstreamRevisionOptions"
+        />
+      </div>
+      <div class="endpoint-fields full">
+        <div class="select-field route-method">
+          <span>{{ t('routeForm.upstreamMethod') }}</span
+          ><Select
+            :model-value="route.upstream_method"
+            @change="changeMethod('upstream', String($event))"
+            :disabled="importFixed || !!route.inbound_webhook || !!route.websocket_policy"
+            :aria-label="t('routeForm.upstreamMethod')"
+            :options="methods"
+          />
+        </div>
+        <label
+          >{{ t('routeForm.upstreamPath')
+          }}<Input
+            v-model.trim="route.upstream_path"
+            :readonly="importFixed"
+            :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
+            placeholder="/…"
+        /></label>
+      </div>
+    </div>
     <RequestEditor
       :spec="route.upstream_request"
+      :webhook="!!route.inbound_webhook"
       :title="t('routeForm.upstreamRequest')"
       :body-allowed="bodyAllowed(route.upstream_method)"
       @format="(value, fromToggle) => proposeRequestFormat('upstream', value, fromToggle)"
     />
+    <RequestBindings :route="route" />
   </section>
 
-  <RequestBindings
-    v-show="activeSection === 'api-request'"
-    :route="route"
-  />
-
-  <section
+  <ResponseWorkspace
     v-show="activeSection === 'api-response'"
-    id="api-response"
-    class="panel padded editor-section"
-  >
-    <h2>{{ t('routeForm.publicResponse') }}</h2>
-    <RawBodyEditor
-      v-if="route.public_response.format === 'raw' && route.public_response.raw"
-      :spec="route.public_response.raw"
-      response
-    />
-    <WebSocketEditor
-      v-else-if="route.websocket_policy"
-      :policy="route.websocket_policy"
-    />
-    <p v-else-if="route.inbound_webhook">{{ t('workspace.webhook.response') }}</p>
-    <StreamEditor
-      v-else-if="route.public_response.mode !== 'single'"
-      :route="route"
-    />
-    <template v-else>
-      <ResponseSelection
-        v-if="importedResponse"
-        :candidate="importedResponse"
-        @select="applySelectedResponse"
-      />
-      <div class="form-grid">
-        <label
-          >{{ t('routeForm.publicSuccessStatus')
-          }}<InputNumber
-            :placeholder="t('forms.enterNumber')"
-            v-model="route.public_response.status"
-            :precision="0"
-            :min="200"
-            :max="299"
-            :input-attrs="{ required: true }"
-        /></label>
-        <Checkbox
-          :model-value="!!route.public_response.schema"
-          @update:model-value="toggleResponse($event === true)"
-        >
-          {{ t('routeForm.defineResponseData') }}
-        </Checkbox>
-      </div>
-      <div
-        v-if="route.public_response.schema && route.public_response.mapping"
-        class="response-editors"
-      >
-        <SchemaEditor
-          :schema="route.public_response.schema"
-          :label="t('routeForm.dataSchema')"
-        />
-        <ProjectionEditor
-          :projection="route.public_response.mapping"
-          :label="t('routeForm.dataMapping')"
-        />
-      </div>
-      <Button
-        v-if="route.public_response.schema"
-        size="small"
-        @click="syncResponseMapping"
-        >{{ t('routeForm.matchMappingToSchema') }}</Button
-      >
-    </template>
-  </section>
-
-  <section
-    v-show="activeSection === 'api-response' && route.public_response.mode === 'single'"
-    id="api-outcomes"
-    class="panel padded editor-section"
-  >
-    <h2>{{ t('routeForm.upstreamOutcomes') }}</h2>
-    <label
-      >{{ t('routeForm.upstreamSuccessStatuses')
-      }}<Input
-        :value="route.outcome.success_statuses.join(', ')"
-        placeholder="200, 201"
-        @change="setSuccessStatuses"
-        :input-attrs="{ required: true }"
-    /></label>
-    <PredicateEditor
-      v-if="route.public_response.format !== 'raw'"
-      v-model="route.outcome.success"
-      :label="t('routeForm.useABusinessSuccessCondition')"
-    />
-    <fieldset
-      v-for="(rule, index) in route.outcome.errors"
-      :key="index"
-      class="editor-section"
-    >
-      <legend>{{ t('routeForm.errorMapping') }} {{ index + 1 }}</legend>
-      <div class="form-grid">
-        <label
-          >{{ t('routeForm.upstreamStatus')
-          }}<InputNumber
-            :placeholder="t('forms.httpExample')"
-            v-model="rule.upstream_status"
-            :precision="0"
-            :min="100"
-            :max="599"
-            :input-attrs="{ required: true }"
-        /></label>
-        <label
-          >{{ t('routeForm.publicStatus')
-          }}<InputNumber
-            :placeholder="t('forms.httpExample')"
-            v-model="rule.status"
-            :precision="0"
-            :min="400"
-            :max="599"
-            :input-attrs="{ required: true }"
-        /></label>
-        <label
-          >{{ t('routeForm.errorCode')
-          }}<Input
-            v-model.trim="rule.code"
-            placeholder="ORDER_NOT_FOUND"
-            :input-attrs="{ required: true, pattern: '[A-Z][A-Z0-9_]{1,63}' }"
-        /></label>
-        <label
-          >{{ t('routeForm.message')
-          }}<Input
-            v-model.trim="rule.message"
-            :placeholder="t('routeForm.errorMessageExample')"
-            :input-attrs="{ required: true, maxlength: '200' }"
-        /></label>
-      </div>
-      <PredicateEditor
-        v-if="route.public_response.format !== 'raw'"
-        v-model="rule.business"
-        :label="t('routeForm.useABusinessErrorCondition')"
-      />
-      <Button
-        type="text"
-        status="danger"
-        @click="route.outcome.errors.splice(index, 1)"
-        >{{ t('routeForm.removeErrorMapping') }}</Button
-      >
-    </fieldset>
-    <Button
-      size="small"
-      @click="
-        route.outcome.errors.push({ upstream_status: 400, status: 400, code: '', message: '' })
-      "
-      >{{ t('routeForm.addErrorMapping') }}</Button
-    >
-  </section>
+    :route="route"
+    :imported-response="importedResponse"
+  />
   <section
     v-show="activeSection === 'api-test'"
     id="api-test"
@@ -846,32 +716,6 @@ function setSuccessStatuses(_value: string, event: Event) {
 </template>
 
 <style scoped>
-.route-preview {
-  display: grid;
-  gap: 10px;
-  padding: 20px;
-  background: var(--color-fill-1);
-  overflow-wrap: anywhere;
-  align-self: start;
-}
-@container workspace (min-width: 1000px) {
-  #api-base {
-    grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
-    column-gap: 32px;
-  }
-  #api-base > :not(.route-preview) {
-    grid-column: 1;
-  }
-  #api-base:has(> fieldset) .route-preview {
-    grid-row: 1 / span 2;
-  }
-  .route-preview {
-    grid-column: 2;
-    grid-row: 1;
-    position: sticky;
-    top: 60px;
-  }
-}
 #api-base .route-method {
   max-width: 144px;
 }
@@ -880,7 +724,7 @@ function setSuccessStatuses(_value: string, event: Event) {
   grid-template-columns: 128px minmax(0, 1fr);
   gap: 16px;
 }
-#api-base > .form-grid {
+:is(#api-base > .form-grid, .upstream-fields) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 @container workspace (max-width: 400px) {
@@ -889,7 +733,7 @@ function setSuccessStatuses(_value: string, event: Event) {
   }
 }
 @container workspace (max-width: 640px) {
-  #api-base > .form-grid {
+  :is(#api-base > .form-grid, .upstream-fields) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -903,7 +747,7 @@ function setSuccessStatuses(_value: string, event: Event) {
   z-index: 3;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 18px;
+  gap: 0;
   padding: 0 16px;
   background: var(--color-bg-2);
 }
@@ -915,22 +759,12 @@ function setSuccessStatuses(_value: string, event: Event) {
 }
 .editor-section {
   display: grid;
-  gap: 20px;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
   scroll-margin-top: 64px;
 }
 .editor-section > .arco-btn {
   justify-self: start;
-}
-.response-editors {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 12px;
-}
-@media (max-width: 980px) {
-  .response-editors {
-    grid-template-columns: 1fr;
-  }
 }
 .editor-section :deep(.api-checkbox) {
   display: flex;
@@ -944,5 +778,42 @@ function setSuccessStatuses(_value: string, event: Event) {
   align-items: end;
   flex-wrap: wrap;
   gap: 8px;
+}
+#api-base > *,
+.upstream-fields {
+  width: 100%;
+  max-width: 960px;
+  min-width: 0;
+}
+.select-field {
+  min-width: 0;
+}
+.api-sections :deep(.arco-tabs-content) {
+  display: none;
+}
+.route-line,
+.path-warning {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding-block: 10px;
+  color: var(--color-text-2);
+}
+.route-line code {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.path-warning {
+  padding: 12px;
+  background: var(--color-warning-light-1);
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+@container workspace (max-width:640px) {
+  .route-line > :nth-child(n + 3) {
+    display: none;
+  }
 }
 </style>

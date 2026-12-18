@@ -75,6 +75,7 @@ export function inferPathParameters(route: APIRoute) {
     [route.path, route.public_request],
     [route.upstream_path, route.upstream_request],
   ] as const) {
+    if (route.inbound_webhook && spec === route.public_request) continue
     for (const match of template.matchAll(/\{([-_A-Za-z0-9]+)\}/g)) {
       spec.path ??= {}
       spec.path[match[1]] ??= { schema: { type: 'string' }, required: true }
@@ -103,4 +104,42 @@ export function matchBindings(route: APIRoute) {
       continue
     route.bindings.push({ target, source: { kind: 'public', ref: target } })
   }
+}
+
+function referencesPath(
+  source: import('../../../shared/src/api').Source,
+  refs: Set<string>,
+): boolean {
+  return !!(
+    (source.kind === 'public' && source.ref && refs.has(source.ref)) ||
+    source.parts?.some((part) => referencesPath(part, refs)) ||
+    Object.values(source.expression?.inputs ?? {}).some((input) => refs.has(input.ref))
+  )
+}
+
+export function affectedPaths(route: APIRoute) {
+  function stale(template: string, spec: RequestSpec) {
+    return Object.keys(spec.path ?? {}).filter((name) => !template.includes('{' + name + '}'))
+  }
+  const incoming = stale(route.path, route.public_request)
+  const outgoing = stale(route.upstream_path, route.upstream_request)
+  const refs = new Set(incoming.map((name) => 'path.' + name))
+  const targets = new Set(outgoing.map((name) => 'path.' + name))
+  return {
+    incoming,
+    outgoing,
+    names: [
+      ...incoming.map((name) => 'public.path.' + name),
+      ...outgoing.map((name) => 'upstream.path.' + name),
+    ],
+    bindings: route.bindings.filter(
+      (binding) => targets.has(binding.target) || referencesPath(binding.source, refs),
+    ),
+  }
+}
+
+export function removePaths(route: APIRoute, changes: ReturnType<typeof affectedPaths>) {
+  for (const name of changes.incoming) delete route.public_request.path?.[name]
+  for (const name of changes.outgoing) delete route.upstream_request.path?.[name]
+  route.bindings = route.bindings.filter((binding) => !changes.bindings.includes(binding))
 }

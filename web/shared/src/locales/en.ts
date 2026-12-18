@@ -989,7 +989,7 @@ export default {
   'routeForm.dataSchema': 'Data schema',
   'routeForm.defineResponseData': 'Define response data',
   'routeForm.descriptionExample': 'e.g. Returns the status and items of an order',
-  'routeForm.endpoint': 'Endpoint',
+  'routeForm.endpoint': 'Basics',
   'routeForm.enterOneOrMore2xxStatuses': 'Enter one or more 2xx statuses.',
   'routeForm.errorCode': 'Error code',
   'routeForm.errorMapping': 'Error mapping',
@@ -1296,9 +1296,19 @@ export default {
   'versions.publishedAt': 'Published at',
 
   'common.remove': 'Remove',
-  'workspace.request': 'Request configuration',
-  'workspace.response': 'Response configuration',
+  'workspace.request': 'Request parameters',
+  'workspace.response': 'Response handling',
   'workspace.test': 'Test and publish',
+  'workspace.literal':
+    'Use a fixed path under /api/webhooks/ without variables. Successful events return HTTP 204.',
+  'workspace.selectTarget': 'Select a service in Upstream forwarding first.',
+  'workspace.unmapped': 'Missing upstream bindings',
+  'workspace.saved': 'Draft saved',
+  'workspace.forward': 'Upstream forwarding',
+  'workspace.obsolete': 'No longer in the URL template',
+  'workspace.clean': 'Remove obsolete parameters',
+  'workspace.loss':
+    'These parameters, their constraints and the following bindings will be removed.',
   'workspace.responseMode': 'Response mode',
   'workspace.saveBeforeTestPermission':
     'Save this API first. Testing becomes available if you have permission for the saved API.',

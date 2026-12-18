@@ -74,7 +74,8 @@ function confirmToggle() {
   }
   route.method = 'POST'
   route.upstream_method = 'POST'
-  if (!route.path.startsWith('/api/webhooks/')) route.path = '/api/webhooks/'
+  if (!route.path.startsWith('/api/webhooks/') || /[{}]/.test(route.path))
+    route.path = '/api/webhooks/'
   const previous = route.public_request.body ?? { type: 'object', properties: {} }
   route.public_request = { format: 'json', body_required: true, body: previous }
   const upstream = route.upstream_request.body ?? { type: 'object', properties: {} }
@@ -98,11 +99,15 @@ function confirmToggle() {
       >{{ t('workspace.webhook.inbound') }}</Checkbox
     >
     <template v-if="route.inbound_webhook">
-      <p class="full">{{ t('workspace.webhook.profileHelp') }}</p>
+      <p class="full">
+        {{ t('workspace.webhook.profileHelp') }}
+        <span v-if="!route.upstream_id">{{ t('workspace.selectTarget') }}</span>
+      </p>
       <label>
         {{ t('workspace.webhook.profile') }}
         <Select
           v-model="route.inbound_webhook.profile_key"
+          :disabled="!route.upstream_id"
           :aria-label="t('workspace.webhook.profile')"
           :options="profiles.map((profile) => ({ value: profile.key, label: profile.name }))"
         />

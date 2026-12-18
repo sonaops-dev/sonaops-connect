@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useConsoleAccess } from '../access'
-import { t } from '../../../shared/src/locale'
+import { locale, t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { InputNumber, Button, Checkbox, Input, Select, Textarea } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
@@ -67,7 +67,7 @@ const result = ref<{
   request_id: string
   upstream_request?: unknown
   upstream_response?: unknown
-  response?: unknown
+  response?: { status: number; code: string; message: string; data: unknown }
   validation?: { code: string; message: string; field?: string }
 }>()
 const selected = ref('public-response')
@@ -269,244 +269,291 @@ function test() {
       #actions
       ><Button @click="emit('close')">{{ t('importCandidates.backToApis') }}</Button></template
     >
-    <section class="panel padded">
-      <p
-        v-if="blocked"
-        role="status"
-      >
-        {{ t('pageView.writeUnavailable') }}
-      </p>
-      <component
-        :is="embedded ? 'div' : 'form'"
-        class="dialog-form"
-        @submit.prevent="test"
-      >
-        <div class="form-grid">
-          <div style="display: grid; gap: 6px; font-size: 13px">
-            <span>{{ t('testWorkbench.testMode') }}</span
-            ><Select
-              v-model="mode"
-              :disabled="busy"
-              :aria-label="t('testWorkbench.testMode')"
-              :options="[
-                {
-                  label: t('testWorkbench.simulateWithAJsonFixture'),
-                  value: 'simulate',
-                  disabled: !access.can('apis:simulate', 'api', route.id),
-                },
-                {
-                  label: t('testWorkbench.invokeTheRegisteredUpstream'),
-                  value: 'live',
-                  disabled: !access.can('apis:test', 'api', route.id),
-                },
-              ]"
-            />
+    <div class="test-layout">
+      <section class="panel padded">
+        <h2>{{ locale === 'zh-CN' ? '测试请求' : 'Test request' }}</h2>
+        <p
+          v-if="blocked"
+          role="status"
+        >
+          {{ t('pageView.writeUnavailable') }}
+        </p>
+        <component
+          :is="embedded ? 'div' : 'form'"
+          class="dialog-form"
+          @submit.prevent="test"
+        >
+          <div class="form-grid">
+            <div style="display: grid; gap: 6px; font-size: 13px">
+              <span>{{ t('testWorkbench.testMode') }}</span
+              ><Select
+                v-model="mode"
+                :disabled="busy"
+                :aria-label="t('testWorkbench.testMode')"
+                :options="[
+                  {
+                    label: t('testWorkbench.simulateWithAJsonFixture'),
+                    value: 'simulate',
+                    disabled: !access.can('apis:simulate', 'api', route.id),
+                  },
+                  {
+                    label: t('testWorkbench.invokeTheRegisteredUpstream'),
+                    value: 'live',
+                    disabled: !access.can('apis:test', 'api', route.id),
+                  },
+                ]"
+              />
+            </div>
+            <div class="select-field">
+              <span>{{ t('testWorkbench.target') }}</span
+              ><Select
+                v-model="upstreamTarget"
+                :disabled="busy"
+                :aria-label="t('testWorkbench.target')"
+                :options="[
+                  { value: 'published', label: t('testWorkbench.publishedTarget') },
+                  {
+                    value: 'draft',
+                    label: t('testWorkbench.draftTarget'),
+                    disabled: !access.can('upstreams:test', 'upstream', route.upstream_id),
+                  },
+                ]"
+              />
+            </div>
+            <label v-if="mode === 'simulate'"
+              >{{ t('testWorkbench.upstreamFixtureStatus')
+              }}<InputNumber
+                :placeholder="t('forms.enterNumber')"
+                v-model="fixtureStatus"
+                :precision="0"
+                :min="200"
+                :max="599"
+                :input-attrs="{ required: true }"
+            /></label>
           </div>
-          <div class="select-field">
-            <span>{{ t('testWorkbench.target') }}</span
-            ><Select
-              v-model="upstreamTarget"
-              :disabled="busy"
-              :aria-label="t('testWorkbench.target')"
-              :options="[
-                { value: 'published', label: t('testWorkbench.publishedTarget') },
-                {
-                  value: 'draft',
-                  label: t('testWorkbench.draftTarget'),
-                  disabled: !access.can('upstreams:test', 'upstream', route.upstream_id),
-                },
-              ]"
-            />
-          </div>
-          <label v-if="mode === 'simulate'"
-            >{{ t('testWorkbench.upstreamFixtureStatus')
-            }}<InputNumber
-              :placeholder="t('forms.enterNumber')"
-              v-model="fixtureStatus"
-              :precision="0"
-              :min="200"
-              :max="599"
-              :input-attrs="{ required: true }"
+          <small v-if="mode === 'simulate'">{{
+            locale === 'zh-CN'
+              ? '使用下方模拟响应，不访问真实上游。'
+              : 'Uses the fixture below without contacting the upstream.'
+          }}</small>
+          <label
+            >{{ t('testWorkbench.idempotencyKey')
+            }}<Input
+              :placeholder="t('forms.enterValue', { field: t('testWorkbench.idempotencyKey') })"
+              v-model="idempotencyKey"
+              :aria-label="t('testWorkbench.idempotencyKey')"
+              :max-length="128"
           /></label>
-        </div>
-        <label
-          >{{ t('testWorkbench.idempotencyKey')
-          }}<Input
-            :placeholder="t('forms.enterValue', { field: t('testWorkbench.idempotencyKey') })"
-            v-model="idempotencyKey"
-            :aria-label="t('testWorkbench.idempotencyKey')"
-            :max-length="128"
-        /></label>
-        <label>
-          {{ t('testWorkbench.publicInputJson') }}
-          <Textarea
-            v-model="input"
-            placeholder='{"path":{},"query":{},"headers":{}}'
-            :textarea-attrs="{
-              'aria-label': t('testWorkbench.publicInputJson'),
-              rows: 5,
-              required: true,
-              spellcheck: false,
-            }"
-          />
-          <small>{{ t('testWorkbench.usePathQueryHeadersAndBodyKeysQuery') }}</small>
-        </label>
-        <OpaqueInput
-          v-if="route.public_request.raw"
-          v-model="rawInput"
-          :spec="route.public_request.raw"
-          :exact-file="exactUpload"
-          sample
-        />
-        <label v-if="route.stream_policy?.resume === 'upstream_cursor'">
-          {{ t('stream.lastEventID') }}
-          <Input
-            :placeholder="t('forms.enterValue', { field: t('stream.lastEventID') })"
-            v-model="cursor"
-            type="password"
-            :input-attrs="{
-              'aria-label': t('stream.lastEventID'),
-              autocomplete: 'off',
-              maxlength: 256,
-            }"
-          />
-        </label>
-        <label v-if="exactUpload">
-          Content-Digest
-          <Input
-            :placeholder="t('forms.digestExample')"
-            v-model="bodyDigest"
-            :input-attrs="{ 'aria-label': 'Content-Digest' }"
-          />
-        </label>
-        <fieldset v-if="mode === 'simulate' && route.public_response.raw">
-          <legend>{{ t('raw.upstreamFixture') }}</legend>
+          <label>
+            {{ t('testWorkbench.publicInputJson') }}
+            <Textarea
+              v-model="input"
+              placeholder='{"path":{},"query":{},"headers":{}}'
+              :textarea-attrs="{
+                'aria-label': t('testWorkbench.publicInputJson'),
+                rows: 5,
+                required: true,
+                spellcheck: false,
+              }"
+            />
+            <small>{{ t('testWorkbench.usePathQueryHeadersAndBodyKeysQuery') }}</small>
+          </label>
           <OpaqueInput
-            v-model="rawFixture"
-            :spec="route.public_response.raw"
+            v-if="route.public_request.raw"
+            v-model="rawInput"
+            :spec="route.public_request.raw"
+            :exact-file="exactUpload"
             sample
           />
-        </fieldset>
-        <label v-else-if="mode === 'simulate'">
-          {{ fixtureLabel }}
-          <Textarea
-            v-model="fixture"
-            placeholder='{"id":"123"}'
-            :textarea-attrs="{
-              'aria-label': fixtureLabel,
-              rows: 5,
-              spellcheck: false,
-            }"
-          />
-        </label>
-        <Checkbox
-          v-if="mode === 'live'"
-          v-model="liveConfirmation"
-          >{{ t('testWorkbench.confirmLiveRequest', { method: route.upstream_method }) }}</Checkbox
+          <label v-if="route.stream_policy?.resume === 'upstream_cursor'">
+            {{ t('stream.lastEventID') }}
+            <Input
+              :placeholder="t('forms.enterValue', { field: t('stream.lastEventID') })"
+              v-model="cursor"
+              type="password"
+              :input-attrs="{
+                'aria-label': t('stream.lastEventID'),
+                autocomplete: 'off',
+                maxlength: 256,
+              }"
+            />
+          </label>
+          <label v-if="exactUpload">
+            Content-Digest
+            <Input
+              :placeholder="t('forms.digestExample')"
+              v-model="bodyDigest"
+              :input-attrs="{ 'aria-label': 'Content-Digest' }"
+            />
+          </label>
+          <fieldset v-if="mode === 'simulate' && route.public_response.raw">
+            <legend>{{ t('raw.upstreamFixture') }}</legend>
+            <OpaqueInput
+              v-model="rawFixture"
+              :spec="route.public_response.raw"
+              sample
+            />
+          </fieldset>
+          <label v-else-if="mode === 'simulate'">
+            {{ fixtureLabel }}
+            <Textarea
+              v-model="fixture"
+              placeholder='{"id":"123"}'
+              :textarea-attrs="{
+                'aria-label': fixtureLabel,
+                rows: 5,
+                spellcheck: false,
+              }"
+            />
+          </label>
+          <Checkbox
+            v-if="mode === 'live'"
+            v-model="liveConfirmation"
+            >{{
+              t('testWorkbench.confirmLiveRequest', { method: route.upstream_method })
+            }}</Checkbox
+          >
+          <p
+            v-if="error"
+            class="error-notice"
+            role="alert"
+          >
+            {{ error }}
+          </p>
+          <div>
+            <Button
+              type="primary"
+              :html-type="embedded ? 'button' : 'submit'"
+              :loading="busy"
+              @click="embedded && test()"
+              :disabled="blocked || (mode === 'live' && !liveConfirmation)"
+              >{{
+                mode === 'live'
+                  ? t('testWorkbench.sendLiveRequest')
+                  : t('testWorkbench.runSimulation')
+              }}</Button
+            ><Button
+              v-if="busy && controller"
+              @click="controller?.abort()"
+              >{{ t('stream.stop') }}</Button
+            >
+          </div>
+        </component>
+      </section>
+      <section
+        v-if="result"
+        class="panel padded"
+      >
+        <div class="action-row">
+          <h2>{{ t('testWorkbench.testResult') }}</h2>
+          <code>{{ result.request_id }}</code>
+        </div>
+        <div
+          class="action-row"
+          v-if="result.response"
         >
+          <span
+            >HTTP <strong>{{ result.response.status }}</strong></span
+          >
+          <span
+            >{{ locale === 'zh-CN' ? '公开结果码' : 'Public result code' }}
+            <code>{{ result.response.code }}</code></span
+          >
+        </div>
         <p
-          v-if="error"
+          v-if="testedRevision !== route.revision"
+          class="error-notice"
+          role="status"
+        >
+          {{ t('testWorkbench.resultPreviousRevision') }}
+        </p>
+        <details v-if="result.target">
+          <summary>
+            <strong>{{
+              result.target.kind === 'draft'
+                ? t('testWorkbench.draftTarget')
+                : t('testWorkbench.publishedTarget')
+            }}</strong>
+          </summary>
+          <code>{{ result.target.revision || result.target.digest }}</code>
+        </details>
+        <p v-if="result.target?.kind === 'draft'">{{ t('testWorkbench.draftEvidence') }}</p>
+        <TestEvidence
+          :evidence="result.evidence"
+          :revision="route.revision"
+          :upstream-revision="route.upstream_revision"
+        />
+        <p
+          v-if="result.validation"
           class="error-notice"
           role="alert"
         >
-          {{ error }}
+          {{ result.validation.code }} · {{ result.validation.message }}
+          <code v-if="result.validation.field">{{ result.validation.field }}</code>
         </p>
-        <div>
+        <template v-if="testedStream && testedMode === 'live'">
+          <p>
+            {{ t('stream.firstEvent') }} {{ firstEvent === undefined ? '-' : firstEvent + ' ms' }}
+          </p>
+          <small>{{ t('stream.displayLimit') }}</small>
+          <pre class="code-block">{{
+            events.map((e) => e.ms + ' ms ' + e.event + '\n' + e.data).join('\n\n')
+          }}</pre>
+        </template>
+        <div
+          class="action-row result-views"
+          role="group"
+          :aria-label="t('testWorkbench.testResultViews')"
+        >
           <Button
-            type="primary"
-            :html-type="embedded ? 'button' : 'submit'"
-            :loading="busy"
-            @click="embedded && test()"
-            :disabled="blocked || (mode === 'live' && !liveConfirmation)"
-            >{{
-              mode === 'live'
-                ? t('testWorkbench.sendLiveRequest')
-                : t('testWorkbench.runSimulation')
-            }}</Button
-          ><Button
-            v-if="busy && controller"
-            @click="controller?.abort()"
-            >{{ t('stream.stop') }}</Button
+            v-for="tab in tabs"
+            :key="tab.id"
+            :aria-pressed="selected === tab.id"
+            :type="selected === tab.id ? 'primary' : 'outline'"
+            @click="selected = tab.id"
           >
+            {{ tab.label }}
+          </Button>
         </div>
-      </component>
-    </section>
-    <section
-      v-if="result"
-      class="panel padded"
-    >
-      <div class="action-row">
-        <h2>{{ t('testWorkbench.testResult') }}</h2>
-        <code>{{ result.request_id }}</code>
-      </div>
-      <p
-        v-if="testedRevision !== route.revision"
-        class="error-notice"
-        role="status"
-      >
-        {{ t('testWorkbench.resultPreviousRevision') }}
-      </p>
-      <p v-if="result.target">
-        <strong>{{
-          result.target.kind === 'draft'
-            ? t('testWorkbench.draftTarget')
-            : t('testWorkbench.publishedTarget')
-        }}</strong>
-        <code>{{ result.target.revision || result.target.digest }}</code>
-      </p>
-      <p v-if="result.target?.kind === 'draft'">{{ t('testWorkbench.draftEvidence') }}</p>
-      <TestEvidence
-        :evidence="result.evidence"
-        :revision="route.revision"
-        :upstream-revision="route.upstream_revision"
-      />
-      <p
-        v-if="result.validation"
-        class="error-notice"
-        role="alert"
-      >
-        {{ result.validation.code }} · {{ result.validation.message }}
-        <code v-if="result.validation.field">{{ result.validation.field }}</code>
-      </p>
-      <template v-if="testedStream && testedMode === 'live'">
-        <p>
-          {{ t('stream.firstEvent') }} {{ firstEvent === undefined ? '-' : firstEvent + ' ms' }}
-        </p>
-        <small>{{ t('stream.displayLimit') }}</small>
-        <pre class="code-block">{{
-          events.map((e) => e.ms + ' ms ' + e.event + '\n' + e.data).join('\n\n')
-        }}</pre>
-      </template>
-      <div
-        class="action-row result-views"
-        role="group"
-        :aria-label="t('testWorkbench.testResultViews')"
-      >
-        <Button
-          v-for="tab in tabs"
-          :key="tab.id"
-          :aria-pressed="selected === tab.id"
-          :type="selected === tab.id ? 'primary' : 'outline'"
-          @click="selected = tab.id"
-        >
-          {{ tab.label }}
-        </Button>
-      </div>
-      <template v-if="activeView">
-        <pre
-          v-if="activeView.value !== undefined"
-          class="code-block"
-          >{{ JSON.stringify(activeView.value, null, 2) }}</pre
-        >
-        <p v-else>
-          {{ t('testWorkbench.noResultForView', { view: activeView.label.toLowerCase() }) }}
-        </p>
-      </template>
-    </section>
-  </PageView>
+        <template v-if="activeView">
+          <pre
+            v-if="activeView.value !== undefined"
+            class="code-block"
+            >{{ JSON.stringify(activeView.value, null, 2) }}</pre
+          >
+          <p v-else>
+            {{ t('testWorkbench.noResultForView', { view: activeView.label.toLowerCase() }) }}
+          </p>
+        </template>
+      </section>
+    </div></PageView
+  >
 </template>
 
 <style scoped>
+.test-layout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(450px, 100%), 1fr));
+  gap: 16px;
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+.test-layout section {
+  min-width: 0;
+}
+.test-layout .form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+}
+.test-layout h2 {
+  font-size: 16px;
+  margin: 0 0 12px;
+}
+.test-layout .dialog-form {
+  max-width: 920px;
+}
+.test-layout :deep(textarea) {
+  font-family: ui-monospace, monospace;
+}
 .select-field {
   display: grid;
   gap: 6px;

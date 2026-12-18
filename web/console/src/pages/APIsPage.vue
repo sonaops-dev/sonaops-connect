@@ -28,6 +28,7 @@ import type { PageHeading } from '../../../shared/src/pageData'
 import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import EnableDialog from '../EnableDialog.vue'
+import { missingUpstreamTargets } from '../api/editor'
 import RouteForm from '../RouteForm.vue'
 import TaskTemplate from '../api/TaskTemplate.vue'
 import ImportCandidates from '../api/ImportCandidates.vue'
@@ -506,13 +507,55 @@ function review(
   initialRoute.value = JSON.stringify(imported)
 }
 
+const currentApi = computed(() => data.value.apis.find((api) => api.id === routeID.value))
+const missingTargets = computed(() => {
+  const draft = route.value
+  return draft
+    ? missingUpstreamTargets(
+        draft.upstream_request,
+        new Set(draft.bindings.map((binding) => binding.target)),
+      )
+    : []
+})
+function reviewSaved() {
+  if (!routeID.value || dirty.value || blocked.value || workbenchBusy() || !confirmEditorLeave())
+    return
+  const id = routeID.value
+  route.value = undefined
+  preview([id])
+}
 const editorForm = ref<HTMLFormElement>()
+watch(
+  editorForm,
+  (form, _, cleanup) => {
+    const body = form?.closest<HTMLElement>('.page-view__body')
+    const nav = form?.querySelector('nav')
+    if (!body || !nav || !form) return
+    function measure() {
+      if (!body || !nav || !form) return
+      const box = body.getBoundingClientRect()
+      form.style.setProperty('--panel-top', box.top + nav.getBoundingClientRect().height + 'px')
+      form.style.setProperty('--panel-right', Math.max(0, innerWidth - box.right) + 'px')
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(body)
+    observer.observe(nav)
+    window.addEventListener('resize', measure)
+    cleanup(() => {
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+    })
+  },
+  { flush: 'post' },
+)
 const validationSummary = ref<HTMLElement>()
 const invalidFields = ref<{ label: string; field: HTMLElement; section: string }[]>([])
 
 function focusField(error: (typeof invalidFields.value)[number]) {
   activeSection.value = error.section
-  void nextTick(() => {
+  void nextTick(async () => {
+    error.field.dispatchEvent(new Event('reveal-field', { bubbles: true }))
+    await nextTick()
     for (
       let details = error.field.closest('details');
       details;
@@ -532,18 +575,22 @@ function validateEditor(draft: APIRoute) {
   for (const field of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
     'input:invalid, textarea:invalid',
   )) {
-    const section = field.closest('section[id^="api-"]')?.id
+    const section = field.closest('[id^="api-"]:is(section, #api-response)')?.id
     if (!section || section === 'api-test' || field.closest('.arco-modal')) continue
-    const active = section.startsWith('api-request')
-      ? 'api-request'
-      : section === 'api-outcomes'
-        ? 'api-response'
-        : section
     const label =
       field.getAttribute('aria-label') ??
       field.labels?.[0]?.textContent?.trim() ??
       t('forms.enterText')
-    fields.push({ label, field, section: active })
+    fields.push({
+      label,
+      field,
+      section:
+        section === 'api-outcomes'
+          ? 'api-response'
+          : section === 'api-bindings'
+            ? 'api-upstream'
+            : section,
+    })
   }
   for (const [empty, label] of [
     [!draft.group_id, t('routeForm.apiGroup')],
@@ -553,7 +600,12 @@ function validateEditor(draft: APIRoute) {
     const field = [...form.querySelectorAll<HTMLElement>('[aria-label]')].find(
       (item) => item.getAttribute('aria-label') === label,
     )
-    if (field) fields.push({ label, field, section: 'api-base' })
+    if (field)
+      fields.push({
+        label,
+        field,
+        section: field.closest('#api-upstream') ? 'api-upstream' : 'api-base',
+      })
   }
   invalidFields.value = fields
   if (fields.length) void nextTick(() => validationSummary.value?.focus())
@@ -577,7 +629,7 @@ function save(stay = false) {
   }
   if (!draft.group_id || !draft.upstream_id) {
     actionError.value = t('apIs.selectAnApiGroupAndUpstreamBeforeSaving')
-    activeSection.value = 'api-base'
+    activeSection.value = draft.group_id ? 'api-upstream' : 'api-base'
     const field = t(!draft.group_id ? 'routeForm.apiGroup' : 'routeForm.upstream')
     void nextTick(() => document.querySelector<HTMLElement>(`[aria-label="${field}"]`)?.focus())
     return
@@ -586,10 +638,8 @@ function save(stay = false) {
     const id = routeID.value
     const section = activeSection.value
     const saved = await admin.send<APIRoute>(id ? 'apis/' + id : 'apis', id ? 'PUT' : 'POST', draft)
-    if (stay || workbenchHasWork()) {
-      open(saved, saved.id ?? '', true)
-      activeSection.value = stay ? 'api-test' : section
-    } else route.value = undefined
+    open(saved, saved.id ?? id, true)
+    activeSection.value = stay ? 'api-test' : section
     await refresh()
     if (status.value === 'ready') resetDependencies()
   }, t('apIs.apiDraftSaved'))
@@ -609,6 +659,7 @@ function save(stay = false) {
   />
   <PageView
     layout="editor"
+    class="registration"
     v-if="route"
     :title="
       routeID ? [t('apIs.editApi'), route.name].filter(Boolean).join(' · ') : t('apIs.newApi')
@@ -624,7 +675,35 @@ function save(stay = false) {
         :disabled="saving"
         @click="closeEditor"
         >{{ importOpen ? t('apIs.backToCandidates') : t('importCandidates.backToApis') }}</Button
-      ></template
+      >
+      <span
+        class="muted"
+        role="status"
+        v-if="dirty || routeID"
+        >{{ dirty ? t('workspace.dirty') : t('workspace.saved') }}</span
+      >
+      <Button
+        type="primary"
+        html-type="submit"
+        form="api-editor-form"
+        :loading="saving"
+        :disabled="workbenchBusy() || blocked"
+        >{{
+          t(
+            saveImportReview
+              ? 'importCandidates.saveReview'
+              : saveForTest && routeID
+                ? 'workspace.saveAndTest'
+                : 'apIs.saveDraft',
+          )
+        }}</Button
+      >
+    </template>
+    <Alert
+      v-if="actionError"
+      type="error"
+      role="alert"
+      >{{ actionError }}</Alert
     >
     <Alert
       v-if="blocked"
@@ -682,6 +761,7 @@ function save(stay = false) {
       </section>
       <RouteForm
         v-model:section="activeSection"
+        :invalid-sections="invalidFields.map((item) => item.section)"
         :route="route"
         :groups="data.groups"
         :upstreams="data.upstreams"
@@ -702,17 +782,42 @@ function save(stay = false) {
         <template #test>
           <p v-if="saveImportReview">{{ t('importCandidates.createBeforeTest') }}</p>
           <template v-else>
+            <div class="review-row">
+              <strong>{{ t('workspace.test') }}</strong>
+              <Button
+                v-if="routeID"
+                :disabled="dirty || blocked || saving || workbenchBusy()"
+                @click="reviewSaved"
+                >{{ t('workspace.publish') }}</Button
+              >
+            </div>
+            <Alert
+              v-if="!dirty && currentApi?.validation_error"
+              type="warning"
+              >{{ currentApi.validation_error }}</Alert
+            >
+            <div
+              v-if="missingTargets.length"
+              class="review-row"
+            >
+              <span
+                >{{ t('workspace.unmapped') }} <code>{{ missingTargets.join(', ') }}</code></span
+              >
+              <Button @click="activeSection = 'api-upstream'">{{ t('workspace.forward') }}</Button>
+            </div>
             <TestEvidence
-              :evidence="data.apis.find((a) => a.id === routeID)?.test_evidence"
+              :evidence="currentApi?.test_evidence"
               :revision="dirty ? undefined : route.revision"
               :upstream-revision="route.upstream_revision"
             />
             <p v-if="!routeID">{{ t('workspace.saveBeforeTestPermission') }}</p>
             <p v-else-if="!canTestCurrent">{{ t('workspace.noTestPermission') }}</p>
             <p v-else-if="dirty">{{ t('workspace.saveBeforeTest') }}</p>
-            <p v-else>{{ t('workspace.testingSavedRevision') }}</p>
+            <p v-else-if="!currentApi?.validation_error">
+              {{ t('workspace.testingSavedRevision') }}
+            </p>
             <div
-              v-if="routeID && canTestCurrent"
+              v-if="routeID && canTestCurrent && !currentApi?.validation_error"
               v-show="!dirty || workbenchBusy()"
             >
               <TestWorkbench
@@ -726,44 +831,6 @@ function save(stay = false) {
         </template>
       </RouteForm>
     </form>
-    <template #footer>
-      <footer class="editor-actions">
-        <span
-          v-if="dirty && !actionError"
-          class="muted"
-          style="margin-inline-end: auto"
-          >{{ t('workspace.dirty') }}</span
-        >
-        <p
-          v-if="actionError"
-          class="error-notice"
-          role="alert"
-        >
-          {{ actionError }}
-        </p>
-        <Button
-          :disabled="saving"
-          @click="closeEditor"
-          >{{ t('common.cancel') }}</Button
-        >
-        <Button
-          type="primary"
-          html-type="submit"
-          form="api-editor-form"
-          :loading="saving"
-          :disabled="workbenchBusy() || blocked"
-          >{{
-            t(
-              saveImportReview
-                ? 'importCandidates.saveReview'
-                : saveForTest && routeID
-                  ? 'workspace.saveAndTest'
-                  : 'apIs.saveDraft',
-            )
-          }}</Button
-        >
-      </footer>
-    </template>
   </PageView>
 
   <ImportCandidates
@@ -1138,29 +1205,27 @@ function save(stay = false) {
   text-overflow: ellipsis;
   vertical-align: middle;
 }
-.api-editor-form :is(input, textarea, button, [role='combobox']) {
-  scroll-margin-block: 65px 75px;
+.registration {
+  width: 100%;
+  max-width: 1600px;
+  margin-inline: auto;
 }
-@media (max-height: 600px) {
-  .api-editor-form :is(input, textarea, button, [role='combobox']) {
-    scroll-margin-block: 65px 12px;
-  }
+.registration :deep(.page-title h1) {
+  font-size: 20px;
+  overflow-wrap: anywhere;
 }
-.editor-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
-  align-items: center;
-  padding: 12px 16px;
-  padding-bottom: max(12px, env(safe-area-inset-bottom));
-  background: var(--color-bg-2);
-  border: 1px solid var(--color-border-2);
-  box-shadow: 0 -2px 8px rgb(0 0 0 / 6%);
-}
-.editor-actions .error-notice {
-  flex: 1 1 240px;
+.api-editor-form {
+  gap: 12px;
   min-width: 0;
-  margin: 0;
+}
+.api-editor-form :is(input, textarea, button, [role='combobox']) {
+  scroll-margin-block: 100px 16px;
+}
+.review-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 </style>

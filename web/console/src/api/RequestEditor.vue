@@ -1,21 +1,20 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { Button, Checkbox, Input, Select, Table } from '@arco-design/web-vue'
-import { computed, useId, nextTick, ref, toRaw } from 'vue'
+import { Button, Checkbox, Input, Select } from '@arco-design/web-vue'
+import { computed, watch, nextTick, ref, toRaw } from 'vue'
 import type { Parameter, RequestSpec, SchemaType } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
 import JSONValue from './JSONValue.vue'
 import SchemaEditor from './SchemaEditor.vue'
 import RawBodyEditor from './RawBodyEditor.vue'
 import Modal from '../../../shared/src/Modal.vue'
-import TableScrollRegion from '../../../shared/src/TableScrollRegion.vue'
-
-const parameterGroup = useId()
+import { ui } from './schemaTools'
 const props = defineProps<{
   spec: RequestSpec
   title: string
   bodyAllowed: boolean
   publicInput?: boolean
+  webhook?: boolean
 }>()
 const emit = defineEmits<{ format: [value: RequestSpec['format'], fromToggle?: boolean] }>()
 const scalars: SchemaType[] = ['string', 'integer', 'number', 'boolean']
@@ -44,12 +43,25 @@ const sections = [
   },
 ] as const
 type Location = (typeof sections)[number]['key']
-const parameterColumns = computed(() => [
-  { title: t('common.name'), slotName: 'name', width: 180 },
-  { title: t('common.required'), slotName: 'required', width: 110 },
-  { title: t('requestEditor.schemaAndDefault'), slotName: 'schema', width: 420 },
-  { title: t('common.actions'), slotName: 'actions', width: 120 },
-])
+const selected = ref(0)
+const bodyOnly = computed(() => props.webhook && props.publicInput)
+const active = ref<Location | 'body'>('path')
+watch(
+  () => props.spec,
+  () => {
+    active.value =
+      sections.find((section) => Object.keys(params(section.key)).length)?.key ??
+      (props.spec.body || props.spec.raw ? 'body' : 'query')
+  },
+  { immediate: true },
+)
+watch(
+  () => props.bodyAllowed,
+  (allowed) => {
+    if (!allowed && active.value === 'body') active.value = 'query'
+  },
+  { immediate: true },
+)
 const parameterKeys = new WeakMap<Parameter, number>()
 const newParameters = new WeakMap<Parameter, { name: string; initial: string }>()
 const root = ref<HTMLElement>()
@@ -60,7 +72,7 @@ const bodyContainer = ref<HTMLElement>()
 let addAfterRemoval: HTMLElement | null = null
 let nextParameterKey = 0
 const draftNames = ref<Record<number, string>>({})
-const bodyToggleKey = ref(0)
+
 function parameterKey(parameter: Parameter) {
   if (!parameterKeys.has(parameter)) parameterKeys.set(parameter, ++nextParameterKey)
   return parameterKeys.get(parameter)!
@@ -87,6 +99,14 @@ function add(location: Location) {
     ...values,
     [name]: parameter,
   }
+  void nextTick(() => {
+    const rows = root.value?.querySelectorAll<HTMLInputElement>(
+      `[data-section="${location}"] [data-parameter-key] .name input`,
+    )
+    const field = rows?.[rows.length - 1]
+    field?.focus()
+    field?.select()
+  })
 }
 
 function invalidParameter(id: number) {
@@ -181,12 +201,10 @@ function change(location: Location, name: string, id: number, event: Event, fina
   }
 }
 
-function chooseFormat(format: RequestSpec['format']) {
-  emit('format', format)
-}
-function toggleBody(checked: boolean) {
-  bodyToggleKey.value++
-  emit('format', checked ? 'json' : 'none', true)
+function reveal(event: Event) {
+  if (!(event.target instanceof Element)) return
+  const key = event.target.closest<HTMLElement>('[data-section]')?.dataset.section
+  if (key) active.value = key as Location | 'body'
 }
 </script>
 
@@ -194,147 +212,185 @@ function toggleBody(checked: boolean) {
   <div
     ref="root"
     class="request-editor"
+    @invalid.capture="reveal"
+    @reveal-field.capture="reveal"
   >
-    <fieldset
-      v-for="{ key, legend, name, schema, add: addParameter } in sections"
-      :key="key"
+    <div
+      class="tabs"
+      v-if="!bodyOnly"
     >
-      <legend>{{ t(legend) }} ({{ parameterRows(key).length }})</legend>
-      <p
-        v-if="key === 'path' && parameterRows(key).length"
-        class="muted"
-      >
-        {{ t('requestEditor.declareEachPlaceholderInTheUrlTemplate') }}
-      </p>
-      <TableScrollRegion
-        v-if="parameterRows(key).length"
-        :name="`${title} · ${t(legend)}`"
-      >
-        <Table
-          class="parameter-table"
-          :data="parameterRows(key)"
-          :columns="parameterColumns"
-          row-key="id"
-          :pagination="false"
-          :bordered="false"
-          :scroll="{ x: 830 }"
-        >
-          <template #name="{ record }"
-            ><Input
-              :model-value="draftNames[record.id] ?? record.name"
-              :placeholder="t('requestEditor.parameterNameExample')"
-              :input-attrs="{ 'aria-label': t(name, { title }), required: true }"
-              @input="(_, event) => change(key, record.name, record.id, event)"
-              @change="(_, event) => change(key, record.name, record.id, event, true)"
-          /></template>
-          <template #required="{ record }"
-            ><Checkbox
-              :model-value="record.parameter.required"
-              :disabled="key === 'path'"
-              :aria-label="
-                t('requestEditor.requiredFor', { title, location: t(legend), name: record.name })
-              "
-              @change="
-                (value) => requireParameter(key, record.name, record.parameter, record.id, !!value)
-              "
-              >{{ t('common.required') }}</Checkbox
-            ></template
-          >
-          <template #schema="{ record }">
-            <details
-              class="parameter-schema"
-              :data-parameter-key="record.id"
-              :name="`request-fields-${parameterGroup}`"
-            >
-              <summary>
-                <code>{{
-                  record.parameter.schema.reference?.key || record.parameter.schema.type
-                }}</code>
-                · {{ t('requestEditor.editConstraints') }}
-              </summary>
-              <JSONValue
-                v-if="publicInput && !record.parameter.required"
-                v-model="record.parameter.default"
-                :label="t('requestEditor.defaultValueJson')"
-              />
-              <SchemaEditor
-                :schema="record.parameter.schema"
-                :label="t(schema)"
-                :types="key === 'query' ? queryTypes : scalars"
-                :can-be-null="false"
-              />
-            </details>
-          </template>
-          <template #actions="{ record }"
-            ><Button
-              type="text"
-              status="danger"
-              :aria-label="
-                t('requestEditor.removeParameterFor', {
-                  title,
-                  location: t(legend),
-                  name: record.name,
-                })
-              "
-              @click="removeParameter(key, record.name, record.parameter, record.id, $event)"
-              >{{ t('requestEditor.removeParameter') }}</Button
-            ></template
-          >
-        </Table>
-      </TableScrollRegion>
       <Button
-        size="small"
-        @click="add(key)"
-        >{{ t(addParameter) }}</Button
+        v-for="{ key, legend } in sections"
+        :key="key"
+        :type="active === key ? 'primary' : 'text'"
+        :aria-pressed="active === key"
+        @click="active = key"
+        >{{ t(legend) }} · {{ parameterRows(key).length }}</Button
       >
-    </fieldset>
-    <fieldset ref="bodyContainer">
-      <legend>{{ t('requestEditor.jsonBody') }}</legend>
-      <label
-        >{{ t('raw.format')
-        }}<Select
-          :model-value="spec.format"
-          :aria-label="title + ' ' + t('raw.format')"
-          :placeholder="t('raw.format')"
-          :options="[
-            { value: 'none', label: t('raw.none') },
-            { value: 'json', label: t('raw.contract') },
-            { value: 'raw', label: t('raw.pass') },
-          ]"
-          @change="chooseFormat($event as RequestSpec['format'])"
-      /></label>
+      <Button
+        v-if="bodyAllowed"
+        :type="active === 'body' ? 'primary' : 'text'"
+        :aria-pressed="active === 'body'"
+        @click="active = 'body'"
+        >{{ ui('请求体', 'Body') }}</Button
+      >
+    </div>
+    <template v-if="!bodyOnly">
+      <fieldset
+        v-for="{ key, legend, name, add: addParameter } in sections"
+        :key="key"
+        v-show="active === key"
+        :aria-label="t(legend)"
+        :data-section="key"
+      >
+        <p
+          v-if="key === 'path'"
+          class="muted"
+        >
+          {{
+            ui(
+              '路径参数均为必填。请在路径中添加或删除 {参数名}。',
+              'All path parameters are required. Edit {name} in the path to add or remove parameters.',
+            )
+          }}
+        </p>
+        <div
+          v-if="parameterRows(key).length"
+          class="rows"
+        >
+          <div
+            class="header"
+            :class="{ path: key === 'path' }"
+          >
+            <span>{{ t('common.name') }}</span
+            ><span>{{ t('common.type') }}</span
+            ><span v-if="key !== 'path'">{{ t('common.required') }}</span
+            ><span>{{ t('common.description') }}</span
+            ><span>{{ t('common.actions') }}</span>
+          </div>
+          <div
+            v-for="record in parameterRows(key)"
+            :key="record.id"
+            :data-parameter-key="record.id"
+          >
+            <SchemaEditor
+              v-model:selected="selected"
+              parameter
+              :path="key === 'path'"
+              :label="record.name"
+              :schema="record.parameter.schema"
+              :types="key === 'query' ? queryTypes : scalars"
+              :can-be-null="false"
+            >
+              <template #name>
+                <code v-if="key === 'path'">{{ record.name }}</code>
+                <Input
+                  v-else
+                  size="small"
+                  :model-value="draftNames[record.id] ?? record.name"
+                  :placeholder="t('requestEditor.parameterNameExample')"
+                  :input-attrs="{ 'aria-label': t(name, { title }), required: true }"
+                  @input="(_, event) => change(key, record.name, record.id, event)"
+                  @change="(_, event) => change(key, record.name, record.id, event, true)"
+                />
+              </template>
+              <template #required>
+                <Checkbox
+                  :model-value="record.parameter.required"
+                  :aria-label="
+                    t('requestEditor.requiredFor', {
+                      title,
+                      location: t(legend),
+                      name: record.name,
+                    })
+                  "
+                  @change="
+                    (value) =>
+                      requireParameter(key, record.name, record.parameter, record.id, !!value)
+                  "
+                />
+              </template>
+              <template #defaultValue>
+                <JSONValue
+                  v-if="publicInput && !record.parameter.required"
+                  v-model="record.parameter.default"
+                  :label="t('requestEditor.defaultValueJson')"
+                />
+              </template>
+              <template #actions>
+                <Button
+                  v-if="key !== 'path'"
+                  type="text"
+                  size="mini"
+                  :aria-label="
+                    t('requestEditor.removeParameterFor', {
+                      title,
+                      location: t(legend),
+                      name: record.name,
+                    })
+                  "
+                  :title="t('requestEditor.removeParameter')"
+                  @click="removeParameter(key, record.name, record.parameter, record.id, $event)"
+                  >×</Button
+                >
+              </template>
+            </SchemaEditor>
+          </div>
+        </div>
+        <Button
+          v-if="key !== 'path'"
+          size="small"
+          @click="add(key)"
+          >＋ {{ t(addParameter) }}</Button
+        >
+      </fieldset>
+    </template>
+    <fieldset
+      ref="bodyContainer"
+      data-section="body"
+      v-if="bodyAllowed"
+      v-show="bodyOnly || active === 'body'"
+    >
+      <div class="body-options">
+        <strong v-if="webhook">JSON · {{ t('requestEditor.requireBody') }}</strong>
+        <template v-else>
+          <label
+            >{{ t('raw.format')
+            }}<Select
+              :model-value="spec.format"
+              :aria-label="title + ' ' + t('raw.format')"
+              :options="[
+                { value: 'none', label: t('raw.none') },
+                { value: 'json', label: t('raw.contract') },
+                { value: 'raw', label: t('raw.pass') },
+              ]"
+              @change="emit('format', $event as RequestSpec['format'], true)"
+          /></label>
+          <Checkbox
+            v-if="spec.body"
+            :model-value="!!spec.body_required"
+            @change="(value) => requireBody(!!value)"
+            >{{ t('requestEditor.requireBody') }}</Checkbox
+          >
+          <Button
+            v-else-if="spec.format === 'json' && bodyAllowed"
+            @click="emit('format', 'json', true)"
+            >{{ t('requestEditor.defineBodySchema') }}</Button
+          >
+        </template>
+      </div>
       <RawBodyEditor
         v-if="spec.format === 'raw' && spec.raw"
         :spec="spec.raw"
       />
-      <Checkbox
-        v-if="spec.format !== 'raw'"
-        :key="bodyToggleKey"
-        :model-value="!!spec.body"
-        :disabled="!bodyAllowed && !spec.body"
-        :aria-label="t('requestEditor.defineBody', { title: title.toLowerCase() })"
-        @change="(value) => toggleBody(!!value)"
-        >{{ t('requestEditor.defineBodySchema') }}</Checkbox
-      >
-      <p
-        v-if="!bodyAllowed"
-        class="muted"
-      >
-        {{ t('requestEditor.selectAMethodThatAcceptsARequestBody') }}
-      </p>
-      <template v-if="spec.body">
-        <Checkbox
-          :model-value="!!spec.body_required"
-          @change="(value) => requireBody(!!value)"
-          >{{ t('requestEditor.requireBody') }}</Checkbox
-        >
-        <SchemaEditor
-          :schema="spec.body"
-          :label="t('requestEditor.bodySchema')"
-          :public-body="publicInput"
-          :optional-public-body="publicInput && !spec.body_required"
-        />
-      </template>
+      <SchemaEditor
+        v-if="spec.body"
+        v-model:selected="selected"
+        :schema="spec.body"
+        :label="ui('请求体', 'Body')"
+        :public-body="publicInput"
+        :optional-public-body="publicInput && !spec.body_required"
+      />
     </fieldset>
   </div>
   <Modal
@@ -361,55 +417,60 @@ function toggleBody(checked: boolean) {
 
 <style scoped>
 .request-editor {
+  container: request / inline-size;
   display: grid;
-  gap: 12px;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
 }
 .request-editor > fieldset {
   border: 0;
-  margin: 0;
   padding: 0;
+  margin: 0;
   min-width: 0;
 }
-.request-editor > fieldset > legend {
-  float: left;
-  line-height: 32px;
-  padding: 0;
-  font-size: 14px;
+.tabs,
+.body-options {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
 }
-.request-editor > fieldset > :not(legend, button) {
-  clear: both;
+.body-options {
+  margin-bottom: 16px;
 }
-.request-editor > fieldset > button {
-  float: right;
+.body-options label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
 }
-.request-editor > fieldset:last-child > label:first-of-type {
-  max-width: 360px;
-  margin-block: 12px 16px;
+.body-options :deep(.arco-select) {
+  width: 200px;
 }
-.request-editor > fieldset:last-child > .arco-checkbox {
-  margin: 0 16px 16px 0;
-}
-.parameter-schema summary {
-  cursor: pointer;
-}
-.parameter-schema[open] > summary {
+.rows {
+  overflow-x: auto;
   margin-bottom: 10px;
 }
-.parameter-table {
-  margin-block: 10px;
+.rows > div {
+  min-width: 680px;
 }
-.parameter-table :deep(td) {
-  vertical-align: top;
+.header {
+  display: grid;
+  grid-template-columns: minmax(155px, 1.2fr) 118px 72px minmax(118px, 1fr) 172px;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  font-size: 13px;
+  color: var(--color-text-2);
+  background: var(--color-fill-1);
+  padding: 4px 8px;
 }
-.parameter-table :deep(input:not([type='checkbox'])) {
-  width: 100%;
+.header.path {
+  grid-template-columns: minmax(155px, 1.2fr) 118px minmax(118px, 1fr) 172px;
 }
-.parameter-table :deep(.arco-checkbox:has(input:focus-visible)) {
-  outline: 2px solid var(--request-parameter-focus, #006a70);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-:global(body[arco-theme='dark']) {
-  --request-parameter-focus: #9de0d8;
+@container request (min-width:1100px) {
+  .rows:has(.schema-editor .active) {
+    padding-right: 390px;
+  }
 }
 </style>
