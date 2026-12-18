@@ -298,7 +298,7 @@ WHERE source=$1 AND source_event_id=$2`, source, input.ID).Scan(&out.ID, &record
 		if !active || !bytes.Equal(recorded, digest[:]) {
 			return EventReceipt{}, ErrConflict
 		}
-		out.Deliveries, err = listDeliveries(ctx, tx, "event_id=$1", out.ID)
+		out.Deliveries, err = listEventDeliveries(ctx, tx, out.ID)
 		if err != nil {
 			return EventReceipt{}, err
 		}
@@ -321,7 +321,7 @@ INSERT INTO management.webhook_deliveries(id, event_id, target_key, target_url) 
 		}
 	}
 	out.ID = id
-	out.Deliveries, err = listDeliveries(ctx, tx, "event_id=$1", id)
+	out.Deliveries, err = listEventDeliveries(ctx, tx, id)
 	if err != nil {
 		return EventReceipt{}, err
 	}
@@ -350,11 +350,9 @@ func scanDelivery(row pgx.Row, out *Delivery) error {
 		&out.LastReason, &out.LastStatus, &out.NextAttemptAt, &out.CreatedAt, &out.UpdatedAt)
 }
 
-func listDeliveries(ctx context.Context, db interface {
-	Query(context.Context, string, ...any) (pgx.Rows, error)
-}, condition, value string) ([]Delivery, error) {
-	rows, err := db.Query(ctx, "SELECT "+deliveryFields+" FROM management.webhook_deliveries WHERE "+
-		condition+" ORDER BY created_at DESC, id LIMIT 200", value)
+func listEventDeliveries(ctx context.Context, tx pgx.Tx, eventID string) ([]Delivery, error) {
+	rows, err := tx.Query(ctx, "SELECT "+deliveryFields+
+		" FROM management.webhook_deliveries WHERE event_id=$1 ORDER BY created_at DESC, id", eventID)
 	if err != nil {
 		return nil, err
 	}
@@ -370,11 +368,57 @@ func listDeliveries(ctx context.Context, db interface {
 	return out, rows.Err()
 }
 
-func (s *Service) ListDeliveries(ctx context.Context, targetKey string) ([]Delivery, error) {
-	if !contract.ResourceKey(targetKey) {
-		return nil, ErrInvalid
+type DeliveryHistoryRow struct {
+	Delivery
+	EventKey string `json:"event_key"`
+}
+
+type DeliveryPage struct {
+	Rows  []DeliveryHistoryRow `json:"rows"`
+	Total int64                `json:"total"`
+}
+
+func (s *Service) ListDeliveries(ctx context.Context, targetKey string, page, pageSize int) (DeliveryPage, error) {
+	out := DeliveryPage{Rows: []DeliveryHistoryRow{}}
+	if !contract.ResourceKey(targetKey) || page < 1 || page > 1_000_000 || pageSize < 1 || pageSize > 100 {
+		return out, ErrInvalid
 	}
-	return listDeliveries(ctx, s.db, "target_key=$1", targetKey)
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM management.webhook_deliveries WHERE target_key=$1`, targetKey).Scan(&out.Total); err != nil {
+		return out, err
+	}
+	offset := int64(page-1) * int64(pageSize)
+	if offset >= out.Total {
+		return out, tx.Commit(ctx)
+	}
+	rows, err := tx.Query(ctx, `
+SELECT d.id::text,d.event_id::text,d.target_key,d.state,d.attempts,d.replays,d.last_reason,
+       d.last_status,d.next_attempt_at,d.created_at,d.updated_at,e.source_event_id
+FROM management.webhook_deliveries d
+JOIN management.webhook_delivery_events e ON e.id=d.event_id
+WHERE d.target_key=$1
+ORDER BY d.created_at DESC,d.id LIMIT $2 OFFSET $3`, targetKey, pageSize, offset)
+	if err != nil {
+		return out, err
+	}
+	for rows.Next() {
+		var item DeliveryHistoryRow
+		if err := rows.Scan(&item.ID, &item.EventID, &item.TargetKey, &item.State, &item.Attempts,
+			&item.Replays, &item.LastReason, &item.LastStatus, &item.NextAttemptAt, &item.CreatedAt,
+			&item.UpdatedAt, &item.EventKey); err != nil {
+			rows.Close()
+			return out, err
+		}
+		out.Rows = append(out.Rows, item)
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	return out, tx.Commit(ctx)
 }
 
 func (s *Service) TargetKey(ctx context.Context, deliveryID string) (string, error) {

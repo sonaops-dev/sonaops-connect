@@ -188,7 +188,13 @@ func (s *service) listTargetDeliveries(w http.ResponseWriter, r *http.Request) {
 		s.deliveryResult(w, r, nil, 0, err)
 		return
 	}
-	out, err := s.webhooks.ListDeliveries(ctx, key)
+	page, pageErr := positiveFilter(r.URL.Query().Get("page"), 1_000_000, 1)
+	size, sizeErr := positiveFilter(r.URL.Query().Get("page_size"), 100, 10)
+	if pageErr != nil || sizeErr != nil {
+		s.deliveryResult(w, r, nil, 0, webhook.ErrInvalid)
+		return
+	}
+	out, err := s.webhooks.ListDeliveries(ctx, key, page, size)
 	s.deliveryResult(w, r, out, 200, err)
 }
 

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, onUpdated, ref, useId, watch } from 'vue'
+import { Button } from '@arco-design/web-vue'
 import { locale, t } from './locale'
 import { scrollBehavior } from './motion'
 
-const props = defineProps<{ name?: string }>()
+const props = defineProps<{ name?: string; bounded?: boolean; scrollKey?: number | string }>()
 const container = ref<HTMLElement>()
 const scrollID = `table-scroll-${useId()}`
 const overflow = ref(false)
@@ -30,7 +31,7 @@ function updateScrollableRegion() {
   canScrollBack.value = content.scrollLeft > 1
   canScrollForward.value = content.scrollLeft + content.clientWidth < content.scrollWidth - 1
   content.id = scrollID
-  if (overflow.value) {
+  if (overflow.value || content.scrollHeight > content.clientHeight + 1) {
     content.tabIndex = 0
     content.setAttribute('role', 'region')
     content.setAttribute(
@@ -55,6 +56,13 @@ onBeforeUnmount(() => {
   observedContent?.removeEventListener('scroll', updateScrollableRegion)
 })
 watch([locale, () => props.name], () => void nextTick(updateScrollableRegion))
+watch(
+  () => props.scrollKey,
+  () => {
+    if (observedContent) observedContent.scrollTop = 0
+  },
+  { flush: 'post' },
+)
 
 function scroll(direction: number) {
   if ((direction < 0 && !canScrollBack.value) || (direction > 0 && !canScrollForward.value)) return
@@ -66,36 +74,45 @@ function scroll(direction: number) {
 </script>
 
 <template>
-  <div ref="container">
+  <div
+    ref="container"
+    class="table-scroll-region"
+    :class="{ 'table-scroll-region--bounded': bounded }"
+  >
     <div
       v-if="overflow"
       class="table-scroll-controls"
     >
       <span>{{ t('dataTable.moreColumns') }}</span>
-      <button
-        type="button"
+      <Button
+        type="text"
+        size="small"
         :aria-label="name ? t('dataTable.scrollBackFor', { name }) : undefined"
         :aria-controls="scrollID"
         :aria-disabled="!canScrollBack"
         @click="scroll(-1)"
       >
         {{ t('dataTable.scrollBack') }}
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        type="text"
+        size="small"
         :aria-label="name ? t('dataTable.scrollForwardFor', { name }) : undefined"
         :aria-controls="scrollID"
         :aria-disabled="!canScrollForward"
         @click="scroll(1)"
       >
         {{ t('dataTable.scrollForward') }}
-      </button>
+      </Button>
     </div>
     <slot />
   </div>
 </template>
 
 <style scoped>
+.table-scroll-controls {
+  flex: none;
+}
 .table-scroll-controls {
   display: flex;
   align-items: center;
@@ -104,21 +121,6 @@ function scroll(direction: number) {
   padding: 8px 12px;
   color: var(--color-text-2);
   font-size: 13px;
-}
-.table-scroll-controls button {
-  color: var(--color-text-1);
-  background: var(--color-bg-2);
-  border: 1px solid var(--color-border-3);
-  border-radius: 4px;
-  padding: 5px 8px;
-}
-.table-scroll-controls button[aria-disabled='true'] {
-  opacity: 0.5;
-}
-:deep(.arco-table-th) {
-  color: var(--color-text-1);
-  font-weight: 600;
-  border-block-end: 1px solid var(--color-border-2);
 }
 :deep(.table-action-column .arco-table-column-handle) {
   display: none;

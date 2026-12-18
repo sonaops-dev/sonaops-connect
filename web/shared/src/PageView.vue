@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { uiMessage } from './api'
 import { t } from './locale'
-import { Alert, Button, Card } from '@arco-design/web-vue'
+import { Alert, Button } from '@arco-design/web-vue'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import { computed, ref, watch } from 'vue'
 import PageSkeleton from './PageSkeleton.vue'
@@ -9,6 +9,7 @@ import { beginWorkspaceLoad } from './workspaceLoading'
 import type { LoadStatus } from './pageData'
 const props = withDefaults(
   defineProps<{
+    layout?: 'list' | 'editor'
     title: string
     description: string
     loadError?: string
@@ -45,58 +46,75 @@ async function refresh() {
 </script>
 
 <template>
-  <Card
-    :bordered="false"
-    class="page-heading"
-  >
-    <div class="page-title">
-      <div>
-        <h1>{{ title }}</h1>
-        <p>{{ description }}</p>
-      </div>
-      <div
-        v-if="reload || ($slots.actions && !loadError)"
-        class="action-row"
-      >
-        <Button
-          v-if="reload"
-          shape="square"
-          :aria-label="t(reloadBusy ? 'pageView.refreshing' : 'pageView.refresh')"
-          :loading="reloadBusy"
-          :disabled="reloadBusy"
-          @click="refresh"
-        >
-          <template #icon><IconRefresh /></template>
-        </Button>
-        <slot
-          v-if="mayShow && hadSnapshot"
-          name="actions"
-        />
-      </div>
-    </div>
-  </Card>
-  <Alert
-    v-if="loadError || error || loadStatus === 'forbidden'"
-    type="error"
-    class="page-alert"
-    role="alert"
-  >
-    <span v-if="loadStatus === 'stale'">{{ t('pageView.stale') }} </span>
-    <span v-if="loadStatus === 'forbidden'">{{ t('pageView.forbidden') }} </span>
-    <span>{{ uiMessage(loadError || error || '') }}</span>
-    <a
-      v-if="loadError === 'common.sessionExpired' || error === 'common.sessionExpired'"
-      href="/auth/login"
-      >{{ t('pageView.signIn') }}</a
-    >
-  </Alert>
-  <PageSkeleton v-if="loadStatus === 'initial-loading'" />
   <div
-    v-if="hadSnapshot"
-    v-show="mayShow"
-    :aria-busy="loadStatus === 'refreshing'"
+    class="page-view"
+    :class="layout && `page-view--${layout}`"
   >
-    <slot />
+    <h1
+      v-if="layout === 'list' && !reload && !$slots.actions"
+      class="visually-hidden"
+    >
+      {{ title }}
+    </h1>
+    <header
+      v-else
+      class="page-heading"
+    >
+      <div class="page-title">
+        <div>
+          <h1>{{ title }}</h1>
+        </div>
+        <div
+          v-if="reload || ($slots.actions && !loadError)"
+          class="action-row"
+        >
+          <Button
+            v-if="reload"
+            shape="square"
+            :aria-label="t(reloadBusy ? 'pageView.refreshing' : 'pageView.refresh')"
+            :loading="reloadBusy"
+            :disabled="reloadBusy"
+            @click="refresh"
+          >
+            <template #icon><IconRefresh /></template>
+          </Button>
+          <slot
+            v-if="mayShow && hadSnapshot"
+            name="actions"
+          />
+        </div>
+      </div>
+    </header>
+    <Alert
+      v-if="loadError || error || loadStatus === 'forbidden'"
+      type="error"
+      class="page-alert"
+      role="alert"
+    >
+      <span v-if="loadStatus === 'stale'">{{ t('pageView.stale') }} </span>
+      <span v-if="loadStatus === 'forbidden'">{{ t('pageView.forbidden') }} </span>
+      <span>{{ uiMessage(loadError || error || '') }}</span>
+      <a
+        v-if="loadError === 'common.sessionExpired' || error === 'common.sessionExpired'"
+        href="/auth/login"
+        >{{ t('pageView.signIn') }}</a
+      >
+    </Alert>
+    <PageSkeleton v-if="loadStatus === 'initial-loading'" />
+    <div
+      class="page-view__body"
+      v-if="hadSnapshot"
+      v-show="mayShow"
+      :aria-busy="loadStatus === 'refreshing'"
+    >
+      <slot />
+    </div>
+    <div
+      v-if="layout === 'editor' && mayShow && $slots.footer"
+      class="page-view__footer"
+    >
+      <slot name="footer" />
+    </div>
+    <slot name="dialogs" />
   </div>
-  <slot name="dialogs" />
 </template>

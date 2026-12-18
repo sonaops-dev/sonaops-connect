@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { captureWorkspacePosition } from '../../../shared/src/workspaceScroll'
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Button, Input, Textarea, Alert, Tag } from '@arco-design/web-vue'
+import CopyButton from '../../../shared/src/CopyButton.vue'
+import CodePreview from '../../../shared/src/CodePreview.vue'
 import PageView from '../../../shared/src/PageView.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -36,27 +39,15 @@ function canLeave() {
 }
 defineExpose({ canLeave })
 const listPage = ref(1)
-const schemaWorkspace = ref<HTMLElement>()
-let listPosition: { top: number; trigger: string | null } | undefined
+const listPageSize = ref(10)
+let listPosition: ReturnType<typeof captureWorkspacePosition> | undefined
 watch(draft, (value, previous) => {
   if (value && !previous) {
-    listPosition = {
-      top: window.scrollY,
-      trigger: document.activeElement?.getAttribute('aria-label') ?? null,
-    }
-    void nextTick(() => {
-      window.scrollTo(0, 0)
-      schemaWorkspace.value?.focus({ preventScroll: true })
-    })
-  } else if (!value && previous && listPosition) {
-    const { top, trigger } = listPosition
+    listPosition = captureWorkspacePosition()
+    listPosition.reset()
+  } else if (!value && previous) {
+    listPosition?.restore()
     listPosition = undefined
-    void nextTick(() => {
-      Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label]'))
-        .find((button) => button.getAttribute('aria-label') === trigger)
-        ?.focus({ preventScroll: true })
-      window.scrollTo(0, top)
-    })
   }
 })
 function closeEditor() {
@@ -119,6 +110,7 @@ function publish(row: SharedSchema) {
 </script>
 <template>
   <PageView
+    :layout="draft ? 'editor' : 'list'"
     :title="draft ? draft.name || t('schemas.create') : heading.title"
     :description="heading.description"
     :load-status="status"
@@ -146,7 +138,7 @@ function publish(row: SharedSchema) {
     >
     <section
       v-if="!draft"
-      class="panel"
+      class="panel list-surface"
     >
       <EmptyState
         v-if="!data.length"
@@ -163,12 +155,11 @@ function publish(row: SharedSchema) {
       <DataTable
         v-else
         v-model:page="listPage"
+        v-model:page-size="listPageSize"
         :rows="data"
         :columns="[t('common.name'), t('schemas.revision'), t('common.actions')]"
         ><template #default="{ row, column }"
-          ><template v-if="column === 0"
-            ><strong>{{ row.name }}</strong
-            ><small>{{ row.key }}</small></template
+          ><template v-if="column === 0">{{ row.name }}</template
           ><code v-if="column === 1">{{ row.published_revision ?? '-' }}</code>
           <div
             v-if="column === 2"
@@ -206,7 +197,6 @@ function publish(row: SharedSchema) {
     </section>
     <section
       v-else
-      ref="schemaWorkspace"
       tabindex="-1"
       class="panel padded schema-workspace"
       :aria-label="t('schemas.schema')"
@@ -254,11 +244,11 @@ function publish(row: SharedSchema) {
             :schema="draft.definition"
             :label="t('schemas.definition')"
           />
-          <pre
+          <CodePreview
             v-else
-            class="code-block"
-            >{{ JSON.stringify(draft.definition, null, 2) }}</pre
-          >
+            :value="JSON.stringify(draft.definition, null, 2)"
+            :title="t('schemas.definition')"
+          />
         </fieldset>
       </form>
       <Alert
@@ -269,7 +259,10 @@ function publish(row: SharedSchema) {
       <section v-if="impact">
         <h3>{{ t('schemas.impact') }}</h3>
         <p>{{ t('schemas.noAutoUpdate') }}</p>
-        <pre class="code-block">{{ JSON.stringify(impact, null, 2) }}</pre>
+        <CodePreview
+          :value="JSON.stringify(impact, null, 2)"
+          :title="t('schemas.impact')"
+        />
       </section>
       <section>
         <h3>{{ t('schemas.revisions') }}</h3>
@@ -280,11 +273,16 @@ function publish(row: SharedSchema) {
           <summary>
             <code>{{ version.revision }}</code>
           </summary>
-          <pre class="code-block">{{ JSON.stringify(version.definition, null, 2) }}</pre>
+          <CodePreview
+            :value="JSON.stringify(version.definition, null, 2)"
+            :title="t('schemas.revisions')"
+          />
         </details>
       </section>
+    </section>
+    <template #footer>
       <footer
-        v-if="!draft.id || access.can('schemas:write', 'schema', draft.id)"
+        v-if="draft && (!draft.id || access.can('schemas:write', 'schema', draft.id))"
         class="action-row schema-actions"
       >
         <Button
@@ -301,7 +299,7 @@ function publish(row: SharedSchema) {
           >{{ t('apIs.saveDraft') }}</Button
         >
       </footer>
-    </section>
+    </template>
   </PageView>
 </template>
 
@@ -312,18 +310,12 @@ function publish(row: SharedSchema) {
   gap: 16px;
 }
 .schema-actions {
-  position: sticky;
-  bottom: 0;
   justify-content: end;
   background: var(--color-bg-2);
   border-top: 1px solid var(--line);
   padding-block: 12px;
 }
-@media (max-height: 600px) {
-  .schema-actions {
-    position: static;
-  }
-}
+
 .schema-draft {
   display: grid;
   gap: 16px;

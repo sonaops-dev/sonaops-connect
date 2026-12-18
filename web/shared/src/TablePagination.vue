@@ -1,127 +1,94 @@
 <script setup lang="ts">
-import { Button } from '@arco-design/web-vue'
 import { computed } from 'vue'
+import { Pagination } from '@arco-design/web-vue'
+import { IconLeft, IconRight } from '@arco-design/web-vue/es/icon'
 import { t } from './locale'
 
 const props = defineProps<{ total: number }>()
 const page = defineModel<number>('page', { required: true })
 const pageSize = defineModel<number>('pageSize', { required: true })
-const start = computed(() => (page.value - 1) * pageSize.value + 1)
-
-const count = computed(() => Math.max(1, Math.ceil(props.total / pageSize.value)))
-const numbers = computed(() => {
-  if (count.value <= 5) return Array.from({ length: count.value }, (_, i) => i + 1)
-  const first = Math.min(Math.max(2, page.value - 1), count.value - 3)
-  return [
-    1,
-    ...(first > 2 ? ['start'] : []),
-    first,
-    first + 1,
-    first + 2,
-    ...(first + 2 < count.value - 1 ? ['end'] : []),
-    count.value,
-  ]
-})
+const pageSizeProps = computed(() => ({
+  size: 'medium' as const,
+  'aria-label': t('dataTable.rowsPerPage'),
+}))
+const lastPage = computed(() => Math.max(1, Math.ceil(props.total / pageSize.value)))
 
 function resize(size: number) {
-  const first = start.value
   pageSize.value = size
-  page.value = Math.ceil(first / size)
+  page.value = 1
+}
+
+// Arco renders page items as clickable list items. Expose keyboard controls
+// inside its documented slots without changing the release's pointer behavior.
+function stepDisabled(type: string) {
+  return type === 'previous' ? page.value <= 1 : page.value >= lastPage.value
+}
+function activate(event: KeyboardEvent) {
+  if (event.currentTarget instanceof HTMLElement) event.currentTarget.click()
 }
 </script>
 
 <template>
   <nav
-    v-if="total > 0"
     class="table-pagination"
     :aria-label="t('dataTable.pagination')"
   >
-    <span aria-live="polite">{{
-      t('dataTable.range', { first: start, last: Math.min(page * pageSize, props.total), total })
-    }}</span>
-    <div
-      v-if="total > 10 || pageSize !== 10"
-      class="pagination-controls"
+    <Pagination
+      :current="page"
+      :page-size="pageSize"
+      :total="total"
+      :page-size-options="[10, 20, 50, 100]"
+      :page-size-props="pageSizeProps"
+      show-total
+      show-page-size
+      :show-jumper="false"
+      :simple="false"
+      :hide-on-single-page="false"
+      :buffer-size="1"
+      @change="page = $event"
+      @page-size-change="resize"
     >
-      <label>
-        {{ t('dataTable.rowsPerPage') }}
-        <select
-          :value="pageSize"
-          @change="resize(Number(($event.target as HTMLSelectElement).value))"
+      <template #page-item="{ page: item }">
+        <span
+          role="button"
+          tabindex="0"
+          :aria-label="t('dataTable.pageNumber', { page: item })"
+          :aria-current="page === item ? 'page' : undefined"
+          @keydown.enter.prevent="activate"
+          @keydown.space.prevent="activate"
+          >{{ item }}</span
         >
-          <option
-            v-for="size in [10, 20, 50, 100]"
-            :key="size"
-            :value="size"
-          >
-            {{ size }}
-          </option>
-        </select>
-      </label>
-      <Button
-        size="small"
-        :aria-disabled="page <= 1"
-        @click="page > 1 && page--"
-        >{{ t('dataTable.previous') }}</Button
-      >
-      <template v-if="count > 1">
-        <template
-          v-for="item in numbers"
-          :key="item"
-        >
-          <Button
-            v-if="typeof item === 'number'"
-            size="small"
-            :type="item === page ? 'primary' : 'text'"
-            :aria-current="item === page ? 'page' : undefined"
-            :aria-label="t('dataTable.pageNumber', { page: item })"
-            @click="page = item"
-            >{{ item }}</Button
-          >
-          <span
-            v-else
-            aria-hidden="true"
-            >…</span
-          >
-        </template>
       </template>
-      <Button
-        size="small"
-        :aria-disabled="page >= count"
-        @click="page < count && page++"
-        >{{ t('dataTable.next') }}</Button
-      >
-    </div>
+      <template #page-item-step="{ type }">
+        <span
+          role="button"
+          :tabindex="stepDisabled(type) ? -1 : 0"
+          :aria-label="t(type === 'previous' ? 'dataTable.previous' : 'dataTable.next')"
+          :aria-disabled="stepDisabled(type) || undefined"
+          @keydown.enter.prevent="activate"
+          @keydown.space.prevent="activate"
+          ><IconLeft v-if="type === 'previous'" /><IconRight v-else
+        /></span>
+      </template>
+    </Pagination>
   </nav>
 </template>
 
 <style scoped>
 .table-pagination {
+  flex: none;
+  min-width: 0;
   display: flex;
-  justify-content: space-between;
-  align-items: center;
+  justify-content: flex-end;
+  padding: 8px 16px;
+  border-top: 1px solid var(--color-border-2);
+}
+.table-pagination :deep(.arco-pagination) {
+  min-width: 0;
   flex-wrap: wrap;
-  gap: 12px;
-  padding: 12px 16px;
-  border-top: 1px solid var(--line);
-  color: var(--color-text-2);
-  font-size: 13px;
+  row-gap: 6px;
 }
-.pagination-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.pagination-controls select {
-  margin-inline: 4px;
-  padding: 3px 6px;
-  background: var(--color-bg-2);
-  color: var(--color-text-1);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-}
-.pagination-controls :deep([aria-disabled='true']) {
-  opacity: 0.5;
+.table-pagination :deep(.arco-pagination-total) {
+  height: auto;
 }
 </style>

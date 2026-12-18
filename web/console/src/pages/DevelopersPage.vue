@@ -139,6 +139,7 @@ function create() {
     @back="returnToDevelopers"
   />
   <PageView
+    layout="list"
     v-else
     :title="heading.title"
     :description="heading.description"
@@ -155,7 +156,7 @@ function create() {
         >{{ t('developers.createDeveloper') }}</Button
       ></template
     >
-    <section class="panel">
+    <section class="panel list-surface">
       <SearchForm
         v-if="data.developers.length"
         class="toolbar"
@@ -183,7 +184,7 @@ function create() {
       >
         <template #default="{ row, column }">
           <template v-if="column === 0"
-            ><strong>{{ row.name }}</strong
+            ><span>{{ row.name }}</span
             ><small>{{ row.email }}</small></template
           >
           <template v-if="column === 1">{{

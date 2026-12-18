@@ -7,6 +7,7 @@ const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 
 <template>
   <PageView
+    layout="list"
     :title="props.heading.title"
     :description="props.heading.description"
   >

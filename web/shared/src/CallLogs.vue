@@ -3,7 +3,15 @@ import CopyButton from './CopyButton.vue'
 import WorkspaceDrawer from './WorkspaceDrawer.vue'
 import { callOutcome } from './callOutcome'
 import { t } from './locale'
-import { Alert, Button, Descriptions, DescriptionsItem, Input, Tag } from '@arco-design/web-vue'
+import {
+  Alert,
+  Button,
+  DatePicker,
+  Descriptions,
+  DescriptionsItem,
+  Input,
+  Tag,
+} from '@arco-design/web-vue'
 import { computed, onMounted, ref } from 'vue'
 import DataTable from './DataTable.vue'
 import EmptyState from './EmptyState.vue'
@@ -49,6 +57,7 @@ const selected = ref<CallLog>()
 const pageSize = 20
 const cursors = ref([''])
 const hasOlder = ref(false)
+const batchRevision = ref(0)
 const failedPage = ref<number>()
 async function load(page?: number) {
   if (loading.value) return
@@ -80,6 +89,7 @@ async function load(page?: number) {
     hasOlder.value = result.length > pageSize
     cursors.value = [...cursors.value.slice(0, page ?? 0), before]
     appliedFilter.value = submitted
+    batchRevision.value++
     hasLoaded.value = true
     loadStatus.value = 'ready'
   } catch (err) {
@@ -122,7 +132,7 @@ onMounted(reload)
 
 <template>
   <section
-    class="panel"
+    class="panel list-surface"
     :aria-busy="loading"
   >
     <SearchForm
@@ -141,59 +151,71 @@ onMounted(reload)
           allow-clear
         />
       </label>
-      <label class="log-filter"
-        ><span>{{ t('common.api') }}</span>
-        <Input
-          v-model="filter.api"
-          :max-length="256"
-          :placeholder="t('callLogs.apiExample')"
-          :input-attrs="{ 'aria-label': t('common.api') }"
-          :disabled="loading"
-          allow-clear
-        />
-      </label>
-      <label class="log-filter"
-        ><span>{{ t('catalog.httpStatus') }}</span>
-        <Input
-          v-model="filter.status"
-          placeholder="200"
-          :input-attrs="{
-            type: 'number',
-            inputmode: 'numeric',
-            min: 100,
-            max: 599,
-            step: 1,
-            'aria-label': t('catalog.httpStatus'),
-          }"
-          :disabled="loading"
-        />
-      </label>
-      <label class="log-filter">
-        <span>{{ t('audit.requestId') }}</span>
-        <Input
-          v-model="filter.request_id"
-          :disabled="loading"
-          allow-clear
-          :max-length="256"
-          :placeholder="t('callLogs.requestExample')"
-        />
-      </label>
-      <label class="log-filter">
-        <span>{{ t('callLogs.fromUTC') }}</span>
-        <Input
-          v-model="filter.from"
-          :input-attrs="{ type: 'datetime-local', step: '0.001' }"
-          :disabled="loading"
-        />
-      </label>
-      <label class="log-filter">
-        <span>{{ t('callLogs.toUTC') }}</span>
-        <Input
-          v-model="filter.to"
-          :input-attrs="{ type: 'datetime-local', step: '0.001' }"
-          :disabled="loading"
-        />
-      </label>
+      <template #secondary>
+        <label class="log-filter"
+          ><span>{{ t('common.api') }}</span>
+          <Input
+            v-model="filter.api"
+            :max-length="256"
+            :placeholder="t('callLogs.apiExample')"
+            :input-attrs="{ 'aria-label': t('common.api') }"
+            :disabled="loading"
+            allow-clear
+          />
+        </label>
+      </template>
+      <template #advanced>
+        <label class="log-filter"
+          ><span>{{ t('catalog.httpStatus') }}</span>
+          <Input
+            v-model="filter.status"
+            placeholder="200"
+            :input-attrs="{
+              type: 'number',
+              inputmode: 'numeric',
+              min: 100,
+              max: 599,
+              step: 1,
+              'aria-label': t('catalog.httpStatus'),
+            }"
+            :disabled="loading"
+          />
+        </label>
+        <label class="log-filter">
+          <span>{{ t('audit.requestId') }}</span>
+          <Input
+            v-model="filter.request_id"
+            :disabled="loading"
+            allow-clear
+            :max-length="256"
+            :placeholder="t('callLogs.requestExample')"
+          />
+        </label>
+        <label class="log-filter">
+          <span>{{ t('callLogs.fromUTC') }}</span>
+          <DatePicker
+            :model-value="filter.from || undefined"
+            :placeholder="t('callLogs.fromUTC')"
+            show-time
+            allow-clear
+            value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
+            :disabled="loading"
+            @change="filter.from = String($event ?? '')"
+          />
+        </label>
+        <label class="log-filter">
+          <span>{{ t('callLogs.toUTC') }}</span>
+          <DatePicker
+            :model-value="filter.to || undefined"
+            :placeholder="t('callLogs.toUTC')"
+            show-time
+            allow-clear
+            value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
+            :disabled="loading"
+            @change="filter.to = String($event ?? '')"
+          />
+        </label>
+      </template>
       <template #actions>
         <Button
           v-if="hasAppliedFilter || Object.values(filter).some(Boolean)"
@@ -269,6 +291,7 @@ onMounted(reload)
       >
         <DataTable
           unpaginated
+          :scroll-key="batchRevision"
           :rows="rows"
           :columns="[
             t('audit.time'),
@@ -288,7 +311,7 @@ onMounted(reload)
               ></template
             >
             <template v-if="column === 1">
-              <strong>{{ row.api_name || t('callLogs.unknownApi') }}</strong>
+              <span>{{ row.api_name || t('callLogs.unknownApi') }}</span>
               <small>{{ row.app_name || t('callLogs.unknownApp') }}</small>
               <small v-if="row.method || row.api_path"
                 ><code>{{ row.method }} {{ row.api_path }}</code></small
@@ -316,7 +339,7 @@ onMounted(reload)
         </DataTable>
       </div>
       <nav
-        v-if="rows.length || cursors.length > 1"
+        v-if="hasLoaded"
         class="log-pagination"
         :aria-label="t('dataTable.pagination')"
       >
@@ -426,20 +449,13 @@ onMounted(reload)
 .log-filters {
   align-items: end;
   gap: 12px 16px;
-  padding: 16px 20px;
+  padding: 8px 16px;
 }
 .log-filter {
-  flex: 1 1 170px;
-  max-width: 260px;
+  display: grid;
+  width: min(200px, 100%);
   min-width: 0;
 }
-@container workspace (max-width: 420px) {
-  .log-filter {
-    flex-basis: 100%;
-    max-width: none;
-  }
-}
-
 .log-pagination {
   display: flex;
   flex-wrap: wrap;

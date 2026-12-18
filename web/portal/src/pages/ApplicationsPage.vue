@@ -42,7 +42,6 @@ const { data, busy, error, status, refresh } = usePageData(
   { applications: [], apis: [] },
 )
 providePageVisibility(status, refresh)
-const apiNames = computed(() => new Map(data.value.apis.map((api) => [api.id, api.name])))
 const { busy: saving, error: actionError, run } = useAction()
 const draft = ref<{
   governance?: GovernanceLimits
@@ -210,6 +209,7 @@ function save() {
 
 <template>
   <PageView
+    layout="list"
     :title="props.heading.title"
     :description="props.heading.description"
     :load-status="status"
@@ -252,7 +252,7 @@ function save() {
         >
       </div>
     </Alert>
-    <section class="panel">
+    <section class="panel list-surface">
       <Alert
         v-if="!data.apis.length"
         type="info"
@@ -283,7 +283,7 @@ function save() {
         >
           <template #default="{ row, column }">
             <template v-if="column === 0"
-              ><strong>{{ row.name }}</strong>
+              ><span>{{ row.name }}</span>
               <small v-if="row.description">{{ row.description }}</small></template
             >
             <template v-if="column === 1"
@@ -292,25 +292,15 @@ function save() {
               }}</Tag></template
             >
             <template v-if="column === 2">
-              <ul
-                v-if="row.api_ids.length"
-                class="application-apis"
-              >
-                <li
-                  v-for="id in row.api_ids.slice(0, 2)"
-                  :key="id"
-                >
-                  <template v-if="apiNames.has(id)">{{ apiNames.get(id) }}</template>
-                  <template v-else>{{ t('apiSelection.unavailableApi') }}</template>
-                </li>
-              </ul>
               <Button
-                v-if="row.api_ids.length > 2"
+                v-if="row.api_ids.length"
                 type="text"
+                :disabled="status !== 'ready'"
                 @click="openScope(row)"
-                >{{ t('applications.moreApis', { count: row.api_ids.length - 2 }) }}</Button
               >
-              <span v-if="!row.api_ids.length">–</span>
+                {{ t('applications.apiCount', { count: row.api_ids.length }) }}
+              </Button>
+              <span v-else>-</span>
             </template>
             <template v-if="column === 3">{{
               row.ip_allowlist?.length
@@ -499,10 +489,7 @@ function save() {
 .application-summary {
   margin-bottom: 20px;
 }
-.application-apis {
-  margin: 0;
-  padding-inline-start: 18px;
-}
+
 .application-apis code {
   overflow-wrap: anywhere;
 }

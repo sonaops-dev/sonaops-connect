@@ -6,7 +6,11 @@ const props = defineProps<{ heading: PageHeading }>()
 </script>
 
 <template>
-  <PageView :title="props.heading.title" :description="props.heading.description">
+  <PageView
+    layout="list"
+    :title="props.heading.title"
+    :description="props.heading.description"
+  >
     <CallLogs endpoint="/manage/portal/logs" />
   </PageView>
 </template>

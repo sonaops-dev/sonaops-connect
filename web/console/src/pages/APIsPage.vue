@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { captureWorkspacePosition } from '../../../shared/src/workspaceScroll'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
@@ -18,6 +19,8 @@ import Modal from '../../../shared/src/Modal.vue'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import PageView from '../../../shared/src/PageView.vue'
+import { useDesktopColumns } from '../../../shared/src/useDesktopColumns'
+import CopyButton from '../../../shared/src/CopyButton.vue'
 import TablePagination from '../../../shared/src/TablePagination.vue'
 import TableScrollRegion from '../../../shared/src/TableScrollRegion.vue'
 import type {
@@ -309,9 +312,18 @@ function selectRow(id: string, checked: boolean) {
   else next.delete(id)
   selected.value = [...next]
 }
+const desktopColumns = useDesktopColumns()
 const columns = computed(() => [
   { titleSlotName: 'selectionHeader', slotName: 'selection', width: 48 },
-  { title: t('apIs.nameRoute'), dataIndex: 'name', slotName: 'route', width: 300, minWidth: 180 },
+  { title: t('common.name'), dataIndex: 'name', width: 220, minWidth: 160 },
+  { title: t('callLogs.method'), dataIndex: 'method', width: 86 },
+  {
+    title: t('routeForm.publicPath'),
+    dataIndex: 'path',
+    slotName: 'path',
+    width: 260,
+    minWidth: 180,
+  },
   { title: t('apIs.group'), dataIndex: 'group', slotName: 'group', width: 150, minWidth: 100 },
   {
     title: t('apIs.release'),
@@ -339,8 +351,8 @@ const columns = computed(() => [
     dataIndex: 'actions',
     slotName: 'actions',
     headerCellClass: 'table-action-column',
-    width: 220,
-    fixed: 'right' as const,
+    width: 168,
+    fixed: desktopColumns.value ? ('right' as const) : undefined,
   },
 ])
 const initialRoute = ref('')
@@ -375,24 +387,14 @@ function canLeave() {
   return confirmEditorLeave()
 }
 defineExpose({ canLeave })
-let listReturn: { top: number; label: string | null } | undefined
+let listReturn: ReturnType<typeof captureWorkspacePosition> | undefined
 watch(route, (value, previous) => {
   if (value && !previous) {
-    listReturn = {
-      top: window.scrollY,
-      label: document.activeElement?.getAttribute('aria-label') ?? null,
-    }
-    void nextTick(() => window.scrollTo(0, 0))
-  } else if (!value && previous && listReturn) {
-    const { top, label } = listReturn
+    listReturn = captureWorkspacePosition()
+    listReturn.reset()
+  } else if (!value && previous) {
+    listReturn?.restore()
     listReturn = undefined
-    void nextTick(() => {
-      const trigger = Array.from(
-        document.querySelectorAll<HTMLButtonElement>('button[aria-label]'),
-      ).find((button) => button.getAttribute('aria-label') === label)
-      trigger?.focus({ preventScroll: true })
-      window.scrollTo(0, top)
-    })
   }
 })
 function closeEditor() {
@@ -617,6 +619,7 @@ function save(stay = false) {
     @created="taskCreated"
   />
   <PageView
+    layout="editor"
     v-if="route"
     :title="routeID ? t('apIs.editApi') : t('apIs.newApi')"
     :description="t('apIs.configureAndSaveADraftApiContract')"
@@ -659,6 +662,7 @@ function save(stay = false) {
       </ul>
     </section>
     <form
+      id="api-editor-form"
       ref="editorForm"
       class="dialog-form api-editor-form"
       novalidate
@@ -737,6 +741,8 @@ function save(stay = false) {
           </template>
         </template>
       </RouteForm>
+    </form>
+    <template #footer>
       <footer class="editor-actions">
         <p
           v-if="actionError"
@@ -753,12 +759,13 @@ function save(stay = false) {
         <Button
           type="primary"
           html-type="submit"
+          form="api-editor-form"
           :loading="saving"
           :disabled="workbenchBusy() || blocked"
           >{{ t(saveImportReview ? 'importCandidates.saveReview' : 'apIs.saveDraft') }}</Button
         >
       </footer>
-    </form>
+    </template>
   </PageView>
 
   <ImportCandidates
@@ -790,6 +797,7 @@ function save(stay = false) {
   />
 
   <PageView
+    layout="list"
     v-else-if="!route"
     :title="heading.title"
     :description="heading.description"
@@ -842,7 +850,7 @@ function save(stay = false) {
         >{{ t('apiUx.manageGroups') }}</a
       >
     </Alert>
-    <section class="panel">
+    <section class="panel list-surface">
       <SearchForm
         class="toolbar"
         @search="applyFilters"
@@ -852,36 +860,37 @@ function save(stay = false) {
           allow-clear
           :placeholder="t('apiUx.search')"
           :input-attrs="{ 'aria-label': t('apiUx.search') }"
-          style="max-width: 280px"
         />
-        <Select
-          v-model="draftFilters.method"
-          allow-clear
-          :placeholder="t('apIs.allMethods')"
-          :aria-label="t('apIs.filterByMethod')"
-          :options="['GET', 'POST', 'PUT', 'PATCH', 'DELETE']"
-          style="width: 150px"
-        />
-        <Select
-          v-model="draftFilters.group"
-          allow-clear
-          :placeholder="t('apIs.allGroups')"
-          :aria-label="t('apIs.filterByGroup')"
-          :options="data.groups.map((row) => ({ label: row.name, value: row.id }))"
-          style="width: 170px"
-        />
-        <Select
-          v-model="draftFilters.publication"
-          allow-clear
-          :placeholder="t('apIs.allReleases')"
-          :aria-label="t('apIs.filterByRelease')"
-          :options="[
-            { label: t('upstreamChanges.published'), value: 'published' },
-            { label: t('upstreamRelease.draft'), value: 'draft' },
-            { label: t('workspace.unpublished'), value: 'unpublished_changes' },
-          ]"
-          style="width: 160px"
-        />
+        <template #advanced>
+          <Select
+            v-model="draftFilters.method"
+            allow-clear
+            :placeholder="t('apIs.allMethods')"
+            :aria-label="t('apIs.filterByMethod')"
+            :options="['GET', 'POST', 'PUT', 'PATCH', 'DELETE']"
+            style="width: 200px"
+          />
+          <Select
+            v-model="draftFilters.group"
+            allow-clear
+            :placeholder="t('apIs.allGroups')"
+            :aria-label="t('apIs.filterByGroup')"
+            :options="data.groups.map((row) => ({ label: row.name, value: row.id }))"
+            style="width: 200px"
+          />
+          <Select
+            v-model="draftFilters.publication"
+            allow-clear
+            :placeholder="t('apIs.allReleases')"
+            :aria-label="t('apIs.filterByRelease')"
+            :options="[
+              { label: t('upstreamChanges.published'), value: 'published' },
+              { label: t('upstreamRelease.draft'), value: 'draft' },
+              { label: t('workspace.unpublished'), value: 'unpublished_changes' },
+            ]"
+            style="width: 200px"
+          />
+        </template>
       </SearchForm>
       <div
         v-if="selected.length"
@@ -895,14 +904,19 @@ function save(stay = false) {
         >
       </div>
       <div class="table-wrap">
-        <TableScrollRegion v-if="entries.length">
+        <TableScrollRegion
+          v-if="entries.length"
+          bounded
+          :scroll-key="`${currentPage}/${pageSize}`"
+        >
           <Table
             :data="pageEntries"
             :columns="columns"
             row-key="id"
             :bordered="false"
+            :scrollbar="false"
             column-resizable
-            :scroll="{ x: 1070 }"
+            :scroll="{ x: 1332 }"
             :pagination="false"
           >
             <template #selectionHeader>
@@ -933,15 +947,17 @@ function save(stay = false) {
                 />
               </label>
             </template>
-            <template #route="{ record: row }">
-              <strong>{{ row.name }}</strong>
-              <small class="path"
-                ><Tag
-                  color="arcoblue"
-                  size="small"
-                  >{{ row.method }}</Tag
-                ><code>{{ row.path }}</code></small
+            <template #path="{ record: row }">
+              <code
+                class="api-path"
+                :title="row.path"
+                >{{ row.path }}</code
               >
+              <CopyButton
+                v-if="row.path"
+                :value="row.path"
+                :name="t('routeForm.publicPath')"
+              />
             </template>
             <template #group="{ record: row }">{{ row.group || '-' }}</template>
             <template #release="{ record: row }"
@@ -1172,18 +1188,22 @@ function save(stay = false) {
   margin-block: 8px 0;
   padding-inline-start: 20px;
 }
+.api-path {
+  display: inline-block;
+  max-width: 155px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
 .api-editor-form :is(input, textarea, button, [role='combobox']) {
-  scroll-margin-block: 130px 75px;
+  scroll-margin-block: 65px 75px;
 }
 @media (max-height: 600px) {
   .api-editor-form :is(input, textarea, button, [role='combobox']) {
-    scroll-margin-block: 115px 12px;
+    scroll-margin-block: 65px 12px;
   }
 }
 .editor-actions {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -1200,10 +1220,5 @@ function save(stay = false) {
   flex: 1 1 240px;
   min-width: 0;
   margin: 0;
-}
-@media (max-height: 600px) {
-  .editor-actions {
-    position: static;
-  }
 }
 </style>

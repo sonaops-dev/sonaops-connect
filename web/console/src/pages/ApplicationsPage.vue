@@ -126,6 +126,7 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
 
 <template>
   <PageView
+    layout="list"
     :title="props.heading.title"
     :description="props.heading.description"
     :load-status="status"
@@ -133,7 +134,7 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
     :load-error="error"
     :reload="refresh"
   >
-    <section class="panel">
+    <section class="panel list-surface">
       <SearchForm
         class="toolbar"
         @search="applySearch"
@@ -160,7 +161,7 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
         >
           <template #default="{ row: r, column }">
             <template v-if="column === 0"
-              ><strong>{{ r.name }}</strong></template
+              ><span>{{ r.name }}</span></template
             >
             <template v-if="column === 1">{{
               r.developer_name || t('applications.unknownDeveloper')

@@ -2,8 +2,10 @@
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import { Button, Input, Textarea } from '@arco-design/web-vue'
+import CopyButton from '../../../shared/src/CopyButton.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -76,53 +78,65 @@ function save() {
 }
 
 const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
+const page = ref(1)
+const pageSize = ref(10)
+const visibleGroups = computed(() =>
+  groups.value.filter((row) => matches([row.name, row.description])),
+)
+watch(search, () => {
+  page.value = 1
+})
 </script>
 
 <template>
   <PageView
+    layout="list"
     :title="props.heading.title"
     :description="props.heading.description"
     :load-status="status"
     :load-error="error"
-    :reload-busy="busy"
-    :reload="refresh"
+    :reload="status === 'initial-error' ? refresh : undefined"
   >
-    <template #actions>
-      <Button
-        v-if="access.isAdmin()"
-        type="primary"
-        :disabled="status !== 'ready' || saving"
-        @click="openGroup()"
-        >{{ t('groups.newGroup') }}</Button
-      >
-    </template>
-    <section class="panel">
+    <section class="panel list-surface">
       <SearchForm
         class="toolbar"
         @search="applySearch"
       >
         <Input
           v-model="draftSearch"
-          :placeholder="t('common.filterList')"
-          :input-attrs="{ 'aria-label': t('common.filterList') }"
+          :placeholder="t('groups.searchExample')"
+          :input-attrs="{ 'aria-label': t('groups.searchExample') }"
           allow-clear
         />
+        <template #tools>
+          <Button
+            v-if="access.isAdmin()"
+            type="primary"
+            :disabled="status !== 'ready' || saving"
+            @click="openGroup()"
+            >{{ t('groups.newGroup') }}</Button
+          >
+          <Button
+            shape="square"
+            :loading="busy"
+            :aria-label="t('pageView.refresh')"
+            @click="refresh"
+          >
+            <template #icon><IconRefresh /></template>
+          </Button>
+        </template>
       </SearchForm>
       <div class="table-wrap">
         <DataTable
-          v-if="groups.filter((r) => matches([r.name, r.description])).length"
-          :key="search"
-          :rows="groups.filter((r) => matches([r.name, r.description]))"
+          v-model:page="page"
+          v-model:page-size="pageSize"
+          :scroll-key="`${search}/${page}/${pageSize}`"
+          :rows="visibleGroups"
           :column-widths="[220, undefined, 96]"
           :columns="[t('groups.groupName'), t('common.description'), t('common.actions')]"
         >
           <template #default="{ row: r, column }">
-            <template v-if="column === 0"
-              ><strong>{{ r.name }}</strong
-              ><small v-if="r.key"
-                ><code>{{ r.key }}</code></small
-              ></template
-            >
+            <span v-if="column === 0">{{ r.name }}</span>
             <template v-if="column === 1">{{ r.description || '-' }}</template>
             <template v-if="column === 2"
               ><Button
@@ -137,14 +151,17 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
               ></template
             >
           </template>
+          <template #empty>
+            <EmptyState
+              ><Button
+                v-if="search"
+                type="text"
+                @click="clearSearch"
+                >{{ t('apiUx.clearFilters') }}</Button
+              ></EmptyState
+            >
+          </template>
         </DataTable>
-        <EmptyState v-else
-          ><Button
-            v-if="search"
-            @click="clearSearch"
-            >{{ t('apiUx.clearFilters') }}</Button
-          ></EmptyState
-        >
       </div>
     </section>
     <template #dialogs>
@@ -171,6 +188,13 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
         >
           {{ t('pageView.recordChanged') }}
         </p>
+        <p v-if="record.key">
+          <code>{{ record.key }}</code>
+          <CopyButton
+            :value="record.key"
+            :name="t('groups.stableGroupKey')"
+          />
+        </p>
         <label
           >{{ t('common.name')
           }}<Input
@@ -180,12 +204,11 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
             :input-attrs="{ required: true }"
             :max-length="120"
         /></label>
-        <label
+        <label v-if="!record.id"
           >{{ t('groups.stableGroupKey')
           }}<Input
             v-model="record.key"
             :disabled="saving"
-            :readonly="Boolean(record.id)"
             :max-length="80"
             placeholder="orders"
         /></label>

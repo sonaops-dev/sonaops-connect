@@ -453,7 +453,7 @@ function download() {
           ]"
         >
           <template #default="{ row, column }">
-            <strong v-if="column === 0">{{ row.name }}</strong>
+            <span v-if="column === 0">{{ row.name }}</span>
             <Tag
               v-else-if="column === 1"
               :color="row.status === 'published' ? 'green' : 'orange'"

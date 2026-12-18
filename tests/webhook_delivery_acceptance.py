@@ -3,7 +3,7 @@
 import json
 from uuid import UUID
 
-from management_acceptance import call_tool, token_request
+from management_acceptance import bearer, call_tool, token_request
 
 
 def check_delivery_mcp(a, admin, target_key, target_id):
@@ -36,6 +36,20 @@ def check_delivery_mcp(a, admin, target_key, target_id):
     assert spec["paths"]["/webhook-delivery/events"]["post"]["security"] == [
         {"ManagementOAuth": ["webhooks:send"]}
     ]
+    rest_token = token_request(
+        caller,
+        a.management,
+        client["client_id"],
+        credentials["client_secret"],
+        resource=a.management + "/v1",
+    )["access_token"]
+    delivery_path = f"/v1/webhook-delivery/targets/{target_key}/deliveries"
+    caller.json(a.management, delivery_path, headers=bearer(rest_token), status=403)
+    history = spec["paths"]["/webhook-delivery/targets/{key}/deliveries"]["get"]
+    params = {param["name"]: param["schema"] for param in history["parameters"]}
+    assert params["page"]["default"] == 1 and params["page_size"]["default"] == 10
+    schema = history["responses"]["200"]["content"]["application/json"]["schema"]
+    assert set(schema["properties"]) == {"rows", "total"}
     event = {"id": "mcp-source-event", "targets": [target_key], "payload": {"fixture": True}}
     call_tool(caller, a.management, token, "enqueue_webhook_event", event, error="ACCESS_DENIED")
     admin.json(
@@ -57,7 +71,20 @@ def check_delivery_mcp(a, admin, target_key, target_id):
     result = call_tool(caller, a.management, token, "enqueue_webhook_event", event)
     again = call_tool(caller, a.management, token, "enqueue_webhook_event", event)
     assert again["id"] == result["id"] and again["replayed"]
-    print("PASS D04 MCP exact target authorization, durable enqueue and OpenAPI scope", flush=True)
+    second = call_tool(
+        caller, a.management, token, "enqueue_webhook_event", {**event, "id": "second"}
+    )
+    first_page = caller.json(
+        a.management, delivery_path + "?page_size=1", headers=bearer(rest_token)
+    )
+    next_page = caller.json(
+        a.management, delivery_path + "?page=2&page_size=1", headers=bearer(rest_token)
+    )
+    assert first_page["total"] == next_page["total"] == 2
+    assert [row["event_key"] for row in first_page["rows"]] == ["second"]
+    assert [row["event_id"] for row in first_page["rows"]] == [second["id"]]
+    assert [row["event_id"] for row in next_page["rows"]] == [result["id"]]
+    print("PASS D04 scoped REST history, pagination, OpenAPI shape and MCP enqueue", flush=True)
 
 
 def check_webhook_delivery(a):
@@ -98,8 +125,10 @@ def check_webhook_delivery(a):
     attempt_path = prefix + "/deliveries/" + delivery_id + "/attempts"
 
     def assert_failed(count):
-        deliveries = admin.json(a.console, delivery_path)
-        assert len(deliveries) == 1
+        page = admin.json(a.console, delivery_path + "?page=1&page_size=10")
+        deliveries = page["rows"]
+        assert page["total"] == 1 and len(deliveries) == 1
+        assert deliveries[0]["event_key"] == original["id"]
         assert deliveries[0]["state"] == "failed" and deliveries[0]["attempts"] == count, deliveries
         assert deliveries[0]["last_reason"] == "target_restricted"
         assert deliveries[0]["event_id"] == event_id
@@ -108,6 +137,11 @@ def check_webhook_delivery(a):
         assert "fixture-only" not in json.dumps((deliveries, history))
 
     a.eventually(lambda: assert_failed(1))
+    assert admin.json(a.console, delivery_path + "?page=2&page_size=10") == {
+        "rows": [],
+        "total": 1,
+    }
+    admin.json(a.console, delivery_path + "?page_size=101", status=400)
     replayed = admin.post(a.console, prefix + "/deliveries/" + delivery_id + "/replay", {}, 202)
     assert replayed["id"] == delivery_id and replayed["replays"] == 1
     a.eventually(lambda: assert_failed(2))

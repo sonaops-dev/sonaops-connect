@@ -13,6 +13,7 @@ const propertyGroup = useId()
 const props = defineProps<{ projection: Projection; label: string }>()
 const mappingKeys = new WeakMap<Projection, number>()
 const newMappingNames = new WeakMap<Projection, string>()
+const pendingNames = ref<Record<number, string>>({})
 let nextMappingKey = 0
 function mappingKey(projection: Projection) {
   projection = toRaw(projection)
@@ -146,12 +147,12 @@ function add() {
   })
 }
 
-function change(name: string, event: Event) {
-  const input = event.target as HTMLInputElement
+function change(name: string, value: string) {
   const fields = props.projection.properties
-  if (!fields) return
-  props.projection.properties = rename(fields, name, input.value)
-  if (fields === props.projection.properties) input.value = name
+  const field = fields?.[name]
+  if (!fields || !field) return
+  delete pendingNames.value[mappingKey(field)]
+  props.projection.properties = rename(fields, name, value)
 }
 </script>
 
@@ -227,12 +228,15 @@ function change(name: string, event: Event) {
         <div class="named-row">
           <label
             >{{ t('projectionEditor.publicPropertyName')
-            }}<input
-              :value="name"
-              :aria-label="t('projectionEditor.responseMappingProperty')"
+            }}<Input
+              :model-value="pendingNames[mappingKey(child)] ?? name"
+              :input-attrs="{
+                'aria-label': t('projectionEditor.responseMappingProperty'),
+                required: true,
+              }"
               placeholder="order_id"
-              required
-              @change="change(name, $event)"
+              @update:model-value="(value) => (pendingNames[mappingKey(child)] = value)"
+              @change="(value) => change(name, value)"
           /></label>
           <Button
             type="text"

@@ -268,6 +268,7 @@ function revoke() {
 
 <template>
   <PageView
+    layout="list"
     :title="heading.title"
     :description="heading.description"
     :load-status="status"
@@ -283,7 +284,7 @@ function revoke() {
         >{{ t('managementClients.newManagementApplication') }}</Button
       ></template
     >
-    <section class="panel padded">
+    <section class="panel padded list-surface">
       <p v-if="data.origin">
         <strong>{{ t('managementClients.managementOrigin') }}</strong>
         <code>{{ data.origin }}</code>
@@ -308,7 +309,7 @@ function revoke() {
         >
           <template #default="{ row: client, column }">
             <template v-if="column === 0"
-              ><strong>{{ client.name }}</strong
+              ><span>{{ client.name }}</span
               ><small v-if="client.description">{{ client.description }}</small></template
             >
             <code v-else-if="column === 1">{{ client.client_id }}</code>

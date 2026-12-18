@@ -47,6 +47,7 @@ watch(
 
 <template>
   <PageView
+    layout="list"
     :title="props.heading.title"
     :description="props.heading.description"
     :load-status="status"
@@ -54,7 +55,7 @@ watch(
     :load-error="error"
     :reload="refresh"
   >
-    <section class="panel">
+    <section class="panel list-surface">
       <div class="table-wrap">
         <DataTable
           v-if="audits.length"
@@ -70,7 +71,7 @@ watch(
           <template #default="{ row: r, column, index }">
             <template v-if="column === 0">{{ timestamp(r.occurred_at) }}</template>
             <template v-if="column === 1">
-              <strong>{{ r.operator_subject || r.actor }}</strong>
+              <span>{{ r.operator_subject || r.actor }}</span>
             </template>
             <template v-if="column === 2">{{ displayAction(r.action) }}</template>
             <template v-if="column === 3">{{ r.subject_name || '–' }}</template>

@@ -863,7 +863,7 @@ function setSuccessStatuses(event: Event) {
 }
 .api-sections {
   position: sticky;
-  top: var(--header-height, 60px);
+  top: 0;
   z-index: 3;
   display: flex;
   flex-wrap: wrap;
@@ -882,7 +882,7 @@ function setSuccessStatuses(event: Event) {
 .editor-section {
   display: grid;
   gap: 12px;
-  scroll-margin-top: calc(var(--header-height, 60px) + 64px);
+  scroll-margin-top: 64px;
 }
 .editor-section > .arco-btn {
   justify-self: start;

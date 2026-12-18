@@ -259,6 +259,7 @@ function resources(kind: string) {
 </script>
 <template>
   <PageView
+    layout="list"
     :title="heading.title"
     :description="heading.description"
     :load-status="status"
@@ -274,7 +275,7 @@ function resources(kind: string) {
         >{{ t('operators.create') }}</Button
       ></template
     >
-    <section class="panel">
+    <section class="panel list-surface">
       <DataTable
         :rows="data.accounts"
         :columns="[

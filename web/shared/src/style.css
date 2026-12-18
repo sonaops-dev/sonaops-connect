@@ -1,7 +1,6 @@
 :root {
   font-family: 'Inter Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-synthesis: none;
-  scrollbar-gutter: stable;
 }
 
 *,
@@ -12,7 +11,6 @@
 body {
   --error-text: #a92c2c;
   margin: 0;
-  min-width: 320px;
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -145,7 +143,7 @@ table:not(.arco-table-element) td {
 table:not(.arco-table-element) th {
   white-space: nowrap;
   font-size: 12px;
-  font-weight: 620;
+  font-weight: 600;
   color: #54665d;
   background: #f8faf9;
 }
@@ -178,7 +176,7 @@ td small {
   background: #eef1f0;
   color: #4f6058;
   font-size: 11px;
-  font-weight: 640;
+  font-weight: 600;
   white-space: nowrap;
 }
 .pill.good {
@@ -236,7 +234,7 @@ td small {
   align-items: center;
   gap: 8px;
   border-radius: 8px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .metrics {
   display: grid;
@@ -282,7 +280,7 @@ td small {
   align-content: start;
 }
 .step a {
-  font-weight: 650;
+  font-weight: 600;
   font-size: 13px;
 }
 .step svg {
@@ -310,12 +308,12 @@ label:not([class*='arco-']) {
   display: grid;
   gap: 6px;
   font-size: 13px;
-  font-weight: 620;
+  font-weight: 600;
   color: #314a3f;
 }
 label:not([class*='arco-']) small {
   color: var(--muted);
-  font-weight: 450;
+  font-weight: 400;
 }
 input:not([type='checkbox']):not([class*='arco-']),
 select:not([class*='arco-']),
@@ -347,7 +345,7 @@ fieldset {
 legend {
   padding-inline: 5px;
   color: #304b3e;
-  font-weight: 620;
+  font-weight: 600;
 }
 .arco-modal.workspace-modal {
   display: inline-flex;
@@ -375,7 +373,7 @@ legend {
 }
 .advanced-settings summary {
   cursor: pointer;
-  font-weight: 620;
+  font-weight: 600;
 }
 .advanced-settings[open] summary {
   margin-bottom: 12px;
@@ -393,9 +391,8 @@ legend {
 }
 .toolbar {
   display: flex;
-  gap: 8px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--line);
+  gap: 12px;
+  min-height: 48px;
   flex-wrap: wrap;
   align-items: center;
 }
@@ -457,7 +454,7 @@ legend {
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  font-weight: 640;
+  font-weight: 600;
   font-size: 13px;
 }
 .primary-link {
@@ -486,7 +483,7 @@ legend {
   gap: 8px;
   font-size: 13px;
   color: #386652;
-  font-weight: 650;
+  font-weight: 600;
 }
 .landing-label span {
   display: inline-block;
@@ -575,9 +572,6 @@ legend {
   margin-top: 14px;
 }
 @media (max-width: 920px) {
-  .content {
-    padding: 24px 18px;
-  }
   .metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -611,18 +605,23 @@ body[arco-theme='dark'] {
 }
 .workspace {
   --header-height: 60px;
-  min-height: 100vh;
+  --workspace-table-header: #f6f8fa;
+  height: 100vh;
+  height: 100dvh;
+  overflow: clip;
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
-  grid-template-rows: var(--header-height) 1fr;
+  grid-template-rows: var(--header-height) minmax(0, 1fr);
   background: var(--app-background);
+}
+body[arco-theme='dark'] .workspace {
+  --workspace-table-header: #1f2228;
 }
 .workspace-collapsed {
   grid-template-columns: 48px minmax(0, 1fr);
 }
 .topbar {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 10;
   grid-column: 1 / -1;
   display: flex;
@@ -657,13 +656,19 @@ body[arco-theme='dark'] {
   align-items: center;
   gap: 16px;
 }
-.work-body {
+.work-body,
+.content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
   min-width: 0;
+  min-height: 0;
+}
+.work-body {
+  overflow: clip;
 }
 .sidebar {
-  position: sticky;
-  top: var(--header-height);
-  height: calc(100dvh - var(--header-height));
+  min-height: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -730,6 +735,7 @@ body[arco-theme='dark'] {
   }
 }
 .workspace-breadcrumb {
+  flex: none;
   min-height: 44px;
   display: flex;
   align-items: center;
@@ -740,26 +746,124 @@ body[arco-theme='dark'] {
   flex: none;
   margin-inline-end: auto;
 }
-.workspace input::placeholder,
-.workspace textarea::placeholder,
-.arco-modal input::placeholder,
-.arco-modal textarea::placeholder,
-.arco-drawer input::placeholder,
-.arco-drawer textarea::placeholder {
-  color: var(--color-text-3);
-  opacity: 1;
-}
 .mobile-toggle,
 .mobile-close,
 .sidebar-overlay {
   display: none;
 }
 .content {
-  container: workspace / inline-size;
-  padding: 0 20px 20px;
+  container: workspace / size;
+  padding-inline: 14px;
+}
+.workspace-page {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+.page-view {
+  min-width: 0;
+}
+.list-surface {
+  padding: 16px;
+  min-width: 0;
+  border: 0;
+  background: var(--color-bg-2);
+}
+.list-surface > .toolbar {
+  margin-bottom: 8px;
+}
+.table-scroll-region .arco-table-th {
+  background-color: var(--workspace-table-header, var(--color-fill-2));
+}
+.table-scroll-region .arco-table-th.arco-table-col-sorted {
+  background-color: var(--color-neutral-3);
+}
+@container workspace (min-height: 240px) {
+  .workspace-page:has(> .page-view--editor),
+  .page-view--editor {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: clip;
+  }
+  .page-view--editor > .page-view__body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+}
+@container workspace (min-height: 300px) {
+  .workspace-page:has(> .page-view--list) {
+    display: flex;
+    flex-direction: column;
+    overflow: clip;
+  }
+  .page-view--list,
+  .page-view--list > .page-view__body,
+  .list-surface,
+  .list-surface > .table-wrap,
+  .list-surface .data-table,
+  .list-card > .arco-card-body,
+  .list-card > .arco-card-body > .table-wrap {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+  }
+  .page-view--list > .page-view__body {
+    overflow: clip;
+  }
+  .list-surface .table-scroll-region--bounded,
+  .list-surface .table-scroll-region--bounded .arco-table,
+  .list-surface .table-scroll-region--bounded .arco-table-container {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+  }
+  .list-surface .table-scroll-region--bounded .arco-table-content {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding-top: 44px;
+  }
+  .list-surface .table-scroll-region--bounded .arco-table-th {
+    position: sticky;
+    top: 0;
+    z-index: 12;
+  }
+  .list-surface .table-scroll-region--bounded .arco-table-th.arco-table-col-fixed-right {
+    z-index: 13;
+  }
+  .list-surface > :is(.toolbar, .log-pagination, .table-pagination) {
+    flex-shrink: 0;
+  }
+  .list-surface .table-wrap {
+    overflow: clip;
+  }
+  .list-surface > .arco-empty,
+  .list-surface > .table-wrap > .arco-empty {
+    flex: 1;
+  }
+}
+.page-view__footer {
+  flex: none;
+  margin-top: 8px;
 }
 .page-heading {
-  margin-bottom: 16px;
+  flex: none;
+  margin-bottom: 14px;
 }
 .page-title {
   display: flex;
@@ -969,7 +1073,7 @@ fieldset,
     gap: 8px;
   }
   .content {
-    padding: 0 12px 20px;
+    padding-inline: 12px;
   }
 }
 @media (max-width: 420px) {
@@ -1097,9 +1201,10 @@ body[arco-theme='dark'] .sidebar .arco-menu-group-title {
   }
 }
 .toolbar > .arco-input-wrapper {
-  width: min(100%, 280px);
+  width: min(100%, 200px);
 }
 .workspace-drawer-body {
+  overscroll-behavior: contain;
   padding: 20px 24px;
   scrollbar-gutter: stable;
 }
@@ -1107,4 +1212,31 @@ body[arco-theme='dark'] .sidebar .arco-menu-group-title {
   .workspace-drawer-body {
     padding: 16px;
   }
+}
+
+body.workspace-dialog-open
+  .workspace
+  :is(.workspace-page, .page-view__body, .arco-table-content, .sidebar nav) {
+  overflow: hidden;
+}
+
+/* Cells stay single-line as the container narrows. The table owns horizontal
+   scrolling, and its columns retain their widths. */
+.table-scroll-region--bounded :is(.arco-table-th, .arco-table-td) {
+  white-space: nowrap;
+}
+.table-scroll-region--bounded .arco-table-td :is(small, .table-actions, .action-row) {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  margin-inline: 4px;
+  white-space: nowrap;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

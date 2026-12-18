@@ -204,6 +204,7 @@ function save() {
 
 <template>
   <PageView
+    layout="list"
     :title="props.heading.title"
     :description="props.heading.description"
     :load-status="status"
@@ -220,6 +221,7 @@ function save() {
       >
     </template>
     <Card
+      class="list-surface list-card"
       :title="t('versions.releaseHistory')"
       :body-style="{ padding: 0 }"
     >
@@ -436,7 +438,7 @@ function save() {
                   v-for="row in rows"
                   :key="row.id"
                 >
-                  <strong>{{ row.name }}</strong>
+                  <span>{{ row.name }}</span>
                   <code>{{ row.method }} {{ row.path }}</code>
                   <small v-if="row.fields?.length">{{ row.fields.join(', ') }}</small>
                   <p

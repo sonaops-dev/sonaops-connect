@@ -48,12 +48,14 @@ const workspaceName = computed(() =>
   t(props.mode === 'console' ? 'common.adminConsole' : 'common.developerPortal'),
 )
 const open = ref(false)
+const keyboardViewport = ref<number>()
 const collapsed = ref(false)
 const openButton = ref<InstanceType<typeof Button>>()
 const desktopButton = ref<InstanceType<typeof Button>>()
 const closeButton = ref<InstanceType<typeof Button>>()
 const sidebar = ref<HTMLElement>()
 const mainContent = ref<HTMLElement>()
+const pageScroll = ref<HTMLElement>()
 const accountOpen = ref(false)
 const accountContainer = ref<HTMLElement>()
 const accountButton = ref<InstanceType<typeof Button>>()
@@ -82,7 +84,11 @@ function signOut() {
 }
 watch(
   () => props.page,
-  () => nextTick(() => mainContent.value?.focus({ preventScroll: true })),
+  () =>
+    nextTick(() => {
+      if (pageScroll.value) pageScroll.value.scrollTop = 0
+      mainContent.value?.focus({ preventScroll: true })
+    }),
 )
 function openNavigation() {
   open.value = true
@@ -137,6 +143,13 @@ function onKeydown(event: KeyboardEvent) {
     first.focus()
   }
 }
+function updateVisualViewport() {
+  const viewport = window.visualViewport
+  keyboardViewport.value =
+    viewport && viewport.scale === 1 && viewport.height < window.innerHeight - 80
+      ? Math.round(viewport.height)
+      : undefined
+}
 function onResize() {
   if (open.value && window.innerWidth > 700) {
     open.value = false
@@ -146,11 +159,14 @@ function onResize() {
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onResize)
+  window.visualViewport?.addEventListener('resize', updateVisualViewport)
+  updateVisualViewport()
   document.addEventListener('pointerdown', onPointerDown)
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', onResize)
+  window.visualViewport?.removeEventListener('resize', updateVisualViewport)
   document.removeEventListener('pointerdown', onPointerDown)
 })
 const dark = ref(localStorage.getItem('sonaops-theme') === 'dark')
@@ -178,6 +194,7 @@ function deactivatePage(element: Element) {
   <div
     class="workspace"
     :class="[mode, { 'workspace-collapsed': collapsed }]"
+    :style="keyboardViewport ? { height: `${keyboardViewport}px` } : undefined"
   >
     <a
       class="skip-link"
@@ -368,6 +385,7 @@ function deactivatePage(element: Element) {
         >
           <div
             :key="page"
+            ref="pageScroll"
             class="workspace-page"
           >
             <slot />

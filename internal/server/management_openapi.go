@@ -93,7 +93,7 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /webhook-delivery/targets/{key}/rotate":    {"201", managementSchema[struct{}](), managementSchema[webhook.TargetCredential]()},
 		"POST /webhook-delivery/targets/{key}/disable":   {"204", managementSchema[struct{}](), nil},
 		"POST /webhook-delivery/events":                  {"202", managementSchema[webhook.EventInput](), managementSchema[webhook.EventReceipt]()},
-		"GET /webhook-delivery/targets/{key}/deliveries": {"200", nil, managementSchema[[]webhook.Delivery]()},
+		"GET /webhook-delivery/targets/{key}/deliveries": {"200", nil, managementSchema[webhook.DeliveryPage]()},
 		"GET /webhook-delivery/deliveries/{id}/attempts": {"200", nil, managementSchema[[]webhook.Attempt]()},
 		"POST /webhook-delivery/deliveries/{id}/replay":  {"202", managementSchema[struct{}](), managementSchema[webhook.Delivery]()},
 		"PATCH /upstreams/{id}/auth-profiles/{profileID}": {"204", managementSchema[struct {
@@ -260,6 +260,10 @@ func managementParameters(path string) []map[string]any {
 			schema = map[string]string{"type": "integer", "format": "int64"}
 		}
 		parameters = append(parameters, map[string]any{"name": match[1], "in": "path", "required": true, "schema": schema})
+	}
+	if path == "/webhook-delivery/targets/{key}/deliveries" {
+		parameters = append(parameters, map[string]any{"name": "page", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 1_000_000, "default": 1}})
+		parameters = append(parameters, map[string]any{"name": "page_size", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "default": 10}})
 	}
 	if path == "/audit" || path == "/logs" {
 		parameters = append(parameters, map[string]any{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "maximum": 200}})

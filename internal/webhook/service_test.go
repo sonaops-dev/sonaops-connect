@@ -228,8 +228,9 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 	if err := service.settle(ctx, stale, attemptResult{reason: "delivered"}); err != nil {
 		t.Fatal("stale settlement", err)
 	}
-	rows, err := service.ListDeliveries(ctx, "fixture")
-	if err != nil || len(rows) != 1 || rows[0].State != "pending" || rows[0].LastReason != "http_retryable" || rows[0].NextAttemptAt.Before(time.Now()) {
+	page, err := service.ListDeliveries(ctx, "fixture", 1, 10)
+	rows := page.Rows
+	if err != nil || page.Total != 1 || len(rows) != 1 || rows[0].State != "pending" || rows[0].LastReason != "http_retryable" || rows[0].NextAttemptAt.Before(time.Now()) {
 		t.Fatal("durable backoff", rows, err)
 	}
 	due()

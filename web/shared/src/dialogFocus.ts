@@ -21,6 +21,7 @@ function activate(element: HTMLElement) {
     element.setAttribute('aria-hidden', 'true')
     dialogs.splice(next, 0, element)
   }
+  document.body.classList.add('workspace-dialog-open')
   const onKeydown = (event: KeyboardEvent) => {
     if (event.key !== 'Tab' || dialogs.at(-1) !== element) return
     const candidates = [...element.querySelectorAll<HTMLElement>(selector)].filter(
@@ -77,6 +78,7 @@ function activate(element: HTMLElement) {
     const index = dialogs.lastIndexOf(element)
     const wasTop = index === dialogs.length - 1
     if (index !== -1) dialogs.splice(index, 1)
+    if (!dialogs.length) document.body.classList.remove('workspace-dialog-open')
     element.removeAttribute('inert')
     element.removeAttribute('aria-hidden')
     if (wasTop) {
@@ -84,7 +86,7 @@ function activate(element: HTMLElement) {
       dialogs.at(-1)?.removeAttribute('aria-hidden')
     }
     if (wasTop && previous?.isConnected && (!dialogs.length || dialogs.at(-1)?.contains(previous)))
-      previous.focus()
+      previous.focus({ preventScroll: true })
   })
   void nextTick(() => {
     if (element.isConnected && dialogs.at(-1) === element) element.focus({ preventScroll: true })

@@ -5,8 +5,10 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { watch } from 'vue'
 import { Alert, Badge, Button, Form, Input, Message, Tag } from '@arco-design/web-vue'
 import { APIError, uiMessage } from '../../../shared/src/api'
+import { captureWorkspacePosition } from '../../../shared/src/workspaceScroll'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -69,6 +71,21 @@ const selected = computed(
     actualSelected.value ??
     (selectedSnapshot.value?.id === selectedID.value ? selectedSnapshot.value : undefined),
 )
+const listPage = ref(1)
+const listPageSize = ref(10)
+let listPosition: ReturnType<typeof captureWorkspacePosition> | undefined
+watch(search, () => {
+  listPage.value = 1
+})
+watch(selected, (value, previous) => {
+  if (value && !previous) {
+    listPosition = captureWorkspacePosition()
+    listPosition.reset()
+  } else if (!value && previous) {
+    listPosition?.restore()
+    listPosition = undefined
+  }
+})
 const ready = computed(() => status.value === 'ready')
 const restricted = computed(() => !['ready', 'refreshing', 'stale'].includes(status.value))
 const operationBaseline = ref('')
@@ -352,6 +369,7 @@ function releaseSaved() {
 
 <template>
   <PageView
+    :layout="selected ? 'editor' : 'list'"
     :title="props.heading.title"
     :description="props.heading.description"
     :load-status="status"
@@ -549,7 +567,7 @@ function releaseSaved() {
             :columns="['API', t('upstreams.references')]"
           >
             <template #default="{ row, column }">
-              <strong v-if="column === 0">{{ row.name }}</strong>
+              <span v-if="column === 0">{{ row.name }}</span>
               <div
                 v-else
                 class="action-row"
@@ -574,7 +592,7 @@ function releaseSaved() {
 
     <section
       v-else
-      class="panel"
+      class="panel list-surface"
     >
       <SearchForm
         v-if="upstreams.length"
@@ -591,7 +609,8 @@ function releaseSaved() {
       <div class="table-wrap">
         <DataTable
           v-if="filtered.length"
-          :key="search"
+          v-model:page="listPage"
+          v-model:page-size="listPageSize"
           :rows="filtered"
           :columns="[
             t('routeForm.upstream'),
@@ -602,7 +621,7 @@ function releaseSaved() {
         >
           <template #default="{ row, column }">
             <template v-if="column === 0"
-              ><strong>{{ row.name }}</strong
+              ><span>{{ row.name }}</span
               ><small>{{ row.identifier }}</small></template
             >
             <code v-if="column === 1">{{ endpoint(row) }}</code>
