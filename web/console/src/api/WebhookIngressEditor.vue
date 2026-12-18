@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Checkbox, InputNumber, Select } from '@arco-design/web-vue'
+import { Switch, InputNumber, Select } from '@arco-design/web-vue'
 import { ref, watch } from 'vue'
 import type { APIRoute } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
@@ -91,13 +91,15 @@ function confirmToggle() {
 </script>
 
 <template>
-  <div class="form-grid">
-    <Checkbox
-      class="api-checkbox"
-      :model-value="!!route.inbound_webhook"
-      @update:model-value="toggle($event === true)"
-      >{{ t('workspace.webhook.inbound') }}</Checkbox
-    >
+  <div class="form-grid option-fields">
+    <label class="full option-toggle">
+      <span>{{ t('workspace.webhook.inbound') }}</span>
+      <Switch
+        :aria-label="t('workspace.webhook.inbound')"
+        :model-value="!!route.inbound_webhook"
+        @change="toggle($event === true)"
+      />
+    </label>
     <template v-if="route.inbound_webhook">
       <p class="full">
         {{ t('workspace.webhook.profileHelp') }}

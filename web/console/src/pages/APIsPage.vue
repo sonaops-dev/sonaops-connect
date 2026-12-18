@@ -1205,11 +1205,6 @@ function save(stay = false) {
   text-overflow: ellipsis;
   vertical-align: middle;
 }
-.registration {
-  width: 100%;
-  max-width: 1600px;
-  margin-inline: auto;
-}
 .registration :deep(.page-title h1) {
   font-size: 20px;
   overflow-wrap: anywhere;

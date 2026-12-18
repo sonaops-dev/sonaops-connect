@@ -1304,6 +1304,13 @@ export default {
   'workspace.selectTarget': 'Select a service in Upstream forwarding first.',
   'workspace.unmapped': 'Missing upstream bindings',
   'workspace.saved': 'Draft saved',
+  'workspace.hintJson': 'Choose which upstream fields to expose in Response handling.',
+  'workspace.hintRaw': 'Forward the body as-is, subject to media type and size limits.',
+  'workspace.hintSse': 'Send a stream of server-sent events.',
+  'workspace.hintNdjson': 'Stream one JSON record per line.',
+  'workspace.hintWs':
+    'Use GET for both handshakes and configure bidirectional messages in Response handling.',
+  'workspace.identity': 'API details',
   'workspace.forward': 'Upstream forwarding',
   'workspace.obsolete': 'No longer in the URL template',
   'workspace.clean': 'Remove obsolete parameters',

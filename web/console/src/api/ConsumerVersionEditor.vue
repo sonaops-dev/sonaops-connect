@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Checkbox, DatePicker, Input, Select, Textarea } from '@arco-design/web-vue'
+import { Switch, DatePicker, Input, Select, Textarea } from '@arco-design/web-vue'
 import { nextTick, ref } from 'vue'
 import { t } from '../../../shared/src/locale'
 import type { ConsumerVersion } from '../../../shared/src/api'
@@ -112,14 +112,15 @@ function updateDate(
 </script>
 
 <template>
-  <fieldset class="form-grid">
-    <legend>{{ t('apiVersion.title') }}</legend>
-    <Checkbox
-      :model-value="!!version"
-      @change="(enabled) => toggle(enabled === true)"
-    >
-      {{ t('apiVersion.enable') }}
-    </Checkbox>
+  <div class="form-grid option-fields">
+    <label class="full option-toggle">
+      <span>{{ t('apiVersion.enable') }}</span>
+      <Switch
+        :aria-label="t('apiVersion.enable')"
+        :model-value="!!version"
+        @change="toggle($event === true)"
+      />
+    </label>
     <template v-if="version">
       <label
         >{{ t('apiVersion.family')
@@ -136,6 +137,7 @@ function updateDate(
           :max-length="32"
       /></label>
       <div ref="stateSelect">
+        <div>{{ t('common.status') }}</div>
         <Select
           :model-value="version.state"
           :aria-label="t('common.status')"
@@ -182,7 +184,7 @@ function updateDate(
         </label>
       </template>
     </template>
-  </fieldset>
+  </div>
   <Modal
     v-if="pending"
     :title="t('apiVersion.discardTitle')"
