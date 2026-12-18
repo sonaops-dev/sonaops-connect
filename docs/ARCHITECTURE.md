@@ -62,7 +62,7 @@ Auth、Server、Gateway 仅在私网提供自身指标 API，低基数标签覆�
 
 异步任务模板原子生成提交、状态及业务选用的其他操作。任务和结果由上游持久化。全快照验证操作依赖，调用权按明确 API ID 授予。Location 由本地公开路径产生。声明按键恢复的任务在提交结果未知时使用原幂等键查询。[异步任务](ASYNC_TASKS.md)
 
-当前唯一格式为快照 schema 10、ApiBundle sonaops.io/v7。空库单一基线，无旧格式兼容路径。
+当前唯一格式为快照 schema 11、ApiBundle sonaops.io/v7。空库单一基线，无旧格式兼容路径。
 
 消费者版本以独立 API ID、路由和显式授权发布。OpenAPI 逐操作导入支持审核后原子创建选定草稿。长期 SSE 可声明上游游标，NDJSON 逐记录执行。开发者门户提供授权过滤后的迁移资料，Mock 从独立管理入口调用已审核样例。[消费者契约与联调](CONSUMER_CONTRACTS.md)
 
@@ -70,7 +70,7 @@ Gateway 执行双向 WebSocket 会话和已签名的 Webhook 接收。Server 在
 
 ## 后续能力
 
-NDJSON、Webhook 投递在有实际业务需求时独立交付。WebSocket、gRPC、GraphQL、SOAP 及业务 MCP 分别评审执行模型和权限边界。管理 MCP 的存在不自动开放业务工具。
+[M17–M23 开发计划](DEVELOPMENT_PLAN.md)与[详细设计](DELIVERY_DESIGN.md)覆盖可复用测试、上游回归、Bundle 导入诊断、版本迁移、请求耗时、门户 WebSocket 调试和容量验证。以上均为规划项。管理 MCP 的存在不自动开放业务工具。
 
 ## 参考
 
