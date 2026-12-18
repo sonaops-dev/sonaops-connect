@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { Switch, InputNumber, Select } from '@arco-design/web-vue'
+import { enableWebhook } from './formats'
+import LimitField from '../../../shared/src/LimitField.vue'
+import { Switch, Select } from '@arco-design/web-vue'
 import { ref, watch } from 'vue'
 import type { APIRoute } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
@@ -65,28 +67,7 @@ function confirmToggle() {
     delete route.inbound_webhook
     return
   }
-  route.inbound_webhook = {
-    protocol: 'standard_webhooks',
-    profile_key: '',
-    tolerance_seconds: 300,
-    retention_seconds: 86400,
-    max_body_bytes: 262144,
-  }
-  route.method = 'POST'
-  route.upstream_method = 'POST'
-  if (!route.path.startsWith('/api/webhooks/') || /[{}]/.test(route.path))
-    route.path = '/api/webhooks/'
-  const previous = route.public_request.body ?? { type: 'object', properties: {} }
-  route.public_request = { format: 'json', body_required: true, body: previous }
-  const upstream = route.upstream_request.body ?? { type: 'object', properties: {} }
-  route.upstream_request = { format: 'json', body_required: true, body: upstream }
-  route.bindings = route.bindings.filter((binding) => binding.target.startsWith('body.'))
-  route.public_response = { mode: 'single', format: 'json', status: 204 }
-  route.outcome = { success_statuses: [204], errors: [] }
-  delete route.stream_policy
-  delete route.transfer_policy
-  delete route.call_policy
-  delete route.task
+  enableWebhook(route)
 }
 </script>
 
@@ -105,54 +86,43 @@ function confirmToggle() {
         {{ t('workspace.webhook.profileHelp') }}
         <span v-if="!route.upstream_id">{{ t('workspace.selectTarget') }}</span>
       </p>
-      <label>
-        {{ t('workspace.webhook.profile') }}
+      <div class="profile">
+        <span>{{ t('workspace.webhook.profile') }} <i aria-hidden="true">*</i></span>
         <Select
           v-model="route.inbound_webhook.profile_key"
           :disabled="!route.upstream_id"
           :aria-label="t('workspace.webhook.profile')"
           :options="profiles.map((profile) => ({ value: profile.key, label: profile.name }))"
         />
-      </label>
+      </div>
       <p
+        class="full"
         v-if="error"
         role="alert"
       >
         {{ error }}
       </p>
-      <label>
-        {{ t('workspace.webhook.tolerance') }}
-        <InputNumber
-          :placeholder="t('forms.enterNumber')"
-          v-model="route.inbound_webhook.tolerance_seconds"
-          :precision="0"
-          :min="30"
-          :max="300"
-          :input-attrs="{ required: true }"
-        />
-      </label>
-      <label>
-        {{ t('workspace.webhook.retention') }}
-        <InputNumber
-          :placeholder="t('forms.enterNumber')"
-          v-model="route.inbound_webhook.retention_seconds"
-          :precision="0"
-          :min="3600"
-          :max="2592000"
-          :input-attrs="{ required: true }"
-        />
-      </label>
-      <label>
-        {{ t('workspace.websocket.messageBytes') }}
-        <InputNumber
-          :placeholder="t('forms.enterNumber')"
-          v-model="route.inbound_webhook.max_body_bytes"
-          :precision="0"
-          :min="1"
-          :max="1048576"
-          :input-attrs="{ required: true }"
-        />
-      </label>
+      <LimitField
+        v-model="route.inbound_webhook.tolerance_seconds"
+        kind="seconds"
+        :label="t('workspace.webhook.tolerance')"
+        :min="30"
+        :max="300"
+      />
+      <LimitField
+        v-model="route.inbound_webhook.retention_seconds"
+        kind="seconds"
+        :label="t('workspace.webhook.retention')"
+        :min="3600"
+        :max="2592000"
+      />
+      <LimitField
+        v-model="route.inbound_webhook.max_body_bytes"
+        kind="bytes"
+        :label="t('workspace.webhook.payloadSize')"
+        :min="1"
+        :max="1048576"
+      />
     </template>
   </div>
   <Modal
@@ -166,3 +136,18 @@ function confirmToggle() {
     <p>{{ t(pendingToggle ? 'webhookToggle.enableWarning' : 'webhookToggle.disableWarning') }}</p>
   </Modal>
 </template>
+<style scoped>
+.option-fields {
+  align-items: start;
+}
+.profile {
+  display: grid;
+  gap: 6px;
+  line-height: 20px;
+  color: var(--color-text-2);
+}
+.profile i {
+  color: rgb(var(--danger-6));
+  font-style: normal;
+}
+</style>

@@ -8,14 +8,8 @@ import GovernanceFields from '../../shared/src/GovernanceFields.vue'
 import Modal from '../../shared/src/Modal.vue'
 import CallPolicyEditor from './api/CallPolicyEditor.vue'
 import LimitField from '../../shared/src/LimitField.vue'
-import OptionalNumber from '../../shared/src/OptionalNumber.vue'
-import type {
-  APIRoute,
-  Projection,
-  RequestSpec,
-  Schema,
-  WebSocketMessage,
-} from '../../shared/src/api'
+import type { APIRoute, Projection, RequestSpec, Schema } from '../../shared/src/api'
+import { responseMode, requestFormat } from './api/formats'
 import { inferPathParameters, affectedPaths, removePaths } from './api/editor'
 import ResponseWorkspace from './api/ResponseWorkspace.vue'
 import RequestBindings from './api/RequestBindings.vue'
@@ -167,7 +161,7 @@ function proposeRequestFormat(
   }
   if (effects.length)
     pendingFormat.value = { kind: 'request', direction, format, fromToggle, effects }
-  else requestFormat(direction, format, fromToggle)
+  else requestFormat(props.route, direction, format, fromToggle)
 }
 function changeMethod(direction: 'public' | 'upstream', method: string) {
   const route = props.route
@@ -184,152 +178,11 @@ function confirmFormatChange() {
   const change = pendingFormat.value
   if (!change) return
   pendingFormat.value = undefined
-  if (change.kind === 'response') responseMode(change.format)
+  if (change.kind === 'response') responseMode(props.route, change.format)
   else if (change.kind === 'method') {
-    requestFormat(change.direction, 'none')
+    requestFormat(props.route, change.direction, 'none')
     changeMethod(change.direction, 'GET')
-  } else requestFormat(change.direction, change.format, change.fromToggle)
-}
-function responseMode(format: APIRoute['public_response']['format']) {
-  if (format === 'websocket') {
-    const message = (): WebSocketMessage => ({
-      input: { type: 'object', properties: {} },
-      output: { type: 'object', properties: {} },
-      mapping: { from: '$', properties: {} },
-    })
-    const route = props.route
-    route.method = 'GET'
-    route.upstream_method = 'GET'
-    route.public_request = { format: 'none' }
-    route.upstream_request = { format: 'none' }
-    route.bindings = []
-    route.public_response = { mode: 'session', format, status: 101 }
-    route.outcome = { success_statuses: [101], errors: [] }
-    route.websocket_policy = {
-      client_to_upstream: message(),
-      upstream_to_client: message(),
-      max_message_bytes: 65536,
-      max_messages: 10000,
-      max_bytes: 16777216,
-      max_duration_ms: 300000,
-      idle_timeout_ms: 30000,
-      heartbeat_interval_ms: 10000,
-      write_timeout_ms: 5000,
-    }
-    delete route.inbound_webhook
-    delete route.call_policy
-    delete route.task
-    delete route.transfer_policy
-    delete route.stream_policy
-    return
-  }
-  if (props.route.websocket_policy) {
-    delete props.route.websocket_policy
-    props.route.outcome.success_statuses = [200]
-  }
-  if ((format !== 'json' || props.route.public_request.format === 'raw') && props.route.call_policy)
-    delete props.route.call_policy.retry
-  props.route.public_response =
-    format === 'sse'
-      ? { mode: 'events', format: 'sse', status: 200, events: {} }
-      : format === 'raw'
-        ? {
-            mode: 'single',
-            format: 'raw',
-            status: 200,
-            raw: { media_types: ['application/octet-stream'], max_bytes: 16777216 },
-          }
-        : format === 'ndjson'
-          ? {
-              mode: 'records',
-              format: 'ndjson',
-              status: 200,
-              schema: { type: 'object', properties: {} },
-              mapping: { properties: {} },
-            }
-          : { mode: 'single', format: 'json', status: 200 }
-  props.route.stream_policy =
-    format === 'sse'
-      ? {
-          kind: 'finite',
-          completion_event: 'done',
-          error_event: 'stream_error',
-          resume: 'none',
-          first_event_timeout_ms: 30000,
-          idle_timeout_ms: 45000,
-          heartbeat_interval_ms: 15000,
-          max_duration_ms: 300000,
-          max_event_bytes: 262144,
-          max_events: 10000,
-          max_bytes: 16777216,
-        }
-      : format === 'ndjson'
-        ? {
-            kind: 'finite',
-            completion:
-              props.route.method === 'GET' && props.route.upstream_method === 'GET'
-                ? 'eof'
-                : 'record',
-            resume: 'none',
-            first_event_timeout_ms: 0,
-            idle_timeout_ms: 45000,
-            heartbeat_interval_ms: 0,
-            max_duration_ms: 300000,
-            max_event_bytes: 262144,
-            max_events: 10000,
-            max_bytes: 16777216,
-          }
-        : undefined
-  if (format === 'sse' || format === 'ndjson') {
-    props.route.outcome.success_statuses = [200]
-    delete props.route.outcome.success
-  }
-  if (format === 'raw') {
-    delete props.route.outcome.success
-    for (const rule of props.route.outcome.errors) delete rule.business
-  }
-}
-function requestFormat(
-  direction: 'public' | 'upstream',
-  format: RequestSpec['format'],
-  fromToggle = false,
-) {
-  const source = direction === 'public' ? props.route.public_request : props.route.upstream_request
-  const target = direction === 'public' ? props.route.upstream_request : props.route.public_request
-  source.format = format
-  delete source.raw
-  if (format === 'raw') {
-    delete source.body
-    source.raw = { media_types: ['application/octet-stream'], max_bytes: 16777216 }
-    source.body_required = true
-  } else if (format === 'json') {
-    source.body ||= { type: 'object', properties: {} }
-    if (fromToggle) source.body_required = true
-  } else {
-    delete source.body
-    delete source.body_required
-  }
-  if (format === 'raw') {
-    target.format = 'raw'
-    target.raw = source.raw
-      ? JSON.parse(JSON.stringify(source.raw))
-      : { media_types: ['application/octet-stream'], max_bytes: 16777216 }
-    target.body_required = source.body_required
-    delete target.body
-    props.route.bindings = props.route.bindings.filter(
-      (binding) =>
-        !binding.target.startsWith('body') &&
-        !(binding.source.kind === 'public' && binding.source.ref?.startsWith('body')),
-    )
-    if (props.route.call_policy) {
-      delete props.route.call_policy.retry
-      delete props.route.call_policy.idempotency
-    }
-  } else if (target.format === 'raw') {
-    target.format = 'none'
-    delete target.raw
-    delete target.body_required
-  }
+  } else requestFormat(props.route, change.direction, change.format, change.fromToggle)
 }
 watch(
   () => [props.route.public_request.format, props.route.public_response.format],
@@ -449,6 +302,7 @@ watch(activeSection, () => {
             <span>{{ t('routeForm.apiGroup') }}</span
             ><Select
               v-model="route.group_id"
+              allow-search
               :disabled="importFixed"
               :aria-label="t('routeForm.apiGroup')"
               :placeholder="t('routeForm.selectGroup')"
@@ -545,18 +399,19 @@ watch(activeSection, () => {
             <LimitField
               kind="time"
               :label="t('workspace.requestTimeout')"
-              :placeholder="t('workspace.inheritTimeout')"
+              :placeholder="t('governance.optional')"
               v-model="route.timeout_ms"
               :min="100"
               :max="10000"
             />
-            <label
-              >{{ t('routeForm.rateLimitPerApplicationRequestsMin')
-              }}<OptionalNumber
-                v-model="route.rate_per_minute"
-                :min="1"
-                :max="60000"
-            /></label>
+            <LimitField
+              :placeholder="t('governance.optional')"
+              kind="rate"
+              :label="t('routeForm.rateLimitPerApplicationRequestsMin')"
+              v-model="route.rate_per_minute"
+              :min="1"
+              :max="60000"
+            />
           </div>
         </section>
         <section>
@@ -637,6 +492,7 @@ watch(activeSection, () => {
         <span>{{ t('routeForm.upstream') }}</span
         ><Select
           v-model="route.upstream_id"
+          allow-search
           :disabled="importFixed"
           :aria-label="t('routeForm.upstream')"
           :placeholder="t('routeForm.selectUpstream')"
@@ -925,6 +781,7 @@ watch(activeSection, () => {
   margin: 0;
 }
 .policy-body :deep(.form-grid) {
+  align-items: start;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
 }

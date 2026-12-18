@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { IconPlus, IconDelete } from '@arco-design/web-vue/es/icon'
+import { IconPlus, IconDelete, IconDown } from '@arco-design/web-vue/es/icon'
 import { ref } from 'vue'
 import { Button, Checkbox, Input, InputNumber, Select } from '@arco-design/web-vue'
 import { locale, t } from '../../../shared/src/locale'
@@ -19,7 +19,24 @@ const props = defineProps<{
 }>()
 const text = (zh: string, en: string) => (locale.value === 'zh-CN' ? zh : en)
 const statuses = Array.from({ length: 100 }, (_, i) => ({ value: i + 200, label: String(i + 200) }))
+const standardErrors = [
+  [400, 'BAD_REQUEST', '请求参数有误', 'Invalid request'],
+  [404, 'NOT_FOUND', '资源不存在', 'Resource not found'],
+  [429, 'RATE_LIMITED', '请求过于频繁', 'Too many requests'],
+  [500, 'UPSTREAM_ERROR', '服务暂不可用', 'Service temporarily unavailable'],
+] as const
+function addError(status: number) {
+  const item = standardErrors.find((e) => e[0] === status)
+  if (!item || props.route.outcome.errors.some((e) => e.upstream_status === status)) return
+  props.route.outcome.errors.push({
+    upstream_status: status,
+    status: status === 500 ? 502 : status,
+    code: item[1],
+    message: text(item[2], item[3]),
+  })
+}
 const pending = ref<() => void>()
+const editing = ref<number>()
 const mappingView = ref(false)
 const ids = new WeakMap<object, number>()
 let counter = 0
@@ -122,6 +139,7 @@ function confirmChange() {
         }}
       </h2>
       <PredicateEditor
+        success
         :status-only="route.public_response.format === 'raw'"
         v-model="route.outcome.success"
         :label="t('routeForm.useABusinessSuccessCondition')"
@@ -237,6 +255,21 @@ function confirmChange() {
     <section v-if="route.public_response.mode === 'single'">
       <div class="action-row errors-heading">
         <h2>{{ t('routeForm.errorMapping') }} ({{ route.outcome.errors.length }})</h2>
+        <Select
+          size="small"
+          style="width: min(220px, 100%)"
+          :aria-label="text('添加常见错误', 'Add common error')"
+          :placeholder="text('添加常见错误', 'Add common error')"
+          :model-value="''"
+          :options="
+            standardErrors.map(([status, , zh, en]) => ({
+              value: status,
+              label: (status === 500 ? '500 → 502' : status) + ' · ' + text(zh, en),
+              disabled: route.outcome.errors.some((rule) => rule.upstream_status === status),
+            }))
+          "
+          @change="addError(Number($event))"
+        />
         <Button
           size="small"
           @click="
@@ -247,61 +280,112 @@ function confirmChange() {
         >
       </div>
       <div
-        role="group"
-        :aria-label="t('routeForm.errorMapping') + (index + 1)"
-        v-for="(rule, index) in route.outcome.errors"
-        :key="id(rule)"
-        class="error-rule"
+        v-if="route.outcome.errors.length"
+        class="error-list"
+        :class="{ raw: route.public_response.format === 'raw' }"
       >
-        <div class="rule-fields">
-          <label
-            ><span>{{ t('routeForm.upstreamStatus') }}<i aria-hidden="true"> *</i></span
-            ><InputNumber
-              :placeholder="t('forms.httpExample')"
-              v-model="rule.upstream_status"
-              :precision="0"
-              :min="100"
-              :max="599"
-              :input-attrs="{ required: true }"
-          /></label>
-          <label
-            ><span>{{ t('routeForm.publicStatus') }}<i aria-hidden="true"> *</i></span
-            ><InputNumber
-              :placeholder="t('forms.httpExample')"
-              v-model="rule.status"
-              :precision="0"
-              :min="400"
-              :max="599"
-              :input-attrs="{ required: true }"
-          /></label>
-          <label
-            ><span>{{ t('routeForm.errorCode') }}<i aria-hidden="true"> *</i></span
-            ><Input
-              v-model.trim="rule.code"
-              placeholder="ORDER_NOT_FOUND"
-              :input-attrs="{ required: true, pattern: '[A-Z][A-Z0-9_]{1,63}' }"
-          /></label>
-          <label
-            ><span>{{ t('routeForm.message') }}<i aria-hidden="true"> *</i></span
-            ><Input
-              v-model.trim="rule.message"
-              :placeholder="t('routeForm.errorMessageExample')"
-              :input-attrs="{ required: true, maxlength: '200' }"
-          /></label>
-          <Button
-            type="text"
-            status="danger"
-            :aria-label="t('routeForm.removeErrorMapping')"
-            :title="t('routeForm.removeErrorMapping')"
-            @click="removeError(index)"
-            ><template #icon><IconDelete /></template
-          ></Button>
+        <div
+          class="rule-fields headings"
+          aria-hidden="true"
+        >
+          <span
+            v-for="name in [
+              'routeForm.upstreamStatus',
+              'routeForm.publicStatus',
+              'routeForm.errorCode',
+              'routeForm.message',
+            ] as const"
+            :key="name"
+            >{{ t(name) }}<i> *</i></span
+          >
+          <span v-if="route.public_response.format !== 'raw'">{{
+            text('匹配条件', 'Match condition')
+          }}</span>
         </div>
-        <PredicateEditor
-          v-if="route.public_response.format !== 'raw'"
-          v-model="rule.business"
-          :label="t('routeForm.useABusinessErrorCondition')"
-        />
+        <div
+          role="group"
+          :aria-label="t('routeForm.errorMapping') + (index + 1)"
+          v-for="(rule, index) in route.outcome.errors"
+          :key="id(rule)"
+          class="error-rule"
+        >
+          <div class="rule-fields">
+            <label
+              ><span>{{ t('routeForm.upstreamStatus') }}<i aria-hidden="true"> *</i></span
+              ><InputNumber
+                hide-button
+                :placeholder="t('forms.httpExample')"
+                v-model="rule.upstream_status"
+                :precision="0"
+                :min="100"
+                :max="599"
+                :input-attrs="{ required: true }"
+            /></label>
+            <label
+              ><span>{{ t('routeForm.publicStatus') }}<i aria-hidden="true"> *</i></span
+              ><InputNumber
+                hide-button
+                :placeholder="t('forms.httpExample')"
+                v-model="rule.status"
+                :precision="0"
+                :min="400"
+                :max="599"
+                :input-attrs="{ required: true }"
+            /></label>
+            <label
+              ><span>{{ t('routeForm.errorCode') }}<i aria-hidden="true"> *</i></span
+              ><Input
+                v-model.trim="rule.code"
+                placeholder="ORDER_NOT_FOUND"
+                :input-attrs="{ required: true, pattern: '[A-Z][A-Z0-9_]{1,63}' }"
+            /></label>
+            <label
+              ><span>{{ t('routeForm.message') }}<i aria-hidden="true"> *</i></span
+              ><Input
+                v-model.trim="rule.message"
+                :placeholder="t('routeForm.errorMessageExample')"
+                :input-attrs="{ required: true, maxlength: '200' }"
+            /></label>
+            <button
+              v-if="route.public_response.format !== 'raw'"
+              type="button"
+              class="condition-toggle"
+              :aria-expanded="editing === id(rule)"
+              @click="editing = editing === id(rule) ? undefined : id(rule)"
+            >
+              <span>{{
+                !rule.business
+                  ? text('仅状态码', 'Status only')
+                  : rule.business.expression
+                    ? 'CEL'
+                    : (rule.business.path || text('选择字段', 'Select field')) +
+                      ' = ' +
+                      JSON.stringify(rule.business.equals)
+              }}</span
+              ><IconDown />
+            </button>
+            <Button
+              class="remove-rule"
+              type="text"
+              :aria-label="t('routeForm.removeErrorMapping')"
+              :title="t('routeForm.removeErrorMapping')"
+              @click="removeError(index)"
+              ><template #icon><IconDelete /></template
+            ></Button>
+          </div>
+          <div
+            v-if="route.public_response.format !== 'raw'"
+            class="condition-panel"
+            v-show="editing === id(rule)"
+            @reveal-field.capture="editing = id(rule)"
+            @invalid.capture="editing = id(rule)"
+          >
+            <PredicateEditor
+              v-model="rule.business"
+              :label="t('routeForm.useABusinessErrorCondition')"
+            />
+          </div>
+        </div>
       </div>
     </section>
     <Modal
@@ -367,36 +451,109 @@ i {
 .public-status > .arco-checkbox {
   min-height: 32px;
 }
-.error-rule {
-  border-left: 3px solid var(--color-border-2);
-  padding: 4px 0 4px 16px;
-  gap: 16px;
-  container: rule / inline-size;
+
+.errors-heading h2 {
+  margin-right: auto;
 }
-.error-rule:focus-within {
-  border-color: rgb(var(--primary-5));
+.error-list {
+  container: rules / inline-size;
+  min-width: 0;
+  --columns: 120px 120px minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) 32px;
+}
+.error-list.raw {
+  --columns: 120px 120px minmax(0, 1fr) minmax(0, 1.4fr) 32px;
+}
+.error-rule {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 12px;
 }
 .rule-fields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 2fr) auto;
-  gap: 16px;
-  align-items: end;
+  grid-template-columns: var(--columns);
+  gap: 12px;
+  align-items: center;
+}
+.headings {
+  background: var(--color-fill-1);
+  padding: 10px 12px;
+  color: var(--color-text-2);
+  font-size: 13px;
 }
 .rule-fields label {
   display: grid;
+  min-width: 0;
   gap: 6px;
+}
+.rule-fields label > span:first-child {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.condition-toggle {
+  background: transparent;
+  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--color-text-2);
+  font: inherit;
+  height: 32px;
   min-width: 0;
 }
-@container rule (max-width:760px) {
-  .rule-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
-    gap: 12px;
+.condition-toggle span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.condition-toggle svg {
+  flex: none;
+  font-size: 12px;
+}
+.condition-toggle:hover,
+.condition-toggle[aria-expanded='true'] {
+  color: rgb(var(--primary-6));
+}
+.condition-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.rule-fields .remove-rule {
+  color: var(--color-text-3);
+  padding: 0;
+}
+.rule-fields .remove-rule:hover {
+  color: rgb(var(--danger-6));
+  background: var(--color-danger-light-1);
+}
+.condition-panel {
+  min-width: 0;
+  padding: 8px 0;
+}
+@container rules (max-width:800px) {
+  .headings {
+    display: none;
   }
-  .rule-fields button {
+  .rule-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 32px;
+    align-items: end;
+  }
+  .rule-fields label > span:first-child {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+  .rule-fields label:nth-child(n + 3) {
+    grid-column: 1/-1;
+  }
+  .remove-rule {
     grid-column: 3;
     grid-row: 1;
   }
-  .rule-fields label:nth-child(n + 3) {
+  .condition-toggle {
     grid-column: 1/-1;
   }
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { t } from './locale'
+import { locale, t } from './locale'
 import { computed, ref, watch } from 'vue'
 import { Checkbox, CheckboxGroup, Input, Select, Button } from '@arco-design/web-vue'
 import TablePagination from './TablePagination.vue'
@@ -12,6 +12,7 @@ const props = defineProps<{
   disabled?: boolean
 }>()
 const selection = defineModel<string[]>({ required: true })
+const selectedOnly = ref(false)
 const filter = ref('')
 const group = ref('')
 const upstream = ref('')
@@ -20,7 +21,7 @@ const pageSize = ref(10)
 const pageOptions = computed(() =>
   options.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
 )
-watch([filter, group, upstream], () => {
+watch([filter, group, upstream, selectedOnly], () => {
   page.value = 1
 })
 
@@ -45,6 +46,7 @@ function selectVisible(include: boolean) {
     : selection.value.filter((id) => !ids.has(id))
 }
 const options = computed(() => {
+  const selected = new Set(selection.value)
   const search = filter.value.toLowerCase().trim()
   const available = props.apis.flatMap((api) =>
     api.id &&
@@ -57,8 +59,10 @@ const options = computed(() => {
   const retained = selection.value
     .filter((id) => !listed.has(id))
     .map((id) => ({ id, name: t('apiSelection.unavailableApi'), path: id, unavailable: true }))
-  return [...available, ...retained].filter((api) =>
-    (api.name + ' ' + api.path).toLowerCase().includes(search),
+  return [...available, ...retained].filter(
+    (api) =>
+      (!selectedOnly.value || selected.has(api.id)) &&
+      (api.name + ' ' + api.path).toLowerCase().includes(search),
   )
 })
 watch(
@@ -83,6 +87,7 @@ watch(
     <div class="form-grid">
       <Select
         v-if="groups.length"
+        allow-search
         v-model="group"
         :disabled="disabled"
         allow-clear
@@ -92,6 +97,7 @@ watch(
       />
       <Select
         v-if="upstreams.length"
+        allow-search
         v-model="upstream"
         :disabled="disabled"
         allow-clear
@@ -113,7 +119,11 @@ watch(
         @click="selectVisible(false)"
         >{{ t('selection.removePage') }}</Button
       >
-      <span role="status">{{ t('selection.count') }} {{ selection.length }}</span>
+      <Checkbox
+        v-model="selectedOnly"
+        :disabled="disabled"
+        >{{ locale === 'zh-CN' ? '只看已选' : 'Selected only' }}</Checkbox
+      ><span role="status">{{ t('selection.count') }} {{ selection.length }}</span>
     </div>
     <CheckboxGroup
       v-if="options.length"
@@ -142,7 +152,7 @@ watch(
       :total="options.length"
     />
     <small v-if="!options.length">{{
-      filter || group || upstream ? t('apiSelection.noMatchingApis') : empty
+      filter || group || upstream || selectedOnly ? t('apiSelection.noMatchingApis') : empty
     }}</small>
   </fieldset>
 </template>

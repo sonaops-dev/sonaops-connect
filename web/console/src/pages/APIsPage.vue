@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SuggestKey from '../SuggestKey.vue'
 import HttpMethod from '../../../shared/src/HttpMethod.vue'
 import { captureWorkspacePosition } from '../../../shared/src/workspaceScroll'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
@@ -29,6 +30,8 @@ import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import EnableDialog from '../EnableDialog.vue'
 import { missingUpstreamTargets } from '../api/editor'
+import { newRoute } from '../api/routeTemplates'
+import RouteStarter from '../api/RouteStarter.vue'
 import RouteForm from '../RouteForm.vue'
 import TaskTemplate from '../api/TaskTemplate.vue'
 import ImportCandidates from '../api/ImportCandidates.vue'
@@ -415,26 +418,6 @@ function beforeUnload(event: BeforeUnloadEvent) {
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
-function newRoute(): APIRoute {
-  return {
-    name: '',
-    description: '',
-    group_id: '',
-    upstream_id: '',
-    method: 'GET',
-    path: '/api/',
-    upstream_method: 'GET',
-    upstream_path: '/',
-    timeout_ms: 0,
-    rate_per_minute: 0,
-    public_request: { format: 'none' },
-    upstream_request: { format: 'none' },
-    bindings: [],
-    public_response: { mode: 'single', format: 'json', status: 200 },
-    outcome: { success_statuses: [200], errors: [] },
-  }
-}
-
 function editableRoute(row: APIRoute): APIRoute {
   const {
     id: _id,
@@ -777,7 +760,13 @@ function save(stay = false) {
               :readonly="Boolean(routeID)"
               :max-length="80"
               placeholder="orders.get-detail"
-          /></label>
+              ><template #suffix
+                ><SuggestKey
+                  v-if="!routeID"
+                  v-model="route.key"
+                  :name="route.name"
+                  prefix="api" /></template></Input
+          ></label>
         </template>
         <template #test>
           <p v-if="saveImportReview">{{ t('importCandidates.createBeforeTest') }}</p>
@@ -943,6 +932,21 @@ function save(stay = false) {
             @click="startWorkspace() && (importOpen = true)"
             >{{ t('apIs.importApi') }}</Button
           >
+          <RouteStarter
+            :existing="data.apis"
+            v-if="access.isAdmin()"
+            :disabled="status !== 'ready'"
+            :groups="data.groups"
+            :upstreams="data.upstreams"
+            @create="
+              (draft) => {
+                if (open()) {
+                  route = draft
+                  initialRoute = ''
+                }
+              }
+            "
+          />
           <Button
             v-if="access.isAdmin()"
             type="primary"

@@ -1,10 +1,23 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Select, Input, Textarea, Alert, Checkbox, FormItem } from '@arco-design/web-vue'
-import { t } from '../../shared/src/locale'
+import { locale, t } from '../../shared/src/locale'
 import type { UpstreamInput, AuthProfile, BackendAuthType } from './consoleAPI'
 const props = defineProps<{ draft: UpstreamInput; profiles: AuthProfile[] }>()
-const types = ['signed_identity', 'none', 'basic', 'bearer', 'api_key', 'oauth2_client_credentials']
+const types = computed(() => [
+  {
+    value: 'signed_identity',
+    label: locale.value === 'zh-CN' ? '签名身份 JWT' : 'Signed identity (JWT)',
+  },
+  { value: 'none', label: locale.value === 'zh-CN' ? '无 HTTP 认证' : 'No HTTP authentication' },
+  { value: 'basic', label: 'HTTP Basic' },
+  { value: 'bearer', label: 'Bearer Token' },
+  { value: 'api_key', label: 'API Key' },
+  {
+    value: 'oauth2_client_credentials',
+    label: locale.value === 'zh-CN' ? 'OAuth 2.0 客户端凭证' : 'OAuth 2.0 client credentials',
+  },
+])
 function setType(value: unknown) {
   const type = String(value) as BackendAuthType
   props.draft.authentication = { type }
@@ -51,7 +64,13 @@ const mtls = computed({
         <Select
           v-model="draft.caller_identity.type"
           :disabled="draft.authentication.type === 'signed_identity'"
-          :options="['signed_jwt', 'none']"
+          :options="[
+            {
+              value: 'signed_jwt',
+              label: locale === 'zh-CN' ? '传递签名身份 JWT' : 'Send signed JWT',
+            },
+            { value: 'none', label: locale === 'zh-CN' ? '不传递身份' : 'No caller identity' },
+          ]"
           :aria-label="t('backendAuth.identity')"
         />
       </FormItem>
@@ -62,6 +81,7 @@ const mtls = computed({
       >
         <Select
           v-model="draft.authentication.profile_id"
+          allow-search
           :options="choices"
           :aria-label="t('backendAuth.profile')"
         />
@@ -121,6 +141,7 @@ const mtls = computed({
         :label="t('backendAuth.clientCertificateProfile')"
       >
         <Select
+          allow-search
           v-model="draft.client_tls.profile_id"
           :options="
             profiles

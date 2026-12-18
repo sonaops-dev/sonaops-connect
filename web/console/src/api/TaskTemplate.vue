@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import QuickValues from '../../../shared/src/QuickValues.vue'
 import { computed, ref } from 'vue'
 import { Checkbox, Input, InputNumber, Select, Textarea } from '@arco-design/web-vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -202,17 +203,25 @@ async function submit() {
             :textarea-attrs="{ required: true }"
           />
         </label>
-        <label>
-          {{ t('raw.maxBytes') }}
-          <InputNumber
-            :placeholder="t('forms.enterNumber')"
+        <div>
+          <label>
+            {{ t('raw.maxBytes') }}
+            <InputNumber
+              :placeholder="t('forms.enterNumber')"
+              v-model="input.max_upload_bytes"
+              :precision="0"
+              :min="1"
+              :max="1073741824"
+              :input-attrs="{ required: true }"
+            /> </label
+          ><QuickValues
             v-model="input.max_upload_bytes"
-            :precision="0"
+            kind="bytes"
+            :label="t('raw.maxBytes')"
             :min="1"
             :max="1073741824"
-            :input-attrs="{ required: true }"
           />
-        </label>
+        </div>
       </template>
       <label v-if="input.result_mode === 'resource'"
         >{{ t('task.resultFormat')
@@ -228,38 +237,61 @@ async function submit() {
       <Checkbox v-model="input.recover_by_key">{{ t('task.includeLookup') }}</Checkbox>
       <Checkbox v-model="input.include_cancel">{{ t('task.includeCancel') }}</Checkbox>
       <Checkbox v-model="input.include_events">{{ t('task.includeEvents') }}</Checkbox>
-      <label>
-        {{ t('task.statusRetention') }}
-        <InputNumber
-          :placeholder="t('forms.enterNumber')"
+      <div>
+        <label>
+          {{ t('task.statusRetention') }}
+          <InputNumber
+            :placeholder="t('forms.enterNumber')"
+            v-model="input.status_retention_seconds"
+            :precision="0"
+            :min="input.recover_by_key ? input.key_retention_seconds || 60 : 1"
+            :input-attrs="{ 'aria-label': t('task.statusRetention'), required: true }"
+          /> </label
+        ><QuickValues
           v-model="input.status_retention_seconds"
-          :precision="0"
+          kind="seconds"
+          :label="t('task.statusRetention')"
           :min="input.recover_by_key ? input.key_retention_seconds || 60 : 1"
-          :input-attrs="{ 'aria-label': t('task.statusRetention'), required: true }"
         />
-      </label>
-      <label v-if="input.result_mode !== 'none'">
-        {{ t('task.resultRetention') }}
-        <InputNumber
-          :placeholder="t('forms.enterNumber')"
+      </div>
+      <div v-if="input.result_mode !== 'none'">
+        <label>
+          {{ t('task.resultRetention') }}
+          <InputNumber
+            :placeholder="t('forms.enterNumber')"
+            v-model="input.result_retention_seconds"
+            :precision="0"
+            :min="1"
+            :max="input.result_mode === 'inline' ? input.status_retention_seconds : undefined"
+            :input-attrs="{ 'aria-label': t('task.resultRetention'), required: true }"
+          /> </label
+        ><QuickValues
           v-model="input.result_retention_seconds"
-          :precision="0"
+          kind="seconds"
+          :label="t('task.resultRetention')"
           :min="1"
           :max="input.result_mode === 'inline' ? input.status_retention_seconds : undefined"
-          :input-attrs="{ 'aria-label': t('task.resultRetention'), required: true }"
         />
-      </label>
-      <label>
-        {{ t('task.keyRetention') }}
-        <InputNumber
-          :placeholder="t('forms.enterNumber')"
+      </div>
+      <div>
+        <label>
+          {{ t('task.keyRetention') }}
+          <InputNumber
+            :placeholder="t('forms.enterNumber')"
+            v-model="input.key_retention_seconds"
+            :precision="0"
+            :min="60"
+            :max="604800"
+            :input-attrs="{ 'aria-label': t('task.keyRetention'), required: true }"
+          /> </label
+        ><QuickValues
           v-model="input.key_retention_seconds"
-          :precision="0"
+          kind="seconds"
+          :label="t('task.keyRetention')"
           :min="60"
           :max="604800"
-          :input-attrs="{ 'aria-label': t('task.keyRetention'), required: true }"
         />
-      </label>
+      </div>
     </template>
     <template v-else>
       <p>{{ t('task.reviewDrafts') }}</p>

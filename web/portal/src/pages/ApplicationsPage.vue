@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NetworkList from '../../../shared/src/NetworkList.vue'
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
@@ -425,12 +426,7 @@ function save() {
                     :label="t('applications.ipAllowlist')"
                     :help="t('applications.leaveBlankToAllowRequestsFromAnySource')"
                   >
-                    <Textarea
-                      v-model="draft.ip"
-                      :auto-size="{ minRows: 4 }"
-                      :placeholder="t('applications.oneCidrRangePerLine')"
-                      :textarea-attrs="{ 'aria-label': t('applications.ipAllowlist') }"
-                    />
+                    <NetworkList v-model="draft.ip" />
                   </FormItem>
                   <GovernanceEditor v-model="draft.governance" />
                 </TabPane>

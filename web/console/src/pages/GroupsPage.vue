@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SuggestKey from '../SuggestKey.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
@@ -211,7 +212,14 @@ watch(search, () => {
             :disabled="saving"
             :max-length="80"
             placeholder="orders"
-        /></label>
+            ><template #suffix
+              ><SuggestKey
+                v-if="!record.id"
+                v-model="record.key"
+                :name="record.name"
+                :disabled="saving"
+                prefix="group" /></template></Input
+        ></label>
         <label
           >{{ t('common.description')
           }}<Textarea

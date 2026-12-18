@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import QuickValues from '../../../shared/src/QuickValues.vue'
 import { t } from '../../../shared/src/locale'
 import { scrollBehavior } from '../../../shared/src/motion'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -198,6 +199,15 @@ const sections = computed<{ id: string; title: string; detail: string; fields: S
   ],
 )
 
+function presetKind(key: SettingField['key']) {
+  if (key === 'session_minutes') return 'minutes'
+  if (key === 'token_seconds') return 'seconds'
+  if (key.endsWith('_days')) return 'days'
+  if (key.endsWith('_ms')) return 'ms'
+  if (key === 'default_breaker_failures') return 'failures'
+  if (key === 'default_rate_per_minute') return 'rate'
+  return 'streams'
+}
 function setNumericSetting(key: SettingField['key'], value: string) {
   if (setting.value) setting.value[key] = value === '' ? Number.NaN : Number(value)
 }
@@ -351,21 +361,31 @@ function useLatestSettings() {
                       },
                     ]"
                   >
-                    <Input
-                      :placeholder="t('forms.enterText')"
-                      :model-value="
-                        Number.isNaN(setting[field.key]) ? '' : String(setting[field.key])
-                      "
-                      :input-attrs="{
-                        type: 'number',
-                        'aria-label': field.label,
-                        min: field.min,
-                        max: field.max,
-                        step: 1,
-                        required: true,
-                      }"
-                      @update:model-value="(value) => setNumericSetting(field.key, value)"
-                    />
+                    <div style="width: 100%">
+                      <Input
+                        :placeholder="t('forms.enterText')"
+                        :model-value="
+                          Number.isNaN(setting[field.key]) ? '' : String(setting[field.key])
+                        "
+                        :input-attrs="{
+                          type: 'number',
+                          'aria-label': field.label,
+                          min: field.min,
+                          max: field.max,
+                          step: 1,
+                          required: true,
+                        }"
+                        @update:model-value="(value) => setNumericSetting(field.key, value)"
+                      />
+                      <QuickValues
+                        :kind="presetKind(field.key)"
+                        :disabled="saving"
+                        :label="field.label"
+                        :min="field.min"
+                        :max="field.max"
+                        v-model="setting[field.key]"
+                      />
+                    </div>
                   </FormItem>
                 </div>
               </Card>

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import LimitField from './LimitField.vue'
 import { computed } from 'vue'
-import { InputNumber } from '@arco-design/web-vue'
 import type { GovernanceLimits } from './api'
 import { t } from './locale'
 const policy = defineModel<GovernanceLimits>()
@@ -27,36 +26,25 @@ const fields = computed(
   <div class="limit-fields">
     <p class="muted">{{ t('governance.help') }}</p>
     <div class="form-grid">
-      <template
+      <LimitField
         v-for="field in fields"
         :key="field.key"
-      >
-        <LimitField
-          v-if="
-            field.key === 'max_stream_bytes' ||
-            field.key === 'timeout_ms' ||
-            field.key === 'max_stream_duration_ms'
-          "
-          :kind="field.key === 'max_stream_bytes' ? 'bytes' : 'time'"
-          :label="field.label"
-          :min="field.key === 'timeout_ms' ? 100 : 1"
-          :max="field.max"
-          :placeholder="t('governance.inheritLimit')"
-          :model-value="policy?.[field.key] ?? 0"
-          @update:model-value="policy = { ...policy, [field.key]: $event }" />
-        <label v-else
-          ><span>{{ field.label }}</span>
-          <InputNumber
-            :placeholder="t('governance.inheritLimit')"
-            :model-value="policy?.[field.key] || undefined"
-            :input-attrs="{ 'aria-label': t('governance.title') + ' · ' + field.label }"
-            :min="0"
-            :max="field.max"
-            model-event="input"
-            hide-button
-            @update:model-value="policy = { ...policy, [field.key]: $event ?? 0 }"
-          /> </label
-      ></template>
+        :kind="
+          field.key === 'max_stream_bytes'
+            ? 'bytes'
+            : field.key.endsWith('_ms')
+              ? 'time'
+              : field.key.startsWith('max_streams_')
+                ? 'streams'
+                : 'rate'
+        "
+        :label="field.label"
+        :min="field.key === 'timeout_ms' ? 100 : 1"
+        :max="field.max"
+        :placeholder="t('governance.optional')"
+        :model-value="policy?.[field.key] ?? 0"
+        @update:model-value="policy = { ...policy, [field.key]: $event }"
+      />
     </div>
   </div>
 </template>

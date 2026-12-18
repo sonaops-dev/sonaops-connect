@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import SuggestKey from './SuggestKey.vue'
 import { t } from '../../shared/src/locale'
 import { Collapse, CollapseItem, FormItem, Input, Textarea } from '@arco-design/web-vue'
 import { IconDown } from '@arco-design/web-vue/es/icon'
-import GovernanceEditor from '../../shared/src/GovernanceEditor.vue'
+import GovernanceFields from '../../shared/src/GovernanceFields.vue'
 import OptionalNumber from '../../shared/src/OptionalNumber.vue'
 import BackendAuthEditor from './BackendAuthEditor.vue'
 import type { AuthProfile, UpstreamInput } from './consoleAPI'
@@ -37,7 +38,13 @@ const networks = defineModel<string>('networks', { required: true })
             'aria-describedby': 'upstream-identifier-help',
           }"
           placeholder="orders-service"
-        />
+          ><template #suffix
+            ><SuggestKey
+              v-if="!editing"
+              v-model="draft.identifier"
+              :name="draft.name"
+              prefix="service" /></template
+        ></Input>
         <template #extra>
           <span id="upstream-identifier-help">{{
             t('upstreamForm.useTheSameIdentifierInEachDeploymentTo')
@@ -120,7 +127,8 @@ const networks = defineModel<string>('networks', { required: true })
               v-model="draft.timeout_ms"
               :min="100"
               :max="10000"
-              :input-attrs="{ 'aria-label': t('routeForm.requestTimeoutMs') }"
+              :label="t('routeForm.requestTimeoutMs')"
+              kind="ms"
             />
           </FormItem>
           <FormItem :label="t('upstreamChanges.healthCheckPath')">
@@ -143,7 +151,8 @@ const networks = defineModel<string>('networks', { required: true })
               v-model="draft.breaker_failures"
               :min="1"
               :max="100"
-              :input-attrs="{ 'aria-label': t('upstreamForm.circuitBreakerFailures') }"
+              :label="t('upstreamForm.circuitBreakerFailures')"
+              kind="failures"
             />
           </FormItem>
           <FormItem :label="t('upstreamForm.circuitBreakerCooldownMs')">
@@ -151,11 +160,13 @@ const networks = defineModel<string>('networks', { required: true })
               v-model="draft.breaker_cooldown_ms"
               :min="1000"
               :max="300000"
-              :input-attrs="{ 'aria-label': t('upstreamForm.circuitBreakerCooldownMs') }"
+              :label="t('upstreamForm.circuitBreakerCooldownMs')"
+              kind="ms"
             />
           </FormItem>
         </div>
-        <GovernanceEditor v-model="draft.governance" />
+        <h3>{{ t('governance.title') }}</h3>
+        <GovernanceFields v-model="draft.governance" />
       </CollapseItem>
     </Collapse>
   </div>

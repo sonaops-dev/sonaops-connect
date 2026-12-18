@@ -1,18 +1,26 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Select } from '@arco-design/web-vue'
+import QuickValues from './QuickValues.vue'
 import { locale } from './locale'
 
 const props = defineProps<{
   label: string
   placeholder?: string
-  kind: 'bytes' | 'time' | 'count'
+  kind: 'bytes' | 'time' | 'count' | 'seconds' | 'rate' | 'streams'
   min: number
   max: number
 }>()
 const value = defineModel<number>({ required: true })
 const zh = computed(() => locale.value === 'zh-CN')
 const units = computed(() => {
+  if (props.kind === 'rate' || props.kind === 'streams') return [{ value: 1, label: '' }]
+  if (props.kind === 'seconds')
+    return [
+      { value: 1, label: zh.value ? '秒' : 's' },
+      { value: 60, label: zh.value ? '分钟' : 'min' },
+      { value: 3600, label: zh.value ? '小时' : 'h' },
+      { value: 86400, label: zh.value ? '天' : 'd' },
+    ].filter((u) => u.value <= props.max)
   if (props.kind === 'count') return [{ value: 1, label: zh.value ? '条' : 'messages' }]
   if (props.kind === 'bytes')
     return [
@@ -51,6 +59,8 @@ const scaled = computed(() => {
 const error = computed(() => {
   if (props.placeholder && scaled.value === 0) return ''
   if (!draft.value.trim()) return zh.value ? '请填写数值' : 'Enter a value'
+  if (!Number.isSafeInteger(scaled.value) && units.value.length === 1)
+    return zh.value ? '请输入整数' : 'Enter a whole number'
   if (!Number.isSafeInteger(scaled.value))
     return zh.value
       ? '换算为' + units.value[0].label + '后必须是整数'
@@ -75,6 +85,12 @@ watch(value, (n) => {
     draft.value = format(n)
   }
 })
+function choose(n: number | undefined) {
+  if (n === undefined) return
+  factor.value = bestUnit(n).value
+  draft.value = format(n)
+  value.value = n
+}
 function changeUnit(next: number) {
   const n = scaled.value
   factor.value = next
@@ -106,14 +122,18 @@ function changeUnit(next: number) {
         :value="draft"
         @input="edit"
       />
-      <Select
-        v-if="units.length > 1"
-        :aria-label="label + (zh ? '单位' : ' unit')"
-        :options="units"
-        :model-value="factor"
-        @change="changeUnit(Number($event))"
+      <QuickValues
+        :kind="kind === 'time' ? 'ms' : kind"
+        :label="label"
+        :min="min"
+        :max="max"
+        :units="units"
+        :factor="factor"
+        @unit="changeUnit"
+        compact
+        :model-value="scaled"
+        @update:model-value="choose"
       />
-      <span v-else>{{ units[0].label }}</span>
     </div>
     <small
       v-if="error"
@@ -126,12 +146,15 @@ function changeUnit(next: number) {
 .limit {
   display: grid;
   align-content: start;
-  gap: 7px;
+  gap: 6px;
+  line-height: 20px;
   color: var(--color-text-2);
   min-width: 0;
 }
 .quantity {
   display: flex;
+  box-sizing: border-box;
+  height: 32px;
   align-items: center;
   background: var(--color-bg-2);
   border: 1px solid var(--color-border-2);
@@ -156,13 +179,6 @@ function changeUnit(next: number) {
   font-variant-numeric: tabular-nums;
   height: 30px;
   outline: none;
-}
-.quantity :deep(.arco-select) {
-  flex: 0 0 86px;
-  border-radius: 0 4px 4px 0;
-}
-.quantity span {
-  padding: 0 12px;
 }
 .required,
 small {

@@ -37,8 +37,8 @@ export default {
   'workspace.websocket.write': 'Write timeout',
   'workspace.socketSource': 'Input path',
   'workspace.socketTarget': 'Output field',
-  'workspace.inheritTimeout': 'Use upstream or platform timeout',
-  'governance.inheritLimit': 'Inherit',
+  'governance.optional': 'Optional',
+  'workspace.webhook.payloadSize': 'Maximum message size',
   'workspace.baselineLimits': 'Timeout and rate limits',
   'workspace.transferLimits': 'Transfer limits',
   'workspace.websocket.origin': 'Allowed Origin',
@@ -55,8 +55,8 @@ export default {
   'workspace.webhook.profile': 'Inbound webhook profile',
   'workspace.webhook.profileHelp':
     'Configure the upstream signing profile and activate a credential before publication.',
-  'workspace.webhook.tolerance': 'Timestamp tolerance (seconds)',
-  'workspace.webhook.retention': 'Receipt retention (seconds)',
+  'workspace.webhook.tolerance': 'Timestamp tolerance',
+  'workspace.webhook.retention': 'Receipt retention',
   'workspace.webhook.response':
     'Successful receipt returns HTTP 204. Failed delivery can be retried with the same event ID.',
   'workspace.webhook.profiles': 'Inbound webhook profiles',
@@ -1421,8 +1421,7 @@ export default {
   'deployment.ready': 'Ready',
   'deployment.notReady': 'Not ready',
   'governance.title': 'Resource protection limits',
-  'governance.help':
-    'Leave blank or enter zero to inherit limits. Configured bounds can only tighten the effective policy.',
+  'governance.help': 'Set only the limits you want to tighten.',
   'governance.configure': 'Configure explicit policy',
   'governance.bytes': 'Maximum bytes per stream',
   'governance.duration': 'Maximum stream duration (ms)',

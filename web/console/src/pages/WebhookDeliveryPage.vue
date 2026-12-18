@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SuggestKey from '../SuggestKey.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Alert,
@@ -725,7 +726,13 @@ async function showAttempts(delivery: Delivery) {
             :disabled="working"
             placeholder="orders.callback"
             :input-attrs="{ required: true, maxlength: 65, pattern: '[a-z][a-z0-9._\\-]{0,64}' }"
-          />
+            ><template #suffix
+              ><SuggestKey
+                v-model="newTarget.key"
+                :name="''"
+                :disabled="working"
+                prefix="target" /></template
+          ></Input>
         </label>
         <label
           >{{ t('webhookDelivery.url') }}

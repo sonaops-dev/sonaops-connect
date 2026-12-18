@@ -5,7 +5,7 @@ import { callOutcome } from './callOutcome'
 import { t } from './locale'
 import { Alert, Button, RangePicker, Input, Badge } from '@arco-design/web-vue'
 import { IconClose } from '@arco-design/web-vue/es/icon'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, useId } from 'vue'
 import DataTable from './DataTable.vue'
 import EmptyState from './EmptyState.vue'
 import SearchForm from './SearchForm.vue'
@@ -15,6 +15,7 @@ import type { CallLog } from './api'
 import type { LoadStatus } from './pageData'
 
 const props = defineProps<{ endpoint: string; params?: URLSearchParams }>()
+const statusList = useId()
 const ranges = [15, 60, 1440].map((minutes) => ({
   label: minutes < 60 ? '15 min' : minutes / 60 + ' h',
   value: () => {
@@ -207,6 +208,7 @@ onMounted(reload)
         :placeholder="t('catalog.httpStatus')"
         :input-attrs="{
           type: 'number',
+          list: statusList,
           inputmode: 'numeric',
           min: 100,
           max: 599,
@@ -215,6 +217,13 @@ onMounted(reload)
         }"
         :disabled="loading"
       />
+      <datalist :id="statusList">
+        <option
+          v-for="code in [200, 201, 204, 400, 401, 403, 404, 409, 429, 500, 502, 503, 504]"
+          :key="code"
+          :value="code"
+        />
+      </datalist>
       <div
         class="list-toolbar__field log-range"
         role="group"

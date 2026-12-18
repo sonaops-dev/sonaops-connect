@@ -7,12 +7,20 @@ import JSONValue from './JSONValue.vue'
 
 import { ref } from 'vue'
 import Modal from '../../../shared/src/Modal.vue'
-defineProps<{ label: string; field?: boolean; statusOnly?: boolean }>()
+defineProps<{ label: string; field?: boolean; statusOnly?: boolean; success?: boolean }>()
 const text = (zh: string, en: string) => (locale.value === 'zh-CN' ? zh : en)
+const presets = [
+  { value: 'zero', label: 'code = 0', path: 'code', equals: 0 },
+  { value: 'ok', label: 'code = 200', path: 'code', equals: 200 },
+  { value: 'success', label: 'success = true', path: 'success', equals: true },
+  { value: 'status', label: 'status = "success"', path: 'status', equals: 'success' },
+]
 const pending = ref<string>()
 function apply(mode: string) {
-  predicate.value =
-    mode === 'none'
+  const preset = presets.find((p) => p.value === mode)
+  predicate.value = preset
+    ? { path: preset.path, equals: preset.equals }
+    : mode === 'none'
       ? undefined
       : mode === 'cel'
         ? { expression: { code: '', inputs: {} } }
@@ -46,6 +54,7 @@ const predicate = defineModel<Predicate>()
                 ? text('始终返回', 'Always include')
                 : text('仅判断 HTTP 状态码', 'HTTP status only'),
             },
+            ...(success ? presets : []),
             { value: 'field', label: text('响应字段等于指定值', 'Response field equals a value') },
             { value: 'cel', label: text('CEL 布尔表达式', 'Boolean CEL expression') },
           ]"

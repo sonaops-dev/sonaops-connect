@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ScopePresets from '../ScopePresets.vue'
+import QuickValues from '../../../shared/src/QuickValues.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
@@ -473,16 +475,29 @@ function revoke() {
           id="management-client-cidr-help"
           >{{ t('managementClients.cidrHelp') }}</small
         >
-        <label
-          >{{ t('managementClients.requestsPerMinute')
-          }}<InputNumber
-            :placeholder="t('forms.enterNumber')"
+        <div>
+          <label
+            >{{ t('managementClients.requestsPerMinute')
+            }}<InputNumber
+              :placeholder="t('forms.enterNumber')"
+              v-model="editor.policy.requests_per_minute"
+              :precision="0"
+              :min="1"
+              :max="60000"
+              :input-attrs="{ required: true }" /></label
+          ><QuickValues
             v-model="editor.policy.requests_per_minute"
-            :precision="0"
+            kind="rate"
+            :label="t('managementClients.requestsPerMinute')"
             :min="1"
             :max="60000"
-            :input-attrs="{ required: true }"
-        /></label>
+          />
+        </div>
+        <ScopePresets
+          v-model="editor.policy.scopes"
+          :available="data.scopes"
+          :disabled="saving"
+        />
         <fieldset
           v-for="(scopes, group) in scopeGroups"
           :key="group"
@@ -681,16 +696,24 @@ function revoke() {
             </template></DataTable
           >
         </section>
-        <label v-if="!restricted"
-          >{{ t('managementClients.newCredentialLifetimeInDays')
-          }}<InputNumber
-            :placeholder="t('forms.enterNumber')"
-            style="width: min(200px, 100%)"
+        <div v-if="!restricted">
+          <label
+            >{{ t('managementClients.newCredentialLifetimeInDays')
+            }}<InputNumber
+              :placeholder="t('forms.enterNumber')"
+              style="width: min(200px, 100%)"
+              v-model="expiresInDays"
+              :precision="0"
+              :min="1"
+              :max="365" /></label
+          ><QuickValues
             v-model="expiresInDays"
-            :precision="0"
+            kind="days"
+            :label="t('managementClients.newCredentialLifetimeInDays')"
             :min="1"
             :max="365"
-        /></label>
+          />
+        </div>
         <template #actions>
           <Button
             v-if="!restricted"

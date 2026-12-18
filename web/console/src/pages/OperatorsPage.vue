@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScopePresets from '../ScopePresets.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import {
@@ -442,6 +443,11 @@ function resources(kind: string) {
             :input-attrs="{ type: 'email', 'aria-label': t('common.signInEmail') }"
         /></label>
         <p>{{ t('operators.scopeHelp') }}</p>
+        <ScopePresets
+          v-model="editor.scopes"
+          :available="data.scopes"
+          :disabled="saving"
+        />
         <CheckboxGroup
           v-model="editor.scopes"
           :disabled="saving"
@@ -497,6 +503,7 @@ function resources(kind: string) {
           />
           <Select
             v-model="item.resource_id"
+            allow-search
             :options="resources(item.resource_kind).map((r) => ({ value: r.id, label: r.name }))"
             :aria-label="t('operators.resource')"
           />

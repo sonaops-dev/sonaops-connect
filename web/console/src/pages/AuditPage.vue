@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import { t, type MessageKey } from '../../../shared/src/locale'
-import { ref, watch } from 'vue'
-import { Button, Descriptions, DescriptionsItem } from '@arco-design/web-vue'
+import { computed, ref, watch } from 'vue'
+import { Select, Button, Descriptions, DescriptionsItem } from '@arco-design/web-vue'
 import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -36,6 +36,16 @@ const {
   refresh,
   status,
 } = usePageData(() => admin.list<Audit>('audit'), [])
+const action = ref('')
+const options = computed(() =>
+  Array.from(new Set(audits.value.map((a) => a.action)), (value) => ({
+    value,
+    label: displayAction(value),
+  })),
+)
+const rows = computed(() =>
+  action.value ? audits.value.filter((a) => a.action === action.value) : audits.value,
+)
 providePageVisibility(status, refresh)
 watch(
   status,
@@ -60,12 +70,23 @@ watch(
       <ListToolbar
         :reload="refresh"
         :loading="busy"
-      />
+      >
+        <Select
+          v-model="action"
+          allow-search
+          allow-clear
+          :options="options"
+          :aria-label="t('audit.action')"
+          :placeholder="t('audit.action')"
+          class="list-toolbar__field"
+        />
+      </ListToolbar>
       <div class="table-wrap">
         <DataTable
           :action-column-width="132"
-          v-if="audits.length"
-          :rows="audits"
+          v-if="rows.length"
+          :key="action"
+          :rows="rows"
           :columns="[
             t('audit.time'),
             t('audit.actor'),

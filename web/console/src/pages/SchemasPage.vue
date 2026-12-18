@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SuggestKey from '../SuggestKey.vue'
 import { captureWorkspacePosition } from '../../../shared/src/workspaceScroll'
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
@@ -229,7 +230,14 @@ function publish(row: SharedSchema) {
                 v-model="draft.key"
                 placeholder="orders.details"
                 :readonly="!!draft.id"
-                :input-attrs="{ 'aria-label': t('schemas.key'), required: !draft.id }" /></label
+                :input-attrs="{ 'aria-label': t('schemas.key'), required: !draft.id }"
+                ><template #suffix
+                  ><SuggestKey
+                    v-if="!draft.id"
+                    v-model="draft.key"
+                    :name="draft.name"
+                    :disabled="saving"
+                    prefix="schema" /></template></Input></label
             ><label class="full"
               >{{ t('common.description')
               }}<Textarea
