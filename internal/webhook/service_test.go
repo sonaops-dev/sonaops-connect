@@ -3,6 +3,7 @@ package webhook
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -10,7 +11,6 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
-	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,25 +21,6 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
-
-func TestEventIdentityBindsOrderedDestinationsAndOriginalBytes(t *testing.T) {
-	input := EventInput{ID: "source-1", Targets: []string{"beta", "alpha"}, Payload: []byte(`{"kind": "created"}`)}
-	targets, digest, err := validateEvent("principal", input)
-	if err != nil || !reflect.DeepEqual(targets, []string{"alpha", "beta"}) || input.Targets[0] != "beta" {
-		t.Fatal(targets, err)
-	}
-	input.Targets = targets
-	_, same, _ := validateEvent("principal", input)
-	input.Payload = []byte(`{"kind":"created"}`)
-	_, different, _ := validateEvent("principal", input)
-	if digest != same || digest == different {
-		t.Fatal("target order and exact payload digest disagree")
-	}
-	input.Targets = []string{"alpha", "alpha"}
-	if _, _, err := validateEvent("principal", input); !errors.Is(err, ErrInvalid) {
-		t.Fatal(err)
-	}
-}
 
 type staticResolver []netip.Addr
 
@@ -110,6 +91,21 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 			w.WriteHeader(400)
 			return
 		}
+		var challenge map[string]any
+		if json.Unmarshal(body, &challenge) == nil && challenge["type"] == "webhook.challenge" {
+			if r.Header.Get(contract.WebhookSignatureHeader) == "" {
+				t.Error("unsigned challenge")
+			}
+			if r.URL.Path == "/reflect" {
+				w.Write(body)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"challenge": challenge["challenge"]})
+			return
+		}
+		if r.URL.Path != "/one" {
+			t.Error("delivery crossed ownership or address boundary")
+		}
 		received <- receivedWebhook{r.Header.Get(contract.WebhookIDHeader),
 			r.Header.Get(contract.WebhookSignatureHeader), r.Header.Get(contract.WebhookTimestampHeader), body}
 		select {
@@ -132,27 +128,89 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 	client.Transport = transport
 	defer transport.CloseIdleConnections()
 	service.client = client
-	credential, err := service.CreateTarget(ctx, TargetInput{Key: "fixture", URL: "https://example.com/receiver"})
-	if err != nil || credential.Target.ID == "" {
-		t.Fatal("create target", err)
+	var source, group, owner, app, other, otherApp string
+	if err := pool.QueryRow(ctx, `SELECT c.id::text,g.id::text,a.developer_id::text,a.id::text,b.developer_id::text,b.id::text
+ FROM management.clients c,management.api_groups g,management.applications a,management.applications b
+ WHERE a.name='one' AND b.name='two'`).Scan(&source, &group, &owner, &app, &other, &otherApp); err != nil {
+		t.Fatal(err)
+	}
+	typ, err := service.CreateType(ctx, EventTypeInput{Key: "order.created", Version: "v1", GroupID: group, SourceID: source, Schema: contract.Schema{Type: "object", Required: []string{"fixture"}, Properties: map[string]contract.Schema{"fixture": {Type: "boolean"}}}})
+	if err != nil {
+		t.Fatal("type", err)
+	}
+	if _, err = service.UpdateType(ctx, typ.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.UpdateType(ctx, typ.ID, &Grants{DeveloperIDs: []string{owner, other}}); err != nil {
+		t.Fatal(err)
+	}
+	create := func(dev, id, path string) Credential {
+		t.Helper()
+		v, err := service.CreateEndpoint(ctx, dev, EndpointInput{ApplicationID: id, EndpointUpdate: EndpointUpdate{URL: "https://example.com/" + path, EventTypeIDs: []string{typ.ID}}})
+		if err != nil {
+			t.Fatal("create", err)
+		}
+		return v
+	}
+	credential := create(owner, app, "one")
+	epID := credential.Endpoint.ID
+	if !credential.Endpoint.Enabled || !create(other, otherApp, "two").Endpoint.Enabled || create(owner, app, "reflect").Endpoint.Enabled {
+		t.Fatal("bad challenge behavior")
+	}
+	if _, err := service.ChangeEndpoint(ctx, other, epID, "rotate", EndpointUpdate{}); !errors.Is(err, ErrNotFound) {
+		t.Fatal("cross tenant access", err)
+	}
+	for kind, id := range map[string]string{"event_type": typ.ID, "application": app, "developer": owner} {
+		if _, err := pool.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'events:publish',$2,$3,gen_random_uuid())`, source, kind, id); err != nil {
+			t.Fatal(err)
+		}
 	}
 	initialKey, err := contract.ParseStandardWebhookSecret(credential.Secret)
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := []byte("{ \"fixture\" : true }")
-	input := EventInput{ID: "fixture-event", Targets: []string{"fixture"}, Payload: payload}
-	accepted, err := service.Accept(ctx, "fixture-source", input)
-	if err != nil || len(accepted.Deliveries) != 1 || accepted.Replayed {
-		t.Fatal("accept", accepted, err)
+	input := EventInput{EventKey: "fixture-event", EventType: typ.Key, Version: typ.Version, Recipient: Recipient{Kind: "application", ID: app}, Data: json.RawMessage(`{"fixture":true}`)}
+	payload, _ := json.Marshal(input)
+	wrong := input
+	wrong.Recipient.ID = otherApp
+	if _, err := service.Accept(ctx, source, wrong); !errors.Is(err, ErrDenied) {
+		t.Fatal("wrong recipient", err)
 	}
-	receipt, err := service.Accept(ctx, "fixture-source", input)
+	if _, err := service.Accept(ctx, platform.UUID(), input); !errors.Is(err, ErrDenied) {
+		t.Fatal("wrong source", err)
+	}
+	var wg sync.WaitGroup
+	results := make(chan EventReceipt, 8)
+	for range 8 {
+		wg.Go(func() {
+			v, e := service.Accept(ctx, source, input)
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			results <- v
+		})
+	}
+	wg.Wait()
+	close(results)
+	var accepted EventReceipt
+	originals := 0
+	for v := range results {
+		if !v.Replayed {
+			accepted = v
+			originals++
+		}
+	}
+	if originals != 1 || len(accepted.Deliveries) != 1 || accepted.Deliveries[0].EndpointID != epID {
+		t.Fatal("recipient fanout or concurrency", accepted, originals)
+	}
+	receipt, err := service.Accept(ctx, source, input)
 	if err != nil || receipt.ID != accepted.ID || !receipt.Replayed || receipt.Deliveries[0].ID != accepted.Deliveries[0].ID {
 		t.Fatal("idempotent accept", receipt, err)
 	}
 	conflict := input
-	conflict.Payload = []byte(`{"fixture":false}`)
-	if _, err := service.Accept(ctx, "fixture-source", conflict); !errors.Is(err, ErrConflict) {
+	conflict.Data = []byte(`{"fixture":false}`)
+	if _, err := service.Accept(ctx, source, conflict); !errors.Is(err, ErrConflict) {
 		t.Fatal("conflicting accept", err)
 	}
 	deliveryID := accepted.Deliveries[0].ID
@@ -207,7 +265,7 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 	if stale == nil {
 		t.Fatal("worker failed to claim")
 	}
-	claimed, err := service.ListDeliveries(ctx, "fixture", 1, 10)
+	claimed, err := service.ListDeliveries(ctx, epID, 1, 10)
 	if err != nil || claimed.Summary.Backlog.Sending != 1 || claimed.Summary.Backlog.Due != 0 {
 		t.Fatal("leased backlog", claimed, err)
 	}
@@ -216,8 +274,8 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 		t.Fatal(outcome)
 	}
 	assertReceived(initialKey)
-	rotated, err := service.RotateTarget(ctx, "fixture")
-	if err != nil || credential.Target.ID != rotated.Target.ID || credential.Target.CredentialID == rotated.Target.CredentialID {
+	rotated, err := service.ChangeEndpoint(ctx, owner, epID, "rotate", EndpointUpdate{})
+	if err != nil || credential.Endpoint.ID != rotated.Endpoint.ID || credential.Secret == rotated.Secret {
 		t.Fatal("rotate", err)
 	}
 	currentKey, err := contract.ParseStandardWebhookSecret(rotated.Secret)
@@ -233,7 +291,7 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 	if err := service.settle(ctx, stale, attemptResult{reason: "delivered"}); err != nil {
 		t.Fatal("stale settlement", err)
 	}
-	page, err := service.ListDeliveries(ctx, "fixture", 1, 10)
+	page, err := service.ListDeliveries(ctx, epID, 1, 10)
 	rows := page.Rows
 	if err != nil || page.Total != 1 || len(rows) != 1 || rows[0].State != "pending" || rows[0].LastReason != "http_retryable" || rows[0].NextAttemptAt.Before(time.Now()) {
 		t.Fatal("durable backoff", rows, err)
@@ -242,7 +300,7 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 		t.Fatal("backoff misclassified", b)
 	}
 	due()
-	ready, err := service.ListDeliveries(ctx, "fixture", 2, 10)
+	ready, err := service.ListDeliveries(ctx, epID, 2, 10)
 	if err != nil || ready.Summary.Backlog.Due != 1 {
 		t.Fatal("due work omitted", ready, err)
 	}
@@ -254,7 +312,7 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 	if _, err := pool.Exec(ctx, "UPDATE management.webhook_deliveries SET updated_at=now()-interval '25 hours' WHERE id=$1", deliveryID); err != nil {
 		t.Fatal(err)
 	}
-	failed, err := service.ListDeliveries(ctx, "fixture", 2, 10)
+	failed, err := service.ListDeliveries(ctx, epID, 2, 10)
 	if err != nil || failed.Summary.Backlog.FailedOverDay != 1 || len(failed.Summary.Backlog.Failures) != 1 || failed.Summary.Backlog.OldestSeconds != nil {
 		t.Fatal("unresolved failure", failed, err)
 	}
@@ -270,7 +328,7 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 		t.Fatal("replayed delivery", ran, err)
 	}
 	assertReceived(currentKey)
-	page, err = service.ListDeliveries(ctx, "fixture", 2, 10)
+	page, err = service.ListDeliveries(ctx, epID, 2, 10)
 	if err != nil || len(page.Rows) != 0 || page.Summary.Backlog.Failed != 0 || page.Summary.Backlog.FailedOverDay != 0 || page.Summary.Total != 1 || page.Summary.Succeeded != 1 || page.Summary.P50MS == nil || page.Summary.P95MS == nil || *page.Summary.P50MS != *page.Summary.P95MS || len(page.Summary.Failures) != 0 {
 		t.Fatal("replayed delivery must count once across pages", page, err)
 	}
@@ -279,12 +337,56 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 		records[1].Outcome != "retry" || records[2].Outcome != "failed" || records[3].Outcome != "succeeded" {
 		t.Fatal("attempt audit", records, err)
 	}
-	if err := service.DisableTarget(ctx, "fixture"); err != nil {
+	input.EventKey = "move-test"
+	input.Recipient = Recipient{Kind: "developer", ID: owner}
+	moved, err := service.Accept(ctx, source, input)
+	if err != nil || len(moved.Deliveries) != 1 {
+		t.Fatal("developer scope", err)
+	}
+	responses <- 400
+	if _, err = service.workOne(ctx); err != nil {
 		t.Fatal(err)
 	}
-	input.ID = "rejected-after-disable"
-	if _, err := service.Accept(ctx, "fixture-source", input); !errors.Is(err, ErrNotFound) {
-		t.Fatal("new event accepted after disabling destination", err)
+	<-received
+	update := EndpointUpdate{URL: "https://example.com/new", EventTypeIDs: []string{typ.ID}}
+	if _, err = service.ChangeEndpoint(ctx, owner, epID, "update", update); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.Replay(ctx, moved.Deliveries[0].ID); !errors.Is(err, ErrConflict) {
+		t.Fatal("redirected historical delivery", err)
+	}
+	update.URL = "https://example.com/one"
+	if _, err = service.ChangeEndpoint(ctx, owner, epID, "update", update); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.Replay(ctx, moved.Deliveries[0].ID); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale revision", err)
+	}
+	input.EventKey = "revoked"
+	revoked, err := service.Accept(ctx, source, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliveryID = revoked.Deliveries[0].ID
+	responses <- 503
+	if _, err = service.workOne(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-received
+	if _, err = service.UpdateType(ctx, typ.ID, &Grants{DeveloperIDs: []string{other}}); err != nil {
+		t.Fatal(err)
+	}
+	due()
+	if _, err = service.workOne(ctx); err != nil {
+		t.Fatal(err)
+	}
+	attempts, err := service.ListAttempts(ctx, deliveryID)
+	if err != nil || len(attempts) != 2 || attempts[1].Outcome != "cancelled" || len(received) > 0 {
+		t.Fatal("revoked retry", attempts, err)
+	}
+	input.EventKey = "no-recipient"
+	if _, err := service.Accept(ctx, source, input); !errors.Is(err, ErrDenied) {
+		t.Fatal("revoked recipient", err)
 	}
 	var buf bytes.Buffer
 	if err := service.Metrics(ctx, &buf); err != nil || !bytes.Contains(buf.Bytes(), []byte(`sonaops_webhook_deliveries{state="succeeded"} 1`)) {

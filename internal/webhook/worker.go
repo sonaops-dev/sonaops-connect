@@ -28,7 +28,7 @@ const (
 type claimedDelivery struct {
 	id           string
 	eventID      string
-	targetKey    string
+	endpointID   string
 	targetURL    string
 	source       string
 	payload      []byte
@@ -122,13 +122,13 @@ func (s *Service) claim(ctx context.Context) (*claimedDelivery, bool, error) {
 	var state string
 	var expired bool
 	err = tx.QueryRow(ctx, `
-SELECT d.id::text, d.event_id::text, d.target_key, d.target_url, d.state, d.attempts, d.cycle_attempts,
+SELECT d.id::text, d.event_id::text, d.endpoint_id, d.target_url, d.state, d.attempts, d.cycle_attempts,
   e.source, e.body_ciphertext, e.expires_at, e.expires_at <= now()
 FROM management.webhook_deliveries d
 JOIN management.webhook_delivery_events e ON e.id=d.event_id
 WHERE d.state IN ('pending', 'sending') AND d.next_attempt_at <= now()
 ORDER BY d.next_attempt_at, d.id FOR UPDATE OF d SKIP LOCKED LIMIT 1`).Scan(
-		&item.id, &item.eventID, &item.targetKey, &item.targetURL, &state, &item.attempt, &item.cycleAttempt,
+		&item.id, &item.eventID, &item.endpointID, &item.targetURL, &state, &item.attempt, &item.cycleAttempt,
 		&item.source, &item.payload, &item.expiresAt, &expired,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -187,15 +187,14 @@ func (s *Service) dispatch(ctx context.Context, item *claimedDelivery) attemptRe
 	var encryptedKey []byte
 	err := s.db.QueryRow(ctx, `
 SELECT credential_id::text, credential_ciphertext
-FROM management.webhook_delivery_targets WHERE key=$1 AND enabled AND url=$2`,
-		item.targetKey, item.targetURL).Scan(&keyID, &encryptedKey)
+FROM management.authorized_event_deliveries WHERE id=$1`, item.id).Scan(&keyID, &encryptedKey)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return attemptResult{reason: "target_unavailable"}
+		return attemptResult{reason: "authorization_revoked"}
 	}
 	if err != nil {
 		return attemptResult{reason: "storage_unavailable", retry: true}
 	}
-	key, err := platform.OpenAuthSecret(s.masterKey, item.targetKey, "", keyID, "webhook-delivery-signing", encryptedKey)
+	key, err := platform.OpenAuthSecret(s.masterKey, item.endpointID, "", keyID, "webhook-delivery-signing", encryptedKey)
 	if err != nil {
 		return attemptResult{reason: "signing_key_unavailable"}
 	}
@@ -212,10 +211,10 @@ FROM management.webhook_delivery_targets WHERE key=$1 AND enabled AND url=$2`,
 	return postWebhook(ctx, s.client, target.String(), item.eventID, payload, key)
 }
 
-func postWebhook(ctx context.Context, client *http.Client, url, eventID string, payload, key []byte) attemptResult {
+func signedPost(ctx context.Context, url, eventID string, payload, key []byte) (*http.Request, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
-		return attemptResult{reason: "target_restricted"}
+		return nil, err
 	}
 	request.GetBody = nil
 	timestamp := time.Now()
@@ -223,6 +222,14 @@ func postWebhook(ctx context.Context, client *http.Client, url, eventID string, 
 	request.Header.Set(contract.WebhookIDHeader, eventID)
 	request.Header.Set(contract.WebhookTimestampHeader, strconv.FormatInt(timestamp.Unix(), 10))
 	request.Header.Set(contract.WebhookSignatureHeader, contract.SignStandardWebhook(key, eventID, timestamp, payload))
+	return request, nil
+}
+
+func postWebhook(ctx context.Context, client *http.Client, url, eventID string, payload, key []byte) attemptResult {
+	request, err := signedPost(ctx, url, eventID, payload, key)
+	if err != nil {
+		return attemptResult{reason: "target_restricted"}
+	}
 	response, err := client.Do(request)
 	switch {
 	case errors.Is(err, errRestricted):
@@ -262,8 +269,9 @@ func retryAfter(value string, now time.Time) time.Duration {
 }
 
 func backoff(attempt int) time.Duration {
-	delay := min(15*time.Second*time.Duration(1<<max(attempt-1, 0)), 30*time.Minute)
-	return delay/2 + rand.N(delay/2)
+	schedule := [...]time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute, 30 * time.Minute, 2 * time.Hour, 6 * time.Hour, 12 * time.Hour}
+	delay := schedule[min(max(attempt-1, 0), len(schedule)-1)]
+	return delay + rand.N(delay/5)
 }
 
 func (s *Service) settle(ctx context.Context, item *claimedDelivery, result attemptResult) error {
@@ -273,7 +281,9 @@ func (s *Service) settle(ctx context.Context, item *claimedDelivery, result atte
 	}
 	defer tx.Rollback(ctx)
 	state, outcome, delaySeconds := "failed", "failed", 0.0
-	if result.reason == "delivered" {
+	if result.reason == "authorization_revoked" {
+		state, outcome = "cancelled", "cancelled"
+	} else if result.reason == "delivered" {
 		state, outcome = "succeeded", "succeeded"
 	} else if result.retry && item.cycleAttempt < maxAttempts {
 		delay := max(backoff(item.cycleAttempt), result.retryAfter)
@@ -337,8 +347,8 @@ SELECT 'age','oldest',greatest(0,floor(extract(epoch FROM now()-min(created_at))
 		labels []string
 	}{
 		{"backlog", []string{"due", "failed_over_day"}},
-		{"deliveries", []string{"pending", "sending", "succeeded", "failed"}},
-		{"attempts", []string{"sending", "succeeded", "retry", "failed", "lease_expired"}},
+		{"deliveries", []string{"pending", "sending", "succeeded", "failed", "cancelled"}},
+		{"attempts", []string{"sending", "succeeded", "retry", "failed", "cancelled", "lease_expired"}},
 	} {
 		if _, err := fmt.Fprintf(w, "# TYPE sonaops_webhook_%s gauge\n", group.name); err != nil {
 			return err

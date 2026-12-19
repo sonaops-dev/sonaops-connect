@@ -38,6 +38,13 @@ docker exec "$webhook_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_admin -
   -c "CREATE DATABASE outbound OWNER sona_migrate" >/dev/null
 docker exec -i "$webhook_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d outbound \
   < "$webhook_test_dir/baseline.sql" > "$webhook_test_dir/schema.log"
+docker exec -i "$webhook_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d outbound <<'SQL'
+INSERT INTO management.developers(name,kind) VALUES ('one','organization'),('two','organization');
+INSERT INTO management.applications(name,developer_id) SELECT name,id FROM management.developers;
+INSERT INTO management.api_groups(name,key) VALUES ('Orders','orders');
+INSERT INTO management.clients(name,enabled,allow_rest,allow_mcp,scopes,requests_per_minute)
+VALUES ('Orders',true,true,false,ARRAY['events:publish'],600);
+SQL
 docker cp "$webhook_test_dir/webhook.test" "$webhook_test_container:/tmp/webhook.test" >/dev/null
 docker exec \
   -e "SONAOPS_TEST_WEBHOOK_DB=postgresql://sona_server@/outbound?host=/var/run/postgresql&sslmode=disable" \
