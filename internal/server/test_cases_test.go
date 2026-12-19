@@ -53,3 +53,19 @@ func TestCaseDifferencePaths(t *testing.T) {
 		t.Fatal(paths)
 	}
 }
+
+func TestDatasetSubstitution(t *testing.T) {
+	d := caseDefinition{Input: &caseInput{Path: map[string]string{"id": "{{id}}"}, Body: json.RawMessage(`{"amount":"{{num}}"}`)}, Expectation: caseExpectation{Kind: "validation_error", Validation: &sampleValidation{Field: "body", Message: "required"}}}
+	row := caseParameters{Key: "a", Values: map[string]json.RawMessage{"id": json.RawMessage(`"{{num}}"`), "num": json.RawMessage(`9007199254740993`)}}
+	d.Dataset = []caseParameters{row}
+	samples, err := d.samples("api", "ok")
+	if err != nil || samples[0].Input.Path["id"] != "{{num}}" || string(samples[0].Input.Body) != `{"amount":9007199254740993}` {
+		t.Fatalf("type or precision lost: %+v %v", samples, err)
+	}
+	for _, rows := range [][]caseParameters{{}, {row, row}, {{Key: "bad", Values: map[string]json.RawMessage{"id": []byte(`"x"`)}}}} {
+		d.Dataset = rows
+		if _, err = d.samples("api", "ok"); err == nil {
+			t.Fatalf("accepted %+v", rows)
+		}
+	}
+}

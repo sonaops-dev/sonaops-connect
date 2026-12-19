@@ -163,6 +163,7 @@ func managementShapes() map[string]openAPIOperation {
 		"GET /change-sets":                                 {"200", nil, managementSchema[changeSetPage]()},
 		"GET /change-sets/{id}":                            {"200", nil, plan},
 		"GET /apis/{id}/migration-impact":                  {"200", nil, managementSchema[migrationImpact]()},
+		"GET /apis/{id}/test-cases/{key}/history":          {"200", nil, managementSchema[caseHistory]()},
 		"GET /apis/{id}/test-cases":                        {"200", nil, managementSchema[[]caseView]()},
 		"GET /apis/{id}/test-cases/{key}":                  {"200", nil, managementSchema[caseView]()},
 		"PUT /apis/{id}/test-cases/{key}":                  {"200", managementSchema[caseUpdate](), managementSchema[caseView]()},
@@ -255,6 +256,9 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 		if strings.Contains(route.path, "/regressions") {
 			operation["security"] = []map[string][]string{{"ManagementOAuth": {"upstreams:apply", "apis:read", "apis:simulate"}}}
 		}
+		if route.path == "/apis/{id}/test-cases/{key}/history" {
+			operation["security"] = []map[string][]string{{"ManagementOAuth": {"apis:read", "apis:simulate"}}}
+		}
 		if route.path == "/versions/{id}/performance" {
 			operation["security"] = []map[string][]string{{"ManagementOAuth": performanceScopes}}
 		}
@@ -341,6 +345,9 @@ func managementParameters(path string) []map[string]any {
 		}
 		parameters = append(parameters, map[string]any{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
 			map[string]any{"name": "cursor", "in": "query", "schema": map[string]string{"type": "string"}})
+	}
+	if path == "/apis/{id}/test-cases/{key}/history" {
+		parameters = append(parameters, map[string]any{"name": "against", "in": "query", "schema": map[string]string{"type": "string"}})
 	}
 	if path == "/versions/{id}/performance" {
 		parameters = append(parameters, map[string]any{"name": "minutes", "in": "query", "schema": map[string]any{"type": "integer", "enum": []int{15, 30, 60}, "default": 30}})

@@ -69,6 +69,7 @@ func (s *service) managementRoutes() []managementRoute {
 		{"POST", "/upstreams/{id}/credentials/{credentialID}/discard", "credentials:rotate", s.discardUpstreamCredential},
 		{"GET", "/gateway-status", "gateway:read", s.gatewayStatus},
 		{"GET", "/apis", "apis:read", s.apis},
+		{"GET", "/apis/{id}/test-cases/{key}/history", "apis:simulate", s.caseHistoryHTTP},
 		{"GET", "/apis/{id}/test-cases", "apis:simulate", s.testCases},
 		{"GET", "/apis/{id}/test-cases/{key}", "apis:simulate", s.testCases},
 		{"PUT", "/apis/{id}/test-cases/{key}", "apis:write", s.testCases},

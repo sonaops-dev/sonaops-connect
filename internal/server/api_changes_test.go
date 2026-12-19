@@ -99,6 +99,23 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	}
 	{
 		definition := caseDefinition{Input: &caseInput{}, Fixture: &candidateFixture{Status: 200}, Expectation: caseExpectation{Kind: "exchange", Upstream: &sampleUpstream{}, Response: &sampleResponse{Status: 200, Code: "OK", Data: []byte("null")}}}
+		dataset := definition
+		dataset.Expectation.Response = &sampleResponse{Status: 200, Code: "OK", Data: json.RawMessage(`"{{result}}"`)}
+		dataset.Dataset = []caseParameters{{Key: "one", Values: map[string]json.RawMessage{"result": []byte("null")}}, {Key: "two", Values: map[string]json.RawMessage{"result": []byte("42")}}}
+		run := func() candidateTestResult {
+			result, e := s.runCase(ctx, plan.ID, caseRequest{APIID: a.ID, CaseKey: "series", Source: caseSource{Kind: "inline", Definition: &dataset}})
+			if e != nil || len(result.Rows) != 2 || !result.Rows[0].Passed {
+				t.Fatalf("dataset failed: %+v %v", result, e)
+			}
+			return result
+		}
+		if bad := run(); bad.Passed || bad.Rows[1].Passed || len(bad.Mismatches) == 0 {
+			t.Fatal("failed row did not block dataset")
+		}
+		dataset.Dataset[1].Values["result"] = []byte("null")
+		if fixed := run(); !fixed.Passed || !fixed.Rows[1].Passed {
+			t.Fatal("fixed dataset did not pass")
+		}
 		saved, err := s.changeCase(ctx, a.ID, "success", 0, &definition)
 		if err != nil {
 			t.Fatal(err)
@@ -133,6 +150,10 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 			} else if !errors.As(err, &conflict) {
 				t.Fatal(err)
 			}
+		}
+		history, herr := s.readCaseHistory(ctx, caseHistoryQuery{API: a.ID, Key: "success", Against: saved.Revision})
+		if herr != nil || len(history.Prior) != 1 || len(history.Paths) == 0 || history.Current == saved.Revision {
+			t.Fatalf("revision comparison %+v %v", history, herr)
 		}
 		if created != 1 {
 			t.Fatal("expected a single update at the observed generation")

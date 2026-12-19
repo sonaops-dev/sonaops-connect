@@ -348,6 +348,10 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.listCases(ctx, in.APIID)
 				return out, mcpServiceError(err)
 			}),
+		managementmcp.BuildTool("compare_api_test_case", "List prior test case digests or compare one against the current revision.", []string{"apis:read", "apis:simulate"}, true, func(ctx context.Context, in caseHistoryQuery) (caseHistory, error) {
+			out, err := s.readCaseHistory(ctx, in)
+			return out, mcpServiceError(err)
+		}),
 		managementmcp.BuildTool("get_api_test_case", "Read one current synthetic test case.", []string{"apis:read", "apis:simulate"}, true,
 			func(ctx context.Context, in struct {
 				APIID   string `json:"api_id"`

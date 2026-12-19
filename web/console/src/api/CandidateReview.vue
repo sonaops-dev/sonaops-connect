@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CaseHistory from './CaseHistory.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { computed, ref, watch } from 'vue'
 import { useConsoleAccess } from '../access'
@@ -13,6 +14,7 @@ const revision = defineModel<string>()
 const samples = ref<Record<string, string>>({})
 type CaseEvidence = Pick<TestEvidence, 'successful_case' | 'passed'> & { case_key: string }
 type CaseResult = {
+  rows?: { key: string; passed: boolean; validation?: string; mismatches?: string[] }[]
   passed: boolean
   actual?: unknown
   validation?: string
@@ -179,12 +181,16 @@ function test(api: string) {
     await execute(api, key, unchanged.value[api] && current?.case_key === key ? current : undefined)
   })
 }
-function testAll(api: string) {
+function failedSaved(api: string) {
+  const failed = new Set(failedCases(api))
+  return library.value[api]?.filter((item) => failed.has(item.case_key)) ?? []
+}
+function testAll(api: string, failedOnly = false) {
   if (props.blocked) return
   sampleChanged(api)
   const plan = props.plan.id
   return run(async () => {
-    for (const item of library.value[api]) {
+    for (const item of failedOnly ? failedSaved(api) : library.value[api]) {
       if (plan !== props.plan.id || props.blocked) return
       await execute(api, item.case_key, item)
     }
@@ -284,6 +290,12 @@ function review() {
             @click="testAll(candidate.api_id)"
             >{{ t('review.runAll') }}</Button
           >
+          <Button
+            v-if="failedSaved(candidate.api_id).length"
+            :disabled="blocked || busy"
+            @click="testAll(candidate.api_id, true)"
+            >{{ t('review.retryFailed') }}</Button
+          >
           <span v-if="library[candidate.api_id]?.length === 0">{{ t('review.emptyCases') }}</span>
         </Space>
         <Space
@@ -304,6 +316,13 @@ function review() {
               >{{ item.case_key }} · #{{ item.generation }}</Button
             >
           </Popconfirm>
+          <CaseHistory
+            :key="plan.id + item.revision"
+            :api="candidate.api_id"
+            :case-key="item.case_key"
+            :revision="item.revision"
+            :blocked="blocked || busy"
+          />
           <span v-if="cases.get(candidate.api_id)?.has(item.case_key)">{{
             t(
               cases.get(candidate.api_id)?.get(item.case_key)?.passed
@@ -333,6 +352,19 @@ function review() {
           :disabled="blocked || busy"
           @input="edited(candidate.api_id)"
       /></label>
+      <details>
+        <summary>{{ t('review.dataset') }}</summary>
+        <p>{{t('review.datasetHint',{placeholder:'{{id}}'})}}</p>
+        <pre
+          class="code-block"
+          v-pre
+        >
+"dataset": [
+  {"key":"one","values":{"id":"A"}},
+  {"key":"two","values":{"id":"B"}}
+]</pre
+        >
+      </details>
       <label
         >{{ t('review.sample')
         }}<Textarea
@@ -385,7 +417,17 @@ function review() {
         >
           {{ results[candidate.api_id].validation }}
         </p>
-        <details>
+        <p
+          v-for="row in results[candidate.api_id].rows"
+          :key="row.key"
+        >
+          <StatusText
+            :status="row.passed ? 'success' : 'danger'"
+            :text="row.key + ' · ' + t(row.passed ? 'evidence.passed' : 'evidence.failed')"
+          />
+          {{ row.validation }} {{ row.mismatches?.join(', ') }}
+        </p>
+        <details v-if="results[candidate.api_id].actual">
           <summary>{{ t('review.actual') }}</summary>
           <pre class="code-block">{{
             JSON.stringify(results[candidate.api_id].actual, null, 2)

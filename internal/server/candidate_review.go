@@ -64,6 +64,9 @@ type sampleValidation struct {
 }
 
 type candidateSample struct {
+	datasetKey         string
+	datasetDigest      string
+	dataset            []candidateSample
 	revision           string
 	ExpectedValidation *sampleValidation `json:"expected_validation,omitempty"`
 	CaseKey            string            `json:"case_key,omitempty"`
@@ -81,6 +84,7 @@ type sampleActual struct {
 }
 
 type candidateTestResult struct {
+	Rows       []caseRowResult   `json:"rows,omitempty"`
 	Mismatches []string          `json:"mismatches,omitempty"`
 	Passed     bool              `json:"passed"`
 	Evidence   *testEvidenceView `json:"evidence,omitempty"`
@@ -236,7 +240,7 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	if err = s.requireResource(ctx, "apis:simulate", "api_group", route.GroupID); err != nil {
 		return out, err
 	}
-	inputDigest, err := configDigest(in)
+	inputDigest, err := in.inputDigest()
 	if err != nil {
 		return out, err
 	}
@@ -252,18 +256,7 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	if err = tx.Commit(ctx); err != nil {
 		return out, err
 	}
-	result, runErr := executeCandidateSample(route, in)
-	out.Actual = result
-	out.Passed = runErr == nil
-	if runErr != nil {
-		out.Validation = runErr.Error()
-		if result != nil && in.ExpectedUpstream != nil && result.Validation == nil {
-			out.Mismatches = mismatchPaths("/upstream", in.ExpectedUpstream, result.Upstream)
-			if len(out.Mismatches) == 0 && result.Response.Status != 0 {
-				out.Mismatches = mismatchPaths("/response", in.Expected, result.Response)
-			}
-		}
-	}
+	out = assessCase(route, in)
 	digest, err := draftRevision(route)
 	if err != nil {
 		return out, err

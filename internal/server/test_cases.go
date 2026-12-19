@@ -31,9 +31,11 @@ type caseExpectation struct {
 }
 
 type caseDefinition struct {
-	Input       *caseInput        `json:"input"`
-	Fixture     *candidateFixture `json:"fixture,omitempty"`
-	Expectation caseExpectation   `json:"expectation"`
+	SyntheticRaw *syntheticRaw     `json:"synthetic_raw,omitempty"`
+	Dataset      []caseParameters  `json:"dataset,omitempty"`
+	Input        *caseInput        `json:"input"`
+	Fixture      *candidateFixture `json:"fixture,omitempty"`
+	Expectation  caseExpectation   `json:"expectation"`
 }
 
 type caseSource struct {
@@ -95,6 +97,11 @@ func (d caseDefinition) sample(api, key string) (candidateSample, error) {
 		c.ExpectedValidation = e.Validation
 	default:
 		return c, invalid
+	}
+	if d.SyntheticRaw != nil {
+		if err := d.SyntheticRaw.apply(&c); err != nil {
+			return c, err
+		}
 	}
 	c.normalize()
 	return c, nil
@@ -198,7 +205,7 @@ func (s *service) changeCase(ctx context.Context, api, key string, generation in
 	}
 	var digest string
 	if d != nil {
-		if _, err := d.sample(api, key); err != nil {
+		if _, err := d.samples(api, key); err != nil {
 			return out, err
 		}
 		if err := validateStoredCase(*d); err != nil {
@@ -317,13 +324,13 @@ func (s *service) resolveCase(ctx context.Context, in caseRequest) (candidateSam
 			if current.Revision != src.Revision {
 				return candidateSample{}, releaseFault{"Reload the current test case"}
 			}
-			c, err := current.Definition.sample(in.APIID, in.CaseKey)
+			c, err := current.Definition.candidate(in.APIID, in.CaseKey)
 			c.revision = current.Revision
 			return c, err
 		}
 	case "inline":
 		if src.Definition != nil && src.Revision == "" {
-			return src.Definition.sample(in.APIID, in.CaseKey)
+			return src.Definition.candidate(in.APIID, in.CaseKey)
 		}
 	}
 	return candidateSample{}, bundleInputError("Select exactly one case source")

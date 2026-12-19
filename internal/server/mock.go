@@ -115,7 +115,7 @@ WHERE change_set_id=$1 AND plan_digest=$2 AND digest=$3 AND expires_at>now()`,
 			return output, bundleInputError("A mock stream supports at most 32 items")
 		}
 		sample.normalize()
-		sampleDigest, err := configDigest(sample)
+		sampleDigest, err := sample.inputDigest()
 		if err != nil {
 			return output, err
 		}
