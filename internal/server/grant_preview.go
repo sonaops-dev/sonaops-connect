@@ -83,7 +83,7 @@ func expandGrantSelector(ctx context.Context, tx pgx.Tx, selection *grantSelecto
 	for _, id := range selection.ExcludeAPIIDs {
 		delete(ids, id)
 	}
-	if err := lockGrantResources(ctx, tx, "grants:write", "api", slices.Collect(maps.Keys(ids))); err != nil {
+	if err := requireLockedResources(ctx, tx, "grants:write", "api", slices.Collect(maps.Keys(ids))); err != nil {
 		return nil, err
 	}
 	return ids, nil
@@ -93,7 +93,7 @@ func authorizeGrantSelectors(ctx context.Context, tx pgx.Tx, scope, kind, table 
 	if len(ids) == 0 {
 		return nil
 	}
-	if err := lockGrantResources(ctx, tx, scope, kind, ids); err != nil {
+	if err := requireLockedResources(ctx, tx, scope, kind, ids); err != nil {
 		return err
 	}
 	var count int
@@ -106,7 +106,7 @@ func authorizeGrantSelectors(ctx context.Context, tx pgx.Tx, scope, kind, table 
 	return nil
 }
 
-func lockGrantResources(ctx context.Context, tx pgx.Tx, scope, kind string, ids []string) error {
+func requireLockedResources(ctx context.Context, tx pgx.Tx, scope, kind string, ids []string) error {
 	if len(ids) == 0 || actor(ctx).Role == "admin" {
 		return nil
 	}

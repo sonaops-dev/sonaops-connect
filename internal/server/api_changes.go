@@ -291,9 +291,6 @@ func (s *service) publishAPIChanges(w http.ResponseWriter, r *http.Request) {
 
 func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePublishInput) (releaseResult, error) {
 	var out releaseResult
-	if err := s.requireResource(ctx, "releases:publish", "change_set", id); err != nil {
-		return out, err
-	}
 	if in.Revision == "" || len(in.Note) > 500 {
 		return out, bundleInputError("Supply the reviewed revision and a release note up to 500 bytes")
 	}
@@ -302,16 +299,21 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 		return out, err
 	}
 	defer tx.Rollback(ctx)
-	var digest, status string
+	var digest, status, owner string
 	var docRaw, selectionRaw []byte
 	var base, published, generation int64
 	var expired bool
-	err = tx.QueryRow(ctx, `SELECT digest,status,preview,selections,coalesce(base_version_id,0),coalesce(published_version_id,0),coalesce(published_generation,0),expires_at<=now() FROM management.change_sets WHERE id=$1 FOR UPDATE`, id).
-		Scan(&digest, &status, &docRaw, &selectionRaw, &base, &published, &generation, &expired)
+	err = tx.QueryRow(ctx, `SELECT digest,status,actor_id::text,preview,selections,coalesce(base_version_id,0),coalesce(published_version_id,0),coalesce(published_generation,0),expires_at<=now() FROM management.change_sets WHERE id=$1 FOR UPDATE`, id).
+		Scan(&digest, &status, &owner, &docRaw, &selectionRaw, &base, &published, &generation, &expired)
 	if err != nil {
 		return out, err
 	}
 
+	if owner != actor(ctx).ID {
+		if err := requireLockedResource(ctx, tx, "releases:publish", "change_set", id); err != nil {
+			return out, err
+		}
+	}
 	if expired && status != "published" {
 		return out, releaseFault{"The release preview expired"}
 	}
@@ -335,10 +337,8 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 		if actor(ctx).Role != "admin" && !hasManagementScopes(ctx, "releases:rollback") {
 			return out, &pgconn.PgError{Code: "42501", Message: "Current rollback permission is required"}
 		}
-		for _, selection := range selections {
-			if err = s.requireResource(ctx, "releases:rollback", "api", selection.APIID); err != nil {
-				return out, err
-			}
+		if err = requireLockedResources(ctx, tx, "releases:rollback", "api", selectedReleaseIDs(selections)); err != nil {
+			return out, err
 		}
 	}
 	if doc.Kind == "service" {
@@ -376,11 +376,10 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 			}
 		}
 	}
+	if err = requireLockedResources(ctx, tx, "releases:publish", "api", selectedReleaseIDs(selections)); err != nil {
+		return out, err
+	}
 	for _, item := range selections {
-		if err := s.requireResource(ctx, "releases:publish", "api", item.APIID); err != nil {
-			return out, err
-		}
-
 		var enabled bool
 		if err = tx.QueryRow(ctx, "SELECT a.enabled AND u.enabled FROM management.apis a JOIN management.services u ON u.id=$2 WHERE a.id=$1 FOR SHARE OF a,u", item.APIID, item.Route.ServiceID).Scan(&enabled); err != nil {
 			return out, err
@@ -446,4 +445,13 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 	}
 	s.notifyRelease(ctx, out)
 	return out, nil
+}
+
+func selectedReleaseIDs(selections []apiSelection) []string {
+	ids := make([]string, len(selections))
+	for i, selection := range selections {
+		ids[i] = selection.APIID
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
