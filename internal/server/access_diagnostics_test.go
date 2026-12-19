@@ -40,7 +40,9 @@ func verifyAccessDiagnostic(t *testing.T, admin context.Context, s *service, db 
 			t.Fatal(err)
 		}
 		var gateway bool
-		err = db.QueryRow(admin, "SELECT EXISTS(SELECT FROM gateway.check_access($1,$2,$3,$4,$5))", app, one.ID, one.ServiceID, credential, platform.UUID()).Scan(&gateway)
+		err = db.QueryRow(admin, `SELECT EXISTS(
+  SELECT FROM gateway.check_access($1,$2,$3,$4,$5,ARRAY[]::uuid[]) WHERE required_apis_allowed
+)`, app, one.ID, one.ServiceID, credential, platform.UUID()).Scan(&gateway)
 		if err != nil || report.Allowed != want || gateway != want {
 			t.Fatalf("diagnostic %+v gateway %v want %v %v", report, gateway, want, err)
 		}

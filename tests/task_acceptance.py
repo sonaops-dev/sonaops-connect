@@ -381,14 +381,16 @@ def check_tasks(a):
     new_token, _ = a.eventually(lambda: a.token_for(client, credential))
     new_access = {"Authorization": "Bearer " + new_token}
     request("status", task, access=new_access)
-    request("lookup", key, status=403, access=new_access)
-    request(
+    denied_lookup, _ = request("lookup", key, status=403, access=new_access)
+    assert denied_lookup["code"] == "ACCESS_DENIED", denied_lookup
+    denied_submit, _ = request(
         "submit",
         payload={"input": "normal"},
         status=403,
         key="revoked-" + secrets.token_hex(10),
         access=new_access,
     )
+    assert denied_submit["code"] == "TASK_DEPENDENCY_REQUIRED", denied_submit
     a.set_grants(admin, owner, *rows)
     a.set_app_scope(developer, app, *rows)
     restored_token, _ = a.eventually(lambda: a.token_for(client, credential))

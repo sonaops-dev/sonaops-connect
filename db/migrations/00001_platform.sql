@@ -1255,19 +1255,23 @@ REVOKE ALL ON FUNCTION management.access_checks(uuid, uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION management.access_checks(uuid, uuid, uuid) TO sona_server;
 
 CREATE FUNCTION gateway.check_access(
-  application_key uuid, api_key uuid, service_key uuid, credential_key uuid, token_key uuid
-) RETURNS TABLE (ip_allowlist text[], governance jsonb, first_success_at timestamptz)
+  application_key uuid, api_key uuid, service_key uuid, credential_key uuid, token_key uuid, required_api_keys uuid[]
+) RETURNS TABLE (ip_allowlist text[], governance jsonb, first_success_at timestamptz, required_apis_allowed boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
-  SELECT a.ip_allowlist, a.governance, a.first_success_at
+  SELECT a.ip_allowlist, a.governance, a.first_success_at,
+    NOT EXISTS (
+      SELECT FROM unnest(required_api_keys) AS dependency(id)
+      WHERE (SELECT allowed FROM management.access_checks(application_key, dependency.id, service_key)) IS NOT TRUE
+    )
   FROM management.applications a
   JOIN auth.credentials c ON c.application_id = a.id
   WHERE a.id = application_key AND c.id = credential_key AND c.revoked_at IS NULL
     AND (SELECT allowed FROM management.access_checks(application_key, api_key, service_key))
     AND NOT EXISTS (SELECT 1 FROM auth.revocations r WHERE r.jti = token_key AND r.expires_at > now());
 $function$;
-REVOKE ALL ON FUNCTION gateway.check_access(uuid, uuid, uuid, uuid, uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION gateway.check_access(uuid, uuid, uuid, uuid, uuid) TO sona_gateway;
+REVOKE ALL ON FUNCTION gateway.check_access(uuid, uuid, uuid, uuid, uuid, uuid[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION gateway.check_access(uuid, uuid, uuid, uuid, uuid, uuid[]) TO sona_gateway;
 
 -- Lock applications in a consistent order and retain the earliest success
 -- when multiple Gateways report a milestone or an older call finishes late.

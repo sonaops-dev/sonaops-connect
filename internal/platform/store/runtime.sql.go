@@ -30,27 +30,31 @@ func (q *Queries) ActiveVersion(ctx context.Context) (ActiveVersionRow, error) {
 }
 
 const checkAccess = `-- name: CheckAccess :one
-SELECT ip_allowlist::text[], governance::jsonb, first_success_at::timestamptz FROM gateway.check_access(
+SELECT ip_allowlist::text[], governance::jsonb, first_success_at::timestamptz, required_apis_allowed::boolean
+FROM gateway.check_access(
   $1::uuid,
   $2::uuid,
   $3::uuid,
   $4::uuid,
-  $5::uuid
+  $5::uuid,
+  $6::uuid[]
 )
 `
 
 type CheckAccessParams struct {
-	ApplicationID pgtype.UUID
-	ApiID         pgtype.UUID
-	ServiceID     pgtype.UUID
-	CredentialID  pgtype.UUID
-	TokenID       pgtype.UUID
+	ApplicationID  pgtype.UUID
+	ApiID          pgtype.UUID
+	ServiceID      pgtype.UUID
+	CredentialID   pgtype.UUID
+	TokenID        pgtype.UUID
+	RequiredApiIds []pgtype.UUID
 }
 
 type CheckAccessRow struct {
-	IpAllowlist    []string
-	Governance     []byte
-	FirstSuccessAt pgtype.Timestamptz
+	IpAllowlist         []string
+	Governance          []byte
+	FirstSuccessAt      pgtype.Timestamptz
+	RequiredApisAllowed bool
 }
 
 func (q *Queries) CheckAccess(ctx context.Context, arg CheckAccessParams) (CheckAccessRow, error) {
@@ -60,9 +64,15 @@ func (q *Queries) CheckAccess(ctx context.Context, arg CheckAccessParams) (Check
 		arg.ServiceID,
 		arg.CredentialID,
 		arg.TokenID,
+		arg.RequiredApiIds,
 	)
 	var i CheckAccessRow
-	err := row.Scan(&i.IpAllowlist, &i.Governance, &i.FirstSuccessAt)
+	err := row.Scan(
+		&i.IpAllowlist,
+		&i.Governance,
+		&i.FirstSuccessAt,
+		&i.RequiredApisAllowed,
+	)
 	return i, err
 }
 

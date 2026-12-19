@@ -3,12 +3,14 @@ SELECT a.generation, a.version_id, v.snapshot
 FROM gateway.active a LEFT JOIN gateway.versions v ON v.id = a.version_id;
 
 -- name: CheckAccess :one
-SELECT ip_allowlist::text[], governance::jsonb, first_success_at::timestamptz FROM gateway.check_access(
+SELECT ip_allowlist::text[], governance::jsonb, first_success_at::timestamptz, required_apis_allowed::boolean
+FROM gateway.check_access(
   sqlc.arg(application_id)::uuid,
   sqlc.arg(api_id)::uuid,
   sqlc.arg(service_id)::uuid,
   sqlc.arg(credential_id)::uuid,
-  sqlc.arg(token_id)::uuid
+  sqlc.arg(token_id)::uuid,
+  sqlc.arg(required_api_ids)::uuid[]
 );
 
 -- name: RecordApplicationSuccesses :exec

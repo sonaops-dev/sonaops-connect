@@ -11,7 +11,7 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
-func TestTaskSubmitRechecksAccessToRequiredOperations(t *testing.T) {
+func TestTaskSubmitRechecksAccessToRequiredOperationsInOneQuery(t *testing.T) {
 	submit := pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
 	status := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
 	lookup := pgtype.UUID{Bytes: [16]byte{3}, Valid: true}
@@ -19,49 +19,44 @@ func TestTaskSubmitRechecksAccessToRequiredOperations(t *testing.T) {
 	service := pgtype.UUID{Bytes: [16]byte{5}, Valid: true}
 	credential := pgtype.UUID{Bytes: [16]byte{6}, Valid: true}
 	token := pgtype.UUID{Bytes: [16]byte{7}, Valid: true}
-	params := store.CheckAccessParams{
-		ApplicationID: application, ApiID: submit, ServiceID: service, CredentialID: credential, TokenID: token,
-	}
-	databaseUnavailable := errors.New("database is unavailable")
-	for _, test := range []struct {
-		name      string
-		route     route
-		requested pgtype.UUID
-		faultAt   pgtype.UUID
-		fault     error
-		wantErr   error
-		wantCalls []pgtype.UUID
+	dependencies := []pgtype.UUID{status, lookup}
+	unavailable := errors.New("database unavailable")
+	for _, tc := range []struct {
+		name            string
+		requested       pgtype.UUID
+		required        []pgtype.UUID
+		requiredAllowed bool
+		queryError      error
+		wantError       error
 	}{
-		{"all required roles are granted", route{taskDependencies: []pgtype.UUID{status, lookup}}, submit, pgtype.UUID{}, nil, nil, []pgtype.UUID{submit, status, lookup}},
-		{"status was revoked", route{taskDependencies: []pgtype.UUID{status, lookup}}, submit, status, pgx.ErrNoRows, errTaskDependencyDenied, []pgtype.UUID{submit, status}},
-		{"lookup was revoked", route{taskDependencies: []pgtype.UUID{status, lookup}}, submit, lookup, pgx.ErrNoRows, errTaskDependencyDenied, []pgtype.UUID{submit, status, lookup}},
-		{"database failure remains a dependency error", route{taskDependencies: []pgtype.UUID{status, lookup}}, submit, status, databaseUnavailable, databaseUnavailable, []pgtype.UUID{submit, status}},
-		{"denied submit does not inspect peers", route{taskDependencies: []pgtype.UUID{status, lookup}}, submit, submit, pgx.ErrNoRows, pgx.ErrNoRows, []pgtype.UUID{submit}},
-		{"status keeps independent access", route{}, status, lookup, pgx.ErrNoRows, nil, []pgtype.UUID{status}},
-		{"no lookup commitment", route{taskDependencies: []pgtype.UUID{status}}, submit, lookup, pgx.ErrNoRows, nil, []pgtype.UUID{submit, status}},
+		{"submit and dependencies granted", submit, dependencies, true, nil, nil},
+		{"required operation denied", submit, dependencies, false, nil, errTaskDependencyDenied},
+		{"main operation denied takes precedence", submit, dependencies, false, pgx.ErrNoRows, pgx.ErrNoRows},
+		{"database error remains dependency failure", submit, dependencies, false, unavailable, unavailable},
+		{"status has independent access", status, nil, true, nil, nil},
+		{"only the declared status operation is required", submit, dependencies[:1], true, nil, nil},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			var checks []pgtype.UUID
-			params := params
-			params.ApiID = test.requested
-			access, err := test.route.checkAccess(context.Background(), params, func(_ context.Context, p store.CheckAccessParams) (store.CheckAccessRow, error) {
-				checks = append(checks, p.ApiID)
-				if p.ApplicationID != application || p.ServiceID != service || p.CredentialID != credential || p.TokenID != token {
-					t.Fatalf("authorization context changed: %+v", p)
+		t.Run(tc.name, func(t *testing.T) {
+			item := route{taskDependencies: tc.required}
+			params := store.CheckAccessParams{
+				ApplicationID: application, ApiID: tc.requested, ServiceID: service, CredentialID: credential, TokenID: token,
+			}
+			calls := 0
+			access, err := item.checkAccess(t.Context(), params, func(_ context.Context, actual store.CheckAccessParams) (store.CheckAccessRow, error) {
+				calls++
+				if actual.ApplicationID != application || actual.ApiID != tc.requested || actual.ServiceID != service ||
+					actual.CredentialID != credential || actual.TokenID != token || !slices.Equal(actual.RequiredApiIds, tc.required) {
+					t.Fatalf("authorization context changed: %+v", actual)
 				}
-				if p.ApiID == test.faultAt {
-					return store.CheckAccessRow{}, test.fault
-				}
-				if p.ApiID == test.requested {
-					return store.CheckAccessRow{IpAllowlist: []string{"192.0.2.0/24"}}, nil
-				}
-				return store.CheckAccessRow{}, nil
+				return store.CheckAccessRow{
+					IpAllowlist: []string{"192.0.2.0/24"}, RequiredApisAllowed: tc.requiredAllowed,
+				}, tc.queryError
 			})
-			if !errors.Is(err, test.wantErr) || !slices.Equal(checks, test.wantCalls) {
-				t.Fatalf("checked %v, returned %v, want %v, %v", checks, err, test.wantCalls, test.wantErr)
+			if !errors.Is(err, tc.wantError) || calls != 1 {
+				t.Fatalf("queried %d times and returned %v, want one query and %v", calls, err, tc.wantError)
 			}
 			if err == nil && !slices.Equal(access.IpAllowlist, []string{"192.0.2.0/24"}) {
-				t.Fatalf("did not preserve the request's application IP policy: %v", access.IpAllowlist)
+				t.Fatalf("did not preserve the application's source addresses: %v", access.IpAllowlist)
 			}
 		})
 	}
