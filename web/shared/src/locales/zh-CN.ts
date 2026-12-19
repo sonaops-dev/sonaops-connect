@@ -1638,7 +1638,7 @@ export default {
   'performance.empty': '至少一侧没有可见样本，暂不计算变化。请检查筛选条件或稍后刷新。',
   'performance.small': '至少一侧不足 100 次调用，尾部延迟易受单次请求影响。',
   'performance.caveat':
-    '按请求开始时间和实际快照统计已结束的调用。仅包含能关联 API 与应用的记录，筛选列表各显示调用最多的 50 项。日志延迟、清理和丢弃会造成缺口。流耗时只计算 SSE 和 NDJSON 首事件。',
+    '按请求开始时间和实际快照统计已结束的调用。缺少 API 或应用 ID 的调用、发布后仍走旧快照的新请求均排除。筛选列表各显示调用最多的 50 项。日志延迟、清理和丢弃会造成缺口。流耗时只计算 SSE 和 NDJSON 首事件。',
   'performance.restore': '预览恢复版本 #{id} 的 API 契约',
   'versions.deploymentTitle': '版本 #{id} 的网关部署',
   'deployment.onlineCount': '在线实例就绪 {ready} / {total}',

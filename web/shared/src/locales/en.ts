@@ -1770,7 +1770,7 @@ export default {
   'performance.small':
     'Fewer than 100 calls on at least one side. Individual requests can dominate tail latency.',
   'performance.caveat':
-    'Completed calls use start time and actual snapshot. Both API and application IDs are required. Filters list the 50 busiest entries each. Delayed, dropped or expired logs can leave gaps. Stream latency covers first SSE and NDJSON events.',
+    'Completed calls use start time and actual snapshot. Calls missing either API or application ID and calls started on the old snapshot after release are excluded. Filters list the 50 busiest entries each. Delayed, dropped or expired logs can leave gaps. Stream latency covers first SSE and NDJSON events.',
   'performance.restore': 'Preview restoring API contracts from #{id}',
   'versions.deploymentTitle': 'Gateway rollout for release #{id}',
   'deployment.onlineCount': 'Online instances ready · {ready} / {total}',
