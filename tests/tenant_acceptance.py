@@ -53,6 +53,8 @@ def check_tenant_isolation(a, admin, base_api, upstream):
             "upstream_path": target,
             "timeout_ms": 3000,
             "rate_per_minute": 1000,
+            "request_mode": "transform",
+            "response_mode": "transform",
             "public_request": public,
             "upstream_request": remote,
             "bindings": bindings,

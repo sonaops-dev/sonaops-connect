@@ -33,6 +33,8 @@ def publish_socket(a, admin, base, upstream):
             "path": path,
             "upstream_method": "GET",
             "upstream_path": "/fixture-websocket",
+            "request_mode": "transform",
+            "response_mode": "transform",
             "public_request": {"format": "none"},
             "upstream_request": {"format": "none"},
             "bindings": [],

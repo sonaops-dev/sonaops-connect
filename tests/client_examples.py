@@ -114,6 +114,8 @@ with (
         api = {
             "method": "POST",
             "path": "/" + mode,
+            "request_mode": "transform",
+            "response_mode": "transform",
             "public_request": req,
             "public_response": {"mode": "events" if mode == "events" else "single"},
             "call_policy": {"idempotency": {"required": True}},

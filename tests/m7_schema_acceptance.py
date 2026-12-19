@@ -236,6 +236,8 @@ def check_m7_schemas(a, admin, base_api, upstream, spec):
         "upstream_path": "/sse/cancel",
         "timeout_ms": 3000,
         "rate_per_minute": 100,
+        "request_mode": "transform",
+        "response_mode": "transform",
         "public_request": {"format": "none"},
         "upstream_request": {"format": "none"},
         "bindings": [],

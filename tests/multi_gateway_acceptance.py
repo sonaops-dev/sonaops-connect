@@ -45,6 +45,8 @@ def check_multi_gateway(a, admin, base_api, upstream):
         "upstream_path",
         "timeout_ms",
         "rate_per_minute",
+        "request_mode",
+        "response_mode",
         "public_request",
         "upstream_request",
         "bindings",

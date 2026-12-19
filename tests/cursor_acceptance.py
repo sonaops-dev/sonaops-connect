@@ -56,6 +56,8 @@ def check_cursor(a):
                 "path": "/api/cursor/" + version,
                 "upstream_method": "GET",
                 "upstream_path": "/sse-cursor",
+                "request_mode": "transform",
+                "response_mode": "transform",
                 "public_request": {"format": "none"},
                 "upstream_request": {"format": "none"},
                 "bindings": [],

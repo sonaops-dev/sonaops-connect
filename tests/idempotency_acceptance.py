@@ -18,6 +18,8 @@ def check_idempotency(a, admin, base_api, upstream):
         "upstream_path": "/idempotent/drop",
         "timeout_ms": 3000,
         "rate_per_minute": 1000,
+        "request_mode": "transform",
+        "response_mode": "transform",
         "public_request": {
             "body": a.object_schema({"value": {"type": "integer"}}, "value"),
             "body_required": True,

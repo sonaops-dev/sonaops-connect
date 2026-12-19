@@ -641,6 +641,8 @@ def add_api(
         "upstream_path": "/protocol/{segment}",
         "timeout_ms": 3000,
         "rate_per_minute": 100,
+        "request_mode": "transform",
+        "response_mode": "transform",
         "public_request": {
             "path": {"type": parameter("string", required=True)},
             "query": {"in": parameter("string", default="protocol")},

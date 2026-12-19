@@ -22,6 +22,8 @@ def publish_dependency_stream(a, admin, base_api, upstream):
             "upstream_path": "/sse/cancel",
             "timeout_ms": 3000,
             "rate_per_minute": 1000,
+            "request_mode": "transform",
+            "response_mode": "transform",
             "public_request": {"format": "none"},
             "upstream_request": {"format": "none"},
             "bindings": [],

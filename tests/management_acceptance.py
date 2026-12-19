@@ -220,6 +220,8 @@ def check_management(admin, anonymous, console, management, public, portal, api,
         "upstream_path": "/mcp-read",
         "timeout_ms": 3000,
         "rate_per_minute": 100,
+        "request_mode": "transform",
+        "response_mode": "transform",
         "public_request": {"query": {"label": {"schema": {"type": "string"}, "required": True}}},
         "upstream_request": {
             "query": {"requested": {"schema": {"type": "string"}, "required": True}}

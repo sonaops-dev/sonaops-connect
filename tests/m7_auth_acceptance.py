@@ -137,6 +137,8 @@ def check_m7_auth(a, admin, base_api, upstream, spec):
             "upstream_path": ("/events/" if stream else "/auth/") + mode,
             "timeout_ms": 5000,
             "rate_per_minute": 1000,
+            "request_mode": "transform",
+            "response_mode": "transform",
             "public_request": {"format": "none"},
             "upstream_request": {"format": "none"},
             "bindings": [],

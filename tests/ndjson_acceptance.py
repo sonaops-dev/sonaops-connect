@@ -42,6 +42,8 @@ def check_ndjson(a):
                 "path": "/api/ndjson/" + kind,
                 "upstream_method": "GET",
                 "upstream_path": "/ndjson/" + kind,
+                "request_mode": "transform",
+                "response_mode": "transform",
                 "public_request": {"format": "none"},
                 "upstream_request": {"format": "none"},
                 "bindings": [],

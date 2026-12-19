@@ -95,6 +95,8 @@ def check_raw(a):
             "upstream_path": "/raw/" + mode,
             "timeout_ms": 3000,
             "rate_per_minute": 1000,
+            "request_mode": "passthrough" if upload else "transform",
+            "response_mode": "transform" if mode in ("inspect", "events") else "passthrough",
             "public_request": request_spec,
             "upstream_request": deepcopy(request_spec),
             "bindings": [],

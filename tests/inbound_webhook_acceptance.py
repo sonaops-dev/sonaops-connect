@@ -46,6 +46,8 @@ def check_inbound_webhook(a):
             "upstream_method": "POST",
             "upstream_path": "/inbound-webhooks",
             "timeout_ms": 10000,
+            "request_mode": "transform",
+            "response_mode": "transform",
             "public_request": body,
             "upstream_request": body,
             "bindings": [a.binding("body.event", "public", ref="body.event")],
