@@ -213,8 +213,12 @@ const overviewWorkspaceSQL = `WITH permitted AS (
  SELECT resource_kind,resource_id FROM management.resource_permissions
  WHERE actor_type=$5 AND actor_key=$6 AND scope='overview:read'
 ), visible_apis AS (
- SELECT a.id::text AS id,a.name,a.method,a.path FROM management.apis a WHERE $4 OR EXISTS (
-   SELECT 1 FROM permitted p WHERE p.resource_kind='api' AND p.resource_id=a.id
+ SELECT catalog.api_id::text AS id,catalog.public_definition->>'name' AS name,
+        catalog.public_definition->>'method' AS method,catalog.public_definition->>'path' AS path
+ FROM gateway.active active
+ JOIN management.release_api_catalog catalog ON catalog.version_id=active.version_id
+ WHERE $4 OR EXISTS (
+   SELECT 1 FROM permitted p WHERE p.resource_kind='api' AND p.resource_id=catalog.api_id
  )
 ), activity AS (
  SELECT c.occurred_at,c.api_id,c.protocol,c.latency_ms,c.event_count,c.first_event_ms,c.termination_reason,

@@ -1055,6 +1055,20 @@ GRANT SELECT (id, client_id, created_at, expires_at, revoked_at, last_issued_at)
 REVOKE INSERT, UPDATE ON management.developers FROM sona_server;
 GRANT UPDATE (name, kind, contact, phone, note, grant_generation) ON management.developers TO sona_server;
 GRANT DELETE ON management.developer_api_permissions, management.application_apis TO sona_server;
+-- The portal documents and dashboard share the same live access predicate.
+CREATE VIEW management.visible_public_catalog WITH (security_invoker = true) AS
+SELECT p.developer_id, catalog.api_id, catalog.public_definition, product.name AS product_name,
+       catalog.replacement_version, catalog.public_definition->>'name' AS api_name,
+       catalog.public_definition->>'method' AS method, catalog.public_definition->>'path' AS path
+FROM gateway.active active
+JOIN management.release_api_catalog catalog ON catalog.version_id = active.version_id
+JOIN management.apis a ON a.id = catalog.api_id AND a.enabled AND a.consumer_retired_at IS NULL
+  AND (a.consumer_sunset_at IS NULL OR a.consumer_sunset_at > now())
+JOIN management.services s ON s.id = catalog.service_id AND s.enabled
+JOIN management.products product ON product.id = catalog.product_id
+JOIN management.developer_api_permissions p ON p.api_id = a.id
+JOIN management.developers d ON d.id = p.developer_id AND d.enabled;
+GRANT SELECT ON management.visible_public_catalog TO sona_server;
 GRANT SELECT, INSERT ON gateway.versions TO sona_server;
 GRANT USAGE ON SEQUENCE gateway.versions_id_seq TO sona_server;
 GRANT SELECT, UPDATE ON gateway.active TO sona_server;

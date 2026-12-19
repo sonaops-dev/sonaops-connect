@@ -131,6 +131,8 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 		t.Fatalf("unexpected service audit: %+v", auditRows)
 	}
 	exec("UPDATE audit.calls SET version_id=(SELECT version_id FROM gateway.active) WHERE app_id=$1", second)
+	exec("UPDATE management.apis SET path='/api/overview-draft-only' WHERE id=$1", one.ID)
+	defer exec("UPDATE management.apis SET path=$2 WHERE id=$1", one.ID, one.Path)
 	var control overviewWorkspace
 	invoke(admin, s.overviewWorkspace, "range=1h", 200, &control)
 	if control.Signals == nil || len(control.Signals.Services) != 1 || control.Signals.Services[0].Failures != 1 || control.Signals.Services[0].Success != 2 || control.Signals.Services[0].Reason != "first_event_timeout" {
@@ -139,7 +141,7 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 	if len(control.Unavailable) != 0 || control.Deployment == nil || control.Confirmation == nil ||
 		control.PublishedAt == nil || control.ActiveVersion == nil || control.PublishedAPIs != 2 ||
 		control.DraftAPIs < 1 || control.DraftAPIs+control.PublishedAPIs != control.APIs ||
-		len(control.Changes) == 0 || len(control.TopAPIs.Errors) == 0 || control.TopAPIs.Errors[0].ID != one.ID ||
+		len(control.Changes) == 0 || len(control.TopAPIs.Errors) == 0 || control.TopAPIs.Errors[0].ID != one.ID || control.TopAPIs.Errors[0].Path != one.Path ||
 		len(control.TopAPIs.Rejected) == 0 || control.TopAPIs.Rejected[0].Rejected != 15 || control.TopAPIs.Rejected[0].HTTPCount != 15 ||
 		len(control.TopAPIs.Latency) == 0 || control.TopAPIs.Latency[0].ID != one.ID {
 		t.Fatalf("invalid administrator release context: %+v", control)

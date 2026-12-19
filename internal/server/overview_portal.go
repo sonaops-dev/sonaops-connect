@@ -6,7 +6,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/platform"
-	"github.com/sonaops/sonaops-connect/internal/server/catalog"
 )
 
 type overviewApp struct {
@@ -69,24 +68,12 @@ func (s *service) portalOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	publicAPIs, err := catalog.PublicContracts(ctx, tx, owner.DeveloperID)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	visible := make([]overviewRoute, 0, len(publicAPIs))
-	ids := make([]string, 0, len(publicAPIs))
-	for _, route := range publicAPIs {
-		visible = append(visible, overviewRoute{route.ID, route.Name, route.Method, route.Path})
-		ids = append(ids, route.ID)
-	}
 	out := portalOverview{
 		overviewTraffic: window.traffic(),
-		APIs:            len(publicAPIs),
 		TopAPIs:         []overviewAPI{},
 		RecentFailures:  []overviewFailure{},
 	}
-	err = tx.QueryRow(ctx, overviewApplicationsSQL, owner.DeveloperID, ids, window.to).Scan(&out.Applications)
+	err = tx.QueryRow(ctx, overviewApplicationsSQL, owner.DeveloperID, window.to).Scan(&out.APIs, &out.Applications)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -115,7 +102,7 @@ func (s *service) portalOverview(w http.ResponseWriter, r *http.Request) {
 		Success int64 `json:"success"`
 	}
 	var traffic map[string]counts
-	err = tx.QueryRow(ctx, overviewPortalSQL, window.from, window.to, window.step, owner.DeveloperID, visible, selected, window.previousFrom()).
+	err = tx.QueryRow(ctx, overviewPortalSQL, window.from, window.to, window.step, owner.DeveloperID, selected, window.previousFrom()).
 		Scan(&out.overviewStats, &out.Previous, &out.Buckets, &out.TopAPIs, &out.RecentFailures, &traffic)
 	if err != nil {
 		out.unavailable(ctx, "traffic", err)
@@ -129,21 +116,25 @@ func (s *service) portalOverview(w http.ResponseWriter, r *http.Request) {
 	platform.JSON(w, http.StatusOK, out)
 }
 
-const overviewApplicationsSQL = `SELECT coalesce(jsonb_agg(app ORDER BY app.name,app.id),'[]'::jsonb)
+const overviewApplicationsSQL = `WITH visible AS MATERIALIZED (
+ SELECT api_id FROM management.visible_public_catalog WHERE developer_id=$1
+)
+SELECT (SELECT count(*) FROM visible), coalesce(jsonb_agg(app ORDER BY app.name,app.id),'[]'::jsonb)
 FROM (
  SELECT a.id,a.name,a.enabled,a.first_success_at,
         EXISTS(SELECT 1 FROM auth.credentialed_applications c WHERE c.application_id=a.id) AS has_credentials,
         ARRAY(SELECT g.api_id::text FROM management.application_apis g
-              WHERE g.application_id=a.id AND g.api_id::text=ANY($2::text[]) ORDER BY g.api_id) AS api_ids,
-        (SELECT c.occurred_at FROM audit.calls c WHERE c.app_id=a.id::text AND c.api_id=ANY($2::text[])
-           AND c.occurred_at<$3 ORDER BY c.occurred_at DESC LIMIT 1) AS last_call_at
+              WHERE g.application_id=a.id AND g.api_id IN (SELECT api_id FROM visible) ORDER BY g.api_id) AS api_ids,
+        (SELECT c.occurred_at FROM audit.calls c WHERE c.app_id=a.id::text AND c.api_id IN (SELECT api_id::text FROM visible)
+           AND c.occurred_at<$2 ORDER BY c.occurred_at DESC LIMIT 1) AS last_call_at
  FROM management.applications a WHERE a.developer_id=$1
 ) app`
 
 // The application table always shows every owned application. Its current
 // counts come from the same visibility predicate as the selected-app chart.
 const overviewPortalSQL = `WITH visible_apis AS (
- SELECT * FROM jsonb_to_recordset($5::jsonb) AS v(id text,name text,method text,path text)
+ SELECT api_id::text AS id,api_name AS name,method,path
+ FROM management.visible_public_catalog WHERE developer_id=$4
 ), own_apps AS (
  SELECT id::text AS id,name FROM management.applications WHERE developer_id=$4
 ), owned AS (
@@ -151,10 +142,10 @@ const overviewPortalSQL = `WITH visible_apis AS (
         c.request_id,c.status,c.code,c.outcome,c.termination_reason,
         audit.call_category(c.outcome,c.termination_reason) AS category
  FROM audit.calls c JOIN own_apps app ON c.app_id=app.id JOIN visible_apis api ON c.api_id=api.id
- WHERE c.occurred_at >= $7 AND c.occurred_at<$2
-   AND (c.occurred_at >= $1 OR $6='' OR c.app_id=$6)
+ WHERE c.occurred_at >= $6 AND c.occurred_at<$2
+   AND (c.occurred_at >= $1 OR $5='' OR c.app_id=$5)
 ), activity AS (
- SELECT * FROM owned WHERE $6='' OR app_id=$6
+ SELECT * FROM owned WHERE $5='' OR app_id=$5
 )` + overviewTrafficSQL + overviewMetricsSQL + `,
  coalesce((SELECT jsonb_agg(v ORDER BY v.occurred_at DESC,v.request_id) FROM (
    SELECT c.occurred_at,c.app_id AS application_id,app.name AS application_name,

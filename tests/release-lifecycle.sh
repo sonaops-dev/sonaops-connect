@@ -85,7 +85,7 @@ expect_baseline_drift() {
   docker exec "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_admin -d postgres \
     -c 'DROP DATABASE drift' >/dev/null
 }
-expect_baseline_drift 'DROP TABLE management.release_api_catalog' 'management.release_api_catalog'
+expect_baseline_drift 'DROP TABLE management.release_api_catalog CASCADE' 'management.release_api_catalog'
 expect_baseline_drift 'ALTER TABLE management.release_api_catalog ALTER COLUMN replacement_version DROP NOT NULL' 'management.release_api_catalog.replacement_version'
 expect_baseline_drift 'ALTER TABLE management.application_apis DROP CONSTRAINT application_apis_developer_id_api_id_fkey' 'management.application_apis.application_apis_developer_id_api_id_fkey'
 expect_baseline_drift 'ALTER TABLE management.release_api_catalog DISABLE TRIGGER immutable_release_api_catalog' 'management.release_api_catalog.immutable_release_api_catalog'
