@@ -1001,6 +1001,9 @@ export default {
 
   'help.1GetAnApplicationToken': '1. 获取应用令牌',
   'help.waitForCurrentEndpoint': '请刷新并获取当前令牌地址后再使用此命令。',
+  'help.clientExampleHint':
+    '使用 {client}。设置环境变量 {origin}（仅协议与主机，不带尾斜杠）和短期 ACCESS_TOKEN。按契约替换路径、参数、示例内容和幂等键。需要文件时准备完整的 body.bin 及对应摘要。',
+  'help.noVisibleExamples': '暂无已授权的 API 可生成调用示例。',
   'help.2CallAnAuthorizedApi': '2. 调用已获授权的 API',
   'help.3TroubleshootRequests': '3. 排查请求问题',
   'help.appKeyPrompt':

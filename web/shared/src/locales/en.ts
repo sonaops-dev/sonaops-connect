@@ -1087,6 +1087,9 @@ export default {
   'help.1GetAnApplicationToken': '1. Get an application token',
   'help.waitForCurrentEndpoint':
     'Refresh to get the current token endpoint before using this command.',
+  'help.clientExampleHint':
+    'Use {client}. Set {origin} (scheme and host only, no trailing slash) and a short-lived ACCESS_TOKEN. Replace path, parameters, sample data and idempotency keys. For uploads, prepare the exact body.bin and digest as needed.',
+  'help.noVisibleExamples': 'No authorized APIs are available for examples.',
   'help.2CallAnAuthorizedApi': '2. Call an authorized API',
   'help.3TroubleshootRequests': '3. Troubleshoot requests',
   'help.appKeyPrompt':

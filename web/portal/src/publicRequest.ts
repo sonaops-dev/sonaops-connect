@@ -1,3 +1,4 @@
+import { clientExamples } from './clientExamples'
 import type { PublicAPI, Schema } from '../../shared/src/api'
 
 function shellWord(value: string) {
@@ -38,6 +39,14 @@ export function publicRequest(api: PublicAPI) {
     .map(([name]) => name + ': VALUE')
   if (api.websocket_policy) {
     return {
+      ...clientExamples(
+        target,
+        headers,
+        api.method,
+        JSON.stringify(placeholder(api.websocket_policy.client_message)),
+        false,
+        true,
+      ),
       command: [
         'websocat -t -H "Authorization: Bearer $ACCESS_TOKEN"',
         ...headers.map((header) => '-H ' + shellWord(header)),
@@ -80,6 +89,7 @@ export function publicRequest(api: PublicAPI) {
     ...(payload ? [payload] : []),
   ].join(' \\\n  ')
   return {
+    ...clientExamples(target, headers, api.method, body, !!request.raw),
     command: `printf 'Authorization: Bearer %s\\n' "$ACCESS_TOKEN" |\n  ${command}`,
     http: [
       api.method + ' ' + target + ' HTTP/1.1',

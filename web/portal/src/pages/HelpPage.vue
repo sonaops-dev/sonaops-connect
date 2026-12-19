@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { t } from '../../../shared/src/locale'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { Select } from '@arco-design/web-vue'
+import type { PublicAPI } from '../../../shared/src/api'
+import { portal } from '../portalAPI'
+import CatalogCallExample from '../CatalogCallExample.vue'
 import { usePageData } from '../../../shared/src/pageData'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { request } from '../../../shared/src/api'
@@ -15,11 +19,19 @@ const { data, busy, error, refresh, status } = usePageData(
     if (typeof discovery.token_endpoint !== 'string' || !discovery.token_endpoint) {
       throw new Error(t('help.tokenEndpointUnavailable'))
     }
-    return { settings, tokenEndpoint: discovery.token_endpoint }
+    return {
+      settings,
+      tokenEndpoint: discovery.token_endpoint,
+      apis: await portal.list<PublicAPI>('catalog'),
+    }
   },
-  { settings: { title: '', support_email: '' }, tokenEndpoint: '' },
+  { settings: { title: '', support_email: '' }, tokenEndpoint: '', apis: [] as PublicAPI[] },
 )
 providePageVisibility(status, refresh)
+const selection = ref<string>()
+const selected = computed(
+  () => data.value.apis.find((a) => a.id === selection.value) ?? data.value.apis[0],
+)
 const settings = computed(() => data.value.settings)
 const tokenEndpoint = computed(() => data.value.tokenEndpoint)
 const command = computed(() => {
@@ -56,6 +68,22 @@ const command = computed(() => {
       <h2>{{ t('help.2CallAnAuthorizedApi') }}</h2>
       <p>{{ t('help.addTheHeaderBelowWithYourAccessToken') }}</p>
       <pre class="code-block">Authorization: Bearer ACCESS_TOKEN</pre>
+      <template v-if="status === 'ready' && selected">
+        <Select
+          :model-value="selected.id"
+          :aria-label="t('catalog.callExample')"
+          allow-search
+          :options="
+            data.apis.map((api) => ({
+              value: api.id,
+              label: api.name + ' · ' + api.method + ' ' + api.path,
+            }))
+          "
+          @change="(value) => (selection = String(value))"
+        />
+        <CatalogCallExample :api="selected" />
+      </template>
+      <p v-else-if="status === 'ready'">{{ t('help.noVisibleExamples') }}</p>
       <h2>{{ t('help.3TroubleshootRequests') }}</h2>
       <p>{{ t('help.troubleshooting', { header: 'request_id' }) }}</p>
       <p v-if="settings.support_email">

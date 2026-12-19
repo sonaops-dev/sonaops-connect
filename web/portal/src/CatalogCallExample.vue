@@ -6,13 +6,21 @@ import { t } from '../../shared/src/locale'
 import type { PublicAPI } from '../../shared/src/api'
 import { publicRequest } from './publicRequest'
 const props = defineProps<{ api: PublicAPI; compact?: boolean }>()
-const mode = ref('http')
+const mode = ref<'http' | 'curl' | 'python' | 'node'>('http')
 const example = computed(() => publicRequest(props.api))
 const source = computed(() =>
-  mode.value === 'http' && example.value.http ? example.value.http : example.value.command,
+  mode.value === 'curl'
+    ? example.value.command
+    : example.value[mode.value] || example.value.command,
 )
 const wrap = ref(true)
 const expanded = ref(false)
+watch(
+  () => props.api.id,
+  () => {
+    if (mode.value === 'curl' && !example.value.http) mode.value = 'http'
+  },
+)
 watch(source, () => {
   expanded.value = false
 })
@@ -29,16 +37,23 @@ const parts = computed(() => preview.value.split(/(\$[A-Z_]+|--[\w-]+|\bcurl\b)/
   <div class="call-example">
     <div class="example-actions">
       <RadioGroup
-        v-if="example.http"
         v-model="mode"
         type="button"
         size="small"
         :aria-label="t('catalog.callExample')"
       >
-        <Radio value="http">HTTP</Radio>
-        <Radio value="curl">cURL</Radio>
+        <Radio
+          v-if="example.http"
+          value="http"
+          >HTTP</Radio
+        >
+        <Radio :value="example.http ? 'curl' : 'http'">{{
+          example.http ? 'cURL' : 'websocat'
+        }}</Radio>
+        <Radio value="python">Python</Radio>
+        <Radio value="node">Node.js</Radio>
       </RadioGroup>
-      <span v-else>WebSocket</span>
+
       <Button
         v-if="canExpand"
         type="text"
@@ -61,7 +76,21 @@ const parts = computed(() => preview.value.split(/(\$[A-Z_]+|--[\w-]+|\bcurl\b)/
       :class="{ wrap: wrap || (compact && !expanded), preview: compact && !expanded }"
       tabindex="0"
     ><code><span v-for="(part,index) in parts" :key="index" :class="{syntax:index%2, variable:index%2 && part.startsWith('$')}">{{part}}</span></code></pre>
-    <p v-if="!canExpand || expanded">
+    <p v-if="mode === 'python' || mode === 'node'">
+      {{
+        t('help.clientExampleHint', {
+          origin: api.websocket_policy ? 'WEBSOCKET_ORIGIN' : 'API_ORIGIN',
+          client: api.websocket_policy
+            ? mode === 'node'
+              ? 'ws'
+              : 'websocket-client'
+            : mode === 'node'
+              ? 'Node.js 22+'
+              : 'requests',
+        })
+      }}
+    </p>
+    <p v-else-if="!canExpand || expanded">
       {{
         t(
           api.websocket_policy
