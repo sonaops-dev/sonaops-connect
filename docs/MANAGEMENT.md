@@ -225,6 +225,7 @@ Scope 和对应分组/上游资源权都必须满足。创建继承权限交集�
 |---|---|---|
 | `GET /apis/{id}/test-cases` | `list_api_test_cases` | 按键列出当前用例的标识、编辑代次和修订摘要 |
 | `GET /apis/{id}/test-cases/{key}` | `get_api_test_case` | 返回当前定义 |
+| `GET /apis/{id}/test-cases/{key}/history` | `compare_api_test_case` | 取最近 50 条非当前内容修订，传 `against` 摘要时与当前修订比较，最多返回 32 条差异路径。历史修订仅供查看 |
 | `PUT /apis/{id}/test-cases/{key}` | `save_api_test_case` | 请求包含 `generation` 和 `definition`。创建传 0，更新传读取的代次，冲突后重新加载 |
 | `DELETE /apis/{id}/test-cases/{key}` | `archive_api_test_case` | JSON 请求体提供 `generation`。归档后标识保留，历史修订不可修改 |
 
@@ -313,3 +314,9 @@ MCP 使用 `api_id` 和 `case_key` 表示路径参数。用例键由小写字母
 操作需要 `apis:read`，入口还需对应资源读取权限。服务端逐项限定可见 API、上游、Schema 及应用后再分页，不返回全局总数。仅 API 入口列出具有 `applications:read` 权限的当前分配应用。还具备该 API 的 `logs:read` 时，合并最近七天有审计记录的可见应用，并按 API ID 跨发布版本报告最近终态。历史调用可能发生在不同上游或修订上。撤权不会清除历史，已分配也无法保证应用已启用。日志延迟、清理和未结束的长连接均可能造成观测缺口。
 
 独立数据库验收覆盖受限资源隔离、撤权后历史可见性、反查与跨版本翻页拒绝。单元测试检查精确嵌套修订。Safari 中文模拟数据检查覆盖依赖详情、已撤权应用的最近成功终态、发布对比窗口及日志高级追踪筛选入口。真实后台端到端浏览器、英文、窄屏与暗色模式仍待手工验证。
+
+## 应用有效权限诊断
+
+在运营后台打开应用详情，点击「诊断 API 权限」，选择 API。检查使用已保存的开发者、应用、授权和开关，按活动发布快照取上游，忽略草稿里的目标。未发布时不显示上游状态且配置不允许访问。已弃用 API 在截止时间前仍可通过已有授权调用，截止或退役后拒绝。诊断和 Gateway 共用数据库函数 `management.access_checks`，不会签发令牌、调用上游或修改授权。结果只代表读取时刻的配置判断。实际调用还受令牌和凭证有效性、来源 IP、实例加载、流量策略及上游可用性影响。
+
+REST `GET /v1/applications/{id}/access/{apiID}` 和 MCP `diagnose_application_access`（`application_id`、`api_id`）要求 `applications:read`、`apis:read`、`developers:read`、`upstreams:read`，并逐项检查应用、API、所属开发者及已发布上游的资源权限。权限不足时整份报告拒绝返回。

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ApplicationAccess from '../ApplicationAccess.vue'
+import { useConsoleAccess } from '../access'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
 import CopyButton from '../../../shared/src/CopyButton.vue'
@@ -17,6 +19,7 @@ import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
+const access = useConsoleAccess()
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 import EnableDialog from '../EnableDialog.vue'
 import { useEnable } from '../useEnable'
@@ -247,6 +250,17 @@ function resetFilters() {
               :value="record.id"
             />
           </div>
+          <ApplicationAccess
+            :key="record.id"
+            :application="record.id"
+            v-if="
+              ready &&
+              access.can('applications:read', 'application', record.id) &&
+              access.can('developers:read') &&
+              access.can('upstreams:read') &&
+              access.can('apis:read')
+            "
+          />
           <Form
             id="console-application-form"
             class="application-form"
