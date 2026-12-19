@@ -306,7 +306,16 @@ func (s *Service) Metrics(ctx context.Context, w io.Writer) error {
 	rows, err := s.db.Query(ctx, `
 SELECT 'deliveries', state, count(*) FROM management.webhook_deliveries GROUP BY state
 UNION ALL
-SELECT 'attempts', outcome, count(*) FROM management.webhook_delivery_attempts GROUP BY outcome`)
+SELECT 'attempts', outcome, count(*) FROM management.webhook_delivery_attempts GROUP BY outcome
+UNION ALL
+SELECT 'backlog','due',count(*) FROM management.webhook_deliveries
+ WHERE state IN ('pending','sending') AND next_attempt_at<=now()
+UNION ALL
+SELECT 'backlog','failed_over_day',count(*) FROM management.webhook_deliveries
+ WHERE state='failed' AND updated_at<=now()-interval '24 hours'
+UNION ALL
+SELECT 'age','oldest',greatest(0,floor(extract(epoch FROM now()-min(created_at))))::bigint
+ FROM management.webhook_deliveries WHERE state IN ('pending','sending')`)
 	if err != nil {
 		return err
 	}
@@ -327,6 +336,7 @@ SELECT 'attempts', outcome, count(*) FROM management.webhook_delivery_attempts G
 		name   string
 		labels []string
 	}{
+		{"backlog", []string{"due", "failed_over_day"}},
 		{"deliveries", []string{"pending", "sending", "succeeded", "failed"}},
 		{"attempts", []string{"sending", "succeeded", "retry", "failed", "lease_expired"}},
 	} {
@@ -339,5 +349,6 @@ SELECT 'attempts', outcome, count(*) FROM management.webhook_delivery_attempts G
 			}
 		}
 	}
-	return nil
+	_, err = fmt.Fprintf(w, "# TYPE sonaops_webhook_oldest_backlog_seconds gauge\nsonaops_webhook_oldest_backlog_seconds %d\n", values["age:oldest"])
+	return err
 }

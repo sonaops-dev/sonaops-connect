@@ -12,6 +12,7 @@ import (
 	"os"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -206,6 +207,10 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 	if stale == nil {
 		t.Fatal("worker failed to claim")
 	}
+	claimed, err := service.ListDeliveries(ctx, "fixture", 1, 10)
+	if err != nil || claimed.Summary.Backlog.Sending != 1 || claimed.Summary.Backlog.Due != 0 {
+		t.Fatal("leased backlog", claimed, err)
+	}
 	responses <- 204
 	if outcome := service.dispatch(ctx, stale); outcome.reason != "delivered" {
 		t.Fatal(outcome)
@@ -233,12 +238,30 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 	if err != nil || page.Total != 1 || len(rows) != 1 || rows[0].State != "pending" || rows[0].LastReason != "http_retryable" || rows[0].NextAttemptAt.Before(time.Now()) {
 		t.Fatal("durable backoff", rows, err)
 	}
+	if b := page.Summary.Backlog; b.Pending != 1 || b.Due != 0 || b.OldestSeconds == nil {
+		t.Fatal("backoff misclassified", b)
+	}
 	due()
+	ready, err := service.ListDeliveries(ctx, "fixture", 2, 10)
+	if err != nil || ready.Summary.Backlog.Due != 1 {
+		t.Fatal("due work omitted", ready, err)
+	}
 	responses <- 400
 	if ran, err := second.workOne(ctx); err != nil || !ran {
 		t.Fatal("permanent failure", ran, err)
 	}
 	assertReceived(currentKey)
+	if _, err := pool.Exec(ctx, "UPDATE management.webhook_deliveries SET updated_at=now()-interval '25 hours' WHERE id=$1", deliveryID); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := service.ListDeliveries(ctx, "fixture", 2, 10)
+	if err != nil || failed.Summary.Backlog.FailedOverDay != 1 || len(failed.Summary.Backlog.Failures) != 1 || failed.Summary.Backlog.OldestSeconds != nil {
+		t.Fatal("unresolved failure", failed, err)
+	}
+	var longFailure bytes.Buffer
+	if err := service.Metrics(ctx, &longFailure); err != nil || !strings.Contains(longFailure.String(), `sonaops_webhook_backlog{state="failed_over_day"} 1`) {
+		t.Fatal("failed backlog metric", err, longFailure.String())
+	}
 	if replay, err := service.Replay(ctx, deliveryID); err != nil || replay.ID != deliveryID || replay.EventID != accepted.ID || replay.Replays != 1 {
 		t.Fatal("replay", replay, err)
 	}
@@ -248,7 +271,7 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 	}
 	assertReceived(currentKey)
 	page, err = service.ListDeliveries(ctx, "fixture", 2, 10)
-	if err != nil || len(page.Rows) != 0 || page.Summary.Total != 1 || page.Summary.Succeeded != 1 || page.Summary.P50MS == nil || page.Summary.P95MS == nil || *page.Summary.P50MS != *page.Summary.P95MS || len(page.Summary.Failures) != 0 {
+	if err != nil || len(page.Rows) != 0 || page.Summary.Backlog.Failed != 0 || page.Summary.Backlog.FailedOverDay != 0 || page.Summary.Total != 1 || page.Summary.Succeeded != 1 || page.Summary.P50MS == nil || page.Summary.P95MS == nil || *page.Summary.P50MS != *page.Summary.P95MS || len(page.Summary.Failures) != 0 {
 		t.Fatal("replayed delivery must count once across pages", page, err)
 	}
 	records, err := service.ListAttempts(ctx, deliveryID)

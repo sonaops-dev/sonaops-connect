@@ -378,13 +378,24 @@ type FailureCount struct {
 	Count  int64  `json:"count"`
 }
 
+type DeliveryBacklog struct {
+	Pending       int64          `json:"pending"`
+	Sending       int64          `json:"sending"`
+	Due           int64          `json:"due"`
+	OldestSeconds *int64         `json:"oldest_seconds"`
+	Failed        int64          `json:"failed"`
+	FailedOverDay int64          `json:"failed_over_day"`
+	Failures      []FailureCount `json:"failures"`
+}
+
 type DeliverySummary struct {
-	Total     int64          `json:"total"`
-	Succeeded int64          `json:"succeeded"`
-	Failed    int64          `json:"failed"`
-	P50MS     *int64         `json:"p50_ms"`
-	P95MS     *int64         `json:"p95_ms"`
-	Failures  []FailureCount `json:"failures"`
+	Backlog   DeliveryBacklog `json:"backlog"`
+	Total     int64           `json:"total"`
+	Succeeded int64           `json:"succeeded"`
+	Failed    int64           `json:"failed"`
+	P50MS     *int64          `json:"p50_ms"`
+	P95MS     *int64          `json:"p95_ms"`
+	Failures  []FailureCount  `json:"failures"`
 }
 
 type DeliveryPage struct {
@@ -403,7 +414,7 @@ func (s *Service) ListDeliveries(ctx context.Context, targetKey string, page, pa
 		return out, err
 	}
 	defer tx.Rollback(ctx)
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM management.webhook_deliveries WHERE target_key=$1`, targetKey).Scan(&out.Total); err != nil {
+	if err := deliveryBacklog(ctx, tx, targetKey, &out.Total, &out.Summary.Backlog); err != nil {
 		return out, err
 	}
 	if err := deliverySummary(ctx, tx, targetKey, &out.Summary); err != nil {
@@ -437,6 +448,25 @@ ORDER BY d.created_at DESC,d.id LIMIT $2 OFFSET $3`, targetKey, pageSize, offset
 		return out, err
 	}
 	return out, tx.Commit(ctx)
+}
+
+// Retained rows include delayed retries. Only due work should be picked up
+// immediately. The age of a terminal failure starts at its last settlement.
+func deliveryBacklog(ctx context.Context, tx pgx.Tx, key string, total *int64, out *DeliveryBacklog) error {
+	return tx.QueryRow(ctx, `
+WITH failures AS (
+ SELECT last_reason reason,count(*) AS count FROM management.webhook_deliveries
+ WHERE target_key=$1 AND state='failed' GROUP BY last_reason
+)
+SELECT count(*),
+ count(*) FILTER(WHERE state='pending'),
+ count(*) FILTER(WHERE state='sending'),
+ count(*) FILTER(WHERE state IN ('pending','sending') AND next_attempt_at<=now()),
+ max(greatest(0,floor(extract(epoch FROM now()-created_at)))) FILTER(WHERE state IN ('pending','sending'))::bigint,
+ count(*) FILTER(WHERE state='failed'),
+ count(*) FILTER(WHERE state='failed' AND updated_at<=now()-interval '24 hours'),
+ coalesce((SELECT jsonb_agg(f ORDER BY f.count DESC,f.reason) FROM failures f),'[]'::jsonb)
+FROM management.webhook_deliveries WHERE target_key=$1`, key).Scan(total, &out.Pending, &out.Sending, &out.Due, &out.OldestSeconds, &out.Failed, &out.FailedOverDay, &out.Failures)
 }
 
 // Count the current state once per delivery, including all retries and replay

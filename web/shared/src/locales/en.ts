@@ -161,6 +161,10 @@ export default {
   'socket.metadata':
     '{count} of {total}. Export includes only time, direction and byte count. Large messages keep their original formatting.',
   'webhookDelivery.retentionExpired': 'Retention expired',
+  'webhookDelivery.retained': 'Backlog and failures (7-day retention)',
+  'webhookDelivery.backlog': 'Pending {pending} · Sending {sending} · Due now {due}',
+  'webhookDelivery.oldest': 'Oldest outstanding delivery · {seconds} s',
+  'webhookDelivery.longFailure': 'Failed {count} · Unresolved for at least 24 hours {day}',
   'webhookDelivery.summary': 'Deliveries created in the last 24 hours',
   'webhookDelivery.totals': '{total} total · {succeeded} succeeded · {failed} failed',
   'webhookDelivery.duration': 'Enqueue to success · P50 {median} ms · P95 {tail} ms',
@@ -651,6 +655,16 @@ export default {
   'apiBundles.changeSetPublished': 'Change set published',
   'apiBundles.changeSets': 'Change sets',
   'apiBundles.changedConfiguration': 'Changed configuration · {fields}',
+  'apiBundles.signedFile': 'Attach signed synthetic suite',
+  'apiBundles.pending': 'Signature checked when creating a preview',
+  'apiBundles.unsigned':
+    'Unverified source. A signed file is required when a local trust key is configured.',
+  'apiBundles.signed':
+    'Verified at preview. Public key {signer}, Bundle digest {digest}, {count} synthetic negative cases. Target bindings are excluded from the signature.',
+  'apiBundles.invalidSuite': 'Select a non-empty signed JSON file up to 256 KiB.',
+  'apiBundles.assertions':
+    'Replay the synthetic input rejection checks here. A successful case is still required.',
+  'apiBundles.replay': 'Run on this candidate',
   'apiBundles.chooseBundle': 'Choose bundle',
   'apiBundles.downloadBundle': 'Download bundle',
   'drift.title': 'Compare bundles',

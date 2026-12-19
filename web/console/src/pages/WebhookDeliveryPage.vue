@@ -36,6 +36,15 @@ interface DeliverySummary {
   succeeded: number
   failed: number
   p50_ms: number | null
+  backlog: {
+    pending: number
+    sending: number
+    due: number
+    oldest_seconds: number | null
+    failed: number
+    failed_over_day: number
+    failures: { reason: string; count: number }[]
+  }
   p95_ms: number | null
   failures: { reason: string; count: number }[]
 }
@@ -512,6 +521,33 @@ async function showAttempts(delivery: Delivery) {
         {{ t(receipt.replayed ? 'webhookDelivery.existingEvent' : 'webhookDelivery.eventQueued') }}
       </Alert>
       <section v-if="summary && target && deliveryState === 'ready' && !deliveryRestricted">
+        <h3>{{ t('webhookDelivery.retained') }}</h3>
+        <div class="action-row">
+          <span>{{
+            t('webhookDelivery.backlog', {
+              pending: summary.backlog.pending,
+              sending: summary.backlog.sending,
+              due: summary.backlog.due,
+            })
+          }}</span>
+          <span v-if="summary.backlog.oldest_seconds !== null">{{
+            t('webhookDelivery.oldest', { seconds: summary.backlog.oldest_seconds })
+          }}</span>
+          <span>{{
+            t('webhookDelivery.longFailure', {
+              count: summary.backlog.failed,
+              day: summary.backlog.failed_over_day,
+            })
+          }}</span>
+        </div>
+        <ul v-if="summary.backlog.failures.length">
+          <li
+            v-for="failure in summary.backlog.failures"
+            :key="failure.reason"
+          >
+            {{ reasonLabel(failure.reason) }} · {{ failure.count }}
+          </li>
+        </ul>
         <h3>{{ t('webhookDelivery.summary') }}</h3>
         <div class="action-row">
           <span>{{

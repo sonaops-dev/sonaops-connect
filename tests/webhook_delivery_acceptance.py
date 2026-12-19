@@ -127,6 +127,15 @@ def check_webhook_delivery(a):
     def assert_failed(count):
         page = admin.json(a.console, delivery_path + "?page=1&page_size=10")
         assert page["summary"] == {
+            "backlog": {
+                "pending": 0,
+                "sending": 0,
+                "due": 0,
+                "oldest_seconds": None,
+                "failed": 1,
+                "failed_over_day": 0,
+                "failures": [{"reason": "target_restricted", "count": 1}],
+            },
             "total": 1,
             "succeeded": 0,
             "failed": 1,
