@@ -55,6 +55,26 @@ type resourceReader interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+func requireLockedResource(ctx context.Context, tx pgx.Tx, scope, kind, id string) error {
+	if actor(ctx).Role == "admin" {
+		return nil
+	}
+	denied := &pgconn.PgError{Code: "42501"}
+	if !hasManagementScopes(ctx, scope) {
+		return denied
+	}
+	tag, err := tx.Exec(ctx, `SELECT resource_id FROM management.resource_permissions
+ WHERE actor_type=$1 AND actor_key=$2 AND scope=$3 AND resource_kind=$4 AND resource_id=$5 FOR SHARE`,
+		managementAccess(ctx).ActorType(), actor(ctx).ID, scope, kind, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return denied
+	}
+	return nil
+}
+
 func requireResourceWith(ctx context.Context, queryRow func(context.Context, string, ...any) pgx.Row, scope, kind, id string) error {
 	if actor(ctx).Role == "admin" {
 		return nil

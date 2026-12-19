@@ -99,7 +99,7 @@ type candidateReview struct {
 	ExpiresAt   time.Time `json:"expires_at"`
 }
 
-func (s *service) changeCandidates(ctx context.Context, tx pgx.Tx, id string, base int64, current, desired contract.Snapshot, selections []apiSelection, bundle *bundleChangeDocument) ([]changeCandidate, error) {
+func changeCandidates(current, desired contract.Snapshot, bundle *bundleChangeDocument) ([]changeCandidate, error) {
 	priorUpstreams := map[string]string{}
 	for _, upstream := range current.Upstreams {
 		priorUpstreams[upstream.ID] = upstream.Revision
@@ -118,12 +118,8 @@ func (s *service) changeCandidates(ctx context.Context, tx pgx.Tx, id string, ba
 	}
 	routes := desired.Routes
 	if bundle != nil {
-		target, err := resolveBundleTarget(ctx, tx, id, bundle.Input.Bundle, bundle.Input.UpstreamBindings, base)
-		if err != nil {
-			return nil, err
-		}
 		routes = []contract.Route{}
-		for _, item := range target.APIs {
+		for _, item := range bundle.resolved {
 			if item.Change.Action != "unchanged" {
 				routes = append(routes, item.Route)
 			}
@@ -608,11 +604,7 @@ func (s *service) reviewCandidates(ctx context.Context, id, revision string) (ca
 	// Existing APIs, including removals, require their own exact review grants;
 	// a Bundle CREATE uses the target parent resources until the API exists.
 	if doc.Bundle != nil {
-		target, err := resolveBundleTarget(ctx, tx, id, doc.Bundle.Input.Bundle, doc.Bundle.Input.UpstreamBindings, doc.Preview.ActiveVersion)
-		if err != nil {
-			return out, err
-		}
-		if err = s.authorizeBundleTarget(ctx, target, "releases:review"); err != nil {
+		if _, err = recheckBundle(ctx, tx, doc.Bundle, id, active, "releases:review"); err != nil {
 			return out, err
 		}
 	} else {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
 const (
@@ -82,9 +83,11 @@ func registerTool[I, O any](server *mcp.Server, definition *mcp.Tool, run func(c
 // ToolError carries a diagnostic suitable for sending to the calling model.
 // Other errors are logged as internal failures and are redacted on the wire.
 type ToolError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Field   string `json:"field,omitempty"`
+	Diagnostics []contract.BundleDiagnostic `json:"diagnostics,omitempty"`
+	Truncated   *bool                       `json:"truncated,omitempty"`
+	Code        string                      `json:"code"`
+	Message     string                      `json:"message"`
+	Field       string                      `json:"field,omitempty"`
 }
 
 func (e ToolError) Error() string               { return e.Message }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -71,5 +72,17 @@ func TestMergeBundleRoutesKeepsUnrelatedLiveDefinition(t *testing.T) {
 	routes := mergeBundleRoutes(active, targets)
 	if len(routes) != 2 || routes[0].Name != "Active A" || routes[1].Name != "Updated B" {
 		t.Fatalf("unexpected scope of route merge: %+v", routes)
+	}
+}
+
+func TestBundleDiagnosticBound(t *testing.T) {
+	var report bundleReport
+	for i := maxBundleDiagnostics; i >= 0; i-- {
+		for range 2 {
+			report.add(fmt.Sprintf("api.%03d", i), "/definition/path", "ROUTE_CONFLICT", "changeRoute")
+		}
+	}
+	if report.failure() == nil || !report.Truncated || len(report.Diagnostics) != maxBundleDiagnostics || report.Diagnostics[0].ResourceKey != "api.000" || report.Diagnostics[99].ResourceKey != "api.099" {
+		t.Fatalf("report not sorted, unique and bounded: %+v", report)
 	}
 }

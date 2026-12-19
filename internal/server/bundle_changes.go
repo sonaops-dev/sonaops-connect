@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
@@ -23,10 +22,11 @@ type bundlePublishInput struct {
 }
 
 type bundleChangeDocument struct {
-	Input          bundlePlanInput `json:"input"`
-	TargetRevision string          `json:"target_revision"`
-	Name           string          `json:"name"`
-	Changes        []bundleChange  `json:"changes"`
+	resolved       []bundleAPITarget // Only used while constructing the preview.
+	Input          bundlePlanInput   `json:"input"`
+	TargetRevision string            `json:"target_revision"`
+	Name           string            `json:"name"`
+	Changes        []bundleChange    `json:"changes"`
 }
 
 // Add display names from the immutable import document to the response.
@@ -66,23 +66,26 @@ func (s *service) planBundleImport(ctx context.Context, in bundlePlanInput) (bun
 		return out, err
 	}
 	id := platform.UUID()
-	target, err := resolveBundleTarget(ctx, tx, id, in.Bundle, in.UpstreamBindings, base)
+	target, err := resolveBundleTarget(ctx, tx, id, in, base, "bundles:import")
 	if err != nil {
-		return out, err
-	}
-	if err = s.authorizeBundleTarget(ctx, target, "bundles:import"); err != nil {
 		return out, err
 	}
 	revision, err := target.revision(id, digest)
 	if err != nil {
 		return out, err
 	}
-	meta := &bundleChangeDocument{Input: in, TargetRevision: revision, Name: in.Bundle.Name, Changes: []bundleChange{}}
+	meta := &bundleChangeDocument{resolved: target.APIs, Input: in, TargetRevision: revision, Name: in.Bundle.Name, Changes: []bundleChange{}}
 	for _, item := range target.APIs {
 		meta.Changes = append(meta.Changes, item.Change)
 	}
 	out, err = s.createAPIChangeSet(ctx, tx, id, base, target.Snapshot, nil, "bundle", meta)
 	if err != nil {
+		var conflict releaseFault
+		if errors.As(err, &conflict) {
+			var report bundleReport
+			report.add(in.Bundle.Name, "/apis", "INVALID_CANDIDATE", "checkRelease")
+			return bundleImportPlan{}, report.failure()
+		}
 		return out, err
 	}
 	meta.labelChanges(out.Changes)
@@ -102,88 +105,32 @@ func validateBundleBindings(bundle contract.APIBundle, bindings map[string]strin
 	return nil
 }
 
-func (s *service) authorizeBundleTarget(ctx context.Context, target bundleTarget, scope string) error {
-	schemaRoutes := []contract.Route{}
-	for _, v := range target.APIs {
-		schemaRoutes = append(schemaRoutes, v.Route)
-	}
-	closure, err := contract.SchemaClosure(schemaRoutes, target.Snapshot.Schemas)
-	if err != nil {
-		return err
-	}
-	for _, v := range closure {
-		if actor(ctx).Role == "admin" {
-			continue
-		}
-		var schemaID string
-		if err = s.DB.QueryRow(ctx, `SELECT id::text
-FROM management.schemas
-WHERE key=$1`, v.Key).Scan(&schemaID); err != nil {
-			return bundleInputError("Create target shared schemas before importing with a restricted actor")
-		}
-		if !hasManagementScopes(ctx, "schemas:read") {
-			return &pgconn.PgError{Code: "42501", Message: "Schema read permission is required"}
-		}
-		if err = s.requireResource(ctx, "schemas:read", "schema", schemaID); err != nil {
-			return err
-		}
-		var exists bool
-		if err = s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT 1
-FROM management.schema_revisions
-WHERE schema_id=$1
-  AND revision=$2)`, schemaID, v.Revision).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			if !hasManagementScopes(ctx, "schemas:publish") {
-				return &pgconn.PgError{Code: "42501", Message: "Schema publication permission is required"}
-			}
-			if err = s.requireResource(ctx, "schemas:publish", "schema", schemaID); err != nil {
-				return err
-			}
-		}
-	}
-	for _, group := range target.Groups {
-		if group.Create {
-			if actor(ctx).Role != "admin" {
-				return bundleInputError("Create the target API group before importing with a restricted actor")
-			}
-			continue
-		}
-		if err := s.requireResource(ctx, scope, "api_group", group.ID); err != nil {
-			return err
-		}
-	}
-	for _, item := range target.APIs {
-		if err := s.requireResource(ctx, scope, "upstream", item.Route.UpstreamID); err != nil {
-			return err
-		}
-		if item.Change.Action != "create" {
-			if err := s.requireResource(ctx, scope, "api", item.Route.ID); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func (s *service) prepareBundleCommit(ctx context.Context, tx pgx.Tx, meta *bundleChangeDocument, id string, base int64) ([]apiSelection, error) {
+func recheckBundle(ctx context.Context, tx pgx.Tx, meta *bundleChangeDocument, id string, base int64, scope string) (bundleTarget, error) {
 	digest, err := meta.Input.Bundle.ContentDigest()
 	if err != nil {
-		return nil, err
+		return bundleTarget{}, err
 	}
-	target, err := resolveBundleTarget(ctx, tx, id, meta.Input.Bundle, meta.Input.UpstreamBindings, base)
+	target, err := resolveBundleTarget(ctx, tx, id, meta.Input, base, scope)
 	if err != nil {
-		return nil, err
+		var report *bundleReport
+		if errors.As(err, &report) {
+			return bundleTarget{}, releaseFault{"Target dependencies changed. Preview again"}
+		}
+		return bundleTarget{}, err
 	}
 	revision, err := target.revision(id, digest)
 	if err != nil {
-		return nil, err
+		return bundleTarget{}, err
 	}
 	if revision != meta.TargetRevision {
-		return nil, releaseFault{"The target API or dependencies changed; preview the import again"}
+		return bundleTarget{}, releaseFault{"The target API or dependencies changed; preview the import again"}
 	}
-	if err = s.authorizeBundleTarget(ctx, target, "releases:publish"); err != nil {
+	return target, nil
+}
+
+func (s *service) prepareBundleCommit(ctx context.Context, tx pgx.Tx, meta *bundleChangeDocument, id string, base int64) ([]apiSelection, error) {
+	target, err := recheckBundle(ctx, tx, meta, id, base, "releases:publish")
+	if err != nil {
 		return nil, err
 	}
 	if _, err = writeBundleConfiguration(ctx, tx, target); err != nil {

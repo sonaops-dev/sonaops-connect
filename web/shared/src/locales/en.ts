@@ -427,6 +427,32 @@ export default {
   'apIs.testShort': 'Test',
 
   'apiBundles.bundle': 'Bundle',
+  'apiBundles.diagnostics': 'Resolve before importing',
+  'apiBundles.truncated':
+    'Only the first 100 findings are shown. Preview again after making corrections.',
+  'apiBundles.resolveSchema':
+    'Schema revision unresolved or inaccessible. Check local read and publish permissions.',
+  'apiBundles.resolveGroup':
+    'Group unresolved or inaccessible. Check its stable key and permissions.',
+  'apiBundles.renameGroup': 'Another key uses this group name. Rename the group in the bundle.',
+  'apiBundles.bindUpstream':
+    'Upstream unavailable or inaccessible. Select an enabled, published upstream you can access.',
+  'apiBundles.fixDependencies':
+    'API not checked. Resolve upstream, group or schema dependencies first.',
+  'apiBundles.resolveAPI': 'API unresolved or inaccessible. Check the stable key and permissions.',
+  'apiBundles.resolveDraft':
+    'Import would overwrite local edits. Resolve the listed draft fields first.',
+  'apiBundles.changeRoute': 'Route conflict. Change the method or public path.',
+  'apiBundles.checkMapping':
+    'Upstream contract mismatch. Check authentication and request bindings.',
+  'apiBundles.versionAPI':
+    'Existing clients may be affected. Keep the public contract or publish a separate API version.',
+  'apiBundles.checkRelease':
+    'The merged release is invalid. Check public contracts, versions and related APIs.',
+  'apiBundles.targetRevision': 'Target upstream revision',
+  'apiBundles.schema_reuse': 'Reuse schema revision',
+  'apiBundles.schema_publish': 'Add schema revision',
+  'apiBundles.schema_create': 'Create local schema',
   'apiBundles.mappingChanged':
     'A selected upstream is no longer available. Review the mappings before previewing.',
   'apiBundles.snapshotChanged':

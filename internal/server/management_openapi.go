@@ -223,6 +223,9 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 			"429":        map[string]string{"description": "Rate limited"},
 			"503":        map[string]string{"description": "Service temporarily unavailable"},
 		}
+		if route.path == "/bundles/plan" {
+			responses["422"] = managementResponse("Target dependencies or candidate could not be resolved", managementSchema[bundleReport](), schemas)
+		}
 		if route.path == "/developers/{id}/account" {
 			responses["204"] = map[string]string{"description": "Account updated"}
 		}

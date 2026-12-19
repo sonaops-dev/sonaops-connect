@@ -1,6 +1,8 @@
 package server
 
 import (
+	"errors"
+	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -19,10 +21,17 @@ func (s *service) bundleExport(w http.ResponseWriter, r *http.Request) {
 
 func (s *service) bundleImportPlan(w http.ResponseWriter, r *http.Request) {
 	var in bundlePlanInput
-	if !decode(w, r, &in, contract.MaxBundleBytes+4096) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, contract.MaxBundleBytes+4096))
+	if err != nil || contract.DecodeDocument(raw, &in) != nil {
+		platform.Problem(w, 400, "Invalid bundle document")
 		return
 	}
 	result, err := s.planBundleImport(r.Context(), in)
+	var report *bundleReport
+	if errors.As(err, &report) {
+		platform.JSON(w, http.StatusUnprocessableEntity, report)
+		return
+	}
 	s.writeBundleResult(w, r, result, http.StatusCreated, err)
 }
 

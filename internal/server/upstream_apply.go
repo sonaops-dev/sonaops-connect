@@ -66,7 +66,7 @@ func (s *service) applyUpstream(w http.ResponseWriter, r *http.Request) {
 // Upstream impact authorization uses the upstream application scope for
 // the resource itself and each affected API. Read grants cover preview details.
 func authorizeUpstreamImpact(ctx context.Context, tx pgx.Tx, id string, affected []routeChange) error {
-	if err := regressionAccess(ctx, tx, "upstreams:apply", "upstream", id); err != nil {
+	if err := requireLockedResource(ctx, tx, "upstreams:apply", "upstream", id); err != nil {
 		return err
 	}
 	if actor(ctx).Role == "admin" || len(affected) == 0 {

@@ -321,14 +321,48 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
             headers=headers,
             status=403,
         )
-        browser.json(
+        report = browser.json(
             origin,
             base + "/bundles/plan",
             method="POST",
             payload=bundle_input,
             headers=headers,
-            status=403,
+            status=422,
         )
+        assert report["code"] == "BUNDLE_UNRESOLVED" and "id" not in report
+        assert {issue["code"] for issue in report["diagnostics"]} == {
+            "GROUP_UNAVAILABLE",
+            "NOT_CHECKED",
+        }, report
+        assert any(
+            issue["code"] == "NOT_CHECKED" and issue["resource_key"] == second["key"]
+            for issue in report["diagnostics"]
+        )
+        # Resolve both parent groups to the one this operator can see. Only the
+        # second API remains inaccessible, and no draft details should appear.
+        visible_key = next(v["group_key"] for v in bundle["apis"] if v["key"] == first["key"])
+        visible = {
+            **bundle,
+            "groups": [g for g in bundle["groups"] if g["key"] == visible_key],
+            "apis": [{**item, "group_key": visible_key} for item in bundle["apis"]],
+        }
+        denied = browser.json(
+            origin,
+            base + "/bundles/plan",
+            method="POST",
+            payload={"bundle": visible},
+            headers=headers,
+            status=422,
+        )
+        assert denied["diagnostics"] == [
+            {
+                "code": "API_UNAVAILABLE",
+                "severity": "error",
+                "resource_key": second["key"],
+                "path": "/key",
+                "action": "resolveAPI",
+            }
+        ], denied
         assert fingerprint() == before, (
             "rejected mixed batch must not persist partial draft/revision/change set"
         )
@@ -337,7 +371,7 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
         anonymous, a.management, mcp, "get_api", {"key": second["key"]}, error="ACCESS_DENIED"
     )
     call_tool(
-        anonymous, a.management, mcp, "plan_bundle_import", bundle_input, error="ACCESS_DENIED"
+        anonymous, a.management, mcp, "plan_bundle_import", bundle_input, error="BUNDLE_UNRESOLVED"
     )
     assert fingerprint() == before
     # Live scope edits revoke sessions; subsequent login reflects deny-all, never stale grants.

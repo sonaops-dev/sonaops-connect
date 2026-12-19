@@ -545,6 +545,10 @@ func (s *service) runMCPDraftTest(ctx context.Context, target draftTestTarget, f
 }
 
 func mcpServiceError(err error) error {
+	var report *bundleReport
+	if errors.As(err, &report) {
+		return managementmcp.ToolError{Code: report.Code, Message: report.Message, Diagnostics: report.Diagnostics, Truncated: &report.Truncated}
+	}
 	var inputProblem draftTestProblem
 	var conflict releaseFault
 	var invalid bundleInputError

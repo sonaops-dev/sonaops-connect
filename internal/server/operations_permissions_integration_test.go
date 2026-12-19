@@ -91,7 +91,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	}
 	// Exercise the real restricted create path and inherited scope intersection,
 	// including PostgreSQL UUID/text casts in grantCreatedAPI.
-	writeCtx := context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: []string{"apis:write", "apis:read", "apis:simulate", "releases:publish"}})
+	writeCtx := context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: []string{"apis:write", "apis:read", "apis:simulate", "releases:publish", "bundles:import"}})
 	for _, scope := range []string{"apis:write", "apis:read", "apis:simulate", "releases:publish"} {
 		for kind, id := range map[string]string{"api_group": group, "upstream": up.ID} {
 			if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)

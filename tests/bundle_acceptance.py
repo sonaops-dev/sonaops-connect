@@ -265,6 +265,26 @@ def check_bundle_target(
 
     eventually(lambda: verify_live(initial_version, "protocol"))
     request_json("/v1/bundles/plan", request, readonly, 403)
+    # One missing target must not hide a separate draft path collision.
+    invalid = deepcopy(request)
+    missing = deepcopy(bundle["apis"][0])
+    missing["key"] = "missing.target"
+    missing["upstream_key"] = "absent-target"
+    missing["definition"]["path"] = "/api/absent/{type}"
+    invalid["bundle"]["apis"][0]["key"] = "conflicting.path"
+    invalid["bundle"]["apis"].append(missing)
+    counts = "SELECT (SELECT count(*) FROM management.change_sets),(SELECT count(*) FROM management.apis),(SELECT count(*) FROM gateway.versions)"
+    before = sql(counts).stdout
+    report = request_json("/v1/bundles/plan", invalid, status=422)
+    assert "id" not in report and report["truncated"] is False, report
+    issues = report["diagnostics"]
+    assert {item["code"] for item in issues} == {
+        "UPSTREAM_UNAVAILABLE",
+        "NOT_CHECKED",
+        "ROUTE_CONFLICT",
+    }, report
+    assert sql(counts).stdout == before
+    print("PASS offline multi-error diagnostics without business writes", flush=True)
     preview = request_json("/v1/bundles/plan", request, status=201)
     [change] = preview["changes"]
     assert preview["status"] == "planned" and change["action"] == "update"

@@ -82,6 +82,35 @@ curl --fail-with-body --silent --show-error \
 
 原生配置包包含请求及响应契约、映射、成功条件、错误规则和 API 的限流与超时。分组和上游用稳定标识引用。上游网络地址、密钥、账号、运行时授权与全局平台配置由目标环境持有。普通 OpenAPI 文件仍用于接口文档和生成候选配置。
 
+### Bundle 导入诊断
+
+控制台在选择目标上游后执行预览。REST 使用 `POST /v1/bundles/plan`，MCP 使用 `plan_bundle_import`。只传原生 Bundle 和可选的 `upstream_bindings`。修改文件或目标映射会清除上次诊断，需要重新预览。包内不能携带测试记录、环境地址或凭证。
+
+| 结果 | 如何处理 |
+|---|---|
+| 400 | 先修正结构、稳定键、包内引用、Schema 摘要或敏感内容。此时不做目标解析 |
+| 403 | 调用者缺少入口权限 |
+| 422 · `BUNDLE_UNRESOLVED` | 处理 `diagnostics` 后重试。没有变更集 ID，不会写入配置 |
+| 201 | 已生成目标端预览。逐个核对变更、草稿覆盖和本地依赖，再进行本地测试 |
+| 409 | 基础版本、目标状态或预览摘要已变化。重新预览并验证受影响的候选 |
+
+每条诊断以 `resource_key` 和 `path` 定位。路径相对报告中的资源，修正动作由 `action` 标识。结果按资源键、路径、错误码排序并去重，最多显示 100 项。`truncated` 为真时先修复已显示的问题。MCP 的错误内容使用同样的诊断字段。
+
+| 错误码 | 修正方式 |
+|---|---|
+| `UPSTREAM_UNAVAILABLE`、`UPSTREAM_INCOMPATIBLE` | 核对目标标识、可用性、权限和认证契约 |
+| `GROUP_UNAVAILABLE`、`GROUP_NAME_CONFLICT` | 核对稳定键和目标权限，避免用相同名称指代不同分组 |
+| `SCHEMA_UNAVAILABLE` | 核对精确修订和读取权限。受限主体追加修订还需要该 Schema 的发布权限 |
+| `API_UNAVAILABLE`、`ROUTE_CONFLICT` | 核对 API 稳定键、资源权限以及方法和路径是否冲突 |
+| `DRAFT_CONFLICT` | 先处理目标端独立编辑的草稿。未发布的工作草稿同样受保护 |
+| `PUBLIC_CONTRACT_CONFLICT` | 保留现有公开契约，或使用独立的 API 版本 |
+| `INVALID_CANDIDATE` | 核对合并后的契约、版本及关联接口 |
+| `NOT_CHECKED` | 上游依赖、分组或 Schema 尚未解析。先修复依赖，再查看下游结果 |
+
+成功响应中，`changes[].changed_fields` 展示配置差异，`overwritten_draft_fields` 展示会被替换的既有导入草稿字段。`source_upstream`、`target_upstream` 和 `upstream_revision` 标识本地绑定。`schemas[]` 包括嵌套依赖的稳定键与精确修订，动作分别为本地创建（`create`）、新增修订（`publish`）和复用（`reuse`）。授权影响以开发者和应用数量显示，不在报告中列出账号。
+
+目标端新 API 使用内联候选样例。发布后可在[本地用例库](#api-测试用例库)保存同一份合成定义。仅导入包内选中的 API。重复发布相同配置不产生新的活动版本。
+
 ## 自动化导入和发布
 
 变更集列表 `GET /v1/change-sets` 需要 `releases:read`。可传 `kind=bundle` 仅查看 API 配置包变更集，也可选 `selected` 或 `rollback`。页码 `page` 从 1 开始，默认 1。每页 `page_size` 默认 10，允许 1–100。服务端先应用类型、可见期和资源权限筛选，再按创建时间与 ID 降序分页，返回 `{rows, total}`。已过期的待发布预览不计入总数，已发布记录仍可查询。列表只提供识别变更集和状态所需的摘要，审核时通过 `GET /v1/change-sets/{id}` 获取候选项、差异和完整审核版本。

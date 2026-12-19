@@ -2,7 +2,10 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +72,50 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 		t.Fatal("import without target upstream binding succeeded")
 	}
 	in := bundlePlanInput{Bundle: exported, UpstreamBindings: map[string]string{fixture.UpstreamKey: targetUpstream.Identifier}}
+	// Independent diagnostics must survive ordering changes without leaving plans.
+	checkReport := func(input bundlePlanInput, want ...string) {
+		t.Helper()
+		var before, after int
+		if err := target.DB.QueryRow(ctx, "SELECT count(*) FROM management.change_sets").Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := target.planBundleImport(ctx, input)
+		var report *bundleReport
+		if !errors.As(err, &report) || plan.ID != "" || len(report.Diagnostics) != len(want) {
+			t.Fatalf("expected diagnostics %v, got %+v %v", want, report, err)
+		}
+		for i, d := range report.Diagnostics {
+			if d.Code != want[i] {
+				t.Fatalf("unexpected diagnostics: %+v", report.Diagnostics)
+			}
+		}
+		payload, _ := json.Marshal(report)
+		if strings.Contains(string(payload), targetUpstream.Host) || strings.Contains(string(payload), pending.ID) {
+			t.Fatal("diagnostics leaked target metadata")
+		}
+		if err := target.DB.QueryRow(ctx, "SELECT count(*) FROM management.change_sets").Scan(&after); err != nil || after != before {
+			t.Fatal("invalid preview wrote a change set")
+		}
+	}
+	broken := fixtureBundle()
+	conflict := broken.APIs[0]
+	conflict.Key = "collision"
+	conflict.UpstreamKey = targetUpstream.Identifier
+	conflict.Definition.Path = pendingRoute.Path
+	broken.APIs = append(broken.APIs, conflict)
+	checkReport(bundlePlanInput{Bundle: broken}, "ROUTE_CONFLICT", "UPSTREAM_UNAVAILABLE", "NOT_CHECKED")
+	broken.APIs[0], broken.APIs[1] = broken.APIs[1], broken.APIs[0]
+	checkReport(bundlePlanInput{Bundle: broken}, "ROUTE_CONFLICT", "UPSTREAM_UNAVAILABLE", "NOT_CHECKED")
+	sameName := fixtureBundle()
+	sameName.Groups[0].Key = "other.group"
+	sameName.Groups[0].Name = "Orders"
+	sameName.APIs[0].GroupKey = "other.group"
+	checkReport(bundlePlanInput{Bundle: sameName, UpstreamBindings: in.UpstreamBindings}, "NOT_CHECKED", "GROUP_NAME_CONFLICT")
+	unpublished := fixtureBundle()
+	unpublished.APIs[0].Key = pending.Key
+	unpublished.APIs[0].Definition.Path = pendingRoute.Path
+	unpublished.APIs[0].Definition.Name = "Overwrite local draft"
+	checkReport(bundlePlanInput{Bundle: unpublished, UpstreamBindings: in.UpstreamBindings}, "DRAFT_CONFLICT")
 	plan, err := target.planBundleImport(ctx, in)
 	if err != nil {
 		t.Fatal(err)
@@ -115,6 +162,32 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 		t.Fatalf("identical import changed the active release: %+v", repeat)
 	}
 
+	breaking := fixtureBundle()
+	breaking.APIs[0].Definition.Path = "/api/changed-path"
+	checkReport(bundlePlanInput{Bundle: breaking, UpstreamBindings: in.UpstreamBindings}, "PUBLIC_CONTRACT_CONFLICT")
+	// Reverting the content still changes the draft generation.
+	old, err := target.planBundleImport(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRevision := reviewLifecyclePlan(t, target, ctx, old)
+	local := storageRoute(snapshot.Routes[0])
+	local.Name = "Unrelated local edit"
+	var generation int64
+	if err = target.DB.QueryRow(ctx, "SELECT draft_generation FROM management.apis WHERE id=$1", snapshot.Routes[0].ID).Scan(&generation); err != nil {
+		t.Fatal(err)
+	}
+	edited, err := target.persistAPIDraft(ctx, local, snapshot.Routes[0].ID, fixture.Key, "", generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkReport(in, "DRAFT_CONFLICT")
+	if _, err = target.persistAPIDraft(ctx, storageRoute(snapshot.Routes[0]), edited.ID, fixture.Key, "", edited.Generation); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = target.publishBundleChangeSet(ctx, old.ID, bundlePublishInput{Revision: oldRevision}); err == nil {
+		t.Fatal("stale preview accepted after reverting a draft")
+	}
 	// Selected publication and Bundle import must use the same identity order.
 	// Force public-path ordering to be opposite ID ordering, so this regression
 	// always exercises the multi-route case rather than depending on random IDs.

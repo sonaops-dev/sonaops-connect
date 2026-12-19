@@ -189,6 +189,11 @@ func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, 
 		return out, err
 	}
 	if err := checkPublicChanges(comparison); err != nil {
+		if bundle != nil {
+			if report := bundle.publicConflicts(comparison); report != nil {
+				return out, report
+			}
+		}
 		return out, err
 	}
 	for i := range comparison.Changed {
@@ -207,7 +212,7 @@ func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, 
 		return out, bundleInputError("Unknown change set kind")
 	}
 	out = apiChangePreview{Kind: kind, Status: "planned", BaseVersionID: base, releaseComparison: comparison, ID: id, ExpiresAt: time.Now().UTC().Add(30 * time.Minute).Truncate(time.Microsecond)}
-	candidates, err := s.changeCandidates(ctx, tx, id, base, current, snapshot, selections, bundle)
+	candidates, err := changeCandidates(current, snapshot, bundle)
 	if err != nil {
 		return out, err
 	}

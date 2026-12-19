@@ -12,6 +12,7 @@ export class APIError extends Error {
     readonly status: number,
     message: string,
     readonly code?: string,
+    readonly details?: unknown,
   ) {
     super(message)
   }
@@ -33,7 +34,12 @@ export async function request<T>(path: string, method = 'GET', data?: unknown): 
   })
   if (!response.ok) {
     const value = await response.json().catch(() => null)
-    throw new APIError(response.status, value?.message || 'common.requestFailed', value?.code)
+    throw new APIError(
+      response.status,
+      value?.message || 'common.requestFailed',
+      value?.code,
+      value,
+    )
   }
   return (response.status === 204 ? undefined : await response.json()) as T
 }

@@ -175,6 +175,11 @@ def check_schema_bundle_transfer(a, browsers, phase, bundle_path):
 
     preview = plan(bundle)
     assert len(preview["changes"]) == 1 and preview["changes"][0]["action"] == "create", preview
+    pins = preview["changes"][0]["schemas"]
+    assert {(v["key"], v["revision"]) for v in pins} == {
+        (v["key"], v["revision"]) for v in bundle["schemas"]
+    }
+    assert all(v["action"] == "create" for v in pins)
     release = _publish(a, admin, preview, True)
     imported = next(
         row

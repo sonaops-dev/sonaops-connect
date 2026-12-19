@@ -30,7 +30,31 @@ import { admin, type Upstream, type Version } from '../consoleAPI'
 
 defineProps<{ heading: PageHeading }>()
 
+type DiagnosticAction =
+  | 'resolveSchema'
+  | 'resolveGroup'
+  | 'renameGroup'
+  | 'bindUpstream'
+  | 'fixDependencies'
+  | 'resolveAPI'
+  | 'resolveDraft'
+  | 'changeRoute'
+  | 'checkMapping'
+  | 'checkRelease'
+  | 'versionAPI'
+interface BundleReport {
+  diagnostics: {
+    code: string
+    severity: 'error' | 'info'
+    resource_key: string
+    path: string
+    action: DiagnosticAction
+  }[]
+  truncated: boolean
+}
 interface BundleChange {
+  upstream_revision: string
+  schemas: { key: string; revision: string; action: 'reuse' | 'publish' | 'create' }[]
   key: string
   name: string
   action: 'create' | 'update' | 'unchanged'
@@ -40,8 +64,8 @@ interface BundleChange {
   exposed_fields?: string[]
   warnings?: string[]
   overwritten_draft_fields?: string[]
-  source_upstream?: string
-  target_upstream?: string
+  source_upstream: string
+  target_upstream: string
   affected_developers?: number
   affected_applications?: number
 }
@@ -113,6 +137,14 @@ const importStep = ref(1)
 const savedImport = ref('')
 const importSignature = computed(() =>
   JSON.stringify([bundleDocument.value, upstreamBindings.value]),
+)
+const report = ref<BundleReport>()
+watch(
+  importSignature,
+  () => {
+    report.value = undefined
+  },
+  { flush: 'sync' },
 )
 const importDirty = computed(
   () => !!bundleDocument.value && importSignature.value !== savedImport.value,
@@ -323,10 +355,24 @@ async function inspect() {
     )
     reviewRevision.value = undefined
     note.value = ''
-    focused.value = await admin.send<ImportPlan>('bundles/plan', 'POST', {
-      bundle: bundleDocument.value,
-      upstream_bindings,
-    })
+    const signature = importSignature.value
+    report.value = undefined
+    focused.value = undefined
+    try {
+      const result = await admin.send<ImportPlan>('bundles/plan', 'POST', {
+        bundle: bundleDocument.value,
+        upstream_bindings,
+      })
+      if (signature !== importSignature.value) return
+      focused.value = result
+    } catch (error) {
+      if (signature !== importSignature.value) return
+      if (error instanceof APIError && error.status === 422 && error.code === 'BUNDLE_UNRESOLVED') {
+        report.value = error.details as BundleReport
+        return
+      }
+      throw error
+    }
     reviewUpstreams.value = upstreamSnapshot(focused.value, snapshot)
     savedImport.value = importSignature.value
     importStep.value = 3
@@ -544,6 +590,26 @@ async function download() {
               "
             />
           </div>
+          <section
+            v-if="report"
+            role="alert"
+          >
+            <h3>{{ t('apiBundles.diagnostics') }}</h3>
+            <ul>
+              <li
+                v-for="issue in report.diagnostics"
+                :key="issue.resource_key + issue.path + issue.code"
+              >
+                <code>{{ issue.resource_key }} · {{ issue.path }}</code>
+                <p>{{ t(`apiBundles.${issue.action}`) }}</p>
+              </li>
+            </ul>
+            <Alert
+              v-if="report.truncated"
+              type="warning"
+              >{{ t('apiBundles.truncated') }}</Alert
+            >
+          </section>
           <Alert
             v-if="mappingChanged && status === 'ready'"
             type="warning"
@@ -597,12 +663,22 @@ async function download() {
               <p v-if="change.exposed_fields?.length">
                 {{ t('apiBundles.newPublicFields', { fields: change.exposed_fields.join(', ') }) }}
               </p>
-              <p v-if="change.source_upstream && change.source_upstream !== change.target_upstream">
+              <p>
                 {{
                   t('apiBundles.upstream', {
                     name: change.source_upstream + ' → ' + change.target_upstream,
                   })
                 }}
+              </p>
+              <p>
+                {{ t('apiBundles.targetRevision') }} <code>{{ change.upstream_revision }}</code>
+              </p>
+              <p
+                v-for="pin in change.schemas"
+                :key="pin.key + pin.revision"
+              >
+                {{ t(`apiBundles.schema_${pin.action}`) }}
+                <code>{{ pin.key }}@{{ pin.revision }}</code>
               </p>
               <p v-if="change.affected_developers || change.affected_applications">
                 {{

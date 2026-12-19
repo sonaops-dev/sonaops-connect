@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
@@ -41,26 +40,6 @@ type regressionReport struct {
 	Total     int              `json:"total"`
 	Items     []regressionItem `json:"items"`
 	Uncovered []string         `json:"uncovered"`
-}
-
-func regressionAccess(ctx context.Context, tx pgx.Tx, scope, kind, id string) error {
-	if actor(ctx).Role == "admin" {
-		return nil
-	}
-	denied := &pgconn.PgError{Code: "42501"}
-	if !hasManagementScopes(ctx, scope) {
-		return denied
-	}
-	tag, err := tx.Exec(ctx, `SELECT resource_id FROM management.resource_permissions
- WHERE actor_type=$1 AND actor_key=$2 AND scope=$3 AND resource_kind=$4 AND resource_id=$5 FOR SHARE`,
-		managementAccess(ctx).ActorType(), actor(ctx).ID, scope, kind, id)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() != 1 {
-		return denied
-	}
-	return nil
 }
 
 func (s *service) regressionManifest(ctx context.Context, tx pgx.Tx, change *upstreamChange, snap contract.Snapshot) (*regressionPlan, error) {
@@ -221,10 +200,10 @@ func liveAccess(ctx context.Context, tx pgx.Tx, p apiChangePreview, id string) e
 	if !slices.Contains(p.Upstream.Regression.LiveEligible, id) {
 		return bundleInputError("Select an allowlisted read-only JSON API")
 	}
-	if err := regressionAccess(ctx, tx, "upstreams:test", "upstream", p.Upstream.ID); err != nil {
+	if err := requireLockedResource(ctx, tx, "upstreams:test", "upstream", p.Upstream.ID); err != nil {
 		return err
 	}
-	return regressionAccess(ctx, tx, "apis:test", "api", id)
+	return requireLockedResource(ctx, tx, "apis:test", "api", id)
 }
 
 type regressionContext struct {
