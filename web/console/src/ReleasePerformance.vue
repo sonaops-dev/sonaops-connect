@@ -29,7 +29,15 @@ interface Pair {
   before: Sample
   after: Sample
 }
+interface Exclusions {
+  missing_resource: number
+  missing_version: number
+  other_version: number
+}
 interface Report {
+  sample_status: 'empty' | 'small' | 'sufficient'
+  before_excluded: Exclusions
+  after_excluded: Exclusions
   version_id: number
   previous_id: number
   from: string
@@ -204,13 +212,25 @@ const rows = computed(() => {
           type="warning"
           >{{ t('performance.unconfirmed') }}</Alert
         >
-        <Alert v-if="!report.summary.before.total || !report.summary.after.total">{{
-          t('performance.empty')
-        }}</Alert>
-        <Alert
-          v-else-if="Math.min(report.summary.before.total, report.summary.after.total) < 100"
-          >{{ t('performance.small') }}</Alert
-        >
+        <p>
+          {{
+            t('performance.exclusions', {
+              resource:
+                report.before_excluded.missing_resource +
+                ' → ' +
+                report.after_excluded.missing_resource,
+              missing:
+                report.before_excluded.missing_version +
+                ' → ' +
+                report.after_excluded.missing_version,
+              other:
+                report.before_excluded.other_version + ' → ' + report.after_excluded.other_version,
+            })
+          }}
+        </p>
+        <p v-if="report.sample_status === 'sufficient'">{{ t('performance.sufficient') }}</p>
+        <Alert v-if="report.sample_status === 'empty'">{{ t('performance.empty') }}</Alert>
+        <Alert v-else-if="report.sample_status === 'small'">{{ t('performance.small') }}</Alert>
         <Table
           row-key="metric"
           :columns="columns"

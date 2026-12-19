@@ -47,6 +47,7 @@ import EnableDialog from '../EnableDialog.vue'
 import { missingUpstreamTargets } from '../api/editor'
 import { newRoute } from '../api/routeTemplates'
 import RouteStarter from '../api/RouteStarter.vue'
+import QualityTarget from '../api/QualityTarget.vue'
 import MigrationImpact from '../api/MigrationImpact.vue'
 import RouteForm from '../RouteForm.vue'
 import TaskTemplate from '../api/TaskTemplate.vue'
@@ -1010,6 +1011,16 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         v-if="currentApi?.published && access.can('apis:read', 'api', currentApi.id)"
         kind="api"
         :id="currentApi.id"
+      />
+      <QualityTarget
+        v-if="
+          currentApi?.published &&
+          access.can('apis:read', 'api', currentApi.id) &&
+          access.can('logs:read', 'api', currentApi.id)
+        "
+        :key="'quality' + currentApi.id"
+        :api-id="currentApi.id"
+        :editable="access.can('apis:write', 'api', currentApi.id)"
       />
       <MigrationImpact
         v-if="

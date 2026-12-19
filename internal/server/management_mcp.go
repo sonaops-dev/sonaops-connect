@@ -292,6 +292,27 @@ func (s *service) managementMCP(resource string) http.Handler {
 			return mcpItems[api]{Items: out}, mcpServiceError(err)
 		}),
 		managementmcp.BuildTool("list_apis", "List API drafts by stable key, with optional search and pagination.", []string{"apis:read"}, true, s.listMCPAPIs),
+		managementmcp.BuildTool("get_api_quality", "Read the service objective and observed quality by protocol.", qualityRead, true,
+			func(ctx context.Context, in mcpAPIKey) (qualityReport, error) {
+				item, err := s.mcpDraft(ctx, in.Key)
+				if err != nil {
+					return qualityReport{}, mcpServiceError(err)
+				}
+				out, err := s.readQuality(ctx, item.ID)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("set_api_quality", "Set the service objective in basis points for 1, 7 or 30 days. Generation zero creates a target.", qualityWrite, false,
+			func(ctx context.Context, in struct {
+				Key    string        `json:"key"`
+				Target qualityTarget `json:"target"`
+			}) (qualityTarget, error) {
+				item, err := s.mcpDraft(ctx, in.Key)
+				if err != nil {
+					return qualityTarget{}, mcpServiceError(err)
+				}
+				out, err := s.updateQuality(ctx, item.ID, in.Target)
+				return out, mcpServiceError(err)
+			}),
 		managementmcp.BuildTool("get_api_migration_impact", "Compare visible application grants and terminal outcomes for a published consumer version. Use paired UTC from/to or a continuation cursor.", migrationScopes, true,
 			func(ctx context.Context, in struct {
 				Key string `json:"key"`

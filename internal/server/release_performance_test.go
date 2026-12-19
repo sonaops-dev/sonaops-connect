@@ -19,6 +19,9 @@ func verifyReleasePerformance(t *testing.T, ctx context.Context, s *service, fix
  (0,$5::bigint,$4,'sse','upstream_failure','upstream_timeout'),
  (0,$5,$6::text,'json','success','completed'),
  (0,$3,$4,'sse','success','stream_closed'),
+ (0,NULL,$4,'json','success','completed'),
+ (0,$3,$6,'json','success','completed'),
+ (0,$3,'','json','success','completed'),
  (-1,$5,$4,'json','success','completed')
  ) c(offset_us,release,application,fmt,terminal,reason) WHERE v.id=$5`, fixtureTiming, api, first, app, second, hidden)
 	if err != nil {
@@ -26,7 +29,7 @@ func verifyReleasePerformance(t *testing.T, ctx context.Context, s *service, fix
 	}
 	q := performanceQuery{Version: second}
 	out, err := s.readPerformance(ctx, q)
-	if err != nil || out.Previous != first || !out.Confirmed || !out.Shortened || out.To.Sub(out.Published) != out.Published.Sub(out.From) || out.Summary.Before.Total != 1 || out.Summary.After.Total != 2 || len(out.Applications) != 2 || len(out.APIs) != 1 {
+	if err != nil || out.SampleStatus != "small" || out.AfterExcluded != (sampleExclusions{1, 1, 2}) || out.BeforeExcluded.OtherVersion != 1 || out.Previous != first || !out.Confirmed || !out.Shortened || out.To.Sub(out.Published) != out.Published.Sub(out.From) || out.Summary.Before.Total != 1 || out.Summary.After.Total != 2 || len(out.Applications) != 2 || len(out.APIs) != 1 {
 		t.Fatalf("unexpected windows or totals: %+v %v", out, err)
 	}
 	operator := platform.UUID()
@@ -43,11 +46,11 @@ func verifyReleasePerformance(t *testing.T, ctx context.Context, s *service, fix
 	}
 	out, err = s.readPerformance(limited, q)
 	after := out.Summary.After
-	if err != nil || len(out.Applications) != 1 || out.Applications[0].ID != app || after.Total != 1 || after.Success != 0 || after.Errors != 1 || after.Timeouts != 1 || after.HTTP.P95 != nil || after.Stream.P95 == nil || *after.Stream.P95 != 7 {
+	if err != nil || out.AfterExcluded != (sampleExclusions{0, 1, 1}) || len(out.Applications) != 1 || out.Applications[0].ID != app || after.Total != 1 || after.Success != 0 || after.Errors != 1 || after.Timeouts != 1 || after.HTTP.P95 != nil || after.Stream.P95 == nil || *after.Stream.P95 != 7 {
 		t.Fatalf("incorrect scope, terminal or latency: %+v %v", out, err)
 	}
 	q.App = hidden
-	if out, err = s.readPerformance(limited, q); err != nil || out.Summary.After.Total != 0 || len(out.APIs) != 0 {
+	if out, err = s.readPerformance(limited, q); err != nil || out.AfterExcluded != (sampleExclusions{}) || out.Summary.After.Total != 0 || len(out.APIs) != 0 {
 		t.Fatalf("filtered hidden app: %+v %v", out, err)
 	}
 	if out, err = s.readPerformance(ctx, performanceQuery{Version: next}); err != nil || out.Confirmed {

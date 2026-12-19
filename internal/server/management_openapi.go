@@ -165,6 +165,8 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /bundles/plan":                               {"201", managementSchema[bundlePlanInput](), plan},
 		"GET /change-sets":                                 {"200", nil, managementSchema[changeSetPage]()},
 		"GET /change-sets/{id}":                            {"200", nil, plan},
+		"GET /apis/{id}/quality":                           {"200", nil, managementSchema[qualityReport]()},
+		"PUT /apis/{id}/quality":                           {"200", managementSchema[qualityTarget](), managementSchema[qualityTarget]()},
 		"GET /apis/{id}/migration-impact":                  {"200", nil, managementSchema[migrationImpact]()},
 		"GET /apis/{id}/test-cases/{key}/history":          {"200", nil, managementSchema[caseHistory]()},
 		"GET /apis/{id}/test-cases":                        {"200", nil, managementSchema[[]caseView]()},
@@ -253,6 +255,13 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 		}
 		if route.path == "/applications/{id}/access/{apiID}" {
 			operation["security"] = []map[string][]string{{"ManagementOAuth": diagnosticScopes}}
+		}
+		if route.path == "/apis/{id}/quality" {
+			required := qualityRead
+			if route.method == http.MethodPut {
+				required = qualityWrite
+			}
+			operation["security"] = []map[string][]string{{"ManagementOAuth": required}}
 		}
 		if route.path == "/apis/{id}/migration-impact" {
 			operation["security"] = []map[string][]string{{"ManagementOAuth": migrationScopes}}

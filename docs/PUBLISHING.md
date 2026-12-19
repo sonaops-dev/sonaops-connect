@@ -136,3 +136,34 @@ SSE 调试实时显示事件，支持主动停止。停止或断流不等于有�
 - 比较全部可移交定义的顶层字段摘要、分组、上游标识与直接及间接 Schema 修订。展示仅一侧出现、已变化和一致的 API，支持按键、依赖、字段搜索。单侧缺失也可能来自导出范围差异。包名影响总摘要。
 - 上游标识不同需要核对环境绑定。实际节点地址、密钥、授权和运行状态不随包移交，无法通过包对比验证。导入时仍需独立执行目标部署预览和测试。
 - 管理 REST `POST /v1/bundles/manifest` 或 MCP `inspect_bundle_manifest` 接收单个完整 Bundle，要求 `bundles:read`。只返回资源标识、依赖、分类字段摘要及总摘要，不回显字段内容。文件和摘要仍应受控保管。
+
+### Runtime quality and release evidence
+
+`GET /apis/{id}/quality` (`get_api_quality`) requires API and log read
+permission on the API. A null target means unconfigured. `PUT`
+(`set_api_quality`) requires API read and write permissions, records an audit
+event, and atomically replaces the target using its current generation
+(0 for creation). Supply target_bps (1–10000), latency_ms (1–600000),
+minimum_samples (1–1000000) and days (1, 7 or 30). This operational setting
+is local to the API and environment. Saving it immediately evaluates retained
+calls across releases without changing any published snapshot.
+
+The objective is the proportion of terminal calls that **both** succeeded and
+met the time limit, never a latency percentile. Rejections, cancellations and
+failures remain in the denominator. Each protocol has seven consecutive equal
+time intervals and its own verdict. HTTP uses elapsed time including transfer.
+SSE and NDJSON use first event time, WebSocket uses first outbound message
+delivery from request start. Successful sessions with no recorded output have
+unknown timing. The lower bound counts only verified good calls, the upper
+bound adds these unknowns. If fewer than minimum_samples can be evaluated the
+verdict is insufficient. Otherwise the bounds determine met, missed or
+uncertain. Missing logs and still-running requests do not count.
+
+Release performance shows exclusions before and after the publication boundary
+using the same visibility and optional API/application filters as the samples.
+Each excluded call counts once, in order of missing API/application, absent
+release ID, or different served release. Missing resources cannot qualify for
+resource-scoped access. The sample status is empty if either window has no
+included calls, small below 100 on either side, and sufficient otherwise. This
+volume indicator does not establish statistical significance or confirm rollout.
+Check shortened windows, protocol counts and deployment evidence separately.

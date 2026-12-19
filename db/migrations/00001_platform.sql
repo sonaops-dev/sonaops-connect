@@ -378,6 +378,16 @@ CREATE TABLE management.change_sets (
   CHECK (published_generation IS NULL OR published_generation > 0)
 );
 CREATE INDEX change_set_expiry ON management.change_sets(expires_at);
+CREATE TABLE management.api_quality_targets (
+  api_id uuid PRIMARY KEY REFERENCES management.apis,
+  generation bigint NOT NULL DEFAULT 1 CHECK (generation > 0),
+  target_bps integer NOT NULL CHECK (target_bps BETWEEN 1 AND 10000),
+  latency_ms integer NOT NULL CHECK (latency_ms BETWEEN 1 AND 600000),
+  days integer NOT NULL CHECK (days IN (1, 7, 30)),
+  minimum_samples integer NOT NULL CHECK (minimum_samples BETWEEN 1 AND 1000000)
+);
+GRANT SELECT, INSERT, UPDATE ON management.api_quality_targets TO sona_server;
+
 CREATE TABLE management.api_test_cases (
   id uuid PRIMARY KEY,
   api_id uuid NOT NULL REFERENCES management.apis,

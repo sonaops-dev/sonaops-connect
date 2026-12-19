@@ -22,17 +22,26 @@ type performanceQuery struct {
 	App     string `json:"application_id,omitempty"`
 }
 
+type sampleExclusions struct {
+	MissingResource int64 `json:"missing_resource"`
+	MissingVersion  int64 `json:"missing_version"`
+	OtherVersion    int64 `json:"other_version"`
+}
+
 type releasePerformance struct {
-	Version      int64             `json:"version_id"`
-	Previous     int64             `json:"previous_id"`
-	Published    time.Time         `json:"published_at"`
-	From         time.Time         `json:"from"`
-	To           time.Time         `json:"to"`
-	Shortened    bool              `json:"shortened"`
-	Confirmed    bool              `json:"confirmed"`
-	Summary      performancePair   `json:"summary"`
-	APIs         []performancePair `json:"apis"`
-	Applications []performancePair `json:"applications"`
+	BeforeExcluded sampleExclusions  `json:"before_excluded"`
+	AfterExcluded  sampleExclusions  `json:"after_excluded"`
+	SampleStatus   string            `json:"sample_status"`
+	Version        int64             `json:"version_id"`
+	Previous       int64             `json:"previous_id"`
+	Published      time.Time         `json:"published_at"`
+	From           time.Time         `json:"from"`
+	To             time.Time         `json:"to"`
+	Shortened      bool              `json:"shortened"`
+	Confirmed      bool              `json:"confirmed"`
+	Summary        performancePair   `json:"summary"`
+	APIs           []performancePair `json:"apis"`
+	Applications   []performancePair `json:"applications"`
 }
 
 type performancePair struct {
@@ -88,7 +97,7 @@ func (s *service) releasePerformanceHTTP(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *service) readPerformance(ctx context.Context, q performanceQuery) (releasePerformance, error) {
-	out := releasePerformance{Version: q.Version, APIs: []performancePair{}, Applications: []performancePair{}}
+	out := releasePerformance{SampleStatus: "empty", Version: q.Version, APIs: []performancePair{}, Applications: []performancePair{}}
 	admin := actor(ctx).Role == "admin"
 	if !admin && !hasManagementScopes(ctx, performanceScopes...) {
 		return out, &pgconn.PgError{Code: "42501"}
@@ -143,6 +152,20 @@ func (s *service) readPerformance(ctx context.Context, q performanceQuery) (rele
 		}
 		var group *[]performancePair
 		switch kind {
+		case "missing_resource", "missing_version", "other_version":
+			excluded := &out.BeforeExcluded
+			if after {
+				excluded = &out.AfterExcluded
+			}
+			switch kind {
+			case "missing_resource":
+				excluded.MissingResource = stats.Total
+			case "missing_version":
+				excluded.MissingVersion = stats.Total
+			case "other_version":
+				excluded.OtherVersion = stats.Total
+			}
+			continue
 		case "api":
 			group = &out.APIs
 		case "app":
@@ -162,6 +185,14 @@ func (s *service) readPerformance(ctx context.Context, q performanceQuery) (rele
 			last.Before = stats
 		}
 	}
+	switch n := min(out.Summary.Before.Total, out.Summary.After.Total); {
+	case n == 0:
+		out.SampleStatus = "empty"
+	case n < 100:
+		out.SampleStatus = "small"
+	default:
+		out.SampleStatus = "sufficient"
+	}
 	return out, rows.Err()
 }
 
@@ -172,15 +203,18 @@ WITH permissions AS MATERIALIZED (
   SELECT scope,resource_kind,resource_id::text rid FROM management.resource_permissions
   WHERE actor_type=$1 AND actor_key=$2
 ), visible AS (
-  SELECT api_id,app_id,version_id=$8 AS after_release,
+  SELECT api_id,app_id,occurred_at >= $5 AS after_release,
+    CASE WHEN api_id='' OR app_id='' THEN 'missing_resource'
+         WHEN version_id IS NULL THEN 'missing_version'
+         WHEN version_id<>CASE WHEN occurred_at<$5 THEN $7::bigint ELSE $8::bigint END THEN 'other_version'
+    END AS exclusion,
     audit.call_category(outcome,termination_reason) AS category,
     termination_reason IN ('upstream_timeout','upstream_idle','first_event_timeout','upload_idle') AS timed_out,
     CASE WHEN protocol='http' THEN latency_ms END AS http_ms,
     CASE WHEN protocol='stream' AND event_count>0 THEN first_event_ms END AS stream_ms
   FROM audit.calls
   WHERE occurred_at >= $4 AND occurred_at < $6
-    AND ((occurred_at < $5 AND version_id=$7) OR (occurred_at >= $5 AND version_id=$8))
-    AND api_id<>'' AND app_id<>'' AND ($9='' OR api_id=$9) AND ($10='' OR app_id=$10)
+    AND ($9='' OR api_id=$9) AND ($10='' OR app_id=$10)
     AND ($3 OR (
       EXISTS(SELECT FROM permissions WHERE scope='releases:read' AND resource_kind='api' AND rid=api_id)
       AND EXISTS(SELECT FROM permissions WHERE scope='apis:read' AND resource_kind='api' AND rid=api_id)
@@ -196,16 +230,23 @@ WITH permissions AS MATERIALIZED (
     count(*) FILTER(WHERE timed_out) timeouts,
     count(http_ms) http_count,percentile_disc(ARRAY[0.50,0.95,0.99]) WITHIN GROUP(ORDER BY http_ms) h,
     count(stream_ms) stream_count,percentile_disc(ARRAY[0.50,0.95,0.99]) WITHIN GROUP(ORDER BY stream_ms) s
-  FROM visible GROUP BY GROUPING SETS ((after_release),(api_id,after_release),(app_id,after_release))
+  FROM visible WHERE exclusion IS NULL GROUP BY GROUPING SETS ((after_release),(api_id,after_release),(app_id,after_release))
 ), volumes AS (
   SELECT *,sum(total) OVER (PARTITION BY kind,rid) volume FROM grouped
 ), ranked AS (
   SELECT *,dense_rank() OVER (PARTITION BY kind ORDER BY volume DESC,rid) position FROM volumes
 )
-SELECT kind,rid,coalesce(api.name,app.name,''),after_release,total,successes,rejected,canceled,errors,timeouts,
+SELECT kind,rid,name,after_release,total,successes,rejected,canceled,errors,timeouts,
   http_count,h[1],h[2],h[3],stream_count,s[1],s[2],s[3]
+FROM (
+SELECT kind,rid,coalesce(api.name,app.name,'') AS name,after_release,total,successes,rejected,canceled,errors,timeouts,
+  http_count,h,stream_count,s,position
 FROM ranked
 LEFT JOIN management.apis api ON kind='api' AND api.id=nullif(rid,'')::uuid
 LEFT JOIN management.applications app ON kind='app' AND app.id=nullif(rid,'')::uuid
-WHERE position<=50 ORDER BY kind,position,after_release
+WHERE position<=50
+UNION ALL
+SELECT exclusion,'','',after_release,count(*),0,0,0,0,0,0,NULL,0,NULL,0
+FROM visible WHERE exclusion IS NOT NULL GROUP BY exclusion,after_release
+) results ORDER BY kind,position,after_release
 `

@@ -1908,6 +1908,34 @@ export default {
     'At least one rollout lacks full confirmation. Some traffic may still use other versions.',
   'performance.empty':
     'No visible samples on one or both sides. Check filters or refresh later to compare.',
+  'quality.title': 'Service objective',
+  'quality.saved': 'Objective saved',
+  'quality.conflict': 'Objective changed. Refresh before editing.',
+  'quality.hint':
+    'Good calls finish successfully within the time limit. HTTP uses total time. Streams and WebSockets use first delivered output. Rejections and cancellations count against the objective. Missing success timing gives a range.',
+  'quality.unset': 'No objective configured. Save a target to evaluate retained calls.',
+  'quality.rate': 'Required rate in basis points (9900 = 99%)',
+  'quality.ms': 'Time limit (ms)',
+  'quality.days': 'Rolling window (days)',
+  'quality.minimum': 'Minimum measurable calls per protocol',
+  'quality.active': 'Current target ≥ {rate}% within {ms} ms · {days} days · minimum {min}',
+  'quality.trend': 'Seven equal intervals ending at',
+  'quality.noData': 'No terminal calls in this window',
+  'quality.summary':
+    '{total} total · {success} successful · {good} good · {missing} successful without timing',
+  'quality.start': 'Interval start',
+  'quality.good': 'Good',
+  'quality.total': 'Total',
+  'quality.observed': 'Attainment',
+  'quality.met': 'Met',
+  'quality.missed': 'Missed',
+  'quality.uncertain': 'Inconclusive timing',
+  'quality.insufficient': 'Insufficient samples',
+  'quality.save': 'Save objective',
+  'performance.exclusions':
+    'Excluded calls (before → after) · missing API or app {resource} · missing release {missing} · other release {other}',
+  'performance.sufficient':
+    'Both windows contain at least 100 visible calls. Check protocol sample sizes and deployment confirmation separately.',
   'performance.small':
     'Fewer than 100 calls on at least one side. Individual requests can dominate tail latency.',
   'performance.caveat':
