@@ -1,7 +1,13 @@
 import { t } from '../../shared/src/locale'
-import type { BackendAuthType, UpstreamConfig } from './consoleAPI'
+import type { BackendAuthType, UpstreamConfig, UpstreamNode } from './consoleAPI'
 
-export function upstreamAddress({ scheme, host, port }: UpstreamConfig) {
+export function upstreamAddress({ scheme, nodes }: UpstreamConfig) {
+  return nodes.map((node) => nodeAddress(scheme, node)).join(', ')
+}
+export function newNode(scheme: UpstreamConfig['scheme']): UpstreamNode {
+  return { host: '', port: scheme === 'https' ? 443 : 80, weight: 1, role: 'primary' }
+}
+export function nodeAddress(scheme: UpstreamConfig['scheme'], { host, port }: UpstreamNode) {
   const hostname = host.includes(':') ? '[' + host + ']' : host
   const defaultPort = scheme === 'https' ? 443 : 80
   return scheme + '://' + hostname + (port === defaultPort ? '' : ':' + port)

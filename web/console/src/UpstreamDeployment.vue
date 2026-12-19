@@ -22,7 +22,7 @@ const showInstances = computed(() => {
       (instance) =>
         instance.state !== 'effective' ||
         !instance.serving ||
-        instance.loaded_address !== props.targetAddress,
+        instance.loaded_addresses.join(', ') !== props.targetAddress,
     )
   )
 })
@@ -99,11 +99,16 @@ onUnmounted(() => clearInterval(timer))
               </span>
               <span>{{ t(stateLabels[instance.state]) }}</span>
             </div>
-            <code v-if="instance.loaded_address && instance.loaded_address !== targetAddress">
-              {{ instance.loaded_address }}
+            <code
+              v-if="
+                instance.loaded_addresses.length &&
+                instance.loaded_addresses.join(', ') !== targetAddress
+              "
+            >
+              {{ instance.loaded_addresses.join(', ') }}
             </code>
             <span
-              v-else-if="!instance.loaded_address"
+              v-else-if="!instance.loaded_addresses.length"
               class="muted"
             >
               {{ t('upstreams.noLoadedAddress') }}

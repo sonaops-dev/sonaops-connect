@@ -3,7 +3,7 @@ import { t } from '../../shared/src/locale'
 import type { MessageKey } from '../../shared/src/locale'
 import type { GovernanceLimits } from '../../shared/src/api'
 import type { AuthProfile, UpstreamConfig } from './consoleAPI'
-import { callerIdentityOptions, upstreamAddress, upstreamAuthOptions } from './upstreamPresentation'
+import { callerIdentityOptions, nodeAddress, upstreamAuthOptions } from './upstreamPresentation'
 
 type Value = string | number | undefined
 type Field = {
@@ -53,7 +53,27 @@ export function upstreamChanges(
   const profileName = (value: Value) =>
     value ? profileLabel(profiles, String(value)) : t('upstreamChanges.notConfigured')
   const fields: Field[] = [
-    { label: 'upstreamForm.serviceAddress', read: upstreamAddress },
+    {
+      label: 'upstreamForm.serviceAddress',
+      read: ({ scheme, nodes }) =>
+        nodes
+          .map(
+            (node) =>
+              nodeAddress(scheme, node) +
+              ' · ' +
+              t(`nodes.${node.role}`) +
+              ' · ' +
+              t('nodes.weight') +
+              ' ' +
+              node.weight,
+          )
+          .join(', '),
+    },
+    { label: 'nodes.balance', read: (config) => t(`nodes.${config.balance}`) },
+    { label: 'nodes.health_interval_ms', read: (config) => config.health_interval_ms },
+    { label: 'nodes.health_timeout_ms', read: (config) => config.health_timeout_ms },
+    { label: 'nodes.unhealthy_threshold', read: (config) => config.unhealthy_threshold },
+    { label: 'nodes.healthy_threshold', read: (config) => config.healthy_threshold },
     {
       label: 'backendAuth.title',
       read: (config) => config.authentication.type,

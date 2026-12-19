@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { FormItem, Input, Textarea, Menu, MenuItem } from '@arco-design/web-vue'
+import UpstreamNodes from './UpstreamNodes.vue'
 import SuggestKey from './SuggestKey.vue'
 import { t } from '../../shared/src/locale'
 import { scrollBehavior } from '../../shared/src/motion'
@@ -59,15 +60,6 @@ onMounted(() => {
 })
 onBeforeUnmount(() => scrollPane?.removeEventListener('scroll', updateSection))
 const byteLength = (value: string) => new TextEncoder().encode(value).length
-function validAddress(value: string) {
-  if (byteLength(value) > 1024 || !/^https?:\/\/[^/?#@\s]+\/?$/i.test(value)) return false
-  try {
-    const url = new URL(value)
-    return !!url.hostname && url.port !== '0'
-  } catch {
-    return false
-  }
-}
 </script>
 <template>
   <div
@@ -176,46 +168,7 @@ function validAddress(value: string) {
         <header class="full">
           <h2>{{ t('upstreamForm.connection') }}</h2>
         </header>
-        <FormItem
-          field="address"
-          class="full"
-          :label="t('upstreamForm.serviceAddress')"
-          required
-          :rules="[
-            {
-              required: true,
-              message: t('forms.enterValue', { field: t('upstreamForm.serviceAddress') }),
-            },
-            {
-              validator: (value, done) =>
-                done(validAddress(value) ? undefined : t('upstreamForm.invalidAddress')),
-            },
-          ]"
-          validate-trigger="blur"
-        >
-          <Input
-            v-model.trim="draft.address"
-            :input-attrs="{
-              maxlength: 1024,
-              'aria-label': t('upstreamForm.serviceAddress'),
-              inputmode: 'url',
-            }"
-            placeholder="https://service.example.com"
-          />
-          <template #extra>{{ t('upstreamForm.useHttpOrHttpsWithAnOptionalPort') }}</template>
-        </FormItem>
-        <FormItem
-          field="health_path"
-          class="full"
-          :label="t('upstreamChanges.healthCheckPath')"
-          :rules="{ match: /^\/[^?#{}]*$/, message: t('upstreamForm.literalPath') }"
-        >
-          <Input
-            v-model.trim="draft.health_path"
-            :input-attrs="{ 'aria-label': t('upstreamChanges.healthCheckPath') }"
-            :placeholder="t('upstreamForm.leaveBlankToTestTheServiceAddress')"
-          />
-        </FormItem>
+        <UpstreamNodes :draft="draft" />
         <FormItem
           class="full"
           :label="t('upstreamChanges.allowedCidrs')"

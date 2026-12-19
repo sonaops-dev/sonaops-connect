@@ -48,6 +48,12 @@ export interface InboundWebhookProfile {
   enabled: boolean
   versions: { id: string; state: string; expires_at?: string }[]
 }
+export interface UpstreamNode {
+  host: string
+  port: number
+  weight: number
+  role: 'primary' | 'backup' | 'disabled'
+}
 export interface UpstreamConfig {
   authentication: BackendAuthentication
   caller_identity: { type: 'signed_jwt' | 'none' }
@@ -56,15 +62,18 @@ export interface UpstreamConfig {
   revision?: string
   identifier: string
   scheme: 'http' | 'https'
-  host: string
-  port: number
+  nodes: UpstreamNode[]
+  balance: 'weighted_round_robin' | 'least_connections'
+  health_interval_ms: number
+  health_timeout_ms: number
+  unhealthy_threshold: number
+  healthy_threshold: number
   allow_cidrs: string[]
   health_path: string
   breaker_failures: number
   breaker_cooldown_ms: number
 }
-export type UpstreamInput = Omit<UpstreamConfig, 'identifier' | 'scheme' | 'host' | 'port'> & {
-  address: string
+export type UpstreamInput = Omit<UpstreamConfig, 'identifier'> & {
   generation?: number
   identifier?: string
   name: string
@@ -111,11 +120,14 @@ export interface UpstreamAPIReference {
   upstream_path: string
   status: 'published' | 'unpublished' | 'pending_attach' | 'pending_switch'
 }
-export interface UpstreamProbe {
+export interface ProbeStatus {
   code: string
-  kind: 'health' | 'reachability'
   latency_ms: number
   status?: number
+}
+export interface UpstreamProbe extends ProbeStatus {
+  kind: 'health' | 'reachability'
+  results: (ProbeStatus & { host: string; port: number })[]
 }
 export interface RegressionItem {
   api_id: string
@@ -178,7 +190,7 @@ export interface UpstreamDeployment {
     id: string
     state: 'effective' | 'deploying' | 'failed' | 'unavailable'
     serving: boolean
-    loaded_address?: string
+    loaded_addresses: string[]
   }[]
 }
 export interface GatewayStatus {

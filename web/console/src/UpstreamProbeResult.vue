@@ -40,4 +40,20 @@ const summary = computed(() => {
       >{{ result.latency_ms }} ms
     </span>
   </div>
+  <div
+    v-for="node in result.results"
+    :key="node.host + ':' + node.port"
+    class="action-row"
+  >
+    <code>{{ node.host }} · {{ node.port }}</code>
+    <StatusText
+      :status="node.code === 'ok' ? 'success' : 'danger'"
+      :text="
+        node.code === 'ok'
+          ? t(result.kind === 'health' ? 'upstreams.healthPassed' : 'upstreams.reachabilityPassed')
+          : t(messages[node.code] ?? 'upstreams.connectionTestFailed')
+      "
+    />
+    <span v-if="node.status">HTTP {{ node.status }}</span> <span>{{ node.latency_ms }} ms</span>
+  </div>
 </template>

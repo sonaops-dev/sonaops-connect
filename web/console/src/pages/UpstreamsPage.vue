@@ -48,6 +48,8 @@ import { deploymentLabels } from '../deploymentPresentation'
 import {
   callerIdentityOptions,
   upstreamAddress,
+  nodeAddress,
+  newNode,
   upstreamAuthOptions,
 } from '../upstreamPresentation'
 import type {
@@ -351,7 +353,13 @@ function openForm(row?: Upstream) {
       client_tls: row?.client_tls ? JSON.parse(JSON.stringify(row.client_tls)) : undefined,
       governance: row?.governance ? JSON.parse(JSON.stringify(row.governance)) : undefined,
       name: row?.name ?? '',
-      address: row ? upstreamAddress(row) : '',
+      scheme: row?.scheme ?? 'https',
+      nodes: row ? row.nodes.map((node) => ({ ...node })) : [newNode('https')],
+      balance: row?.balance ?? 'weighted_round_robin',
+      health_interval_ms: row?.health_interval_ms ?? 10000,
+      health_timeout_ms: row?.health_timeout_ms ?? 2000,
+      unhealthy_threshold: row?.unhealthy_threshold ?? 3,
+      healthy_threshold: row?.healthy_threshold ?? 2,
       description: row?.description ?? '',
       allow_cidrs: [],
       health_path: row?.health_path ?? '',
@@ -758,10 +766,17 @@ useListPosition(() => !!(selected.value || form.value))
                         )
                       }}
                     </dt>
-                    <dd>
-                      <code>{{ shownAddress }}</code>
+                    <dd
+                      v-for="node in shownConfig.nodes"
+                      :key="nodeAddress(shownConfig.scheme, node)"
+                    >
+                      <code>{{ nodeAddress(shownConfig.scheme, node) }}</code>
+                      <span
+                        >{{ t(`nodes.${node.role}`) }} · {{ t('nodes.weight') }}
+                        {{ node.weight }}</span
+                      >
                       <CopyButton
-                        :value="shownAddress"
+                        :value="nodeAddress(shownConfig.scheme, node)"
                         :name="t('upstreamForm.serviceAddress')"
                       />
                     </dd>
@@ -778,10 +793,26 @@ useListPosition(() => !!(selected.value || form.value))
                     </dd>
                   </div>
                   <div>
+                    <dt>{{ t('nodes.balance') }}</dt>
+                    <dd>{{ t(`nodes.${shownConfig.balance}`) }}</dd>
+                  </div>
+                  <div
+                    v-for="key in [
+                      'health_interval_ms',
+                      'health_timeout_ms',
+                      'unhealthy_threshold',
+                      'healthy_threshold',
+                    ] as const"
+                    :key="key"
+                  >
+                    <dt>{{ t(`nodes.${key}`) }}</dt>
+                    <dd>{{ shownConfig[key] }}</dd>
+                  </div>
+                  <div>
                     <dt>{{ t('upstreamChanges.healthCheckPath') }}</dt>
                     <dd>
                       <code v-if="shownConfig.health_path">{{ shownConfig.health_path }}</code>
-                      <span v-else>{{ t('upstreamChanges.notConfigured') }}</span>
+                      <code v-else>HEAD /</code>
                     </dd>
                   </div>
                   <div>
