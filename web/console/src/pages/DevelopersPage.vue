@@ -30,7 +30,7 @@ import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import PageView from '../../../shared/src/PageView.vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
-import { APIError, timestamp, uiMessage, type APIRoute } from '../../../shared/src/api'
+import { APIError, timestamp, uiMessage } from '../../../shared/src/api'
 import type { PageHeading } from '../../../shared/src/pageData'
 import DeveloperForm from '../DeveloperForm.vue'
 import DeveloperDetails from '../DeveloperDetails.vue'
@@ -52,7 +52,7 @@ const {
   status: catalogStatus,
   error: catalogError,
   refresh: refreshCatalog,
-} = usePageData(() => admin.list<APIRoute>('apis'), [], { immediate: false })
+} = usePageData(() => admin.apiSummaries(), [], { immediate: false })
 let catalogRequested = false
 function loadCatalog() {
   if (catalogRequested) return
@@ -101,10 +101,10 @@ const grantable = computed(() =>
     )
     .map((api) => ({
       ...api,
-      product_id: api.published_product_id,
-      product: api.published_product,
-      group_id: api.published_group_id ?? '',
-      group: api.published_group,
+      product_id: api.published_product_id ?? api.product_id,
+      product: api.published_product ?? api.product,
+      group_id: api.published_group_id ?? api.group_id,
+      group: api.published_group ?? api.group,
     })),
 )
 const step = ref(1)

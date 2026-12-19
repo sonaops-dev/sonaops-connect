@@ -17,7 +17,7 @@ import PageView from '../../../shared/src/PageView.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import { useDesktopColumns } from '../../../shared/src/useDesktopColumns'
 import Modal from '../../../shared/src/Modal.vue'
-import { APIError, type APIRoute } from '../../../shared/src/api'
+import { APIError } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
 import { admin, type TemporaryLogin } from '../consoleAPI'
@@ -54,7 +54,7 @@ const { data, busy, error, status, refresh } = usePageData(
     ] = await Promise.all([
       admin.list<Operator>('operator-accounts'),
       admin.list<string>('management-scopes'),
-      admin.list<APIRoute>('apis'),
+      admin.apiSummaries(),
       admin.list<{ id: string; name: string }>('products'),
       admin.list<{ id: string; name: string }>('api-groups'),
       admin.list<{ id: string; name: string }>('services'),

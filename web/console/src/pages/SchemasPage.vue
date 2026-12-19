@@ -86,9 +86,7 @@ async function edit(row?: SharedSchema) {
       ])
       if (impact.value.api_ids.length && access.can('apis:read')) {
         const ids = new Set(impact.value.api_ids)
-        referencedAPIs.value = (await admin.list<{ id: string; name: string }>('apis')).filter(
-          (row) => ids.has(row.id),
-        )
+        referencedAPIs.value = (await admin.apiSummaries()).filter((row) => ids.has(row.id))
       }
     })
 }

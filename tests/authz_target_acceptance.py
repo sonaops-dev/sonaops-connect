@@ -320,7 +320,7 @@ def check_authz_targets(a, admin, base_api, service, spec):
         (operator_browser, console, "/manage/admin", {}),
         (anonymous, a.management, "/v1", bearer(rest)),
     ):
-        items = browser.json(origin, base + "/apis", headers=headers)
+        items = browser.json(origin, base + "/apis", headers=headers)["items"]
         assert [item["id"] for item in items] == [first["id"]], items
         browser.json(origin, base + "/apis/" + first["id"], headers=headers)
         browser.json(origin, base + "/apis/" + second["id"], headers=headers, status=403)

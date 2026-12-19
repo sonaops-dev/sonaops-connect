@@ -766,10 +766,28 @@ func (s *service) apiDraft(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	drafts[0].TestEvidence, err = s.latestTestEvidence(r.Context(), id)
+	item := &drafts[0]
+	err = s.DB.QueryRow(r.Context(), `SELECT published.api_id IS NOT NULL,`+apiPublicationStatusSQL+`,
+ coalesce(published.product_id::text,''),coalesce(published_product.name,''),
+ coalesce(published.group_id::text,''),coalesce(published.group_name,'')
+FROM management.apis a`+apiPublicationJoinSQL+` WHERE a.id=$1`, id).
+		Scan(&item.Published, &item.PublicationStatus, &item.PublishedProductID, &item.PublishedProduct,
+			&item.PublishedGroupID, &item.PublishedGroup)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	platform.JSON(w, http.StatusOK, drafts[0])
+	item.TestEvidence, err = s.latestTestEvidence(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	item.Route.SchemaCatalog, err = loadSchemaCatalog(r.Context(), s.DB, item.Route)
+	if err == nil {
+		err = validateDraft(item.Route)
+	}
+	if err != nil {
+		item.ValidationError = err.Error()
+	}
+	platform.JSON(w, 200, item)
 }

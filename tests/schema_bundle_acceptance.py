@@ -183,9 +183,10 @@ def check_schema_bundle_transfer(a, browsers, phase, bundle_path):
     release = _publish(a, admin, preview, True)
     imported = next(
         row
-        for row in admin.json(a.console, root + "/apis")
+        for row in admin.json(a.console, root + "/apis")["items"]
         if row["key"] == bundle["apis"][0]["key"]
     )
+    imported = admin.json(a.console, root + f"/apis/{imported['id']}")
     assert imported["id"] != metadata["api_id"]
     assert imported["service_id"] == service["id"]
     assert (
@@ -240,9 +241,9 @@ def check_schema_bundle_transfer(a, browsers, phase, bundle_path):
     assert all(change["action"] == "unchanged" for change in reimport["changes"])
     assert _publish(a, admin, reimport, False) == release
     actual_call()
-    assert next(row for row in admin.json(a.console, root + "/apis") if row["id"] == seed["id"])[
-        "published"
-    ]
+    assert next(
+        row for row in admin.json(a.console, root + "/apis")["items"] if row["id"] == seed["id"]
+    )["published"]
     print(
         "PASS M7 independent target imported schema revisions and local credentials; actual call, no-op replay and malformed atomicity",
         flush=True,

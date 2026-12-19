@@ -29,9 +29,7 @@ def check_sse(a, admin, base_api, service):
         a.settings["FIXTURE_SECONDARY_IP"],
     }
     # Configure the declared mixed-load target before creating the load client.
-    base = next(
-        row for row in admin.json(console, "/manage/admin/apis") if row["id"] == base_api["id"]
-    )
+    base = admin.json(console, f"/manage/admin/apis/{base_api['id']}")
     fields = (
         "name",
         "description",

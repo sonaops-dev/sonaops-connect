@@ -12,7 +12,7 @@ import type { ReviewablePlan } from '../../../shared/src/api'
 import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
 import type { EffectiveGovernance } from '../../../shared/src/api'
 import APISelection from '../../../shared/src/APISelection.vue'
-import type { APIRoute } from '../../../shared/src/api'
+import type { APIListItem } from '../consoleAPI'
 import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -155,7 +155,7 @@ watch(
   { flush: 'sync' },
 )
 const reviewRevision = ref<string>()
-const apis = ref<APIRoute[]>([])
+const apis = ref<APIListItem[]>([])
 const selected = ref<string[]>([])
 function reviewBusy() {
   return saving.value || !!candidateReview.value?.isBusy()
@@ -211,7 +211,7 @@ async function openRelease(id?: number) {
   return run(async () => {
     if (id) diff.value = await admin.send('versions/' + id + '/plan', 'POST', {})
     else {
-      apis.value = await admin.list<APIRoute>('apis')
+      apis.value = await admin.apiSummaries()
     }
   })
 }

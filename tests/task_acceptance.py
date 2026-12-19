@@ -122,8 +122,8 @@ def check_tasks(a):
         len(
             [
                 r
-                for r in admin.json(a.console, prefix + "/apis")
-                if r.get("task", {}).get("family") == form["key"]
+                for r in admin.json(a.console, prefix + "/apis")["items"]
+                if r["id"] in {row["id"] for row in rows}
             ]
         )
         == 6

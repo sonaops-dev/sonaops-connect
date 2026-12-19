@@ -2,7 +2,55 @@ import { manageAPI } from '../../shared/src/pageData'
 import type { Application, EffectiveGovernance, GovernanceLimits } from '../../shared/src/api'
 import type { PlatformBrand } from '../../shared/src/usePlatform'
 
-export const admin = manageAPI('/manage/admin')
+export interface APIListItem {
+  id: string
+  key: string
+  name: string
+  method: string
+  path: string
+  group_id: string
+  group: string
+  product_id: string
+  product: string
+  service_id: string
+  service: string
+  enabled: boolean
+  published: boolean
+  publication_status: 'draft' | 'published' | 'unpublished_changes'
+  published_product_id?: string
+  published_product?: string
+  published_group_id?: string
+  published_group?: string
+  rate_per_minute: number
+  generation: number
+}
+
+export interface APIListPage {
+  items: APIListItem[]
+  next_cursor?: string
+}
+
+const manage = manageAPI('/manage/admin')
+
+function apiPage(params = new URLSearchParams()) {
+  const query = params.toString()
+  return manage.get<APIListPage>(query ? 'apis?' + query : 'apis')
+}
+
+async function apiSummaries(params = new URLSearchParams()) {
+  const query = new URLSearchParams(params)
+  query.set('limit', '100')
+  query.delete('cursor')
+  const items: APIListItem[] = []
+  for (;;) {
+    const page = await apiPage(query)
+    items.push(...page.items)
+    if (!page.next_cursor) return items
+    query.set('cursor', page.next_cursor)
+  }
+}
+
+export const admin = { ...manage, apiPage, apiSummaries }
 
 export interface Product {
   id: string

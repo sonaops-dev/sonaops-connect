@@ -19,9 +19,7 @@ def check_bundles(admin, console, api, spec, original_release, sql):
         )
 
     def update_api(admin, api, value):
-        current = next(
-            item for item in admin.json(console, root + "/apis") if item["id"] == api["id"]
-        )
+        current = admin.json(console, root + f"/apis/{api['id']}")
         return admin.json(
             console,
             root + f"/apis/{api['id']}",
@@ -125,7 +123,7 @@ def check_bundles(admin, console, api, spec, original_release, sql):
     assert active() == result["version_id"]
     publish(competing, 409)
 
-    drafts = {item["key"]: item for item in admin.json(console, root + "/apis")}
+    drafts = {item["key"]: item for item in admin.json(console, root + "/apis")["items"]}
     assert drafts[key]["id"] == api["id"] and drafts[key]["name"] == changed["name"]
     assert drafts[key]["published"] and not drafts[pending["key"]]["published"]
     assert (

@@ -11,7 +11,6 @@ import type { Group, ServiceChoice } from '../consoleAPI'
 import { productLabel, servicesForGroup } from '../products'
 const props = defineProps<{
   disabled: boolean
-  existing: APIRoute[]
   groups: Group[]
   services: ServiceChoice[]
 }>()
@@ -31,15 +30,6 @@ watch(group, () => {
   if (!services.value.some((entry) => entry.id === service.value)) service.value = ''
 })
 const draft = computed(() => buildRoute(scenario.value, resource.value || 'orders'))
-const conflict = computed(
-  () =>
-    resource.value &&
-    props.existing.some(
-      (api) =>
-        api.key === draft.value.key ||
-        (api.method === draft.value.method && api.path === draft.value.path),
-    ),
-)
 function start() {
   group.value = props.groups.length === 1 ? props.groups[0].id : ''
   service.value = services.value.length === 1 ? services.value[0].id : ''
@@ -144,12 +134,6 @@ const valid = computed(
       role="alert"
     >
       {{ t('routeTemplate.resourceFormatHint') }}
-    </p>
-    <p
-      role="status"
-      v-if="conflict"
-    >
-      {{ t('routeTemplate.routeConflict') }}
     </p>
     <div class="preview">
       <span>{{ resource ? t('routeTemplate.routePreview') : t('routeTemplate.example') }}</span>

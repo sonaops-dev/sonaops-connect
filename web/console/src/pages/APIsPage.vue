@@ -17,20 +17,16 @@ import {
   Dropdown,
   Input,
   Select,
-  Table,
   Tag,
   Textarea,
 } from '@arco-design/web-vue'
-import { timestamp, type TestEvidence as EvidenceRecord } from '../../../shared/src/api'
+import { APIError, timestamp, type TestEvidence as EvidenceRecord } from '../../../shared/src/api'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import { captureWorkspacePosition, useListPosition } from '../../../shared/src/workspaceScroll'
 import PageView from '../../../shared/src/PageView.vue'
-import { listColumnPresentation, useDesktopColumns } from '../../../shared/src/useDesktopColumns'
 import CopyButton from '../../../shared/src/CopyButton.vue'
-import TablePagination from '../../../shared/src/TablePagination.vue'
-import TableActions from '../../../shared/src/TableActions.vue'
-import TableScrollRegion from '../../../shared/src/TableScrollRegion.vue'
+import ApiDirectoryRows from '../api/ApiDirectoryRows.vue'
 import type {
   APIRoute,
   EffectiveGovernance,
@@ -58,7 +54,8 @@ import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
 import TestEvidence from '../api/TestEvidence.vue'
 import TestWorkbench from '../api/TestWorkbench.vue'
 import { admin } from '../consoleAPI'
-import type { Group, Service, ServiceChoice, WorkbenchService } from '../consoleAPI'
+import type { APIListItem, Group, Service, WorkbenchService } from '../consoleAPI'
+import { useApiDirectory } from '../api/useApiDirectory'
 import { useEnable } from '../useEnable'
 import { acceptsService, productLabel, useProducts } from '../products'
 
@@ -76,65 +73,54 @@ function apiParams(id = '', service = serviceFilter.value) {
 
 const access = useConsoleAccess()
 const { data: products, status: productsStatus, selectedProduct } = useProducts()
-const { data, busy, error, status, refresh } = usePageData(
+const route = ref<APIRoute>()
+const routeID = ref('')
+const testingID = ref('')
+const detailID = computed(() => routeID.value || linkedAPIID.value || testingID.value)
+
+async function readAPI(id: string) {
+  if (!id || !access.can('apis:read', 'api', id)) return
+  try {
+    return await admin.get<APIRoute & { id: string }>('apis/' + id)
+  } catch (error) {
+    if (error instanceof APIError && [403, 404].includes(error.status)) return
+    throw error
+  }
+}
+
+const {
+  data,
+  busy,
+  error,
+  status,
+  refresh: refreshWorkspace,
+} = usePageData(
   async () => {
-    const [apis, groups, services] = await Promise.all([
-      admin.list<APIRoute & { id: string }>('apis'),
+    const [api, groups, services] = await Promise.all([
+      readAPI(detailID.value),
       access.can('api-groups:read') ? admin.list<Group>('api-groups') : Promise.resolve([]),
       access.can('services:read') ? admin.list<Service>('services') : Promise.resolve([]),
     ])
-    const knownGroups: Group[] = groups.length
-      ? groups
-      : [
-          ...new Map(
-            apis.map((api) => [
-              api.group_id,
-              {
-                id: api.group_id,
-                name: api.group || t('apiTesting.missingGroup'),
-                description: '',
-                product_id: api.product_id ?? '',
-                product: api.product,
-                key: api.group_key,
-              },
-            ]),
-          ).values(),
-        ]
-    const knownServices: ServiceChoice[] = services.length
-      ? services
-      : [
-          ...new Map(
-            apis.map((api) => [
-              api.service_id,
-              {
-                id: api.service_id,
-                name: api.service || t('apiTesting.missingService'),
-                enabled: true,
-              },
-            ]),
-          ).values(),
-        ]
-    const serviceReferences: Record<string, Set<string>> = Object.fromEntries(
-      services.map((service) => [
-        service.id,
-        new Set(service.referenced_apis.map((api) => api.id)),
-      ]),
-    )
-    return {
-      apis,
-      groups: knownGroups,
-      services: knownServices,
-      serviceDetails: services,
-      serviceReferences,
-    }
+    const knownGroups: Group[] =
+      api && !groups.some((group) => group.id === api.group_id)
+        ? [
+            ...groups,
+            {
+              id: api.group_id,
+              name: api.group || t('apiTesting.missingGroup'),
+              description: '',
+              product_id: api.product_id ?? '',
+              product: api.product,
+              key: api.group_key,
+            },
+          ]
+        : groups
+    return { api, groups: knownGroups, services }
   },
-  { apis: [], groups: [], services: [], serviceDetails: [], serviceReferences: {} },
+  { api: undefined, groups: [] as Group[], services: [] as Service[] },
 )
-
 providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
-const route = ref<APIRoute>()
-const routeID = ref('')
 const importOpen = ref(false)
 const taskOpen = ref(false)
 type DraftForm = {
@@ -147,8 +133,9 @@ const warnings = ref<string[]>([])
 const saveImportReview = ref<(route: APIRoute) => void>()
 const importedResponse = ref<{ schema: Schema; mapping: Projection }>()
 const importedRequest = ref<{ request: RequestSpec; bindings: APIRoute['bindings'] }>()
-const testingID = ref('')
-const testing = computed(() => data.value.apis.find((api) => api.id === testingID.value))
+const testing = computed(() =>
+  data.value.api?.id === testingID.value ? data.value.api : undefined,
+)
 
 function canTestAPI(id?: string) {
   return !!id && (access.can('apis:simulate', 'api', id) || access.can('apis:test', 'api', id))
@@ -156,7 +143,7 @@ function canTestAPI(id?: string) {
 
 function serviceForTest(id?: string): WorkbenchService | undefined {
   if (!id || !access.can('services:read', 'service', id)) return
-  const service = data.value.serviceDetails.find((item) => item.id === id)
+  const service = data.value.services.find((item) => item.id === id)
   if (!service) return
   const result: WorkbenchService = {
     name: service.name,
@@ -209,7 +196,7 @@ const standaloneTestService = computed(() => serviceForTest(testing.value?.servi
 
 const restricted = computed(() => !['ready', 'refreshing', 'stale'].includes(status.value))
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
-const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
+const { draftSearch, search, applySearch, clearSearch } = useSearch()
 const groupsInContext = computed(() =>
   data.value.groups.filter(
     (group) => !selectedProduct.value || group.product_id === selectedProduct.value,
@@ -223,6 +210,36 @@ const canSelectBinding = computed(() =>
 const emptyFilters = { method: '', group: '', publication: '' }
 const draftFilters = ref({ ...emptyFilters })
 const appliedFilters = ref({ ...emptyFilters })
+const directoryFilters = computed(() => {
+  const filters = new URLSearchParams()
+  const fields = {
+    search: search.value,
+    product_id: selectedProduct.value,
+    group_id: appliedFilters.value.group,
+    service_id: serviceFilter.value,
+    method: appliedFilters.value.method,
+    publication_status: appliedFilters.value.publication,
+  }
+  for (const [key, value] of Object.entries(fields)) if (value) filters.set(key, value)
+  return filters
+})
+const directory = useApiDirectory(directoryFilters)
+const {
+  data: directoryPage,
+  status: directoryStatus,
+  error: directoryError,
+  busy: directoryBusy,
+  batch,
+} = directory
+const entries = computed(() => directoryPage.value.items)
+const listStatus = computed(() => (status.value === 'ready' ? directoryStatus.value : status.value))
+const listBusy = computed(() => busy.value || directoryBusy.value)
+async function refresh() {
+  await Promise.all([refreshWorkspace(), directory.refresh()])
+}
+const advancedFilters = ref(false)
+const activeFilterCount = computed(() => Object.values(appliedFilters.value).filter(Boolean).length)
+
 watch(selectedProduct, () => {
   const compatible = (id: string) => !id || groupsInContext.value.some((group) => group.id === id)
   if (!compatible(draftFilters.value.group)) draftFilters.value.group = ''
@@ -294,7 +311,7 @@ const dependencies = computed(() => {
   const add = (kind: string, id?: string) => {
     if (id) keys.add(kind + ':' + id)
   }
-  const addRoute = (item?: APIRoute) => {
+  const addRoute = (item?: Pick<APIRoute, 'group_id' | 'service_id'>) => {
     if (!item) return
     add('group', item.group_id)
     add('service', item.service_id)
@@ -305,7 +322,7 @@ const dependencies = computed(() => {
   addRoute(testing.value)
   for (const id of planIds.value) {
     add('api', id)
-    addRoute(data.value.apis.find((item) => item.id === id))
+    addRoute(availableAPI(id))
   }
   add('api', pendingStatus.value?.id)
   for (const form of [importForm.value, taskForm.value]) {
@@ -315,14 +332,17 @@ const dependencies = computed(() => {
   }
   return [...keys].sort()
 })
+function availableAPI(id: string) {
+  return data.value.api?.id === id ? data.value.api : entries.value.find((item) => item.id === id)
+}
 function signature(key: string) {
   const separator = key.indexOf(':')
   const kind = key.slice(0, separator)
   const id = key.slice(separator + 1)
   if (kind === 'api') {
-    const api = data.value.apis.find((item) => item.id === id)
+    const api = availableAPI(id)
     if (!api) return 'null'
-    return JSON.stringify([api.generation, api.revision, api.enabled, api.publication_status])
+    return JSON.stringify([api.generation, api.enabled, api.publication_status])
   }
   if (kind === 'service') {
     const service = data.value.services.find((item) => item.id === id)
@@ -480,107 +500,9 @@ async function publish() {
     }
   })
 }
-const currentPage = ref(1)
 const filterServiceName = computed(
   () => data.value.services.find((service) => service.id === serviceFilter.value)?.name,
 )
-const entries = computed(() => {
-  const id = serviceFilter.value
-  const referenced = data.value.serviceReferences[id]
-  return data.value.apis.filter(
-    (row) =>
-      (!selectedProduct.value || row.product_id === selectedProduct.value) &&
-      (!id || row.service_id === id || referenced?.has(row.id)) &&
-      matches([row.name, row.path, row.group, row.product, row.method]) &&
-      (!appliedFilters.value.method || row.method === appliedFilters.value.method) &&
-      (!appliedFilters.value.group || row.group_id === appliedFilters.value.group) &&
-      (!appliedFilters.value.publication ||
-        row.publication_status === appliedFilters.value.publication),
-  )
-})
-watch([search, appliedFilters, serviceFilter, selectedProduct], () => {
-  currentPage.value = 1
-})
-const pageSize = ref(10)
-const pageCount = computed(() => Math.max(1, Math.ceil(entries.value.length / pageSize.value)))
-watch(pageCount, (count) => {
-  currentPage.value = Math.min(currentPage.value, count)
-})
-const pageEntries = computed(() =>
-  entries.value.slice((currentPage.value - 1) * pageSize.value, currentPage.value * pageSize.value),
-)
-const desktopColumns = useDesktopColumns()
-const resizedColumns = ref<Record<string, number>>({})
-function resizeColumn(key: string, width: number) {
-  resizedColumns.value[key] = width
-}
-
-const columns = computed(() =>
-  [
-    {
-      title: t('common.name'),
-      dataIndex: 'name',
-      slotName: 'name',
-      width: 220,
-      minWidth: 160,
-    },
-    { title: t('callLogs.method'), dataIndex: 'method', slotName: 'method', width: 106 },
-    {
-      title: t('routeForm.publicPath'),
-      dataIndex: 'path',
-      slotName: 'path',
-      width: 260,
-      minWidth: 180,
-    },
-    {
-      title: t('apIs.group'),
-      dataIndex: 'group',
-      slotName: 'group',
-      width: 150,
-      minWidth: 100,
-    },
-    {
-      title: t('apIs.release'),
-      dataIndex: 'published',
-      slotName: 'release',
-      width: 120,
-      minWidth: 100,
-    },
-    {
-      title: t('apIs.availability'),
-      dataIndex: 'enabled',
-      slotName: 'availability',
-      width: 130,
-      minWidth: 110,
-    },
-    {
-      title: t('apIs.rateLimit'),
-      dataIndex: 'rate_per_minute',
-      slotName: 'rate',
-      width: 150,
-      minWidth: 120,
-    },
-    {
-      title: t('common.actions'),
-      dataIndex: 'actions',
-      slotName: 'actions',
-      width: 184,
-      minWidth: 184,
-      fixed: desktopColumns.value ? ('right' as const) : undefined,
-    },
-  ].map((column) => ({
-    ...column,
-    ...listColumnPresentation(column.dataIndex === 'actions'),
-    tooltip: !['actions', 'path'].includes(column.dataIndex),
-  })),
-)
-const tableScroll = computed(() => ({
-  x: '100%',
-  minWidth: columns.value.reduce(
-    (total, column) => total + (resizedColumns.value[column.dataIndex ?? ''] ?? column.width),
-    0,
-  ),
-}))
 const invalidQuantity = provideLimitValidation()
 const initialRoute = ref('')
 const sectionParam = computed(() => {
@@ -710,35 +632,43 @@ function open(row?: APIRoute, id = row?.id ?? '', afterSave = false) {
   return route.value
 }
 
-watch(
-  [linkedAPIID, serviceFilter, status],
-  ([id, service, loadStatus], [previous, previousService]) => {
-    if ((id !== previous && id !== routeID.value) || service !== previousService) {
-      route.value = undefined
-      routeID.value = ''
-      if (id) {
-        testingID.value = ''
-        importOpen.value = false
-        taskOpen.value = false
-        plan.value = undefined
-        planIds.value = []
-        pendingStatus.value = undefined
-      }
+watch([linkedAPIID, serviceFilter], ([id, service], [previous, previousService]) => {
+  if ((id !== previous && id !== routeID.value) || service !== previousService) {
+    route.value = undefined
+    routeID.value = ''
+    if (id) {
+      testingID.value = ''
+      importOpen.value = false
+      taskOpen.value = false
+      plan.value = undefined
+      planIds.value = []
+      pendingStatus.value = undefined
     }
-    if (!id || loadStatus !== 'ready' || route.value || saving.value) return
-    const entry = data.value.apis.find((api) => api.id === id)
-    if (entry && access.can('apis:read', 'api', id)) open(entry)
-  },
-  { immediate: true },
-)
-function copy(row: APIRoute) {
-  const draft = open(row, '')
-  if (!draft) return
-  delete draft.key
-  delete draft.revision
-  delete draft.generation
-  draft.name += ' (copy)'
-  initialRoute.value = ''
+  }
+})
+watch([linkedAPIID, status, () => data.value.api], ([id, loadStatus, entry]) => {
+  if (id && loadStatus === 'ready' && entry?.id === id && !route.value && !saving.value) open(entry)
+})
+watch(detailID, () => {
+  if (detailID.value && detailID.value !== data.value.api?.id) void refreshWorkspace()
+})
+function startTest(row: APIListItem) {
+  if (!startWorkspace()) return
+  testingID.value = row.id
+}
+async function copy(row: APIListItem) {
+  if (!startWorkspace()) return
+  await run(async () => {
+    const api = await readAPI(row.id)
+    if (!api) throw new Error(t('apiSelection.unavailableApi'))
+    const draft = open(api, '', true)
+    if (!draft) return
+    delete draft.key
+    delete draft.revision
+    delete draft.generation
+    draft.name += ' (copy)'
+    initialRoute.value = ''
+  })
 }
 
 function review(
@@ -765,7 +695,9 @@ function review(
   initialRoute.value = JSON.stringify(imported)
 }
 
-const currentApi = computed(() => data.value.apis.find((api) => api.id === routeID.value))
+const currentApi = computed(() =>
+  data.value.api?.id === routeID.value ? data.value.api : undefined,
+)
 const editorTestService = computed(() => serviceForTest(route.value?.service_id))
 const testRoute = computed(() => route.value && { ...route.value, id: routeID.value || undefined })
 const needsSave = computed(() => !routeID.value || dirty.value)
@@ -792,10 +724,8 @@ async function prepareTest() {
   }
 }
 function recordEvidence(id: string, record: EvidenceRecord) {
-  data.value = {
-    ...data.value,
-    apis: data.value.apis.map((api) => (api.id === id ? { ...api, test_evidence: record } : api)),
-  }
+  const api = data.value.api
+  if (api?.id === id) data.value = { ...data.value, api: { ...api, test_evidence: record } }
 }
 
 const canEditCurrent = computed(
@@ -1329,13 +1259,14 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     layout="list"
     v-else-if="!route && !plan"
     :title="heading.title"
-    :load-status="status"
-    :load-error="error"
-    :reload-busy="busy"
+    :load-status="listStatus"
+    :load-error="error || directoryError"
+    :reload-busy="listBusy"
     :reload="refresh"
+    :error="actionError"
     ><template #actions>
       <DependencyExplorer
-        v-if="data.apis.length"
+        v-if="entries.length || hasFilters"
         kind="global"
       />
       <Button
@@ -1351,7 +1282,6 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         >{{ t('apIs.importApi') }}</Button
       >
       <RouteStarter
-        :existing="data.apis"
         v-if="access.isAdmin() && canSelectBinding"
         :disabled="status !== 'ready'"
         :groups="groupsInContext"
@@ -1377,7 +1307,6 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     <Alert
       v-else-if="access.isAdmin() && productsStatus === 'ready' && !canSelectBinding"
       type="info"
-      class="api-prerequisites"
     >
       {{ t(groupsInContext.length ? 'setup.serviceRequired' : 'setup.groupRequired') }}
       <template #action>
@@ -1399,7 +1328,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
       </Button>
     </Alert>
     <section
-      v-if="data.apis.length || canSelectBinding || !access.isAdmin()"
+      v-if="entries.length || canSelectBinding || !access.isAdmin() || hasFilters"
       class="panel list-surface"
     >
       <div
@@ -1415,35 +1344,10 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
           }}</Button
         >
       </div>
-      <SearchForm @search="applyFilters">
-        <Select
-          class="list-toolbar__field"
-          v-model="draftFilters.method"
-          allow-clear
-          :placeholder="t('apIs.allMethods')"
-          :aria-label="t('apIs.filterByMethod')"
-          :options="['GET', 'POST', 'PUT', 'PATCH', 'DELETE']"
-        />
-        <Select
-          class="list-toolbar__field"
-          v-model="draftFilters.group"
-          allow-clear
-          :placeholder="t('apIs.allGroups')"
-          :aria-label="t('apIs.filterByGroup')"
-          :options="groupsInContext.map((row) => ({ label: productLabel(row), value: row.id }))"
-        />
-        <Select
-          class="list-toolbar__field"
-          v-model="draftFilters.publication"
-          allow-clear
-          :placeholder="t('apIs.allReleases')"
-          :aria-label="t('apIs.filterByRelease')"
-          :options="[
-            { label: t('serviceChanges.published'), value: 'published' },
-            { label: t('serviceRelease.draft'), value: 'draft' },
-            { label: t('workspace.unpublished'), value: 'unpublished_changes' },
-          ]"
-        />
+      <SearchForm
+        :loading="directoryBusy"
+        @search="applyFilters"
+      >
         <template #query>
           <Input
             v-model="draftSearch"
@@ -1452,153 +1356,88 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
             :input-attrs="{ 'aria-label': t('apiUx.search') }"
           />
         </template>
-      </SearchForm>
-      <div class="table-wrap">
-        <TableScrollRegion
-          v-if="entries.length"
-          bounded
-          :scroll-key="`${currentPage}/${pageSize}`"
-        >
-          <Table
-            :data="pageEntries"
-            :columns="columns"
-            row-key="id"
-            :bordered="false"
-            :scrollbar="false"
-            column-resizable
-            :scroll="tableScroll"
-            @column-resize="resizeColumn"
-            :pagination="false"
-          >
-            <template #name="{ record: row }">
-              <a :href="'#apis?' + apiParams(row.id).toString()">{{ row.name }}</a>
-            </template>
-            <template #method="{ record }"><HttpMethod :method="record.method" /></template>
-            <template #path="{ record: row }">
-              <div class="api-path">
-                <code :title="row.path">{{ row.path }}</code>
-                <CopyButton
-                  v-if="row.path"
-                  :value="row.path"
-                  :name="t('routeForm.publicPath')"
-                />
-              </div>
-            </template>
-            <template #group="{ record: row }">{{
-              [row.product, row.group].filter(Boolean).join(' · ') || '-'
-            }}</template>
-            <template #release="{ record: row }"
-              ><StatusText
-                :status="
-                  row.publication_status === 'unpublished_changes'
-                    ? 'warning'
-                    : row.published
-                      ? 'success'
-                      : 'normal'
-                "
-                :text="
-                  row.publication_status === 'unpublished_changes'
-                    ? t('workspace.unpublished')
-                    : row.published
-                      ? t('serviceChanges.published')
-                      : t('serviceRelease.draft')
-                "
-            /></template>
-            <template #availability="{ record: row }"
-              ><StatusText
-                :status="row.enabled ? 'success' : 'normal'"
-                :text="row.enabled ? t('common.enabled') : t('common.disabled')"
-            /></template>
-            <template #rate="{ record: row }">{{
-              row.rate_per_minute
-                ? row.rate_per_minute + ' / min'
-                : t('serviceChanges.platformDefault')
-            }}</template>
-            <template #actions="{ record: row }"
-              ><TableActions>
-                <Button
-                  v-if="access.can('apis:write', 'api', row.id)"
-                  type="text"
-                  :disabled="status !== 'ready'"
-                  :aria-label="
-                    t('rowActions.resource', {
-                      action: t('apIs.edit'),
-                      name: row.name,
-                      id: `${row.method} ${row.path}`,
-                    })
-                  "
-                  @click="emit('navigate', 'apis', apiParams(row.id))"
-                  >{{ t('apIs.edit') }}</Button
-                >
-                <Button
-                  v-if="canTestAPI(row.id)"
-                  type="text"
-                  :disabled="status !== 'ready'"
-                  :aria-label="
-                    t('rowActions.resource', {
-                      action: t('apIs.testApi'),
-                      name: row.name,
-                      id: `${row.method} ${row.path}`,
-                    })
-                  "
-                  @click="startWorkspace() && (testingID = row.id)"
-                  >{{ t('apIs.testShort') }}</Button
-                >
-                <Dropdown
-                  v-if="access.isAdmin()"
-                  trigger="click"
-                  position="br"
-                >
-                  <Button
-                    type="text"
-                    :disabled="status !== 'ready'"
-                    :aria-label="
-                      t('apIs.moreActionsFor', {
-                        name: row.name,
-                        id: `${row.method} ${row.path}`,
-                      })
-                    "
-                    >{{ t('apIs.more') }}</Button
-                  >
-                  <template #content
-                    ><Doption @click="copy(row)">{{ t('workspace.copy') }}</Doption
-                    ><Doption
-                      v-if="
-                        row.enabled &&
-                        row.publication_status !== 'published' &&
-                        !row.validation_error
-                      "
-                      @click="preview([row.id])"
-                      >{{ t('workspace.preview') }}</Doption
-                    ><Doption
-                      ><Button
-                        type="text"
-                        :disabled="status !== 'ready'"
-                        @click="startWorkspace() && toggle(row.id, row.name, !!row.enabled)"
-                        >{{
-                          row.enabled ? t('enableDialog.disable') : t('enableDialog.enable')
-                        }}</Button
-                      ></Doption
-                    ></template
-                  >
-                </Dropdown>
-              </TableActions></template
-            >
-          </Table>
-        </TableScrollRegion>
-        <EmptyState v-else>
+        <template #query-actions>
           <Button
-            v-if="hasFilters"
-            @click="clearFilters"
-            >{{ t('apiUx.clearFilters') }}</Button
+            :aria-expanded="advancedFilters"
+            aria-controls="api-list-filters"
+            @click="advancedFilters = !advancedFilters"
           >
-        </EmptyState>
-        <TablePagination
-          v-model:page="currentPage"
-          v-model:page-size="pageSize"
-          :total="entries.length"
-        />
-      </div>
+            {{ t(advancedFilters ? 'callLogs.collapse' : 'callLogs.advanced') }}
+            <span v-if="activeFilterCount">({{ activeFilterCount }})</span>
+          </Button>
+        </template>
+        <template #criteria>
+          <div
+            id="api-list-filters"
+            v-show="advancedFilters"
+            class="api-list-filters"
+          >
+            <Select
+              class="list-toolbar__field"
+              v-model="draftFilters.method"
+              allow-clear
+              :placeholder="t('apIs.allMethods')"
+              :aria-label="t('apIs.filterByMethod')"
+              :options="['GET', 'POST', 'PUT', 'PATCH', 'DELETE']"
+            />
+            <Select
+              class="list-toolbar__field"
+              v-model="draftFilters.group"
+              allow-clear
+              :placeholder="t('apIs.allGroups')"
+              :aria-label="t('apIs.filterByGroup')"
+              :options="groupsInContext.map((row) => ({ label: productLabel(row), value: row.id }))"
+            />
+            <Select
+              class="list-toolbar__field"
+              v-model="draftFilters.publication"
+              allow-clear
+              :placeholder="t('apIs.allReleases')"
+              :aria-label="t('apIs.filterByRelease')"
+              :options="[
+                { label: t('serviceChanges.published'), value: 'published' },
+                { label: t('serviceRelease.draft'), value: 'draft' },
+                { label: t('workspace.unpublished'), value: 'unpublished_changes' },
+              ]"
+            />
+          </div>
+        </template>
+      </SearchForm>
+      <ApiDirectoryRows
+        v-if="entries.length"
+        :rows="entries"
+        :blocked="listStatus !== 'ready' || saving"
+        :href="(row) => '#apis?' + apiParams(row.id)"
+        :can-test="(row) => canTestAPI(row.id)"
+        @test="startTest"
+        @copy="copy"
+        @preview="(row) => preview([row.id])"
+        @toggle="(row) => startWorkspace() && toggle(row.id, row.name, row.enabled)"
+      />
+      <EmptyState v-else>
+        <Button
+          v-if="hasFilters"
+          @click="clearFilters"
+          >{{ t('apiUx.clearFilters') }}</Button
+        >
+      </EmptyState>
+      <nav
+        v-if="batch > 1 || directoryPage.next_cursor"
+        class="api-directory-pagination"
+        :aria-label="t('dataTable.pageNumber', { page: batch })"
+      >
+        <Button
+          :disabled="batch === 1 || directoryBusy"
+          @click="directory.previous"
+          >{{ t('dataTable.previous') }}</Button
+        >
+        <span>{{ t('dataTable.pageNumber', { page: batch }) }}</span>
+        <Button
+          :disabled="!directoryPage.next_cursor || directoryStatus !== 'ready'"
+          @click="directory.next"
+          >{{ t('dataTable.next') }}</Button
+        >
+      </nav>
     </section>
     <template #dialogs>
       <EnableDialog
@@ -1689,7 +1528,11 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
       </template>
       <EffectiveGovernanceView
         :policies="plan.effective_governance"
-        :names="Object.fromEntries(data.apis.map((a) => [a.id, a.name]))"
+        :names="
+          Object.fromEntries(
+            [...entries, ...(currentApi ? [currentApi] : [])].map((a) => [a.id, a.name]),
+          )
+        "
       />
       <CandidateReview
         v-if="access.can('apis:simulate') || !plan.candidates.length"
@@ -1800,17 +1643,18 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
   margin-block: 8px 0;
   padding-inline-start: 20px;
 }
-.api-path {
+.api-list-filters {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
+  flex-wrap: wrap;
+  gap: 12px;
 }
-.api-path code {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.api-directory-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: 8px;
+  margin-top: 16px;
 }
 .api-test {
   display: grid;

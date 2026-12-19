@@ -1,6 +1,6 @@
-import type { APIRoute } from '../../shared/src/api'
+import type { APIListItem } from './consoleAPI'
 
-export function apiSelectionFingerprint(api: APIRoute | undefined) {
+export function apiSelectionFingerprint(api: APIListItem | undefined) {
   return api
     ? JSON.stringify([
         api.id,
@@ -12,7 +12,7 @@ export function apiSelectionFingerprint(api: APIRoute | undefined) {
         api.published_product_id,
         api.published_group_id,
         api.service_id,
-        api.revision,
+        api.generation,
       ])
     : ''
 }

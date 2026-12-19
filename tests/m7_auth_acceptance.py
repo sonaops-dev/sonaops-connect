@@ -450,7 +450,7 @@ with urllib.request.urlopen("https://m7-auth:8443/stats", context=context) as re
 
     # An unrelated revoked profile cannot prevent selecting an independent service.
     none = routes["none"]
-    draft = next(r for r in admin.json(console, "/manage/admin/apis") if r["id"] == none["id"])
+    draft = admin.json(console, f"/manage/admin/apis/{none['id']}")
     fields = set(spec) | {"stream_policy", "governance", "call_policy"}
     update = {k: v for k, v in draft.items() if k in fields}
     update["description"] = "Unrelated credential revocation does not block selected publication"

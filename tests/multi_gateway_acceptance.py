@@ -56,9 +56,7 @@ def check_multi_gateway(a, admin, base_api, service):
         "governance",
         "call_policy",
     }
-    current = next(
-        api for api in admin.json(a.console, "/manage/admin/apis") if api["id"] == base_api["id"]
-    )
+    current = admin.json(a.console, f"/manage/admin/apis/{base_api['id']}")
     original = {key: deepcopy(value) for key, value in current.items() if key in fields}
     assert original["service_path"] == "/protocol/{segment}"
     assert original["public_response"]["mapping"]["properties"]["query"] == {"from": "query"}

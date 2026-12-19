@@ -358,7 +358,7 @@ def setup():
                 status=401,
                 headers={"Cookie": f"{name}={current.value}"},
             )
-    assert admin.json(console, "/manage/admin/apis") == []
+    assert admin.json(console, "/manage/admin/apis") == {"items": []}
     assert admin.json(console, "/manage/admin/developers") == []
     dev.json(portal, "/manage/admin/settings", status=404)
     admin.json(console, "/manage/portal/settings", status=404)
@@ -577,9 +577,7 @@ def publish_apis(admin, apis, note):
 
 
 def update_api(admin, api, spec):
-    current = next(
-        item for item in admin.json(console, "/manage/admin/apis") if item["id"] == api["id"]
-    )
+    current = admin.json(console, f"/manage/admin/apis/{api['id']}")
     return admin.json(
         console,
         f"/manage/admin/apis/{api['id']}",
@@ -1566,9 +1564,7 @@ def check_tls_proxy():
     check_dependencies(a=sys.modules[__name__], admin=admin, base_api=api, service=service)
     # The preceding load test publishes its declared rate budget. Management
     # no-op checks must compare against that current reviewed contract.
-    current = next(
-        row for row in admin.json(console, "/manage/admin/apis") if row["id"] == api["id"]
-    )
+    current = admin.json(console, f"/manage/admin/apis/{api['id']}")
     spec = {key: current[key] for key in spec}
     owner = provision(admin, api_ids=[api["id"]])
     activate(dev, owner)

@@ -253,7 +253,7 @@ def check_management(
     ]
     assert any(
         item["id"] == api["id"]
-        for item in anonymous.json(management, "/v1/apis", headers=bearer(rest_token))
+        for item in anonymous.json(management, "/v1/apis", headers=bearer(rest_token))["items"]
     )
     anonymous.json(
         management, "/v1/apis", method="POST", headers=bearer(rest_token), payload=spec, status=403

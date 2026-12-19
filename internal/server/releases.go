@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
-	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
 type api struct {
@@ -64,64 +63,6 @@ func collectDrafts(rows pgx.Rows) ([]api, error) {
 		item.Revision, err = draftRevision(item.Route)
 		return item, err
 	})
-}
-
-func (s *service) apis(w http.ResponseWriter, r *http.Request) {
-	active, err := s.activeRoutes(r.Context())
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	activeIDs := make(map[string]contract.Route, len(active))
-	for _, route := range active {
-		activeIDs[route.ID] = route
-	}
-	rows, err := s.DB.Query(r.Context(), draftRows+" ORDER BY a.path,a.method")
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	items, err := collectDrafts(rows)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	if items == nil {
-		items = []api{}
-	}
-	for i := range items {
-		previous, exists := activeIDs[items[i].ID]
-		evidence, err := s.latestTestEvidence(r.Context(), items[i].ID)
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		items[i].TestEvidence = evidence
-		items[i].Published = exists
-		items[i].PublicationStatus = "draft"
-		if exists {
-			items[i].PublishedProductID, items[i].PublishedProduct = previous.ProductID, previous.Product
-			items[i].PublishedGroupID, items[i].PublishedGroup = previous.GroupID, previous.Group
-			digest, err := draftRevision(previous)
-			if err != nil {
-				s.fail(w, r, err)
-				return
-			}
-			items[i].PublicationStatus = "unpublished_changes"
-			if digest == items[i].Revision {
-				items[i].PublicationStatus = "published"
-			}
-		}
-		if err := validateDraft(items[i].Route); err != nil {
-			items[i].ValidationError = err.Error()
-		}
-	}
-	items, err = filterResourceRows(r.Context(), s, "apis:read", "api", items)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	platform.JSON(w, 200, items)
 }
 
 func (s *service) createAPI(w http.ResponseWriter, r *http.Request) { s.saveAPI(w, r, true) }
@@ -285,25 +226,6 @@ JOIN management.products p ON p.id=g.product_id JOIN management.services u ON u.
 		return out, err
 	}
 	return out, nil
-}
-
-func (s *service) activeRoutes(ctx context.Context) ([]contract.Route, error) {
-	return activeRoutesFrom(ctx, s.DB)
-}
-
-func activeRoutesFrom(ctx context.Context, db store.DBTX) ([]contract.Route, error) {
-	row, err := store.New(db).ActiveVersion(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !row.VersionID.Valid {
-		return nil, nil
-	}
-	snapshot, err := contract.DecodeSnapshot(row.Snapshot)
-	if err != nil {
-		return nil, err
-	}
-	return expandedSchemaRoutes(snapshot.Routes)
 }
 
 func (s *service) catalog(w http.ResponseWriter, r *http.Request) {

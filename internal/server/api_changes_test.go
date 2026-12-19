@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -229,9 +230,38 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if err != nil || second != first {
 		t.Fatalf("submit not idempotent: %+v %v", second, err)
 	}
-	active, err := s.activeRoutes(ctx)
-	if err != nil || len(active) != 1 || active[0].ID != a.ID {
-		t.Fatalf("unselected B %s escaped: %+v %v", b.ID, active, err)
+	var publishedIDs []string
+	err = s.DB.QueryRow(ctx, `SELECT ARRAY(SELECT api_id::text FROM management.release_api_catalog WHERE version_id=$1)`, first.VersionID).Scan(&publishedIDs)
+	if err != nil || len(publishedIDs) != 1 || publishedIDs[0] != a.ID {
+		t.Fatalf("unexpected APIs in published catalog: %v (%v)", publishedIDs, err)
+	}
+	readList := func(query string) apiListPage {
+		t.Helper()
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/apis?"+query, nil).WithContext(ctx)
+		s.apis(response, request)
+		var page apiListPage
+		if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || response.Code != http.StatusOK {
+			t.Fatalf("list failed: %d %s (%v)", response.Code, response.Body.String(), err)
+		}
+		return page
+	}
+	published := readList("publication_status=published")
+	if len(published.Items) != 1 || published.Items[0].ID != a.ID || published.Items[0].PublicationStatus != "published" {
+		t.Fatalf("published list did not match the active release: %+v", published)
+	}
+	drafts := readList("publication_status=draft")
+	if !slices.ContainsFunc(drafts.Items, func(item apiListItem) bool { return item.ID == b.ID }) ||
+		slices.ContainsFunc(drafts.Items, func(item apiListItem) bool { return item.ID == a.ID }) {
+		t.Fatalf("draft list did not preserve the unselected API: %+v", drafts)
+	}
+	page := readList("limit=1")
+	if len(page.Items) != 1 || page.NextCursor == "" {
+		t.Fatalf("first page had no continuation: %+v", page)
+	}
+	nextPage := readList("limit=1&cursor=" + page.NextCursor)
+	if len(nextPage.Items) != 1 || nextPage.Items[0].Key <= page.Items[0].Key {
+		t.Fatalf("continuation repeated or omitted APIs: %+v", nextPage)
 	}
 	// Publish B and stage a service connection change while A has an unpublished edit.
 	publishB, err := s.planSelectedAPIs(ctx, []string{b.ID})

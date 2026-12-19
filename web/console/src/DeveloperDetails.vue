@@ -38,7 +38,7 @@ import EmptyState from '../../shared/src/EmptyState.vue'
 import Modal from '../../shared/src/Modal.vue'
 import WorkspaceDrawer from '../../shared/src/WorkspaceDrawer.vue'
 import { APIError, timestamp, uiMessage } from '../../shared/src/api'
-import type { APIRoute } from '../../shared/src/api'
+import type { APIListItem } from './consoleAPI'
 import { useAction, usePageData, type LoadStatus } from '../../shared/src/pageData'
 import DeveloperForm from './DeveloperForm.vue'
 import DeveloperSignInEmail from './DeveloperSignInEmail.vue'
@@ -53,7 +53,7 @@ import { useEnable } from './useEnable'
 const props = defineProps<{
   row: Developer
   visible: boolean
-  apis: APIRoute[]
+  apis: APIListItem[]
   catalogStatus: LoadStatus
   catalogError: string
   loadCatalog: () => Promise<void> | undefined

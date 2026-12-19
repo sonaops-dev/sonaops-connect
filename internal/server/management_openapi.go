@@ -146,7 +146,7 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /services/{id}/credentials/{credentialID}/activate":                           {"204", nil, nil},
 		"POST /services/{id}/credentials/{credentialID}/discard":                            {"204", nil, nil},
 		"GET /gateway-status":         {"200", nil, managementSchema[gatewayStatusView]()},
-		"GET /apis":                   {"200", nil, managementSchema[[]api]()},
+		"GET /apis":                   {"200", nil, managementSchema[apiListPage]()},
 		"GET /apis/{id}":              {"200", nil, apiSchema},
 		"POST /apis":                  {"201", draft, apiSchema},
 		"PUT /apis/{id}":              {"200", draft, apiSchema},
@@ -352,6 +352,22 @@ func managementParameters(path string) []map[string]any {
 	}
 	if path == "/change-sets/{id}/regressions/{run}" {
 		parameters = append(parameters, map[string]any{"name": "offset", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 0}})
+	}
+	if path == "/apis" {
+		for _, key := range []string{"cursor", "search", "product_id", "group_id", "service_id", "method", "publication_status", "limit"} {
+			schema := map[string]any{"type": "string"}
+			switch key {
+			case "product_id", "group_id", "service_id":
+				schema["format"] = "uuid"
+			case "limit":
+				schema = map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "default": 25}
+			case "method":
+				schema["enum"] = []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
+			case "publication_status":
+				schema["enum"] = []string{"draft", "published", "unpublished_changes"}
+			}
+			parameters = append(parameters, map[string]any{"name": key, "in": "query", "schema": schema})
+		}
 	}
 	if path == "/grant-inventory" {
 		for _, key := range []string{"days", "search", "reason", "after", "limit"} {
