@@ -64,7 +64,7 @@ func developerVisibilityArgs(ctx context.Context) []any {
 }
 
 func (s *service) developers(w http.ResponseWriter, r *http.Request) {
-	list[developer](w, r, s, developerRows+" ORDER BY d.created_at DESC,d.id", developerVisibilityArgs(r.Context())...)
+	list[developer](w, r, s, func(item developer) string { return item.ID }, developerRows+" ORDER BY d.created_at DESC,d.id", developerVisibilityArgs(r.Context())...)
 }
 
 func (s *service) developerDetails(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +96,7 @@ func (s *service) developerDetails(w http.ResponseWriter, r *http.Request) {
 	}
 	applications, err := pgx.AppendRows([]application{}, rows, pgx.RowToStructByPos[application])
 	if err == nil {
-		applications, err = filterResourceRows(ctx, s, "applications:read", "application", applications)
+		applications, err = filterResourceRows(ctx, s, "applications:read", "application", applications, func(item application) string { return item.ID })
 	}
 	if err == nil && actor(ctx).Role != "admin" {
 		if !hasManagementScopes(ctx, "applications:read") {

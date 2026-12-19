@@ -83,7 +83,7 @@ func (s *service) services(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	items, err = filterResourceRows(ctx, s, "services:read", "service", items)
+	items, err = filterResourceRows(ctx, s, "services:read", "service", items, func(item serviceView) string { return item.ID })
 	if err == nil {
 		err = s.decorateServiceAccess(ctx, items)
 	}

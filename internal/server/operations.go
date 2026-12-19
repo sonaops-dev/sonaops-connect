@@ -293,7 +293,7 @@ func (s *service) events(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, "Invalid log filters")
 		return
 	}
-	list[event](w, r, s, `SELECT e.occurred_at,e.actor,e.action,e.subject,coalesce(target.name,''),
+	list[event](w, r, s, nil, `SELECT e.occurred_at,e.actor,e.action,e.subject,coalesce(target.name,''),
 e.actor_type,e.credential_id::text,e.request_id::text,e.operator_issuer,e.operator_subject,e.oauth_client_id
 FROM audit.events e
 LEFT JOIN LATERAL (

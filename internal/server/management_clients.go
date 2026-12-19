@@ -39,7 +39,7 @@ func (s *service) managementScopeCatalog(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *service) managementClients(w http.ResponseWriter, r *http.Request) {
-	list[managementClientInfo](w, r, s, `SELECT `+managementClientColumns+` FROM management.clients ORDER BY name,id`)
+	list[managementClientInfo](w, r, s, nil, `SELECT `+managementClientColumns+` FROM management.clients ORDER BY name,id`)
 }
 
 func readManagementClient(w http.ResponseWriter, r *http.Request, creating bool) (managementClientForm, bool) {
@@ -138,7 +138,7 @@ func (s *service) managementCredentials(w http.ResponseWriter, r *http.Request) 
 	if id == "" {
 		return
 	}
-	list[managementCredentialInfo](w, r, s, `SELECT id::text,created_at,expires_at,revoked_at,last_issued_at
+	list[managementCredentialInfo](w, r, s, nil, `SELECT id::text,created_at,expires_at,revoked_at,last_issued_at
 FROM auth.management_credentials WHERE client_id=$1 ORDER BY created_at DESC,id LIMIT 50`, id)
 }
 

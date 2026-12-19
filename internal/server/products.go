@@ -88,7 +88,7 @@ func (s *service) listProducts(ctx context.Context) ([]product, error) {
 	if err != nil {
 		return nil, err
 	}
-	return filterResourceRows(ctx, s, "products:read", "product", items)
+	return filterResourceRows(ctx, s, "products:read", "product", items, func(item product) string { return item.ID })
 }
 
 func (s *service) products(w http.ResponseWriter, r *http.Request) {
@@ -254,7 +254,7 @@ WHERE p.id=$1 ORDER BY s.name,s.id`, id)
 	if err != nil {
 		return nil, err
 	}
-	return filterResourceRows(ctx, s, "services:read", "service", items)
+	return filterResourceRows(ctx, s, "services:read", "service", items, func(item productService) string { return item.ID })
 }
 
 func (s *service) setProductServiceHTTP(w http.ResponseWriter, r *http.Request) {

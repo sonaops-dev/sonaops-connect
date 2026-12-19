@@ -152,7 +152,7 @@ ORDER BY key`)
 	if items == nil {
 		items = []sharedSchemaView{}
 	}
-	return filterResourceRows(ctx, s, "schemas:read", "schema", items)
+	return filterResourceRows(ctx, s, "schemas:read", "schema", items, func(item sharedSchemaView) string { return item.ID })
 }
 
 func (s *service) validateSharedSchema(ctx context.Context, in sharedSchemaInput) error {

@@ -65,7 +65,7 @@ ORDER BY e.key`)
 	if err != nil {
 		return nil, err
 	}
-	return filterResourceRows(ctx, s, "inbound:read", "inbound_endpoint", out)
+	return filterResourceRows(ctx, s, "inbound:read", "inbound_endpoint", out, func(item inboundView) string { return item.ID })
 }
 
 func (s *service) listInbound(w http.ResponseWriter, r *http.Request) {

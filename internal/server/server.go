@@ -210,7 +210,7 @@ func entityID(w http.ResponseWriter, r *http.Request) string {
 	return id
 }
 
-func list[T any](w http.ResponseWriter, r *http.Request, s *service, query string, args ...any) {
+func list[T any](w http.ResponseWriter, r *http.Request, s *service, resourceID func(T) string, query string, args ...any) {
 	rows, err := s.DB.Query(r.Context(), query, args...)
 	if err != nil {
 		s.fail(w, r, err)
@@ -222,7 +222,7 @@ func list[T any](w http.ResponseWriter, r *http.Request, s *service, query strin
 		return
 	}
 	scope, _ := r.Context().Value(resourceContextKey{}).(resourcePermission)
-	items, err = filterResourceRows(r.Context(), s, scope.Scope, scope.Kind, items)
+	items, err = filterResourceRows(r.Context(), s, scope.Scope, scope.Kind, items, resourceID)
 	if err != nil {
 		s.fail(w, r, err)
 		return

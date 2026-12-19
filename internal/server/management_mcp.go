@@ -579,7 +579,7 @@ func (s *service) mcpResources(ctx context.Context, query string) (mcpItems[mcpR
 	if strings.Contains(query, "management.services") {
 		kind, scope = "service", "services:read"
 	}
-	items, err = filterResourceRows(ctx, s, scope, kind, items)
+	items, err = filterResourceRows(ctx, s, scope, kind, items, func(item mcpResource) string { return item.ID })
 	if len(items) > 200 {
 		items = items[:200]
 	}
@@ -603,7 +603,7 @@ ORDER BY key LIMIT $3`, in.After, strings.TrimSpace(in.Search), pageSize+1, acto
 	if err != nil {
 		return mcpAPIPages{}, err
 	}
-	items, err = filterResourceRows(ctx, s, "apis:read", "api", items)
+	items, err = filterResourceRows(ctx, s, "apis:read", "api", items, func(item mcpAPIListing) string { return item.ID })
 	if err != nil {
 		return mcpAPIPages{}, err
 	}

@@ -84,15 +84,15 @@ func (s *service) compareReleases(ctx context.Context, candidate int64) (release
 	if err := s.validateHistoricalAPIState(ctx, tx, current, desired, result); err != nil {
 		result.ValidationError = err.Error()
 	}
-	result.Added, err = filterResourceRows(ctx, s, "releases:read", "api", result.Added)
+	result.Added, err = filterResourceRows(ctx, s, "releases:read", "api", result.Added, func(item routeChange) string { return item.ID })
 	if err != nil {
 		return result, err
 	}
-	result.Changed, err = filterResourceRows(ctx, s, "releases:read", "api", result.Changed)
+	result.Changed, err = filterResourceRows(ctx, s, "releases:read", "api", result.Changed, func(item routeChange) string { return item.ID })
 	if err != nil {
 		return result, err
 	}
-	result.Removed, err = filterResourceRows(ctx, s, "releases:read", "api", result.Removed)
+	result.Removed, err = filterResourceRows(ctx, s, "releases:read", "api", result.Removed, func(item routeChange) string { return item.ID })
 	if err != nil {
 		return result, err
 	}

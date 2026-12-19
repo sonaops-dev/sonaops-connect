@@ -2,8 +2,8 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
-	"reflect"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -187,9 +187,12 @@ func (s *service) setResourcePermissions(w http.ResponseWriter, r *http.Request)
 
 type resourceContextKey struct{}
 
-func filterResourceRows[T any](ctx context.Context, s *service, scope, kind string, items []T) ([]T, error) {
+func filterResourceRows[T any](ctx context.Context, s *service, scope, kind string, items []T, resourceID func(T) string) ([]T, error) {
 	if actor(ctx).Role == "admin" || kind == "" {
 		return items, nil
+	}
+	if resourceID == nil {
+		return nil, fmt.Errorf("missing resource identifier for %s", kind)
 	}
 	allowed, err := s.allowedResourceIDs(ctx, scope, kind)
 	if err != nil {
@@ -197,12 +200,7 @@ func filterResourceRows[T any](ctx context.Context, s *service, scope, kind stri
 	}
 	out := make([]T, 0)
 	for _, item := range items {
-		value := reflect.ValueOf(item)
-		if value.Kind() == reflect.Pointer {
-			value = value.Elem()
-		}
-		field := value.FieldByName("ID")
-		if field.IsValid() && field.Kind() == reflect.String && allowed[field.String()] {
+		if allowed[resourceID(item)] {
 			out = append(out, item)
 		}
 	}

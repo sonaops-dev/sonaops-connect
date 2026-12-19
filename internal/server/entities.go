@@ -60,7 +60,7 @@ type groupInput struct {
 }
 
 func (s *service) groups(w http.ResponseWriter, r *http.Request) {
-	list[group](w, r, s, "SELECT p.id::text,p.name,g.id::text,g.key,g.name,g.description FROM management.api_groups g JOIN management.products p ON p.id=g.product_id ORDER BY p.name,g.name")
+	list[group](w, r, s, func(item group) string { return item.ID }, "SELECT p.id::text,p.name,g.id::text,g.key,g.name,g.description FROM management.api_groups g JOIN management.products p ON p.id=g.product_id ORDER BY p.name,g.name")
 }
 
 func (s *service) createGroup(w http.ResponseWriter, r *http.Request) { s.saveGroup(w, r, true) }
@@ -155,7 +155,7 @@ const applicationJoins = " FROM management.applications a JOIN management.develo
 
 func (s *service) applications(w http.ResponseWriter, r *http.Request) {
 	a := actor(r.Context())
-	list[application](w, r, s, "SELECT "+applicationColumns+applicationJoins+
+	list[application](w, r, s, func(item application) string { return item.ID }, "SELECT "+applicationColumns+applicationJoins+
 		" WHERE ($1='' OR a.developer_id::text=$1) ORDER BY a.created_at DESC,a.id", a.DeveloperID)
 }
 

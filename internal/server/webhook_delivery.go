@@ -153,7 +153,7 @@ func (s *service) eventTypes(ctx context.Context) ([]webhook.EventType, error) {
 		items[i].DeveloperIDs = nil
 		items[i].SourceID = ""
 	}
-	return filterResourceRows(ctx, s, "events:read", "event_type", items)
+	return filterResourceRows(ctx, s, "events:read", "event_type", items, func(item webhook.EventType) string { return item.ID })
 }
 
 func (s *service) listEventTypes(w http.ResponseWriter, r *http.Request) {
