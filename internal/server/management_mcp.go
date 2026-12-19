@@ -178,20 +178,19 @@ func (s *service) managementMCP(resource string) http.Handler {
 				return out, mcpServiceError(err)
 			}),
 		managementmcp.BuildTool("create_product", "Create a product with a stable key.", []string{"products:write"}, false,
-			func(ctx context.Context, in productInput) (product, error) {
-				out, err := s.saveProduct(ctx, "", in)
+			func(ctx context.Context, in productCreateInput) (product, error) {
+				out, err := s.saveProduct(ctx, "", in.command())
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("update_product", "Update the name and description of an authorized product.", []string{"products:write"}, false,
+		managementmcp.BuildTool("update_product", "Update the name and description of a product at its current edit generation.", []string{"products:write"}, false,
 			func(ctx context.Context, in struct {
-				ID          string `json:"id"`
-				Name        string `json:"name"`
-				Description string `json:"description"`
+				ID string `json:"id"`
+				productUpdateInput
 			}) (product, error) {
 				if !platform.IsUUID(in.ID) {
 					return product{}, mcpServiceError(bundleInputError("Supply a valid product ID"))
 				}
-				out, err := s.saveProduct(ctx, in.ID, productInput{Name: in.Name, Description: in.Description})
+				out, err := s.saveProduct(ctx, in.ID, in.command())
 				return out, mcpServiceError(err)
 			}),
 		managementmcp.BuildTool("delete_product", "Delete an empty product.", []string{"products:write"}, false,
@@ -728,6 +727,7 @@ func mcpServiceError(err error) error {
 	if errors.As(err, &report) {
 		return managementmcp.ToolError{Code: report.Code, Message: report.Message, Diagnostics: report.Diagnostics, Truncated: &report.Truncated}
 	}
+	var field productFieldError
 	var inputProblem draftTestProblem
 	var conflict releaseFault
 	var invalid bundleInputError
@@ -737,6 +737,8 @@ func mcpServiceError(err error) error {
 		return managementmcp.ToolError{Code: "ACCESS_DENIED", Message: "Resource access denied."}
 	case errors.Is(err, pgx.ErrNoRows):
 		return managementmcp.ToolError{Code: "NOT_FOUND", Message: "The requested record does not exist."}
+	case errors.As(err, &field):
+		return managementmcp.ToolError{Code: field.Code, Message: field.Message, Field: field.Field}
 	case errors.As(err, &invalid):
 		return managementmcp.ToolError{Code: "INVALID_CONFIGURATION", Message: invalid.Error()}
 	case errors.As(err, &inputProblem):

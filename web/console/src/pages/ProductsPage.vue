@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { Alert, Button, Input, Select, Textarea } from '@arco-design/web-vue'
+import { Alert, Button, Input, Message, Select, Textarea } from '@arco-design/web-vue'
 import { t } from '../../../shared/src/locale'
+import { APIError } from '../../../shared/src/api'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -72,16 +73,34 @@ const editedSinceLoad = computed(() => {
   const live = products.value.find((product) => product.id === editor.value?.id)
   return !live || JSON.stringify(live) !== original.value
 })
+const productNameMax = 120
+const productDescriptionMax = 4000
+const fieldErrors = ref<Partial<Record<'name' | 'description' | 'key', string>>>({})
+const nameError = computed(() =>
+  Array.from(editor.value?.name.trim() ?? '').length > productNameMax
+    ? t('products.fieldTooLong', { limit: productNameMax })
+    : fieldErrors.value.name,
+)
+const descriptionError = computed(() =>
+  Array.from(editor.value?.description.trim() ?? '').length > productDescriptionMax
+    ? t('products.fieldTooLong', { limit: productDescriptionMax })
+    : fieldErrors.value.description,
+)
 const valid = computed(
   () =>
     !!editor.value?.name.trim() &&
     /^[a-z][a-z0-9._-]{0,79}$/.test(editor.value.key) &&
+    !nameError.value &&
+    !descriptionError.value &&
     !editedSinceLoad.value,
 )
 
 function open(product?: Product) {
   actionError.value = ''
-  editor.value = product ? { ...product } : { id: '', key: '', name: '', description: '' }
+  fieldErrors.value = {}
+  editor.value = product
+    ? { ...product }
+    : { id: '', key: '', name: '', description: '', generation: 0 }
   original.value = JSON.stringify(editor.value)
 }
 async function canLeave() {
@@ -109,16 +128,40 @@ onUnmounted(() => window.removeEventListener('beforeunload', warnUnsaved))
 
 async function save() {
   if (!editor.value || !valid.value || status.value !== 'ready') return
-  const { id, key, name, description } = editor.value
+  const { id, key, name, description, generation } = editor.value
   await run(async () => {
-    await admin.send(id ? 'products/' + id : 'products', id ? 'PUT' : 'POST', {
-      ...(id ? {} : { key }),
-      name: name.trim(),
-      description: description.trim(),
-    })
+    try {
+      await admin.send(id ? 'products/' + id : 'products', id ? 'PUT' : 'POST', {
+        ...(id ? { generation } : { key }),
+        name: name.trim(),
+        description: description.trim(),
+      })
+    } catch (error) {
+      if (error instanceof APIError && error.status === 409 && id) {
+        await refresh()
+        if (editedSinceLoad.value) throw new Error(t('pageView.recordChanged'))
+      }
+      if (error instanceof APIError && error.status === 400) {
+        const detail = error.details as { field?: string; limit?: number } | undefined
+        const field = detail?.field
+        if (field === 'name' || field === 'description' || field === 'key') {
+          const limit = detail?.limit
+          fieldErrors.value[field] =
+            error.code === 'FIELD_TOO_LONG' && limit
+              ? t('products.fieldTooLong', { limit })
+              : field === 'key'
+                ? t('products.invalidKey')
+                : t('products.nameRequired')
+          document.getElementById('product-' + field)?.focus()
+          return
+        }
+      }
+      throw error
+    }
     editor.value = undefined
     await refresh()
-  }, t('enableDialog.changesSaved'))
+    Message.success(t('enableDialog.changesSaved'))
+  })
 }
 async function deleteProduct() {
   const id = remove.value?.id
@@ -258,9 +301,17 @@ async function changeShare(serviceID: string, method: 'PUT' | 'DELETE') {
           }}<Input
             v-model="editor.name"
             required
-            :max-length="120"
+            :error="!!nameError"
+            :input-attrs="{ id: 'product-name', 'aria-describedby': 'product-name-error' }"
             :disabled="saving"
+            @update:model-value="delete fieldErrors.name"
           />
+          <span
+            v-if="nameError"
+            id="product-name-error"
+            class="product-field-error"
+            >{{ nameError }}</span
+          >
         </label>
         <label v-if="!editor.id">
           {{ t('products.key')
@@ -268,9 +319,18 @@ async function changeShare(serviceID: string, method: 'PUT' | 'DELETE') {
             v-model.trim="editor.key"
             required
             :max-length="80"
+            :error="!!fieldErrors.key"
+            :input-attrs="{ id: 'product-key', 'aria-describedby': 'product-key-error' }"
             placeholder="crm"
             :disabled="saving"
+            @update:model-value="delete fieldErrors.key"
           />
+          <span
+            v-if="fieldErrors.key"
+            id="product-key-error"
+            class="product-field-error"
+            >{{ fieldErrors.key }}</span
+          >
         </label>
         <p v-else>
           <code>{{ editor.key }}</code>
@@ -283,10 +343,21 @@ async function changeShare(serviceID: string, method: 'PUT' | 'DELETE') {
           {{ t('common.description')
           }}<Textarea
             v-model="editor.description"
-            :max-length="4000"
+            :error="!!descriptionError"
+            :textarea-attrs="{
+              id: 'product-description',
+              'aria-describedby': 'product-description-error',
+            }"
             :auto-size="{ minRows: 3 }"
             :disabled="saving"
+            @update:model-value="delete fieldErrors.description"
           />
+          <span
+            v-if="descriptionError"
+            id="product-description-error"
+            class="product-field-error"
+            >{{ descriptionError }}</span
+          >
         </label>
         <template
           v-if="editor.id && access.can('products:write', 'product', editor.id)"

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -13,7 +14,13 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
+const (
+	productNameMax        = 120
+	productDescriptionMax = 4000
+)
+
 type product struct {
+	Generation  int64  `json:"generation"`
 	ID          string `json:"id"`
 	Key         string `json:"key"`
 	Name        string `json:"name"`
@@ -21,13 +28,59 @@ type product struct {
 }
 
 type productInput struct {
-	Key         string `json:"key,omitempty"`
+	Generation             int64
+	Key, Name, Description string
+}
+
+type productCreateInput struct {
+	Key         string `json:"key"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
 
+type productUpdateInput struct {
+	Generation  int64  `json:"generation"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+func (p productCreateInput) command() productInput {
+	return productInput{Key: p.Key, Name: p.Name, Description: p.Description}
+}
+
+func (p productUpdateInput) command() productInput {
+	return productInput{Generation: p.Generation, Name: p.Name, Description: p.Description}
+}
+
+type productFieldError struct {
+	Field   string `json:"field"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Limit   int    `json:"limit,omitempty"`
+}
+
+func (e productFieldError) Error() string { return e.Message }
+
+func validateProductInput(id string, in productInput) (product, error) {
+	out := product{ID: id, Key: in.Key, Name: strings.TrimSpace(in.Name), Description: strings.TrimSpace(in.Description)}
+	switch {
+	case out.Name == "":
+		return out, productFieldError{Field: "name", Code: "FIELD_REQUIRED", Message: "Product name is required"}
+	case utf8.RuneCountInString(out.Name) > productNameMax:
+		return out, productFieldError{Field: "name", Code: "FIELD_TOO_LONG", Message: "Product name exceeds 120 characters", Limit: productNameMax}
+	case utf8.RuneCountInString(out.Description) > productDescriptionMax:
+		return out, productFieldError{Field: "description", Code: "FIELD_TOO_LONG", Message: "Product description exceeds 4000 characters", Limit: productDescriptionMax}
+	case id == "" && !contract.ResourceKey(in.Key) || id != "" && in.Key != "":
+		return out, productFieldError{Field: "key", Code: "PRODUCT_KEY_INVALID", Message: "Supply a valid product key only when creating a product"}
+	case id == "" && in.Generation != 0 || id != "" && in.Generation < 1:
+		return out, productFieldError{Field: "generation", Code: "PRODUCT_GENERATION_INVALID", Message: "Supply the current edit generation when updating a product"}
+	default:
+		return out, nil
+	}
+}
+
 func (s *service) listProducts(ctx context.Context) ([]product, error) {
-	rows, err := s.DB.Query(ctx, "SELECT id::text,key,name,description FROM management.products ORDER BY name,id")
+	rows, err := s.DB.Query(ctx, "SELECT generation,id::text,key,name,description FROM management.products ORDER BY name,id")
 	if err != nil {
 		return nil, err
 	}
@@ -51,8 +104,8 @@ func (s *service) readProduct(ctx context.Context, id string) (product, error) {
 	if err := s.requireResource(ctx, "products:read", "product", id); err != nil {
 		return out, err
 	}
-	err := s.DB.QueryRow(ctx, "SELECT id::text,key,name,description FROM management.products WHERE id=$1", id).
-		Scan(&out.ID, &out.Key, &out.Name, &out.Description)
+	err := s.DB.QueryRow(ctx, "SELECT id::text,key,name,description,generation FROM management.products WHERE id=$1", id).
+		Scan(&out.ID, &out.Key, &out.Name, &out.Description, &out.Generation)
 	return out, err
 }
 
@@ -64,21 +117,27 @@ func (s *service) getProduct(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *service) createProduct(w http.ResponseWriter, r *http.Request) {
-	s.saveProductHTTP(w, r, "")
+	var in productCreateInput
+	if decode(w, r, &in) {
+		s.saveProductHTTP(w, r, "", in.command())
+	}
 }
 
 func (s *service) updateProduct(w http.ResponseWriter, r *http.Request) {
-	if id := entityID(w, r); id != "" {
-		s.saveProductHTTP(w, r, id)
+	id := entityID(w, r)
+	var in productUpdateInput
+	if id != "" && decode(w, r, &in) {
+		s.saveProductHTTP(w, r, id, in.command())
 	}
 }
 
-func (s *service) saveProductHTTP(w http.ResponseWriter, r *http.Request, id string) {
-	var in productInput
-	if !decode(w, r, &in) {
+func (s *service) saveProductHTTP(w http.ResponseWriter, r *http.Request, id string, in productInput) {
+	out, err := s.saveProduct(r.Context(), id, in)
+	var field productFieldError
+	if errors.As(err, &field) {
+		platform.JSON(w, http.StatusBadRequest, field)
 		return
 	}
-	out, err := s.saveProduct(r.Context(), id, in)
 	status := http.StatusOK
 	if id == "" {
 		status = http.StatusCreated
@@ -87,10 +146,9 @@ func (s *service) saveProductHTTP(w http.ResponseWriter, r *http.Request, id str
 }
 
 func (s *service) saveProduct(ctx context.Context, id string, in productInput) (product, error) {
-	name, valid := trimmed(in.Name, 120)
-	out := product{ID: id, Key: in.Key, Name: name, Description: strings.TrimSpace(in.Description)}
-	if !valid || len(out.Description) > 4000 || id == "" && !contract.ResourceKey(in.Key) || id != "" && in.Key != "" {
-		return out, bundleInputError("Supply a valid product name and description, and a stable key when creating the product")
+	out, err := validateProductInput(id, in)
+	if err != nil {
+		return out, err
 	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
@@ -103,14 +161,21 @@ func (s *service) saveProduct(ctx context.Context, id string, in productInput) (
 			return out, &pgconn.PgError{Code: "42501", Message: "Administrator required to create products"}
 		}
 		err = tx.QueryRow(ctx, `INSERT INTO management.products(key,name,description)
-VALUES ($1,$2,$3) RETURNING id::text`, out.Key, out.Name, out.Description).Scan(&out.ID)
+VALUES ($1,$2,$3) RETURNING id::text,generation`, out.Key, out.Name, out.Description).Scan(&out.ID, &out.Generation)
 	} else {
 		action = "product.updated"
 		if err := requireLockedResource(ctx, tx, "products:write", "product", id); err != nil {
 			return out, err
 		}
-		err = tx.QueryRow(ctx, "UPDATE management.products SET name=$2,description=$3 WHERE id=$1 RETURNING key",
-			id, out.Name, out.Description).Scan(&out.Key)
+		var generation int64
+		if err := tx.QueryRow(ctx, "SELECT generation FROM management.products WHERE id=$1 FOR UPDATE", id).Scan(&generation); err != nil {
+			return out, err
+		}
+		if generation != in.Generation {
+			return out, releaseFault{"Product changed; reload before saving"}
+		}
+		err = tx.QueryRow(ctx, `UPDATE management.products SET name=$2,description=$3,generation=generation+1
+WHERE id=$1 RETURNING key,generation`, id, out.Name, out.Description).Scan(&out.Key, &out.Generation)
 	}
 	if err != nil {
 		return out, err

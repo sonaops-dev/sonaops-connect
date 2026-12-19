@@ -53,6 +53,7 @@ async function apiSummaries(params = new URLSearchParams()) {
 export const admin = { ...manage, apiPage, apiSummaries }
 
 export interface Product {
+  generation: number
   id: string
   key: string
   name: string

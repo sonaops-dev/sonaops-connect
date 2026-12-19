@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -58,6 +59,17 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	bus := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
 	defer bus.Close()
 	s := &service{store: store.New(pool), Resources: &platform.Resources{DB: pool, Redis: bus}}
+	product, err := s.saveProduct(ctx, "", productInput{Key: "unicode-test", Name: strings.Repeat("测", 120)})
+	if err != nil || product.Generation != 1 {
+		t.Fatalf("creating a Unicode product: %+v (%v)", product, err)
+	}
+	product, err = s.saveProduct(ctx, product.ID, productInput{Generation: product.Generation, Name: "修改后的产品"})
+	if err != nil || product.Generation != 2 {
+		t.Fatalf("editing a Unicode product: %+v (%v)", product, err)
+	}
+	if _, err := s.saveProduct(ctx, product.ID, productInput{Generation: 1, Name: "过时的编辑"}); err == nil {
+		t.Fatal("stale product edit overwrote a newer version")
+	}
 	up, group := seedBundleDeployment(t, ctx, s, "orders.test", "orders", "orders")
 	verifyAPIImportLifecycle(t, ctx, s, up, group)
 	route := fixtureBundle().APIs[0].Definition.Route(group, up.ID)
