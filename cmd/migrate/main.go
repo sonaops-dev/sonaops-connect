@@ -100,6 +100,21 @@ func installBaseline(ctx context.Context, conn *pgx.Conn) error {
 			return mismatch
 		}
 	}
+	// An existing deployment can outlive the partition horizon while Server
+	// is stopped. Prepare current coverage before Compose starts listening.
+	if _, err := tx.Exec(ctx, "SELECT audit.prepare_call_partitions()"); err != nil {
+		return fmt.Errorf("prepare call log partitions: %w", err)
+	}
+	var callLogsReady bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM audit.call_partitions() WHERE utc_day = (now() AT TIME ZONE 'UTC')::date
+	)`).Scan(&callLogsReady)
+	if err != nil {
+		return fmt.Errorf("verify current call log partition: %w", err)
+	}
+	if !callLogsReady {
+		return errors.New("current UTC call log partition is missing; retry initialization after database partition maintenance")
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit database baseline transaction: %w", err)
 	}

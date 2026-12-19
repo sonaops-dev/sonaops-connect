@@ -64,6 +64,12 @@ expected_digest=sha256:$(openssl dgst -sha256 -r db/migrations/00001_platform.sq
 test_sql lifecycle "UPDATE gateway.schema_baseline SET digest='$expected_digest'" >/dev/null
 initialize_baseline lifecycle
 printf '%s\n' 'PASS atomic and concurrent baseline initialization, matching restart, and rejection of missing or invalid baseline'
+
+today_partition=$(test_sql lifecycle "SELECT name FROM audit.call_partitions() WHERE utc_day=(now() AT TIME ZONE 'UTC')::date")
+test_sql lifecycle "DROP TABLE audit.$today_partition" >/dev/null
+initialize_baseline lifecycle
+test "$(test_sql lifecycle "SELECT count(*) FROM audit.call_partitions() WHERE utc_day=(now() AT TIME ZONE 'UTC')::date")" -eq 1
+printf '%s\n' 'PASS matching restart restores current call partition coverage'
 docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d lifecycle < db/tests/lifecycle.sql
 printf '%s\n' 'PASS fresh baseline SQL invariants, immutable evidence and review records, and service privileges'
 docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d lifecycle < db/tests/retention.sql
