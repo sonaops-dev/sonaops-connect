@@ -177,6 +177,7 @@ PostgreSQL 是业务记录和发布状态的来源。Redis 可从空卷重建，
 
 - 默认 `GATEWAY_OTLP_TRACES_ENDPOINT` 为空。网关记录 Trace ID 和自身 Span ID，继续传播上下文，采样标志为 00，不向外导出。
 - 启用时在 Gateway 的部署环境指定完整 HTTPS 接收地址，例如 `GATEWAY_OTLP_TRACES_ENDPOINT=https://collector.example.org:4318/v1/traces`。该地址由部署方维护，须使用网关信任的证书，不接受 URL 凭证、查询参数或片段。禁止重定向。网关以 OTLP/HTTP Protobuf 批量导出全部采样的业务请求，采样标志为 01，服务名为 `sonaops-gateway`。启用前确认接收端容量和数据保留要求。
+- 设置 `GATEWAY_TRACE_SAMPLE_RATIO` 控制根请求采样比例，范围 0 到 1，默认 1。例如 0.1 表示约 10% 的根追踪。每次重试继承同一采样决定。比例为 0 或未配置接收地址时，追踪 ID 仍用于关联审计，出站采样标志为 00。非法比例将阻止 Gateway 启动。
 - 每批最多 256 个 Span，队列最多 2048 个，每秒定时导出，单次超时 2 秒，不重试。停机最多等待 3 秒刷新队列。接收端不可用或队列满时可能丢失追踪，独立的数据库审计、运行指标和业务响应不等待导出。
 - 公网入口遵循 [W3C Trace Context 的重建规则](https://www.w3.org/TR/trace-context/#mutating-the-traceparent-field)，即使经过 Edge 也不信任入站 Trace ID 和采样决策。忽略来访者的 `traceparent`、`tracestate` 和 `baggage`。业务认证头不能占用这些名称。
 - `gateway.request` 覆盖至实际交付终态。固定属性包括请求 ID、API ID、已加载的版本、响应格式、状态、结果与终止原因。已观测的鉴权、授权、准入、请求和响应映射及下游写入分别汇总微秒数，长连接不逐消息创建 Span。每次业务出站生成独立的 `upstream.request` 子 Span，测量至收到响应头、WebSocket 升级或传输失败。重试共享 Trace ID，使用不同子 Span ID。上游应用看到的父 ID 对应该次出站 Span。配置探测、OAuth 令牌获取和控制面调试不属于业务尝试。

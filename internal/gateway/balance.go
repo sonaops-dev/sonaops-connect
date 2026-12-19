@@ -22,6 +22,9 @@ type nodePool struct {
 type backendNode struct {
 	scheduleMu sync.Mutex
 	nextProbe  time.Time
+	first      *contract.NodeProbe
+	history    []contract.NodeProbe
+	ejection   string
 
 	origin                                    url.URL
 	weight                                    int
@@ -115,12 +118,13 @@ func (sample *circuitSample) finish(observation circuitObservation) {
 	case circuitFailure:
 		n.passiveFailures++
 		if n.passiveFailures >= p.fail {
-			n.eject()
+			n.eject("passive_failure")
 		}
 	}
 }
 
-func (n *backendNode) eject() {
+func (n *backendNode) eject(reason string) {
+	n.ejection = reason
 	n.down = true
 	n.successes = 0
 	n.current = 0
@@ -129,18 +133,33 @@ func (n *backendNode) eject() {
 
 // Passive successes cannot hide an unhealthy health endpoint. Probes never
 // clear failures of business calls while a node is serving traffic.
-func (p *nodePool) observeProbe(n *backendNode, generation uint64, healthy bool) {
+func (p *nodePool) recordProbe(n *backendNode, generation uint64, result probeStatus) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if generation != n.generation {
 		return
 	}
+	observation := contract.NodeProbe{At: time.Now().UTC(), Code: result.Code, LatencyMS: result.LatencyMS, Status: result.Status}
+	if n.first == nil {
+		n.first = &observation
+	}
+	if len(n.history) == 8 {
+		copy(n.history, n.history[1:])
+		n.history = n.history[:7]
+	}
+	n.history = append(n.history, observation)
+	if result.Code != "credential_unavailable" {
+		p.applyProbe(n, result.Code == "ok")
+	}
+}
+
+func (p *nodePool) applyProbe(n *backendNode, healthy bool) {
 	if !healthy {
 		n.successes = 0
 		if !n.down {
 			n.probeFailures++
 			if n.probeFailures >= p.fail {
-				n.eject()
+				n.eject("probe_failure")
 			}
 		}
 		return

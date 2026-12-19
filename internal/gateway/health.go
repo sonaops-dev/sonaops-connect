@@ -63,8 +63,6 @@ func (s *Service) checkNode(ctx context.Context, u *upstream, node *backendNode,
 	result := s.probeNode(ctx, u, node)
 	if ctx.Err() == nil {
 		node.nextProbe = start.Add(interval)
-		if result.Code != "credential_unavailable" {
-			u.pool.observeProbe(node, generation, result.Code == "ok")
-		}
+		u.pool.recordProbe(node, generation, result)
 	}
 }

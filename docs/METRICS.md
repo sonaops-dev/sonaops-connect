@@ -125,3 +125,12 @@ Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/ove
 管理员的部署面板以当前活动快照和紧邻的上一个发布快照为准，分别统计 API 新增、修改、移除数量与上游定义变更数量。按发布快照中稳定 ID 进行比对，单纯的上游变更不会计作 API 定义修改。
 
 展开「当前版本上游健康分析」查看所选时段当前发布版本中已结束的调用。仅将记录了实际执行版本的调用映射到该版本的上游。按失败次数、观测总数、上游 ID 排序显示前五项，并展示失败记录中最常见的终止原因。忽略项不参与上游健康判断。缺失日志、版本切换和在途流会影响可见样本。此处为调用观测，节点实时健康仍由各 Gateway 独立维护。
+
+### Gateway 追踪质量
+
+仅通过私网指标读取。按实例计算相邻采集点的增量，重启后计数归零。指标不包括地址、追踪 ID 或错误文本。
+
+- `sonaops_gateway_trace_sample_ratio` 为实际采样比例配置。无接收端时为 0。
+- `sonaops_gateway_trace_requests_total{sampled="true|false"}` 按根请求分类。一个采样请求可产生多个 Span。
+- `sonaops_gateway_trace_batches_total{result="success|failure"}` 记录接收端确认与失败批次。
+- `sonaops_gateway_trace_spans_total{result="delivered|unconfirmed|dropped"}` 区分确认导出、发送但未完整确认、满队列或停机时未发送。部分确认归入未完整确认，不能据此断言整批丢失。采样排除、尚未结束或待发送的 Span 不计为丢弃。

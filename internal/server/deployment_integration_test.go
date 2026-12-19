@@ -179,6 +179,11 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 		}
 		return view
 	}
+	limited := context.WithValue(ctx, identityKey{}, identity{ID: platform.UUID(), Role: "operator"})
+	limited = context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{Scopes: []string{"upstreams:read"}})
+	if denied, err := s.readUpstreamDeployment(limited, upstream.ID); err == nil || len(denied.Instances) > 0 {
+		t.Fatal("scope without resource grant returned deployment")
+	}
 	state := upstreamStatus("partially_failed", 2, 1, 0)
 	for _, row := range state.Instances {
 		if row.ID == one && (len(row.LoadedAddresses) != 2 || row.LoadedAddresses[0] != "https://new.example.test" || row.LoadedAddresses[1] != "https://reserve.example.test:8443") {

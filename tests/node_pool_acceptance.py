@@ -59,6 +59,20 @@ def check_node_pool(a, admin, api, upstream, spec):
         )
         assert f"sonaops_gateway_upstreams_exhausted {exhausted}" in output
 
+    def check_runtime(expected):
+        state = admin.json(a.console, f"/manage/admin/upstreams/{upstream['id']}/deployment")
+        assert state["instances"], state
+        for instance in state["instances"]:
+            runtime = instance.get("runtime")
+            assert runtime and runtime["draining"] == 0, state
+            assert [row["state"] for row in runtime["nodes"]] == expected, runtime
+            for row in runtime["nodes"]:
+                if row["role"] == "disabled":
+                    assert not row["history"] and "first" not in row
+                else:
+                    assert "first" in row and 0 < len(row["history"]) <= 8, row
+                    assert set(row["first"]) <= {"at", "code", "latency_ms", "status"}
+
     def traffic(first, second):
         requests = [a.call(client, token)["request_id"] for _ in range(first + second)]
         logs = [
@@ -83,6 +97,7 @@ def check_node_pool(a, admin, api, upstream, spec):
         a.compose("stop", primary)
         # No business traffic while the active probes detect the outage.
         a.eventually(lambda: check_health(1))
+        a.eventually(lambda: check_runtime(["probe_failure", "failover"]))
         traffic(0, 4)
         print(
             "PASS active health checks switched traffic to backup without a client failure",
@@ -91,6 +106,7 @@ def check_node_pool(a, admin, api, upstream, spec):
     finally:
         a.compose("up", "-d", "--wait", primary)
     a.eventually(lambda: check_health(0))
+    a.eventually(lambda: check_runtime(["primary", "standby"]))
     traffic(4, 0)
     draft["nodes"][0]["role"] = "disabled"
     draft["nodes"][1]["role"] = "primary"
@@ -105,6 +121,7 @@ def check_node_pool(a, admin, api, upstream, spec):
     try:
         a.compose("stop", secondary)
         a.eventually(lambda: check_health(0, exhausted=1))
+        a.eventually(lambda: check_runtime(["disabled", "probe_failure"]))
         denied = a.call(client, token, expected=503)
         assert denied["code"] == "UPSTREAM_UNAVAILABLE", denied
         logs = a.compose("logs", "--no-color", "--no-log-prefix", primary, capture=True).stdout

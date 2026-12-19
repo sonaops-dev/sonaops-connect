@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"strconv"
@@ -152,10 +153,12 @@ ORDER BY i.instance_id`, id)
 }
 
 type upstreamDeploymentInstance struct {
-	ID              string   `json:"id"`
-	State           string   `json:"state"`
-	Serving         bool     `json:"serving"`
-	LoadedAddresses []string `json:"loaded_addresses"`
+	ID               string                    `json:"id"`
+	State            string                    `json:"state"`
+	Serving          bool                      `json:"serving"`
+	LoadedAddresses  []string                  `json:"loaded_addresses"`
+	LoadedGeneration int64                     `json:"loaded_generation"`
+	Runtime          *contract.UpstreamRuntime `json:"runtime,omitempty"`
 }
 
 type upstreamDeploymentView struct {
@@ -189,7 +192,39 @@ func (s *service) readUpstreamDeployment(ctx context.Context, id string) (upstre
 	if !ok {
 		return view, pgx.ErrNoRows
 	}
+	s.attachNodeRuntime(ctx, id, view.Instances)
 	return view, nil
+}
+
+// This is called only by the authorized single-resource operation. Collection
+// reads never trigger per-upstream runtime queries.
+func (s *service) attachNodeRuntime(parent context.Context, id string, instances []upstreamDeploymentInstance) {
+	if len(instances) == 0 || s.Redis == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 500*time.Millisecond)
+	defer cancel()
+	keys := make([]string, len(instances))
+	for i, item := range instances {
+		keys[i] = contract.NodeRuntimeKey(item.ID, item.LoadedGeneration, id)
+	}
+	data, err := s.Redis.MGet(ctx, keys...).Result()
+	if err != nil {
+		return
+	}
+	for i, value := range data {
+		if text, ok := value.(string); ok {
+			instances[i].readRuntime(text, time.Now())
+		}
+	}
+}
+
+func (i *upstreamDeploymentInstance) readRuntime(text string, now time.Time) {
+	var runtime contract.UpstreamRuntime
+	if json.Unmarshal([]byte(text), &runtime) != nil || len(runtime.Nodes) != len(i.LoadedAddresses) || !runtime.ExpiresAt.After(now) || runtime.ExpiresAt.Sub(runtime.ObservedAt) != contract.NodeRuntimeTTL {
+		return
+	}
+	i.Runtime = &runtime
 }
 
 func upstreamInstanceState(matches, serving, failed bool) string {
@@ -241,7 +276,7 @@ SELECT r.id::text,r.release_id,r.awaiting_first_instance,coalesce(i.instance_id:
    (i.load_error<>'' AND i.attempted_config @> jsonb_build_array(
      jsonb_build_object('id',r.id::text,'revision',r.published_revision_id::text)))
    OR greatest(r.created_at,i.first_seen_at)+interval '30 seconds'<=now(),false),
- coalesce(c.spec->>'scheme',''),coalesce(c.spec->'nodes','[]'::jsonb)
+ coalesce(c.spec->>'scheme',''),coalesce(c.spec->'nodes','[]'::jsonb),coalesce(i.loaded_generation,0)
 FROM requested r LEFT JOIN observed i ON true
 LEFT JOIN LATERAL (
  SELECT jsonb_path_query_first(i.loaded_config,'$[*] ? (@.id == $id)',jsonb_build_object('id',r.id::text)) AS spec
@@ -253,11 +288,11 @@ ORDER BY r.id,i.instance_id`, ids)
 	defer rows.Close()
 	for rows.Next() {
 		var id, instanceID, scheme string
-		var releaseID int64
+		var releaseID, generation int64
 		var nodes []contract.UpstreamNode
 		var awaitingFirstInstance, online, serving, matches, failed bool
 		if err := rows.Scan(&id, &releaseID, &awaitingFirstInstance, &instanceID, &online, &serving, &matches, &failed,
-			&scheme, &nodes); err != nil {
+			&scheme, &nodes, &generation); err != nil {
 			return nil, err
 		}
 		view, exists := out[id]
@@ -286,7 +321,7 @@ ORDER BY r.id,i.instance_id`, ids)
 				addresses[i] = loadedUpstreamAddress(scheme, node.Host, node.Port)
 			}
 			view.Instances = append(view.Instances, upstreamDeploymentInstance{
-				instanceID, state, serving, addresses,
+				ID: instanceID, State: state, Serving: serving, LoadedAddresses: addresses, LoadedGeneration: generation,
 			})
 		}
 		out[id] = view

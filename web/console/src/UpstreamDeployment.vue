@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import StatusText from '../../shared/src/StatusText.vue'
-import { computed, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { Alert, Button } from '@arco-design/web-vue'
 import { t } from '../../shared/src/locale'
 import { usePageData } from '../../shared/src/pageData'
 import { admin } from './consoleAPI'
 import type { UpstreamDeployment } from './consoleAPI'
+import UpstreamRuntime from './UpstreamRuntime.vue'
 import { deploymentLabels } from './deploymentPresentation'
 
 const props = defineProps<{ upstreamId: string; targetAddress: string }>()
@@ -14,31 +15,27 @@ const deployment = usePageData(
   null,
 )
 const view = deployment.data
-const showInstances = computed(() => {
-  const instances = view.value?.instances ?? []
-  return (
-    instances.length > 1 ||
-    instances.some(
-      (instance) =>
-        instance.state !== 'effective' ||
-        !instance.serving ||
-        instance.loaded_addresses.join(', ') !== props.targetAddress,
-    )
-  )
-})
+const now = ref(Date.now())
 const stateLabels = {
   effective: 'deployment.effective',
   deploying: 'upstreams.instanceAwaitingTarget',
   failed: 'upstreams.instanceLoadFailed',
   unavailable: 'deployment.unavailable',
 } as const
+let expiry: ReturnType<typeof setInterval>
 let timer: ReturnType<typeof setInterval>
 onMounted(() => {
+  expiry = setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
   timer = setInterval(() => {
     if (document.visibilityState === 'visible') void deployment.refreshInBackground()
   }, 5000)
 })
-onUnmounted(() => clearInterval(timer))
+onUnmounted(() => {
+  clearInterval(timer)
+  clearInterval(expiry)
+})
 </script>
 
 <template>
@@ -81,7 +78,7 @@ onUnmounted(() => clearInterval(timer))
         </span>
       </div>
       <details
-        v-if="showInstances"
+        v-if="view.instances.length"
         class="gateway-details"
       >
         <summary>{{ t('deployment.viewInstances') }}</summary>
@@ -91,16 +88,24 @@ onUnmounted(() => clearInterval(timer))
             :key="instance.id"
           >
             <div class="gateway-instance-state">
-              <span
-                v-if="view.instances.length > 1"
-                class="muted"
-              >
-                {{ t('upstreams.instance') }} {{ index + 1 }}
+              <span class="muted">
+                {{ t('upstreams.instance') }} {{ index + 1 }} · <code>{{ instance.id }}</code>
               </span>
               <span>{{ t(stateLabels[instance.state]) }}</span>
             </div>
+            <UpstreamRuntime
+              v-if="instance.runtime && Date.parse(instance.runtime.expires_at) > now"
+              :view="instance.runtime"
+              :addresses="instance.loaded_addresses"
+            />
+            <span
+              v-else
+              class="muted"
+              >{{ t('runtime.unavailable') }}</span
+            >
             <code
               v-if="
+                (!instance.runtime || Date.parse(instance.runtime.expires_at) <= now) &&
                 instance.loaded_addresses.length &&
                 instance.loaded_addresses.join(', ') !== targetAddress
               "
@@ -108,7 +113,7 @@ onUnmounted(() => clearInterval(timer))
               {{ instance.loaded_addresses.join(', ') }}
             </code>
             <span
-              v-else-if="!instance.loaded_addresses.length"
+              v-if="!instance.loaded_addresses.length"
               class="muted"
             >
               {{ t('upstreams.noLoadedAddress') }}

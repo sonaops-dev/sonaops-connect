@@ -46,6 +46,7 @@ type Service struct {
 	cancelWatch      context.CancelFunc
 	lifecycle        context.Context
 	releaseMu        sync.Mutex
+	retired          []*snapshot
 	status           controlStatus
 	attemptedVersion int64
 	release          atomic.Pointer[snapshot]
@@ -55,14 +56,15 @@ type Service struct {
 }
 
 type Config struct {
-	TraceEndpoint string
-	InstanceName  string
-	MasterKey     []byte
-	ControlToken  string
-	ControlCIDR   string
-	ConsoleOrigin string
-	PortalOrigin  string
-	PlatformCIDRs []string
+	TraceEndpoint    string
+	TraceSampleRatio string
+	InstanceName     string
+	MasterKey        []byte
+	ControlToken     string
+	ControlCIDR      string
+	ConsoleOrigin    string
+	PortalOrigin     string
+	PlatformCIDRs    []string
 }
 
 func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL string, config Config) (*Service, error) {
@@ -114,7 +116,7 @@ func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL str
 		return nil, err
 	}
 	policy.protectedNetworks = append(policy.protectedNetworks, controlCIDRs[0])
-	traces, err := newTracing(ctx, config.TraceEndpoint)
+	traces, err := newTracing(ctx, config.TraceEndpoint, config.TraceSampleRatio)
 	if err != nil {
 		return nil, err
 	}
@@ -701,6 +703,7 @@ func (s *Service) applyRelease(row store.ActiveVersionRow) error {
 		"release_id", candidate.version, "generation", candidate.generation, "schema_version", candidate.schema)
 	if current != nil {
 		current.retire()
+		s.retired = append(s.retired, current)
 	}
 	return nil
 }
@@ -727,6 +730,8 @@ func (s *Service) instanceReady() bool {
 func (s *Service) reportInstance(parent context.Context) {
 	s.releaseMu.Lock()
 	status := s.status
+	current := s.release.Load()
+	retired := s.drainingSnapshots()
 	attempted := s.attemptedVersion
 	serving := status.ReleaseID > 0 && (s.pendingSince.IsZero() || time.Since(s.pendingSince) < 30*time.Second)
 	s.releaseMu.Unlock()
@@ -746,6 +751,10 @@ func (s *Service) reportInstance(parent context.Context) {
 	})
 	if err != nil {
 		slog.Warn("gateway instance acknowledgement failed", "instance_id", status.InstanceID)
+		return
+	}
+	if current != nil {
+		s.publishRuntime(parent, status.InstanceID, current, retired)
 	}
 }
 

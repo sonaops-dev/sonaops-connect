@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -17,25 +19,23 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Collector errors can include URLs, headers or response bodies. Keep them
-// out of the SDK's global error handler.
-type safeExporter struct{ sdk.SpanExporter }
-
-func (e safeExporter) ExportSpans(ctx context.Context, spans []sdk.ReadOnlySpan) error {
-	if err := e.SpanExporter.ExportSpans(ctx, spans); err != nil {
-		return errors.New("gateway trace export failed")
-	}
-	return nil
-}
-
 type tracing struct {
+	stats    traceStats
 	provider *sdk.TracerProvider
 	tracer   trace.Tracer
 	client   *http.Client
 }
 
-func newTracing(ctx context.Context, endpoint string) (*tracing, error) {
+func newTracing(ctx context.Context, endpoint, sampleRatio string) (*tracing, error) {
 	t := &tracing{}
+	ratio := 1.0
+	if sampleRatio != "" {
+		var err error
+		ratio, err = strconv.ParseFloat(sampleRatio, 64)
+		if err != nil || math.IsNaN(ratio) || ratio < 0 || ratio > 1 {
+			return nil, errors.New("GATEWAY_TRACE_SAMPLE_RATIO must be between zero and one")
+		}
+	}
 	opts := []sdk.TracerProviderOption{sdk.WithResource(resource.NewSchemaless(attribute.String("service.name", "sonaops-gateway")))}
 	if endpoint == "" {
 		opts = append(opts, sdk.WithSampler(sdk.NeverSample()))
@@ -58,10 +58,8 @@ func newTracing(ctx context.Context, endpoint string) (*tracing, error) {
 		if err != nil {
 			return nil, errors.New("cannot initialize gateway trace exporter")
 		}
-		opts = append(opts, sdk.WithSampler(sdk.AlwaysSample()), sdk.WithBatcher(safeExporter{exporter},
-			sdk.WithMaxQueueSize(2048), sdk.WithMaxExportBatchSize(256),
-			sdk.WithBatchTimeout(time.Second), sdk.WithExportTimeout(2*time.Second),
-		))
+		t.stats.ratio = ratio
+		opts = append(opts, sdk.WithSampler(sdk.ParentBased(sdk.TraceIDRatioBased(ratio))), sdk.WithSpanProcessor(newTraceBatcher(&t.stats, exporter, 2048)))
 	}
 	t.provider = sdk.NewTracerProvider(opts...)
 	t.tracer = t.provider.Tracer("sonaops/gateway")
@@ -89,6 +87,11 @@ func (t *tracing) begin(c *callRecord) {
 		return
 	}
 	_, span := t.tracer.Start(context.Background(), "gateway.request", trace.WithNewRoot(), trace.WithSpanKind(trace.SpanKindServer), trace.WithTimestamp(c.clock.start))
+	if span.SpanContext().IsSampled() {
+		t.stats.sampled.Add(1)
+	} else {
+		t.stats.unsampled.Add(1)
+	}
 	c.clock.span = span
 	c.traceID = span.SpanContext().TraceID().String()
 	c.spanID = span.SpanContext().SpanID().String()

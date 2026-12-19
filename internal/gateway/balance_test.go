@@ -76,14 +76,14 @@ func TestNodeFailoverDrainsAndRecovers(t *testing.T) {
 	}
 	p.take(b).finish(circuitFailure)
 	p.take(b).finish(circuitIgnore)
-	p.observeProbe(a, 0, true)
+	p.recordProbe(a, 0, probeStatus{Code: "ok"})
 	p.take(b).finish(circuitFailure)
 	if !a.down || a.active != 1 {
 		t.Fatal("passive ejection disturbed in-flight request")
 	}
-	p.observeProbe(b, 0, false)
+	p.recordProbe(b, 0, probeStatus{Code: "timeout"})
 	p.take(nil).finish(circuitSuccess)
-	p.observeProbe(b, 0, false)
+	p.recordProbe(b, 0, probeStatus{Code: "timeout"})
 	sample := p.take(nil)
 	if sample.node != backup {
 		t.Fatal("backup not selected")
@@ -96,22 +96,22 @@ func TestNodeFailoverDrainsAndRecovers(t *testing.T) {
 	if !strings.Contains(output.String(), "sonaops_gateway_upstreams_on_backup 1") || strings.Contains(output.String(), "a.test") {
 		t.Fatal(output.String())
 	}
-	p.observeProbe(backup, 0, false)
-	p.observeProbe(backup, 0, false)
+	p.recordProbe(backup, 0, probeStatus{Code: "timeout"})
+	p.recordProbe(backup, 0, probeStatus{Code: "timeout"})
 	if p.take(nil) != nil {
 		t.Fatal("unavailable node admitted")
 	}
-	p.observeProbe(a, 0, true)
-	p.observeProbe(a, 1, true)
+	p.recordProbe(a, 0, probeStatus{Code: "ok"})
+	p.recordProbe(a, 1, probeStatus{Code: "ok"})
 	if !a.down {
 		t.Fatal("stale probe counted toward recovery")
 	}
-	p.observeProbe(a, 1, false)
-	p.observeProbe(a, 1, true)
+	p.recordProbe(a, 1, probeStatus{Code: "timeout"})
+	p.recordProbe(a, 1, probeStatus{Code: "ok"})
 	if !a.down {
 		t.Fatal("recovery requires consecutive successes")
 	}
-	p.observeProbe(a, 1, true)
+	p.recordProbe(a, 1, probeStatus{Code: "ok"})
 	held.finish(circuitFailure)
 	if a.active != 0 || a.passiveFailures != 0 || p.take(nil).node != a {
 		t.Fatal("late completion changed recovered health")
@@ -262,5 +262,49 @@ func TestUnrelatedReleasePreservesProbeDeadline(t *testing.T) {
 	case <-checked:
 	case <-time.After(time.Second):
 		t.Fatal("handoff postponed overdue health check")
+	}
+}
+
+func TestNodeRuntimeObservationsAndDrain(t *testing.T) {
+	spec := multiNodeSpec()
+	p := newNodePool(spec)
+	u := &upstream{spec: spec, pool: p}
+	view := u.runtime(time.Now())
+	if view.Nodes[0].First != nil || view.Nodes[2].State != "disabled" || view.Nodes[3].State != "standby" {
+		t.Fatal(view)
+	}
+	held := p.take(nil)
+	a, b := p.nodes[0], p.nodes[1]
+	p.recordProbe(a, 0, probeStatus{Code: "credential_unavailable"})
+	for range 9 {
+		p.recordProbe(a, 0, probeStatus{Code: "ok"})
+	}
+	for range 2 {
+		p.recordProbe(a, 0, probeStatus{Code: "timeout"})
+		p.take(a).finish(circuitFailure)
+	}
+	view = u.runtime(time.Now())
+	row := view.Nodes[0]
+	if row.First.Code != "credential_unavailable" || len(row.History) != 8 || row.History[7].Code != "timeout" || row.Active != 1 || row.State != "probe_failure" || view.Nodes[1].State != "passive_failure" || view.Nodes[3].State != "failover" {
+		t.Fatal(view)
+	}
+	p.recordProbe(b, 1, probeStatus{Code: "ok"})
+	p.recordProbe(b, 1, probeStatus{Code: "ok"})
+	if u.runtime(time.Now()).Nodes[3].State != "standby" {
+		t.Fatal("failover must end on recovery")
+	}
+	old := &snapshot{upstreams: map[string]*upstream{"id": u}, inUse: 1}
+	service := &Service{retired: []*snapshot{old, old}}
+	next := newNodePool(spec)
+	if drainingRequests("id", p, service.drainingSnapshots()) != 0 || drainingRequests("id", next, service.drainingSnapshots()) != 1 {
+		t.Fatal("drain double-counted shared pool")
+	}
+	held.finish(circuitIgnore)
+	if drainingRequests("id", next, service.drainingSnapshots()) != 0 {
+		t.Fatal("drain leaked after completion")
+	}
+	old.release()
+	if len(service.drainingSnapshots()) != 0 {
+		t.Fatal("retired snapshot retained")
 	}
 }

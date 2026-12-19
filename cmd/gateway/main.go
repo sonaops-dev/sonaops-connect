@@ -63,13 +63,14 @@ func runtimeConfig() (gateway.Config, error) {
 		return gateway.Config{}, errors.New("gateway instance name must contain 1 to 120 printable characters")
 	}
 	return gateway.Config{
-		TraceEndpoint: os.Getenv("GATEWAY_OTLP_TRACES_ENDPOINT"),
-		InstanceName:  name,
-		MasterKey:     master,
-		ControlToken:  token,
-		ControlCIDR:   platform.Required("UPSTREAM_CONTROL_CIDR"),
-		ConsoleOrigin: platform.Origin(platform.Required("CONSOLE_ORIGIN")).String(),
-		PortalOrigin:  platform.Origin(platform.Required("PORTAL_ORIGIN")).String(),
-		PlatformCIDRs: strings.Split(platform.Required("PLATFORM_NETWORK_CIDRS"), ","),
+		TraceEndpoint:    os.Getenv("GATEWAY_OTLP_TRACES_ENDPOINT"),
+		TraceSampleRatio: os.Getenv("GATEWAY_TRACE_SAMPLE_RATIO"),
+		InstanceName:     name,
+		MasterKey:        master,
+		ControlToken:     token,
+		ControlCIDR:      platform.Required("UPSTREAM_CONTROL_CIDR"),
+		ConsoleOrigin:    platform.Origin(platform.Required("CONSOLE_ORIGIN")).String(),
+		PortalOrigin:     platform.Origin(platform.Required("PORTAL_ORIGIN")).String(),
+		PlatformCIDRs:    strings.Split(platform.Required("PLATFORM_NETWORK_CIDRS"), ","),
 	}, nil
 }

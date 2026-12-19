@@ -14,7 +14,7 @@ import (
 )
 
 func TestTraceBoundary(t *testing.T) {
-	traces, err := newTracing(t.Context(), "")
+	traces, err := newTracing(t.Context(), "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestTraceBoundary(t *testing.T) {
 
 func TestTraceExportShutdown(t *testing.T) {
 	for _, endpoint := range []string{"http://private/v1/traces", "https://user:secret@private/v1/traces", "https://private/v1/traces?token=bad", "https://private"} {
-		if _, err := newTracing(t.Context(), endpoint); err == nil {
+		if _, err := newTracing(t.Context(), endpoint, ""); err == nil {
 			t.Fatal("accepted unsafe endpoint")
 		}
 	}
@@ -76,7 +76,7 @@ func TestTraceExportShutdown(t *testing.T) {
 		close(done)
 	}))
 	defer server.Close()
-	traces, err := newTracing(t.Context(), server.URL+"/v1/traces")
+	traces, err := newTracing(t.Context(), server.URL+"/v1/traces", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,5 +108,46 @@ func TestTraceExportShutdown(t *testing.T) {
 	}
 	if strings.Contains(received.String(), "secret") || strings.Contains(received.String(), "private-host") {
 		t.Fatal("sensitive metadata in OTLP export")
+	}
+}
+
+func TestTraceSamplingAndUnconfirmed(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "collector-sensitive", 500) }))
+	defer server.Close()
+	for _, bad := range []string{"NaN", "-1", "1.0001", "+Inf", "bogus"} {
+		if _, err := newTracing(t.Context(), server.URL+"/v1/traces", bad); err == nil {
+			t.Fatal("invalid ratio accepted", bad)
+		}
+	}
+	for _, ratio := range []string{"0", "1", "0.5"} {
+		traces, err := newTracing(t.Context(), server.URL+"/v1/traces", ratio)
+		if err != nil {
+			t.Fatal(err)
+		}
+		traces.client.Transport = server.Client().Transport
+		for range 128 {
+			c := callRecord{clock: timeline{start: time.Now()}}
+			traces.begin(&c)
+			req, _ := http.NewRequestWithContext(t.Context(), "GET", "https://example.test", nil)
+			_, child := c.clock.startAttempt(req)
+			if child.SpanContext().IsSampled() != c.clock.span.SpanContext().IsSampled() || child.SpanContext().TraceID() != c.clock.span.SpanContext().TraceID() {
+				t.Fatal("inconsistent root decision")
+			}
+			child.End()
+			c.endTrace()
+		}
+		traces.close()
+		n := traces.stats.sampled.Load()
+		if n+traces.stats.unsampled.Load() != 128 || ratio == "0" && n != 0 || ratio == "1" && n != 128 || ratio == "0.5" && (n == 0 || n == 128) {
+			t.Fatalf("sampling ratio %s, observed %d", ratio, n)
+		}
+		if traces.stats.unconfirmed.Load() != n*2 || traces.stats.delivered.Load() != 0 {
+			t.Fatal("failed export misclassified")
+		}
+		var output strings.Builder
+		traces.writeMetrics(&output)
+		if strings.Contains(output.String(), "collector-sensitive") || !strings.Contains(output.String(), "sonaops_gateway_trace_spans_total") {
+			t.Fatal(output.String())
+		}
 	}
 }

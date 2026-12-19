@@ -9,6 +9,7 @@ import (
 
 func (s *Service) writeOperationalMetrics(w io.Writer) {
 	s.writeNodeMetrics(w)
+	s.tracing.writeMetrics(w)
 	ready := s.release.Load() != nil && s.verifier != nil && s.verifier.Ready() && s.instanceReady()
 	s.resources.WriteHealthMetrics(w, "gateway", ready)
 	if s.resources != nil && s.resources.DB != nil && s.resources.Redis != nil {

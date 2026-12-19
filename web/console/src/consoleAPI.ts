@@ -184,6 +184,32 @@ export type DeploymentStatus =
   | 'unavailable'
   | 'superseded'
 
+export interface RuntimeProbe {
+  at: string
+  code: string
+  status?: number
+  latency_ms: number
+}
+export interface UpstreamRuntime {
+  observed_at: string
+  expires_at: string
+  draining: number
+  nodes: {
+    role: 'primary' | 'backup' | 'disabled'
+    state:
+      | 'primary'
+      | 'standby'
+      | 'failover'
+      | 'disabled'
+      | 'probe_failure'
+      | 'passive_failure'
+      | 'circuit_open'
+    active: number
+    first?: RuntimeProbe
+    history: RuntimeProbe[]
+  }[]
+}
+
 export interface UpstreamDeployment {
   status: DeploymentStatus
   ready: number
@@ -196,6 +222,8 @@ export interface UpstreamDeployment {
     state: 'effective' | 'deploying' | 'failed' | 'unavailable'
     serving: boolean
     loaded_addresses: string[]
+    loaded_generation: number
+    runtime?: UpstreamRuntime
   }[]
 }
 export interface GatewayStatus {
