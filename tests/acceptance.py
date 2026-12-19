@@ -75,6 +75,26 @@ def compose(*args, check=True, capture=False):
     )
 
 
+def owned_containers(service):
+    """Bind fault injection to containers in this invocation's disposable project."""
+    project = sys.argv[2]
+    if not (
+        env.name == "settings.env"
+        and env.parent.parent.resolve() == Path(".local").resolve()
+        and re.fullmatch(r"acceptance\.[a-zA-Z0-9]+", env.parent.name)
+        and project == "sonaops-" + env.parent.name.lower().replace(".", "-")
+    ):
+        raise RuntimeError("Refusing fault injection outside this acceptance project")
+    ids = compose("ps", "-q", service, capture=True).stdout.split()
+    if not ids:
+        raise RuntimeError("Missing fault target")
+    fields = '{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}'
+    rows = subprocess.check_output(["docker", "inspect", "--format", fields, *ids], text=True)
+    if rows.splitlines() != [f"{project} {service}"] * len(ids):
+        raise RuntimeError("Fault target ownership mismatch")
+    return ids
+
+
 def sql(statement, check=True):
     return compose(
         "exec",

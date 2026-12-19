@@ -28,6 +28,7 @@ def drain_credential(a, developer, base_api, routes, name="Process drain client"
 
 
 def drain_probes(a, fixture_service, application_id, request_ids):
+    a.owned_containers("gateway")
     services = (fixture_service, "redis", "postgres")
     result = a.compose("ps", "--format", "json", *services, capture=True)
     containers = {row["Service"]: row["ID"] for row in map(json.loads, result.stdout.splitlines())}
@@ -201,6 +202,7 @@ def check_gateway_drain(
     assert event(crashed) == ("delta", {"text": "connected"})
     crashed_id = crashed.headers["X-Request-ID"]
     try:
+        a.owned_containers("gateway")
         a.compose("kill", "--signal", "SIGKILL", "gateway")
         crashed.close()
         a.compose("up", "-d", "--wait", "gateway")

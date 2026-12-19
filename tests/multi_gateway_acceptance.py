@@ -1,12 +1,14 @@
 """Exercise publication convergence with two actual Gateway processes."""
 
 from copy import deepcopy
-import ipaddress
 import json
 import secrets
 import subprocess
+import time
 from urllib.parse import urlsplit
 
+from dependency_acceptance import publish_dependency_stream
+from replica_faults import addresses, pinned_stream, restart_peer, without_data
 from sample_fixtures import sample_for, review_change_set
 
 
@@ -25,7 +27,7 @@ try:
         payload = json.load(response)
         print(json.dumps({"status": response.status, "code": payload.get("code"), "query": (payload.get("data") or {}).get("query")}))
 except urllib.error.HTTPError as error:
-    print(json.dumps({"status": error.code}))
+    print(json.dumps({"status": error.code,"code":json.load(error)["code"]}))
 except Exception as error:
     print(json.dumps({"error": type(error).__name__}))
 """
@@ -52,33 +54,36 @@ def check_multi_gateway(a, admin, base_api, upstream):
         "governance",
         "call_policy",
     }
-    current = next(api for api in admin.json(a.console, "/manage/admin/apis") if api["id"] == base_api["id"])
+    current = next(
+        api for api in admin.json(a.console, "/manage/admin/apis") if api["id"] == base_api["id"]
+    )
     original = {key: deepcopy(value) for key, value in current.items() if key in fields}
     assert original["upstream_path"] == "/protocol/{segment}"
     assert original["public_response"]["mapping"]["properties"]["query"] == {"from": "query"}
+    stream = publish_dependency_stream(a, admin, base_api, upstream)
     paused = None
     a.compose("up", "-d", "--no-deps", "--scale", "gateway=2", "--wait", "gateway")
     try:
-        ids = a.compose("ps", "-q", "gateway", capture=True).stdout.split()
+        ids = a.owned_containers("gateway")
         assert len(ids) == 2
         peers = []
         for container in ids:
-            info = json.loads(subprocess.run(
-                ["docker", "inspect", "--format", "{{json .NetworkSettings.Networks}}", container],
-                check=True, capture_output=True, text=True).stdout)
-            fixture = next(value["IPAddress"] for key, value in info.items() if key.endswith("_fixture"))
-            control = next(value["IPAddress"] for key, value in info.items() if key.endswith("-control"))
-            name = subprocess.run(["docker", "inspect", "--format", "{{.Name}}", container],
-                                  check=True, capture_output=True, text=True).stdout.strip()
-            peers.append({"container": container, "fixture": str(ipaddress.ip_address(fixture)),
-                          "control": str(ipaddress.ip_address(control)), "name": name})
+            name = subprocess.run(
+                ["docker", "inspect", "--format", "{{.Name}}", container],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            peers.append({"container": container, **addresses(container), "name": name})
         peers.sort(key=lambda peer: peer["name"])
 
         def control(peer):
             # The token stays in the Server container and is never returned.
-            command = ('wget -q -T 3 -t 1 -O - --header="Authorization: Bearer '
-                       '$(cat /run/secrets/upstream_control_token)" '
-                       f'http://{peer["control"]}:28410/internal/upstreams/status')
+            command = (
+                'wget -q -T 3 -t 1 -O - --header="Authorization: Bearer '
+                '$(cat /run/secrets/upstream_control_token)" '
+                f"http://{peer['control']}:28410/internal/upstreams/status"
+            )
             result = a.compose("exec", "-T", "server", "sh", "-c", command, capture=True)
             return json.loads(result.stdout)
 
@@ -96,39 +101,81 @@ def check_multi_gateway(a, admin, base_api, upstream):
 
         a.eventually(current_membership)
 
-        owner = a.provision(admin, "replicas-" + secrets.token_hex(4) + "@fixture.invalid",
-                            [base_api["id"]], name="Replica convergence")
+        owner = a.provision(
+            admin,
+            "replicas-" + secrets.token_hex(4) + "@fixture.invalid",
+            [base_api["id"], stream["id"]],
+            name="Replica convergence",
+        )
         developer = a.Browser()
         a.activate(developer, owner)
-        app = developer.post(a.portal, "/manage/portal/applications", a.app_spec("Replica client", base_api), 201)
+        app = developer.post(
+            a.portal,
+            "/manage/portal/applications",
+            a.app_spec("Replica client", base_api, stream),
+            201,
+        )
         credential = developer.post(a.portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
         token, _ = a.token_for(a.Browser(), credential)
 
         def probe(peer, expected):
-            command = ["./scripts/compose.sh", "-p", a.sys.argv[2], "--env-file", str(a.env),
-                       *a.compose_files, "exec", "-T", "fixture", "python", "-c", PROBE]
-            result = subprocess.run(command, input=json.dumps({
-                "host": urlsplit(a.public).netloc, "token": token, "ip": peer["fixture"],
-                "path": original["path"].replace("{type}", "plain") + "?in=replica-probe",
-            }), check=True, capture_output=True, text=True)
+            command = [
+                "./scripts/compose.sh",
+                "-p",
+                a.sys.argv[2],
+                "--env-file",
+                str(a.env),
+                *a.compose_files,
+                "exec",
+                "-T",
+                "fixture",
+                "python",
+                "-c",
+                PROBE,
+            ]
+            result = subprocess.run(
+                command,
+                input=json.dumps(
+                    {
+                        "host": urlsplit(a.public).netloc,
+                        "token": token,
+                        "ip": peer["fixture"],
+                        "path": original["path"].replace("{type}", "plain") + "?in=replica-probe",
+                    }
+                ),
+                check=True,
+                capture_output=True,
+                text=True,
+            )
             outcome = json.loads(result.stdout)
+            if expected is None:
+                assert outcome == {"status": 503, "code": "RELEASE_NOT_CONVERGED"}, outcome
+                return
             assert outcome == {"status": 200, "code": "OK", "query": expected}, outcome
 
         for peer in peers:
             a.eventually(lambda peer=peer: probe(peer, "replica-probe"))
 
         changed = deepcopy(original)
-        changed["public_response"]["mapping"]["properties"]["query"]["conversion"] = {"kind": "mask"}
+        changed["public_response"]["mapping"]["properties"]["query"]["conversion"] = {
+            "kind": "mask"
+        }
         a.update_api(admin, base_api, changed)
-        preview = admin.post(a.console, "/manage/admin/publish/plan", {"api_ids": [base_api["id"]]}, 201)
+        preview = admin.post(
+            a.console, "/manage/admin/publish/plan", {"api_ids": [base_api["id"]]}, 201
+        )
         assert len(preview["candidates"]) == 1
         sample = sample_for(preview["candidates"][0])
         # This expected value describes the intended new public behavior.
         sample["source"]["definition"]["expectation"]["response"]["data"]["query"] = "***"
         tested = admin.post(a.console, f"/manage/admin/change-sets/{preview['id']}/test", sample)
         assert tested["passed"], tested
-        review = admin.post(a.console, f"/manage/admin/change-sets/{preview['id']}/review",
-                            {"revision": preview["revision"]}, 201)
+        review = admin.post(
+            a.console,
+            f"/manage/admin/change-sets/{preview['id']}/review",
+            {"revision": preview["revision"]},
+            201,
+        )
 
         healthy, frozen = peers
         frozen_before = control(frozen)
@@ -209,7 +256,9 @@ def check_multi_gateway(a, admin, base_api, upstream):
             for peer in peers:
                 state = control(peer)
                 assert state["generation"] == release["generation"], state
-                assert state["release_id"] == release["version_id"] and not state.get("error"), state
+                assert state["release_id"] == release["version_id"] and not state.get("error"), (
+                    state
+                )
                 probe(peer, "***")
             record = deployment_record()
             assert record["deployment"]["status"] == "partially_failed", record
@@ -225,18 +274,59 @@ def check_multi_gateway(a, admin, base_api, upstream):
             )
 
         a.eventually(converged)
-        print("PASS resumed Gateway loads the exact target generation, serves the reviewed result, and acknowledges convergence", flush=True)
+        assert control(healthy)["snapshot_digest"] == control(frozen)["snapshot_digest"]
+        print(
+            "PASS resumed Gateway loads the exact target generation, serves the reviewed result, and acknowledges convergence",
+            flush=True,
+        )
         a.update_api(admin, base_api, original)
-        restore = admin.post(a.console, "/manage/admin/publish/plan", {"api_ids": [base_api["id"]]}, 201)
+        restore = admin.post(
+            a.console, "/manage/admin/publish/plan", {"api_ids": [base_api["id"]]}, 201
+        )
         reviewed = review_change_set(admin, a.console, restore)
-        restored = admin.post(a.console, f"/manage/admin/change-sets/{restore['id']}/publish",
-                   {"revision": reviewed["revision"], "note": "Restore base fixture after replica verification"})
+        with pinned_stream(a, healthy, token, stream, release["version_id"]):
+            with without_data(a, frozen):
+                cut = time.monotonic()
+                restored = admin.post(
+                    a.console,
+                    f"/manage/admin/change-sets/{restore['id']}/publish",
+                    {
+                        "revision": reviewed["revision"],
+                        "note": "Restore base fixture after replica verification",
+                    },
+                )
+
+                def isolated():
+                    failed = control(frozen)
+                    assert failed.get("error") and failed["generation"] == release["generation"]
+                    assert control(healthy)["generation"] == restored["generation"]
+                    probe(healthy, "replica-probe")
+
+                a.eventually(isolated, timeout=30)
+                a.eventually(lambda: probe(frozen, None), timeout=50)
+                print(
+                    f"PASS disconnected replica fenced after {time.monotonic() - cut:.3f}s",
+                    flush=True,
+                )
+            recovery = time.monotonic()
+
         def restored_on_both():
             for peer in peers:
-                assert control(peer)["generation"] == restored["generation"]
+                current = control(peer)
+                assert current["generation"] == restored["generation"] and not current.get("error")
                 probe(peer, "replica-probe")
-        a.eventually(restored_on_both)
+            assert control(healthy)["snapshot_digest"] == control(frozen)["snapshot_digest"]
+
+        a.eventually(restored_on_both, timeout=45)
+        print(
+            f"PASS stream retained its release and peer recovered after {time.monotonic() - recovery:.3f}s",
+            flush=True,
+        )
+        restart_peer(a, frozen, control, healthy, probe)
+        a.eventually(current_membership)
     finally:
         if paused is not None:
-            subprocess.run(["docker", "unpause", paused], check=False, capture_output=True, text=True)
+            subprocess.run(
+                ["docker", "unpause", paused], check=False, capture_output=True, text=True
+            )
         a.compose("up", "-d", "--no-deps", "--scale", "gateway=1", "--wait", "gateway")

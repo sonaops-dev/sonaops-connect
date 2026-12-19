@@ -4,10 +4,10 @@ import json
 import secrets
 import time
 import urllib.request
+from uuid import uuid4
 
 
-def check_dependencies(a, admin, base_api, upstream):
-    a_ref = a
+def publish_dependency_stream(a, admin, base_api, upstream):
     schema = a.object_schema({"text": {"type": "string"}}, "text")
     stream = admin.post(
         a.console,
@@ -54,24 +54,59 @@ def check_dependencies(a, admin, base_api, upstream):
         201,
     )
     a.publish_apis(admin, [stream], "Dependency failure fixture")
-    owner = a.provision(admin, "dependencies-" + secrets.token_hex(4) + "@fixture.invalid",
-                        [base_api["id"], stream["id"]], name="Dependency checks")
+    return stream
+
+
+def pending_batch(a, admin, upstream, routes):
+    for route in routes:
+        case = a.sample_for({"api_id": route["id"], "definition": route})
+        admin.json(
+            a.console,
+            f"/manage/admin/apis/{route['id']}/test-cases/regression",
+            method="PUT",
+            payload={"generation": 0, "definition": case["source"]["definition"]},
+        )
+    draft = a.upstream_draft("fixture-secondary", a.settings["FIXTURE_SECONDARY_IP"])
+    a.update_upstream(admin, upstream, draft)
+    preview = a.preview_upstream(admin, upstream)
+    path = f"/manage/admin/change-sets/{preview['id']}/regressions"
+    run = admin.post(a.console, path, {"revision": preview["revision"]})
+    assert run["status"] == "running"
+    return preview["id"], f"{path}/{run['id']}/batches", draft
+
+
+def check_dependencies(a, admin, base_api, upstream):
+    stream = publish_dependency_stream(a, admin, base_api, upstream)
+    owner = a.provision(
+        admin,
+        "dependencies-" + secrets.token_hex(4) + "@fixture.invalid",
+        [base_api["id"], stream["id"]],
+        name="Dependency checks",
+    )
     developer, anonymous = a.Browser(), a.Browser()
     a.activate(developer, owner)
-    app = developer.post(a.portal, "/manage/portal/applications",
-                         a.app_spec("Dependency client", base_api, stream), 201)
+    app = developer.post(
+        a.portal,
+        "/manage/portal/applications",
+        a.app_spec("Dependency client", base_api, stream),
+        201,
+    )
     credential = developer.post(a.portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     lifetime = admin.json(a.console, "/manage/admin/settings")["token_seconds"]
     token, basic = a.token_for(anonymous, credential, expires_in=lifetime)
     a.eventually(lambda: a.call(anonymous, token))
 
     def start(service):
-        a_ref.compose("up", "-d", "--wait", service)
+        a.compose("up", "-d", "--wait", service)
 
     def open_stream():
-        request = urllib.request.Request(a.public + stream["path"], headers={
-            "Accept": "text/event-stream", "Authorization": "Bearer " + token,
-        })
+        request = urllib.request.Request(
+            a.public + stream["path"],
+            headers={
+                "Accept": "text/event-stream",
+                "Authorization": "Bearer " + token,
+            },
+        )
         response = anonymous.opener.open(request, timeout=22)
         assert response.status == 200
         data = []
@@ -94,7 +129,9 @@ def check_dependencies(a, admin, base_api, upstream):
                 if line.startswith(b"event: stream_error"):
                     # A declared error is followed by a closed response.
                     while response.readline():
-                        assert time.monotonic() < until, "stream did not close after dependency error"
+                        assert time.monotonic() < until, (
+                            "stream did not close after dependency error"
+                        )
                     return
             raise AssertionError("active stream survived its dependency safety deadline")
         finally:
@@ -103,6 +140,7 @@ def check_dependencies(a, admin, base_api, upstream):
     # Warm the verifier with the exact signed token before stopping both Auth replicas.
     auth_stream = open_stream()
     try:
+        a.owned_containers("auth")
         a.compose("stop", "auth")
         assert a.call(anonymous, token)["code"] == "OK"
         another_stream = open_stream()
@@ -114,34 +152,82 @@ def check_dependencies(a, admin, base_api, upstream):
         start("auth")
     a.eventually(lambda: a.token_for(anonymous, credential, expires_in=lifetime))
     a.eventually(lambda: a.call(anonymous, token))
-    print("PASS Auth outage preserves known signed JWT calls with live authorization; token issuance fails and recovers", flush=True)
+    print(
+        "PASS Auth outage preserves known signed JWT calls with live authorization; token issuance fails and recovers",
+        flush=True,
+    )
 
+    standalone = a.scenario == "dependency"
+    if standalone:
+        preview_id, batches, draft = pending_batch(a, admin, upstream, [base_api, stream])
     database_stream = open_stream()
     failed_group = "Uncommitted dependency test " + secrets.token_hex(4)
     try:
+        a.owned_containers("postgres")
+        started = time.monotonic()
         a.compose("stop", "postgres")
         failed_at = time.monotonic()
         assert a.call(anonymous, token, expected=503)["code"] == "AUTHORIZATION_UNAVAILABLE"
-        admin.post(a.console, "/manage/admin/groups", {"name": failed_group, "description": ""}, 503)
+        rejected = time.monotonic()
+        if standalone:
+            admin.post(a.console, batches, {"batch_id": str(uuid4())}, 503)
+        admin.post(
+            a.console, "/manage/admin/groups", {"name": failed_group, "description": ""}, 503
+        )
         expect_closed(database_stream, max(0, 18 - (time.monotonic() - failed_at)))
     finally:
         database_stream.close()
+        recovering = time.monotonic()
         start("postgres")
     a.eventually(lambda: a.call(anonymous, token))
-    assert all(group["name"] != failed_group for group in admin.json(a.console, "/manage/admin/groups"))
-    print("PASS PostgreSQL outage rejects calls and configuration writes, closes active stream, and recovers without uncommitted mutation", flush=True)
+    print(
+        f"postgres stop-to-rejection {rejected - started:.3f}s, restart-to-call {time.monotonic() - recovering:.3f}s",
+        flush=True,
+    )
+    assert all(
+        group["name"] != failed_group for group in admin.json(a.console, "/manage/admin/groups")
+    )
+    print(
+        "PASS PostgreSQL outage rejects calls and configuration writes, closes active stream, and recovers without uncommitted mutation",
+        flush=True,
+    )
 
+    if standalone:
+        a.update_upstream(admin, upstream, {**draft, "description": "Changed after outage"})
+        admin.post(a.console, batches, {"batch_id": str(uuid4())}, 409)
+        a.upstream_action(admin, upstream, "apply", {"preview_id": preview_id, "note": ""}, 409)
+        print(
+            "PASS unavailable batch and obsolete preview cannot commit after recovery", flush=True
+        )
     redis_stream = open_stream()
     try:
+        a.owned_containers("redis")
+        started = time.monotonic()
         a.compose("stop", "redis")
         failed_at = time.monotonic()
         failure = a.call(anonymous, token, expected=503)
         assert failure["code"] == "RATE_LIMIT_UNAVAILABLE", failure
+        rejected = time.monotonic()
+        if standalone:
+            a.set_grants(admin, owner, stream)
+            assert a.call(anonymous, token, expected=403)["code"] == "ACCESS_DENIED"
         expect_closed(redis_stream, max(0, 22 - (time.monotonic() - failed_at)))
     finally:
         redis_stream.close()
+        recovering = time.monotonic()
         start("redis")
+    if standalone:
+        assert a.call(anonymous, token, expected=403)["code"] == "ACCESS_DENIED"
+        a.set_grants(admin, owner, base_api, stream)
+        a.set_app_scope(developer, app, base_api, stream)
     a.eventually(lambda: a.call(anonymous, token))
+    print(
+        f"redis stop-to-rejection {rejected - started:.3f}s, restart-to-call {time.monotonic() - recovering:.3f}s",
+        flush=True,
+    )
     recovered = open_stream()
     recovered.close()
-    print("PASS Redis outage rejects rate-limited calls, closes streams on lease loss, and restores bounded admission", flush=True)
+    print(
+        "PASS Redis outage rejects rate-limited calls, closes streams on lease loss, and restores bounded admission",
+        flush=True,
+    )
