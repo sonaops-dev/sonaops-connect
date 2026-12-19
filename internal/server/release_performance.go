@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -54,7 +55,11 @@ type performanceSample struct {
 
 func (s *service) releasePerformanceHTTP(w http.ResponseWriter, r *http.Request) {
 	v, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	q := r.URL.Query()
+	q, parseErr := url.ParseQuery(r.URL.RawQuery)
+	if parseErr != nil {
+		platform.Problem(w, 400, "Invalid performance filter")
+		return
+	}
 	for k, values := range q {
 		if len(values) != 1 || values[0] == "" || (k != "minutes" && k != "api_id" && k != "application_id") {
 			platform.Problem(w, 400, "Invalid performance filter")
@@ -78,6 +83,7 @@ func (s *service) releasePerformanceHTTP(w http.ResponseWriter, r *http.Request)
 		s.fail(w, r, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	platform.JSON(w, 200, out)
 }
 

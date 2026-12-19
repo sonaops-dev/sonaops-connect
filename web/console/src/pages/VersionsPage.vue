@@ -27,6 +27,7 @@ import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 import { admin } from '../consoleAPI'
 import type { Version } from '../consoleAPI'
+import ReleasePerformance from '../ReleasePerformance.vue'
 import DeploymentEvidence from '../DeploymentEvidence.vue'
 import { deploymentLabels } from '../deploymentPresentation'
 const access = useConsoleAccess()
@@ -590,6 +591,21 @@ useListPosition(() => !!record.value)
             {{ viewing.note }}
           </p>
         </section>
+        <ReleasePerformance
+          v-if="
+            access.can('logs:read') && access.can('apis:read') && access.can('applications:read')
+          "
+          :key="viewing.id"
+          :version="viewing.id"
+          :versions="versions"
+          :rollback="access.can('releases:rollback')"
+          @restore="
+            (id) => {
+              viewingId = undefined
+              openRelease(id)
+            }
+          "
+        />
         <DeploymentEvidence
           v-if="viewing.current_deployment"
           :deployment="viewing.current_deployment"
