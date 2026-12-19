@@ -108,6 +108,16 @@ Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/ove
 
 完整规则与回归映射见 [运行一致性定稿](RUNTIME_CONSISTENCY.md)。
 
+## 日志留存
+
+| Server 私网指标 | 含义 |
+|---|---|
+| `sonaops_server_call_partition_coverage_seconds` | 从当前时刻至首个缺失 UTC 日分区的秒数。当前分区缺失时为 0 |
+| `sonaops_server_call_retention_overdue_seconds` | 最旧的过期调用记录超过已配置截止时间的秒数。无过期记录时为 0 |
+| `sonaops_server_retention_failures_total` | 本进程的分区维护、日志清理和临时管理记录清理失败次数 |
+
+运行策略或数据库不可用时省略两项查询指标。Server 每分钟检查分区，每次最多移除一份已完全过期的分区。滚动截止日的分批删除有时间与批次上限，数据库竞争和大幅调整保留日数均可能暂时产生积压。调用审计队列丢弃须另查 Gateway 的 `sonaops_gateway_audit_dropped_total`。
+
 ## 服务节点池
 
 每个 Gateway 按当前快照汇总，停用节点不参与统计。以下均为即时值，查询不触发探测。负载均衡只使用本实例的节点状态。

@@ -51,6 +51,7 @@ func (s *service) startWebhookDelivery(ctx context.Context) {
 
 func (s *service) metrics(w http.ResponseWriter, r *http.Request) {
 	s.Resources.Metrics("server", func() bool { _, ok := s.policy.Current(); return ok })(w, r)
+	s.writeRetentionMetrics(w, r)
 	if s.webhooks == nil {
 		return
 	}

@@ -66,6 +66,8 @@ initialize_baseline lifecycle
 printf '%s\n' 'PASS atomic and concurrent baseline initialization, matching restart, and rejection of missing or invalid baseline'
 docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d lifecycle < db/tests/lifecycle.sql
 printf '%s\n' 'PASS fresh baseline SQL invariants, immutable evidence and review records, and service privileges'
+docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d lifecycle < db/tests/retention.sql
+printf '%s\n' 'PASS UTC call partition preparation, expiration boundary and grant preview maintenance'
 docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d lifecycle < db/tests/operators.sql
 docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d lifecycle < db/tests/service_auth.sql
 printf '%s\n' 'PASS limited operator identity, live scopes, resource boundaries, and account lifecycle SQL invariants'

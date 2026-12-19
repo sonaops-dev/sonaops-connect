@@ -23,6 +23,7 @@ CREATE TABLE management.grant_previews (
   expires_at timestamptz NOT NULL,
   used_at timestamptz
 );
+CREATE INDEX grant_previews_expiry ON management.grant_previews(expires_at, revision);
 CREATE TABLE management.applications (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   developer_id uuid NOT NULL REFERENCES management.developers,
@@ -746,6 +747,10 @@ BEGIN
     )
     ORDER BY e.created_at, e.id LIMIT 10000 FOR UPDATE OF e SKIP LOCKED
   );
+  DELETE FROM management.grant_previews WHERE revision IN (
+    SELECT revision FROM management.grant_previews WHERE expires_at <= now()
+    ORDER BY expires_at, revision LIMIT 10000 FOR UPDATE SKIP LOCKED
+  );
   DELETE FROM gateway.instances WHERE instance_id IN (
     SELECT instance_id FROM gateway.instances WHERE last_seen_at < now() - interval '7 days'
     ORDER BY last_seen_at LIMIT 1000 FOR UPDATE SKIP LOCKED
@@ -832,7 +837,7 @@ CREATE TABLE audit.calls (
   span_id text NOT NULL CHECK (span_id ~ '^[0-9a-f]{16}$' AND span_id <> repeat('0',16)),
   version_id bigint CHECK (version_id > 0),
   timing jsonb NOT NULL CHECK (audit.valid_call_timing(timing)),
-  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  id bigint GENERATED ALWAYS AS IDENTITY,
   occurred_at timestamptz NOT NULL DEFAULT now(),
   request_id text NOT NULL,
   app_id text NOT NULL,
@@ -864,13 +869,113 @@ CREATE TABLE audit.calls (
     'service_idle', 'first_event_timeout', 'stream_incomplete', 'upload_incomplete', 'service_unavailable',
     'dependency_unavailable', 'service_authentication', 'internal_failure'
   )),
-  write_outcome_unknown boolean NOT NULL
-);
+  write_outcome_unknown boolean NOT NULL,
+  PRIMARY KEY (occurred_at, id)
+) PARTITION BY RANGE (occurred_at);
 CREATE INDEX calls_assignment_time ON audit.calls(app_id, api_id, occurred_at DESC, id DESC);
+CREATE INDEX calls_request ON audit.calls(request_id, occurred_at DESC, id DESC);
 CREATE INDEX calls_trace ON audit.calls(trace_id, occurred_at DESC, id DESC);
-CREATE INDEX calls_time ON audit.calls(occurred_at DESC, id DESC);
 CREATE INDEX app_calls_time ON audit.calls(app_id, occurred_at DESC, id DESC);
 CREATE INDEX api_calls_time ON audit.calls(api_id, occurred_at DESC, id DESC);
+
+-- The names of these partitions are assigned here. Use UTC bounds even when
+-- the database session uses a local time zone.
+CREATE FUNCTION audit.call_partitions() RETURNS TABLE(name name, utc_day date)
+LANGUAGE sql STABLE SET search_path = pg_catalog AS $function$
+SELECT child.relname AS name, to_date(substring(child.relname::text FROM 7), 'YYYYMMDD') AS utc_day
+FROM pg_inherits AS inheritance
+JOIN pg_class AS child ON child.oid = inheritance.inhrelid
+JOIN pg_namespace AS namespace ON namespace.oid = child.relnamespace
+WHERE inheritance.inhparent = 'audit.calls'::regclass
+  AND namespace.nspname = 'audit' AND child.relname ~ '^calls_[0-9]{8}$';
+$function$;
+REVOKE ALL ON FUNCTION audit.call_partitions() FROM PUBLIC;
+
+CREATE FUNCTION audit.create_call_partition(utc_day date) RETURNS void
+LANGUAGE plpgsql SET search_path = pg_catalog AS $function$
+DECLARE
+  partition_name text := 'calls_' || to_char(utc_day, 'YYYYMMDD');
+BEGIN
+  IF EXISTS (SELECT FROM audit.call_partitions() WHERE name = partition_name) THEN
+    RETURN;
+  END IF;
+  -- Building the empty table separately lets ATTACH take a lock on the
+  -- parent that is compatible with inserts into existing partitions.
+  EXECUTE format('CREATE TABLE audit.%I (LIKE audit.calls INCLUDING GENERATED INCLUDING CONSTRAINTS)', partition_name);
+  EXECUTE format(
+    'ALTER TABLE audit.calls ATTACH PARTITION audit.%I FOR VALUES FROM (%L) TO (%L)',
+    partition_name, utc_day::timestamp AT TIME ZONE 'UTC', (utc_day + 1)::timestamp AT TIME ZONE 'UTC'
+  );
+END
+$function$;
+REVOKE ALL ON FUNCTION audit.create_call_partition(date) FROM PUBLIC;
+
+CREATE FUNCTION audit.prepare_call_partitions() RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog SET lock_timeout = '50ms' AS $function$
+DECLARE
+  today date := (now() AT TIME ZONE 'UTC')::date;
+BEGIN
+  IF pg_try_advisory_xact_lock(802552) THEN
+    PERFORM audit.create_call_partition(today + day_offset)
+    FROM generate_series(-1, 7) AS days(day_offset);
+  END IF;
+END
+$function$;
+REVOKE ALL ON FUNCTION audit.prepare_call_partitions() FROM PUBLIC;
+SELECT audit.prepare_call_partitions();
+
+-- Remove one complete partition per transaction. This keeps the parent lock
+-- short even when reducing retention makes many partitions eligible at once.
+CREATE FUNCTION audit.drop_expired_call_partition(retention_days integer) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog SET lock_timeout = '50ms' AS $function$
+DECLARE
+  cutoff timestamptz;
+  partition_name text;
+BEGIN
+  IF retention_days IS NULL OR retention_days NOT BETWEEN 1 AND 365 THEN
+    RAISE EXCEPTION 'invalid call retention days';
+  END IF;
+  IF NOT pg_try_advisory_xact_lock(802552) THEN
+    RETURN;
+  END IF;
+  cutoff := now() - make_interval(hours => retention_days * 24);
+  SELECT name INTO partition_name FROM audit.call_partitions()
+  WHERE utc_day < (cutoff AT TIME ZONE 'UTC')::date ORDER BY utc_day LIMIT 1;
+  IF FOUND THEN
+    EXECUTE format('DROP TABLE audit.%I', partition_name);
+  END IF;
+END
+$function$;
+REVOKE ALL ON FUNCTION audit.drop_expired_call_partition(integer) FROM PUBLIC;
+
+CREATE FUNCTION audit.prune_call_boundary(retention_days integer) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog SET lock_timeout = '50ms' AS $function$
+DECLARE
+  cutoff timestamptz;
+  boundary_start timestamptz;
+  removed integer;
+BEGIN
+  IF retention_days IS NULL OR retention_days NOT BETWEEN 1 AND 365 THEN
+    RAISE EXCEPTION 'invalid call retention days';
+  END IF;
+  IF NOT pg_try_advisory_xact_lock(802553) THEN
+    RETURN 0;
+  END IF;
+  cutoff := now() - make_interval(hours => retention_days * 24);
+  boundary_start := date_trunc('day', cutoff, 'UTC');
+  WITH expired AS (
+    SELECT occurred_at, id FROM audit.calls
+    WHERE occurred_at >= boundary_start AND occurred_at < cutoff
+    ORDER BY occurred_at, id LIMIT 5000 FOR UPDATE SKIP LOCKED
+  )
+  DELETE FROM audit.calls AS call USING expired
+  WHERE call.occurred_at = expired.occurred_at AND call.id = expired.id
+    AND call.occurred_at >= boundary_start AND call.occurred_at < cutoff;
+  GET DIAGNOSTICS removed = ROW_COUNT;
+  RETURN removed;
+END
+$function$;
+REVOKE ALL ON FUNCTION audit.prune_call_boundary(integer) FROM PUBLIC;
 
 -- One update per newly successful application per batch. Late batches may
 -- move the milestone earlier. Log retention never moves it forward.
@@ -947,7 +1052,9 @@ GRANT SELECT, INSERT ON gateway.versions TO sona_server;
 GRANT USAGE ON SEQUENCE gateway.versions_id_seq TO sona_server;
 GRANT SELECT, UPDATE ON gateway.active TO sona_server;
 GRANT SELECT, INSERT, DELETE ON audit.events TO sona_server;
-GRANT SELECT, DELETE ON audit.calls TO sona_server;
+GRANT SELECT ON audit.calls TO sona_server;
+GRANT EXECUTE ON FUNCTION audit.call_partitions(), audit.prepare_call_partitions(), audit.drop_expired_call_partition(integer),
+  audit.prune_call_boundary(integer) TO sona_server;
 GRANT USAGE ON SEQUENCE audit.events_id_seq TO sona_server;
 
 GRANT USAGE ON SCHEMA management, auth, audit TO sona_auth;

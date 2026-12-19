@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
+	"sync/atomic"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -47,6 +47,7 @@ type service struct {
 	managementVerifier         *platform.JWTVerifier
 	managementOperatorProvider *managementOperatorProvider
 	webhooks                   *webhook.Service
+	retentionFailures          atomic.Uint64
 }
 
 func New(ctx context.Context, resources *platform.Resources) http.Handler {
@@ -62,7 +63,7 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 			console.Host: {console.String(), "admin", "sonaops-console"},
 			portal.Host:  {portal.String(), "developer", "sonaops-portal"},
 		},
-		serviceControl:  loadServiceControl(),
+		serviceControl:   loadServiceControl(),
 		identityControl:  loadControlClient("AUTH_CONTROL_URL", "IDENTITY_CONTROL_TOKEN_FILE"),
 		managementOrigin: platform.ManagementOrigin(),
 		issuer:           platform.Origin(platform.Required("AUTH_ISSUER")).String(),
@@ -273,60 +274,4 @@ func changed(tag pgconn.CommandTag, err error) error {
 func trimmed(value string, max int) (string, bool) {
 	value = strings.TrimSpace(value)
 	return value, value != "" && len(value) <= max
-}
-
-func (s *service) retain(ctx context.Context) {
-	timer := time.NewTicker(time.Hour)
-	defer timer.Stop()
-	for {
-		s.prune(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-	}
-}
-
-func (s *service) prune(ctx context.Context) {
-	ctx, stop := context.WithTimeout(ctx, 30*time.Second)
-	defer stop()
-	tx, err := s.DB.Begin(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("retention transaction failed", "error", err)
-		}
-		return
-	}
-	defer tx.Rollback(ctx)
-	var acquired bool
-	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(802551)").Scan(&acquired); err != nil || !acquired {
-		return
-	}
-	if _, err := tx.Exec(ctx, "SELECT management.prune_temporary_state()"); err != nil {
-		slog.Warn("temporary management and instance retention failed", "error", err)
-		return
-	}
-	policy, ok := s.policy.Current()
-	if !ok {
-		if err := tx.Commit(ctx); err != nil {
-			slog.Warn("retention transaction commit failed", "error", err)
-		}
-		return
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM audit.calls WHERE id IN (
-SELECT id FROM audit.calls WHERE occurred_at < now()-make_interval(days=>$1) ORDER BY occurred_at LIMIT 100000)`,
-		policy.CallRetentionDays); err != nil {
-		slog.Warn("call retention deletion failed", "error", err)
-		return
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM audit.events WHERE id IN (
-SELECT id FROM audit.events WHERE occurred_at < now()-make_interval(days=>$1) ORDER BY occurred_at LIMIT 100000)`,
-		policy.AuditRetentionDays); err != nil {
-		slog.Warn("audit retention deletion failed", "error", err)
-		return
-	}
-	if err := tx.Commit(ctx); err != nil {
-		slog.Warn("retention transaction commit failed", "error", err)
-	}
 }

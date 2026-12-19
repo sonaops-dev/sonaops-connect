@@ -19,6 +19,14 @@ def check_metrics(a):
         assert f'sonaops_dependency_up{{service="{service}",dependency="redis"}} 1' in output
         assert "sonaops_process_heap_bytes" in output
         assert registered_service["credential"]["secret"] not in output
+    server_samples = dict(
+        line.split()
+        for line in metrics("server").splitlines()
+        if line.startswith("sonaops_server_")
+    )
+    assert float(server_samples["sonaops_server_call_partition_coverage_seconds"]) >= 7 * 86400
+    assert float(server_samples["sonaops_server_call_retention_overdue_seconds"]) == 0
+    assert float(server_samples["sonaops_server_retention_failures_total"]) == 0
     a.Browser().json(a.public, "/metrics", status=404)
     for _ in range(3):
         a.Browser().json(

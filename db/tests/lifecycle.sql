@@ -214,6 +214,7 @@ BEGIN
     OR has_table_privilege('sona_gateway','auth.credentialed_applications','SELECT') THEN
     RAISE EXCEPTION 'Unexpected application milestone or credential permissions';
   END IF;
+  PERFORM audit.create_call_partition((first_at AT TIME ZONE 'UTC')::date);
   INSERT INTO management.developers(id,name,kind) VALUES(developer_key,'Call log owner','organization');
   INSERT INTO management.applications(id,developer_id,name) VALUES(application_key,developer_key,'Consumer');
   IF audit.valid_call_timing(measured || '{"cookie":"secret"}')

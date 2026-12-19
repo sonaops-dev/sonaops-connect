@@ -42,6 +42,7 @@ func verifyInventory(t *testing.T, admin context.Context, s *service, exec func(
 	grant("applications:read", "application", apps["failed_only"])
 	exec("UPDATE management.developer_api_permissions SET granted_at=now()-interval '90 days' WHERE developer_id=$1 AND api_id=$2", owner, apiID)
 	exec("UPDATE management.application_apis SET assigned_at=now()-interval '90 days' WHERE application_id=$1 AND api_id=$2", apps["parallel"], apiID)
+	exec("SELECT audit.create_call_partition(((now()-interval '31 days') AT TIME ZONE 'UTC')::date)")
 	exec(`INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,outcome,service_observation,termination_reason,write_outcome_unknown)
  SELECT md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$1,now(),gen_random_uuid()::text,$2,$3,'GET',200,'OK','json',1,'rejected','ignored','business_rejected',false FROM generate_series(1,3)
  UNION ALL SELECT md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$1::jsonb,now()-interval '31 days',gen_random_uuid()::text,$4,$3,'GET',200,'OK','json',1,'success','success','completed',false`, fixtureTiming, apps["failed_only"], apiID, apps["parallel"])
