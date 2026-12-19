@@ -70,9 +70,8 @@ BEGIN
     VALUES(group_key,product_key,'operator-fixture','Operator fixture');
   INSERT INTO management.services(id,owner_product_id,name,identifier,draft)
     VALUES(service_key,product_key,'Operator service','operator-service','{}');
-  INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft)
+  INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft_definition)
     VALUES(api_key,'operator-api',group_key,service_key,'Operator API','GET','/api/operator',jsonb_build_object(
-      'name','Operator API','method','GET','path','/api/operator','group_id',group_key,'service_id',service_key,
       'request_mode','transform','response_mode','transform','public_request',jsonb_build_object('format','none'),'service_request',jsonb_build_object('format','none'),
       'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb));
   BEGIN

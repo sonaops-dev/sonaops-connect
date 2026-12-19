@@ -250,7 +250,7 @@ FROM management.services u JOIN management.products p ON p.id=u.owner_product_id
 
 func readServiceReferences(ctx context.Context, tx pgx.Tx, published []contract.Route) (map[string]serviceReferences, error) {
 	rows, err := tx.Query(ctx, `SELECT service_id::text,id::text,name,method,path,
-  coalesce(draft->>'service_path','') FROM management.apis`)
+  coalesce(draft_definition->>'service_path','') FROM management.apis`)
 	if err != nil {
 		return nil, err
 	}

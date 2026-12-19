@@ -401,7 +401,7 @@ WHERE EXISTS (
     SELECT 1
     FROM dependencies d
     WHERE jsonb_path_exists(
-        a.draft,
+        a.draft_definition,
         '$.**.reference ? (@.key == $key)',
         jsonb_build_object('key', d.key)
     )

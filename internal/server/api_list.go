@@ -94,7 +94,7 @@ func parseAPIListFilters(query url.Values) (apiListFilters, bool) {
 }
 
 const apiPublicationStatusSQL = `CASE WHEN published.api_id IS NULL THEN 'draft'
- WHEN published.draft_hash=sha256(convert_to(a.draft::text,'UTF8')) THEN 'published'
+ WHEN published.draft_hash=sha256(convert_to(management.api_definition(a)::text,'UTF8')) THEN 'published'
  ELSE 'unpublished_changes' END`
 
 const apiPublicationJoinSQL = `
@@ -106,7 +106,7 @@ const apiListSQL = `SELECT a.id::text,a.key,a.name,a.method,a.path,g.id::text,g.
  u.id::text,u.name,a.enabled,published.api_id IS NOT NULL,` + apiPublicationStatusSQL + `,
  coalesce(published.product_id::text,''),coalesce(published_product.name,''),
  coalesce(published.group_id::text,''),coalesce(published.group_name,''),
- coalesce((a.draft->>'rate_per_minute')::integer,0),a.draft_generation
+ coalesce((a.draft_definition->>'rate_per_minute')::integer,0),a.draft_generation
 FROM management.apis a
 JOIN management.api_groups g ON g.id=a.group_id
 JOIN management.products p ON p.id=g.product_id

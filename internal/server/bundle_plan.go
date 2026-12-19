@@ -232,7 +232,7 @@ func resolveBundleAPI(ctx context.Context, tx pgx.Tx, planID string, item contra
 		Change: bundleChange{Warnings: rawExposureWarnings(route), Key: item.Key, Action: "create", Method: route.Method, Path: route.Path}}
 	var raw []byte
 	var lastBundleRevision string
-	err := tx.QueryRow(ctx, "SELECT id::text,enabled,draft,last_bundle_draft_revision,draft_generation FROM management.apis WHERE key=$1 FOR UPDATE", item.Key).
+	err := tx.QueryRow(ctx, "SELECT id::text,enabled,management.api_definition(a),last_bundle_draft_revision,draft_generation FROM management.apis a WHERE key=$1 FOR UPDATE", item.Key).
 		Scan(&target.Route.ID, &target.Live, &raw, &lastBundleRevision, &target.Generation)
 	switch err {
 	case pgx.ErrNoRows:

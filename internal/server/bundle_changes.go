@@ -283,7 +283,7 @@ ON CONFLICT DO NOTHING`, id, schema.Revision, schema.Definition, actor(ctx).ID);
 		}
 		hasChanges = true
 		route := item.Route
-		draft, err := contract.CanonicalConfigJSON(storageRoute(route))
+		draft, err := draftDefinition(route)
 		if err != nil {
 			return false, err
 		}
@@ -292,11 +292,11 @@ ON CONFLICT DO NOTHING`, id, schema.Revision, schema.Definition, actor(ctx).ID);
 			return false, err
 		}
 		if item.Change.Action == "create" {
-			_, err = tx.Exec(ctx, `INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft,enabled,last_bundle_draft_revision)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,$9)`, route.ID, item.Key, route.GroupID, route.ServiceID, route.Name, route.Method, route.Path, draft, revision)
+			_, err = tx.Exec(ctx, `INSERT INTO management.apis(id,key,group_id,service_id,name,description,method,path,draft_definition,enabled,last_bundle_draft_revision)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,true,$10)`, route.ID, item.Key, route.GroupID, route.ServiceID, route.Name, route.Description, route.Method, route.Path, draft, revision)
 		} else {
-			err = changed(tx.Exec(ctx, `UPDATE management.apis SET group_id=$2,service_id=$3,name=$4,method=$5,path=$6,draft=$7,last_bundle_draft_revision=$8,draft_generation=draft_generation+1 WHERE id=$1`,
-				route.ID, route.GroupID, route.ServiceID, route.Name, route.Method, route.Path, draft, revision))
+			err = changed(tx.Exec(ctx, `UPDATE management.apis SET group_id=$2,service_id=$3,name=$4,description=$5,method=$6,path=$7,draft_definition=$8,last_bundle_draft_revision=$9 WHERE id=$1`,
+				route.ID, route.GroupID, route.ServiceID, route.Name, route.Description, route.Method, route.Path, draft, revision))
 		}
 		if err != nil {
 			return false, err

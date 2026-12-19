@@ -312,7 +312,7 @@ def check_authz_targets(a, admin, base_api, service, spec):
 
     def fingerprint():
         return a.sql(
-            "SELECT (SELECT count(*) FROM management.change_sets)::text||'/'||(SELECT count(*) FROM management.api_revisions)::text||'/'||(SELECT md5(string_agg(draft::text,',' ORDER BY id)) FROM management.apis)"
+            "SELECT (SELECT count(*) FROM management.change_sets)::text||'/'||(SELECT count(*) FROM management.api_revisions)::text||'/'||(SELECT md5(string_agg(management.api_definition(a)::text,',' ORDER BY id)) FROM management.apis a)"
         ).stdout.strip()
 
     before = fingerprint()

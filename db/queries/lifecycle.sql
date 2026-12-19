@@ -1,10 +1,10 @@
 -- name: GetAPIDraft :one
-SELECT id, key, group_id, service_id, draft, draft_generation, enabled
-FROM management.apis WHERE id = sqlc.arg(id)::uuid;
+SELECT id, key, group_id, service_id, management.api_definition(a)::jsonb AS definition, draft_generation, enabled
+FROM management.apis a WHERE id = sqlc.arg(id)::uuid;
 
 -- name: UpdateAPIDraft :one
-UPDATE management.apis SET name = sqlc.arg(name), method = sqlc.arg(method), path = sqlc.arg(path),
-  group_id = sqlc.arg(group_id)::uuid, service_id = sqlc.arg(service_id)::uuid, draft = sqlc.arg(draft)::jsonb
+UPDATE management.apis SET name = sqlc.arg(name), description = sqlc.arg(description), method = sqlc.arg(method), path = sqlc.arg(path),
+  group_id = sqlc.arg(group_id)::uuid, service_id = sqlc.arg(service_id)::uuid, draft_definition = sqlc.arg(draft_definition)::jsonb
 WHERE id = sqlc.arg(id)::uuid AND draft_generation = sqlc.arg(expected_generation)::bigint
 RETURNING id, draft_generation;
 

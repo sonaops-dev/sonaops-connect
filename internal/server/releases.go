@@ -36,7 +36,7 @@ type api struct {
 	ValidationError   string `json:"validation_error,omitempty"`
 }
 
-const draftRows = `SELECT a.id::text,a.draft,g.name,a.enabled,a.key,g.key,a.draft_generation,u.name,p.id::text,p.name
+const draftRows = `SELECT a.id::text,management.api_definition(a),g.name,a.enabled,a.key,g.key,a.draft_generation,u.name,p.id::text,p.name
 FROM management.apis a JOIN management.api_groups g ON g.id=a.group_id
 JOIN management.services u ON u.id=a.service_id JOIN management.products p ON p.id=g.product_id`
 
@@ -99,6 +99,22 @@ func validateDraft(route contract.Route) error {
 	return contract.Validate(route)
 }
 
+// Split editable metadata from the nested contract before saving a working draft.
+func draftDefinition(route contract.Route) (map[string]json.RawMessage, error) {
+	var definition map[string]json.RawMessage
+	raw, err := json.Marshal(storageRoute(route))
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &definition); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"name", "description", "method", "path", "group_id", "service_id"} {
+		delete(definition, key)
+	}
+	return definition, nil
+}
+
 func draftRevision(route contract.Route) (string, error) {
 	data, err := contract.CanonicalConfigJSON(storageRoute(route))
 	if err != nil {
@@ -150,20 +166,20 @@ func (s *service) persistAPIDraftTx(ctx context.Context, tx pgx.Tx, route contra
 		return out, err
 	}
 	out.Route, out.Key = storageRoute(route), key
-	draft, err := json.Marshal(out.Route)
+	draft, err := draftDefinition(out.Route)
 	if err != nil {
 		return out, err
 	}
 	action := "api.created"
 	if id == "" {
 		out.Enabled = true
-		err = tx.QueryRow(ctx, `INSERT INTO management.apis(group_id,service_id,name,method,path,draft,key)
-VALUES ($1,$2,$3,$4,$5,$6,coalesce(nullif($7,''),'api-' || replace(gen_random_uuid()::text,'-',''))) RETURNING id::text,key,draft_generation`,
-			route.GroupID, route.ServiceID, route.Name, route.Method, route.Path, draft, key).Scan(&out.ID, &out.Key, &out.Generation)
+		err = tx.QueryRow(ctx, `INSERT INTO management.apis(group_id,service_id,name,description,method,path,draft_definition,key)
+VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce(nullif($8,''),'api-' || replace(gen_random_uuid()::text,'-',''))) RETURNING id::text,key,draft_generation`,
+			route.GroupID, route.ServiceID, route.Name, route.Description, route.Method, route.Path, draft, key).Scan(&out.ID, &out.Key, &out.Generation)
 	} else {
 		action = "api.updated"
 		var currentDraft []byte
-		err = tx.QueryRow(ctx, "SELECT key,draft,enabled,draft_generation FROM management.apis WHERE id=$1 FOR UPDATE", id).
+		err = tx.QueryRow(ctx, "SELECT key,management.api_definition(a),enabled,draft_generation FROM management.apis a WHERE id=$1 FOR UPDATE", id).
 			Scan(&out.Key, &currentDraft, &out.Enabled, &out.Generation)
 		if err != nil {
 			return out, err
@@ -196,14 +212,10 @@ VALUES ($1,$2,$3,$4,$5,$6,coalesce(nullif($7,''),'api-' || replace(gen_random_uu
 				return out, err
 			}
 		}
-		err = changed(tx.Exec(ctx, `UPDATE management.apis SET group_id=$2,service_id=$3,name=$4,method=$5,path=$6,draft=$7 WHERE id=$1`,
-			id, route.GroupID, route.ServiceID, route.Name, route.Method, route.Path, draft))
+		err = tx.QueryRow(ctx, `UPDATE management.apis SET group_id=$2,service_id=$3,name=$4,description=$5,method=$6,path=$7,draft_definition=$8
+WHERE id=$1 RETURNING draft_generation`, id, route.GroupID, route.ServiceID,
+			route.Name, route.Description, route.Method, route.Path, draft).Scan(&out.Generation)
 		out.ID = id
-		oldDigest, _ := draftRevision(oldRoute)
-		newDigest, _ := draftRevision(out.Route)
-		if oldDigest != newDigest {
-			out.Generation++
-		}
 	}
 	if err != nil {
 		return out, err

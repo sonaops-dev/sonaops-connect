@@ -12,8 +12,8 @@ import (
 )
 
 const getAPIDraft = `-- name: GetAPIDraft :one
-SELECT id, key, group_id, service_id, draft, draft_generation, enabled
-FROM management.apis WHERE id = $1::uuid
+SELECT id, key, group_id, service_id, management.api_definition(a)::jsonb AS definition, draft_generation, enabled
+FROM management.apis a WHERE id = $1::uuid
 `
 
 type GetAPIDraftRow struct {
@@ -21,7 +21,7 @@ type GetAPIDraftRow struct {
 	Key             string
 	GroupID         pgtype.UUID
 	ServiceID       pgtype.UUID
-	Draft           []byte
+	Definition      []byte
 	DraftGeneration int64
 	Enabled         bool
 }
@@ -34,7 +34,7 @@ func (q *Queries) GetAPIDraft(ctx context.Context, id pgtype.UUID) (GetAPIDraftR
 		&i.Key,
 		&i.GroupID,
 		&i.ServiceID,
-		&i.Draft,
+		&i.Definition,
 		&i.DraftGeneration,
 		&i.Enabled,
 	)
@@ -567,19 +567,20 @@ func (q *Queries) StopGatewayInstance(ctx context.Context, instanceID pgtype.UUI
 }
 
 const updateAPIDraft = `-- name: UpdateAPIDraft :one
-UPDATE management.apis SET name = $1, method = $2, path = $3,
-  group_id = $4::uuid, service_id = $5::uuid, draft = $6::jsonb
-WHERE id = $7::uuid AND draft_generation = $8::bigint
+UPDATE management.apis SET name = $1, description = $2, method = $3, path = $4,
+  group_id = $5::uuid, service_id = $6::uuid, draft_definition = $7::jsonb
+WHERE id = $8::uuid AND draft_generation = $9::bigint
 RETURNING id, draft_generation
 `
 
 type UpdateAPIDraftParams struct {
 	Name               string
+	Description        string
 	Method             string
 	Path               string
 	GroupID            pgtype.UUID
 	ServiceID          pgtype.UUID
-	Draft              []byte
+	DraftDefinition    []byte
 	ID                 pgtype.UUID
 	ExpectedGeneration int64
 }
@@ -592,11 +593,12 @@ type UpdateAPIDraftRow struct {
 func (q *Queries) UpdateAPIDraft(ctx context.Context, arg UpdateAPIDraftParams) (UpdateAPIDraftRow, error) {
 	row := q.db.QueryRow(ctx, updateAPIDraft,
 		arg.Name,
+		arg.Description,
 		arg.Method,
 		arg.Path,
 		arg.GroupID,
 		arg.ServiceID,
-		arg.Draft,
+		arg.DraftDefinition,
 		arg.ID,
 		arg.ExpectedGeneration,
 	)

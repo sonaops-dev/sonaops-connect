@@ -83,15 +83,15 @@ FROM management.apis a JOIN management.api_groups g ON g.id=a.group_id WHERE a.i
 	exec("INSERT INTO management.products(id,key,name) VALUES($1,'inventory.other','Other inventory product')", otherProduct)
 	exec("INSERT INTO management.api_groups(id,product_id,key,name) VALUES($1,$2,'inventory.other','Inventory group')", otherGroup, otherProduct)
 	exec("INSERT INTO management.product_service_references(product_id,service_id) VALUES($1,$2)", otherProduct, serviceID)
-	exec("UPDATE management.apis SET group_id=$2,draft=jsonb_set(draft,'{group_id}',to_jsonb($2::uuid)) WHERE id=$1", apiID, otherGroup)
+	exec("UPDATE management.apis SET group_id=$2 WHERE id=$1", apiID, otherGroup)
 	grant("products:read", "product", otherProduct)
 	out = read(inventoryQuery{ProductID: productID})
 	if len(out.Rows) != 2 || out.Rows[0].APIID != apiID || len(read(inventoryQuery{ProductID: otherProduct}).Rows) != 0 {
 		t.Fatalf("published API did not stay in its published product: %+v", out)
 	}
 	unpublished := platform.UUID()
-	exec(`INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft)
-SELECT $2,'inventory.unpublished',group_id,service_id,name,method,path,draft FROM management.apis WHERE id=$1`, apiID, unpublished)
+	exec(`INSERT INTO management.apis(id,key,group_id,service_id,name,description,method,path,draft_definition)
+SELECT $2,'inventory.unpublished',group_id,service_id,name,description,method,path,draft_definition FROM management.apis WHERE id=$1`, apiID, unpublished)
 	exec("INSERT INTO management.developer_api_permissions(developer_id,api_id,granted_by) VALUES($1,$2,$3)", owner, unpublished, actor(admin).ID)
 	grant("apis:read", "api", unpublished)
 	grant("logs:read", "api", unpublished)
@@ -99,7 +99,7 @@ SELECT $2,'inventory.unpublished',group_id,service_id,name,method,path,draft FRO
 	if len(out.Rows) != 1 || out.Rows[0].APIID != unpublished || !slices.Contains(out.Rows[0].Reasons, "unpublished") {
 		t.Fatalf("unpublished API did not use its draft group product: %+v", out)
 	}
-	exec("UPDATE management.apis SET group_id=$2,draft=jsonb_set(draft,'{group_id}',to_jsonb($2::uuid)) WHERE id=$1", apiID, groupID)
+	exec("UPDATE management.apis SET group_id=$2 WHERE id=$1", apiID, groupID)
 	exec("DELETE FROM management.resource_permissions WHERE actor_key=$1 AND scope='logs:read'", user)
 	if len(read(inventoryQuery{After: out.Next}).Rows) != 0 {
 		t.Fatal("stale permissions")

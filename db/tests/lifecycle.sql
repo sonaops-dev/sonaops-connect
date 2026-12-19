@@ -23,20 +23,19 @@ BEGIN
     VALUES(service_key,product_key,'Test service','test-service','{}');
   INSERT INTO management.api_groups(id,product_id,key,name)
     VALUES(group_key,product_key,'test-module','Test module');
-  document := jsonb_build_object('name','','method','','path','','group_id',group_key,'service_id',service_key,
-    'request_mode','transform','response_mode','transform','public_request','{}'::jsonb,'service_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb);
-  INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft)
+  document := jsonb_build_object('request_mode','transform','response_mode','transform','public_request','{}'::jsonb,'service_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb);
+  INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft_definition)
     VALUES(api_key,'test-operation',group_key,service_key,'','','',document);
   UPDATE management.apis SET draft_generation=99 WHERE id=api_key RETURNING draft_generation INTO generation;
   IF generation<>1 THEN RAISE EXCEPTION 'Draft generation may not be manually advanced'; END IF;
-  UPDATE management.apis SET name='Test operation',draft=jsonb_set(draft,'{name}','"Test operation"') WHERE id=api_key;
+  UPDATE management.apis SET name='Test operation' WHERE id=api_key;
   SELECT draft_generation INTO generation FROM management.apis WHERE id=api_key;
   IF generation<>2 THEN RAISE EXCEPTION 'Draft content change did not advance generation'; END IF;
   UPDATE management.apis SET enabled=false WHERE id=api_key RETURNING draft_generation INTO generation;
   IF generation<>2 THEN RAISE EXCEPTION 'Availability change advanced content generation'; END IF;
   BEGIN
-    UPDATE management.apis SET name='Incorrect',draft=document WHERE id=api_key;
-    RAISE EXCEPTION 'Inconsistent mirrored API identity was accepted';
+    UPDATE management.apis SET draft_definition=document || jsonb_build_object('name','Incorrect') WHERE id=api_key;
+    RAISE EXCEPTION 'Duplicated API identity was accepted in the nested definition';
   EXCEPTION WHEN check_violation THEN NULL; END;
 END $$;
 DO $$
@@ -52,9 +51,8 @@ BEGIN
     VALUES(service_key,product_key,'Revision service','revision-service','{}');
   INSERT INTO management.api_groups(id,product_id,key,name)
     VALUES(group_key,product_key,'revision-module','Revision module');
-  INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft)
+  INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft_definition)
     VALUES(api_key,'revision-operation',group_key,service_key,'Operation','GET','/api/test',jsonb_build_object(
-      'name','Operation','method','GET','path','/api/test','group_id',group_key,'service_id',service_key,
       'request_mode','transform','response_mode','transform','public_request','{}'::jsonb,'service_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb));
   INSERT INTO management.service_revisions(service_id,draft_generation,digest,definition,actor_id)
     VALUES(service_key,1,digest_value,'{}',actor_key) RETURNING id INTO service_revision_key;
@@ -274,12 +272,11 @@ BEGIN
   INSERT INTO management.services(id,owner_product_id,name,identifier,draft)
     VALUES(service_key,owner_id,'Shared service','shared-service','{}'),
           (gen_random_uuid(),consumer_id,'Shared service','consumer-service','{}');
-  document := jsonb_build_object('name','Retrieve data','method','GET','path','/api/shared',
-    'group_id',consumer_group_id,'service_id',service_key,'request_mode','transform','response_mode','transform',
+  document := jsonb_build_object('request_mode','transform','response_mode','transform',
     'public_request','{}'::jsonb,'service_request','{}'::jsonb,
     'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb);
   BEGIN
-    INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft)
+    INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft_definition)
       VALUES(api_key,'shared-api',consumer_group_id,service_key,'Retrieve data','GET','/api/shared',document);
     RAISE EXCEPTION 'Draft used a service without a product reference';
   EXCEPTION WHEN foreign_key_violation THEN NULL; END;
@@ -288,7 +285,7 @@ BEGIN
     RAISE EXCEPTION 'A redundant reference to an owned service was accepted';
   EXCEPTION WHEN check_violation THEN NULL; END;
   INSERT INTO management.product_service_references(product_id,service_id) VALUES(consumer_id,service_key);
-  INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft)
+  INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft_definition)
     VALUES(api_key,'shared-api',consumer_group_id,service_key,'Retrieve data','GET','/api/shared',document);
   UPDATE management.apis SET shared_service_product_id=NULL WHERE id=api_key;
   BEGIN
@@ -304,7 +301,7 @@ BEGIN
     VALUES(jsonb_build_object('payload',jsonb_build_object('routes',jsonb_build_array(route))),
       'api',actor_key,'account','Fixture','Shared release') RETURNING id INTO release_key;
   UPDATE gateway.active SET version_id=release_key,generation=generation+1;
-  UPDATE management.apis SET group_id=owner_group_id,draft=jsonb_set(draft,'{group_id}',to_jsonb(owner_group_id))
+  UPDATE management.apis SET group_id=owner_group_id
     WHERE id=api_key;
   BEGIN
     DELETE FROM management.product_service_references WHERE product_id=consumer_id AND service_id=service_key;

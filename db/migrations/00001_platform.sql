@@ -89,31 +89,38 @@ CREATE TABLE management.apis (
   -- Derived by the binding trigger so the FK protects concurrent draft writes and reference removal.
   shared_service_product_id uuid,
   name text NOT NULL,
+  description text NOT NULL DEFAULT '',
   method text NOT NULL CHECK (method IN ('', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE')),
   path text NOT NULL,
   enabled bool NOT NULL DEFAULT true,
   consumer_sunset_at timestamptz,
   consumer_retired_at timestamptz,
-  draft jsonb NOT NULL,
+  draft_definition jsonb NOT NULL,
   draft_generation bigint NOT NULL DEFAULT 1 CHECK (draft_generation > 0),
   FOREIGN KEY (shared_service_product_id, service_id) REFERENCES management.product_service_references(product_id, service_id),
   CHECK (
-    jsonb_typeof(draft) = 'object'
-    AND draft ?& ARRAY['name','method','path','group_id','service_id','request_mode','response_mode','public_request','service_request','bindings','public_response','outcome']
-    AND draft->>'name' IS NOT DISTINCT FROM name
-    AND draft->>'method' IS NOT DISTINCT FROM method
-    AND draft->>'path' IS NOT DISTINCT FROM path
-    AND draft->>'group_id' IS NOT DISTINCT FROM group_id::text
-    AND draft->>'service_id' IS NOT DISTINCT FROM service_id::text
-    AND coalesce(draft->>'request_mode','') IN ('passthrough','validate','transform')
-    AND coalesce(draft->>'response_mode','') IN ('passthrough','validate','transform')
-    AND jsonb_typeof(draft->'public_request') = 'object'
-    AND jsonb_typeof(draft->'service_request') = 'object'
-    AND jsonb_typeof(draft->'bindings') IN ('array','null')
-    AND jsonb_typeof(draft->'public_response') = 'object'
-    AND jsonb_typeof(draft->'outcome') = 'object'
+    jsonb_typeof(draft_definition) = 'object'
+    AND NOT (draft_definition ?| ARRAY['name','description','method','path','group_id','service_id','id','group','product','product_id'])
+    AND draft_definition ?& ARRAY['request_mode','response_mode','public_request','service_request','bindings','public_response','outcome']
+    AND coalesce(draft_definition->>'request_mode','') IN ('passthrough','validate','transform')
+    AND coalesce(draft_definition->>'response_mode','') IN ('passthrough','validate','transform')
+    AND jsonb_typeof(draft_definition->'public_request') = 'object'
+    AND jsonb_typeof(draft_definition->'service_request') = 'object'
+    AND jsonb_typeof(draft_definition->'bindings') IN ('array','null')
+    AND jsonb_typeof(draft_definition->'public_response') = 'object'
+    AND jsonb_typeof(draft_definition->'outcome') = 'object'
   )
 );
+-- Assemble the strict draft contract from its relational metadata and nested definition.
+CREATE FUNCTION management.api_definition(api management.apis) RETURNS jsonb
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog AS $$
+  SELECT api.draft_definition || jsonb_build_object(
+    'name',api.name,'method',api.method,'path',api.path,'group_id',api.group_id,'service_id',api.service_id
+  ) || CASE WHEN api.description = '' THEN '{}'::jsonb ELSE jsonb_build_object('description',api.description) END
+$$;
+REVOKE ALL ON FUNCTION management.api_definition(management.apis) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION management.api_definition(management.apis) TO sona_server;
+
 CREATE INDEX apis_by_group ON management.apis(group_id);
 CREATE INDEX apis_by_shared_service ON management.apis(shared_service_product_id, service_id)
   WHERE shared_service_product_id IS NOT NULL;
@@ -191,8 +198,19 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+CREATE FUNCTION management.advance_api_draft_generation() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+  NEW.draft_generation := OLD.draft_generation;
+  IF (NEW.name,NEW.description,NEW.method,NEW.path,NEW.group_id,NEW.service_id,NEW.draft_definition)
+     IS DISTINCT FROM (OLD.name,OLD.description,OLD.method,OLD.path,OLD.group_id,OLD.service_id,OLD.draft_definition) THEN
+    NEW.draft_generation := OLD.draft_generation + 1;
+  END IF;
+  RETURN NEW;
+END;
+$$;
 CREATE TRIGGER advance_api_draft BEFORE UPDATE ON management.apis
-  FOR EACH ROW EXECUTE FUNCTION management.advance_draft_generation();
+  FOR EACH ROW EXECUTE FUNCTION management.advance_api_draft_generation();
 CREATE TRIGGER advance_service_draft BEFORE UPDATE ON management.services
   FOR EACH ROW EXECUTE FUNCTION management.advance_draft_generation();
 
