@@ -257,6 +257,9 @@ VALUES('operations.target','Target',(SELECT product_id FROM management.api_group
 		t.Fatal(err)
 	}
 	invoke(s.callAnalysisHTTP, &analysis)
+	if !analysis.RequestedFrom.Before(analysis.RetainedFrom) || !analysis.From.Equal(analysis.RetainedFrom) {
+		t.Fatalf("analysis did not report clipped call retention: %+v", analysis)
+	}
 	if len(analysis.Groups) != 1 || analysis.Groups[0].Count != 1 || analysis.Groups[0].Reason != "token_expired" || analysis.Groups[0].P95 == nil || *analysis.Groups[0].P95 != 1 || analysis.Groups[0].Trace == "" || analysis.Groups[0].ServiceID != "" || analysis.Groups[0].Distribution[5] != 1 || len(analysis.Groups[0].Signature) != 64 {
 		t.Fatalf("unexpected grouped results: %+v", analysis)
 	}
@@ -370,7 +373,8 @@ VALUES('operations.target','Target',(SELECT product_id FROM management.api_group
 		len(workspace.TopAPIs.Volume) != 0 || len(workspace.TopAPIs.Rejected) != 0 {
 		t.Fatalf("unexpected workspace breakdown: %+v", workspace)
 	}
-	if workspace.To.Sub(workspace.From) != 24*time.Hour || len(workspace.Buckets) != 24 || len(workspace.Unavailable) > 0 {
+	if workspace.To.Sub(workspace.From) != 24*time.Hour || len(workspace.Buckets) != 24 || len(workspace.Unavailable) > 0 ||
+		workspace.ComparisonComplete || !workspace.RetainedFrom.After(workspace.From) {
 		t.Fatalf("invalid hourly workspace: %+v", workspace)
 	}
 	from := workspace.From
@@ -396,6 +400,13 @@ VALUES('operations.target','Target',(SELECT product_id FROM management.api_group
 	}
 
 	occurredAt := calls[0].OccurredAt.Format(time.RFC3339Nano)
+	retentionResponse := httptest.NewRecorder()
+	s.calls(retentionResponse, httptest.NewRequest(http.MethodGet, "/?to="+url.QueryEscape(workspace.From.Format(time.RFC3339Nano)), nil).WithContext(limited))
+	retainedFrom, parseErr := time.Parse(time.RFC3339Nano, retentionResponse.Header().Get(callRetentionHeader))
+	if retentionResponse.Code != http.StatusOK || parseErr != nil || !retainedFrom.Equal(workspace.RetainedFrom) ||
+		strings.TrimSpace(retentionResponse.Body.String()) != "[]" {
+		t.Fatalf("unexpected call history outside retention: %s (%s)", retentionResponse.Body, retainedFrom)
+	}
 	invoke(func(w http.ResponseWriter, r *http.Request) {
 		r.URL.RawQuery = url.Values{"from": {occurredAt}, "api_id": {one.ID}}.Encode()
 		s.calls(w, r)

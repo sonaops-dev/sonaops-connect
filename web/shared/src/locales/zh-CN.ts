@@ -1316,6 +1316,7 @@ export default {
   'overview.successRate': '成功率',
   'overview.updated': '更新于',
   'overview.vsPrevious': '较上期',
+  'overview.retainedFrom': '调用记录从 {available} 开始保留。对比需要两段区间都有完整留存。',
 
   'pageView.refresh': '刷新',
   'pageView.retryPage': '刷新页面数据',
@@ -2416,6 +2417,7 @@ export default {
   'callLogs.start': '开始时间 (UTC)',
   'callLogs.end': '结束时间 (UTC)',
   'callLogs.rangeUTC': '时间范围（UTC）',
+  'callLogs.retainedFrom': '调用记录从 {available} 开始保留。',
   'callLogs.fromUTC': '开始时间（UTC）',
   'callLogs.toUTC': '结束时间（UTC）',
   'dataTable.range': '第 {first}–{last} 条，共 {total} 条',
@@ -2580,6 +2582,7 @@ export default {
   'overviewTrend.bucketSuccessRate': '成功率 {rate}  ({success}/{total})',
   'overviewTrend.canceled': '客户端中断',
   'overviewTrend.chartUnavailable': '图表加载失败',
+  'overviewTrend.outsideRetention': '超出记录保留范围',
   'overviewTrend.firstEvent': '首事件',
   'overviewTrend.fullTimeline': '查看完整趋势',
   'overviewTrend.httpLatency': 'HTTP 耗时',

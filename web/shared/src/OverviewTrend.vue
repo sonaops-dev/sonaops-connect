@@ -23,6 +23,9 @@ function samples(b: Bucket) {
   const k = mode.value
   return k === 'http' || k === 'stream' ? b[k].count : b.total
 }
+function historyAvailable(b: Bucket) {
+  return Date.parse(b.to) > Date.parse(props.data.retained_from)
+}
 const active = computed(() => props.data.buckets.filter((b) => samples(b) > 0))
 const timeline = ref(false)
 const compact = computed(() => active.value.length <= 2 && !timeline.value)
@@ -61,6 +64,7 @@ function details(b: Bucket) {
       .map((value) => new Date(value).toISOString().slice(5, 23).replace('T', ' '))
       .join(' – ') + ' UTC'
   const lines = [prefix]
+  if (!historyAvailable(b)) return lines.concat(t('overviewTrend.outsideRetention')).join('\n')
   const kind = mode.value
   if (kind === 'volume') {
     lines.push(t('overviewTrend.total', { count: b.total.toLocaleString(locale.value) }))
@@ -112,7 +116,7 @@ function draw() {
           barMaxWidth: 32,
           barWidth: '62%',
           color: colors[k],
-          data: buckets.map((b) => b[k]),
+          data: buckets.map((b) => (historyAvailable(b) ? b[k] : null)),
         }))
       : percent
         ? [

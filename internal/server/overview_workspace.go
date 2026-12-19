@@ -77,7 +77,7 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 	if module == "" || module == "traffic" {
 		modules++
 		part = &out.WorkspaceTraffic
-		out.WorkspaceTraffic, err = statistics.ReadWorkspaceTraffic(ctx, s.DB, window, admin, actorType, a.ID)
+		out.WorkspaceTraffic, err = s.readWorkspaceTraffic(ctx, window, admin, actorType, a.ID)
 		if err != nil {
 			out.MarkUnavailable(ctx, "traffic", err)
 		}
@@ -132,6 +132,15 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 		part = &out
 	}
 	platform.JSON(w, http.StatusOK, part)
+}
+
+func (s *service) readWorkspaceTraffic(ctx context.Context, window statistics.Window, admin bool, actorType, actorID string) (statistics.WorkspaceTraffic, error) {
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return statistics.EmptyWorkspaceTraffic(window), err
+	}
+	defer tx.Rollback(ctx)
+	return statistics.ReadWorkspaceTraffic(ctx, tx, window, admin, actorType, actorID)
 }
 
 func (s *service) overviewRelease(ctx context.Context, window statistics.Window) (overviewRelease, error) {

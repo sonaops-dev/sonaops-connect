@@ -12,11 +12,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
-	"github.com/sonaops/sonaops-connect/internal/platform/store"
 	"github.com/sonaops/sonaops-connect/internal/server/catalog"
+	"github.com/sonaops/sonaops-connect/internal/server/statistics"
 )
 
 var traceIDPattern = regexp.MustCompile("^[0-9a-f]{32}$")
+
+const callRetentionHeader = "Sonaops-Log-Retained-From"
 
 type callDiagnostics struct {
 	TraceID   string              `json:"trace_id"`
@@ -146,32 +148,6 @@ func (s *service) readCalls(w http.ResponseWriter, r *http.Request, analysis boo
 		platform.Problem(w, http.StatusForbidden, "Developer identity required")
 		return
 	}
-	// Use the same published, authorized routes as the portal catalog.
-	type logResource struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-		Path string `json:"path"`
-	}
-	resources := []logResource{}
-	var db store.DBTX = s.DB
-	if identity.DeveloperID != "" {
-		// A revocation or new publication cannot race the log query.
-		tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		defer tx.Rollback(ctx)
-		db = tx
-		routes, err := catalog.PublicContracts(ctx, tx, identity.DeveloperID)
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		for _, route := range routes {
-			resources = append(resources, logResource{route.ID, route.Name, route.Path})
-		}
-	}
 	var version *int64
 	if query.Has("version_id") {
 		id, e := strconv.ParseInt(query.Get("version_id"), 10, 64)
@@ -207,6 +183,42 @@ func (s *service) readCalls(w http.ResponseWriter, r *http.Request, analysis boo
 			return
 		}
 	}
+	// Use the same published, authorized routes as the portal catalog.
+	type logResource struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		Path string `json:"path"`
+	}
+	resources := []logResource{}
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	if identity.DeveloperID != "" {
+		// A revocation or new publication cannot race the log query.
+		routes, err := catalog.PublicContracts(ctx, tx, identity.DeveloperID)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		for _, route := range routes {
+			resources = append(resources, logResource{route.ID, route.Name, route.Path})
+		}
+	}
+	retainedFrom, err := statistics.RetainedSince(ctx, tx, time.Now().UTC())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	requestedFrom := from
+	if from == nil || from.Before(retainedFrom) {
+		from = &retainedFrom
+	}
+	if to != nil && !from.Before(*to) {
+		from = to
+	}
 	args := []any{identity.DeveloperID, appID, apiID, status, limit,
 		identity.Role == "admin" || identity.Role == "developer", managementAccess(ctx).ActorType(), identity.ID, from, to,
 		identity.Role == "admin", hasManagementScopes(ctx, "applications:read"), hasManagementScopes(ctx, "apis:read"),
@@ -214,10 +226,11 @@ func (s *service) readCalls(w http.ResponseWriter, r *http.Request, analysis boo
 		query.Get("result_group"), query.Get("outcome"), query.Get("termination_reason"), query.Get("protocol"), minLatency, traceID, version}
 	if analysis {
 		args = append(args, hasManagementScopes(ctx, "services:read"), query.Get("service_id"), query.Has("deviations"))
-		s.analyzeCalls(w, r, db, args, *from, *to)
+		report := callAnalysis{From: *from, To: *to, RequestedFrom: *requestedFrom, RetainedFrom: retainedFrom, Groups: []callCohort{}}
+		s.analyzeCalls(w, r, tx, args, report)
 		return
 	}
-	rows, err := db.Query(ctx, `SELECT
+	rows, err := tx.Query(ctx, `SELECT
 CASE WHEN $1='' AND $17<>'' THEN jsonb_build_object('trace_id',c.trace_id,'span_id',c.span_id,'version_id',c.version_id,'timing',c.timing) END,
 audit.call_category(c.outcome,c.termination_reason),c.protocol,c.response_format,
 c.outcome,CASE WHEN $1='' THEN c.service_observation ELSE '' END,c.termination_reason,c.write_outcome_unknown,
@@ -238,6 +251,8 @@ ORDER BY c.occurred_at DESC,c.id DESC LIMIT $5`, args...)
 		s.fail(w, r, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(callRetentionHeader, retainedFrom.Format(time.RFC3339Nano))
 	platform.JSON(w, http.StatusOK, items)
 }
 

@@ -19,6 +19,15 @@ export class APIError extends Error {
 }
 
 export async function request<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
+  const response = await requestResponse(path, method, data)
+  return (response.status === 204 ? undefined : await response.json()) as T
+}
+
+export async function requestResponse(
+  path: string,
+  method = 'GET',
+  data?: unknown,
+): Promise<Response> {
   const response = await fetch(path, {
     method,
     credentials: 'same-origin',
@@ -41,7 +50,7 @@ export async function request<T>(path: string, method = 'GET', data?: unknown): 
       value,
     )
   }
-  return (response.status === 204 ? undefined : await response.json()) as T
+  return response
 }
 
 export function message(error: unknown) {

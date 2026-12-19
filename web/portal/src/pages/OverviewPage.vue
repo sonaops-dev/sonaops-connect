@@ -105,18 +105,19 @@ const metrics = computed<Metric[]>(() => {
       label: t('overviewPortal.requests'),
       value: traffic.value ? info.total : '-',
       current: info.total,
-      previous: traffic.value ? info.previous.total : undefined,
+      previous: traffic.value && info.comparison_complete ? info.previous.total : undefined,
     },
     {
       kind: 'rate',
       label: t('overviewConsole.successRate'),
       value: traffic.value ? rate(info.success, info.total) : '-',
       current: info.total ? (100 * info.success) / info.total : null,
-      previous: !traffic.value
-        ? undefined
-        : info.previous.total
-          ? (100 * info.previous.success) / info.previous.total
-          : null,
+      previous:
+        !traffic.value || !info.comparison_complete
+          ? undefined
+          : info.previous.total
+            ? (100 * info.previous.success) / info.previous.total
+            : null,
       points: true,
     },
   ]
@@ -247,6 +248,11 @@ const applicationColumns = computed(() => [
         v-if="connected"
         :items="metrics"
       />
+      <Alert
+        v-if="connected && traffic && !overview.comparison_complete"
+        type="warning"
+        >{{ t('overview.retainedFrom', { available: timestamp(overview.retained_from) }) }}</Alert
+      >
       <small v-if="connected && filters.application">{{
         t('overviewPortal.applicationFilterHint')
       }}</small>

@@ -32,7 +32,14 @@ type releaseSignals struct {
 // observation to the service currently selected by a draft.
 func readReleaseSignals(ctx context.Context, tx pgx.Tx, version int64, w statistics.Window) (releaseSignals, error) {
 	out := releaseSignals{From: w.From, To: w.To}
-	err := tx.QueryRow(ctx, `WITH snapshots AS MATERIALIZED (
+	retainedFrom, err := statistics.RetainedSince(ctx, tx, w.To)
+	if err != nil {
+		return out, err
+	}
+	if retainedFrom.After(out.From) {
+		out.From = retainedFrom
+	}
+	err = tx.QueryRow(ctx, `WITH snapshots AS MATERIALIZED (
  SELECT id,snapshot->'payload' AS payload FROM gateway.versions WHERE id<=$1 ORDER BY id DESC LIMIT 2
  ), entries AS (
  SELECT id,kind,entry->>'id' AS key,entry FROM snapshots
@@ -66,7 +73,7 @@ func readReleaseSignals(ctx context.Context, tx pgx.Tx, version int64, w statist
  coalesce(sum(n) FILTER(WHERE result='ignored'),0)::bigint,
  coalesce((array_agg(reason ORDER BY n DESC,reason) FILTER(WHERE result='failure'))[1],'')
  FROM observations o JOIN management.services u ON u.id::text=o.service_id
- GROUP BY u.id,u.identifier ORDER BY failures DESC,sum(n) DESC,u.id LIMIT 5`, version, w.From, w.To)
+ GROUP BY u.id,u.identifier ORDER BY failures DESC,sum(n) DESC,u.id LIMIT 5`, version, out.From, out.To)
 	if err != nil {
 		return out, err
 	}

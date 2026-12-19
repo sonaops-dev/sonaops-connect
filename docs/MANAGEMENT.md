@@ -25,6 +25,8 @@
 
 `GET /v1/logs` 以及内置控制台和门户的日志入口接受 `application` 和 `api`，用于按当前可见名称查询。`api` 也匹配可见路径。两个字段都接受完整 ID。需要精确匹配时可传入 `application_id`、`api_id` 或 `request_id`。时间条件 `from` 和 `to` 使用 RFC 3339，包含起点、排除终点。`status` 筛选 HTTP 状态。
 
+成功的列表响应包含 `Sonaops-Log-Retained-From` 响应头，给出连续留存区间的起点。列表和分析只使用该时间之后的记录。分析响应的 `requested_from` 给出要求的起点，`retained_from` 给出留存起点，`from` 至 `to` 给出用于统计和分桶的交集。交集为空时 `from` 等于 `to`。
+
 结果按时间和内部记录顺序倒序返回，`limit` 默认 50，最大 200。使用同一筛选条件并将最后一条记录的 `cursor` 传给 `before`，可以读取更早的记录。返回数组仅代表本批数据。应用名称、API 名称及路径来自当前授权可见的资源，空字符串表示该元数据不可用。门户使用已发布且当前可见的 API 契约。执行终态 `outcome`、HTTP 状态 `status` 与公开结果码 `code` 独立表达。
 
 ### 请求耗时详情

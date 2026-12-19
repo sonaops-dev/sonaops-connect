@@ -22,7 +22,12 @@ export interface Stats {
   websocket: { count: number }
 }
 export type Bucket = Stats & { from: string; to: string }
-export type Traffic = Bucket & { previous: Stats; buckets: Bucket[] }
+export type Traffic = Bucket & {
+  previous: Stats
+  retained_from: string
+  comparison_complete: boolean
+  buckets: Bucket[]
+}
 export interface Rank {
   id: string
   name: string

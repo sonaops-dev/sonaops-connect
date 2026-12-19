@@ -12,7 +12,7 @@ import (
 type callCohort struct {
 	APIID        string    `json:"api_id"`
 	APIName      string    `json:"api_name"`
-	ServiceID   string    `json:"service_id"`
+	ServiceID    string    `json:"service_id"`
 	Identifier   string    `json:"service"`
 	Deviation    string    `json:"deviation"`
 	Distribution []int64   `json:"distribution"`
@@ -27,14 +27,16 @@ type callCohort struct {
 	P95          *int64    `json:"p95_ms"`
 	Auth         *int64    `json:"authorization_p95_us"`
 	Mapping      *int64    `json:"mapping_p95_us"`
-	Service     *int64    `json:"service_p95_us"`
+	Service      *int64    `json:"service_p95_us"`
 	Write        *int64    `json:"write_p95_us"`
 	Trace        string    `json:"trace_id"`
 }
 type callAnalysis struct {
-	From   time.Time    `json:"from"`
-	To     time.Time    `json:"to"`
-	Groups []callCohort `json:"groups"`
+	From          time.Time    `json:"from"`
+	To            time.Time    `json:"to"`
+	RequestedFrom time.Time    `json:"requested_from"`
+	RetainedFrom  time.Time    `json:"retained_from"`
+	Groups        []callCohort `json:"groups"`
 }
 
 func (s *service) callAnalysisHTTP(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +48,12 @@ const analysisVisibilitySQL = `FROM audit.calls c LEFT JOIN management.services 
  WHERE p.actor_type=$7 AND p.actor_key=$8 AND p.scope='services:read'
  AND p.resource_kind='service' AND p.resource_id=u.id)))` + callFiltersSQL
 
-func (s *service) analyzeCalls(w http.ResponseWriter, r *http.Request, db store.DBTX, args []any, from, to time.Time) {
+func (s *service) analyzeCalls(w http.ResponseWriter, r *http.Request, db store.DBTX, args []any, report callAnalysis) {
+	if !report.From.Before(report.To) {
+		w.Header().Set("Cache-Control", "no-store")
+		platform.JSON(w, 200, report)
+		return
+	}
 	// Use the log list's joins, visibility and filters without a page limit.
 	// Only the final groups are limited. Keep stream setup separate from session lifetime.
 	rows, err := db.Query(r.Context(), `WITH matching AS (
@@ -79,11 +86,11 @@ func (s *service) analyzeCalls(w http.ResponseWriter, r *http.Request, db store.
 		s.fail(w, r, err)
 		return
 	}
-	groups, err := pgx.CollectRows(rows, pgx.RowToStructByPos[callCohort])
+	report.Groups, err = pgx.CollectRows(rows, pgx.RowToStructByPos[callCohort])
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	platform.JSON(w, 200, callAnalysis{from, to, groups})
+	platform.JSON(w, 200, report)
 }

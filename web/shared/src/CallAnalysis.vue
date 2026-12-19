@@ -41,7 +41,13 @@ type Group = {
   write_p95_us: number | null
   trace_id: string
 }
-type Report = { from: string; to: string; groups: Group[] }
+type Report = {
+  from: string
+  to: string
+  requested_from: string
+  retained_from: string
+  groups: Group[]
+}
 const report = ref<Report>()
 const visible = ref(false)
 const loading = ref(false)
@@ -135,7 +141,14 @@ function ms(us: number | null) {
       >{{ failure }}</Alert
     >
     <template v-if="report">
-      <p>{{ timestamp(report.from) }} – {{ timestamp(report.to) }}</p>
+      <Alert
+        v-if="Date.parse(report.requested_from) < Date.parse(report.retained_from)"
+        type="warning"
+        >{{ t('callLogs.retainedFrom', { available: timestamp(report.retained_from) }) }}</Alert
+      >
+      <p v-if="report.from !== report.to">
+        {{ timestamp(report.from) }} – {{ timestamp(report.to) }}
+      </p>
       <p v-if="!report.groups.length">{{ t('deps.empty') }}</p>
       <article
         v-for="row in report.groups"

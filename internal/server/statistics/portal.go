@@ -56,7 +56,11 @@ func ReadPortalApplications(ctx context.Context, db store.DBTX, window Window, d
 
 func ReadPortalActivity(ctx context.Context, db store.DBTX, window Window, developer, selected string) (PortalActivity, error) {
 	out := PortalActivity{Traffic: window.EmptyTraffic(), TopAPIs: []RankedAPI{}, RecentFailures: []Failure{}}
-	err := db.QueryRow(ctx, portalActivitySQL, window.From, window.To, window.Step, developer, selected, window.previousFrom()).
+	retainedFrom, err := RetainedSince(ctx, db, window.To)
+	if err != nil {
+		return out, err
+	}
+	err = db.QueryRow(ctx, portalActivitySQL, window.From, window.To, window.Step, developer, selected, out.activityStart(window, retainedFrom)).
 		Scan(&out.Counts, &out.Previous, &out.Buckets, &out.TopAPIs, &out.RecentFailures, &out.Applications)
 	return out, err
 }

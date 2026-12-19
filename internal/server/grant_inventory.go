@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/platform"
-	"github.com/sonaops/sonaops-connect/internal/platform/store"
+	"github.com/sonaops/sonaops-connect/internal/server/statistics"
 )
 
 var inventoryScopes = []string{"apis:read", "logs:read", "developers:read", "applications:read"}
@@ -122,14 +122,10 @@ func (s *service) readInventory(ctx context.Context, q inventoryQuery) (inventor
 	}
 	out.To = out.To.UTC()
 	out.RequestedFrom = out.To.Add(-time.Duration(q.Days) * 24 * time.Hour)
-	_, policy, err := platform.ReadOperatingPolicy(ctx, store.New(tx))
+	out.RetainedFrom, err = statistics.RetainedSince(ctx, tx, out.To)
 	if err != nil {
 		return out, err
 	}
-	if err := tx.QueryRow(ctx, "SELECT audit.call_history_since($1,$2)", out.To, policy.CallRetentionDays).Scan(&out.RetainedFrom); err != nil {
-		return out, err
-	}
-	out.RetainedFrom = out.RetainedFrom.UTC()
 	out.From = out.RequestedFrom
 	if out.RetainedFrom.After(out.From) {
 		out.From = out.RetainedFrom

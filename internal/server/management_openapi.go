@@ -267,6 +267,14 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 		if route.path == "/services/{id}/preview" {
 			responses["200"] = managementResponse("Connection check failed; no preview was created", shape.response, schemas)
 		}
+		if route.path == "/logs" {
+			responses["200"].(map[string]any)["headers"] = map[string]any{
+				callRetentionHeader: map[string]any{
+					"description": "Start of the continuous retained call history",
+					"schema":      map[string]string{"type": "string", "format": "date-time"},
+				},
+			}
+		}
 		operation := map[string]any{
 			"operationId": id, "responses": responses,
 			"security": []map[string][]string{{"ManagementOAuth": scopes}},

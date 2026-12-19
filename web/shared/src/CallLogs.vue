@@ -20,6 +20,8 @@ import {
   callResultGroups,
   message,
   request,
+  requestResponse,
+  timestamp,
   uiMessage,
 } from './api'
 import type { CallLog } from './api'
@@ -140,6 +142,11 @@ const showAppliedFilters = computed(
 const loading = ref(false)
 const error = ref('')
 const rows = ref<CallLog[]>([])
+const retainedFrom = ref<string>()
+const clippedRange = computed(() => {
+  const start = appliedFilter.value.from || appliedFilter.value.to
+  return !!start && Date.parse(start) < Date.parse(retainedFrom.value ?? '')
+})
 const hasLoaded = ref(false)
 const loadStatus = ref<LoadStatus>('initial-loading')
 const selected = ref<CallLog>()
@@ -197,8 +204,10 @@ async function load(page?: number, fromRoute = false) {
     const before =
       page === undefined ? '' : (cursors.value[page] ?? rows.value.at(-1)?.cursor ?? '')
     if (before) params.set('before', before)
-    const result = await request<CallLog[]>(props.endpoint + '?' + params)
+    const response = await requestResponse(props.endpoint + '?' + params)
+    const result = (await response.json()) as CallLog[]
     if (current !== revision) return
+    retainedFrom.value = response.headers.get('Sonaops-Log-Retained-From') ?? undefined
     rows.value = result.slice(0, pageSize)
     if (
       fromRoute &&
@@ -225,6 +234,7 @@ async function load(page?: number, fromRoute = false) {
       hasLoaded.value = false
       selected.value = undefined
       rows.value = []
+      retainedFrom.value = undefined
       cursors.value = ['']
       failedPage.value = undefined
       error.value = err.status === 401 ? 'common.sessionExpired' : message(err)
@@ -527,6 +537,11 @@ watch(
       layout="list"
     />
     <template v-if="hasLoaded">
+      <Alert
+        v-if="clippedRange"
+        type="warning"
+        >{{ t('callLogs.retainedFrom', { available: timestamp(retainedFrom) }) }}</Alert
+      >
       <div
         v-if="showAppliedFilters && hasAppliedFilter"
         class="results-note"

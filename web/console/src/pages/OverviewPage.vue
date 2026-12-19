@@ -104,21 +104,21 @@ function changeRange(value: Period) {
 const metrics = computed<Metric[]>(() => {
   const d = data.value
   if (!d) return []
-  const prev = d.previous
+  const prev = d.comparison_complete ? d.previous : undefined
   return [
     {
       kind: 'volume',
       label: t('overviewConsole.requests'),
       value: d.total,
       current: d.total,
-      previous: prev.total,
+      previous: prev?.total,
     },
     {
       kind: 'rate',
       label: t('overviewConsole.successRateMetric'),
       value: rate(d.success, d.total),
       current: d.total ? (100 * d.success) / d.total : null,
-      previous: prev.total ? (100 * prev.success) / prev.total : null,
+      previous: prev?.total ? (100 * prev.success) / prev.total : null,
       points: true,
     },
     {
@@ -126,14 +126,14 @@ const metrics = computed<Metric[]>(() => {
       label: t('overviewConsole.httpP95Latency'),
       value: ms(d.http.p95_ms),
       current: d.http.p95_ms,
-      previous: prev.http.p95_ms,
+      previous: prev?.http.p95_ms,
     },
     {
       kind: 'errors',
       label: t('overviewConsole.systemErrors'),
       value: d.errors,
       current: d.errors,
-      previous: prev.errors,
+      previous: prev?.errors,
     },
   ]
 })
@@ -307,6 +307,11 @@ const deploymentNotices = computed(() => {
         v-if="showTraffic"
         :items="metrics"
       />
+      <Alert
+        v-if="showTraffic && !data.comparison_complete"
+        type="warning"
+        >{{ t('overview.retainedFrom', { available: timestamp(data.retained_from) }) }}</Alert
+      >
       <div class="dashboard">
         <div class="stack">
           <OverviewTrend

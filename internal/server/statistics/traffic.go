@@ -41,9 +41,11 @@ type Bucket struct {
 
 type Traffic struct {
 	Bucket
-	Previous    Counts   `json:"previous"`
-	Buckets     []Bucket `json:"buckets"`
-	Unavailable []string `json:"unavailable"`
+	Previous           Counts    `json:"previous"`
+	RetainedFrom       time.Time `json:"retained_from"`
+	ComparisonComplete bool      `json:"comparison_complete"`
+	Buckets            []Bucket  `json:"buckets"`
+	Unavailable        []string  `json:"unavailable"`
 }
 
 type Reason struct {
@@ -104,6 +106,16 @@ func (w Window) EmptyTraffic() Traffic {
 		Buckets:     []Bucket{},
 		Unavailable: []string{},
 	}
+}
+
+func (t *Traffic) activityStart(w Window, retainedFrom time.Time) time.Time {
+	t.RetainedFrom = retainedFrom
+	previousFrom := w.previousFrom()
+	t.ComparisonComplete = !retainedFrom.After(previousFrom)
+	if retainedFrom.After(previousFrom) {
+		return retainedFrom
+	}
+	return previousFrom
 }
 
 // A partially available dashboard must be distinguishable from an empty window.

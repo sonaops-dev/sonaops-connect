@@ -49,6 +49,7 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 	exec("INSERT INTO auth.credentials(application_id,digest) VALUES($1,'private-credential-value')", first)
 	exec("INSERT INTO management.developer_api_permissions(developer_id,api_id,granted_by) VALUES($1,$2,$3)", owner, one.ID, actor(admin).ID)
 	exec("INSERT INTO management.application_apis(application_id,developer_id,api_id) VALUES($1,$2,$3),($4,$2,$3)", first, owner, one.ID, second)
+	exec("UPDATE audit.call_retention SET oldest_intact_at=now()-interval '90 minutes'")
 	// HTTP 200 is independent of the business outcome. Percentiles below
 	// are exact discrete observations from the fourteen 1..14 ms samples.
 	exec(`INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,
@@ -82,7 +83,8 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 	var app portalOverview
 	payload := invoke(portal, s.portalOverview, "range=1h&application_id="+first, 200, &app)
 	if len(app.Unavailable) != 0 || app.Total != 14 || app.Success != 0 || app.Rejected != 14 || app.Errors != 0 || app.Canceled != 0 ||
-		app.Previous.Total != 1 || app.Previous.Rejected != 1 || app.FirstSuccessAt != nil || len(app.Applications) != 2 ||
+		app.Previous.Total != 1 || app.Previous.Rejected != 1 || app.ComparisonComplete || app.RetainedFrom.After(app.From) ||
+		app.FirstSuccessAt != nil || len(app.Applications) != 2 ||
 		app.APIs != 1 || !app.Applications[0].HasCredentials || app.Applications[1].HasCredentials || app.Applications[1].Total != 4 ||
 		len(app.Applications[0].APIIDs) != 1 || app.Applications[0].APIIDs[0] != one.ID || len(app.RecentFailures) != 5 ||
 		app.RecentFailures[0].Status != 200 || app.RecentFailures[0].Category != "rejected" || app.RecentFailures[0].ApplicationID != first {

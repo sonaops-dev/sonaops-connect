@@ -1427,6 +1427,8 @@ export default {
   'overview.successRate': 'Success rate',
   'overview.updated': 'Updated',
   'overview.vsPrevious': 'vs previous',
+  'overview.retainedFrom':
+    'Retained call history starts at {available}. Comparisons require complete coverage of both periods.',
 
   'pageView.refresh': 'Refresh',
   'pageView.retryPage': 'Refresh page data',
@@ -2600,6 +2602,7 @@ export default {
   'callLogs.start': 'Start time (UTC)',
   'callLogs.end': 'End time (UTC)',
   'callLogs.rangeUTC': 'Time range (UTC)',
+  'callLogs.retainedFrom': 'Retained call history starts at {available}.',
   'callLogs.fromUTC': 'From (UTC)',
   'callLogs.toUTC': 'To (UTC)',
   'dataTable.range': 'Showing {first}–{last} of {total}',
@@ -2772,6 +2775,7 @@ export default {
   'overviewTrend.bucketSuccessRate': 'Success {rate}  ({success}/{total})',
   'overviewTrend.canceled': 'Canceled',
   'overviewTrend.chartUnavailable': 'Chart unavailable',
+  'overviewTrend.outsideRetention': 'Outside retained history',
   'overviewTrend.firstEvent': 'First event',
   'overviewTrend.fullTimeline': 'Full timeline',
   'overviewTrend.httpLatency': 'HTTP latency',

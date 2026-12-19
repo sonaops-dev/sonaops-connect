@@ -29,7 +29,11 @@ func EmptyWorkspaceTraffic(window Window) WorkspaceTraffic {
 
 func ReadWorkspaceTraffic(ctx context.Context, db store.DBTX, window Window, admin bool, actorType, actorID string) (WorkspaceTraffic, error) {
 	out := EmptyWorkspaceTraffic(window)
-	err := db.QueryRow(ctx, workspaceSQL, window.From, window.To, window.Step, admin, actorType, actorID, window.previousFrom()).
+	retainedFrom, err := RetainedSince(ctx, db, window.To)
+	if err != nil {
+		return out, err
+	}
+	err = db.QueryRow(ctx, workspaceSQL, window.From, window.To, window.Step, admin, actorType, actorID, out.activityStart(window, retainedFrom)).
 		Scan(&out.Counts, &out.Previous, &out.Buckets, &out.TopAPIs.Volume, &out.TopAPIs.Rejected, &out.TopAPIs.Errors, &out.TopAPIs.Latency, &out.Reasons)
 	return out, err
 }
