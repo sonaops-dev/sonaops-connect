@@ -282,6 +282,18 @@ export default {
   'stream.incompleteRecords': '记录流发生错误或在约定的完成条件前结束。',
   'task.operation': '操作',
   'task.related': '已授权的任务接口',
+  'callAnalysis.title': '调用分析',
+  'callAnalysis.version': '发布版本 ID',
+  'callAnalysis.filtered': '使用已应用的筛选',
+  'callAnalysis.failures': '结果分类改为非成功',
+  'callAnalysis.slow': '慢请求 · 默认 ≥ 1 秒',
+  'callAnalysis.hint':
+    '使用已应用的筛选和慢请求阈值。默认最近 24 小时，最长 30 天，按次数展示前 50 组。流式耗时取首事件，WebSocket 取会话时长。阶段 P95 仅统计有记录的值，阶段可能重叠，不可相加。',
+  'callAnalysis.samples': '{count} 次调用',
+  'callAnalysis.noVersion': '无版本记录',
+  'callAnalysis.trace': '查看样本追踪',
+  'callAnalysis.stages':
+    'P95 · 授权 {auth} · 请求映射 {mapping} · 上游尝试 {upstream} · 下游写出 {write}',
   'accessCheck.title': '诊断 API 权限',
   'accessCheck.select': '选择 API',
   'accessCheck.scope':
@@ -315,6 +327,8 @@ export default {
   'deps.history': '自 {from} 起该 API 跨版本的调用记录。历史调用不表示当前已授权，日志可能不完整。',
   'deps.grantsOnly': '仅可查看当前授权。',
   'deps.none': '未观测到调用',
+  'migration.trend': '调用趋势 · 按起始时间分为 7 个等长时段',
+  'migration.frequency': '{count} 次调用，覆盖 {days} 个 UTC 日期',
   'migration.title': '迁移影响',
   'migration.range': '调用时间范围',
   'migration.days': '最近 {count} 天',

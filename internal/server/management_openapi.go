@@ -154,6 +154,7 @@ func managementShapes() map[string]openAPIOperation {
 		"GET /versions/{id}/performance":                   {"200", nil, managementSchema[releasePerformance]()},
 		"GET /versions/{id}/diff":                          {"200", nil, managementSchema[releaseComparison]()},
 		"POST /versions/{id}/plan":                         {"201", nil, managementSchema[apiChangePreview]()},
+		"GET /logs/analysis":                               {"200", nil, managementSchema[callAnalysis]()},
 		"GET /logs":                                        {"200", nil, managementSchema[[]call]()},
 		"GET /audit":                                       {"200", nil, managementSchema[[]event]()},
 		"GET /settings":                                    {"200", nil, policy},
@@ -355,11 +356,15 @@ func managementParameters(path string) []map[string]any {
 			parameters = append(parameters, map[string]any{"name": key, "in": "query", "schema": map[string]string{"type": "string", "format": "uuid"}})
 		}
 	}
-	if path == "/audit" || path == "/logs" {
+	if path == "/audit" || path == "/logs" || path == "/logs/analysis" {
 		parameters = append(parameters, map[string]any{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "maximum": 200}})
 	}
-	if path == "/logs" {
+	if path == "/logs" || path == "/logs/analysis" {
+		parameters = append(parameters, map[string]any{"name": "version_id", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1}})
 		for _, filter := range []string{"application", "api", "request_id", "trace_id", "before"} {
+			if filter == "before" && path != "/logs" {
+				continue
+			}
 			parameters = append(parameters, map[string]any{"name": filter, "in": "query", "schema": map[string]string{"type": "string"}})
 		}
 		for _, filter := range []string{"application_id", "api_id"} {

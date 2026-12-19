@@ -61,7 +61,42 @@ var callLogFilters = []struct {
 	{"termination_reason", contract.CallTerminationReasons[:]},
 }
 
+const callVisibilitySQL = `FROM audit.calls c
+LEFT JOIN management.applications app ON app.id::text=c.app_id AND (
+  $11 OR app.developer_id::text=$1 OR ($1='' AND $12 AND EXISTS (
+    SELECT 1 FROM management.resource_permissions p WHERE p.actor_type=$7 AND p.actor_key=$8
+    AND p.scope='applications:read' AND p.resource_kind='application' AND p.resource_id=app.id)))
+LEFT JOIN management.apis api ON api.id::text=c.api_id AND $1='' AND (
+  $11 OR ($13 AND EXISTS (
+    SELECT 1 FROM management.resource_permissions p WHERE p.actor_type=$7 AND p.actor_key=$8
+    AND p.scope='apis:read' AND p.resource_kind='api' AND p.resource_id=api.id)))
+LEFT JOIN jsonb_to_recordset($14::jsonb) AS exposed(id text,name text,path text) ON exposed.id=c.api_id
+WHERE ($1='' OR (app.id IS NOT NULL AND exposed.id IS NOT NULL))
+AND ($2='' OR c.app_id=$2) AND ($3='' OR c.api_id=$3) AND ($4=0 OR c.status=$4)
+AND ($9::timestamptz IS NULL OR c.occurred_at >= $9) AND ($10::timestamptz IS NULL OR c.occurred_at < $10)
+AND ($6::boolean OR EXISTS(SELECT 1 FROM management.resource_permissions p
+ WHERE p.actor_type=$7 AND p.actor_key=$8 AND p.scope='logs:read'
+ AND ((p.resource_kind='api' AND p.resource_id::text=c.api_id)
+ OR (p.resource_kind='application' AND p.resource_id::text=c.app_id))))
+AND ($15='' OR lower(c.app_id)=lower($15) OR strpos(lower(app.name),lower($15)) > 0)
+AND ($16='' OR lower(c.api_id)=lower($16) OR strpos(lower(coalesce(exposed.name,api.name)),lower($16)) > 0
+ OR strpos(lower(coalesce(exposed.path,api.path)),lower($16)) > 0)
+AND ($17='' OR c.request_id=$17)
+AND ($25='' OR c.trace_id=$25)
+AND ($18::timestamptz IS NULL OR (c.occurred_at,c.id) < ($18,$19::bigint))
+AND ($20='' OR audit.call_category(c.outcome,c.termination_reason)=$20
+  OR ($20='unsuccessful' AND audit.call_category(c.outcome,c.termination_reason)<>'success'))
+AND ($21='' OR c.outcome=$21) AND ($22='' OR c.termination_reason=$22)
+AND ($23='' OR c.protocol=$23)
+AND ($24::bigint IS NULL OR CASE WHEN c.protocol='stream'
+  THEN c.event_count>0 AND c.first_event_ms >= $24 ELSE c.latency_ms >= $24 END)
+AND ($26::bigint IS NULL OR c.version_id=$26)
+`
+
 func (s *service) calls(w http.ResponseWriter, r *http.Request) {
+	s.readCalls(w, r, false)
+}
+func (s *service) readCalls(w http.ResponseWriter, r *http.Request, analysis bool) {
 	query := r.URL.Query()
 	for _, values := range query {
 		if len(values) > 1 {
@@ -134,6 +169,42 @@ func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 			resources = append(resources, logResource{route.ID, route.Name, route.Path})
 		}
 	}
+	var version *int64
+	if query.Has("version_id") {
+		id, e := strconv.ParseInt(query.Get("version_id"), 10, 64)
+		if e != nil || id <= 0 || identity.DeveloperID != "" {
+			platform.Problem(w, 400, "Invalid version")
+			return
+		}
+		version = &id
+	}
+	if analysis {
+		if identity.DeveloperID != "" || query.Has("before") {
+			platform.Problem(w, 400, "Invalid analysis filters")
+			return
+		}
+		if to == nil {
+			end := time.Now().UTC()
+			to = &end
+		}
+		if from == nil {
+			start := to.Add(-24 * time.Hour)
+			from = &start
+		}
+		if !from.Before(*to) || to.Sub(*from) > 30*24*time.Hour {
+			platform.Problem(w, 400, "Select up to 30 days")
+			return
+		}
+	}
+	args := []any{identity.DeveloperID, appID, apiID, status, limit,
+		identity.Role == "admin" || identity.Role == "developer", managementAccess(ctx).ActorType(), identity.ID, from, to,
+		identity.Role == "admin", hasManagementScopes(ctx, "applications:read"), hasManagementScopes(ctx, "apis:read"),
+		resources, appSearch, apiSearch, requestID, before, beforeID,
+		query.Get("result_group"), query.Get("outcome"), query.Get("termination_reason"), query.Get("protocol"), minLatency, traceID, version}
+	if analysis {
+		s.analyzeCalls(w, r, db, args, *from, *to)
+		return
+	}
 	rows, err := db.Query(ctx, `SELECT
 CASE WHEN $1='' AND $17<>'' THEN jsonb_build_object('trace_id',c.trace_id,'span_id',c.span_id,'version_id',c.version_id,'timing',c.timing) END,
 audit.call_category(c.outcome,c.termination_reason),c.protocol,c.response_format,
@@ -144,40 +215,8 @@ to_char(c.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '/'
 c.app_id,c.api_id,c.method,c.status,c.code,c.latency_ms,
 ($1<>'' AND app.enabled AND exposed.id IS NOT NULL AND EXISTS (
   SELECT 1 FROM management.application_apis g WHERE g.application_id=app.id AND g.api_id::text=c.api_id))
-FROM audit.calls c
-LEFT JOIN management.applications app ON app.id::text=c.app_id AND (
-  $11 OR app.developer_id::text=$1 OR ($1='' AND $12 AND EXISTS (
-    SELECT 1 FROM management.resource_permissions p WHERE p.actor_type=$7 AND p.actor_key=$8
-    AND p.scope='applications:read' AND p.resource_kind='application' AND p.resource_id=app.id)))
-LEFT JOIN management.apis api ON api.id::text=c.api_id AND $1='' AND (
-  $11 OR ($13 AND EXISTS (
-    SELECT 1 FROM management.resource_permissions p WHERE p.actor_type=$7 AND p.actor_key=$8
-    AND p.scope='apis:read' AND p.resource_kind='api' AND p.resource_id=api.id)))
-LEFT JOIN jsonb_to_recordset($14::jsonb) AS exposed(id text,name text,path text) ON exposed.id=c.api_id
-WHERE ($1='' OR (app.id IS NOT NULL AND exposed.id IS NOT NULL))
-AND ($2='' OR c.app_id=$2) AND ($3='' OR c.api_id=$3) AND ($4=0 OR c.status=$4)
-AND ($9::timestamptz IS NULL OR c.occurred_at >= $9) AND ($10::timestamptz IS NULL OR c.occurred_at < $10)
-AND ($6::boolean OR EXISTS(SELECT 1 FROM management.resource_permissions p
- WHERE p.actor_type=$7 AND p.actor_key=$8 AND p.scope='logs:read'
- AND ((p.resource_kind='api' AND p.resource_id::text=c.api_id)
- OR (p.resource_kind='application' AND p.resource_id::text=c.app_id))))
-AND ($15='' OR lower(c.app_id)=lower($15) OR strpos(lower(app.name),lower($15)) > 0)
-AND ($16='' OR lower(c.api_id)=lower($16) OR strpos(lower(coalesce(exposed.name,api.name)),lower($16)) > 0
- OR strpos(lower(coalesce(exposed.path,api.path)),lower($16)) > 0)
-AND ($17='' OR c.request_id=$17)
-AND ($25='' OR c.trace_id=$25)
-AND ($18::timestamptz IS NULL OR (c.occurred_at,c.id) < ($18,$19::bigint))
-AND ($20='' OR audit.call_category(c.outcome,c.termination_reason)=$20
-  OR ($20='unsuccessful' AND audit.call_category(c.outcome,c.termination_reason)<>'success'))
-AND ($21='' OR c.outcome=$21) AND ($22='' OR c.termination_reason=$22)
-AND ($23='' OR c.protocol=$23)
-AND ($24::bigint IS NULL OR CASE WHEN c.protocol='stream'
-  THEN c.event_count>0 AND c.first_event_ms >= $24 ELSE c.latency_ms >= $24 END)
-ORDER BY c.occurred_at DESC,c.id DESC LIMIT $5`, identity.DeveloperID, appID, apiID, status, limit,
-		identity.Role == "admin" || identity.Role == "developer", managementAccess(ctx).ActorType(), identity.ID, from, to,
-		identity.Role == "admin", hasManagementScopes(ctx, "applications:read"), hasManagementScopes(ctx, "apis:read"),
-		resources, appSearch, apiSearch, requestID, before, beforeID,
-		query.Get("result_group"), query.Get("outcome"), query.Get("termination_reason"), query.Get("protocol"), minLatency, traceID)
+`+callVisibilitySQL+`
+ORDER BY c.occurred_at DESC,c.id DESC LIMIT $5`, args...)
 	if err != nil {
 		s.fail(w, r, err)
 		return

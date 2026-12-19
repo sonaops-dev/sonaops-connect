@@ -310,6 +310,18 @@ export default {
     'The record stream ended with an error or before its declared completion.',
   'task.operation': 'Operation',
   'task.related': 'Authorized task operations',
+  'callAnalysis.title': 'Analyze calls',
+  'callAnalysis.version': 'Release ID',
+  'callAnalysis.filtered': 'Applied filters',
+  'callAnalysis.failures': 'Change result to unsuccessful',
+  'callAnalysis.slow': 'Slow calls · default ≥ 1 s',
+  'callAnalysis.hint':
+    'Uses applied filters and the slow threshold if set. Defaults to 24 hours, up to 30 days. Top 50 groups by volume. Stream P95 uses first events and WebSocket uses session lifetime. Stage P95 uses measured values only, may overlap and cannot be summed.',
+  'callAnalysis.samples': '{count} calls',
+  'callAnalysis.noVersion': 'No release recorded',
+  'callAnalysis.trace': 'View sample trace',
+  'callAnalysis.stages':
+    'P95 · authorization {auth} · request mapping {mapping} · upstream attempts {upstream} · downstream write {write}',
   'accessCheck.title': 'Diagnose API access',
   'accessCheck.select': 'Select an API',
   'accessCheck.scope':
@@ -345,6 +357,8 @@ export default {
     'Calls to this API since {from}, across releases. Historical activity does not imply current access. Logs may be incomplete.',
   'deps.grantsOnly': 'Only current assignments are visible.',
   'deps.none': 'No calls observed',
+  'migration.trend': 'Call trend by interval start · 7 equal intervals',
+  'migration.frequency': '{count} calls on {days} UTC dates',
   'migration.title': 'Migration impact',
   'migration.range': 'Activity window',
   'migration.days': 'Last {count} days',

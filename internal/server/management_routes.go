@@ -94,6 +94,7 @@ func (s *service) managementRoutes() []managementRoute {
 		{"GET", "/versions/{id}/performance", "releases:read", s.releasePerformanceHTTP},
 		{"GET", "/versions/{id}/diff", "releases:read", s.versionDiff},
 		{"POST", "/versions/{id}/plan", "releases:rollback", s.planRollback},
+		{"GET", "/logs/analysis", "logs:read", s.callAnalysisHTTP},
 		{"GET", "/logs", "logs:read", s.calls},
 		{"GET", "/audit", "audit:read", s.events},
 		{"GET", "/settings", "settings:read", s.settings},

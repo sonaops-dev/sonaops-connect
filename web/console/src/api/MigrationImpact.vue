@@ -7,12 +7,15 @@ import { t, type MessageKey } from '../../../shared/src/locale'
 import { admin } from '../consoleAPI'
 
 interface Activity {
+  calls: number
+  active_utc_days: number
   granted: boolean
   last_call?: string
   last_success?: string
   outcome?: CallLog['outcome']
 }
 interface Report {
+  trend: { from: string; source: number; replacement: number }[]
   base_version: number
   family_id: string
   version: string
@@ -137,6 +140,20 @@ async function load(history: string[] = []) {
         </div>
         <div class="muted">{{ timestamp(report.from) }} – {{ timestamp(report.to) }}</div>
         <p>{{ t('migration.coverage') }}</p>
+        <details>
+          <summary>{{ t('migration.trend') }}</summary>
+          <div
+            v-for="(bucket, index) in report.trend"
+            :key="index"
+            class="trend"
+          >
+            <time>{{ timestamp(bucket.from) }}</time>
+            <span>{{ report.version }} · {{ bucket.source }}</span>
+            <span v-if="report.replacement_version"
+              >{{ report.replacement_version }} · {{ bucket.replacement }}</span
+            >
+          </div>
+        </details>
       </div>
       <p v-if="!report.applications.length && !report.unassigned.length">
         {{ t('migration.empty') }}
@@ -157,6 +174,11 @@ async function load(history: string[] = []) {
             <div>
               <code>{{ i ? report.replacement_version : report.version }}</code> ·
               {{ t(activity.granted ? 'migration.granted' : 'migration.noGrant') }}
+            </div>
+            <div>
+              {{
+                t('migration.frequency', { count: activity.calls, days: activity.active_utc_days })
+              }}
             </div>
             <div>{{ t('migration.last') }} · {{ timestamp(activity.last_call) }}</div>
             <div>
@@ -196,6 +218,13 @@ async function load(history: string[] = []) {
   </WorkspaceDrawer>
 </template>
 <style scoped>
+.trend {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding-block: 4px;
+}
 article,
 .migration-summary,
 section {

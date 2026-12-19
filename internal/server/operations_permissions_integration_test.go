@@ -245,6 +245,19 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	}
 	var calls []call
 	invoke(s.calls, &calls)
+	var analysis callAnalysis
+	invoke(s.callAnalysisHTTP, &analysis)
+	if len(analysis.Groups) != 1 || analysis.Groups[0].Count != 1 || analysis.Groups[0].Reason != "token_expired" || analysis.Groups[0].P95 == nil || *analysis.Groups[0].P95 != 1 || analysis.Groups[0].Trace == "" {
+		t.Fatalf("unexpected grouped results: %+v", analysis)
+	}
+	invoke(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.RawQuery = "version_id=42&protocol=http&min_latency_ms=1"
+		s.callAnalysisHTTP(w, r)
+	}, &analysis)
+	if len(analysis.Groups) != 0 {
+		t.Fatal("version filter ignored")
+	}
+
 	if len(calls) != 1 || calls[0].APIID != one.ID || calls[0].Diagnostics != nil {
 		t.Fatalf("logs exposed ungranted API: %+v", calls)
 	}

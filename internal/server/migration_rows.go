@@ -34,19 +34,27 @@ WITH permissions AS (
  ORDER BY kind,id LIMIT $11
 ), activity AS (
  SELECT DISTINCT ON (c.app_id,c.api_id) c.app_id,c.api_id,c.occurred_at,c.outcome,
+ count(*) OVER (PARTITION BY c.app_id,c.api_id) AS calls,
  max(c.occurred_at) FILTER (WHERE c.outcome='success') OVER (PARTITION BY c.app_id,c.api_id) AS success
  FROM page p JOIN audit.calls c ON p.kind='application' AND c.app_id=p.id::text
  WHERE c.api_id IN ($5::uuid::text,$6::uuid::text) AND c.occurred_at >= $7 AND c.occurred_at < $8
  ORDER BY c.app_id,c.api_id,c.occurred_at DESC,c.id DESC
+), days AS (
+ SELECT c.app_id,c.api_id,count(DISTINCT (c.occurred_at AT TIME ZONE 'UTC')::date) AS active
+ FROM page p JOIN audit.calls c ON p.kind='application' AND c.app_id=p.id::text
+ WHERE c.api_id IN ($5::uuid::text,$6::uuid::text) AND c.occurred_at >= $7 AND c.occurred_at < $8
+ GROUP BY c.app_id,c.api_id
 )
 SELECT p.kind,p.id::text,p.name,
- old_grant.api_id IS NOT NULL, old.occurred_at,old.success,coalesce(old.outcome,''),
- new_grant.api_id IS NOT NULL, replacement.occurred_at,replacement.success,coalesce(replacement.outcome,'')
+ old_grant.api_id IS NOT NULL, old.occurred_at,old.success,coalesce(old.outcome,''),coalesce(old.calls,0),coalesce(d1.active,0),
+ new_grant.api_id IS NOT NULL, replacement.occurred_at,replacement.success,coalesce(replacement.outcome,''),coalesce(replacement.calls,0),coalesce(d2.active,0)
 FROM page p
 LEFT JOIN management.application_apis old_grant ON p.kind='application' AND old_grant.application_id=p.id AND old_grant.api_id=$5
 LEFT JOIN management.application_apis new_grant ON p.kind='application' AND new_grant.application_id=p.id AND new_grant.api_id=$6
 LEFT JOIN activity old ON old.app_id=p.id::text AND old.api_id=$5::uuid::text
 LEFT JOIN activity replacement ON replacement.app_id=p.id::text AND replacement.api_id=$6::uuid::text
+LEFT JOIN days d1 ON d1.app_id=old.app_id AND d1.api_id=old.api_id
+LEFT JOIN days d2 ON d2.app_id=replacement.app_id AND d2.api_id=replacement.api_id
 ORDER BY p.kind,p.id`
 
 func (m *migrationImpact) loadRows(ctx context.Context, tx pgx.Tx, source, target, kind, after string, limit int) error {
@@ -56,6 +64,25 @@ func (m *migrationImpact) loadRows(ctx context.Context, tx pgx.Tx, source, targe
 	}
 	if after != "" {
 		afterID = after
+	}
+	trend, err := tx.Query(ctx, `WITH activity AS (
+ SELECT floor(extract(epoch FROM c.occurred_at-$4::timestamptz)*7/extract(epoch FROM $5::timestamptz-$4::timestamptz)) AS bucket,
+ c.api_id FROM audit.calls c JOIN management.applications a ON a.id::text=c.app_id
+ WHERE c.occurred_at >= $4 AND c.occurred_at < $5 AND c.api_id IN ($6::text,$7::text)
+ AND ($3 OR EXISTS (SELECT FROM management.resource_permissions p
+ WHERE p.actor_type=$1 AND p.actor_key=$2 AND p.scope='applications:read'
+ AND p.resource_kind='application' AND p.resource_id=a.id))
+ )
+ SELECT $4::timestamptz+($5::timestamptz-$4::timestamptz)*(n/7.0)::float8,
+ count(*) FILTER(WHERE a.api_id=$6), count(*) FILTER(WHERE a.api_id=$7)
+ FROM generate_series(0,6) n LEFT JOIN activity a ON a.bucket=n
+ GROUP BY n ORDER BY n`, managementAccess(ctx).ActorType(), actor(ctx).ID, actor(ctx).Role == "admin", m.From, m.To, source, targetID)
+	if err != nil {
+		return err
+	}
+	m.Trend, err = pgx.CollectRows(trend, pgx.RowToStructByPos[migrationBucket])
+	if err != nil {
+		return err
 	}
 	rows, err := tx.Query(ctx, migrationRowsSQL, managementAccess(ctx).ActorType(), actor(ctx).ID,
 		actor(ctx).Role == "admin", hasManagementScopes(ctx, "developers:read"), source, targetID, m.From, m.To, kind, afterID, limit+1)
@@ -72,8 +99,8 @@ func (m *migrationImpact) loadRows(ctx context.Context, tx pgx.Tx, source, targe
 		}
 		var row migrationRow
 		var next migrationActivity
-		if err = rows.Scan(&kind, &row.ID, &row.Name, &row.Source.Granted, &row.Source.LastCall, &row.Source.LastSuccess, &row.Source.Outcome,
-			&next.Granted, &next.LastCall, &next.LastSuccess, &next.Outcome); err != nil {
+		if err = rows.Scan(&kind, &row.ID, &row.Name, &row.Source.Granted, &row.Source.LastCall, &row.Source.LastSuccess, &row.Source.Outcome, &row.Source.Calls, &row.Source.ActiveDays,
+			&next.Granted, &next.LastCall, &next.LastSuccess, &next.Outcome, &next.Calls, &next.ActiveDays); err != nil {
 			return err
 		}
 		after = row.ID

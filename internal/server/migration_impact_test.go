@@ -136,6 +136,9 @@ func verifyMigrationImpact(t *testing.T, admin context.Context, s *service, writ
 		if access.CredentialID != "" {
 			verifyMigrationTransports(t, s, ctx, one, q)
 		}
+		if len(hidden.Trend) != 7 || hidden.Trend[0].Source != 1 || hidden.Trend[0].Replacement != 0 || hidden.Applications[0].Source.ActiveDays != 1 {
+			t.Fatalf("trend leaked hidden activity %+v", hidden)
+		}
 		if hidden.Replacement != "" || len(hidden.Applications) != 1 || hidden.Applications[0].Replacement != nil || hidden.Next != "" || hidden.Applications[0].Observation != "source_only" {
 			t.Fatalf("leak: %+v", hidden)
 		}

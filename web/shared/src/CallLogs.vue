@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CallAnalysis from './CallAnalysis.vue'
 import CallTiming from './CallTiming.vue'
 import StatusText from './StatusText.vue'
 import ListToolbar from './ListToolbar.vue'
@@ -66,6 +67,7 @@ const emptyFilter = {
   api: '',
   request_id: '',
   trace_id: '',
+  version_id: '',
   status: '',
   result_group: '',
   protocol: '',
@@ -84,6 +86,7 @@ const advancedCount = computed(
   () =>
     [
       filter.value.trace_id,
+      filter.value.version_id,
       filter.value.protocol,
       filter.value.status,
       filter.value.outcome,
@@ -95,7 +98,10 @@ const advancedCount = computed(
 function readFilters(params: URLSearchParams) {
   const current = { ...emptyFilter }
   for (const key of filterKeys) current[key] = params.get(key) ?? ''
-  if (props.endpoint !== '/manage/admin/logs') current.trace_id = ''
+  if (props.endpoint !== '/manage/admin/logs') {
+    current.trace_id = ''
+    current.version_id = ''
+  }
   return current
 }
 function paramsFor(query: LogFilter) {
@@ -229,6 +235,11 @@ async function load(page?: number, fromRoute = false) {
   } finally {
     if (current === revision) loading.value = false
   }
+}
+function viewTrace(trace_id: string) {
+  filter.value = { ...appliedFilter.value, trace_id }
+  advanced.value = true
+  void reload()
 }
 function reload() {
   return load()
@@ -386,6 +397,11 @@ watch(
         :input-attrs="{ 'aria-label': t('audit.requestId') }"
       />
       <div class="list-toolbar__actions">
+        <CallAnalysis
+          v-if="endpoint === '/manage/admin/logs' && loadStatus === 'ready' && !loading"
+          :query="paramsFor(appliedFilter).toString()"
+          @trace="viewTrace"
+        />
         <Button
           html-type="submit"
           type="primary"
@@ -428,6 +444,16 @@ watch(
             @change="filter[key] = String($event ?? '')"
           />
         </div>
+        <Input
+          v-if="endpoint === '/manage/admin/logs'"
+          class="list-toolbar__field log-request"
+          v-model="filter.version_id"
+          :disabled="loading"
+          allow-clear
+          :max-length="19"
+          :placeholder="t('callAnalysis.version')"
+          :input-attrs="{ 'aria-label': t('callAnalysis.version'), inputmode: 'numeric' }"
+        />
         <Input
           v-if="endpoint === '/manage/admin/logs'"
           class="list-toolbar__field log-request"
@@ -516,6 +542,9 @@ watch(
               >{{ t(label) }} · {{ resourceLabel(appliedFilter, field) }}
             </span>
           </template>
+          <span v-if="appliedFilter.version_id"
+            >{{ t('callAnalysis.version') }} · {{ appliedFilter.version_id }}</span
+          >
           <span v-if="appliedFilter.trace_id"
             >{{ t('audit.traceId') }} · <code>{{ appliedFilter.trace_id }}</code></span
           >

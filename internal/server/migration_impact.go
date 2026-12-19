@@ -25,6 +25,8 @@ type migrationQuery struct {
 }
 
 type migrationActivity struct {
+	Calls       int64      `json:"calls"`
+	ActiveDays  int64      `json:"active_utc_days"`
 	Granted     bool       `json:"granted"`
 	LastCall    *time.Time `json:"last_call,omitempty"`
 	LastSuccess *time.Time `json:"last_success,omitempty"`
@@ -39,7 +41,14 @@ type migrationRow struct {
 	Observation string             `json:"observation"`
 }
 
+type migrationBucket struct {
+	From        time.Time `json:"from"`
+	Source      int64     `json:"source"`
+	Replacement int64     `json:"replacement"`
+}
 type migrationImpact struct {
+	Trend []migrationBucket `json:"trend"`
+
 	Base         int64                `json:"base_version"`
 	From         time.Time            `json:"from"`
 	To           time.Time            `json:"to"`
