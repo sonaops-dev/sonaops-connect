@@ -210,3 +210,14 @@ HTTP 独立测试的客户端调用耗时包括创建 Python opener。该流程�
 可单独以 `python3 -I tests/capacity_client.py` 从标准输入读取一个 JSON 对象。仅用于临时验收栈，严格字段为整数 `port`、`count`、`concurrency` 和字符串 `token`、`ca`。由测试程序在内存中传入本次回环端口、短期应用令牌和 TLS 测试 CA 的 PEM 字符串，HTTP 的 `ca` 为空字符串。不接受主机名、URL、路径和自定义请求头。独立执行单批上限 400 次，使用外部测试控制器设置 30 秒进程时限，不将令牌写入命令行或文件。
 
 输出 `.local/capacity-http.json` 或 `.local/capacity-https.json`。每个阶段的 `client_stages_ms` 分别记录线程池排队、TCP 建连、TLS 握手、发送请求至响应头、读取并解码正文及不含排队的总耗时。各分位数独立计算，不可相加。保留按相同请求 ID 匹配的 Edge 和 Gateway 时延，额外入口探测单独列出。独立运行预算测试使用 `python3 -m unittest discover -s tests -p test_capacity_client.py`。
+
+### 独立进程实测
+
+2026-12-19 在本机 macOS arm64、Docker Linux aarch64、10 CPU、24,898,441,216 字节内存，按 `2995d4b` 源码先后执行独立 HTTP 与 HTTPS。使用默认预算，20 条 SSE、基线与混合各 100 个 JSON 请求、并发 10。每种协议各执行一次，全部 200 个请求均匹配 Edge 和网关审计，两轮错误数均为零，释放后应用租约和上游活动流均归零。
+
+| 协议 | 客户端排队 | TCP | TLS | 请求到响应头 | 正文 | 混合 JSON | Edge | Gateway | SSE 首事件 | 释放（秒） |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| HTTP | 93.82 | 1.80 | - | 15.36 | 0.11 | 15.50 | 15 | 12 | 32.94 | 1.335 |
+| HTTPS | 893.78 | 3.73 | 58.13 | 241.14 | 0.84 | 353.44 | 140 | 137 | 23.35 | 2.355 |
+
+除释放外均为 p95 毫秒。线程池一次提交整批任务，排队另列，混合 JSON 与首事件符合 1000 毫秒门槛，释放符合 15 秒门槛。HTTPS 的客户端排队和网关耗时均偏高，两轮部署、入口层数及同机负载不同，无法将差异全部归因于 TLS。未单独实测其他规模、独立主机或长稳。报告见本机 `.local/runtime-governance/2995d4b/.local/capacity-{http,https}.json`。预算单测通过，额外验证 `CAPACITY_CALLS=401` 在创建 Docker 项目前被拒绝。

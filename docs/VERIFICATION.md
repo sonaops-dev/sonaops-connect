@@ -222,3 +222,12 @@ Gateway 停机验收通过上游夹具观察连接关闭，同时检查 Redis �
 `./tests/acceptance.sh drain` 覆盖正常退出和强制退出。强制退出后，等待遗留租约过期并重新接入，再检查测试应用租约、夹具活动流、网关活动请求和重启后审计丢弃均归零。崩溃前尚未写入的审计可能丢失，重启后的丢弃计数不包含该部分。
 
 `da2522f` 上的 `./tests/acceptance.sh webhook-delivery` 通过，覆盖管理客户端授权前拒绝、授权后分页、OpenAPI 响应、限制目标失败聚合及重放后仅计算一条投递。另用 `./tests/webhook-delivery-integration.sh` 验证租约失效、临时失败、永久失败及人工重放成功后改计成功、延迟分位数与跨页一致性。Go 全仓 `go vet ./...`、`go test -count=1 -race ./...` 和 sqlc 重生成一致性检查通过。见本机 `.local/reliability-new/`。
+
+## 网关运行治理与投递积压验收
+
+本轮按提交隔离运行，日志保存在本机 `.local/runtime-governance/`。
+
+- `468d121` 上执行 `./tests/acceptance.sh node-pool`，两真实上游按 2∶1 分配。无业务流量时停止主节点，部署详情出现探测摘除与备用接管，恢复后回到主节点。停用主节点并中断另一节点，详情分别显示停用与探测摘除。核对探测结果字段和历史条数。独立 `./tests/release-lifecycle.sh` 四场景通过，包含未获上游资源许可时不能读取部署详情。
+- `7613d3d` 上执行 `./tests/acceptance.sh webhook-delivery`，验证授权、目标隔离、分页、重放、失败计数、OpenAPI、MCP 和私网指标。另用 `./tests/webhook-delivery-integration.sh` 验证持有租约、尚未到期的退避、待处理、失败超过 24 小时以及重放成功后移出积压。
+- `2995d4b` 的独立客户端 HTTP 与 HTTPS 结果见[容量记录](CAPACITY.md#独立进程实测)。核对本轮四项 Compose 验收的容器、网络及数据卷均已清理。
+- `898b3b3` 归档执行 `go vet ./...`、`go test -count=1 -race ./...`，并使用 sqlc v1.31.1 重新生成后比对，全部通过。单元测试覆盖时钟超前和过期快照、共享节点池排空去重、采样率 0、0.5、1、无效配置、满队列、TLS 接收端错误和停机刷新。未部署外部追踪系统。
