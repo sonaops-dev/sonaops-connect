@@ -728,7 +728,7 @@ func mcpServiceError(err error) error {
 	if errors.As(err, &report) {
 		return managementmcp.ToolError{Code: report.Code, Message: report.Message, Diagnostics: report.Diagnostics, Truncated: &report.Truncated}
 	}
-	var field productFieldError
+	var field metadataFieldError
 	var inputProblem draftTestProblem
 	var conflict releaseFault
 	var invalid bundleInputError

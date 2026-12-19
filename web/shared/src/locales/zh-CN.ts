@@ -1149,6 +1149,8 @@ export default {
   'groups.nameExample': '例如，订单管理',
   'groups.newApiGroup': '新建 API 分组',
   'groups.newGroup': '新建分组',
+  'groups.nameRequired': '请输入 API 分组名称。',
+  'groups.invalidKey': '请输入有效的 API 分组标识。',
   'groups.stableGroupKey': '固定分组标识',
 
   'help.1GetAnApplicationToken': '1. 获取应用令牌',

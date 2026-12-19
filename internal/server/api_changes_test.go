@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -70,6 +71,30 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if _, err := s.saveProduct(ctx, product.ID, productInput{Generation: 1, Name: "过时的编辑"}); err == nil {
 		t.Fatal("stale product edit overwrote a newer version")
 	}
+	groupRouter := chi.NewRouter()
+	groupRouter.Post("/groups", s.createGroup)
+	groupRouter.Put("/groups/{id}", s.updateGroup)
+	groupRequest := func(method, path, body string, expected int) []byte {
+		t.Helper()
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)
+		groupRouter.ServeHTTP(response, request)
+		if response.Code != expected {
+			t.Fatalf("group %s %s returned %d: %s", method, path, response.Code, response.Body.String())
+		}
+		return response.Body.Bytes()
+	}
+	var createdGroup group
+	groupBody, err := json.Marshal(groupCreateInput{ProductID: product.ID, Key: "unicode-group", Name: strings.Repeat("分", 120)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(groupRequest("POST", "/groups", string(groupBody), http.StatusCreated), &createdGroup); err != nil || createdGroup.Generation != 1 {
+		t.Fatalf("group generation was not returned: %+v (%v)", createdGroup, err)
+	}
+	updateGroup := `{"name":"编辑后的分组","description":"","generation":1}`
+	groupRequest("PUT", "/groups/"+createdGroup.ID, updateGroup, http.StatusOK)
+	groupRequest("PUT", "/groups/"+createdGroup.ID, updateGroup, http.StatusConflict)
 	up, group := seedBundleDeployment(t, ctx, s, "orders.test", "orders", "orders")
 	verifyAPIImportLifecycle(t, ctx, s, up, group)
 	route := fixtureBundle().APIs[0].Definition.Route(group, up.ID)

@@ -62,7 +62,7 @@ func managementShapes() map[string]openAPIOperation {
 	bundle := managementSchema[contract.APIBundle]()
 	plan := managementSchema[bundleImportPlan]()
 	groupSchema := managementSchema[group]()
-	groupForm := managementSchema[groupInput]()
+	groupForm := managementSchema[groupCreateInput]()
 	return map[string]openAPIOperation{
 		"GET /grant-inventory": {"200", nil, managementSchema[inventoryReport]()},
 		"GET /dependencies":    {"200", nil, managementSchema[dependencyReport]()},
@@ -96,7 +96,7 @@ func managementShapes() map[string]openAPIOperation {
 		"DELETE /products/{id}/services/{serviceID}":        {"204", nil, nil},
 		"GET /api-groups":                                   {"200", nil, managementSchema[[]group]()},
 		"POST /api-groups":                                  {"201", groupForm, groupSchema},
-		"PUT /api-groups/{id}":                              {"200", groupForm, groupSchema},
+		"PUT /api-groups/{id}":                              {"200", managementSchema[groupUpdateInput](), groupSchema},
 		"GET /services":                                     {"200", nil, managementSchema[[]serviceView]()},
 		"POST /services":                                    {"201", service, managementSchema[serviceRegistration]()},
 		"GET /services/{id}":                                {"200", nil, managementSchema[serviceView]()},

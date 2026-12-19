@@ -67,6 +67,7 @@ export interface ProductService {
   owner_product_id: string
 }
 export interface Group {
+  generation: number
   product_id: string
   product?: string
   key?: string
@@ -74,6 +75,7 @@ export interface Group {
   name: string
   description: string
 }
+export type GroupChoice = Pick<Group, 'id' | 'key' | 'name' | 'product_id' | 'product'>
 export interface ServiceChoice {
   owner_product_id?: string
   shared_product_ids?: string[]

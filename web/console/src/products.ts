@@ -1,6 +1,6 @@
 import { computed, inject, provide, type ComputedRef, type InjectionKey } from 'vue'
 import { usePageData } from '../../shared/src/pageData'
-import { admin, type Group, type Product, type ServiceChoice } from './consoleAPI'
+import { admin, type GroupChoice, type Product, type ServiceChoice } from './consoleAPI'
 
 function createProductContext(
   selectedProduct: ComputedRef<string>,
@@ -34,7 +34,7 @@ export function productHref(page: 'apis' | 'api-groups' | 'services', id: string
   return '#' + page + (id ? '?' + new URLSearchParams({ product_id: id }) : '')
 }
 
-export function productLabel(group: Pick<Group, 'name' | 'product'>) {
+export function productLabel(group: Pick<GroupChoice, 'name' | 'product'>) {
   return group.product ? `${group.product} · ${group.name}` : group.name
 }
 
@@ -46,7 +46,7 @@ export function acceptsService(productID: string, service: ServiceChoice) {
 }
 
 export function servicesForGroup<T extends ServiceChoice>(
-  groups: Group[],
+  groups: GroupChoice[],
   groupID: string,
   services: T[],
 ) {

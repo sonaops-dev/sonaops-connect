@@ -29,14 +29,14 @@ import RequestEditor from './api/RequestEditor.vue'
 import RequestSelection from './api/RequestSelection.vue'
 import ConsumerVersionEditor from './api/ConsumerVersionEditor.vue'
 
-import type { Group, ServiceChoice } from './consoleAPI'
+import type { GroupChoice, ServiceChoice } from './consoleAPI'
 import { productLabel, servicesForGroup } from './products'
 
 const props = defineProps<{
   route: APIRoute
   apiId?: string
   blocked?: boolean
-  groups: Group[]
+  groups: GroupChoice[]
   services: ServiceChoice[]
   importedResponse?: { schema: Schema; mapping: Projection }
   importedRequest?: { request: RequestSpec; bindings: APIRoute['bindings'] }

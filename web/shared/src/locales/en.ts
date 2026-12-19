@@ -1246,6 +1246,8 @@ export default {
   'groups.nameExample': 'e.g. Order management',
   'groups.newApiGroup': 'New API group',
   'groups.newGroup': 'New group',
+  'groups.nameRequired': 'Enter an API group name.',
+  'groups.invalidKey': 'Enter a valid API group key.',
   'groups.stableGroupKey': 'Stable group key',
 
   'help.1GetAnApplicationToken': '1. Get an application token',

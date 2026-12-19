@@ -4,19 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
-)
-
-const (
-	productNameMax        = 120
-	productDescriptionMax = 4000
 )
 
 type product struct {
@@ -52,28 +45,17 @@ func (p productUpdateInput) command() productInput {
 	return productInput{Generation: p.Generation, Name: p.Name, Description: p.Description}
 }
 
-type productFieldError struct {
-	Field   string `json:"field"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Limit   int    `json:"limit,omitempty"`
-}
-
-func (e productFieldError) Error() string { return e.Message }
-
 func validateProductInput(id string, in productInput) (product, error) {
-	out := product{ID: id, Key: in.Key, Name: strings.TrimSpace(in.Name), Description: strings.TrimSpace(in.Description)}
+	name, description, err := validateResourceMetadata(in.Name, in.Description)
+	out := product{ID: id, Key: in.Key, Name: name, Description: description}
+	if err != nil {
+		return out, err
+	}
 	switch {
-	case out.Name == "":
-		return out, productFieldError{Field: "name", Code: "FIELD_REQUIRED", Message: "Product name is required"}
-	case utf8.RuneCountInString(out.Name) > productNameMax:
-		return out, productFieldError{Field: "name", Code: "FIELD_TOO_LONG", Message: "Product name exceeds 120 characters", Limit: productNameMax}
-	case utf8.RuneCountInString(out.Description) > productDescriptionMax:
-		return out, productFieldError{Field: "description", Code: "FIELD_TOO_LONG", Message: "Product description exceeds 4000 characters", Limit: productDescriptionMax}
 	case id == "" && !contract.ResourceKey(in.Key) || id != "" && in.Key != "":
-		return out, productFieldError{Field: "key", Code: "PRODUCT_KEY_INVALID", Message: "Supply a valid product key only when creating a product"}
+		return out, metadataFieldError{Field: "key", Code: "PRODUCT_KEY_INVALID", Message: "Supply a valid product key only when creating a product"}
 	case id == "" && in.Generation != 0 || id != "" && in.Generation < 1:
-		return out, productFieldError{Field: "generation", Code: "PRODUCT_GENERATION_INVALID", Message: "Supply the current edit generation when updating a product"}
+		return out, metadataFieldError{Field: "generation", Code: "PRODUCT_GENERATION_INVALID", Message: "Supply the current edit generation when updating a product"}
 	default:
 		return out, nil
 	}
@@ -133,9 +115,7 @@ func (s *service) updateProduct(w http.ResponseWriter, r *http.Request) {
 
 func (s *service) saveProductHTTP(w http.ResponseWriter, r *http.Request, id string, in productInput) {
 	out, err := s.saveProduct(r.Context(), id, in)
-	var field productFieldError
-	if errors.As(err, &field) {
-		platform.JSON(w, http.StatusBadRequest, field)
+	if writeMetadataError(w, err) {
 		return
 	}
 	status := http.StatusOK

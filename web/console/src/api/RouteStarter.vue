@@ -7,11 +7,11 @@ import type { APIRoute } from '../../../shared/src/api'
 import Modal from '../../../shared/src/Modal.vue'
 import HttpMethod from '../../../shared/src/HttpMethod.vue'
 import { buildRoute, scenarios, type Scenario } from './routeTemplates'
-import type { Group, ServiceChoice } from '../consoleAPI'
+import type { GroupChoice, ServiceChoice } from '../consoleAPI'
 import { productLabel, servicesForGroup } from '../products'
 const props = defineProps<{
   disabled: boolean
-  groups: Group[]
+  groups: GroupChoice[]
   services: ServiceChoice[]
 }>()
 const emit = defineEmits<{ create: [route: APIRoute] }>()

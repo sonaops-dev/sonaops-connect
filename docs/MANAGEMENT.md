@@ -62,7 +62,7 @@ API 编辑器的内嵌工作台和独立测试入口使用已保存的 API 契�
 ## 产品、服务与授权
 
 - 管理员在运营后台创建产品。通过 `/v1/products` 查询和维护当前主体获准管理的产品。创建 API 分组时提交 `product_id`，注册服务时提交 `owner_product_id`。同一产品内的分组或服务显示名称要求唯一，稳定键和服务标识全局唯一。
-- 产品显示名称最长 120 个 Unicode 码点，描述最长 4,000 个。读取结果包含 `generation`。更新名称和描述时提交所读代次，代次过时返回 409。结构化字段错误包含 `code`、`field`、`message`，超长时还包含 `limit`。
+- 产品和 API 分组的显示名称最长 120 个 Unicode 码点，描述最长 4,000 个。读取结果包含 `generation`。更新名称和描述时提交所读代次，代次过时返回 409。结构化字段错误包含 `code`、`field`、`message`，超长时还包含 `limit`。
 - 使用 `PUT /v1/products/{id}/services/{serviceID}` 共享服务。运营人员需要两个产品的共享权限和服务读取权限。移除共享前，先处理依赖该服务的草稿及活动发布。
 - 使用 `POST /v1/developers/{id}/apis/preview` 预览变更。提交 `add` 或 `remove`，各自可以包含 `product_ids`、`group_ids`、`api_ids` 和可选的 `exclude_api_ids`。服务端按活动发布展开产品及分组，按 API 核验授权范围。
 - 核对 `added`、`removed` 和 `affected_applications` 后，将预览的 `revision` 提交给 `PUT /v1/developers/{id}/apis`。Server 重新核验目录、权限和受影响的应用分配，再在事务中写入变更。撤销开发者的 API 权限会同步移除其应用中的对应 API。

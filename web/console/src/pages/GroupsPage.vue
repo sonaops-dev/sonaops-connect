@@ -4,8 +4,9 @@ import SuggestKey from '../SuggestKey.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
+import { APIError } from '../../../shared/src/api'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Button, Input, Select, Textarea } from '@arco-design/web-vue'
+import { Button, Input, Message, Select, Textarea } from '@arco-design/web-vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -35,7 +36,6 @@ function initialProduct() {
 }
 const {
   data: groups,
-  busy,
   error,
   status,
   refresh,
@@ -46,13 +46,34 @@ const record = ref<Group>()
 const initialRecord = ref('')
 const originalGroup = ref<Group>()
 const changed = computed(() => {
-  if (!originalGroup.value || status.value !== 'ready') return false
-  const current = groups.value.find((group) => group.id === originalGroup.value?.id)
+  const original = originalGroup.value
+  if (!original || status.value !== 'ready') return false
+  return groups.value.find((group) => group.id === original.id)?.generation !== original.generation
+})
+const groupNameMax = 120
+const groupDescriptionMax = 4000
+const fieldErrors = ref<Partial<Record<'name' | 'description' | 'key' | 'product_id', string>>>({})
+const nameError = computed(() =>
+  Array.from(record.value?.name.trim() ?? '').length > groupNameMax
+    ? t('products.fieldTooLong', { limit: groupNameMax })
+    : fieldErrors.value.name,
+)
+const descriptionError = computed(() =>
+  Array.from(record.value?.description.trim() ?? '').length > groupDescriptionMax
+    ? t('products.fieldTooLong', { limit: groupDescriptionMax })
+    : fieldErrors.value.description,
+)
+const valid = computed(() => {
+  const draft = record.value
   return (
-    !current ||
-    current.name !== originalGroup.value.name ||
-    current.key !== originalGroup.value.key ||
-    current.description !== originalGroup.value.description
+    !!draft?.product_id &&
+    !!draft.name.trim() &&
+    !nameError.value &&
+    !descriptionError.value &&
+    (!draft.key || /^[a-z][a-z0-9._-]{0,79}$/.test(draft.key)) &&
+    !fieldErrors.value.key &&
+    !fieldErrors.value.product_id &&
+    !changed.value
   )
 })
 const dirty = computed(() => !!record.value && JSON.stringify(record.value) !== initialRecord.value)
@@ -74,30 +95,60 @@ onUnmounted(() => window.removeEventListener('beforeunload', beforeUnload))
 function openGroup(row?: Group) {
   if (status.value !== 'ready' || saving.value) return
   actionError.value = ''
+  fieldErrors.value = {}
   originalGroup.value = row ? { ...row } : undefined
   record.value = row
     ? { ...row }
-    : { id: '', name: '', description: '', product_id: initialProduct() }
+    : { id: '', name: '', description: '', generation: 0, product_id: initialProduct() }
   initialRecord.value = JSON.stringify(record.value)
 }
 async function save() {
   const entry = record.value
-  if (!entry || status.value !== 'ready' || changed.value || saving.value || !entry.product_id)
-    return
+  if (!entry || status.value !== 'ready' || saving.value || !valid.value) return
   return run(async () => {
-    await admin.send(
-      entry.id ? 'api-groups/' + entry.id : 'api-groups',
-      entry.id ? 'PUT' : 'POST',
-      {
-        ...(!entry.id ? { product_id: entry.product_id } : {}),
-        name: entry.name,
-        key: entry.key || undefined,
-        description: entry.description,
-      },
-    )
+    try {
+      await admin.send(
+        entry.id ? 'api-groups/' + entry.id : 'api-groups',
+        entry.id ? 'PUT' : 'POST',
+        {
+          ...(entry.id
+            ? { generation: entry.generation }
+            : { product_id: entry.product_id, key: entry.key || undefined }),
+          name: entry.name.trim(),
+          description: entry.description.trim(),
+        },
+      )
+    } catch (error) {
+      if (error instanceof APIError && error.status === 409 && entry.id) {
+        await refresh()
+        if (changed.value) throw new Error(t('pageView.recordChanged'))
+      }
+      if (error instanceof APIError && error.status === 400) {
+        const details = error.details as { field?: string; limit?: number } | undefined
+        const field = details?.field
+        const limit = details?.limit
+        if (
+          field === 'name' ||
+          field === 'description' ||
+          field === 'key' ||
+          field === 'product_id'
+        ) {
+          if (error.code === 'FIELD_TOO_LONG' && limit)
+            fieldErrors.value[field] = t('products.fieldTooLong', { limit })
+          else if (field === 'key') fieldErrors.value[field] = t('groups.invalidKey')
+          else if (field === 'name') fieldErrors.value[field] = t('groups.nameRequired')
+          else if (field === 'product_id') fieldErrors.value[field] = t('products.select')
+          else throw error
+          document.getElementById('group-' + field)?.focus()
+          return
+        }
+      }
+      throw error
+    }
     record.value = undefined
     await refresh()
-  }, t('enableDialog.changesSaved'))
+    Message.success(t('enableDialog.changesSaved'))
+  })
 }
 
 const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
@@ -201,7 +252,7 @@ watch([search, selectedProduct], () => {
         :title="record.id ? t('groups.editApiGroup') : t('groups.newApiGroup')"
         :submit="t('common.save')"
         :busy="saving"
-        :submit-disabled="status !== 'ready' || changed || !record.product_id"
+        :submit-disabled="status !== 'ready' || !valid"
         :error="actionError"
         @close="closeGroup"
         @submit="save"
@@ -224,16 +275,26 @@ watch([search, selectedProduct], () => {
         >
           <span>{{ t('products.title') }}</span>
           <Select
+            id="group-product_id"
             v-model="record.product_id"
+            :error="!!fieldErrors.product_id"
+            aria-describedby="group-product-error"
+            @update:model-value="delete fieldErrors.product_id"
             :aria-label="t('products.select')"
             :placeholder="t('products.select')"
             :options="writableProducts"
             :disabled="saving"
             allow-search
           />
+          <span
+            v-if="fieldErrors.product_id"
+            id="group-product-error"
+            class="group-field-error"
+            >{{ fieldErrors.product_id }}</span
+          >
         </div>
         <p v-else-if="record.product">{{ record.product }}</p>
-        <p v-if="record.key">
+        <p v-if="record.id && record.key">
           <code>{{ record.key }}</code>
           <CopyButton
             :value="record.key"
@@ -246,16 +307,30 @@ watch([search, selectedProduct], () => {
             v-model="record.name"
             :disabled="saving"
             :placeholder="t('groups.nameExample')"
-            :input-attrs="{ required: true }"
-            :max-length="120"
-        /></label>
+            :error="!!nameError"
+            :input-attrs="{
+              required: true,
+              id: 'group-name',
+              'aria-describedby': 'group-name-error',
+            }"
+            @update:model-value="delete fieldErrors.name"
+          />
+          <span
+            v-if="nameError"
+            id="group-name-error"
+            class="group-field-error"
+            >{{ nameError }}</span
+          >
+        </label>
         <label v-if="!record.id"
           >{{ t('groups.stableGroupKey')
           }}<Input
-            v-model="record.key"
+            v-model.trim="record.key"
+            :error="!!fieldErrors.key"
+            @update:model-value="delete fieldErrors.key"
             :disabled="saving"
             :max-length="80"
-            :input-attrs="{ 'aria-label': t('groups.stableGroupKey') }"
+            :input-attrs="{ id: 'group-key', 'aria-describedby': 'group-key-error' }"
             placeholder="orders"
             ><template #suffix
               ><SuggestKey
@@ -263,8 +338,17 @@ watch([search, selectedProduct], () => {
                 v-model="record.key"
                 :name="record.name"
                 :disabled="saving"
-                prefix="group" /></template></Input
-        ></label>
+                prefix="group"
+              />
+            </template>
+          </Input>
+          <span
+            v-if="fieldErrors.key"
+            id="group-key-error"
+            class="group-field-error"
+            >{{ fieldErrors.key }}</span
+          >
+        </label>
         <label
           >{{ t('common.description')
           }}<Textarea
@@ -272,8 +356,28 @@ watch([search, selectedProduct], () => {
             :disabled="saving"
             :placeholder="t('groups.descriptionExample')"
             :auto-size="{ minRows: 3 }"
-        /></label>
+            :error="!!descriptionError"
+            :textarea-attrs="{
+              id: 'group-description',
+              'aria-describedby': 'group-description-error',
+            }"
+            @update:model-value="delete fieldErrors.description"
+          />
+          <span
+            v-if="descriptionError"
+            id="group-description-error"
+            class="group-field-error"
+            >{{ descriptionError }}</span
+          >
+        </label>
       </Modal>
     </template>
   </PageView>
 </template>
+
+<style scoped>
+.group-field-error {
+  color: rgb(var(--danger-6));
+  font-size: 12px;
+}
+</style>

@@ -12,7 +12,7 @@ func TestProductFieldsUseUnicodeCodePoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	input.Name += "测"
-	var field productFieldError
+	var field metadataFieldError
 	if _, err := validateProductInput("", input); !errors.As(err, &field) || field.Field != "name" || field.Limit != 120 {
 		t.Fatalf("name length error = %v", err)
 	}

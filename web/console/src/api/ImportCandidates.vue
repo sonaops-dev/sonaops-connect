@@ -8,12 +8,12 @@ import type { APIRoute, Projection, Schema } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
 import type { LoadStatus } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
-import type { Group, ServiceChoice } from '../consoleAPI'
+import type { GroupChoice, ServiceChoice } from '../consoleAPI'
 
 import { productLabel, servicesForGroup } from '../products'
 
 const props = defineProps<{
-  groups: Group[]
+  groups: GroupChoice[]
   services: ServiceChoice[]
   blocked?: boolean
   loadStatus?: LoadStatus

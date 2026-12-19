@@ -49,8 +49,9 @@ CREATE TABLE management.api_groups (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   product_id uuid NOT NULL REFERENCES management.products,
   key text NOT NULL UNIQUE CHECK (key ~ '^[a-z][a-z0-9._-]{0,79}$'),
-  name text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 120),
-  description text NOT NULL DEFAULT '' CHECK (octet_length(description) <= 4000),
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 120),
+  description text NOT NULL DEFAULT '' CHECK (char_length(description) <= 4000),
+  generation bigint NOT NULL DEFAULT 1 CHECK (generation > 0),
   UNIQUE (product_id, name)
 );
 CREATE TABLE management.services (

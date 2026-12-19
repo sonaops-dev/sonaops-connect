@@ -55,7 +55,7 @@ import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
 import TestEvidence from '../api/TestEvidence.vue'
 import TestWorkbench from '../api/TestWorkbench.vue'
 import { admin } from '../consoleAPI'
-import type { APIListItem, Group, Service, WorkbenchService } from '../consoleAPI'
+import type { APIListItem, Group, GroupChoice, Service, WorkbenchService } from '../consoleAPI'
 import { useApiDirectory } from '../api/useApiDirectory'
 import { useEnable } from '../useEnable'
 import { acceptsService, productHref, productLabel, useProducts } from '../products'
@@ -107,14 +107,13 @@ const {
       access.can('api-groups:read') ? admin.list<Group>('api-groups') : Promise.resolve([]),
       access.can('services:read') ? admin.list<Service>('services') : Promise.resolve([]),
     ])
-    const knownGroups: Group[] =
+    const knownGroups: GroupChoice[] =
       api && !groups.some((group) => group.id === api.group_id)
         ? [
             ...groups,
             {
               id: api.group_id,
               name: api.group || t('apiTesting.missingGroup'),
-              description: '',
               product_id: api.product_id ?? '',
               product: api.product,
               key: api.group_key,
@@ -123,7 +122,7 @@ const {
         : groups
     return { api, groups: knownGroups, services }
   },
-  { api: undefined, groups: [] as Group[], services: [] as Service[] },
+  { api: undefined, groups: [] as GroupChoice[], services: [] as Service[] },
 )
 providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()

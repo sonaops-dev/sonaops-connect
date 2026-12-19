@@ -6,11 +6,11 @@ import Modal from '../../../shared/src/Modal.vue'
 import { t } from '../../../shared/src/locale'
 import { admin } from '../consoleAPI'
 import type { APIRoute, TaskFileInput, TaskResultMode } from '../../../shared/src/api'
-import type { Group, ServiceChoice } from '../consoleAPI'
+import type { GroupChoice, ServiceChoice } from '../consoleAPI'
 import { useAction } from '../../../shared/src/pageData'
 import { productLabel, servicesForGroup } from '../products'
 const props = defineProps<{
-  groups: Group[]
+  groups: GroupChoice[]
   services: ServiceChoice[]
   blocked?: boolean
   restricted?: boolean
