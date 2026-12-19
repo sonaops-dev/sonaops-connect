@@ -51,8 +51,10 @@ func readManagementClient(w http.ResponseWriter, r *http.Request, creating bool)
 	if creating && input.RequestsPerMinute == 0 {
 		input.RequestsPerMinute = contract.ManagementDefaultRequestLimit
 	}
-	if input.Name == "" || len(input.Name) > 120 || len(input.Description) > 2000 ||
-		!(input.AllowMCP || input.AllowREST) || !contract.ValidManagementScopes(input.Scopes) ||
+	if writeMetadataError(w, contract.ValidateDisplayMetadata(input.Name, input.Description, contract.ManagementClientDescriptionLimit, true)) {
+		return input, false
+	}
+	if !(input.AllowMCP || input.AllowREST) || !contract.ValidManagementScopes(input.Scopes) ||
 		input.RequestsPerMinute < 1 || input.RequestsPerMinute > 60000 ||
 		len(input.AllowedCIDRs) > 32 {
 		platform.Problem(w, http.StatusBadRequest, "Invalid management application settings")

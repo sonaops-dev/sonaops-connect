@@ -1,4 +1,5 @@
 export default {
+  'metadata.invalidText': 'Remove invalid characters from this field.',
   'setup.title': 'Publish your first API',
   'setup.product': 'Create the product that will own the API group and service.',
   'setup.service':
@@ -1816,8 +1817,6 @@ export default {
   'serviceForm.cooldownDefault': 'Platform default · {duration}',
   'serviceForm.invalidAddress':
     'Enter an HTTP or HTTPS address with a host and optional port only.',
-  'serviceForm.nameBytes': 'Service names can be up to 120 bytes.',
-  'serviceForm.descriptionBytes': 'Descriptions can be up to 4,000 bytes.',
   'serviceForm.identifierPattern':
     'Start with a lowercase letter. Use only lowercase letters, digits and hyphens.',
   'serviceForm.literalPath': 'Enter a literal path starting with /, such as /health.',

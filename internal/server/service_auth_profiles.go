@@ -66,8 +66,12 @@ func (s *service) createAuthProfile(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &f) {
 		return
 	}
-	if !slices.Contains([]string{"basic", "bearer", "api_key", "oauth2_client_credentials", "client_certificate"}, f.Kind) || f.Kind == "" || strings.TrimSpace(f.Name) == "" || len(f.Name) > 120 {
-		platform.Problem(w, 400, "Invalid profile kind or name")
+	f.Name = strings.TrimSpace(f.Name)
+	if writeMetadataError(w, contract.ValidateDisplayMetadata(f.Name, "", 0, true)) {
+		return
+	}
+	if !slices.Contains([]string{"basic", "bearer", "api_key", "oauth2_client_credentials", "client_certificate"}, f.Kind) {
+		platform.Problem(w, 400, "Invalid profile kind")
 		return
 	}
 	key := platform.UUID()

@@ -156,8 +156,8 @@ ORDER BY key`)
 }
 
 func (s *service) validateSharedSchema(ctx context.Context, in sharedSchemaInput) error {
-	if strings.TrimSpace(in.Name) == "" || len(in.Name) > 120 || len(in.Description) > 4000 {
-		return bundleInputError("invalid schema name or description")
+	if err := contract.ValidateDisplayMetadata(in.Name, in.Description, contract.ResourceDescriptionLimit, true); err != nil {
+		return err
 	}
 	route, err := s.schemaRoute(ctx, contract.Route{PublicRequest: contract.RequestSpec{Body: &in.Definition}})
 	catalog := route.SchemaCatalog
@@ -216,6 +216,7 @@ func (s *service) createSharedSchema(ctx context.Context, in sharedSchemaInput) 
 	if !contract.ResourceKey(in.Key) || in.Generation != 0 {
 		return out, bundleInputError("Supply a stable schema key")
 	}
+	in.Name, in.Description = strings.TrimSpace(in.Name), strings.TrimSpace(in.Description)
 	if err := s.validateSharedSchema(ctx, in); err != nil {
 		return out, err
 	}
@@ -257,6 +258,7 @@ func (s *service) updateSharedSchema(ctx context.Context, id string, in sharedSc
 	if in.Key != "" || in.Generation < 1 {
 		return out, bundleInputError("Supply the current generation; schema key is immutable")
 	}
+	in.Name, in.Description = strings.TrimSpace(in.Name), strings.TrimSpace(in.Description)
 	if err := s.validateSharedSchema(ctx, in); err != nil {
 		return out, err
 	}

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DisplayMetadataField from '../../../shared/src/DisplayMetadataField.vue'
+import { displayNameLimit, displayDescriptionLimit } from '../../../shared/src/displayText'
 import GrantInventory from '../GrantInventory.vue'
 import ApplicationAccess from '../ApplicationAccess.vue'
 import { useConsoleAccess } from '../access'
@@ -287,22 +289,22 @@ function resetFilters() {
             layout="vertical"
             @submit="save"
           >
-            <FormItem
-              :label="t('common.name')"
+            <DisplayMetadataField
               required
-              ><Input
-                v-model="record.name"
-                :placeholder="t('applications.nameExample')"
-                :input-attrs="{ 'aria-label': t('common.name'), required: true }"
-                :max-length="120"
-            /></FormItem>
-            <FormItem :label="t('common.description')"
-              ><Textarea
-                v-model="record.description"
-                :placeholder="t('applications.descriptionExample')"
-                :auto-size="{ minRows: 3 }"
-                :textarea-attrs="{ 'aria-label': t('common.description') }"
-            /></FormItem>
+              v-model="record.name"
+              field="name"
+              :label="t('common.name')"
+              :placeholder="t('applications.nameExample')"
+              :limit="displayNameLimit"
+            />
+            <DisplayMetadataField
+              multiline
+              v-model="record.description"
+              field="description"
+              :label="t('common.description')"
+              :placeholder="t('applications.descriptionExample')"
+              :limit="displayDescriptionLimit"
+            />
             <h3>{{ t('applications.security') }}</h3>
             <FormItem
               :label="t('applications.ipAllowlist')"

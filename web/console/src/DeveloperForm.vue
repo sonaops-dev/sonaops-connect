@@ -4,7 +4,7 @@ import { FormItem, Input, RadioGroup, Textarea } from '@arco-design/web-vue'
 import type { InputInstance } from '@arco-design/web-vue'
 import { computed, nextTick, ref, useId, useTemplateRef } from 'vue'
 import type { DeveloperIdentity } from './consoleAPI'
-import { countCodePoints, sliceCodePoints } from './developerText'
+import { countCodePoints, sliceCodePoints } from '../../shared/src/displayText'
 
 const props = defineProps<{ profile: DeveloperIdentity; disabled?: boolean }>()
 const id = useId()

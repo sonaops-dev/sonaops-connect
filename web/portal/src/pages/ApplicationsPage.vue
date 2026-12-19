@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import DisplayMetadataField from '../../../shared/src/DisplayMetadataField.vue'
+import {
+  displayNameLimit,
+  displayDescriptionLimit,
+  displayTextIssue,
+} from '../../../shared/src/displayText'
 import ApplicationWebhooks from '../ApplicationWebhooks.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
@@ -8,7 +14,7 @@ import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import { t } from '../../../shared/src/locale'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Alert, Button, Form, FormItem, Input, TabPane, Tabs, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -194,9 +200,18 @@ async function save() {
   if (activeTab.value === 'webhooks') return
   const values = draft.value
   if (!values || status.value !== 'ready' || draftConflict.value) return
-  if (!values.name.trim()) {
+  const nameIssue = displayTextIssue(values.name, displayNameLimit)
+  const descriptionIssue = displayTextIssue(values.description, displayDescriptionLimit)
+  if (!values.name.trim() || nameIssue || descriptionIssue) {
     activeTab.value = 'details'
-    actionError.value = t('applications.enterAnApplicationName')
+    const field = !values.name.trim() || nameIssue ? 'name' : 'description'
+    void nextTick(() => {
+      document
+        .querySelector<HTMLElement>(
+          '#portal-application-form [data-metadata-field="' + field + '"]',
+        )
+        ?.focus()
+    })
     return
   }
   return run(async () => {
@@ -385,29 +400,23 @@ async function save() {
                   key="details"
                   :title="t('applications.details')"
                 >
-                  <FormItem
+                  <DisplayMetadataField
+                    :required="activeTab === 'details'"
+                    :inactive="activeTab !== 'details'"
+                    v-model="draft.name"
+                    field="name"
                     :label="t('applications.applicationName')"
-                    required
-                  >
-                    <Input
-                      v-model="draft.name"
-                      :placeholder="t('applications.nameExample')"
-                      :max-length="120"
-                      :input-attrs="{
-                        'aria-label': t('applications.applicationName'),
-                        required: activeTab === 'details',
-                      }"
-                    />
-                  </FormItem>
-                  <FormItem :label="t('applications.applicationDescription')">
-                    <Textarea
-                      v-model="draft.description"
-                      :placeholder="t('applications.descriptionExample')"
-                      :auto-size="{ minRows: 3 }"
-                      :max-length="2000"
-                      :textarea-attrs="{ 'aria-label': t('applications.applicationDescription') }"
-                    />
-                  </FormItem>
+                    :placeholder="t('applications.nameExample')"
+                    :limit="displayNameLimit"
+                  />
+                  <DisplayMetadataField
+                    multiline
+                    v-model="draft.description"
+                    field="description"
+                    :label="t('applications.applicationDescription')"
+                    :placeholder="t('applications.descriptionExample')"
+                    :limit="displayDescriptionLimit"
+                  />
                 </TabPane>
                 <TabPane
                   key="scope"

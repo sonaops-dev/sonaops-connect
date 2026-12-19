@@ -139,10 +139,15 @@ func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id,
 		return out, err
 	}
 	route.Name = strings.TrimSpace(route.Name)
+	route.Description = strings.TrimSpace(route.Description)
 	if key != "" && !contract.ResourceKey(key) {
 		return out, bundleInputError("Invalid stable API key")
 	}
 	if err := validateWorkingDraft(route); err != nil {
+		var metadata metadataFieldError
+		if errors.As(err, &metadata) {
+			return out, err
+		}
 		return out, bundleInputError(err.Error())
 	}
 	tx, err := s.DB.Begin(ctx)
@@ -248,7 +253,10 @@ func validateWorkingDraft(route contract.Route) error {
 	if !platform.IsUUID(route.GroupID) || !platform.IsUUID(route.ServiceID) {
 		return errors.New("Select an API group and service")
 	}
-	if len(route.Name) > 120 || len(route.Description) > 4000 || len(route.Path) > 2048 || len(route.ServicePath) > 2048 {
+	if err := contract.ValidateDisplayMetadata(route.Name, route.Description, contract.ResourceDescriptionLimit, false); err != nil {
+		return err
+	}
+	if len(route.Path) > 2048 || len(route.ServicePath) > 2048 {
 		return errors.New("API draft metadata exceeds its size limit")
 	}
 	raw, err := json.Marshal(route)

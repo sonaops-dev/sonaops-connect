@@ -1,13 +1,19 @@
 package contract
 
-import (
-	"time"
-	"unicode/utf8"
-)
+import "time"
+
+func ValidateDeveloperMetadata(name, note string) error {
+	err := ValidateDisplayMetadata(name, note, ResourceDescriptionLimit, true)
+	if field, ok := err.(MetadataFieldError); ok && field.Field == "description" {
+		field.Field = "note"
+		return field
+	}
+	return err
+}
 
 func ValidDeveloperIdentity(name, kind, note string) bool {
-	return name != "" && (kind == "individual" || kind == "organization") &&
-		utf8.RuneCountInString(name) <= 120 && utf8.RuneCountInString(note) <= 4000
+	return (kind == "individual" || kind == "organization") &&
+		ValidateDeveloperMetadata(name, note) == nil
 }
 
 type DeveloperCreate struct {

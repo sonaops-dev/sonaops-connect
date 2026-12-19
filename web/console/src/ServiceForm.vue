@@ -4,6 +4,11 @@ import { FormItem, Input, Textarea, Menu, MenuItem } from '@arco-design/web-vue'
 import ServiceNodes from './ServiceNodes.vue'
 import SuggestKey from './SuggestKey.vue'
 import { t } from '../../shared/src/locale'
+import {
+  displayTextIssue,
+  displayNameLimit,
+  displayDescriptionLimit,
+} from '../../shared/src/displayText'
 import { scrollBehavior } from '../../shared/src/motion'
 import GovernanceFields from '../../shared/src/GovernanceFields.vue'
 import LimitField from '../../shared/src/LimitField.vue'
@@ -59,7 +64,6 @@ onMounted(() => {
   }
 })
 onBeforeUnmount(() => scrollPane?.removeEventListener('scroll', updateSection))
-const byteLength = (value: string) => new TextEncoder().encode(value).length
 </script>
 <template>
   <div
@@ -102,8 +106,7 @@ const byteLength = (value: string) => new TextEncoder().encode(value).length
               message: t('forms.enterValue', { field: t('serviceForm.serviceName') }),
             },
             {
-              validator: (value, done) =>
-                done(byteLength(value) > 120 ? t('serviceForm.nameBytes') : undefined),
+              validator: (value, done) => done(displayTextIssue(value, displayNameLimit)),
             },
           ]"
         >
@@ -111,7 +114,6 @@ const byteLength = (value: string) => new TextEncoder().encode(value).length
             v-model.trim="draft.name"
             :placeholder="t('serviceForm.nameExample')"
             :input-attrs="{ 'aria-label': t('serviceForm.serviceName') }"
-            :max-length="120"
           />
         </FormItem>
         <FormItem
@@ -146,14 +148,12 @@ const byteLength = (value: string) => new TextEncoder().encode(value).length
           class="full"
           :label="t('serviceForm.optionalDescription')"
           :rules="{
-            validator: (value, done) =>
-              done(byteLength(value) > 4000 ? t('serviceForm.descriptionBytes') : undefined),
+            validator: (value, done) => done(displayTextIssue(value, displayDescriptionLimit)),
           }"
         >
           <Textarea
             v-model.trim="draft.description"
             :placeholder="t('serviceForm.descriptionExample')"
-            :max-length="4000"
             :textarea-attrs="{ 'aria-label': t('common.description') }"
             :auto-size="{ minRows: 2, maxRows: 6 }"
           />

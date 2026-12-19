@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DisplayMetadataField from '../../../shared/src/DisplayMetadataField.vue'
+import { displayNameLimit, managementClientDescriptionLimit } from '../../../shared/src/displayText'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { descriptionText } from '../../../shared/src/typography'
 import { confirmDiscard } from '../../../shared/src/decision'
@@ -434,22 +436,22 @@ async function revoke() {
         >
           {{ t('pageView.recordChanged') }}
         </p>
-        <label
-          >{{ t('common.name')
-          }}<Input
-            v-model="editor.policy.name"
-            :placeholder="t('managementClients.nameExample')"
-            :max-length="120"
-            :input-attrs="{ required: true }"
-        /></label>
-        <label
-          >{{ t('common.description')
-          }}<Textarea
-            v-model="editor.policy.description"
-            :placeholder="t('managementClients.descriptionExample')"
-            :auto-size="{ minRows: 2 }"
-            maxlength="2000"
-        /></label>
+        <DisplayMetadataField
+          required
+          v-model="editor.policy.name"
+          field="name"
+          :label="t('common.name')"
+          :placeholder="t('managementClients.nameExample')"
+          :limit="displayNameLimit"
+        />
+        <DisplayMetadataField
+          multiline
+          v-model="editor.policy.description"
+          field="description"
+          :label="t('common.description')"
+          :placeholder="t('managementClients.descriptionExample')"
+          :limit="managementClientDescriptionLimit"
+        />
         <fieldset>
           <legend>{{ t('managementClients.access') }}</legend>
           <Checkbox v-model="editor.policy.enabled">{{ t('common.enabled') }}</Checkbox>

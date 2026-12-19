@@ -83,17 +83,21 @@ func (s *service) updateApplication(w http.ResponseWriter, r *http.Request) {
 	s.saveApplication(w, r, false)
 }
 
-func applicationForm(in *applicationInput, create, owner bool) bool {
+func applicationMetadata(in *applicationInput, create bool) error {
+	var name, description string
 	if in.Name != nil {
-		value, ok := trimmed(*in.Name, 120)
-		if !ok {
-			return false
-		}
-		in.Name = &value
-	} else if create {
-		return false
+		name = strings.TrimSpace(*in.Name)
+		in.Name = &name
 	}
-	if (owner && in.Enabled != nil) || (in.Description != nil && len(*in.Description) > 4000) {
+	if in.Description != nil {
+		description = strings.TrimSpace(*in.Description)
+		in.Description = &description
+	}
+	return contract.ValidateDisplayMetadata(name, description, contract.ResourceDescriptionLimit, create || in.Name != nil)
+}
+
+func applicationForm(in *applicationInput, create, owner bool) bool {
+	if applicationMetadata(in, create) != nil || (owner && in.Enabled != nil) {
 		return false
 	}
 	if in.APIIDs != nil && (!owner || !validAPIIDs(*in.APIIDs)) {
@@ -132,6 +136,10 @@ func (s *service) saveApplication(w http.ResponseWriter, r *http.Request, create
 	if !decode(w, r, &in) {
 		return
 	}
+	if writeMetadataError(w, applicationMetadata(&in, create)) {
+		return
+	}
+
 	if !applicationForm(&in, create, a.Role == "developer") || in.Governance.Validate() != nil {
 		platform.Problem(w, 400, "Invalid application name, description, permissions, or IP ranges. Use CIDR notation for IP ranges.")
 		return

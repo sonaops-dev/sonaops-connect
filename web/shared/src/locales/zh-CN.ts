@@ -1,6 +1,7 @@
 import type en from './en'
 
 export default {
+  'metadata.invalidText': '请删除此字段中的无效字符。',
   'setup.title': '发布第一个 API',
   'setup.product': '创建用于归属 API 分组和服务的产品。',
   'setup.service': '登记网关可访问的 HTTP 服务，并在发布 API 前应用服务连接配置。',
@@ -1675,8 +1676,6 @@ export default {
   'serviceForm.failureDefault': '平台默认值为 {count} 次',
   'serviceForm.cooldownDefault': '平台默认值为 {duration}',
   'serviceForm.invalidAddress': '请填写 HTTP 或 HTTPS 地址，仅包含主机和可选端口。',
-  'serviceForm.nameBytes': '服务名称最多为 120 字节。',
-  'serviceForm.descriptionBytes': '描述最多为 4,000 字节。',
   'serviceForm.identifierPattern': '以小写字母开头，仅使用小写字母、数字和连字符。',
   'serviceForm.literalPath': '请填写以 / 开头的固定路径，例如 /health。',
   'serviceForm.selectProfile': '请选择凭证配置',

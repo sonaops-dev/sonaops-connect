@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DisplayMetadataField from '../../../shared/src/DisplayMetadataField.vue'
+import { displayNameLimit, displayDescriptionLimit } from '../../../shared/src/displayText'
 import DependencyExplorer from '../DependencyExplorer.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
 import SuggestKey from '../SuggestKey.vue'
@@ -247,13 +249,14 @@ useListPosition(() => !!draft.value)
           :disabled="!writable || saving"
         >
           <div class="form-grid">
-            <label
-              >{{ t('common.name')
-              }}<Input
-                :placeholder="t('forms.nameExample')"
-                v-model="draft.name"
-                :input-attrs="{ 'aria-label': t('common.name'), required: true }"
-            /></label>
+            <DisplayMetadataField
+              required
+              v-model="draft.name"
+              field="name"
+              :label="t('common.name')"
+              :placeholder="t('forms.nameExample')"
+              :limit="displayNameLimit"
+            />
             <div
               v-if="draft.id"
               class="stack"
@@ -279,13 +282,15 @@ useListPosition(() => !!draft.value)
                     :name="draft.name"
                     :disabled="saving"
                     prefix="schema" /></template></Input></label
-            ><label class="full"
-              >{{ t('common.description')
-              }}<Textarea
-                :placeholder="t('forms.descriptionExample')"
-                v-model="draft.description"
-                :auto-size="{ minRows: 1, maxRows: 5 }"
-            /></label>
+            ><DisplayMetadataField
+              multiline
+              class="full"
+              v-model="draft.description"
+              field="description"
+              :label="t('common.description')"
+              :placeholder="t('forms.descriptionExample')"
+              :limit="displayDescriptionLimit"
+            />
           </div>
           <p class="muted">{{ t('schemas.pinHelp') }}</p>
           <SchemaEditor

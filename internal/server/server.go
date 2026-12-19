@@ -163,6 +163,9 @@ func require(role string) func(http.Handler) http.Handler {
 }
 
 func (s *service) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if writeMetadataError(w, err) {
+		return
+	}
 	var pgErr *pgconn.PgError
 	var conflict releaseFault
 	var invalid bundleInputError

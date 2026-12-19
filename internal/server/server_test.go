@@ -291,7 +291,7 @@ func TestDeveloperProvisioningUsesAuthenticatedActorAndNoStore(t *testing.T) {
 		router.ServeHTTP(recorder, r.WithContext(ctx))
 		return recorder
 	}
-	create := makeRequest(`{"api_ids":[]}`)
+	create := makeRequest(`{"name":"开发者","kind":"individual","email":"fixture@example.invalid","api_ids":[]}`)
 	if create.Code != 201 || create.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("provisioning response must be created and non-cacheable, got %d", create.Code)
 	}

@@ -113,8 +113,8 @@ func validateRoute(r Route, inbound bool) error {
 	if err := r.CallPolicy.Validate(r.Method, r.ServiceMethod, r.PublicResponse.Mode == "events" || r.PublicResponse.Mode == "records"); err != nil {
 		return err
 	}
-	if strings.TrimSpace(r.Name) == "" || len(r.Name) > 120 || len(r.Description) > 4000 {
-		return errors.New("invalid API name or description")
+	if err := ValidateDisplayMetadata(r.Name, r.Description, ResourceDescriptionLimit, true); err != nil {
+		return err
 	}
 	if !slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}, r.Method) ||
 		!slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}, r.ServiceMethod) {

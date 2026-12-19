@@ -128,13 +128,11 @@ type developerProfile struct {
 	Note    string `json:"note"`
 }
 
-func (profile *developerProfile) valid() bool {
+func (profile *developerProfile) normalize() {
 	profile.Name = strings.TrimSpace(profile.Name)
 	profile.Contact = strings.TrimSpace(profile.Contact)
 	profile.Phone = strings.TrimSpace(profile.Phone)
 	profile.Note = strings.TrimSpace(profile.Note)
-	return contract.ValidDeveloperIdentity(profile.Name, profile.Kind, profile.Note) &&
-		utf8.RuneCountInString(profile.Contact) <= 120 && len(profile.Phone) <= 40
 }
 
 func (s *service) updateDeveloper(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +144,12 @@ func (s *service) updateDeveloper(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	if !in.valid() {
+	in.normalize()
+	if writeMetadataError(w, contract.ValidateDeveloperMetadata(in.Name, in.Note)) {
+		return
+	}
+	if !contract.ValidDeveloperIdentity(in.Name, in.Kind, in.Note) ||
+		utf8.RuneCountInString(in.Contact) > 120 || utf8.RuneCountInString(in.Phone) > 40 {
 		platform.Problem(w, 400, "Invalid developer profile")
 		return
 	}
@@ -280,6 +283,11 @@ func (s *service) createDeveloper(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	in.Name, in.Note = strings.TrimSpace(in.Name), strings.TrimSpace(in.Note)
+	if writeMetadataError(w, contract.ValidateDeveloperMetadata(in.Name, in.Note)) {
+		return
+	}
+
 	if !validAPIIDs(in.APIIDs) {
 		platform.Problem(w, 400, "Select valid API IDs")
 		return

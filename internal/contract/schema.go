@@ -177,7 +177,7 @@ func checkSchema(s Schema, depth int, budget *int) error {
 	if depth > maxSchemaDepth || *budget < 0 {
 		return errors.New("schema exceeds shape limits")
 	}
-	if len(s.Description) > 1000 || !slices.Contains([]string{"object", "array", "string", "number", "integer", "boolean", "null"}, s.Type) ||
+	if utf8.RuneCountInString(s.Description) > 1000 || !slices.Contains([]string{"object", "array", "string", "number", "integer", "boolean", "null"}, s.Type) ||
 		(s.Nullable && s.Type == "null") {
 		return errors.New("unsupported schema type or description")
 	}

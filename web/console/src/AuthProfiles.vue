@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { countCodePoints, sliceCodePoints, displayNameLimit } from '../../shared/src/displayText'
 import StatusText from '../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../shared/src/decision'
 import { ref, computed, onBeforeUnmount, watch } from 'vue'
@@ -286,6 +287,9 @@ async function confirmControl() {
           }}<Input
             v-model="name"
             :disabled="saving"
+            :max-length="displayNameLimit"
+            :word-length="countCodePoints"
+            :word-slice="sliceCodePoints"
             :placeholder="t('forms.enterValue', { field: t('common.name') })"
             :input-attrs="{ 'aria-label': t('common.name') }"
         /></label>

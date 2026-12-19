@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DisplayMetadataField from '../../shared/src/DisplayMetadataField.vue'
+import { displayNameLimit, displayDescriptionLimit } from '../../shared/src/displayText'
 import HttpMethod from '../../shared/src/HttpMethod.vue'
 import { t } from '../../shared/src/locale'
 import BodyModePicker from './api/BodyModePicker.vue'
@@ -382,14 +384,15 @@ watch(activeSection, async (current, previous) => {
       <div class="basics-column">
         <div class="form-grid identity-fields">
           <h3 class="full">{{ t('workspace.identity') }}</h3>
-          <label class="full"
-            >{{ t('routeForm.apiName')
-            }}<Input
-              v-model.trim="route.name"
-              :placeholder="t('routeForm.nameExample')"
-              :input-attrs="{ 'aria-label': t('routeForm.apiName'), required: true }"
-              :max-length="120"
-          /></label>
+          <DisplayMetadataField
+            required
+            class="full"
+            v-model="route.name"
+            field="name"
+            :label="t('routeForm.apiName')"
+            :placeholder="t('routeForm.nameExample')"
+            :limit="displayNameLimit"
+          />
           <slot name="identity" />
           <div class="select-field">
             <span>{{ t('routeForm.apiGroup') }}</span
@@ -403,15 +406,16 @@ watch(activeSection, async (current, previous) => {
               :options="groups.map((row) => ({ label: productLabel(row), value: row.id }))"
             />
           </div>
-          <label class="full"
-            >{{ t('routeForm.apiDescription')
-            }}<Textarea
-              v-model.trim="route.description"
-              :placeholder="t('routeForm.descriptionExample')"
-              :textarea-attrs="{ 'aria-label': t('routeForm.apiDescription') }"
-              :auto-size="{ minRows: 2 }"
-              :max-length="4000"
-          /></label>
+          <DisplayMetadataField
+            multiline
+            class="full"
+            :model-value="route.description ?? ''"
+            @update:model-value="route.description = $event"
+            field="description"
+            :label="t('routeForm.apiDescription')"
+            :placeholder="t('routeForm.descriptionExample')"
+            :limit="displayDescriptionLimit"
+          />
         </div>
         <ConsumerVersionEditor v-model="route.consumer_version" />
       </div>
