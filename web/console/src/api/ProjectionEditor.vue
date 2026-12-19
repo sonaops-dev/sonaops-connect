@@ -4,6 +4,7 @@ import { computed, nextTick, ref, toRaw } from 'vue'
 import { Button, Checkbox, Input, Select } from '@arco-design/web-vue'
 import type { Projection, Schema } from '../../../shared/src/api'
 import { newKey, rename } from './editor'
+import MappingFlow from './MappingFlow.vue'
 import ExpressionEditor from './ExpressionEditor.vue'
 import ConversionEditor from './ConversionEditor.vue'
 import PredicateEditor from './PredicateEditor.vue'
@@ -31,6 +32,7 @@ const pending = ref<() => void>()
 type Row = {
   key: number
   name: string
+  path: string
   node: Projection
   parent?: Projection
   depth: number
@@ -45,13 +47,21 @@ const rows = computed(() => {
     depth: number,
     schema?: Schema,
     parent?: Projection,
+    path = name,
   ) {
     const shape = node.properties ? 'object' : node.items ? 'array' : 'value'
-    list.push({ key: mappingKey(node), node, name, depth, shape, schema, parent })
+    list.push({ key: mappingKey(node), node, name, path, depth, shape, schema, parent })
     for (const [field, child] of Object.entries(node.properties ?? {}))
-      walk(child, field, depth + 1, schema?.properties?.[field], node)
+      walk(child, field, depth + 1, schema?.properties?.[field], node, path + '.' + field)
     if (node.items)
-      walk(node.items, t('projectionEditor.arrayItemMapping'), depth + 1, schema?.items)
+      walk(
+        node.items,
+        t('projectionEditor.arrayItemMapping'),
+        depth + 1,
+        schema?.items,
+        undefined,
+        path + '[]',
+      )
   }
   walk(props.projection, props.label, 0, props.schema)
   return list
@@ -136,6 +146,11 @@ function confirmChange() {
     class="mapping"
     ref="root"
   >
+    <MappingFlow
+      :edges="rows.map((row) => ({ id: row.key, target: row.path, projection: row.node }))"
+      :active="selected.key"
+      @select="select"
+    />
     <div class="fields">
       <div class="columns heading column-heading">
         <span>{{

@@ -3,6 +3,7 @@ import { Button, Input } from '@arco-design/web-vue'
 import { computed, ref, nextTick, watch } from 'vue'
 import { t } from '../../../shared/src/locale'
 import type { APIRoute, Source, RequestSpec } from '../../../shared/src/api'
+import MappingFlow from './MappingFlow.vue'
 import SourceEditor from './SourceEditor.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import { hasInvalidSourceInput, hasSourceContent } from './sourceDraft'
@@ -139,6 +140,18 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
     return t('requestBindings.checkTypes')
   return ''
 }
+const edges = computed(() =>
+  props.route.bindings.map((binding) => ({
+    id: bindingKey(binding),
+    target: binding.target,
+    source: binding.source,
+    issue: issue(binding),
+  })),
+)
+function selectEdge(id: number) {
+  const binding = props.route.bindings.find((row) => bindingKey(row) === id)
+  if (binding) edit(binding)
+}
 </script>
 
 <template>
@@ -184,6 +197,11 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
         <code v-else>{{ field }}</code>
       </template>
     </div>
+    <MappingFlow
+      :edges="edges"
+      :active="selected"
+      @select="selectEdge"
+    />
     <datalist id="api-upstream-fields">
       <option
         v-for="path in upstreamPaths"

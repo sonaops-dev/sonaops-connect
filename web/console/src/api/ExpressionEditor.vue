@@ -12,7 +12,20 @@ import SchemaEditor from './SchemaEditor.vue'
 const props = defineProps<{ condition?: boolean; fieldList?: string }>()
 const expression = defineModel<Expression>({ required: true })
 const checking = ref(false)
-const diagnosis = ref<{ output?: string; diagnostic?: string }>()
+type Diagnosis = {
+  output?: string
+  diagnostic?: string
+  references?: { alias: string; offset: number }[]
+}
+const diagnosis = ref<Diagnosis>()
+const editor = ref<HTMLElement>()
+function locate(alias: string, offset: number) {
+  const area = editor.value?.querySelector('textarea')
+  if (!area) return
+  const start = Array.from(expression.value.code).slice(0, offset).join('').length
+  area.focus()
+  area.setSelectionRange(start, start + alias.length)
+}
 let checkId = 0
 watch(
   expression,
@@ -27,11 +40,10 @@ async function check() {
   const current = ++checkId
   checking.value = true
   try {
-    const result = await admin.send<{ output?: string; diagnostic?: string }>(
-      'apis/expression-check',
-      'POST',
-      { expression: expression.value, condition: !!props.condition },
-    )
+    const result = await admin.send<Diagnosis>('apis/expression-check', 'POST', {
+      expression: expression.value,
+      condition: !!props.condition,
+    })
     if (current === checkId) diagnosis.value = result
   } catch (e) {
     if (current === checkId) diagnosis.value = { diagnostic: uiMessage(message(e)) }
@@ -156,7 +168,10 @@ function confirmRemove() {
 }
 </script>
 <template>
-  <div class="expression-editor">
+  <div
+    ref="editor"
+    class="expression-editor"
+  >
     <div class="code">
       <label
         ><span>CEL {{ t('expression.code') }}<i aria-hidden="true"> *</i></span>
@@ -178,6 +193,28 @@ function confirmRemove() {
           v-if="diagnosis?.output"
           role="status"
           >{{ t('drift.type', { type: diagnosis.output }) }}</span
+        >
+      </div>
+      <div
+        v-if="diagnosis?.output"
+        class="references"
+      >
+        <Button
+          v-for="(hit, i) in diagnosis.references"
+          :key="hit.offset"
+          size="mini"
+          type="text"
+          :aria-label="t('flow.locate', { name: hit.alias, index: i + 1 })"
+          @click="locate(hit.alias, hit.offset)"
+          >{{ hit.alias }} ← {{ expression.inputs[hit.alias]?.ref }} · {{ hit.offset + 1 }}</Button
+        >
+        <span
+          v-for="unused in Object.keys(expression.inputs).filter(
+            (key) => !diagnosis?.references?.some((hit) => hit.alias === key),
+          )"
+          :key="unused"
+          class="muted"
+          >{{ t('flow.unused', { name: unused }) }}</span
         >
       </div>
       <pre
@@ -295,6 +332,12 @@ function confirmRemove() {
   </Modal>
 </template>
 <style scoped>
+.references {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  overflow: auto;
+}
 .expression-editor {
   container: expression / inline-size;
   display: grid;

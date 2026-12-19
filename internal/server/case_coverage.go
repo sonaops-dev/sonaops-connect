@@ -142,9 +142,11 @@ func (s *service) readCoverage(ctx context.Context, q coverageQuery) ([]coverage
 		return nil, err
 	}
 	var route contract.Route
+	var synthetic []syntheticCase
 	for _, c := range doc.Preview.Candidates {
 		if c.APIID == q.API {
 			route = c.Definition
+			synthetic = c.Synthetic
 			break
 		}
 	}
@@ -185,7 +187,14 @@ func (s *service) readCoverage(ctx context.Context, q coverageQuery) ([]coverage
 	record := func(paths []string, key, state string) {
 		for i := range cells {
 			cell := &cells[i]
-			if cell.Status == "not_applicable" || !slices.Contains(paths, cell.Scenario) {
+			if !slices.Contains(paths, cell.Scenario) {
+				continue
+			}
+			// Even a parameterless route can reject an unexpected body or query.
+			if cell.Status == "not_applicable" && cell.Scenario == "validation" {
+				cell.Status = "unwritten"
+			}
+			if cell.Status == "not_applicable" {
 				continue
 			}
 			if priorities[state] > priorities[cell.Status] {
@@ -196,6 +205,9 @@ func (s *service) readCoverage(ctx context.Context, q coverageQuery) ([]coverage
 				cell.Cases = append(cell.Cases, key)
 			}
 		}
+	}
+	for _, item := range synthetic {
+		record([]string{"validation"}, item.Key, "not_run")
 	}
 	rows, err := tx.Query(ctx, `SELECT c.case_key,r.definition FROM management.api_test_cases c
  JOIN management.api_test_case_revisions r ON (r.case_id,r.digest)=(c.id,c.revision)

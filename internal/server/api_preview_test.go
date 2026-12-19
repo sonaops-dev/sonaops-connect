@@ -80,3 +80,11 @@ func TestCheckExpressionType(t *testing.T) {
 		t.Fatal("undeclared reference")
 	}
 }
+
+func TestExpressionReferencePositions(t *testing.T) {
+	in := expressionCheckInput{Expression: contract.Expression{Code: `"😀x".size() + x + [1].map(x, x + 1)[0] + x`, Inputs: map[string]contract.ExpressionInput{"x": {Ref: "body.count", Schema: contract.Schema{Type: "integer"}}}}}
+	got := checkExpression(in)
+	if len(got.References) != 2 || got.References[0].Offset != 14 || got.References[1].Offset != len([]rune(in.Expression.Code))-1 {
+		t.Fatalf("incorrect references %+v", got)
+	}
+}

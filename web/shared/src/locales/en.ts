@@ -2075,6 +2075,13 @@ export default {
   'stream.publicEvent': 'Public event name',
   'stream.upstreamEvent': 'Upstream event name',
   'stream.addEvent': 'Add event',
+  'flow.title': 'Mapping paths · {count} targets',
+  'flow.part': 'Part {index}',
+  'flow.when': 'Condition',
+  'flow.search': 'Filter by source, alias or target. Select a path to edit.',
+  'flow.none': 'No matching mapping paths',
+  'flow.locate': 'Locate {name}, reference {index}',
+  'flow.unused': 'Unused input {name}',
   'expression.code': 'Expression',
   'expression.help':
     'Declare each permitted input field and type. Only these values are available to the expression.',

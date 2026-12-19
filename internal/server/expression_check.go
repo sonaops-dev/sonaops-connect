@@ -12,16 +12,17 @@ type expressionCheckInput struct {
 	Condition  bool                `json:"condition"`
 }
 type expressionCheckResult struct {
-	Output     string `json:"output,omitempty"`
-	Diagnostic string `json:"diagnostic,omitempty"`
+	References []contract.ExpressionReference `json:"references,omitempty"`
+	Output     string                         `json:"output,omitempty"`
+	Diagnostic string                         `json:"diagnostic,omitempty"`
 }
 
 func checkExpression(in expressionCheckInput) expressionCheckResult {
-	output, err := contract.ExpressionType(&in.Expression, in.Condition)
+	output, refs, err := contract.InspectExpression(&in.Expression, in.Condition)
 	if err != nil {
 		return expressionCheckResult{Diagnostic: err.Error()}
 	}
-	return expressionCheckResult{Output: output}
+	return expressionCheckResult{Output: output, References: refs}
 }
 
 func (s *service) checkExpressionHTTP(w http.ResponseWriter, r *http.Request) {

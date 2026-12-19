@@ -82,6 +82,19 @@ func testSignedImport(t *testing.T, ctx context.Context, target *service, in bun
 		t.Fatalf("missing source or assertions: %v", err)
 	}
 	c := plan.Candidates[0]
+	checkCoverage := func(want string) {
+		cells, err := target.readCoverage(ctx, coverageQuery{plan.ID, c.APIID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, cell := range cells {
+			if cell.Scenario == "validation" && cell.Status == want {
+				return
+			}
+		}
+		t.Fatalf("missing synthetic coverage %s: %+v", want, cells)
+	}
+	checkCoverage("not_run")
 	if _, err := target.reviewCandidates(ctx, plan.ID, plan.Revision); err == nil {
 		t.Fatal("transferred evidence")
 	}
@@ -94,4 +107,5 @@ func testSignedImport(t *testing.T, ctx context.Context, target *service, in bun
 	if _, err := target.reviewCandidates(ctx, plan.ID, plan.Revision); err == nil {
 		t.Fatal("negative assertions replaced positive evidence")
 	}
+	checkCoverage("passed")
 }

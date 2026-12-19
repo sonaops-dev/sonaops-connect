@@ -129,17 +129,17 @@ type expressionCheck struct {
 	provider *expressionProvider
 }
 
-// ExpressionType checks the same bounded CEL dialect as compilation without evaluating input.
-func ExpressionType(spec *Expression, condition bool) (string, error) {
+// InspectExpression checks the same bounded CEL dialect as compilation without evaluating input.
+func InspectExpression(spec *Expression, condition bool) (string, []ExpressionReference, error) {
 	checked, err := checkExpression(spec)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	typ := checked.ast.OutputType()
 	if condition && !typ.IsExactType(cel.BoolType) {
-		return "", errors.New("condition must return bool")
+		return "", nil, errors.New("condition must return bool")
 	}
-	return typ.String(), nil
+	return typ.String(), expressionReferences(spec, checked), nil
 }
 
 func checkExpression(spec *Expression) (*expressionCheck, error) {
