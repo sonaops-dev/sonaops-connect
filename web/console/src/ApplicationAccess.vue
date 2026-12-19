@@ -39,7 +39,7 @@ async function load() {
   result.value = undefined
   try {
     if (!options.value) {
-      const routes = await admin.list<{ id: string; name: string; key: string }>('apis')
+      const routes = await admin.apiSummaries()
       if (current === sequence)
         options.value = routes.map((route) => ({
           value: route.id,

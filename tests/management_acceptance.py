@@ -129,6 +129,15 @@ def check_scoped_developer(admin, anonymous, console, management, client_form, a
     )
 
 
+def api_summaries(admin, console):
+    endpoint = "/manage/admin/apis?limit=100"
+    page = admin.json(console, endpoint)
+    yield from page["items"]
+    while cursor := page.get("next_cursor"):
+        page = admin.json(console, endpoint + "&cursor=" + urllib.parse.quote(cursor))
+        yield from page["items"]
+
+
 def grant_resources(admin, console, client):
     resources = []
     for endpoint, kind in (
@@ -139,7 +148,12 @@ def grant_resources(admin, console, client):
         ("developers", "developer"),
         ("applications", "application"),
     ):
-        for item in admin.json(console, "/manage/admin/" + endpoint):
+        items = (
+            api_summaries(admin, console)
+            if kind == "api"
+            else admin.json(console, "/manage/admin/" + endpoint)
+        )
+        for item in items:
             for scope in client["scopes"]:
                 resources.append({"scope": scope, "resource_kind": kind, "resource_id": item["id"]})
     admin.json(
