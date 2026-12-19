@@ -89,7 +89,9 @@ Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/ove
 
 按网关写入的历史协议计算离散分位数 P50、P95、P99。普通 HTTP 取 JSON 和 Raw 请求总耗时，SSE 和 NDJSON 只取实际产生事件的首事件耗时（可为 0 ms）。WebSocket 与未匹配请求单列。协议及首次成功字段随空库基线创建。
 
-控制台 `top_apis` 分别按请求量、拒绝数、系统异常数和 HTTP P95 排序，每组最多五条。`rejected` 计拒绝数，`http_count` 为普通 HTTP 分位样本数。成功率下钻筛选未成功请求。分位下钻保留 UTC 时间桶 `[from,to)`、应用、API 和协议，仅匹配耗时大于或等于所选分位值的样本。
+控制台 `top_apis` 分别按请求量、拒绝数、系统异常数和 HTTP P95 排序，每组最多五条。`rejected` 计拒绝数，`http_count` 为普通 HTTP 分位样本数。概览仅通过未成功请求区进入日志，保留 UTC 区间 [from,to)、result_group=unsuccessful 及所选应用。日志独立鉴权，保留协议、结果、终止原因和耗时筛选。门户日志行的 can_debug 要求所属应用已启用、当前公开 API 仍获授权且历史与当前协议都支持调试。
+
+控制台工作台可指定单个 module（traffic、resources、deployment 或 changes）重试该模块，响应仅包含对应字段。流量重试重新计算所选范围及同期。部署仅管理员可读，变更要求管理员或 audit:read。未知、空或重复模块返回 400，越权返回 403，所请求模块全部失败返回 503。
 
 日志查询独立鉴权，支持 RFC 3339 的 `from`、`to`、应用和 API 条件，以及 `result_group`（success、rejected、canceled、errors、unsuccessful）、`outcome`、`termination_reason`、`protocol`（http、stream、websocket、unmatched）和 `min_latency_ms`。流式耗时阈值仅匹配有事件的请求。门户不返回内部上游观测。
 

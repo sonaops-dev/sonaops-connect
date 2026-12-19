@@ -47,13 +47,20 @@ type overviewRelease struct {
 	Confirmation  *overviewDeployment `json:"confirmation"`
 }
 
-type overviewWorkspace struct {
+type overviewAnalysis struct {
 	overviewTraffic
-	overviewResources
-	overviewRelease
 	Reasons []overviewReason `json:"reasons"`
 	TopAPIs overviewRankings `json:"top_apis"`
+}
+type overviewActivity struct {
 	Changes []overviewChange `json:"changes"`
+}
+
+type overviewWorkspace struct {
+	overviewAnalysis
+	overviewResources
+	overviewRelease
+	overviewActivity
 }
 
 func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
@@ -65,26 +72,41 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	a := actor(ctx)
 	admin, actorType := a.Role == "admin", managementAccess(ctx).ActorType()
-	out := overviewWorkspace{
-		overviewTraffic: window.traffic(),
-		Reasons:         []overviewReason{},
-		Changes:         []overviewChange{},
-		TopAPIs:         overviewRankings{Volume: []overviewAPI{}, Rejected: []overviewAPI{}, Errors: []overviewAPI{}, Latency: []overviewAPI{}},
+	query := r.URL.Query()
+	module := query.Get("module")
+	if len(query["module"]) > 1 || (query.Has("module") && module == "") {
+		platform.Problem(w, http.StatusBadRequest, "Invalid overview module")
+		return
 	}
-	modules := 2 // Traffic and resource counts are available to every console operator.
-	err := s.DB.QueryRow(ctx, overviewWorkspaceSQL, window.from, window.to, window.step, admin, actorType, a.ID, window.previousFrom()).
-		Scan(&out.overviewStats, &out.Previous, &out.Buckets, &out.TopAPIs.Volume, &out.TopAPIs.Rejected, &out.TopAPIs.Errors, &out.TopAPIs.Latency, &out.Reasons)
-	if err != nil {
-		out.unavailable(ctx, "traffic", err)
+	var out overviewWorkspace
+	out.overviewTraffic = window.traffic()
+	out.Reasons = []overviewReason{}
+	out.Changes = []overviewChange{}
+	out.TopAPIs = overviewRankings{Volume: []overviewAPI{}, Rejected: []overviewAPI{}, Errors: []overviewAPI{}, Latency: []overviewAPI{}}
+	modules := 0
+	var part any
+	if module == "" || module == "traffic" {
+		modules++
+		part = &out.overviewAnalysis
+		err := s.DB.QueryRow(ctx, overviewWorkspaceSQL, window.from, window.to, window.step, admin, actorType, a.ID, window.previousFrom()).
+			Scan(&out.overviewStats, &out.Previous, &out.Buckets, &out.TopAPIs.Volume, &out.TopAPIs.Rejected, &out.TopAPIs.Errors, &out.TopAPIs.Latency, &out.Reasons)
+		if err != nil {
+			out.unavailable(ctx, "traffic", err)
+		}
 	}
-	err = s.DB.QueryRow(ctx, overviewResourcesSQL, admin, actorType, a.ID).
-		Scan(&out.APIs, &out.PublishedAPIs, &out.Groups, &out.Upstreams, &out.Developers, &out.Applications)
-	if err != nil {
-		out.unavailable(ctx, "resources", err)
-	} else {
-		out.DraftAPIs = out.APIs - out.PublishedAPIs
+	if module == "" || module == "resources" {
+		modules++
+		part = &out.overviewResources
+		err := s.DB.QueryRow(ctx, overviewResourcesSQL, admin, actorType, a.ID).
+			Scan(&out.APIs, &out.PublishedAPIs, &out.Groups, &out.Upstreams, &out.Developers, &out.Applications)
+		if err != nil {
+			out.unavailable(ctx, "resources", err)
+		} else {
+			out.DraftAPIs = out.APIs - out.PublishedAPIs
+		}
 	}
-	if admin {
+	if admin && (module == "" || module == "deployment") {
+		part = &out.overviewRelease
 		modules++
 		release, err := s.overviewRelease(ctx)
 		if err != nil {
@@ -93,9 +115,10 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 			out.overviewRelease = release
 		}
 	}
-	if admin || hasManagementScopes(ctx, "audit:read") {
+	if (admin || hasManagementScopes(ctx, "audit:read")) && (module == "" || module == "changes") {
+		part = &out.overviewActivity
 		modules++
-		err = s.DB.QueryRow(ctx, overviewChangesSQL, admin, actorType, a.ID, a.Email).Scan(&out.Changes)
+		err := s.DB.QueryRow(ctx, overviewChangesSQL, admin, actorType, a.ID, a.Email).Scan(&out.Changes)
 		if err != nil {
 			out.unavailable(ctx, "changes", err)
 		}
@@ -105,11 +128,22 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if modules == 0 {
+		if module == "deployment" || module == "changes" {
+			platform.Problem(w, http.StatusForbidden, "Overview module forbidden")
+		} else {
+			platform.Problem(w, http.StatusBadRequest, "Invalid overview module")
+		}
+		return
+	}
 	if len(out.Unavailable) == modules {
 		platform.Problem(w, http.StatusServiceUnavailable, "Overview temporarily unavailable")
 		return
 	}
-	platform.JSON(w, http.StatusOK, out)
+	if module == "" {
+		part = &out
+	}
+	platform.JSON(w, http.StatusOK, part)
 }
 
 func (s *service) overviewRelease(ctx context.Context) (overviewRelease, error) {

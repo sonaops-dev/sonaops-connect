@@ -140,6 +140,19 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 		t.Fatalf("invalid administrator release context: %+v", control)
 	}
 	limited = context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: []string{"overview:read", "audit:read"}})
+	keys := map[string]string{"traffic": "top_apis", "resources": "published_apis", "deployment": "active_version", "changes": "changes"}
+	for module := range keys {
+		var response map[string]any
+		invoke(admin, s.overviewWorkspace, "range=1h&module="+module, 200, &response)
+		for section, key := range keys {
+			if _, ok := response[key]; ok != (section == module) {
+				t.Fatalf("module %s returned unexpected fields for %s", module, key)
+			}
+		}
+	}
+	invoke(admin, s.overviewWorkspace, "module=unknown", 400, nil)
+	invoke(admin, s.overviewWorkspace, "module=traffic&module=resources", 400, nil)
+	invoke(limited, s.overviewWorkspace, "module=deployment", 403, nil)
 	var scoped overviewWorkspace
 	invoke(limited, s.overviewWorkspace, "range=1h", 200, &scoped)
 	if len(scoped.Unavailable) > 0 || len(scoped.Changes) == 0 || scoped.ActiveVersion != nil || scoped.PublishedAPIs != 1 || scoped.DraftAPIs != 0 ||
@@ -167,6 +180,19 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 		t.Fatalf("application grant exposed API metadata: %s", body)
 	}
 	verifyPortalCallFilters(t, s, portal, first, second, one.ID, two.ID)
+	var history []call
+	invoke(portal, s.calls, "application_id="+second+"&protocol=websocket", 200, &history)
+	if len(history) != 1 || history[0].CanDebug {
+		t.Fatal("WebSocket history must not offer debugging")
+	}
+	for _, enabled := range []bool{true, false} {
+		exec("UPDATE management.applications SET enabled=$2 WHERE id=$1", second, enabled)
+		invoke(portal, s.calls, "application_id="+second+"&protocol=stream", 200, &history)
+		if len(history) != 2 || history[0].CanDebug != enabled {
+			t.Fatalf("incorrect log debug availability for enabled=%t", enabled)
+		}
+	}
+	exec("UPDATE management.applications SET enabled=true WHERE id=$1", second)
 	exec("DELETE FROM audit.calls WHERE app_id=$1", second)
 	var retained portalOverview
 	invoke(portal, s.portalOverview, "range=1h&application_id="+second, 200, &retained)
