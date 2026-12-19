@@ -99,6 +99,7 @@ CREATE TABLE management.apis (
   consumer_retired_at timestamptz,
   draft_definition jsonb NOT NULL,
   draft_generation bigint NOT NULL DEFAULT 1 CHECK (draft_generation > 0),
+  draft_hash bytea NOT NULL CHECK (octet_length(draft_hash) = 32),
   FOREIGN KEY (shared_service_product_id, service_id) REFERENCES management.product_service_references(product_id, service_id),
   CHECK (
     jsonb_typeof(draft_definition) = 'object'
@@ -206,15 +207,21 @@ $$;
 CREATE FUNCTION management.advance_api_draft_generation() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.draft_hash := sha256(convert_to(management.api_definition(NEW)::text, 'UTF8'));
+    RETURN NEW;
+  END IF;
   NEW.draft_generation := OLD.draft_generation;
+  NEW.draft_hash := OLD.draft_hash;
   IF (NEW.name,NEW.description,NEW.method,NEW.path,NEW.group_id,NEW.service_id,NEW.draft_definition)
      IS DISTINCT FROM (OLD.name,OLD.description,OLD.method,OLD.path,OLD.group_id,OLD.service_id,OLD.draft_definition) THEN
     NEW.draft_generation := OLD.draft_generation + 1;
+    NEW.draft_hash := sha256(convert_to(management.api_definition(NEW)::text, 'UTF8'));
   END IF;
   RETURN NEW;
 END;
 $$;
-CREATE TRIGGER advance_api_draft BEFORE UPDATE ON management.apis
+CREATE TRIGGER advance_api_draft BEFORE INSERT OR UPDATE ON management.apis
   FOR EACH ROW EXECUTE FUNCTION management.advance_api_draft_generation();
 CREATE TRIGGER advance_service_generations BEFORE UPDATE ON management.services
   FOR EACH ROW EXECUTE FUNCTION management.advance_service_generations();

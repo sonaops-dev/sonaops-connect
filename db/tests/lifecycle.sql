@@ -17,6 +17,7 @@ DECLARE
   document jsonb;
   generation bigint;
   edit_version bigint;
+  draft_fingerprint bytea;
   digest_value text := 'sha256:' || repeat('a', 64);
 BEGIN
   INSERT INTO management.products(id,key,name) VALUES(product_key,'test-product','Test product');
@@ -39,11 +40,18 @@ BEGIN
   document := jsonb_build_object('request_mode','transform','response_mode','transform','public_request','{}'::jsonb,'service_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb);
   INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft_definition)
     VALUES(api_key,'test-operation',group_key,service_key,'','','',document);
-  UPDATE management.apis SET draft_generation=99 WHERE id=api_key RETURNING draft_generation INTO generation;
-  IF generation<>1 THEN RAISE EXCEPTION 'Draft generation may not be manually advanced'; END IF;
+  UPDATE management.apis SET draft_generation=99,draft_hash=decode(repeat('00',32),'hex') WHERE id=api_key
+    RETURNING draft_generation,draft_hash INTO generation,draft_fingerprint;
+  IF generation<>1 OR draft_fingerprint=decode(repeat('00',32),'hex') THEN
+    RAISE EXCEPTION 'Draft generation or fingerprint was overwritten';
+  END IF;
   UPDATE management.apis SET name='Test operation' WHERE id=api_key;
   SELECT draft_generation INTO generation FROM management.apis WHERE id=api_key;
   IF generation<>2 THEN RAISE EXCEPTION 'Draft content change did not advance generation'; END IF;
+  IF NOT EXISTS (SELECT FROM management.apis a WHERE id=api_key
+    AND draft_hash=sha256(convert_to(management.api_definition(a)::text,'UTF8')) AND draft_hash<>draft_fingerprint) THEN
+    RAISE EXCEPTION 'Draft change did not maintain the canonical fingerprint';
+  END IF;
   UPDATE management.apis SET enabled=false WHERE id=api_key RETURNING draft_generation INTO generation;
   IF generation<>2 THEN RAISE EXCEPTION 'Availability change advanced content generation'; END IF;
   BEGIN

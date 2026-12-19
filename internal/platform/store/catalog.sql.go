@@ -15,7 +15,7 @@ const getAPIPublication = `-- name: GetAPIPublication :one
 SELECT (published.api_id IS NOT NULL)::boolean AS published,
        CASE
          WHEN published.api_id IS NULL THEN 'draft'
-         WHEN published.draft_hash = sha256(convert_to(management.api_definition(a)::text, 'UTF8')) THEN 'published'
+         WHEN published.draft_hash = a.draft_hash THEN 'published'
          ELSE 'unpublished_changes'
        END::text AS publication_status,
        coalesce(published.product_id::text, '')::text AS published_product_id,
@@ -75,45 +75,57 @@ func (q *Queries) InsertReleaseCatalog(ctx context.Context, arg InsertReleaseCat
 }
 
 const listAPISummaries = `-- name: ListAPISummaries :many
-SELECT a.id::text AS id, a.key, a.name, a.method, a.path, g.id::text AS group_id, g.name AS group_name,
-       p.id::text AS product_id, p.name AS product_name, u.id::text AS service_id, u.name AS service_name,
-       a.enabled, (published.api_id IS NOT NULL)::boolean AS published,
-       publication.status::text AS publication_status,
-       coalesce(published.product_id::text, '')::text AS published_product_id,
+WITH selected AS MATERIALIZED (
+  SELECT a.id, a.key, a.name, a.method, a.path, a.group_id, g.name AS group_name,
+         p.id AS product_id, p.name AS product_name, a.service_id, a.enabled, a.draft_definition,
+         a.draft_generation, (published.api_id IS NOT NULL)::boolean AS published,
+         publication.status::text AS publication_status, published.product_id AS published_product_id,
+         published.group_id AS published_group_id, published.group_name AS published_group_name
+  FROM management.apis a
+  JOIN management.api_groups g ON g.id = a.group_id
+  JOIN management.products p ON p.id = g.product_id
+  LEFT JOIN LATERAL (
+    SELECT entry.api_id, entry.service_id, entry.product_id, entry.group_id, entry.group_name, entry.draft_hash
+    FROM management.release_api_catalog entry
+    WHERE entry.version_id = (SELECT version_id FROM gateway.active) AND entry.api_id = a.id
+    LIMIT 1
+  ) published ON true
+  CROSS JOIN LATERAL (
+    SELECT CASE
+      WHEN published.api_id IS NULL THEN 'draft'
+      WHEN published.draft_hash = a.draft_hash THEN 'published'
+      ELSE 'unpublished_changes'
+    END AS status
+  ) publication
+  WHERE a.key > $1::text
+    AND ($2::boolean OR EXISTS (
+      SELECT 1 FROM management.resource_permissions permission
+      WHERE permission.actor_type = $3::text AND permission.actor_key = $4::text
+        AND permission.scope = 'apis:read' AND permission.resource_kind = 'api' AND permission.resource_id = a.id
+    ))
+    AND ($5::text = '' OR
+      strpos(lower(concat_ws(' ', a.name, a.path, g.name, p.name, a.method, a.key)), lower($5::text)) > 0)
+    AND ($6::uuid IS NULL OR p.id = $6::uuid)
+    AND ($7::uuid IS NULL OR g.id = $7::uuid)
+    AND ($8::uuid IS NULL OR a.service_id = $8::uuid
+      OR published.service_id = $8::uuid)
+    AND ($9::text = '' OR a.method = $9::text)
+    AND ($10::text = '' OR publication.status = $10::text)
+  ORDER BY a.key LIMIT $11::integer
+)
+SELECT a.id::text AS id, a.key, a.name, a.method, a.path, a.group_id::text AS group_id, a.group_name,
+       a.product_id::text AS product_id, a.product_name, a.service_id::text AS service_id, u.name AS service_name,
+       a.enabled, a.published, a.publication_status,
+       coalesce(a.published_product_id::text, '')::text AS published_product_id,
        coalesce(published_product.name, '') AS published_product_name,
-       coalesce(published.group_id::text, '')::text AS published_group_id,
-       coalesce(published.group_name, '') AS published_group_name,
+       coalesce(a.published_group_id::text, '')::text AS published_group_id,
+       coalesce(a.published_group_name, '') AS published_group_name,
        coalesce((a.draft_definition->>'rate_per_minute')::integer, 0)::integer AS rate_per_minute,
        a.draft_generation
-FROM management.apis a
-JOIN management.api_groups g ON g.id = a.group_id
-JOIN management.products p ON p.id = g.product_id
+FROM selected a
 JOIN management.services u ON u.id = a.service_id
-LEFT JOIN management.release_api_catalog published
-  ON published.version_id = (SELECT version_id FROM gateway.active) AND published.api_id = a.id
-LEFT JOIN management.products published_product ON published_product.id = published.product_id
-CROSS JOIN LATERAL (
-  SELECT CASE
-    WHEN published.api_id IS NULL THEN 'draft'
-    WHEN published.draft_hash = sha256(convert_to(management.api_definition(a)::text, 'UTF8')) THEN 'published'
-    ELSE 'unpublished_changes'
-  END AS status
-) publication
-WHERE a.key > $1::text
-  AND ($2::boolean OR EXISTS (
-    SELECT 1 FROM management.resource_permissions permission
-    WHERE permission.actor_type = $3::text AND permission.actor_key = $4::text
-      AND permission.scope = 'apis:read' AND permission.resource_kind = 'api' AND permission.resource_id = a.id
-  ))
-  AND ($5::text = '' OR
-    strpos(lower(concat_ws(' ', a.name, a.path, g.name, p.name, a.method, a.key)), lower($5::text)) > 0)
-  AND ($6::uuid IS NULL OR p.id = $6::uuid)
-  AND ($7::uuid IS NULL OR g.id = $7::uuid)
-  AND ($8::uuid IS NULL OR a.service_id = $8::uuid
-    OR published.service_id = $8::uuid)
-  AND ($9::text = '' OR a.method = $9::text)
-  AND ($10::text = '' OR publication.status = $10::text)
-ORDER BY a.key LIMIT $11::integer
+LEFT JOIN management.products published_product ON published_product.id = a.published_product_id
+ORDER BY a.key
 `
 
 type ListAPISummariesParams struct {
