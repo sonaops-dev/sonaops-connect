@@ -131,6 +131,7 @@ function switchKind(kind: Source['kind']) {
       <ExpressionEditor
         v-if="source.kind === 'expression' && source.expression"
         v-model="source.expression"
+        :field-list="fieldList"
       />
       <ConversionEditor
         v-if="!['credential', 'expression'].includes(source.kind)"

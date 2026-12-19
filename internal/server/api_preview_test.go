@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
@@ -62,5 +63,20 @@ func TestPreviewAPIMapsWithoutPersistenceOrGateway(t *testing.T) {
 	in.Input.Path = nil
 	if w := send("admin"); w.Code != 422 {
 		t.Fatalf("missing path: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestCheckExpressionType(t *testing.T) {
+	in := expressionCheckInput{Expression: contract.Expression{Code: "1+1"}}
+	if got := checkExpression(in); got.Output != "int" {
+		t.Fatal(got)
+	}
+	in.Condition = true
+	if got := checkExpression(in); got.Diagnostic == "" {
+		t.Fatal("accepted non-boolean condition")
+	}
+	in.Expression.Code = "missingAlias > 0"
+	if got := checkExpression(in); got.Diagnostic == "" {
+		t.Fatal("undeclared reference")
 	}
 }

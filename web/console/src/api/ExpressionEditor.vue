@@ -5,10 +5,40 @@ import { t } from '../../../shared/src/locale'
 import { Button, Input, Textarea } from '@arco-design/web-vue'
 import { nextTick, ref, toRaw, useId, watch } from 'vue'
 import Modal from '../../../shared/src/Modal.vue'
+import { admin } from '../consoleAPI'
+import { message, uiMessage } from '../../../shared/src/api'
 import SchemaEditor from './SchemaEditor.vue'
 
-defineProps<{ condition?: boolean }>()
+const props = defineProps<{ condition?: boolean; fieldList?: string }>()
 const expression = defineModel<Expression>({ required: true })
+const checking = ref(false)
+const diagnosis = ref<{ output?: string; diagnostic?: string }>()
+let checkId = 0
+watch(
+  expression,
+  () => {
+    diagnosis.value = undefined
+    checking.value = false
+    checkId++
+  },
+  { deep: true },
+)
+async function check() {
+  const current = ++checkId
+  checking.value = true
+  try {
+    const result = await admin.send<{ output?: string; diagnostic?: string }>(
+      'apis/expression-check',
+      'POST',
+      { expression: expression.value, condition: !!props.condition },
+    )
+    if (current === checkId) diagnosis.value = result
+  } catch (e) {
+    if (current === checkId) diagnosis.value = { diagnostic: uiMessage(message(e)) }
+  } finally {
+    if (current === checkId) checking.value = false
+  }
+}
 type ExpressionInput = Expression['inputs'][string]
 const keys = new WeakMap<ExpressionInput, number>()
 const newInputs = new WeakMap<ExpressionInput, { alias: string; initial: string }>()
@@ -136,6 +166,27 @@ function confirmRemove() {
           :textarea-attrs="{ spellcheck: false, rows: 3, required: true }"
         />
       </label>
+      <div class="action-row">
+        <Button
+          size="small"
+          :disabled="!expression.code.trim()"
+          :loading="checking"
+          @click="check"
+          >{{ t('drift.check') }}</Button
+        >
+        <span
+          v-if="diagnosis?.output"
+          role="status"
+          >{{ t('drift.type', { type: diagnosis.output }) }}</span
+        >
+      </div>
+      <pre
+        v-if="diagnosis?.diagnostic"
+        role="alert"
+        class="error-notice"
+        style="white-space: pre-wrap; overflow-wrap: anywhere"
+        >{{ diagnosis.diagnostic }}</pre
+      >
       <span
         v-if="condition"
         class="muted"
@@ -181,7 +232,7 @@ function confirmRemove() {
           ><span>{{ t('expression.field') }}<i aria-hidden="true"> *</i></span
           ><Input
             v-model="input.ref"
-            :input-attrs="{ required: true }"
+            :input-attrs="{ required: true, list: fieldList }"
             placeholder="body.page"
         /></label>
         <div class="input-type">

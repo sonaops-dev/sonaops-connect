@@ -30,7 +30,7 @@ export async function request<T>(path: string, method = 'GET', data?: unknown): 
             Accept: 'application/json',
             'Content-Type': 'application/json',
           },
-    body: data === undefined ? undefined : JSON.stringify(data),
+    body: data === undefined ? undefined : data instanceof File ? data : JSON.stringify(data),
   })
   if (!response.ok) {
     const value = await response.json().catch(() => null)

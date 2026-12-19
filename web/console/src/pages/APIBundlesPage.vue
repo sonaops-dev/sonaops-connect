@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BundleComparison from '../BundleComparison.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
 import { t } from '../../../shared/src/locale'
@@ -454,6 +455,7 @@ async function download() {
     :load-error="error"
     :reload="refresh"
     ><template #actions>
+      <BundleComparison v-if="status === 'ready'" />
       <Button
         :disabled="status !== 'ready' || !data.releases.length || working"
         @click="openExport"

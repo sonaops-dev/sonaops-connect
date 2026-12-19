@@ -309,6 +309,9 @@ func (s *service) managementMCP(resource string) http.Handler {
 				item, err := s.mcpDraft(ctx, in.Key)
 				return item, mcpServiceError(err)
 			}),
+		managementmcp.BuildTool("check_api_expression", "Type check CEL with declared inputs only. Does not evaluate or resolve stored API resources.", []string{"apis:write"}, true, func(_ context.Context, in expressionCheckInput) (expressionCheckResult, error) {
+			return checkExpression(in), nil
+		}),
 		managementmcp.BuildTool("analyze_api_document", "Extract candidate API definitions from inline OpenAPI 3.x or a JSON example. Review the public field allowlist and mapping.", []string{"apis:read"}, true,
 			func(_ context.Context, in importInput) (analyzeResponse, error) {
 				items, err := analyzeAPIDocument(in)
@@ -331,6 +334,10 @@ func (s *service) managementMCP(resource string) http.Handler {
 		managementmcp.BuildTool("apply_api_draft", "Save a complete API draft. Pass the current revision to update an existing key.", []string{"apis:write"}, false, s.applyMCPDraft),
 		simulate,
 		live,
+		managementmcp.BuildTool("inspect_bundle_manifest", "Validate an offline API bundle and fingerprint its portable definitions and dependencies without creating a change set.", []string{"bundles:read"}, true, func(_ context.Context, b contract.APIBundle) (portableManifest, error) {
+			out, err := inspectBundle(b)
+			return out, mcpServiceError(err)
+		}),
 		managementmcp.BuildTool("export_api_bundle", "Export selected published APIs as a native portable configuration bundle.", []string{"bundles:export"}, true,
 			func(ctx context.Context, in bundleExportInput) (contract.APIBundle, error) {
 				out, err := s.exportBundle(ctx, in)

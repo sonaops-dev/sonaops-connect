@@ -59,6 +59,13 @@ const error = computed(() => {
     ? t('mappingPreview.selectApiGroupUpstreamFirst')
     : uiMessage(message(problem.cause))
 })
+const pinned = ref<string>()
+watch(
+  () => [props.apiId, props.visible, props.response],
+  () => {
+    pinned.value = undefined
+  },
+)
 const result = ref<{ left: string; right: string; response: boolean }>()
 const request = computed(() => props.route.public_request)
 const resolve = useTestSchemaCatalog(
@@ -273,13 +280,36 @@ watch(
     >
       {{ error }}
     </p>
-    <HttpCompare
-      v-else-if="result"
-      :left="result.left"
-      :right="result.right"
-      :from="response ? t('testWorkbench.upstreamFixture') : t('routeForm.publicRequest')"
-      :to="response ? t('routeForm.publicResponse') : t('routeForm.upstreamRequest')"
-    />
+    <template v-else-if="result">
+      <div class="action-row">
+        <Button
+          size="small"
+          :disabled="busy"
+          @click="pinned = pinned === undefined ? result.right : undefined"
+          >{{ t(pinned === undefined ? 'drift.pin' : 'drift.unpin') }}</Button
+        >
+        <span v-if="pinned !== undefined">{{ t('drift.pinHint') }}</span>
+      </div>
+      <HttpCompare
+        :key="pinned === undefined ? 'mapping' : 'baseline'"
+        :left="pinned ?? result.left"
+        :right="result.right"
+        :from="
+          pinned !== undefined
+            ? t('drift.baseline')
+            : response
+              ? t('testWorkbench.upstreamFixture')
+              : t('routeForm.publicRequest')
+        "
+        :to="
+          pinned !== undefined
+            ? t('drift.current')
+            : response
+              ? t('routeForm.publicResponse')
+              : t('routeForm.upstreamRequest')
+        "
+      />
+    </template>
     <div
       v-if="result && !busy && !response && route.bindings.length"
       class="action-row"

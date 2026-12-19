@@ -122,7 +122,27 @@ func (p *expressionProvider) FindStructFieldType(name, field string) (*types.Fie
 func (p *expressionProvider) NewValue(name string, fields map[string]ref.Val) ref.Val {
 	return types.NewErr("expression object construction is forbidden")
 }
-func compileExpression(spec *Expression, target Schema) (*expressionPlan, error) {
+
+type expressionCheck struct {
+	env      *cel.Env
+	ast      *cel.Ast
+	provider *expressionProvider
+}
+
+// ExpressionType checks the same bounded CEL dialect as compilation without evaluating input.
+func ExpressionType(spec *Expression, condition bool) (string, error) {
+	checked, err := checkExpression(spec)
+	if err != nil {
+		return "", err
+	}
+	typ := checked.ast.OutputType()
+	if condition && !typ.IsExactType(cel.BoolType) {
+		return "", errors.New("condition must return bool")
+	}
+	return typ.String(), nil
+}
+
+func checkExpression(spec *Expression) (*expressionCheck, error) {
 	if spec == nil {
 		return nil, errors.New("expression is required")
 	}
@@ -157,6 +177,15 @@ func compileExpression(spec *Expression, target Schema) (*expressionPlan, error)
 	if issues.Err() != nil {
 		return nil, fmt.Errorf("expression: %w", issues.Err())
 	}
+	return &expressionCheck{env, ast, provider}, nil
+}
+
+func compileExpression(spec *Expression, target Schema) (*expressionPlan, error) {
+	checked, err := checkExpression(spec)
+	if err != nil {
+		return nil, err
+	}
+	env, ast, provider := checked.env, checked.ast, checked.provider
 	t, err := provider.schemaType(target)
 	if err != nil {
 		return nil, err
