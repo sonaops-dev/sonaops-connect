@@ -136,7 +136,10 @@ function updateDate(
           v-model.trim="version.version"
           :max-length="32"
       /></label>
-      <div ref="stateSelect">
+      <div
+        ref="stateSelect"
+        class="control-field"
+      >
         <div>{{ t('common.status') }}</div>
         <Select
           :model-value="version.state"
