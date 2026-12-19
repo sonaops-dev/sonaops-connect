@@ -194,41 +194,39 @@ func (s *Service) verifySession(ctx context.Context, digest []byte, owner string
 
 // Rebuild only the public request. The active snapshot owns both destination and parameter names.
 func (open *socketOpen) request(r *http.Request, current *snapshot) *http.Request {
-	for _, item := range current.routes[http.MethodGet] {
-		if item.spec.ID != open.API || !item.plan.IsWebSocket() || !slices.Contains(item.plan.WebSocketLimits().AllowedOrigins, r.Header.Get("Origin")) {
-			continue
-		}
-		parts := strings.Split(item.spec.Path, "/")
-		for i, part := range parts {
-			if strings.HasPrefix(part, "{") {
-				parts[i] = open.Path[part[1:len(part)-1]]
-				if !contract.Segment(parts[i]) {
-					return nil
-				}
-			}
-		}
-		req := r.Clone(r.Context())
-		req.URL = &url.URL{Path: strings.Join(parts, "/"), RawQuery: open.Query.Encode()}
-		req.RequestURI = req.URL.RequestURI()
-		req.Body = http.NoBody
-		req.Header = make(http.Header)
-		for _, key := range []string{"Cookie", "Origin", "Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "X-Real-IP"} {
-			req.Header.Set(key, r.Header.Get(key))
-		}
-		for key, value := range open.Headers {
-			if _, ok := item.spec.PublicRequest.Headers[key]; !ok || strings.ContainsAny(value, "\r\n\x00") {
+	item := current.sockets[open.API]
+	if item == nil || !slices.Contains(item.plan.WebSocketLimits().AllowedOrigins, r.Header.Get("Origin")) {
+		return nil
+	}
+	parts := strings.Split(item.spec.Path, "/")
+	for i, part := range parts {
+		if strings.HasPrefix(part, "{") {
+			parts[i] = open.Path[part[1:len(part)-1]]
+			if !contract.Segment(parts[i]) {
 				return nil
 			}
-			req.Header.Set(key, value)
 		}
-		req.Header.Set("Authorization", "Bearer "+open.Token)
-		matched, fields := current.match(req)
-		if matched != item || !maps.Equal(fields, open.Path) {
+	}
+	req := r.Clone(r.Context())
+	req.URL = &url.URL{Path: strings.Join(parts, "/"), RawQuery: open.Query.Encode()}
+	req.RequestURI = req.URL.RequestURI()
+	req.Body = http.NoBody
+	req.Header = make(http.Header)
+	for _, key := range []string{"Cookie", "Origin", "Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "X-Real-IP"} {
+		req.Header.Set(key, r.Header.Get(key))
+	}
+	for key, value := range open.Headers {
+		if _, ok := item.spec.PublicRequest.Headers[key]; !ok || strings.ContainsAny(value, "\r\n\x00") {
 			return nil
 		}
-		return req
+		req.Header.Set(key, value)
 	}
-	return nil
+	req.Header.Set("Authorization", "Bearer "+open.Token)
+	matched, fields := current.match(req)
+	if matched != item || !maps.Equal(fields, open.Path) {
+		return nil
+	}
+	return req
 }
 
 func (d *debugSocket) control(kind, id, code string) error {

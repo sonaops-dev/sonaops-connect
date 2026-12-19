@@ -249,7 +249,7 @@ func (snapshot Snapshot) validate(onCompile func(Route, *Plan, *InboundRevision)
 			onCompile(route, plan, v)
 		}
 	}
-	buckets := make(map[routeBucket][]Route)
+	var pathsByMethod RouteIndex[struct{}]
 	groupProducts := make(map[string]string)
 	for _, route := range snapshot.Routes {
 		if !uuidPattern.MatchString(route.ID) || !uuidPattern.MatchString(route.GroupID) ||
@@ -261,6 +261,9 @@ func (snapshot Snapshot) validate(onCompile func(Route, *Plan, *InboundRevision)
 			return errors.New("API group belongs to multiple products")
 		}
 		groupProducts[route.GroupID] = route.ProductID
+		if err := pathsByMethod.Add(route.Method, route.Path, struct{}{}); err != nil {
+			return err
+		}
 		expanded, err := ResolveRouteSchemas(route, snapshot.Schemas)
 		if err != nil {
 			return err
@@ -272,14 +275,7 @@ func (snapshot Snapshot) validate(onCompile func(Route, *Plan, *InboundRevision)
 		if onCompile != nil {
 			onCompile(expanded, plan, nil)
 		}
-		key := routeBucket{route.Method, countSegments(route.Path)}
-		for _, prior := range buckets[key] {
-			if Overlaps(prior, route) {
-				return errors.New("overlapping public routes")
-			}
-		}
 		routes[route.ID] = true
-		buckets[key] = append(buckets[key], route)
 	}
 	return nil
 }
@@ -305,13 +301,6 @@ func parseSnapshotJSON(data []byte) (any, error) {
 	}
 	return value, nil
 }
-
-type routeBucket struct {
-	method   string
-	segments int
-}
-
-func countSegments(path string) int { return strings.Count(path, "/") }
 
 // ServiceByID resolves the current connection configuration within a snapshot.
 func (snapshot Snapshot) ServiceByID(id string) (Service, bool) {

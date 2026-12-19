@@ -107,7 +107,7 @@ func TestDelayedHeadersReuseAndPrivateStages(t *testing.T) {
 
 func TestEmptyReleaseTimingAndQueueOverflow(t *testing.T) {
 	gateway := Service{logger: &callLogger{queue: make(chan callRecord, 1)}}
-	gateway.release.Store(&snapshot{})
+	gateway.release.Store(&releaseState{snapshot: &snapshot{}})
 	for range 2 {
 		gateway.call(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/missing", nil))
 	}
@@ -123,7 +123,11 @@ func BenchmarkRejectedGatewayCall(b *testing.B) {
 		plan: new(contract.Plan),
 		spec: contract.Route{Method: "GET", Path: "/api/test", PublicResponse: contract.ResponseSpec{Format: "json"}},
 	}
-	gateway.release.Store(&snapshot{version: 7, routes: map[string][]*route{"GET": {item}}})
+	current := &snapshot{version: 7}
+	if err := current.addRoute(item); err != nil {
+		b.Fatal(err)
+	}
+	gateway.release.Store(&releaseState{snapshot: current})
 	req := httptest.NewRequest("GET", "/api/test", nil)
 	b.ReportAllocs()
 	for b.Loop() {

@@ -279,28 +279,6 @@ func TestSSEHandshakeMapsControlledErrorsBeforeCommit(t *testing.T) {
 	}
 }
 
-func TestGatewayFencesStalePublicTrafficWithoutExtendingDeadline(t *testing.T) {
-	s := &Service{}
-	start := time.Now().Add(-31 * time.Second)
-	s.pendingSince = start
-	s.status.Generation = 1
-	s.status.AttemptedGeneration = 2
-	for i := 0; i < 3; i++ {
-		s.setLoadError("Invalid desired snapshot")
-	}
-	if !s.pendingSince.Equal(start) || !s.publicFenced(time.Now()) {
-		t.Fatal("refresh extended failure deadline")
-	}
-	if s.publicFenced(start.Add(29 * time.Second)) {
-		t.Fatal("premature fencing")
-	}
-	s.status.Generation = 2
-	s.setLoadError("")
-	if s.publicFenced(time.Now()) || !s.pendingSince.IsZero() {
-		t.Fatal("successful convergence did not recover")
-	}
-}
-
 func TestOfflineSSESimulationRequiresCompleteFiniteSequence(t *testing.T) {
 	target := streamFixture(t, "finite", func(http.ResponseWriter, *http.Request) { t.Error("offline simulation accessed network") })
 	result := &apiTestResult{}

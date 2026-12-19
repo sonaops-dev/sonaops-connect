@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,7 +20,9 @@ type snapshot struct {
 	generation int64
 	version    int64
 	schema     int
-	routes     map[string][]*route
+	routes     contract.RouteIndex[*route]
+	inbound    contract.RouteIndex[*route]
+	sockets    map[string]*route
 	services   map[string]*service
 	mu         sync.Mutex
 	retired    bool
@@ -46,7 +47,6 @@ type route struct {
 	service               *service
 	plan                  *contract.Plan
 	taskDependencies      []pgtype.UUID
-	specificity           int
 }
 
 func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy) (*snapshot, error) {
@@ -66,7 +66,7 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 	}
 	result := &snapshot{
 		generation: generation, version: version, schema: contract.SnapshotSchemaVersion, policy: contents.Policy,
-		routes: map[string][]*route{}, services: map[string]*service{},
+		services: map[string]*service{},
 	}
 	complete := false
 	defer func() {
@@ -111,22 +111,31 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 			}
 			required = append(required, dependencyID)
 		}
-		specificity := strings.Count(item.Path, "/") - strings.Count(item.Path, "{")
-		result.routes[item.Method] = append(result.routes[item.Method], &route{
-			inbound: resolved.Inbound, declaredTimeoutMS: declaredTimeout, declaredRatePerMinute: declaredRate, spec: item, id: id, serviceID: serviceID, service: service, plan: resolved.Plan, specificity: specificity,
+		if err := result.addRoute(&route{
+			inbound: resolved.Inbound, declaredTimeoutMS: declaredTimeout, declaredRatePerMinute: declaredRate, spec: item, id: id, serviceID: serviceID, service: service, plan: resolved.Plan,
 			taskDependencies: required,
-		})
-	}
-	for _, routes := range result.routes {
-		slices.SortFunc(routes, func(a, b *route) int {
-			if a.specificity != b.specificity {
-				return b.specificity - a.specificity
-			}
-			return strings.Compare(a.spec.Path, b.spec.Path)
-		})
+		}); err != nil {
+			return nil, err
+		}
 	}
 	complete = true
 	return result, nil
+}
+
+func (s *snapshot) addRoute(item *route) error {
+	if item.inbound != nil {
+		return s.inbound.Add(item.spec.Method, item.spec.Path, item)
+	}
+	if err := s.routes.Add(item.spec.Method, item.spec.Path, item); err != nil {
+		return err
+	}
+	if item.plan != nil && item.plan.IsWebSocket() {
+		if s.sockets == nil {
+			s.sockets = make(map[string]*route)
+		}
+		s.sockets[item.spec.ID] = item
+	}
+	return nil
 }
 
 // A circuit belongs to one immutable service configuration and its resolved
@@ -147,13 +156,12 @@ func (s *snapshot) inheritCircuits(previous *snapshot) {
 }
 
 func (s *snapshot) match(r *http.Request) (*route, map[string]string) {
-	for _, item := range s.routes[r.Method] {
-		fields, ok := contract.Match(item.spec, r)
-		if ok {
-			return item, fields
-		}
+	index := &s.routes
+	if r.URL.Path == "/api/webhooks" || strings.HasPrefix(r.URL.Path, contract.WebhookPublicPathPrefix) {
+		index = &s.inbound
 	}
-	return nil, nil
+	item, fields, _ := index.Match(r)
+	return item, fields
 }
 
 // Retire and acquire serialize the handoff. Requests that already acquired an

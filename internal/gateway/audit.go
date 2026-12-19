@@ -270,7 +270,7 @@ func (s *Service) writeMetrics(w http.ResponseWriter) {
 	_, _ = fmt.Fprintf(w, "# TYPE sonaops_gateway_audit_queued gauge\nsonaops_gateway_audit_queued %d\n", len(s.logger.queue))
 	var version, generation int64
 	var schema int
-	if current := s.release.Load(); current != nil {
+	if current := s.releaseState().snapshot; current != nil {
 		version, generation = current.version, current.generation
 		schema = current.schema
 	}

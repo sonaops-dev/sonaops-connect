@@ -27,7 +27,7 @@ func TestEmptyReleaseReturnsEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 	gateway := &Service{logger: &callLogger{queue: make(chan callRecord, 1)}}
-	gateway.release.Store(release)
+	gateway.release.Store(&releaseState{snapshot: release})
 	request := httptest.NewRequest(http.MethodGet, "/api/missing", nil)
 	request.Header.Set("X-Request-ID", "untrusted")
 	response := httptest.NewRecorder()
@@ -242,21 +242,21 @@ func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
 	row := func(generation, id int64, raw []byte) store.ActiveVersionRow {
 		return store.ActiveVersionRow{Generation: generation, VersionID: pgtype.Int8{Int64: id, Valid: true}, Snapshot: raw}
 	}
-	if err := s.applyRelease(row(2, 8, current)); err != nil || s.release.Load().schema != contract.SnapshotSchemaVersion {
+	if err := applyTestRelease(s, row(2, 8, current)); err != nil || s.releaseState().snapshot.schema != contract.SnapshotSchemaVersion {
 		t.Fatalf("could not load current release: %v", err)
 	}
-	loaded := s.release.Load()
+	loaded := s.releaseState().snapshot
 	corrupt := []byte(strings.Replace(string(current), "Prior", "Corrupt", 1))
-	if err := s.applyRelease(row(3, 9, corrupt)); err == nil || s.release.Load() != loaded {
+	if err := applyTestRelease(s, row(3, 9, corrupt)); err == nil || s.releaseState().snapshot != loaded {
 		t.Fatalf("incorrect release after rejected candidate: %v", err)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/api/fixture", nil)
-	activeRoute, _ := s.release.Load().match(request)
+	activeRoute, _ := s.releaseState().snapshot.match(request)
 	if activeRoute == nil || activeRoute.spec.Name != "Prior" {
 		t.Fatal("previous release is no longer serving routes")
 	}
-	if s.status.Generation != 2 || s.status.AttemptedGeneration != 3 || s.status.Error == "" {
-		t.Fatalf("unexpected load status: %+v", s.status)
+	if s.releaseState().generation() != 2 || s.releaseState().desiredGeneration != 3 || s.releaseState().loadError == "" {
+		t.Fatalf("unexpected load status: %+v", s.releaseState().status(s.instanceID))
 	}
 	metrics := httptest.NewRecorder()
 	s.writeMetrics(metrics)
@@ -295,10 +295,10 @@ func TestReleaseAppliesPolicyDefaultsAndPreservesExplicitValues(t *testing.T) {
 		}
 		id := int64(generation + 1)
 		row := store.ActiveVersionRow{Generation: id, VersionID: pgtype.Int8{Int64: id, Valid: true}, Snapshot: raw}
-		if err := service.applyRelease(row); err != nil {
+		if err := applyTestRelease(service, row); err != nil {
 			t.Fatal(err)
 		}
-		compiled := service.release.Load()
+		compiled := service.releaseState().snapshot
 		for _, test := range []struct {
 			path    string
 			timeout int
@@ -331,14 +331,14 @@ func TestReleasePreservesCircuitForUnchangedService(t *testing.T) {
 			t.Fatal(err)
 		}
 		row := store.ActiveVersionRow{Generation: generation, VersionID: pgtype.Int8{Int64: generation, Valid: true}, Snapshot: raw}
-		if err := s.applyRelease(row); err != nil {
+		if err := applyTestRelease(s, row); err != nil {
 			t.Fatal(err)
 		}
-		return s.release.Load()
+		return s.releaseState().snapshot
 	}
 	policy := contract.DefaultRuntimePolicy()
 	first := apply(target, 1, policy)
-	defer func() { s.release.Load().retire() }()
+	defer func() { s.releaseState().snapshot.retire() }()
 	if !first.acquire() {
 		t.Fatal("could not acquire first snapshot")
 	}

@@ -10,7 +10,7 @@ import (
 func TestStreamMetricsSeparateHandshakeAndCompletionAndBoundLabels(t *testing.T) {
 	s := &Service{logger: &callLogger{queue: make(chan callRecord, 1)}}
 	current := &snapshot{}
-	s.release.Store(current)
+	s.release.Store(&releaseState{snapshot: current})
 	m := &s.metrics.streams
 	finish := m.begin(current, "finite")
 	live := httptest.NewRecorder()
@@ -66,9 +66,9 @@ func TestStreamMetricsSeparateHandshakeAndCompletionAndBoundLabels(t *testing.T)
 func TestOldGenerationStreamGaugeTracksSnapshotSwitchAndDrain(t *testing.T) {
 	s := &Service{logger: &callLogger{queue: make(chan callRecord, 1)}}
 	old, current := &snapshot{}, &snapshot{}
-	s.release.Store(old)
+	s.release.Store(&releaseState{snapshot: old})
 	finishOld := s.metrics.streams.begin(old, "subscription")
-	s.release.Store(current)
+	s.release.Store(&releaseState{snapshot: current})
 	finishCurrent := s.metrics.streams.begin(current, "finite")
 	response := httptest.NewRecorder()
 	s.writeMetrics(response)

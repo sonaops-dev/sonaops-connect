@@ -59,9 +59,7 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/internal/services/status" {
-		s.releaseMu.Lock()
-		status := s.status
-		s.releaseMu.Unlock()
+		status := s.releaseState().status(s.instanceID)
 		platform.JSON(w, http.StatusOK, status)
 		return
 	}
@@ -82,7 +80,7 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defaults := contract.DefaultRuntimePolicy()
-	if release := s.release.Load(); release != nil {
+	if release := s.releaseState().snapshot; release != nil {
 		defaults = release.policy
 	}
 	service, err := newService(spec, s.egress, defaults)

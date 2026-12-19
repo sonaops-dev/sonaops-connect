@@ -2,9 +2,7 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -16,7 +14,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 	"github.com/sonaops/sonaops-connect/internal/platform/store"
@@ -24,10 +21,10 @@ import (
 
 type Service struct {
 	tracing          *tracing
+	instanceID       string
 	instanceName     string
 	backendAuth      backendAuthState
 	activeChecks     sync.Map
-	pendingSince     time.Time
 	resources        *platform.Resources
 	queries          *store.Queries
 	egress           egressPolicy
@@ -47,9 +44,7 @@ type Service struct {
 	lifecycle        context.Context
 	releaseMu        sync.Mutex
 	retired          []*snapshot
-	status           controlStatus
-	attemptedVersion int64
-	release          atomic.Pointer[snapshot]
+	release          atomic.Pointer[releaseState]
 	verifier         *verifier
 	logger           *callLogger
 	metrics          metrics
@@ -123,6 +118,7 @@ func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL str
 	watchContext, cancelWatch := context.WithCancel(ctx)
 	s := &Service{
 		tracing:      traces,
+		instanceID:   instanceID(),
 		instanceName: config.InstanceName,
 		resources:    resources, queries: store.New(resources.DB), egress: policy,
 		verifier: keys, logger: newCallLogger(resources), masterKey: config.MasterKey,
@@ -130,7 +126,7 @@ func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL str
 		webhookAdmission: make(chan struct{}, 16),
 		publicHost:       identityOrigin.Host, portalHost: portalOrigin.Host, portalSecure: portalOrigin.Scheme == "https",
 		portalCookie: platform.BrowserCookieName(config.PortalOrigin, "sonaops_session_sonaops-portal"),
-		watchDone:    make(chan struct{}), cancelWatch: cancelWatch, lifecycle: watchContext, status: controlStatus{InstanceID: instanceID()},
+		watchDone:    make(chan struct{}), cancelWatch: cancelWatch, lifecycle: watchContext,
 	}
 	go s.watchReleases(watchContext)
 	go s.verifier.Watch(watchContext)
@@ -142,22 +138,22 @@ func (s *Service) Close() {
 	s.cancelWatch()
 	<-s.watchDone
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	if id, ok := platform.ParseUUID(s.status.InstanceID); ok {
+	if id, ok := platform.ParseUUID(s.instanceID); ok {
 		_ = s.queries.StopGatewayInstance(ctx, id)
 	}
 	cancel()
 	s.logger.close()
 	s.tracing.close()
-	if current := s.release.Swap(nil); current != nil {
-		current.retire()
+	if state := s.release.Swap(nil); state != nil && state.snapshot != nil {
+		state.snapshot.retire()
 	}
 }
 
-func (s *Service) acquireRelease() *snapshot {
+func (s *Service) acquireRelease() releaseState {
 	for {
-		current := s.release.Load()
-		if current == nil || current.acquire() {
-			return current
+		state := s.releaseState()
+		if state.snapshot == nil || state.snapshot.acquire() {
+			return state
 		}
 	}
 }
@@ -181,7 +177,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) ready(w http.ResponseWriter, r *http.Request) {
-	if s.release.Load() == nil || !s.verifier.Ready() || !s.instanceReady() {
+	if !s.releaseState().ready() || !s.verifier.Ready() {
 		platform.Problem(w, 503, "Service unavailable")
 		return
 	}
@@ -248,7 +244,8 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		record.respond(w, 404, "API_NOT_FOUND", "API not found", nil, nil)
 		return
 	}
-	current := s.acquireRelease()
+	state := s.acquireRelease()
+	current := state.snapshot
 	if current == nil {
 		record.terminate(reasonDependency)
 		record.respond(w, 503, "SERVICE_UNAVAILABLE", "Gateway configuration unavailable", nil, nil)
@@ -258,7 +255,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	if current.version > 0 {
 		record.version = new(current.version)
 	}
-	if s.publicFenced(time.Now()) {
+	if state.fenced(time.Now()) {
 		record.terminate(reasonDependency)
 		record.respond(w, 503, "RELEASE_NOT_CONVERGED", "Gateway has not loaded the desired release", nil, nil)
 		return
@@ -271,9 +268,6 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	route, fields := current.match(r)
-	if route != nil && route.inbound == nil && (r.URL.Path == "/api/webhooks" || strings.HasPrefix(r.URL.Path, contract.WebhookPublicPathPrefix)) {
-		route = nil
-	}
 	if route == nil {
 		record.terminate(reasonRequestRejected)
 		record.respond(w, 404, "API_NOT_FOUND", "API not found", nil, nil)
@@ -385,7 +379,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	for _, bucket := range []struct {
 		key   string
 		limit int
-	}{{"application:" + claims.Subject, route.governance.ApplicationRatePerMinute}, {"api:" + route.spec.ID, route.governance.APIRatePerMinute}, {"service:" + route.spec.ServiceID, route.governance.ServiceRatePerMinute}, {"instance:" + s.status.InstanceID, route.governance.InstanceRatePerMinute}} {
+	}{{"application:" + claims.Subject, route.governance.ApplicationRatePerMinute}, {"api:" + route.spec.ID, route.governance.APIRatePerMinute}, {"service:" + route.spec.ServiceID, route.governance.ServiceRatePerMinute}, {"instance:" + s.instanceID, route.governance.InstanceRatePerMinute}} {
 		allowed, err := platform.Allow(r.Context(), s.resources.Redis, "sonaops:aggregate-rate:"+bucket.key, bucket.limit, time.Minute)
 		if err != nil {
 			record.terminate(reasonDependency)
@@ -511,7 +505,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 				return errors.Join(errLiveDependency, err)
 			}
 			policy := current.policy
-			if latest := s.release.Load(); latest != nil {
+			if latest := s.releaseState().snapshot; latest != nil {
 				policy = latest.policy
 			}
 			latest, err := contract.ResolveGovernance(policy, route.service.spec, route.governanceSpec(), &latestApplication)
@@ -614,157 +608,6 @@ func knownMethod(method string) string {
 	default:
 		return "OTHER"
 	}
-}
-
-func (s *Service) watchReleases(ctx context.Context) {
-	defer close(s.watchDone)
-	subscription := s.resources.Redis.Subscribe(ctx, contract.VersionChannel, contract.AuthorizationChannel)
-	defer subscription.Close()
-	updates := subscription.Channel()
-	poll := time.NewTicker(3 * time.Second)
-	defer poll.Stop()
-	for {
-		if err := s.loadRelease(ctx); err != nil && ctx.Err() == nil {
-			slog.Warn("gateway release refresh failed", "instance_id", s.status.InstanceID, "error", err.Error())
-		}
-		s.reportInstance(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-poll.C:
-		case message, open := <-updates:
-			if !open {
-				updates = nil
-			} else if message.Channel == contract.AuthorizationChannel {
-				s.signalStreamChecks()
-			}
-		}
-	}
-}
-
-func (s *Service) loadRelease(parent context.Context) error {
-	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
-	defer cancel()
-	current := s.release.Load()
-	if current != nil {
-		var generation int64
-		err := s.resources.DB.QueryRow(ctx, "SELECT generation FROM gateway.active WHERE singleton").Scan(&generation)
-		if err != nil {
-			s.setLoadError("Could not read active release generation")
-			return errors.New("could not read active release generation")
-		}
-		if generation <= current.generation {
-			if generation == current.generation {
-				s.setLoadError("")
-				return nil
-			}
-			s.setLoadError("Active release generation moved backwards")
-			return errors.New("active release generation moved backwards")
-		}
-	}
-	row, err := s.queries.ActiveVersion(ctx)
-	if err != nil {
-		s.setLoadError("Could not read active release")
-		return errors.New("could not read active release")
-	}
-	return s.applyRelease(row)
-}
-
-func (s *Service) applyRelease(row store.ActiveVersionRow) error {
-	s.releaseMu.Lock()
-	defer s.releaseMu.Unlock()
-	current := s.release.Load()
-	if current != nil && current.generation >= row.Generation {
-		return nil
-	}
-	s.status.AttemptedGeneration = row.Generation
-	s.attemptedVersion = row.VersionID.Int64
-	if s.pendingSince.IsZero() {
-		s.pendingSince = time.Now()
-	}
-	candidate, err := compileSnapshot(row.Generation, row.VersionID.Int64, row.Snapshot, s.egress)
-	if err != nil {
-		s.metrics.releaseFailures.Add(1)
-		s.status.Error = err.Error()
-		return fmt.Errorf("validate release %d: %w", row.VersionID.Int64, err)
-	}
-	candidate.inheritCircuits(current)
-	s.release.Store(candidate)
-	s.startHealthChecks(candidate)
-	s.status.Generation = candidate.generation
-	s.status.ReleaseID = candidate.version
-	s.status.SchemaVersion = candidate.schema
-	s.status.Error = ""
-	s.pendingSince = time.Time{}
-	var document struct {
-		PayloadHash string `json:"payload_hash"`
-	}
-	if json.Unmarshal(row.Snapshot, &document) == nil && document.PayloadHash != "" {
-		s.status.SnapshotDigest = "sha256:" + document.PayloadHash
-	}
-	slog.Info("gateway loaded release", "instance_id", s.status.InstanceID,
-		"release_id", candidate.version, "generation", candidate.generation, "schema_version", candidate.schema)
-	if current != nil {
-		current.retire()
-		s.retired = append(s.retired, current)
-	}
-	return nil
-}
-
-func (s *Service) setLoadError(message string) {
-	s.releaseMu.Lock()
-	s.status.Error = message
-	if message != "" {
-		if s.pendingSince.IsZero() {
-			s.pendingSince = time.Now()
-		}
-	} else if s.status.Generation == s.status.AttemptedGeneration {
-		s.pendingSince = time.Time{}
-	}
-	s.releaseMu.Unlock()
-}
-
-func (s *Service) instanceReady() bool {
-	s.releaseMu.Lock()
-	defer s.releaseMu.Unlock()
-	return s.status.Error == "" && s.status.Generation == s.status.AttemptedGeneration
-}
-
-func (s *Service) reportInstance(parent context.Context) {
-	s.releaseMu.Lock()
-	status := s.status
-	current := s.release.Load()
-	retired := s.drainingSnapshots()
-	attempted := s.attemptedVersion
-	serving := status.ReleaseID > 0 && (s.pendingSince.IsZero() || time.Since(s.pendingSince) < 30*time.Second)
-	s.releaseMu.Unlock()
-	id, ok := platform.ParseUUID(status.InstanceID)
-	if !ok {
-		return
-	}
-	details := []rune(status.Error)
-	ctx, cancel := context.WithTimeout(parent, time.Second)
-	defer cancel()
-	err := s.queries.ReportGatewayInstance(ctx, store.ReportGatewayInstanceParams{
-		InstanceID: id, InstanceName: s.instanceName, DesiredGeneration: status.AttemptedGeneration, LoadedGeneration: status.Generation,
-		LoadedVersionID:    pgtype.Int8{Int64: status.ReleaseID, Valid: status.ReleaseID > 0},
-		AttemptedVersionID: pgtype.Int8{Int64: attempted, Valid: attempted > 0},
-		SnapshotDigest:     status.SnapshotDigest, Ready: status.Error == "" && status.Generation == status.AttemptedGeneration,
-		Serving: serving, LoadError: string(details[:min(1000, len(details))]),
-	})
-	if err != nil {
-		slog.Warn("gateway instance acknowledgement failed", "instance_id", status.InstanceID)
-		return
-	}
-	if current != nil {
-		s.publishRuntime(parent, status.InstanceID, current, retired)
-	}
-}
-
-func (s *Service) publicFenced(now time.Time) bool {
-	s.releaseMu.Lock()
-	defer s.releaseMu.Unlock()
-	return !s.pendingSince.IsZero() && now.Sub(s.pendingSince) >= 30*time.Second
 }
 
 func (s *Service) signalStreamChecks() {

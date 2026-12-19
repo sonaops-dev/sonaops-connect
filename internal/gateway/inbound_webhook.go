@@ -98,7 +98,7 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 		{"webhook:" + item.spec.ID, effective.Limits.RatePerMinute},
 		{"aggregate-rate:api:" + item.spec.ID, effective.Limits.APIRatePerMinute},
 		{"aggregate-rate:service:" + item.spec.ServiceID, effective.Limits.ServiceRatePerMinute},
-		{"aggregate-rate:instance:" + s.status.InstanceID, effective.Limits.InstanceRatePerMinute},
+		{"aggregate-rate:instance:" + s.instanceID, effective.Limits.InstanceRatePerMinute},
 	} {
 		allowed, err := platform.Allow(r.Context(), s.resources.Redis, "sonaops:"+bucket.key, bucket.limit, time.Minute)
 		if err != nil {

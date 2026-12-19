@@ -10,7 +10,8 @@ import (
 func (s *Service) writeOperationalMetrics(w io.Writer) {
 	s.writeNodeMetrics(w)
 	s.tracing.writeMetrics(w)
-	ready := s.release.Load() != nil && s.verifier != nil && s.verifier.Ready() && s.instanceReady()
+	state := s.releaseState()
+	ready := state.ready() && s.verifier != nil && s.verifier.Ready()
 	s.resources.WriteHealthMetrics(w, "gateway", ready)
 	if s.resources != nil && s.resources.DB != nil && s.resources.Redis != nil {
 		pg := s.resources.DB.Stat()
@@ -22,15 +23,12 @@ func (s *Service) writeOperationalMetrics(w io.Writer) {
 		fmt.Fprintf(w, "sonaops_gateway_pool_wait_seconds_total{dependency=%q} %.9f\n", "postgres", pg.EmptyAcquireWaitTime().Seconds())
 		fmt.Fprintf(w, "sonaops_gateway_pool_wait_seconds_total{dependency=%q} %.9f\n", "redis", time.Duration(cache.WaitDurationNs).Seconds())
 	}
-	s.releaseMu.Lock()
-	desired := s.status.AttemptedGeneration
-	pending := s.pendingSince
-	s.releaseMu.Unlock()
+	pending := state.pendingSince
 	pendingSeconds := 0.0
 	if !pending.IsZero() {
 		pendingSeconds = max(0, time.Since(pending).Seconds())
 	}
-	fmt.Fprintf(w, "# TYPE sonaops_gateway_desired_generation gauge\nsonaops_gateway_desired_generation %d\n", desired)
+	fmt.Fprintf(w, "# TYPE sonaops_gateway_desired_generation gauge\nsonaops_gateway_desired_generation %d\n", state.desiredGeneration)
 	fmt.Fprintf(w, "# TYPE sonaops_gateway_release_pending_seconds gauge\nsonaops_gateway_release_pending_seconds %.3f\n", pendingSeconds)
 	var certificates, expired int64
 	var earliest *time.Time
@@ -55,7 +53,7 @@ func (s *Service) writeOperationalMetrics(w io.Writer) {
 func (s *Service) writeNodeMetrics(w io.Writer) {
 	var primary, backup, unavailable, failedOver, exhausted int
 	now := time.Now()
-	if release := s.release.Load(); release != nil {
+	if release := s.releaseState().snapshot; release != nil {
 		for _, u := range release.services {
 			p := u.pool
 			p.mu.Lock()

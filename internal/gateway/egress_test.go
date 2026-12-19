@@ -72,7 +72,7 @@ func TestControlAuthenticationAndProbeRedaction(t *testing.T) {
 	policy := fixturePolicy(t)
 	service := &Service{
 		egress: policy, controlToken: strings.Repeat("a", 64), controlCIDR: netip.MustParsePrefix("127.0.0.1/32"), probes: make(chan struct{}, 1),
-		status: controlStatus{InstanceID: "gateway-fixture"},
+		instanceID: "gateway-fixture",
 	}
 	request := func(method, path, auth, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))

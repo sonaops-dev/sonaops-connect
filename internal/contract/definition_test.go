@@ -72,7 +72,11 @@ func TestPublicRouteBoundaryAndConflict(t *testing.T) {
 	if !Overlaps(base, dynamic) {
 		t.Fatal("static and dynamic route templates overlap")
 	}
-	if _, ok := Match(dynamic, httptest.NewRequest("GET", "/api/api/fixture", nil)); ok {
+	var routes RouteIndex[Route]
+	if err := routes.Add(dynamic.Method, dynamic.Path, dynamic); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := routes.Match(httptest.NewRequest("GET", "/api/api/fixture", nil)); ok {
 		t.Fatal("matched a repeated prefix through a path variable")
 	}
 }

@@ -93,7 +93,7 @@ func (s *Service) writeStreamMetrics(w io.Writer) {
 	m := &s.metrics.streams
 	active := max(int64(0), m.active.Load())
 	var current int64
-	if snapshot := s.release.Load(); snapshot != nil {
+	if snapshot := s.releaseState().snapshot; snapshot != nil {
 		current = max(int64(0), snapshot.streams.Load())
 	}
 	fmt.Fprintf(w, "# TYPE sonaops_gateway_streams_active gauge\nsonaops_gateway_streams_active %d\n", active)

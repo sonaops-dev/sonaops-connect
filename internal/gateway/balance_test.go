@@ -90,7 +90,7 @@ func TestNodeFailoverDrainsAndRecovers(t *testing.T) {
 	}
 	sample.finish(circuitSuccess)
 	gateway := &Service{}
-	gateway.release.Store(&snapshot{services: map[string]*service{"test": {pool: p}}})
+	gateway.release.Store(&releaseState{snapshot: &snapshot{services: map[string]*service{"test": {pool: p}}}})
 	var output strings.Builder
 	gateway.writeNodeMetrics(&output)
 	if !strings.Contains(output.String(), "sonaops_gateway_services_on_backup 1") || strings.Contains(output.String(), "a.test") {

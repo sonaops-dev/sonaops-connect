@@ -34,7 +34,10 @@ func TestDebugFrameBoundary(t *testing.T) {
 	}
 	item := webSocketItem(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected service") })
 	item.spec.ID, item.spec.Path = "socket", "/api/socket/{id}"
-	current := &snapshot{routes: map[string][]*route{"GET": {item}}}
+	current := &snapshot{}
+	if err := current.addRoute(item); err != nil {
+		t.Fatal(err)
+	}
 	r := httptest.NewRequest("GET", debugPath, nil)
 	r.Header.Set("Origin", "https://allowed.invalid")
 	r.Header.Set("X-Api-Param-Hidden", "forged")

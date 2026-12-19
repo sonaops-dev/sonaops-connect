@@ -2,8 +2,6 @@ package contract
 
 import (
 	"errors"
-	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -91,6 +89,14 @@ func pattern(s string) ([]string, error) {
 	return segments, nil
 }
 
+func publicPattern(path string) ([]string, error) {
+	parts, err := pattern(path)
+	if err != nil || len(parts) < 2 || parts[0] != "api" || parts[1] == "api" {
+		return nil, errors.New("public path must use the /api/ prefix once")
+	}
+	return parts, nil
+}
+
 func validateRoute(r Route, inbound bool) error {
 	if !inbound && (strings.HasPrefix(r.Path, WebhookPublicPathPrefix) || r.Path == "/api/webhooks") {
 		return errors.New("the /api/webhooks path is reserved for inbound endpoints")
@@ -114,9 +120,8 @@ func validateRoute(r Route, inbound bool) error {
 		!slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}, r.ServiceMethod) {
 		return errors.New("unsupported HTTP method")
 	}
-	public, err := pattern(r.Path)
-	if err != nil || len(public) < 2 || public[0] != "api" || public[1] == "api" {
-		return errors.New("public path must use the /api/ prefix once")
+	if _, err := publicPattern(r.Path); err != nil {
+		return err
 	}
 	if _, err := pattern(r.ServicePath); err != nil {
 		return err
@@ -158,28 +163,4 @@ func Shape(r Route) string {
 		}
 	}
 	return r.Method + " /" + strings.Join(parts, "/")
-}
-
-func Match(route Route, req *http.Request) (map[string]string, bool) {
-	if route.Method != req.Method {
-		return nil, false
-	}
-	encoded := strings.Split(strings.TrimPrefix(req.URL.EscapedPath(), "/"), "/")
-	parts := strings.Split(route.Path[1:], "/")
-	if len(parts) != len(encoded) {
-		return nil, false
-	}
-	fields := map[string]string{}
-	for i, raw := range encoded {
-		v, err := url.PathUnescape(raw)
-		if err != nil || !Segment(v) || i == 1 && v == "api" {
-			return nil, false
-		}
-		if strings.HasPrefix(parts[i], "{") {
-			fields[parts[i][1:len(parts[i])-1]] = v
-		} else if parts[i] != v {
-			return nil, false
-		}
-	}
-	return fields, true
 }

@@ -552,7 +552,7 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) testPolicy() contract.RuntimePolicy {
 	policy := contract.DefaultRuntimePolicy()
-	if current := s.release.Load(); current != nil {
+	if current := s.releaseState().snapshot; current != nil {
 		policy = current.policy
 	}
 	return policy
