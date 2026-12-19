@@ -35,6 +35,20 @@ sqlc 查询生成后必须与已提交结果一致。生命周期测试创建独
 
 CI 定义见 `.github/workflows/verify.yml`。OpenID Foundation 一致性认证和目标规模的压力测试留待正式上线验收。
 
+### 网关重构验收记录
+
+2026-12-19 在 macOS arm64、本机 Docker Linux arm64 上使用独立源码归档及一次性验收数据库。各轮使用独立 Compose 项目。
+
+| 源码提交 | 命令 | 结果 |
+| --- | --- | --- |
+| `eb58317` | `go test -race ./internal/gateway ./internal/contract` | 通过。挂起候选构建时旧版路由继续响应，更早的候选完成后无法替换已安装的新一代。路由冲突、路径参数解码与入站命名空间有独立回归。 |
+| `eb58317` | `go test ./internal/contract -run '^$' -bench '^BenchmarkRouteIndexMatch$' -benchmem -benchtime=120ms` | 参数路由末项命中在 10、100、1,000、5,000 条时分别约为 168、179、197、219 ns/op，均为 384 B/op。此处仅测路径查找。 |
+| `7af5578` | `./tests/acceptance.sh dependency --tls` | 通过。核对首个拒绝前后的额度计数、Auth 与 PostgreSQL 故障处理、Redis 故障时的 `RATE_LIMIT_UNAVAILABLE` 及恢复。Docker 在清理时报告孤立的入口网络端点，验收容器及卷已移除。 |
+| `7af5578` | `./tests/acceptance.sh multi-gateway --tls` | 通过。断开数据网络的实例在 34.310 秒后拒绝新业务请求。验证在途流持有原快照、实例恢复及其他副本持续接流。 |
+| `6d61f36` | `./tests/release-lifecycle.sh` | 四项数据库集成场景全部通过。该提交首次执行任务 TLS 验收时，旧测试夹具仍按数组读取 API 列表，场景在任务检查前停止。分页夹具在 `87f0889` 更新。 |
+| `f4a6824` | `./tests/acceptance.sh tasks --tls --file-tasks` | 通过。撤销任务查询权限后，提交与查询返回各自的授权错误。验证持久幂等、未知结果恢复、文件任务和传输。 |
+| `f4a6824` | `./tests/acceptance.sh raw --tls` | 通过。涵盖首字节租约、上传和下载字节上限、取消、统一审计终态。36 个混合 JSON、Raw 与 SSE 请求在并发 6 时零错误。 |
+
 ## 部署验收
 
 使用独立 Compose 项目和配置目录，并确保目标端口可用。内网由 Docker 地址池分配。开始前确认 PostgreSQL 和 Redis 卷属于当前验收项目。
