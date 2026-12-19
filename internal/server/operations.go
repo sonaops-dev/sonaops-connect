@@ -14,30 +14,36 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
+type callDiagnostics struct {
+	VersionID *int64              `json:"version_id"`
+	Timing    contract.CallTiming `json:"timing"`
+}
+
 type call struct {
-	ResultGroup         string    `json:"result_group"`
-	Protocol            string    `json:"protocol"`
-	ResponseFormat      string    `json:"response_format"`
-	Outcome             string    `json:"outcome"`
-	UpstreamObservation string    `json:"upstream_observation,omitempty"`
-	TerminationReason   string    `json:"termination_reason"`
-	WriteOutcomeUnknown bool      `json:"write_outcome_unknown"`
-	EventCount          int64     `json:"event_count"`
-	ResponseBytes       int64     `json:"response_bytes"`
-	FirstEventMS        int64     `json:"first_event_ms"`
-	OccurredAt          time.Time `json:"occurred_at"`
-	RequestID           string    `json:"request_id"`
-	AppName             string    `json:"app_name"`
-	APIName             string    `json:"api_name"`
-	APIPath             string    `json:"api_path"`
-	Cursor              string    `json:"cursor"`
-	AppID               string    `json:"app_id"`
-	APIID               string    `json:"api_id"`
-	Method              string    `json:"method"`
-	Status              int       `json:"status"`
-	Code                string    `json:"code"`
-	LatencyMS           int       `json:"latency_ms"`
-	CanDebug            bool      `json:"can_debug"`
+	Diagnostics         *callDiagnostics `json:"diagnostics,omitempty"`
+	ResultGroup         string           `json:"result_group"`
+	Protocol            string           `json:"protocol"`
+	ResponseFormat      string           `json:"response_format"`
+	Outcome             string           `json:"outcome"`
+	UpstreamObservation string           `json:"upstream_observation,omitempty"`
+	TerminationReason   string           `json:"termination_reason"`
+	WriteOutcomeUnknown bool             `json:"write_outcome_unknown"`
+	EventCount          int64            `json:"event_count"`
+	ResponseBytes       int64            `json:"response_bytes"`
+	FirstEventMS        int64            `json:"first_event_ms"`
+	OccurredAt          time.Time        `json:"occurred_at"`
+	RequestID           string           `json:"request_id"`
+	AppName             string           `json:"app_name"`
+	APIName             string           `json:"api_name"`
+	APIPath             string           `json:"api_path"`
+	Cursor              string           `json:"cursor"`
+	AppID               string           `json:"app_id"`
+	APIID               string           `json:"api_id"`
+	Method              string           `json:"method"`
+	Status              int              `json:"status"`
+	Code                string           `json:"code"`
+	LatencyMS           int              `json:"latency_ms"`
+	CanDebug            bool             `json:"can_debug"`
 }
 
 var callLogFilters = []struct {
@@ -119,7 +125,9 @@ func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 			resources = append(resources, logResource{route.ID, route.Name, route.Path, route.WebSocketPolicy == nil})
 		}
 	}
-	rows, err := db.Query(ctx, `SELECT audit.call_category(c.outcome,c.termination_reason),c.protocol,c.response_format,
+	rows, err := db.Query(ctx, `SELECT
+CASE WHEN $1='' AND $17<>'' THEN jsonb_build_object('version_id',c.version_id,'timing',c.timing) END,
+audit.call_category(c.outcome,c.termination_reason),c.protocol,c.response_format,
 c.outcome,CASE WHEN $1='' THEN c.upstream_observation ELSE '' END,c.termination_reason,c.write_outcome_unknown,
 c.event_count,c.response_bytes,c.first_event_ms,c.occurred_at,c.request_id,
 coalesce(app.name,''),coalesce(exposed.name,api.name,''),coalesce(exposed.path,api.path,''),

@@ -442,6 +442,26 @@ def check_raw(a):
                 for row in public
             ), (mode, public)
             records = admin.json(a.console, "/manage/admin/logs?" + query)
+            assert records and all("diagnostics" not in row for row in records)
+            success = next((row for row in records if row["outcome"] == "success"), None)
+            assert success
+            exact = "?request_id=" + success["request_id"]
+            detail = admin.json(a.console, "/manage/admin/logs" + exact)[0]["diagnostics"]
+            assert detail["version_id"] > 0
+            timing = detail["timing"]
+            for stage in (
+                "authentication",
+                "authorization",
+                "admission",
+                "request_mapping",
+                "downstream_write",
+            ):
+                assert timing[stage + "_us"] >= 0, timing
+            attempt = timing["attempts"][0]
+            assert 0 <= attempt["first_byte_us"] <= attempt["headers_us"] <= attempt["duration_us"]
+            assert attempt["result"] == "response"
+            public_detail = developer.json(a.portal, "/manage/portal/logs" + exact)
+            assert public_detail and "diagnostics" not in public_detail[0]
             assert any(
                 row["code"] == "OK"
                 and row["outcome"] == "success"

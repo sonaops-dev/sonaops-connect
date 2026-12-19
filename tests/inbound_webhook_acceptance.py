@@ -201,6 +201,20 @@ with sqlite3.connect('/tmp/sonaops-inbound-webhooks.db') as db:
         "rotation-old": 1,
         "rotation-new": 1,
     }, attempts.stdout
+
+    def check_webhook_timing():
+        rows = admin.json(a.console, prefix + "/logs?api_id=" + api["id"] + "&outcome=success")
+        assert rows
+        for row in rows:
+            detail = admin.json(a.console, prefix + "/logs?request_id=" + row["request_id"])[0]
+            timing = detail["diagnostics"]["timing"]
+            assert timing["authentication_us"] >= 0 and timing["authorization_us"] is None
+            if timing["attempts"]:
+                assert timing["admission_us"] >= 0 and timing["request_mapping_us"] >= 0
+                return
+        raise AssertionError("No delivered webhook in audit log")
+
+    a.eventually(check_webhook_timing)
     print(
         "PASS D03 exact signatures, bounded replay, concurrent admission, durable retry, rotation and revocation",
         flush=True,

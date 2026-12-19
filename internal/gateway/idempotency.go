@@ -124,7 +124,7 @@ type cancellingBody struct {
 
 func (b *cancellingBody) Close() error { err := b.ReadCloser.Close(); b.cancel(); return err }
 
-func retryCall(ctx context.Context, item *route, request *http.Request, wrote *atomic.Bool) (finalResponse *http.Response, finalError error) {
+func retryCall(ctx context.Context, item *route, request *http.Request, wrote *atomic.Bool, clock *timeline) (finalResponse *http.Response, finalError error) {
 	if trace := httptrace.ContextClientTrace(request.Context()); trace != nil {
 		ctx = httptrace.WithClientTrace(ctx, trace)
 	}
@@ -154,7 +154,7 @@ func retryCall(ctx context.Context, item *route, request *http.Request, wrote *a
 		// transparent body replay on reused connections.
 		outgoing := request.Clone(ctx)
 		outgoing.GetBody = nil
-		response, err := item.outboundClient().Do(outgoing)
+		response, err := clock.send(outgoing, item.outboundClient().Do)
 		if attempt+1 >= attempts || ctx.Err() != nil || (uncertainWrite(item) && (wrote.Load() || response != nil)) {
 			return response, err
 		}
@@ -167,12 +167,15 @@ func retryCall(ctx context.Context, item *route, request *http.Request, wrote *a
 			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 8192))
 			_ = response.Body.Close()
 		}
+		waitStart := time.Now()
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
+			clock.waited(waitStart)
 			timer.Stop()
 			return nil, ctx.Err()
 		case <-timer.C:
+			clock.waited(waitStart)
 		}
 		next := request.Clone(ctx)
 		if request.Body != nil && request.Body != http.NoBody {

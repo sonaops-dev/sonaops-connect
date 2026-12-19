@@ -93,15 +93,15 @@ func verifyMigrationImpact(t *testing.T, admin context.Context, s *service, writ
 		exec("INSERT INTO management.application_apis(application_id,developer_id,api_id) VALUES($1,$2,$3)", id, owner, one.ID)
 	}
 	exec("INSERT INTO management.application_apis(application_id,developer_id,api_id) VALUES($1,$2,$3)", apps["parallel"], owner, two.ID)
-	exec(`INSERT INTO audit.calls(occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,outcome,upstream_observation,termination_reason,write_outcome_unknown)
- VALUES ('2025-01-01','a',$1,$5,'GET',101,'OK','websocket',1,'revoked','ignored','authorization_revoked',false),
- ('2025-01-01','b',$2,$5,'GET',200,'OK','json',1,'success','success','completed',false),
- ('2025-01-01','c',$2,$6,'GET',200,'OK','json',1,'success','success','completed',false),
- ('2025-01-01','d',$3,$6,'GET',200,'OK','json',1,'success','success','completed',false),
- ('2025-01-01','e',$4,$5,'GET',200,'OK','json',1,'success','success','completed',false),
- ('2025-01-01','f',$4,$5,'GET',200,'FAIL','json',1,'rejected','ignored','business_rejected',false),
- ('2025-01-02','g',$1,$5,'GET',200,'OK','json',1,'success','success','completed',false)`,
-		apps["failed_only"], apps["parallel"], apps["replacement_only"], apps["source_only"], one.ID, two.ID)
+	exec(`INSERT INTO audit.calls(timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,outcome,upstream_observation,termination_reason,write_outcome_unknown)
+ VALUES ($7,'2025-01-01','a',$1,$5,'GET',101,'OK','websocket',1,'revoked','ignored','authorization_revoked',false),
+ ($7,'2025-01-01','b',$2,$5,'GET',200,'OK','json',1,'success','success','completed',false),
+ ($7,'2025-01-01','c',$2,$6,'GET',200,'OK','json',1,'success','success','completed',false),
+ ($7,'2025-01-01','d',$3,$6,'GET',200,'OK','json',1,'success','success','completed',false),
+ ($7,'2025-01-01','e',$4,$5,'GET',200,'OK','json',1,'success','success','completed',false),
+ ($7,'2025-01-01','f',$4,$5,'GET',200,'FAIL','json',1,'rejected','ignored','business_rejected',false),
+ ($7,'2025-01-02','g',$1,$5,'GET',200,'OK','json',1,'success','success','completed',false)`,
+		apps["failed_only"], apps["parallel"], apps["replacement_only"], apps["source_only"], one.ID, two.ID, fixtureTiming)
 	exec("DELETE FROM management.application_apis WHERE application_id=$1", apps["source_only"])
 	q := migrationQuery{From: "2025-01-01T00:00:00Z", To: "2025-01-02T00:00:00Z", Limit: 1}
 	read := func(ctx context.Context, id string, q migrationQuery) migrationImpact {

@@ -72,6 +72,21 @@ response_length <= min(response_declared_max_bytes,
 
 审计将实际提交的 HTTP 状态、公开诊断码、终态、终止原因、上游观察及 `write_outcome_unknown` 分开记录。控制台、门户和指标直接使用同一执行结果。统一 ResponseWriter 记录实际写出字节。SSE 保留独立的握手、首事件、连接寿命、事件量、活跃连接和按流类型标注的终止计数。指标标签固定，审计只保留元数据。
 
+### 请求计时边界
+
+网关使用单调时钟计算相对耗时。在最终交付结果确定后封存数据，同一批次写入 `audit.calls`。时间线仅保留固定字段，最多三次业务出站尝试。复用既有客户端与连接策略，回调与请求线程同步封存，迟到的回调不能修改审计记录。出站 OAuth 取令牌、控制面调试和健康探测不作为业务尝试。
+
+| 字段 | 观察范围 |
+| --- | --- |
+| `authentication_us` | Bearer 提取与验签。入站 Webhook 累计签名头解析、时窗复核与验签，排除等待正文的时间 |
+| `authorization_us` | 门户调用校验、实时资源、任务依赖与 IP 检查。Webhook 不执行应用授权 |
+| `admission_us` | 策略、限流与初始并发租约。Webhook 包含事件占用检查。流的续租不计入 |
+| `request_mapping_us` | 公开请求读取和校验、声明绑定与幂等参数准备。Raw 流式传输时间不计入。WebSocket 累加客户端消息投影 |
+| `response_mapping_us` | JSON 投影与结果校验、流式事件和 WebSocket 下行消息投影。未执行投影的透明下载为空 |
+| `downstream_write_us` | 网关观察到的响应头、正文写入及刷新调用，包含失败写入和下行 WebSocket 数据消息。不能证明客户端收到全部字节 |
+
+各阶段可能重叠，不能相加推算总耗时。长连接的 `latency_ms` 反映请求寿命。SSE 和 NDJSON 保留原有首事件计时，WebSocket 的 `event_count` 为成功写出的下行数据消息数，`first_event_ms` 从请求开始到首条下行数据消息写出。只有 `event_count > 0` 才存在首事件，握手与心跳不计入。
+
 ### 写请求确定性
 
 JSON、Raw→JSON、Raw 下载和 SSE 握手按相同规则区分未发送、已确认和可能已执行。发送证据存在且无法确认业务结果时，保留真实终止原因和 `write_outcome_unknown`。下游响应尚未提交且仍可写时返回 `504 OUTCOME_UNKNOWN`。流已提交则维持已提交的 HTTP 状态，按已声明的流协议报错或终止。JSON 以校验后的映射结果确认业务结果，Raw 以完整上传及合规的成功响应头确认业务结果，有限 SSE 以有效完成事件确认业务结果。收到并校验完成事件后，即使下游写出失败，业务结果也已经确认。

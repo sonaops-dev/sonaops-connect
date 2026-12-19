@@ -158,6 +158,17 @@ def check_ndjson(a):
         error = json.loads(response.readline())["_stream_error"]
         assert error["code"] == "STREAM_INCOMPLETE", error
         assert error["request_id"] == response.headers["X-Request-ID"]
+
+    def check_incomplete():
+        details = admin.json(a.console, admin_prefix + "/logs?request_id=" + error["request_id"])
+        assert len(details) == 1
+        entry = details[0]
+        assert entry["status"] == 200 and entry["outcome"] == "upstream_failure"
+        timing = entry["diagnostics"]["timing"]
+        assert timing["attempts"][0]["status"] == 200
+        assert timing["response_mapping_us"] >= 0 and timing["downstream_write_us"] >= 0
+
+    a.eventually(check_incomplete)
     origin = urlsplit(a.public)
     if origin.scheme == "https":
         connection = http.client.HTTPSConnection(origin.netloc, timeout=10, context=a.tls_context)

@@ -182,6 +182,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	w = writer
 	s.metrics.requests.active.Add(1)
 	record := callRecord{
+		clock:    timeline{start: start},
 		occurred: start.UTC(), requestID: platform.RequestID(r), method: knownMethod(r.Method),
 		status: 500, code: "INTERNAL_ERROR", responseFormat: "unmatched",
 	}
@@ -201,6 +202,9 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		}
 		record.latency = int32(time.Since(start).Milliseconds())
 		record.finish(incomingContext, writer)
+		record.timing = record.clock.finish(writer.writes)
+		record.clock = timeline{}
+		s.metrics.stages.observe(record.timing)
 		s.metrics.requests.active.Add(-1)
 		s.metrics.requests.observe(record, time.Since(start))
 		s.metrics.observe(record.status)
@@ -225,6 +229,9 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer current.release()
+	if current.version > 0 {
+		record.version = new(current.version)
+	}
 	if s.publicFenced(time.Now()) {
 		record.terminate(reasonDependency)
 		record.respond(w, 503, "RELEASE_NOT_CONVERGED", "Gateway has not loaded the desired release", nil, nil)
@@ -255,6 +262,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	record.clock.phase(phaseAuthentication)
 	scheme, auth, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		invalidToken(w, &record)
@@ -265,6 +273,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		invalidToken(w, &record)
 		return
 	}
+	record.clock.phase(phaseAuthorization)
 	record.appID = claims.Subject
 	applicationID, _ := platform.ParseUUID(claims.Subject)
 	credentialID, _ := platform.ParseUUID(claims.Credential)
@@ -299,6 +308,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	record.clock.phase(phaseAdmission)
 	var applicationGovernance contract.GovernanceLimits
 	if err := contract.DecodeDocument(access.Governance, &applicationGovernance); err != nil {
 		record.terminate(reasonDependency)
@@ -352,6 +362,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	record.clock.phase(phaseIdle)
 	if route.plan.IsWebSocket() {
 		if failure := validateWebSocketHandshake(r, route.plan.WebSocketLimits()); failure != nil {
 			if failure.status == http.StatusUpgradeRequired {
@@ -369,6 +380,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	tokenContext, stopToken := context.WithDeadlineCause(r.Context(), claims.ExpiresAt.Time, errStreamTokenExpired)
 	defer stopToken()
 	r = r.WithContext(tokenContext)
+	record.clock.phase(phaseRequestMapping)
 	input, inputErr := readAPIRequest(w, r, fields, route)
 	if tokenContext.Err() != nil {
 		record.fail(w, failureForCause(executionCause(tokenContext)))
@@ -398,13 +410,16 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		record.respond(w, 400, "INVALID_IDEMPOTENCY_KEY", err.Error(), nil, nil)
 		return
 	}
+	record.clock.phase(phaseIdle)
 	token, err := identity()
 	if err != nil {
 		respondInputError(w, &record, mappingError(err))
 		return
 	}
 	if route.plan.IsStream() || route.plan.IsTransfer() || route.plan.IsWebSocket() {
+		record.clock.phase(phaseAdmission)
 		lease, admitted, err := s.acquireStream(r.Context(), route, claims.Subject)
+		record.clock.phase(phaseIdle)
 		if tokenContext.Err() != nil {
 			lease.release()
 			record.fail(w, failureForCause(executionCause(tokenContext)))

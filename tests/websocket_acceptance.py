@@ -206,6 +206,18 @@ def check_websocket(a):
         connection.close()
         peer_stream.close()
         peer.close()
+
+    def check_socket_timing():
+        rows = admin.json(a.console, prefix + "/logs?api_id=" + route["id"] + "&outcome=revoked")
+        assert rows
+        detail = admin.json(a.console, prefix + "/logs?request_id=" + rows[0]["request_id"])[0]
+        assert detail["status"] == 101 and detail["event_count"] == 1
+        assert detail["diagnostics"]["version_id"] == release["version_id"]
+        timing = detail["diagnostics"]["timing"]
+        assert timing["attempts"][0]["status"] == 101
+        assert timing["response_mapping_us"] >= 0 and timing["downstream_write_us"] >= 0
+
+    a.eventually(check_socket_timing)
     print(
         "PASS D02 "
         + ("WSS" if url.scheme == "https" else "WS")

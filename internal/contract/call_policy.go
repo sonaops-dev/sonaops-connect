@@ -5,6 +5,8 @@ import (
 	"strings"
 )
 
+const MaxCallAttempts = 3
+
 // CallPolicy is an explicit opt-in to durable write deduplication and retries.
 // Omission requests a single attempt without a durable idempotency guarantee.
 type CallPolicy struct {
@@ -54,7 +56,7 @@ func (p *CallPolicy) Validate(publicMethod, upstreamMethod string, stream bool) 
 	}
 	if p.Retry != nil {
 		r := p.Retry
-		if r.MaxAttempts < 2 || r.MaxAttempts > 3 || r.BackoffMS < 10 || r.BackoffMS > 1000 || r.BudgetMS < 100 || r.BudgetMS > 10000 || stream {
+		if r.MaxAttempts < 2 || r.MaxAttempts > MaxCallAttempts || r.BackoffMS < 10 || r.BackoffMS > 1000 || r.BudgetMS < 100 || r.BudgetMS > 10000 || stream {
 			return errors.New("invalid retry budget or streaming retries")
 		}
 		safe := p.PublicSemantics == "safe" && p.UpstreamSemantics == "safe"

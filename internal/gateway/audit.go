@@ -16,6 +16,9 @@ import (
 const auditBatchSize = 100
 
 type callRecord struct {
+	clock           timeline
+	timing          contract.CallTiming
+	version         *int64
 	sample          *circuitSample
 	responseHeaders http.Header
 	execution       executionResult
@@ -39,6 +42,9 @@ type callRecord struct {
 }
 
 func (c *callRecord) respond(w http.ResponseWriter, status int, code, message string, data, details any) {
+	if c.clock.active != phaseIdle {
+		c.clock.phase(phaseIdle)
+	}
 	if c.committed {
 		return
 	}
@@ -142,7 +148,10 @@ func (l *callLogger) write(batch []callRecord) {
 	observations := make([]string, len(batch))
 	reasons := make([]string, len(batch))
 	unknownWrites := make([]bool, len(batch))
+	timings := make([]contract.CallTiming, len(batch))
+	versions := make([]*int64, len(batch))
 	for i, call := range batch {
+		timings[i], versions[i] = call.timing, call.version
 		formats[i] = call.responseFormat
 		at[i], requestIDs[i], appIDs[i], apiIDs[i] = call.occurred, call.requestID, call.appID, call.apiID
 		methods[i], statuses[i], codes[i], latencies[i] = call.method, int32(call.status), call.code, call.latency
@@ -154,12 +163,12 @@ func (l *callLogger) write(batch []callRecord) {
 	defer cancel()
 	_, err := l.resources.DB.Exec(ctx, `INSERT INTO audit.calls(
   occurred_at, request_id, app_id, api_id, method, status, code, latency_ms, event_count, response_bytes,
-  first_event_ms, outcome, upstream_observation, termination_reason, write_outcome_unknown, response_format
+  first_event_ms, outcome, upstream_observation, termination_reason, write_outcome_unknown, response_format, timing, version_id
 )
 SELECT * FROM unnest(
   $1::timestamptz[], $2::text[], $3::text[], $4::text[], $5::text[], $6::int[], $7::text[], $8::int[], $9::bigint[],
-  $10::bigint[], $11::bigint[], $12::text[], $13::text[], $14::text[], $15::boolean[], $16::text[]
-)`, at, requestIDs, appIDs, apiIDs, methods, statuses, codes, latencies, events, bytes, first, outcomes, observations, reasons, unknownWrites, formats)
+  $10::bigint[], $11::bigint[], $12::text[], $13::text[], $14::text[], $15::boolean[], $16::text[], $17::jsonb[], $18::bigint[]
+)`, at, requestIDs, appIDs, apiIDs, methods, statuses, codes, latencies, events, bytes, first, outcomes, observations, reasons, unknownWrites, formats, timings, versions)
 	if err != nil {
 		l.dropped.Add(uint64(len(batch)))
 		slog.Warn("gateway call audit batch unavailable", "count", len(batch))
@@ -169,6 +178,7 @@ SELECT * FROM unnest(
 }
 
 type metrics struct {
+	stages          stageMetrics
 	requests        requestMetrics
 	streams         streamMetrics
 	responses       [6]atomic.Uint64
@@ -185,6 +195,7 @@ func (m *metrics) observe(status int) {
 func (s *Service) writeMetrics(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	w.Header().Set("Cache-Control", "no-store")
+	s.metrics.stages.write(w)
 	s.metrics.requests.write(w)
 	s.writeOperationalMetrics(w)
 	s.writeStreamMetrics(w)

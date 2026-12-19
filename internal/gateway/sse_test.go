@@ -190,8 +190,10 @@ func TestSlowStreamReaderHitsWriteDeadlineAndCancelsUpstream(t *testing.T) {
 	}
 	finished := make(chan callRecord, 1)
 	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		record := callRecord{requestID: platform.UUID()}
-		target.sendStream(w, r, &record, contract.BuiltRequest{}, "credential", nil)
+		record := callRecord{requestID: platform.UUID(), clock: timeline{start: time.Now()}}
+		writer := &metricResponseWriter{ResponseWriter: w}
+		target.sendStream(writer, r, &record, contract.BuiltRequest{}, "credential", nil)
+		record.timing = record.clock.finish(writer.writes)
 		finished <- record
 	}))
 	defer edge.Close()
@@ -211,6 +213,9 @@ func TestSlowStreamReaderHitsWriteDeadlineAndCancelsUpstream(t *testing.T) {
 	// the upstream before the longer stream lifetime can expire.
 	select {
 	case record := <-finished:
+		if record.timing.DownstreamWrite == nil || *record.timing.DownstreamWrite < time.Second.Microseconds() || record.timing.ResponseMapping == nil || len(record.timing.Attempts) != 1 {
+			t.Fatalf("missing slow write timings %+v", record.timing)
+		}
 		if record.code != "CLIENT_DISCONNECTED" || time.Since(started) < 14*time.Second || time.Since(started) > 22*time.Second {
 			t.Fatalf("unexpected slow reader termination %s after %s", record.code, time.Since(started))
 		}

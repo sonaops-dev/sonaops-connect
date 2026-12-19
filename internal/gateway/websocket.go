@@ -92,12 +92,15 @@ func webSocketContextEnd(ctx context.Context) webSocketEnd {
 }
 
 type webSocketUsage struct {
-	mu          sync.Mutex
-	bytes       int64
-	messages    int
-	maxBytes    int64
-	maxMessages int
-	outputBytes atomic.Int64
+	mu                                      sync.Mutex
+	bytes                                   int64
+	messages                                int
+	maxBytes                                int64
+	maxMessages                             int
+	outputBytes                             atomic.Int64
+	requestMapping, responseMapping, writes interval
+	firstOutput                             time.Time
+	outputs                                 int64
 }
 
 func (u *webSocketUsage) charge(n int, incoming bool) bool {
@@ -150,7 +153,13 @@ func (item *route) relayWebSocket(ctx context.Context, source, destination *webs
 			}
 			return invalidMessage
 		}
+		start := time.Now()
 		value, err := item.plan.ProjectWebSocket(fromClient, data, evaluation)
+		if fromClient {
+			usage.requestMapping.add(time.Since(start))
+		} else {
+			usage.responseMapping.add(time.Since(start))
+		}
 		if errors.Is(err, contract.ErrEvaluationBudget) {
 			return webSocketEnd{reasonEvaluation, websocket.StatusPolicyViolation, "EVALUATION_BUDGET_EXCEEDED"}
 		}
@@ -180,7 +189,11 @@ func (item *route) relayWebSocket(ctx context.Context, source, destination *webs
 			break
 		}
 		write, cancel := context.WithTimeout(ctx, time.Duration(limits.WriteTimeoutMS)*time.Millisecond)
+		start = time.Now()
 		err = destination.Write(write, websocket.MessageText, out)
+		if !fromClient {
+			usage.writes.add(time.Since(start))
+		}
 		cancel()
 		if err != nil {
 			if fromClient {
@@ -189,6 +202,10 @@ func (item *route) relayWebSocket(ctx context.Context, source, destination *webs
 			return webSocketEnd{reasonDisconnected, websocket.StatusGoingAway, "CLIENT_DISCONNECTED"}
 		}
 		if !fromClient {
+			if usage.outputs == 0 {
+				usage.firstOutput = time.Now()
+			}
+			usage.outputs++
 			usage.outputBytes.Add(int64(len(out)))
 		}
 	}
@@ -258,10 +275,18 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 	}
 	client := webSocketHTTPClient(item.outboundClient())
 	defer client.CloseIdleConnections()
+	upgradeClient := *client
+	base := client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	handshake := timeline{start: record.clock.start}
+	upgradeClient.Transport = upgradeTransport{base, &handshake}
 	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, func() { cancel(errUpstreamHeaderTimeout) })
 	upstream, response, err := websocket.Dial(ctx, request.URL.String(), &websocket.DialOptions{
-		HTTPClient: client, HTTPHeader: request.Header,
+		HTTPClient: &upgradeClient, HTTPHeader: request.Header,
 	})
+	record.clock.attempts = handshake.attempts
 	stopHeaders()
 	if ctx.Err() != nil {
 		if upstream != nil {
@@ -278,7 +303,9 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 			defer response.Body.Close()
 			input, hasBody, readErr := item.readUpstreamJSON(ctx, response, nil)
 			if readErr == nil {
+				record.clock.phase(phaseResponseMapping)
 				output := item.plan.Respond(response.StatusCode, input, hasBody, mapped.PublicPath)
+				record.clock.phase(phaseIdle)
 				record.respondResult(w, item.mappedResult(record, response.StatusCode, output))
 				return
 			}
@@ -356,7 +383,18 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 	closing.Go(func() { _ = upstream.Close(upstreamStatus, "") })
 	closing.Wait()
 	running.Wait()
+	if usage.requestMapping.observed {
+		record.clock.phases[phaseRequestMapping].add(usage.requestMapping.elapsed)
+	}
+	record.clock.phases[phaseResponseMapping] = usage.responseMapping
+	if usage.outputs > 0 && !record.clock.start.IsZero() {
+		record.events = usage.outputs
+		record.firstEventMS = usage.firstOutput.Sub(record.clock.start).Milliseconds()
+	}
 	if writer, ok := w.(*metricResponseWriter); ok {
+		if usage.writes.observed {
+			writer.writes.add(usage.writes.elapsed)
+		}
 		writer.addSocketBytes(usage.outputBytes.Load())
 	}
 }

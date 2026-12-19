@@ -391,6 +391,17 @@ def check_sse(a, admin, base_api, upstream):
 
     # An existing stream keeps the reviewed plan it acquired. A new request
     # uses the next snapshot, and both remain subject to their lifetime bounds.
+    def check_timeline(key, version, outcome):
+        rows = admin.json(console, "/manage/admin/logs?request_id=" + key)
+        assert len(rows) == 1
+        row = rows[0]
+        assert row["status"] == 200 and row["outcome"] == outcome and row["event_count"] > 0
+        assert row["diagnostics"]["version_id"] == version, (row["diagnostics"], version)
+        timing = row["diagnostics"]["timing"]
+        assert timing["response_mapping_us"] >= 0 and timing["downstream_write_us"] >= 0
+        assert timing["attempts"][0]["status"] == 200
+
+    previous = admin.json(console, "/manage/admin/gateway-status")["release_id"]
     with open_stream("drain") as old_stream:
         assert event(old_stream) == ("delta", {"text": "connected"})
         updated_base = dict(
@@ -428,6 +439,9 @@ def check_sse(a, admin, base_api, upstream):
             assert event(old_stream) is None
     a.eventually(
         lambda: assert_inactive(fixture("/sse-control/state"), old_stream.headers["X-Request-ID"])
+    )
+    a.eventually(
+        lambda: check_timeline(old_stream.headers["X-Request-ID"], previous, "resource_limit")
     )
     print(
         "PASS published snapshot handoff preserves existing stream and bounds old-generation resource drain",
@@ -496,6 +510,8 @@ def check_sse(a, admin, base_api, upstream):
     print("PASS Redis outage rejects admission, closes lost leases and recovers", flush=True)
     run_capacity()
 
+    # The quota changes above published two more policy snapshots.
+    before_revocation = admin.json(console, "/manage/admin/gateway-status")["release_id"]
     active = open_stream("cancel")
     assert event(active) == ("delta", {"text": "connected"})
     request_id = active.headers["X-Request-ID"]
@@ -514,6 +530,7 @@ def check_sse(a, admin, base_api, upstream):
     finally:
         active.close()
     a.eventually(lambda: assert_inactive(fixture("/sse-control/state"), request_id))
+    a.eventually(lambda: check_timeline(request_id, before_revocation, "revoked"))
     a.set_grants(admin, owner, base_api, *routes.values())
     a.set_app_scope(developer, app, base_api, *routes.values())
     a.eventually(lambda: assert_stream_recovers(open_stream))

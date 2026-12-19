@@ -224,7 +224,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, func() { cancel(errUpstreamHeaderTimeout) })
 	defer stopHeaders()
 	req, wrote := attachWriteTrace(req)
-	response, err := item.outboundClient().Do(req)
+	response, err := record.clock.send(req, item.outboundClient().Do)
 	stopped := stopHeaders()
 	respondFailure := func(sent bool, err error) {
 		output := item.outboundFailure(record, ctx, sent, err)
@@ -252,7 +252,9 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			respondFailure(true, err)
 			return
 		}
+		record.clock.phase(phaseResponseMapping)
 		output := item.plan.RespondWithBudget(response.StatusCode, decoded, hasBody, evaluation, mapped.PublicPath)
+		record.clock.phase(phaseIdle)
 		record.respondResult(w, item.mappedResult(record, response.StatusCode, output))
 		return
 	}
@@ -445,11 +447,13 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			var payload []byte
 			var complete bool
 			var err error
+			record.clock.phase(phaseResponseMapping)
 			if ndjson {
 				payload, complete, err = item.ndjsonRecord(unit.event.data, token, evaluation)
 			} else {
 				payload, complete, err = item.ssePayload(unit.event, token, mapped.PublicPath, evaluation)
 			}
+			record.clock.phase(phaseIdle)
 			if err != nil {
 				switch {
 				case errors.Is(err, contract.ErrEvaluationBudget):

@@ -33,6 +33,23 @@ def check_metrics(a):
         'sonaops_gateway_request_results_total{format="json",reason="authentication"} 3' in output
     )
     assert 'sonaops_gateway_request_duration_seconds_count{format="json"} 3' in output
+    assert 'sonaops_gateway_stage_duration_seconds_count{stage="authentication"} 3' in output
+    assert 'sonaops_gateway_stage_duration_seconds_count{stage="authorization"} 0' in output
+    assert 'sonaops_gateway_stage_duration_seconds_count{stage="downstream_write"}' in output
+
+    def check_diagnostics():
+        records = admin.json(a.console, "/manage/admin/logs?api_id=" + api["id"])
+        assert records and all("diagnostics" not in row for row in records)
+        key = records[0]["request_id"]
+        detail = admin.json(a.console, "/manage/admin/logs?request_id=" + key)
+        assert len(detail) == 1 and detail[0]["request_id"] == key
+        diagnostics = detail[0]["diagnostics"]
+        assert diagnostics["version_id"] > 0
+        timing = diagnostics["timing"]
+        assert timing["authentication_us"] >= 0 and timing["authorization_us"] is None
+        assert timing["downstream_write_us"] >= 0 and timing["attempts"] == []
+
+    a.eventually(check_diagnostics)
     assert "sonaops_gateway_certificate_health_available 1" in output
     assert "sonaops_gateway_requests_active 0" in output
     assert "sonaops_gateway_release_pending_seconds 0.000" in output
@@ -53,6 +70,24 @@ def check_metrics(a):
                 assert f'sonaops_service_ready{{service="{service}"}} 0' in output
                 if service == "gateway" and dependency == "postgres":
                     assert "sonaops_gateway_certificate_health_available 0" in output
+                    assert "sonaops_gateway_audit_dropped_total 0\n" in output
+                    a.Browser().json(
+                        a.public,
+                        re.sub(r"\{[^}]+\}", "plain", api["path"]),
+                        method="POST",
+                        payload={},
+                        status=401,
+                    )
+
+                    def check_dropped():
+                        data = metrics("gateway")
+                        assert "sonaops_gateway_audit_dropped_total 1\n" in data
+                        assert (
+                            'sonaops_gateway_stage_duration_seconds_count{stage="authentication"} 4'
+                            in data
+                        )
+
+                    a.eventually(check_dropped)
         finally:
             a.compose("up", "-d", "--wait", dependency)
 

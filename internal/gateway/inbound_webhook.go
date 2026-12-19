@@ -26,7 +26,9 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 		return
 	}
 	tolerance := time.Duration(policy.ToleranceSeconds) * time.Second
+	record.clock.phase(phaseAuthentication)
 	proof, err := contract.ParseStandardWebhookProof(r.Header, time.Now(), tolerance)
+	record.clock.phase(phaseIdle)
 	if err != nil {
 		rejectWebhook(w, record)
 		return
@@ -64,6 +66,7 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 			return
 		}
 	}
+	record.clock.phase(phaseAuthentication)
 	if !proof.Fresh(time.Now(), tolerance) {
 		rejectWebhook(w, record)
 		return
@@ -78,6 +81,7 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 		return
 	}
 
+	record.clock.phase(phaseAdmission)
 	item := *base
 	effective, err := contract.ResolveGovernance(current.policy, item.upstream.spec, item.governanceSpec(), nil)
 	if err != nil {
@@ -108,6 +112,7 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 			return
 		}
 	}
+	record.clock.phase(phaseRequestMapping)
 	body, err := contract.DecodeJSON(raw)
 	if err != nil {
 		respondInputError(w, record, &inputError{400, "INVALID_BODY", "Webhook body must contain one JSON value", ""})
@@ -132,12 +137,14 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 	mapped.WebhookEventID = proof.ID
 	mapped.IdempotencyKey = proof.ID
 	mapped.RequestDigest = "sha256:" + hex.EncodeToString(digest[:])
+	record.clock.phase(phaseAdmission)
 	nonce := platform.UUID()
 	decision, err := s.claimWebhook(r.Context(), &item, credentialID, proof.ID, digest, nonce)
 	if err != nil {
 		webhookUnavailable(w, record)
 		return
 	}
+	record.clock.phase(phaseIdle)
 	switch decision {
 	case "accepted":
 		ackWebhook(w, record)

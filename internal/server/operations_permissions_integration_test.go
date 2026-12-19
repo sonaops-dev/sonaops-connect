@@ -19,6 +19,8 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
+var fixtureTiming = contract.CallTiming{Authentication: new(int64), Attempts: []contract.CallAttempt{}}
+
 func TestRestrictedOperationalViews(t *testing.T) {
 	dbURL, writerURL := os.Getenv("SONAOPS_TEST_DEPLOYMENT_DB"), os.Getenv("SONAOPS_TEST_DEPLOYMENT_FIXTURE_DB")
 	if dbURL == "" || writerURL == "" {
@@ -68,9 +70,9 @@ func TestRestrictedOperationalViews(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err = writer.Exec(ctx, `INSERT INTO audit.calls(
-  request_id,app_id,api_id,method,status,code,latency_ms,outcome,upstream_observation,termination_reason,write_outcome_unknown,response_format
-) VALUES($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,'json')`, platform.UUID(), application, sample.api, sample.method, sample.status, sample.code,
-			sample.outcome, sample.observation, sample.reason, sample.unknown); err != nil {
+  request_id,app_id,api_id,method,status,code,latency_ms,outcome,upstream_observation,termination_reason,write_outcome_unknown,response_format,timing
+) VALUES($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,'json',$11)`, platform.UUID(), application, sample.api, sample.method, sample.status, sample.code,
+			sample.outcome, sample.observation, sample.reason, sample.unknown, fixtureTiming); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = writer.Exec(ctx, "INSERT INTO audit.events(actor,action,subject) VALUES($1,'api.updated',$2)", actor(ctx).ID, sample.api); err != nil {
@@ -243,11 +245,25 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	}
 	var calls []call
 	invoke(s.calls, &calls)
-	if len(calls) != 1 || calls[0].APIID != one.ID {
+	if len(calls) != 1 || calls[0].APIID != one.ID || calls[0].Diagnostics != nil {
 		t.Fatalf("logs exposed ungranted API: %+v", calls)
 	}
 	if got := calls[0]; got.AppName != "" || got.APIName != "" || got.APIPath != "" {
 		t.Fatalf("log access alone exposed resource metadata: %+v", got)
+	}
+	var hiddenID string
+	if err = writer.QueryRow(ctx, "SELECT request_id FROM audit.calls WHERE api_id=$1 LIMIT 1", two.ID).Scan(&hiddenID); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{hiddenID, calls[0].RequestID} {
+		var detail []call
+		invoke(func(w http.ResponseWriter, r *http.Request) {
+			r.URL.RawQuery = "request_id=" + key
+			s.calls(w, r)
+		}, &detail)
+		if key == hiddenID && len(detail) != 0 || key != hiddenID && (len(detail) != 1 || detail[0].Diagnostics == nil || detail[0].Diagnostics.VersionID != nil || detail[0].Diagnostics.Timing.Authentication == nil) {
+			t.Fatalf("unexpected scoped timing %+v", detail)
+		}
 	}
 	var namedCalls []call
 	invoke(func(w http.ResponseWriter, r *http.Request) {
@@ -526,7 +542,7 @@ func verifyPortalCallFilters(t *testing.T, s *service, portal context.Context, f
 			t.Fatalf("portal logs for %s returned %d %s", test.query, rec.Code, rec.Body.String())
 		}
 		for _, row := range rows {
-			if row.APIID != visible || (row.AppID != first && row.AppID != second) || row.UpstreamObservation != "" {
+			if row.APIID != visible || (row.AppID != first && row.AppID != second) || row.UpstreamObservation != "" || row.Diagnostics != nil {
 				t.Fatalf("portal logs exposed private metadata: %+v", row)
 			}
 		}

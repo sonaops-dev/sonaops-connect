@@ -644,7 +644,51 @@ $$;
 REVOKE ALL ON FUNCTION audit.call_category(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION audit.call_category(text, text) TO sona_server;
 
+-- +goose StatementBegin
+CREATE FUNCTION audit.valid_call_timing(doc jsonb)
+RETURNS boolean LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE SET search_path = pg_catalog AS $$
+DECLARE
+  phases constant text[] := ARRAY['authentication_us','authorization_us','admission_us',
+    'request_mapping_us','response_mapping_us','downstream_write_us'];
+  durations constant text[] := ARRAY['offset_us','first_byte_us','headers_us','duration_us','retry_wait_us'];
+  fields constant text[] := durations || ARRAY['reused','status','result'];
+  attempt jsonb;
+  key text;
+BEGIN
+  IF pg_column_size(doc) > 4096 OR jsonb_typeof(doc) <> 'object'
+    OR NOT doc ?& phases OR doc - phases <> jsonb_build_object('attempts',doc->'attempts')
+    OR jsonb_typeof(doc->'attempts') <> 'array' THEN
+    RETURN false;
+  END IF;
+  IF jsonb_array_length(doc->'attempts') > 3 THEN RETURN false; END IF;
+  FOREACH key IN ARRAY phases LOOP
+    IF doc->key <> 'null'::jsonb AND (jsonb_typeof(doc->key) <> 'number'
+      OR doc->>key !~ '^[0-9]{1,18}$') THEN RETURN false; END IF;
+  END LOOP;
+  FOR attempt IN SELECT value FROM jsonb_array_elements(doc->'attempts') LOOP
+    IF jsonb_typeof(attempt) <> 'object' OR NOT attempt ?& fields OR attempt - fields <> '{}'
+      OR jsonb_typeof(attempt->'reused') NOT IN ('boolean','null')
+      OR attempt->'offset_us' = 'null' OR attempt->'duration_us' = 'null'
+      OR attempt->'result' NOT IN ('"response"','"transport_error"') THEN RETURN false; END IF;
+    FOREACH key IN ARRAY durations LOOP
+      IF attempt->key <> 'null'::jsonb AND (jsonb_typeof(attempt->key) <> 'number'
+        OR attempt->>key !~ '^[0-9]{1,18}$') THEN RETURN false; END IF;
+    END LOOP;
+    IF attempt->>'result' = 'response' THEN
+      IF jsonb_typeof(attempt->'status') <> 'number' OR attempt->>'status' !~ '^[1-9][0-9]{2}$'
+        OR attempt->'headers_us' = 'null' THEN RETURN false; END IF;
+    ELSIF attempt->'status' <> 'null' OR attempt->'headers_us' <> 'null' THEN RETURN false;
+    END IF;
+  END LOOP;
+  RETURN true;
+END $$;
+-- +goose StatementEnd
+REVOKE ALL ON FUNCTION audit.valid_call_timing(jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION audit.valid_call_timing(jsonb) TO sona_gateway;
+
 CREATE TABLE audit.calls (
+  version_id bigint CHECK (version_id > 0),
+  timing jsonb NOT NULL CHECK (audit.valid_call_timing(timing)),
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   occurred_at timestamptz NOT NULL DEFAULT now(),
   request_id text NOT NULL,

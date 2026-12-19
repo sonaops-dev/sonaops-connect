@@ -206,7 +206,7 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 	}
 	req.Header.Set("Accept", "application/json")
 	req, wrote := attachWriteTrace(req)
-	response, err := retryCall(ctx, item, req, wrote)
+	response, err := retryCall(ctx, item, req, wrote, &record.clock)
 	stopped := stopHeaders == nil || stopHeaders()
 	if err != nil || !stopped {
 		if response != nil {
@@ -227,6 +227,8 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 			return item.outboundFailure(record, ctx, true, err)
 		}
 	}
+	record.clock.phase(phaseResponseMapping)
+	defer record.clock.phase(phaseIdle)
 	public := item.plan.RespondWithBudget(response.StatusCode, decoded, hasBody, item.evaluation, mapped.PublicPath)
 	public.Data = item.redactBackend(public.Data, token)
 	if public.Successful() && item.plan.ValidatePublicData(public.Data) != nil {

@@ -104,12 +104,15 @@ func (m *requestMetrics) write(w io.Writer) {
 
 type metricResponseWriter struct {
 	http.ResponseWriter
-	bytes int64
-	err   error
+	writes interval
+	bytes  int64
+	err    error
 }
 
 func (w *metricResponseWriter) Write(p []byte) (int, error) {
+	start := time.Now()
 	n, err := w.ResponseWriter.Write(p)
+	w.writes.add(time.Since(start))
 	w.bytes += int64(n)
 	if err == nil && n != len(p) {
 		err = io.ErrShortWrite
@@ -120,12 +123,20 @@ func (w *metricResponseWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+func (w *metricResponseWriter) WriteHeader(status int) {
+	start := time.Now()
+	w.ResponseWriter.WriteHeader(status)
+	w.writes.add(time.Since(start))
+}
+
 func (w *metricResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *metricResponseWriter) addSocketBytes(n int64) { w.bytes += n }
 
 func (w *metricResponseWriter) FlushError() error {
+	start := time.Now()
 	err := http.NewResponseController(w.ResponseWriter).Flush()
+	w.writes.add(time.Since(start))
 	if err != nil && w.err == nil {
 		w.err = err
 	}

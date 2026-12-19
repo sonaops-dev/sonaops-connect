@@ -9,6 +9,7 @@ import (
 	"net/http/httptrace"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sonaops/sonaops-connect/internal/contract"
 )
@@ -91,7 +92,17 @@ func TestRetryOnlyReplaysSafeOperationsOrUnsentWrites(t *testing.T) {
 			request, _ := http.NewRequest(method, "http://upstream.invalid", body)
 			request.Header.Set("Idempotency-Key", "same-key")
 			request, wrote := attachWriteTrace(request)
-			response, err := retryCall(context.Background(), item, request, wrote)
+			clock := timeline{start: time.Now()}
+			response, err := retryCall(context.Background(), item, request, wrote, &clock)
+			if len(clock.attempts) != test.want || clock.attempts[0].FirstByte != nil || clock.attempts[0].Headers != nil || clock.attempts[0].Result != "transport_error" {
+				t.Fatalf("unexpected attempts %+v", clock.attempts)
+			}
+			if test.want == 2 {
+				first, second := clock.attempts[0], clock.attempts[1]
+				if first.RetryWait == nil || *first.RetryWait <= 0 || second.Offset <= first.Offset || second.Status == nil || *second.Status != 200 {
+					t.Fatalf("bad retry %+v", clock.attempts)
+				}
+			}
 			if response != nil {
 				response.Body.Close()
 			}

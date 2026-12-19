@@ -32,9 +32,10 @@ Auth、Server、Gateway 的内部监听地址均提供 `GET /metrics`，返回 `
 | 指标 | 类型与含义 |
 | --- | --- |
 | sonaops_gateway_requests_active | Gauge，在途业务请求数量 |
-| sonaops_gateway_requests_total | Counter，按 json/sse/raw/unmatched 分类 |
+| sonaops_gateway_requests_total | Counter，按 json/sse/ndjson/raw/websocket/unmatched 分类 |
 | sonaops_gateway_request_results_total | Counter，按固定格式与结果原因分类 |
 | sonaops_gateway_request_duration_seconds | Histogram，完整请求时长；流包含其连接寿命 |
+| sonaops_gateway_stage_duration_seconds | Histogram，按固定的 `stage` 分阶段统计，缺失值不采样 |
 | sonaops_gateway_response_bytes_total | Counter，实际写给下游的字节数 |
 | sonaops_gateway_backend_authentication_total | Counter，六种认证的成功与失败次数，包含受控联调和探针 |
 | sonaops_gateway_oauth_fetches_total | Counter，实际令牌获取成功/失败次数，缓存命中不算获取 |
@@ -43,6 +44,12 @@ Auth、Server、Gateway 的内部监听地址均提供 `GET /metrics`，返回 `
 结果原因直接使用固定的 `termination_reason`，例如 `completed`、`business_rejected`、`upstream_timeout` 和 `transfer_budget`。配置的业务公开码只作诊断。SSE 握手后的失败仍记录真实原因。
 
 Histogram 的 bucket 为累积计数，单位为秒，包含 +Inf、count 与 sum。普通 JSON 延迟应单独选择 json；不要把长订阅寿命合并为 JSON 请求延迟。
+
+### 网关阶段直方图
+
+仅通过私网指标 API 暴露。请求终止时，`authentication`、`authorization`、`admission`、`request_mapping`、`response_mapping`、`downstream_write` 各按实际进入的阶段累计一次。`upstream_first_byte`、`upstream_headers`、`upstream_attempt`、`retry_wait` 按各次尝试中实际发生的事件分别采样，因此样本数可以不同。桶上界从 0.0001 秒至 30 秒，另有 +Inf。实测为零的阶段会进入首个桶。
+
+除直方图桶的 `le` 外仅有 `stage` 标签。不附加应用、API、请求 ID、版本、URL 或错误文本。指标与审计异步落库独立，排查单条记录缺失时同时检查 `sonaops_gateway_audit_dropped_total` 和队列深度。
 
 ## 发布、证书和审计
 

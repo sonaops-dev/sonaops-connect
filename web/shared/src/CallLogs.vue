@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CallTiming from './CallTiming.vue'
 import StatusText from './StatusText.vue'
 import ListToolbar from './ListToolbar.vue'
 import CopyButton from './CopyButton.vue'
@@ -133,6 +134,34 @@ const rows = ref<CallLog[]>([])
 const hasLoaded = ref(false)
 const loadStatus = ref<LoadStatus>('initial-loading')
 const selected = ref<CallLog>()
+const detailFailed = ref(false)
+let detailRevision = 0
+
+async function openDetail(row: CallLog) {
+  const current = ++detailRevision
+  selected.value = row
+  detailFailed.value = false
+  if (props.endpoint !== '/manage/admin/logs' || row.diagnostics) return
+  try {
+    const query = new URLSearchParams({ request_id: row.request_id, from: row.occurred_at })
+    const result = await request<CallLog[]>(props.endpoint + '?' + query)
+    if (current !== detailRevision || selected.value?.cursor !== row.cursor) return
+    const exact = result.find((item) => item.cursor === row.cursor)
+    if (exact?.diagnostics) selected.value = exact
+    else {
+      selected.value = undefined
+      void load()
+    }
+  } catch (err) {
+    if (current !== detailRevision || selected.value?.cursor !== row.cursor) return
+    if (err instanceof APIError && (err.status === 401 || err.status === 403)) {
+      selected.value = undefined
+      rows.value = []
+      void load()
+    } else detailFailed.value = true
+  }
+}
+
 const pageSize = 20
 const cursors = ref([''])
 const hasOlder = ref(false)
@@ -140,6 +169,7 @@ const batchRevision = ref(0)
 const failedPage = ref<number>()
 let revision = 0
 onUnmounted(() => {
+  detailRevision++
   revision++
 })
 async function load(page?: number, fromRoute = false) {
@@ -567,7 +597,7 @@ watch(
               v-if="column === 7"
               type="text"
               :aria-label="t('audit.viewRequestDetails', { id: row.request_id })"
-              @click="selected = row"
+              @click="openDetail(row)"
               >{{ t('audit.viewDetails') }}</Button
             >
           </template>
@@ -676,10 +706,18 @@ watch(
             <dd>{{ selected.latency_ms }} ms</dd>
             <dt>{{ t('callLogs.responseBytes') }}</dt>
             <dd>{{ selected.response_bytes }}</dd>
-            <template v-if="selected.protocol === 'stream'">
+            <template v-if="selected.protocol === 'stream' || selected.protocol === 'websocket'">
               <dt>{{ t('callLogs.eventCount') }}</dt>
               <dd>{{ selected.event_count }}</dd>
-              <dt>{{ t('callLogs.firstEvent') }}</dt>
+              <dt>
+                {{
+                  t(
+                    selected.protocol === 'websocket'
+                      ? 'timing.firstMessage'
+                      : 'callLogs.firstEvent',
+                  )
+                }}
+              </dt>
               <dd>
                 {{
                   selected.event_count > 0 ? selected.first_event_ms + ' ms' : t('callLogs.noEvent')
@@ -688,6 +726,24 @@ watch(
             </template>
           </dl>
         </section>
+        <template v-if="endpoint === '/manage/admin/logs'">
+          <CallTiming
+            v-if="selected.diagnostics"
+            :detail="selected.diagnostics"
+          />
+          <Alert
+            v-else-if="detailFailed"
+            type="error"
+          >
+            {{ t('common.requestFailed') }}
+            <Button
+              type="text"
+              @click="openDetail(selected)"
+              >{{ t('developerDetails.retry') }}</Button
+            >
+          </Alert>
+          <PageSkeleton v-else />
+        </template>
         <details class="request-section">
           <summary>{{ t('callLogs.diagnostics') }}</summary>
           <dl class="request-fields">

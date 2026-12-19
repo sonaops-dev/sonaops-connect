@@ -27,6 +27,17 @@
 
 结果按时间和内部记录顺序倒序返回，`limit` 默认 50，最大 200。使用同一筛选条件并将最后一条记录的 `cursor` 传给 `before`，可以读取更早的记录。返回数组仅代表本批数据。应用名称、API 名称及路径来自当前授权可见的资源，空字符串表示该元数据不可用。门户使用已发布且当前可见的 API 契约。执行终态 `outcome`、HTTP 状态 `status` 与公开结果码 `code` 独立表达。
 
+### 请求耗时详情
+
+控制台从调用日志打开单条详情。管理 API 使用 `GET /v1/logs?request_id=<完整请求ID>`，保留原有的数组、过滤、排序、分页与 `logs:read` 资源限制。管理端只有按完整请求 ID 查询时才包含 `diagnostics`。普通列表及门户响应均省略该字段。控制台按记录游标核对结果，避免错配相同请求 ID 的记录。
+
+- `diagnostics.version_id` 是 Gateway 为此请求取得的发布版本。未取得已发布快照时为 null。在途请求不会随配置刷新切换版本。
+- `diagnostics.timing` 内的阶段和尝试使用微秒。null 表示未测到，0 表示实测不足 1 微秒。详情中短横线表示缺失。总耗时 `latency_ms` 单独记录。
+- `attempts[]` 按实际出站顺序排列。每次尝试的 `offset_us` 从网关开始处理请求计时。`first_byte_us`、`headers_us` 和 `duration_us` 从该次尝试开始计时。前两者分别表示首个响应字节和完整响应头。第三项止于收到响应头或传输失败，不包含读取响应正文的时间。`retry_wait_us` 记录本次尝试结束后实际等待的退避时间。
+- `reused` 为连接复用状态。没有连接观测时为 null。`result=response` 表示收到 HTTP 响应，`status` 是该次上游状态。`result=transport_error` 表示传输失败，没有上游状态。业务是否成功由原有 `outcome` 判定。
+
+例如，第一次请求返回 503，退避后第二次返回 200，随后流中断。详情保留两次尝试和原始等待时长。最终结果仍需检查 `termination_reason`。详见[网关计时边界](RUNTIME_CONSISTENCY.md#请求计时边界)。
+
 ## 控制台运营账号
 
 控制台的全权管理员在 **Console operators** 中创建受限运营账号，分配明确的操作 Scope 和资源 ID。初始密码只展示一次，账号首次登录必须改密。空 Scope 集合表示无操作权限。运营账号与管理客户端分别使用 `operator_account` 和 `management_client` 资源权限主体，外部员工身份使用 `external_operator`。管理员负责账号和权限管理，运营账号不能授予自己权限或创建管理客户端。

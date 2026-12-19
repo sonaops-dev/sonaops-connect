@@ -320,7 +320,7 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 	state := ctx.Value(transferContextKey{}).(*transferState)
 	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, func() { state.abort(errUpstreamHeaderTimeout) })
 	defer stopHeaders()
-	response, err := item.outboundClient().Do(req)
+	response, err := record.clock.send(req, item.outboundClient().Do)
 	stopped := stopHeaders()
 	if err != nil || !stopped {
 		if response != nil {
@@ -331,7 +331,9 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 	}
 	defer response.Body.Close()
 	if !item.plan.IsSuccessStatus(response.StatusCode) {
+		record.clock.phase(phaseResponseMapping)
 		output := item.plan.Respond(response.StatusCode, nil, false, mapped.PublicPath)
+		record.clock.phase(phaseIdle)
 		record.respondResult(w, item.mappedResult(record, response.StatusCode, output))
 		return
 	}

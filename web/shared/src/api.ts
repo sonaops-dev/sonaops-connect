@@ -462,7 +462,30 @@ export const callReasons = [
 export const callProtocols = ['http', 'stream', 'websocket', 'unmatched'] as const
 export const callResultGroups = ['success', 'rejected', 'canceled', 'errors'] as const
 
+export interface CallDiagnostics {
+  version_id: number | null
+  timing: {
+    authentication_us: number | null
+    authorization_us: number | null
+    admission_us: number | null
+    request_mapping_us: number | null
+    response_mapping_us: number | null
+    downstream_write_us: number | null
+    attempts: {
+      offset_us: number
+      first_byte_us: number | null
+      headers_us: number | null
+      duration_us: number
+      retry_wait_us: number | null
+      reused: boolean | null
+      status: number | null
+      result: 'response' | 'transport_error'
+    }[]
+  }
+}
+
 export interface CallLog {
+  diagnostics?: CallDiagnostics
   can_debug: boolean
   cursor: string
   app_name: string
