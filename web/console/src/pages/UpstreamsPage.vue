@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DependencyExplorer from '../DependencyExplorer.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
@@ -914,6 +915,10 @@ useListPosition(() => !!(selected.value || form.value))
           key="apis"
           :title="t('upstreams.referencedApiCount', { count: selected.referenced_apis.length })"
         >
+          <DependencyExplorer
+            kind="upstream"
+            :id="selected.id"
+          />
           <UpstreamAPIReferences
             :key="selected.id"
             :upstream-id="selected.id"

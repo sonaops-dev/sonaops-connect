@@ -103,6 +103,7 @@ func verifyMigrationImpact(t *testing.T, admin context.Context, s *service, writ
  (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$7,'2025-01-02','g',$1,$5,'GET',200,'OK','json',1,'success','success','completed',false)`,
 		apps["failed_only"], apps["parallel"], apps["replacement_only"], apps["source_only"], one.ID, two.ID, fixtureTiming)
 	exec("DELETE FROM management.application_apis WHERE application_id=$1", apps["source_only"])
+	verifyDependencies(t, admin, s, exec, one, apps)
 	q := migrationQuery{From: "2025-01-01T00:00:00Z", To: "2025-01-02T00:00:00Z", Limit: 1}
 	read := func(ctx context.Context, id string, q migrationQuery) migrationImpact {
 		t.Helper()

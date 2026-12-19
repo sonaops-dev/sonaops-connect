@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DependencyExplorer from '../DependencyExplorer.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
 import SuggestKey from '../SuggestKey.vue'
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
@@ -344,6 +345,11 @@ useListPosition(() => !!draft.value)
             <code>{{ shortRevision(version.revision) }}</code>
           </summary>
           <div class="action-row">
+            <DependencyExplorer
+              kind="schema"
+              :id="draft.id"
+              :revision="version.revision"
+            />
             {{ t('schemas.revision')
             }}<CopyButton
               :value="version.revision"

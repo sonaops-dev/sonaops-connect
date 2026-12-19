@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DependencyExplorer from '../DependencyExplorer.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
@@ -1005,6 +1006,11 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
       />
     </template>
     <template #actions>
+      <DependencyExplorer
+        v-if="currentApi?.published && access.can('apis:read', 'api', currentApi.id)"
+        kind="api"
+        :id="currentApi.id"
+      />
       <MigrationImpact
         v-if="
           currentApi?.published &&

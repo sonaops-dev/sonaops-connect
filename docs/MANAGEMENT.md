@@ -303,3 +303,13 @@ MCP 使用 `api_id` 和 `case_key` 表示路径参数。用例键由小写字母
 - `health_interval_ms` 为 1000 到 300000，`health_timeout_ms` 为 100 到 10000，且不超过间隔。连续失败与恢复成功阈值各为 1 到 100。
 - `POST /v1/upstreams/{id}/test` 和 `test_upstream_connection` 返回总体结论。拥有上游读取权限时，`results` 按配置顺序列出各启用节点的 `host`、`port`、`code`、`latency_ms` 及可用的 `status`。探测前失败或没有读取权限时数组为空。
 - `GET /v1/upstreams/{id}/deployment` 和 `get_upstream_deployment` 的 `instances[].loaded_addresses` 按各实例实际加载的快照列出全部节点地址，包含停用节点。该列表仅用于核对配置版本，节点实时状态另行观测。
+
+## API 依赖关系
+
+在运营后台的已发布 API 详情、上游引用 API 页签或公共 Schema 历史修订下打开「API 依赖关系」。从上游或精确 Schema 修订反查 API，按名称、方法、路径筛选，点击 API 或上游名称进入对应工作区。点击 Schema 键可反查引用相同修订的 API，包含嵌套引用。编辑中的草稿不会改变此视图。
+
+管理 REST `GET /v1/dependencies` 和 MCP `get_dependencies` 使用同一查询。传入 `kind`（`api`、`upstream` 或 `schema`）和资源 UUID `id`。仅 `schema` 必须传入完整 `revision`。返回 `base_version`、可见的 `apis`（含上游修订、Schema 修订）和 `applications`。可选 `search` 在 API 入口按应用名称搜索，在其他入口按 API 名称、方法或公开路径搜索。`limit` 默认 10，最大 50。下一页沿用筛选，传 `after=next` 及原 `base_version`。活动发布变化返回 409，需要重新查询。授权与最近调用会在每页重新读取。
+
+操作需要 `apis:read`，入口还需对应资源读取权限。服务端逐项限定可见 API、上游、Schema 及应用后再分页，不返回全局总数。仅 API 入口列出具有 `applications:read` 权限的当前分配应用。还具备该 API 的 `logs:read` 时，合并最近七天有审计记录的可见应用，并按 API ID 跨发布版本报告最近终态。历史调用可能发生在不同上游或修订上。撤权不会清除历史，已分配也无法保证应用已启用。日志延迟、清理和未结束的长连接均可能造成观测缺口。
+
+独立数据库验收覆盖受限资源隔离、撤权后历史可见性、反查与跨版本翻页拒绝。单元测试检查精确嵌套修订。Safari 中文模拟数据检查覆盖依赖详情、已撤权应用的最近成功终态、发布对比窗口及日志高级追踪筛选入口。真实后台端到端浏览器、英文、窄屏与暗色模式仍待手工验证。
