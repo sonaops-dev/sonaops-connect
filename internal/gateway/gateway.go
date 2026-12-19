@@ -363,35 +363,28 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	route.governance = effective.Limits
 	route.spec.TimeoutMS = effective.Limits.TimeoutMS
 	route.spec.RatePerMinute = effective.Limits.RatePerMinute
-	key := "sonaops:rate:" + route.spec.ID + ":" + claims.Subject
-	allowed, err := platform.Allow(r.Context(), s.resources.Redis, key, route.spec.RatePerMinute, time.Minute)
+	const aggregateRate = "sonaops:aggregate-rate:"
+	rejected, err := platform.FirstExceededRate(r.Context(), s.resources.Redis, time.Minute,
+		platform.RateBucket{Key: "sonaops:rate:" + route.spec.ID + ":" + claims.Subject, Limit: route.spec.RatePerMinute},
+		platform.RateBucket{Key: aggregateRate + "application:" + claims.Subject, Limit: route.governance.ApplicationRatePerMinute},
+		platform.RateBucket{Key: aggregateRate + "api:" + route.spec.ID, Limit: route.governance.APIRatePerMinute},
+		platform.RateBucket{Key: aggregateRate + "service:" + route.spec.ServiceID, Limit: route.governance.ServiceRatePerMinute},
+		platform.RateBucket{Key: aggregateRate + "instance:" + s.instanceID, Limit: route.governance.InstanceRatePerMinute},
+	)
 	if err != nil {
 		record.terminate(reasonDependency)
 		record.respond(w, 503, "RATE_LIMIT_UNAVAILABLE", "Rate limiter unavailable", nil, nil)
 		return
 	}
-	if !allowed {
+	if rejected != 0 {
+		message := "Aggregate request rate exceeded"
+		if rejected == 1 {
+			message = "Request rate exceeded"
+		}
 		w.Header().Set("Retry-After", "60")
 		record.terminate(reasonRate)
-		record.respond(w, 429, "RATE_LIMITED", "Request rate exceeded", nil, nil)
+		record.respond(w, 429, "RATE_LIMITED", message, nil, nil)
 		return
-	}
-	for _, bucket := range []struct {
-		key   string
-		limit int
-	}{{"application:" + claims.Subject, route.governance.ApplicationRatePerMinute}, {"api:" + route.spec.ID, route.governance.APIRatePerMinute}, {"service:" + route.spec.ServiceID, route.governance.ServiceRatePerMinute}, {"instance:" + s.instanceID, route.governance.InstanceRatePerMinute}} {
-		allowed, err := platform.Allow(r.Context(), s.resources.Redis, "sonaops:aggregate-rate:"+bucket.key, bucket.limit, time.Minute)
-		if err != nil {
-			record.terminate(reasonDependency)
-			record.respond(w, 503, "RATE_LIMIT_UNAVAILABLE", "Rate limiter unavailable", nil, nil)
-			return
-		}
-		if !allowed {
-			w.Header().Set("Retry-After", "60")
-			record.terminate(reasonRate)
-			record.respond(w, 429, "RATE_LIMITED", "Aggregate request rate exceeded", nil, nil)
-			return
-		}
 	}
 	record.clock.phase(phaseIdle)
 	if route.plan.IsWebSocket() {

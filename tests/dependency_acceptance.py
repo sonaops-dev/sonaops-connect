@@ -77,6 +77,60 @@ def pending_batch(a, admin, service, routes):
     return preview["id"], f"{path}/{run['id']}/batches"
 
 
+def check_rate_admission(a, admin, developer, anonymous, api, service, lifetime):
+    instance = admin.json(a.console, "/manage/admin/gateway-status")["instance_id"]
+    aggregate = "sonaops:aggregate-rate:"
+
+    def counts(app_id):
+        keys = (
+            f"sonaops:rate:{api['id']}:{app_id}",
+            f"{aggregate}application:{app_id}",
+            f"{aggregate}api:{api['id']}",
+            f"{aggregate}service:{service['id']}",
+            f"{aggregate}instance:{instance}",
+        )
+        result = a.compose(
+            "exec",
+            "-T",
+            "redis",
+            "sh",
+            "-c",
+            'REDISCLI_AUTH="$(cat /run/secrets/redis_password)" redis-cli --json MGET "$@"',
+            "sh",
+            *keys,
+            capture=True,
+        )
+        return [int(value or 0) for value in json.loads(result.stdout)]
+
+    cases = (
+        ({"rate_per_minute": 1}, "Request rate exceeded", [1, 0, 0, 0, 0]),
+        ({"application_rate_per_minute": 1}, "Aggregate request rate exceeded", [1, 1, 0, 0, 0]),
+    )
+    for i, (limits, reason, charged) in enumerate(cases):
+        app = developer.post(
+            a.portal, "/manage/portal/applications", a.app_spec(f"Rate buckets {i}", api), 201
+        )
+        developer.json(
+            a.portal,
+            f"/manage/portal/applications/{app['id']}",
+            method="PUT",
+            payload={"governance": limits},
+        )
+        credential = developer.post(a.portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
+        token, _ = a.token_for(anonymous, credential, expires_in=lifetime)
+
+        before = counts(app["id"])
+        assert a.call(anonymous, token)["code"] == "OK"
+        admitted = counts(app["id"])
+        assert [after - start for start, after in zip(before, admitted, strict=True)] == [1] * 5
+        failure = a.call(anonymous, token, expected=429)
+        assert failure["code"] == "RATE_LIMITED" and failure["message"] == reason, failure
+        rejected = counts(app["id"])
+        assert [after - start for start, after in zip(admitted, rejected, strict=True)] == charged
+
+    print("PASS rate admission increments buckets through the first refusal", flush=True)
+
+
 def check_dependencies(a, admin, base_api, service):
     stream = publish_dependency_stream(a, admin, base_api, service)
     owner = a.provision(
@@ -97,6 +151,7 @@ def check_dependencies(a, admin, base_api, service):
     lifetime = admin.json(a.console, "/manage/admin/settings")["token_seconds"]
     token, basic = a.token_for(anonymous, credential, expires_in=lifetime)
     a.eventually(lambda: a.call(anonymous, token))
+    check_rate_admission(a, admin, developer, anonymous, base_api, service, lifetime)
 
     def start(service):
         a.compose("up", "-d", "--wait", service)
