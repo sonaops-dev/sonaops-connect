@@ -54,4 +54,70 @@ cat > /etc/nginx/gateway-upstream.conf <<'EOF'
 map $host $gateway_backend { default http://gateway:28410; }
 EOF
 nginx -t
-sh /opt/sonaops/nginx/gateway-readiness.sh &
+
+nginx_pid=
+readiness_pid=
+readiness_work=
+
+stop_readiness() {
+  if [ -n "$readiness_pid" ]; then
+    kill -TERM "$readiness_pid" 2>/dev/null || :
+    wait "$readiness_pid" || :
+  fi
+  if [ -n "$readiness_work" ]; then
+    rm -rf "$readiness_work"
+  fi
+}
+
+stop_edge() {
+  trap '' QUIT TERM INT HUP
+  if [ -n "$nginx_pid" ]; then
+    kill -QUIT "$nginx_pid" 2>/dev/null || :
+  fi
+  stop_readiness
+  if [ -n "$nginx_pid" ]; then
+    wait "$nginx_pid" || :
+  fi
+  exit "$1"
+}
+
+trap 'stop_edge 0' QUIT TERM INT
+trap 'if [ -n "$nginx_pid" ]; then kill -HUP "$nginx_pid" 2>/dev/null || :; fi' HUP
+"$@" &
+nginx_pid=$!
+failures=0
+recheck=0
+
+while :; do
+  started=$(date +%s)
+  if ! readiness_work=$(mktemp -d /etc/nginx/.gateway-readiness.XXXXXX); then
+    stop_edge 1
+  fi
+  sh /opt/sonaops/nginx/gateway-readiness.sh "$readiness_work" "$recheck" &
+  readiness_pid=$!
+  while kill -0 "$nginx_pid" 2>/dev/null && kill -0 "$readiness_pid" 2>/dev/null; do
+    sleep 1
+  done
+  if ! kill -0 "$nginx_pid" 2>/dev/null; then
+    stop_readiness
+    wait "$nginx_pid"
+    exit $?
+  fi
+
+  result=0
+  wait "$readiness_pid" || result=$?
+  readiness_pid=
+  rm -rf "$readiness_work"
+  readiness_work=
+  echo "Gateway readiness watcher stopped unexpectedly (exit $result)" >&2
+  if [ "$(($(date +%s) - started))" -ge 10 ]; then
+    failures=0
+  fi
+  failures=$((failures + 1))
+  if [ "$failures" -ge 3 ]; then
+    echo "Gateway readiness watcher failed three times; restarting Edge" >&2
+    stop_edge 1
+  fi
+  recheck=1
+  sleep 2
+done

@@ -63,7 +63,9 @@ location / {
 
 浏览器使用公开 HTTPS origin、Issuer 和安全 Cookie。三个 Go 容器在 Compose 网络内使用 `server:28410`、`auth:28410` 和 `gateway:28410`。Edge 探针为容器内 `127.0.0.1:28409/edge-ready`，Go 探针为各容器内 `127.0.0.1:28410/readyz`。内置 PostgreSQL 和 Redis 分别在私网使用 `5432` 和 `6379`，外置端口由连接 URI 指定。容器内数据库和服务连接各自按目标服务的 TLS 配置运行。真实地址处理参考 [NGINX Real IP 模块](https://nginx.org/en/docs/http/ngx_http_realip_module.html)。
 
-Edge 定期从 Compose DNS 发现 Gateway 容器，并行检查各入口地址的 `/readyz`。每轮探测结束后等待两秒，单个探测超时为两秒。至少一个实例就绪时，公开 API、门户调试和 WebSocket 只选择就绪实例。就绪集合变化时，Edge 校验配置后平滑重新加载 NGINX，由原 worker 处理在途连接。全部实例未就绪时，每次请求只按现有 Docker DNS 选择一个 Gateway，以保留依赖故障与发布未收敛的受控响应。Edge 关闭上游重试。 [NGINX 平滑重新加载](https://nginx.org/en/docs/control.html#reconfiguration)
+Edge 定期从 Compose DNS 发现 Gateway 容器，并行检查各入口地址的 `/readyz`。每轮探测结束后等待两秒，单个探测超时为两秒。至少一个实例就绪时，公开 API、门户调试和 WebSocket 只选择就绪实例。就绪集合变化时，Edge 校验配置后平滑重新加载 NGINX，由原 worker 处理在途连接。全部实例未就绪或本轮 DNS 无结果时，Edge 改用 Docker DNS 选择一个 Gateway。仍可连接的实例可返回依赖故障或发布未收敛的受控响应。地址不可达或 DNS 无答案时由 Edge 返回上游错误。Edge 关闭上游重试。 [NGINX 平滑重新加载](https://nginx.org/en/docs/control.html#reconfiguration)
+
+Edge 入口监督探测和 NGINX 进程。探测异常会记入容器日志，两秒后重启探测并校验和加载最新结果。重启期间继续使用上次生效的上游地址，期间变更的地址可能导致请求失败。连续三次短时故障会让 Edge 优雅退出，由 Compose 重启。正常退出将 `SIGQUIT` 转给 NGINX，Compose 最多等待 25 秒让在途连接结束。
 
 ## 服务网络和运营设置
 

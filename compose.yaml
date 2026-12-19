@@ -167,6 +167,7 @@ services:
     build:
       context: .
       dockerfile: deploy/Edge.Dockerfile
+    stop_grace_period: 25s
     restart: unless-stopped
     environment:
       CONSOLE_ORIGIN: ${CONSOLE_ORIGIN:?Set CONSOLE_ORIGIN}

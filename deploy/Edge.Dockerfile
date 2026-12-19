@@ -13,4 +13,6 @@ COPY deploy/nginx/nginx.conf /etc/nginx/nginx.conf
 COPY --from=web /src/web/console/dist /srv/console
 COPY --from=web /src/web/portal/dist /srv/portal
 COPY deploy/nginx/ /opt/sonaops/nginx/
-COPY deploy/nginx-entrypoint.sh /docker-entrypoint.d/40-sonaops.sh
+COPY deploy/nginx-entrypoint.sh /opt/sonaops/nginx-entrypoint.sh
+ENTRYPOINT ["/bin/sh", "/opt/sonaops/nginx-entrypoint.sh"]
+CMD ["nginx", "-g", "daemon off;"]

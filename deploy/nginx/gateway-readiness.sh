@@ -3,9 +3,9 @@
 set -eu
 
 configuration=/etc/nginx/gateway-upstream.conf
-scratch=$(mktemp -d /etc/nginx/.gateway-readiness.XXXXXX)
-trap 'rm -r "$scratch"' EXIT
-trap 'exit 0' INT TERM
+scratch=$1
+recheck=$2
+trap 'wait; exit 0' INT TERM
 
 discover_gateways() {
   nslookup -type=A gateway 127.0.0.11 2>/dev/null | awk '
@@ -49,13 +49,15 @@ while :; do
     # A DNS-selected Gateway can still report the current dependency failure.
     printf 'map $host $gateway_backend { default http://gateway:28410; }\n' > "$scratch/next"
   fi
-  if ! cmp -s "$configuration" "$scratch/next"; then
+  if [ "$recheck" -eq 1 ] || ! cmp -s "$configuration" "$scratch/next"; then
     cp "$configuration" "$scratch/previous"
     mv "$scratch/next" "$configuration"
     if ! nginx -t -q || ! nginx -s reload; then
       mv "$scratch/previous" "$configuration"
       echo "Gateway readiness upstream reload failed" >&2
+      exit 1
     fi
+    recheck=0
   fi
   sleep 2
 done

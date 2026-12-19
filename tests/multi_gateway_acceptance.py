@@ -1,18 +1,17 @@
 """Exercise publication convergence with two actual Gateway processes."""
 
-from copy import deepcopy
 import json
 import secrets
 import subprocess
 import time
 import urllib.request
+from copy import deepcopy
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from dependency_acceptance import publish_dependency_stream
 from replica_faults import addresses, pinned_stream, restart_peer, without_data
-from sample_fixtures import sample_for, review_change_set
-
+from sample_fixtures import review_change_set, sample_for
 
 # Request credentials are read from stdin inside the fixture process. A failed
 # subprocess therefore cannot include a token in its command or exception text.
@@ -115,6 +114,34 @@ def check_multi_gateway(a, admin, base_api, service):
 
         a.eventually(current_membership)
         a.eventually(lambda: edge_pool(peers))
+
+        def edge_processes():
+            result = a.compose(
+                "exec",
+                "-T",
+                "edge",
+                "sh",
+                "-c",
+                "cat /var/run/nginx.pid && (pgrep -f '^sh /opt/sonaops/nginx/gateway-readiness.sh ' || true)",
+                capture=True,
+            ).stdout.split()
+            assert len(result) == 2, result
+            return result
+
+        master_pid, old_probe_pid = edge_processes()
+        a.compose("exec", "-T", "edge", "kill", "-KILL", str(int(old_probe_pid)))
+
+        def edge_supervised():
+            master, probe_pid = edge_processes()
+            assert master == master_pid and probe_pid != old_probe_pid, (master, probe_pid)
+            edge_pool(peers)
+
+        a.eventually(edge_supervised)
+        assert (
+            "Gateway readiness watcher stopped unexpectedly"
+            in a.compose("logs", "--no-color", "edge", capture=True).stdout
+        )
+        print("PASS Edge restarts the failed readiness watcher without stopping NGINX", flush=True)
 
         owner = a.provision(
             admin,
