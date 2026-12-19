@@ -283,6 +283,7 @@ CREATE TABLE management.developer_api_permissions (
 COMMENT ON COLUMN management.developer_api_permissions.granted_by IS 'Authenticated actor ID, with its identity recorded in the grant audit event';
 
 CREATE TABLE management.application_apis (
+  assigned_at timestamptz NOT NULL DEFAULT now(),
   application_id uuid NOT NULL,
   developer_id uuid NOT NULL,
   api_id uuid NOT NULL,
@@ -744,6 +745,7 @@ CREATE TABLE audit.calls (
   )),
   write_outcome_unknown boolean NOT NULL
 );
+CREATE INDEX calls_assignment_time ON audit.calls(app_id, api_id, occurred_at DESC, id DESC);
 CREATE INDEX calls_trace ON audit.calls(trace_id, occurred_at DESC, id DESC);
 CREATE INDEX calls_time ON audit.calls(occurred_at DESC, id DESC);
 CREATE INDEX app_calls_time ON audit.calls(app_id, occurred_at DESC, id DESC);

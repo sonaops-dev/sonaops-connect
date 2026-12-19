@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GrantInventory from '../GrantInventory.vue'
 import ApplicationAccess from '../ApplicationAccess.vue'
 import { useConsoleAccess } from '../access'
 import StatusText from '../../../shared/src/StatusText.vue'
@@ -118,6 +119,7 @@ function requestStatus(row: Application & { developer_name?: string }) {
 }
 
 const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
+const applicationId = computed(() => props.params.get('id') ?? '')
 const developerId = computed(() => props.params.get('developer') ?? '')
 const developerLabel = computed(
   () =>
@@ -127,13 +129,14 @@ const developerLabel = computed(
 const filtered = computed(() =>
   applications.value.filter(
     (row) =>
+      (!applicationId.value || row.id === applicationId.value) &&
       (!developerId.value || row.developer_id === developerId.value) &&
       matches([row.name, row.id, row.developer_name]),
   ),
 )
 function resetFilters() {
   clearSearch()
-  if (developerId.value) location.hash = '#applications'
+  if (applicationId.value || developerId.value) location.hash = '#applications'
 }
 </script>
 
@@ -146,8 +149,24 @@ function resetFilters() {
     :load-error="error"
     :reload="refresh"
   >
+    <template #actions>
+      <GrantInventory
+        v-if="
+          access.can('apis:read') &&
+          access.can('logs:read') &&
+          access.can('applications:read') &&
+          access.can('developers:read')
+        "
+      />
+    </template>
     <section class="panel list-surface">
       <SearchForm @search="applySearch">
+        <Tag
+          v-if="applicationId"
+          closable
+          @close="resetFilters"
+          >{{ applicationId }}</Tag
+        >
         <Tag
           v-if="developerId"
           closable
@@ -168,7 +187,7 @@ function resetFilters() {
           :action-column-width="176"
           :column-widths="[undefined, undefined, 140, 180]"
           v-if="filtered.length"
-          :key="JSON.stringify([search, developerId])"
+          :key="JSON.stringify([search, developerId, applicationId])"
           :rows="filtered"
           :columns="[
             t('applications.applicationAppkey'),
@@ -220,7 +239,7 @@ function resetFilters() {
         </DataTable>
         <EmptyState v-else
           ><Button
-            v-if="search || developerId"
+            v-if="search || developerId || applicationId"
             @click="resetFilters"
             >{{ t('apiUx.clearFilters') }}</Button
           ></EmptyState

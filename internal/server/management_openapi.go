@@ -64,10 +64,11 @@ func managementShapes() map[string]openAPIOperation {
 	groupSchema := managementSchema[group]()
 	groupForm := managementSchema[groupInput]()
 	return map[string]openAPIOperation{
-		"GET /dependencies": {"200", nil, managementSchema[dependencyReport]()},
-		"GET /schemas":      {"200", nil, managementSchema[[]sharedSchemaView]()},
-		"POST /schemas":     {"201", managementSchema[sharedSchemaInput](), managementSchema[sharedSchemaView]()},
-		"PUT /schemas/{id}": {"200", managementSchema[sharedSchemaInput](), managementSchema[sharedSchemaView]()},
+		"GET /grant-inventory": {"200", nil, managementSchema[inventoryReport]()},
+		"GET /dependencies":    {"200", nil, managementSchema[dependencyReport]()},
+		"GET /schemas":         {"200", nil, managementSchema[[]sharedSchemaView]()},
+		"POST /schemas":        {"201", managementSchema[sharedSchemaInput](), managementSchema[sharedSchemaView]()},
+		"PUT /schemas/{id}":    {"200", managementSchema[sharedSchemaInput](), managementSchema[sharedSchemaView]()},
 		"POST /schemas/{id}/publish": {"200", managementSchema[struct {
 			Generation int64 `json:"generation"`
 		}](), managementSchema[contract.SchemaRevision]()},
@@ -253,6 +254,9 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 		if parameters := managementParameters(route.path); len(parameters) > 0 {
 			operation["parameters"] = parameters
 		}
+		if route.path == "/grant-inventory" {
+			operation["security"] = []map[string][]string{{"ManagementOAuth": inventoryScopes}}
+		}
 		if route.path == "/applications/{id}/access/{apiID}" {
 			operation["security"] = []map[string][]string{{"ManagementOAuth": diagnosticScopes}}
 		}
@@ -336,12 +340,26 @@ func managementParameters(path string) []map[string]any {
 	if path == "/change-sets/{id}/regressions/{run}" {
 		parameters = append(parameters, map[string]any{"name": "offset", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 0}})
 	}
+	if path == "/grant-inventory" {
+		for _, key := range []string{"days", "search", "reason", "after", "limit"} {
+			schema := map[string]any{"type": "string"}
+			switch key {
+			case "days":
+				schema = map[string]any{"type": "integer", "enum": []int{7, 30, 60, 90}, "default": 30}
+			case "limit":
+				schema = map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "default": 25}
+			case "reason":
+				schema["enum"] = inventoryReasons
+			}
+			parameters = append(parameters, map[string]any{"name": key, "in": "query", "schema": schema})
+		}
+	}
 	if path == "/dependencies" {
 		for _, key := range []string{"kind", "id", "revision", "search", "after", "base_version", "limit"} {
 			schema := map[string]any{"type": "string"}
 			switch key {
 			case "kind":
-				schema["enum"] = []string{"api", "upstream", "schema"}
+				schema["enum"] = []string{"api", "upstream", "schema", "global"}
 			case "id", "after":
 				schema["format"] = "uuid"
 			case "limit":
@@ -349,7 +367,7 @@ func managementParameters(path string) []map[string]any {
 			case "base_version":
 				schema = map[string]any{"type": "integer", "minimum": 1}
 			}
-			parameters = append(parameters, map[string]any{"name": key, "in": "query", "required": key == "kind" || key == "id", "schema": schema})
+			parameters = append(parameters, map[string]any{"name": key, "in": "query", "required": key == "kind", "schema": schema})
 		}
 	}
 	if path == "/change-sets" {

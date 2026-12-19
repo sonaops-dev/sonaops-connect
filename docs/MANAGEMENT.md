@@ -309,7 +309,7 @@ MCP 使用 `api_id` 和 `case_key` 表示路径参数。用例键由小写字母
 
 在运营后台的已发布 API 详情、上游引用 API 页签或公共 Schema 历史修订下打开「API 依赖关系」。从上游或精确 Schema 修订反查 API，按名称、方法、路径筛选，点击 API 或上游名称进入对应工作区。点击 Schema 键可反查引用相同修订的 API，包含嵌套引用。编辑中的草稿不会改变此视图。
 
-管理 REST `GET /v1/dependencies` 和 MCP `get_dependencies` 使用同一查询。传入 `kind`（`api`、`upstream` 或 `schema`）和资源 UUID `id`。仅 `schema` 必须传入完整 `revision`。返回 `base_version`、可见的 `apis`（含上游修订、Schema 修订）和 `applications`。可选 `search` 在 API 入口按应用名称搜索，在其他入口按 API 名称、方法或公开路径搜索。`limit` 默认 10，最大 50。下一页沿用筛选，传 `after=next` 及原 `base_version`。活动发布变化返回 409，需要重新查询。授权与最近调用会在每页重新读取。
+管理 REST `GET /v1/dependencies` 和 MCP `get_dependencies` 使用同一查询。传入 `kind`（`api`、`upstream` 或 `schema`）和资源 UUID `id`。也可以传 `kind=global`，此时不得传 `id` 和 `revision`，按当前发布的 API 名称、方法、路径、ID，可见的上游标识、Schema 键及修订、当前分配的可见应用名称或 ID 查找关联 API。仅 `schema` 必须传入完整 `revision`。返回 `base_version`、可见的 `apis`（含上游修订、Schema 修订）和 `applications`。可选 `search` 在 API 入口按应用名称搜索，在上游和 Schema 入口按 API 名称、方法、ID 或公开路径搜索。`limit` 默认 10，最大 50。下一页沿用筛选，传 `after=next` 及原 `base_version`。活动发布变化返回 409，需要重新查询。授权与最近调用会在每页重新读取。
 
 操作需要 `apis:read`，入口还需对应资源读取权限。服务端逐项限定可见 API、上游、Schema 及应用后再分页，不返回全局总数。仅 API 入口列出具有 `applications:read` 权限的当前分配应用。还具备该 API 的 `logs:read` 时，合并最近七天有审计记录的可见应用，并按 API ID 跨发布版本报告最近终态。历史调用可能发生在不同上游或修订上。撤权不会清除历史，已分配也无法保证应用已启用。日志延迟、清理和未结束的长连接均可能造成观测缺口。
 
@@ -320,3 +320,12 @@ MCP 使用 `api_id` 和 `case_key` 表示路径参数。用例键由小写字母
 在运营后台打开应用详情，点击「诊断 API 权限」，选择 API。检查使用已保存的开发者、应用、授权和开关，按活动发布快照取上游，忽略草稿里的目标。未发布时不显示上游状态且配置不允许访问。已弃用 API 在截止时间前仍可通过已有授权调用，截止或退役后拒绝。诊断和 Gateway 共用数据库函数 `management.access_checks`，不会签发令牌、调用上游或修改授权。结果只代表读取时刻的配置判断。实际调用还受令牌和凭证有效性、来源 IP、实例加载、流量策略及上游可用性影响。
 
 REST `GET /v1/applications/{id}/access/{apiID}` 和 MCP `diagnose_application_access`（`application_id`、`api_id`）要求 `applications:read`、`apis:read`、`developers:read`、`upstreams:read`，并逐项检查应用、API、所属开发者及已发布上游的资源权限。权限不足时整份报告拒绝返回。
+
+### 授权盘点
+
+应用列表中的「授权盘点」、管理 REST `GET /v1/grant-inventory` 与 MCP `get_grant_inventory` 共用只读查询。要求 `apis:read`、`logs:read`、`developers:read` 和 `applications:read`。按 API 的资源读取与日志权限、开发者权限筛选授权。只关联有读取权限的应用；没有可见分配只显示开发者授权，无法从该行推断是否存在其他应用。查询不改变授权。
+
+- `days` 支持 7、30（默认）、60、90；`search` 按资源名称和 ID 搜索。按 `reason` 筛选，`limit` 默认 25、最多 100，下一页传 `after=next`。每页重新读取当前权限、发布状态和滚动窗口。
+- 本次分配和开发者授权较晚的时间是证据起点。最近一次调用、最近一次成功均使用此后留存的终态日志。重新授权后不会沿用此前证据。窗口内次数仅统计起点之后的调用。
+- `unassigned` 表示没有可见分配，`unobserved` 表示本次分配无记录，`no_success` 表示有记录但未观察到成功，`idle` 要求有早于窗口的历史调用且窗口内没有调用，`failing` 要求窗口内最后三次调用均为错误或拒绝。缺失、清理或延迟入库的日志会影响结论，不能据此推断从未使用。
+- `developer_disabled`、`application_disabled`、`api_disabled`、`deprecated`、`retired`、`unpublished` 独立描述资源停用、发布版本弃用、退役或超过日落时间、未发布。单行可同时符合多项，实际运行权限请在应用详情诊断。

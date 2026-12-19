@@ -1338,6 +1338,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     :reload-busy="busy"
     :reload="refresh"
     ><template #actions>
+      <DependencyExplorer kind="global" />
       <Button
         v-if="access.can('apis:write')"
         :disabled="status !== 'ready'"

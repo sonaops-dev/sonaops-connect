@@ -7,7 +7,7 @@ import { t, type MessageKey } from '../../shared/src/locale'
 import { admin } from './consoleAPI'
 import { useConsoleAccess } from './access'
 
-type Root = { kind: 'upstream' | 'schema' | 'api'; id: string; revision?: string }
+type Root = { kind: 'upstream' | 'schema' | 'api' | 'global'; id?: string; revision?: string }
 type Node = { id: string; key: string; revision: string }
 type Report = {
   base_version: number
@@ -60,7 +60,8 @@ async function load(page?: string[]) {
   if (page) search.value = appliedSearch
   else appliedSearch = search.value.trim()
   const current = ++sequence
-  const query = new URLSearchParams({ kind: root.value.kind, id: root.value.id })
+  const query = new URLSearchParams({ kind: root.value.kind })
+  if (root.value.id) query.set('id', root.value.id)
   if (root.value.revision) query.set('revision', root.value.revision)
   if (search.value.trim()) query.set('search', search.value.trim())
   const after = history.at(-1)
@@ -97,11 +98,11 @@ function short(revision: string) {
   <Button
     v-if="access.can('apis:read')"
     @click="show()"
-    >{{ t('deps.title') }}</Button
+    >{{ t(kind === 'global' ? 'inventory.global' : 'deps.title') }}</Button
   >
   <WorkspaceDrawer
     :visible="visible"
-    :title="t('deps.title')"
+    :title="t(kind === 'global' ? 'inventory.global' : 'deps.title')"
     width="min(780px, 100vw)"
     mask-closable
     @cancel="close"
@@ -117,7 +118,15 @@ function short(revision: string) {
         v-model="search"
         allow-clear
         :max-length="60"
-        :placeholder="t(root.kind === 'api' ? 'deps.appSearch' : 'deps.apiSearch')"
+        :placeholder="
+          t(
+            root.kind === 'global'
+              ? 'inventory.term'
+              : root.kind === 'api'
+                ? 'deps.appSearch'
+                : 'deps.apiSearch',
+          )
+        "
         :aria-label="t('common.search')"
         :disabled="pending"
         style="max-width: 320px"
@@ -204,11 +213,21 @@ function short(revision: string) {
           :key="app.id"
         >
           <div>
-            {{ app.name }} · {{ t(app.granted ? 'migration.granted' : 'migration.noGrant') }}
+            <a
+              :href="'#applications?id=' + app.id"
+              @click="close"
+              >{{ app.name }}</a
+            >
+            · {{ t(app.granted ? 'migration.granted' : 'migration.noGrant') }}
           </div>
           <code class="muted">{{ app.id }}</code>
           <div v-if="report.activity_from">
-            {{ t('migration.last') }} ·
+            <a
+              :href="'#logs?api_id=' + root.id + '&application_id=' + app.id"
+              @click="close"
+              >{{ t('inventory.logs') }}</a
+            >
+            · {{ t('migration.last') }} ·
             {{ app.last_call ? timestamp(app.last_call) : t('deps.none') }}
             <template v-if="app.outcome">· {{ t(`callLogs.outcome.${app.outcome}`) }}</template>
           </div>

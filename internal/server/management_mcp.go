@@ -117,7 +117,12 @@ func (s *service) managementMCP(resource string) http.Handler {
 				}
 				return out, nil
 			}),
-		managementmcp.BuildTool("get_dependencies", "Read active release dependencies by kind (api, upstream or schema) and UUID. Supply exact revision for schema. Search APIs or, for api, assigned and recently active apps. Continue with after and base_version.", []string{"apis:read"}, true,
+		managementmcp.BuildTool("get_grant_inventory", "List current developer grants and visible assignments with retained evidence. Use after to continue and days 7, 30, 60, or 90.", inventoryScopes, true,
+			func(ctx context.Context, in inventoryQuery) (inventoryReport, error) {
+				out, err := s.readInventory(ctx, in)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("get_dependencies", "Use kind global without id to search visible APIs, upstreams, schemas and assigned apps, or use kind (api, upstream or schema) and UUID. Supply exact revision for schema. Search APIs or, for api, assigned and recently active apps. Continue with after and base_version.", []string{"apis:read"}, true,
 			func(ctx context.Context, in dependencyQuery) (dependencyReport, error) {
 				out, err := s.readDependencies(ctx, in)
 				return out, mcpServiceError(err)

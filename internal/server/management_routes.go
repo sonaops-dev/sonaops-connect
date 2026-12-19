@@ -19,6 +19,7 @@ type managementRoute struct {
 
 func (s *service) managementRoutes() []managementRoute {
 	return []managementRoute{
+		{"GET", "/grant-inventory", "apis:read", s.inventoryHTTP},
 		{"GET", "/dependencies", "apis:read", s.dependenciesHTTP},
 		{"GET", "/schemas", "schemas:read", s.schemas},
 		{"POST", "/schemas", "schemas:write", s.createSchema},

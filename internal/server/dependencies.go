@@ -16,7 +16,7 @@ import (
 
 type dependencyQuery struct {
 	Kind     string `json:"kind"`
-	ID       string `json:"id"`
+	ID       string `json:"id,omitempty"`
 	Revision string `json:"revision,omitempty"`
 	Search   string `json:"search,omitempty"`
 	After    string `json:"after,omitempty"`
@@ -94,8 +94,8 @@ func (s *service) readDependencies(ctx context.Context, q dependencyQuery) (depe
 	if q.Limit == 0 {
 		q.Limit = 10
 	}
-	scope := map[string]string{"api": "apis:read", "upstream": "upstreams:read", "schema": "schemas:read"}[q.Kind]
-	if scope == "" || !platform.IsUUID(q.ID) || len(q.Search) > 200 || q.Limit < 1 || q.Limit > 50 || q.Base < 0 ||
+	scope := map[string]string{"global": "apis:read", "api": "apis:read", "upstream": "upstreams:read", "schema": "schemas:read"}[q.Kind]
+	if scope == "" || (q.Kind == "global" && q.ID != "") || (q.Kind != "global" && !platform.IsUUID(q.ID)) || len(q.Search) > 200 || q.Limit < 1 || q.Limit > 50 || q.Base < 0 ||
 		(q.After != "" && (!platform.IsUUID(q.After) || q.Base == 0)) || (q.Kind == "schema") != (q.Revision != "") {
 		return out, bundleInputError("Invalid dependency query")
 	}
@@ -108,8 +108,10 @@ func (s *service) readDependencies(ctx context.Context, q dependencyQuery) (depe
 		return out, err
 	}
 	defer tx.Rollback(ctx)
-	if err = requireResourceWith(ctx, tx.QueryRow, scope, q.Kind, q.ID); err != nil {
-		return out, err
+	if q.Kind != "global" {
+		if err = requireResourceWith(ctx, tx.QueryRow, scope, q.Kind, q.ID); err != nil {
+			return out, err
+		}
 	}
 	if err = tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active").Scan(&out.Base); err != nil {
 		return out, err
@@ -166,6 +168,22 @@ func (s *service) readDependencies(ctx context.Context, q dependencyQuery) (depe
 		}
 	}
 	term := strings.ToLower(strings.TrimSpace(q.Search))
+	appMatches := map[string]bool{}
+	if q.Kind == "global" && term != "" && (admin || hasManagementScopes(ctx, "applications:read")) {
+		rows, e := tx.Query(ctx, `SELECT DISTINCT g.api_id::text FROM management.application_apis g
+ JOIN management.applications a ON a.id=g.application_id
+ WHERE strpos(lower(a.name||' '||a.id::text),$1)>0 AND ($2 OR EXISTS (
+ SELECT FROM management.resource_permissions p WHERE p.actor_type=$3 AND p.actor_key=$4
+ AND p.scope='applications:read' AND p.resource_kind='application' AND p.resource_id=a.id))`,
+			term, admin, managementAccess(ctx).ActorType(), actor(ctx).ID)
+		if e != nil {
+			return out, e
+		}
+		var id string
+		if _, e = pgx.ForEachRow(rows, []any{&id}, func() error { appMatches[id] = true; return nil }); e != nil {
+			return out, e
+		}
+	}
 	for _, r := range snap.Routes {
 		if !can("apis:read", "api", r.ID) {
 			continue
@@ -174,7 +192,7 @@ func (s *service) readDependencies(ctx context.Context, q dependencyQuery) (depe
 			if r.ID != q.ID {
 				continue
 			}
-		} else if r.ID <= q.After || q.Kind == "upstream" && r.UpstreamID != q.ID || !strings.Contains(strings.ToLower(r.Name+" "+r.Method+" "+r.Path), term) {
+		} else if r.ID <= q.After || q.Kind == "upstream" && r.UpstreamID != q.ID {
 			continue
 		}
 		schemas, match, e := dependencySchemas(r, snap.Schemas, schemaIDs, q)
@@ -183,6 +201,11 @@ func (s *service) readDependencies(ctx context.Context, q dependencyQuery) (depe
 		}
 		if !match {
 			continue
+		}
+		if q.Kind != "api" && !strings.Contains(strings.ToLower(r.ID+" "+r.Name+" "+r.Method+" "+r.Path), term) {
+			if q.Kind != "global" || !(appMatches[r.ID] || nodeMatch(upstreams[r.UpstreamID], schemas, term)) {
+				continue
+			}
 		}
 		if len(out.APIs) == q.Limit {
 			out.Next = out.APIs[q.Limit-1].ID
@@ -201,6 +224,21 @@ func (s *service) readDependencies(ctx context.Context, q dependencyQuery) (depe
 		}
 	}
 	return out, tx.Commit(ctx)
+}
+
+func nodeMatch(upstream *dependencyNode, schemas []dependencyNode, term string) bool {
+	matches := func(n dependencyNode) bool {
+		return strings.Contains(strings.ToLower(n.ID+" "+n.Key+" "+n.Revision), term)
+	}
+	if upstream != nil && matches(*upstream) {
+		return true
+	}
+	for _, node := range schemas {
+		if matches(node) {
+			return true
+		}
+	}
+	return false
 }
 
 func dependencySchemas(r contract.Route, catalog []contract.SchemaRevision, ids map[string]string, q dependencyQuery) ([]dependencyNode, bool, error) {

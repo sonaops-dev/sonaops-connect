@@ -66,6 +66,14 @@ func verifyDependencies(t *testing.T, admin context.Context, s *service, exec fu
 	}
 	grant("apis:read", "api", one.ID)
 	grant("applications:read", "application", apps["source_only"])
+	search := dependencyQuery{Kind: "global", Search: apps["parallel"], Limit: 1}
+	if len(read(ctx, search).APIs) != 0 || len(read(admin, search).APIs) != 1 || read(admin, search).Next == "" {
+		t.Fatal("global search crossed assignment visibility or dropped continuation")
+	}
+	search.Search = one.UpstreamID
+	if len(read(ctx, search).APIs) != 0 {
+		t.Fatal("hidden upstream matched")
+	}
 	hidden := read(ctx, q)
 	if hidden.APIs[0].Upstream != nil || len(hidden.Applications) != 0 || hidden.Next != "" || hidden.ActivityFrom != nil {
 		t.Fatalf("unauthorized activity %+v", hidden)
@@ -76,6 +84,9 @@ func verifyDependencies(t *testing.T, admin context.Context, s *service, exec fu
 		t.Fatalf("bad historical results %+v", visible)
 	}
 	grant("upstreams:read", "upstream", one.UpstreamID)
+	if len(read(ctx, search).APIs) != 1 || read(ctx, search).Next != "" {
+		t.Fatal("global search leaked route count")
+	}
 	reverse := read(ctx, dependencyQuery{Kind: "upstream", ID: one.UpstreamID, Limit: 1})
 	if len(reverse.APIs) != 1 || reverse.APIs[0].ID != one.ID || reverse.Next != "" {
 		t.Fatalf("unauthorized reverse dependencies %+v", reverse)
