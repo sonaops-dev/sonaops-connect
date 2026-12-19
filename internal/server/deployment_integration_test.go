@@ -208,4 +208,5 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 	}
 	upstreamStatus("effective", 1, 1, 1)
 	historical(second, "effective")
+	verifyReleasePerformance(t, ctx, s, fixture, first.VersionID, second.VersionID, newer.VersionID)
 }

@@ -388,6 +388,13 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.publishBundleChangeSet(ctx, in.ID, in.bundlePublishInput)
 				return out, mcpServiceError(err)
 			}),
+		managementmcp.BuildTool("get_release_performance", "Compare terminal calls for two consecutive snapshots in matched windows of 15, 30 or 60 minutes. Only authorized API and application pairs are counted.", performanceScopes, true, func(ctx context.Context, in performanceQuery) (releasePerformance, error) {
+			out, err := s.readPerformance(ctx, in)
+			if err != nil {
+				return releasePerformance{}, mcpServiceError(err)
+			}
+			return out, nil
+		}),
 		managementmcp.BuildTool("get_change_set", "Read the status and changes of an import plan.", []string{"releases:read"}, true,
 			func(ctx context.Context, in struct {
 				ID string `json:"id"`
