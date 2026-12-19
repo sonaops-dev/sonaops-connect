@@ -155,6 +155,10 @@ M8–M10 的实现和验收映射见 [阶段交付](M8_M10_IMPLEMENTATION.md)。
 
 ## M19 离线 Bundle 验收
 
+- `./tests/release-lifecycle.sh` 的双库场景分别从两个已发布快照导出文件，调用清单接口，验证无目标绑定时仍能比较、同包重复检查结果一致、上游标识差异与业务字段分离，目标变更集、草稿代次、API 数量与活动版本保持不变。
+- Node.js 22.18 或更高版本运行 `node --test tests/bundle_manifest.test.ts`，对纯清单比较函数核对两侧独有、字段变化、上游标识差异、Schema 依赖定位与无变化。此检查不启动浏览器。
+- `go test -race ./internal/server -run 'TestPortableManifestIsolation|TestCheckExpressionType|TestPreviewAPIMapsWithoutPersistenceOrGateway'` 核对便携字段摘要、隐私边界、CEL 类型与未知别名诊断以及无上游映射预览。
+
 - `./tests/acceptance.sh bundle-transfer` 在独立源端与目标端通过离线文件移交。核对嵌套 Schema、不同本地 UUID 与凭证、缺失绑定和另一条路径冲突同时出现、失败预览无写入、无变化重放、过期和回滚。
 - `./tests/acceptance.sh authz` 验证控制台、REST、MCP 的受限主体。不可见分组下的 API 应标为未检查。分组可见而 API 无权时，不展示目标草稿及影响数量。
 - `./tests/release-lifecycle.sh` 验证同名不同键、独立草稿保护、公开契约冲突、修改后还原导致旧代次失效和部分导入。单元测试验证 100 条上限、去重及稳定顺序。

@@ -208,6 +208,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	verifyPortableManifests(t, ctx, target, exported, multiRelease.VersionID, pending.Key)
 	multiUnchanged, multiRepeat := apply(exported)
 	if multiUnchanged.Changes[0].Action != "unchanged" || multiRepeat != multiRelease {
 		t.Fatalf("unchanged Bundle reordered multi-route snapshot: expected%+v got%+v", multiRelease, multiRepeat)
