@@ -97,7 +97,11 @@ def addresses(container):
                 next(value["IPAddress"] for key, value in info.items() if key.endswith(suffix))
             )
         )
-        for kind, suffix in (("fixture", "_fixture"), ("control", "-control"))
+        for kind, suffix in (
+            ("fixture", "_fixture"),
+            ("control", "-control"),
+            ("ingress", "-ingress"),
+        )
     }
 
 

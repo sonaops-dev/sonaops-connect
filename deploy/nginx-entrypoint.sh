@@ -50,4 +50,8 @@ fi
     printf 'set_real_ip_from %s;\n' "$EDGE_TRUSTED_PROXY"
   fi
 } > /etc/nginx/ingress.conf
+cat > /etc/nginx/gateway-upstream.conf <<'EOF'
+map $host $gateway_backend { default http://gateway:28410; }
+EOF
 nginx -t
+sh /opt/sonaops/nginx/gateway-readiness.sh &

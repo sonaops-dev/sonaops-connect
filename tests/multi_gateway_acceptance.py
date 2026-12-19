@@ -5,7 +5,9 @@ import json
 import secrets
 import subprocess
 import time
+import urllib.request
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from dependency_acceptance import publish_dependency_stream
 from replica_faults import addresses, pinned_stream, restart_peer, without_data
@@ -62,6 +64,7 @@ def check_multi_gateway(a, admin, base_api, service):
     assert original["public_response"]["mapping"]["properties"]["query"] == {"from": "query"}
     stream = publish_dependency_stream(a, admin, base_api, service)
     paused = None
+    edge_stream = None
     a.compose("up", "-d", "--no-deps", "--scale", "gateway=2", "--wait", "gateway")
     try:
         ids = a.owned_containers("gateway")
@@ -87,6 +90,17 @@ def check_multi_gateway(a, admin, base_api, service):
             result = a.compose("exec", "-T", "server", "sh", "-c", command, capture=True)
             return json.loads(result.stdout)
 
+        def edge_pool(expected):
+            configuration = a.compose(
+                "exec", "-T", "edge", "cat", "/etc/nginx/gateway-upstream.conf", capture=True
+            ).stdout
+            entries = {
+                line.split()[1].removesuffix(":28410;")
+                for line in configuration.splitlines()
+                if line.strip().startswith("server ")
+            }
+            assert entries == {peer["ingress"] for peer in expected}, configuration
+
         for peer in peers:
             peer["status"] = control(peer)
         assert len({peer["status"]["instance_id"] for peer in peers}) == 2
@@ -100,6 +114,7 @@ def check_multi_gateway(a, admin, base_api, service):
             assert active == {peer["status"]["instance_id"] for peer in peers}, active
 
         a.eventually(current_membership)
+        a.eventually(lambda: edge_pool(peers))
 
         owner = a.provision(
             admin,
@@ -301,6 +316,36 @@ def check_multi_gateway(a, admin, base_api, service):
                     probe(healthy, "replica-probe")
 
                 a.eventually(isolated, timeout=30)
+                a.eventually(lambda: edge_pool([healthy]), timeout=12)
+                browser = a.Browser()
+                ids = []
+                for _ in range(12):
+                    result = a.call(browser, token)
+                    assert result["code"] == "OK" and result["data"]["query"] == "protocol", result
+                    ids.append(UUID(result["request_id"]))
+
+                def distinct_gateway_calls():
+                    literals = ",".join(f"'{request_id}'" for request_id in ids)
+                    rows = a.sql(
+                        f"SELECT request_id,count(*) FROM audit.calls WHERE request_id IN ({literals}) GROUP BY request_id"
+                    ).stdout.splitlines()
+                    assert {tuple(row.split("|")) for row in rows if row} == {
+                        (str(request_id), "1") for request_id in ids
+                    }, rows
+
+                a.eventually(distinct_gateway_calls)
+                request = urllib.request.Request(
+                    a.public + stream["path"],
+                    headers={"Authorization": "Bearer " + token, "Accept": "text/event-stream"},
+                )
+                edge_stream = browser.opener.open(request, timeout=12)
+                while True:
+                    line = edge_stream.readline()
+                    assert line, "Edge stream closed before first event"
+                    if line.startswith(b"data:"):
+                        assert json.loads(line[5:]) == {"text": "connected"}, line
+                        break
+                print("PASS actual Edge traffic uses only ready Gateway peers", flush=True)
                 a.eventually(lambda: probe(frozen, None), timeout=50)
                 print(
                     f"PASS disconnected replica fenced after {time.monotonic() - cut:.3f}s",
@@ -316,6 +361,25 @@ def check_multi_gateway(a, admin, base_api, service):
             assert control(healthy)["snapshot_digest"] == control(frozen)["snapshot_digest"]
 
         a.eventually(restored_on_both, timeout=45)
+        a.eventually(lambda: edge_pool(peers), timeout=12)
+        stream_states = a.compose(
+            "exec",
+            "-T",
+            "fixture",
+            "python",
+            "-c",
+            "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8080/sse-control/state').read().decode())",
+            capture=True,
+        ).stdout
+        assert json.loads(stream_states)[edge_stream.headers["X-Request-ID"]]["active"]
+        while True:
+            line = edge_stream.readline()
+            assert line, "Edge reload closed an in-flight stream"
+            if line.startswith(b":"):
+                break
+        edge_stream.close()
+        edge_stream = None
+        print("PASS Edge restores the ready peer and retains the in-flight stream", flush=True)
         print(
             f"PASS stream retained its release and peer recovered after {time.monotonic() - recovery:.3f}s",
             flush=True,
@@ -323,6 +387,8 @@ def check_multi_gateway(a, admin, base_api, service):
         restart_peer(a, frozen, control, healthy, probe)
         a.eventually(current_membership)
     finally:
+        if edge_stream is not None:
+            edge_stream.close()
         if paused is not None:
             subprocess.run(
                 ["docker", "unpause", paused], check=False, capture_output=True, text=True
