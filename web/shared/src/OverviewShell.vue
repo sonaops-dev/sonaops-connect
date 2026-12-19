@@ -92,15 +92,25 @@ watch(auto, (enabled, _, cleanup) => {
       >
       <div
         v-if="status === 'initial-loading'"
-        class="loading"
+        class="overview-loading"
         role="status"
         :aria-label="t('common.loading')"
       >
+        <div class="loading-metrics">
+          <Skeleton
+            v-for="n in 4"
+            :key="n"
+            ><SkeletonLine
+              :rows="2"
+              :line-spacing="18"
+              :line-height="22"
+          /></Skeleton>
+        </div>
         <Skeleton
-          v-for="n in 5"
+          v-for="n in 4"
           :key="n"
           ><SkeletonLine
-            :rows="n === 1 ? 2 : 5"
+            :rows="5"
             :line-spacing="18"
             :line-height="22"
         /></Skeleton>
@@ -142,18 +152,22 @@ small {
   font-size: 12px;
   gap: 6px;
 }
-.loading {
+.overview-loading {
   display: grid;
   gap: var(--overview-gap);
-  grid-template-columns: 2fr 1fr;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   animation: reveal 0.18s 0.18s both;
 }
-.loading > * {
+.overview-loading > :not(.loading-metrics),
+.loading-metrics > * {
   background: var(--color-bg-2);
   padding: var(--overview-padding);
   border-radius: var(--overview-radius);
 }
-.loading > :first-child {
+.loading-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--overview-gap);
   grid-column: 1/-1;
 }
 @keyframes reveal {
@@ -161,9 +175,19 @@ small {
     opacity: 0;
   }
 }
+@container overview (max-width:1439px) {
+  .overview-loading {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 3fr);
+  }
+}
 @container overview (max-width:999px) {
-  .loading {
+  .overview-loading {
     grid-template-columns: 1fr;
+  }
+}
+@container overview (max-width:719px) {
+  .loading-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

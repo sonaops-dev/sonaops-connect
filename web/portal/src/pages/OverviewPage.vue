@@ -2,6 +2,14 @@
 import StatusText from '../../../shared/src/StatusText.vue'
 import { computed, watch } from 'vue'
 import { Alert, Button, Select } from '@arco-design/web-vue'
+import {
+  IconRight,
+  IconBook,
+  IconPlayArrow,
+  IconThunderbolt,
+  IconHistory,
+  IconApps,
+} from '@arco-design/web-vue/es/icon'
 import { locale, t } from '../../../shared/src/locale'
 import { timestamp, type PublicAPI } from '../../../shared/src/api'
 import { usePageData, type PageHeading } from '../../../shared/src/pageData'
@@ -253,139 +261,159 @@ const applicationColumns = computed(() => [
           ? '应用数为账号总数，其余指标仅统计所选应用。'
           : 'App count covers your account. Other metrics reflect the selected application.'
       }}</small>
-      <component
-        :is="hasAccess ? 'details' : 'div'"
-        v-if="catalogLoaded"
-        class="start-panel"
-      >
-        <summary v-if="hasAccess">{{ t('portal.gettingStarted') }}</summary>
-        <WorkbenchStart
-          :connected="connected"
-          :applications="shownApps"
-          :catalog="catalog"
-          :support-email="supportEmail"
-          :ready="ready"
-          @navigate="navigate"
-        />
-      </component>
-      <section
-        v-if="traffic && overview.recent_failures.length"
-        class="surface"
-      >
-        <header>
-          <h2>{{ zh ? '最近未成功请求' : 'Recent unsuccessful requests' }}</h2>
-          <Button
-            type="text"
-            @click="failureLogs()"
-            >{{ t('overviewConsole.viewLogs') }}</Button
-          >
-        </header>
-        <ul class="requests">
-          <li
-            v-for="call in overview.recent_failures.slice(0, 3)"
-            :key="call.request_id"
-          >
-            <div class="stack">
-              <span>{{ call.api_name || t('callLogs.unknownApi') }}</span>
-              <small>{{ call.application_name }} · {{ timestamp(call.occurred_at) }}</small>
-            </div>
-            <div class="stack">
-              <StatusText
-                :status="
-                  call.category === 'errors'
-                    ? 'danger'
-                    : call.category === 'rejected'
-                      ? 'warning'
-                      : 'normal'
-                "
-                :text="t(`callLogs.outcome.${call.outcome}`)"
-              />
-              <code>{{ call.status ? 'HTTP ' + call.status : '-' }} · {{ call.code || '-' }}</code>
-            </div>
-            <div class="stack">
-              <span>{{ t(`callLogs.reason.${call.termination_reason}`) }}</span>
-              <span class="advice">{{ advice(call, zh) }}</span>
-            </div>
-            <Button
-              type="text"
-              :aria-label="t('audit.viewRequestDetails', { id: call.request_id })"
-              @click="failureLogs(call)"
-              >{{ t('callLogs.requestDetails') }}</Button
-            >
-          </li>
-        </ul>
-      </section>
       <div
-        v-if="traffic && (connected || recentAPIs.length)"
-        class="activity"
-        :class="{ paired: connected && recentAPIs.length }"
+        v-if="catalogLoaded || traffic"
+        class="workbench"
       >
-        <OverviewTrend
-          v-if="connected && traffic"
-          :data="overview"
+        <component
+          :is="hasAccess ? 'details' : 'div'"
+          v-if="catalogLoaded"
+          class="start-panel"
         >
-          <template #empty>
-            <span>{{
-              zh ? '已成功接入，该时段内没有请求。' : 'Connected. No requests in this time range.'
-            }}</span>
-            <Button
-              v-if="filters.range !== '7d'"
-              @click="apply('7d', filters.application)"
-              >{{ zh ? '查看近 7 天' : 'View last 7 days' }}</Button
-            >
-          </template>
-        </OverviewTrend>
-        <section
-          v-if="traffic && recentAPIs.length"
-          class="surface"
+          <summary v-if="hasAccess">
+            <span class="heading"><IconThunderbolt />{{ t('portal.gettingStarted') }}</span>
+          </summary>
+          <WorkbenchStart
+            :connected="connected"
+            :applications="shownApps"
+            :catalog="catalog"
+            :support-email="supportEmail"
+            :ready="ready"
+            @navigate="navigate"
+          />
+        </component>
+        <div
+          v-if="traffic && (connected || recentAPIs.length || overview.recent_failures.length)"
+          class="activity"
         >
-          <header>
-            <h2>{{ zh ? '常用 API' : 'Frequently used APIs' }}</h2>
-            <Button
-              type="text"
-              @click="navigate('catalog')"
-              >{{ zh ? '全部文档' : 'All documentation' }}</Button
-            >
-          </header>
-          <ul class="popular">
-            <li
-              v-for="item in recentAPIs"
-              :key="item.id"
-            >
-              <div class="stack">
-                <span>{{ item.name }}</span>
-                <code><HttpMethod :method="item.method" /> {{ item.path }}</code>
-              </div>
-              <span>{{ item.total.toLocaleString(locale) }} {{ zh ? '次调用' : 'requests' }}</span>
-              <span
-                >{{ t('overviewConsole.successRate') }} {{ rate(item.success, item.total) }}</span
+          <OverviewTrend
+            v-if="connected && traffic"
+            :data="overview"
+          >
+            <template #empty>
+              <span>{{
+                zh ? '已成功接入，该时段内没有请求。' : 'Connected. No requests in this time range.'
+              }}</span>
+              <Button
+                v-if="filters.range !== '7d'"
+                @click="apply('7d', filters.application)"
+                >{{ zh ? '查看近 7 天' : 'View last 7 days' }}</Button
               >
-              <div class="action-row">
-                <Button
-                  type="text"
-                  :aria-label="t('portal.apiDocumentation') + ' · ' + item.name"
-                  @click="documentAPI(item.id)"
-                  >{{ zh ? '文档' : 'Docs' }}</Button
+            </template>
+          </OverviewTrend>
+          <section
+            v-if="traffic && overview.recent_failures.length"
+            class="surface"
+          >
+            <header>
+              <h2 class="heading">
+                <IconHistory />{{ zh ? '最近未成功请求' : 'Recent unsuccessful requests' }}
+              </h2>
+              <Button
+                type="text"
+                @click="failureLogs()"
+                >{{ t('overviewConsole.viewLogs') }}<IconRight
+              /></Button>
+            </header>
+            <ul class="requests">
+              <li
+                v-for="call in overview.recent_failures.slice(0, 3)"
+                :key="call.request_id"
+              >
+                <header>
+                  <span>{{ call.api_name || t('callLogs.unknownApi') }}</span>
+                  <Button
+                    type="text"
+                    :aria-label="t('audit.viewRequestDetails', { id: call.request_id })"
+                    @click="failureLogs(call)"
+                    >{{ t('callLogs.requestDetails') }}<IconRight
+                  /></Button>
+                </header>
+                <small>{{ call.application_name }} · {{ timestamp(call.occurred_at) }}</small>
+                <div class="outcome">
+                  <StatusText
+                    :status="
+                      call.category === 'errors'
+                        ? 'danger'
+                        : call.category === 'rejected'
+                          ? 'warning'
+                          : 'normal'
+                    "
+                    :text="t(`callLogs.outcome.${call.outcome}`)"
+                  />
+                  <span>{{ t(`callLogs.reason.${call.termination_reason}`) }}</span>
+                </div>
+                <code
+                  >{{ call.status ? 'HTTP ' + call.status : '-' }} · {{ call.code || '-' }}</code
                 >
-                <Button
-                  v-if="debugActions.byAPI.has(item.id)"
-                  type="text"
-                  :disabled="!ready"
-                  :aria-label="(zh ? '调试' : 'Debug') + ' · ' + item.name"
-                  @click="debug(debugActions.byAPI.get(item.id), item.id)"
-                  >{{ zh ? '调试' : 'Debug' }}</Button
+                <span class="advice">{{ advice(call, zh) }}</span>
+              </li>
+            </ul>
+          </section>
+          <section
+            v-if="traffic && recentAPIs.length"
+            class="surface favorites"
+          >
+            <header>
+              <h2 class="heading"><IconBook />{{ zh ? '常用 API' : 'Frequently used APIs' }}</h2>
+              <Button
+                type="text"
+                @click="navigate('catalog')"
+                >{{ zh ? '全部文档' : 'All documentation' }}<IconRight
+              /></Button>
+            </header>
+            <ul class="popular">
+              <li
+                v-for="item in recentAPIs"
+                :key="item.id"
+              >
+                <div class="stack">
+                  <span>{{ item.name }}</span>
+                  <code><HttpMethod :method="item.method" /> {{ item.path }}</code>
+                </div>
+                <div class="usage">
+                  <span
+                    >{{ item.total.toLocaleString(locale) }} {{ zh ? '次调用' : 'requests' }}</span
+                  >
+                  <span
+                    >{{ t('overviewConsole.successRate') }}
+                    {{ rate(item.success, item.total) }}</span
+                  >
+                </div>
+                <div
+                  v-if="item.total"
+                  class="ratio"
+                  aria-hidden="true"
                 >
-              </div>
-            </li>
-          </ul>
-        </section>
+                  <i :style="{ width: (100 * item.success) / item.total + '%' }" />
+                </div>
+                <div class="action-row">
+                  <Button
+                    type="text"
+                    :aria-label="t('portal.apiDocumentation') + ' · ' + item.name"
+                    @click="documentAPI(item.id)"
+                    >{{ zh ? '文档' : 'Docs' }}</Button
+                  >
+                  <Button
+                    v-if="debugActions.byAPI.has(item.id)"
+                    type="text"
+                    :disabled="!ready"
+                    :aria-label="(zh ? '调试' : 'Debug') + ' · ' + item.name"
+                    @click="debug(debugActions.byAPI.get(item.id), item.id)"
+                    ><template #icon><IconPlayArrow /></template>{{ zh ? '调试' : 'Debug' }}</Button
+                  >
+                </div>
+              </li>
+            </ul>
+          </section>
+        </div>
       </div>
       <section
         v-if="shownApps.length"
         class="surface"
       >
         <header>
-          <h2>{{ t('portal.myApplications') }}</h2>
+          <h2 class="heading"><IconApps />{{ t('portal.myApplications') }}</h2>
           <Button
             type="text"
             @click="navigate('applications')"
@@ -440,16 +468,51 @@ const applicationColumns = computed(() => [
 </template>
 
 <style scoped>
+.workbench,
+.activity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--overview-gap);
+}
+details.start-panel {
+  order: 1;
+  background: var(--color-bg-2);
+  border-radius: var(--overview-radius);
+}
 .start-panel summary {
   cursor: pointer;
   color: rgb(var(--primary-6));
   line-height: 24px;
 }
-.activity {
-  align-items: start;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--overview-gap);
+.heading,
+.outcome,
+.usage {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.heading svg {
+  color: rgb(var(--primary-6));
+}
+.usage {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.ratio {
+  background: var(--color-fill-3);
+  border-radius: 3px;
+  overflow: hidden;
+  height: 6px;
+}
+.ratio i {
+  display: block;
+  background: rgb(var(--primary-6));
+  height: 100%;
+}
+.outcome {
+  flex-wrap: wrap;
+  margin-top: 4px;
 }
 .app-select {
   width: min(220px, 100%);
@@ -477,32 +540,37 @@ ul {
 }
 li {
   display: grid;
-  grid-template-columns: 1.3fr 1.3fr 1.7fr auto;
-  align-items: center;
-  gap: 8px;
-  border-top: 1px solid var(--color-border-2);
-  padding: 8px 0;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 4px;
   overflow-wrap: anywhere;
+  line-height: 22px;
 }
-li:first-child {
-  border-top: 0;
-  padding-top: 0;
+.requests li + li {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-2);
 }
-li:last-child {
-  padding-bottom: 0;
+.requests code {
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: var(--border-radius-small);
+  background: var(--color-fill-2);
 }
-.popular li > .stack {
-  grid-column: 1/-1;
-}
-.popular li > :last-child {
-  grid-column: 1/-1;
+.popular {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
 }
 .popular li {
-  grid-template-columns: 1fr auto;
-  gap: 4px 12px;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--border-radius-small);
+  background: var(--color-fill-1);
 }
-li > :last-child {
-  justify-self: end;
+.popular .action-row {
+  justify-content: end;
 }
 .stack {
   display: grid;
@@ -522,37 +590,18 @@ small {
 code {
   font-size: 13px;
 }
-@container overview (min-width: 990px) {
-  .activity.paired {
-    grid-template-columns: minmax(0, 5fr) minmax(400px, 4fr);
+@container overview (min-width: 1000px) {
+  .activity {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 3fr);
+  }
+  .activity > :only-child,
+  .activity > .favorites:nth-child(3) {
+    grid-column: 1/-1;
   }
 }
 @container overview (min-width: 1440px) {
-  .activity.paired {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  }
-}
-@container overview (max-width: 820px) {
-  .popular li,
-  .requests li {
-    grid-template-columns: 1fr auto;
-  }
-  .popular .stack,
-  .requests .stack:nth-child(3) {
-    grid-column: 1/-1;
-  }
-  .popular li > :last-child {
-    grid-column: 1/-1;
-  }
-}
-@container overview (max-width: 500px) {
-  .requests li,
-  .popular li {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-  }
-  li > :last-child {
-    justify-self: start;
+  .activity {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   }
 }
 </style>

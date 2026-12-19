@@ -2,7 +2,19 @@
 import StatusText from '../../../shared/src/StatusText.vue'
 import { computed, ref, watch } from 'vue'
 import { Alert, Button, RadioGroup, Radio } from '@arco-design/web-vue'
-import { IconRight } from '@arco-design/web-vue/es/icon'
+import GatewayIllustration from '../GatewayIllustration.vue'
+import {
+  IconRight,
+  IconCloud,
+  IconCode,
+  IconApps,
+  IconUserGroup,
+  IconLayers,
+  IconHistory,
+  IconBarChart,
+  IconStorage,
+  IconExclamationCircle,
+} from '@arco-design/web-vue/es/icon'
 import OverviewShell from '../../../shared/src/OverviewShell.vue'
 import OverviewMetrics from '../../../shared/src/OverviewMetrics.vue'
 import OverviewTrend from '../../../shared/src/OverviewTrend.vue'
@@ -107,11 +119,11 @@ const metrics = computed<Metric[]>(() => {
 const resources = computed(
   () =>
     [
-      { key: 'apis', label: 'API' },
-      { key: 'groups', label: t('console.apiGroups') },
-      { key: 'upstreams', label: t('console.upstreams') },
-      { key: 'developers', label: t('common.developers') },
-      { key: 'applications', label: t('overview.developerApplications') },
+      { key: 'apis', icon: IconCode, label: 'API' },
+      { key: 'groups', icon: IconLayers, label: t('console.apiGroups') },
+      { key: 'upstreams', icon: IconCloud, label: t('console.upstreams') },
+      { key: 'developers', icon: IconUserGroup, label: t('common.developers') },
+      { key: 'applications', icon: IconApps, label: t('overview.developerApplications') },
     ] as const,
 )
 const visibleResources = computed(() => resources.value.filter((r) => access.can(r.key + ':read')))
@@ -146,11 +158,40 @@ function retryModule(module: 'traffic' | 'resources' | 'deployment' | 'changes')
     }
   })
 }
-const columns = computed(() =>
-  zh.value
-    ? ['调用量', '成功率', '拒绝', '系统异常', 'HTTP P95']
-    : ['Requests', 'Success', 'Rejected', 'Errors', 'HTTP P95'],
-)
+const columns = computed(() => [
+  {
+    key: 'volume',
+    label: zh.value ? '调用量' : 'Requests',
+    value: (r: Rank) => r.total.toLocaleString(locale.value),
+  },
+  {
+    key: 'success',
+    label: zh.value ? '成功率' : 'Success',
+    value: (r: Rank) => rate(r.success, r.total),
+  },
+  {
+    key: 'rejected',
+    label: zh.value ? '拒绝' : 'Rejected',
+    value: (r: Rank) => r.rejected.toLocaleString(locale.value),
+  },
+  {
+    key: 'errors',
+    label: zh.value ? '系统异常' : 'Errors',
+    value: (r: Rank) => r.errors.toLocaleString(locale.value),
+  },
+  { key: 'latency', label: 'HTTP P95', value: (r: Rank) => ms(r.p95_ms) },
+])
+const rankField = {
+  volume: 'total',
+  rejected: 'rejected',
+  errors: 'errors',
+  latency: 'p95_ms',
+} as const
+function rankWidth(row: Rank) {
+  const field = rankField[sort.value]
+  const max = data.value?.top_apis[sort.value][0]?.[field]
+  return max ? (100 * (row[field] ?? 0)) / max + '%' : '0%'
+}
 function navigate(page: string, params: Record<string, string>) {
   emit('navigate', page, new URLSearchParams(params))
 }
@@ -249,15 +290,19 @@ const alerts = computed(() => {
               >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
             >
           </section>
-          <section v-if="showTraffic && data.total">
+          <section
+            v-if="showTraffic && data.total"
+            class="ranking-panel"
+          >
             <header>
               <h2>
-                {{ zh ? 'API 排行' : 'API ranking'
+                <IconBarChart aria-hidden="true" /> {{ zh ? 'API 排行' : 'API ranking'
                 }}<template v-if="data.top_apis[sort].length">
                   · {{ zh ? '前' : 'Top ' }}{{ data.top_apis[sort].length }}</template
                 >
               </h2>
               <RadioGroup
+                class="sort"
                 v-model="sort"
                 size="small"
                 type="button"
@@ -271,14 +316,15 @@ const alerts = computed(() => {
             <table
               v-if="data.top_apis[sort].length"
               class="ranking business-table"
+              :class="sort"
             >
               <thead>
                 <tr>
                   <th scope="col">API</th>
                   <th
                     scope="col"
-                    v-for="label in columns"
-                    :key="label"
+                    v-for="{ key, label } in columns"
+                    :key="key"
                   >
                     {{ label }}
                   </th>
@@ -308,17 +354,22 @@ const alerts = computed(() => {
                       </div>
                     </div>
                   </th>
-                  <td :data-label="columns[0]">{{ r.total.toLocaleString(locale) }}</td>
-                  <td :data-label="columns[1]">{{ rate(r.success, r.total) }}</td>
-                  <td :data-label="columns[2]">{{ r.rejected }}</td>
                   <td
-                    :data-label="columns[3]"
-                    :class="{ danger: r.errors }"
+                    v-for="column in columns"
+                    :key="column.key"
+                    :data-label="column.label"
+                    :class="{ danger: column.key === 'errors' && r.errors }"
                   >
-                    {{ r.errors }}
-                  </td>
-                  <td :data-label="columns[4]">
-                    {{ ms(r.p95_ms) }}<small v-if="r.http_count">n={{ r.http_count }}</small>
+                    {{ column.value(r) }}
+                    <i
+                      v-if="sort === column.key"
+                      class="meter"
+                      aria-hidden="true"
+                      ><span :style="{ width: rankWidth(r) }"
+                    /></i>
+                    <small v-if="column.key === 'latency' && r.http_count"
+                      >n={{ r.http_count }}</small
+                    >
                   </td>
                 </tr>
               </tbody>
@@ -330,7 +381,11 @@ const alerts = computed(() => {
             class="changes"
           >
             <header>
-              <h2>{{ zh ? '最近发布与变更' : 'Recent releases and changes' }}</h2>
+              <h2>
+                <IconHistory aria-hidden="true" />{{
+                  zh ? '最近发布与变更' : 'Recent releases and changes'
+                }}
+              </h2>
               <Button
                 v-if="access.can('audit:read')"
                 type="text"
@@ -368,7 +423,9 @@ const alerts = computed(() => {
         >
           <section v-if="access.isAdmin()">
             <header>
-              <h2>{{ zh ? '网关运行状态' : 'Gateway health' }}</h2>
+              <h2>
+                <IconStorage aria-hidden="true" />{{ zh ? '网关运行状态' : 'Gateway health' }}
+              </h2>
               <Button
                 v-if="data.active_version"
                 type="text"
@@ -385,9 +442,16 @@ const alerts = computed(() => {
             >
             <template v-else-if="deployment">
               <div class="health">
+                <GatewayIllustration class="gateway" />
                 <div>
                   <span>{{ zh ? '就绪实例' : 'Ready instances' }}</span
                   ><span class="health-value">{{ deployment.ready }} / {{ deployment.total }}</span>
+                  <i
+                    v-if="deployment.total"
+                    class="meter readiness"
+                    aria-hidden="true"
+                    ><span :style="{ width: (deployment.ready * 100) / deployment.total + '%' }"
+                  /></i>
                 </div>
                 <div>
                   <span>{{ zh ? '当前版本' : 'Current release' }}</span
@@ -430,6 +494,7 @@ const alerts = computed(() => {
           <section v-if="showTraffic && data.total">
             <header>
               <h2>
+                <IconExclamationCircle aria-hidden="true" />
                 {{ zh ? '未成功原因' : 'Unsuccessful requests' }} ·
                 {{ (data.total - data.success).toLocaleString(locale) }}
               </h2>
@@ -469,8 +534,11 @@ const alerts = computed(() => {
               >{{ expanded ? (zh ? '收起' : 'Less') : zh ? '查看全部' : 'Show all' }}</Button
             >
           </section>
-          <section v-if="visibleResources.length">
-            <h2>{{ zh ? '资源概况' : 'Resources' }}</h2>
+          <section
+            v-if="visibleResources.length"
+            class="resource-panel"
+          >
+            <h2><IconLayers aria-hidden="true" />{{ zh ? '资源概况' : 'Resources' }}</h2>
             <Button
               v-if="unavailable('resources')"
               :loading="busy"
@@ -479,21 +547,32 @@ const alerts = computed(() => {
             >
             <dl
               v-else
-              class="facts"
+              class="resources"
             >
               <div
                 v-for="resource in visibleResources"
                 :key="resource.key"
               >
                 <dt>
+                  <component
+                    :is="resource.icon"
+                    aria-hidden="true"
+                  />
                   {{ resource.label }}
                 </dt>
-                <dd>
-                  {{ data[resource.key]
-                  }}<small v-if="resource.key === 'apis'"
-                    >{{ zh ? '已发布' : 'Published' }} {{ data.published_apis }} ·
-                    {{ zh ? '草稿' : 'Drafts' }} {{ data.draft_apis }}</small
-                  >
+                <dd>{{ data[resource.key] }}</dd>
+                <dd
+                  v-if="resource.key === 'apis'"
+                  class="published"
+                >
+                  <i
+                    v-if="data.apis"
+                    class="meter"
+                    aria-hidden="true"
+                    ><span :style="{ width: (100 * data.published_apis) / data.apis + '%' }"
+                  /></i>
+                  <small>{{ zh ? '已发布' : 'Published' }} {{ data.published_apis }}</small>
+                  <small>{{ zh ? '草稿' : 'Drafts' }} {{ data.draft_apis }}</small>
                 </dd>
               </div>
             </dl>
@@ -538,15 +617,42 @@ header,
 section > h2 {
   margin-bottom: var(--overview-gap);
 }
+h2,
+.resources dt {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+h2 svg,
+.resources svg {
+  color: rgb(var(--primary-6));
+}
 .health {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: 1fr 1fr auto;
+  gap: 12px;
+  align-items: start;
   margin-bottom: var(--overview-gap);
+  padding: 12px;
   color: var(--color-text-2);
+  background: linear-gradient(105deg, rgba(var(--primary-6), 0.04), rgba(var(--primary-6), 0.12));
+  border-radius: var(--overview-radius);
+  line-height: 22px;
+  overflow-wrap: anywhere;
 }
-.health > div + div {
-  border-inline-start: 1px solid var(--color-border-2);
-  padding-inline-start: 16px;
+.gateway {
+  grid-area: 1/3;
+  align-self: center;
+  width: clamp(82px, 27cqw, 140px);
+  color: rgba(var(--primary-6), 0.38);
+}
+@container panel (max-width: 320px) {
+  .gateway {
+    display: none;
+  }
+  .health {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 .health-value {
   display: block;
@@ -562,10 +668,24 @@ section > h2 {
 .endpoint > div {
   min-width: 0;
 }
+.sort {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
 .position {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--border-radius-small);
+  background: var(--color-fill-2);
   flex: none;
   color: var(--color-text-2);
   font-size: 12px;
+}
+.ranking tbody tr:first-child .position {
+  background: rgb(var(--primary-6));
+  color: var(--color-white);
 }
 .endpoint > div > * {
   display: block;
@@ -616,7 +736,78 @@ small {
   line-height: 20px;
 }
 .danger {
-  color: rgb(var(--red-6));
+  color: var(--error-text);
+}
+.meter,
+.meter span {
+  display: block;
+  height: 5px;
+  border-radius: 3px;
+}
+.meter {
+  margin-top: 4px;
+  background: var(--color-fill-3);
+}
+.meter span {
+  background: rgb(var(--primary-6));
+}
+.rejected .meter span {
+  background: rgb(var(--orange-6));
+}
+.errors .meter span {
+  background: rgb(var(--red-6));
+}
+.latency .meter span {
+  background: rgb(var(--purple-6));
+}
+.readiness {
+  max-width: 92px;
+}
+.readiness span {
+  background: rgb(var(--success-6));
+}
+.resources {
+  display: grid;
+  margin: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@container panel (min-width: 636px) {
+  .resources {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container panel (max-width: 340px) {
+  .resources {
+    grid-template-columns: 1fr;
+  }
+}
+.resources > div {
+  display: grid;
+  gap: 4px;
+  align-items: center;
+  padding: 12px;
+  background: var(--color-fill-1);
+  line-height: 22px;
+}
+.resources dd {
+  font-size: 20px;
+  line-height: 28px;
+  margin: 0;
+  text-align: start;
+}
+.resources div:has(.published) {
+  grid-column: 1/-1;
+  grid-template-columns: 1fr auto;
+}
+.published {
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px;
+}
+.published .meter {
+  grid-column: 1/-1;
 }
 .ranking {
   width: 100%;
@@ -662,16 +853,32 @@ small {
   grid-column: 1/-1;
   background: var(--color-fill-2);
 }
-li + li {
-  padding-top: 8px;
+li::before {
+  position: absolute;
+  content: '';
+  top: 14px;
+  left: 0;
+  width: 10px;
+  height: 10px;
+  background: var(--color-bg-2);
+  border: 2px solid rgb(var(--primary-6));
+  border-radius: 50%;
+}
+li:not(:last-child)::after {
+  position: absolute;
+  content: '';
+  top: 24px;
+  height: calc(100% - 10px);
+  left: 4px;
+  border-left: 2px solid var(--color-border-2);
 }
 li {
+  position: relative;
+  padding: 8px 0 8px 22px;
   display: grid;
   grid-template-columns: 1fr minmax(60px, 24%) auto;
   align-items: center;
   gap: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--color-border-1);
   overflow-wrap: anywhere;
   line-height: 22px;
 }
@@ -687,8 +894,12 @@ li {
   .stack {
     display: contents;
   }
-  .changes {
+  .ranking-panel,
+  .resource-panel {
     order: 1;
+  }
+  .changes {
+    order: 2;
   }
 }
 @container panel (max-width:600px) {

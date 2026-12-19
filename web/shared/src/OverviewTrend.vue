@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Button, RadioGroup, Radio } from '@arco-design/web-vue'
+import { IconCalendarClock, IconEmpty } from '@arco-design/web-vue/es/icon'
 import { locale, t } from './locale'
 import { colors, rate, type Traffic, type Bucket } from './overview'
+import OverviewBreakdown from './OverviewBreakdown.vue'
 import type { createChart } from './overviewChart'
 const props = defineProps<{ data: Traffic }>()
 const zh = computed(() => locale.value === 'zh-CN')
@@ -23,6 +25,12 @@ const active = computed(() => props.data.buckets.filter((b) => samples(b) > 0))
 const timeline = ref(false)
 const compact = computed(() => active.value.length <= 2 && !timeline.value)
 const percentiles = ['p50_ms', 'p95_ms', 'p99_ms'] as const
+const latencyColors = ['#14C9C9', '#165DFF', '#9B62F6']
+const latencyMax = computed(() => {
+  const k = mode.value
+  if (k !== 'http' && k !== 'stream') return 1
+  return Math.max(1, ...active.value.map((b) => b[k].p99_ms ?? 0))
+})
 watch(
   () => props.data.buckets.length,
   () => {
@@ -96,7 +104,8 @@ function draw() {
           name: groups.value[k],
           type: 'bar',
           stack: 'requests',
-          barMaxWidth: 26,
+          barMaxWidth: 32,
+          barWidth: '62%',
           color: colors[k],
           data: buckets.map((b) => b[k]),
         }))
@@ -112,7 +121,7 @@ function draw() {
         : percentiles.map((p, i) => ({
             type: 'line',
             name: p.slice(0, 3).toUpperCase(),
-            color: ['#14C9C9', '#165DFF', '#9B62F6'][i],
+            color: latencyColors[i],
             data: buckets.map((b) => b[kind][p]),
           }))
   chart.setOption(
@@ -144,7 +153,7 @@ function draw() {
           color,
           formatter: percent ? '{value}%' : kind === 'volume' ? '{value}' : '{value} ms',
         },
-        splitLine: { lineStyle: { color: border } },
+        splitLine: { lineStyle: { color: border, type: 'dashed' } },
       },
       tooltip: {
         trigger: 'axis',
@@ -204,11 +213,12 @@ watch(
   <section class="trend">
     <header>
       <h2>
+        <IconCalendarClock aria-hidden="true" />
         {{
           compact && sampleCount
             ? zh
-              ? '活跃时段'
-              : 'Active intervals'
+              ? '请求分布'
+              : 'Request breakdown'
             : zh
               ? '请求趋势'
               : 'Request trends'
@@ -235,20 +245,66 @@ watch(
       v-if="!data.total"
       class="empty"
     >
+      <IconEmpty aria-hidden="true" />
       <slot name="empty">{{
         zh ? '此时段没有请求，试试更长的时间范围。' : 'No requests. Try a longer range.'
       }}</slot>
     </div>
     <template v-else>
+      <div
+        v-if="compact && sampleCount"
+        class="intervals"
+      >
+        <div
+          v-for="b in active"
+          :key="b.from"
+          class="bucket"
+        >
+          <div class="interval">
+            {{ label(b.from, true) }} –
+            {{ label(b.to, b.from.slice(0, 10) !== b.to.slice(0, 10)) }} UTC
+            <span v-if="mode === 'http' || mode === 'stream'">
+              {{ samples(b).toLocaleString(locale) }} {{ zh ? '个样本' : 'samples' }}
+            </span>
+          </div>
+          <OverviewBreakdown
+            v-if="mode === 'volume' || mode === 'success'"
+            :bucket="b"
+            :groups="groups"
+            :percent="mode === 'success'"
+          />
+          <div
+            v-else
+            class="percentiles"
+          >
+            <div
+              v-for="(p, i) in percentiles"
+              :key="p"
+            >
+              {{ p.slice(0, 3).toUpperCase() }}
+              <i aria-hidden="true">
+                <span
+                  :style="{
+                    background: latencyColors[i],
+                    width: (100 * (b[mode][p] ?? 0)) / latencyMax + '%',
+                  }"
+                />
+              </i>
+              <span>{{ b[mode][p] === null ? '-' : b[mode][p] + ' ms' }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
       <div class="caption">
-        <span v-if="compact"
-          >{{ zh ? '有样本的时段' : 'Intervals with samples' }} · {{ active.length }} /
+        <span v-if="compact && sampleCount"
+          >{{ zh ? '活跃时段' : 'Active intervals' }} · {{ active.length }} /
           {{ data.buckets.length }} · UTC</span
         >
         <span v-else>{{ label(data.from, true) }} – {{ label(data.to, true) }} UTC</span>
         <Button
           type="text"
-          size="mini"
+          class="timeline-switch"
+          size="small"
           v-if="sampleCount && active.length <= 2"
           @click="timeline = !timeline"
         >
@@ -262,7 +318,7 @@ watch(
                 : 'Active intervals'
           }}
         </Button>
-        <span v-if="mode === 'http' || mode === 'stream'"
+        <span v-if="!compact && (mode === 'http' || mode === 'stream')"
           >{{ sampleCount }} {{ zh ? '个样本' : 'samples' }}</span
         >
         <span v-if="data.stream_total">{{ zh ? '流式' : 'Streams' }} {{ data.stream_total }}</span>
@@ -276,60 +332,19 @@ watch(
       </div>
       <template v-else-if="compact">
         <div
-          v-for="b in active"
-          :key="b.from"
-          class="bucket"
+          class="timeline"
+          aria-hidden="true"
         >
-          <div class="interval">
-            {{ label(b.from, true) }} – {{ label(b.to, b.from.slice(0, 10) !== b.to.slice(0, 10)) }}
-            <span
-              >{{ samples(b).toLocaleString(locale) }}
-              {{
-                mode === 'http' || mode === 'stream'
-                  ? zh
-                    ? '个样本'
-                    : 'samples'
-                  : zh
-                    ? '次请求'
-                    : 'requests'
-              }}</span
-            >
-          </div>
-          <template v-if="mode === 'volume' || mode === 'success'">
-            <div
-              class="distribution"
-              aria-hidden="true"
-            >
-              <i
-                v-for="(color, key) in colors"
-                :key="key"
-                :style="{ width: (100 * b[key]) / b.total + '%', background: color }"
-              />
-            </div>
-            <div class="legend">
-              <span
-                v-for="(color, key) in colors"
-                :key="key"
-              >
-                <i :style="{ background: color }" />{{ groups[key] }}
-                <span>{{
-                  mode === 'volume' ? b[key].toLocaleString(locale) : rate(b[key], b.total)
-                }}</span>
-              </span>
-            </div>
-          </template>
-          <div
-            v-else
-            class="legend"
-          >
-            <span
-              v-for="p in percentiles"
-              :key="p"
-            >
-              {{ p.slice(0, 3).toUpperCase() }}
-              <span>{{ b[mode][p] === null ? '-' : b[mode][p] + ' ms' }}</span>
-            </span>
-          </div>
+          <i
+            v-for="b in data.buckets"
+            :key="b.from"
+            :class="{ active: samples(b) }"
+            :title="details(b)"
+          />
+        </div>
+        <div class="axis">
+          <span>{{ label(data.from, true) }}</span>
+          <span>{{ label(data.to, true) }}</span>
         </div>
       </template>
       <div
@@ -367,6 +382,8 @@ watch(
 </template>
 <style scoped>
 .trend {
+  container: trend / inline-size;
+  font-variant-numeric: tabular-nums;
   border-radius: var(--overview-radius);
   min-width: 0;
   background: var(--color-bg-2);
@@ -375,6 +392,7 @@ watch(
   flex-direction: column;
   gap: var(--overview-gap);
 }
+h2,
 header,
 .caption {
   display: flex;
@@ -385,6 +403,22 @@ header,
 header {
   justify-content: space-between;
 }
+h2 svg {
+  color: rgb(var(--primary-6));
+}
+.empty svg {
+  color: var(--color-text-3);
+  font-size: 20px;
+}
+.intervals {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.timeline-switch {
+  margin-left: auto;
+  order: 1;
+}
 .caption,
 .empty {
   color: var(--color-text-2);
@@ -392,35 +426,80 @@ header {
 .caption {
   font-size: 12px;
 }
-.bucket {
-  font-variant-numeric: tabular-nums;
-}
-.bucket .interval,
-.legend,
-.legend span {
+.timeline,
+.axis,
+.interval {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.bucket .interval {
+  gap: 4px;
   justify-content: space-between;
-  width: 100%;
 }
-.distribution {
-  display: flex;
+.timeline i {
+  flex: 1;
   height: 12px;
-  overflow: hidden;
-  border-radius: 4px;
-  margin: 8px 0;
-}
-.legend {
-  column-gap: 24px;
-}
-.legend i {
-  width: 9px;
-  height: 9px;
   border-radius: 3px;
+  background: var(--color-fill-3);
+}
+.timeline .active {
+  background: rgb(var(--primary-6));
+}
+.axis {
+  margin-top: -8px;
+  color: var(--color-text-2);
+  font-size: 12px;
+}
+.interval {
+  justify-content: start;
+  align-items: center;
+  flex-wrap: wrap;
+  line-height: 22px;
+  gap: 8px;
+}
+.interval::before {
+  content: '';
+  background: rgb(var(--primary-6));
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.interval span {
+  margin-left: auto;
+}
+.bucket {
+  container: bucket / inline-size;
+  display: grid;
+  gap: 8px;
+}
+@container trend (min-width: 572px) {
+  .intervals:has(.bucket + .bucket) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+  }
+}
+@container trend (max-width: 571px) {
+  .bucket + .bucket {
+    border-top: 1px solid var(--color-border-2);
+    padding-top: 12px;
+  }
+}
+.percentiles {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 16px;
+  padding-block: 12px;
+}
+.percentiles div {
+  display: grid;
+  grid-column: 1/-1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  text-align: right;
+}
+.percentiles i,
+.percentiles i span {
+  display: block;
+  background: var(--color-fill-2);
+  height: 10px;
+  border-radius: 4px;
 }
 .chart {
   height: 232px;
