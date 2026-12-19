@@ -79,7 +79,7 @@ func managementShapes() map[string]openAPIOperation {
 			Generation int64 `json:"generation"`
 		}](), managementSchema[contract.SchemaRevision]()},
 		"GET /schemas/{id}/versions":                        {"200", nil, managementSchema[[]contract.SchemaRevision]()},
-		"GET /schemas/{id}/impact":                          {"200", nil, managementSchema[map[string][]string]()},
+		"GET /schemas/{id}/impact":                          {"200", nil, managementSchema[schemaImpactView]()},
 		"GET /overview":                                     {"200", nil, managementSchema[dashboard]()},
 		"POST /developers/api-choices":                      {"200", managementSchema[grantChoiceQuery](), managementSchema[grantChoicePage]()},
 		"POST /developers/{id}/api-choices":                 {"200", managementSchema[grantChoiceQuery](), managementSchema[grantChoicePage]()},
@@ -364,6 +364,12 @@ func managementParameters(path string) []map[string]any {
 		parameters = append(parameters, map[string]any{"name": "offset", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 0}})
 	}
 	if path == "/apis" {
+		parameters = append(parameters, map[string]any{
+			"name": "selected_ids", "in": "query", "style": "form", "explode": false,
+			"description": "Resolve selected APIs without other filters. Results retain normal read permissions.",
+			"schema": map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true,
+				"items": map[string]string{"type": "string", "format": "uuid"}},
+		})
 		for _, key := range []string{"cursor", "search", "product_id", "group_id", "service_id", "method", "publication_status", "limit"} {
 			schema := map[string]any{"type": "string"}
 			switch key {

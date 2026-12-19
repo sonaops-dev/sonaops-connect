@@ -54,12 +54,15 @@ func verifySharedSchemaLifecycle(t *testing.T, ctx context.Context, s *service) 
 		t.Fatal("immutable schema revision was overwritten")
 	}
 	impact, err := s.sharedSchemaImpact(ctx, a.ID)
-	if err != nil || len(impact["schema_keys"]) != 1 || impact["schema_keys"][0] != alias.Key {
+	if err != nil || len(impact.SchemaKeys) != 1 || impact.SchemaKeys[0] != alias.Key {
 		t.Fatalf("transitive schema impact %+v %v", impact, err)
 	}
 	operator := platform.UUID()
 	limited := context.WithValue(ctx, identityKey{}, identity{ID: operator, Role: "management"})
 	limited = context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: []string{"schemas:write", "schemas:read"}})
+	if _, err = s.sharedSchemaImpact(limited, a.ID); err == nil {
+		t.Fatal("ungranted schema impact read succeeded")
+	}
 	owned, err := s.createSharedSchema(limited, sharedSchemaInput{Key: "restricted-shared-order", Name: "Owned schema", Definition: contract.Schema{Type: "string"}})
 	if err != nil {
 		t.Fatal(err)
@@ -76,6 +79,21 @@ func verifySharedSchemaLifecycle(t *testing.T, ctx context.Context, s *service) 
 	visible, err := s.listSharedSchemas(limited)
 	if err != nil || len(visible) != 1 || visible[0].ID != owned.ID {
 		t.Fatalf("schema list leaked resources %+v %v", visible, err)
+	}
+	grantSchemaRead := func(id string) {
+		t.Helper()
+		if _, err = s.DB.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
+VALUES ($1,$2,'schemas:read','schema',$3,$4)`, managementAccess(limited).ActorType(), operator, id, actor(ctx).ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grantSchemaRead(a.ID)
+	if impact, err = s.sharedSchemaImpact(limited, a.ID); err != nil || len(impact.SchemaKeys) != 0 || len(impact.APIs) != 0 {
+		t.Fatalf("schema impact leaked ungranted dependents %+v %v", impact, err)
+	}
+	grantSchemaRead(alias.ID)
+	if impact, err = s.sharedSchemaImpact(limited, a.ID); err != nil || len(impact.SchemaKeys) != 1 || impact.SchemaKeys[0] != alias.Key {
+		t.Fatalf("schema impact omitted granted dependents %+v %v", impact, err)
 	}
 	versions, err := s.sharedSchemaVersions(ctx, a.ID)
 	if err != nil || len(versions) != 2 {

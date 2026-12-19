@@ -22,6 +22,7 @@ WITH selected AS MATERIALIZED (
     END AS status
   ) publication
   WHERE a.key > sqlc.arg(cursor_key)::text
+    AND (sqlc.narg(selected_ids)::text[] IS NULL OR a.id = ANY(sqlc.narg(selected_ids)::text[]::uuid[]))
     AND (sqlc.arg(can_read_all)::boolean OR EXISTS (
       SELECT 1 FROM management.resource_permissions permission
       WHERE permission.actor_type = sqlc.arg(actor_type)::text AND permission.actor_key = sqlc.arg(actor_key)::text

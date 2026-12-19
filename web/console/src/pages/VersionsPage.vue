@@ -11,8 +11,8 @@ import MockRecovery from '../api/MockRecovery.vue'
 import type { ReviewablePlan } from '../../../shared/src/api'
 import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
 import type { EffectiveGovernance } from '../../../shared/src/api'
-import APISelection from '../../../shared/src/APISelection.vue'
-import type { APIListItem } from '../consoleAPI'
+import APIChoicePicker from '../../../shared/src/APIChoicePicker.vue'
+import type { APIChoice, LoadAPIChoices } from '../../../shared/src/apiChoices'
 import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import TablePagination from '../../../shared/src/TablePagination.vue'
 import { releaseKindLabels } from '../releaseKinds'
@@ -166,8 +166,34 @@ watch(
   { flush: 'sync' },
 )
 const reviewRevision = ref<string>()
-const apis = ref<APIListItem[]>([])
 const selected = ref<string[]>([])
+const selectionNames = ref<Record<string, string>>({})
+function rememberSelectionNames(choices: APIChoice[]) {
+  selectionNames.value = {
+    ...selectionNames.value,
+    ...Object.fromEntries(choices.map((row) => [row.id, row.name])),
+  }
+}
+const loadReleaseChoices: LoadAPIChoices = async (query) => {
+  const params = new URLSearchParams()
+  if (query.selected_ids) params.set('selected_ids', query.selected_ids.join(','))
+  else {
+    if (query.search) params.set('search', query.search)
+    if (query.cursor) params.set('cursor', query.cursor)
+    if (query.product_id) params.set('product_id', query.product_id)
+    if (query.group_id) params.set('group_id', query.group_id)
+    if (query.limit) params.set('limit', String(query.limit))
+  }
+  const page = await admin.apiPage(params)
+  return {
+    ...page,
+    items: page.items.map((row) => ({
+      ...row,
+      selectable: access.can('releases:publish', 'api', row.id),
+      state: !row.enabled ? 'disabled' : row.published ? 'active' : 'unpublished',
+    })),
+  }
+}
 function reviewBusy() {
   return saving.value || !!candidateReview.value?.isBusy()
 }
@@ -217,14 +243,12 @@ async function openRelease(id?: number) {
   diff.value = undefined
   reviewRevision.value = undefined
   selected.value = []
-  apis.value = []
+  selectionNames.value = {}
   record.value = { id, note: '' }
-  return run(async () => {
-    if (id) diff.value = await admin.send('versions/' + id + '/plan', 'POST', {})
-    else {
-      apis.value = await admin.apiSummaries()
-    }
-  })
+  if (id)
+    return run(async () => {
+      diff.value = await admin.send('versions/' + id + '/plan', 'POST', {})
+    })
 }
 async function regenerate() {
   const entry = record.value
@@ -408,15 +432,17 @@ useListPosition(() => !!record.value)
         >{{ uiMessage(actionError || diff?.validation_error || '') }}</Alert
       >
       <PageSkeleton
-        v-if="saving && !diff && (record.id || !apis.length)"
+        v-if="saving && record.id && !diff"
         layout="editor"
       />
-      <APISelection
+      <APIChoicePicker
         v-else-if="!record.id && !diff"
         v-model="selected"
-        :apis="apis"
+        :load="loadReleaseChoices"
+        :disabled="saving || blocked"
         :legend="t('workspace.publishSelected')"
         :empty="t('apIs.noApisConfigured')"
+        @labels="rememberSelectionNames"
       />
       <template v-if="diff">
         <div class="release-baseline">
@@ -490,15 +516,14 @@ useListPosition(() => !!record.value)
         </Table>
         <EffectiveGovernanceView
           :policies="diff.effective_governance"
-          :names="
-            Object.fromEntries(
-              [
-                ...apis,
-                ...changes,
-                ...diff.candidates.map((c) => ({ id: c.api_id, name: c.name })),
-              ].map((api) => [api.id, api.name]),
-            )
-          "
+          :names="{
+            ...selectionNames,
+            ...Object.fromEntries(
+              [...changes, ...diff.candidates.map((c) => ({ id: c.api_id, name: c.name }))].map(
+                (api) => [api.id, api.name],
+              ),
+            ),
+          }"
         />
         <CandidateReview
           ref="candidateReview"

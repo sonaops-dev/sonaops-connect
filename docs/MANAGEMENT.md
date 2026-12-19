@@ -86,7 +86,7 @@ curl --fail-with-body --silent --show-error \
 
 ## 消费者版本迁移影响
 
-管理 API 列表 `GET /v1/apis` 返回 `items` 和可选的 `next_cursor`。按稳定标识排序，下一页原样传入 `cursor` 并保留其他筛选项。默认每页 25 条，`limit` 最大 100。支持 `search`、`product_id`、`group_id`、`service_id`、`method` 和 `publication_status`。服务筛选匹配草稿或活动发布中的服务。列表查询只返回许可范围内的摘要。读取完整草稿、校验结果和最新测试证据时使用 `GET /v1/apis/{id}`。
+管理 API 列表 `GET /v1/apis` 返回 `items` 和可选的 `next_cursor`。按稳定标识排序，下一页原样传入 `cursor` 并保留其他筛选项。默认每页 25 条，`limit` 最大 100。支持 `search`、`product_id`、`group_id`、`service_id`、`method` 和 `publication_status`。服务筛选匹配草稿或活动发布中的服务。恢复已选条目的标签时，可单独传 `selected_ids`，使用逗号分隔 1–100 个不同的 API UUID。两种查询都只返回许可范围内的摘要。读取完整草稿、校验结果和最新测试证据时使用 `GET /v1/apis/{id}`。
 
 REST 使用 `GET /v1/apis/{id}/migration-impact`。MCP 使用只读工具 `get_api_migration_impact`，以 `key` 选择原版 API。两者共享[观测规则](CONSUMER_CONTRACTS.md#迁移影响)。
 
@@ -170,6 +170,8 @@ REST 使用以下入口；控制台与 MCP 共用相同应用服务及资源权�
 | 引用影响 | GET /v1/schemas/{id}/impact | schemas:read | get_schema_impact |
 
 schema 为独立资源权限类型。拥有 API 的权限不会自动获得任意 Schema 的权限，读取、编译和导入均核验依赖。Bundle 使用稳定 key 与摘要跨环境传输，目标保留本地资源 ID。导入须具备创建或使用各依赖的权限，缺失、冲突、循环和摘要篡改都拒绝。
+
+引用影响返回当前可读的 `apis`（每项包含 `id`、`name`）和 `schema_keys`。无 `apis:read` Scope 或资源权限时隐藏对应 API。控制台直接展示这些引用，无需遍历 API 目录。
 
 在 Schema 编辑器中，更改类型或切换内联定义和公共引用会在即将删除已有内容时要求确认；取消会保留原定义和控件选择。空白定义可直接切换。
 

@@ -376,13 +376,25 @@ func (s *service) schemaImpact(w http.ResponseWriter, r *http.Request) {
 	s.writeBundleResult(w, r, out, 200, err)
 }
 
-func (s *service) sharedSchemaImpact(ctx context.Context, id string) (map[string][]string, error) {
+type schemaDependentAPI struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type schemaImpactView struct {
+	APIs       []schemaDependentAPI `json:"apis"`
+	SchemaKeys []string             `json:"schema_keys"`
+}
+
+func (s *service) sharedSchemaImpact(ctx context.Context, id string) (schemaImpactView, error) {
+	out := schemaImpactView{APIs: []schemaDependentAPI{}, SchemaKeys: []string{}}
 	if err := requireSchemaScope(ctx, "schemas:read"); err != nil {
-		return nil, err
+		return out, err
 	}
 	if err := s.requireResource(ctx, "schemas:read", "schema", id); err != nil {
-		return nil, err
+		return out, err
 	}
+	identity := actor(ctx)
 	rows, err := s.DB.Query(ctx, `
 WITH RECURSIVE dependencies(key) AS (
     SELECT key
@@ -397,9 +409,13 @@ WITH RECURSIVE dependencies(key) AS (
         jsonb_build_object('key', d.key)
     )
 )
-SELECT 'api', a.id::text, a.key
+SELECT 'api', a.id::text, a.name
 FROM management.apis a
-WHERE EXISTS (
+WHERE ($2 OR ($3 AND EXISTS (
+    SELECT 1 FROM management.resource_permissions permissions
+    WHERE permissions.actor_type = $4 AND permissions.actor_key = $5
+      AND permissions.scope = 'apis:read' AND permissions.resource_kind = 'api' AND permissions.resource_id = a.id
+))) AND EXISTS (
     SELECT 1
     FROM dependencies d
     WHERE jsonb_path_exists(
@@ -412,33 +428,28 @@ UNION
 SELECT 'schema', s.id::text, s.key
 FROM management.schemas s
 JOIN dependencies d ON s.key = d.key
-WHERE s.id <> $1
-ORDER BY 1, 2`, id)
+WHERE s.id <> $1 AND ($2 OR EXISTS (
+    SELECT 1 FROM management.resource_permissions permissions
+    WHERE permissions.actor_type = $4 AND permissions.actor_key = $5
+      AND permissions.scope = 'schemas:read' AND permissions.resource_kind = 'schema' AND permissions.resource_id = s.id
+))
+ORDER BY 1, 3, 2`, id, identity.Role == "admin", hasManagementScopes(ctx, "apis:read"), managementAccess(ctx).ActorType(), identity.ID)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	type item struct{ Kind, ID, Key string }
+	type item struct{ Kind, ID, Label string }
 	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[item])
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	apiIDs := []string{}
-	keys := []string{}
 	for _, v := range items {
-		scope, kind := "apis:read", "api"
 		if v.Kind == "schema" {
-			scope, kind = "schemas:read", "schema"
-		}
-		if (actor(ctx).Role != "admin" && !hasManagementScopes(ctx, scope)) || s.requireResource(ctx, scope, kind, v.ID) != nil {
-			continue
-		}
-		if kind == "api" {
-			apiIDs = append(apiIDs, v.ID)
+			out.SchemaKeys = append(out.SchemaKeys, v.Label)
 		} else {
-			keys = append(keys, v.Key)
+			out.APIs = append(out.APIs, schemaDependentAPI{ID: v.ID, Name: v.Label})
 		}
 	}
-	return map[string][]string{"api_ids": apiIDs, "schema_keys": keys}, nil
+	return out, nil
 }
 
 func appendCatalog(a, b []contract.SchemaRevision) []contract.SchemaRevision {

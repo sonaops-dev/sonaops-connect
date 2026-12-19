@@ -129,7 +129,7 @@ func (s *service) managementMCP(resource string) http.Handler {
 			}),
 		managementmcp.BuildTool("get_schema_impact", "Preview authorized API and schema dependents without changing their pins.", []string{"schemas:read"}, true, func(ctx context.Context, in struct {
 			ID string `json:"id"`
-		}) (map[string][]string, error) {
+		}) (schemaImpactView, error) {
 			out, err := s.sharedSchemaImpact(ctx, in.ID)
 			return out, mcpServiceError(err)
 		}),

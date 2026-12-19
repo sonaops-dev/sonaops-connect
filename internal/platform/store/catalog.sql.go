@@ -98,20 +98,21 @@ WITH selected AS MATERIALIZED (
     END AS status
   ) publication
   WHERE a.key > $1::text
-    AND ($2::boolean OR EXISTS (
+    AND ($2::text[] IS NULL OR a.id = ANY($2::text[]::uuid[]))
+    AND ($3::boolean OR EXISTS (
       SELECT 1 FROM management.resource_permissions permission
-      WHERE permission.actor_type = $3::text AND permission.actor_key = $4::text
+      WHERE permission.actor_type = $4::text AND permission.actor_key = $5::text
         AND permission.scope = 'apis:read' AND permission.resource_kind = 'api' AND permission.resource_id = a.id
     ))
-    AND ($5::text = '' OR
-      strpos(lower(concat_ws(' ', a.name, a.path, g.name, p.name, a.method, a.key)), lower($5::text)) > 0)
-    AND ($6::uuid IS NULL OR p.id = $6::uuid)
-    AND ($7::uuid IS NULL OR g.id = $7::uuid)
-    AND ($8::uuid IS NULL OR a.service_id = $8::uuid
-      OR published.service_id = $8::uuid)
-    AND ($9::text = '' OR a.method = $9::text)
-    AND ($10::text = '' OR publication.status = $10::text)
-  ORDER BY a.key LIMIT $11::integer
+    AND ($6::text = '' OR
+      strpos(lower(concat_ws(' ', a.name, a.path, g.name, p.name, a.method, a.key)), lower($6::text)) > 0)
+    AND ($7::uuid IS NULL OR p.id = $7::uuid)
+    AND ($8::uuid IS NULL OR g.id = $8::uuid)
+    AND ($9::uuid IS NULL OR a.service_id = $9::uuid
+      OR published.service_id = $9::uuid)
+    AND ($10::text = '' OR a.method = $10::text)
+    AND ($11::text = '' OR publication.status = $11::text)
+  ORDER BY a.key LIMIT $12::integer
 )
 SELECT a.id::text AS id, a.key, a.name, a.method, a.path, a.group_id::text AS group_id, a.group_name,
        a.product_id::text AS product_id, a.product_name, a.service_id::text AS service_id, u.name AS service_name,
@@ -130,6 +131,7 @@ ORDER BY a.key
 
 type ListAPISummariesParams struct {
 	CursorKey     string
+	SelectedIds   []string
 	CanReadAll    bool
 	ActorType     string
 	ActorKey      string
@@ -168,6 +170,7 @@ type ListAPISummariesRow struct {
 func (q *Queries) ListAPISummaries(ctx context.Context, arg ListAPISummariesParams) ([]ListAPISummariesRow, error) {
 	rows, err := q.db.Query(ctx, listAPISummaries,
 		arg.CursorKey,
+		arg.SelectedIds,
 		arg.CanReadAll,
 		arg.ActorType,
 		arg.ActorKey,

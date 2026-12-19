@@ -15,7 +15,12 @@ import PageView from '../../../shared/src/PageView.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
-import { admin, type SharedSchema, type SharedSchemaRevision } from '../consoleAPI'
+import {
+  admin,
+  type SharedSchema,
+  type SharedSchemaImpact,
+  type SharedSchemaRevision,
+} from '../consoleAPI'
 import SchemaEditor from '../api/SchemaEditor.vue'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
@@ -29,11 +34,10 @@ providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const draft = ref<SharedSchema>(),
   versions = ref<SharedSchemaRevision[]>([]),
-  impact = ref<{ api_ids: string[]; schema_keys: string[] }>()
+  impact = ref<SharedSchemaImpact>()
 const writable = computed(
   () => draft.value && (!draft.value.id || access.can('schemas:write', 'schema', draft.value.id)),
 )
-const referencedAPIs = ref<{ id: string; name: string }[]>([])
 function shortRevision(revision: string) {
   return revision.replace(/^sha256:/, '').slice(0, 12)
 }
@@ -79,18 +83,18 @@ async function edit(row?: SharedSchema) {
   initialDraft.value = JSON.stringify(draft.value)
   versions.value = []
   impact.value = undefined
-  referencedAPIs.value = []
-  if (row)
+  if (row) {
+    const current = draft.value
     void run(async () => {
-      ;[versions.value, impact.value] = await Promise.all([
+      const [nextVersions, nextImpact] = await Promise.all([
         admin.list<SharedSchemaRevision>('schemas/' + row.id + '/versions'),
-        admin.get<{ api_ids: string[]; schema_keys: string[] }>('schemas/' + row.id + '/impact'),
+        admin.get<SharedSchemaImpact>('schemas/' + row.id + '/impact'),
       ])
-      if (impact.value.api_ids.length && access.can('apis:read')) {
-        const ids = new Set(impact.value.api_ids)
-        referencedAPIs.value = (await admin.apiSummaries()).filter((row) => ids.has(row.id))
-      }
+      if (draft.value !== current) return
+      versions.value = nextVersions
+      impact.value = nextImpact
     })
+  }
 }
 async function save() {
   const value = draft.value
@@ -308,17 +312,17 @@ useListPosition(() => !!draft.value)
         </fieldset>
       </form>
       <section
-        v-if="impact && (impact.api_ids.length || impact.schema_keys.length)"
+        v-if="impact && (impact.apis.length || impact.schema_keys.length)"
         class="schema-history"
       >
         <h2>{{ t('schemas.impact') }}</h2>
         <div
           class="action-row"
-          v-if="impact.api_ids.length"
+          v-if="impact.apis.length"
         >
-          <span>API ({{ impact.api_ids.length }})</span>
+          <span>API ({{ impact.apis.length }})</span>
           <Tag
-            v-for="item in referencedAPIs"
+            v-for="item in impact.apis"
             :key="item.id"
             >{{ item.name }}</Tag
           >

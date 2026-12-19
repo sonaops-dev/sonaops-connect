@@ -1,11 +1,11 @@
 """Real schema revision pinning, selective exposure and restricted discovery."""
 
-from copy import deepcopy
 import json
 import secrets
 import urllib.request
+from copy import deepcopy
 
-from management_acceptance import bearer, token_request, call_tool
+from management_acceptance import bearer, call_tool, token_request
 from sample_fixtures import sample_for
 
 
@@ -187,7 +187,9 @@ def check_m7_schemas(a, admin, base_api, service, spec):
     call(0)
     call(1)
     impact = admin.json(console, prefix + f"/schemas/{root['id']}/impact")
-    assert set(impact["api_ids"]) >= {r["id"] for r in routes}, impact
+    assert {api["id"]: api["name"] for api in impact["apis"]}.items() >= {
+        route["id"]: route["name"] for route in routes
+    }.items(), impact
     leaf_impact = admin.json(console, prefix + f"/schemas/{leaf['id']}/impact")
     assert root["key"] in leaf_impact["schema_keys"], leaf_impact
     for index, route in enumerate(routes):

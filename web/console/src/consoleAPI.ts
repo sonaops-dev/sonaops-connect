@@ -38,20 +38,12 @@ function apiPage(params = new URLSearchParams()) {
   return manage.get<APIListPage>(query ? 'apis?' + query : 'apis')
 }
 
-async function apiSummaries(params = new URLSearchParams()) {
-  const query = new URLSearchParams(params)
-  query.set('limit', '100')
-  query.delete('cursor')
-  const items: APIListItem[] = []
-  for (;;) {
-    const page = await apiPage(query)
-    items.push(...page.items)
-    if (!page.next_cursor) return items
-    query.set('cursor', page.next_cursor)
-  }
-}
+export const admin = { ...manage, apiPage }
 
-export const admin = { ...manage, apiPage, apiSummaries }
+export interface SharedSchemaImpact {
+  apis: { id: string; name: string }[]
+  schema_keys: string[]
+}
 
 export interface Product {
   generation: number

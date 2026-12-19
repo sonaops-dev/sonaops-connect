@@ -16,11 +16,23 @@ import (
 
 type apiListFilters struct {
 	Cursor, Search, ProductID, GroupID, ServiceID, Method, Publication string
+	SelectedIDs                                                        []string
 	Limit                                                              int
 }
 
 func parseAPIListFilters(query url.Values) (apiListFilters, bool) {
 	filters := apiListFilters{Limit: 25}
+	if values, selected := query["selected_ids"]; selected {
+		if len(query) != 1 || len(values) != 1 {
+			return filters, false
+		}
+		ids := strings.Split(values[0], ",")
+		if len(ids) > 100 || !validAPIIDs(ids) {
+			return filters, false
+		}
+		filters.SelectedIDs, filters.Limit = ids, len(ids)
+		return filters, true
+	}
 	fields := map[string]*string{
 		"cursor": &filters.Cursor, "search": &filters.Search, "product_id": &filters.ProductID,
 		"group_id": &filters.GroupID, "service_id": &filters.ServiceID, "method": &filters.Method,
@@ -91,5 +103,6 @@ func (s *service) readAPISummaries(ctx context.Context, filter apiListFilters) (
 		CanReadAll: identity.Role == "admin", ActorType: managementAccess(ctx).ActorType(), ActorKey: identity.ID,
 		CursorKey: filter.Cursor, SearchText: filter.Search, ProductFilter: product, GroupFilter: group,
 		ServiceFilter: serviceID, MethodFilter: filter.Method, StatusFilter: filter.Publication,
+		SelectedIds: filter.SelectedIDs,
 	}, filter.Limit)
 }

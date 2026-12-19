@@ -273,10 +273,10 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if err != nil || len(publishedIDs) != 1 || publishedIDs[0] != a.ID {
 		t.Fatalf("unexpected APIs in published catalog: %v (%v)", publishedIDs, err)
 	}
-	readList := func(query string) catalog.Page {
+	readList := func(requestContext context.Context, query string) catalog.Page {
 		t.Helper()
 		response := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodGet, "/apis?"+query, nil).WithContext(ctx)
+		request := httptest.NewRequest(http.MethodGet, "/apis?"+query, nil).WithContext(requestContext)
 		s.apis(response, request)
 		var page catalog.Page
 		if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || response.Code != http.StatusOK {
@@ -284,22 +284,37 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 		}
 		return page
 	}
-	published := readList("publication_status=published")
+	published := readList(ctx, "publication_status=published")
 	if len(published.Items) != 1 || published.Items[0].ID != a.ID || published.Items[0].PublicationStatus != "published" {
 		t.Fatalf("published list did not match the active release: %+v", published)
 	}
-	drafts := readList("publication_status=draft")
+	drafts := readList(ctx, "publication_status=draft")
 	if !slices.ContainsFunc(drafts.Items, func(item catalog.Summary) bool { return item.ID == b.ID }) ||
 		slices.ContainsFunc(drafts.Items, func(item catalog.Summary) bool { return item.ID == a.ID }) {
 		t.Fatalf("draft list did not preserve the unselected API: %+v", drafts)
 	}
-	page := readList("limit=1")
+	page := readList(ctx, "limit=1")
 	if len(page.Items) != 1 || page.NextCursor == "" {
 		t.Fatalf("first page had no continuation: %+v", page)
 	}
-	nextPage := readList("limit=1&cursor=" + page.NextCursor)
+	nextPage := readList(ctx, "limit=1&cursor="+page.NextCursor)
 	if len(nextPage.Items) != 1 || nextPage.Items[0].Key <= page.Items[0].Key {
 		t.Fatalf("continuation repeated or omitted APIs: %+v", nextPage)
+	}
+	selectedPage := readList(ctx, "selected_ids="+b.ID)
+	if len(selectedPage.Items) != 1 || selectedPage.Items[0].ID != b.ID || selectedPage.NextCursor != "" {
+		t.Fatalf("selected ID lookup returned unexpected results: %+v", selectedPage)
+	}
+	selectionActor := platform.UUID()
+	selectionContext := context.WithValue(ctx, identityKey{}, identity{ID: selectionActor, Role: "management"})
+	selectionContext = context.WithValue(selectionContext, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: []string{"apis:read"}})
+	if _, err = s.DB.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
+VALUES ($1,$2,'apis:read','api',$3,$4)`, managementAccess(selectionContext).ActorType(), selectionActor, a.ID, actor(ctx).ID); err != nil {
+		t.Fatal(err)
+	}
+	selectedPage = readList(selectionContext, "selected_ids="+a.ID+","+b.ID)
+	if len(selectedPage.Items) != 1 || selectedPage.Items[0].ID != a.ID || selectedPage.NextCursor != "" {
+		t.Fatalf("selected ID lookup did not respect resource permissions: %+v", selectedPage)
 	}
 	// Publish B and stage a service connection change while A has an unpublished edit.
 	publishB, err := s.planSelectedAPIs(ctx, []string{b.ID})
