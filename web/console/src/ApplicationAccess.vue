@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { ref, onBeforeUnmount } from 'vue'
-import { Alert, Button, Select } from '@arco-design/web-vue'
+import { ref, onBeforeUnmount, watch } from 'vue'
+import { Alert, Button } from '@arco-design/web-vue'
 import { t, type MessageKey } from '../../shared/src/locale'
 import { timestamp, message, uiMessage } from '../../shared/src/api'
 import { admin } from './consoleAPI'
 import StatusText from '../../shared/src/StatusText.vue'
+import RemoteAPISelect from '../../shared/src/RemoteAPISelect.vue'
+import type { APIChoicePage } from '../../shared/src/apiChoices'
 
 const props = defineProps<{ application: string }>()
 const checks = [
@@ -25,59 +27,53 @@ type Diagnostic = Partial<Record<(typeof checks)[number], boolean>> & {
   state?: 'active' | 'deprecated' | 'retired'
   sunset_at?: string
 }
-const options = ref<{ label: string; value: string }[]>()
-const api = ref<string>()
+const opened = ref(false)
+const api = ref('')
+const loadChoices = (search: string, cursor?: string) =>
+  admin.send<APIChoicePage>(`applications/${props.application}/api-choices`, 'POST', {
+    search,
+    cursor,
+  })
 const busy = ref(false)
 const result = ref<Diagnostic>()
 const failure = ref('')
 let sequence = 0
 onBeforeUnmount(() => sequence++)
 async function load() {
+  if (!api.value) return
   const current = ++sequence
   busy.value = true
   failure.value = ''
   result.value = undefined
   try {
-    if (!options.value) {
-      const routes = await admin.apiSummaries()
-      if (current === sequence)
-        options.value = routes.map((route) => ({
-          value: route.id,
-          label: route.name + ' · ' + route.key,
-        }))
-    } else if (api.value) {
-      const report = await admin.get<Diagnostic>(
-        `applications/${props.application}/access/${api.value}`,
-      )
-      if (current === sequence) result.value = report
-    }
+    const report = await admin.get<Diagnostic>(
+      `applications/${props.application}/access/${api.value}`,
+    )
+    if (current === sequence) result.value = report
   } catch (error) {
     if (current === sequence) failure.value = uiMessage(message(error))
   } finally {
     if (current === sequence) busy.value = false
   }
 }
+watch(api, load)
 </script>
 <template>
   <section class="access-check">
     <Button
-      v-if="!options"
-      :loading="busy"
-      @click="load"
+      v-if="!opened"
+      @click="opened = true"
       >{{ t('accessCheck.title') }}</Button
     >
     <template v-else>
       <h3>{{ t('accessCheck.title') }}</h3>
       <div class="action-row">
-        <Select
+        <RemoteAPISelect
           style="flex: 1; min-width: 180px"
           v-model="api"
-          allow-search
-          :options="options"
-          :aria-label="t('accessCheck.select')"
-          :placeholder="t('accessCheck.select')"
+          :load="loadChoices"
+          :label="t('accessCheck.select')"
           :disabled="busy"
-          @change="load"
         />
         <Button
           :disabled="!api"

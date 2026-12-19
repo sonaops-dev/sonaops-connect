@@ -18,7 +18,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Alert, Button, Form, FormItem, Input, TabPane, Tabs, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
-import APISelection from '../../../shared/src/APISelection.vue'
+import APIChoicePicker from '../../../shared/src/APIChoicePicker.vue'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import { timestamp } from '../../../shared/src/api'
 import PageView from '../../../shared/src/PageView.vue'
@@ -33,17 +33,20 @@ const emit = defineEmits<{ createOpened: []; selectionOpened: [] }>()
 const pendingCreate = ref(!!props.createOnMount)
 import CredentialsDialog from '../CredentialsDialog.vue'
 import GovernanceEditor from '../../../shared/src/GovernanceEditor.vue'
-import type { PublicAPI, Application, GovernanceLimits } from '../../../shared/src/api'
+import type { Application, GovernanceLimits } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
+import type { APIChoicePage, LoadAPIChoices } from '../../../shared/src/apiChoices'
+const loadChoices: LoadAPIChoices = (query) =>
+  portal.send<APIChoicePage>('api-choices', 'POST', query)
 const { data, busy, error, status, refresh } = usePageData(
   async () => {
     const [applications, apis] = await Promise.all([
       portal.list<Application>('applications'),
-      portal.list<PublicAPI>('catalog'),
+      loadChoices({ limit: 1 }),
     ])
-    return { applications, apis }
+    return { applications, hasAPIs: apis.items.length > 0 }
   },
-  { applications: [], apis: [] },
+  { applications: [], hasAPIs: false },
 )
 providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
@@ -74,22 +77,6 @@ const activeTab = ref('details')
 const webhookPanel = ref<InstanceType<typeof ApplicationWebhooks>>()
 const initialDraft = ref('')
 const initialApplication = ref('')
-const selectedApiBaseline = ref<Record<string, string>>({})
-function apiSignature(id: string) {
-  const api = data.value.apis.find((item) => item.id === id)
-  return JSON.stringify(
-    api ? [api.id, api.name, api.method, api.path, api.group_id, api.service_id] : null,
-  )
-}
-watch(
-  () => draft.value?.api_ids,
-  (ids) => {
-    const next: Record<string, string> = {}
-    for (const id of ids ?? []) next[id] = selectedApiBaseline.value[id] ?? apiSignature(id)
-    selectedApiBaseline.value = next
-  },
-  { deep: true, flush: 'sync' },
-)
 const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== initialDraft.value)
 async function canLeave() {
   if (saving.value || (webhookPanel.value && !(await webhookPanel.value.canLeave()))) return false
@@ -134,15 +121,14 @@ const editingApplication = computed(() =>
 const draftConflict = computed(
   () =>
     !!draft.value &&
-    (draft.value.api_ids.some((id) => selectedApiBaseline.value[id] !== apiSignature(id)) ||
-      (!!draft.value.id && JSON.stringify(editingApplication.value) !== initialApplication.value)),
+    !!draft.value.id &&
+    JSON.stringify(editingApplication.value) !== initialApplication.value,
 )
 function openApplication(application?: Application) {
   if (status.value !== 'ready') return
   restoreCredentialFocus.value = false
   actionError.value = ''
   activeTab.value = 'details'
-  selectedApiBaseline.value = {}
   draft.value = {
     id: application?.id,
     governance: application?.governance
@@ -291,7 +277,7 @@ async function save() {
     </Alert>
     <section class="panel list-surface">
       <Alert
-        v-if="!data.apis.length"
+        v-if="!data.hasAPIs"
         type="info"
         >{{ t('applications.noApisAreCurrentlyAvailableContactYourPlatform') }}</Alert
       >
@@ -345,8 +331,7 @@ async function save() {
                 :disabled="status !== 'ready'"
                 :aria-label="t('rowActions.applicationCredentials', { name: row.name, id: row.id })"
                 @click="showCredentials(row)"
-                >{{ t('rowActions.credentials') }}</Button
-              ><Button
+                >{{ t('rowActions.credentials') }}</Button><Button
                 type="text"
                 :disabled="status !== 'ready'"
                 :aria-label="t('rowActions.editApplication', { name: row.name, id: row.id })"
@@ -395,7 +380,10 @@ async function save() {
             @submit="save"
           >
             <div :inert="saving || undefined">
-              <Tabs v-model:active-key="activeTab">
+              <Tabs
+                v-model:active-key="activeTab"
+                lazy-load
+              >
                 <TabPane
                   key="details"
                   :title="t('applications.details')"
@@ -425,9 +413,10 @@ async function save() {
                   <p class="application-help">
                     {{ t('applications.selectTheApisThisApplicationCanCallIts') }}
                   </p>
-                  <APISelection
+                  <APIChoicePicker
                     v-model="draft.api_ids"
-                    :apis="data.apis"
+                    :load="loadChoices"
+                    :disabled="saving || status !== 'ready'"
                     :legend="t('applications.applicationApiScope')"
                     :empty="t('applications.yourDeveloperAccountHasNoAvailableApis')"
                   />

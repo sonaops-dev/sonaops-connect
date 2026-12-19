@@ -760,6 +760,11 @@ export default {
   'apiBundles.thisReleaseHasNoApis': '此版本没有 API。',
   'apiBundles.service': '服务 · {name}',
 
+  'apiSelection.addScope': '选择此范围内的所有 API',
+  'apiSelection.removeScope': '移除此范围内的所有 API',
+  'apiSelection.bulkReview': '预览时按当前生效版本解析这些授权范围。',
+  'apiSelection.pendingAddScope': '授予 {name} 的访问权限',
+  'apiSelection.pendingRemoveScope': '撤销 {name} 的访问权限',
   'apiSelection.apiId': 'API ID',
   'apiSelection.selectedOnly': '只看已选',
   'apiSelection.filterApis': '筛选 API',

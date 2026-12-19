@@ -832,6 +832,11 @@ export default {
   'apiBundles.thisReleaseHasNoApis': 'This release has no APIs.',
   'apiBundles.service': 'Service · {name}',
 
+  'apiSelection.addScope': 'Add all APIs in this scope',
+  'apiSelection.removeScope': 'Remove all APIs in this scope',
+  'apiSelection.bulkReview': 'Review resolves these scopes against the active deployment.',
+  'apiSelection.pendingAddScope': 'Grant access to {name}',
+  'apiSelection.pendingRemoveScope': 'Revoke access to {name}',
   'apiSelection.apiId': 'API ID',
   'apiSelection.selectedOnly': 'Selected only',
   'apiSelection.filterApis': 'Filter APIs',

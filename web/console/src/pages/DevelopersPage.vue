@@ -2,7 +2,6 @@
 import StatusText from '../../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
-import { apiSelectionFingerprint } from '../apiSelectionFingerprint'
 import { t } from '../../../shared/src/locale'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import {
@@ -20,11 +19,10 @@ import {
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
-import PageSkeleton from '../../../shared/src/PageSkeleton.vue'
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { useConsoleAccess } from '../access'
 import Modal from '../../../shared/src/Modal.vue'
-import APISelection from '../../../shared/src/APISelection.vue'
+import APIChoicePicker from '../../../shared/src/APIChoicePicker.vue'
 import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
@@ -32,6 +30,7 @@ import PageView from '../../../shared/src/PageView.vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import { APIError, timestamp, uiMessage } from '../../../shared/src/api'
 import type { PageHeading } from '../../../shared/src/pageData'
+import type { APIChoicePage, LoadAPIChoices } from '../../../shared/src/apiChoices'
 import DeveloperForm from '../DeveloperForm.vue'
 import DeveloperDetails from '../DeveloperDetails.vue'
 import DeveloperSignInEmail from '../DeveloperSignInEmail.vue'
@@ -47,21 +46,8 @@ const {
   status,
   refresh,
 } = usePageData(() => admin.list<Developer>('developers'), [])
-const {
-  data: apis,
-  status: catalogStatus,
-  error: catalogError,
-  refresh: refreshCatalog,
-} = usePageData(() => admin.apiSummaries(), [], { immediate: false })
-let catalogRequested = false
-function loadCatalog() {
-  if (catalogRequested) return
-  catalogRequested = true
-  return refreshCatalog()
-}
-function refreshList() {
-  return Promise.all([refresh(), catalogRequested ? refreshCatalog() : undefined])
-}
+const loadChoices: LoadAPIChoices = (query) =>
+  admin.send<APIChoicePage>('developers/api-choices', 'POST', query)
 
 const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
 const kind = ref<Developer['kind']>()
@@ -94,58 +80,21 @@ const draft = ref<CreateDeveloper>()
 const access = useConsoleAccess()
 const canCreate = computed(() => access.can('developers:write'))
 const canGrant = computed(() => access.can('grants:write') && access.can('apis:read'))
-const grantable = computed(() =>
-  apis.value
-    .filter(
-      (api) => api.id && api.published && api.enabled && access.can('grants:write', 'api', api.id),
-    )
-    .map((api) => ({
-      ...api,
-      product_id: api.published_product_id,
-      product: api.published_product,
-      group_id: api.published_group_id ?? '',
-      group: api.published_group,
-    })),
-)
 const step = ref(1)
 const stepHeading = useTemplateRef('stepHeading')
 const canSubmit = computed(
-  () =>
-    ready.value &&
-    canCreate.value &&
-    (!draft.value?.api_ids.length ||
-      (canGrant.value && catalogStatus.value === 'ready' && !apisChanged.value)),
+  () => ready.value && canCreate.value && (!draft.value?.api_ids.length || canGrant.value),
 )
 const login = ref<TemporaryLogin>()
 const unknownCreation = ref('')
 const draftInitial = ref('')
-const draftApis = ref<Record<string, string>>({})
 const ready = computed(() => status.value === 'ready')
-const apisChanged = computed(
-  () =>
-    !!draft.value &&
-    draft.value.api_ids.some(
-      (id) =>
-        draftApis.value[id] !== apiSelectionFingerprint(apis.value.find((api) => api.id === id)),
-    ),
-)
-watch(
-  () => draft.value?.api_ids,
-  (ids) => {
-    const next: Record<string, string> = {}
-    for (const id of ids ?? [])
-      next[id] =
-        draftApis.value[id] ?? apiSelectionFingerprint(apis.value.find((api) => api.id === id))
-    draftApis.value = next
-  },
-  { deep: true, flush: 'sync' },
-)
 const draftDirty = computed(
   () => !!draft.value && JSON.stringify(draft.value) !== draftInitial.value,
 )
 const developerForm = useTemplateRef('developerForm')
 const signInEmail = useTemplateRef('signInEmail')
-providePageVisibility(status, refreshList)
+providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const temporaryLoginDialog = useTemplateRef('temporaryLoginDialog')
 const developerDetails = useTemplateRef('developerDetails')
@@ -171,13 +120,11 @@ function openDeveloper() {
   actionError.value = ''
   draft.value = { name: '', email: '', kind: 'individual', note: '', api_ids: [] }
   draftInitial.value = JSON.stringify(draft.value)
-  draftApis.value = {}
 }
 function changeStep(target: 1 | 2) {
   if (saving.value || !draft.value) return
   if (target === 2) {
     if (!developerForm.value?.validate() || !signInEmail.value?.validate()) return
-    void (catalogRequested ? refreshCatalog() : loadCatalog())
   }
   step.value = target
   showStepHeading()
@@ -232,7 +179,7 @@ async function create() {
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="refreshList"
+    :reload="refresh"
     ><template #actions>
       <Button
         v-if="canCreate"
@@ -360,11 +307,6 @@ async function create() {
         ref="developerDetails"
         :row="selection"
         :visible="drawerVisible"
-        :apis="apis"
-        :catalog-status="catalogStatus"
-        :catalog-error="catalogError"
-        :load-catalog="loadCatalog"
-        :refresh-catalog="refreshCatalog"
         @dismiss="drawerVisible = false"
         @closed="selection = undefined"
         @updated="updateDeveloper"
@@ -449,35 +391,14 @@ async function create() {
           class="grant-step"
         >
           <div class="creation-summary">
-            <span>{{ draft.name }}</span
-            ><span class="muted">{{ draft.email }}</span>
+            <span>{{ draft.name }}</span><span class="muted">{{ draft.email }}</span>
           </div>
           <p class="muted">{{ t('developers.grantsHelp') }}</p>
-          <PageSkeleton
-            v-if="catalogStatus === 'initial-loading'"
-            layout="list"
-          />
-          <Alert
-            v-if="catalogError"
-            type="warning"
-            role="alert"
-          >
-            {{ uiMessage(catalogError) }}
-            <template #action
-              ><Button @click="refreshCatalog">{{ t('pageView.retryPage') }}</Button></template
-            >
-          </Alert>
-          <Alert
-            v-else-if="apisChanged && catalogStatus === 'ready'"
-            type="warning"
-            role="status"
-            >{{ t('pageView.recordChanged') }}</Alert
-          >
-          <APISelection
-            v-if="['ready', 'refreshing', 'stale'].includes(catalogStatus)"
+          <APIChoicePicker
+            v-if="step === 2"
             v-model="draft.api_ids"
-            :disabled="saving || catalogStatus !== 'ready'"
-            :apis="grantable"
+            :disabled="saving || !ready"
+            :load="loadChoices"
             :legend="t('developerDetails.directApiGrants')"
             :empty="t('developers.noApisAreAvailableToGrantYouCan')"
           />

@@ -3,7 +3,6 @@ import StatusText from '../../shared/src/StatusText.vue'
 import { businessColumns } from '../../shared/src/typography'
 import { confirmDiscard } from '../../shared/src/decision'
 import { providePageVisibility } from '../../shared/src/pageVisibility'
-import { apiSelectionFingerprint } from './apiSelectionFingerprint'
 import { t } from '../../shared/src/locale'
 import {
   computed,
@@ -32,14 +31,19 @@ import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import CopyButton from '../../shared/src/CopyButton.vue'
 import HttpMethod from '../../shared/src/HttpMethod.vue'
 import PageSkeleton from '../../shared/src/PageSkeleton.vue'
-import APISelection from '../../shared/src/APISelection.vue'
+import APIChoicePicker from '../../shared/src/APIChoicePicker.vue'
 import DataTable from '../../shared/src/DataTable.vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import Modal from '../../shared/src/Modal.vue'
 import WorkspaceDrawer from '../../shared/src/WorkspaceDrawer.vue'
 import { APIError, timestamp, uiMessage } from '../../shared/src/api'
-import type { APIListItem } from './consoleAPI'
-import { useAction, usePageData, type LoadStatus } from '../../shared/src/pageData'
+import {
+  loadAPIChoiceLabels,
+  type APIChoice,
+  type APIChoicePage,
+  type LoadAPIChoices,
+} from '../../shared/src/apiChoices'
+import { useAction, usePageData } from '../../shared/src/pageData'
 import DeveloperForm from './DeveloperForm.vue'
 import DeveloperSignInEmail from './DeveloperSignInEmail.vue'
 import { countCodePoints, sliceCodePoints } from '../../shared/src/displayText'
@@ -53,11 +57,6 @@ import { useEnable } from './useEnable'
 const props = defineProps<{
   row: Developer
   visible: boolean
-  apis: APIListItem[]
-  catalogStatus: LoadStatus
-  catalogError: string
-  loadCatalog: () => Promise<void> | undefined
-  refreshCatalog: () => Promise<void>
 }>()
 const emit = defineEmits<{ dismiss: []; closed: []; updated: [developer: DeveloperDetail] }>()
 const access = useConsoleAccess()
@@ -76,7 +75,6 @@ const profileInitial = ref('')
 const grantsInitial = ref<string[]>([])
 const accountInitial = ref('')
 const baseline = ref('')
-const baselineApis = ref<Record<string, string>>({})
 const ready = computed(() => status.value === 'ready')
 const safeToShow = computed(
   () => status.value !== 'unauthenticated' && status.value !== 'forbidden',
@@ -106,37 +104,40 @@ const canWriteGrants = computed(
   () => canReadCatalog.value && access.can('grants:write', 'developer', props.row.id),
 )
 const canManageGrants = computed(() => canWriteGrants.value && !!developer.value)
-const grantable = computed(() =>
-  props.apis
-    .filter(
-      (api) =>
-        api.id &&
-        access.can('grants:write', 'api', api.id) &&
-        ((api.published && api.enabled) || developer.value?.api_ids.includes(api.id)),
-    )
-    .map((api) => ({
-      ...api,
-      product_id: api.published_product_id,
-      product: api.published_product,
-      group_id: api.published_group_id ?? '',
-      group: api.published_group,
-    })),
+const loadChoices: LoadAPIChoices = (query) =>
+  admin.send<APIChoicePage>(path + '/api-choices', 'POST', query)
+const {
+  data: publishedLabels,
+  error: catalogError,
+  status: catalogStatus,
+  refresh: refreshCatalog,
+} = usePageData(
+  () => loadAPIChoiceLabels(developer.value?.api_ids ?? [], loadChoices),
+  new Map<string, APIChoice>(),
+  { immediate: false },
 )
 const catalogVisible = computed(
-  () => canReadCatalog.value && ['ready', 'refreshing', 'stale'].includes(props.catalogStatus),
+  () => canReadCatalog.value && ['ready', 'refreshing', 'stale'].includes(catalogStatus.value),
 )
 const catalogLoading = computed(
-  () => canReadCatalog.value && props.catalogStatus === 'initial-loading',
+  () => canReadCatalog.value && catalogStatus.value === 'initial-loading',
 )
-const catalogBusy = computed(() => catalogLoading.value || props.catalogStatus === 'refreshing')
+const catalogBusy = computed(() => catalogLoading.value || catalogStatus.value === 'refreshing')
+const selectedLabels = ref(new Map<string, APIChoice>())
+function rememberLabels(rows: APIChoice[]) {
+  selectedLabels.value = new Map([
+    ...selectedLabels.value,
+    ...rows.map((row) => [row.id, row] as const),
+  ])
+}
 async function refreshDeveloper() {
   await refresh()
   if (ready.value && developer.value) emit('updated', developer.value)
 }
-function refreshCurrentTab() {
-  void refreshDeveloper()
+async function refreshCurrentTab() {
+  await refreshDeveloper()
   if (canReadCatalog.value && (activeTab.value === 'grants' || activeTab.value === 'applications'))
-    void props.refreshCatalog()
+    await refreshCatalog()
 }
 function changeTab(next: string | number) {
   if (next !== 'profile' && next !== 'account' && next !== 'grants' && next !== 'applications')
@@ -155,8 +156,7 @@ async function requestLeave(next: Tab | 'dismiss') {
     return
   }
   activeTab.value = next
-  if (canReadCatalog.value && (next === 'grants' || next === 'applications'))
-    void props.loadCatalog()
+  if (canReadCatalog.value && (next === 'grants' || next === 'applications')) void refreshCatalog()
   await nextTick()
   drawerBody()?.scrollTo(0, tabScroll.get(next) ?? 0)
 }
@@ -164,16 +164,7 @@ const recordChanged = computed(
   () =>
     !!baseline.value && (!developer.value || JSON.stringify(developer.value) !== baseline.value),
 )
-const grantsChanged = computed(
-  () =>
-    recordChanged.value ||
-    (!!apiIDs.value &&
-      apiIDs.value.some(
-        (id) =>
-          baselineApis.value[id] !==
-          apiSelectionFingerprint(props.apis.find((api) => api.id === id)),
-      )),
-)
+const grantsChanged = computed(() => recordChanged.value)
 function captureBaseline() {
   baseline.value = JSON.stringify(developer.value)
 }
@@ -187,37 +178,38 @@ const profileFields = useTemplateRef('profileFields')
 const emailField = useTemplateRef('emailField')
 const id = useId()
 const apiIDs = ref<string[]>()
-type GrantScope = { kind: 'product' | 'group'; id: string; ids: string[]; include: boolean }
+type GrantScope = { kind: 'product' | 'group'; id: string; label: string; include: boolean }
 const grantScopes = ref<GrantScope[]>([])
 function canChangeGrantScope(kind: 'product' | 'group', id: string) {
   return kind === 'product'
     ? access.can('products:read', 'product', id)
     : access.can('api-groups:read', 'api_group', id)
 }
-function changeGrantScope(kind: GrantScope['kind'], id: string, ids: string[], include: boolean) {
+function changeGrantScope(kind: GrantScope['kind'], id: string, label: string, include: boolean) {
   grantScopes.value = [
-    ...grantScopes.value.filter((scope) => scope.kind !== kind || scope.id !== id),
-    { kind, id, ids, include },
+    ...grantScopes.value.filter((scope) => scope.id !== id),
+    { kind, id, label, include },
   ]
 }
-const grantPreview = ref<{
+function removeGrantScope(id: string) {
+  grantScopes.value = grantScopes.value.filter((scope) => scope.id !== id)
+}
+interface GrantPreview {
   added: string[]
   removed: string[]
   affected_applications: string[]
   generation: number
   revision: string
   expires_at: string
-}>()
+}
+const grantPreview = ref<GrantPreview>()
 watch(
   apiIDs,
   (ids) => {
-    if (!ids) grantScopes.value = []
-    const next: Record<string, string> = {}
-    for (const apiId of ids ?? [])
-      next[apiId] =
-        baselineApis.value[apiId] ??
-        apiSelectionFingerprint(props.apis.find((api) => api.id === apiId))
-    baselineApis.value = next
+    if (!ids) {
+      selectedLabels.value = new Map()
+      grantScopes.value = []
+    }
     grantPreview.value = undefined
   },
   { deep: true, flush: 'sync' },
@@ -316,7 +308,7 @@ const accountCopy = computed(() => {
   }
 })
 const apisById = computed(
-  () => new Map((catalogVisible.value ? props.apis : []).map((api) => [api.id, api])),
+  () => new Map(catalogVisible.value ? [...publishedLabels.value, ...selectedLabels.value] : []),
 )
 const apiName = (id: string) => apisById.value.get(id)?.name ?? t('developerDetails.unknownApi')
 const visibleGrants = computed(() => {
@@ -388,14 +380,12 @@ function editProfile() {
 }
 
 function editGrants() {
-  if (!ready.value || !canManageGrants.value || props.catalogStatus !== 'ready' || !developer.value)
+  if (!ready.value || !canManageGrants.value || catalogStatus.value !== 'ready' || !developer.value)
     return
   captureBaseline()
   actionError.value = ''
   grantPreview.value = undefined
   showTabStart()
-  baselineApis.value = {}
-  grantScopes.value = []
   grantsInitial.value = developer.value.api_ids
     .filter((id) => access.can('grants:write', 'api', id))
     .sort()
@@ -436,7 +426,7 @@ function returnToSelection() {
 async function saveGrants() {
   if (
     !ready.value ||
-    props.catalogStatus !== 'ready' ||
+    catalogStatus.value !== 'ready' ||
     grantsChanged.value ||
     !grantsDirty.value ||
     !canManageGrants.value
@@ -452,33 +442,36 @@ async function saveGrants() {
       if (!grantPreview.value) {
         const requested = new Set(apiIDs.value ?? [])
         const previous = new Set(grantsInitial.value)
-        const selection = (include: boolean) => {
+        const added = [...requested].filter((id) => !previous.has(id))
+        const removed = [...previous].filter((id) => !requested.has(id))
+        function selector(include: boolean) {
           const scopes = grantScopes.value.filter((scope) => scope.include === include)
-          const covered = new Set(scopes.flatMap(({ ids }) => ids))
-          const apiIDs = include
-            ? [...requested].filter((id) => !previous.has(id) && !covered.has(id))
-            : [...previous].filter((id) => !requested.has(id) && !covered.has(id))
-          if (!scopes.length && !apiIDs.length) return
+          const ids = include ? added : removed
+          if (!ids.length && !scopes.length) return
           return {
+            api_ids: ids,
             product_ids: scopes.filter(({ kind }) => kind === 'product').map(({ id }) => id),
             group_ids: scopes.filter(({ kind }) => kind === 'group').map(({ id }) => id),
-            api_ids: apiIDs,
-            exclude_api_ids: [...covered].filter((id) => requested.has(id) !== include),
+            exclude_api_ids: scopes.length ? (include ? removed : added) : undefined,
           }
         }
-        const preview = await admin.send<NonNullable<typeof grantPreview.value>>(
-          path + '/apis/preview',
-          'POST',
-          { add: selection(true), remove: selection(false) },
-        )
+        const preview = await admin.send<GrantPreview>(path + '/apis/preview', 'POST', {
+          add: selector(true),
+          remove: selector(false),
+        })
         grantPreview.value = preview
+        const labels = await loadAPIChoiceLabels(
+          [...preview.added, ...preview.removed],
+          loadChoices,
+        ).catch(() => new Map<string, APIChoice>())
+        rememberLabels([...labels.values()])
         showTabStart()
         return
       }
       await admin.send(path + '/apis', 'PUT', { revision: grantPreview.value.revision })
       apiIDs.value = undefined
       showTabStart()
-      await refreshDeveloper()
+      await refreshCurrentTab()
     },
     committing ? t('developerDetails.directGrantsUpdated') : undefined,
   )
@@ -895,16 +888,45 @@ async function saveAccount() {
               >
             </Alert>
             <template v-if="apiIDs && catalogVisible">
-              <APISelection
+              <APIChoicePicker
                 v-show="!grantPreview"
                 v-model="apiIDs"
                 :can-bulk="canChangeGrantScope"
+                server-bulk
+                @labels="rememberLabels"
                 @bulk="changeGrantScope"
                 :disabled="saving || !ready || catalogStatus !== 'ready'"
-                :apis="grantable"
+                :load="loadChoices"
                 :legend="t('developerDetails.directApiGrants')"
                 :empty="t('developerDetails.createApisBeforeAssigningGrants')"
               />
+              <div
+                v-if="!grantPreview && grantScopes.length"
+                class="profile-summary"
+              >
+                <p>{{ t('apiSelection.bulkReview') }}</p>
+                <ul>
+                  <li
+                    v-for="scope in grantScopes"
+                    :key="scope.id"
+                    class="action-row"
+                  >
+                    <span>{{
+                      t(
+                        scope.include
+                          ? 'apiSelection.pendingAddScope'
+                          : 'apiSelection.pendingRemoveScope',
+                        { name: scope.label },
+                      )
+                    }}</span>
+                    <Button
+                      :disabled="saving"
+                      @click="removeGrantScope(scope.id)"
+                      >{{ t('common.cancel') }}</Button
+                    >
+                  </li>
+                </ul>
+              </div>
               <template v-if="grantPreview">
                 <div class="profile-summary">
                   <h3>
@@ -1226,8 +1248,7 @@ async function saveAccount() {
       {{ t(!ready ? 'pageView.writeUnavailable' : 'pageView.recordChanged') }}
     </p>
     <div class="account-target">
-      <span>{{ identity?.name }}</span
-      ><span class="muted">{{ identity?.email }}</span>
+      <span>{{ identity?.name }}</span><span class="muted">{{ identity?.email }}</span>
     </div>
     <p>{{ accountCopy.detail }}</p>
     <DeveloperSignInEmail
