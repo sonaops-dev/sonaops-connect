@@ -2,6 +2,7 @@
 
 import base64
 import json
+from urllib.parse import quote
 
 
 TOKEN_ENDPOINT = "/oauth/management/token"
@@ -134,7 +135,7 @@ def api_summaries(admin, console):
     page = admin.json(console, endpoint)
     yield from page["items"]
     while cursor := page.get("next_cursor"):
-        page = admin.json(console, endpoint + "&cursor=" + urllib.parse.quote(cursor))
+        page = admin.json(console, endpoint + "&cursor=" + quote(cursor))
         yield from page["items"]
 
 
