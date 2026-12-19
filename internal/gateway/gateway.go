@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
@@ -302,118 +301,18 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	record.clock.phase(phaseAuthentication)
-	scheme, auth, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") {
-		invalidToken(w, &record)
+	app, authorized := s.authorizeApplication(w, r, route, fromPortal, &record)
+	if !authorized {
 		return
 	}
-	claims, err := s.verifier.verify(r.Context(), auth)
-	if err != nil {
-		invalidToken(w, &record)
+	if !app.access.FirstSuccessAt.Valid || record.occurred.Before(app.access.FirstSuccessAt.Time) {
+		firstSuccessApp = app.params.ApplicationID
+	}
+	route = s.admitApplication(w, r, route, current, app, &record)
+	if route == nil || !route.admitProtocol(w, r, &record) {
 		return
 	}
-	record.clock.phase(phaseAuthorization)
-	record.appID = claims.Subject
-	applicationID, _ := platform.ParseUUID(claims.Subject)
-	credentialID, _ := platform.ParseUUID(claims.Credential)
-	tokenID, _ := platform.ParseUUID(claims.ID)
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-	defer cancel()
-	if fromPortal && !s.authorizePortalCall(ctx, w, r, &record, claims.DeveloperID) {
-		return
-	}
-	accessParams := store.CheckAccessParams{
-		ApplicationID: applicationID, ApiID: route.id, ServiceID: route.serviceID,
-		CredentialID: credentialID, TokenID: tokenID,
-	}
-	access, err := route.checkAccess(ctx, accessParams, s.queries.CheckAccess)
-	cancel()
-	switch {
-	case errors.Is(err, errTaskDependencyDenied):
-		record.terminate(reasonAuthorization)
-		record.respond(w, 403, "TASK_DEPENDENCY_REQUIRED", "Task submission requires access to its declared status and recovery operations", nil, nil)
-		return
-	case errors.Is(err, pgx.ErrNoRows):
-		record.terminate(reasonAuthorization)
-		record.respond(w, 403, "ACCESS_DENIED", "Application has no access to this API", nil, nil)
-		return
-	case err != nil:
-		record.terminate(reasonDependency)
-		record.respond(w, 503, "AUTHORIZATION_UNAVAILABLE", "Authorization unavailable", nil, nil)
-		return
-	case !allowedIP(platform.RemoteIP(r), access.IpAllowlist):
-		record.terminate(reasonAuthorization)
-		record.respond(w, 403, "IP_NOT_ALLOWED", "Source IP is not allowed", nil, nil)
-		return
-	}
-
-	if !access.FirstSuccessAt.Valid || record.occurred.Before(access.FirstSuccessAt.Time) {
-		firstSuccessApp = applicationID
-	}
-
-	record.clock.phase(phaseAdmission)
-	var applicationGovernance contract.GovernanceLimits
-	if err := contract.DecodeDocument(access.Governance, &applicationGovernance); err != nil {
-		record.terminate(reasonDependency)
-		record.respond(w, 503, "POLICY_UNAVAILABLE", "Application policy unavailable", nil, nil)
-		return
-	}
-	effective, err := contract.ResolveGovernance(current.policy, route.service.spec, route.governanceSpec(), &applicationGovernance)
-	if err != nil {
-		record.terminate(reasonDependency)
-		record.respond(w, 503, "POLICY_UNAVAILABLE", "Effective policy unavailable", nil, nil)
-		return
-	}
-	scoped := *route
-	route = &scoped
-	route.metrics = &s.metrics
-	route.release = current
-	route.evaluation = contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit)
-	if route.plan.IsStream() {
-		route.evaluation = contract.NewStreamEvaluationBudget()
-	}
-	route.governance = effective.Limits
-	route.spec.TimeoutMS = effective.Limits.TimeoutMS
-	route.spec.RatePerMinute = effective.Limits.RatePerMinute
-	const aggregateRate = "sonaops:aggregate-rate:"
-	rejected, err := platform.FirstExceededRate(r.Context(), s.resources.Redis, time.Minute,
-		platform.RateBucket{Key: "sonaops:rate:" + route.spec.ID + ":" + claims.Subject, Limit: route.spec.RatePerMinute},
-		platform.RateBucket{Key: aggregateRate + "application:" + claims.Subject, Limit: route.governance.ApplicationRatePerMinute},
-		platform.RateBucket{Key: aggregateRate + "api:" + route.spec.ID, Limit: route.governance.APIRatePerMinute},
-		platform.RateBucket{Key: aggregateRate + "service:" + route.spec.ServiceID, Limit: route.governance.ServiceRatePerMinute},
-		platform.RateBucket{Key: aggregateRate + "instance:" + s.instanceID, Limit: route.governance.InstanceRatePerMinute},
-	)
-	if err != nil {
-		record.terminate(reasonDependency)
-		record.respond(w, 503, "RATE_LIMIT_UNAVAILABLE", "Rate limiter unavailable", nil, nil)
-		return
-	}
-	if rejected != 0 {
-		message := "Aggregate request rate exceeded"
-		if rejected == 1 {
-			message = "Request rate exceeded"
-		}
-		w.Header().Set("Retry-After", "60")
-		record.terminate(reasonRate)
-		record.respond(w, 429, "RATE_LIMITED", message, nil, nil)
-		return
-	}
-	record.clock.phase(phaseIdle)
-	if route.plan.IsWebSocket() {
-		if failure := validateWebSocketHandshake(r, route.plan.WebSocketLimits()); failure != nil {
-			if failure.status == http.StatusUpgradeRequired {
-				w.Header().Set("Upgrade", "websocket")
-			}
-			record.fail(w, *failure)
-			return
-		}
-	} else if r.Header.Get("Upgrade") != "" {
-		record.fail(w, executionFailure{reasonRequestRejected, 400, "UPGRADE_NOT_SUPPORTED", "This API does not support protocol upgrades"})
-		return
-	} else if !route.negotiateResponse(w, r, &record) {
-		return
-	}
+	claims := app.claims
 	tokenContext, stopToken := context.WithDeadlineCause(r.Context(), claims.ExpiresAt.Time, errStreamTokenExpired)
 	defer stopToken()
 	r = r.WithContext(tokenContext)
@@ -489,39 +388,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			if err := lease.renew(parent); err != nil {
 				return errors.Join(errLiveDependency, err)
 			}
-			checkContext, stop := context.WithTimeout(parent, 3*time.Second)
-			defer stop()
-			if debug != nil {
-				if err := s.verifySession(checkContext, debug.session, claims.DeveloperID); err != nil {
-					return err
-				}
-			}
-			networks, err := route.checkAccess(checkContext, accessParams, s.queries.CheckAccess)
-			if err != nil {
-				if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errTaskDependencyDenied) {
-					return errTransferAuthorizationLost
-				}
-				return errors.Join(errLiveDependency, err)
-			}
-			if !allowedIP(platform.RemoteIP(r), networks.IpAllowlist) {
-				return errTransferAuthorizationLost
-			}
-			var latestApplication contract.GovernanceLimits
-			if err := contract.DecodeDocument(networks.Governance, &latestApplication); err != nil {
-				return errors.Join(errLiveDependency, err)
-			}
-			policy := current.policy
-			if latest := s.releaseState().snapshot; latest != nil {
-				policy = latest.policy
-			}
-			latest, err := contract.ResolveGovernance(policy, route.service.spec, route.governanceSpec(), &latestApplication)
-			if err != nil {
-				return errors.Join(errLiveDependency, err)
-			}
-			if latest.Limits.TighterThan(route.governance) {
-				return errTransferAuthorizationLost
-			}
-			return nil
+			return s.recheckApplication(parent, route, app, invocation.ClientIP, debug)
 		}
 		if route.plan.IsWebSocket() {
 			route.sendWebSocket(w, r, &record, mapped, token, check, checks, s.lifecycle, debug)
@@ -582,29 +449,6 @@ func respondInputError(w http.ResponseWriter, record *callRecord, err *inputErro
 		record.terminate(reasonRequestRejected)
 	}
 	record.respond(w, err.status, err.code, err.message, nil, details)
-}
-
-func invalidToken(w http.ResponseWriter, record *callRecord) {
-	w.Header().Set("WWW-Authenticate", "Bearer realm=\"sonaops\", error=\"invalid_token\"")
-	record.terminate(reasonAuthentication)
-	record.respond(w, 401, "INVALID_TOKEN", "Valid application access token required", nil, nil)
-}
-
-func allowedIP(raw string, networks []string) bool {
-	if len(networks) == 0 {
-		return true
-	}
-	ip, err := netip.ParseAddr(raw)
-	if err != nil {
-		return false
-	}
-	for _, raw := range networks {
-		network, err := netip.ParsePrefix(raw)
-		if err == nil && (network.Contains(ip) || network.Contains(ip.Unmap())) {
-			return true
-		}
-	}
-	return false
 }
 
 func knownMethod(method string) string {
