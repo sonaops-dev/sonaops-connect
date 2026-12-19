@@ -1,12 +1,14 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
 type releasedAPI struct {
@@ -22,52 +24,34 @@ func (s *service) releaseAPIs(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, http.StatusNotFound, "Release not found")
 		return
 	}
-	ctx := r.Context()
+	out, err := s.listReleaseAPIs(r.Context(), id)
+	s.writeBundleResult(w, r, out, http.StatusOK, err)
+}
+
+func (s *service) listReleaseAPIs(ctx context.Context, id int64) ([]releasedAPI, error) {
 	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	snapshot, err := loadRelease(ctx, tx, id)
+	queries := store.New(tx)
+	exists, err := queries.ReleaseExists(ctx, id)
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return nil, err
 	}
-	ids := make([]string, 0, len(snapshot.Routes))
-	for _, route := range snapshot.Routes {
-		ids = append(ids, route.ID)
+	if !exists {
+		return nil, pgx.ErrNoRows
 	}
-	rows, err := tx.Query(ctx, "SELECT id::text,key FROM management.apis WHERE id::text=ANY($1)", ids)
+	a := actor(ctx)
+	rows, err := queries.ListExportableReleaseAPIs(ctx, store.ListExportableReleaseAPIsParams{
+		VersionID: id, CanExportAll: a.Role == "admin", ActorType: managementAccess(ctx).ActorType(), ActorKey: a.ID,
+	})
 	if err != nil {
-		s.fail(w, r, err)
-		return
+		return nil, err
 	}
-	keys, err := collectResourceKeys(rows)
-	if err != nil {
-		s.fail(w, r, err)
-		return
+	out := make([]releasedAPI, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, releasedAPI(row))
 	}
-	var allowed map[string]bool
-	if actor(ctx).Role != "admin" {
-		allowed, err = s.allowedResourceIDs(ctx, "bundles:export", "api")
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-	}
-	out := make([]releasedAPI, 0, len(keys))
-	for _, route := range snapshot.Routes {
-		if actor(ctx).Role != "admin" && !allowed[route.ID] {
-			continue
-		}
-		if key := keys[route.ID]; key != "" {
-			out = append(out, releasedAPI{Key: key, Name: route.Name, Method: route.Method, Path: route.Path})
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	platform.JSON(w, http.StatusOK, out)
+	return out, tx.Commit(ctx)
 }
