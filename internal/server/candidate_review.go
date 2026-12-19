@@ -64,6 +64,7 @@ type sampleValidation struct {
 }
 
 type candidateSample struct {
+	revision           string
 	ExpectedValidation *sampleValidation `json:"expected_validation,omitempty"`
 	CaseKey            string            `json:"case_key,omitempty"`
 	APIID              string            `json:"api_id"`
@@ -80,6 +81,7 @@ type sampleActual struct {
 }
 
 type candidateTestResult struct {
+	Mismatches []string          `json:"mismatches,omitempty"`
 	Passed     bool              `json:"passed"`
 	Evidence   *testEvidenceView `json:"evidence,omitempty"`
 	Actual     *sampleActual     `json:"actual,omitempty"`
@@ -154,7 +156,7 @@ func readCandidateDocument(ctx context.Context, tx pgx.Tx, id string) (apiChange
 	var doc apiChangeDocument
 	var digest string
 	var available bool
-	err := tx.QueryRow(ctx, "SELECT preview,digest,status='planned' AND expires_at>now() FROM management.change_sets WHERE id=$1 FOR SHARE", id).Scan(&doc, &digest, &available)
+	err := tx.QueryRow(ctx, "SELECT preview,digest,status='planned' AND expires_at>now() FROM management.change_sets WHERE id=$1 FOR UPDATE", id).Scan(&doc, &digest, &available)
 	if err != nil {
 		return doc, digest, err
 	}
@@ -172,18 +174,16 @@ func (s *service) testChangeCandidate(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		return
 	}
-	var in candidateSample
-	if !decode(w, r, &in, 3<<20) {
+	var in caseRequest
+	if !decodeCase(w, r, &in, 3<<20) {
 		return
 	}
-	out, err := s.runCandidateSample(r.Context(), id, in)
+	out, err := s.runCase(r.Context(), id, in)
 	s.writeBundleResult(w, r, out, 200, err)
 }
 
 func (in *candidateSample) normalize() {
-	if in.CaseKey == "" {
-		in.CaseKey = "success"
-	}
+
 	if in.ExpectedUpstream != nil {
 		normalizeSampleUpstream(in.ExpectedUpstream)
 	}
@@ -240,11 +240,33 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	if err = s.requireResource(ctx, "apis:simulate", "api_group", route.GroupID); err != nil {
 		return out, err
 	}
+	inputDigest, err := configDigest(in)
+	if err != nil {
+		return out, err
+	}
+	var attempt int64
+	err = tx.QueryRow(ctx, `INSERT INTO management.candidate_attempts(change_set_id,api_id,case_key,case_id,revision,input_digest,expires_at)
+ SELECT $1,$2,$3,c.id,c.revision,$5,least(now()+interval '1 minute',p.expires_at)
+ FROM management.change_sets p LEFT JOIN management.api_test_cases c
+ ON c.api_id=$2 AND c.case_key=$3 AND c.revision=$4 AND c.archived_at IS NULL
+ WHERE p.id=$1 AND ($4='' OR c.id IS NOT NULL) RETURNING id`, id, in.APIID, in.CaseKey, in.revision, inputDigest).Scan(&attempt)
+	if err != nil {
+		return out, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return out, err
+	}
 	result, runErr := executeCandidateSample(route, in)
 	out.Actual = result
 	out.Passed = runErr == nil
 	if runErr != nil {
 		out.Validation = runErr.Error()
+		if result != nil && in.ExpectedUpstream != nil && result.Validation == nil {
+			out.Mismatches = mismatchPaths("/upstream", in.ExpectedUpstream, result.Upstream)
+			if len(out.Mismatches) == 0 && result.Response.Status != 0 {
+				out.Mismatches = mismatchPaths("/response", in.Expected, result.Response)
+			}
+		}
 	}
 	digest, err := draftRevision(route)
 	if err != nil {
@@ -254,10 +276,7 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	if err != nil {
 		return out, err
 	}
-	inputDigest, err := configDigest(in)
-	if err != nil {
-		return out, err
-	}
+
 	resultDigest, err := configDigest(out)
 	if err != nil {
 		return out, err
@@ -269,9 +288,24 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	successful := in.ExpectedValidation == nil && in.Expected.Code == "OK" &&
 		(in.Expected.Status >= 200 && in.Expected.Status < 300 || route.WebSocketPolicy != nil && in.Expected.Status == 101)
 	evidence := &testEvidenceView{UpstreamTarget: "applied", UpstreamDigest: upstreamDigest, Asserted: true, CaseKey: in.CaseKey, ChangeSetID: id, SuccessfulCase: successful, APIDigest: digest, UpstreamRevisionID: upstream.Revision, CompilerDigest: contract.CompilerDigest(), PolicyDigest: policy, Mode: "simulate", Passed: out.Passed}
-	err = tx.QueryRow(ctx, `INSERT INTO management.test_evidence(candidate_digest,change_set_id,candidate_api_id,upstream_revision_id,policy_digest,compiler_digest,input_digest,result_digest,mode,passed,asserted,successful_case,actor_id,case_key,upstream_target,upstream_digest)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,'simulate',$9,true,$10,$11,$12,'applied',$13) RETURNING id::text,created_at`,
-		digest, id, in.APIID, upstream.Revision, policy, contract.CompilerDigest(), inputDigest, resultDigest, out.Passed, successful, actor(ctx).ID, in.CaseKey, upstreamDigest).Scan(&evidence.ID, &evidence.CreatedAt)
+	tx, err = s.DB.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	var valid bool
+	err = tx.QueryRow(ctx, `SELECT p.status='planned' AND a.expires_at>clock_timestamp()
+ FROM management.change_sets p JOIN management.candidate_attempts a ON a.change_set_id=p.id
+ WHERE p.id=$1 AND a.id=$2 FOR UPDATE OF p`, id, attempt).Scan(&valid)
+	if err != nil {
+		return out, err
+	}
+	if !valid {
+		return out, releaseFault{"Test execution expired"}
+	}
+	err = tx.QueryRow(ctx, `INSERT INTO management.test_evidence(attempt_id,candidate_digest,change_set_id,candidate_api_id,upstream_revision_id,policy_digest,compiler_digest,input_digest,result_digest,mode,passed,asserted,successful_case,actor_id,case_key,upstream_target,upstream_digest)
+ VALUES($14,$1,$2,$3,$4,$5,$6,$7,$8,'simulate',$9,true,$10,$11,$12,'applied',$13) RETURNING id::text,created_at`,
+		digest, id, in.APIID, upstream.Revision, policy, contract.CompilerDigest(), inputDigest, resultDigest, out.Passed, successful, actor(ctx).ID, in.CaseKey, upstreamDigest, attempt).Scan(&evidence.ID, &evidence.CreatedAt)
 	if err != nil {
 		return out, err
 	}
@@ -338,8 +372,14 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 	}
 	normalizeSampleUpstream(&actual.Upstream)
 	normalizeSampleUpstream(in.ExpectedUpstream)
-	got, _ := configDigest(actual.Upstream)
-	want, _ := configDigest(in.ExpectedUpstream)
+	got, err := configDigest(actual.Upstream)
+	if err != nil {
+		return actual, err
+	}
+	want, err := configDigest(in.ExpectedUpstream)
+	if err != nil {
+		return actual, err
+	}
 	if got != want {
 		return actual, errors.New("Mapped upstream request does not match expected request")
 	}
@@ -427,8 +467,14 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 		return actual, err
 	}
 	actual.Response = sampleResponse{Headers: headers, Status: result.Status, Code: result.Code, Data: data}
-	got, _ = configDigest(actual.Response)
-	want, _ = configDigest(in.Expected)
+	got, err = configDigest(actual.Response)
+	if err != nil {
+		return actual, err
+	}
+	want, err = configDigest(in.Expected)
+	if err != nil {
+		return actual, err
+	}
 	if got != want {
 		return actual, errors.New("Public result does not match expected status, code or data")
 	}
@@ -463,6 +509,12 @@ func candidateEvidence(ctx context.Context, tx pgx.Tx, id string, doc apiChangeD
 	if err != nil {
 		return nil, err
 	}
+	// Freeze the selected revisions until the review or publication commits.
+	if _, err = tx.Exec(ctx, `SELECT c.id FROM management.api_test_cases c
+ WHERE c.id IN (SELECT case_id FROM management.candidate_attempts WHERE change_set_id=$1)
+ ORDER BY c.id FOR SHARE`, id); err != nil {
+		return nil, err
+	}
 	ids := []string{}
 	for _, candidate := range doc.Preview.Candidates {
 		digest, err := draftRevision(candidate.Definition)
@@ -473,9 +525,17 @@ func candidateEvidence(ctx context.Context, tx pgx.Tx, id string, doc apiChangeD
 		if err != nil {
 			return nil, err
 		}
-		rows, err := tx.Query(ctx, `SELECT DISTINCT ON(case_key) id::text,passed,successful_case FROM management.test_evidence
- WHERE change_set_id=$1 AND candidate_api_id=$2 AND candidate_digest=$3 AND upstream_revision_id=$4
- AND policy_digest=$5 AND compiler_digest=$6 AND upstream_digest=$7 AND asserted AND upstream_target='applied' ORDER BY case_key,created_at DESC,id DESC`, id, candidate.APIID, digest, upstream.Revision, policy, contract.CompilerDigest(), upstreamDigest)
+		rows, err := tx.Query(ctx, `WITH latest AS (
+ SELECT DISTINCT ON(case_key) * FROM management.candidate_attempts
+ WHERE change_set_id=$1 AND api_id=$2 ORDER BY case_key,id DESC
+)
+SELECT coalesce(e.id::text,''),coalesce(e.passed,false) AND (a.case_id IS NULL OR c.id IS NOT NULL),
+ coalesce(e.successful_case,false)
+ FROM latest a LEFT JOIN management.api_test_cases c
+ ON c.id=a.case_id AND c.revision=a.revision AND c.archived_at IS NULL
+ LEFT JOIN management.test_evidence e ON e.attempt_id=a.id AND e.candidate_digest=$3 AND e.upstream_revision_id=$4
+ AND e.policy_digest=$5 AND e.compiler_digest=$6 AND e.upstream_digest=$7 AND e.asserted AND e.upstream_target='applied'
+`, id, candidate.APIID, digest, upstream.Revision, policy, contract.CompilerDigest(), upstreamDigest)
 		if err != nil {
 			return nil, err
 		}
@@ -521,7 +581,7 @@ func (s *service) reviewCandidates(ctx context.Context, id, revision string) (ca
 	if err := s.requireResource(ctx, "releases:review", "change_set", id); err != nil {
 		return out, err
 	}
-	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return out, err
 	}

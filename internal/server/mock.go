@@ -21,8 +21,8 @@ const mockTTL = 10 * time.Minute
 const mockMaxBytes = 256 << 10
 
 type mockIssueInput struct {
-	ReviewRevision string            `json:"review_revision"`
-	Samples        []candidateSample `json:"samples"`
+	ReviewRevision string        `json:"review_revision"`
+	Samples        []caseRequest `json:"samples"`
 }
 
 type mockCredential struct {
@@ -45,7 +45,7 @@ func (s *service) issueMock(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	var input mockIssueInput
-	if !decode(w, r, &input, mockMaxBytes) {
+	if !decodeCase(w, r, &input, mockMaxBytes) {
 		return
 	}
 	credential, err := s.createMock(r.Context(), id, input)
@@ -80,6 +80,9 @@ WHERE change_set_id=$1 AND plan_digest=$2 AND digest=$3 AND expires_at>now()`,
 	if err != nil {
 		return output, err
 	}
+	if err = s.verifyCandidateReview(ctx, tx, changeID, digest, input.ReviewRevision, doc); err != nil {
+		return output, err
+	}
 	apiID := input.Samples[0].APIID
 	var route contract.Route
 	for _, candidate := range doc.Preview.Candidates {
@@ -100,7 +103,11 @@ WHERE change_set_id=$1 AND plan_digest=$2 AND digest=$3 AND expires_at>now()`,
 		return output, bundleInputError("Mocks support JSON, SSE and NDJSON, with multiple samples allowed for task status")
 	}
 	program := mockProgram{Method: route.Method, Format: route.PublicResponse.Format}
-	for _, sample := range input.Samples {
+	for _, request := range input.Samples {
+		sample, err := s.resolveCase(ctx, request)
+		if err != nil {
+			return output, err
+		}
 		if sample.APIID != apiID || sample.ExpectedValidation != nil || sample.ExpectedUpstream == nil {
 			return output, bundleInputError("Every mock sample must be an approved response for the same API")
 		}

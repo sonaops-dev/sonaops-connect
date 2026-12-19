@@ -82,6 +82,7 @@ type ManagementTestEvidence struct {
 	Passed             bool
 	ActorID            pgtype.UUID
 	CreatedAt          pgtype.Timestamptz
+	AttemptID          pgtype.Int8
 }
 
 type ManagementUpstreamRevision struct {

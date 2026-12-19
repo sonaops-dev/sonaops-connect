@@ -1,5 +1,6 @@
 """Real opaque form/file transfer, mapping, release evidence and documentation."""
 
+from sample_fixtures import exchange_case
 import base64
 import hashlib
 import http.client
@@ -175,13 +176,14 @@ def check_raw(a):
         mapped = {"path": {}, "query": {}, "headers": {}, "has_body": upload}
         if upload:
             mapped["raw"] = summary("application/pdf", body)
-        assertion = {
-            "api_id": candidate["api_id"],
-            "input": {"raw": sample("application/pdf", body)} if upload else {},
-            "fixture": fixture,
-            "expected_upstream": mapped,
-            "expected": {"status": 200, "code": "OK", "data": expected},
-        }
+        assertion = exchange_case(
+            candidate["api_id"],
+            {"raw": sample("application/pdf", body)} if upload else {},
+            fixture,
+            mapped,
+            {"status": 200, "code": "OK", "data": expected},
+            "success",
+        )
         result = admin.post(a.console, prefix + f"/change-sets/{preview['id']}/test", assertion)
         assert result["passed"], result
     reviewed = admin.post(

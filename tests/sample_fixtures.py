@@ -5,51 +5,107 @@ DEV = "00000000-0000-4000-8000-000000000002"
 TASK = "11111111-1111-4111-8111-111111111111"
 
 
+def exchange_case(api_id, inputs, fixture, upstream, response, key):
+    definition = {
+        "input": inputs,
+        "fixture": fixture,
+        "expectation": {"kind": "exchange", "upstream": upstream, "response": response},
+    }
+    return {
+        "api_id": api_id,
+        "case_key": key,
+        "source": {"kind": "inline", "definition": definition},
+    }
+
+
 def sample_for(candidate):
     route = candidate["definition"]
     target = route["upstream_path"]
-    sample = {"api_id": candidate["api_id"], "case_key": "acceptance-known-success", "input": {},
-              "fixture": {"status": 200}, "expected_upstream": {"path": {}, "query": {}, "headers": {}, "has_body": False},
-              "expected": {"status": 200, "code": "OK", "data": None}}
-    upstream = sample["expected_upstream"]
+    sample = exchange_case(
+        candidate["api_id"],
+        {},
+        {"status": 200},
+        {"path": {}, "query": {}, "headers": {}, "has_body": False},
+        {"status": 200, "code": "OK", "data": None},
+        "acceptance-known-success",
+    )
+    upstream = sample["source"]["definition"]["expectation"]["upstream"]
     if target == "/protocol/{segment}":
-        sample["input"] = {"path": {"type": "plain"}, "query": {"in": "protocol"}, "body": {"input": 12, "flag": False}}
-        upstream.update(path={"segment": "plain"}, query={"out": ["protocol"]}, has_body=True,
-                        headers={"X-Api-Param-Context": [APP], "X-Api-Param-Credential": ["[credential]"]},
-                        body={"value": 12, "flag": False, "provider": "internal-fixture-value"})
-        sample["fixture"]["body"] = {"ok": True, "private": "hidden", "result": {
-            "type": "plain", "value": 12, "query": "protocol", "application": APP, "developer": DEV,
-            "flag": False, "items": [{"name": "listed", "sensitive": "hidden"}]}}
-        sample["expected"]["data"] = {"type": "plain", "value": 12, "query": "protocol", "application": APP,
-                                        "developer": DEV, "flag": False, "items": [{"label": "listed"}]}
+        sample["source"]["definition"]["input"] = {
+            "path": {"type": "plain"},
+            "query": {"in": ["protocol"]},
+            "body": {"input": 12, "flag": False},
+        }
+        upstream.update(
+            path={"segment": "plain"},
+            query={"out": ["protocol"]},
+            has_body=True,
+            headers={"X-Api-Param-Context": [APP], "X-Api-Param-Credential": ["[credential]"]},
+            body={"value": 12, "flag": False, "provider": "internal-fixture-value"},
+        )
+        sample["source"]["definition"]["fixture"]["body"] = {
+            "ok": True,
+            "private": "hidden",
+            "result": {
+                "type": "plain",
+                "value": 12,
+                "query": "protocol",
+                "application": APP,
+                "developer": DEV,
+                "flag": False,
+                "items": [{"name": "listed", "sensitive": "hidden"}],
+            },
+        }
+        sample["source"]["definition"]["expectation"]["response"]["data"] = {
+            "type": "plain",
+            "value": 12,
+            "query": "protocol",
+            "application": APP,
+            "developer": DEV,
+            "flag": False,
+            "items": [{"label": "listed"}],
+        }
     elif target == "/mcp-read":
-        sample["input"] = {"query": {"label": "sample"}}
+        sample["source"]["definition"]["input"] = {"query": {"label": ["sample"]}}
         upstream["query"] = {"requested": ["sample"]}
-        sample["fixture"]["body"] = {"label": "sample", "private": "hidden"}
-        sample["expected"]["data"] = {"label": "sample"}
+        sample["source"]["definition"]["fixture"]["body"] = {"label": "sample", "private": "hidden"}
+        sample["source"]["definition"]["expectation"]["response"]["data"] = {"label": "sample"}
     elif target == "/idempotent/drop":
-        sample["input"] = {"body": {"value": 12}}
+        sample["source"]["definition"]["input"] = {"body": {"value": 12}}
         upstream.update(body={"value": 12}, has_body=True)
-        sample["fixture"]["body"] = {"value": 12, "executions": 1}
-        sample["expected"]["data"] = {"value": 12, "executions": 1}
+        sample["source"]["definition"]["fixture"]["body"] = {"value": 12, "executions": 1}
+        sample["source"]["definition"]["expectation"]["response"]["data"] = {
+            "value": 12,
+            "executions": 1,
+        }
     elif target == "/idempotency-result/{key}":
-        sample["input"] = {"path": {"key": "sample-key-123"}}
+        sample["source"]["definition"]["input"] = {"path": {"key": "sample-key-123"}}
         upstream["path"] = {"key": "sample-key-123"}
-        sample["fixture"]["body"] = {"value": 12, "executions": 1}
-        sample["expected"]["data"] = {"value": 12, "executions": 1}
+        sample["source"]["definition"]["fixture"]["body"] = {"value": 12, "executions": 1}
+        sample["source"]["definition"]["expectation"]["response"]["data"] = {
+            "value": 12,
+            "executions": 1,
+        }
     elif target == "/tenant/tasks":
-        sample["input"] = {"body": {"value": 12}}
+        sample["source"]["definition"]["input"] = {"body": {"value": 12}}
         upstream.update(body={"value": 12}, has_body=True)
-        sample["fixture"]["status"] = 201
-        sample["expected"]["status"] = 201
-        sample["fixture"]["body"] = {"id": TASK, "value": 12, "private": "hidden"}
-        sample["expected"]["data"] = {"id": TASK, "value": 12}
+        sample["source"]["definition"]["fixture"]["status"] = 201
+        sample["source"]["definition"]["expectation"]["response"]["status"] = 201
+        sample["source"]["definition"]["fixture"]["body"] = {
+            "id": TASK,
+            "value": 12,
+            "private": "hidden",
+        }
+        sample["source"]["definition"]["expectation"]["response"]["data"] = {
+            "id": TASK,
+            "value": 12,
+        }
     elif target in {"/tenant/tasks/{id}", "/tenant/tasks/{id}/cursor"}:
-        sample["input"] = {"path": {"id": TASK}}
+        sample["source"]["definition"]["input"] = {"path": {"id": TASK}}
         upstream["path"] = {"id": TASK}
         data = {"cursor": TASK + ":0"} if target.endswith("/cursor") else {"id": TASK, "value": 12}
-        sample["fixture"]["body"] = {**data, "private": "hidden"}
-        sample["expected"]["data"] = data
+        sample["source"]["definition"]["fixture"]["body"] = {**data, "private": "hidden"}
+        sample["source"]["definition"]["expectation"]["response"]["data"] = data
     elif target.startswith("/sse/") or target == "/tenant/tasks/{id}/events":
         assert route["public_response"]["mode"] == "events"
         assert route["public_response"]["events"]["delta"]["from"] == "token"
@@ -60,10 +116,13 @@ def sample_for(candidate):
             events.append({"event": "finish", "data": {"content": "complete"}})
             expected.append({"event": "done", "data": {"text": "complete"}})
         if target.startswith("/tenant/"):
-            sample["input"] = {"path": {"id": TASK}, "query": {"cursor": TASK + ":0"}}
+            sample["source"]["definition"]["input"] = {
+                "path": {"id": TASK},
+                "query": {"cursor": [TASK + ":0"]},
+            }
             upstream.update(path={"id": TASK}, query={"cursor": [TASK + ":0"]})
-        sample["fixture"]["events"] = events
-        sample["expected"]["data"] = {"events": expected}
+        sample["source"]["definition"]["fixture"]["events"] = events
+        sample["source"]["definition"]["expectation"]["response"]["data"] = {"events": expected}
     else:
         raise AssertionError("No independent release fixture for " + target)
     return sample
@@ -74,10 +133,15 @@ def review_plan(preview, request):
     for candidate in preview.get("candidates", []):
         result = request(f"/change-sets/{preview['id']}/test", sample_for(candidate), status=200)
         assert result["passed"], result
-    return request(f"/change-sets/{preview['id']}/review", {"revision": preview["revision"]}, status=201)
+    return request(
+        f"/change-sets/{preview['id']}/review", {"revision": preview["revision"]}, status=201
+    )
 
 
 def review_change_set(admin, console, preview, *, base="/manage/admin", headers=None):
     def request(path, payload, status=200):
-        return admin.json(console, base + path, method="POST", payload=payload, status=status, headers=headers)
+        return admin.json(
+            console, base + path, method="POST", payload=payload, status=status, headers=headers
+        )
+
     return review_plan(preview, request)

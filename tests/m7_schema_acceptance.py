@@ -43,7 +43,7 @@ def check_m7_schemas(a, admin, base_api, upstream, spec):
             sample = sample_for(candidate)
             # Expected fixture is independent of the candidate compiler result.
             if candidate["api_id"] == echo_id:
-                sample["expected"]["data"]["echo"] = "plain"
+                sample["source"]["definition"]["expectation"]["response"]["data"]["echo"] = "plain"
             result = admin.post(console, prefix + f"/change-sets/{preview['id']}/test", sample)
             assert result["passed"], result
         review = admin.post(

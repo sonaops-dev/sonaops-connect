@@ -14,7 +14,7 @@ def _review(a, admin, preview, extra):
     for candidate in preview["candidates"]:
         sample = sample_for(candidate)
         if extra:
-            sample["expected"]["data"]["transport"] = "plain"
+            sample["source"]["definition"]["expectation"]["response"]["data"]["transport"] = "plain"
         result = admin.post(a.console, root + f"/change-sets/{preview['id']}/test", sample)
         assert result["passed"], result
     return admin.post(

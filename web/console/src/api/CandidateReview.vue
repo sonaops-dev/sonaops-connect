@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import StatusText from '../../../shared/src/StatusText.vue'
 import { computed, ref, watch } from 'vue'
-import { Button, Textarea } from '@arco-design/web-vue'
+import { useConsoleAccess } from '../access'
+import { Button, Textarea, Input, Space, Popconfirm } from '@arco-design/web-vue'
 import SecretInput from '../../../shared/src/SecretInput.vue'
 import { t } from '../../../shared/src/locale'
 import { timestamp, type ReviewablePlan, type TestEvidence } from '../../../shared/src/api'
@@ -15,9 +16,11 @@ type CaseResult = {
   passed: boolean
   actual?: unknown
   validation?: string
+  mismatches?: string[]
   evidence: CaseEvidence
 }
 const results = ref<Record<string, CaseResult>>({})
+const differences = ref(new Map<string, Map<string, string[]>>())
 const cases = ref(new Map<string, Map<string, CaseEvidence>>())
 const approvedSamples = ref<Record<string, Record<string, unknown>>>({})
 const mock = ref<{ url: string; token: string; method: string; expires_at: string }>()
@@ -71,34 +74,137 @@ function sampleChanged(api: string) {
   delete results.value[api]
   delete approvedSamples.value[api]
 }
+type SavedCase = { case_key: string; generation: number; revision: string }
+type Definition = {
+  input: Record<string, unknown>
+  fixture?: unknown
+  expectation: { kind: 'validation_error' | 'exchange' }
+}
+const access = useConsoleAccess()
+const keys = ref<Record<string, string>>({})
+const library = ref<Record<string, SavedCase[]>>({})
+const loaded = ref<Record<string, SavedCase>>({})
+const unchanged = ref<Record<string, boolean>>({})
+const path = (api: string) => 'apis/' + api + '/test-cases'
+function keyFor(api: string) {
+  const key = keys.value[api]?.trim()
+  if (!key || !/^[a-z][a-z0-9._-]{0,79}$/.test(key)) throw new Error(t('review.invalidKey'))
+  return key
+}
+function parse(api: string): Definition {
+  let d
+  try {
+    d = JSON.parse(samples.value[api])
+  } catch {
+    throw new Error(t('review.inputRequired'))
+  }
+  if (!d?.input || !d.expectation?.kind) throw new Error(t('review.inputRequired'))
+  return d
+}
+function edited(api: string) {
+  unchanged.value[api] = false
+  sampleChanged(api)
+}
+async function fetchCases(api: string) {
+  const plan = props.plan.id
+  const items = await admin.list<SavedCase>(path(api))
+  if (plan === props.plan.id) library.value[api] = items
+}
+function refreshCases(api: string) {
+  return run(() => fetchCases(api))
+}
+function loadCase(api: string, key: string) {
+  return run(async () => {
+    const plan = props.plan.id
+    const item = await admin.get<SavedCase & { definition: Definition }>(path(api) + '/' + key)
+    if (plan !== props.plan.id) return
+    sampleChanged(api)
+    loaded.value[api] = item
+    unchanged.value[api] = true
+    keys.value[api] = key
+    samples.value[api] = JSON.stringify(item.definition, null, 2)
+  })
+}
+function saveCase(api: string) {
+  return run(async () => {
+    const key = keyFor(api)
+    const current = loaded.value[api]
+    const plan = props.plan.id
+    const saved = await admin.send<SavedCase>(path(api) + '/' + key, 'PUT', {
+      generation: current?.case_key === key ? current.generation : 0,
+      definition: parse(api),
+    })
+    if (plan !== props.plan.id) return
+    cases.value.get(api)?.delete(key)
+    differences.value.get(api)?.delete(key)
+    loaded.value[api] = saved
+    unchanged.value[api] = true
+    sampleChanged(api)
+    await fetchCases(api)
+  }, t('review.saved'))
+}
+function archiveCase(api: string, item: SavedCase) {
+  return run(async () => {
+    const plan = props.plan.id
+    await admin.send(path(api) + '/' + item.case_key, 'DELETE', { generation: item.generation })
+    if (plan !== props.plan.id) return
+    cases.value.get(api)?.delete(item.case_key)
+    differences.value.get(api)?.delete(item.case_key)
+    if (loaded.value[api]?.case_key === item.case_key) delete loaded.value[api]
+    sampleChanged(api)
+    await fetchCases(api)
+  })
+}
+async function execute(api: string, key: string, saved?: SavedCase) {
+  const source = saved
+    ? { kind: 'revision', revision: saved.revision }
+    : { kind: 'inline', definition: parse(api) }
+  const request = { api_id: api, case_key: key, source }
+  const plan = props.plan.id
+  const result = await admin.send<CaseResult>('change-sets/' + plan + '/test', 'POST', request)
+  if (plan !== props.plan.id) return
+  if (!cases.value.has(api)) cases.value.set(api, new Map())
+  cases.value.get(api)!.set(key, result.evidence)
+  if (!differences.value.has(api)) differences.value.set(api, new Map())
+  differences.value.get(api)!.set(key, result.mismatches ?? [])
+  results.value[api] = result
+  if (result.passed && result.evidence.successful_case) approvedSamples.value[api] = request
+}
 function test(api: string) {
   if (props.blocked) return
   sampleChanged(api)
   return run(async () => {
-    const input = samples.value[api]
-    let sample
-    try {
-      sample = JSON.parse(input)
-    } catch {
-      throw new Error(t('review.inputRequired'))
-    }
-    if (!sample || typeof sample !== 'object' || Array.isArray(sample))
-      throw new Error(t('review.inputRequired'))
-    const request = { ...sample, api_id: api }
-    const result = await admin.send<CaseResult>(
-      'change-sets/' + props.plan.id + '/test',
-      'POST',
-      request,
-    )
-    if (!cases.value.has(api)) cases.value.set(api, new Map())
-    cases.value.get(api)!.set(result.evidence.case_key, result.evidence)
-    if (input !== samples.value[api]) return
-    results.value[api] = result
-    if (result.passed && request.expected_upstream && !request.expected_validation) {
-      approvedSamples.value[api] = request
+    const key = keyFor(api)
+    const current = loaded.value[api]
+    await execute(api, key, unchanged.value[api] && current?.case_key === key ? current : undefined)
+  })
+}
+function testAll(api: string) {
+  if (props.blocked) return
+  sampleChanged(api)
+  const plan = props.plan.id
+  return run(async () => {
+    for (const item of library.value[api]) {
+      if (plan !== props.plan.id || props.blocked) return
+      await execute(api, item.case_key, item)
     }
   })
 }
+watch(
+  () => props.plan.id,
+  () => {
+    revision.value = undefined
+    samples.value = {}
+    keys.value = {}
+    library.value = {}
+    loaded.value = {}
+    unchanged.value = {}
+    results.value = {}
+    approvedSamples.value = {}
+    cases.value.clear()
+    differences.value.clear()
+  },
+)
 function issueMock(api: string) {
   if (props.blocked) return
   const reviewed = revision.value
@@ -160,23 +266,114 @@ function review() {
         <summary>{{ t('review.definition') }}</summary>
         <pre class="code-block">{{ JSON.stringify(candidate.definition, null, 2) }}</pre>
       </details>
+      <template
+        v-if="
+          access.can('apis:read', 'api', candidate.api_id) &&
+          access.can('apis:simulate', 'api', candidate.api_id)
+        "
+      >
+        <Space wrap>
+          <Button
+            :disabled="blocked || busy"
+            @click="refreshCases(candidate.api_id)"
+            >{{ t('review.library') }}</Button
+          >
+          <Button
+            v-if="library[candidate.api_id]?.length"
+            :disabled="blocked || busy"
+            @click="testAll(candidate.api_id)"
+            >{{ t('review.runAll') }}</Button
+          >
+          <span v-if="library[candidate.api_id]?.length === 0">{{ t('review.emptyCases') }}</span>
+        </Space>
+        <Space
+          v-for="item in library[candidate.api_id]"
+          :key="item.case_key"
+          wrap
+        >
+          <Popconfirm
+            :disabled="!samples[candidate.api_id]?.trim()"
+            :content="t('review.replace')"
+            @ok="loadCase(candidate.api_id, item.case_key)"
+          >
+            <Button
+              :disabled="blocked || busy"
+              @click="
+                !samples[candidate.api_id]?.trim() && loadCase(candidate.api_id, item.case_key)
+              "
+              >{{ item.case_key }} · #{{ item.generation }}</Button
+            >
+          </Popconfirm>
+          <span v-if="cases.get(candidate.api_id)?.has(item.case_key)">{{
+            t(
+              cases.get(candidate.api_id)?.get(item.case_key)?.passed
+                ? 'evidence.passed'
+                : 'evidence.failed',
+            )
+          }}</span>
+          <Popconfirm
+            v-if="access.can('apis:write', 'api', candidate.api_id)"
+            :content="t('review.archiveHint')"
+            @ok="archiveCase(candidate.api_id, item)"
+          >
+            <Button
+              :disabled="blocked || busy"
+              status="danger"
+              type="text"
+              >{{ t('review.archive') }}</Button
+            >
+          </Popconfirm>
+        </Space>
+      </template>
+      <label
+        >{{ t('review.key')
+        }}<Input
+          v-model="keys[candidate.api_id]"
+          placeholder="success"
+          :disabled="blocked || busy"
+          @input="edited(candidate.api_id)"
+      /></label>
       <label
         >{{ t('review.sample')
         }}<Textarea
           v-model="samples[candidate.api_id]"
           :disabled="blocked || busy"
           :aria-label="t('review.sampleFor', { name: candidate.name })"
-          placeholder='{"input":{"path":{},"query":{},"headers":{}},"fixture":{"status":200,"body":{}},"expected":{"status":200,"code":"OK","data":{}},"expected_upstream":{"path":{},"query":{},"headers":{},"has_body":false}}'
+          placeholder='{"input":{"path":{},"query":{},"headers":{}},"fixture":{"status":200,"body":{}},"expectation":{"kind":"exchange","response":{"status":200,"code":"OK","data":null},"upstream":{"path":{},"query":{},"headers":{},"has_body":false}}}'
           :auto-size="{ minRows: 6 }"
           :textarea-attrs="{ spellcheck: false }"
-          @input="sampleChanged(candidate.api_id)"
+          @input="edited(candidate.api_id)"
       /></label>
+      <Popconfirm
+        v-if="
+          access.can('apis:write', 'api', candidate.api_id) &&
+          access.can('apis:read', 'api', candidate.api_id) &&
+          access.can('apis:simulate', 'api', candidate.api_id)
+        "
+        :content="t('review.saveHint')"
+        @ok="saveCase(candidate.api_id)"
+      >
+        <Button :disabled="blocked || busy || !samples[candidate.api_id]?.trim()">{{
+          t('review.saveCase')
+        }}</Button>
+      </Popconfirm>
       <Button
         :loading="busy"
         :disabled="blocked || !samples[candidate.api_id]?.trim()"
         @click="test(candidate.api_id)"
         >{{ t('review.test') }}</Button
       >
+      <template
+        v-for="[caseKey, paths] in differences.get(candidate.api_id)"
+        :key="caseKey"
+      >
+        <p
+          v-if="paths.length"
+          class="error-notice"
+        >
+          {{ caseKey }} · {{ paths.join(', ') }}
+        </p>
+      </template>
       <template v-if="results[candidate.api_id]">
         <StatusText
           :status="results[candidate.api_id].passed ? 'success' : 'danger'"

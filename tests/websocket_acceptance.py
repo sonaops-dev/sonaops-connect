@@ -8,6 +8,7 @@ import socket
 import struct
 from urllib.parse import urlsplit
 
+from sample_fixtures import exchange_case, sample_for
 from websocket_fixture import accept_key, read_frame, write_frame
 
 
@@ -66,14 +67,12 @@ def check_websocket(a):
     changes = prefix + f"/change-sets/{preview['id']}"
     for candidate in preview["candidates"]:
         if candidate["api_id"] == base["id"]:
-            from sample_fixtures import sample_for
-
             sample = sample_for(candidate)
         else:
-            sample = {
-                "api_id": route["id"],
-                "input": {},
-                "fixture": {
+            sample = exchange_case(
+                route["id"],
+                {},
+                {
                     "status": 101,
                     "messages": [
                         {"direction": "client_to_upstream", "data": {"text": "sample"}},
@@ -83,8 +82,8 @@ def check_websocket(a):
                         },
                     ],
                 },
-                "expected_upstream": {"path": {}, "query": {}, "headers": {}, "has_body": False},
-                "expected": {
+                {"path": {}, "query": {}, "headers": {}, "has_body": False},
+                {
                     "status": 101,
                     "code": "OK",
                     "data": {
@@ -94,7 +93,8 @@ def check_websocket(a):
                         ]
                     },
                 },
-            }
+                "success",
+            )
         result = admin.post(a.console, changes + "/test", sample)
         assert result["passed"], result
     reviewed = admin.post(a.console, changes + "/review", {"revision": preview["revision"]}, 201)

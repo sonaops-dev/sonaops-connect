@@ -13,7 +13,7 @@ import (
 func reviewLifecyclePlan(t *testing.T, s *service, ctx context.Context, p apiChangePreview) string {
 	t.Helper()
 	for _, candidate := range p.Candidates {
-		sample := candidateSample{APIID: candidate.APIID, ExpectedUpstream: &sampleUpstream{}, Fixture: candidateFixture{Status: 200},
+		sample := candidateSample{CaseKey: "success", APIID: candidate.APIID, ExpectedUpstream: &sampleUpstream{}, Fixture: candidateFixture{Status: 200},
 			Expected: sampleResponse{Status: 200, Code: "OK", Data: json.RawMessage("null")}}
 		result, err := s.runCandidateSample(ctx, p.ID, sample)
 		if err != nil || !result.Passed {

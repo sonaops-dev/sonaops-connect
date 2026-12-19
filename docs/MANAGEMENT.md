@@ -166,3 +166,41 @@ API 分组和发布审核中的未保存输入也受离开保护。发布预览�
 预览输入包括 name、key、group_id、upstream_id、public_base_path、upstream_base_path、include_events 和 result_format（json/raw）。返回 revision 和全部草稿定义；创建传入原 input 与 revision。MCP 创建返回 items，REST 返回 API 数组。摘要绑定当前上游配置记录与编译器，内容变化时需重新预览。
 
 Scope 和对应分组/上游资源权都必须满足。创建继承权限交集，冲突整体回滚，不发布或扩大调用权。随后沿用普通变更集的样例测试、审核及发布。模板协议、错误和持久化责任见 [异步任务](ASYNC_TASKS.md)。
+
+## API 测试用例库
+
+用例仅在本部署、指定 API 下可见。下表省略管理 REST 的 `/v1`。读取同时要求 `apis:read` 和 `apis:simulate`，变更额外要求 `apis:write`，每个操作都检查对应 API 的资源权限。控制台走同一服务。
+
+| 方法与路径 | MCP 工具 | 行为 |
+|---|---|---|
+| `GET /apis/{id}/test-cases` | `list_api_test_cases` | 按键列出当前用例的标识、编辑代次和修订摘要 |
+| `GET /apis/{id}/test-cases/{key}` | `get_api_test_case` | 返回当前定义 |
+| `PUT /apis/{id}/test-cases/{key}` | `save_api_test_case` | 请求包含 `generation` 和 `definition`。创建传 0，更新传读取的代次，冲突后重新加载 |
+| `DELETE /apis/{id}/test-cases/{key}` | `archive_api_test_case` | JSON 请求体提供 `generation`。归档后标识保留，历史修订不可修改 |
+
+MCP 使用 `api_id` 和 `case_key` 表示路径参数。用例键由小写字母开头，允许小写字母、数字、点、横线和下划线，最多 80 个字符。每个 API 最多 256 条活跃用例，合计 JSONB 文本最多 16 MiB，单条序列化定义不超过 1 MiB。只保存合成数据。禁止真实个人数据、凭证、原始文件等内容。系统会拦截部分可识别秘密，无法自动识别所有敏感信息。需要原始文件的断言仅内联执行。定义与测试证据不随 Bundle 导出。
+
+`POST /change-sets/{id}/test` 只接收 `api_id`、`case_key` 与 `source`。MCP 的 `test_change_set_candidate` 使用 `id` 和 `sample` 包装该请求。以下是内联测试一个无请求正文且公开结果为空的接口的例子。
+
+```json
+{
+  "api_id": "00000000-0000-4000-8000-000000000004",
+  "case_key": "empty-result",
+  "source": {
+    "kind": "inline",
+    "definition": {
+      "input": {},
+      "fixture": { "status": 200 },
+      "expectation": {
+        "kind": "exchange",
+        "upstream": { "path": {}, "query": {}, "headers": {}, "has_body": false },
+        "response": { "status": 200, "code": "OK", "data": null }
+      }
+    }
+  }
+}
+```
+
+测试已保存用例时，将整个 `source` 换成 `{"kind":"revision","revision":"<读取的完整修订摘要>"}`，且用例键必须与库中相同。不能同时传定义与摘要。Query 和 Header 的值是字符串数组。若预期公开输入被拒绝，省略 `fixture`，将期望改为 `{"kind":"validation_error","validation":{"field":"body","message":"required request body is missing"}}`。Mock 的 `samples` 使用同一请求结构，仍须匹配本变更集的通过记录。
+
+同一变更集、API 和用例键按服务端登记顺序取最新一次，未返回、执行超时、失败、修订已替换或归档均不能凭先前结果提交。成功断言至少覆盖一条成功路径。结果中的 `mismatches` 最多返回 32 个 JSON Pointer 路径。对于字段映射失败，先检查上游请求差异，再检查公开输出。

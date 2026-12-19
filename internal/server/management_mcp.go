@@ -282,12 +282,46 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.planBundleImport(ctx, in)
 				return out, mcpServiceError(err)
 			}),
+		managementmcp.BuildTool("list_api_test_cases", "List active synthetic test cases for one API.", []string{"apis:read", "apis:simulate"}, true,
+			func(ctx context.Context, in struct {
+				APIID string `json:"api_id"`
+			}) ([]caseView, error) {
+				out, err := s.listCases(ctx, in.APIID)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("get_api_test_case", "Read one current synthetic test case.", []string{"apis:read", "apis:simulate"}, true,
+			func(ctx context.Context, in struct {
+				APIID   string `json:"api_id"`
+				CaseKey string `json:"case_key"`
+			}) (caseView, error) {
+				out, err := s.getCase(ctx, in.APIID, in.CaseKey)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("save_api_test_case", "Save synthetic data using generation zero for creation or the observed generation for updates.", []string{"apis:read", "apis:simulate", "apis:write"}, false,
+			func(ctx context.Context, in struct {
+				APIID      string         `json:"api_id"`
+				CaseKey    string         `json:"case_key"`
+				Generation int64          `json:"generation"`
+				Definition caseDefinition `json:"definition"`
+			}) (caseView, error) {
+				out, err := s.changeCase(ctx, in.APIID, in.CaseKey, in.Generation, &in.Definition)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("archive_api_test_case", "Archive one test case at the observed generation.", []string{"apis:read", "apis:simulate", "apis:write"}, false,
+			func(ctx context.Context, in struct {
+				APIID      string `json:"api_id"`
+				CaseKey    string `json:"case_key"`
+				Generation int64  `json:"generation"`
+			}) (caseView, error) {
+				out, err := s.changeCase(ctx, in.APIID, in.CaseKey, in.Generation, nil)
+				return out, mcpServiceError(err)
+			}),
 		managementmcp.BuildTool("test_change_set_candidate", "Run an asserted offline sample against an immutable change-set candidate.", []string{"apis:simulate"}, false,
 			func(ctx context.Context, in struct {
-				ID     string          `json:"id"`
-				Sample candidateSample `json:"sample"`
+				ID     string      `json:"id"`
+				Sample caseRequest `json:"sample"`
 			}) (candidateTestResult, error) {
-				out, err := s.runCandidateSample(ctx, in.ID, in.Sample)
+				out, err := s.runCase(ctx, in.ID, in.Sample)
 				return out, mcpServiceError(err)
 			}),
 		managementmcp.BuildTool("review_change_set", "Review a tested change set and obtain its publication revision.", []string{"releases:review"}, false,

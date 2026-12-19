@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,7 +133,13 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	if _, err = writer.Exec(ctx, "DELETE FROM management.resource_permissions WHERE actor_type='management_client' AND actor_key=$1 AND scope='apis:simulate' AND resource_kind='api' AND resource_id=$2", operator, created.ID); err != nil {
 		t.Fatal(err)
 	}
-	sample := candidateSample{APIID: created.ID, ExpectedUpstream: &sampleUpstream{}, Fixture: candidateFixture{Status: 200}, Expected: sampleResponse{Status: 200, Code: "OK", Data: json.RawMessage("null")}}
+	sample := candidateSample{CaseKey: "success", APIID: created.ID, ExpectedUpstream: &sampleUpstream{}, Fixture: candidateFixture{Status: 200}, Expected: sampleResponse{Status: 200, Code: "OK", Data: json.RawMessage("null")}}
+	if _, err = s.listCases(writeCtx, created.ID); err == nil {
+		t.Fatal("revoked simulation scope allowed case listing")
+	}
+	if _, err = s.changeCase(writeCtx, created.ID, "blocked", 0, &caseDefinition{}); err == nil || !strings.Contains(err.Error(), "42501") {
+		t.Fatalf("case update did not reject insufficient permissions: %v", err)
+	}
 	if _, err = s.runCandidateSample(writeCtx, selected.ID, sample); err == nil {
 		t.Fatal("change-set owner bypassed revoked existing API simulation permission")
 	}

@@ -129,3 +129,35 @@ func containsCredentialLiteral(value any, sensitive bool) bool {
 	}
 	return false
 }
+
+// SafeTestLiteral rejects credentials before a synthetic case is persisted.
+func SafeTestLiteral(raw []byte) bool {
+	value, err := DecodeJSON(raw)
+	return err == nil && safeSampleValue(value, false)
+}
+
+func safeSampleValue(v any, sensitive bool) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, child := range x {
+			if !safeSampleValue(child, sensitive || credentialField(k) || strings.EqualFold(k, "cookie") || strings.EqualFold(k, "set-cookie")) {
+				return false
+			}
+		}
+	case []any:
+		for _, child := range x {
+			if !safeSampleValue(child, sensitive) {
+				return false
+			}
+		}
+	case string:
+		if x == "[credential]" {
+			return true
+		}
+		trimmed := strings.TrimSpace(x)
+		return !containsCredentialLiteral(x, sensitive) && !strings.HasPrefix(trimmed, "whsec_") && !strings.HasPrefix(strings.ToLower(trimmed), "basic ") && !(strings.HasPrefix(trimmed, "eyJ") && strings.Count(trimmed, ".") == 2)
+	default:
+		return !containsCredentialLiteral(x, sensitive)
+	}
+	return true
+}

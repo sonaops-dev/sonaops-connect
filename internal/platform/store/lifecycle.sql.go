@@ -215,7 +215,7 @@ INSERT INTO management.test_evidence(api_revision_id, candidate_digest, upstream
   input_digest, result_digest, mode, passed, actor_id)
 VALUES ($1::uuid, $2, $3::uuid, $4,
   $5, $6, $7, $8, $9, $10::uuid)
-RETURNING id, api_revision_id, candidate_digest, change_set_id, candidate_api_id, asserted, case_key, successful_case, upstream_revision_id, upstream_target, upstream_digest, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at
+RETURNING id, api_revision_id, candidate_digest, change_set_id, candidate_api_id, asserted, case_key, successful_case, upstream_revision_id, upstream_target, upstream_digest, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at, attempt_id
 `
 
 type InsertTestEvidenceParams struct {
@@ -265,6 +265,7 @@ func (q *Queries) InsertTestEvidence(ctx context.Context, arg InsertTestEvidence
 		&i.Passed,
 		&i.ActorID,
 		&i.CreatedAt,
+		&i.AttemptID,
 	)
 	return i, err
 }
@@ -381,7 +382,7 @@ func (q *Queries) ListReleaseTargets(ctx context.Context, versionID int64) ([]Ga
 }
 
 const listRevisionEvidence = `-- name: ListRevisionEvidence :many
-SELECT id, api_revision_id, candidate_digest, change_set_id, candidate_api_id, asserted, case_key, successful_case, upstream_revision_id, upstream_target, upstream_digest, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at FROM management.test_evidence
+SELECT id, api_revision_id, candidate_digest, change_set_id, candidate_api_id, asserted, case_key, successful_case, upstream_revision_id, upstream_target, upstream_digest, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at, attempt_id FROM management.test_evidence
 WHERE api_revision_id = $1::uuid AND upstream_revision_id = $2::uuid
 ORDER BY created_at DESC, id
 `
@@ -420,6 +421,7 @@ func (q *Queries) ListRevisionEvidence(ctx context.Context, arg ListRevisionEvid
 			&i.Passed,
 			&i.ActorID,
 			&i.CreatedAt,
+			&i.AttemptID,
 		); err != nil {
 			return nil, err
 		}

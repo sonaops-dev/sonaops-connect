@@ -376,6 +376,43 @@ CREATE TABLE management.change_sets (
   CHECK (published_generation IS NULL OR published_generation > 0)
 );
 CREATE INDEX change_set_expiry ON management.change_sets(expires_at);
+CREATE TABLE management.api_test_cases (
+  id uuid PRIMARY KEY,
+  api_id uuid NOT NULL REFERENCES management.apis,
+  case_key text NOT NULL CHECK (case_key ~ '^[a-z][a-z0-9._-]{0,79}$'),
+  generation bigint NOT NULL CHECK (generation > 0),
+  revision text NOT NULL,
+  archived_at timestamptz,
+  UNIQUE (api_id, case_key)
+);
+
+CREATE TABLE management.api_test_case_revisions (
+  case_id uuid NOT NULL REFERENCES management.api_test_cases,
+  digest text NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),
+  definition jsonb NOT NULL CHECK (jsonb_typeof(definition) = 'object'),
+  actor_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (case_id, digest)
+);
+ALTER TABLE management.api_test_cases ADD FOREIGN KEY (id, revision)
+  REFERENCES management.api_test_case_revisions(case_id, digest) DEFERRABLE INITIALLY DEFERRED;
+CREATE TRIGGER immutable_case_revision BEFORE UPDATE OR DELETE ON management.api_test_case_revisions
+  FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
+
+CREATE TABLE management.candidate_attempts (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  change_set_id uuid NOT NULL REFERENCES management.change_sets ON DELETE CASCADE,
+  api_id uuid NOT NULL,
+  case_key text NOT NULL,
+  case_id uuid,
+  revision text,
+  input_digest text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  FOREIGN KEY (case_id, revision) REFERENCES management.api_test_case_revisions(case_id, digest) MATCH FULL
+);
+CREATE INDEX latest_candidate_attempt ON management.candidate_attempts(change_set_id, api_id, case_key, id DESC);
+ALTER TABLE management.test_evidence ADD COLUMN attempt_id bigint UNIQUE REFERENCES management.candidate_attempts;
+
 CREATE TABLE management.change_set_reviews (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  change_set_id uuid NOT NULL REFERENCES management.change_sets,
@@ -664,6 +701,9 @@ REVOKE INSERT, UPDATE ON management.applications FROM sona_server;
 GRANT INSERT (developer_id, name, description, ip_allowlist, governance),
       UPDATE (name, description, enabled, ip_allowlist, governance)
   ON management.applications TO sona_server;
+REVOKE UPDATE ON management.api_test_cases, management.api_test_case_revisions, management.candidate_attempts FROM sona_server;
+GRANT UPDATE (generation, revision, archived_at) ON management.api_test_cases TO sona_server;
+GRANT USAGE ON SEQUENCE management.candidate_attempts_id_seq TO sona_server;
 REVOKE UPDATE ON management.upstream_applications, management.api_revisions, management.upstream_revisions, management.test_evidence, management.change_set_reviews FROM sona_server;
 GRANT DELETE ON management.resource_permissions TO sona_server;
 REVOKE SELECT, INSERT, UPDATE ON management.upstream_credentials FROM sona_server;

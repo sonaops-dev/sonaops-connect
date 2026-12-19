@@ -1741,6 +1741,19 @@ export default {
   'governance.effectiveValue': 'Effective value',
   'governance.source': 'Controlling policy',
   'review.title': 'Candidate tests and release review',
+  'review.key': 'Case key',
+  'review.invalidKey':
+    'Use a lowercase letter followed by up to 79 lowercase letters, digits, dots, hyphens or underscores.',
+  'review.library': 'Load case library',
+  'review.runAll': 'Run all saved cases',
+  'review.emptyCases': 'No saved cases',
+  'review.replace': 'Replace the current sample?',
+  'review.archiveHint': 'Archive this key permanently?',
+  'review.archive': 'Archive',
+  'review.saveCase': 'Save to library',
+  'review.saveHint':
+    'Save only synthetic data. Do not include credentials, personal data or real files.',
+  'review.saved': 'Case saved',
   'review.help':
     'Provide explicit public inputs, upstream fixtures and expected mapped results for each changed operation. Successful tests are required before review and publication.',
   'review.inputRequired': 'Enter an explicit test case as a JSON object.',

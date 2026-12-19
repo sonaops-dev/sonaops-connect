@@ -90,12 +90,80 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if _, err = s.reviewCandidates(ctx, plan.ID, plan.Revision); err == nil {
 		t.Fatal("missing samples were reviewed")
 	}
-	failed, err := s.runCandidateSample(ctx, plan.ID, candidateSample{APIID: a.ID, ExpectedUpstream: &sampleUpstream{}, Fixture: candidateFixture{Status: 200}, Expected: sampleResponse{Status: 200, Code: "OK", Data: []byte(`"wrong"`)}})
+	failed, err := s.runCandidateSample(ctx, plan.ID, candidateSample{CaseKey: "success", APIID: a.ID, ExpectedUpstream: &sampleUpstream{}, Fixture: candidateFixture{Status: 200}, Expected: sampleResponse{Status: 200, Code: "OK", Data: []byte(`"wrong"`)}})
 	if err != nil || failed.Passed {
 		t.Fatalf("incorrect assertion passed: %+v %v", failed, err)
 	}
 	if _, err = s.reviewCandidates(ctx, plan.ID, plan.Revision); err == nil {
 		t.Fatal("failed sample was reviewed")
+	}
+	{
+		definition := caseDefinition{Input: &caseInput{}, Fixture: &candidateFixture{Status: 200}, Expectation: caseExpectation{Kind: "exchange", Upstream: &sampleUpstream{}, Response: &sampleResponse{Status: 200, Code: "OK", Data: []byte("null")}}}
+		saved, err := s.changeCase(ctx, a.ID, "success", 0, &definition)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.changeCase(ctx, a.ID, "success", 0, &definition); err == nil {
+			t.Fatal("duplicate create")
+		}
+		request := caseRequest{APIID: a.ID, CaseKey: "success", Source: caseSource{Kind: "revision", Revision: saved.Revision}}
+		result, err := s.runCase(ctx, plan.ID, request)
+		if err != nil || !result.Passed {
+			t.Fatalf("library execution: %v %+v", err, result)
+		}
+		review, err := s.reviewCandidates(ctx, plan.ID, plan.Revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		updates := make(chan error, 2)
+		for _, value := range []string{"123", "234"} {
+			go func() {
+				d := definition
+				d.Expectation.Upstream = &sampleUpstream{}
+				d.Expectation.Response = &sampleResponse{Status: 200, Code: "OK", Data: []byte(value)}
+				_, err := s.changeCase(ctx, a.ID, "success", saved.Generation, &d)
+				updates <- err
+			}()
+		}
+		var created int
+		for range 2 {
+			var conflict releaseFault
+			if err := <-updates; err == nil {
+				created++
+			} else if !errors.As(err, &conflict) {
+				t.Fatal(err)
+			}
+		}
+		if created != 1 {
+			t.Fatal("expected a single update at the observed generation")
+		}
+		if _, err = s.commitAPIChanges(ctx, plan.ID, bundlePublishInput{Revision: review.Revision}); err == nil {
+			t.Fatal("stale revision published")
+		}
+		current, err := s.getCase(ctx, a.ID, "success")
+		if err != nil {
+			t.Fatal(err)
+		}
+		definition.Expectation.Response.Data = []byte("345")
+		next, err := s.changeCase(ctx, a.ID, "success", current.Generation, &definition)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.changeCase(ctx, a.ID, "success", saved.Generation, nil); err == nil {
+			t.Fatal("stale archive")
+		}
+		if _, err = s.reviewCandidates(ctx, plan.ID, plan.Revision); err == nil {
+			t.Fatal("stale case passed")
+		}
+		if _, err = s.runCase(ctx, plan.ID, request); err == nil {
+			t.Fatal("old revision accepted")
+		}
+		if _, err = s.changeCase(ctx, a.ID, "success", next.Generation, nil); err != nil {
+			t.Fatal(err)
+		}
+		if rows, err := s.listCases(ctx, a.ID); err != nil || len(rows) != 0 {
+			t.Fatalf("archived cases %v %v", rows, err)
+		}
 	}
 	reviewRevision := reviewLifecyclePlan(t, s, ctx, plan)
 	staleReview := reviewRevision

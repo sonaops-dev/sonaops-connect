@@ -124,7 +124,7 @@ def check_multi_gateway(a, admin, base_api, upstream):
         assert len(preview["candidates"]) == 1
         sample = sample_for(preview["candidates"][0])
         # This expected value describes the intended new public behavior.
-        sample["expected"]["data"]["query"] = "***"
+        sample["source"]["definition"]["expectation"]["response"]["data"]["query"] = "***"
         tested = admin.post(a.console, f"/manage/admin/change-sets/{preview['id']}/test", sample)
         assert tested["passed"], tested
         review = admin.post(a.console, f"/manage/admin/change-sets/{preview['id']}/review",

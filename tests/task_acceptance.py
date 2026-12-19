@@ -1,5 +1,6 @@
 """Task templates, reviewed family publication and durable upstream lifecycle."""
 
+from sample_fixtures import exchange_case
 import base64
 import hashlib
 import json
@@ -175,13 +176,7 @@ def check_tasks(a):
         tested = admin.post(
             a.console,
             prefix + f"/change-sets/{preview['id']}/test",
-            {
-                "api_id": candidate["api_id"],
-                "input": values,
-                "fixture": fixture,
-                "expected_upstream": mapped,
-                "expected": expected,
-            },
+            exchange_case(candidate["api_id"], values, fixture, mapped, expected, "success"),
         )
         assert tested["passed"], tested
     reviewed = admin.post(
@@ -463,12 +458,12 @@ def check_file_tasks(a, admin, template, suffix):
         result = admin.post(
             a.console,
             prefix + f"/change-sets/{plan['id']}/test",
-            {
-                "api_id": candidate["api_id"],
-                "input": values,
-                "fixture": {"status": status, "body": task},
-                "expected_upstream": mapped,
-                "expected": {
+            exchange_case(
+                candidate["api_id"],
+                values,
+                {"status": status, "body": task},
+                mapped,
+                {
                     "status": status,
                     "code": "OK",
                     "data": task,
@@ -478,7 +473,8 @@ def check_file_tasks(a, admin, template, suffix):
                         "Cache-Control": ["no-store"],
                     },
                 },
-            },
+                "success",
+            ),
         )
         assert result["passed"], result
     reviewed = admin.post(

@@ -1,5 +1,6 @@
 """Exercise NDJSON drafts, reviewed evidence and public delivery over HTTP or TLS."""
 
+from sample_fixtures import exchange_case
 import http.client
 import json
 import time
@@ -97,13 +98,14 @@ def check_ndjson(a):
         response = admin.post(
             a.console,
             changes + "/test",
-            {
-                "api_id": route["id"],
-                "input": {},
-                "fixture": {"status": 200, "records": samples},
-                "expected_upstream": {"path": {}, "query": {}, "headers": {}, "has_body": False},
-                "expected": {"status": 200, "code": "OK", "data": {"records": expected}},
-            },
+            exchange_case(
+                route["id"],
+                {},
+                {"status": 200, "records": samples},
+                {"path": {}, "query": {}, "headers": {}, "has_body": False},
+                {"status": 200, "code": "OK", "data": {"records": expected}},
+                "success",
+            ),
         )
         assert response["passed"], response
     reviewed = admin.post(a.console, changes + "/review", {"revision": preview["revision"]}, 201)

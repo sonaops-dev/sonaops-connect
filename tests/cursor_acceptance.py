@@ -1,5 +1,6 @@
 """Exercise scoped SSE resume over the edge and on two Gateway processes."""
 
+from sample_fixtures import exchange_case
 import http.client
 import json
 import subprocess
@@ -105,13 +106,14 @@ def check_cursor(a):
         result = admin.post(
             a.console,
             changes + "/test",
-            {
-                "api_id": candidate["api_id"],
-                "input": {},
-                "fixture": {"status": 200, "events": [sample]},
-                "expected_upstream": {"path": {}, "query": {}, "headers": {}, "has_body": False},
-                "expected": {"status": 200, "code": "OK", "data": {"events": [expected]}},
-            },
+            exchange_case(
+                candidate["api_id"],
+                {},
+                {"status": 200, "events": [sample]},
+                {"path": {}, "query": {}, "headers": {}, "has_body": False},
+                {"status": 200, "code": "OK", "data": {"events": [expected]}},
+                "success",
+            ),
         )
         assert result["passed"], result
     reviewed = admin.post(a.console, changes + "/review", {"revision": preview["revision"]}, 201)

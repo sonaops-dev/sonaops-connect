@@ -1,5 +1,6 @@
 """Real private-CA backend authentication and credential lifecycle acceptance."""
 
+from sample_fixtures import exchange_case
 import base64
 import json
 import secrets
@@ -237,20 +238,22 @@ def check_m7_auth(a, admin, base_api, upstream, spec):
     )
     synthetic = {"value": "safe", "echo": "synthetic", "caller_identity": True}
     for candidate in preview["candidates"]:
-        sample = {
-            "api_id": candidate["api_id"],
-            "case_key": "independent-auth-contract",
-            "input": {},
-            "fixture": {"status": 200, "body": {**synthetic, "private": "unexposed"}},
-            "expected_upstream": {"path": {}, "query": {}, "headers": {}, "has_body": False},
-            "expected": {"status": 200, "code": "OK", "data": synthetic},
-        }
+        sample = exchange_case(
+            candidate["api_id"],
+            {},
+            {"status": 200, "body": {**synthetic, "private": "unexposed"}},
+            {"path": {}, "query": {}, "headers": {}, "has_body": False},
+            {"status": 200, "code": "OK", "data": synthetic},
+            "independent-auth-contract",
+        )
         if candidate["definition"]["public_response"]["mode"] == "events":
-            sample["fixture"] = {
+            sample["source"]["definition"]["fixture"] = {
                 "status": 200,
                 "events": [{"event": "token", "data": {**synthetic, "private": "unexposed"}}],
             }
-            sample["expected"]["data"] = {"events": [{"event": "delta", "data": synthetic}]}
+            sample["source"]["definition"]["expectation"]["response"]["data"] = {
+                "events": [{"event": "delta", "data": synthetic}]
+            }
         tested = admin.post(console, "/manage/admin/change-sets/" + preview["id"] + "/test", sample)
         assert tested["passed"], tested
     reviewed = admin.post(
@@ -450,14 +453,14 @@ with urllib.request.urlopen("https://m7-auth:8443/stats", context=context) as re
     a.update_api(admin, none, update)
     only = admin.post(console, "/manage/admin/publish/plan", {"api_ids": [none["id"]]}, 201)
     candidate = only["candidates"][0]
-    sample = {
-        "api_id": candidate["api_id"],
-        "case_key": "selected-none",
-        "input": {},
-        "fixture": {"status": 200, "body": synthetic},
-        "expected_upstream": {"path": {}, "query": {}, "headers": {}, "has_body": False},
-        "expected": {"status": 200, "code": "OK", "data": synthetic},
-    }
+    sample = exchange_case(
+        candidate["api_id"],
+        {},
+        {"status": 200, "body": synthetic},
+        {"path": {}, "query": {}, "headers": {}, "has_body": False},
+        {"status": 200, "code": "OK", "data": synthetic},
+        "selected-none",
+    )
     assert admin.post(console, "/manage/admin/change-sets/" + only["id"] + "/test", sample)[
         "passed"
     ]

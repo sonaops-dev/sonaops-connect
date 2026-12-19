@@ -1,5 +1,6 @@
 """Exercise exact-byte authentication and durable inbound Webhook admission."""
 
+from sample_fixtures import exchange_case
 import base64
 import hashlib
 import hmac
@@ -65,19 +66,20 @@ def check_inbound_webhook(a):
     tested = admin.post(
         a.console,
         change + "/test",
-        {
-            "api_id": api["id"],
-            "input": {"body": {"event": "ok"}},
-            "fixture": {"status": 204},
-            "expected_upstream": {
+        exchange_case(
+            api["id"],
+            {"body": {"event": "ok"}},
+            {"status": 204},
+            {
                 "path": {},
                 "query": {},
                 "headers": {},
                 "has_body": True,
                 "body": {"event": "ok"},
             },
-            "expected": {"status": 204, "code": "OK", "data": None},
-        },
+            {"status": 204, "code": "OK", "data": None},
+            "success",
+        ),
     )
     assert tested["passed"], tested
     reviewed = admin.post(a.console, change + "/review", {"revision": plan["revision"]}, 201)
