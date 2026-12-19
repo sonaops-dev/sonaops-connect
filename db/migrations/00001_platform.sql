@@ -79,12 +79,14 @@ CREATE TABLE management.apis (
   draft_generation bigint NOT NULL DEFAULT 1 CHECK (draft_generation > 0),
   CHECK (
     jsonb_typeof(draft) = 'object'
-    AND draft ?& ARRAY['name','method','path','group_id','upstream_id','public_request','upstream_request','bindings','public_response','outcome']
+    AND draft ?& ARRAY['name','method','path','group_id','upstream_id','request_mode','response_mode','public_request','upstream_request','bindings','public_response','outcome']
     AND draft->>'name' IS NOT DISTINCT FROM name
     AND draft->>'method' IS NOT DISTINCT FROM method
     AND draft->>'path' IS NOT DISTINCT FROM path
     AND draft->>'group_id' IS NOT DISTINCT FROM group_id::text
     AND draft->>'upstream_id' IS NOT DISTINCT FROM upstream_id::text
+    AND coalesce(draft->>'request_mode','') IN ('passthrough','validate','transform')
+    AND coalesce(draft->>'response_mode','') IN ('passthrough','validate','transform')
     AND jsonb_typeof(draft->'public_request') = 'object'
     AND jsonb_typeof(draft->'upstream_request') = 'object'
     AND jsonb_typeof(draft->'bindings') IN ('array','null')

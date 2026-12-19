@@ -150,6 +150,7 @@ func baseCandidate(in importInput, name, publicPath, upstreamPath, method string
 		Route: contract.Route{
 			Name: name, GroupID: in.GroupID, UpstreamID: in.UpstreamID,
 			Path: publicPath, Method: method, UpstreamPath: upstreamPath, UpstreamMethod: method,
+			RequestMode: "transform", ResponseMode: "transform",
 			PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"}, Bindings: []contract.Binding{}, PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: http.StatusOK},
 			Outcome: contract.Outcome{SuccessStatuses: []int{http.StatusOK}},
 		},
@@ -189,6 +190,7 @@ func operationCandidate(in importInput, item *openapi3.PathItem, op *openapi3.Op
 			candidate.setBody(schema, body.Required)
 		} else if media := importedRawMedia(body.Content); len(media) > 0 && len(media) == len(body.Content) {
 			spec := &contract.RawBodySpec{MediaTypes: media, MaxBytes: 16 << 20}
+			candidate.Route.RequestMode = "passthrough"
 			candidate.Route.PublicRequest.Format, candidate.Route.UpstreamRequest.Format = "raw", "raw"
 			candidate.Route.PublicRequest.Raw, candidate.Route.UpstreamRequest.Raw = spec, spec
 			candidate.Route.PublicRequest.BodyRequired, candidate.Route.UpstreamRequest.BodyRequired = body.Required, body.Required
@@ -201,6 +203,7 @@ func operationCandidate(in importInput, item *openapi3.PathItem, op *openapi3.Op
 	}
 	importSuccessfulResponse(&candidate, op.Responses)
 	candidate.applyExtensions()
+	candidate.applyProcessingModes(op)
 	return candidate
 }
 
@@ -486,6 +489,7 @@ func importSuccessfulResponse(c *importCandidate, responses *openapi3.Responses)
 				c.setResponse(schema)
 				mapped = true
 			} else if media := importedRawMedia(content); len(media) > 0 && len(media) == len(content) {
+				c.Route.ResponseMode = "passthrough"
 				c.Route.PublicResponse.Format = "raw"
 				c.Route.PublicResponse.Raw = &contract.RawBodySpec{MediaTypes: media, MaxBytes: 16 << 20}
 				c.Route.TransferPolicy = defaultTransferPolicy()

@@ -9,6 +9,7 @@ import (
 func ndjsonRoute() Route {
 	return Route{
 		Name: "Export", Method: "GET", Path: "/api/export", UpstreamMethod: "GET", UpstreamPath: "/export",
+		RequestMode: "transform", ResponseMode: "transform",
 		PublicRequest: RequestSpec{Format: "none"}, UpstreamRequest: RequestSpec{Format: "none"},
 		PublicResponse: ResponseSpec{
 			Mode: "records", Format: "ndjson", Status: 200,

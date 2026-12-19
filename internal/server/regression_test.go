@@ -265,6 +265,7 @@ func TestRegressionSyntheticRawExchange(t *testing.T) {
 	route := fixtureBundle().APIs[0].Definition.Route(platform.UUID(), platform.UUID())
 	route.ID = platform.UUID()
 	route.Method, route.UpstreamMethod = "POST", "POST"
+	route.RequestMode, route.ResponseMode = "passthrough", "passthrough"
 	route.PublicRequest = contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf"}, MaxBytes: 10}}
 	route.UpstreamRequest = route.PublicRequest
 	route.PublicResponse = contract.ResponseSpec{Format: "raw", Mode: "single", Status: 200, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf"}, MaxBytes: 10}}
@@ -300,6 +301,7 @@ func TestRegressionSyntheticRawExchange(t *testing.T) {
 
 func TestRegressionNDJSONDataset(t *testing.T) {
 	route := contract.Route{ID: platform.UUID(), Name: "Export", Method: "GET", Path: "/api/export", UpstreamMethod: "GET", UpstreamPath: "/export",
+		RequestMode: "transform", ResponseMode: "transform",
 		PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"},
 		PublicResponse: contract.ResponseSpec{Mode: "records", Format: "ndjson", Status: 200,
 			Schema:  &contract.Schema{Type: "object", Properties: map[string]contract.Schema{"type": {Type: "string"}}, Required: []string{"type"}},
@@ -321,6 +323,7 @@ func TestRegressionSessionAndFiniteStream(t *testing.T) {
 	var svc service
 	route := contract.Route{
 		ID: platform.UUID(), Name: "Conversation", Method: "GET", Path: "/api/session", UpstreamMethod: "GET", UpstreamPath: "/session",
+		RequestMode: "transform", ResponseMode: "transform",
 		PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"},
 		PublicResponse: contract.ResponseSpec{Mode: "session", Format: "websocket", Status: 101},
 		Outcome:        contract.Outcome{SuccessStatuses: []int{101}},

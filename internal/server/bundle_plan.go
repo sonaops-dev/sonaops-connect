@@ -302,7 +302,7 @@ func compareBundleAPI(target *bundleAPITarget, raw []byte, lastBundleRevision st
 		target.Change.Warnings = append(target.Change.Warnings, "Existing API is disabled and will stay disabled")
 	}
 	target.Change.ExposedFields = newlyExposedFields(previous.PublicResponse.Schema, desired.PublicResponse.Schema)
-	if published && (slices.Contains(fields, "method") || slices.Contains(fields, "path") || slices.Contains(fields, "public_request") || slices.Contains(fields, "public_response")) {
+	if published && (slices.Contains(fields, "method") || slices.Contains(fields, "path") || slices.Contains(fields, "request_mode") || slices.Contains(fields, "response_mode") || slices.Contains(fields, "outcome") || slices.Contains(fields, "public_request") || slices.Contains(fields, "public_response")) {
 		target.Change.Warnings = append(target.Change.Warnings, "Public contract has changed")
 	}
 	return nil

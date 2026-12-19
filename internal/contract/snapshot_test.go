@@ -22,6 +22,7 @@ func snapshotFixture() Snapshot {
 			ID: "00000000-0000-4000-8000-000000000002", GroupID: "00000000-0000-4000-8000-000000000003",
 			UpstreamID: upstream.ID, Name: "café & <label>", Method: "GET", Path: "/api/v1/fixture",
 			UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 500, RatePerMinute: 60,
+			RequestMode: "transform", ResponseMode: "transform",
 			PublicRequest: RequestSpec{Format: "none"}, UpstreamRequest: RequestSpec{Format: "none"}, PublicResponse: ResponseSpec{Mode: "single", Format: "json", Status: 200}, Outcome: Outcome{SuccessStatuses: []int{200}},
 		}},
 	}

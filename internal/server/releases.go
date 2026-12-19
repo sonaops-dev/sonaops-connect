@@ -556,6 +556,9 @@ func validateReleaseRoutes(routes []contract.Route, upstreams []contract.Upstrea
 
 // Working drafts are structurally bounded but need not be executable.
 func validateWorkingDraft(route contract.Route) error {
+	if !contract.ValidProcessingMode(route.RequestMode) || !contract.ValidProcessingMode(route.ResponseMode) {
+		return errors.New("Select both request and response processing modes")
+	}
 	if !platform.IsUUID(route.GroupID) || !platform.IsUUID(route.UpstreamID) {
 		return errors.New("Select an API group and upstream")
 	}

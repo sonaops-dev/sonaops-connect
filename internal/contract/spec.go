@@ -46,6 +46,8 @@ type Route struct {
 	UpstreamPath    string                `json:"upstream_path"`
 	TimeoutMS       int                   `json:"timeout_ms"`
 	RatePerMinute   int                   `json:"rate_per_minute"`
+	RequestMode     string                `json:"request_mode"`
+	ResponseMode    string                `json:"response_mode"`
 	PublicRequest   RequestSpec           `json:"public_request"`
 	UpstreamRequest RequestSpec           `json:"upstream_request"`
 	Bindings        []Binding             `json:"bindings"`

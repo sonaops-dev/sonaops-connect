@@ -58,7 +58,8 @@ func webhookRoute() Route {
 	return Route{
 		ID: "route", Name: "Webhook", Method: "POST", UpstreamMethod: "POST",
 		Path: "/api/webhooks/shape", UpstreamPath: "/events",
-		UpstreamID: "first", PublicRequest: req, UpstreamRequest: req,
+		UpstreamID: "first", RequestMode: "transform", ResponseMode: "transform",
+		PublicRequest: req, UpstreamRequest: req,
 		Bindings:       []Binding{{Target: "body.event", Source: Source{Kind: "public", Ref: "body.event"}}},
 		PublicResponse: ResponseSpec{Mode: "single", Format: "json", Status: 204},
 		Outcome:        Outcome{SuccessStatuses: []int{204}},

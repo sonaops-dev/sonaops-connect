@@ -13,10 +13,14 @@ import (
 )
 
 type importExtensions struct {
-	task        *importTaskExtension
-	stream      *contract.PublicStreamPolicy
-	idempotency *contract.IdempotencyPolicy
-	transfer    *contract.TransferPolicy
+	requestMode     *string
+	responseMode    *string
+	successStatuses *[]int
+	errorStatuses   *[]int
+	task            *importTaskExtension
+	stream          *contract.PublicStreamPolicy
+	idempotency     *contract.IdempotencyPolicy
+	transfer        *contract.TransferPolicy
 }
 
 type importTaskExtension struct {
@@ -46,6 +50,10 @@ func readImportExtension[T any](extensions map[string]any, key string, dst **T) 
 func (c *importCandidate) readExtensions(op *openapi3.Operation) {
 	ext := &c.extensions
 	for _, err := range []error{
+		readImportExtension(op.Extensions, "x-sonaops-request-mode", &ext.requestMode),
+		readImportExtension(op.Extensions, "x-sonaops-response-mode", &ext.responseMode),
+		readImportExtension(op.Extensions, "x-sonaops-success-statuses", &ext.successStatuses),
+		readImportExtension(op.Extensions, "x-sonaops-error-statuses", &ext.errorStatuses),
 		readImportExtension(op.Extensions, "x-sonaops-task", &ext.task),
 		readImportExtension(op.Extensions, "x-sonaops-stream", &ext.stream),
 		readImportExtension(op.Extensions, "x-sonaops-idempotency", &ext.idempotency),
@@ -178,4 +186,52 @@ func (c importCandidate) validateExtensions(route contract.Route) error {
 		return errors.New("the reviewed recovery policy must match the declared idempotency extension")
 	}
 	return nil
+}
+
+// Public OpenAPI describes a proposed wire boundary. Never infer disclosure
+// of a business error from the presence of an ordinary HTTP error response.
+func (c *importCandidate) applyProcessingModes(op *openapi3.Operation) {
+	r, ext := &c.Route, c.extensions
+	if ext.requestMode != nil {
+		r.RequestMode = *ext.requestMode
+		if r.RequestMode != "transform" && r.PublicRequest.Format != "raw" {
+			if r.RequestMode == "passthrough" && op.RequestBody != nil && op.RequestBody.Value != nil && op.RequestBody.Value.Content["application/json"] != nil {
+				r.PublicRequest.Format = "json"
+				r.PublicRequest.BodyRequired = op.RequestBody.Value.Required
+				r.PublicRequest.Body = nil
+			}
+			r.UpstreamRequest = contract.RequestSpec{Format: r.PublicRequest.Format}
+			r.Bindings = []contract.Binding{}
+		}
+	}
+	if ext.responseMode != nil {
+		r.ResponseMode = *ext.responseMode
+	}
+	if !contract.ValidProcessingMode(r.RequestMode) || !contract.ValidProcessingMode(r.ResponseMode) {
+		c.Status = "unsupported"
+		c.diagnose("INVALID_EXTENSION", "Unknown processing mode.", "Declare passthrough, validate or transform.")
+		return
+	}
+	if r.ResponseMode == "transform" || r.PublicResponse.Format != "json" {
+		return
+	}
+	r.PublicResponse.Mapping = nil
+	if r.ResponseMode == "passthrough" {
+		r.PublicResponse.Schema = nil
+	}
+	if ext.successStatuses != nil && len(*ext.successStatuses) > 0 {
+		r.Outcome.SuccessStatuses = *ext.successStatuses
+		r.PublicResponse.Status = r.Outcome.SuccessStatuses[0]
+	}
+	if ext.errorStatuses != nil {
+		r.Outcome.ErrorStatuses = *ext.errorStatuses
+	}
+	for _, status := range slices.Concat(r.Outcome.SuccessStatuses, r.Outcome.ErrorStatuses) {
+		if op.Responses == nil || op.Responses.Value(fmt.Sprint(status)) == nil {
+			c.Status = "unsupported"
+			c.diagnose("INVALID_EXTENSION", "Missing declared response status.", "Document each direct response status.")
+			return
+		}
+	}
+	c.warn("Review the complete upstream body for every exposed success and error status.")
 }

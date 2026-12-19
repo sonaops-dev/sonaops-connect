@@ -34,7 +34,7 @@ func TestSelectionPreservesUnselectedRoutes(t *testing.T) {
 }
 
 func TestWorkingDraftAllowsIncompleteContract(t *testing.T) {
-	route := contract.Route{GroupID: platform.UUID(), UpstreamID: platform.UUID()}
+	route := contract.Route{RequestMode: "transform", ResponseMode: "transform", GroupID: platform.UUID(), UpstreamID: platform.UUID()}
 	if err := validateWorkingDraft(route); err != nil {
 		t.Fatal(err)
 	}

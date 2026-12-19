@@ -20,7 +20,7 @@ BEGIN
   INSERT INTO management.upstreams(id,name,identifier,draft) VALUES(upstream_key,'Test upstream','test-upstream','{}');
   INSERT INTO management.api_groups(id,key,name) VALUES(group_key,'test-module','Test module');
   document := jsonb_build_object('name','','method','','path','','group_id',group_key,'upstream_id',upstream_key,
-    'public_request','{}'::jsonb,'upstream_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb);
+    'request_mode','transform','response_mode','transform','public_request','{}'::jsonb,'upstream_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb);
   INSERT INTO management.apis(id,key,group_id,upstream_id,name,method,path,draft)
     VALUES(api_key,'test-operation',group_key,upstream_key,'','','',document);
   UPDATE management.apis SET draft_generation=99 WHERE id=api_key RETURNING draft_generation INTO generation;
@@ -47,7 +47,7 @@ BEGIN
   INSERT INTO management.apis(id,key,group_id,upstream_id,name,method,path,draft)
     VALUES(api_key,'revision-operation',group_key,upstream_key,'Operation','GET','/api/test',jsonb_build_object(
       'name','Operation','method','GET','path','/api/test','group_id',group_key,'upstream_id',upstream_key,
-      'public_request','{}'::jsonb,'upstream_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb));
+      'request_mode','transform','response_mode','transform','public_request','{}'::jsonb,'upstream_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb));
   INSERT INTO management.upstream_revisions(upstream_id,draft_generation,digest,definition,actor_id)
     VALUES(upstream_key,1,digest_value,'{}',actor_key) RETURNING id INTO upstream_revision_key;
   INSERT INTO management.api_revisions(api_id,draft_generation,digest,definition,compiler_digest,actor_id)

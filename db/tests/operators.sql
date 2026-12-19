@@ -68,7 +68,7 @@ BEGIN
   INSERT INTO management.apis(id,key,group_id,upstream_id,name,method,path,draft)
     VALUES(api_key,'operator-api',group_key,upstream_key,'Operator API','GET','/api/operator',jsonb_build_object(
       'name','Operator API','method','GET','path','/api/operator','group_id',group_key,'upstream_id',upstream_key,
-      'public_request',jsonb_build_object('format','none'),'upstream_request',jsonb_build_object('format','none'),
+      'request_mode','transform','response_mode','transform','public_request',jsonb_build_object('format','none'),'upstream_request',jsonb_build_object('format','none'),
       'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb));
   BEGIN
     PERFORM auth.provision_developer('Denied developer','denied@fixture.invalid','organization','',ARRAY[api_key],operator_key,'hash',now()+interval '1 hour',access_context);

@@ -14,12 +14,14 @@ import (
 const maxBindings = 128
 
 type RequestValues struct {
-	Raw     *RawPayload
-	Path    map[string]string
-	Query   url.Values
-	Headers http.Header
-	Body    any
-	HasBody bool
+	JSONBytes       []byte `json:"-"`
+	JSONContentType string `json:"-"`
+	Raw             *RawPayload
+	Path            map[string]string
+	Query           url.Values
+	Headers         http.Header
+	Body            any
+	HasBody         bool
 }
 
 type Invocation struct {
@@ -33,18 +35,20 @@ type Invocation struct {
 }
 
 type BuiltRequest struct {
-	WebhookEventID string
-	PublicPath     map[string]string
-	Raw            *RawPayload
-	IdempotencyKey string
-	RequestDigest  string
-	ContentDigest  *[sha256.Size]byte
-	ResumeCursor   string
-	Path           map[string]string
-	Query          url.Values
-	Headers        http.Header
-	Body           any
-	HasBody        bool
+	JSONBytes       []byte `json:"-"`
+	JSONContentType string `json:"-"`
+	WebhookEventID  string
+	PublicPath      map[string]string
+	Raw             *RawPayload
+	IdempotencyKey  string
+	RequestDigest   string
+	ContentDigest   *[sha256.Size]byte
+	ResumeCursor    string
+	Path            map[string]string
+	Query           url.Values
+	Headers         http.Header
+	Body            any
+	HasBody         bool
 }
 
 type ValidationError struct {
@@ -77,6 +81,7 @@ type boundTarget struct {
 }
 
 type requestPlan struct {
+	direct           bool
 	public, upstream RequestSpec
 	bindings         []boundTarget
 }
@@ -98,7 +103,7 @@ func businessHeader(name string) bool {
 	return true
 }
 
-func checkRequest(spec RequestSpec, segments []string, public bool) error {
+func checkRequest(spec RequestSpec, segments []string, public, direct bool) error {
 	if spec.Format == "raw" {
 		if spec.Body != nil {
 			return errors.New("raw request cannot declare a JSON body")
@@ -115,7 +120,7 @@ func checkRequest(spec RequestSpec, segments []string, public bool) error {
 	if spec.Format == "none" && (spec.Body != nil || spec.BodyRequired) {
 		return errors.New("none request cannot declare a body")
 	}
-	if spec.Format == "json" && spec.Body == nil {
+	if spec.Format == "json" && spec.Body == nil && !direct {
 		return errors.New("json request requires a declared body schema")
 	}
 	budget := maxSchemaNodes
@@ -160,7 +165,7 @@ func checkRequest(spec RequestSpec, segments []string, public bool) error {
 		}
 	}
 	if spec.Body == nil {
-		if spec.BodyRequired && spec.Format != "raw" {
+		if spec.BodyRequired && spec.Format != "raw" && !direct {
 			return errors.New("required request body must have a schema")
 		}
 		return nil
@@ -168,7 +173,7 @@ func checkRequest(spec RequestSpec, segments []string, public bool) error {
 	if err := checkSchema(*spec.Body, 0, &budget); err != nil {
 		return err
 	}
-	return checkBodyDefaults(*spec.Body, public, spec.BodyRequired)
+	return checkBodyDefaults(*spec.Body, public && !direct, spec.BodyRequired)
 }
 
 func checkDefault(raw json.RawMessage, schema Schema, allowed bool) error {
@@ -226,16 +231,22 @@ func resolveField(spec RequestSpec, field string) (fieldSpec, bool) {
 func compileRequest(route Route) (requestPlan, error) {
 	publicSegments, _ := pattern(route.Path)
 	upstreamSegments, _ := pattern(route.UpstreamPath)
-	if err := checkRequest(route.PublicRequest, publicSegments, true); err != nil {
+	direct := route.RequestMode != "transform" && route.PublicRequest.Format != "raw"
+	if direct {
+		if err := route.inheritParameters(); err != nil {
+			return requestPlan{}, err
+		}
+	}
+	if err := checkRequest(route.PublicRequest, publicSegments, true, direct); err != nil {
 		return requestPlan{}, fmt.Errorf("public request: %w", err)
 	}
-	if err := checkRequest(route.UpstreamRequest, upstreamSegments, false); err != nil {
+	if err := checkRequest(route.UpstreamRequest, upstreamSegments, false, direct); err != nil {
 		return requestPlan{}, fmt.Errorf("upstream request: %w", err)
 	}
 	if len(route.Bindings) > maxBindings {
 		return requestPlan{}, errors.New("too many bindings")
 	}
-	plan := requestPlan{public: route.PublicRequest, upstream: route.UpstreamRequest}
+	plan := requestPlan{direct: direct && route.PublicRequest.Format == "json", public: route.PublicRequest, upstream: route.UpstreamRequest}
 	assigned := map[string]bool{}
 	for _, binding := range route.Bindings {
 		target := binding.Target
@@ -563,6 +574,12 @@ func (plan requestPlan) read(input RequestValues) (map[string]any, error) {
 	if input.Raw != nil {
 		return nil, &ValidationError{"body", "raw body is not declared"}
 	}
+	if plan.direct {
+		if err := plan.checkDirectInput(input); err != nil {
+			return nil, err
+		}
+		return inputs, nil
+	}
 	if plan.public.Body == nil {
 		if input.HasBody {
 			return nil, &ValidationError{"body", "request body is not declared"}
@@ -696,6 +713,10 @@ func (plan *Plan) BuildWithBudget(input RequestValues, invocation Invocation, ev
 	out.ResumeCursor, err = plan.StreamCursor(input.Headers)
 	if err != nil {
 		return out, err
+	}
+	if plan.DirectRequest() {
+		out.Body, out.HasBody = input.Body, input.HasBody
+		out.JSONBytes, out.JSONContentType = input.JSONBytes, input.JSONContentType
 	}
 	var body map[string]any
 	for _, target := range plan.request.bindings {

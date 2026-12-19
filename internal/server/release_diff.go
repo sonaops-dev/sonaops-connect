@@ -248,6 +248,9 @@ func collectResponseFields(schema *contract.Schema, path string, names map[strin
 
 func rawExposureWarnings(route contract.Route) []string {
 	warnings := []string{}
+	if route.ResponseMode != "transform" && route.PublicResponse.Format == "json" {
+		warnings = append(warnings, "The complete upstream JSON body is public for every allowed success and error status. No fields are removed.")
+	}
 	if route.PublicRequest.Raw != nil {
 		warnings = append(warnings, "Raw request bytes bypass field filtering; verify upstream parsing and business validation.")
 	}

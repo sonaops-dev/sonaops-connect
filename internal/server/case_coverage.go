@@ -28,7 +28,7 @@ type coverageCell struct {
 // internal to an expression or a claim about live transport failures.
 func applicableScenarios(route contract.Route) []coverageCell {
 	req := route.PublicRequest
-	hasInput := req.Body != nil || req.Raw != nil || len(req.Query)+len(req.Path)+len(req.Headers) > 0
+	hasInput := req.Format == "json" || req.Body != nil || req.Raw != nil || len(req.Query)+len(req.Path)+len(req.Headers) > 0
 	cells := []coverageCell{}
 	add := func(name string, applicable bool) {
 		state := "not_applicable"
@@ -45,7 +45,10 @@ func applicableScenarios(route contract.Route) []coverageCell {
 	add("records", route.PublicResponse.Mode == "records")
 	add("duplex", route.WebSocketPolicy != nil)
 	add("raw", req.Raw != nil || route.PublicResponse.Raw != nil)
-	if len(route.Outcome.Errors) == 0 {
+	for _, status := range route.Outcome.ErrorStatuses {
+		add(errorScenario(status, status, "UPSTREAM_BUSINESS_ERROR"), true)
+	}
+	if len(route.Outcome.Errors)+len(route.Outcome.ErrorStatuses) == 0 {
 		add("error", false)
 	}
 	for _, rule := range route.Outcome.Errors {
@@ -92,6 +95,9 @@ func sampleScenarios(route contract.Route, in candidateSample) []string {
 			paths = append(paths, errorScenario(rule.UpstreamStatus, rule.Status, rule.Code))
 			break
 		}
+	}
+	if in.Expected.Status == in.Fixture.Status && slices.Contains(route.Outcome.ErrorStatuses, in.Expected.Status) && in.Expected.Code == "UPSTREAM_BUSINESS_ERROR" {
+		paths = append(paths, errorScenario(in.Expected.Status, in.Expected.Status, in.Expected.Code))
 	}
 	return paths
 }

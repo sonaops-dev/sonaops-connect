@@ -80,6 +80,7 @@ func taskRoute(role, version, mode string, recoverByKey bool) Route {
 	out := Route{
 		ID: version + "-" + role, Name: "Jobs " + role, UpstreamID: "jobs-upstream",
 		GroupID: "jobs-group", Method: method, UpstreamMethod: method, Path: path, UpstreamPath: path,
+		RequestMode: "transform", ResponseMode: "transform",
 		PublicRequest: RequestSpec{Format: "none"}, UpstreamRequest: RequestSpec{Format: "none"},
 		PublicResponse: ResponseSpec{Mode: "single", Format: "json", Status: http.StatusOK, Schema: &schema, Mapping: &projection},
 		Outcome:        Outcome{SuccessStatuses: []int{http.StatusOK}},

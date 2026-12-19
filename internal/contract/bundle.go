@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	BundleVersion  = "sonaops.io/v7"
+	BundleVersion  = "sonaops.io/v8"
 	BundleKind     = "ApiBundle"
 	MaxBundleBytes = 4 << 20
 	MaxBundleAPIs  = 200
@@ -39,6 +39,8 @@ type APIDefinition struct {
 	UpstreamPath    string                `json:"upstream_path"`
 	TimeoutMS       int                   `json:"timeout_ms"`
 	RatePerMinute   int                   `json:"rate_per_minute"`
+	RequestMode     string                `json:"request_mode"`
+	ResponseMode    string                `json:"response_mode"`
 	PublicRequest   RequestSpec           `json:"public_request"`
 	UpstreamRequest RequestSpec           `json:"upstream_request"`
 	Bindings        []Binding             `json:"bindings"`
@@ -51,7 +53,7 @@ func DefinitionOf(r Route) APIDefinition {
 		Name: r.Name, Description: r.Description, Method: r.Method, Path: r.Path,
 		UpstreamMethod: r.UpstreamMethod, UpstreamPath: r.UpstreamPath,
 		TimeoutMS: r.TimeoutMS, RatePerMinute: r.RatePerMinute,
-		PublicRequest: r.PublicRequest, UpstreamRequest: r.UpstreamRequest,
+		RequestMode: r.RequestMode, ResponseMode: r.ResponseMode, PublicRequest: r.PublicRequest, UpstreamRequest: r.UpstreamRequest,
 		Bindings: r.Bindings, PublicResponse: r.PublicResponse, Outcome: r.Outcome,
 	}
 }
@@ -62,7 +64,7 @@ func (d APIDefinition) Route(groupID, upstreamID string) Route {
 		GroupID: groupID, UpstreamID: upstreamID,
 		UpstreamMethod: d.UpstreamMethod, UpstreamPath: d.UpstreamPath,
 		TimeoutMS: d.TimeoutMS, RatePerMinute: d.RatePerMinute,
-		PublicRequest: d.PublicRequest, UpstreamRequest: d.UpstreamRequest,
+		RequestMode: d.RequestMode, ResponseMode: d.ResponseMode, PublicRequest: d.PublicRequest, UpstreamRequest: d.UpstreamRequest,
 		Bindings: d.Bindings, PublicResponse: d.PublicResponse, Outcome: d.Outcome,
 	}
 }

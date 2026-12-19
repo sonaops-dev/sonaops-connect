@@ -328,6 +328,9 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 		values.Raw = &contract.RawPayload{Reader: io.NopCloser(bytes.NewReader(raw)), ContentType: in.Input.Raw.ContentType, Length: int64(len(raw)), Summary: &summary}
 	}
 	if values.HasBody {
+		if plan.DirectRequest() {
+			values.JSONBytes = in.Input.Body
+		}
 		values.Body, err = contract.DecodeJSON(in.Input.Body)
 		if err != nil {
 			return nil, err
@@ -359,6 +362,9 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 		actual.Upstream.HasBody = true
 	}
 	if built.HasBody {
+		if plan.DirectRequest() && !bytes.Equal(in.Input.Body, built.JSONBytes) {
+			return actual, errors.New("Direct request bytes changed")
+		}
 		actual.Upstream.Body, err = json.Marshal(built.Body)
 		if err != nil {
 			return actual, err
@@ -450,7 +456,17 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 				return actual, err
 			}
 		}
-		result = plan.RespondWithBudget(in.Fixture.Status, body, hasBody, budget, values.Path)
+		if plan.DirectResponse() {
+			result = plan.RespondJSON(in.Fixture.Status, in.Fixture.Body)
+			if result.Direct {
+				if !bytes.Equal(result.JSONBytes, in.Fixture.Body) {
+					return actual, errors.New("Direct response bytes changed")
+				}
+				result.Data = body
+			}
+		} else {
+			result = plan.RespondWithBudget(in.Fixture.Status, body, hasBody, budget, values.Path)
+		}
 	}
 	data, err := json.Marshal(result.Data)
 	if err != nil {

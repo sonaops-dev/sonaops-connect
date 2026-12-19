@@ -89,7 +89,7 @@ func selectImportDrafts(in apiImportPlanInput, candidates []importCandidate) ([]
 		if candidate.requiresBody && r.UpstreamRequest.Format == "none" {
 			return nil, bundleInputError("Provide an explicit upstream request body contract")
 		}
-		if candidate.requiresResponse && r.PublicResponse.Schema == nil && r.PublicResponse.Raw == nil {
+		if candidate.requiresResponse && r.ResponseMode != "passthrough" && r.PublicResponse.Schema == nil && r.PublicResponse.Raw == nil {
 			return nil, bundleInputError("Provide an explicit success response contract")
 		}
 		for name := range candidate.Route.PublicResponse.Events {

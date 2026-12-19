@@ -17,6 +17,7 @@ func fixtureBundle() contract.APIBundle {
 		APIs: []contract.BundleAPI{{
 			Key: "orders.get", GroupKey: "orders", UpstreamKey: "order-service",
 			Definition: contract.APIDefinition{
+				RequestMode: "transform", ResponseMode: "transform",
 				PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"},
 				Name: "Orders", Method: "GET", Path: "/api/orders", UpstreamMethod: "GET", UpstreamPath: "/orders",
 				PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, Outcome: contract.Outcome{SuccessStatuses: []int{200}},

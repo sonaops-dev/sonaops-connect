@@ -35,6 +35,7 @@ func TestGeneratedOpenAPIHasValidSchemaAndClientCredentials(t *testing.T) {
 		ID: "example", Name: "Lookup", Group: "Protocol fixture", Method: http.MethodPost,
 		Path: "/api/lookup/{id}", UpstreamID: "private-upstream", UpstreamPath: "/private",
 		UpstreamRequest: contract.RequestSpec{Format: "none"},
+		RequestMode:     "transform", ResponseMode: "transform",
 		PublicRequest: contract.RequestSpec{Format: "json",
 			Path:         map[string]contract.Parameter{"id": {Schema: contract.Schema{Type: "string"}, Required: true}},
 			Query:        map[string]contract.Parameter{"limit": {Schema: contract.Schema{Type: "integer"}, Default: json.RawMessage("3")}},
@@ -218,9 +219,10 @@ func TestReleaseRejectsEquivalentRouteShapes(t *testing.T) {
 		Path: "/api/fixture/{id}", UpstreamMethod: http.MethodGet, UpstreamPath: "/fixture",
 		RatePerMinute: 10, TimeoutMS: 1000,
 		UpstreamRequest: contract.RequestSpec{Format: "none"},
-		PublicRequest:   contract.RequestSpec{Format: "none", Path: map[string]contract.Parameter{"id": {Schema: contract.Schema{Type: "string"}, Required: true}}},
-		PublicResponse:  contract.ResponseSpec{Mode: "single", Format: "json", Status: 200},
-		Outcome:         contract.Outcome{SuccessStatuses: []int{200}},
+		RequestMode:     "transform", ResponseMode: "transform",
+		PublicRequest:  contract.RequestSpec{Format: "none", Path: map[string]contract.Parameter{"id": {Schema: contract.Schema{Type: "string"}, Required: true}}},
+		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200},
+		Outcome:        contract.Outcome{SuccessStatuses: []int{200}},
 	}
 	if err := validateReleaseRoutes([]contract.Route{route}, upstreams); err != nil {
 		t.Fatal(err)

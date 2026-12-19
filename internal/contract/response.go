@@ -30,6 +30,9 @@ func Compile(route Route) (*Plan, error) {
 }
 
 func compileResolvedRoute(route Route) (*Plan, error) {
+	if err := route.checkModes(); err != nil {
+		return nil, err
+	}
 	if err := validateRoute(route); err != nil {
 		return nil, err
 	}
@@ -67,6 +70,13 @@ func compileResolvedRoute(route Route) (*Plan, error) {
 			return nil, err
 		}
 		return &Plan{task: route.Task, request: request, events: events, records: records, response: handshake, transfer: route.TransferPolicy}, nil
+	}
+	if route.directResponse() {
+		response, err := route.compileDirectResponse()
+		if err != nil {
+			return nil, err
+		}
+		return &Plan{request: request, response: response}, nil
 	}
 	response, err := compileResponse(route.PublicResponse, route.Outcome, route.InboundWebhook != nil)
 	if err != nil {
@@ -353,10 +363,13 @@ func (p projectionPlan) apply(parent any, budget *int, budgets ...*EvaluationBud
 }
 
 type Result struct {
-	Status  int    `json:"status"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Data    any    `json:"data"`
+	JSONBytes       []byte `json:"-"`
+	JSONContentType string `json:"-"`
+	Direct          bool   `json:"-"`
+	Status          int    `json:"status"`
+	Code            string `json:"code"`
+	Message         string `json:"message"`
+	Data            any    `json:"data"`
 
 	responseError error
 }
@@ -388,6 +401,9 @@ type errorPlan struct {
 }
 
 type responsePlan struct {
+	direct         bool
+	schema         *Schema
+	business       map[int]bool
 	status         int
 	projection     *projectionPlan
 	success        map[int]bool
@@ -468,6 +484,9 @@ func compileResponse(spec ResponseSpec, outcome Outcome, allowAcknowledgement bo
 
 func (plan *Plan) NeedsResponseBody(status int) bool {
 	p := plan.response
+	if p.direct {
+		return status != 204 && status != 205 && (p.success[status] || p.business[status])
+	}
 	return len(p.conditionalErr[status]) > 0 || p.success[status] && (p.predicate != nil || p.projection != nil)
 }
 
@@ -478,6 +497,9 @@ func (plan *Plan) Respond(status int, body any, hasBody bool, publicPath map[str
 func (plan *Plan) RespondWithBudget(status int, body any, hasBody bool, evaluation *EvaluationBudget, publicPath map[string]string) Result {
 	evaluation = evaluationBudget([]*EvaluationBudget{evaluation})
 	p := plan.response
+	if p.direct {
+		return plan.directResult(status, body, hasBody)
+	}
 	failure := responseFailure(nil)
 	if hasBody {
 		var match *Result

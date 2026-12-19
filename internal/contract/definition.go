@@ -188,6 +188,7 @@ type ErrorRule struct {
 }
 
 type Outcome struct {
+	ErrorStatuses   []int       `json:"error_statuses,omitempty"`
 	SuccessStatuses []int       `json:"success_statuses"`
 	Success         *Predicate  `json:"success,omitempty"`
 	Errors          []ErrorRule `json:"errors,omitempty"`
@@ -221,6 +222,8 @@ type PublicStreamPolicy struct {
 }
 
 type PublicAPI struct {
+	SuccessStatuses []int                  `json:"success_statuses,omitempty"`
+	ErrorStatuses   []int                  `json:"error_statuses,omitempty"`
 	InboundWebhook  *PublicInboundWebhook  `json:"inbound_webhook,omitempty"`
 	WebSocketPolicy *PublicWebSocketPolicy `json:"websocket_policy,omitempty"`
 	ConsumerVersion *PublicConsumerVersion `json:"consumer_version,omitempty"`
@@ -235,6 +238,8 @@ type PublicAPI struct {
 	Group           string                 `json:"group,omitempty"`
 	Method          string                 `json:"method"`
 	Path            string                 `json:"path"`
+	RequestMode     string                 `json:"request_mode"`
+	ResponseMode    string                 `json:"response_mode"`
 	PublicRequest   RequestSpec            `json:"public_request"`
 	PublicResponse  PublicResponse         `json:"public_response"`
 	ErrorResponses  []PublicError          `json:"error_responses"`
@@ -248,10 +253,14 @@ func (r Route) PublicAPI() (PublicAPI, error) {
 	r = expanded
 	api := PublicAPI{
 		ID: r.ID, Name: r.Name, Description: r.Description, GroupID: r.GroupID, Group: r.Group,
-		Method: r.Method, Path: r.Path, PublicRequest: r.PublicRequest,
+		RequestMode: r.RequestMode, ResponseMode: r.ResponseMode, Method: r.Method, Path: r.Path, PublicRequest: r.PublicRequest,
 		TransferPolicy: r.TransferPolicy,
 		PublicResponse: PublicResponse{Raw: r.PublicResponse.Raw, Mode: r.PublicResponse.Mode, Format: r.PublicResponse.Format, Status: r.PublicResponse.Status, Schema: r.PublicResponse.Schema, Events: publicEvents(r.PublicResponse.Events)},
 		ErrorResponses: []PublicError{},
+	}
+	if r.directResponse() {
+		api.SuccessStatuses = r.Outcome.SuccessStatuses
+		api.ErrorStatuses = r.Outcome.ErrorStatuses
 	}
 	if r.Task != nil {
 		api.Task = &PublicTaskOperation{

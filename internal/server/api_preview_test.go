@@ -18,7 +18,7 @@ func TestPreviewAPIMapsWithoutPersistenceOrGateway(t *testing.T) {
 	data := []byte(`{
         "route":{"name":"Preview","path":"/api/stock/{id}","method":"GET",
         "upstream_method":"GET","upstream_path":"/internal/{sku}",
-        "public_request":{"format":"none","path":{"id":{"required":true,"schema":{"type":"string"}}}},
+        "request_mode":"transform","response_mode":"transform","public_request":{"format":"none","path":{"id":{"required":true,"schema":{"type":"string"}}}},
         "upstream_request":{"format":"none","path":{"sku":{"required":true,"schema":{"type":"string"}}}},
         "bindings":[{"target":"path.sku","source":{"kind":"public","ref":"path.id"}}],
         "public_response":{"format":"json","mode":"single","status":200},

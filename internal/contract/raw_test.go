@@ -11,6 +11,7 @@ func rawFixture() Route {
 	r := snapshotFixture().Routes[0]
 	r.Path, r.UpstreamPath = "/api/files", "/files"
 	r.Method, r.UpstreamMethod = "POST", "POST"
+	r.RequestMode, r.ResponseMode = "passthrough", "passthrough"
 	r.PublicRequest = RequestSpec{Format: "raw", BodyRequired: true, Raw: &RawBodySpec{MediaTypes: []string{"multipart/form-data", "application/pdf"}, MaxBytes: 1024}}
 	r.UpstreamRequest = r.PublicRequest
 	r.Bindings = nil

@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const PublicCompatibilityRulesVersion = 1
+const PublicCompatibilityRulesVersion = 2
 
 type CompatibilityLevel string
 
@@ -42,6 +42,10 @@ func ComparePublic(previous, desired PublicAPI) PublicComparison {
 	diff := PublicComparison{Classification: PublicCompatible, Changes: []PublicChange{}}
 	diff.changed("/method", PublicBreaking, "public HTTP method changed", previous.Method, desired.Method)
 	diff.changed("/path", PublicBreaking, "public route changed", previous.Path, desired.Path)
+	diff.changed("/request_mode", PublicReviewRequired, "request processing changed", previous.RequestMode, desired.RequestMode)
+	diff.changed("/response_mode", PublicBreaking, "public response processing changed", previous.ResponseMode, desired.ResponseMode)
+	diff.changed("/success_statuses", PublicBreaking, "public success statuses changed", previous.SuccessStatuses, desired.SuccessStatuses)
+	diff.changed("/error_statuses", PublicBreaking, "public error statuses changed", previous.ErrorStatuses, desired.ErrorStatuses)
 	diff.compareRequest(previous.PublicRequest, desired.PublicRequest)
 	diff.compareResponse(previous.PublicResponse, desired.PublicResponse)
 	diff.compareStream(previous.StreamPolicy, desired.StreamPolicy)

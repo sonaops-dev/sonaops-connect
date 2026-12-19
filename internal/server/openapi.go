@@ -126,6 +126,17 @@ func publicOperation(route contract.PublicAPI, path string) jsonObject {
 	if len(parameters) > 0 {
 		out["parameters"] = parameters
 	}
+	out["x-sonaops-request-mode"] = route.RequestMode
+	out["x-sonaops-response-mode"] = route.ResponseMode
+	if len(route.SuccessStatuses) > 0 {
+		out["x-sonaops-success-statuses"] = route.SuccessStatuses
+	}
+	if len(route.ErrorStatuses) > 0 {
+		out["x-sonaops-error-statuses"] = route.ErrorStatuses
+	}
+	if route.PublicRequest.Format == "json" && route.RequestMode == "passthrough" {
+		out["requestBody"] = jsonObject{"required": route.PublicRequest.BodyRequired, "content": jsonContent(jsonObject{})}
+	}
 	if body := route.PublicRequest.Body; body != nil {
 		out["requestBody"] = jsonObject{"required": route.PublicRequest.BodyRequired, "content": jsonContent(body)}
 	}
@@ -178,6 +189,27 @@ func documentParameter(name, location string, parameter contract.Parameter) json
 }
 
 func documentResponses(route contract.PublicAPI) jsonObject {
+	if len(route.SuccessStatuses) > 0 {
+		platformError := documentResponse("Gateway error", jsonObject{"type": "null"}, nil)
+		responses := jsonObject{"default": platformError}
+		var schema any = jsonObject{}
+		if route.PublicResponse.Schema != nil {
+			schema = route.PublicResponse.Schema
+		}
+		for _, status := range slices.Concat(route.SuccessStatuses, route.ErrorStatuses) {
+			response := jsonObject{"description": "Complete upstream response without an envelope", "headers": platformError["headers"]}
+			if status != 204 && status != 205 {
+				data := schema
+				if status >= 400 {
+					response["description"] = "Upstream business response or gateway error"
+					data = jsonObject{"anyOf": []any{schema, platformError["content"].(jsonObject)["application/json"].(jsonObject)["schema"]}}
+				}
+				response["content"] = jsonContent(data)
+			}
+			responses[strconv.Itoa(status)] = response
+		}
+		return responses
+	}
 	successStatus := route.PublicResponse.Status
 	successData := any(jsonObject{"type": "null"})
 	if route.PublicResponse.Schema != nil {

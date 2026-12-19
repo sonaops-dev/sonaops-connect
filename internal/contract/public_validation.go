@@ -11,6 +11,12 @@ func (p *Plan) ValidatePublicData(value any) error {
 	if p == nil || p.IsStream() {
 		return errors.New("single public data requires a JSON response plan")
 	}
+	if p.DirectResponse() {
+		if p.response.schema == nil {
+			return nil
+		}
+		return validateValue(*p.response.schema, value)
+	}
 	if p.response.projection == nil {
 		if value != nil {
 			return errors.New("public response must have null data")

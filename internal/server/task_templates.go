@@ -120,7 +120,8 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 				FileInput:              in.FileInput,
 				StatusRetentionSeconds: in.StatusRetention, ResultRetentionSeconds: in.ResultRetention,
 			},
-			Description:     "Durable task owned by the upstream. Validate trusted developer/application ownership for every task, key and event. Disconnecting does not cancel the task.",
+			Description: "Durable task owned by the upstream. Validate trusted developer/application ownership for every task, key and event. Disconnecting does not cancel the task.",
+			RequestMode: "transform", ResponseMode: "transform",
 			PublicRequest:   contract.RequestSpec{Format: "none"},
 			UpstreamRequest: contract.RequestSpec{Format: "none"},
 			Bindings:        []contract.Binding{},
@@ -134,6 +135,7 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 		}
 		if role == "submit" {
 			if in.FileInput == contract.TaskFileRaw {
+				r.RequestMode = "passthrough"
 				r.PublicRequest = contract.RequestSpec{Format: "raw", Raw: rawInput, BodyRequired: true}
 				r.TransferPolicy = defaultTransferPolicy()
 			} else {
@@ -192,6 +194,7 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 				contract.ErrorRule{UpstreamStatus: 424, Status: 409, Code: "TASK_CANCELLED", Message: "Task was cancelled"},
 			)
 			if in.ResultFormat == "raw" {
+				r.ResponseMode = "passthrough"
 				r.PublicResponse = contract.ResponseSpec{
 					Mode: "single", Format: "raw", Status: 200,
 					Raw: &contract.RawBodySpec{
