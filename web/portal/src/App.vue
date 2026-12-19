@@ -73,16 +73,6 @@ const navigation = computed(() => [
     group: t('portal.developerTools'),
   },
 ])
-const details = computed<Record<string, string>>(() => ({
-  overview: t('portal.viewYourApplicationsAvailableApisAndRecentCalls'),
-  catalog: t('portal.browseApisAvailableToYourDeveloperAccountAnd'),
-  debug: t('portal.callAvailableApisThroughTheGatewayWithA'),
-  applications: t('portal.createApplicationsAndManageApiScopeCredentialsAnd'),
-  logs: t('portal.searchRedactedRequestLogsForYourApplications'),
-  help: t('portal.useOauth20ClientCredentialsToObtain'),
-  account: t('portal.manageYourPasswordAndPortalSessions'),
-}))
-
 const currentPage = ref<{
   canLeave?: () => boolean | Promise<boolean>
   canChangeSelection?: (id: string, application: string) => boolean | Promise<boolean>
@@ -107,7 +97,6 @@ const { platform } = usePlatform('common.developerPortal', () =>
 )
 const heading = computed(() => ({
   title: navigation.value.find((item) => item.name === page.value)?.title ?? '',
-  description: details.value[page.value],
 }))
 const debugSelection = computed(() =>
   page.value === 'debug' ? (params.value.get('api') ?? '') : '',

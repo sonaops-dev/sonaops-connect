@@ -18,7 +18,6 @@ import {
   Badge,
   Textarea,
 } from '@arco-design/web-vue'
-import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import APISelection from '../../../shared/src/APISelection.vue'
@@ -233,12 +232,18 @@ async function save() {
   <PageView
     layout="list"
     :title="props.heading.title"
-    :description="props.heading.description"
     :load-status="status"
     :load-error="error"
-    :reload="status === 'initial-error' ? refresh : undefined"
+    :reload="refresh"
     :reload-busy="busy"
-  >
+    ><template #actions>
+      <Button
+        type="primary"
+        :disabled="status !== 'ready'"
+        @click="openApplication()"
+        >{{ t('applications.createApplication') }}</Button
+      >
+    </template>
     <Alert
       v-if="selectionMissing"
       type="warning"
@@ -275,32 +280,12 @@ async function save() {
       </div>
     </Alert>
     <section class="panel list-surface">
-      <ListToolbar
-        :reload="refresh"
-        :loading="busy"
-      >
-        <template #commands>
-          <Button
-            type="primary"
-            :disabled="status !== 'ready'"
-            @click="openApplication()"
-            >{{ t('applications.createApplication') }}</Button
-          >
-        </template>
-      </ListToolbar>
       <Alert
         v-if="!data.apis.length"
         type="info"
         >{{ t('applications.noApisAreCurrentlyAvailableContactYourPlatform') }}</Alert
       >
-      <EmptyState v-if="!data.applications.length"
-        ><Button
-          type="primary"
-          :disabled="status !== 'ready'"
-          @click="openApplication()"
-          >{{ t('applications.createApplication') }}</Button
-        ></EmptyState
-      >
+      <EmptyState v-if="!data.applications.length" />
       <div
         v-else
         class="table-wrap"

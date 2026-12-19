@@ -3,7 +3,7 @@ import { Button } from '@arco-design/web-vue'
 import { t } from './locale'
 import ListToolbar from './ListToolbar.vue'
 
-defineProps<{ loading?: boolean; reload?: () => unknown; reloadBusy?: boolean }>()
+defineProps<{ loading?: boolean }>()
 const emit = defineEmits<{ search: [] }>()
 </script>
 
@@ -12,8 +12,6 @@ const emit = defineEmits<{ search: [] }>()
     as="form"
     class="search-form"
     autocomplete="off"
-    :reload="reload"
-    :loading="reloadBusy"
     @submit.prevent="emit('search')"
   >
     <slot />
@@ -22,18 +20,12 @@ const emit = defineEmits<{ search: [] }>()
       <slot name="criteria" />
       <Button
         html-type="submit"
-        type="primary"
+        type="outline"
         :loading="loading"
         >{{ t('common.search') }}</Button
       >
       <slot name="query-actions" />
     </div>
     <slot name="actions" />
-    <template
-      v-if="$slots.tools"
-      #commands
-    >
-      <slot name="tools" />
-    </template>
   </ListToolbar>
 </template>

@@ -16,7 +16,11 @@ const sampleCount = computed(() =>
     ? props.data[mode.value].count
     : props.data.total,
 )
-const active = computed(() => props.data.buckets.filter((b) => b.total > 0))
+function samples(b: Bucket) {
+  const k = mode.value
+  return k === 'http' || k === 'stream' ? b[k].count : b.total
+}
+const active = computed(() => props.data.buckets.filter((b) => samples(b) > 0))
 const timeline = ref(false)
 const compact = computed(() => active.value.length <= 2 && !timeline.value)
 const percentiles = ['p50_ms', 'p95_ms', 'p99_ms'] as const
@@ -36,18 +40,25 @@ function retryChart() {
   failed.value = false
   retry.value++
 }
-function open(bucket: Bucket, group?: string, protocol?: string) {
-  if (props.disabled || !bucket.total) return
+function open(bucket: Bucket, group?: string, protocol?: string, threshold?: number | null) {
+  if (props.disabled || !bucket.total || threshold === null) return
   const params = new URLSearchParams({ from: bucket.from, to: bucket.to })
   if (group) params.set('result_group', group)
   if (protocol) params.set('protocol', protocol)
+  if (threshold !== undefined) params.set('min_latency_ms', String(threshold))
   emit('logs', params)
 }
 function label(iso: string, long = false) {
-  return iso.slice(long || props.data.buckets.length === 28 ? 5 : 11, 16).replace('T', ' ')
+  return new Date(iso)
+    .toISOString()
+    .slice(long || props.data.buckets.length === 28 ? 5 : 11, 16)
+    .replace('T', ' ')
 }
 function details(b: Bucket) {
-  const prefix = label(b.from, true) + ' – ' + label(b.to, true) + ' UTC'
+  const prefix =
+    [b.from, b.to]
+      .map((value) => new Date(value).toISOString().slice(5, 23).replace('T', ' '))
+      .join(' – ') + ' UTC'
   const lines = [prefix]
   const kind = mode.value
   if (kind === 'volume') {
@@ -64,11 +75,13 @@ function details(b: Bucket) {
         b.total +
         ')',
     )
-  else
-    for (const p of ['p50_ms', 'p95_ms', 'p99_ms'] as const)
+  else {
+    lines.push((zh.value ? '样本 ' : 'Samples ') + b[kind].count)
+    for (const p of percentiles)
       lines.push(
-        p.slice(0, 3).toUpperCase() + '  ' + (b[kind][p] === null ? '—' : b[kind][p] + ' ms'),
+        p.slice(0, 3).toUpperCase() + '  ' + (b[kind][p] === null ? '-' : b[kind][p] + ' ms'),
       )
+  }
   return lines.join('\n')
 }
 let chart: ReturnType<typeof createChart> | undefined
@@ -77,9 +90,15 @@ function move(delta: number) {
   cursor.value = Math.max(0, Math.min(props.data.buckets.length - 1, cursor.value + delta))
   chart?.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: cursor.value })
 }
-function drill(index: number, group?: string) {
+const percentileIndex = ref(1)
+function drill(index: number, group?: string, seriesIndex = percentileIndex.value) {
   const b = props.data.buckets[index]
-  if (b) open(b, group, ['stream', 'http'].includes(mode.value) ? mode.value : undefined)
+  if (!b) return
+  const k = mode.value
+  if (k === 'http' || k === 'stream') {
+    const p = percentiles[seriesIndex]
+    if (p) open(b, undefined, k, b[k][p])
+  } else open(b, k === 'success' ? 'unsuccessful' : group)
 }
 function draw() {
   const el = chartEl.value
@@ -191,6 +210,7 @@ watch(
           mode.value === 'volume' && Object.hasOwn(colors, String(event.seriesId))
             ? String(event.seriesId)
             : undefined,
+          event.seriesIndex,
         ),
       )
       theme.observe(document.body, { attributes: true, attributeFilter: ['arco-theme'] })
@@ -213,7 +233,17 @@ watch(
 <template>
   <section class="trend">
     <header>
-      <h2>{{ zh ? '请求趋势' : 'Request trends' }}</h2>
+      <h2>
+        {{
+          compact && sampleCount
+            ? zh
+              ? '活跃时段'
+              : 'Active intervals'
+            : zh
+              ? '请求趋势'
+              : 'Request trends'
+        }}
+      </h2>
       <RadioGroup
         v-if="data.total"
         v-model="mode"
@@ -241,7 +271,7 @@ watch(
     <template v-else>
       <div class="caption">
         <span v-if="compact"
-          >{{ zh ? '有请求的时段' : 'Active intervals' }} · {{ active.length }} /
+          >{{ zh ? '有样本的时段' : 'Intervals with samples' }} · {{ active.length }} /
           {{ data.buckets.length }} · UTC</span
         >
         <span v-else>{{ label(data.from, true) }} – {{ label(data.to, true) }} UTC</span>
@@ -259,6 +289,17 @@ watch(
                 : 'Active intervals'
           }}
         </button>
+        <span v-if="mode === 'success'">{{
+          zh ? '选择成功率查看未成功请求' : 'Select a rate to inspect unsuccessful requests'
+        }}</span>
+        <span v-if="mode === 'http' || mode === 'stream'"
+          >{{ sampleCount }}
+          {{
+            zh
+              ? '个样本 · 点击分位值查看该耗时及以上请求'
+              : 'samples · select a percentile for requests at or above it'
+          }}</span
+        >
         <span v-if="data.stream_total">{{ zh ? '流式' : 'Streams' }} {{ data.stream_total }}</span>
         <button
           v-if="data.websocket.count"
@@ -283,10 +324,28 @@ watch(
           <button
             :disabled="disabled"
             class="interval"
-            @click="open(b, undefined, mode === 'http' || mode === 'stream' ? mode : undefined)"
+            @click="
+              open(
+                b,
+                mode === 'success' ? 'unsuccessful' : undefined,
+                mode === 'http' || mode === 'stream' ? mode : undefined,
+                mode === 'stream' ? 0 : undefined,
+              )
+            "
           >
             {{ label(b.from, true) }} – {{ label(b.to, b.from.slice(0, 10) !== b.to.slice(0, 10)) }}
-            <strong>{{ b.total.toLocaleString(locale) }} {{ zh ? '次请求' : 'requests' }}</strong>
+            <strong
+              >{{ samples(b).toLocaleString(locale) }}
+              {{
+                mode === 'http' || mode === 'stream'
+                  ? zh
+                    ? '个样本'
+                    : 'samples'
+                  : zh
+                    ? '次请求'
+                    : 'requests'
+              }}</strong
+            >
           </button>
           <template v-if="mode === 'volume' || mode === 'success'">
             <div
@@ -321,10 +380,10 @@ watch(
               v-for="p in percentiles"
               :key="p"
               :disabled="disabled || b[mode][p] === null"
-              @click="open(b, undefined, mode)"
+              @click="open(b, undefined, mode, b[mode][p])"
             >
               {{ p.slice(0, 3).toUpperCase() }}
-              <strong>{{ b[mode][p] === null ? '—' : b[mode][p] + ' ms' }}</strong>
+              <strong>{{ b[mode][p] === null ? '-' : b[mode][p] + ' ms' }}</strong>
             </button>
           </div>
         </div>
@@ -349,9 +408,18 @@ watch(
         @focus="move(0)"
         @keydown.left.prevent="move(-1)"
         @keydown.right.prevent="move(1)"
+        @keydown.up.prevent="percentileIndex = (percentileIndex + 2) % 3"
+        @keydown.down.prevent="percentileIndex = (percentileIndex + 1) % 3"
         @keydown.enter="drill(cursor)"
         @blur="chart?.dispatchAction({ type: 'hideTip' })"
       ></div>
+      <span
+        v-if="!compact && sampleCount && !disabled && (mode === 'stream' || mode === 'http')"
+        class="caption"
+      >
+        {{ zh ? '上下键选择分位值，回车查看日志' : 'Up/down to select percentile, Enter for logs' }}
+        · {{ percentiles[percentileIndex]?.slice(0, 3).toUpperCase() }}
+      </span>
       <span
         class="visually-hidden"
         aria-live="polite"
@@ -381,7 +449,7 @@ header {
   justify-content: space-between;
 }
 h2 {
-  font-size: 16px;
+  font-size: 14px;
   line-height: 24px;
   font-weight: 500;
   margin: 0;

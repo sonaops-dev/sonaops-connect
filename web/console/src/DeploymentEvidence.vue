@@ -79,7 +79,7 @@ const lastConfirmation = computed(() =>
               <dd>{{ row.loaded_generation }} / {{ row.required_generation }}</dd>
               <dt>{{ t('deployment.loadedDigest') }}</dt>
               <dd>
-                <code>{{ row.snapshot_digest || '—' }}</code>
+                <code>{{ row.snapshot_digest || '-' }}</code>
               </dd>
               <dt>{{ t('deployment.expectedDigest') }}</dt>
               <dd>

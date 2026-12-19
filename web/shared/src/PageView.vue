@@ -4,14 +4,15 @@ import { t } from './locale'
 import { Alert, Button } from '@arco-design/web-vue'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import { computed, ref, watch } from 'vue'
+import PageHeader, { type ParentPage } from './PageHeader.vue'
 import PageSkeleton from './PageSkeleton.vue'
 import type { LoadStatus } from './pageData'
 const props = withDefaults(
   defineProps<{
-    compactHeading?: boolean
     layout?: 'list' | 'editor'
     title: string
-    description: string
+    parent?: ParentPage
+    reloadDisabled?: boolean
     loadError?: string
     error?: string
     reload?: () => unknown
@@ -42,52 +43,34 @@ const mayShow = computed(
     class="page-view"
     :class="layout && `page-view--${layout}`"
   >
-    <h1
-      v-if="layout === 'list' && !reload && !$slots.actions"
-      class="visually-hidden"
+    <PageHeader
+      :title="title"
+      :parent="parent"
     >
-      {{ title }}
-    </h1>
-    <header
-      v-else
-      :class="compactHeading ? 'visually-hidden' : 'page-heading'"
-    >
-      <div class="page-title">
-        <div class="action-row">
-          <slot
-            v-if="mayShow"
-            name="before-title"
-          />
-          <h1>{{ title }}</h1>
-          <slot
-            v-if="mayShow"
-            name="after-title"
-          />
-        </div>
-        <Teleport
-          to="#workspace-heading-actions"
-          :disabled="!compactHeading"
-          ><div
-            v-if="reload || ($slots.actions && !loadError)"
-            class="action-row"
-          >
-            <Button
-              v-if="reload"
-              shape="square"
-              :aria-label="t(reloadBusy ? 'pageView.refreshing' : 'pageView.refresh')"
-              :loading="reloadBusy"
-              :disabled="reloadBusy"
-              @click="props.reload?.()"
-            >
-              <template #icon><IconRefresh /></template>
-            </Button>
-            <slot
-              v-if="mayShow && hadSnapshot"
-              name="actions"
-            /></div
-        ></Teleport>
-      </div>
-    </header>
+      <template #after-title
+        ><slot
+          v-if="mayShow"
+          name="after-title"
+      /></template>
+      <template
+        #actions
+        v-if="reload || (mayShow && $slots.actions)"
+      >
+        <Button
+          v-if="reload"
+          shape="square"
+          :aria-label="t(reloadBusy ? 'pageView.refreshing' : 'pageView.refresh')"
+          :loading="reloadBusy"
+          :disabled="reloadBusy || reloadDisabled"
+          @click="props.reload?.()"
+        >
+          <template #icon><IconRefresh /></template>
+        </Button>
+        <slot
+          v-if="mayShow && hadSnapshot"
+          name="actions"
+        /> </template
+    ></PageHeader>
     <Alert
       v-if="loadError || error || loadStatus === 'forbidden'"
       type="error"

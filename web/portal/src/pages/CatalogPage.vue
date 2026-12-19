@@ -235,10 +235,8 @@ const errorColumns = computed(() => [
 <template>
   <PageView
     layout="editor"
-    compact-heading
     class="catalog-page"
     :title="props.heading.title"
-    :description="props.heading.description"
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
@@ -968,7 +966,7 @@ const errorColumns = computed(() => [
 }
 .catalog-example-column h3 {
   margin: 0 0 8px;
-  font-size: 16px;
+  font-size: 14px;
 }
 .catalog-empty {
   align-self: start;
@@ -1006,7 +1004,7 @@ const errorColumns = computed(() => [
 }
 .catalog-document h3 {
   margin: 24px 0 12px;
-  font-size: 16px;
+  font-size: 14px;
 }
 .endpoint {
   margin: 12px 0 16px;

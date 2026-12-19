@@ -82,7 +82,7 @@ h3 {
 }
 h2,
 h3 {
-  font-size: 16px;
+  font-size: 14px;
 }
 small {
   font-size: 12px;
@@ -124,7 +124,7 @@ pre {
 }
 .panel-title h2,
 .panel h2 {
-  font-size: 16px;
+  font-size: 14px;
 }
 .panel-title p,
 .panel p {
@@ -388,7 +388,7 @@ legend {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-:is(.page-title, .list-toolbar, .workspace-drawer-body, .workspace-modal)
+:is(.page-header, .list-toolbar, .workspace-drawer-body, .workspace-modal)
   .arco-btn-icon-only
   .arco-icon,
 .arco-drawer-header .arco-icon {
@@ -763,14 +763,6 @@ body[arco-theme='dark'] .sidebar {
     clip-path: inset(50%);
   }
 }
-.workspace-breadcrumb {
-  flex: none;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  padding-block: 8px;
-}
 .form-language-select {
   flex: none;
   margin-inline-end: auto;
@@ -806,8 +798,7 @@ body[arco-theme='dark'] .sidebar {
   min-height: 32px;
   margin-bottom: 16px;
 }
-.list-toolbar__filters,
-.list-toolbar__commands {
+.list-toolbar__filters {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -815,10 +806,6 @@ body[arco-theme='dark'] .sidebar {
 }
 .list-toolbar__filters {
   gap: 12px;
-}
-.list-toolbar__commands {
-  gap: 8px;
-  margin-inline-start: auto;
 }
 .list-toolbar__filters > .list-toolbar__field {
   flex: 1 1 180px;
@@ -828,12 +815,6 @@ body[arco-theme='dark'] .sidebar {
 }
 .search-form .list-toolbar__filters {
   flex: 1 1 auto;
-}
-.search-form:has(.list-toolbar__commands) .list-toolbar__filters:has(> .list-toolbar__field) {
-  flex: 1 1 560px;
-}
-.search-form:has(.list-toolbar__commands) .list-toolbar__filters > .list-toolbar__field {
-  flex-basis: 144px;
 }
 .search-form__query {
   display: flex;
@@ -944,35 +925,6 @@ body[arco-theme='dark'] .sidebar {
 .page-view__footer {
   flex: none;
   margin-top: 8px;
-}
-.page-heading {
-  flex: none;
-  margin-bottom: 16px;
-}
-.page-title {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.page-title > div:first-child {
-  flex: 1 1 180px;
-  min-width: 0;
-}
-.page-title > .action-row:last-child:not(:first-child) {
-  margin-inline-start: auto;
-}
-.page-title h1 {
-  overflow-wrap: anywhere;
-  font-size: 20px;
-  line-height: 1.4;
-  font-weight: 500;
-}
-.page-title p {
-  margin-top: 4px;
-  color: var(--color-text-2);
-  line-height: 1.6;
 }
 .page-alert {
   margin-bottom: 16px;

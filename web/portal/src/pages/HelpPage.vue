@@ -31,7 +31,6 @@ const command = computed(() => {
 <template>
   <PageView
     :title="props.heading.title"
-    :description="props.heading.description"
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"

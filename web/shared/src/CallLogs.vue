@@ -43,8 +43,7 @@ const advancedFields = [
 const ranges = [15, 60, 1440].map((minutes) => ({
   label: minutes < 60 ? '15 min' : minutes / 60 + ' h',
   value: () => {
-    const now = new Date()
-    const end = new Date(now.getTime() + now.getTimezoneOffset() * 60000)
+    const end = new Date()
     return [new Date(end.getTime() - minutes * 60000), end] as [Date, Date]
   },
 }))
@@ -99,19 +98,19 @@ function paramsFor(query: LogFilter) {
 }
 function utcInput(value: string) {
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, -1)
+  return Number.isNaN(date.getTime()) ? undefined : date.getTime()
 }
 // Keep exact server timestamps until the user edits the picker. Dashboard
 // boundaries can contain microseconds beyond Date's millisecond precision.
 const range = computed(() => {
   const start = utcInput(filter.value.from)
   const end = utcInput(filter.value.to)
-  return start && end ? [start, end] : undefined
+  return start != null && end != null ? [start, end] : undefined
 })
 function changeRange(value: unknown) {
   const values = Array.isArray(value) ? value : []
-  filter.value.from = values[0] ? String(values[0]) + 'Z' : ''
-  filter.value.to = values[1] ? String(values[1]) + 'Z' : ''
+  filter.value.from = values[0] != null ? new Date(values[0]).toISOString() : ''
+  filter.value.to = values[1] != null ? new Date(values[1]).toISOString() : ''
 }
 const hasAppliedFilter = computed(() => Object.values(appliedFilter.value).some(Boolean))
 const showAppliedFilters = computed(
@@ -304,7 +303,9 @@ watch(
           show-time
           allow-clear
           :shortcuts="ranges"
-          value-format="YYYY-MM-DD[T]HH:mm:ss.SSS"
+          value-format="timestamp"
+          :utc-offset="0"
+          format="YYYY-MM-DD HH:mm:ss.SSS"
           :disabled="loading"
           @change="changeRange"
         />
@@ -493,7 +494,7 @@ watch(
         <DataTable
           :action-column-width="98"
           :numeric-columns="[5, 6]"
-          :column-widths="[180, undefined, undefined, 164, 124, 112, 144]"
+          :column-widths="[224, undefined, undefined, 164, 124, 112, 144]"
           :column-min-widths="[undefined, 160, 180]"
           unpaginated
           :scroll-key="batchRevision"
@@ -532,7 +533,7 @@ watch(
               </div>
             </template>
             <template v-if="column === 4">{{ formatName(row) }}</template>
-            <template v-if="column === 5">{{ row.status || '–' }}</template>
+            <template v-if="column === 5">{{ row.status || '-' }}</template>
             <template v-if="column === 6"
               ><span class="duration">{{ duration(row) }}</span></template
             >
@@ -624,7 +625,7 @@ watch(
             </dd>
           </template>
           <dt>{{ t('catalog.httpStatus') }}</dt>
-          <dd>{{ selected.status || '–' }}</dd>
+          <dd>{{ selected.status || '-' }}</dd>
           <dt>{{ t('callLogs.terminationReason') }}</dt>
           <dd>{{ t(`callLogs.reason.${selected.termination_reason}`) }}</dd>
           <dt>{{ t('callLogs.responseFormat') }}</dt>

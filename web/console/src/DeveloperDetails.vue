@@ -619,11 +619,11 @@ async function saveAccount() {
                 </div>
                 <div>
                   <dt>{{ t('developerDetails.contact') }}</dt>
-                  <dd>{{ developer.contact || '–' }}</dd>
+                  <dd>{{ developer.contact || '-' }}</dd>
                 </div>
                 <div>
                   <dt>{{ t('developerDetails.phone') }}</dt>
-                  <dd>{{ developer.phone || '–' }}</dd>
+                  <dd>{{ developer.phone || '-' }}</dd>
                 </div>
                 <div
                   v-if="developer.note"
@@ -999,7 +999,7 @@ async function saveAccount() {
                       :value="row.id"
                     />
                   </div>
-                  <template v-else>{{ row.group || '–' }}</template>
+                  <template v-else>{{ row.group || '-' }}</template>
                 </template>
               </DataTable>
               <EmptyState
@@ -1077,7 +1077,7 @@ async function saveAccount() {
                   v-else
                   class="developer-api-names"
                   :title="row.api_ids.map(apiName).join(', ')"
-                  >{{ row.api_ids.map(apiName).join(', ') || '–' }}</TypographyText
+                  >{{ row.api_ids.map(apiName).join(', ') || '-' }}</TypographyText
                 >
               </template>
             </DataTable>

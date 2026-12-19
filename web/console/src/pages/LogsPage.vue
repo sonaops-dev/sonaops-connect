@@ -10,7 +10,6 @@ const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
   <PageView
     layout="list"
     :title="props.heading.title"
-    :description="props.heading.description"
   >
     <CallLogs
       @filters="emit('filters', $event)"

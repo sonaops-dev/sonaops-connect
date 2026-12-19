@@ -15,7 +15,6 @@ import {
 } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
-import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import { useDesktopColumns } from '../../../shared/src/useDesktopColumns'
 import Modal from '../../../shared/src/Modal.vue'
 import { APIError, type APIRoute } from '../../../shared/src/api'
@@ -266,28 +265,21 @@ function resources(kind: string) {
   <PageView
     layout="list"
     :title="heading.title"
-    :description="heading.description"
     :load-status="status"
     :load-error="error"
     :reload-busy="busy"
-    :reload="status === 'initial-error' ? refresh : undefined"
-  >
-    <section class="panel list-surface">
-      <ListToolbar
-        :reload="refresh"
-        :loading="busy"
-        :disabled="saving"
+    :reload="refresh"
+    :reload-disabled="saving"
+    ><template #actions>
+      <Button
+        type="primary"
+        :disabled="status !== 'ready' || saving"
+        @click="edit()"
       >
-        <template #commands>
-          <Button
-            type="primary"
-            :disabled="status !== 'ready' || saving"
-            @click="edit()"
-          >
-            {{ t('operators.create') }}
-          </Button>
-        </template>
-      </ListToolbar>
+        {{ t('operators.create') }}
+      </Button>
+    </template>
+    <section class="panel list-surface">
       <DataTable
         :action-column-width="desktopColumns ? 248 : 144"
         :rows="data.accounts"

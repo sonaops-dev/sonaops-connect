@@ -213,8 +213,8 @@ function requestFields(route: APIRoute) {
 
 <template>
   <PageView
+    :parent="{ title: 'API', href: '#apis', back: () => !busy && emit('close') }"
     :title="t('importCandidates.importAnApiContract')"
-    :description="t('importCandidates.batchDescription')"
     :load-status="loadStatus"
     :load-error="loadError"
     :reload-busy="reloadBusy"
@@ -226,13 +226,7 @@ function requestFields(route: APIRoute) {
     >
       {{ t('pageView.writeUnavailable') }}
     </p>
-    <template #actions>
-      <Button
-        :disabled="busy"
-        @click="emit('close')"
-        >{{ t('importCandidates.backToApis') }}</Button
-      >
-    </template>
+
     <section class="panel padded">
       <form
         class="dialog-form"

@@ -30,13 +30,15 @@ export interface Rank {
   path: string
   total: number
   success: number
+  rejected: number
+  http_count: number
   errors: number
   p95_ms: number | null
 }
 export function rate(success: number, total: number) {
   return total
     ? (success / total).toLocaleString(locale.value, { style: 'percent', maximumFractionDigits: 2 })
-    : '—'
+    : '-'
 }
 export type Metric = {
   kind: 'volume' | 'rate' | 'latency' | 'errors' | 'apps' | 'apis'

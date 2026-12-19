@@ -142,15 +142,25 @@ const summary = computed(() => {
     </p>
   </section>
   <section>
-    <h3>{{ t('governance.title') }}</h3>
-    <GovernanceFields
-      v-model="route.governance"
-      :effective="preview?.effective"
-      :previewing="!!source"
-    />
+    <details :open="!!route.governance || invalid">
+      <summary>{{ t('governance.title') }}</summary>
+      <GovernanceFields
+        v-model="route.governance"
+        :effective="preview?.effective"
+        :previewing="!!source"
+      />
+    </details>
   </section>
 </template>
 <style scoped>
+summary {
+  cursor: pointer;
+  font-weight: 500;
+  line-height: 24px;
+}
+details[open] summary {
+  margin-bottom: 16px;
+}
 .summary {
   line-height: 22px;
   color: var(--color-text-2);

@@ -12,7 +12,6 @@ const LoadingPage = defineComponent({
     return () =>
       h(PageView, {
         title: props.heading.title,
-        description: props.heading.description,
         loadStatus: 'initial-loading',
       })
   },

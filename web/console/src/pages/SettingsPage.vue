@@ -237,7 +237,6 @@ async function useLatestSettings() {
 <template>
   <PageView
     :title="props.heading.title"
-    :description="props.heading.description"
     :load-status="status"
     :load-error="error"
     :error="actionError"

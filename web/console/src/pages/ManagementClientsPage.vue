@@ -21,7 +21,6 @@ import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
-import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import PageView from '../../../shared/src/PageView.vue'
 import { APIError, message, timestamp } from '../../../shared/src/api'
 import {
@@ -288,28 +287,21 @@ async function revoke() {
   <PageView
     layout="list"
     :title="heading.title"
-    :description="heading.description"
     :load-status="status"
     :load-error="error"
     :reload-busy="busy"
-    :reload="status === 'initial-error' ? refresh : undefined"
-  >
-    <section class="panel list-surface">
-      <ListToolbar
-        :reload="refresh"
-        :loading="busy"
-        :disabled="saving"
+    :reload="refresh"
+    :reload-disabled="saving"
+    ><template #actions>
+      <Button
+        type="primary"
+        :disabled="status !== 'ready' || saving"
+        @click="edit()"
       >
-        <template #commands>
-          <Button
-            type="primary"
-            :disabled="status !== 'ready' || saving"
-            @click="edit()"
-          >
-            {{ t('managementClients.newManagementApplication') }}
-          </Button>
-        </template>
-      </ListToolbar>
+        {{ t('managementClients.newManagementApplication') }}
+      </Button>
+    </template>
+    <section class="panel list-surface">
       <Alert
         v-if="!data.origin"
         type="warning"

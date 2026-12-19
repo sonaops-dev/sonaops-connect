@@ -152,7 +152,7 @@ function configure(tab: 'scope' | 'credentials') {
       class="sample"
     >
       <div class="sample-title">
-        <h2>{{ connected ? t('portal.gettingStarted') : zh ? '请求示例' : 'Example request' }}</h2>
+        <h2>{{ zh ? '请求示例' : 'Example request' }}</h2>
         <Button
           type="text"
           @click="go('catalog')"
@@ -234,7 +234,7 @@ function configure(tab: 'scope' | 'credentials') {
   flex-wrap: wrap;
 }
 h2 {
-  font-size: 16px;
+  font-size: 14px;
   line-height: 24px;
   font-weight: 500;
   margin: 0;

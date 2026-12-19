@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
-import { IconArrowLeft, IconLink, IconSafe } from '@arco-design/web-vue/es/icon'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
-import { t } from '../../../shared/src/locale'
+import { locale, t } from '../../../shared/src/locale'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { watch } from 'vue'
 import {
@@ -20,7 +19,7 @@ import {
   TabPane,
   Tabs,
 } from '@arco-design/web-vue'
-import { APIError, uiMessage } from '../../../shared/src/api'
+import { APIError, timestamp, uiMessage } from '../../../shared/src/api'
 import { captureWorkspacePosition } from '../../../shared/src/workspaceScroll'
 import DataTable from '../../../shared/src/DataTable.vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
@@ -29,6 +28,7 @@ import Modal from '../../../shared/src/Modal.vue'
 import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
+import { useListPosition } from '../../../shared/src/useListPosition'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 import EnableDialog from '../EnableDialog.vue'
@@ -61,7 +61,16 @@ import type {
 } from '../consoleAPI'
 
 const access = useConsoleAccess()
-const props = defineProps<{ heading: PageHeading }>()
+const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
+const emit = defineEmits<{
+  navigate: [name: string, params?: URLSearchParams, replace?: boolean]
+}>()
+function showResource(id: string, tab = 'overview', replace = false) {
+  const params = new URLSearchParams()
+  if (id) params.set('id', id)
+  if (id && tab !== 'overview') params.set('tab', tab)
+  emit('navigate', 'upstreams', params, replace)
+}
 const {
   data: upstreams,
   busy,
@@ -151,12 +160,12 @@ const targetMissing = computed(
 const blocked = computed(() => !ready.value || targetChanged.value || targetMissing.value)
 function selectUpstream(row: Upstream) {
   selectedSnapshot.value = row
-  selectedID.value = row.id
+  showResource(row.id)
   operationBaseline.value = ''
 }
 async function allUpstreams() {
   if (!(await canLeave())) return
-  selectedID.value = ''
+  showResource('')
   selectedSnapshot.value = undefined
   operationBaseline.value = ''
 }
@@ -174,7 +183,8 @@ function openDialog(next: 'apply' | 'credentials' | 'auth-profiles' | 'webhook-p
   dialog.value = next
 }
 async function openAudit() {
-  if (await canLeave()) location.hash = 'audit'
+  if (selectedID.value)
+    emit('navigate', 'audit', new URLSearchParams({ upstream_id: selectedID.value }))
 }
 function toggleSelected(row: Upstream) {
   if (!ready.value || !actualSelected.value) return
@@ -306,7 +316,6 @@ async function loadProfiles(id: string) {
   if (selectedID.value === id) profiles.value = next
 }
 watch(selectedID, (id) => {
-  detailTab.value = 'overview'
   profiles.value = []
   if (id) void loadProfiles(id).catch(() => undefined)
 })
@@ -322,7 +331,28 @@ const registration = ref<{
 const signingUpstream = computed(() => selected.value ?? registration.value)
 const dialog = ref<'apply' | 'credentials' | 'probe' | 'auth-profiles' | 'webhook-profiles'>()
 const result = ref<UpstreamProbe>()
+const testedAt = ref('')
+
 const { busy: saving, error: actionError, run } = useAction()
+watch(
+  () => props.params,
+  (params) => {
+    const id = params.get('id') || ''
+    const tab = params.get('tab')
+    if (selectedID.value !== id) {
+      selectedSnapshot.value = upstreams.value.find((u) => u.id === id)
+      selectedID.value = id
+      result.value = undefined
+    }
+    if (!saving.value) {
+      form.value = undefined
+      dialog.value = undefined
+      operationBaseline.value = ''
+    }
+    detailTab.value = tab && ['auth', 'history', 'apis'].includes(tab) ? tab : 'overview'
+  },
+  { immediate: true },
+)
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
 
 function openForm(row?: Upstream) {
@@ -403,6 +433,7 @@ async function save() {
         return
       }
       selectedID.value = registered.id
+      showResource(registered.id)
       registrationKey.value = registered.credential
       if (registered.credential)
         registration.value = {
@@ -415,7 +446,7 @@ async function save() {
       if (registered.credential) dialog.value = 'credentials'
     }
     if (entry.id) {
-      detailTab.value = 'overview'
+      showResource(entry.id, 'overview', true)
       detailPosition = 0
     }
     endEditing()
@@ -507,12 +538,13 @@ async function test(row: Upstream) {
   result.value = undefined
   return run(async () => {
     result.value = await admin.send<UpstreamProbe>('upstreams/' + row.id + '/test', 'POST', {})
+    testedAt.value = new Date().toISOString()
     await refresh()
   })
 }
 
 function configurationRestored() {
-  detailTab.value = 'overview'
+  showResource(selectedID.value, 'overview', true)
   void refresh()
 }
 
@@ -523,10 +555,20 @@ function configurationApplied() {
   operationBaseline.value = ''
   void refresh()
 }
+const listSurface = useListPosition(() => !!(selected.value || form.value))
 </script>
 
 <template>
   <PageView
+    :parent="
+      selected || form || dialog === 'apply'
+        ? {
+            title: (form || dialog === 'apply') && selected ? selected.name : heading.title,
+            href: (form || dialog === 'apply') && selected ? '#upstreams?' + params : '#upstreams',
+            back: form ? closeForm : dialog === 'apply' ? closeDialog : allUpstreams,
+          }
+        : undefined
+    "
     :class="{ 'upstream-editor': form || dialog === 'apply' }"
     :layout="selected || form ? 'editor' : 'list'"
     :title="
@@ -540,31 +582,17 @@ function configurationApplied() {
             ? t('upstreams.reviewTitle', { name: selected?.name ?? '' })
             : (selected?.name ?? props.heading.title)
     "
-    :description="props.heading.description"
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
     :error="form ? actionError : undefined"
     :reload="
-      (!form && dialog !== 'apply' && selected) || status === 'stale' || status === 'initial-error'
+      (!form && dialog !== 'apply') || status === 'stale' || status === 'initial-error'
         ? reload
         : undefined
     "
+    :reload-disabled="saving"
   >
-    <template
-      v-if="selected && !form && dialog !== 'apply'"
-      #before-title
-    >
-      <Tooltip :content="t('upstreams.backToList')">
-        <Button
-          type="text"
-          shape="square"
-          :aria-label="t('upstreams.backToList')"
-          @click="allUpstreams"
-        >
-          <template #icon><IconArrowLeft /></template> </Button
-      ></Tooltip>
-    </template>
     <template
       v-if="(selected || form) && dialog !== 'apply'"
       #after-title
@@ -595,15 +623,18 @@ function configurationApplied() {
       </div>
     </template>
     <template
-      v-if="(selected || form) && dialog !== 'apply'"
+      v-if="dialog !== 'apply'"
       #actions
-    >
-      <template v-if="form">
+      ><template v-if="!form && !selected && access.isAdmin()">
         <Button
-          :disabled="saving"
-          @click="closeForm"
-          >{{ t('common.cancel') }}</Button
+          type="primary"
+          :disabled="blocked"
+          @click="openForm()"
+          :aria-label="t('overview.registerUpstream')"
+          >{{ t('overview.registerUpstream') }}</Button
         >
+      </template>
+      <template v-if="form">
         <Button
           type="primary"
           html-type="submit"
@@ -729,7 +760,8 @@ function configurationApplied() {
         {{ selected.description }}
       </p>
       <Tabs
-        v-model:active-key="detailTab"
+        :active-key="detailTab"
+        @change="showResource(selectedID, String($event))"
         lazy-load
         class="upstream-tabs"
       >
@@ -743,7 +775,7 @@ function configurationApplied() {
               class="connection-overview"
             >
               <section class="service-card">
-                <h2><IconLink aria-hidden="true" />{{ t('upstreamForm.connection') }}</h2>
+                <h2>{{ t('upstreamForm.connection') }}</h2>
                 <dl class="service-fields">
                   <div class="endpoint">
                     <dt>
@@ -766,7 +798,12 @@ function configurationApplied() {
                   <div>
                     <dt>{{ t('upstreamForm.upstreamIdentifier') }}</dt>
                     <dd>
-                      <code>{{ shownConfig.identifier }}</code>
+                      <code>{{ shownConfig.identifier }}</code
+                      ><CopyButton
+                        v-if="shownConfig.identifier"
+                        :value="shownConfig.identifier"
+                        :name="t('upstreamForm.upstreamIdentifier')"
+                      />
                     </dd>
                   </div>
                   <div>
@@ -792,6 +829,18 @@ function configurationApplied() {
                 </dl>
               </section>
               <div class="operations">
+                <section
+                  v-if="result && testedAt"
+                  class="service-card"
+                >
+                  <h2>{{ t('upstreams.connectionTest') }} · {{ timestamp(testedAt) }}</h2>
+                  <UpstreamProbeResult :result="result" />
+                  <small>{{
+                    locale === 'zh-CN'
+                      ? '本次检查仅反映测试时的连通性，无法判断实际调用或熔断状态。'
+                      : 'This probe does not measure live calls or circuit state.'
+                  }}</small>
+                </section>
                 <UpstreamDeployment
                   v-if="selected.published && detailTab === 'overview'"
                   :key="selected.id + ':' + selected.published_config?.revision"
@@ -800,7 +849,7 @@ function configurationApplied() {
                   :target-address="shownAddress"
                 />
                 <section class="service-card">
-                  <h2><IconSafe aria-hidden="true" />{{ t('workspace.policy') }}</h2>
+                  <h2>{{ t('workspace.policy') }}</h2>
                   <dl class="policy-fields">
                     <div>
                       <dt>{{ t('governance.upstreamTimeoutCap') }}</dt>
@@ -964,13 +1013,17 @@ function configurationApplied() {
 
     <section
       v-if="!selected && !form"
+      ref="listSurface"
       class="panel list-surface"
     >
-      <SearchForm
-        :reload="reload"
-        :reload-busy="busy"
-        @search="applySearch"
+      <Alert
+        v-if="ready && selectedID"
+        type="warning"
       >
+        {{ locale === 'zh-CN' ? '无法访问此上游服务。' : 'This upstream is unavailable.' }}
+        <a href="#upstreams">{{ heading.title }}</a>
+      </Alert>
+      <SearchForm @search="applySearch">
         <template #query>
           <Input
             v-model="draftSearch"
@@ -978,18 +1031,6 @@ function configurationApplied() {
             :input-attrs="{ 'aria-label': t('common.filterList') }"
             allow-clear
           />
-        </template>
-        <template
-          v-if="access.isAdmin()"
-          #tools
-        >
-          <Button
-            type="primary"
-            :disabled="blocked"
-            @click="openForm()"
-            :aria-label="t('overview.registerUpstream')"
-            >{{ t('overview.registerUpstream') }}</Button
-          >
         </template>
       </SearchForm>
       <div class="table-wrap">
@@ -1009,7 +1050,7 @@ function configurationApplied() {
         >
           <template #default="{ row, column }">
             <template v-if="column === 0"
-              ><span>{{ row.name }}</span></template
+              ><a :href="'#upstreams?id=' + row.id">{{ row.name }}</a></template
             >
             <code v-if="column === 1">{{ upstreamAddress(row.published_config ?? row) }}</code>
             <div
@@ -1250,13 +1291,10 @@ function configurationApplied() {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 16px;
+  font-size: 14px;
   line-height: 24px;
   font-weight: 500;
   margin: 0;
-}
-.service-card h2 svg {
-  color: rgb(var(--primary-6));
 }
 .service-fields,
 .policy-fields {

@@ -82,7 +82,7 @@ function apiLink(id?: string) {
           >
           <code v-else-if="column === 1">{{ row.method }}</code>
           <code v-else-if="column === 2">{{ row.path }}</code>
-          <code v-else-if="column === 3">{{ row.upstream_path || '–' }}</code>
+          <code v-else-if="column === 3">{{ row.upstream_path || '-' }}</code>
           <Badge
             v-else
             :status="statuses[row.status].badge"

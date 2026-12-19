@@ -428,18 +428,43 @@ async function showAttempts(delivery: Delivery) {
   <PageView
     layout="list"
     :title="heading.title"
-    :description="heading.description"
     :load-status="status"
-    :reload-busy="busy"
+    :reload-busy="busy || (!!target && deliveryState === 'loading')"
+    :reload-disabled="working"
     :load-error="error"
-    :reload="status === 'initial-error' ? reload : undefined"
-  >
-    <section class="panel list-surface">
-      <ListToolbar
-        :reload="reload"
-        :loading="busy || (!!target && deliveryState === 'loading')"
-        :disabled="working"
+    :reload="reload"
+    ><template #actions>
+      <Button
+        v-if="target?.enabled && allow('webhooks:send')"
+        type="primary"
+        :disabled="!ready || working"
+        @click="eventOpen = true"
+        >{{ t('webhookDelivery.queue') }}</Button
       >
+      <Button
+        v-if="access.isAdmin()"
+        :type="target?.enabled && allow('webhooks:send') ? 'secondary' : 'primary'"
+        :disabled="!ready || working"
+        @click="createOpen = true"
+        >{{ t('webhookDelivery.addTarget') }}</Button
+      >
+      <Dropdown
+        v-if="target?.enabled && allow('webhooks:targets')"
+        trigger="click"
+      >
+        <Button :disabled="working || !ready">{{ t('apIs.more') }}</Button>
+        <template #content>
+          <Doption @click="requestConfirmation('rotate', target!.key)">{{
+            t('webhookDelivery.rotate')
+          }}</Doption>
+          <Doption @click="requestConfirmation('disable', target!.key)">{{
+            t('enableDialog.disable')
+          }}</Doption>
+        </template>
+      </Dropdown>
+    </template>
+    <section class="panel list-surface">
+      <ListToolbar>
         <template
           v-if="targets.length"
           #default
@@ -458,36 +483,6 @@ async function showAttempts(delivery: Delivery) {
             :status="target.enabled ? 'success' : 'normal'"
             :text="t(target.enabled ? 'common.enabled' : 'common.disabled')"
           />
-        </template>
-        <template #commands>
-          <Button
-            v-if="target?.enabled && allow('webhooks:send')"
-            type="primary"
-            :disabled="!ready || working"
-            @click="eventOpen = true"
-            >{{ t('webhookDelivery.queue') }}</Button
-          >
-          <Button
-            v-if="access.isAdmin()"
-            :type="target?.enabled && allow('webhooks:send') ? 'secondary' : 'primary'"
-            :disabled="!ready || working"
-            @click="createOpen = true"
-            >{{ t('webhookDelivery.addTarget') }}</Button
-          >
-          <Dropdown
-            v-if="target?.enabled && allow('webhooks:targets')"
-            trigger="click"
-          >
-            <Button :disabled="working || !ready">{{ t('apIs.more') }}</Button>
-            <template #content>
-              <Doption @click="requestConfirmation('rotate', target!.key)">{{
-                t('webhookDelivery.rotate')
-              }}</Doption>
-              <Doption @click="requestConfirmation('disable', target!.key)">{{
-                t('enableDialog.disable')
-              }}</Doption>
-            </template>
-          </Dropdown>
         </template>
       </ListToolbar>
       <Alert

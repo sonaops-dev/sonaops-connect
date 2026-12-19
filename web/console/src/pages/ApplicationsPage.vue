@@ -137,18 +137,13 @@ function resetFilters() {
   <PageView
     layout="list"
     :title="props.heading.title"
-    :description="props.heading.description"
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="status === 'initial-error' ? refresh : undefined"
+    :reload="refresh"
   >
     <section class="panel list-surface">
-      <SearchForm
-        :reload="refresh"
-        :reload-busy="busy"
-        @search="applySearch"
-      >
+      <SearchForm @search="applySearch">
         <Tag
           v-if="developerId"
           closable

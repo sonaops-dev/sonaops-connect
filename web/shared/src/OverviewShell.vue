@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from './PageHeader.vue'
 import { computed, ref, watch } from 'vue'
 import {
   Alert,
@@ -29,90 +30,100 @@ const show = computed(() => ['ready', 'refreshing', 'stale'].includes(props.stat
 watch(auto, (enabled, _, cleanup) => {
   if (!enabled) return
   const timer = window.setInterval(() => {
-    if (!document.hidden && !props.busy) emit('auto')
+    if (!document.hidden && !props.busy && !['forbidden', 'unauthenticated'].includes(props.status))
+      emit('auto')
   }, 60000)
   cleanup(() => window.clearInterval(timer))
 })
 </script>
 <template>
   <div class="overview-shell">
-    <header>
-      <h1>{{ title }}</h1>
-      <div class="controls">
-        <slot name="filters" />
-        <RadioGroup
-          type="button"
-          :model-value="range"
-          @change="emit('range', $event as Period)"
-        >
-          <Radio value="1h">{{ zh ? '近 1 小时' : '1 hour' }}</Radio
-          ><Radio value="24h">{{ zh ? '近 24 小时' : '24 hours' }}</Radio
-          ><Radio value="7d">{{ zh ? '近 7 天' : '7 days' }}</Radio>
-        </RadioGroup>
+    <PageHeader :title="title"
+      ><template #actions>
         <div class="controls">
-          <small v-if="updated && show"
-            >{{ zh ? '更新于' : 'Updated' }}
-            {{ new Date(updated).toLocaleTimeString(locale, { hourCycle: 'h23' }) }}</small
+          <slot name="filters" />
+          <RadioGroup
+            type="button"
+            :model-value="range"
+            @change="emit('range', $event as Period)"
           >
-          <span class="auto"
-            ><Switch
-              v-model="auto"
-              size="small"
-              :aria-label="zh ? '每分钟自动刷新' : 'Refresh every minute'"
-            />{{ zh ? '每分钟刷新' : 'Auto · 1 min' }}</span
-          >
-          <Button
-            :loading="busy"
-            :aria-label="t('pageView.refresh')"
-            :title="t('pageView.refresh')"
-            shape="square"
+            <Radio value="1h">{{ zh ? '近 1 小时' : '1 hour' }}</Radio
+            ><Radio value="24h">{{ zh ? '近 24 小时' : '24 hours' }}</Radio
+            ><Radio value="7d">{{ zh ? '近 7 天' : '7 days' }}</Radio>
+          </RadioGroup>
+          <div class="controls">
+            <small v-if="updated && show"
+              >{{ zh ? '更新于' : 'Updated' }}
+              {{
+                new Date(updated).toLocaleTimeString(locale, { hourCycle: 'h23', timeZone: 'UTC' })
+              }}
+              UTC</small
+            >
+            <span class="auto"
+              ><Switch
+                v-model="auto"
+                size="small"
+                :aria-label="zh ? '每分钟自动刷新' : 'Refresh every minute'"
+              />{{ zh ? '每分钟刷新' : 'Auto · 1 min' }}</span
+            >
+            <Button
+              :loading="busy"
+              :aria-label="t('pageView.refresh')"
+              :title="t('pageView.refresh')"
+              shape="square"
+              @click="emit('refresh')"
+              ><template #icon><IconRefresh /></template
+            ></Button>
+          </div>
+        </div> </template
+    ></PageHeader>
+    <div class="overview-content">
+      <Alert
+        v-if="error"
+        type="error"
+        ><span v-if="status === 'stale'">{{ t('pageView.stale') }} </span>{{ uiMessage(error)
+        }}<template #action
+          ><Button
             @click="emit('refresh')"
-            ><template #icon><IconRefresh /></template
-          ></Button>
-        </div>
+            :disabled="busy"
+            >{{ t('pageView.retryPage') }}</Button
+          ></template
+        ></Alert
+      >
+      <div
+        v-if="status === 'initial-loading'"
+        class="loading"
+        role="status"
+        :aria-label="t('common.loading')"
+      >
+        <Skeleton
+          v-for="n in 5"
+          :key="n"
+          ><SkeletonLine
+            :rows="n === 1 ? 2 : 5"
+            :line-spacing="18"
+            :line-height="22"
+        /></Skeleton>
       </div>
-    </header>
-    <Alert
-      v-if="error"
-      type="error"
-      ><span v-if="status === 'stale'">{{ t('pageView.stale') }} </span>{{ uiMessage(error)
-      }}<template #action
-        ><Button
-          @click="emit('refresh')"
-          :disabled="busy"
-          >{{ t('pageView.retryPage') }}</Button
-        ></template
-      ></Alert
-    >
-    <div
-      v-if="status === 'initial-loading'"
-      class="loading"
-      role="status"
-      :aria-label="t('common.loading')"
-    >
-      <Skeleton
-        v-for="n in 5"
-        :key="n"
-        ><SkeletonLine
-          :rows="n === 1 ? 2 : 5"
-          :line-spacing="18"
-          :line-height="22"
-      /></Skeleton>
+      <slot v-else-if="show" />
     </div>
-    <slot v-else-if="show" />
   </div>
 </template>
 <style scoped>
+.overview-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
 .overview-shell {
   min-width: 0;
   --overview-radius: 8px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: 0;
   container: overview / inline-size;
   padding-bottom: 16px;
 }
-header,
 .controls,
 .auto {
   display: flex;
@@ -120,20 +131,15 @@ header,
   gap: 12px;
   flex-wrap: wrap;
 }
-header {
-  justify-content: space-between;
+.controls {
+  max-width: 100%;
+  min-width: 0;
 }
 .auto,
 small {
   color: var(--color-text-2);
   font-size: 12px;
   gap: 6px;
-}
-h1 {
-  font-size: 20px;
-  line-height: 28px;
-  font-weight: 500;
-  margin: 0;
 }
 .loading {
   display: grid;

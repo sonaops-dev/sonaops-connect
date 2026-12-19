@@ -11,10 +11,7 @@ defineExpose({ canLeave: () => security.value?.canLeave() ?? true })
 </script>
 
 <template>
-  <PageView
-    :title="heading.title"
-    :description="heading.description"
-  >
+  <PageView :title="heading.title">
     <section
       class="panel padded"
       :aria-label="t('account.accountSecurity')"

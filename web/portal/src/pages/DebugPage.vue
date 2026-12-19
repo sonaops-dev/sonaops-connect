@@ -56,7 +56,6 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 <template>
   <PageView
     :title="props.heading.title"
-    :description="props.heading.description"
     :load-status="status"
     :load-error="error"
     :reload="refresh"

@@ -21,6 +21,7 @@ import { computed, ref, provide, watch } from 'vue'
 import { Alert, Button, ConfigProvider } from '@arco-design/web-vue'
 import { arcoLocale, t } from '../../shared/src/locale'
 import { uiMessage } from '../../shared/src/api'
+import PageHeader from '../../shared/src/PageHeader.vue'
 import AppFrame from '../../shared/src/AppFrame.vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import { consoleAccessKey, sessionCan } from './access'
@@ -131,29 +132,20 @@ const navigation = computed(() => [
     group: t('console.system'),
   },
 ])
-const details = computed<Record<string, string>>(() => ({
-  overview: t('console.trackReleasesApplicationOnboardingAndRequestMetrics'),
-  apis: t('console.definePublicRoutesRequestAndResponseMappingsAnd'),
-  schemas: t('schemas.description'),
-  groups: t('console.groupApisByPurposeSoDevelopersCanFind'),
-  upstreams: t('console.manageUpstreamConnectionsPublishedConfigurationAndSigningCredentials'),
-  'webhook-delivery': t('webhookDelivery.description'),
-  bundles: t('console.transferApiConfigurationBetweenDeploymentsAndReviewThe'),
-  operators: t('operators.description'),
-  'management-clients': t('console.issueServiceCredentialsAndChoosePermissionsForRest'),
-  versions: t('console.publishConfigurationSnapshotsOrRestoreAPreviousRelease'),
-  developers: t('console.createDeveloperAccountsAndManageTheirDirectApi'),
-  applications: t('console.reviewDeveloperApplicationsAndManageTheirAccessAnd'),
-  logs: t('console.filterRedactedRequestLogsByApplicationApiOr'),
-  audit: t('console.reviewAuditEventsForApiGrantsCredentialsAnd'),
-  settings: t('console.managePlatformDetailsCredentialLifetimesApiDefaultsAnd'),
-}))
-
 const currentPage = ref<{ canLeave?: () => boolean | Promise<boolean> }>()
 const { page, params, session, loading, error, setPage, logout, restoreSession } = useWorkspace(
   navigation.value.map((item) => item.name),
   () => currentPage.value?.canLeave?.() ?? true,
-  (name) => name !== 'apis' || (currentPage.value?.canLeave?.() ?? true),
+  (name, next) => {
+    if (
+      name === 'apis' &&
+      next.get('id') &&
+      next.get('id') === params.value.get('id') &&
+      next.get('upstream') === params.value.get('upstream')
+    )
+      return true
+    return !['apis', 'upstreams'].includes(name) || (currentPage.value?.canLeave?.() ?? true)
+  },
 )
 useWorkspaceLoading(loading)
 const scopeForPage: Record<string, string> = {
@@ -181,8 +173,17 @@ const visibleNavigation = computed(() => navigation.value.filter((item) => allow
 function updateLogFilters(next: URLSearchParams) {
   if (page.value === 'logs') setPage('logs', next, true)
 }
-function navigate(name: string, nextParams?: URLSearchParams) {
-  if (allowedPage(name)) setPage(name, nextParams)
+async function navigateMenu(name: string) {
+  if (
+    name === page.value &&
+    params.value.toString() &&
+    !(await (currentPage.value?.canLeave?.() ?? true))
+  )
+    return
+  navigate(name)
+}
+function navigate(name: string, nextParams?: URLSearchParams, replace = false) {
+  if (allowedPage(name)) setPage(name, nextParams, replace)
 }
 provide(consoleAccessKey, {
   can: (scope, kind, id) => sessionCan(session.value, scope, kind, id),
@@ -205,7 +206,6 @@ const { platform, refreshPlatform } = usePlatform('common.adminConsole', () =>
 )
 const heading = computed(() => ({
   title: navigation.value.find((item) => item.name === page.value)?.title ?? '',
-  description: details.value[page.value],
 }))
 </script>
 
@@ -233,7 +233,7 @@ const heading = computed(() => ({
       :session="session"
       :navigation="visibleNavigation"
       :platform="platform"
-      @page="navigate"
+      @page="navigateMenu"
       @logout="logout"
     >
       <p
@@ -243,12 +243,10 @@ const heading = computed(() => ({
       >
         {{ uiMessage(error) }}
       </p>
-      <p
-        v-if="!allowedPage(page)"
-        class="error-notice"
-      >
-        {{ t('operators.noAccess') }}
-      </p>
+      <template v-if="!allowedPage(page)">
+        <PageHeader :title="heading.title" />
+        <p class="error-notice">{{ t('operators.noAccess') }}</p>
+      </template>
       <component
         v-if="allowedPage(page)"
         ref="currentPage"
@@ -262,6 +260,8 @@ const heading = computed(() => ({
                 page === 'versions' ||
                 page === 'overview' ||
                 page === 'applications' ||
+                page === 'upstreams' ||
+                page === 'audit' ||
                 page === 'apis'
               ? { params }
               : {}
@@ -269,7 +269,7 @@ const heading = computed(() => ({
         v-on="
           page === 'logs'
             ? { filters: updateLogFilters }
-            : page === 'overview' || page === 'apis'
+            : page === 'overview' || page === 'apis' || page === 'upstreams' || page === 'audit'
               ? { navigate }
               : {}
         "

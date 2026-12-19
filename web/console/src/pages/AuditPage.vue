@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
-import { t, type MessageKey } from '../../../shared/src/locale'
+import { locale, t, type MessageKey } from '../../../shared/src/locale'
 import { computed, ref, watch } from 'vue'
 import { Select, Button, Descriptions, DescriptionsItem } from '@arco-design/web-vue'
 import ListToolbar from '../../../shared/src/ListToolbar.vue'
@@ -11,7 +11,9 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { timestamp } from '../../../shared/src/api'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
-const props = defineProps<{ heading: PageHeading }>()
+const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
+const emit = defineEmits<{ navigate: [name: string] }>()
+const upstream = computed(() => props.params.get('upstream_id') || '')
 import { admin } from '../consoleAPI'
 import type { Audit } from '../consoleAPI'
 const selected = ref<Audit>()
@@ -39,8 +41,20 @@ const {
   error,
   refresh,
   status,
-} = usePageData(() => admin.list<Audit>('audit'), [])
+} = usePageData(
+  () =>
+    admin.list<Audit>(
+      upstream.value ? 'audit?' + new URLSearchParams({ upstream_id: upstream.value }) : 'audit',
+    ),
+  [],
+)
 const action = ref('')
+watch(upstream, () => {
+  action.value = ''
+  selected.value = undefined
+  audits.value = []
+  void refresh()
+})
 const options = computed(() =>
   Array.from(new Set(audits.value.map((a) => a.action)), (value) => ({
     value,
@@ -64,17 +78,20 @@ watch(
   <PageView
     layout="list"
     :title="props.heading.title"
-    :description="props.heading.description"
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="status === 'initial-error' ? refresh : undefined"
+    :reload="refresh"
   >
     <section class="panel list-surface">
-      <ListToolbar
-        :reload="refresh"
-        :loading="busy"
-      >
+      <ListToolbar>
+        <Button
+          v-if="upstream"
+          @click="emit('navigate', 'audit')"
+          >{{
+            locale === 'zh-CN' ? '仅此上游 · 清除筛选' : 'This upstream only · Clear filter'
+          }}</Button
+        >
         <Select
           v-model="action"
           allow-search
@@ -105,7 +122,7 @@ watch(
               <span>{{ r.operator_subject || r.actor }}</span>
             </template>
             <template v-if="column === 2">{{ displayAction(r.action) }}</template>
-            <template v-if="column === 3">{{ r.subject_name || '–' }}</template>
+            <template v-if="column === 3">{{ r.subject_name || '-' }}</template>
             <Button
               v-if="column === 4"
               type="text"

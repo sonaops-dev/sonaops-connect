@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { Badge, Button, Checkbox, Input, Radio, RadioGroup } from '@arco-design/web-vue'
-import { IconArrowLeft } from '@arco-design/web-vue/es/icon'
 import { useConsoleAccess } from '../access'
 import { t, locale } from '../../../shared/src/locale'
 import HttpCompare from './HttpCompare.vue'
@@ -509,7 +508,7 @@ function runTest() {
         : {
             layout: 'editor',
             title: route.name,
-            description: route.method + ' ' + route.path,
+            parent: { title: 'API', href: '#apis', back: () => !busy && emit('close') },
             loadStatus,
             loadError,
             reloadBusy,
@@ -517,21 +516,6 @@ function runTest() {
           }
     "
   >
-    <template
-      v-if="!embedded"
-      #before-title
-    >
-      <Button
-        type="text"
-        shape="square"
-        :title="t('importCandidates.backToApis')"
-        :aria-label="t('importCandidates.backToApis')"
-        :disabled="busy"
-        @click="emit('close')"
-      >
-        <template #icon><IconArrowLeft /></template>
-      </Button>
-    </template>
     <div class="workbench-heading">
       <RadioGroup
         v-model="mode"

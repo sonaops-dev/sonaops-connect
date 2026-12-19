@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { IconCloud, IconFile, IconSwap } from '@arco-design/web-vue/es/icon'
 import HttpMethod from '../../shared/src/HttpMethod.vue'
 import { locale, t } from '../../shared/src/locale'
 import MappingPreview from './api/MappingPreview.vue'
@@ -381,7 +380,7 @@ watch(activeSection, async (current, previous) => {
     <div class="basics-layout">
       <div class="basics-column">
         <div class="form-grid identity-fields">
-          <h3 class="full"><IconFile />{{ t('workspace.identity') }}</h3>
+          <h3 class="full">{{ t('workspace.identity') }}</h3>
           <label class="full"
             >{{ t('routeForm.apiName')
             }}<Input
@@ -417,7 +416,7 @@ watch(activeSection, async (current, previous) => {
       <div class="routing-fields">
         <div class="basics-column">
           <div class="form-grid access-fields">
-            <h3 class="full"><IconSwap />{{ t('apiUx.publicAccess') }}</h3>
+            <h3 class="full">{{ t('apiUx.publicAccess') }}</h3>
             <div
               v-if="route.inbound_webhook"
               class="select-field full"
@@ -506,7 +505,7 @@ watch(activeSection, async (current, previous) => {
         </div>
         <div class="basics-column">
           <div class="form-grid upstream-fields">
-            <h3 class="full"><IconCloud />{{ t('apiUx.upstreamRequest') }}</h3>
+            <h3 class="full">{{ t('apiUx.upstreamRequest') }}</h3>
             <div
               class="select-field"
               ref="upstreamSelect"
@@ -718,6 +717,7 @@ watch(activeSection, async (current, previous) => {
   position: static;
 }
 .section-tabs {
+  --tabs-baseline-color: transparent;
   flex: 1 1 230px;
   min-width: 0;
   order: -1;
@@ -779,10 +779,7 @@ watch(activeSection, async (current, previous) => {
   max-width: 45%;
   font-size: 13px;
 }
-.api-sections :deep(.arco-tabs-nav::before) {
-  border: none;
-}
-@container workspace (max-width: 1060px) {
+@container workspace (max-width: 959px) {
   .route-line {
     max-width: 100%;
     width: 100%;
@@ -814,7 +811,7 @@ watch(activeSection, async (current, previous) => {
   align-content: start;
   gap: 16px;
 }
-@container workspace (min-width: 1060px) {
+@container workspace (min-width: 960px) {
   .basics-layout {
     grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   }
@@ -838,13 +835,10 @@ watch(activeSection, async (current, previous) => {
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: 16px;
+  font-size: 14px;
   line-height: 24px;
   font-weight: 500;
   color: var(--color-text-1);
-}
-.basics-column h3 svg {
-  color: rgb(var(--primary-6));
 }
 .basics-column :deep(.form-grid > *) {
   min-width: 0;
@@ -893,7 +887,7 @@ watch(activeSection, async (current, previous) => {
   padding-top: 24px;
 }
 .policy-body :deep(h3) {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 500;
   margin: 0;
 }

@@ -220,17 +220,23 @@ async function create() {
   <PageView
     layout="list"
     :title="heading.title"
-    :description="heading.description"
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="status === 'initial-error' ? refresh : undefined"
-  >
+    :reload="refreshList"
+    ><template #actions>
+      <Button
+        v-if="canCreate"
+        type="primary"
+        :disabled="!ready"
+        @click="openDeveloper"
+      >
+        {{ t('developers.createDeveloper') }}
+      </Button>
+    </template>
     <section class="panel list-surface">
       <SearchForm
         class="developer-toolbar"
-        :reload="refreshList"
-        :reload-busy="busy"
         @search="applySearch"
       >
         <template #query>
@@ -265,16 +271,6 @@ async function create() {
         </template>
         <template #query-actions>
           <Button @click="resetFilters">{{ t('developers.reset') }}</Button>
-        </template>
-        <template #tools>
-          <Button
-            v-if="canCreate"
-            type="primary"
-            :disabled="!ready"
-            @click="openDeveloper"
-          >
-            {{ t('developers.createDeveloper') }}
-          </Button>
         </template>
       </SearchForm>
       <DataTable

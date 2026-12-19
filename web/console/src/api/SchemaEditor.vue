@@ -484,7 +484,7 @@ function setNumber(
               v-else
               class="muted"
               :title="ui('仅对象属性可设置必填', 'Only object properties can be marked required')"
-              >—</span
+              >-</span
             >
           </slot>
         </div>

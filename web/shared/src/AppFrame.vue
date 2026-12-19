@@ -1,20 +1,9 @@
 <script setup lang="ts">
 import { t } from './locale'
-import {
-  Avatar,
-  Breadcrumb,
-  BreadcrumbItem,
-  Button,
-  Menu,
-  MenuItem,
-  MenuItemGroup,
-  Tooltip,
-  Card,
-} from '@arco-design/web-vue'
+import { Avatar, Button, Menu, MenuItem, MenuItemGroup, Tooltip, Card } from '@arco-design/web-vue'
 import {
   IconClose,
   IconExport,
-  IconHome,
   IconMenuFold,
   IconMenuUnfold,
   IconMoon,
@@ -45,7 +34,6 @@ const groups = computed(() => {
   }
   return [...groups]
 })
-const current = computed(() => props.navigation.find((item) => item.name === props.page))
 const workspaceName = computed(() =>
   t(props.mode === 'console' ? 'common.adminConsole' : 'common.developerPortal'),
 )
@@ -377,20 +365,8 @@ function deactivatePage(element: Element) {
         id="main-content"
         ref="mainContent"
         class="content"
-        :class="{ 'overview-scroll': page === 'overview' }"
         tabindex="-1"
       >
-        <div class="workspace-breadcrumb">
-          <Breadcrumb v-if="current">
-            <BreadcrumbItem><IconHome aria-hidden="true" /> {{ workspaceName }}</BreadcrumbItem>
-            <BreadcrumbItem v-if="current.group">{{ current.group }}</BreadcrumbItem>
-            <BreadcrumbItem>{{ current.title }}</BreadcrumbItem>
-          </Breadcrumb>
-          <div
-            id="workspace-heading-actions"
-            style="margin-inline-start: auto"
-          ></div>
-        </div>
         <Transition
           name="workspace-page"
           mode="out-in"
@@ -410,14 +386,6 @@ function deactivatePage(element: Element) {
 </template>
 
 <style scoped>
-.overview-scroll {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.overview-scroll > .workspace-page {
-  overflow: visible;
-  flex: none;
-}
 .workspace-page-enter-active {
   transition: opacity 160ms ease-out;
 }

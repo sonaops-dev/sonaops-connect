@@ -4,7 +4,6 @@ import { APIError, message, request } from './api'
 
 export interface PageHeading {
   title: string
-  description: string
 }
 export type LoadStatus =
   | 'initial-loading'
@@ -26,9 +25,9 @@ export function usePageData<T>(
   const status = ref<LoadStatus>('initial-loading')
   let hasSnapshot = false
   let nextRequest = 0
-  let backgroundRunning = false
-  async function loadSnapshot(background: boolean) {
-    const requestID = ++nextRequest
+  let running: Promise<void> | undefined
+  let disposed = false
+  async function loadSnapshot(background: boolean, requestID: number) {
     if (!background) {
       busy.value = true
       error.value = ''
@@ -37,6 +36,7 @@ export function usePageData<T>(
     try {
       const latest = await load()
       if (requestID === nextRequest) {
+        error.value = ''
         data.value = latest
         hasSnapshot = true
         status.value = 'ready'
@@ -51,7 +51,10 @@ export function usePageData<T>(
               : hasSnapshot
                 ? 'stale'
                 : 'initial-error'
-        if (status.value === 'unauthenticated' || status.value === 'forbidden') hasSnapshot = false
+        if (status.value === 'unauthenticated' || status.value === 'forbidden') {
+          hasSnapshot = false
+          data.value = initial
+        }
         error.value =
           err instanceof APIError && err.status === 401 ? 'common.sessionExpired' : message(err)
       }
@@ -59,20 +62,28 @@ export function usePageData<T>(
       if (requestID === nextRequest) busy.value = false
     }
   }
-  function refresh() {
-    return loadSnapshot(false)
-  }
-  async function refreshInBackground() {
-    if (status.value !== 'ready' || busy.value || backgroundRunning) return
-    backgroundRunning = true
-    try {
-      await loadSnapshot(true)
-    } finally {
-      backgroundRunning = false
+  async function schedule(background: boolean) {
+    if (
+      disposed ||
+      (background &&
+        (running || busy.value || !['ready', 'stale', 'initial-error'].includes(status.value)))
+    )
+      return
+    const id = ++nextRequest
+    if (running) {
+      busy.value = true
+      await running
+      if (id !== nextRequest) return
     }
+    running = loadSnapshot(background, id)
+    await running
+    if (id === nextRequest) running = undefined
   }
+  const refresh = () => schedule(false)
+  const refreshInBackground = () => schedule(true)
   if (immediate) onMounted(refresh)
   onScopeDispose(() => {
+    disposed = true
     nextRequest++
   })
   return { data, busy, error, status, refresh, refreshInBackground }

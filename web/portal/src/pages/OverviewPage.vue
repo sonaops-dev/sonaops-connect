@@ -86,6 +86,11 @@ const shownApps = computed(() =>
     ? apps.value.filter((app) => app.id === filters.value.application)
     : apps.value,
 )
+const hasAccess = computed(
+  () =>
+    connected.value &&
+    shownApps.value.some((app) => app.enabled && app.has_credentials && app.api_ids.length > 0),
+)
 const catalog = computed(() => (catalogLoaded.value ? (examples.data.value ?? []) : []))
 const metrics = computed<Metric[]>(() => {
   const info = overview.value
@@ -96,14 +101,14 @@ const metrics = computed<Metric[]>(() => {
     {
       kind: 'volume',
       label: zh.value ? '请求量' : 'Requests',
-      value: traffic.value ? info.total : '—',
+      value: traffic.value ? info.total : '-',
       current: info.total,
       previous: traffic.value ? info.previous.total : undefined,
     },
     {
       kind: 'rate',
       label: t('overviewConsole.successRate'),
-      value: traffic.value ? rate(info.success, info.total) : '—',
+      value: traffic.value ? rate(info.success, info.total) : '-',
       current: info.total ? (100 * info.success) / info.total : null,
       previous: !traffic.value
         ? undefined
@@ -160,14 +165,20 @@ function logs(params: URLSearchParams) {
   if (filters.value.application) params.set('application_id', filters.value.application)
   navigate('logs', params)
 }
-function requestLogs(id: string) {
-  logs(new URLSearchParams({ request_id: id }))
-}
-function failures() {
+function activityLogs(filters: Record<string, string>) {
   if (!overview.value) return
   const { from, to } = overview.value
-  logs(new URLSearchParams({ from, to, result_group: 'unsuccessful' }))
+  logs(new URLSearchParams({ from, to, ...filters }))
 }
+function inspectTraffic(unsuccessful: boolean, applicationID?: string) {
+  const filters: Record<string, string> = {}
+  if (applicationID) filters.application_id = applicationID
+  if (unsuccessful) filters.result_group = 'unsuccessful'
+  activityLogs(filters)
+}
+const inspectFailures = computed(() =>
+  zh.value ? '查看未成功请求' : 'Inspect unsuccessful requests',
+)
 const applicationColumns = computed(() => [
   t('common.application'),
   t('common.status'),
@@ -252,30 +263,32 @@ const applicationColumns = computed(() => [
       <OverviewMetrics
         v-if="connected"
         :items="metrics"
-      />
-      <div
-        v-if="catalogLoaded || (connected && traffic)"
-        class="activity"
-        :class="{ paired: connected && traffic && catalogLoaded }"
       >
-        <OverviewTrend
-          v-if="connected && traffic"
-          :data="overview"
-          @logs="logs"
-        >
-          <template #empty>
-            <span>{{
-              zh ? '已成功接入，该时段内没有请求。' : 'Connected. No requests in this time range.'
-            }}</span>
-            <Button
-              v-if="filters.range !== '7d'"
-              @click="apply('7d', filters.application)"
-              >{{ zh ? '查看近 7 天' : 'View last 7 days' }}</Button
-            >
-          </template>
-        </OverviewTrend>
+        <template #value="{ item }">
+          <button
+            type="button"
+            class="drill"
+            v-if="traffic && overview.total && (item.kind === 'volume' || item.kind === 'rate')"
+            :title="item.kind === 'rate' ? inspectFailures : t('overviewConsole.viewLogs')"
+            @click="inspectTraffic(item.kind === 'rate')"
+          >
+            {{ item.value.toLocaleString(locale) }}
+          </button>
+          <template v-else>{{ item.value.toLocaleString(locale) }}</template>
+        </template>
+      </OverviewMetrics>
+      <small v-if="connected && filters.application">{{
+        zh
+          ? '应用数为账号总数，其余指标仅统计所选应用。'
+          : 'App count covers your account. Other metrics reflect the selected application.'
+      }}</small>
+      <component
+        :is="hasAccess ? 'details' : 'div'"
+        v-if="catalogLoaded"
+        class="start-panel"
+      >
+        <summary v-if="hasAccess">{{ t('portal.gettingStarted') }}</summary>
         <WorkbenchStart
-          v-if="catalogLoaded"
           :connected="connected"
           :applications="shownApps"
           :catalog="catalog"
@@ -283,7 +296,7 @@ const applicationColumns = computed(() => [
           :ready="ready"
           @navigate="navigate"
         />
-      </div>
+      </component>
       <section
         v-if="traffic && overview.recent_failures.length"
         class="surface"
@@ -292,13 +305,13 @@ const applicationColumns = computed(() => [
           <h2>{{ zh ? '最近未成功请求' : 'Recent unsuccessful requests' }}</h2>
           <Button
             type="text"
-            @click="failures"
+            @click="inspectTraffic(true)"
             >{{ t('overviewConsole.viewLogs') }}</Button
           >
         </header>
         <ul class="requests">
           <li
-            v-for="call in overview.recent_failures"
+            v-for="call in overview.recent_failures.slice(0, 3)"
             :key="call.request_id"
           >
             <div class="stack">
@@ -316,7 +329,7 @@ const applicationColumns = computed(() => [
                 "
                 :text="t(`callLogs.outcome.${call.outcome}`)"
               />
-              <code>{{ call.status ? 'HTTP ' + call.status : '—' }} · {{ call.code || '—' }}</code>
+              <code>{{ call.status ? 'HTTP ' + call.status : '-' }} · {{ call.code || '-' }}</code>
             </div>
             <div class="stack">
               <span>{{ t(`callLogs.reason.${call.termination_reason}`) }}</span>
@@ -325,12 +338,93 @@ const applicationColumns = computed(() => [
             <Button
               type="text"
               :aria-label="t('audit.viewRequestDetails', { id: call.request_id })"
-              @click="requestLogs(call.request_id)"
+              @click="
+                activityLogs({
+                  request_id: call.request_id,
+                  application_id: call.application_id,
+                  api_id: call.api_id,
+                })
+              "
               >{{ t('callLogs.requestDetails') }}</Button
             >
           </li>
         </ul>
       </section>
+      <div
+        v-if="traffic && (connected || recentAPIs.length)"
+        class="activity"
+        :class="{ paired: connected && recentAPIs.length }"
+      >
+        <OverviewTrend
+          v-if="connected && traffic"
+          :data="overview"
+          @logs="logs"
+        >
+          <template #empty>
+            <span>{{
+              zh ? '已成功接入，该时段内没有请求。' : 'Connected. No requests in this time range.'
+            }}</span>
+            <Button
+              v-if="filters.range !== '7d'"
+              @click="apply('7d', filters.application)"
+              >{{ zh ? '查看近 7 天' : 'View last 7 days' }}</Button
+            >
+          </template>
+        </OverviewTrend>
+        <section
+          v-if="traffic && recentAPIs.length"
+          class="surface"
+        >
+          <header>
+            <h2>{{ zh ? '常用 API' : 'Frequently used APIs' }}</h2>
+            <Button
+              type="text"
+              @click="navigate('catalog')"
+              >{{ zh ? '全部文档' : 'All documentation' }}</Button
+            >
+          </header>
+          <ul class="popular">
+            <li
+              v-for="item in recentAPIs"
+              :key="item.id"
+            >
+              <div class="stack">
+                <span>{{ item.name }}</span>
+                <code><HttpMethod :method="item.method" /> {{ item.path }}</code>
+              </div>
+              <button
+                class="drill"
+                @click="activityLogs({ api_id: item.id })"
+              >
+                {{ item.total.toLocaleString(locale) }} {{ zh ? '次调用' : 'requests' }}
+              </button>
+              <button
+                class="drill"
+                :title="zh ? '查看未成功请求' : 'Inspect unsuccessful requests'"
+                @click="activityLogs({ api_id: item.id, result_group: 'unsuccessful' })"
+              >
+                {{ t('overviewConsole.successRate') }} {{ rate(item.success, item.total) }}
+              </button>
+              <div class="action-row">
+                <Button
+                  type="text"
+                  :aria-label="t('portal.apiDocumentation') + ' · ' + item.name"
+                  @click="documentAPI(item.id)"
+                  >{{ zh ? '文档' : 'Docs' }}</Button
+                >
+                <Button
+                  v-if="debugActions.byAPI.has(item.id)"
+                  type="text"
+                  :disabled="!ready"
+                  :aria-label="(zh ? '调试' : 'Debug') + ' · ' + item.name"
+                  @click="debug(debugActions.byAPI.get(item.id), item.id)"
+                  >{{ zh ? '调试' : 'Debug' }}</Button
+                >
+              </div>
+            </li>
+          </ul>
+        </section>
+      </div>
       <section
         v-if="shownApps.length"
         class="surface"
@@ -360,14 +454,23 @@ const applicationColumns = computed(() => [
               :text="row.enabled ? t('common.enabled') : t('common.disabled')"
             />
             <template v-else-if="column === 2">{{ row.apis }}</template>
+            <button
+              v-else-if="traffic && row.total && (column === 3 || column === 4)"
+              class="drill"
+              type="button"
+              :title="column === 4 ? inspectFailures : t('overviewConsole.viewLogs')"
+              @click="inspectTraffic(column === 4, row.id)"
+            >
+              {{ column === 3 ? row.total.toLocaleString(locale) : rate(row.success, row.total) }}
+            </button>
             <template v-else-if="column === 3">{{
-              traffic ? row.total.toLocaleString(locale) : '—'
+              traffic ? row.total.toLocaleString(locale) : '-'
             }}</template>
             <template v-else-if="column === 4">{{
-              traffic ? rate(row.success, row.total) : '—'
+              traffic ? rate(row.success, row.total) : '-'
             }}</template>
             <template v-else-if="column === 5">{{
-              row.last_call_at ? timestamp(row.last_call_at) : '—'
+              row.last_call_at ? timestamp(row.last_call_at) : '-'
             }}</template>
             <template v-else>
               <Button
@@ -388,53 +491,30 @@ const applicationColumns = computed(() => [
           </template>
         </DataTable>
       </section>
-      <section
-        v-if="traffic && recentAPIs.length"
-        class="surface"
-      >
-        <header>
-          <h2>{{ zh ? '常用 API' : 'Frequently used APIs' }}</h2>
-          <Button
-            type="text"
-            @click="navigate('catalog')"
-            >{{ zh ? '全部文档' : 'All documentation' }}</Button
-          >
-        </header>
-        <ul class="popular">
-          <li
-            v-for="item in recentAPIs"
-            :key="item.id"
-          >
-            <div class="stack">
-              <span>{{ item.name }}</span>
-              <code><HttpMethod :method="item.method" /> {{ item.path }}</code>
-            </div>
-            <span>{{ item.total.toLocaleString(locale) }} {{ zh ? '次调用' : 'requests' }}</span>
-            <span>{{ t('overviewConsole.successRate') }} {{ rate(item.success, item.total) }}</span>
-            <div class="action-row">
-              <Button
-                type="text"
-                :aria-label="t('portal.apiDocumentation') + ' · ' + item.name"
-                @click="documentAPI(item.id)"
-                >{{ zh ? '文档' : 'Docs' }}</Button
-              >
-              <Button
-                v-if="debugActions.byAPI.has(item.id)"
-                type="text"
-                :disabled="!ready"
-                :aria-label="(zh ? '调试' : 'Debug') + ' · ' + item.name"
-                @click="debug(debugActions.byAPI.get(item.id), item.id)"
-                >{{ zh ? '调试' : 'Debug' }}</Button
-              >
-            </div>
-          </li>
-        </ul>
-      </section>
     </template>
   </OverviewShell>
 </template>
 
 <style scoped>
+.drill {
+  padding: 0;
+  min-height: 32px;
+  color: rgb(var(--primary-6));
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  text-align: start;
+}
+.drill:hover,
+.drill:focus-visible {
+  text-decoration: underline;
+}
+.start-panel summary {
+  cursor: pointer;
+  color: rgb(var(--primary-6));
+  line-height: 24px;
+}
 .activity {
   align-items: start;
   display: grid;
@@ -460,7 +540,7 @@ header {
   flex-wrap: wrap;
 }
 h2 {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 500;
   line-height: 24px;
   margin: 0;
@@ -483,8 +563,15 @@ li {
 li:last-child {
   padding-bottom: 0;
 }
+.popular li > .stack {
+  grid-column: 1/-1;
+}
+.popular li > :last-child {
+  grid-column: 1/-1;
+}
 .popular li {
-  grid-template-columns: minmax(0, 1fr) 140px 160px 144px;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
 }
 li > :last-child {
   justify-self: end;
@@ -509,12 +596,12 @@ code {
 }
 @container overview (min-width: 990px) {
   .activity.paired {
-    grid-template-columns: minmax(0, 5fr) minmax(368px, 3fr);
+    grid-template-columns: minmax(0, 5fr) minmax(400px, 4fr);
   }
 }
 @container overview (min-width: 1440px) {
   .activity.paired {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
 }
 @container overview (max-width: 820px) {

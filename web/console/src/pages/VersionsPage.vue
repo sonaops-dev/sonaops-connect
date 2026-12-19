@@ -19,6 +19,7 @@ import PageSkeleton from '../../../shared/src/PageSkeleton.vue'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { timestamp, uiMessage } from '../../../shared/src/api'
+import { useListPosition } from '../../../shared/src/useListPosition'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
@@ -248,10 +249,12 @@ function save() {
     void refresh()
   }, t('deployment.submitted'))
 }
+const listSurface = useListPosition(() => !!record.value)
 </script>
 
 <template>
   <PageView
+    :parent="record ? { title: heading.title, href: '#versions', back: closeRelease } : undefined"
     :layout="record ? 'editor' : 'list'"
     :title="
       record
@@ -260,20 +263,28 @@ function save() {
           : t('versions.publishARelease')
         : props.heading.title
     "
-    :description="props.heading.description"
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="status === 'initial-error' || status === 'stale' ? refresh : undefined"
-  >
+    :reload="!record || status === 'stale' ? refresh : undefined"
+    ><template
+      #actions
+      v-if="!record"
+    >
+      <Button
+        v-if="access.can('releases:publish')"
+        type="primary"
+        :disabled="status !== 'ready'"
+        @click="openRelease()"
+        >{{ t('console.publishRelease') }}</Button
+      >
+    </template>
     <section
       v-show="!record"
+      ref="listSurface"
       class="panel list-surface"
     >
-      <ListToolbar
-        :reload="refresh"
-        :loading="busy"
-      >
+      <ListToolbar>
         <Select
           v-model="kindFilter"
           :options="kindOptions"
@@ -282,15 +293,6 @@ function save() {
           allow-clear
           class="version-kind-filter"
         />
-        <template #commands>
-          <Button
-            v-if="access.can('releases:publish')"
-            type="primary"
-            :disabled="status !== 'ready'"
-            @click="openRelease()"
-            >{{ t('console.publishRelease') }}</Button
-          >
-        </template>
       </ListToolbar>
       <div class="table-wrap">
         <DataTable
@@ -615,7 +617,7 @@ function save() {
   margin: 0;
 }
 .release-editor h3 {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 500;
 }
 .release-baseline,

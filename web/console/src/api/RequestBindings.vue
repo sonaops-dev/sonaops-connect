@@ -235,7 +235,7 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
               </td>
               <td>{{ sourceName(binding.source) }}</td>
               <td :title="summary(binding.source)">
-                <code>{{ summary(binding.source) || '—' }}</code>
+                <code>{{ summary(binding.source) || '-' }}</code>
               </td>
               <td :class="{ warning: issue(binding) }">
                 {{ issue(binding) || tr('已映射', 'Mapped') }}

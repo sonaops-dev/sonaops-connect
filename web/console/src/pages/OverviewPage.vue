@@ -22,7 +22,7 @@ import { admin } from '../consoleAPI'
 import { useConsoleAccess } from '../access'
 import { deploymentLabels } from '../deploymentPresentation'
 type Deployment = { status: keyof typeof deploymentLabels; ready: number; total: number }
-type Sort = 'volume' | 'errors' | 'latency'
+type Sort = 'volume' | 'rejected' | 'errors' | 'latency'
 type Overview = Traffic & {
   unavailable: string[]
   apis: number
@@ -144,7 +144,7 @@ function navigate(page: string, params: Record<string, string>) {
   emit('navigate', page, new URLSearchParams(params))
 }
 function ms(n: number | null) {
-  return n === null ? '—' : n.toLocaleString(locale.value) + ' ms'
+  return n === null ? '-' : n.toLocaleString(locale.value) + ' ms'
 }
 function logs(params: URLSearchParams) {
   if (canLogs.value) emit('navigate', 'logs', params)
@@ -155,7 +155,7 @@ function drill(filters: Record<string, string> = {}) {
 }
 function metricLogs(index: number) {
   if (!data.value) return
-  if (index === 1) return drill({ result_group: 'success' })
+  if (index === 1) return drill({ result_group: 'unsuccessful' })
   if (index === 2)
     return drill({ protocol: 'http', min_latency_ms: String(data.value.http.p95_ms) })
   if (index === 3) return drill({ result_group: 'errors' })
@@ -165,6 +165,7 @@ function unavailable(part: string) {
   return data.value?.unavailable.includes(part)
 }
 const recentVisible = computed(() => access.isAdmin() || access.can('audit:read'))
+const diagnose = computed(() => (zh.value ? '查看未成功请求' : 'Inspect unsuccessful requests'))
 const showTraffic = computed(() => !unavailable('traffic'))
 </script>
 <template>
@@ -180,6 +181,44 @@ const showTraffic = computed(() => !unavailable('traffic'))
     @auto="refreshInBackground"
   >
     <template v-if="data">
+      <div
+        class="summary"
+        v-if="showTraffic || deployment"
+      >
+        <template v-if="showTraffic">
+          <span v-if="!data.total">{{ zh ? '暂无调用' : 'No requests' }}</span>
+          <span v-else-if="data.success === data.total">{{
+            zh ? '全部调用成功' : 'All requests succeeded'
+          }}</span>
+          <template v-else>
+            <button
+              v-for="key in (['errors', 'rejected', 'canceled'] as const).filter((k) => data?.[k])"
+              :key="key"
+              :disabled="!canLogs"
+              @click="drill({ result_group: key })"
+            >
+              <Badge :color="colors[key]" />
+              {{
+                {
+                  errors: zh ? '系统异常' : 'System errors',
+                  rejected: zh ? '请求拒绝' : 'Rejected',
+                  canceled: zh ? '客户端中断' : 'Canceled',
+                }[key]
+              }}
+              {{ data[key] }}
+            </button>
+            <span v-if="!data.errors">{{ zh ? '无系统异常' : 'No system errors' }}</span>
+          </template></template
+        >
+        <span v-if="deployment"
+          >{{ zh ? '网关就绪' : 'Gateways ready' }} {{ deployment.ready }} /
+          {{ deployment.total }}</span
+        >
+        <span v-if="data.confirmation"
+          >{{ zh ? '发布确认' : 'Release confirmation' }} ·
+          {{ t(deploymentLabels[data.confirmation.status].text) }}</span
+        >
+      </div>
       <OverviewMetrics
         v-if="showTraffic"
         :items="metrics"
@@ -187,6 +226,7 @@ const showTraffic = computed(() => !unavailable('traffic'))
         <template #value="{ item, index }">
           <button
             class="number"
+            :title="index === 1 ? diagnose : zh ? '查看请求日志' : 'View request logs'"
             :disabled="!canLogs || item.current == null"
             :class="{ danger: index === 3 && data.errors > 0 }"
             @click="metricLogs(index)"
@@ -229,13 +269,19 @@ const showTraffic = computed(() => !unavailable('traffic'))
           </section>
           <section v-if="showTraffic && data.total">
             <header>
-              <h2>{{ zh ? 'API 排行 · 前 5' : 'Top 5 APIs' }}</h2>
+              <h2>
+                {{ zh ? 'API 排行' : 'API ranking'
+                }}<template v-if="data.top_apis[sort].length">
+                  · {{ zh ? '前' : 'Top ' }}{{ data.top_apis[sort].length }}</template
+                >
+              </h2>
               <RadioGroup
                 v-model="sort"
                 size="small"
                 type="button"
               >
                 <Radio value="volume">{{ zh ? '调用量' : 'Volume' }}</Radio
+                ><Radio value="rejected">{{ zh ? '拒绝' : 'Rejected' }}</Radio
                 ><Radio value="errors">{{ zh ? '系统异常' : 'Errors' }}</Radio
                 ><Radio value="latency">{{ zh ? '响应耗时' : 'Latency' }}</Radio>
               </RadioGroup>
@@ -249,6 +295,7 @@ const showTraffic = computed(() => !unavailable('traffic'))
                   <th>API</th>
                   <th>{{ zh ? '调用量' : 'Requests' }}</th>
                   <th>{{ zh ? '成功率' : 'Success' }}</th>
+                  <th>{{ zh ? '拒绝' : 'Rejected' }}</th>
                   <th>{{ zh ? '系统异常' : 'Errors' }}</th>
                   <th>HTTP P95</th>
                 </tr>
@@ -282,9 +329,18 @@ const showTraffic = computed(() => !unavailable('traffic'))
                   <td>
                     <button
                       :disabled="!canLogs"
-                      @click="drill({ api_id: r.id, result_group: 'success' })"
+                      :title="diagnose"
+                      @click="drill({ api_id: r.id, result_group: 'unsuccessful' })"
                     >
                       {{ rate(r.success, r.total) }}
+                    </button>
+                  </td>
+                  <td>
+                    <button
+                      :disabled="!canLogs"
+                      @click="drill({ api_id: r.id, result_group: 'rejected' })"
+                    >
+                      {{ r.rejected }}
                     </button>
                   </td>
                   <td>
@@ -303,7 +359,7 @@ const showTraffic = computed(() => !unavailable('traffic'))
                         drill({ api_id: r.id, protocol: 'http', min_latency_ms: String(r.p95_ms) })
                       "
                     >
-                      {{ ms(r.p95_ms) }}
+                      {{ ms(r.p95_ms) }}<small v-if="r.http_count"> · n={{ r.http_count }}</small>
                     </button>
                   </td>
                 </tr>
@@ -377,7 +433,7 @@ const showTraffic = computed(() => !unavailable('traffic'))
                 </div>
                 <div>
                   <span>{{ zh ? '当前版本' : 'Current release' }}</span
-                  ><strong>{{ data.active_version ? '#' + data.active_version : '—' }}</strong>
+                  ><strong>{{ data.active_version ? '#' + data.active_version : '-' }}</strong>
                 </div>
               </div>
               <dl class="facts">
@@ -522,7 +578,7 @@ header {
 }
 h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 500;
   line-height: 24px;
 }
@@ -619,6 +675,19 @@ th button:enabled {
 button.danger:not(.arco-btn) {
   color: rgb(var(--red-6));
 }
+.summary {
+  display: flex;
+  gap: 8px 20px;
+  flex-wrap: wrap;
+  align-items: center;
+  color: var(--color-text-2);
+}
+.summary button:enabled,
+.ranking td button:enabled,
+button.number:enabled {
+  text-decoration: underline dotted var(--color-text-3);
+  text-underline-offset: 4px;
+}
 .ranking {
   width: 100%;
   border-collapse: collapse;
@@ -688,14 +757,14 @@ li {
     order: 1;
   }
 }
-@container panel (max-width:580px) {
+@container panel (max-width:760px) {
   .ranking,
   .ranking tbody {
     display: block;
   }
   .ranking tr {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     padding: 8px 0;
     gap: 8px;
     border-bottom: 1px solid var(--color-border-2);

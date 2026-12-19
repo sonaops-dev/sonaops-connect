@@ -57,7 +57,9 @@ export function uiMessage(error: string) {
 }
 
 export function timestamp(value?: string) {
-  return value ? new Date(value).toLocaleString(locale.value, { hour12: false }) : '-'
+  return value
+    ? new Date(value).toLocaleString(locale.value, { timeZone: 'UTC', hourCycle: 'h23' }) + ' UTC'
+    : '-'
 }
 
 export interface Session {

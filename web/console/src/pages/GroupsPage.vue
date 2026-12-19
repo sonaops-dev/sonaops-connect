@@ -5,7 +5,6 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import { Button, Input, Textarea } from '@arco-design/web-vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -94,11 +93,19 @@ watch(search, () => {
   <PageView
     layout="list"
     :title="props.heading.title"
-    :description="props.heading.description"
     :load-status="status"
     :load-error="error"
-    :reload="status === 'initial-error' ? refresh : undefined"
-  >
+    :reload="refresh"
+    :reload-disabled="saving"
+    ><template #actions>
+      <Button
+        v-if="access.isAdmin()"
+        type="primary"
+        :disabled="status !== 'ready' || saving"
+        @click="openGroup()"
+        >{{ t('groups.newGroup') }}</Button
+      >
+    </template>
     <section class="panel list-surface">
       <SearchForm @search="applySearch">
         <template #query>
@@ -108,23 +115,6 @@ watch(search, () => {
             :input-attrs="{ 'aria-label': t('groups.searchExample') }"
             allow-clear
           />
-        </template>
-        <template #tools>
-          <Button
-            v-if="access.isAdmin()"
-            type="primary"
-            :disabled="status !== 'ready' || saving"
-            @click="openGroup()"
-            >{{ t('groups.newGroup') }}</Button
-          >
-          <Button
-            shape="square"
-            :loading="busy"
-            :aria-label="t('pageView.refresh')"
-            @click="refresh"
-          >
-            <template #icon><IconRefresh /></template>
-          </Button>
         </template>
       </SearchForm>
       <div class="table-wrap">

@@ -22,8 +22,9 @@ import {
 } from '@arco-design/web-vue'
 import InboundWebhookProfiles from '../InboundWebhookProfiles.vue'
 import { timestamp, type TestEvidence as EvidenceRecord } from '../../../shared/src/api'
-import { IconArrowLeft, IconPlus } from '@arco-design/web-vue/es/icon'
+import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
+import { useListPosition } from '../../../shared/src/useListPosition'
 import PageView from '../../../shared/src/PageView.vue'
 import { useDesktopColumns } from '../../../shared/src/useDesktopColumns'
 import CopyButton from '../../../shared/src/CopyButton.vue'
@@ -59,7 +60,7 @@ import type { Group, Upstream, UpstreamChoice, WorkbenchUpstream } from '../cons
 import { useEnable } from '../useEnable'
 
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
-const emit = defineEmits<{ navigate: [page: string, params: URLSearchParams] }>()
+const emit = defineEmits<{ navigate: [page: string, params: URLSearchParams, replace?: boolean] }>()
 const linkedAPIID = computed(() => props.params.get('id') || '')
 const upstreamFilter = computed(() => props.params.get('upstream') || '')
 
@@ -129,9 +130,6 @@ const { busy: saving, error: actionError, run } = useAction()
 const route = ref<APIRoute>()
 const routeID = ref('')
 const importOpen = ref(false)
-const backLabel = computed(() =>
-  t(importOpen.value ? 'apIs.backToCandidates' : 'importCandidates.backToApis'),
-)
 const profilesOpen = ref(false)
 const profileVersion = ref(0)
 const profilesEditor = ref<InstanceType<typeof InboundWebhookProfiles>>()
@@ -546,7 +544,23 @@ const tableScroll = computed(() => ({
 }))
 const invalidQuantity = provideLimitValidation()
 const initialRoute = ref('')
+const sectionParam = computed(() => {
+  const value = props.params.get('section')
+  return value && ['api-request', 'api-response', 'api-policy', 'api-test'].includes(value)
+    ? value
+    : 'api-base'
+})
 const activeSection = ref('api-base')
+watch(sectionParam, (section) => {
+  if (linkedAPIID.value === routeID.value) activeSection.value = section
+})
+function syncEditorURL() {
+  if (!route.value || !routeID.value || saveImportReview.value) return
+  const params = apiParams(routeID.value)
+  if (activeSection.value !== 'api-base') params.set('section', activeSection.value)
+  if (params.toString() !== props.params.toString()) emit('navigate', 'apis', params, true)
+}
+watch(activeSection, syncEditorURL)
 const embeddedWorkbench = ref<{ hasWork: () => boolean; isBusy: () => boolean }>()
 const standaloneWorkbench = ref<{ hasWork: () => boolean; isBusy: () => boolean }>()
 function workbenchHasWork() {
@@ -651,7 +665,7 @@ function editableRoute(row: APIRoute): APIRoute {
 function open(row?: APIRoute, id = row?.id ?? '', afterSave = false) {
   if (afterSave) resetDependencies()
   else if (!startWorkspace()) return
-  activeSection.value = 'api-base'
+  activeSection.value = id && id === linkedAPIID.value ? sectionParam.value : 'api-base'
   invalidFields.value = []
   actionError.value = ''
   warnings.value = []
@@ -667,7 +681,7 @@ function open(row?: APIRoute, id = row?.id ?? '', afterSave = false) {
 watch(
   [linkedAPIID, upstreamFilter, status],
   ([id, upstream, loadStatus], [previous, previousUpstream]) => {
-    if (id !== previous || upstream !== previousUpstream) {
+    if ((id !== previous && id !== routeID.value) || upstream !== previousUpstream) {
       route.value = undefined
       routeID.value = ''
       profilesOpen.value = false
@@ -897,7 +911,15 @@ watch(
 
 async function save(stay = false) {
   const draft = route.value
-  if (!draft || !canEditCurrent.value || workbenchBusy() || blocked.value || !validateEditor(draft))
+  if (
+    (!needsSave.value && !saveImportReview.value) ||
+    saving.value ||
+    !draft ||
+    !canEditCurrent.value ||
+    workbenchBusy() ||
+    blocked.value ||
+    !validateEditor(draft)
+  )
     return
   if (saveImportReview.value) {
     saveImportReview.value(draft)
@@ -911,10 +933,14 @@ async function save(stay = false) {
     const saved = await admin.send<APIRoute>(id ? 'apis/' + id : 'apis', id ? 'PUT' : 'POST', draft)
     open(saved, saved.id ?? id, true)
     activeSection.value = stay ? 'api-test' : section
+    syncEditorURL()
     await refresh()
     if (status.value === 'ready') resetDependencies()
   }, t('apIs.apiDraftSaved'))
 }
+const listSurface = useListPosition(
+  () => !!(route.value || plan.value || importOpen.value || testing.value),
+)
 </script>
 
 <template>
@@ -929,34 +955,50 @@ async function save(stay = false) {
     @created="taskCreated"
   />
   <PageView
+    :parent="{
+      title: importOpen ? t('importCandidates.importAnApiContract') : heading.title,
+      href: upstreamFilter ? '#apis?' + apiParams() : '#apis',
+      back: closeEditor,
+    }"
     layout="editor"
     v-show="!plan"
-    class="registration"
     v-if="route"
     :title="
       routeID
         ? canEditCurrent
-          ? [t('apIs.editApi'), route.name].filter(Boolean).join(' · ')
+          ? currentApi?.name
+            ? t('apIs.edit') + ' ' + currentApi.name
+            : t('apIs.editApi')
           : currentApi?.name || t('apiSelection.unavailableApi')
         : t('apIs.newApi')
     "
-    :description="canEditCurrent ? t('apIs.configureAndSaveADraftApiContract') : ''"
     :load-status="status"
     :load-error="error"
     :reload-busy="busy"
     :reload="routeID ? refresh : undefined"
   >
-    <template #before-title>
-      <Button
-        type="text"
-        shape="square"
-        :title="backLabel"
-        :aria-label="backLabel"
-        :disabled="saving || workbenchBusy()"
-        @click="closeEditor"
-      >
-        <template #icon><IconArrowLeft /></template>
-      </Button>
+    <template
+      v-if="currentApi && canEditCurrent"
+      #after-title
+    >
+      <Badge
+        :status="
+          currentApi.publication_status === 'unpublished_changes'
+            ? 'warning'
+            : currentApi.published
+              ? 'success'
+              : 'normal'
+        "
+        :text="
+          t(
+            currentApi.publication_status === 'unpublished_changes'
+              ? 'workspace.unpublished'
+              : currentApi.published
+                ? 'upstreamChanges.published'
+                : 'upstreamRelease.draft',
+          )
+        "
+      />
     </template>
     <template #actions>
       <span
@@ -973,7 +1015,7 @@ async function save(stay = false) {
         html-type="submit"
         form="api-editor-form"
         :loading="saving && !testingSave"
-        :disabled="saving || workbenchBusy() || blocked"
+        :disabled="(!needsSave && !saveImportReview) || saving || workbenchBusy() || blocked"
         >{{ t(saveImportReview ? 'importCandidates.saveReview' : 'apIs.saveDraft') }}</Button
       >
     </template>
@@ -985,11 +1027,11 @@ async function save(stay = false) {
       <dl>
         <div>
           <dt>{{ t('routeForm.apiGroup') }}</dt>
-          <dd>{{ currentApi.group || '—' }}</dd>
+          <dd>{{ currentApi.group || '-' }}</dd>
         </div>
         <div>
           <dt>{{ t('routeForm.upstream') }}</dt>
-          <dd>{{ currentApi.upstream || '—' }}</dd>
+          <dd>{{ currentApi.upstream || '-' }}</dd>
         </div>
         <div>
           <dt>{{ t('apIs.release') }}</dt>
@@ -1098,14 +1140,21 @@ async function save(stay = false) {
         <template #identity>
           <label
             >{{ t('apIs.stableApiKey')
-            }}<Input
+            }}<span
+              v-if="routeID"
+              class="stable-key"
+              ><code>{{ route.key }}</code
+              ><CopyButton
+                v-if="route.key"
+                :value="route.key"
+                :name="t('apIs.stableApiKey')" /></span
+            ><Input
+              v-else
               v-model="route.key"
-              :readonly="Boolean(routeID)"
               :max-length="80"
               placeholder="orders.get-detail"
               ><template #suffix
                 ><SuggestKey
-                  v-if="!routeID"
                   v-model="route.key"
                   :name="route.name"
                   prefix="api" /></template></Input
@@ -1251,12 +1300,46 @@ async function save(stay = false) {
     layout="list"
     v-else-if="!route && !plan"
     :title="heading.title"
-    :description="heading.description"
     :load-status="status"
     :load-error="error"
     :reload-busy="busy"
-    :reload="status === 'initial-error' ? refresh : undefined"
-  >
+    :reload="refresh"
+    ><template #actions>
+      <Button
+        v-if="access.can('apis:write')"
+        :disabled="status !== 'ready'"
+        @click="startWorkspace() && (taskOpen = true)"
+        >{{ t('task.template') }}</Button
+      >
+      <Button
+        v-if="access.isAdmin()"
+        :disabled="status !== 'ready'"
+        @click="startWorkspace() && (importOpen = true)"
+        >{{ t('apIs.importApi') }}</Button
+      >
+      <RouteStarter
+        :existing="data.apis"
+        v-if="access.isAdmin()"
+        :disabled="status !== 'ready'"
+        :groups="data.groups"
+        :upstreams="data.upstreams"
+        @create="
+          (draft) => {
+            if (open()) {
+              route = draft
+              initialRoute = ''
+            }
+          }
+        "
+      />
+      <Button
+        v-if="access.isAdmin()"
+        type="primary"
+        :disabled="status !== 'ready'"
+        @click="open()"
+        ><template #icon><IconPlus /></template>{{ t('apIs.newApi') }}</Button
+      >
+    </template>
     <Alert
       v-if="access.isAdmin() && (!data.groups.length || !data.upstreams.length)"
       type="info"
@@ -1286,12 +1369,15 @@ async function save(stay = false) {
         {{ t('importCandidates.backToApis') }}
       </Button>
     </Alert>
-    <section class="panel list-surface">
+    <section
+      ref="listSurface"
+      class="panel list-surface"
+    >
       <div
         v-if="upstreamFilter"
         class="action-row api-upstream-filter"
       >
-        <span>{{ t('routeForm.upstream') }} · {{ filterUpstreamName || '—' }}</span>
+        <span>{{ t('routeForm.upstream') }} · {{ filterUpstreamName || '-' }}</span>
         <Button
           type="text"
           @click="emit('navigate', 'apis', apiParams('', ''))"
@@ -1300,11 +1386,7 @@ async function save(stay = false) {
           }}</Button
         >
       </div>
-      <SearchForm
-        :reload="refresh"
-        :reload-busy="busy"
-        @search="applyFilters"
-      >
+      <SearchForm @search="applyFilters">
         <Select
           class="list-toolbar__field"
           v-model="draftFilters.method"
@@ -1340,42 +1422,6 @@ async function save(stay = false) {
             :placeholder="t('apiUx.searchPlaceholder')"
             :input-attrs="{ 'aria-label': t('apiUx.search') }"
           />
-        </template>
-        <template #tools>
-          <Button
-            v-if="access.can('apis:write')"
-            :disabled="status !== 'ready'"
-            @click="startWorkspace() && (taskOpen = true)"
-            >{{ t('task.template') }}</Button
-          >
-          <Button
-            v-if="access.isAdmin()"
-            :disabled="status !== 'ready'"
-            @click="startWorkspace() && (importOpen = true)"
-            >{{ t('apIs.importApi') }}</Button
-          >
-          <RouteStarter
-            :existing="data.apis"
-            v-if="access.isAdmin()"
-            :disabled="status !== 'ready'"
-            :groups="data.groups"
-            :upstreams="data.upstreams"
-            @create="
-              (draft) => {
-                if (open()) {
-                  route = draft
-                  initialRoute = ''
-                }
-              }
-            "
-          />
-          <Button
-            v-if="access.isAdmin()"
-            type="primary"
-            :disabled="status !== 'ready'"
-            @click="open()"
-            ><template #icon><IconPlus /></template>{{ t('apIs.newApi') }}</Button
-          >
         </template>
       </SearchForm>
       <div class="table-wrap">
@@ -1517,21 +1563,6 @@ async function save(stay = false) {
             @click="clearFilters"
             >{{ t('apiUx.clearFilters') }}</Button
           >
-          <template v-else-if="access.isAdmin()">
-            <Button
-              v-if="access.can('upstreams:read') && !data.upstreams.length"
-              type="primary"
-              href="#upstreams"
-              >{{ t('overview.registerUpstream') }}</Button
-            >
-            <Button
-              v-else
-              type="primary"
-              :disabled="status !== 'ready'"
-              @click="open()"
-              >{{ t('apIs.newApi') }}</Button
-            >
-          </template>
         </EmptyState>
         <TablePagination
           v-model:page="currentPage"
@@ -1554,9 +1585,13 @@ async function save(stay = false) {
   </PageView>
   <PageView
     v-if="plan"
+    :parent="{
+      title: route?.name || heading.title,
+      href: routeID ? '#apis?' + apiParams(routeID) : '#apis',
+      back: closePlan,
+    }"
     layout="editor"
     :title="t('apiTesting.preview')"
-    :description="t('workspace.selectedOnly')"
     :load-status="status"
     :load-error="error"
     :error="actionError || plan.validation_error"
@@ -1742,14 +1777,18 @@ async function save(stay = false) {
   text-overflow: ellipsis;
   vertical-align: middle;
 }
-.registration :deep(.page-title h1) {
-  font-size: 20px;
-  overflow-wrap: anywhere;
-}
 .api-test {
   display: grid;
   gap: 12px;
   grid-template-columns: minmax(0, 1fr);
+}
+.stable-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+  color: var(--color-text-1);
 }
 .api-editor-form {
   gap: 16px;
@@ -1782,7 +1821,7 @@ async function save(stay = false) {
   margin: 0;
 }
 .publish-review h2 {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 500;
 }
 .change {

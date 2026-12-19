@@ -18,7 +18,6 @@ import {
 import CandidateReview from '../api/CandidateReview.vue'
 import MockRecovery from '../api/MockRecovery.vue'
 import type { ReviewablePlan } from '../../../shared/src/api'
-import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -405,32 +404,25 @@ async function download() {
   <PageView
     layout="list"
     :title="heading.title"
-    :description="heading.description"
     :load-status="status"
     :load-error="error"
-    :reload="status === 'initial-error' ? refresh : undefined"
-  >
-    <section class="panel list-surface">
-      <ListToolbar
-        :reload="refresh"
-        :loading="busy"
+    :reload="refresh"
+    ><template #actions>
+      <Button
+        :disabled="status !== 'ready' || !data.releases.length || working"
+        @click="openExport"
       >
-        <template #commands>
-          <Button
-            :disabled="status !== 'ready' || !data.releases.length || working"
-            @click="openExport"
-          >
-            {{ t('apiBundles.exportApis') }}
-          </Button>
-          <Button
-            type="primary"
-            :disabled="status !== 'ready' || working"
-            @click="openImport"
-          >
-            {{ t('apiBundles.importAConfigurationBundle') }}
-          </Button>
-        </template>
-      </ListToolbar>
+        {{ t('apiBundles.exportApis') }}
+      </Button>
+      <Button
+        type="primary"
+        :disabled="status !== 'ready' || working"
+        @click="openImport"
+      >
+        {{ t('apiBundles.importAConfigurationBundle') }}
+      </Button>
+    </template>
+    <section class="panel list-surface">
       <Alert
         v-if="actionError && !importOpen && !exportDialog"
         type="error"

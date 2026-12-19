@@ -8,17 +8,16 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Button, Input, Textarea, Alert, Tag } from '@arco-design/web-vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import CodePreview from '../../../shared/src/CodePreview.vue'
+import { useListPosition } from '../../../shared/src/useListPosition'
 import PageView from '../../../shared/src/PageView.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
-import ListToolbar from '../../../shared/src/ListToolbar.vue'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
 import { admin, type SharedSchema, type SharedSchemaRevision } from '../consoleAPI'
 import SchemaEditor from '../api/SchemaEditor.vue'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { ui } from '../api/schemaTools'
-import { IconArrowLeft } from '@arco-design/web-vue/es/icon'
 defineProps<{ heading: PageHeading }>()
 const access = useConsoleAccess()
 const { data, busy, error, status, refresh } = usePageData(
@@ -106,7 +105,14 @@ async function edit(row?: SharedSchema) {
 }
 async function save() {
   const value = draft.value
-  if (!value || !writable.value || !ready.value || recordChanged.value) return
+  if (
+    !value ||
+    (value.id && !dirty.value) ||
+    !writable.value ||
+    !ready.value ||
+    recordChanged.value
+  )
+    return
   return run(async () => {
     const body = {
       name: value.name,
@@ -126,51 +132,46 @@ async function publish(row: SharedSchema) {
     await refresh()
   })
 }
+const listSurface = useListPosition(() => !!draft.value)
 </script>
 <template>
   <PageView
+    :parent="draft ? { title: heading.title, href: '#schemas', back: closeEditor } : undefined"
     :class="{ 'schema-page': draft }"
     :layout="draft ? 'editor' : 'list'"
-    :title="draft ? (draft.id ? draft.name : t('schemas.create')) : heading.title"
-    :description="heading.description"
+    :title="
+      draft ? (draft.id ? draft.name || t('schemas.create') : t('schemas.create')) : heading.title
+    "
     :load-status="status"
     :reload-busy="busy"
     :load-error="error"
-    :reload="status === 'initial-error' ? refresh : undefined"
+    :reload="!draft || status === 'stale' || status === 'initial-error' ? refresh : undefined"
+    :reload-disabled="saving"
   >
-    <template
-      v-if="draft"
-      #before-title
+    <template #actions
+      ><template v-if="!draft && access.can('schemas:write')">
+        <Button
+          type="primary"
+          :disabled="!ready"
+          @click="edit()"
+          >{{ t('schemas.create') }}</Button
+        > </template
+      ><template v-else-if="writable">
+        <span
+          v-if="dirty"
+          class="muted"
+          >{{ ui('有未保存的修改', 'Unsaved changes') }}</span
+        >
+        <Button
+          :loading="saving"
+          :disabled="!ready || recordChanged || (!!draft?.id && !dirty)"
+          type="primary"
+          form="shared-schema-form"
+          html-type="submit"
+          >{{ t('apIs.saveDraft') }}</Button
+        >
+      </template></template
     >
-      <Button
-        type="text"
-        shape="square"
-        :disabled="saving"
-        :aria-label="t('schemas.backToList')"
-        :title="t('schemas.backToList')"
-        @click="closeEditor"
-      >
-        <template #icon><IconArrowLeft /></template>
-      </Button>
-    </template>
-    <template
-      v-if="writable"
-      #actions
-    >
-      <span
-        v-if="dirty"
-        class="muted"
-        >{{ ui('有未保存的修改', 'Unsaved changes') }}</span
-      >
-      <Button
-        :loading="saving"
-        :disabled="!ready || recordChanged"
-        type="primary"
-        form="shared-schema-form"
-        html-type="submit"
-        >{{ t('apIs.saveDraft') }}</Button
-      >
-    </template>
     <Alert
       v-if="actionError"
       type="error"
@@ -178,25 +179,9 @@ async function publish(row: SharedSchema) {
     >
     <section
       v-if="!draft"
+      ref="listSurface"
       class="panel list-surface"
     >
-      <ListToolbar
-        :reload="refresh"
-        :loading="busy"
-        :disabled="saving"
-      >
-        <template
-          v-if="access.can('schemas:write')"
-          #commands
-        >
-          <Button
-            type="primary"
-            :disabled="!ready"
-            @click="edit()"
-            >{{ t('schemas.create') }}</Button
-          >
-        </template>
-      </ListToolbar>
       <DataTable
         :action-column-width="152"
         v-model:page="listPage"
@@ -277,17 +262,29 @@ async function publish(row: SharedSchema) {
               }}<Input
                 :placeholder="t('forms.nameExample')"
                 v-model="draft.name"
-                :input-attrs="{ 'aria-label': t('common.name'), required: true }" /></label
-            ><label
+                :input-attrs="{ 'aria-label': t('common.name'), required: true }"
+            /></label>
+            <div
+              v-if="draft.id"
+              class="stack"
+            >
+              <span>{{ t('schemas.key') }}</span>
+              <div class="action-row">
+                <code>{{ draft.key }}</code
+                ><CopyButton
+                  :value="draft.key"
+                  :name="t('schemas.key')"
+                />
+              </div>
+            </div>
+            <label v-else
               >{{ t('schemas.key')
               }}<Input
                 v-model="draft.key"
                 placeholder="orders.details"
-                :readonly="!!draft.id"
-                :input-attrs="{ 'aria-label': t('schemas.key'), required: !draft.id }"
+                :input-attrs="{ 'aria-label': t('schemas.key'), required: true }"
                 ><template #suffix
                   ><SuggestKey
-                    v-if="!draft.id"
                     v-model="draft.key"
                     :name="draft.name"
                     :disabled="saving"
