@@ -209,6 +209,8 @@ DECLARE
 BEGIN
   IF has_column_privilege('sona_server','management.applications','first_success_at','UPDATE')
     OR has_column_privilege('sona_server','management.applications','first_success_at','INSERT')
+    OR NOT has_function_privilege('sona_gateway','gateway.record_application_successes(uuid[],timestamptz[])','EXECUTE')
+    OR has_function_privilege('sona_server','gateway.record_application_successes(uuid[],timestamptz[])','EXECUTE')
     OR has_column_privilege('sona_server','auth.credentials','digest','SELECT')
     OR NOT has_table_privilege('sona_server','auth.credentialed_applications','SELECT')
     OR has_table_privilege('sona_gateway','auth.credentialed_applications','SELECT') THEN
@@ -241,9 +243,14 @@ BEGIN
   INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,response_format,status,code,latency_ms,
     outcome,service_observation,termination_reason,write_outcome_unknown) VALUES
     (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),measured,first_at,'stream',application_key,api_key,'GET','ndjson',200,'OK',5,'success','success','stream_closed',false);
+  IF (SELECT first_success_at FROM management.applications WHERE id=application_key) IS NOT NULL THEN
+    RAISE EXCEPTION 'Writing call logs also wrote the application milestone';
+  END IF;
   DELETE FROM audit.calls WHERE app_id=application_key::text;
+  PERFORM gateway.record_application_successes(ARRAY[application_key], ARRAY[now()]);
+  PERFORM gateway.record_application_successes(ARRAY[application_key,application_key], ARRAY[first_at, now()]);
   IF (SELECT first_success_at FROM management.applications WHERE id=application_key) IS DISTINCT FROM first_at THEN
-    RAISE EXCEPTION 'Late audit batches or log retention lost the first successful call';
+    RAISE EXCEPTION 'An earlier successful call did not move the milestone, or the update required call logs';
   END IF;
 END $$;
 DO $$

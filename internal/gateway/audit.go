@@ -261,6 +261,9 @@ func (s *Service) writeMetrics(w http.ResponseWriter) {
 	s.metrics.requests.write(w)
 	s.writeOperationalMetrics(w)
 	s.writeStreamMetrics(w)
+	if s.successRecorder != nil {
+		s.successRecorder.writeMetrics(w)
+	}
 	_, _ = fmt.Fprintln(w, "# TYPE sonaops_gateway_responses_total counter")
 	for status := 2; status <= 5; status++ {
 		_, _ = fmt.Fprintf(w, "sonaops_gateway_responses_total{status_class=\"%dxx\"} %d\n", status, s.metrics.responses[status].Load())

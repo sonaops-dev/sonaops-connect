@@ -30,7 +30,7 @@ func (q *Queries) ActiveVersion(ctx context.Context) (ActiveVersionRow, error) {
 }
 
 const checkAccess = `-- name: CheckAccess :one
-SELECT ip_allowlist::text[], governance::jsonb FROM gateway.check_access(
+SELECT ip_allowlist::text[], governance::jsonb, first_success_at::timestamptz FROM gateway.check_access(
   $1::uuid,
   $2::uuid,
   $3::uuid,
@@ -48,8 +48,9 @@ type CheckAccessParams struct {
 }
 
 type CheckAccessRow struct {
-	IpAllowlist []string
-	Governance  []byte
+	IpAllowlist    []string
+	Governance     []byte
+	FirstSuccessAt pgtype.Timestamptz
 }
 
 func (q *Queries) CheckAccess(ctx context.Context, arg CheckAccessParams) (CheckAccessRow, error) {
@@ -61,7 +62,7 @@ func (q *Queries) CheckAccess(ctx context.Context, arg CheckAccessParams) (Check
 		arg.TokenID,
 	)
 	var i CheckAccessRow
-	err := row.Scan(&i.IpAllowlist, &i.Governance)
+	err := row.Scan(&i.IpAllowlist, &i.Governance, &i.FirstSuccessAt)
 	return i, err
 }
 
@@ -147,4 +148,18 @@ func (q *Queries) GetServiceCredential(ctx context.Context, serviceID pgtype.UUI
 	var i GetServiceCredentialRow
 	err := row.Scan(&i.ID, &i.Ciphertext)
 	return i, err
+}
+
+const recordApplicationSuccesses = `-- name: RecordApplicationSuccesses :exec
+SELECT gateway.record_application_successes($1::uuid[], $2::timestamptz[])
+`
+
+type RecordApplicationSuccessesParams struct {
+	ApplicationIds []pgtype.UUID
+	SuccessTimes   []pgtype.Timestamptz
+}
+
+func (q *Queries) RecordApplicationSuccesses(ctx context.Context, arg RecordApplicationSuccessesParams) error {
+	_, err := q.db.Exec(ctx, recordApplicationSuccesses, arg.ApplicationIds, arg.SuccessTimes)
+	return err
 }

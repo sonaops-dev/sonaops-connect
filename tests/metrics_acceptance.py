@@ -1,10 +1,11 @@
 """Private metrics API, actual traffic and dependency fault/recovery checks."""
 
 import re
+from uuid import UUID
 
 
 def check_metrics(a):
-    admin, _, _ = a.setup()
+    admin, developer, anonymous = a.setup()
     api, registered_service, _, _ = a.add_api(admin)
 
     def metrics(service):
@@ -119,3 +120,35 @@ def check_metrics(a):
         "PASS M8 dependency faults remain observable through metrics API and recover without an external monitoring service",
         flush=True,
     )
+
+    owner = a.provision(admin, api_ids=[api["id"]])
+    a.activate(developer, owner)
+    application = developer.post(
+        a.portal, "/manage/portal/applications", a.app_spec("First success fixture", api), 201
+    )
+    credential = developer.post(a.portal, f"/auth/apps/{application['id']}/credentials", {}, 201)
+    token, _ = a.token_for(anonymous, credential)
+    application_id = UUID(application["id"])
+    a.owned_containers("postgres")
+    a.sql(
+        "ALTER TABLE audit.calls ADD CONSTRAINT milestone_audit_unavailable "
+        f"CHECK (app_id <> '{application_id}')"
+    )
+    try:
+        a.call(anonymous, token)
+
+        def retained_first_success():
+            overview = developer.json(a.portal, "/manage/portal/overview")
+            assert overview["first_success_at"], overview
+            assert "sonaops_gateway_audit_dropped_total 2\n" in metrics("gateway")
+
+        a.eventually(retained_first_success)
+        assert (
+            a.sql(
+                f"SELECT count(*) FROM audit.calls WHERE app_id='{application_id}'"
+            ).stdout.strip()
+            == "0"
+        )
+    finally:
+        a.sql("ALTER TABLE audit.calls DROP CONSTRAINT milestone_audit_unavailable")
+    print("PASS first successful call is recorded when its call log is dropped", flush=True)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 	"github.com/sonaops/sonaops-connect/internal/platform/store"
@@ -21,6 +22,7 @@ import (
 
 type Service struct {
 	tracing          *tracing
+	successRecorder  *applicationSuccessRecorder
 	instanceID       string
 	instanceName     string
 	backendAuth      backendAuthState
@@ -128,6 +130,7 @@ func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL str
 		portalCookie: platform.BrowserCookieName(config.PortalOrigin, "sonaops_session_sonaops-portal"),
 		watchDone:    make(chan struct{}), cancelWatch: cancelWatch, lifecycle: watchContext,
 	}
+	s.successRecorder = newApplicationSuccessRecorder(s.queries.RecordApplicationSuccesses)
 	go s.watchReleases(watchContext)
 	go s.verifier.Watch(watchContext)
 	go s.pruneWebhookReceipts(watchContext)
@@ -142,7 +145,9 @@ func (s *Service) Close() {
 		_ = s.queries.StopGatewayInstance(ctx, id)
 	}
 	cancel()
+	milestonesDone := s.successRecorder.close()
 	s.logger.close()
+	<-milestonesDone
 	s.tracing.close()
 	if state := s.release.Swap(nil); state != nil && state.snapshot != nil {
 		state.snapshot.retire()
@@ -187,6 +192,7 @@ func (s *Service) ready(w http.ResponseWriter, r *http.Request) {
 func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	var debug *debugSocket
 	var open *socketOpen
+	var firstSuccessApp pgtype.UUID
 	start := time.Now()
 	incomingContext := r.Context()
 	writer := &metricResponseWriter{ResponseWriter: w}
@@ -225,6 +231,9 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		s.metrics.requests.observe(record, time.Since(start))
 		s.metrics.observe(record.status)
 		s.metrics.streams.observe(record, time.Now())
+		if firstSuccessApp.Valid && record.execution.outcome == "success" {
+			s.successRecorder.record(firstSuccessApp, record.occurred)
+		}
 		s.logger.record(record)
 		if failure == http.ErrAbortHandler {
 			panic(failure)
@@ -337,6 +346,10 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		record.terminate(reasonAuthorization)
 		record.respond(w, 403, "IP_NOT_ALLOWED", "Source IP is not allowed", nil, nil)
 		return
+	}
+
+	if !access.FirstSuccessAt.Valid || record.occurred.Before(access.FirstSuccessAt.Time) {
+		firstSuccessApp = applicationID
 	}
 
 	record.clock.phase(phaseAdmission)

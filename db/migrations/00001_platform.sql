@@ -978,29 +978,6 @@ END
 $function$;
 REVOKE ALL ON FUNCTION audit.prune_call_boundary(integer) FROM PUBLIC;
 
--- One update per newly successful application per batch. Late batches may
--- move the milestone earlier. Log retention never moves it forward.
-CREATE FUNCTION audit.record_first_success()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
-BEGIN
-  UPDATE management.applications AS app
-  SET first_success_at = batch.first_at
-  FROM (
-    SELECT app_id::uuid AS id, min(occurred_at) AS first_at
-    FROM new_calls
-    WHERE app_id <> '' AND api_id <> ''
-      AND audit.call_category(outcome, termination_reason) = 'success'
-    GROUP BY app_id
-  ) AS batch
-  WHERE app.id = batch.id AND (app.first_success_at IS NULL OR batch.first_at < app.first_success_at);
-  RETURN NULL;
-END
-$$;
-REVOKE ALL ON FUNCTION audit.record_first_success() FROM PUBLIC;
-CREATE TRIGGER record_application_success AFTER INSERT ON audit.calls
-  REFERENCING NEW TABLE AS new_calls
-  FOR EACH STATEMENT EXECUTE FUNCTION audit.record_first_success();
-
 CREATE VIEW auth.browser_sessions AS
 SELECT s.digest, s.client_id, s.expires_at, a.id AS account_id, a.email, a.role, a.developer_id, a.credential_version, a.scopes
 FROM auth.sessions s JOIN auth.accounts a ON a.id = s.account_id
@@ -1279,10 +1256,10 @@ GRANT EXECUTE ON FUNCTION management.access_checks(uuid, uuid, uuid) TO sona_ser
 
 CREATE FUNCTION gateway.check_access(
   application_key uuid, api_key uuid, service_key uuid, credential_key uuid, token_key uuid
-) RETURNS TABLE (ip_allowlist text[], governance jsonb)
+) RETURNS TABLE (ip_allowlist text[], governance jsonb, first_success_at timestamptz)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
-  SELECT a.ip_allowlist, a.governance
+  SELECT a.ip_allowlist, a.governance, a.first_success_at
   FROM management.applications a
   JOIN auth.credentials c ON c.application_id = a.id
   WHERE a.id = application_key AND c.id = credential_key AND c.revoked_at IS NULL
@@ -1291,6 +1268,29 @@ AS $function$
 $function$;
 REVOKE ALL ON FUNCTION gateway.check_access(uuid, uuid, uuid, uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gateway.check_access(uuid, uuid, uuid, uuid, uuid) TO sona_gateway;
+
+-- Lock applications in a consistent order and retain the earliest success
+-- when multiple Gateways report a milestone or an older call finishes late.
+CREATE FUNCTION gateway.record_application_successes(application_keys uuid[], success_times timestamptz[]) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $function$
+  WITH earliest AS (
+    SELECT application, min(successful_at) AS first_at
+    FROM unnest(application_keys, success_times) AS batch(application, successful_at)
+    WHERE cardinality(application_keys) = cardinality(success_times) AND cardinality(application_keys) <= 4096
+    GROUP BY application
+  ), pending AS (
+    SELECT app.id, earliest.first_at
+    FROM management.applications AS app JOIN earliest ON earliest.application = app.id
+    WHERE earliest.first_at IS NOT NULL
+      AND (app.first_success_at IS NULL OR earliest.first_at < app.first_success_at)
+    ORDER BY app.id FOR UPDATE OF app
+  )
+  UPDATE management.applications AS app
+  SET first_success_at = least(app.first_success_at, pending.first_at)
+  FROM pending WHERE app.id = pending.id;
+$function$;
+REVOKE ALL ON FUNCTION gateway.record_application_successes(uuid[], timestamptz[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION gateway.record_application_successes(uuid[], timestamptz[]) TO sona_gateway;
 
 CREATE FUNCTION gateway.service_credential(service_key uuid)
 RETURNS TABLE (id uuid, ciphertext bytea)

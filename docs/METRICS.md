@@ -92,7 +92,7 @@ go test -race ./internal/gateway ./internal/platform
 
 ### 两端工作台与请求日志
 
-Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/overview` 聚合 PostgreSQL 审计数据。控制台应用概览授权范围，管理员可见网关当前状态与历史发布确认。门户只统计所属应用对当前已发布、已授权公开 API 的访问，可按 `application_id` 筛选。首次成功时间由写入审计记录时维护的应用记录提供，清理日志不会重置接入进度。
+Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/overview` 聚合 PostgreSQL 审计数据。控制台应用概览授权范围，管理员可见网关当前状态与历史发布确认。门户只统计所属应用对当前已发布、已授权公开 API 的访问，可按 `application_id` 筛选。Gateway 在调用成功结束后按应用合并写入首次成功时间。该写入有独立的有界待处理集合和重试，调用日志写入失败或清理不会重置已记录的进度。
 
 `range` 采用滚动 UTC 窗口，1h 为 12 × 5 分钟，24h（默认）为 24 × 1 小时，7d 为 28 × 6 小时。当前窗口和紧邻的等长上一窗口均为左闭右开区间。空桶计数为零，成功率和分位数无样本则缺省。
 
@@ -117,6 +117,8 @@ Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/ove
 | `sonaops_server_retention_failures_total` | 本进程的分区维护、日志清理和临时管理记录清理失败次数 |
 
 运行策略或数据库不可用时省略两项查询指标。Server 每分钟检查分区，每次最多移除一份已完全过期的分区。滚动截止日的分批删除有时间与批次上限，数据库竞争和大幅调整保留日数均可能暂时产生积压。调用审计队列丢弃须另查 Gateway 的 `sonaops_gateway_audit_dropped_total`。
+
+Gateway 私网的 `sonaops_gateway_application_first_success_pending` 统计本实例待确认的应用数。`sonaops_gateway_application_first_success_retries_total` 记录写入失败后仍保留的批次，`sonaops_gateway_application_first_success_dropped_total` 记录待处理集合已满或停止时丢弃的候选。进程异常退出前尚未确认的候选由后续成功调用重新提交。
 
 ## 服务节点池
 

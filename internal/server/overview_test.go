@@ -92,6 +92,7 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 			t.Fatalf("portal exposed %q", hidden)
 		}
 	}
+	exec("SELECT gateway.record_application_successes(ARRAY[$1::uuid], ARRAY[now()-interval '10 minutes'])", second)
 	var all portalOverview
 	invoke(portal, s.portalOverview, "range=1h", 200, &all)
 	if all.Total != 18 || all.Success != 2 || all.Rejected != 14 || all.Errors != 1 || all.Canceled != 1 ||
