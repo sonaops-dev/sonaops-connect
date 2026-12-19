@@ -35,7 +35,16 @@ const startup = `
 export function workspaceStartupHtml(): Plugin {
   return {
     name: 'workspace-startup-html',
-    transformIndexHtml(html) {
+    transformIndexHtml(html, { bundle }) {
+      const startupMessages = Object.fromEntries(
+        Object.entries(localeMessages).map(([language, copy]) => {
+          const suffix = '/shared/src/locales/' + language + '.ts'
+          const chunk = Object.values(bundle ?? {}).find(
+            (file) => file.type === 'chunk' && file.facadeModuleId?.endsWith(suffix),
+          )
+          return [language, { ...copy, module: chunk && '/' + chunk.fileName }]
+        }),
+      )
       return {
         html: html.replace('<body>', '<body>' + startup),
         tags: [
@@ -51,7 +60,7 @@ export function workspaceStartupHtml(): Plugin {
           {
             tag: 'script',
             attrs: { id: 'workspace-startup-messages', type: 'application/json' },
-            children: JSON.stringify(localeMessages).replace(/</g, '\\u003c'),
+            children: JSON.stringify(startupMessages).replace(/</g, '\\u003c'),
             injectTo: 'head-prepend',
           },
           { tag: 'script', attrs: { src: '/workspace-startup.js' }, injectTo: 'head-prepend' },

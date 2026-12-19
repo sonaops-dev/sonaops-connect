@@ -1,6 +1,19 @@
 <script setup lang="ts">
-import { Option, Select } from '@arco-design/web-vue'
+import { ref } from 'vue'
+import { Message, Option, Select } from '@arco-design/web-vue'
 import { locale, setLocale, t } from './locale'
+const busy = ref(false)
+async function change(value: string) {
+  if (busy.value || value === locale.value) return
+  busy.value = true
+  try {
+    await setLocale(value)
+  } catch {
+    Message.error(t('startup.loadFailed'))
+  } finally {
+    busy.value = false
+  }
+}
 </script>
 
 <template>
@@ -8,7 +21,9 @@ import { locale, setLocale, t } from './locale'
     class="language-select"
     :model-value="locale"
     :aria-label="t('common.language')"
-    @change="setLocale(String($event))"
+    :loading="busy"
+    :disabled="busy"
+    @change="change(String($event))"
   >
     <Option
       value="en"
