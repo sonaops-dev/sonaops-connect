@@ -1682,10 +1682,14 @@ def run():
             from metrics_acceptance import check_metrics
 
             check_metrics(a)
-        case "upstream-auth" | "schema" | "authz":
+        case "upstream-auth" | "schema" | "authz" | "node-pool":
             admin, _, _ = setup()
             api, upstream, _, spec = add_api(admin)
             match scenario:
+                case "node-pool":
+                    from node_pool_acceptance import check_node_pool
+
+                    check_node_pool(a, admin, api, upstream, spec)
                 case "upstream-auth":
                     check_m7_auth(a, admin, api, upstream, spec)
                 case "schema":

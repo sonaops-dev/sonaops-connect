@@ -8,7 +8,7 @@ Usage: ./tests/acceptance.sh SCENARIO [--tls] [--file-tasks]
 
 Scenarios: core, tls-smoke, bundle-transfer, metrics, raw, tasks, ndjson,
   cursor, mock, websocket, inbound-webhook, webhook-delivery, upstream-auth,
-  schema, authz, dependency, multi-gateway, idempotency, tenant, sse, capacity,
+  schema, authz, node-pool, dependency, multi-gateway, idempotency, tenant, sse, capacity,
   drain, runtime-comparison, staircase, soak.
 
 --file-tasks adds the file task checks to the tasks scenario.
@@ -23,7 +23,7 @@ if [ "$#" -eq 1 ] && [ "$1" = --help ]; then
 fi
 scenario=${1:-}
 case "$scenario" in
-  core|tls-smoke|bundle-transfer|metrics|raw|tasks|ndjson|cursor|mock|websocket|inbound-webhook|webhook-delivery|upstream-auth|schema|authz|dependency|multi-gateway|idempotency|tenant|sse|capacity|drain|runtime-comparison|staircase|soak) ;;
+  core|tls-smoke|bundle-transfer|metrics|raw|tasks|ndjson|cursor|mock|websocket|inbound-webhook|webhook-delivery|upstream-auth|schema|authz|node-pool|dependency|multi-gateway|idempotency|tenant|sse|capacity|drain|runtime-comparison|staircase|soak) ;;
   *) usage >&2; exit 2 ;;
 esac
 shift
