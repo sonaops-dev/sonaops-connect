@@ -15,6 +15,7 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	managementmcp "github.com/sonaops/sonaops-connect/internal/mcp"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
 	"github.com/sonaops/sonaops-connect/internal/webhook"
 )
 
@@ -769,16 +770,15 @@ func (s *service) apiDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item := &drafts[0]
-	err = s.DB.QueryRow(r.Context(), `SELECT published.api_id IS NOT NULL,`+apiPublicationStatusSQL+`,
- coalesce(published.product_id::text,''),coalesce(published_product.name,''),
- coalesce(published.group_id::text,''),coalesce(published.group_name,'')
-FROM management.apis a`+apiPublicationJoinSQL+` WHERE a.id=$1`, id).
-		Scan(&item.Published, &item.PublicationStatus, &item.PublishedProductID, &item.PublishedProduct,
-			&item.PublishedGroupID, &item.PublishedGroup)
+	apiID, _ := platform.ParseUUID(id)
+	publication, err := store.New(s.DB).GetAPIPublication(r.Context(), apiID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	item.Published, item.PublicationStatus = publication.Published, publication.PublicationStatus
+	item.PublishedProductID, item.PublishedProduct = publication.PublishedProductID, publication.PublishedProductName
+	item.PublishedGroupID, item.PublishedGroup = publication.PublishedGroupID, publication.PublishedGroupName
 	item.TestEvidence, err = s.latestTestEvidence(r.Context(), id)
 	if err != nil {
 		s.fail(w, r, err)

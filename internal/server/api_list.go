@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
 type apiListItem struct {
@@ -93,37 +93,6 @@ func parseAPIListFilters(query url.Values) (apiListFilters, bool) {
 	return filters, true
 }
 
-const apiPublicationStatusSQL = `CASE WHEN published.api_id IS NULL THEN 'draft'
- WHEN published.draft_hash=sha256(convert_to(management.api_definition(a)::text,'UTF8')) THEN 'published'
- ELSE 'unpublished_changes' END`
-
-const apiPublicationJoinSQL = `
-LEFT JOIN management.release_api_catalog published ON published.version_id=(SELECT version_id FROM gateway.active)
- AND published.api_id=a.id
-LEFT JOIN management.products published_product ON published_product.id=published.product_id`
-
-const apiListSQL = `SELECT a.id::text,a.key,a.name,a.method,a.path,g.id::text,g.name,p.id::text,p.name,
- u.id::text,u.name,a.enabled,published.api_id IS NOT NULL,` + apiPublicationStatusSQL + `,
- coalesce(published.product_id::text,''),coalesce(published_product.name,''),
- coalesce(published.group_id::text,''),coalesce(published.group_name,''),
- coalesce((a.draft_definition->>'rate_per_minute')::integer,0),a.draft_generation
-FROM management.apis a
-JOIN management.api_groups g ON g.id=a.group_id
-JOIN management.products p ON p.id=g.product_id
-JOIN management.services u ON u.id=a.service_id` + apiPublicationJoinSQL + `
-WHERE a.key > $4
-  AND ($1 OR EXISTS (
-    SELECT 1 FROM management.resource_permissions permission
-    WHERE permission.actor_type=$2 AND permission.actor_key=$3 AND permission.scope='apis:read'
-      AND permission.resource_kind='api' AND permission.resource_id=a.id))
-  AND ($5='' OR strpos(lower(concat_ws(' ',a.name,a.path,g.name,p.name,a.method,a.key)),lower($5)) > 0)
-  AND (nullif($6,'') IS NULL OR p.id=nullif($6,'')::uuid)
-  AND (nullif($7,'') IS NULL OR g.id=nullif($7,'')::uuid)
-  AND (nullif($8,'') IS NULL OR a.service_id=nullif($8,'')::uuid OR published.service_id=nullif($8,'')::uuid)
-  AND ($9='' OR a.method=$9)
-  AND ($10='' OR (` + apiPublicationStatusSQL + `)=$10)
-ORDER BY a.key LIMIT $11`
-
 func (s *service) apis(w http.ResponseWriter, r *http.Request) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	filter, valid := parseAPIListFilters(query)
@@ -133,25 +102,34 @@ func (s *service) apis(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	identity := actor(ctx)
-	rows, err := s.DB.Query(ctx, apiListSQL, identity.Role == "admin", managementAccess(ctx).ActorType(),
-		identity.ID, filter.Cursor, filter.Search, filter.ProductID, filter.GroupID,
-		filter.ServiceID, filter.Method, filter.Publication, filter.Limit+1)
+	product, _ := platform.ParseUUID(filter.ProductID)
+	group, _ := platform.ParseUUID(filter.GroupID)
+	serviceID, _ := platform.ParseUUID(filter.ServiceID)
+	rows, err := store.New(s.DB).ListAPISummaries(ctx, store.ListAPISummariesParams{
+		CanReadAll: identity.Role == "admin", ActorType: managementAccess(ctx).ActorType(), ActorKey: identity.ID,
+		CursorKey: filter.Cursor, SearchText: filter.Search, ProductFilter: product, GroupFilter: group,
+		ServiceFilter: serviceID, MethodFilter: filter.Method, StatusFilter: filter.Publication,
+		RowLimit: int32(filter.Limit + 1),
+	})
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[apiListItem])
-	if err != nil {
-		s.fail(w, r, err)
-		return
+	var page apiListPage
+	if len(rows) > filter.Limit {
+		rows = rows[:filter.Limit]
+		page.NextCursor = rows[filter.Limit-1].Key
 	}
-	page := apiListPage{Items: items}
-	if len(items) > filter.Limit {
-		page.Items = items[:filter.Limit]
-		page.NextCursor = page.Items[filter.Limit-1].Key
-	}
-	if page.Items == nil {
-		page.Items = []apiListItem{}
+	page.Items = make([]apiListItem, 0, len(rows))
+	for _, row := range rows {
+		page.Items = append(page.Items, apiListItem{
+			ID: row.ID, Key: row.Key, Name: row.Name, Method: row.Method, Path: row.Path,
+			GroupID: row.GroupID, Group: row.GroupName, ProductID: row.ProductID, Product: row.ProductName,
+			ServiceID: row.ServiceID, Service: row.ServiceName, Enabled: row.Enabled, Published: row.Published,
+			PublicationStatus: row.PublicationStatus, PublishedProductID: row.PublishedProductID,
+			PublishedProduct: row.PublishedProductName, PublishedGroupID: row.PublishedGroupID,
+			PublishedGroup: row.PublishedGroupName, RatePerMinute: int(row.RatePerMinute), Generation: row.DraftGeneration,
+		})
 	}
 	platform.JSON(w, http.StatusOK, page)
 }

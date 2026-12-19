@@ -1,0 +1,80 @@
+-- name: ListAPISummaries :many
+SELECT a.id::text AS id, a.key, a.name, a.method, a.path, g.id::text AS group_id, g.name AS group_name,
+       p.id::text AS product_id, p.name AS product_name, u.id::text AS service_id, u.name AS service_name,
+       a.enabled, (published.api_id IS NOT NULL)::boolean AS published,
+       publication.status::text AS publication_status,
+       coalesce(published.product_id::text, '')::text AS published_product_id,
+       coalesce(published_product.name, '') AS published_product_name,
+       coalesce(published.group_id::text, '')::text AS published_group_id,
+       coalesce(published.group_name, '') AS published_group_name,
+       coalesce((a.draft_definition->>'rate_per_minute')::integer, 0)::integer AS rate_per_minute,
+       a.draft_generation
+FROM management.apis a
+JOIN management.api_groups g ON g.id = a.group_id
+JOIN management.products p ON p.id = g.product_id
+JOIN management.services u ON u.id = a.service_id
+LEFT JOIN management.release_api_catalog published
+  ON published.version_id = (SELECT version_id FROM gateway.active) AND published.api_id = a.id
+LEFT JOIN management.products published_product ON published_product.id = published.product_id
+CROSS JOIN LATERAL (
+  SELECT CASE
+    WHEN published.api_id IS NULL THEN 'draft'
+    WHEN published.draft_hash = sha256(convert_to(management.api_definition(a)::text, 'UTF8')) THEN 'published'
+    ELSE 'unpublished_changes'
+  END AS status
+) publication
+WHERE a.key > sqlc.arg(cursor_key)::text
+  AND (sqlc.arg(can_read_all)::boolean OR EXISTS (
+    SELECT 1 FROM management.resource_permissions permission
+    WHERE permission.actor_type = sqlc.arg(actor_type)::text AND permission.actor_key = sqlc.arg(actor_key)::text
+      AND permission.scope = 'apis:read' AND permission.resource_kind = 'api' AND permission.resource_id = a.id
+  ))
+  AND (sqlc.arg(search_text)::text = '' OR
+    strpos(lower(concat_ws(' ', a.name, a.path, g.name, p.name, a.method, a.key)), lower(sqlc.arg(search_text)::text)) > 0)
+  AND (sqlc.narg(product_filter)::uuid IS NULL OR p.id = sqlc.narg(product_filter)::uuid)
+  AND (sqlc.narg(group_filter)::uuid IS NULL OR g.id = sqlc.narg(group_filter)::uuid)
+  AND (sqlc.narg(service_filter)::uuid IS NULL OR a.service_id = sqlc.narg(service_filter)::uuid
+    OR published.service_id = sqlc.narg(service_filter)::uuid)
+  AND (sqlc.arg(method_filter)::text = '' OR a.method = sqlc.arg(method_filter)::text)
+  AND (sqlc.arg(status_filter)::text = '' OR publication.status = sqlc.arg(status_filter)::text)
+ORDER BY a.key LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: GetAPIPublication :one
+SELECT (published.api_id IS NOT NULL)::boolean AS published,
+       CASE
+         WHEN published.api_id IS NULL THEN 'draft'
+         WHEN published.draft_hash = sha256(convert_to(management.api_definition(a)::text, 'UTF8')) THEN 'published'
+         ELSE 'unpublished_changes'
+       END::text AS publication_status,
+       coalesce(published.product_id::text, '')::text AS published_product_id,
+       coalesce(published_product.name, '') AS published_product_name,
+       coalesce(published.group_id::text, '')::text AS published_group_id,
+       coalesce(published.group_name, '') AS published_group_name
+FROM management.apis a
+LEFT JOIN management.release_api_catalog published
+  ON published.version_id = (SELECT version_id FROM gateway.active) AND published.api_id = a.id
+LEFT JOIN management.products published_product ON published_product.id = published.product_id
+WHERE a.id = sqlc.arg(api_id)::uuid;
+
+-- name: ListPublicCatalog :many
+SELECT catalog.public_definition, product.name AS product_name, catalog.replacement_version
+FROM gateway.active active
+JOIN management.release_api_catalog catalog ON catalog.version_id = active.version_id
+JOIN management.apis a ON a.id = catalog.api_id AND a.enabled AND a.consumer_retired_at IS NULL
+  AND (a.consumer_sunset_at IS NULL OR a.consumer_sunset_at > now())
+JOIN management.services u ON u.id = catalog.service_id AND u.enabled
+JOIN management.products product ON product.id = catalog.product_id
+JOIN management.developer_api_permissions p ON p.developer_id = sqlc.arg(developer_id)::uuid AND p.api_id = a.id
+JOIN management.developers d ON d.id = p.developer_id AND d.enabled
+ORDER BY catalog.api_id;
+
+-- name: InsertReleaseCatalog :exec
+INSERT INTO management.release_api_catalog (
+  version_id, api_id, service_id, product_id, group_id, group_name, draft_hash, public_definition, replacement_version
+)
+SELECT sqlc.arg(version_id)::bigint, entry.api_id, entry.service_id, entry.product_id, entry.group_id, entry.group_name,
+       sha256(convert_to(entry.draft::text, 'UTF8')), entry.public_definition, entry.replacement_version
+FROM jsonb_to_recordset(sqlc.arg(entries)::jsonb) AS entry(
+  api_id uuid, service_id uuid, product_id uuid, group_id uuid, group_name text,
+  draft jsonb, public_definition jsonb, replacement_version text
+);

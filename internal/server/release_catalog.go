@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/platform"
 	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
@@ -38,13 +39,11 @@ func storeReleaseCatalog(ctx context.Context, tx pgx.Tx, version int64, snapshot
 		}
 		entries = append(entries, entry)
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO management.release_api_catalog
- (version_id,api_id,service_id,product_id,group_id,group_name,draft_hash,public_definition,replacement_version)
-SELECT $1,entry.api_id,entry.service_id,entry.product_id,entry.group_id,entry.group_name,
-       sha256(convert_to(entry.draft::text,'UTF8')),entry.public_definition,entry.replacement_version
-FROM jsonb_to_recordset($2::jsonb) AS entry(api_id uuid,service_id uuid,product_id uuid,
- group_id uuid,group_name text,draft jsonb,public_definition jsonb,replacement_version text)`, version, entries)
-	return err
+	document, err := json.Marshal(entries)
+	if err != nil {
+		return err
+	}
+	return store.New(tx).InsertReleaseCatalog(ctx, store.InsertReleaseCatalogParams{VersionID: version, Entries: document})
 }
 
 func (s *service) publicRoutes(ctx context.Context, developerID string) ([]contract.PublicAPI, error) {
@@ -52,36 +51,23 @@ func (s *service) publicRoutes(ctx context.Context, developerID string) ([]contr
 }
 
 func publicRoutesFrom(ctx context.Context, db store.DBTX, developerID string) ([]contract.PublicAPI, error) {
-	rows, err := db.Query(ctx, `SELECT catalog.public_definition,product.name,catalog.replacement_version
-FROM gateway.active active
-JOIN management.release_api_catalog catalog ON catalog.version_id=active.version_id
-JOIN management.apis a ON a.id=catalog.api_id AND a.enabled AND a.consumer_retired_at IS NULL
- AND (a.consumer_sunset_at IS NULL OR a.consumer_sunset_at > now())
-JOIN management.services u ON u.id=catalog.service_id AND u.enabled
-JOIN management.products product ON product.id=catalog.product_id
-JOIN management.developer_api_permissions p ON p.developer_id=$1 AND p.api_id=a.id
-JOIN management.developers d ON d.id=p.developer_id AND d.enabled
-ORDER BY catalog.api_id`, developerID)
+	developer, _ := platform.ParseUUID(developerID)
+	records, err := store.New(db).ListPublicCatalog(ctx, developer)
 	if err != nil {
 		return nil, err
 	}
-	replacements := map[string]string{}
-	apis, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (contract.PublicAPI, error) {
+	replacements := make(map[string]string)
+	apis := make([]contract.PublicAPI, 0, len(records))
+	for _, item := range records {
 		var api contract.PublicAPI
-		var document json.RawMessage
-		var product, replacement string
-		err := row.Scan(&document, &product, &replacement)
-		if err == nil {
-			err = json.Unmarshal(document, &api)
+		if err := json.Unmarshal(item.PublicDefinition, &api); err != nil {
+			return nil, err
 		}
-		api.Product = product
-		if replacement != "" {
-			replacements[api.ID] = replacement
+		api.Product = item.ProductName
+		if item.ReplacementVersion != "" {
+			replacements[api.ID] = item.ReplacementVersion
 		}
-		return api, err
-	})
-	if err != nil {
-		return nil, err
+		apis = append(apis, api)
 	}
 	filterCatalogLinks(apis, replacements)
 	return apis, nil
