@@ -65,9 +65,10 @@ func verifyProductGrantChanges(t *testing.T, ctx context.Context, s *service, wr
 	exec("INSERT INTO management.developer_api_permissions(developer_id,api_id,granted_by) VALUES($1,$2,$3)", developer, existing.ID, actor(ctx).ID)
 	limited := context.WithValue(ctx, identityKey{}, identity{ID: operator, Role: "management"})
 	limited = context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(),
-		Scopes: []string{"grants:write", "products:read", "applications:read"}})
+		Scopes: []string{"grants:write", "products:read", "applications:read", "developers:read", "apis:read"}})
 	for _, perm := range []struct{ scope, kind, id string }{
 		{"grants:write", "developer", developer}, {"products:read", "product", target.ID},
+		{"developers:read", "developer", developer}, {"apis:read", "api", added.ID},
 		{"applications:read", "application", application},
 	} {
 		exec(`INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
@@ -79,6 +80,10 @@ VALUES('management_client',$1,$2,$3,$4,$5)`, operator, perm.scope, perm.kind, pe
 	if !errors.As(err, &denied) || denied.Code != "42501" {
 		t.Fatalf("Product access alone permits an API grant: %v", err)
 	}
+	page, err := s.readGrantChoices(limited, developerGrantChoices, developer, grantChoiceQuery{ProductID: target.ID})
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("Browse exposed a candidate without per-API grant permission: %+v %v", page, err)
+	}
 	exec(`INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
 VALUES('management_client',$1,'grants:write','api',$2,$3)`, operator, added.ID, actor(ctx).ID)
 	preview, err := s.planDeveloperGrants(limited, developer, in)
@@ -87,6 +92,28 @@ VALUES('management_client',$1,'grants:write','api',$2,$3)`, operator, added.ID, 
 	}
 	if err := s.commitDeveloperGrants(limited, developer, developerGrantForm{preview.Revision}); err != nil {
 		t.Fatal(err)
+	}
+	page, err = s.readGrantChoices(limited, developerGrantChoices, developer, grantChoiceQuery{Search: added.Path, GroupID: secondGroup})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != added.ID || page.Items[0].ProductID != target.ID || !page.Items[0].Selectable {
+		t.Fatalf("Expected the published and authorized choice: %+v %v", page, err)
+	}
+	firstPage, err := s.readGrantChoices(ctx, initialDeveloperGrantChoices, "", grantChoiceQuery{Limit: 1})
+	if err != nil || len(firstPage.Items) != 1 || firstPage.NextCursor == "" {
+		t.Fatalf("Expected initial-grant pagination: %+v %v", firstPage, err)
+	}
+	secondPage, err := s.readGrantChoices(ctx, initialDeveloperGrantChoices, "", grantChoiceQuery{Limit: 1, Cursor: firstPage.NextCursor})
+	if err != nil || len(secondPage.Items) != 1 || secondPage.Items[0].ID <= firstPage.Items[0].ID {
+		t.Fatalf("Expected stable and duplicate-free continuation: %+v %v", secondPage, err)
+	}
+	selected := grantChoiceQuery{SelectedIDs: []string{added.ID, existing.ID}}
+	appChoices, err := s.readGrantChoices(limited, applicationGrantChoices, application, selected)
+	if err != nil || len(appChoices.Items) != 1 || appChoices.Items[0].ID != added.ID {
+		t.Fatalf("Application lookup bypassed API read permission: %+v %v", appChoices, err)
+	}
+	portalContext := context.WithValue(ctx, identityKey{}, identity{ID: platform.UUID(), Role: "developer", DeveloperID: developer})
+	portalChoices, err := s.readGrantChoices(portalContext, portalGrantChoices, "", selected)
+	if err != nil || len(portalChoices.Items) != 2 || portalChoices.Items[0].Key != "" || portalChoices.Items[1].Key != "" {
+		t.Fatalf("Expected two public-only labels: %+v %v", portalChoices, err)
 	}
 	if err := s.commitDeveloperGrants(limited, developer, developerGrantForm{preview.Revision}); err == nil {
 		t.Fatal("Grant preview can be reused")
@@ -117,5 +144,9 @@ VALUES('management_client',$1,'grants:write','api',$2,$3)`, operator, added.ID, 
 	}
 	if !slices.Equal(grants, []string{existing.ID}) || appAssignments != 0 {
 		t.Fatalf("Scoped grant revocation touched unrelated grants or retained application assignments: %v %d", grants, appAssignments)
+	}
+	portalChoices, err = s.readGrantChoices(portalContext, portalGrantChoices, "", selected)
+	if err != nil || len(portalChoices.Items) != 1 || portalChoices.Items[0].ID != existing.ID {
+		t.Fatalf("Lookup exposed a choice after live grant revocation: %+v %v", portalChoices, err)
 	}
 }

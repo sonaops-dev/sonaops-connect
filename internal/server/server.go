@@ -97,6 +97,7 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 			r.Get("/applications", s.applications)
 			r.Post("/applications", s.createApplication)
 			r.Put("/applications/{id}", s.updateApplication)
+			r.Post("/api-choices", s.portalApplicationChoices)
 			r.Get("/catalog", s.catalog)
 			r.Get("/openapi.json", s.openAPI)
 			r.Get("/catalog/{id}/openapi.json", s.openAPI)

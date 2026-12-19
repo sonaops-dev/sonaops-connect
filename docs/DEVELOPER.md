@@ -172,3 +172,6 @@ unset TOKEN APP_KEY APP_SECRET
 帮助页可选择当前开发者的应用进行只读接入自检。检查应用状态、该 API 是否在应用范围中、是否有未撤销凭证和签发记录，并提醒核对来源 IP。凭证元数据读取失败显示未知。它不读取密钥、不申请令牌、不调用业务接口，无法判定当前令牌有效性、客户端实际 IP 或服务可用性。请在应用或授权变更后刷新。
 
 本地示例验证可运行 `python3 tests/client_examples.py`。安装上述语言工具、Node 25、Python 的 `requests websocket-client websockets` 以及 `npm install --prefix .local/clients ws`。脚本在回环端口核对合成的请求、幂等键、文件摘要、事件流和 WebSocket 单次收发，不使用部署环境。
+
+
+门户的应用授权选择器通过 `POST /manage/portal/api-choices` 查找当前获授权、已发布并可用的 API。浏览支持名称或路径搜索、产品与分组筛选以及分页，每页最多 100 项。回显已选项时单独提交 `selected_ids`。已撤权或脱离可见目录的 API 标签不会返回。

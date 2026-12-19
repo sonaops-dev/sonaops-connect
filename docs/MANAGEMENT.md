@@ -357,3 +357,12 @@ REST `GET /v1/applications/{id}/access/{apiID}` 和 MCP `diagnose_application_ac
 ## Webhook
 
 入站端点具有独立资源权限和发布修订。详见[接收、签名、收据和跨环境导入](WEBSOCKET_AND_WEBHOOKS.md#webhook-接收)。事件授权、订阅、投递和重放详见[出站事件与投递](OUTBOUND_EVENTS.md)。
+
+
+### 授权选择目录
+
+`POST /v1/developers/api-choices` 为创建开发者加载可授权的 API。`POST /v1/developers/{id}/api-choices` 为现有开发者加载可授权的 API 或查找已有授权的标签。`POST /v1/applications/{id}/api-choices` 在目标应用和所属开发者的现有授权内查询排障可选项。控制台路径使用 `/manage/admin` 前缀。
+
+浏览请求支持 `search`、`product_id`、`group_id`、`cursor` 和 `limit`。默认返回 25 项，最多 100 项。响应包含 `items` 和可选的 `next_cursor`。继续读取时将游标原样提交，活动发布改变时服务端要求重新查询。新增授权候选需要 API 的读取和授权权限，以及该开发者对应的管理权限。产品与分组批量选择仍通过授权预览展开。
+
+回显已选项时仅提交 `selected_ids`，每请求最多 100 个 UUID。响应省略当前主体无权查看的条目。目录仅返回选择器需要的名称、路径、归属和状态。列表不会改变现有授权。
