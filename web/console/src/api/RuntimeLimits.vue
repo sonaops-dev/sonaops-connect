@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Button } from '@arco-design/web-vue'
-import { locale, t } from '../../../shared/src/locale'
+import { t } from '../../../shared/src/locale'
 import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { displayLimit } from '../../../shared/src/limitPresentation'
 import GovernanceFields from '../../../shared/src/GovernanceFields.vue'
@@ -11,7 +11,6 @@ import { admin } from '../consoleAPI'
 import { useConsoleAccess } from '../access'
 
 const props = defineProps<{ route: APIRoute; visible: boolean }>()
-const zh = computed(() => locale.value === 'zh-CN')
 const access = useConsoleAccess()
 interface Preview {
   default_timeout_ms: number
@@ -62,17 +61,10 @@ watch(
 const summary = computed(() => {
   if (!preview.value) return ''
   const { limits } = preview.value.effective
-  return zh.value
-    ? '预计每个应用调用此 API 最多 ' +
-        displayLimit('rate_per_minute', limits.rate_per_minute) +
-        '，超时 ' +
-        displayLimit('timeout_ms', limits.timeout_ms) +
-        '。应用自身的限制还可能进一步收紧。'
-    : 'Preview per app for this API — ' +
-        displayLimit('rate_per_minute', limits.rate_per_minute) +
-        ', ' +
-        displayLimit('timeout_ms', limits.timeout_ms) +
-        ' timeout. Application limits may reduce these values.'
+  return t('runtimeLimits.previewSummary', {
+    rate: displayLimit('rate_per_minute', limits.rate_per_minute),
+    timeout: displayLimit('timeout_ms', limits.timeout_ms),
+  })
 })
 </script>
 <template>
@@ -88,8 +80,9 @@ const summary = computed(() => {
         :max="10000"
         :hint="
           preview
-            ? (zh ? '平台默认 ' : 'Platform default ') +
-              displayLimit('timeout_ms', preview.default_timeout_ms)
+            ? t('runtimeLimits.platformDefault', {
+                value: displayLimit('timeout_ms', preview.default_timeout_ms),
+              })
             : source
               ? ''
               : undefined
@@ -104,8 +97,9 @@ const summary = computed(() => {
         :max="60000"
         :hint="
           preview
-            ? (zh ? '平台默认 ' : 'Platform default ') +
-              displayLimit('rate_per_minute', preview.default_rate_per_minute)
+            ? t('runtimeLimits.platformDefault', {
+                value: displayLimit('rate_per_minute', preview.default_rate_per_minute),
+              })
             : source
               ? ''
               : undefined
@@ -116,16 +110,10 @@ const summary = computed(() => {
       role="status"
       class="summary"
     >
-      <template v-if="invalid">{{
-        zh ? '请修正数值后再查看预计限制。' : 'Correct the values to preview limits.'
-      }}</template>
+      <template v-if="invalid">{{ t('runtimeLimits.invalidInputs') }}</template>
       <template v-else-if="preview">{{ summary }}</template>
       <template v-else-if="failed"
-        >{{
-          zh
-            ? '暂时无法计算。请检查填写的限制和上游发布状态。'
-            : 'Check the entered limits and the published upstream.'
-        }}
+        >{{ t('runtimeLimits.previewFailed') }}
         <Button
           size="small"
           type="text"
@@ -133,12 +121,8 @@ const summary = computed(() => {
           >{{ t('developerDetails.retry') }}</Button
         >
       </template>
-      <template v-else-if="!source">{{
-        zh
-          ? '选择有配置权限的已发布上游后，可预览限制。'
-          : 'Select a published upstream with API write access to preview limits.'
-      }}</template>
-      <template v-else>{{ zh ? '正在计算草稿限制…' : 'Calculating draft limits…' }}</template>
+      <template v-else-if="!source">{{ t('runtimeLimits.previewUnavailable') }}</template>
+      <template v-else>{{ t('runtimeLimits.calculatingDraftLimits') }}</template>
     </p>
   </section>
   <section>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Button, Input } from '@arco-design/web-vue'
 import { computed, ref, nextTick, watch } from 'vue'
-import { t, locale } from '../../../shared/src/locale'
+import { t } from '../../../shared/src/locale'
 import type { APIRoute, Source, RequestSpec } from '../../../shared/src/api'
 import SourceEditor from './SourceEditor.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -38,7 +38,6 @@ const missingBindings = computed(() =>
   ),
 )
 
-const tr = (zh: string, en: string) => (locale.value === 'zh-CN' ? zh : en)
 const selected = ref<number>()
 watch(
   () => props.route.bindings.length,
@@ -128,16 +127,16 @@ const duplicateTargets = computed(() => {
   return duplicates
 })
 function issue({ target, source }: APIRoute['bindings'][number]) {
-  if (!target) return tr('缺少目标', 'Missing target')
-  if (duplicateTargets.value.has(target)) return tr('目标重复', 'Duplicate target')
-  if (incomplete(source)) return tr('缺少来源', 'Missing source')
+  if (!target) return t('requestBindings.missingTarget')
+  if (duplicateTargets.value.has(target)) return t('requestBindings.duplicateTarget')
+  if (incomplete(source)) return t('requestBindings.missingSource')
   const from =
     source.kind === 'public' && source.ref
       ? schema(props.route.public_request, source.ref)?.type
       : undefined
   const to = schema(props.route.upstream_request, target)?.type
   if (!source.conversion && from && to && String(from) !== String(to))
-    return tr('检查类型', 'Check types')
+    return t('requestBindings.checkTypes')
   return ''
 }
 </script>
@@ -148,13 +147,11 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
     class="editor-section"
   >
     <div class="toolbar">
-      <h2>{{ tr('参数映射', 'Parameter mapping') }}</h2>
+      <h2>{{ t('requestBindings.parameterMapping') }}</h2>
       <span
         v-if="!hasRows"
         class="muted"
-        >{{
-          tr('暂无上游字段，可在上方添加参数。', 'No upstream fields yet. Add parameters above.')
-        }}</span
+        >{{ t('requestBindings.noUpstreamFieldsYetAddParameters') }}</span
       >
       <Button
         size="small"
@@ -213,8 +210,8 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
             <tr>
               <th>{{ t('routeForm.upstreamTarget') }}</th>
               <th>{{ t('sourceEditor.source') }}</th>
-              <th>{{ tr('来源值', 'Source value') }}</th>
-              <th>{{ tr('状态', 'Status') }}</th>
+              <th>{{ t('requestBindings.sourceValue') }}</th>
+              <th>{{ t('common.status') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -230,7 +227,7 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
                   :title="binding.target"
                   @click.stop="edit(binding)"
                 >
-                  {{ binding.target || tr('设置目标', 'Set target') }}
+                  {{ binding.target || t('requestBindings.setTarget') }}
                 </button>
               </td>
               <td>{{ sourceName(binding.source) }}</td>
@@ -238,7 +235,7 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
                 <code>{{ summary(binding.source) || '-' }}</code>
               </td>
               <td :class="{ warning: issue(binding) }">
-                {{ issue(binding) || tr('已映射', 'Mapped') }}
+                {{ issue(binding) || t('requestBindings.mapped') }}
               </td>
             </tr>
             <tr
@@ -259,8 +256,8 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
               <td :class="{ warning: missingBindings.includes(field) }">
                 {{
                   missingBindings.includes(field)
-                    ? tr('缺少来源', 'Missing source')
-                    : tr('可选', 'Optional')
+                    ? t('requestBindings.missingSource')
+                    : t('requestBindings.optional')
                 }}
               </td>
             </tr>
@@ -269,10 +266,10 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
       </div>
       <aside v-show="active">
         <div class="toolbar">
-          <h3>{{ tr('映射设置', 'Mapping settings') }}</h3>
+          <h3>{{ t('requestBindings.mappingSettings') }}</h3>
           <Button
             size="mini"
-            :aria-label="tr('关闭', 'Close')"
+            :aria-label="t('common.close')"
             @click="closeInspector"
             >×</Button
           >

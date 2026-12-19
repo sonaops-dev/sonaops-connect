@@ -1,14 +1,19 @@
-import { locale } from './locale'
+import { locale, t } from './locale'
+
+export function formatLimitValue(value: number, unit: string) {
+  const number = value.toLocaleString(locale.value)
+  return unit ? t('limits.valueWithUnit', { value: number, unit }) : number
+}
 
 // Prefer the largest exact unit so adjacent limits never look equal due to rounding.
 export function displayLimit(key: string, value: number) {
-  const zh = locale.value === 'zh-CN'
   const units = key.endsWith('_ms')
     ? ([
-        [3600000, zh ? '小时' : 'h'],
-        [60000, zh ? '分钟' : 'min'],
-        [1000, zh ? '秒' : 's'],
-        [1, zh ? '毫秒' : 'ms'],
+        [86400000, t('limits.day')],
+        [3600000, t('limits.hour')],
+        [60000, t('limits.minute')],
+        [1000, t('limits.second')],
+        [1, t('limits.millisecond')],
       ] as const)
     : key.endsWith('_bytes')
       ? ([
@@ -19,11 +24,8 @@ export function displayLimit(key: string, value: number) {
         ] as const)
       : []
   for (const [scale, name] of units) {
-    if (value >= scale && value % scale === 0)
-      return (value / scale).toLocaleString(locale.value) + ' ' + name
+    if (value >= scale && value % scale === 0) return formatLimitValue(value / scale, name)
   }
-  return (
-    value.toLocaleString(locale.value) +
-    (key.endsWith('_per_minute') ? (zh ? ' 次/分钟' : ' /min') : '')
-  )
+  const number = value.toLocaleString(locale.value)
+  return key.endsWith('_per_minute') ? t('limits.perMinute', { value: number }) : number
 }

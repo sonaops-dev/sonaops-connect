@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import HttpMethod from '../../shared/src/HttpMethod.vue'
-import { locale, t } from '../../shared/src/locale'
+import { t } from '../../shared/src/locale'
 import MappingPreview from './api/MappingPreview.vue'
 import { useConsoleAccess } from './access'
 import {
@@ -299,15 +299,7 @@ watch(activeSection, async (current, previous) => {
       :aria-expanded="previewOpen"
       @click="togglePreview"
     >
-      {{
-        locale === 'zh-CN'
-          ? previewOpen
-            ? '收起 HTTP 对照'
-            : 'HTTP 报文对照'
-          : previewOpen
-            ? 'Hide HTTP comparison'
-            : 'Compare HTTP'
-      }}
+      {{ t(previewOpen ? 'httpCompare.close' : 'httpCompare.open') }}
     </Button>
     <div
       ref="sectionTabs"

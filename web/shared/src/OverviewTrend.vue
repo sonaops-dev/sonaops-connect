@@ -7,7 +7,6 @@ import { colors, rate, type Traffic, type Bucket } from './overview'
 import OverviewBreakdown from './OverviewBreakdown.vue'
 import type { createChart } from './overviewChart'
 const props = defineProps<{ data: Traffic }>()
-const zh = computed(() => locale.value === 'zh-CN')
 const mode = ref<'volume' | 'success' | 'http' | 'stream'>('volume')
 const chartEl = ref<HTMLDivElement>()
 const retry = ref(0),
@@ -17,6 +16,9 @@ const sampleCount = computed(() =>
     ? props.data[mode.value].count
     : props.data.total,
 )
+function sampleLabel(count: number) {
+  return t('overviewTrend.sampleCount', { count: count.toLocaleString(locale.value) }, count)
+}
 function samples(b: Bucket) {
   const k = mode.value
   return k === 'http' || k === 'stream' ? b[k].count : b.total
@@ -38,10 +40,10 @@ watch(
   },
 )
 const groups = computed(() => ({
-  success: zh.value ? '成功' : 'Success',
-  rejected: zh.value ? '拒绝' : 'Rejected',
-  canceled: zh.value ? '客户端中断' : 'Canceled',
-  errors: zh.value ? '系统异常' : 'System errors',
+  success: t('overviewTrend.success'),
+  rejected: t('overviewTrend.rejected'),
+  canceled: t('overviewTrend.canceled'),
+  errors: t('overviewTrend.systemErrors'),
 }))
 function retryChart() {
   failed.value = false
@@ -61,21 +63,24 @@ function details(b: Bucket) {
   const lines = [prefix]
   const kind = mode.value
   if (kind === 'volume') {
-    lines.push((zh.value ? '请求总量 ' : 'Total ') + b.total)
+    lines.push(t('overviewTrend.total', { count: b.total.toLocaleString(locale.value) }))
     for (const k of Object.keys(groups.value) as (keyof typeof colors)[])
-      lines.push(groups.value[k] + '  ' + b[k])
+      lines.push(
+        t('overviewTrend.bucketCategory', {
+          label: groups.value[k],
+          count: b[k].toLocaleString(locale.value),
+        }),
+      )
   } else if (kind === 'success')
     lines.push(
-      (zh.value ? '成功率 ' : 'Success ') +
-        rate(b.success, b.total) +
-        '  (' +
-        b.success +
-        '/' +
-        b.total +
-        ')',
+      t('overviewTrend.bucketSuccessRate', {
+        rate: rate(b.success, b.total),
+        success: b.success.toLocaleString(locale.value),
+        total: b.total.toLocaleString(locale.value),
+      }),
     )
   else {
-    lines.push((zh.value ? '样本 ' : 'Samples ') + b[kind].count)
+    lines.push(t('overviewTrend.samples', { count: b[kind].count.toLocaleString(locale.value) }))
     for (const p of percentiles)
       lines.push(
         p.slice(0, 3).toUpperCase() + '  ' + (b[kind][p] === null ? '-' : b[kind][p] + ' ms'),
@@ -113,7 +118,7 @@ function draw() {
         ? [
             {
               type: 'line',
-              name: zh.value ? '成功率' : 'Success rate',
+              name: t('overviewTrend.successRate'),
               color: colors.success,
               data: buckets.map((b) => (b.total ? (b.success / b.total) * 100 : null)),
             },
@@ -216,12 +221,8 @@ watch(
         <IconCalendarClock aria-hidden="true" />
         {{
           compact && sampleCount
-            ? zh
-              ? '请求分布'
-              : 'Request breakdown'
-            : zh
-              ? '请求趋势'
-              : 'Request trends'
+            ? t('overviewTrend.requestBreakdown')
+            : t('overviewTrend.requestTrends')
         }}
       </h2>
       <RadioGroup
@@ -231,13 +232,13 @@ watch(
         type="button"
         size="small"
       >
-        <Radio value="volume">{{ zh ? '请求量' : 'Volume' }}</Radio
-        ><Radio value="success">{{ zh ? '成功率' : 'Success' }}</Radio>
-        <Radio value="http">{{ zh ? 'HTTP 耗时' : 'HTTP latency' }}</Radio>
+        <Radio value="volume">{{ t('overviewTrend.volume') }}</Radio
+        ><Radio value="success">{{ t('overviewTrend.successMode') }}</Radio>
+        <Radio value="http">{{ t('overviewTrend.httpLatency') }}</Radio>
         <Radio
           v-if="data.stream_total"
           value="stream"
-          >{{ zh ? '首事件' : 'First event' }}</Radio
+          >{{ t('overviewTrend.firstEvent') }}</Radio
         >
       </RadioGroup>
     </header>
@@ -246,9 +247,7 @@ watch(
       class="empty"
     >
       <IconEmpty aria-hidden="true" />
-      <slot name="empty">{{
-        zh ? '此时段没有请求，试试更长的时间范围。' : 'No requests. Try a longer range.'
-      }}</slot>
+      <slot name="empty">{{ t('overviewTrend.noRequestsTryLongerRange') }}</slot>
     </div>
     <template v-else>
       <div
@@ -264,7 +263,7 @@ watch(
             {{ label(b.from, true) }} –
             {{ label(b.to, b.from.slice(0, 10) !== b.to.slice(0, 10)) }} UTC
             <span v-if="mode === 'http' || mode === 'stream'">
-              {{ samples(b).toLocaleString(locale) }} {{ zh ? '个样本' : 'samples' }}
+              {{ sampleLabel(samples(b)) }}
             </span>
           </div>
           <OverviewBreakdown
@@ -296,10 +295,9 @@ watch(
         </div>
       </div>
       <div class="caption">
-        <span v-if="compact && sampleCount"
-          >{{ zh ? '活跃时段' : 'Active intervals' }} · {{ active.length }} /
-          {{ data.buckets.length }} · UTC</span
-        >
+        <span v-if="compact && sampleCount">{{
+          t('overviewTrend.activeIntervals', { active: active.length, total: data.buckets.length })
+        }}</span>
         <span v-else>{{ label(data.from, true) }} – {{ label(data.to, true) }} UTC</span>
         <Button
           type="text"
@@ -308,27 +306,21 @@ watch(
           v-if="sampleCount && active.length <= 2"
           @click="timeline = !timeline"
         >
-          {{
-            compact
-              ? zh
-                ? '查看完整趋势'
-                : 'Full timeline'
-              : zh
-                ? '只看活跃时段'
-                : 'Active intervals'
-          }}
+          {{ compact ? t('overviewTrend.fullTimeline') : t('overviewTrend.activeOnly') }}
         </Button>
-        <span v-if="!compact && (mode === 'http' || mode === 'stream')"
-          >{{ sampleCount }} {{ zh ? '个样本' : 'samples' }}</span
-        >
-        <span v-if="data.stream_total">{{ zh ? '流式' : 'Streams' }} {{ data.stream_total }}</span>
+        <span v-if="!compact && (mode === 'http' || mode === 'stream')">{{
+          sampleLabel(sampleCount)
+        }}</span>
+        <span v-if="data.stream_total">{{
+          t('overviewTrend.streams', { count: data.stream_total.toLocaleString(locale) })
+        }}</span>
         <span v-if="data.websocket.count">WebSocket {{ data.websocket.count }}</span>
       </div>
       <div
         v-if="!sampleCount"
         class="empty"
       >
-        {{ zh ? '此时段没有可用的耗时样本。' : 'No latency samples for this period.' }}
+        {{ t('overviewTrend.noLatencySamplesForThisPeriod') }}
       </div>
       <template v-else-if="compact">
         <div
@@ -351,7 +343,7 @@ watch(
         v-else-if="failed"
         class="empty"
       >
-        {{ zh ? '图表加载失败' : 'Chart unavailable'
+        {{ t('overviewTrend.chartUnavailable')
         }}<Button @click="retryChart">{{ t('pageView.retryPage') }}</Button>
       </div>
       <div
@@ -361,11 +353,7 @@ watch(
         :class="{ sparse: active.length <= 2 }"
         tabindex="0"
         role="group"
-        :aria-label="
-          zh
-            ? '使用左右方向键浏览各时段数据'
-            : 'Use the left and right arrow keys to browse intervals.'
-        "
+        :aria-label="t('overviewTrend.useLeftRightArrowKeysBrowse')"
         @focus="move(0)"
         @keydown.left.prevent="move(-1)"
         @keydown.right.prevent="move(1)"

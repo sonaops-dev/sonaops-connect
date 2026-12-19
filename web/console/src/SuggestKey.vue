@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Button } from '@arco-design/web-vue'
 import { IconThunderbolt } from '@arco-design/web-vue/es/icon'
-import { locale } from '../../shared/src/locale'
+import { t } from '../../shared/src/locale'
 const props = defineProps<{ name: string; prefix: string; disabled?: boolean }>()
 const key = defineModel<string>()
 function generate() {
@@ -21,7 +21,6 @@ function generate() {
     size="mini"
     :disabled="disabled"
     @click="generate"
-    ><template #icon><IconThunderbolt /></template
-    >{{ locale === 'zh-CN' ? '生成标识' : 'Generate key' }}</Button
+    ><template #icon><IconThunderbolt /></template>{{ t('common.generateKey') }}</Button
   >
 </template>

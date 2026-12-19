@@ -3,7 +3,8 @@ import { computed, ref, watch, useId } from 'vue'
 import { Input, Select } from '@arco-design/web-vue'
 import { trackInvalidLimit } from './limitValidation'
 import QuickValues from './QuickValues.vue'
-import { locale } from './locale'
+import { formatLimitValue } from './limitPresentation'
+import { t } from './locale'
 
 const props = defineProps<{
   label: string
@@ -15,18 +16,17 @@ const props = defineProps<{
   max: number
 }>()
 const value = defineModel<number>({ required: true })
-const zh = computed(() => locale.value === 'zh-CN')
 const units = computed(() => {
-  if (props.kind === 'failures') return [{ value: 1, label: zh.value ? '次' : 'times' }]
+  if (props.kind === 'failures') return [{ value: 1, label: t('limits.occurrences') }]
   if (props.kind === 'rate' || props.kind === 'streams') return [{ value: 1, label: '' }]
   if (props.kind === 'seconds')
     return [
-      { value: 1, label: zh.value ? '秒' : 's' },
-      { value: 60, label: zh.value ? '分钟' : 'min' },
-      { value: 3600, label: zh.value ? '小时' : 'h' },
-      { value: 86400, label: zh.value ? '天' : 'd' },
+      { value: 1, label: t('limits.second') },
+      { value: 60, label: t('limits.minute') },
+      { value: 3600, label: t('limits.hour') },
+      { value: 86400, label: t('limits.day') },
     ].filter((u) => u.value <= props.max)
-  if (props.kind === 'count') return [{ value: 1, label: zh.value ? '条' : 'messages' }]
+  if (props.kind === 'count') return [{ value: 1, label: t('limits.messages') }]
   if (props.kind === 'bytes')
     return [
       { value: 1, label: 'B' },
@@ -34,9 +34,9 @@ const units = computed(() => {
       { value: 1048576, label: 'MiB' },
     ]
   return [
-    { value: 1, label: zh.value ? '毫秒' : 'ms' },
-    { value: 1000, label: zh.value ? '秒' : 's' },
-    { value: 60000, label: zh.value ? '分钟' : 'min' },
+    { value: 1, label: t('limits.millisecond') },
+    { value: 1000, label: t('limits.second') },
+    { value: 60000, label: t('limits.minute') },
   ]
 })
 function bestUnit(n: number) {
@@ -45,7 +45,7 @@ function bestUnit(n: number) {
 }
 function describe(n: number) {
   const unit = bestUnit(n)
-  return n / unit.value + ' ' + unit.label
+  return formatLimitValue(n / unit.value, unit.label)
 }
 const factor = ref(bestUnit(value.value).value)
 function format(n: number) {
@@ -66,17 +66,13 @@ const scaled = computed(() => {
 })
 const error = computed(() => {
   if (props.placeholder && scaled.value === 0) return ''
-  if (!draft.value.trim()) return zh.value ? '请填写数值' : 'Enter a value'
+  if (!draft.value.trim()) return t('limits.enterValue')
   if (!Number.isSafeInteger(scaled.value) && units.value.length === 1)
-    return zh.value ? '请输入整数' : 'Enter a whole number'
+    return t('limits.enterWholeNumber')
   if (!Number.isSafeInteger(scaled.value))
-    return zh.value
-      ? '换算为' + units.value[0].label + '后必须是整数'
-      : 'Must resolve to whole ' + units.value[0].label
-  if (scaled.value < props.min)
-    return (zh.value ? '不能小于 ' : 'Minimum value is ') + describe(props.min)
-  if (scaled.value > props.max)
-    return (zh.value ? '不能超过 ' : 'Maximum value is ') + describe(props.max)
+    return t('limits.wholeBaseUnit', { unit: units.value[0].label })
+  if (scaled.value < props.min) return t('limits.minimum', { limit: describe(props.min) })
+  if (scaled.value > props.max) return t('limits.maximum', { limit: describe(props.max) })
   return ''
 })
 const edited = ref(false)
@@ -170,7 +166,7 @@ function changeUnit(next: unknown) {
           class="unit"
         >
           <Select
-            :aria-label="label + (zh ? ' · 单位' : ' · Unit')"
+            :aria-label="t('limits.selectUnit', { label })"
             :disabled="!!draft.trim() && !Number.isSafeInteger(scaled)"
             :options="units"
             :model-value="factor"

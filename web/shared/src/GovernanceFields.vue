@@ -3,19 +3,18 @@ import { displayLimit } from './limitPresentation'
 import LimitField from './LimitField.vue'
 import { computed } from 'vue'
 import type { EffectiveGovernance, GovernanceLimits } from './api'
-import { locale, t } from './locale'
+import { t } from './locale'
 const props = defineProps<{
   upstream?: boolean
   effective?: EffectiveGovernance
   previewing?: boolean
 }>()
 const policy = defineModel<GovernanceLimits>()
-const zh = computed(() => locale.value === 'zh-CN')
 const scopes = computed(
   () =>
     [
       {
-        title: zh.value ? '单个应用' : 'Application',
+        title: t('governance.application'),
         rate: 'application_rate_per_minute',
         streams: 'max_streams_per_application',
       },
@@ -26,7 +25,7 @@ const scopes = computed(
         streams: 'max_streams_per_upstream',
       },
       {
-        title: zh.value ? '网关实例' : 'Gateway instance',
+        title: t('governance.gatewayInstance'),
         rate: 'instance_rate_per_minute',
         streams: 'max_streams_per_instance',
       },
@@ -35,8 +34,8 @@ const scopes = computed(
 const metrics = computed(
   () =>
     [
-      { key: 'rate', title: zh.value ? '每分钟请求总量' : 'Total requests / min' },
-      { key: 'streams', title: zh.value ? '最大并发流数' : 'Concurrent streams' },
+      { key: 'rate', title: t('governance.totalRequestsMin') },
+      { key: 'streams', title: t('governance.concurrentStreams') },
     ] as const,
 )
 const caps = computed(
@@ -47,18 +46,14 @@ const caps = computed(
         kind: 'time',
         label: props.upstream
           ? t('governance.upstreamTimeoutCap')
-          : zh.value
-            ? '请求超时上限'
-            : 'Request timeout cap',
+          : t('governance.requestTimeoutCap'),
         min: 100,
         max: 10000,
       },
       {
         key: 'rate_per_minute',
         kind: 'rate',
-        label: zh.value
-          ? '单个应用调用单个 API 的上限（次/分钟）'
-          : 'Requests per app per API / min',
+        label: t('governance.requestsPerAppPerApiMin'),
         min: 1,
         max: 100000,
       },
@@ -102,7 +97,7 @@ function hint(key: keyof GovernanceLimits) {
     <p class="muted">{{ upstream ? t('governance.upstreamHelp') : t('governance.help') }}</p>
     <div class="matrix">
       <div class="matrix-row columns column-heading">
-        <span>{{ zh ? '统计范围' : 'Scope' }}</span>
+        <span>{{ t('governance.scope') }}</span>
         <span
           v-for="metric in metrics"
           :key="metric.key"

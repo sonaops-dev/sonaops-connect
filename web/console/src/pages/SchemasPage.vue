@@ -16,7 +16,6 @@ import { admin, type SharedSchema, type SharedSchemaRevision } from '../consoleA
 import SchemaEditor from '../api/SchemaEditor.vue'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
-import { ui } from '../api/schemaTools'
 defineProps<{ heading: PageHeading }>()
 const access = useConsoleAccess()
 const { data, busy, error, status, refresh } = usePageData(
@@ -153,7 +152,7 @@ useListPosition(() => !!draft.value)
         <span
           v-if="dirty"
           class="muted"
-          >{{ ui('有未保存的修改', 'Unsaved changes') }}</span
+          >{{ t('schemas.unsavedChanges') }}</span
         >
         <Button
           :loading="saving"
@@ -191,7 +190,7 @@ useListPosition(() => !!draft.value)
             ><span
               class="muted"
               v-else
-              >{{ ui('未发布', 'Unpublished') }}</span
+              >{{ t('schemas.unpublished') }}</span
             ></template
           >
           <template v-if="column === 2">

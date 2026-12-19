@@ -3,7 +3,7 @@ import StatusText from '../../../shared/src/StatusText.vue'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { Button, Checkbox, Input, Radio, RadioGroup } from '@arco-design/web-vue'
 import { useConsoleAccess } from '../access'
-import { t, locale } from '../../../shared/src/locale'
+import { t } from '../../../shared/src/locale'
 import HttpCompare from './HttpCompare.vue'
 import {
   httpRequest,
@@ -863,7 +863,7 @@ function runTest() {
             class="test-disclosure"
             :open="!!result?.upstream_request && !result.response"
           >
-            <summary>{{ locale === 'zh-CN' ? '请求报文对照' : 'Compare requests' }}</summary>
+            <summary>{{ t('apiTesting.compareRequests') }}</summary>
             <HttpCompare
               v-if="result?.upstream_request"
               :left="httpRequest(route.method, route.path, submitted)"

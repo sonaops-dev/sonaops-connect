@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { locale } from './locale'
+import { locale, t } from './locale'
 import { colors, rate, type Bucket } from './overview'
 
 const props = defineProps<{
@@ -8,7 +8,6 @@ const props = defineProps<{
   groups: Record<keyof typeof colors, string>
   percent: boolean
 }>()
-const zh = computed(() => locale.value === 'zh-CN')
 const segments = computed(() => {
   const b = props.bucket
   let offset = 0
@@ -46,7 +45,7 @@ const segments = computed(() => {
       <span>{{
         percent ? rate(bucket.success, bucket.total) : bucket.total.toLocaleString(locale)
       }}</span>
-      <small>{{ percent ? (zh ? '成功率' : 'Success rate') : zh ? '请求量' : 'Requests' }}</small>
+      <small>{{ percent ? t('overview.successRate') : t('overview.breakdownRequests') }}</small>
     </div>
     <dl>
       <div

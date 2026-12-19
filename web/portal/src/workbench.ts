@@ -1,3 +1,4 @@
+import { t } from '../../shared/src/locale'
 import type { CallLog, PublicAPI } from '../../shared/src/api'
 import type { Rank, Traffic } from '../../shared/src/overview'
 
@@ -48,42 +49,28 @@ export function priority(api: PublishedAPI) {
   return api.path.includes('{') || api.public_request.query ? 1 : 0
 }
 
-export function advice(call: UnsuccessfulCall, zh: boolean) {
+export function advice(call: UnsuccessfulCall) {
   switch (call.termination_reason) {
     case 'authentication':
     case 'token_expired':
-      return zh
-        ? '用该应用的凭证重新获取短期令牌。'
-        : 'Get a fresh access token for this application.'
+      return t('overviewPortal.advice.authentication')
     case 'authorization':
     case 'authorization_revoked':
-      return zh
-        ? '检查应用状态、API 授权范围和 IP 白名单。'
-        : 'Check application status, API access and the IP allowlist.'
+      return t('overviewPortal.advice.authorization')
     case 'rate_limit':
     case 'concurrency_limit':
-      return zh
-        ? '降低请求频率或并发数，遵循 Retry-After。'
-        : 'Reduce request rate or concurrency and follow Retry-After.'
+      return t('overviewPortal.advice.rateLimit')
     case 'business_rejected':
     case 'request_rejected':
-      return zh
-        ? '对照文档核对必填参数与公开结果码。'
-        : 'Check required inputs and the public result code in the API documentation.'
+      return t('overviewPortal.advice.requestRejected')
     case 'client_cancelled':
     case 'client_disconnected':
-      return zh
-        ? '检查客户端超时、取消操作和网络连接。'
-        : 'Check client timeouts, cancellations and network connectivity.'
+      return t('overviewPortal.advice.clientDisconnected')
     case 'upload_limit':
     case 'upload_idle':
     case 'upload_incomplete':
-      return zh
-        ? '核对文件大小、媒体类型和上传是否完成。'
-        : 'Check file size, media type and upload completion.'
+      return t('overviewPortal.advice.uploadRejected')
     default:
-      return zh
-        ? '核实调用结果后再重试。持续异常请向管理员提供请求 ID。'
-        : 'Verify the result before retrying. If this persists, send the request ID to support.'
+      return t('overviewPortal.advice.generic')
   }
 }

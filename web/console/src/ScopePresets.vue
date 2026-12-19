@@ -2,25 +2,24 @@
 import { computed, ref } from 'vue'
 import { Button, Select } from '@arco-design/web-vue'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
-import { locale } from '../../shared/src/locale'
+import { t } from '../../shared/src/locale'
 const props = defineProps<{ available: string[]; disabled: boolean }>()
 const scopes = defineModel<string[]>({ required: true })
-const zh = computed(() => locale.value === 'zh-CN')
 const options = computed(() =>
   [
     {
       value: 'catalog',
-      label: zh.value ? '浏览接口目录' : 'Browse APIs',
+      label: t('scopePresets.browseApis'),
       items: ['groups:read', 'apis:read', 'schemas:read'],
     },
     {
       value: 'simulate',
-      label: zh.value ? '模拟测试' : 'Run simulations',
+      label: t('scopePresets.runSimulations'),
       items: ['apis:read', 'apis:simulate'],
     },
     {
       value: 'upstream',
-      label: zh.value ? '维护上游服务' : 'Operate upstream services',
+      label: t('scopePresets.operateUpstreamServices'),
       items: [
         'upstreams:read',
         'upstreams:write',
@@ -32,7 +31,7 @@ const options = computed(() =>
     },
     {
       value: 'health',
-      label: zh.value ? '查看运行概况' : 'Check gateway health',
+      label: t('scopePresets.checkGatewayHealth'),
       items: ['overview:read', 'gateway:read'],
     },
   ].filter((item) => item.items.every((scope) => props.available.includes(scope))),
@@ -60,24 +59,20 @@ function apply() {
       :options="options"
       :disabled="disabled"
       allow-clear
-      :aria-label="zh ? '权限预设' : 'Scope presets'"
-      :placeholder="zh ? '选择常用权限组合' : 'Choose a scope preset'"
+      :aria-label="t('scopePresets.scopePresets')"
+      :placeholder="t('scopePresets.chooseScopePreset')"
     />
     <Button
       :disabled="disabled || !additions.length"
       @click="apply"
-      ><template #icon><IconPlus /></template>{{ zh ? '添加权限' : 'Add scopes' }}</Button
+      ><template #icon><IconPlus /></template>{{ t('scopePresets.addScopes') }}</Button
     >
     <small
       v-if="choice"
       role="status"
-      >{{ additions.length ? additions.join(' · ') : zh ? '已全部选择' : 'Already selected' }}
+      >{{ additions.length ? additions.join(' · ') : t('scopePresets.alreadySelected') }}
       <template v-if="choice === 'upstream'">
-        {{
-          zh
-            ? '请为操作者授予具体上游及受影响 API 的资源权限。'
-            : 'Grant access to the specific upstream and affected APIs separately.'
-        }}
+        {{ t('scopePresets.resourceAccessHint') }}
       </template>
     </small>
   </div>

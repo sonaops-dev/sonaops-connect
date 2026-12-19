@@ -1,6 +1,15 @@
 import type { Schema } from '../../../shared/src/api'
-import { locale } from '../../../shared/src/locale'
-export const ui = (zh: string, en: string) => (locale.value === 'zh-CN' ? zh : en)
+
+export class SchemaValidationError extends Error {
+  constructor(
+    readonly key:
+      | 'schemaEditor.invalidOrUnsupportedDefinition'
+      | 'schemaEditor.invalidShapeOrStructureLimitExceeded',
+    readonly values: Record<string, string>,
+  ) {
+    super(key)
+  }
+}
 
 export function sample(node: Schema): unknown {
   if (node.default !== undefined) return node.default
@@ -36,14 +45,10 @@ export function parseSchema(text: string): Schema {
   let count = 0
   function check(node: unknown, path: string, depth: number): void {
     const fail = (key: string) => {
-      throw new Error(
-        path + ' · ' + ui('无效或不支持的定义', 'Invalid or unsupported definition') + ' ' + key,
-      )
+      throw new SchemaValidationError('schemaEditor.invalidOrUnsupportedDefinition', { path, key })
     }
     if (!record(node) || depth > 8 || ++count > 256)
-      throw new Error(
-        path + ' · ' + ui('无效结构或超出结构限制', 'Invalid shape or structure limit exceeded'),
-      )
+      throw new SchemaValidationError('schemaEditor.invalidShapeOrStructureLimitExceeded', { path })
     if ('reference' in node) {
       const ref = node.reference
       if (

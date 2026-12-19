@@ -2,7 +2,8 @@
 import { computed } from 'vue'
 import { Button, Dropdown, Doption } from '@arco-design/web-vue'
 import { IconThunderbolt } from '@arco-design/web-vue/es/icon'
-import { locale } from './locale'
+import { locale, t } from './locale'
+import { displayLimit, formatLimitValue } from './limitPresentation'
 
 const props = defineProps<{
   kind: 'ms' | 'seconds' | 'minutes' | 'days' | 'bytes' | 'count' | 'rate' | 'failures' | 'streams'
@@ -49,19 +50,16 @@ const options = computed(() => {
   return visible
 })
 function display(n: number) {
-  const zh = locale.value === 'zh-CN'
-  if (props.kind === 'bytes') return n >= 1048576 ? n / 1048576 + ' MiB' : n / 1024 + ' KiB'
-  if (props.kind === 'days') return n + (zh ? ' 天' : ' d')
+  if (props.kind === 'bytes')
+    return n >= 1048576 ? formatLimitValue(n / 1048576, 'MiB') : formatLimitValue(n / 1024, 'KiB')
+  if (props.kind === 'days') return formatLimitValue(n, t('limits.day'))
   if (props.kind === 'ms' || props.kind === 'seconds' || props.kind === 'minutes') {
-    const s = props.kind === 'ms' ? n / 1000 : props.kind === 'seconds' ? n : n * 60
-    if (s % 86400 === 0) return s / 86400 + (zh ? ' 天' : ' d')
-    if (s % 3600 === 0) return s / 3600 + (zh ? ' 小时' : ' h')
-    if (s % 60 === 0) return s / 60 + (zh ? ' 分钟' : ' min')
-    return s < 1 ? n + ' ms' : s + (zh ? ' 秒' : ' s')
+    const ms = props.kind === 'ms' ? n : props.kind === 'seconds' ? n * 1000 : n * 60000
+    return displayLimit('duration_ms', ms)
   }
-  return n
+  return n.toLocaleString(locale.value)
 }
-const menuLabel = computed(() => (locale.value === 'zh-CN' ? '常用值' : 'Presets'))
+const menuLabel = computed(() => t('limits.presets'))
 </script>
 <template>
   <Dropdown

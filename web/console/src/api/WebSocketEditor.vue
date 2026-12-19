@@ -4,7 +4,6 @@ import { Button, Input } from '@arco-design/web-vue'
 import { IconPlus, IconDelete } from '@arco-design/web-vue/es/icon'
 import type { WebSocketPolicy } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
-import { ui } from './schemaTools'
 import LimitField from '../../../shared/src/LimitField.vue'
 import SchemaEditor from './SchemaEditor.vue'
 import ProjectionEditor from './ProjectionEditor.vue'
@@ -28,10 +27,10 @@ function addOrigin() {
   <div class="socket">
     <div class="limits">
       <section>
-        <h3>{{ ui('消息与容量', 'Message limits') }}</h3>
+        <h3>{{ t('websocket.messageLimits') }}</h3>
         <div class="sizes">
           <LimitField
-            :label="ui('单条消息上限', 'Message size')"
+            :label="t('websocket.messageSize')"
             kind="bytes"
             :min="1"
             :max="1048576"
@@ -54,7 +53,7 @@ function addOrigin() {
         </div>
       </section>
       <section>
-        <h3>{{ ui('会话与超时', 'Session timeouts') }}</h3>
+        <h3>{{ t('websocket.sessionTimeouts') }}</h3>
         <div class="times">
           <LimitField
             :label="t('workspace.websocket.duration')"
@@ -117,7 +116,7 @@ function addOrigin() {
       >
     </div>
     <div class="message-bar">
-      <h3>{{ ui('消息处理', 'Message handling') }}</h3>
+      <h3>{{ t('websocket.messageHandling') }}</h3>
       <div class="directions">
         <Button
           v-for="dir in directions"

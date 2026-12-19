@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { Button, Spin, Textarea } from '@arco-design/web-vue'
-import { locale, t } from '../../../shared/src/locale'
+import { t } from '../../../shared/src/locale'
 import { message, uiMessage, type APIRoute } from '../../../shared/src/api'
 import { admin } from '../consoleAPI'
 import { fillRequestExample, locations, parseTestInput } from './testSchemaTools'
@@ -23,7 +23,6 @@ const props = defineProps<{
   response: boolean
   visible: boolean
 }>()
-const tr = (zh: string, en: string) => (locale.value === 'zh-CN' ? zh : en)
 const emit = defineEmits<{ locate: [target: string] }>()
 const raw = ref<string>()
 const parsed = computed(() => {
@@ -52,7 +51,14 @@ const status = ref(props.route.outcome.success_statuses?.[0] ?? 200)
 const fixtureEditor = ref<InstanceType<typeof TestFixtureEditor>>()
 const editing = ref(false)
 const busy = ref(false)
-const error = ref('')
+const failure = shallowRef<{ kind: 'selection' } | { kind: 'request'; cause: unknown }>()
+const error = computed(() => {
+  const problem = failure.value
+  if (!problem) return ''
+  return problem.kind === 'selection'
+    ? t('mappingPreview.selectApiGroupUpstreamFirst')
+    : uiMessage(message(problem.cause))
+})
 const result = ref<{ left: string; right: string; response: boolean }>()
 const request = computed(() => props.route.public_request)
 const resolve = useTestSchemaCatalog(
@@ -104,7 +110,7 @@ watch(
   (_next, _old, onCleanup) => {
     let current = true
     if (!props.visible || result.value?.response !== props.response) result.value = undefined
-    error.value = ''
+    failure.value = undefined
     busy.value = false
     if (!props.visible) {
       raw.value = undefined
@@ -112,7 +118,7 @@ watch(
     }
     if (!props.route.group_id || !props.route.upstream_id) {
       result.value = undefined
-      error.value = tr('请先选择 API 分组和上游服务。', 'Select an API group and upstream first.')
+      failure.value = { kind: 'selection' }
       return
     }
     busy.value = true
@@ -146,7 +152,7 @@ watch(
       } catch (cause) {
         if (current) {
           result.value = undefined
-          error.value = uiMessage(message(cause))
+          failure.value = { kind: 'request', cause }
         }
       } finally {
         if (current) busy.value = false
@@ -163,27 +169,22 @@ watch(
 <template>
   <section class="preview panel padded">
     <div class="heading">
-      <h2>{{ tr('HTTP 报文对照', 'HTTP comparison') }}</h2>
+      <h2>{{ t('mappingPreview.httpComparison') }}</h2>
       <span
         v-if="busy && result"
         class="muted"
         role="status"
-        >{{ tr('正在更新，上次结果仅供参考', 'Updating. Showing previous result.') }}</span
+        >{{ t('mappingPreview.updatingShowingPreviousResult') }}</span
       >
       <Button
         size="small"
         :aria-expanded="editing"
         @click="editing = !editing"
-        >{{ editing ? tr('收起样例', 'Hide samples') : tr('编辑样例', 'Edit samples') }}</Button
+        >{{ editing ? t('mappingPreview.hideSamples') : t('mappingPreview.editSamples') }}</Button
       >
     </div>
     <p class="muted">
-      {{
-        tr(
-          '按当前表单与模拟身份计算，仅展示业务字段。不会保存草稿、调用上游或生成测试记录。',
-          'Uses the current form and simulated identities. Business fields only. No draft saves, upstream calls or test records.',
-        )
-      }}
+      {{ t('mappingPreview.scopeHint') }}
     </p>
     <div
       v-if="editing"
@@ -236,7 +237,7 @@ watch(
             type="text"
             size="small"
             @click="input = null"
-            >{{ tr('恢复示例', 'Reset sample') }}</Button
+            >{{ t('mappingPreview.resetSample') }}</Button
           >
         </div>
         <Textarea
@@ -263,7 +264,7 @@ watch(
       class="loading"
       role="status"
     >
-      <Spin :size="14" /> {{ tr('正在计算映射…', 'Evaluating mapping…') }}
+      <Spin :size="14" /> {{ t('mappingPreview.evaluatingMapping') }}
     </p>
     <p
       v-else-if="error"

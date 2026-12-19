@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Input, Select, Alert } from '@arco-design/web-vue'
 import LimitField from '../../../shared/src/LimitField.vue'
-import { t, locale } from '../../../shared/src/locale'
+import { t } from '../../../shared/src/locale'
 import type { RawBodySpec } from '../../../shared/src/api'
 const props = defineProps<{ spec: RawBodySpec; response?: boolean }>()
 const media = [
@@ -32,7 +32,7 @@ const media = [
     </div>
     <LimitField
       kind="bytes"
-      :label="locale === 'zh-CN' ? '正文大小上限' : 'Body size limit'"
+      :label="t('routeForm.bodySizeLimit')"
       v-model="spec.max_bytes"
       :min="1"
       :max="1073741824"

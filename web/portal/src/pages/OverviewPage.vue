@@ -26,7 +26,6 @@ import { advice, priority, type Workbench, type PublishedAPI } from '../workbenc
 
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams; supportEmail: string }>()
 const emit = defineEmits<{ navigate: [name: string, params?: URLSearchParams] }>()
-const zh = computed(() => locale.value === 'zh-CN')
 const query = computed(() => ({
   range: period(props.params),
   application: props.params.get('application_id') ?? '',
@@ -103,7 +102,7 @@ const metrics = computed<Metric[]>(() => {
     { kind: 'apis', label: t('overview.availableApis'), value: info.apis },
     {
       kind: 'volume',
-      label: zh.value ? '请求量' : 'Requests',
+      label: t('overviewPortal.requests'),
       value: traffic.value ? info.total : '-',
       current: info.total,
       previous: traffic.value ? info.previous.total : undefined,
@@ -174,10 +173,10 @@ function failureLogs(request?: { request_id: string; application_id: string; api
 const applicationColumns = computed(() => [
   t('common.application'),
   t('common.status'),
-  zh.value ? '授权 API' : 'Granted APIs',
-  zh.value ? '请求量' : 'Requests',
+  t('overviewPortal.grantedApis'),
+  t('overviewPortal.requests'),
   t('overviewConsole.successRate'),
-  zh.value ? '最近调用' : 'Last request',
+  t('overviewPortal.lastRequest'),
   t('common.actions'),
 ])
 </script>
@@ -203,7 +202,7 @@ const applicationColumns = computed(() => [
         :disabled="busy"
         :model-value="filters.application"
         :options="[
-          { value: '', label: zh ? '全部应用' : 'All applications' },
+          { value: '', label: t('overviewPortal.allApplications') },
           ...apps.map((app) => ({ value: app.id, label: app.name })),
         ]"
         @change="apply(filters.range, String($event))"
@@ -212,7 +211,7 @@ const applicationColumns = computed(() => [
         v-else-if="query.application && !busy && !overview"
         @click="apply(filters.range, '')"
       >
-        {{ zh ? '查看全部应用' : 'All applications' }}
+        {{ t('overviewPortal.viewAllApplications') }}
       </Button>
     </template>
     <template v-if="overview">
@@ -220,11 +219,7 @@ const applicationColumns = computed(() => [
         v-if="overview.unavailable.length"
         type="warning"
       >
-        {{
-          zh
-            ? '部分统计暂不可用，未统计的数据不会计为零。'
-            : 'Some statistics are unavailable. Missing data is excluded.'
-        }}
+        {{ t('overviewPortal.partialStatistics') }}
         <template #action
           ><Button
             type="text"
@@ -238,11 +233,7 @@ const applicationColumns = computed(() => [
         v-if="catalogError"
         type="warning"
       >
-        {{
-          zh
-            ? 'API 目录暂不可用，无法生成请求示例或预选调试接口。'
-            : 'API catalog unavailable. Request examples and debugger shortcuts are temporarily disabled.'
-        }}
+        {{ t('overviewPortal.catalogUnavailable') }}
         <template #action
           ><Button
             type="text"
@@ -257,9 +248,7 @@ const applicationColumns = computed(() => [
         :items="metrics"
       />
       <small v-if="connected && filters.application">{{
-        zh
-          ? '应用数为账号总数，其余指标仅统计所选应用。'
-          : 'App count covers your account. Other metrics reflect the selected application.'
+        t('overviewPortal.applicationFilterHint')
       }}</small>
       <div
         v-if="catalogLoaded || traffic"
@@ -291,13 +280,11 @@ const applicationColumns = computed(() => [
             :data="overview"
           >
             <template #empty>
-              <span>{{
-                zh ? '已成功接入，该时段内没有请求。' : 'Connected. No requests in this time range.'
-              }}</span>
+              <span>{{ t('overviewPortal.connectedWithoutTraffic') }}</span>
               <Button
                 v-if="filters.range !== '7d'"
                 @click="apply('7d', filters.application)"
-                >{{ zh ? '查看近 7 天' : 'View last 7 days' }}</Button
+                >{{ t('overviewPortal.viewLast7Days') }}</Button
               >
             </template>
           </OverviewTrend>
@@ -307,7 +294,7 @@ const applicationColumns = computed(() => [
           >
             <header>
               <h2 class="heading">
-                <IconHistory />{{ zh ? '最近未成功请求' : 'Recent unsuccessful requests' }}
+                <IconHistory />{{ t('overviewPortal.recentUnsuccessfulRequests') }}
               </h2>
               <Button
                 type="text"
@@ -346,7 +333,7 @@ const applicationColumns = computed(() => [
                 <code
                   >{{ call.status ? 'HTTP ' + call.status : '-' }} · {{ call.code || '-' }}</code
                 >
-                <span class="advice">{{ advice(call, zh) }}</span>
+                <span class="advice">{{ advice(call) }}</span>
               </li>
             </ul>
           </section>
@@ -355,11 +342,11 @@ const applicationColumns = computed(() => [
             class="surface favorites"
           >
             <header>
-              <h2 class="heading"><IconBook />{{ zh ? '常用 API' : 'Frequently used APIs' }}</h2>
+              <h2 class="heading"><IconBook />{{ t('overviewPortal.frequentlyUsedApis') }}</h2>
               <Button
                 type="text"
                 @click="navigate('catalog')"
-                >{{ zh ? '全部文档' : 'All documentation' }}<IconRight
+                >{{ t('overviewPortal.allDocumentation') }}<IconRight
               /></Button>
             </header>
             <ul class="popular">
@@ -372,9 +359,13 @@ const applicationColumns = computed(() => [
                   <code><HttpMethod :method="item.method" /> {{ item.path }}</code>
                 </div>
                 <div class="usage">
-                  <span
-                    >{{ item.total.toLocaleString(locale) }} {{ zh ? '次调用' : 'requests' }}</span
-                  >
+                  <span>{{
+                    t(
+                      'overviewPortal.requestCount',
+                      { count: item.total.toLocaleString(locale) },
+                      item.total,
+                    )
+                  }}</span>
                   <span
                     >{{ t('overviewConsole.successRate') }}
                     {{ rate(item.success, item.total) }}</span
@@ -392,15 +383,16 @@ const applicationColumns = computed(() => [
                     type="text"
                     :aria-label="t('portal.apiDocumentation') + ' · ' + item.name"
                     @click="documentAPI(item.id)"
-                    >{{ zh ? '文档' : 'Docs' }}</Button
+                    >{{ t('overviewPortal.docs') }}</Button
                   >
                   <Button
                     v-if="debugActions.byAPI.has(item.id)"
                     type="text"
                     :disabled="!ready"
-                    :aria-label="(zh ? '调试' : 'Debug') + ' · ' + item.name"
+                    :aria-label="t('overviewPortal.debugApi', { name: item.name })"
                     @click="debug(debugActions.byAPI.get(item.id), item.id)"
-                    ><template #icon><IconPlayArrow /></template>{{ zh ? '调试' : 'Debug' }}</Button
+                    ><template #icon><IconPlayArrow /></template
+                    >{{ t('overviewPortal.debug') }}</Button
                   >
                 </div>
               </li>
@@ -417,7 +409,7 @@ const applicationColumns = computed(() => [
           <Button
             type="text"
             @click="navigate('applications')"
-            >{{ zh ? '管理应用' : 'Manage applications' }}</Button
+            >{{ t('overviewPortal.manageApplications') }}</Button
           >
         </header>
 
@@ -455,9 +447,9 @@ const applicationColumns = computed(() => [
                 v-if="debugActions.byApp.has(row.id)"
                 type="text"
                 :disabled="!ready"
-                :aria-label="(zh ? '调试' : 'Debug') + ' · ' + row.name"
+                :aria-label="t('overviewPortal.debugApi', { name: row.name })"
                 @click="debug(row.id, debugActions.byApp.get(row.id))"
-                >{{ zh ? '调试' : 'Debug' }}</Button
+                >{{ t('overviewPortal.debug') }}</Button
               >
             </template>
           </template>

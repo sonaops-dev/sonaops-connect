@@ -22,17 +22,17 @@ export function newRoute(): APIRoute {
 }
 
 export const scenarios = [
-  ['detail', 'GET', '查询详情', 'Get by ID'],
-  ['list', 'GET', '分页查询', 'Paginated list'],
-  ['create', 'POST', '创建资源', 'Create'],
-  ['update', 'PUT', '更新资源', 'Update'],
-  ['delete', 'DELETE', '删除资源', 'Delete'],
-  ['upload', 'POST', '上传文件', 'Upload'],
-  ['download', 'GET', '下载文件', 'Download'],
-  ['sse', 'GET', '事件流 SSE', 'Event stream'],
-  ['ndjson', 'GET', '记录流 NDJSON', 'NDJSON stream'],
-  ['websocket', 'GET', '双向消息', 'WebSocket'],
-  ['webhook', 'POST', '接收 Webhook', 'Receive webhook'],
+  ['detail', 'GET', 'routeTemplate.scenario.detail'],
+  ['list', 'GET', 'routeTemplate.scenario.list'],
+  ['create', 'POST', 'routeTemplate.scenario.create'],
+  ['update', 'PUT', 'routeTemplate.scenario.update'],
+  ['delete', 'DELETE', 'routeTemplate.scenario.delete'],
+  ['upload', 'POST', 'routeTemplate.scenario.upload'],
+  ['download', 'GET', 'routeTemplate.scenario.download'],
+  ['sse', 'GET', 'routeTemplate.scenario.sse'],
+  ['ndjson', 'GET', 'routeTemplate.scenario.ndjson'],
+  ['websocket', 'GET', 'routeTemplate.scenario.websocket'],
+  ['webhook', 'POST', 'routeTemplate.scenario.webhook'],
 ] as const
 export type Scenario = (typeof scenarios)[number][0]
 export function buildRoute(scenario: Scenario, resource: string) {

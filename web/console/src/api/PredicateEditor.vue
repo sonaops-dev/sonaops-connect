@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { locale, t } from '../../../shared/src/locale'
+import { t } from '../../../shared/src/locale'
 import { Select, Input } from '@arco-design/web-vue'
 import type { Predicate } from '../../../shared/src/api'
 import ExpressionEditor from './ExpressionEditor.vue'
@@ -8,7 +8,6 @@ import JSONValue from './JSONValue.vue'
 import { ref } from 'vue'
 import Modal from '../../../shared/src/Modal.vue'
 defineProps<{ label: string; field?: boolean; statusOnly?: boolean; success?: boolean }>()
-const text = (zh: string, en: string) => (locale.value === 'zh-CN' ? zh : en)
 const presets = [
   { value: 'zero', label: 'code = 0', path: 'code', equals: 0 },
   { value: 'ok', label: 'code = 200', path: 'code', equals: 200 },
@@ -50,13 +49,11 @@ const predicate = defineModel<Predicate>()
           :options="[
             {
               value: 'none',
-              label: field
-                ? text('始终返回', 'Always include')
-                : text('仅判断 HTTP 状态码', 'HTTP status only'),
+              label: field ? t('predicate.alwaysInclude') : t('predicate.httpStatusOnly'),
             },
             ...(success ? presets : []),
-            { value: 'field', label: text('响应字段等于指定值', 'Response field equals a value') },
-            { value: 'cel', label: text('CEL 布尔表达式', 'Boolean CEL expression') },
+            { value: 'field', label: t('predicate.responseFieldEqualsValue') },
+            { value: 'cel', label: t('predicate.booleanCelExpression') },
           ]"
         />
       </div>
@@ -86,18 +83,13 @@ const predicate = defineModel<Predicate>()
   <Modal
     v-if="pending"
     :busy="false"
-    :title="text('替换当前判断条件？', 'Replace current condition?')"
+    :title="t('predicate.replaceCurrentCondition')"
     :submit="t('projectionEditor.discardConfirm')"
     @close="pending = undefined"
     @submit="apply(pending)"
   >
     <p>
-      {{
-        text(
-          '切换判断方式将清除已填写的条件和输入。',
-          'Switching modes clears the existing condition and inputs.',
-        )
-      }}
+      {{ t('predicate.switchModeWarning') }}
     </p>
   </Modal>
 </template>

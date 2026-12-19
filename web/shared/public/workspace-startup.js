@@ -1,4 +1,31 @@
 const workspaceRoot = document.documentElement
+const messages = JSON.parse(document.getElementById('workspace-startup-messages').textContent)
+const cookie = workspaceRoot.dataset.localeCookie + '='
+const saved = document.cookie
+  .split(/;\s*/)
+  .find((entry) => entry.startsWith(cookie))
+  ?.slice(cookie.length)
+const supported = Object.keys(messages)
+const preferred = navigator.languages
+  .map((language) => {
+    const tag = language.toLowerCase()
+    return (
+      supported.find((candidate) => candidate.toLowerCase() === tag) ??
+      supported.find((candidate) => candidate.split('-')[0] === tag.split('-')[0])
+    )
+  })
+  .find(Boolean)
+workspaceRoot.lang = supported.includes(saved) ? saved : (preferred ?? workspaceRoot.lang)
+
+document.addEventListener(
+  'readystatechange',
+  () => {
+    const startup = document.getElementById('workspace-startup')
+    if (startup?.getAttribute('role') === 'status')
+      startup.setAttribute('aria-label', messages[workspaceRoot.lang].loading)
+  },
+  { once: true },
+)
 
 try {
   workspaceRoot.dataset.startupTheme =
@@ -15,16 +42,10 @@ window.addEventListener(
     const error = startup?.querySelector('.workspace-startup-error')
     if (!error || startup.hasAttribute('data-leaving')) return
 
-    const chinese =
-      document.documentElement.lang.startsWith('zh') ||
-      (!document.cookie.includes('sonaops_locale_' + workspaceRoot.dataset.workspace + '=en') &&
-        (document.cookie.includes('sonaops_locale_' + workspaceRoot.dataset.workspace + '=zh-CN') ||
-          navigator.languages[0]?.startsWith('zh')))
-    error.querySelector('span').textContent = chinese
-      ? '页面加载失败，请重试。'
-      : 'Could not load the page.'
+    const copy = messages[workspaceRoot.lang]
+    error.querySelector('span').textContent = copy.failed
     const retry = error.querySelector('button')
-    retry.textContent = chinese ? '重试' : 'Retry'
+    retry.textContent = copy.retry
     retry.onclick = () => location.reload()
     error.hidden = false
     startup.querySelector('.workspace-startup-brand').hidden = true

@@ -61,7 +61,6 @@ type Overview = Traffic & {
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 const emit = defineEmits<{ navigate: [page: string, params?: URLSearchParams] }>()
 const access = useConsoleAccess()
-const zh = computed(() => locale.value === 'zh-CN')
 const range = computed(() => period(props.params))
 const sort = ref<Sort>('volume')
 const expanded = ref(false)
@@ -87,14 +86,14 @@ const metrics = computed<Metric[]>(() => {
   return [
     {
       kind: 'volume',
-      label: zh.value ? '请求总量' : 'Requests',
+      label: t('overviewConsole.requests'),
       value: d.total,
       current: d.total,
       previous: prev.total,
     },
     {
       kind: 'rate',
-      label: zh.value ? '调用成功率' : 'Success rate',
+      label: t('overviewConsole.successRateMetric'),
       value: rate(d.success, d.total),
       current: d.total ? (100 * d.success) / d.total : null,
       previous: prev.total ? (100 * prev.success) / prev.total : null,
@@ -102,14 +101,14 @@ const metrics = computed<Metric[]>(() => {
     },
     {
       kind: 'latency',
-      label: zh.value ? 'HTTP P95 耗时' : 'HTTP P95 latency',
+      label: t('overviewConsole.httpP95Latency'),
       value: ms(d.http.p95_ms),
       current: d.http.p95_ms,
       previous: prev.http.p95_ms,
     },
     {
       kind: 'errors',
-      label: zh.value ? '系统异常' : 'System errors',
+      label: t('overviewConsole.systemErrors'),
       value: d.errors,
       current: d.errors,
       previous: prev.errors,
@@ -134,12 +133,12 @@ const actions = computed<Record<string, string>>(() => ({
   'release.upstream': t('versions.changeKindUpstream'),
   'release.policy': t('versions.changeKindPolicy'),
   'release.system': t('versions.changeKindSystem'),
-  'api.created': zh.value ? '新建 API' : 'Created API',
-  'api.updated': zh.value ? '更新 API' : 'Updated API',
-  'upstream.configuration_updated': zh.value ? '更新上游' : 'Updated upstream',
-  'application.created': zh.value ? '创建应用' : 'Created app',
-  'application.updated': zh.value ? '更新应用' : 'Updated app',
-  'developer.updated': zh.value ? '更新开发者' : 'Updated developer',
+  'api.created': t('overviewConsole.createdApi'),
+  'api.updated': t('overviewConsole.updatedApi'),
+  'upstream.configuration_updated': t('overviewConsole.updatedUpstream'),
+  'application.created': t('overviewConsole.createdApp'),
+  'application.updated': t('overviewConsole.updatedApp'),
+  'developer.updated': t('overviewConsole.updatedDeveloper'),
 }))
 const canLogs = computed(() => access.can('logs:read'))
 const deployment = computed(() => data.value?.deployment)
@@ -161,22 +160,22 @@ function retryModule(module: 'traffic' | 'resources' | 'deployment' | 'changes')
 const columns = computed(() => [
   {
     key: 'volume',
-    label: zh.value ? '调用量' : 'Requests',
+    label: t('overviewConsole.rankingRequests'),
     value: (r: Rank) => r.total.toLocaleString(locale.value),
   },
   {
     key: 'success',
-    label: zh.value ? '成功率' : 'Success',
+    label: t('overviewConsole.success'),
     value: (r: Rank) => rate(r.success, r.total),
   },
   {
     key: 'rejected',
-    label: zh.value ? '拒绝' : 'Rejected',
+    label: t('overviewConsole.rejected'),
     value: (r: Rank) => r.rejected.toLocaleString(locale.value),
   },
   {
     key: 'errors',
-    label: zh.value ? '系统异常' : 'Errors',
+    label: t('overviewConsole.errors'),
     value: (r: Rank) => r.errors.toLocaleString(locale.value),
   },
   { key: 'latency', label: 'HTTP P95', value: (r: Rank) => ms(r.p95_ms) },
@@ -209,31 +208,18 @@ const alerts = computed(() => {
   if (!d) return messages
   if (access.isAdmin() && !unavailable('deployment')) {
     const live = d.deployment?.status
-    if (live === 'offline')
-      messages.push(
-        zh.value ? '网关离线，请检查实例心跳。' : 'Gateway offline. Check instance heartbeats.',
-      )
+    if (live === 'offline') messages.push(t('overviewConsole.gatewayOfflineNotice'))
     else if (live === 'partially_failed' || live === 'unavailable')
-      messages.push(
-        zh.value
-          ? '网关未全部就绪，请查看部署详情。'
-          : 'Some gateways are not ready. Check deployment details.',
-      )
+      messages.push(t('overviewConsole.gatewaysUnreadyNotice'))
     if (
       d.confirmation &&
       ['partially_failed', 'unavailable', 'offline'].includes(d.confirmation.status)
     )
-      messages.push(
-        zh.value
-          ? '发布未获全部实例确认，请核对部署记录。'
-          : 'Release confirmation incomplete. Check deployment records.',
-      )
+      messages.push(t('overviewConsole.releaseUnconfirmedNotice'))
   }
   if (showTraffic.value && d.errors > 0)
     messages.push(
-      zh.value
-        ? '发生 ' + d.errors + ' 次系统异常，请检查未成功原因。'
-        : 'System errors (' + d.errors + '). Review unsuccessful requests.',
+      t('overviewConsole.systemErrorsNotice', { count: d.errors.toLocaleString(locale.value) }),
     )
   return messages
 })
@@ -267,27 +253,27 @@ const alerts = computed(() => {
             :data="data"
           >
             <template #empty>
-              <span>{{ zh ? '所选时段没有请求。' : 'No requests in this range.' }}</span>
+              <span>{{ t('overviewConsole.noRequestsThisRange') }}</span>
               <Button
                 v-if="range !== '7d'"
                 type="text"
                 @click="changeRange('7d')"
-                >{{ zh ? '查看近 7 天' : 'Show last 7 days' }}</Button
+                >{{ t('overviewConsole.showLast7Days') }}</Button
               >
               <Button
                 v-else-if="access.can('apis:read')"
                 type="text"
                 @click="emit('navigate', 'apis')"
-                >{{ zh ? '查看已配置的 API' : 'View configured APIs' }}</Button
+                >{{ t('overviewConsole.viewConfiguredApis') }}</Button
               >
             </template>
           </OverviewTrend>
           <section v-else>
-            <h2>{{ zh ? '请求统计' : 'Traffic' }}</h2>
+            <h2>{{ t('overviewConsole.trafficSection') }}</h2>
             <Button
               :loading="busy"
               @click="retryModule('traffic')"
-              >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
+              >{{ t('overviewConsole.loadFailedRetry') }}</Button
             >
           </section>
           <section
@@ -296,9 +282,9 @@ const alerts = computed(() => {
           >
             <header>
               <h2>
-                <IconBarChart aria-hidden="true" /> {{ zh ? 'API 排行' : 'API ranking'
+                <IconBarChart aria-hidden="true" /> {{ t('overviewConsole.apiRanking')
                 }}<template v-if="data.top_apis[sort].length">
-                  · {{ zh ? '前' : 'Top ' }}{{ data.top_apis[sort].length }}</template
+                  · {{ t('overviewConsole.top', { count: data.top_apis[sort].length }) }}</template
                 >
               </h2>
               <RadioGroup
@@ -307,10 +293,10 @@ const alerts = computed(() => {
                 size="small"
                 type="button"
               >
-                <Radio value="volume">{{ zh ? '调用量' : 'Volume' }}</Radio
-                ><Radio value="rejected">{{ zh ? '拒绝' : 'Rejected' }}</Radio
-                ><Radio value="errors">{{ zh ? '系统异常' : 'Errors' }}</Radio
-                ><Radio value="latency">{{ zh ? '响应耗时' : 'Latency' }}</Radio>
+                <Radio value="volume">{{ t('overviewConsole.volume') }}</Radio
+                ><Radio value="rejected">{{ t('overviewConsole.rejected') }}</Radio
+                ><Radio value="errors">{{ t('overviewConsole.errors') }}</Radio
+                ><Radio value="latency">{{ t('overviewConsole.latency') }}</Radio>
               </RadioGroup>
             </header>
             <table
@@ -374,7 +360,7 @@ const alerts = computed(() => {
                 </tr>
               </tbody>
             </table>
-            <p v-else>{{ zh ? '没有符合条件的 API。' : 'No matching APIs.' }}</p>
+            <p v-else>{{ t('overviewConsole.noMatchingApis') }}</p>
           </section>
           <section
             v-if="recentVisible"
@@ -382,9 +368,7 @@ const alerts = computed(() => {
           >
             <header>
               <h2>
-                <IconHistory aria-hidden="true" />{{
-                  zh ? '最近发布与变更' : 'Recent releases and changes'
-                }}
+                <IconHistory aria-hidden="true" />{{ t('overviewConsole.recentReleasesChanges') }}
               </h2>
               <Button
                 v-if="access.can('audit:read')"
@@ -398,10 +382,10 @@ const alerts = computed(() => {
               v-if="unavailable('changes')"
               :loading="busy"
               @click="retryModule('changes')"
-              >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
+              >{{ t('overviewConsole.loadFailedRetry') }}</Button
             >
             <p v-else-if="!data.changes.length">
-              {{ zh ? '暂无可见变更。' : 'No changes to show.' }}
+              {{ t('overviewConsole.noChangesShow') }}
             </p>
             <ul v-else>
               <li
@@ -409,7 +393,7 @@ const alerts = computed(() => {
                 :key="i"
               >
                 <span
-                  >{{ actions[c.action] || (zh ? '配置变更' : 'Configuration change') }}
+                  >{{ actions[c.action] || t('overviewConsole.configurationChange') }}
                   {{ c.action.startsWith('release.') ? '#' + c.subject : c.subject }}</span
                 ><small>{{ c.actor }}</small
                 ><time :datetime="c.occurred_at">{{ timestamp(c.occurred_at) }}</time>
@@ -423,28 +407,26 @@ const alerts = computed(() => {
         >
           <section v-if="access.isAdmin()">
             <header>
-              <h2>
-                <IconStorage aria-hidden="true" />{{ zh ? '网关运行状态' : 'Gateway health' }}
-              </h2>
+              <h2><IconStorage aria-hidden="true" />{{ t('overviewConsole.gatewayHealth') }}</h2>
               <Button
                 v-if="data.active_version"
                 type="text"
                 size="small"
                 @click="navigate('versions', { deployment: String(data.active_version) })"
-                >{{ zh ? '部署详情' : 'Details' }}<IconRight
+                >{{ t('overviewConsole.details') }}<IconRight
               /></Button>
             </header>
             <Button
               v-if="unavailable('deployment')"
               :loading="busy"
               @click="retryModule('deployment')"
-              >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
+              >{{ t('overviewConsole.loadFailedRetry') }}</Button
             >
             <template v-else-if="deployment">
               <div class="health">
                 <GatewayIllustration class="gateway" />
                 <div>
-                  <span>{{ zh ? '就绪实例' : 'Ready instances' }}</span
+                  <span>{{ t('overviewConsole.readyInstances') }}</span
                   ><span class="health-value">{{ deployment.ready }} / {{ deployment.total }}</span>
                   <i
                     v-if="deployment.total"
@@ -454,7 +436,7 @@ const alerts = computed(() => {
                   /></i>
                 </div>
                 <div>
-                  <span>{{ zh ? '当前版本' : 'Current release' }}</span
+                  <span>{{ t('overviewConsole.currentRelease') }}</span
                   ><span class="health-value">{{
                     data.active_version ? '#' + data.active_version : '-'
                   }}</span>
@@ -462,7 +444,7 @@ const alerts = computed(() => {
               </div>
               <dl class="facts">
                 <div>
-                  <dt>{{ zh ? '当前在线' : 'Live status' }}</dt>
+                  <dt>{{ t('overviewConsole.liveStatus') }}</dt>
                   <dd>
                     <StatusText
                       :status="deploymentLabels[deployment.status].status"
@@ -471,7 +453,7 @@ const alerts = computed(() => {
                   </dd>
                 </div>
                 <div v-if="data.confirmation">
-                  <dt>{{ zh ? '发布确认' : 'At release' }}</dt>
+                  <dt>{{ t('overviewConsole.atRelease') }}</dt>
                   <dd>
                     <StatusText
                       :status="deploymentLabels[data.confirmation.status].status"
@@ -480,22 +462,22 @@ const alerts = computed(() => {
                   </dd>
                 </div>
                 <div v-if="data.published_by">
-                  <dt>{{ zh ? '发布人' : 'Released by' }}</dt>
+                  <dt>{{ t('overviewConsole.releasedBy') }}</dt>
                   <dd>{{ data.published_by }}</dd>
                 </div>
                 <div v-if="data.published_at">
-                  <dt>{{ zh ? '发布时间' : 'Published' }}</dt>
+                  <dt>{{ t('overviewConsole.publishedAt') }}</dt>
                   <dd>{{ timestamp(data.published_at) }}</dd>
                 </div>
               </dl>
             </template>
-            <p v-else>{{ zh ? '尚无发布版本。' : 'No releases yet.' }}</p>
+            <p v-else>{{ t('overviewConsole.noReleasesYet') }}</p>
           </section>
           <section v-if="showTraffic && data.total">
             <header>
               <h2>
                 <IconExclamationCircle aria-hidden="true" />
-                {{ zh ? '未成功原因' : 'Unsuccessful requests' }} ·
+                {{ t('overviewConsole.unsuccessfulRequests') }} ·
                 {{ (data.total - data.success).toLocaleString(locale) }}
               </h2>
               <Button
@@ -509,7 +491,7 @@ const alerts = computed(() => {
               /></Button>
             </header>
             <p v-if="!data.reasons.length">
-              {{ zh ? '此时段所有请求均成功。' : 'All requests succeeded.' }}
+              {{ t('overviewConsole.allRequestsSucceeded') }}
             </p>
             <div
               v-for="r in data.reasons.slice(0, expanded ? undefined : 5)"
@@ -531,19 +513,19 @@ const alerts = computed(() => {
               type="text"
               size="small"
               @click="expanded = !expanded"
-              >{{ expanded ? (zh ? '收起' : 'Less') : zh ? '查看全部' : 'Show all' }}</Button
+              >{{ expanded ? t('overviewConsole.less') : t('overviewConsole.showAll') }}</Button
             >
           </section>
           <section
             v-if="visibleResources.length"
             class="resource-panel"
           >
-            <h2><IconLayers aria-hidden="true" />{{ zh ? '资源概况' : 'Resources' }}</h2>
+            <h2><IconLayers aria-hidden="true" />{{ t('overviewConsole.resources') }}</h2>
             <Button
               v-if="unavailable('resources')"
               :loading="busy"
               @click="retryModule('resources')"
-              >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
+              >{{ t('overviewConsole.loadFailedRetry') }}</Button
             >
             <dl
               v-else
@@ -571,8 +553,16 @@ const alerts = computed(() => {
                     aria-hidden="true"
                     ><span :style="{ width: (100 * data.published_apis) / data.apis + '%' }"
                   /></i>
-                  <small>{{ zh ? '已发布' : 'Published' }} {{ data.published_apis }}</small>
-                  <small>{{ zh ? '草稿' : 'Drafts' }} {{ data.draft_apis }}</small>
+                  <small>{{
+                    t('overviewConsole.publishedCount', {
+                      count: data.published_apis.toLocaleString(locale),
+                    })
+                  }}</small>
+                  <small>{{
+                    t('overviewConsole.draftCount', {
+                      count: data.draft_apis.toLocaleString(locale),
+                    })
+                  }}</small>
                 </dd>
               </div>
             </dl>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Alert, Button, Select, Step, Steps } from '@arco-design/web-vue'
-import { locale, t } from '../../shared/src/locale'
+import { t } from '../../shared/src/locale'
 import CatalogCallExample from './CatalogCallExample.vue'
 import type { PublishedAPI, WorkbenchApplication } from './workbench'
 
@@ -15,7 +15,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   navigate: [name: string, params?: URLSearchParams]
 }>()
-const zh = computed(() => locale.value === 'zh-CN')
 const enabled = computed(() =>
   props.applications
     .filter((app) => app.enabled)
@@ -34,13 +33,11 @@ const state = computed(() => {
 })
 const blocked = computed(() => state.value === 'unavailable' || state.value === 'disabled')
 const help = computed(() => {
-  if (state.value === 'unavailable')
-    return zh.value ? '当前账号没有可用 API' : 'No APIs available for this account'
-  if (state.value === 'disabled') return zh.value ? '应用已停用' : 'Applications disabled'
-  if (state.value === 'scope')
-    return zh.value ? '为应用选择 API' : 'Choose APIs for your application'
+  if (state.value === 'unavailable') return t('workbenchStart.noApisAvailableForThisAccount')
+  if (state.value === 'disabled') return t('workbenchStart.applicationsDisabled')
+  if (state.value === 'scope') return t('workbenchStart.chooseApisForYourApplication')
   if (state.value === 'request' && !app.value?.has_credentials)
-    return zh.value ? '为应用创建凭证' : 'Create application credentials'
+    return t('workbenchStart.createApplicationCredentials')
   return props.connected ? t('portal.gettingStarted') : t('portal.onboardingTitle')
 })
 const choices = computed(() => (state.value === 'create' ? props.catalog : scoped.value))
@@ -84,12 +81,8 @@ function configure(tab: 'scope' | 'credentials') {
         <p>
           {{
             state === 'disabled'
-              ? zh
-                ? '请联系平台管理员恢复应用后再调试。'
-                : 'Ask your platform administrator to enable an application before debugging.'
-              : zh
-                ? '请联系平台管理员确认 API 已发布，并为你的开发者账号授权。'
-                : 'Ask your platform administrator to publish an API and grant access to your developer account.'
+              ? t('workbenchStart.enableAppHelp')
+              : t('workbenchStart.publishApiHelp')
           }}
         </p>
         <a
@@ -106,15 +99,11 @@ function configure(tab: 'scope' | 'credentials') {
           :current="state === 'create' ? 1 : state === 'scope' ? 2 : app?.has_credentials ? 4 : 3"
         >
           <Step :title="t('applications.createApplication')" />
-          <Step :title="zh ? '选择应用可调用的 API' : 'Choose allowed APIs'" />
-          <Step :title="zh ? '生成应用凭证' : 'Create application credentials'" />
+          <Step :title="t('workbenchStart.chooseAllowedApis')" />
+          <Step :title="t('workbenchStart.credentialsStep')" />
           <Step
-            :title="zh ? '获取短期令牌，发送首次请求' : 'Get a token and send your first request'"
-            :description="
-              zh
-                ? '用应用凭证换取访问令牌，只在调试器中填写短期令牌。'
-                : 'Exchange application credentials for a short-lived access token. Only enter that token in the debugger.'
-            "
+            :title="t('workbenchStart.getTokenSendYourFirstRequest')"
+            :description="t('workbenchStart.tokenHelp')"
           />
         </Steps>
         <div class="action-row">
@@ -142,7 +131,7 @@ function configure(tab: 'scope' | 'credentials') {
           <Button
             type="text"
             @click="emit('navigate', 'help')"
-            >{{ zh ? '获取令牌指南' : 'Token guide' }}</Button
+            >{{ t('workbenchStart.tokenGuide') }}</Button
           >
         </div>
       </template>
@@ -152,7 +141,7 @@ function configure(tab: 'scope' | 'credentials') {
       class="sample"
     >
       <div class="sample-title">
-        <h2>{{ zh ? '请求示例' : 'Example request' }}</h2>
+        <h2>{{ t('workbenchStart.exampleRequest') }}</h2>
         <Button
           type="text"
           @click="go('catalog')"
@@ -181,11 +170,7 @@ function configure(tab: 'scope' | 'credentials') {
         v-if="!['GET', 'HEAD'].includes(example.method)"
         type="warning"
       >
-        {{
-          zh
-            ? '此操作可能修改真实数据。发送前请核对参数和目标环境。'
-            : 'This operation may change live data. Verify inputs and environment before sending.'
-        }}
+        {{ t('workbenchStart.mutationWarning') }}
       </Alert>
       <div
         v-if="app"

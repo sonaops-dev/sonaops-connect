@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { locale, t } from '../../../shared/src/locale'
+import { t } from '../../../shared/src/locale'
 import { computed, nextTick, ref, toRaw } from 'vue'
 import { Button, Checkbox, Input, Select } from '@arco-design/web-vue'
 import type { Projection, Schema } from '../../../shared/src/api'
@@ -144,7 +144,7 @@ function confirmChange() {
         ><span>{{
           t(message ? 'workspace.socketTarget' : 'projectionEditor.publicPropertyName')
         }}</span
-        ><span>{{ locale === 'zh-CN' ? '类型' : 'Type' }}</span>
+        ><span>{{ t('common.type') }}</span>
       </div>
       <button
         v-for="row in rows"

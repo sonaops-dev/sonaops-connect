@@ -1,5 +1,4 @@
 import { onScopeDispose, watch, type Ref } from 'vue'
-import { t } from './locale'
 
 // Session restoration owns the full-screen startup state. After that, each
 // page can show its own structure immediately and hydrate its content locally.
@@ -9,7 +8,6 @@ export function useWorkspaceLoading(restoringSession: Ref<boolean>) {
   const app = document.getElementById('app')
   if (!startup || !progress || !app) return
 
-  startup.setAttribute('aria-label', t('common.loading'))
   let removal: ReturnType<typeof setTimeout> | undefined
   let value = 30
   const trickle = setInterval(() => {

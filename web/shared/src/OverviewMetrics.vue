@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import {
   IconApps,
   IconBarChart,
@@ -9,11 +8,10 @@ import {
   IconExclamationCircle,
   IconSafe,
 } from '@arco-design/web-vue/es/icon'
-import { locale } from './locale'
+import { locale, t } from './locale'
 import type { Metric } from './overview'
 
 defineProps<{ items: Metric[] }>()
-const zh = computed(() => locale.value === 'zh-CN')
 const icons = {
   volume: IconBarChart,
   rate: IconCheckCircle,
@@ -24,11 +22,11 @@ const icons = {
 }
 function change({ current, previous, points }: Metric) {
   if (current == null || previous == null || (!points && !previous)) return ''
-  const delta = points ? current - previous : ((current - previous) / previous) * 100
-  return (
-    delta.toLocaleString(locale.value, { maximumFractionDigits: 2, signDisplay: 'exceptZero' }) +
-    (points ? (zh.value ? ' 个百分点' : ' pp') : '%')
-  )
+  const format = { maximumFractionDigits: 2, signDisplay: 'exceptZero' } as const
+  const delta = current - previous
+  return points
+    ? t('overview.percentagePointChange', { value: delta.toLocaleString(locale.value, format) })
+    : (delta / previous).toLocaleString(locale.value, { ...format, style: 'percent' })
 }
 </script>
 <template>
@@ -52,7 +50,7 @@ function change({ current, previous, points }: Metric) {
         v-if="change(item)"
         class="delta"
       >
-        {{ zh ? '较上期' : 'vs previous' }} <span>{{ change(item) }}</span>
+        {{ t('overview.vsPrevious') }} <span>{{ change(item) }}</span>
       </dd>
     </div>
   </dl>

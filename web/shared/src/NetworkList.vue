@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Button, Textarea } from '@arco-design/web-vue'
-import { locale, t } from './locale'
+import { t } from './locale'
 const addresses = defineModel<string>({ required: true })
 const normalized = computed(() => {
   const values = (addresses.value ?? '')
@@ -39,11 +39,7 @@ const normalized = computed(() => {
       type="text"
       size="small"
       @click="addresses = normalized"
-      >{{
-        locale === 'zh-CN'
-          ? '单个 IP 转为网段并去重'
-          : 'Convert single IPs to CIDR and remove duplicates'
-      }}</Button
+      >{{ t('networkList.normalize') }}</Button
     >
   </div>
 </template>

@@ -3,7 +3,7 @@ import { Checkbox, InputNumber, Button, Input, Select } from '@arco-design/web-v
 import { computed, watch } from 'vue'
 import type { APIRoute } from '../../../shared/src/api'
 import LimitField from '../../../shared/src/LimitField.vue'
-import { locale, t } from '../../../shared/src/locale'
+import { t } from '../../../shared/src/locale'
 import SchemaEditor from './SchemaEditor.vue'
 import ProjectionEditor from './ProjectionEditor.vue'
 const props = defineProps<{ route: APIRoute }>()
@@ -207,14 +207,14 @@ function rename(name: string, value: string) {
           v-if="!records && route.stream_policy.kind === 'finite'"
           v-model="route.stream_policy.first_event_timeout_ms"
           kind="time"
-          :label="locale === 'zh-CN' ? '首条事件超时' : 'First event timeout'"
+          :label="t('stream.firstEventTimeout')"
           :min="100"
           :max="300000"
         />
         <LimitField
           v-model="route.stream_policy.idle_timeout_ms"
           kind="time"
-          :label="locale === 'zh-CN' ? '空闲超时' : 'Idle timeout'"
+          :label="t('stream.idleTimeout')"
           :min="100"
           :max="300000"
         />
@@ -222,35 +222,35 @@ function rename(name: string, value: string) {
           v-if="!records"
           v-model="route.stream_policy.heartbeat_interval_ms"
           kind="time"
-          :label="locale === 'zh-CN' ? '心跳间隔' : 'Heartbeat interval'"
+          :label="t('stream.heartbeatInterval')"
           :min="100"
           :max="Math.min(30000, route.stream_policy.idle_timeout_ms - 1)"
         />
         <LimitField
           v-model="route.stream_policy.max_duration_ms"
           kind="time"
-          :label="locale === 'zh-CN' ? '最长持续时间' : 'Maximum duration'"
+          :label="t('stream.maximumDuration')"
           :min="100"
           :max="3600000"
         />
         <LimitField
           v-model="route.stream_policy.max_event_bytes"
           kind="bytes"
-          :label="locale === 'zh-CN' ? '单条大小上限' : 'Item size limit'"
+          :label="t('stream.itemSizeLimit')"
           :min="64"
           :max="1048576"
         />
         <LimitField
           v-model="route.stream_policy.max_events"
           kind="count"
-          :label="locale === 'zh-CN' ? '条数上限' : 'Item count limit'"
+          :label="t('stream.itemCountLimit')"
           :min="1"
           :max="1000000"
         />
         <LimitField
           v-model="route.stream_policy.max_bytes"
           kind="bytes"
-          :label="locale === 'zh-CN' ? '总大小上限' : 'Total size limit'"
+          :label="t('stream.totalSizeLimit')"
           :min="route.stream_policy.max_event_bytes"
           :max="1073741824"
         />

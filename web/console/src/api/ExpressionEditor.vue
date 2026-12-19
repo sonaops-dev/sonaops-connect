@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { IconPlus, IconDelete, IconDown } from '@arco-design/web-vue/es/icon'
 import type { Expression } from '../../../shared/src/api'
-import { locale, t } from '../../../shared/src/locale'
+import { t } from '../../../shared/src/locale'
 import { Button, Input, Textarea } from '@arco-design/web-vue'
 import { nextTick, ref, toRaw, useId, watch } from 'vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -139,16 +139,12 @@ function confirmRemove() {
       <span
         v-if="condition"
         class="muted"
-        >{{
-          locale === 'zh-CN'
-            ? '表达式返回 true 时满足条件。'
-            : 'The condition matches when the expression returns true.'
-        }}</span
+        >{{ t('expression.booleanHint') }}</span
       >
     </div>
     <div class="variables">
       <div class="variable-heading">
-        <h3>{{ locale === 'zh-CN' ? '输入变量' : 'Input variables' }}</h3>
+        <h3>{{ t('expression.inputVariables') }}</h3>
         <Button
           type="text"
           size="small"

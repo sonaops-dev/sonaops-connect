@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { descriptionText } from '../../../shared/src/typography'
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
-import { locale, t, type MessageKey } from '../../../shared/src/locale'
+import { t, type MessageKey } from '../../../shared/src/locale'
 import { computed, ref, watch } from 'vue'
 import { Select, Button, Descriptions, DescriptionsItem } from '@arco-design/web-vue'
 import ListToolbar from '../../../shared/src/ListToolbar.vue'
@@ -89,9 +89,7 @@ watch(
         <Button
           v-if="upstream"
           @click="emit('navigate', 'audit')"
-          >{{
-            locale === 'zh-CN' ? '仅此上游 · 清除筛选' : 'This upstream only · Clear filter'
-          }}</Button
+          >{{ t('audit.thisUpstreamOnlyClearFilter') }}</Button
         >
         <Select
           v-model="action"

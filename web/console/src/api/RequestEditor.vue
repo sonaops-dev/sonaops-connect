@@ -9,7 +9,6 @@ import JSONValue from './JSONValue.vue'
 import SchemaEditor from './SchemaEditor.vue'
 import RawBodyEditor from './RawBodyEditor.vue'
 import Modal from '../../../shared/src/Modal.vue'
-import { ui } from './schemaTools'
 const props = defineProps<{
   spec: RequestSpec
   title: string
@@ -233,7 +232,7 @@ function reveal(event: Event) {
         :type="active === 'body' ? 'primary' : 'text'"
         :aria-pressed="active === 'body'"
         @click="active = 'body'"
-        >{{ ui('请求体', 'Body') }}</Button
+        >{{ t('requestEditor.body') }}</Button
       >
     </div>
     <template v-if="!bodyOnly">
@@ -248,12 +247,7 @@ function reveal(event: Event) {
           v-if="key === 'path'"
           class="muted"
         >
-          {{
-            ui(
-              '路径参数均为必填。请在路径中添加或删除 {参数名}。',
-              'All path parameters are required. Edit {name} in the path to add or remove parameters.',
-            )
-          }}
+          {{ t('requestEditor.pathParametersHint') }}
         </p>
         <div
           v-if="parameterRows(key).length"
@@ -389,7 +383,7 @@ function reveal(event: Event) {
         v-if="spec.body"
         v-model:selected="selected"
         :schema="spec.body"
-        :label="ui('请求体', 'Body')"
+        :label="t('requestEditor.body')"
         :public-body="publicInput"
         :optional-public-body="publicInput && !spec.body_required"
       />

@@ -5,4 +5,4 @@ import '../../shared/src/style.css'
 import App from './App.vue'
 import { initializeLocale } from '../../shared/src/locale'
 
-createApp(App).use(initializeLocale('portal')).mount('#app')
+createApp(App).use(initializeLocale()).mount('#app')

@@ -1,10 +1,21 @@
 import { readFileSync } from 'node:fs'
 import type { Plugin } from 'vite'
+import { messages } from './src/locales/index.ts'
 
 const style = readFileSync(new URL('./startup.css', import.meta.url), 'utf8')
+const localeMessages = Object.fromEntries(
+  Object.entries(messages).map(([language, copy]) => [
+    language,
+    {
+      loading: copy['common.loading'],
+      failed: copy['startup.loadFailed'],
+      retry: copy['startup.retry'],
+    },
+  ]),
+)
 
 const startup = `
-  <section id="workspace-startup" role="status" aria-label="Loading Sonaops Connect">
+  <section id="workspace-startup" role="status">
     <div class="workspace-startup-brand">
       <div class="workspace-startup-mark" aria-hidden="true">
         <img src="/logo.svg" width="52" height="52" alt="" />
@@ -37,6 +48,12 @@ export function workspaceStartupHtml(): Plugin {
             attrs: { rel: 'icon', type: 'image/svg+xml', sizes: 'any', href: '/favicon.svg?v=2' },
           },
           { tag: 'style', children: style, injectTo: 'head-prepend' },
+          {
+            tag: 'script',
+            attrs: { id: 'workspace-startup-messages', type: 'application/json' },
+            children: JSON.stringify(localeMessages).replace(/</g, '\\u003c'),
+            injectTo: 'head-prepend',
+          },
           { tag: 'script', attrs: { src: '/workspace-startup.js' }, injectTo: 'head-prepend' },
         ],
       }

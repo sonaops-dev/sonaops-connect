@@ -4,7 +4,7 @@ import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
-import { locale, t } from '../../../shared/src/locale'
+import { t } from '../../../shared/src/locale'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { watch } from 'vue'
 import {
@@ -806,11 +806,7 @@ useListPosition(() => !!(selected.value || form.value))
                 >
                   <h2>{{ t('upstreams.connectionTest') }} · {{ timestamp(testedAt) }}</h2>
                   <UpstreamProbeResult :result="result" />
-                  <small>{{
-                    locale === 'zh-CN'
-                      ? '本次检查仅反映测试时的连通性，无法判断实际调用或熔断状态。'
-                      : 'This probe does not measure live calls or circuit state.'
-                  }}</small>
+                  <small>{{ t('upstreams.probeScopeHint') }}</small>
                 </section>
                 <UpstreamDeployment
                   v-if="selected.published && detailTab === 'overview'"
@@ -990,7 +986,7 @@ useListPosition(() => !!(selected.value || form.value))
         v-if="ready && selectedID"
         type="warning"
       >
-        {{ locale === 'zh-CN' ? '无法访问此上游服务。' : 'This upstream is unavailable.' }}
+        {{ t('upstreams.thisUpstreamIsUnavailable') }}
         <a href="#upstreams">{{ heading.title }}</a>
       </Alert>
       <SearchForm @search="applySearch">

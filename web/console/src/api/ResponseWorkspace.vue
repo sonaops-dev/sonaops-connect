@@ -2,7 +2,7 @@
 import { IconPlus, IconDelete, IconDown } from '@arco-design/web-vue/es/icon'
 import { ref } from 'vue'
 import { Button, Checkbox, Input, InputNumber, Select } from '@arco-design/web-vue'
-import { locale, t } from '../../../shared/src/locale'
+import { t } from '../../../shared/src/locale'
 import type { APIRoute, Schema, Projection } from '../../../shared/src/api'
 import Modal from '../../../shared/src/Modal.vue'
 import SchemaEditor from './SchemaEditor.vue'
@@ -17,13 +17,12 @@ const props = defineProps<{
   route: APIRoute
   importedResponse?: { schema: Schema; mapping: Projection }
 }>()
-const text = (zh: string, en: string) => (locale.value === 'zh-CN' ? zh : en)
 const statuses = Array.from({ length: 100 }, (_, i) => ({ value: i + 200, label: String(i + 200) }))
 const standardErrors = [
-  [400, 'BAD_REQUEST', '请求参数有误', 'Invalid request'],
-  [404, 'NOT_FOUND', '资源不存在', 'Resource not found'],
-  [429, 'RATE_LIMITED', '请求过于频繁', 'Too many requests'],
-  [500, 'UPSTREAM_ERROR', '服务暂不可用', 'Service temporarily unavailable'],
+  [400, 'BAD_REQUEST', 'responseEditor.preset.invalidRequest'],
+  [404, 'NOT_FOUND', 'responseEditor.preset.notFound'],
+  [429, 'RATE_LIMITED', 'responseEditor.preset.rateLimited'],
+  [500, 'UPSTREAM_ERROR', 'responseEditor.preset.upstreamError'],
 ] as const
 function addError(status: number) {
   const item = standardErrors.find((e) => e[0] === status)
@@ -32,7 +31,7 @@ function addError(status: number) {
     upstream_status: status,
     status: status === 500 ? 502 : status,
     code: item[1],
-    message: text(item[2], item[3]),
+    message: t(item[2]),
   })
 }
 const pending = ref<() => void>()
@@ -134,8 +133,8 @@ function confirmChange() {
       <h2>
         {{
           route.inbound_webhook
-            ? text('上游确认条件', 'Upstream acknowledgement')
-            : text('成功判断', 'Success criteria')
+            ? t('responseEditor.upstreamAcknowledgement')
+            : t('responseEditor.successCriteria')
         }}
       </h2>
       <PredicateEditor
@@ -258,13 +257,13 @@ function confirmChange() {
         <Select
           size="small"
           style="width: min(220px, 100%)"
-          :aria-label="text('添加常见错误', 'Add common error')"
-          :placeholder="text('添加常见错误', 'Add common error')"
+          :aria-label="t('responseEditor.addCommonError')"
+          :placeholder="t('responseEditor.addCommonError')"
           :model-value="''"
           :options="
-            standardErrors.map(([status, , zh, en]) => ({
+            standardErrors.map(([status, , labelKey]) => ({
               value: status,
-              label: (status === 500 ? '500 → 502' : status) + ' · ' + text(zh, en),
+              label: (status === 500 ? '500 → 502' : status) + ' · ' + t(labelKey),
               disabled: route.outcome.errors.some((rule) => rule.upstream_status === status),
             }))
           "
@@ -299,7 +298,7 @@ function confirmChange() {
             >{{ t(name) }}<i> *</i></span
           >
           <span v-if="route.public_response.format !== 'raw'">{{
-            text('匹配条件', 'Match condition')
+            t('responseEditor.matchCondition')
           }}</span>
         </div>
         <div
@@ -355,10 +354,10 @@ function confirmChange() {
             >
               <span>{{
                 !rule.business
-                  ? text('仅状态码', 'Status only')
+                  ? t('responseEditor.statusOnly')
                   : rule.business.expression
                     ? 'CEL'
-                    : (rule.business.path || text('选择字段', 'Select field')) +
+                    : (rule.business.path || t('responseEditor.selectField')) +
                       ' = ' +
                       JSON.stringify(rule.business.equals)
               }}</span
@@ -398,12 +397,7 @@ function confirmChange() {
       @submit="confirmChange"
     >
       <p>
-        {{
-          text(
-            '此操作将移除或替换已配置的响应规则，无法撤销。',
-            'This will remove or replace configured response rules and cannot be undone.',
-          )
-        }}
+        {{ t('responseEditor.replaceRulesWarning') }}
       </p>
     </Modal>
   </section>

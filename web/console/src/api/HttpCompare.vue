@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Button, Checkbox } from '@arco-design/web-vue'
-import { locale } from '../../../shared/src/locale'
+import { t } from '../../../shared/src/locale'
 const props = defineProps<{ left: string; right: string; from: string; to: string }>()
 const changedOnly = ref(false)
 const expanded = ref(false)
@@ -70,7 +70,7 @@ const visible = computed(() =>
     <Checkbox
       v-if="hasChanges"
       v-model="changedOnly"
-      >{{ locale === 'zh-CN' ? '只看差异行' : 'Show changed lines only' }}</Checkbox
+      >{{ t('httpCompare.showChangedLinesOnly') }}</Checkbox
     >
     <div class="sides">
       <section
@@ -97,15 +97,7 @@ const visible = computed(() =>
       type="text"
       :aria-expanded="expanded"
       @click="expanded = !expanded"
-      >{{
-        locale === 'zh-CN'
-          ? expanded
-            ? '收起全文'
-            : '展开全文'
-          : expanded
-            ? 'Collapse'
-            : 'Show full text'
-      }}</Button
+      >{{ t(expanded ? 'httpCompare.collapse' : 'httpCompare.showFullText') }}</Button
     >
   </div>
 </template>

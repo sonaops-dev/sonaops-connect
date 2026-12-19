@@ -24,7 +24,6 @@ const props = defineProps<{
   updated?: string
 }>()
 const emit = defineEmits<{ range: [range: Period]; refresh: []; auto: [] }>()
-const zh = computed(() => locale.value === 'zh-CN')
 const auto = ref(false)
 const show = computed(() => ['ready', 'refreshing', 'stale'].includes(props.status))
 watch(auto, (enabled, _, cleanup) => {
@@ -47,13 +46,13 @@ watch(auto, (enabled, _, cleanup) => {
             :model-value="range"
             @change="emit('range', $event as Period)"
           >
-            <Radio value="1h">{{ zh ? '近 1 小时' : '1 hour' }}</Radio
-            ><Radio value="24h">{{ zh ? '近 24 小时' : '24 hours' }}</Radio
-            ><Radio value="7d">{{ zh ? '近 7 天' : '7 days' }}</Radio>
+            <Radio value="1h">{{ t('overview.lastHour') }}</Radio
+            ><Radio value="24h">{{ t('overview.lastDay') }}</Radio
+            ><Radio value="7d">{{ t('overview.lastWeek') }}</Radio>
           </RadioGroup>
           <div class="controls">
             <small v-if="updated && show"
-              >{{ zh ? '更新于' : 'Updated' }}
+              >{{ t('overview.updated') }}
               {{
                 new Date(updated).toLocaleTimeString(locale, { hourCycle: 'h23', timeZone: 'UTC' })
               }}
@@ -63,8 +62,8 @@ watch(auto, (enabled, _, cleanup) => {
               ><Switch
                 v-model="auto"
                 size="small"
-                :aria-label="zh ? '每分钟自动刷新' : 'Refresh every minute'"
-              />{{ zh ? '每分钟刷新' : 'Auto · 1 min' }}</span
+                :aria-label="t('overview.refreshEveryMinute')"
+              />{{ t('overview.auto1Min') }}</span
             >
             <Button
               :loading="busy"

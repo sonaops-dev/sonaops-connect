@@ -2,7 +2,7 @@
 import { ref, computed } from 'vue'
 import { Button, Input, Select } from '@arco-design/web-vue'
 import { IconApps, IconArrowRight } from '@arco-design/web-vue/es/icon'
-import { locale, t } from '../../../shared/src/locale'
+import { t } from '../../../shared/src/locale'
 import type { APIRoute } from '../../../shared/src/api'
 import Modal from '../../../shared/src/Modal.vue'
 import HttpMethod from '../../../shared/src/HttpMethod.vue'
@@ -19,8 +19,7 @@ const props = defineProps<{
   }[]
 }>()
 const emit = defineEmits<{ create: [route: APIRoute] }>()
-const zh = computed(() => locale.value === 'zh-CN')
-const title = computed(() => (zh.value ? '从模板创建' : 'Use template'))
+const title = computed(() => t('routeTemplate.useTemplate'))
 const visible = ref(false)
 const scenario = ref<Scenario>('detail')
 const resource = ref('')
@@ -48,8 +47,10 @@ function create() {
   const service = services.value.find((s) => s.id === upstream.value)
   if (!service || !props.groups.some((g) => g.id === group.value) || !valid.value) return
   const route = buildRoute(scenario.value, resource.value)
-  route.name =
-    resource.value + ' · ' + scenarios.find((x) => x[0] === scenario.value)![zh.value ? 2 : 3]
+  route.name = t('routeTemplate.defaultName', {
+    resource: resource.value,
+    scenario: t(scenarios.find(([id]) => id === scenario.value)![2]),
+  })
   route.upstream_id = service.id
   route.group_id = group.value
   emit('create', route)
@@ -74,7 +75,7 @@ const valid = computed(
     wide
     :busy="false"
     :title="title"
-    :submit="zh ? '进入编辑器' : 'Open editor'"
+    :submit="t('routeTemplate.openEditor')"
     :submit-disabled="disabled || !valid"
     @close="visible = false"
     @submit="create"
@@ -84,25 +85,25 @@ const valid = computed(
         v-model="scenario"
         :aria-label="title"
         :options="
-          scenarios.map(([value, method, name, en]) => ({
+          scenarios.map(([value, method, labelKey]) => ({
             value,
-            label: method + ' · ' + (zh ? name : en),
+            label: method + ' · ' + t(labelKey),
           }))
         "
       />
     </div>
     <div class="scenarios">
       <Button
-        v-for="[id, method, name, en] in scenarios"
+        v-for="[id, method, labelKey] in scenarios"
         :key="id"
         :aria-pressed="scenario === id"
         @click="scenario = id"
-        ><HttpMethod :method="method" />{{ zh ? name : en }}</Button
+        ><HttpMethod :method="method" />{{ t(labelKey) }}</Button
       >
     </div>
     <div class="starter-fields">
       <label
-        >{{ zh ? '资源名（小写英文、数字或短横线）' : 'Resource (lowercase slug)'
+        >{{ t('routeTemplate.resourceLowercaseSlug')
         }}<Input
           v-model.trim="resource"
           :max-length="50"
@@ -134,46 +135,30 @@ const valid = computed(
       v-if="!groups.length || !services.length"
       role="status"
     >
-      {{
-        zh
-          ? '需要可用的 API 分组和已发布的上游服务。'
-          : 'A group and a published upstream are required.'
-      }}
+      {{ t('routeTemplate.prerequisites') }}
     </p>
     <p
       v-if="resource && !/^[a-z][a-z0-9-]*$/.test(resource)"
       role="alert"
     >
-      {{
-        zh
-          ? '请以小写字母开头，只使用小写字母、数字和短横线。'
-          : 'Start with a lowercase letter. Use lowercase letters, digits and hyphens.'
-      }}
+      {{ t('routeTemplate.resourceFormatHint') }}
     </p>
     <p
       role="status"
       v-if="conflict"
     >
-      {{
-        zh
-          ? '此标识或路由已存在，请在保存前修改。'
-          : 'This key or route already exists. Change it before saving.'
-      }}
+      {{ t('routeTemplate.routeConflict') }}
     </p>
     <div class="preview">
-      <span>{{ resource ? (zh ? '路由预览' : 'Route preview') : zh ? '示例' : 'Example' }}</span>
+      <span>{{ resource ? t('routeTemplate.routePreview') : t('routeTemplate.example') }}</span>
       <code>{{ draft.method }} {{ draft.path }}</code
       ><IconArrowRight /><code>{{ draft.upstream_path }}</code>
       <span v-if="draft.bindings.length"
-        >{{ zh ? '自动映射' : 'Mapped' }} ·
+        >{{ t('routeTemplate.mapped') }} ·
         {{ draft.bindings.map((b) => b.target).join(', ') }}</span
       >
     </div>
-    <span class="muted">{{
-      zh
-        ? '进入编辑器后可修改路径和参数。请核对上游协议并选择允许公开的字段。'
-        : 'Review paths, parameters and upstream behavior, then select the fields to expose.'
-    }}</span>
+    <span class="muted">{{ t('routeTemplate.reviewHint') }}</span>
   </Modal>
 </template>
 <style scoped>

@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Button, Checkbox, RadioGroup, Radio } from '@arco-design/web-vue'
 import CopyButton from '../../shared/src/CopyButton.vue'
-import { locale, t } from '../../shared/src/locale'
+import { t } from '../../shared/src/locale'
 import type { PublicAPI } from '../../shared/src/api'
 import { publicRequest } from './publicRequest'
 const props = defineProps<{ api: PublicAPI; compact?: boolean }>()
@@ -46,15 +46,7 @@ const parts = computed(() => preview.value.split(/(\$[A-Z_]+|--[\w-]+|\bcurl\b)/
         :aria-expanded="expanded"
         @click="expanded = !expanded"
       >
-        {{
-          locale === 'zh-CN'
-            ? expanded
-              ? '收起示例'
-              : '查看完整示例'
-            : expanded
-              ? 'Collapse'
-              : 'Show full example'
-        }}
+        {{ t(expanded ? 'catalog.collapseExample' : 'catalog.showFullExample') }}
       </Button>
       <Checkbox
         v-if="!compact || expanded"

@@ -2,44 +2,48 @@ import { computed, watch } from 'vue'
 import { createI18n } from 'petite-vue-i18n'
 import enUS from '@arco-design/web-vue/es/locale/lang/en-us'
 import zhCN from '@arco-design/web-vue/es/locale/lang/zh-cn'
-import en from './locales/en'
-import zh from './locales/zh-CN'
+import { messages } from './locales'
 
-export type Locale = 'en' | 'zh-CN'
-type Workspace = 'console' | 'portal'
-export type MessageKey = keyof typeof en
+export type Locale = keyof typeof messages
+export type MessageKey = keyof (typeof messages)['en']
 
-const supported = (value: string | undefined): value is Locale => value === 'en' || value === 'zh-CN'
-const i18n = createI18n<false>({
+const supported = (value: string): value is Locale => Object.hasOwn(messages, value)
+const i18n = createI18n({
+  legacy: false,
   globalInjection: false,
   locale: 'en' as Locale,
   fallbackLocale: 'en',
-  messages: { en, 'zh-CN': zh },
+  messages,
 })
 export const { locale } = i18n.global
-export const arcoLocale = computed(() => locale.value === 'zh-CN' ? zhCN : enUS)
+const arcoLocales = { en: enUS, 'zh-CN': zhCN }
+export const arcoLocale = computed(() => arcoLocales[locale.value])
 
-export function t(key: MessageKey, values?: Record<string, string | number>) {
+export function t(key: MessageKey, values?: Record<string, string | number>, plural?: number) {
+  if (plural !== undefined) return i18n.global.t(key, values ?? {}, plural)
   return values ? i18n.global.t(key, values) : i18n.global.t(key)
 }
 
-let preferenceCookie: string
-
-export function initializeLocale(workspace: Workspace) {
-  preferenceCookie = 'sonaops_locale_' + workspace
-  const saved = document.cookie.split(/;\s*/)
-    .find(cookie => cookie.startsWith(preferenceCookie + '='))?.split('=')[1]
-  const preferred = navigator.languages.map(language => language.split('-')[0].toLowerCase())
-    .map(language => language === 'zh' ? 'zh-CN' : language)
-    .find(supported)
-  locale.value = supported(saved) ? saved : preferred ?? 'en'
-  watch(locale, value => { document.documentElement.lang = value }, { immediate: true })
+export function initializeLocale() {
+  const language = document.documentElement.lang
+  if (supported(language)) locale.value = language
+  watch(
+    locale,
+    (value) => {
+      document.documentElement.lang = value
+    },
+    { immediate: true },
+  )
   return i18n
 }
 
 export function setLocale(value: string) {
   if (!supported(value)) return
   locale.value = value
-  document.cookie = preferenceCookie + '=' + value + '; Path=/; Max-Age=31536000; SameSite=Lax' +
+  document.cookie =
+    document.documentElement.dataset.localeCookie +
+    '=' +
+    value +
+    '; Path=/; Max-Age=31536000; SameSite=Lax' +
     (location.protocol === 'https:' ? '; Secure' : '')
 }

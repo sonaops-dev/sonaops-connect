@@ -12,7 +12,7 @@ function schemaNodeKey(schema: SchemaNode) {
 <script setup lang="ts">
 import { IconPlus, IconSettings, IconDelete } from '@arco-design/web-vue/es/icon'
 import { t } from '../../../shared/src/locale'
-import { watch, computed, nextTick, ref, toRaw } from 'vue'
+import { watch, computed, nextTick, ref, shallowRef, toRaw } from 'vue'
 import {
   Textarea,
   Button,
@@ -23,7 +23,7 @@ import {
   RadioGroup,
   Radio,
 } from '@arco-design/web-vue'
-import { ui, sample, parseSchema } from './schemaTools'
+import { sample, parseSchema, SchemaValidationError } from './schemaTools'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import CodePreview from '../../../shared/src/CodePreview.vue'
 import Modal from '../../../shared/src/Modal.vue'
@@ -56,7 +56,12 @@ const previewText = computed(() =>
   JSON.stringify(previewMode.value === 'json' ? props.schema : sample(props.schema), null, 2),
 )
 const source = ref<string>()
-const sourceError = ref('')
+const sourceFailure = shallowRef<unknown>()
+const sourceError = computed(() => {
+  const failure = sourceFailure.value
+  if (failure instanceof SchemaValidationError) return t(failure.key, failure.values)
+  return failure instanceof Error ? failure.message : ''
+})
 function openSource() {
   if (hasUnparsedInput()) {
     view.value = 'fields'
@@ -65,7 +70,7 @@ function openSource() {
   }
   selected.value = 0
   source.value = JSON.stringify(props.schema, null, 2)
-  sourceError.value = ''
+  sourceFailure.value = undefined
 }
 function applySource() {
   try {
@@ -74,7 +79,7 @@ function applySource() {
     Object.assign(props.schema, replacement)
     source.value = undefined
   } catch (error) {
-    sourceError.value = (error as Error).message
+    sourceFailure.value = error
   }
 }
 const collapsed = ref(false)
@@ -329,11 +334,11 @@ function setNumber(
       v-if="workspace"
       class="schema-toolbar"
     >
-      <h2>{{ ui('字段结构', 'Fields') }}</h2>
+      <h2>{{ t('schemaEditor.fields') }}</h2>
       <Button
         size="small"
         @click="openSource"
-        >{{ ui('编辑 JSON Schema', 'Edit JSON Schema') }}</Button
+        >{{ t('schemaEditor.editJsonSchema') }}</Button
       >
     </header>
     <div
@@ -344,7 +349,7 @@ function setNumber(
         size="small"
         :aria-pressed="view === 'fields'"
         @click="view = 'fields'"
-        >{{ ui('字段结构', 'Fields') }}</Button
+        >{{ t('schemaEditor.fields') }}</Button
       >
       <Button
         size="small"
@@ -356,13 +361,13 @@ function setNumber(
         size="small"
         :aria-pressed="view === 'example'"
         @click="view = 'example'"
-        >{{ ui('示例数据', 'Example') }}</Button
+        >{{ t('schemaEditor.example') }}</Button
       >
       <Button
         v-if="view === 'json'"
         size="small"
         @click="openSource"
-        >{{ ui('编辑 JSON Schema', 'Edit JSON Schema') }}</Button
+        >{{ t('schemaEditor.editJsonSchema') }}</Button
       >
     </div>
     <Modal
@@ -370,7 +375,7 @@ function setNumber(
       wide
       title="JSON Schema"
       :busy="false"
-      :submit="ui('应用并替换结构', 'Apply and replace schema')"
+      :submit="t('schemaEditor.applyReplaceSchema')"
       @close="source = undefined"
       @submit="applySource"
     >
@@ -395,28 +400,26 @@ function setNumber(
           v-model="previewMode"
           type="button"
           size="small"
-          :aria-label="ui('实时预览', 'Live preview')"
+          :aria-label="t('schemaEditor.livePreview')"
         >
           <Radio value="json">JSON Schema</Radio>
-          <Radio value="example">{{ ui('示例数据', 'Example') }}</Radio>
+          <Radio value="example">{{ t('schemaEditor.example') }}</Radio>
         </RadioGroup>
         <CopyButton
           :value="previewText"
-          :name="previewMode === 'json' ? 'JSON Schema' : ui('示例数据', 'Example')"
+          :name="previewMode === 'json' ? 'JSON Schema' : t('schemaEditor.example')"
         />
       </div>
       <span
         v-if="previewMode === 'example'"
         class="muted"
-        >{{ ui('仅供示意，未经校验', 'Illustration only, not validated') }}</span
+        >{{ t('schemaEditor.illustrationOnlyNotValidated') }}</span
       >
       <pre><code>{{previewText}}</code></pre>
     </aside>
     <CodePreview
       v-else-if="view !== 'fields'"
-      :title="
-        view === 'json' ? 'JSON Schema' : ui('示意数据，未校验', 'Illustration, not validated')
-      "
+      :title="view === 'json' ? 'JSON Schema' : t('schemaEditor.illustrationNotValidated')"
       :value="JSON.stringify(view === 'json' ? schema : sample(schema), null, 2)"
     />
     <div
@@ -477,13 +480,13 @@ function setNumber(
             <span
               v-if="messageRoot"
               class="fixed-required"
-              :title="ui('消息根节点始终必填', 'The message root is required')"
+              :title="t('schemaEditor.requiredRoot')"
               >{{ t('common.required') }}</span
             >
             <span
               v-else
               class="muted"
-              :title="ui('仅对象属性可设置必填', 'Only object properties can be marked required')"
+              :title="t('schemaEditor.requiredPropertyOnly')"
               >-</span
             >
           </slot>
@@ -589,7 +592,7 @@ function setNumber(
       <div class="panel-heading">
         <span>{{ label }} · {{ type }}</span
         ><Button
-          :aria-label="ui('关闭', 'Close')"
+          :aria-label="t('common.close')"
           @click="close"
           >×</Button
         >
