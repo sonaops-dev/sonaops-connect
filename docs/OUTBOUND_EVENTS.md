@@ -8,7 +8,7 @@
 2. 管理员在控制台通过 `POST /manage/admin/event-types` 创建草稿。字段为 `key`、`version`、`group_id`、`source_id`、`schema`。例如稳定键 `orders.ready`，版本字符串 `v1`。版本以字母或数字开头，可用字母、数字、点、下划线、中划线，最多 40 字符。公开 Schema 使用平台内联契约，校验 `data`。每组键和版本唯一，定义不可变，修改时创建新版本。业务分组不赋权。
 3. `POST /event-types/{id}/publish` 使用空对象发布。控制台接口以 `/manage/admin` 为前缀，管理 REST 以 `/v1` 为前缀。发布定义要求 `events:manage` 和对应 `event_type` 资源权限。管理员通过 `PUT /manage/admin/event-types/{id}/grants` 传入 `{"developer_ids":["开发者 UUID"]}` 全量设置接收授权。空数组撤销全部授权。撤权会清除端点选择，重新授权后需要重新选择。
 4. 来源客户端还需要在 `events:publish` 下分别绑定 `event_type` 和目标 `application` 或 `developer` 的 UUID。管理员可先从 `GET /manage/admin/management-clients/{id}/resource-permissions` 读取现有权限，再通过 `PUT /manage/admin/resource-permissions` 全量替换，保留无关条目。事件来源、接收授权和 API 授权分别管理。
-5. 管理员可通过 `GET /manage/admin/event-types/{id}/bundle` 离线导出 `api_version=sonaops.io/v10`、`kind=EventType`、`key`、`version` 和 `schema`。目标环境通过 `POST /manage/admin/event-types/import` 提交 `bundle` 及本地 `group_id`、`source_id`，仅创建新草稿。同键同版本冲突，未知字段拒绝。来源身份、权限、端点、密钥、投递和选择均留在本地。事件在 Server 数据库中即时生效，不进入 Gateway 快照。
+5. 管理员可通过 `GET /manage/admin/event-types/{id}/bundle` 离线导出 `api_version=sonaops.io/v11`、`kind=EventType`、`key`、`version` 和 `schema`。目标环境通过 `POST /manage/admin/event-types/import` 提交 `bundle` 及本地 `group_id`、`source_id`，仅创建新草稿。同键同版本冲突，未知字段拒绝。来源身份、权限、端点、密钥、投递和选择均留在本地。事件在 Server 数据库中即时生效，不进入 Gateway 快照。
 
 ## 我的应用和签名验证
 
@@ -40,9 +40,9 @@
 
 明确面向开发者全部相关应用时，才使用 `kind=developer` 并填写该开发者 UUID。没有合法目标返回 403。完整投递正文上限 64 KiB，单事件最多 64 个端点，队列最多 10000 个待投递或在途任务。超过容量返回 429。事件、投递记录与审计同事务提交后返回 202，表示已入队。管理 MCP 提供 `list_event_types`、`publish_event` 与 `replay_event_delivery`，使用独立的 MCP 令牌并遵循相同权限。
 
-`event_key` 允许 1 至 128 个字母、数字、下划线或中划线，勿放入敏感数据。保留期内同来源和业务键重复提交相同内容返回已有记录，变更内容返回 409。重试请保持字段顺序和数值表示一致。事件与端点唯一，至少一次投递，消息 ID 在所有尝试中固定，每次重新取时间戳并签名。正文加密，7 天到期后停止发送，Worker 分批删除事件及关联投递和尝试。
+`event_key` 允许 1 至 128 个字母、数字、下划线或中划线，勿放入敏感数据。保留期内同来源和业务键重复提交相同内容返回已有记录，变更内容返回 409。重试请保持字段顺序和数值表示一致。事件与端点唯一，至少一次投递，消息 ID 在所有尝试中固定，每次重新取时间戳并签名。正文加密，7 天到期后停止发送，独立的清理循环分批删除事件及关联投递和尝试，跳过仍有效的发送租约。每批最多清理 100 个事件，本批达到上限时一秒后继续，其余情况每分钟检查。
 
-Server 每实例 4 个 Worker 通过 PostgreSQL [FOR UPDATE SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE) 竞争任务。租约 30 秒，单次网络请求最长 10 秒，崩溃后其他 Worker 可接管。每次派发前及手动重放时，重新核对来源、主体权限、应用及开发者启用状态、接收授权、选择记录、验证与地址修订。已撤权或到期时仍暂停的任务取消，无法重放。已通过派发检查的在途请求无法撤回。
+Server 每实例 4 个 Worker 通过 PostgreSQL [FOR UPDATE SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE) 竞争任务。同一端点跨实例最多保有一份发送租约。慢端点的待发任务等候该租约，其他端点仍可并行投递。单端点吞吐取决于接收端响应时间，不承诺严格投递顺序。租约 30 秒，单次网络请求最长 10 秒，崩溃后其他 Worker 优先接管该端点的过期租约。每次派发前及手动重放时，重新核对来源、主体权限、应用及开发者启用状态、接收授权、选择记录、验证与地址修订。已撤权或到期时仍暂停的任务取消，无法重放。已通过派发检查的在途请求无法撤回。
 
 2xx 成功。408、429、5xx 和临时网络异常按 30 秒、2 分钟、10 分钟、30 分钟、2 小时、6 小时、12 小时退避，每次增加不足 20% 的抖动，并考虑最长 1 小时的 Retry-After。每轮最多尝试 8 次。其他 HTTP 拒绝直接失败。仅保留期内仍获授权的失败记录可手动重放，每条最多 3 次。
 

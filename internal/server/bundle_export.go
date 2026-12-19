@@ -7,7 +7,9 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
 type bundleInputError string
@@ -58,19 +60,39 @@ func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contr
 	if err != nil {
 		return bundle, err
 	}
-	var groupIDs []string
+	var groupIDs, selectedIDs []string
 	for _, route := range snapshot.Routes {
 		if apiKeys[route.ID] != "" {
 			groupIDs = append(groupIDs, route.GroupID)
+			selectedIDs = append(selectedIDs, route.ID)
 		}
 	}
-	rows, err = tx.Query(ctx, "SELECT id::text,key FROM management.api_groups WHERE id::text=ANY($1)", groupIDs)
+	if a := actor(ctx); a.Role != "admin" && len(selectedIDs) != 0 {
+		allowed, err := store.New(tx).CanExportSelectedAPIs(ctx, store.CanExportSelectedAPIsParams{
+			ApiIds: selectedIDs, ActorType: managementAccess(ctx).ActorType(), ActorKey: a.ID,
+		})
+		if err != nil {
+			return bundle, err
+		}
+		if !allowed.Valid || !allowed.Bool {
+			return bundle, &pgconn.PgError{Code: "42501", Message: "Resource access denied"}
+		}
+	}
+	rows, err = tx.Query(ctx, "SELECT id::text,key,description FROM management.api_groups WHERE id::text=ANY($1)", groupIDs)
 	if err != nil {
 		return bundle, err
 	}
-	groupKeys, err := collectResourceKeys(rows)
+	groupDetails, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (struct{ ID, Key, Description string }, error) {
+		var group struct{ ID, Key, Description string }
+		err := row.Scan(&group.ID, &group.Key, &group.Description)
+		return group, err
+	})
 	if err != nil {
 		return bundle, err
+	}
+	groupByID := make(map[string]contract.BundleGroup, len(groupDetails))
+	for _, detail := range groupDetails {
+		groupByID[detail.ID] = contract.BundleGroup{Key: detail.Key, Description: detail.Description}
 	}
 	products, err := loadBundleProducts(ctx, tx, snapshot.Routes, apiKeys)
 	if err != nil {
@@ -86,14 +108,12 @@ func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contr
 		if apiKey == "" {
 			continue
 		}
-		if err := s.requireResource(ctx, "bundles:export", "api", route.ID); err != nil {
-			return bundle, err
-		}
-		groupKey := groupKeys[route.GroupID]
+		group := groupByID[route.GroupID]
+		group.Name, group.ProductKey = route.Group, products[route.ProductID].Key
 		service := services[route.ServiceID]
-		item := contract.BundleAPI{Key: apiKey, GroupKey: groupKey, ServiceKey: service.Identifier, Definition: contract.DefinitionOf(route)}
+		item := contract.BundleAPI{Key: apiKey, GroupKey: group.Key, ServiceKey: service.Identifier, Definition: contract.DefinitionOf(route)}
 		bundle.APIs = append(bundle.APIs, item)
-		groups[groupKey] = contract.BundleGroup{Key: groupKey, Name: route.Group, ProductKey: products[route.ProductID].Key}
+		groups[group.Key] = group
 		delete(selected, apiKey)
 	}
 	if len(selected) != 0 {

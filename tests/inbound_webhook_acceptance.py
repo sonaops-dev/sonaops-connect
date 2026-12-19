@@ -285,7 +285,7 @@ with sqlite3.connect('/tmp/sonaops-inbound-webhooks.db') as db:
         admin.json(a.console, url, method="PATCH", payload={"enabled": False}, status=204)
         deliver("original", secret, 401)
     bundle = admin.json(a.console, url + "/bundle")
-    assert bundle["api_version"] == "sonaops.io/v10" and bundle["kind"] == "InboundEndpointBundle"
+    assert bundle["api_version"] == "sonaops.io/v11" and bundle["kind"] == "InboundEndpointBundle"
     assert all(
         x not in json.dumps(bundle) for x in [service["id"], "credentials", "whsec_", "enabled"]
     )

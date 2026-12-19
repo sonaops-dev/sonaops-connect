@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	BundleVersion  = "sonaops.io/v10"
+	BundleVersion  = "sonaops.io/v11"
 	BundleKind     = "ApiBundle"
 	MaxBundleBytes = 4 << 20
 	MaxBundleAPIs  = 200
@@ -76,9 +76,10 @@ type BundleAPI struct {
 }
 
 type BundleGroup struct {
-	Key        string `json:"key"`
-	Name       string `json:"name"`
-	ProductKey string `json:"product_key"`
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	ProductKey  string `json:"product_key"`
 }
 
 type BundleProduct struct {
@@ -161,9 +162,11 @@ func (b APIBundle) Validate() error {
 	products := make(map[string]bool, len(b.Products))
 	productNames := make(map[string]bool, len(b.Products))
 	for _, product := range b.Products {
-		if !ResourceKey(product.Key) || strings.TrimSpace(product.Name) == "" || len(product.Name) > 120 ||
-			len(product.Description) > 4000 || products[product.Key] || productNames[product.Name] {
+		if !ResourceKey(product.Key) || products[product.Key] || productNames[product.Name] {
 			return fmt.Errorf("invalid or duplicate product key %q", product.Key)
+		}
+		if err := ValidateDisplayMetadata(product.Name, product.Description, ResourceDescriptionLimit, true); err != nil {
+			return fmt.Errorf("product %q: %w", product.Key, err)
 		}
 		products[product.Key] = true
 		productNames[product.Name] = true
@@ -173,9 +176,11 @@ func (b APIBundle) Validate() error {
 	usedProducts := make(map[string]bool, len(b.Products))
 	for _, group := range b.Groups {
 		name := [2]string{group.ProductKey, group.Name}
-		if !ResourceKey(group.Key) || strings.TrimSpace(group.Name) == "" || len(group.Name) > 120 ||
-			groups[group.Key] || groupNames[name] || !products[group.ProductKey] {
+		if !ResourceKey(group.Key) || groups[group.Key] || groupNames[name] || !products[group.ProductKey] {
 			return fmt.Errorf("invalid or duplicate group key %q", group.Key)
+		}
+		if err := ValidateDisplayMetadata(group.Name, group.Description, ResourceDescriptionLimit, true); err != nil {
+			return fmt.Errorf("API group %q: %w", group.Key, err)
 		}
 		groups[group.Key] = true
 		groupNames[name] = true

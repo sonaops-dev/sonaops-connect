@@ -159,7 +159,7 @@ func inspectBundleGroups(ctx context.Context, tx pgx.Tx, planID, scope string, g
 				report.add(g.Key, "/groups/name", "GROUP_NAME_CONFLICT", "renameGroup")
 				continue
 			}
-			target.ID, target.Name, target.Create = bundleTargetID(planID, "group", g.Key), g.Name, true
+			target.ID, target.Name, target.Description, target.Create = bundleTargetID(planID, "group", g.Key), g.Name, g.Description, true
 		} else if err != nil && err != pgx.ErrNoRows {
 			return nil, err
 		} else {

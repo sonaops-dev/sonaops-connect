@@ -42,6 +42,14 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	fixture := fixtureBundle().APIs[0]
 	sourceService, sourceGroup := seedBundleDeployment(t, ctx, source, "order-test.internal", fixture.ServiceKey, fixture.GroupKey)
 	targetService, targetGroup := seedBundleDeployment(t, ctx, target, "order-prod.internal", "target-order-service", fixture.GroupKey)
+	localName := strings.Repeat("资😀", 60)
+	localDescription := strings.Repeat("说明😀", 1000)
+	if _, err := source.DB.Exec(ctx, "UPDATE management.products SET name=$2,description=$3 WHERE key=$1", bundleFixtureProductKey, localName, localDescription); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.DB.Exec(ctx, "UPDATE management.api_groups SET name=$2,description=$3 WHERE id=$1", sourceGroup, localName, localDescription); err != nil {
+		t.Fatal(err)
+	}
 	route := fixture.Definition.Route(sourceGroup, sourceService.ID)
 
 	sourceAPI, err := source.persistAPIDraft(ctx, route, "", fixture.Key, "", 0)
@@ -59,6 +67,10 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	exported, err := source.exportBundle(ctx, bundleExportInput{Name: "orders", VersionID: sourceRelease.VersionID, APIKeys: []string{sourceAPI.Key}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if exported.Products[0].Name != localName || exported.Products[0].Description != localDescription ||
+		exported.Groups[0].Name != localName || exported.Groups[0].Description != localDescription {
+		t.Fatal("export did not preserve localized product and group metadata")
 	}
 
 	pendingRoute := fixture.Definition.Route(targetGroup, targetService.ID)

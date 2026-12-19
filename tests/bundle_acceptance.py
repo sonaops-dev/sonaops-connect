@@ -70,7 +70,7 @@ def check_bundles(admin, console, api, spec, original_release, sql):
     assert "id" not in selected["definition"] and "service_id" not in selected["definition"]
     assert selected["definition"]["bindings"] == spec["bindings"]
     assert set(first) == {"api_version", "kind", "name", "products", "groups", "schemas", "apis"}
-    assert first["api_version"] == "sonaops.io/v10"
+    assert first["api_version"] == "sonaops.io/v11"
     assert first["schemas"] == []
 
     with_local_id = deepcopy(first)

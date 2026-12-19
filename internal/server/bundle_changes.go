@@ -271,7 +271,7 @@ ON CONFLICT DO NOTHING`, id, schema.Revision, schema.Definition, actor(ctx).ID);
 	}
 	for _, group := range target.Groups {
 		if group.Create {
-			if _, err := tx.Exec(ctx, "INSERT INTO management.api_groups(id,key,name,product_id) VALUES ($1,$2,$3,$4)", group.ID, group.Key, group.Name, group.ProductID); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO management.api_groups(id,key,name,description,product_id) VALUES ($1,$2,$3,$4,$5)", group.ID, group.Key, group.Name, group.Description, group.ProductID); err != nil {
 				return false, err
 			}
 		}

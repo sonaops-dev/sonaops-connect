@@ -34,8 +34,8 @@ type bundleChange struct {
 }
 
 type bundleGroupTarget struct {
-	Key, ID, Name, ProductID, Product string
-	Create                            bool
+	Key, ID, Name, Description, ProductID, Product string
+	Create                                         bool
 }
 
 type bundleAPITarget struct {

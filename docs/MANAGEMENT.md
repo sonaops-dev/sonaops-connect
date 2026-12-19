@@ -150,7 +150,7 @@ REST 使用 `GET /v1/apis/{id}/migration-impact`。MCP 使用只读工具 `get_a
 
 REST 使用 `POST /v1/bundles/plan` 提交 `{"bundle": {...}}`，可选附带 `service_bindings`。对有变化的候选先提交断言样例并验证通过，再调用 `POST /v1/change-sets/{id}/review` 绑定预览摘要与测试证据。最后将审核返回的 `revision` 交给 `POST /v1/change-sets/{id}/publish`，请求体为 `{"revision": "...", "note": "..."}`。MCP 对应 `plan_bundle_import`、`test_change_set_candidate`、`review_change_set` 和 `publish_change_set`。预览、测试、审核、发布分别需要 `bundles:import`、`apis:simulate`、`releases:review`、`releases:publish`，并逐项验证目标资源权限。
 
-可移植文件使用 `api_version`、`kind`、`name`、`groups`、`schemas` 和 `apis`。api_version 固定为 sonaops.io/v10，schemas 必填（无依赖时为空数组），每项包含稳定 key、sha256 修订和定义。结构定义见管理 OpenAPI 的导入请求模型。服务端从导入内容和目标状态计算校验摘要。保存的预览可重复提交。同样内容再次导入时，服务端会报告无变化并返回当前发布版本。
+可移植文件使用 `api_version`、`kind`、`name`、`products`、`groups`、`schemas` 和 `apis`。api_version 固定为 sonaops.io/v11，schemas 必填（无依赖时为空数组），每项包含稳定 key、sha256 修订和定义。`products` 提供目标环境的稳定键和展示元数据。新建的分组携带名称与描述，已存在的产品或分组保留本地名称和描述。展示名称及描述按 Unicode 码点计数。结构定义见管理 OpenAPI 的导入请求模型。服务端从导入内容和目标状态计算校验摘要。保存的预览可重复提交。同样内容再次导入时，服务端会报告无变化并返回当前发布版本。
 
 本版本使用唯一的 PostgreSQL 空库初始化基线。使用独立的 Compose 项目和数据库部署测试与生产环境。
 
@@ -173,7 +173,7 @@ schema 为独立资源权限类型。拥有 API 的权限不会自动获得任�
 
 ## 服务连接配置
 
-API 定义保存稳定的 `service_id`。编辑连接配置时，`PUT /v1/services/{id}` 接受已读取的 `generation`。读取配置可获得 `draft_generation`、`pending_changes`、`can_apply`、目标连接配置和实例部署摘要。同一响应中的关联 API 仅包含当前操作者有权读取的记录。对已发布版本和草稿使用不同服务的 API，按所查服务返回相关版本的公开路径、服务路径和发布状态。名称和描述单独审计，保存后立即显示，连接配置代次保持原值。
+API 定义保存稳定的 `service_id`。`PUT /v1/services/{id}` 和 MCP `save_service_configuration` 要求提交读取时看到的 `edit_generation`。名称、描述或连接配置的更改会推进编辑代次，过期编辑返回冲突。名称和描述分别最多为 120 和 4,000 个 Unicode 码点，修改后立即显示并记入审计。只有连接、认证或治理草稿内容变化才推进 `draft_generation`。读取配置也提供 `pending_changes`、`can_apply`、实例部署摘要及当前有权读取的关联 API。服务归属和稳定标识在注册时确定。
 
 | 操作 | REST | Scope | MCP |
 | --- | --- | --- | --- |
@@ -186,13 +186,13 @@ API 定义保存稳定的 `service_id`。编辑连接配置时，`PUT /v1/servic
 | 恢复为待应用配置 | POST /v1/services/{id}/restore | services:restore、services:write | restore_service_configuration |
 | 查看部署状态 | GET /v1/services/{id}/deployment | services:read | get_service_deployment |
 
-预览提交 `generation`，返回受影响的已发布 API 及有效治理配置。连接设置变化时，网关执行探测并返回类别、结果、HTTP 状态和耗时。连接检查失败返回 HTTP 200，且不创建可应用的预览。纯策略变化只执行已发布 API 兼容性检查。确认应用提交 `preview_id` 和可选的 `note`，成功返回发布 ID 和代次。预览有效期为 15 分钟。同一操作者重复确认同一预览会返回上次提交结果。
+预览把当前 `draft_generation` 作为 `generation` 提交，返回受影响的已发布 API 及有效治理配置。仅编辑名称和描述不会使配置预览失效。连接设置变化时，网关执行探测并返回类别、结果、HTTP 状态和耗时。连接检查失败返回 HTTP 200，且不创建可应用的预览。纯策略变化只执行已发布 API 兼容性检查。确认应用提交 `preview_id` 和可选的 `note`，成功返回发布 ID 和代次。预览有效期为 15 分钟。同一操作者重复确认同一预览会返回上次提交结果。
 
 操作者需要目标服务的应用权限，以及全部已发布引用的 `apis:read`、`services:apply` 资源授权。确认时复核活动快照、配置代次与摘要、关联权限以及探测绑定的活动凭证。连接探测和业务 API 联调各有独立用途。普通 API 契约发布仍要求样例证据及审核。REST 可用 `GET /v1/change-sets?kind=service` 筛选服务预览。
 
 服务的 `referenced_apis` 仅包含调用者有权读取的 API。每个 API 在同一服务只有一行，字段为 `id`、`name`、`method`、`path`、`service_path` 和 `status`。`published` 和 `pending_switch` 行显示已发布的名称和路径，后者表示工作草稿已改用其他服务。`unpublished` 和 `pending_attach` 行显示草稿内容，后者表示已发布 API 的草稿计划切换至当前服务。
 
-从历史恢复时提交 `record_id` 和 `generation`。恢复只保存历史连接配置，当前名称、描述、运行配置和凭证状态继续有效。服务部署状态按各在线网关实际加载的服务配置评估，各发布的首次确认结果可在发布记录中查看。
+从历史恢复时提交 `record_id` 并将当前 `draft_generation` 作为 `generation` 提交。恢复只保存历史连接配置，当前名称、描述、运行配置和凭证状态继续有效。恢复造成配置草稿变化时，编辑代次和配置草稿代次均会推进。服务部署状态按各在线网关实际加载的服务配置评估，各发布的首次确认结果可在发布记录中查看。
 
 ## 服务认证配置管理
 
@@ -285,11 +285,11 @@ MCP 使用 `api_id` 和 `case_key` 表示路径参数。用例键由小写字母
 
 ## 服务节点池
 
-`PUT /v1/services/{id}` 与 MCP `save_service_configuration` 的 `configuration` 使用同一输入。下例为保存现有草稿的完整请求体，请使用读取到的实际 `draft_generation` 填写 `generation`。单节点服务也使用 `nodes` 数组。连接和治理规则见[服务配置](SERVICE.md#节点池配置)。
+`PUT /v1/services/{id}` 与 MCP `save_service_configuration` 的 `configuration` 使用同一输入。下例为保存现有草稿的完整请求体，请填写读取到的 `edit_generation`。创建服务时提交 `owner_product_id`、可选 `identifier` 和服务设置。单节点服务也使用 `nodes` 数组。连接和治理规则见[服务配置](SERVICE.md#节点池配置)。
 
 ```json
 {
-  "generation": 1,
+  "edit_generation": 1,
   "name": "Orders",
   "description": "Order lookup",
   "scheme": "https",
