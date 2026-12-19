@@ -22,6 +22,7 @@ const props = defineProps<{
   status: LoadStatus
   error: string
   updated?: string
+  showRange?: boolean
 }>()
 const emit = defineEmits<{ range: [range: Period]; refresh: []; auto: [] }>()
 const auto = ref(false)
@@ -42,6 +43,7 @@ watch(auto, (enabled, _, cleanup) => {
         <div class="controls">
           <slot name="filters" />
           <RadioGroup
+            v-if="showRange !== false"
             type="button"
             :model-value="range"
             @change="emit('range', $event as Period)"
@@ -51,14 +53,16 @@ watch(auto, (enabled, _, cleanup) => {
             ><Radio value="7d">{{ t('overview.lastWeek') }}</Radio>
           </RadioGroup>
           <div class="controls">
-            <small v-if="updated && show"
+            <small v-if="showRange !== false && updated && show"
               >{{ t('overview.updated') }}
               {{
                 new Date(updated).toLocaleTimeString(locale, { hourCycle: 'h23', timeZone: 'UTC' })
               }}
               UTC</small
             >
-            <span class="auto"
+            <span
+              v-if="showRange !== false"
+              class="auto"
               ><Switch
                 v-model="auto"
                 size="small"

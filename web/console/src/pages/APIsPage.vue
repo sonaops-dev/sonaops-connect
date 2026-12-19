@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import DependencyExplorer from '../DependencyExplorer.vue'
+import ProductPrerequisite from '../ProductPrerequisite.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
@@ -59,7 +60,7 @@ import TestWorkbench from '../api/TestWorkbench.vue'
 import { admin } from '../consoleAPI'
 import type { Group, Service, ServiceChoice, WorkbenchService } from '../consoleAPI'
 import { useEnable } from '../useEnable'
-import { productLabel, useProducts } from '../products'
+import { acceptsService, productLabel, useProducts } from '../products'
 
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 const emit = defineEmits<{ navigate: [page: string, params: URLSearchParams, replace?: boolean] }>()
@@ -74,7 +75,7 @@ function apiParams(id = '', service = serviceFilter.value) {
 }
 
 const access = useConsoleAccess()
-const { selectedProduct } = useProducts()
+const { data: products, status: productsStatus, selectedProduct } = useProducts()
 const { data, busy, error, status, refresh } = usePageData(
   async () => {
     const [apis, groups, services] = await Promise.all([
@@ -212,6 +213,11 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
 const groupsInContext = computed(() =>
   data.value.groups.filter(
     (group) => !selectedProduct.value || group.product_id === selectedProduct.value,
+  ),
+)
+const canSelectBinding = computed(() =>
+  groupsInContext.value.some((group) =>
+    data.value.services.some((service) => acceptsService(group.product_id, service)),
   ),
 )
 const emptyFilters = { method: '', group: '', publication: '' }
@@ -1328,22 +1334,25 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     :reload-busy="busy"
     :reload="refresh"
     ><template #actions>
-      <DependencyExplorer kind="global" />
+      <DependencyExplorer
+        v-if="data.apis.length"
+        kind="global"
+      />
       <Button
-        v-if="access.can('apis:write')"
+        v-if="access.can('apis:write') && canSelectBinding"
         :disabled="status !== 'ready'"
         @click="startWorkspace() && (taskOpen = true)"
         >{{ t('task.template') }}</Button
       >
       <Button
-        v-if="access.isAdmin()"
+        v-if="access.isAdmin() && canSelectBinding"
         :disabled="status !== 'ready'"
         @click="startWorkspace() && (importOpen = true)"
         >{{ t('apIs.importApi') }}</Button
       >
       <RouteStarter
         :existing="data.apis"
-        v-if="access.isAdmin()"
+        v-if="access.isAdmin() && canSelectBinding"
         :disabled="status !== 'ready'"
         :groups="groupsInContext"
         :services="data.services"
@@ -1357,29 +1366,25 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         "
       />
       <Button
-        v-if="access.isAdmin()"
+        v-if="access.isAdmin() && canSelectBinding"
         type="primary"
         :disabled="status !== 'ready'"
         @click="open()"
         ><template #icon><IconPlus /></template>{{ t('apIs.newApi') }}</Button
       >
     </template>
+    <ProductPrerequisite v-if="access.isAdmin() && !products.length && !canSelectBinding" />
     <Alert
-      v-if="access.isAdmin() && (!data.groups.length || !data.services.length)"
+      v-else-if="access.isAdmin() && productsStatus === 'ready' && !canSelectBinding"
       type="info"
       class="api-prerequisites"
     >
-      {{ t('apiUx.prerequisites') }}
-      <a
-        v-if="!data.services.length"
-        href="#services"
-        >{{ t('overview.registerService') }}</a
-      >
-      <a
-        v-if="!data.groups.length"
-        href="#api-groups"
-        >{{ t('apiUx.manageGroups') }}</a
-      >
+      {{ t(groupsInContext.length ? 'setup.serviceRequired' : 'setup.groupRequired') }}
+      <template #action>
+        <Button :href="groupsInContext.length ? '#services' : '#api-groups'">
+          {{ t(groupsInContext.length ? 'console.services' : 'console.apiGroups') }}
+        </Button>
+      </template>
     </Alert>
     <Alert
       v-if="linkedAPIID && status === 'ready'"
@@ -1393,7 +1398,10 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         {{ t('importCandidates.backToApis') }}
       </Button>
     </Alert>
-    <section class="panel list-surface">
+    <section
+      v-if="data.apis.length || canSelectBinding || !access.isAdmin()"
+      class="panel list-surface"
+    >
       <div
         v-if="serviceFilter"
         class="action-row api-service-filter"

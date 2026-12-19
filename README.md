@@ -41,10 +41,11 @@ curl -fsS http://127.0.0.1:28414/.well-known/openid-configuration
 
 ## 发布和调用第一个 API
 
-1. 在运营后台登记一个网关可访问的 HTTP 服务，配置服务认证并发布服务修订。[服务接入指南](docs/SERVICE.md)
-2. 选择业务分组和服务修订，定义公开路径、请求映射和响应字段。完成样例测试和审核后发布，在版本页面确认网关已生效。[配置、测试和发布](docs/PUBLISHING.md)
-3. 管理员开通开发者账号并授予该 API。开发者登录门户后创建应用、选中接口并生成应用凭证。[开发者接入指南](docs/DEVELOPER.md#1-开通应用和权限)
-4. 使用 AppKey 和 AppSecret 向 `POST /oauth/token` 换取访问令牌，再携带 `Authorization: Bearer <access_token>` 请求已发布的 `/api/` 路径。也可在门户中查看 OpenAPI 文档并在线调试。[令牌和调用示例](docs/DEVELOPER.md#2-用应用凭证换令牌)
+1. 在运营后台概览中按接入步骤新建第一个产品。
+2. 在该产品下创建 API 分组，登记网关可访问的 HTTP 服务，配置服务认证并应用服务修订。[服务接入指南](docs/SERVICE.md)
+3. 选择分组和服务，定义公开路径、请求映射和响应字段。完成样例测试和审核后发布，在版本页面确认网关已生效。[配置、测试和发布](docs/PUBLISHING.md)
+4. 管理员开通开发者账号并授予该 API。开发者登录门户后创建应用、选中接口并生成应用凭证。[开发者接入指南](docs/DEVELOPER.md#1-开通应用和权限)
+5. 使用 AppKey 和 AppSecret 向 `POST /oauth/token` 换取访问令牌，再携带 `Authorization: Bearer <access_token>` 请求已发布的 `/api/` 路径。也可在门户中查看 OpenAPI 文档并在线调试。[令牌和调用示例](docs/DEVELOPER.md#2-用应用凭证换令牌)
 
 ## 部署
 

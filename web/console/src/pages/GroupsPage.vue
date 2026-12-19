@@ -20,6 +20,7 @@ const props = defineProps<{ heading: PageHeading }>()
 import { admin } from '../consoleAPI'
 import type { Group } from '../consoleAPI'
 import { useProducts } from '../products'
+import ProductPrerequisite from '../ProductPrerequisite.vue'
 const { data: products, selectedProduct } = useProducts()
 const writableProducts = computed(() =>
   products.value
@@ -130,7 +131,11 @@ watch([search, selectedProduct], () => {
         >{{ t('groups.newGroup') }}</Button
       >
     </template>
-    <section class="panel list-surface">
+    <ProductPrerequisite v-if="access.can('api-groups:write') && !writableProducts.length" />
+    <section
+      v-if="groups.length || writableProducts.length || !access.can('api-groups:write')"
+      class="panel list-surface"
+    >
       <SearchForm @search="applySearch">
         <template #query>
           <Input

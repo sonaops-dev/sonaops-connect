@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import DependencyExplorer from '../DependencyExplorer.vue'
+import ProductPrerequisite from '../ProductPrerequisite.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
@@ -1048,8 +1049,15 @@ useListPosition(() => !!(selected.value || form.value))
       </Tabs>
     </div>
 
+    <ProductPrerequisite
+      v-if="!selected && !form && access.can('services:write') && !writableProducts.length"
+    />
     <section
-      v-if="!selected && !form"
+      v-if="
+        !selected &&
+        !form &&
+        (services.length || selectedID || writableProducts.length || !access.can('services:write'))
+      "
       class="panel list-surface"
     >
       <Alert

@@ -3,6 +3,7 @@ import StatusText from '../../../shared/src/StatusText.vue'
 import { computed, ref, watch } from 'vue'
 import { Alert, Button, RadioGroup, Radio } from '@arco-design/web-vue'
 import GatewayIllustration from '../GatewayIllustration.vue'
+import FirstApiSetup from '../FirstApiSetup.vue'
 import {
   IconRight,
   IconCloud,
@@ -161,6 +162,9 @@ const actions = computed<Record<string, string>>(() => ({
 }))
 const canLogs = computed(() => access.can('logs:read'))
 const deployment = computed(() => data.value?.deployment)
+const firstApiSetup = computed(
+  () => access.isAdmin() && !!data.value && !unavailable('resources') && !data.value.published_apis,
+)
 function retryModule(module: 'traffic' | 'resources' | 'deployment' | 'changes') {
   const previous = data.value
   if (!previous || busy.value) return
@@ -251,11 +255,29 @@ const alerts = computed(() => {
     :status="status"
     :range="data?.selected ?? range"
     :updated="data?.to"
+    :show-range="!firstApiSetup"
     @range="changeRange"
     @refresh="refresh"
     @auto="refreshInBackground"
   >
-    <template v-if="data">
+    <FirstApiSetup
+      v-if="data && firstApiSetup"
+      :services="data.services"
+      :groups="data.groups"
+      :apis="data.apis"
+    />
+    <template v-else-if="data">
+      <Alert
+        v-if="
+          access.isAdmin() && !unavailable('resources') && data.published_apis && !data.applications
+        "
+        type="info"
+      >
+        {{ t('setup.developer') }}
+        <template #action>
+          <Button @click="emit('navigate', 'developers')">{{ t('common.developers') }}</Button>
+        </template>
+      </Alert>
       <Alert
         v-if="alerts.length"
         type="warning"

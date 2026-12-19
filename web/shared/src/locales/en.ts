@@ -1,4 +1,21 @@
 export default {
+  'setup.title': 'Publish your first API',
+  'setup.product': 'Create the product that will own the API group and service.',
+  'setup.service':
+    'Add a reachable HTTP service and apply its connection configuration before publishing.',
+  'setup.group': 'Create an API group in the product to organize its public endpoints.',
+  'setup.api': 'Choose a group and an available service, then define the public contract.',
+  'setup.publishTitle': 'Test and publish',
+  'setup.publish':
+    'Test the API, review its changes, and verify that the Gateway loads the release.',
+  'setup.completed': 'Complete',
+  'setup.waiting': 'Waiting for prerequisites',
+  'setup.developer':
+    'Create a developer and grant access to the published API. The portal will guide the developer through their first call.',
+  'setup.productRequired': 'Create a product before adding a service or API group.',
+  'setup.productPermission': 'Ask a platform administrator for write access to the product.',
+  'setup.groupRequired': 'Create an API group before defining its first API.',
+  'setup.serviceRequired': 'Register or share a service with the product that owns the API group.',
   'products.downloadProductOpenAPI': 'Product · {name}',
   'products.downloadGroupOpenAPI': 'API group · {name}',
   'products.title': 'Products',
@@ -2427,8 +2444,6 @@ export default {
   'apiUx.loadedRelease': 'Loaded release',
   'apiUx.format': 'Format',
   'apiUx.noReleaseLoaded': 'No published release loaded',
-  'apiUx.prerequisites': 'To create an API, configure an API group and an service first.',
-  'apiUx.manageGroups': 'Manage API groups',
   'credentialsSafety.title': 'Leave the new secret?',
   'credentialsSafety.leaveWarning':
     'The AppSecret is shown only once. Make sure you have saved it before leaving.',
