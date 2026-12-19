@@ -439,6 +439,7 @@ CREATE INDEX regression_case_history ON management.regression_items(case_id, run
 CREATE INDEX regression_live_leases ON management.regression_items(lease_until) WHERE live='running';
 
 CREATE TABLE management.candidate_attempts (
+  scenarios text[] NOT NULL,
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   change_set_id uuid NOT NULL REFERENCES management.change_sets ON DELETE CASCADE,
   api_id uuid NOT NULL,

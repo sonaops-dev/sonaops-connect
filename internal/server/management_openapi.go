@@ -175,6 +175,7 @@ func managementShapes() map[string]openAPIOperation {
 		"GET /change-sets/{id}/regressions/{run}":          {"200", nil, managementSchema[regressionReport]()},
 		"DELETE /change-sets/{id}/regressions/{run}":       {"200", nil, managementSchema[regressionReport]()},
 		"POST /change-sets/{id}/regressions/{run}/batches": {"200", managementSchema[regressionBatch](), managementSchema[regressionReport]()},
+		"GET /change-sets/{id}/coverage/{apiID}":           {"200", nil, managementSchema[[]coverageCell]()},
 		"POST /change-sets/{id}/test":                      {"200", managementSchema[caseRequest](), managementSchema[candidateTestResult]()},
 		"POST /change-sets/{id}/review":                    {"201", managementSchema[candidateReviewInput](), managementSchema[candidateReview]()},
 		"POST /change-sets/{id}/mock":                      {"201", managementSchema[mockIssueInput](), managementSchema[mockCredential]()},
@@ -261,6 +262,9 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 		}
 		if route.path == "/apis/{id}/test-cases/{key}/history" {
 			operation["security"] = []map[string][]string{{"ManagementOAuth": {"apis:read", "apis:simulate"}}}
+		}
+		if route.path == "/change-sets/{id}/coverage/{apiID}" {
+			operation["security"] = []map[string][]string{{"ManagementOAuth": coverageScopes}}
 		}
 		if route.path == "/versions/{id}/performance" {
 			operation["security"] = []map[string][]string{{"ManagementOAuth": performanceScopes}}

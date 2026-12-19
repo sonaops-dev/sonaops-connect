@@ -109,6 +109,7 @@ func (s *service) managementRoutes() []managementRoute {
 		{"GET", "/change-sets/{id}/regressions/{run}", "upstreams:apply", s.regressionHTTP},
 		{"DELETE", "/change-sets/{id}/regressions/{run}", "upstreams:apply", s.regressionHTTP},
 		{"POST", "/change-sets/{id}/regressions/{run}/batches", "upstreams:apply", s.regressionHTTP},
+		{"GET", "/change-sets/{id}/coverage/{apiID}", "apis:simulate", s.coverageHTTP},
 		{"POST", "/change-sets/{id}/test", "apis:simulate", s.testChangeCandidate},
 		{"POST", "/change-sets/{id}/review", "releases:review", s.reviewChangeSet},
 		{"POST", "/change-sets/{id}/mock", "releases:review", s.issueMock},

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CandidateCoverage from './CandidateCoverage.vue'
 import CaseHistory from './CaseHistory.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { computed, ref, watch } from 'vue'
@@ -269,6 +270,13 @@ function review() {
       class="candidate-review"
     >
       <legend>{{ candidate.name }}</legend>
+      <CandidateCoverage
+        v-if="access.can('apis:read') && access.can('apis:simulate')"
+        :key="plan.id + candidate.api_id"
+        :plan="plan.id"
+        :api="candidate.api_id"
+        :busy="busy"
+      />
       <details>
         <summary>{{ t('review.definition') }}</summary>
         <pre class="code-block">{{ JSON.stringify(candidate.definition, null, 2) }}</pre>

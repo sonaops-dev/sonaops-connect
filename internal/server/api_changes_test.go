@@ -90,6 +90,17 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if _, err = s.reviewCandidates(ctx, plan.ID, plan.Revision); err == nil {
 		t.Fatal("missing samples were reviewed")
 	}
+	checkCoverage := func(expected string) {
+		t.Helper()
+		cells, e := s.readCoverage(ctx, coverageQuery{Plan: plan.ID, API: a.ID})
+		if e != nil || len(cells) < 2 || cells[0].Status != expected || cells[1].Status != "not_applicable" {
+			t.Fatalf("coverage %s: %+v %v", expected, cells, e)
+		}
+	}
+	checkCoverage("unwritten")
+	if _, err = s.readCoverage(context.WithValue(ctx, identityKey{}, identity{ID: platform.UUID(), Role: "management"}), coverageQuery{Plan: plan.ID, API: a.ID}); err == nil {
+		t.Fatal("unscoped coverage allowed")
+	}
 	failed, err := s.runCandidateSample(ctx, plan.ID, candidateSample{CaseKey: "success", APIID: a.ID, ExpectedUpstream: &sampleUpstream{}, Fixture: candidateFixture{Status: 200}, Expected: sampleResponse{Status: 200, Code: "OK", Data: []byte(`"wrong"`)}})
 	if err != nil || failed.Passed {
 		t.Fatalf("incorrect assertion passed: %+v %v", failed, err)
@@ -97,6 +108,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if _, err = s.reviewCandidates(ctx, plan.ID, plan.Revision); err == nil {
 		t.Fatal("failed sample was reviewed")
 	}
+	checkCoverage("failed")
 	{
 		definition := caseDefinition{Input: &caseInput{}, Fixture: &candidateFixture{Status: 200}, Expectation: caseExpectation{Kind: "exchange", Upstream: &sampleUpstream{}, Response: &sampleResponse{Status: 200, Code: "OK", Data: []byte("null")}}}
 		dataset := definition
@@ -123,11 +135,23 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 		if _, err = s.changeCase(ctx, a.ID, "success", 0, &definition); err == nil {
 			t.Fatal("duplicate create")
 		}
+		fresh, err := s.planSelectedAPIs(ctx, []string{a.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		unrun, err := s.readCoverage(ctx, coverageQuery{Plan: fresh.ID, API: a.ID})
+		if err != nil || unrun[0].Status != "not_run" {
+			t.Fatalf("expected unrun %+v %v", unrun, err)
+		}
 		request := caseRequest{APIID: a.ID, CaseKey: "success", Source: caseSource{Kind: "revision", Revision: saved.Revision}}
+		if _, err = s.runCase(ctx, fresh.ID, request); err != nil {
+			t.Fatal(err)
+		}
 		result, err := s.runCase(ctx, plan.ID, request)
 		if err != nil || !result.Passed {
 			t.Fatalf("library execution: %v %+v", err, result)
 		}
+		checkCoverage("passed")
 		review, err := s.reviewCandidates(ctx, plan.ID, plan.Revision)
 		if err != nil {
 			t.Fatal(err)
@@ -150,6 +174,10 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 			} else if !errors.As(err, &conflict) {
 				t.Fatal(err)
 			}
+		}
+		expired, err := s.readCoverage(ctx, coverageQuery{Plan: fresh.ID, API: a.ID})
+		if err != nil || expired[0].Status != "expired" {
+			t.Fatalf("expected expired %+v %v", expired, err)
 		}
 		history, herr := s.readCaseHistory(ctx, caseHistoryQuery{API: a.ID, Key: "success", Against: saved.Revision})
 		if herr != nil || len(history.Prior) != 1 || len(history.Paths) == 0 || history.Current == saved.Revision {

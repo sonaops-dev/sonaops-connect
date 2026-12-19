@@ -245,11 +245,11 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 		return out, err
 	}
 	var attempt int64
-	err = tx.QueryRow(ctx, `INSERT INTO management.candidate_attempts(change_set_id,api_id,case_key,case_id,revision,input_digest,expires_at)
- SELECT $1,$2,$3,c.id,c.revision,$5,least(now()+interval '1 minute',p.expires_at)
+	err = tx.QueryRow(ctx, `INSERT INTO management.candidate_attempts(change_set_id,api_id,case_key,case_id,revision,input_digest,scenarios,expires_at)
+ SELECT $1,$2,$3,c.id,c.revision,$5,$6,least(now()+interval '1 minute',p.expires_at)
  FROM management.change_sets p LEFT JOIN management.api_test_cases c
  ON c.api_id=$2 AND c.case_key=$3 AND c.revision=$4 AND c.archived_at IS NULL
- WHERE p.id=$1 AND ($4='' OR c.id IS NOT NULL) RETURNING id`, id, in.APIID, in.CaseKey, in.revision, inputDigest).Scan(&attempt)
+ WHERE p.id=$1 AND ($4='' OR c.id IS NOT NULL) RETURNING id`, id, in.APIID, in.CaseKey, in.revision, inputDigest, caseScenarios(route, in)).Scan(&attempt)
 	if err != nil {
 		return out, err
 	}

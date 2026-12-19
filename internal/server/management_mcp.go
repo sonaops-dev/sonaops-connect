@@ -386,6 +386,10 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.changeCase(ctx, in.APIID, in.CaseKey, in.Generation, nil)
 				return out, mcpServiceError(err)
 			}),
+		managementmcp.BuildTool("get_candidate_coverage", "Read the changed candidate’s offline scenario coverage by change_set_id and api_id.", coverageScopes, true, func(ctx context.Context, in coverageQuery) ([]coverageCell, error) {
+			out, err := s.readCoverage(ctx, in)
+			return out, mcpServiceError(err)
+		}),
 		managementmcp.BuildTool("test_change_set_candidate", "Run an asserted offline sample against an immutable change-set candidate.", []string{"apis:simulate"}, false,
 			func(ctx context.Context, in struct {
 				ID     string      `json:"id"`
