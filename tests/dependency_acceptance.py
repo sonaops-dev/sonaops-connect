@@ -72,7 +72,7 @@ def pending_batch(a, admin, upstream, routes):
     path = f"/manage/admin/change-sets/{preview['id']}/regressions"
     run = admin.post(a.console, path, {"revision": preview["revision"]})
     assert run["status"] == "running"
-    return preview["id"], f"{path}/{run['id']}/batches", draft
+    return preview["id"], f"{path}/{run['id']}/batches"
 
 
 def check_dependencies(a, admin, base_api, upstream):
@@ -159,7 +159,7 @@ def check_dependencies(a, admin, base_api, upstream):
 
     standalone = a.scenario == "dependency"
     if standalone:
-        preview_id, batches, draft = pending_batch(a, admin, upstream, [base_api, stream])
+        preview_id, batches = pending_batch(a, admin, upstream, [base_api, stream])
     database_stream = open_stream()
     failed_group = "Uncommitted dependency test " + secrets.token_hex(4)
     try:
@@ -193,7 +193,8 @@ def check_dependencies(a, admin, base_api, upstream):
     )
 
     if standalone:
-        a.update_upstream(admin, upstream, {**draft, "description": "Changed after outage"})
+        # Descriptive metadata leaves release evidence valid. Change the actual destination.
+        a.update_upstream(admin, upstream, a.upstream_draft("fixture", a.settings["FIXTURE_IP"]))
         admin.post(a.console, batches, {"batch_id": str(uuid4())}, 409)
         a.upstream_action(admin, upstream, "apply", {"preview_id": preview_id, "note": ""}, 409)
         print(

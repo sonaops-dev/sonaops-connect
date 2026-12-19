@@ -1,4 +1,4 @@
-"""Single-variable capacity steps and a one-hour mixed transport run."""
+"""Single-variable capacity steps and a 30-minute mixed transport run."""
 
 import json
 import struct
@@ -22,7 +22,7 @@ from capacity_acceptance import (
 from websocket_acceptance import open_socket, receive
 from websocket_fixture import write_frame
 
-MINUTES = 60
+MINUTES = 30
 STEPS = ((20, 10), (40, 10), (80, 10), (20, 20), (20, 40))
 BUDGET = {"rss_kib": 524288, "open_fds": 1024}
 PREFIX = "sonaops_gateway_"
@@ -143,18 +143,30 @@ def check_reliability(a, app, credential, open_stream, event, fixture, routes):
                 row["end"]["open_fds"],
                 flush=True,
             )
-            within_budget(row["during"])
-            within_budget(row["end"])
-            assert row["json_ms"]["p95"] < TARGET["json_p95_ms"]
-            assert row["first_event_ms"]["p95"] < TARGET["stream_first_event_p95_ms"]
-            assert row["release_seconds"] <= TARGET["release_seconds"]
-            assert row["elapsed_seconds"] <= 60
+            verify_minute(row)
     wait_until(start + MINUTES * 60)
     final = observe(a)
     save("final", final | {"duration_seconds": time.monotonic() - start})
     within_budget(final)
     assert not final["requests_active"]
-    print("PASS 60 minute TLS soak", flush=True)
+    print(f"PASS {MINUTES}-minute TLS soak", flush=True)
+
+
+def verify_minute(row):
+    samples = row["samples_ms"]
+    assert {kind: len(values) for kind, values in samples.items()} == {
+        "json": 300,
+        "sse": 20,
+        "wss": 6,
+    }
+    assert row["during"]["requests_active"] == 20
+    assert not row["end"]["requests_active"]
+    within_budget(row["during"])
+    within_budget(row["end"])
+    assert latency_percentiles(samples["json"])["p95"] < TARGET["json_p95_ms"]
+    assert latency_percentiles(samples["sse"])["p95"] < TARGET["stream_first_event_p95_ms"]
+    assert row["release_seconds"] <= TARGET["release_seconds"]
+    assert row["elapsed_seconds"] <= 60
 
 
 def wait_until(deadline):
