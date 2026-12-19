@@ -71,14 +71,14 @@ export function publicRequest(api: PublicAPI) {
     headers.push('Content-Type: ' + type + boundary)
     body = '<body.bin>'
     payload = '--data-binary @body.bin'
-  } else if (request.body) {
+  } else if (request.format === 'json') {
     headers.push('Content-Type: application/json')
-    const sample = placeholder(request.body)
+    const sample = request.body ? placeholder(request.body) : {}
     body = JSON.stringify(sample, null, 2)
     payload = '--data-raw ' + shellWord(JSON.stringify(sample))
   }
   const command = [
-    'curl --disable --fail --globoff' +
+    'curl --disable --fail-with-body --globoff' +
       (streaming ? ' --no-buffer' : '') +
       ' --request ' +
       shellWord(api.method),

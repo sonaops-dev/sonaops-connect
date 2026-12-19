@@ -149,7 +149,11 @@ watch(
           ? httpResponse(upstream.status, upstream.body)
           : httpRequest(props.route.method, props.route.path, sample)
         const right = response.response
-          ? publicResponse(response.response)
+          ? publicResponse(
+              response.response,
+              props.route.response_mode !== 'transform' &&
+                props.route.public_response.format === 'json',
+            )
           : httpRequest(
               props.route.upstream_method,
               props.route.upstream_path,

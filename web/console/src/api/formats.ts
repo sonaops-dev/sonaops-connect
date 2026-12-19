@@ -1,6 +1,17 @@
+import { setRequestMode, setResponseMode } from './bodyModes'
 import type { APIRoute, RequestSpec, WebSocketMessage } from '../../../shared/src/api'
 export function responseMode(route: APIRoute, format: APIRoute['public_response']['format']) {
+  if (
+    format !== 'json' &&
+    format !== 'websocket' &&
+    route.request_mode !== 'transform' &&
+    route.public_request.format === 'json'
+  )
+    setRequestMode(route, 'transform')
+  route.response_mode = format === 'raw' ? 'passthrough' : 'transform'
+  delete route.outcome.error_statuses
   if (format === 'websocket') {
+    route.request_mode = 'transform'
     const message = (): WebSocketMessage => ({
       input: { type: 'object', properties: {} },
       output: { type: 'object', properties: {} },
@@ -103,6 +114,7 @@ export function requestFormat(
 ) {
   const source = direction === 'public' ? route.public_request : route.upstream_request
   const target = direction === 'public' ? route.upstream_request : route.public_request
+  const wasRaw = source.format === 'raw'
   source.format = format
   delete source.raw
   if (format === 'raw') {
@@ -116,7 +128,32 @@ export function requestFormat(
     delete source.body
     delete source.body_required
   }
+  if (
+    format === 'raw' &&
+    route.public_response.format === 'json' &&
+    route.response_mode !== 'transform'
+  )
+    setResponseMode(route, 'transform')
+  if (
+    format === 'json' &&
+    route.public_response.format !== 'json' &&
+    route.request_mode !== 'transform'
+  )
+    route.request_mode = 'transform'
+  if (format !== 'raw' && wasRaw) route.request_mode = 'transform'
+  if (format !== 'raw' && route.request_mode !== 'transform') {
+    if (format === 'json' && route.call_policy) delete route.call_policy.idempotency
+    route.public_request.format = format
+    route.upstream_request = { format }
+    if (format === 'none') {
+      delete route.public_request.body
+      delete route.public_request.body_required
+      route.request_mode = 'passthrough'
+    } else if (route.request_mode === 'passthrough') delete route.public_request.body
+    return
+  }
   if (format === 'raw') {
+    route.request_mode = 'passthrough'
     target.format = 'raw'
     target.raw = source.raw
       ? JSON.parse(JSON.stringify(source.raw))
@@ -140,6 +177,8 @@ export function requestFormat(
 }
 
 export function enableWebhook(route: APIRoute) {
+  route.request_mode = 'transform'
+  route.response_mode = 'transform'
   route.inbound_webhook = {
     protocol: 'standard_webhooks',
     profile_key: '',

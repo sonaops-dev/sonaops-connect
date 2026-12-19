@@ -25,7 +25,12 @@ const successStatuses = computed(() =>
   props.route.outcome.success_statuses?.length ? props.route.outcome.success_statuses : [200],
 )
 const errors = computed(() => props.route.outcome.errors ?? [])
-const errorStatuses = computed(() => [...new Set(errors.value.map((rule) => rule.upstream_status))])
+const errorStatuses = computed(() => [
+  ...new Set([
+    ...(props.route.outcome.error_statuses ?? []),
+    ...errors.value.map((rule) => rule.upstream_status),
+  ]),
+])
 const commonErrorStatuses = [400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504]
 const jsonLabel = computed(() =>
   records.value

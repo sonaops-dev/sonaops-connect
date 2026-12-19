@@ -1,6 +1,28 @@
 import type en from './en'
 
 export default {
+  'bodyMode.switchRequest': '此格式会切换为请求映射，请配置上游正文与字段绑定。',
+  'bodyMode.switchResponse': '原始上传会切换为响应映射，请核对公开字段与错误规则。',
+  'bodyMode.request': '请求处理',
+  'bodyMode.response': '响应处理',
+  'bodyMode.passthrough': '透传',
+  'bodyMode.validate': '仅校验',
+  'bodyMode.transform': '映射转换',
+  'bodyMode.forward':
+    '同名转发已声明的路径、查询参数和业务头。JSON 正文原样发送，仅校验模式会先按 Schema 检查。',
+  'bodyMode.mapRequest': '分别定义公开请求和上游请求，再配置参数绑定。',
+  'bodyMode.mapResponse': '仅公开映射后的字段，使用平台响应结构。',
+  'bodyMode.public':
+    '允许的状态码将公开完整上游正文，包括业务错误和敏感字段。仅校验模式不会过滤字段。',
+  'bodyMode.clearRequest': '切换将清除不适用的正文定义、上游参数、绑定和幂等设置。',
+  'bodyMode.clearResponse': '切换将清除不适用的响应结构、投影和结果规则。',
+  'bodyMode.errors': '允许原样返回的业务错误状态码',
+  'bodyMode.errorHint': '未列出的错误由网关统一处理。204 和 205 不返回正文。',
+  'bodyMode.schema': '完整业务响应 Schema',
+  'bodyMode.testJson': '请切换到 JSON 编辑，在 body 字段填写业务正文。',
+  'bodyMode.input': 'JSON 正文按原样发送，字段以业务接口约定为准。',
+  'bodyMode.output':
+    '直接读取业务正文和 HTTP 状态码，无需提取 data 字段。网关错误仍使用平台错误格式。',
   'nodes.scheme': '连接协议',
   'nodes.balance': '负载均衡',
   'nodes.weighted_round_robin': '加权轮询',

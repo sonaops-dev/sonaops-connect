@@ -500,7 +500,7 @@ async function run(confirmedCancel = false) {
       return
     }
     let data: BodyInit | undefined
-    if (active.public_request.body && body.value.trim()) {
+    if (active.public_request.format === 'json' && body.value.trim()) {
       try {
         JSON.parse(body.value)
         data = body.value
@@ -633,7 +633,7 @@ async function run(confirmedCancel = false) {
     let requestID = response.headers.get('X-Request-Id') ?? ''
     try {
       const value = JSON.parse(payload)
-      requestID ||= value?.request_id || ''
+      if (active.response_mode === 'transform') requestID ||= value?.request_id || ''
       if (active.task && value?.code === 'OK' && typeof value.data?.task_id === 'string') {
         task.value = {
           id: value.data.task_id,
@@ -651,7 +651,7 @@ async function run(confirmedCancel = false) {
         )
         task.value = { unknown: true, key: canRecover ? requestKey : undefined }
       }
-      formatted = JSON.stringify(value, null, 2)
+      if (active.response_mode === 'transform') formatted = JSON.stringify(value, null, 2)
     } catch {
       // A proxy error may be plain text. Keep it readable as text.
     }
@@ -973,7 +973,7 @@ function confirmCancel() {
                 />
               </FormItem>
               <FormItem
-                v-else-if="displayRoute?.public_request.body"
+                v-else-if="displayRoute?.public_request.format === 'json'"
                 :label="t('requestEditor.jsonBody')"
                 :required="displayRoute.public_request.body_required"
               >

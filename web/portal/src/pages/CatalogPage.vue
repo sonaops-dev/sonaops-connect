@@ -525,6 +525,24 @@ const errorColumns = computed(() => [
                   >{{ media }}</code
                 >
               </section>
+              <section
+                v-if="
+                  selectedApi.public_request.format === 'json' &&
+                  selectedApi.request_mode === 'passthrough'
+                "
+              >
+                <h3>
+                  {{ t('catalog.requestBody') }} ·
+                  {{
+                    t(
+                      selectedApi.public_request.body_required
+                        ? 'common.required'
+                        : 'catalog.optional',
+                    )
+                  }}
+                </h3>
+                <p>{{ t('bodyMode.input') }}</p>
+              </section>
               <template v-if="selectedApi.public_request.body">
                 <h3>
                   {{ t('catalog.requestBody') }}
@@ -576,7 +594,21 @@ const errorColumns = computed(() => [
               key="response"
               :title="t('catalog.responseTab')"
             >
-              <h3>{{ t('catalog.responseHttp') }} {{ selectedApi.public_response.status }}</h3>
+              <h3>
+                {{ t('catalog.responseHttp') }}
+                {{ selectedApi.success_statuses?.join(', ') ?? selectedApi.public_response.status }}
+              </h3>
+              <p
+                v-if="
+                  selectedApi.response_mode !== 'transform' &&
+                  selectedApi.public_response.format === 'json'
+                "
+              >
+                {{ t('bodyMode.output') }}
+              </p>
+              <p v-if="selectedApi.error_statuses?.length">
+                {{ t('bodyMode.errors') }} · {{ selectedApi.error_statuses.join(', ') }}
+              </p>
               <template v-if="selectedApi.public_response.mode === 'records'">
                 <code>application/x-ndjson</code>
                 <p>{{ t('stream.ndjsonHelp') }}</p>
@@ -671,7 +703,9 @@ const errorColumns = computed(() => [
                   />
                 </TabPane>
               </Tabs>
-              <p v-else>{{ t('catalog.theSuccessEnvelopeHasANullDataValue') }}</p>
+              <p v-else-if="selectedApi.response_mode === 'transform'">
+                {{ t('catalog.theSuccessEnvelopeHasANullDataValue') }}
+              </p>
             </TabPane>
             <TabPane
               key="errors"

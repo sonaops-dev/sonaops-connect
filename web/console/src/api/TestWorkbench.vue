@@ -813,7 +813,12 @@ function runTest() {
             :from="t('testWorkbench.upstreamFixture')"
             :to="t('routeForm.publicResponse')"
             :left="httpResponse(simulatedResponse.status, simulatedResponse.body)"
-            :right="publicResponse(result.response)"
+            :right="
+              publicResponse(
+                result.response,
+                route.response_mode !== 'transform' && route.public_response.format === 'json',
+              )
+            "
           />
           <section
             v-else-if="result?.response || streamPresentation"

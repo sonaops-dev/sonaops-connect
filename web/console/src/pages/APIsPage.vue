@@ -670,7 +670,6 @@ function editableRoute(row: APIRoute): APIRoute {
     ...spec
   } = row
   const draft: APIRoute = {
-    ...newRoute(),
     ...JSON.parse(JSON.stringify(spec)),
   }
   draft.bindings ??= []
@@ -737,7 +736,7 @@ function review(
   if (!imported) return
   saveImportReview.value = saveReview
   warnings.value = notices
-  if (firstReview && !imported.public_request.raw) {
+  if (firstReview && imported.request_mode === 'transform' && !imported.public_request.raw) {
     importedRequest.value = { request: imported.public_request, bindings: imported.bindings }
     imported.public_request = { format: 'none' }
     imported.bindings = []

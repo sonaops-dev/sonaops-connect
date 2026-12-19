@@ -217,9 +217,11 @@ export function validateTestInput(request: RequestSpec, input: TestInput) {
       validateParameter(location, name, field, Object.hasOwn(values, key) ? values[key] : undefined)
     }
   }
-  if (request.format === 'json' && request.body)
-    validateValue(request.body, input.body, 'body', !!request.body_required)
-  else if (input.body !== undefined) fieldError('testRequest.invalidField', 'body')
+  if (request.format === 'json') {
+    if (request.body) validateValue(request.body, input.body, 'body', !!request.body_required)
+    else if (request.body_required && input.body === undefined)
+      fieldError('testRequest.invalidField', 'body')
+  } else if (input.body !== undefined) fieldError('testRequest.invalidField', 'body')
   if (request.format !== 'raw' && input.raw !== undefined)
     fieldError('testRequest.invalidField', 'raw')
 }
@@ -241,6 +243,13 @@ export function fillRequestExample(
     }
     if (Object.keys(values).length) next[location] = values
   }
+  if (
+    request.format === 'json' &&
+    !request.body &&
+    input.body === undefined &&
+    (!requiredOnly || request.body_required)
+  )
+    next.body = {}
   if (request.format === 'json' && request.body && (!requiredOnly || request.body_required)) {
     const example = fillValueExample(request.body, next.body)
     if (example !== undefined) next.body = example

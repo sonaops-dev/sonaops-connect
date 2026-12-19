@@ -3,7 +3,7 @@ import LimitField from '../../../shared/src/LimitField.vue'
 import { Checkbox, InputNumber, Select, Input } from '@arco-design/web-vue'
 import type { CallPolicy } from '../../../shared/src/api'
 import { t } from '../../../shared/src/locale'
-const props = defineProps<{ streaming: boolean }>()
+const props = defineProps<{ streaming: boolean; direct: boolean }>()
 const policy = defineModel<CallPolicy>()
 </script>
 <template>
@@ -38,6 +38,7 @@ const policy = defineModel<CallPolicy>()
       </div>
       <Checkbox
         class="full"
+        v-if="!direct"
         :model-value="!!policy.idempotency"
         @update:model-value="
           policy.idempotency =

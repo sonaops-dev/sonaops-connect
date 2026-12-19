@@ -46,7 +46,15 @@ export function compareManifests(
     const upstreamChanged = before && after && before.upstream !== after.upstream
     const changes = [
       ...(fields.some((f) =>
-        ['public_request', 'public_response', 'method', 'path', 'consumer_version'].includes(f),
+        [
+          'request_mode',
+          'response_mode',
+          'public_request',
+          'public_response',
+          'method',
+          'path',
+          'consumer_version',
+        ].includes(f),
       )
         ? [t('drift.contract')]
         : []),

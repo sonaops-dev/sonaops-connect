@@ -1,4 +1,30 @@
 export default {
+  'bodyMode.switchRequest':
+    'This format requires request mapping. Configure the upstream body and field bindings.',
+  'bodyMode.switchResponse':
+    'Raw uploads require response mapping. Review public response fields and error rules.',
+  'bodyMode.request': 'Request handling',
+  'bodyMode.response': 'Response handling',
+  'bodyMode.passthrough': 'Pass through',
+  'bodyMode.validate': 'Validate only',
+  'bodyMode.transform': 'Transform',
+  'bodyMode.forward':
+    'Forward declared path, query and business header parameters by name. JSON bodies are unchanged. Validate only checks the schema first.',
+  'bodyMode.mapRequest': 'Define the public and upstream requests, then bind fields.',
+  'bodyMode.mapResponse': 'Expose mapped fields in the platform response envelope.',
+  'bodyMode.public':
+    'Allowed statuses expose the entire upstream body, including business errors and sensitive fields. Validation does not filter fields.',
+  'bodyMode.clearRequest':
+    'Switching removes incompatible body definitions, upstream parameters, bindings and idempotency settings.',
+  'bodyMode.clearResponse':
+    'Switching removes incompatible schemas, projections and outcome rules.',
+  'bodyMode.errors': 'Business error statuses to forward',
+  'bodyMode.errorHint': 'The gateway handles unlisted errors. Statuses 204 and 205 have no body.',
+  'bodyMode.schema': 'Complete business response schema',
+  'bodyMode.testJson': 'Switch to JSON and put the business payload in the body field.',
+  'bodyMode.input': 'Send the original JSON payload as defined by the service.',
+  'bodyMode.output':
+    'Read the HTTP status and business body directly without extracting a data field. Gateway errors still use the platform error format.',
   'nodes.scheme': 'Protocol',
   'nodes.balance': 'Load balancing',
   'nodes.weighted_round_robin': 'Weighted round robin',

@@ -14,6 +14,7 @@ const props = defineProps<{
   title: string
   bodyAllowed: boolean
   publicInput?: boolean
+  untyped?: boolean
   webhook?: boolean
 }>()
 const emit = defineEmits<{ format: [value: RequestSpec['format'], fromToggle?: boolean] }>()
@@ -363,7 +364,7 @@ function reveal(event: Event) {
             />
           </div>
           <Checkbox
-            v-if="spec.body"
+            v-if="spec.body || (untyped && spec.format === 'json')"
             :model-value="!!spec.body_required"
             @change="(value) => requireBody(!!value)"
             >{{ t('requestEditor.requireBody') }}</Checkbox

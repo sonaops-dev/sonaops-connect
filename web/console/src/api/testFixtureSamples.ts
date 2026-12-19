@@ -76,6 +76,10 @@ export function testFixtureExample(
   if (response.raw || response.mode === 'session') return { available: false }
   const budget = { remaining: 512 }
   try {
+    if (route.response_mode !== 'transform' && response.format === 'json') {
+      if (status === 204 || status === 205) return { available: true }
+      return { available: true, data: response.schema ? sampleValue(resolve(response.schema)) : {} }
+    }
     const successStatus =
       response.mode === 'events'
         ? status === 200

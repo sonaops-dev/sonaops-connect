@@ -13,6 +13,8 @@ export function newRoute(): APIRoute {
     upstream_path: '/',
     timeout_ms: 0,
     rate_per_minute: 0,
+    request_mode: 'passthrough',
+    response_mode: 'passthrough',
     public_request: { format: 'none' },
     upstream_request: { format: 'none' },
     bindings: [],
@@ -37,6 +39,8 @@ export const scenarios = [
 export type Scenario = (typeof scenarios)[number][0]
 export function buildRoute(scenario: Scenario, resource: string) {
   const route = newRoute()
+  route.request_mode = 'transform'
+  route.response_mode = 'transform'
   const template = scenarios.find((item) => item[0] === scenario)!
   route.method = route.upstream_method = template[1]
   const item = ['detail', 'update', 'delete'].includes(scenario)

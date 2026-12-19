@@ -286,6 +286,19 @@ function review() {
       class="candidate-review"
     >
       <legend>{{ candidate.name }}</legend>
+      <p>
+        {{ t('bodyMode.request') }} · {{ t(`bodyMode.${candidate.definition.request_mode}`) }} /
+        {{ t('bodyMode.response') }} · {{ t(`bodyMode.${candidate.definition.response_mode}`) }}
+      </p>
+      <p
+        v-if="
+          candidate.definition.response_mode !== 'transform' &&
+          candidate.definition.public_response.format === 'json'
+        "
+        role="alert"
+      >
+        {{ t('bodyMode.public') }}
+      </p>
       <template v-if="candidate.synthetic_cases?.length && access.can('apis:simulate')">
         <p>{{ t('apiBundles.assertions') }}</p>
         <Space

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import HttpMethod from '../../shared/src/HttpMethod.vue'
 import { t } from '../../shared/src/locale'
+import BodyModePicker from './api/BodyModePicker.vue'
+import { directRequest } from './api/bodyModes'
 import MappingPreview from './api/MappingPreview.vue'
 import { useConsoleAccess } from './access'
 import {
@@ -125,6 +127,12 @@ const responseHint = {
 function proposeResponseFormat(format: APIRoute['public_response']['format']) {
   if (format === props.route.public_response.format) return
   const effects = [t('formatChange.response')]
+  if (
+    format !== 'json' &&
+    directRequest(props.route) &&
+    props.route.public_request.format === 'json'
+  )
+    effects.push(t('bodyMode.switchRequest'))
   if (props.route.stream_policy || props.route.websocket_policy)
     effects.push(t('formatChange.stream'))
   if (format === 'websocket') {
@@ -161,6 +169,8 @@ function proposeRequestFormat(
   if (source.body || source.raw) effects.push(t('formatChange.requestBody'))
   if (format === 'raw') {
     effects.push(t('formatChange.otherRequest'))
+    if (props.route.public_response.format === 'json' && props.route.response_mode !== 'transform')
+      effects.push(t('bodyMode.switchResponse'))
     if (
       props.route.bindings.some(
         (binding) =>
@@ -176,6 +186,8 @@ function proposeRequestFormat(
       direction === 'public' ? props.route.upstream_request : props.route.public_request
     if (target.format === 'raw') effects.push(t('formatChange.otherRequest'))
   }
+  if (format === 'json' && directRequest(props.route) && props.route.call_policy?.idempotency)
+    effects.push(t('formatChange.retryIdempotency'))
   if (effects.length)
     pendingFormat.value = { kind: 'request', direction, format, fromToggle, effects }
   else requestFormat(props.route, direction, format, fromToggle)
@@ -493,7 +505,30 @@ watch(activeSection, async (current, previous) => {
                   }}
                 </Radio>
               </RadioGroup>
-              <small class="mode-hint">{{ t(responseHint[route.public_response.format]) }}</small>
+              <small
+                v-if="
+                  route.public_response.format !== 'json' || route.response_mode === 'transform'
+                "
+                class="mode-hint"
+                >{{ t(responseHint[route.public_response.format]) }}</small
+              >
+            </div>
+            <div
+              class="full"
+              v-if="!route.inbound_webhook && !route.task && !route.websocket_policy"
+            >
+              <BodyModePicker
+                v-if="route.public_request.format !== 'raw'"
+                :route="route"
+                direction="request"
+              />
+              <BodyModePicker
+                v-if="
+                  route.public_response.format === 'json' && route.public_request.format !== 'raw'
+                "
+                :route="route"
+                direction="response"
+              />
             </div>
           </div>
           <WebhookIngressEditor
@@ -609,6 +644,7 @@ watch(activeSection, async (current, previous) => {
       <CallPolicyEditor
         v-if="!route.inbound_webhook && !route.websocket_policy"
         v-model="route.call_policy"
+        :direct="directRequest(route) && route.public_request.format === 'json'"
         :streaming="route.public_response.mode !== 'single'"
       />
     </div>
@@ -619,13 +655,24 @@ watch(activeSection, async (current, previous) => {
     id="api-request"
     class="panel padded editor-section"
   >
+    <BodyModePicker
+      v-if="
+        !route.inbound_webhook &&
+        !route.task &&
+        !route.websocket_policy &&
+        route.public_request.format !== 'raw'
+      "
+      :route="route"
+      direction="request"
+    />
     <RequestSelection
-      v-if="importedRequest"
+      v-if="importedRequest && route.request_mode === 'transform'"
       :route="route"
       :candidate="importedRequest"
     />
     <RequestEditor
       :spec="route.public_request"
+      :untyped="route.request_mode === 'passthrough'"
       :webhook="!!route.inbound_webhook"
       :title="t('routeForm.publicRequest')"
       :body-allowed="bodyAllowed(route.method)"
@@ -641,6 +688,7 @@ watch(activeSection, async (current, previous) => {
       >.
     </p>
     <RequestEditor
+      v-if="!directRequest(route)"
       :spec="route.upstream_request"
       :webhook="!!route.inbound_webhook"
       :title="t('routeForm.upstreamRequest')"
@@ -648,6 +696,7 @@ watch(activeSection, async (current, previous) => {
       @format="(value, fromToggle) => proposeRequestFormat('upstream', value, fromToggle)"
     />
     <RequestBindings
+      v-if="!directRequest(route)"
       ref="bindingEditor"
       :route="route"
     />

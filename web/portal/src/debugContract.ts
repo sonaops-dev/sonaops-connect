@@ -57,6 +57,10 @@ export function debugContract(api: PublicAPI): string {
   const response = api.public_response
   return JSON.stringify(
     sorted({
+      request_mode: api.request_mode,
+      response_mode: api.response_mode,
+      success_statuses: api.success_statuses,
+      error_statuses: api.error_statuses,
       method: api.method,
       path: api.path,
       request: requestContract(api.public_request),

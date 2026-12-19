@@ -255,7 +255,10 @@ export interface ConsumerVersion extends Omit<PublicConsumerVersion, 'replacemen
   drain_evidence?: string
 }
 
+export type BodyMode = 'passthrough' | 'validate' | 'transform'
 export interface PublicAPI extends APIIdentity {
+  success_statuses?: number[]
+  error_statuses?: number[]
   websocket_policy?: PublicWebSocketPolicy
   consumer_version?: PublicConsumerVersion
   call_policy?: {
@@ -276,6 +279,8 @@ export interface PublicAPI extends APIIdentity {
     | 'terminal_value'
     | 'emit_error_record'
   >
+  request_mode: BodyMode
+  response_mode: BodyMode
   public_request: RequestSpec
   public_response: {
     mode: 'single' | 'events' | 'records' | 'session'
@@ -377,6 +382,8 @@ export interface APIRoute extends APIIdentity {
   upstream_path: string
   timeout_ms: number
   rate_per_minute: number
+  request_mode: BodyMode
+  response_mode: BodyMode
   public_request: RequestSpec
   upstream_request: RequestSpec
   bindings: { target: string; source: Source }[]
@@ -393,7 +400,12 @@ export interface APIRoute extends APIIdentity {
   generation?: number
   publication_status?: 'draft' | 'published' | 'unpublished_changes'
   validation_error?: string
-  outcome: { success_statuses: number[]; success?: Predicate; errors: ErrorRule[] }
+  outcome: {
+    success_statuses: number[]
+    error_statuses?: number[]
+    success?: Predicate
+    errors: ErrorRule[]
+  }
   enabled?: boolean
   published?: boolean
 }

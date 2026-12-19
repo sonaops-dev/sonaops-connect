@@ -75,6 +75,12 @@ export function inferPathParameters(route: APIRoute) {
     [route.path, route.public_request],
     [route.upstream_path, route.upstream_request],
   ] as const) {
+    if (
+      spec === route.upstream_request &&
+      route.request_mode !== 'transform' &&
+      route.public_request.format !== 'raw'
+    )
+      continue
     if (route.inbound_webhook && spec === route.public_request) continue
     for (const match of template.matchAll(/\{([-_A-Za-z0-9]+)\}/g)) {
       spec.path ??= {}

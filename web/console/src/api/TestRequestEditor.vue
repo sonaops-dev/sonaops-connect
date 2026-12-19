@@ -189,7 +189,13 @@ function fillExample() {
     >
     <template v-if="view === 'form'">
       <p
-        v-if="!hasFields"
+        v-if="request.format === 'json' && !request.body"
+        class="muted"
+      >
+        {{ t('bodyMode.testJson') }}
+      </p>
+      <p
+        v-else-if="!hasFields"
         class="muted"
       >
         {{ t('testRequest.noFields') }}
