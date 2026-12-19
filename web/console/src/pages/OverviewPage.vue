@@ -230,7 +230,7 @@ function unavailable(part: string) {
 }
 const recentVisible = computed(() => access.isAdmin() || access.can('audit:read'))
 const showTraffic = computed(() => !unavailable('traffic'))
-const alerts = computed(() => {
+const deploymentNotices = computed(() => {
   const d = data.value
   const messages: string[] = []
   if (!d) return messages
@@ -239,16 +239,14 @@ const alerts = computed(() => {
     if (live === 'offline') messages.push(t('overviewConsole.gatewayOfflineNotice'))
     else if (live === 'partially_failed' || live === 'unavailable')
       messages.push(t('overviewConsole.gatewaysUnreadyNotice'))
+    else if (live === 'deploying' || live === 'submitted')
+      messages.push(t('overviewConsole.gatewayRolloutInProgress'))
     if (
       d.confirmation &&
       ['partially_failed', 'unavailable', 'offline'].includes(d.confirmation.status)
     )
       messages.push(t('overviewConsole.releaseUnconfirmedNotice'))
   }
-  if (showTraffic.value && d.errors > 0)
-    messages.push(
-      t('overviewConsole.systemErrorsNotice', { count: d.errors.toLocaleString(locale.value) }),
-    )
   return messages
 })
 </script>
@@ -283,9 +281,27 @@ const alerts = computed(() => {
         </template>
       </Alert>
       <Alert
-        v-if="alerts.length"
+        v-if="deploymentNotices.length"
         type="warning"
-        >{{ alerts.join(' ') }}</Alert
+      >
+        {{ deploymentNotices.join(' ') }}
+        <template
+          v-if="data.active_version"
+          #action
+        >
+          <Button @click="navigate('versions', { deployment: String(data.active_version) })">{{
+            t('overviewConsole.checkRollout')
+          }}</Button>
+        </template>
+      </Alert>
+      <Alert
+        v-if="showTraffic && data.errors > 0"
+        type="warning"
+        >{{
+          t('overviewConsole.systemErrorsNotice', {
+            count: data.errors.toLocaleString(locale),
+          })
+        }}</Alert
       >
       <OverviewMetrics
         v-if="showTraffic"
@@ -338,8 +354,9 @@ const alerts = computed(() => {
                 size="small"
                 type="button"
               >
-                <Radio value="volume">{{ t('overviewConsole.volume') }}</Radio
-                ><Radio value="rejected">{{ t('overviewConsole.rejected') }}</Radio
+                <Radio value="volume">{{ t('overviewConsole.volume') }}</Radio><Radio
+                  value="rejected"
+                  >{{ t('overviewConsole.rejected') }}</Radio
                 ><Radio value="errors">{{ t('overviewConsole.errors') }}</Radio
                 ><Radio value="latency">{{ t('overviewConsole.latency') }}</Radio>
               </RadioGroup>
@@ -374,8 +391,7 @@ const alerts = computed(() => {
                           v-if="access.can('apis:read', 'api', r.id)"
                           :title="r.name"
                           :href="'#apis?id=' + r.id"
-                          >{{ r.name }}</a
-                        ><span
+                          >{{ r.name }}</a><span
                           v-else
                           :title="r.name"
                           >{{ r.name }}</span
@@ -471,8 +487,9 @@ const alerts = computed(() => {
               <div class="health">
                 <GatewayIllustration class="gateway" />
                 <div>
-                  <span>{{ t('overviewConsole.readyInstances') }}</span
-                  ><span class="health-value">{{ deployment.ready }} / {{ deployment.total }}</span>
+                  <span>{{ t('overviewConsole.readyInstances') }}</span><span class="health-value"
+                    >{{ deployment.ready }} / {{ deployment.total }}</span
+                  >
                   <i
                     v-if="deployment.total"
                     class="meter readiness"
@@ -481,10 +498,10 @@ const alerts = computed(() => {
                   /></i>
                 </div>
                 <div>
-                  <span>{{ t('overviewConsole.currentRelease') }}</span
-                  ><span class="health-value">{{
-                    data.active_version ? '#' + data.active_version : '-'
-                  }}</span>
+                  <span>{{ t('overviewConsole.currentRelease') }}</span><span
+                    class="health-value"
+                    >{{ data.active_version ? '#' + data.active_version : '-' }}</span
+                  >
                 </div>
               </div>
               <dl class="facts">
@@ -590,8 +607,9 @@ const alerts = computed(() => {
               :key="r.category + r.reason"
               class="reason"
             >
-              <span>{{ t(`callLogs.reason.${r.reason}`) }}</span
-              ><span>{{ r.count }} · {{ rate(r.count, data.total - data.success) }}</span>
+              <span>{{ t(`callLogs.reason.${r.reason}`) }}</span><span
+                >{{ r.count }} · {{ rate(r.count, data.total - data.success) }}</span
+              >
               <i
                 ><span
                   :style="{

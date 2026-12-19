@@ -2529,6 +2529,8 @@ export default {
   'overviewConsole.errors': 'Errors',
   'overviewConsole.gatewayHealth': 'Gateway health',
   'overviewConsole.gatewayOfflineNotice': 'Gateway offline. Check instance heartbeats.',
+  'overviewConsole.gatewayRolloutInProgress': 'Gateway instances are still loading the release.',
+  'overviewConsole.checkRollout': 'Check gateway instances',
   'overviewConsole.gatewaysUnreadyNotice': 'Some gateways are not ready. Check deployment details.',
   'overviewConsole.httpP95Latency': 'HTTP P95 latency',
   'overviewConsole.latency': 'Latency',
@@ -2871,6 +2873,9 @@ export default {
     'Ask your platform administrator to enable an application before debugging.',
   'workbenchStart.exampleRequest': 'Example request',
   'workbenchStart.getTokenSendYourFirstRequest': 'Get a token and send your first request',
+  'workbenchStart.firstCallUnconfirmed': 'First successful request unconfirmed',
+  'workbenchStart.firstCallNext':
+    'Send a test request or check the request logs for the selected application.',
   'workbenchStart.mutationWarning':
     'This operation may change live data. Verify inputs and environment before sending.',
   'workbenchStart.noApisAvailableForThisAccount': 'No APIs available for this account',

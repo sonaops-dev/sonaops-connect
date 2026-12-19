@@ -32,12 +32,16 @@ const state = computed(() => {
   return 'request'
 })
 const blocked = computed(() => state.value === 'unavailable' || state.value === 'disabled')
+const firstCallUnconfirmed = computed(
+  () => !props.connected && state.value === 'request' && !!app.value?.has_credentials,
+)
 const help = computed(() => {
   if (state.value === 'unavailable') return t('workbenchStart.noApisAvailableForThisAccount')
   if (state.value === 'disabled') return t('workbenchStart.applicationsDisabled')
   if (state.value === 'scope') return t('workbenchStart.chooseApisForYourApplication')
   if (state.value === 'request' && !app.value?.has_credentials)
     return t('workbenchStart.createApplicationCredentials')
+  if (firstCallUnconfirmed.value) return t('workbenchStart.firstCallUnconfirmed')
   return props.connected ? t('portal.gettingStarted') : t('portal.onboardingTitle')
 })
 const choices = computed(() => (state.value === 'create' ? props.catalog : scoped.value))
@@ -64,6 +68,9 @@ function configure(tab: 'scope' | 'credentials') {
   const target = tab === 'scope' ? enabled.value[0] : app.value
   if (target)
     emit('navigate', 'applications', new URLSearchParams({ application_id: target.id, tab }))
+}
+function openRequestLogs() {
+  if (app.value) emit('navigate', 'logs', new URLSearchParams({ application_id: app.value.id }))
 }
 </script>
 
@@ -92,6 +99,7 @@ function configure(tab: 'scope' | 'credentials') {
         >
       </template>
       <template v-else>
+        <p v-if="firstCallUnconfirmed">{{ t('workbenchStart.firstCallNext') }}</p>
         <Steps
           v-if="!connected"
           direction="vertical"
@@ -127,6 +135,12 @@ function configure(tab: 'scope' | 'credentials') {
             :disabled="!ready"
             @click="configure('credentials')"
             >{{ t('credentialsDialog.applicationCredentials') }}</Button
+          >
+          <Button
+            v-if="firstCallUnconfirmed"
+            type="text"
+            @click="openRequestLogs"
+            >{{ t('overviewConsole.viewLogs') }}</Button
           >
           <Button
             type="text"
