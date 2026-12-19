@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -11,6 +12,7 @@ import (
 )
 
 type testEvidenceView struct {
+	Status            string    `json:"status"`
 	ServiceTarget     string    `json:"service_target"`
 	ServiceDigest     string    `json:"service_digest"`
 	Asserted          bool      `json:"asserted"`
@@ -27,6 +29,12 @@ type testEvidenceView struct {
 	Mode              string    `json:"mode"`
 	Passed            bool      `json:"passed"`
 }
+
+var evidenceCompilerDigest = sync.OnceValue(contract.CompilerDigest)
+
+var defaultEvidencePolicyDigest = sync.OnceValues(func() (string, error) {
+	return configDigest(contract.DefaultRuntimePolicy())
+})
 
 func (s *service) recordTestEvidence(ctx context.Context, route contract.Route, form draftTestForm, result draftTestResult) (*testEvidenceView, error) {
 	if result.Target == nil {
@@ -49,7 +57,7 @@ func (s *service) recordTestEvidence(ctx context.Context, route contract.Route, 
 	if err = tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active FOR SHARE").Scan(&current); err != nil {
 		return nil, err
 	}
-	compiler := contract.CompilerDigest()
+	compiler := evidenceCompilerDigest()
 	digest, err := draftRevision(route)
 	if err != nil {
 		return nil, err
@@ -95,20 +103,40 @@ SELECT id,draft_generation,$2,$3,$4,$5 FROM management.apis WHERE id=$1 RETURNIN
 	if err != nil {
 		return nil, err
 	}
-	out := &testEvidenceView{APIRevisionID: apiRevision, APIDigest: digest, ServiceRevisionID: result.Target.Revision, ServiceTarget: result.Target.Kind, ServiceDigest: result.Target.Digest,
-		CompilerDigest: compiler, PolicyDigest: policyDigest, Mode: form.Mode, Passed: passed}
-	err = tx.QueryRow(ctx, `INSERT INTO management.test_evidence(api_revision_id,service_revision_id,policy_digest,compiler_digest,input_digest,result_digest,mode,passed,actor_id,candidate_digest,service_target,service_digest)
-VALUES($1,nullif($2,'')::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id::text,created_at`, apiRevision, result.Target.Revision, policyDigest, compiler, inputDigest, resultDigest, form.Mode, passed, actor(ctx).ID, digest, result.Target.Kind, result.Target.Digest).Scan(&out.ID, &out.CreatedAt)
+	var evidenceID string
+	err = tx.QueryRow(ctx, `INSERT INTO management.test_evidence(api_id,api_revision_id,service_revision_id,policy_digest,compiler_digest,input_digest,result_digest,mode,passed,actor_id,candidate_digest,service_target,service_digest,service_draft_generation)
+VALUES($1,$2,nullif($3,'')::uuid,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,nullif($14::bigint,0)) RETURNING id::text`, route.ID, apiRevision, result.Target.Revision, policyDigest, compiler, inputDigest, resultDigest, form.Mode, passed, actor(ctx).ID, digest, result.Target.Kind, result.Target.Digest, result.Target.DraftGeneration).Scan(&evidenceID)
 	if err != nil {
 		return nil, err
 	}
+	out, err := readTestEvidence(ctx, tx, route.ID, evidenceID)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, errors.New("Recorded test evidence could not be read")
+	}
 	return out, tx.Commit(ctx)
 }
-func latestTestEvidence(ctx context.Context, db resourceReader, id string) (*testEvidenceView, error) {
+
+func readTestEvidence(ctx context.Context, db resourceReader, apiID, evidenceID string) (*testEvidenceView, error) {
+	policyDigest, err := defaultEvidencePolicyDigest()
+	if err != nil {
+		return nil, err
+	}
 	var out testEvidenceView
-	err := db.QueryRow(ctx, `SELECT e.id::text,coalesce(r.id::text,''),e.candidate_digest,coalesce(e.service_revision_id::text,''),e.compiler_digest,e.policy_digest,e.created_at,e.mode,e.passed,e.asserted,e.case_key,e.successful_case,coalesce(e.change_set_id::text,''),e.service_target,e.service_digest
-FROM management.test_evidence e LEFT JOIN management.api_revisions r ON r.id=e.api_revision_id WHERE r.api_id=$1 OR e.candidate_api_id=$1 ORDER BY e.created_at DESC,e.id DESC LIMIT 1`, id).
-		Scan(&out.ID, &out.APIRevisionID, &out.APIDigest, &out.ServiceRevisionID, &out.CompilerDigest, &out.PolicyDigest, &out.CreatedAt, &out.Mode, &out.Passed, &out.Asserted, &out.CaseKey, &out.SuccessfulCase, &out.ChangeSetID, &out.ServiceTarget, &out.ServiceDigest)
+	err = db.QueryRow(ctx, `SELECT e.id::text,coalesce(e.api_revision_id::text,''),e.candidate_digest,coalesce(e.service_revision_id::text,''),e.compiler_digest,e.policy_digest,e.created_at,e.mode,e.passed,e.asserted,e.case_key,e.successful_case,coalesce(e.change_set_id::text,''),e.service_target,e.service_digest,
+ management.api_test_evidence_status(e.test_record,a,u,coalesce('sha256:' || nullif(policy.policy_hash,''),$3),$4)
+FROM management.apis a
+JOIN management.services u ON u.id=a.service_id
+CROSS JOIN auth.active_operating_policy policy
+JOIN LATERAL (
+ SELECT evidence.*, evidence AS test_record FROM management.test_evidence evidence
+ WHERE evidence.api_id=a.id AND ($2='' OR evidence.id=nullif($2,'')::uuid)
+ ORDER BY evidence.created_at DESC,evidence.id DESC LIMIT 1
+) e ON true
+WHERE a.id=$1`, apiID, evidenceID, policyDigest, evidenceCompilerDigest()).
+		Scan(&out.ID, &out.APIRevisionID, &out.APIDigest, &out.ServiceRevisionID, &out.CompilerDigest, &out.PolicyDigest, &out.CreatedAt, &out.Mode, &out.Passed, &out.Asserted, &out.CaseKey, &out.SuccessfulCase, &out.ChangeSetID, &out.ServiceTarget, &out.ServiceDigest, &out.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

@@ -352,7 +352,19 @@ export interface StreamPolicy {
   max_bytes: number
 }
 
+export type TestEvidenceStatus =
+  | 'none'
+  | 'candidate'
+  | 'compiler_changed'
+  | 'policy_changed'
+  | 'api_changed'
+  | 'service_changed'
+  | 'pending'
+  | 'passed'
+  | 'failed'
+
 export interface TestEvidence {
+  status: Exclude<TestEvidenceStatus, 'none'>
   service_target: 'applied' | 'pending'
   service_digest: string
   asserted: boolean

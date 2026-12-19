@@ -24,18 +24,6 @@ VALUES (sqlc.arg(service_id)::uuid, sqlc.arg(draft_generation), sqlc.arg(digest)
 -- name: GetServiceRevision :one
 SELECT * FROM management.service_revisions WHERE id = sqlc.arg(id)::uuid;
 
--- name: InsertTestEvidence :one
-INSERT INTO management.test_evidence(api_revision_id, candidate_digest, service_revision_id, policy_digest, compiler_digest,
-  input_digest, result_digest, mode, passed, actor_id)
-VALUES (sqlc.arg(api_revision_id)::uuid, sqlc.arg(candidate_digest), sqlc.arg(service_revision_id)::uuid, sqlc.arg(policy_digest),
-  sqlc.arg(compiler_digest), sqlc.arg(input_digest), sqlc.arg(result_digest), sqlc.arg(mode), sqlc.arg(passed), sqlc.arg(actor_id)::uuid)
-RETURNING *;
-
--- name: ListRevisionEvidence :many
-SELECT * FROM management.test_evidence
-WHERE api_revision_id = sqlc.arg(api_revision_id)::uuid AND service_revision_id = sqlc.arg(service_revision_id)::uuid
-ORDER BY created_at DESC, id;
-
 -- name: InsertChangeSet :one
 INSERT INTO management.change_sets(actor_id, base_version_id, digest, selections, preview, expires_at)
 VALUES (sqlc.arg(actor_id)::uuid, sqlc.narg(base_version_id)::bigint, sqlc.arg(digest), sqlc.arg(selections)::jsonb,

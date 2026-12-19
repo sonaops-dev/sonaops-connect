@@ -75,7 +75,10 @@ func (q *Queries) InsertReleaseCatalog(ctx context.Context, arg InsertReleaseCat
 }
 
 const listAPISummaries = `-- name: ListAPISummaries :many
-WITH selected AS MATERIALIZED (
+WITH current_policy AS MATERIALIZED (
+  SELECT coalesce('sha256:' || nullif(policy_hash, ''), $2::text) AS digest
+  FROM auth.active_operating_policy
+), selected AS MATERIALIZED (
   SELECT a.id, a.key, a.name, a.method, a.path, a.group_id, g.name AS group_name,
          p.id AS product_id, p.name AS product_name, a.service_id, a.enabled, a.draft_definition,
          a.draft_generation, (published.api_id IS NOT NULL)::boolean AS published,
@@ -97,22 +100,22 @@ WITH selected AS MATERIALIZED (
       ELSE 'unpublished_changes'
     END AS status
   ) publication
-  WHERE a.key > $1::text
-    AND ($2::text[] IS NULL OR a.id = ANY($2::text[]::uuid[]))
-    AND ($3::boolean OR EXISTS (
+  WHERE a.key > $3::text
+    AND ($4::text[] IS NULL OR a.id = ANY($4::text[]::uuid[]))
+    AND ($5::boolean OR EXISTS (
       SELECT 1 FROM management.resource_permissions permission
-      WHERE permission.actor_type = $4::text AND permission.actor_key = $5::text
+      WHERE permission.actor_type = $6::text AND permission.actor_key = $7::text
         AND permission.scope = 'apis:read' AND permission.resource_kind = 'api' AND permission.resource_id = a.id
     ))
-    AND ($6::text = '' OR
-      strpos(lower(concat_ws(' ', a.name, a.path, g.name, p.name, a.method, a.key)), lower($6::text)) > 0)
-    AND ($7::uuid IS NULL OR p.id = $7::uuid)
-    AND ($8::uuid IS NULL OR g.id = $8::uuid)
-    AND ($9::uuid IS NULL OR a.service_id = $9::uuid
-      OR published.service_id = $9::uuid)
-    AND ($10::text = '' OR a.method = $10::text)
-    AND ($11::text = '' OR publication.status = $11::text)
-  ORDER BY a.key LIMIT $12::integer
+    AND ($8::text = '' OR
+      strpos(lower(concat_ws(' ', a.name, a.path, g.name, p.name, a.method, a.key)), lower($8::text)) > 0)
+    AND ($9::uuid IS NULL OR p.id = $9::uuid)
+    AND ($10::uuid IS NULL OR g.id = $10::uuid)
+    AND ($11::uuid IS NULL OR a.service_id = $11::uuid
+      OR published.service_id = $11::uuid)
+    AND ($12::text = '' OR a.method = $12::text)
+    AND ($13::text = '' OR publication.status = $13::text)
+  ORDER BY a.key LIMIT $14::integer
 )
 SELECT a.id::text AS id, a.key, a.name, a.method, a.path, a.group_id::text AS group_id, a.group_name,
        a.product_id::text AS product_id, a.product_name, a.service_id::text AS service_id, u.name AS service_name,
@@ -122,26 +125,46 @@ SELECT a.id::text AS id, a.key, a.name, a.method, a.path, a.group_id::text AS gr
        coalesce(a.published_group_id::text, '')::text AS published_group_id,
        coalesce(a.published_group_name, '') AS published_group_name,
        coalesce((a.draft_definition->>'rate_per_minute')::integer, 0)::integer AS rate_per_minute,
-       a.draft_generation
+       a.draft_generation,
+       management.api_test_evidence_status(evidence, api_draft, u,
+         policy.digest, $1::text)::text AS test_status,
+       coalesce(evidence.mode, '')::text AS test_mode,
+       CASE
+         WHEN NOT a.enabled THEN 'api_disabled'
+         WHEN NOT u.enabled THEN 'service_disabled'
+         WHEN u.published_revision_id IS NULL THEN 'service_unapplied'
+         WHEN a.publication_status = 'published' THEN 'unchanged'
+         ELSE ''
+       END::text AS publish_blocker
 FROM selected a
+JOIN management.apis api_draft ON api_draft.id = a.id
 JOIN management.services u ON u.id = a.service_id
+CROSS JOIN current_policy policy
+LEFT JOIN LATERAL (
+  SELECT test.id FROM management.test_evidence test
+  WHERE test.api_id = a.id
+  ORDER BY test.created_at DESC, test.id DESC LIMIT 1
+) latest ON true
+LEFT JOIN management.test_evidence evidence ON evidence.id = latest.id
 LEFT JOIN management.products published_product ON published_product.id = a.published_product_id
 ORDER BY a.key
 `
 
 type ListAPISummariesParams struct {
-	CursorKey     string
-	SelectedIds   []string
-	CanReadAll    bool
-	ActorType     string
-	ActorKey      string
-	SearchText    string
-	ProductFilter pgtype.UUID
-	GroupFilter   pgtype.UUID
-	ServiceFilter pgtype.UUID
-	MethodFilter  string
-	StatusFilter  string
-	RowLimit      int32
+	CompilerDigest      string
+	DefaultPolicyDigest string
+	CursorKey           string
+	SelectedIds         []string
+	CanReadAll          bool
+	ActorType           string
+	ActorKey            string
+	SearchText          string
+	ProductFilter       pgtype.UUID
+	GroupFilter         pgtype.UUID
+	ServiceFilter       pgtype.UUID
+	MethodFilter        string
+	StatusFilter        string
+	RowLimit            int32
 }
 
 type ListAPISummariesRow struct {
@@ -165,10 +188,15 @@ type ListAPISummariesRow struct {
 	PublishedGroupName   string
 	RatePerMinute        int32
 	DraftGeneration      int64
+	TestStatus           string
+	TestMode             string
+	PublishBlocker       string
 }
 
 func (q *Queries) ListAPISummaries(ctx context.Context, arg ListAPISummariesParams) ([]ListAPISummariesRow, error) {
 	rows, err := q.db.Query(ctx, listAPISummaries,
+		arg.CompilerDigest,
+		arg.DefaultPolicyDigest,
 		arg.CursorKey,
 		arg.SelectedIds,
 		arg.CanReadAll,
@@ -210,6 +238,9 @@ func (q *Queries) ListAPISummaries(ctx context.Context, arg ListAPISummariesPara
 			&i.PublishedGroupName,
 			&i.RatePerMinute,
 			&i.DraftGeneration,
+			&i.TestStatus,
+			&i.TestMode,
+			&i.PublishBlocker,
 		); err != nil {
 			return nil, err
 		}

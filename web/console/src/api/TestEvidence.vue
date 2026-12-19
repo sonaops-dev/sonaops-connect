@@ -4,11 +4,10 @@ import { computed } from 'vue'
 import { timestamp, type TestEvidence } from '../../../shared/src/api'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import { t } from '../../../shared/src/locale'
+import { testEvidenceLabels, testEvidenceTone } from './testEvidencePresentation'
 
 const props = defineProps<{
   evidence?: TestEvidence | null
-  revision?: string
-  serviceConfigId?: string
   technical?: boolean
   notice?: string
   releaseHint?: string
@@ -27,24 +26,15 @@ const summary = computed(() => {
   if (props.notice) return { status: 'warning', label: props.notice } as const
   const record = props.evidence
   if (!record) return { status: 'normal', label: t('apiTesting.noRecord') } as const
-  if (record.service_target === 'pending')
-    return { status: 'warning', label: t('apiTesting.pendingRecord') } as const
-  if (
-    (record.api_digest && record.api_digest !== props.revision) ||
-    (props.serviceConfigId && record.service_revision_id !== props.serviceConfigId)
-  )
-    return { status: 'warning', label: t('apiTesting.outdated') } as const
-  if (!props.serviceConfigId || !record.api_digest || !props.revision)
-    return { status: 'normal', label: t('apiTesting.unverified') } as const
-  if (record.asserted)
+  if (record.status !== 'passed' && record.status !== 'failed')
     return {
-      status: record.passed ? 'success' : 'warning',
-      label: t(record.passed ? 'apiTesting.casePassed' : 'apiTesting.caseFailed'),
-    } as const
+      status: testEvidenceTone(record.status),
+      label: t(testEvidenceLabels[record.status]),
+    }
   const mode = t(record.mode === 'live' ? 'testWorkbench.liveTest' : 'testWorkbench.simulation')
   return {
-    status: record.passed ? 'success' : 'warning',
-    label: t(record.passed ? 'apiTesting.passed' : 'apiTesting.failed', { mode }),
+    status: testEvidenceTone(record.status),
+    label: t(record.status === 'passed' ? 'apiTesting.passed' : 'apiTesting.failed', { mode }),
   } as const
 })
 </script>

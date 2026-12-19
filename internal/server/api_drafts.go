@@ -309,7 +309,7 @@ func (s *service) readAPIDraft(ctx context.Context, id string) (api, error) {
 	item.Published, item.PublicationStatus = publication.Published, publication.PublicationStatus
 	item.PublishedProductID, item.PublishedProduct = publication.PublishedProductID, publication.PublishedProductName
 	item.PublishedGroupID, item.PublishedGroup = publication.PublishedGroupID, publication.PublishedGroupName
-	item.TestEvidence, err = latestTestEvidence(ctx, tx, id)
+	item.TestEvidence, err = readTestEvidence(ctx, tx, id, "")
 	if err != nil {
 		return item, err
 	}

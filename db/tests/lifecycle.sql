@@ -89,9 +89,9 @@ BEGIN
   EXCEPTION WHEN check_violation THEN NULL; END;
   INSERT INTO management.change_sets(actor_id,digest,selections,preview,expires_at)
     VALUES(actor_key,digest_value,'[]','{}',now()+interval '1 hour') RETURNING id INTO change_key;
-  INSERT INTO management.test_evidence(api_revision_id,candidate_digest,change_set_id,candidate_api_id,service_revision_id,service_digest,
+  INSERT INTO management.test_evidence(api_id,candidate_digest,change_set_id,service_revision_id,service_digest,
     policy_digest,compiler_digest,input_digest,result_digest,mode,passed,actor_id,asserted,case_key,successful_case)
-    VALUES(api_revision_key,digest_value,change_key,api_key,service_revision_key,digest_value,digest_value,digest_value,digest_value,digest_value,
+    VALUES(api_key,digest_value,change_key,service_revision_key,digest_value,digest_value,digest_value,digest_value,digest_value,
       'simulate',true,actor_key,true,'independent-success',true) RETURNING id INTO evidence_key;
   INSERT INTO management.change_set_reviews(change_set_id,digest,plan_digest,evidence_ids,actor_id,expires_at)
     VALUES(change_key,digest_value,digest_value,ARRAY[evidence_key],actor_key,now()+interval '1 hour') RETURNING id INTO review_key;
@@ -104,7 +104,7 @@ BEGIN
     RAISE EXCEPTION 'Review record was deletable';
   EXCEPTION WHEN check_violation THEN NULL; END;
   BEGIN
-    UPDATE management.test_evidence SET passed=false WHERE api_revision_id=api_revision_key;
+    UPDATE management.test_evidence SET passed=false WHERE id=evidence_key;
     RAISE EXCEPTION 'Test evidence was mutable';
   EXCEPTION WHEN check_violation THEN NULL; END;
   INSERT INTO management.developers(id,name,kind) VALUES(developer_key,'Test developer','organization');
@@ -158,11 +158,16 @@ DECLARE
   abandoned_evidence uuid;
   temporary_evidence uuid;
   retained_evidence uuid;
+  api_key uuid;
+  api_revision_key uuid;
+  service_revision_key uuid;
   release_key bigint;
   old_instance uuid := gen_random_uuid();
   live_instance uuid := gen_random_uuid();
   digest_value text := 'sha256:' || repeat('c', 64);
 BEGIN
+  SELECT api_id,id INTO api_key,api_revision_key FROM management.api_revisions LIMIT 1;
+  SELECT id INTO service_revision_key FROM management.service_revisions LIMIT 1;
   INSERT INTO management.change_sets(actor_id,digest,selections,preview,expires_at)
     VALUES(actor_key,digest_value,'[]','{}',now()+interval '1 hour') RETURNING id INTO fresh_preview;
   INSERT INTO management.change_sets(actor_id,digest,selections,preview,created_at,expires_at)
@@ -172,19 +177,19 @@ BEGIN
   INSERT INTO management.change_sets(actor_id,digest,selections,preview,status,created_at,expires_at,published_version_id,published_generation)
     VALUES(actor_key,digest_value,'[]','{}','published',now()-interval '3 days',now()-interval '2 days',release_key,1)
     RETURNING id INTO published_preview;
-  INSERT INTO management.test_evidence(candidate_digest,change_set_id,service_target,service_digest,policy_digest,
+  INSERT INTO management.test_evidence(api_id,candidate_digest,change_set_id,service_revision_id,service_digest,policy_digest,
     compiler_digest,input_digest,result_digest,mode,passed,actor_id)
-    VALUES(digest_value,abandoned_preview,'pending',digest_value,digest_value,digest_value,digest_value,digest_value,
+    VALUES(api_key,digest_value,abandoned_preview,service_revision_key,digest_value,digest_value,digest_value,digest_value,digest_value,
       'simulate',true,actor_key) RETURNING id INTO abandoned_evidence;
   INSERT INTO management.change_set_reviews(change_set_id,digest,plan_digest,evidence_ids,actor_id,expires_at)
     VALUES(abandoned_preview,digest_value,digest_value,ARRAY[abandoned_evidence],actor_key,now()-interval '2 days');
-  INSERT INTO management.test_evidence(candidate_digest,service_target,service_digest,policy_digest,
+  INSERT INTO management.test_evidence(api_id,api_revision_id,candidate_digest,service_target,service_draft_generation,service_digest,policy_digest,
     compiler_digest,input_digest,result_digest,mode,passed,actor_id,created_at)
-    VALUES(digest_value,'pending',digest_value,digest_value,digest_value,digest_value,digest_value,
+    VALUES(api_key,api_revision_key,digest_value,'pending',1,digest_value,digest_value,digest_value,digest_value,digest_value,
       'simulate',true,actor_key,now()-interval '31 days') RETURNING id INTO temporary_evidence;
-  INSERT INTO management.test_evidence(candidate_digest,service_target,service_digest,policy_digest,
+  INSERT INTO management.test_evidence(api_id,api_revision_id,candidate_digest,service_target,service_draft_generation,service_digest,policy_digest,
     compiler_digest,input_digest,result_digest,mode,passed,actor_id,created_at)
-    VALUES(digest_value,'pending',digest_value,digest_value,digest_value,digest_value,digest_value,
+    VALUES(api_key,api_revision_key,digest_value,'pending',1,digest_value,digest_value,digest_value,digest_value,digest_value,
       'simulate',true,actor_key,now()-interval '31 days') RETURNING id INTO retained_evidence;
   INSERT INTO management.change_set_reviews(change_set_id,digest,plan_digest,evidence_ids,actor_id,expires_at)
     VALUES(published_preview,'sha256:' || repeat('d',64),digest_value,ARRAY[retained_evidence],actor_key,now()-interval '2 days');

@@ -527,7 +527,10 @@ async function closeEditor() {
   if (!saving.value && !workbenchBusy() && (await confirmEditorLeave())) hideEditor()
 }
 async function closeTest() {
-  if (!workbenchBusy() && (await confirmEditorLeave())) testingID.value = ''
+  if (!workbenchBusy() && (await confirmEditorLeave())) {
+    testingID.value = ''
+    void directory.refreshInBackground()
+  }
 }
 async function closeImport() {
   if (!importForm.value?.hasChanges() || (await confirmDiscard(t('apiDraft.discardImport'))))
@@ -695,6 +698,7 @@ async function prepareTest() {
 function recordEvidence(id: string, record: EvidenceRecord) {
   const api = data.value.api
   if (api?.id === id) data.value = { ...data.value, api: { ...api, test_evidence: record } }
+  void directory.refreshInBackground()
 }
 
 const canEditCurrent = computed(
@@ -1156,8 +1160,6 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
             <TestEvidence
               v-if="!testProblem"
               :evidence="currentApi?.test_evidence"
-              :revision="route.revision"
-              :service-config-id="editorTestService?.applied?.revision"
               :notice="needsSave ? publishProblem : ''"
               :release-hint="needsSave ? '' : publishProblem || t('apiTesting.reviewRequired')"
             />
@@ -1227,8 +1229,6 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
       <TestEvidence
         v-if="testing.test_evidence"
         :evidence="testing.test_evidence"
-        :revision="testing.revision"
-        :service-config-id="standaloneTestService?.applied?.revision"
       />
     </template>
   </TestWorkbench>

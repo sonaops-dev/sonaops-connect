@@ -254,14 +254,15 @@ CREATE TABLE management.api_revisions (
 );
 CREATE TABLE management.test_evidence (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  api_revision_id uuid REFERENCES management.api_revisions,
+  api_id uuid NOT NULL,
+  api_revision_id uuid,
   candidate_digest text NOT NULL CHECK (candidate_digest ~ '^sha256:[0-9a-f]{64}$'),
   change_set_id uuid,
-  candidate_api_id uuid,
   asserted bool NOT NULL DEFAULT false,
   case_key text NOT NULL DEFAULT '',
   successful_case bool NOT NULL DEFAULT false,
   service_revision_id uuid REFERENCES management.service_revisions,
+  service_draft_generation bigint CHECK (service_draft_generation > 0),
   service_target text NOT NULL DEFAULT 'applied' CHECK(service_target IN ('applied','pending')),
   service_digest text NOT NULL CHECK(service_digest ~ '^sha256:[0-9a-f]{64}$'),
   policy_digest text NOT NULL CHECK (policy_digest ~ '^sha256:[0-9a-f]{64}$'),
@@ -272,9 +273,34 @@ CREATE TABLE management.test_evidence (
   passed bool NOT NULL,
   actor_id uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  CHECK((service_target='applied' AND service_revision_id IS NOT NULL) OR (service_target='pending' AND service_revision_id IS NULL))
+  FOREIGN KEY (api_revision_id, api_id) REFERENCES management.api_revisions(id, api_id),
+  CHECK ((change_set_id IS NULL) = (api_revision_id IS NOT NULL)),
+  CHECK ((service_target='applied' AND service_revision_id IS NOT NULL AND service_draft_generation IS NULL)
+      OR (service_target='pending' AND service_revision_id IS NULL AND service_draft_generation IS NOT NULL))
 );
-CREATE INDEX evidence_revision ON management.test_evidence(api_revision_id, service_revision_id, created_at DESC);
+CREATE INDEX evidence_latest_api ON management.test_evidence(api_id, created_at DESC, id DESC);
+
+CREATE FUNCTION management.api_test_evidence_status(evidence management.test_evidence, draft management.apis,
+  service management.services, active_policy_digest text, active_compiler_digest text) RETURNS text
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+  SELECT CASE
+    WHEN evidence.id IS NULL THEN 'none'
+    WHEN evidence.change_set_id IS NOT NULL THEN 'candidate'
+    WHEN evidence.compiler_digest <> active_compiler_digest THEN 'compiler_changed'
+    WHEN evidence.policy_digest <> active_policy_digest THEN 'policy_changed'
+    WHEN (SELECT definition FROM management.api_revisions WHERE id=evidence.api_revision_id)
+      IS DISTINCT FROM management.api_definition(draft) THEN 'api_changed'
+    WHEN evidence.service_target = 'pending' THEN
+      CASE WHEN evidence.service_draft_generation <> service.draft_generation THEN 'service_changed' ELSE 'pending' END
+    WHEN evidence.service_revision_id IS DISTINCT FROM service.published_revision_id
+      OR evidence.service_digest IS DISTINCT FROM (SELECT digest FROM management.service_revisions WHERE id=service.published_revision_id)
+      THEN 'service_changed'
+    WHEN evidence.passed THEN 'passed'
+    ELSE 'failed'
+  END
+$$;
+REVOKE ALL ON FUNCTION management.api_test_evidence_status(management.test_evidence,management.apis,management.services,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION management.api_test_evidence_status(management.test_evidence,management.apis,management.services,text,text) TO sona_server;
 CREATE FUNCTION management.reject_revision_mutation() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
@@ -433,6 +459,7 @@ CREATE TABLE gateway.schema_baseline (
 CREATE TABLE gateway.versions (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   snapshot jsonb NOT NULL CHECK (jsonb_typeof(snapshot) = 'object'),
+  policy_hash text GENERATED ALWAYS AS (snapshot->>'policy_hash') STORED,
   kind text NOT NULL CHECK (kind IN ('api', 'bundle', 'rollback', 'inbound', 'service', 'policy', 'system')),
   actor uuid NOT NULL,
   actor_type text NOT NULL CHECK (actor_type IN ('account', 'operator_account', 'management_client', 'external_operator')),
@@ -1090,7 +1117,7 @@ FROM auth.accounts WHERE role='developer';
 CREATE VIEW auth.active_operating_policy AS
 SELECT a.generation, coalesce(v.snapshot->>'schema_version','') AS schema_version,
        v.snapshot->'payload'->'policy' AS policy,
-       coalesce(v.snapshot->>'policy_hash','') AS policy_hash,
+       coalesce(v.policy_hash,'') AS policy_hash,
        coalesce(v.snapshot->>'compiler_digest','') AS compiler_digest
 FROM gateway.active a LEFT JOIN gateway.versions v ON v.id = a.version_id;
 GRANT SELECT ON auth.active_operating_policy TO sona_auth, sona_server;

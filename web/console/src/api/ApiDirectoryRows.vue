@@ -6,6 +6,7 @@ import HttpMethod from '../../../shared/src/HttpMethod.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
 import type { APIListItem } from '../consoleAPI'
 import { useConsoleAccess } from '../access'
+import { testEvidenceLabels, testEvidenceTone } from './testEvidencePresentation'
 
 defineProps<{
   rows: APIListItem[]
@@ -20,6 +21,11 @@ const emit = defineEmits<{
   toggle: [row: APIListItem]
 }>()
 const access = useConsoleAccess()
+const publishBlockerLabels = {
+  api_disabled: 'apiTesting.disabled',
+  service_disabled: 'apiTesting.serviceDisabled',
+  service_unapplied: 'apiTesting.pendingService',
+} as const
 </script>
 
 <template>
@@ -69,6 +75,19 @@ const access = useConsoleAccess()
           :status="row.enabled ? 'success' : 'normal'"
           :text="t(row.enabled ? 'common.enabled' : 'common.disabled')"
         />
+        <StatusText
+          :status="testEvidenceTone(row.test_status)"
+          :text="t(testEvidenceLabels[row.test_status])"
+        />
+        <span
+          v-if="
+            row.publish_blocker &&
+            row.publish_blocker !== 'unchanged' &&
+            access.can('releases:publish', 'api', row.id)
+          "
+          class="muted"
+          >{{ t(publishBlockerLabels[row.publish_blocker]) }}</span
+        >
       </div>
       <div class="api-actions">
         <Button
@@ -95,7 +114,7 @@ const access = useConsoleAccess()
           <template #content>
             <Doption @click="emit('copy', row)">{{ t('workspace.copy') }}</Doption>
             <Doption
-              v-if="row.enabled && row.publication_status !== 'published'"
+              v-if="!row.publish_blocker"
               @click="emit('preview', row)"
               >{{ t('workspace.preview') }}</Doption
             >

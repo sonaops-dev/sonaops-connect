@@ -122,7 +122,7 @@ WHERE change_set_id=$1 AND plan_digest=$2 AND digest=$3 AND expires_at>now()`,
 		var approved bool
 		err = tx.QueryRow(ctx, `
 SELECT EXISTS(SELECT 1 FROM management.test_evidence
- WHERE id=ANY($1::text[]::uuid[]) AND candidate_api_id=$2 AND input_digest=$3
+ WHERE id=ANY($1::text[]::uuid[]) AND change_set_id IS NOT NULL AND api_id=$2 AND input_digest=$3
  AND passed AND asserted AND mode='simulate' AND compiler_digest=$4)`,
 			evidence, apiID, sampleDigest, contract.CompilerDigest()).Scan(&approved)
 		if err != nil {

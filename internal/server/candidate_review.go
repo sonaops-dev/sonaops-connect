@@ -75,12 +75,12 @@ type candidateSample struct {
 	Input              draftTestInput    `json:"input"`
 	Fixture            candidateFixture  `json:"fixture"`
 	Expected           sampleResponse    `json:"expected"`
-	ExpectedService   *sampleService   `json:"expected_service"`
+	ExpectedService    *sampleService    `json:"expected_service"`
 }
 
 type sampleActual struct {
 	Validation *sampleValidation `json:"validation,omitempty"`
-	Service   sampleService    `json:"service"`
+	Service    sampleService     `json:"service"`
 	Response   sampleResponse    `json:"response"`
 }
 
@@ -276,7 +276,7 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 		return out, err
 	}
 	successful := successfulSample(route, in)
-	evidence := &testEvidenceView{ServiceTarget: "applied", ServiceDigest: serviceDigest, Asserted: true, CaseKey: in.CaseKey, ChangeSetID: id, SuccessfulCase: successful, APIDigest: digest, ServiceRevisionID: service.Revision, CompilerDigest: contract.CompilerDigest(), PolicyDigest: policy, Mode: "simulate", Passed: out.Passed}
+	evidence := &testEvidenceView{Status: "candidate", ServiceTarget: "applied", ServiceDigest: serviceDigest, Asserted: true, CaseKey: in.CaseKey, ChangeSetID: id, SuccessfulCase: successful, APIDigest: digest, ServiceRevisionID: service.Revision, CompilerDigest: contract.CompilerDigest(), PolicyDigest: policy, Mode: "simulate", Passed: out.Passed}
 	tx, err = s.DB.Begin(ctx)
 	if err != nil {
 		return out, err
@@ -292,7 +292,7 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	if !valid {
 		return out, releaseFault{"Test execution expired"}
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO management.test_evidence(attempt_id,candidate_digest,change_set_id,candidate_api_id,service_revision_id,policy_digest,compiler_digest,input_digest,result_digest,mode,passed,asserted,successful_case,actor_id,case_key,service_target,service_digest)
+	err = tx.QueryRow(ctx, `INSERT INTO management.test_evidence(attempt_id,candidate_digest,change_set_id,api_id,service_revision_id,policy_digest,compiler_digest,input_digest,result_digest,mode,passed,asserted,successful_case,actor_id,case_key,service_target,service_digest)
  VALUES($14,$1,$2,$3,$4,$5,$6,$7,$8,'simulate',$9,true,$10,$11,$12,'applied',$13) RETURNING id::text,created_at`,
 		digest, id, in.APIID, service.Revision, policy, contract.CompilerDigest(), inputDigest, resultDigest, out.Passed, successful, actor(ctx).ID, in.CaseKey, serviceDigest, attempt).Scan(&evidence.ID, &evidence.CreatedAt)
 	if err != nil {

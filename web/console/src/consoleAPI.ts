@@ -1,5 +1,10 @@
 import { manageAPI } from '../../shared/src/pageData'
-import type { Application, EffectiveGovernance, GovernanceLimits } from '../../shared/src/api'
+import type {
+  Application,
+  EffectiveGovernance,
+  GovernanceLimits,
+  TestEvidenceStatus,
+} from '../../shared/src/api'
 import type { PlatformBrand } from '../../shared/src/usePlatform'
 import type { ReleaseKind } from './releaseKinds'
 
@@ -24,6 +29,9 @@ export interface APIListItem {
   published_group?: string
   rate_per_minute: number
   generation: number
+  test_status: TestEvidenceStatus
+  test_mode?: 'simulate' | 'live'
+  publish_blocker?: 'api_disabled' | 'service_disabled' | 'service_unapplied' | 'unchanged'
 }
 
 export interface APIListPage {

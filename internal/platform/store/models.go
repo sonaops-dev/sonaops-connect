@@ -71,26 +71,3 @@ type ManagementServiceRevision struct {
 	ActorID         pgtype.UUID
 	CreatedAt       pgtype.Timestamptz
 }
-
-type ManagementTestEvidence struct {
-	ID                pgtype.UUID
-	ApiRevisionID     pgtype.UUID
-	CandidateDigest   string
-	ChangeSetID       pgtype.UUID
-	CandidateApiID    pgtype.UUID
-	Asserted          bool
-	CaseKey           string
-	SuccessfulCase    bool
-	ServiceRevisionID pgtype.UUID
-	ServiceTarget     string
-	ServiceDigest     string
-	PolicyDigest      string
-	CompilerDigest    string
-	InputDigest       string
-	ResultDigest      string
-	Mode              string
-	Passed            bool
-	ActorID           pgtype.UUID
-	CreatedAt         pgtype.Timestamptz
-	AttemptID         pgtype.Int8
-}

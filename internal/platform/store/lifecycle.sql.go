@@ -245,66 +245,6 @@ func (q *Queries) InsertServiceRevision(ctx context.Context, arg InsertServiceRe
 	return i, err
 }
 
-const insertTestEvidence = `-- name: InsertTestEvidence :one
-INSERT INTO management.test_evidence(api_revision_id, candidate_digest, service_revision_id, policy_digest, compiler_digest,
-  input_digest, result_digest, mode, passed, actor_id)
-VALUES ($1::uuid, $2, $3::uuid, $4,
-  $5, $6, $7, $8, $9, $10::uuid)
-RETURNING id, api_revision_id, candidate_digest, change_set_id, candidate_api_id, asserted, case_key, successful_case, service_revision_id, service_target, service_digest, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at, attempt_id
-`
-
-type InsertTestEvidenceParams struct {
-	ApiRevisionID     pgtype.UUID
-	CandidateDigest   string
-	ServiceRevisionID pgtype.UUID
-	PolicyDigest      string
-	CompilerDigest    string
-	InputDigest       string
-	ResultDigest      string
-	Mode              string
-	Passed            bool
-	ActorID           pgtype.UUID
-}
-
-func (q *Queries) InsertTestEvidence(ctx context.Context, arg InsertTestEvidenceParams) (ManagementTestEvidence, error) {
-	row := q.db.QueryRow(ctx, insertTestEvidence,
-		arg.ApiRevisionID,
-		arg.CandidateDigest,
-		arg.ServiceRevisionID,
-		arg.PolicyDigest,
-		arg.CompilerDigest,
-		arg.InputDigest,
-		arg.ResultDigest,
-		arg.Mode,
-		arg.Passed,
-		arg.ActorID,
-	)
-	var i ManagementTestEvidence
-	err := row.Scan(
-		&i.ID,
-		&i.ApiRevisionID,
-		&i.CandidateDigest,
-		&i.ChangeSetID,
-		&i.CandidateApiID,
-		&i.Asserted,
-		&i.CaseKey,
-		&i.SuccessfulCase,
-		&i.ServiceRevisionID,
-		&i.ServiceTarget,
-		&i.ServiceDigest,
-		&i.PolicyDigest,
-		&i.CompilerDigest,
-		&i.InputDigest,
-		&i.ResultDigest,
-		&i.Mode,
-		&i.Passed,
-		&i.ActorID,
-		&i.CreatedAt,
-		&i.AttemptID,
-	)
-	return i, err
-}
-
 const listGatewayInstances = `-- name: ListGatewayInstances :many
 SELECT instance_id, instance_name, desired_generation, loaded_generation, loaded_version_id, attempted_version_id, snapshot_digest, ready, serving, first_seen_at, last_seen_at, stopped_at, load_error FROM gateway.instances ORDER BY instance_id
 `
@@ -370,58 +310,6 @@ func (q *Queries) ListReleaseTargets(ctx context.Context, versionID int64) ([]Ga
 			&i.ObservedDigest,
 			&i.ObservedAt,
 			&i.LoadError,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listRevisionEvidence = `-- name: ListRevisionEvidence :many
-SELECT id, api_revision_id, candidate_digest, change_set_id, candidate_api_id, asserted, case_key, successful_case, service_revision_id, service_target, service_digest, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at, attempt_id FROM management.test_evidence
-WHERE api_revision_id = $1::uuid AND service_revision_id = $2::uuid
-ORDER BY created_at DESC, id
-`
-
-type ListRevisionEvidenceParams struct {
-	ApiRevisionID     pgtype.UUID
-	ServiceRevisionID pgtype.UUID
-}
-
-func (q *Queries) ListRevisionEvidence(ctx context.Context, arg ListRevisionEvidenceParams) ([]ManagementTestEvidence, error) {
-	rows, err := q.db.Query(ctx, listRevisionEvidence, arg.ApiRevisionID, arg.ServiceRevisionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ManagementTestEvidence
-	for rows.Next() {
-		var i ManagementTestEvidence
-		if err := rows.Scan(
-			&i.ID,
-			&i.ApiRevisionID,
-			&i.CandidateDigest,
-			&i.ChangeSetID,
-			&i.CandidateApiID,
-			&i.Asserted,
-			&i.CaseKey,
-			&i.SuccessfulCase,
-			&i.ServiceRevisionID,
-			&i.ServiceTarget,
-			&i.ServiceDigest,
-			&i.PolicyDigest,
-			&i.CompilerDigest,
-			&i.InputDigest,
-			&i.ResultDigest,
-			&i.Mode,
-			&i.Passed,
-			&i.ActorID,
-			&i.CreatedAt,
-			&i.AttemptID,
 		); err != nil {
 			return nil, err
 		}

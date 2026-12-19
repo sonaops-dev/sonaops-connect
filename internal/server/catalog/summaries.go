@@ -27,6 +27,9 @@ type Summary struct {
 	PublishedGroup     string `json:"published_group,omitempty"`
 	RatePerMinute      int    `json:"rate_per_minute"`
 	Generation         int64  `json:"generation"`
+	TestStatus         string `json:"test_status"`
+	TestMode           string `json:"test_mode,omitempty"`
+	PublishBlocker     string `json:"publish_blocker,omitempty"`
 }
 
 type Page struct {
@@ -54,6 +57,7 @@ func List(ctx context.Context, db store.DBTX, params store.ListAPISummariesParam
 			PublicationStatus: row.PublicationStatus, PublishedProductID: row.PublishedProductID,
 			PublishedProduct: row.PublishedProductName, PublishedGroupID: row.PublishedGroupID,
 			PublishedGroup: row.PublishedGroupName, RatePerMinute: int(row.RatePerMinute), Generation: row.DraftGeneration,
+			TestStatus: row.TestStatus, TestMode: row.TestMode, PublishBlocker: row.PublishBlocker,
 		})
 	}
 	return page, nil

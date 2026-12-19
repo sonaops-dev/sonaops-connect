@@ -273,6 +273,9 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if err != nil || len(publishedIDs) != 1 || publishedIDs[0] != a.ID {
 		t.Fatalf("unexpected APIs in published catalog: %v (%v)", publishedIDs, err)
 	}
+	if _, err := s.readAPISummaries(ctx, apiListFilters{Limit: 25}); err != nil {
+		t.Fatal(err)
+	}
 	readList := func(requestContext context.Context, query string) catalog.Page {
 		t.Helper()
 		response := httptest.NewRecorder()
@@ -316,6 +319,49 @@ VALUES ($1,$2,'apis:read','api',$3,$4)`, managementAccess(selectionContext).Acto
 	if len(selectedPage.Items) != 1 || selectedPage.Items[0].ID != a.ID || selectedPage.NextCursor != "" {
 		t.Fatalf("selected ID lookup did not respect resource permissions: %+v", selectedPage)
 	}
+	assertTestStatus := func(id, status, blocker string) {
+		t.Helper()
+		summary := readList(ctx, "selected_ids="+id).Items[0]
+		if summary.TestStatus != status || summary.PublishBlocker != blocker {
+			t.Fatalf("unexpected test status or publication blocker: %+v", summary)
+		}
+		detail, err := s.readAPIDraft(ctx, id)
+		if err != nil || (detail.TestEvidence == nil && status != "none") ||
+			(detail.TestEvidence != nil && detail.TestEvidence.Status != status) {
+			t.Fatalf("detail and summary disagree about evidence: %+v, %v", detail.TestEvidence, err)
+		}
+	}
+	assertTestStatus(a.ID, "candidate", "unchanged")
+	assertTestStatus(b.ID, "none", "")
+	recordPassingTest := func(route contract.Route, mode, serviceTarget, expected string) {
+		t.Helper()
+		_, target, err := s.resolveTestService(ctx, route, mode, serviceTarget)
+		if err != nil {
+			t.Fatal(err)
+		}
+		evidence, err := s.recordTestEvidence(ctx, route, draftTestForm{Mode: mode}, draftTestResult{
+			Target: target, Response: rawJSON([]byte(`{"status":200,"code":"OK"}`)),
+		})
+		if err != nil || evidence == nil || evidence.Status != expected || !evidence.Passed {
+			t.Fatalf("unexpected test evidence: %+v (%v)", evidence, err)
+		}
+	}
+	recordPassingTest(b.Route, "simulate", "applied", "passed")
+	assertTestStatus(b.ID, "passed", "")
+	changedB := b.Route
+	changedB.Description = "edited since test"
+	b, err = s.persistAPIDraft(ctx, changedB, b.ID, b.Key, b.Revision, b.Generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertTestStatus(b.ID, "api_changed", "")
+	if _, err = pool.Exec(ctx, "UPDATE management.apis SET enabled=false WHERE id=$1", b.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertTestStatus(b.ID, "api_changed", "api_disabled")
+	if _, err = pool.Exec(ctx, "UPDATE management.apis SET enabled=true WHERE id=$1", b.ID); err != nil {
+		t.Fatal(err)
+	}
 	// Publish B and stage a service connection change while A has an unpublished edit.
 	publishB, err := s.planSelectedAPIs(ctx, []string{b.ID})
 	if err != nil {
@@ -344,6 +390,8 @@ VALUES ($1,$2,'apis:read','api',$3,$4)`, managementAccess(selectionContext).Acto
 	if _, err = pool.Exec(ctx, "UPDATE management.services SET draft=$2 WHERE id=$1", up.ID, config); err != nil {
 		t.Fatal(err)
 	}
+	recordPassingTest(a.Route, "live", "pending", "pending")
+	assertTestStatus(a.ID, "pending", "")
 	change, err := s.planServiceApply(ctx, up.ID, 2)
 	if err != nil {
 		t.Fatal(err)
@@ -371,6 +419,7 @@ VALUES ($1,$2,'apis:read','api',$3,$4)`, managementAccess(selectionContext).Acto
 	if _, err = pool.Exec(ctx, "UPDATE management.services SET draft=$2 WHERE id=$1", up.ID, modified); err != nil {
 		t.Fatal(err)
 	}
+	assertTestStatus(a.ID, "service_changed", "")
 	if _, err = s.commitServiceApply(ctx, up.ID, serviceApplyInput{PreviewID: change.ID}); err == nil {
 		t.Fatal("stale reviewed configuration applied")
 	}

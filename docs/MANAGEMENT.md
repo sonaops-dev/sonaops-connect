@@ -90,6 +90,8 @@ curl --fail-with-body --silent --show-error \
 
 管理 API 列表 `GET /v1/apis` 返回 `items` 和可选的 `next_cursor`。按稳定标识排序，下一页原样传入 `cursor` 并保留其他筛选项。默认每页 25 条，`limit` 最大 100。支持 `search`、`product_id`、`group_id`、`service_id`、`method` 和 `publication_status`。服务筛选匹配草稿或活动发布中的服务。恢复已选条目的标签时，可单独传 `selected_ids`，使用逗号分隔 1–100 个不同的 API UUID。两种查询都只返回许可范围内的摘要。读取完整草稿、校验结果和最新测试证据时使用 `GET /v1/apis/{id}`。
 
+列表返回最近一次测试的 `test_status`，有证据时同时返回 `test_mode`。普通工作稿测试按当前 API 定义、服务配置修订、编译环境和活动策略核对。待应用服务配置按草稿代次核对。发布候选证据标为 `candidate`，详情里的证据 `status` 使用同一规则。`publish_blocker` 提示已知的 API 或服务停用、服务未应用或草稿未变。是否可以发布由相应变更集的配置校验、审核和候选证据决定。
+
 REST 使用 `GET /v1/apis/{id}/migration-impact`。MCP 使用只读工具 `get_api_migration_impact`，以 `key` 选择原版 API。两者共享[观测规则](CONSUMER_CONTRACTS.md#迁移影响)。
 
 - 需要 `apis:read`、`applications:read`、`logs:read`。受限主体对原版 API 要同时拥有 API 和日志读取权限，应用需要逐个授予读取权限。替代版执行相同的 API 和日志检查，缺少任一权限时省略替代版本及其活动。仅应用级日志权限不足以读取整项 API 迁移报告。

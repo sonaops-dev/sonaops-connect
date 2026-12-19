@@ -1,5 +1,8 @@
 -- name: ListAPISummaries :many
-WITH selected AS MATERIALIZED (
+WITH current_policy AS MATERIALIZED (
+  SELECT coalesce('sha256:' || nullif(policy_hash, ''), sqlc.arg(default_policy_digest)::text) AS digest
+  FROM auth.active_operating_policy
+), selected AS MATERIALIZED (
   SELECT a.id, a.key, a.name, a.method, a.path, a.group_id, g.name AS group_name,
          p.id AS product_id, p.name AS product_name, a.service_id, a.enabled, a.draft_definition,
          a.draft_generation, (published.api_id IS NOT NULL)::boolean AS published,
@@ -46,9 +49,27 @@ SELECT a.id::text AS id, a.key, a.name, a.method, a.path, a.group_id::text AS gr
        coalesce(a.published_group_id::text, '')::text AS published_group_id,
        coalesce(a.published_group_name, '') AS published_group_name,
        coalesce((a.draft_definition->>'rate_per_minute')::integer, 0)::integer AS rate_per_minute,
-       a.draft_generation
+       a.draft_generation,
+       management.api_test_evidence_status(evidence, api_draft, u,
+         policy.digest, sqlc.arg(compiler_digest)::text)::text AS test_status,
+       coalesce(evidence.mode, '')::text AS test_mode,
+       CASE
+         WHEN NOT a.enabled THEN 'api_disabled'
+         WHEN NOT u.enabled THEN 'service_disabled'
+         WHEN u.published_revision_id IS NULL THEN 'service_unapplied'
+         WHEN a.publication_status = 'published' THEN 'unchanged'
+         ELSE ''
+       END::text AS publish_blocker
 FROM selected a
+JOIN management.apis api_draft ON api_draft.id = a.id
 JOIN management.services u ON u.id = a.service_id
+CROSS JOIN current_policy policy
+LEFT JOIN LATERAL (
+  SELECT test.id FROM management.test_evidence test
+  WHERE test.api_id = a.id
+  ORDER BY test.created_at DESC, test.id DESC LIMIT 1
+) latest ON true
+LEFT JOIN management.test_evidence evidence ON evidence.id = latest.id
 LEFT JOIN management.products published_product ON published_product.id = a.published_product_id
 ORDER BY a.key;
 

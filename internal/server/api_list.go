@@ -96,6 +96,10 @@ func (s *service) apis(w http.ResponseWriter, r *http.Request) {
 
 func (s *service) readAPISummaries(ctx context.Context, filter apiListFilters) (catalog.Page, error) {
 	identity := actor(ctx)
+	policyDigest, err := defaultEvidencePolicyDigest()
+	if err != nil {
+		return catalog.Page{}, err
+	}
 	product, _ := platform.ParseUUID(filter.ProductID)
 	group, _ := platform.ParseUUID(filter.GroupID)
 	serviceID, _ := platform.ParseUUID(filter.ServiceID)
@@ -103,6 +107,6 @@ func (s *service) readAPISummaries(ctx context.Context, filter apiListFilters) (
 		CanReadAll: identity.Role == "admin", ActorType: managementAccess(ctx).ActorType(), ActorKey: identity.ID,
 		CursorKey: filter.Cursor, SearchText: filter.Search, ProductFilter: product, GroupFilter: group,
 		ServiceFilter: serviceID, MethodFilter: filter.Method, StatusFilter: filter.Publication,
-		SelectedIds: filter.SelectedIDs,
+		SelectedIds: filter.SelectedIDs, DefaultPolicyDigest: policyDigest, CompilerDigest: evidenceCompilerDigest(),
 	}, filter.Limit)
 }
