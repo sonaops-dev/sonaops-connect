@@ -22,6 +22,7 @@ import { t } from '../../../shared/src/locale'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
 import { admin, type TemporaryLogin } from '../consoleAPI'
 import TemporaryLoginDialog from '../TemporaryLogin.vue'
+import OperatorAPIResourcePicker from '../OperatorAPIResourcePicker.vue'
 defineProps<{ heading: PageHeading }>()
 const desktopColumns = useDesktopColumns()
 interface Permission {
@@ -42,7 +43,6 @@ const { data, busy, error, status, refresh } = usePageData(
     const [
       accounts,
       scopes,
-      apis,
       products,
       groups,
       services,
@@ -54,10 +54,9 @@ const { data, busy, error, status, refresh } = usePageData(
     ] = await Promise.all([
       admin.list<Operator>('operator-accounts'),
       admin.list<string>('management-scopes'),
-      admin.apiSummaries(),
       admin.list<{ id: string; name: string }>('products'),
       admin.list<{ id: string; name: string }>('api-groups'),
-      admin.list<{ id: string; name: string }>('services'),
+      admin.list<{ id: string; name: string }>('service-choices'),
       admin.list<{ id: string; name: string }>('developers'),
       admin.list<{ id: string; name: string }>('applications'),
       admin.list<{ id: string; name: string }>('schemas'),
@@ -68,7 +67,7 @@ const { data, busy, error, status, refresh } = usePageData(
       accounts,
       scopes,
       resources: {
-        api: apis.map((a) => ({ id: a.id!, name: a.name + ' · ' + a.method + ' ' + a.path })),
+        api: [],
         product: products,
         api_group: groups,
         service: services,
@@ -502,7 +501,12 @@ function resources(kind: string) {
             :aria-label="t('operators.resourceKind')"
             @change="item.resource_id = ''"
           />
+          <OperatorAPIResourcePicker
+            v-if="item.resource_kind === 'api'"
+            v-model="item.resource_id"
+          />
           <Select
+            v-else
             v-model="item.resource_id"
             allow-search
             :options="resources(item.resource_kind).map((r) => ({ value: r.id, label: r.name }))"
