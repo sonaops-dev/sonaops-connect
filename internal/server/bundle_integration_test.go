@@ -72,6 +72,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 		exported.Groups[0].Name != localName || exported.Groups[0].Description != localDescription {
 		t.Fatal("export did not preserve localized product and group metadata")
 	}
+	verifyScopedBundleExport(t, ctx, source, sourceAPI, sourceRelease.VersionID)
 
 	pendingRoute := fixture.Definition.Route(targetGroup, targetService.ID)
 

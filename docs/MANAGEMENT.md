@@ -104,6 +104,8 @@ REST 使用 `GET /v1/apis/{id}/migration-impact`。MCP 使用只读工具 `get_a
 
 ## 导出测试版本并发布到生产
 
+版本的 API 清单和 Bundle 导出分别在单个只读事务中按发布和当前授权查询。清单只列出具备 `bundles:export` 资源权限的 API。直接导出包含无权访问的已发布 API 时，整个请求返回拒绝。
+
 在测试和生产为对应服务设置相同的服务 `identifier`。服务地址、网络限制和签名凭证分别在各环境维护。测试与生产使用不同服务标识时，可在导入计划中提交 `service_bindings`，把源标识绑定到已发布且启用的本地服务。
 
 1. 在测试控制台 **API bundles** 选择发布版本和 API，下载 `.sonaops.json`。REST API 和 MCP 使用同一版本化契约，也接受人工或 AI 编写的结构化 JSON。
