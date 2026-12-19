@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/server/statistics"
 )
 
 var fixtureTiming = contract.CallTiming{Authentication: new(int64), Attempts: []contract.CallAttempt{}}
@@ -365,7 +366,7 @@ VALUES('operations.target','Target',(SELECT product_id FROM management.api_group
 		workspace.Developers != 0 || workspace.ActiveVersion != nil || workspace.Deployment != nil {
 		t.Fatalf("workspace exposed ungranted aggregates: %+v", workspace)
 	}
-	if len(workspace.Reasons) != 1 || workspace.Reasons[0] != (overviewReason{Reason: "token_expired", Category: "rejected", Count: 1}) ||
+	if len(workspace.Reasons) != 1 || workspace.Reasons[0] != (statistics.Reason{Reason: "token_expired", Category: "rejected", Count: 1}) ||
 		len(workspace.TopAPIs.Volume) != 0 || len(workspace.TopAPIs.Rejected) != 0 {
 		t.Fatalf("unexpected workspace breakdown: %+v", workspace)
 	}

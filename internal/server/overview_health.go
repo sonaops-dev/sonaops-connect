@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/sonaops/sonaops-connect/internal/server/statistics"
 )
 
 type serviceSignal struct {
@@ -17,20 +18,20 @@ type serviceSignal struct {
 }
 
 type releaseSignals struct {
-	PreviousID      *int64           `json:"previous_id"`
-	Added           int64            `json:"added"`
-	Removed         int64            `json:"removed"`
-	Changed         int64            `json:"changed"`
-	ServiceChanges int64            `json:"service_changes"`
-	From            time.Time        `json:"from"`
-	To              time.Time        `json:"to"`
+	PreviousID     *int64          `json:"previous_id"`
+	Added          int64           `json:"added"`
+	Removed        int64           `json:"removed"`
+	Changed        int64           `json:"changed"`
+	ServiceChanges int64           `json:"service_changes"`
+	From           time.Time       `json:"from"`
+	To             time.Time       `json:"to"`
 	Services       []serviceSignal `json:"services"`
 }
 
 // Use the exact release that served the request. Never attach an older
 // observation to the service currently selected by a draft.
-func readReleaseSignals(ctx context.Context, tx pgx.Tx, version int64, w overviewWindow) (releaseSignals, error) {
-	out := releaseSignals{From: w.from, To: w.to}
+func readReleaseSignals(ctx context.Context, tx pgx.Tx, version int64, w statistics.Window) (releaseSignals, error) {
+	out := releaseSignals{From: w.From, To: w.To}
 	err := tx.QueryRow(ctx, `WITH snapshots AS MATERIALIZED (
  SELECT id,snapshot->'payload' AS payload FROM gateway.versions WHERE id<=$1 ORDER BY id DESC LIMIT 2
  ), entries AS (
@@ -52,8 +53,7 @@ func readReleaseSignals(ctx context.Context, tx pgx.Tx, version int64, w overvie
 		return out, err
 	}
 	rows, err := tx.Query(ctx, `WITH mapping AS MATERIALIZED (
- SELECT r->>'id' AS api_id,r->>'service_id' AS service_id FROM gateway.versions v
- CROSS JOIN LATERAL jsonb_array_elements(v.snapshot->'payload'->'routes') r WHERE v.id=$1
+ SELECT api_id::text,service_id::text FROM management.release_api_catalog WHERE version_id=$1
  ), observations AS (
  SELECT m.service_id,c.service_observation AS result,c.termination_reason AS reason,count(*) AS n
  FROM audit.calls c JOIN mapping m ON m.api_id=c.api_id
@@ -66,7 +66,7 @@ func readReleaseSignals(ctx context.Context, tx pgx.Tx, version int64, w overvie
  coalesce(sum(n) FILTER(WHERE result='ignored'),0)::bigint,
  coalesce((array_agg(reason ORDER BY n DESC,reason) FILTER(WHERE result='failure'))[1],'')
  FROM observations o JOIN management.services u ON u.id::text=o.service_id
- GROUP BY u.id,u.identifier ORDER BY failures DESC,sum(n) DESC,u.id LIMIT 5`, version, w.from, w.to)
+ GROUP BY u.id,u.identifier ORDER BY failures DESC,sum(n) DESC,u.id LIMIT 5`, version, w.From, w.To)
 	if err != nil {
 		return out, err
 	}

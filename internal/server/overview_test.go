@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/server/statistics"
 )
 
 func TestOverviewWindows(t *testing.T) {
@@ -25,8 +26,8 @@ func TestOverviewWindows(t *testing.T) {
 		{"range=1h&range=7d", 0, 0}, {"range=30d", 0, 0},
 	} {
 		r := httptest.NewRequest(http.MethodGet, "/?"+tc.query, nil)
-		window, ok := parseOverviewWindow(r, now)
-		if ok != (tc.buckets != 0) || ok && (window.step != tc.step || !window.to.Equal(now.Truncate(time.Millisecond)) || window.to.Sub(window.from) != time.Duration(tc.buckets)*tc.step) {
+		window, ok := statistics.ParseWindow(r.URL.Query(), now)
+		if ok != (tc.buckets != 0) || ok && (window.Step != tc.step || !window.To.Equal(now.Truncate(time.Millisecond)) || window.To.Sub(window.From) != time.Duration(tc.buckets)*tc.step) {
 			t.Fatalf("wrong window for %s: %+v", tc.query, window)
 		}
 	}
@@ -163,7 +164,7 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 	var scoped overviewWorkspace
 	invoke(limited, s.overviewWorkspace, "range=1h", 200, &scoped)
 	if len(scoped.Unavailable) > 0 || len(scoped.Changes) == 0 || scoped.ActiveVersion != nil || scoped.PublishedAPIs != 1 || scoped.DraftAPIs != 0 ||
-		len(scoped.Reasons) == 0 || scoped.Reasons[0] != (overviewReason{"business_rejected", "rejected", 14}) {
+		len(scoped.Reasons) == 0 || scoped.Reasons[0] != (statistics.Reason{Reason: "business_rejected", Category: "rejected", Count: 14}) {
 		t.Fatalf("restricted overview leaked data or misclassified failures: %+v", scoped)
 	}
 	for _, change := range scoped.Changes {

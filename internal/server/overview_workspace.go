@@ -7,19 +7,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/server/statistics"
 )
 
 type overviewDeployment struct {
 	Status string `json:"status"`
 	Ready  int    `json:"ready"`
 	Total  int    `json:"total"`
-}
-
-type overviewRankings struct {
-	Volume   []overviewAPI `json:"volume"`
-	Rejected []overviewAPI `json:"rejected"`
-	Errors   []overviewAPI `json:"errors"`
-	Latency  []overviewAPI `json:"latency"`
 }
 
 type overviewChange struct {
@@ -48,24 +42,19 @@ type overviewRelease struct {
 	Confirmation  *overviewDeployment `json:"confirmation"`
 }
 
-type overviewAnalysis struct {
-	overviewTraffic
-	Reasons []overviewReason `json:"reasons"`
-	TopAPIs overviewRankings `json:"top_apis"`
-}
 type overviewActivity struct {
 	Changes []overviewChange `json:"changes"`
 }
 
 type overviewWorkspace struct {
-	overviewAnalysis
+	statistics.WorkspaceTraffic
 	overviewResources
 	overviewRelease
 	overviewActivity
 }
 
 func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
-	window, ok := parseOverviewWindow(r, time.Now())
+	window, ok := statistics.ParseWindow(r.URL.Query(), time.Now())
 	if !ok || r.URL.Query().Has("application_id") {
 		platform.Problem(w, http.StatusBadRequest, "Invalid overview range")
 		return
@@ -80,19 +69,17 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out overviewWorkspace
-	out.overviewTraffic = window.traffic()
-	out.Reasons = []overviewReason{}
+	out.WorkspaceTraffic = statistics.EmptyWorkspaceTraffic(window)
 	out.Changes = []overviewChange{}
-	out.TopAPIs = overviewRankings{Volume: []overviewAPI{}, Rejected: []overviewAPI{}, Errors: []overviewAPI{}, Latency: []overviewAPI{}}
 	modules := 0
 	var part any
+	var err error
 	if module == "" || module == "traffic" {
 		modules++
-		part = &out.overviewAnalysis
-		err := s.DB.QueryRow(ctx, overviewWorkspaceSQL, window.from, window.to, window.step, admin, actorType, a.ID, window.previousFrom()).
-			Scan(&out.overviewStats, &out.Previous, &out.Buckets, &out.TopAPIs.Volume, &out.TopAPIs.Rejected, &out.TopAPIs.Errors, &out.TopAPIs.Latency, &out.Reasons)
+		part = &out.WorkspaceTraffic
+		out.WorkspaceTraffic, err = statistics.ReadWorkspaceTraffic(ctx, s.DB, window, admin, actorType, a.ID)
 		if err != nil {
-			out.unavailable(ctx, "traffic", err)
+			out.MarkUnavailable(ctx, "traffic", err)
 		}
 	}
 	if module == "" || module == "resources" {
@@ -101,7 +88,7 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 		err := s.DB.QueryRow(ctx, overviewResourcesSQL, admin, actorType, a.ID).
 			Scan(&out.APIs, &out.PublishedAPIs, &out.Groups, &out.Services, &out.Developers, &out.Applications)
 		if err != nil {
-			out.unavailable(ctx, "resources", err)
+			out.MarkUnavailable(ctx, "resources", err)
 		} else {
 			out.DraftAPIs = out.APIs - out.PublishedAPIs
 		}
@@ -111,7 +98,7 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 		modules++
 		release, err := s.overviewRelease(ctx, window)
 		if err != nil {
-			out.unavailable(ctx, "deployment", err)
+			out.MarkUnavailable(ctx, "deployment", err)
 		} else {
 			out.overviewRelease = release
 		}
@@ -121,7 +108,7 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 		modules++
 		err := s.DB.QueryRow(ctx, overviewChangesSQL, admin, actorType, a.ID, a.Email).Scan(&out.Changes)
 		if err != nil {
-			out.unavailable(ctx, "changes", err)
+			out.MarkUnavailable(ctx, "changes", err)
 		}
 		for i, change := range out.Changes {
 			if platform.IsUUID(change.Actor) {
@@ -147,7 +134,7 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 	platform.JSON(w, http.StatusOK, part)
 }
 
-func (s *service) overviewRelease(ctx context.Context, window overviewWindow) (overviewRelease, error) {
+func (s *service) overviewRelease(ctx context.Context, window statistics.Window) (overviewRelease, error) {
 	var result overviewRelease
 	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -206,44 +193,6 @@ SELECT count(*),count(*) FILTER (WHERE a.id IN (SELECT id FROM published)),
     SELECT 1 FROM permitted p WHERE p.resource_kind='application' AND p.resource_id=a.id))
 FROM management.apis a WHERE $1 OR EXISTS (
   SELECT 1 FROM permitted p WHERE p.resource_kind='api' AND p.resource_id=a.id)`
-
-// Only rank explicitly visible APIs. Application-scoped visibility of traffic
-// alone must not disclose another resource's method, path, name or identity.
-const overviewWorkspaceSQL = `WITH permitted AS (
- SELECT resource_kind,resource_id FROM management.resource_permissions
- WHERE actor_type=$5 AND actor_key=$6 AND scope='overview:read'
-), visible_apis AS (
- SELECT catalog.api_id::text AS id,catalog.public_definition->>'name' AS name,
-        catalog.public_definition->>'method' AS method,catalog.public_definition->>'path' AS path
- FROM gateway.active active
- JOIN management.release_api_catalog catalog ON catalog.version_id=active.version_id
- WHERE $4 OR EXISTS (
-   SELECT 1 FROM permitted p WHERE p.resource_kind='api' AND p.resource_id=catalog.api_id
- )
-), activity AS (
- SELECT c.occurred_at,c.api_id,c.protocol,c.latency_ms,c.event_count,c.first_event_ms,c.termination_reason,
-        audit.call_category(c.outcome,c.termination_reason) AS category
- FROM audit.calls c
- WHERE c.occurred_at >= $7 AND c.occurred_at < $2
- AND ($4 OR EXISTS (
-   SELECT 1 FROM permitted p WHERE
-     (p.resource_kind='api' AND p.resource_id::text=c.api_id)
-     OR (p.resource_kind='application' AND p.resource_id::text=c.app_id)
- ))
-)` + overviewTrafficSQL + overviewMetricsSQL + `,
- coalesce((SELECT jsonb_agg(v ORDER BY v.rejected DESC,v.id) FROM (
-   SELECT * FROM ranked WHERE rejected>0 ORDER BY rejected DESC,id LIMIT 5
- ) v),'[]'::jsonb),
- coalesce((SELECT jsonb_agg(v ORDER BY v.errors DESC,v.id) FROM (
-   SELECT * FROM ranked WHERE errors>0 ORDER BY errors DESC,id LIMIT 5
- ) v),'[]'::jsonb),
- coalesce((SELECT jsonb_agg(v ORDER BY v.p95_ms DESC,v.id) FROM (
-   SELECT * FROM ranked WHERE p95_ms IS NOT NULL ORDER BY p95_ms DESC,id LIMIT 5
- ) v),'[]'::jsonb),
- coalesce((SELECT jsonb_agg(v ORDER BY v.count DESC,v.reason,v.category) FROM (
-   SELECT termination_reason AS reason,category,count(*) AS count FROM activity
-   WHERE occurred_at >= $1 AND category<>'success' GROUP BY termination_reason,category
- ) v),'[]'::jsonb)`
 
 // Release history is platform-wide, while individual audit entries require
 // both permissions on the same resource. Do not return raw audit subjects.

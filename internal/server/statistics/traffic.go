@@ -1,66 +1,66 @@
-package server
+package statistics
 
 import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-type overviewLatency struct {
+type Latency struct {
 	Count int64 `json:"count"`
 	P50   *int  `json:"p50_ms"`
 	P95   *int  `json:"p95_ms"`
 	P99   *int  `json:"p99_ms"`
 }
 
-type overviewConnections struct {
+type Connections struct {
 	Count int64 `json:"count"`
 }
 
-type overviewStats struct {
-	Total       int64               `json:"total"`
-	Success     int64               `json:"success"`
-	Rejected    int64               `json:"rejected"`
-	Canceled    int64               `json:"canceled"`
-	Errors      int64               `json:"errors"`
-	HTTP        overviewLatency     `json:"http"`
-	Stream      overviewLatency     `json:"stream"`
-	StreamTotal int64               `json:"stream_total"`
-	WebSocket   overviewConnections `json:"websocket"`
+type Counts struct {
+	Total       int64       `json:"total"`
+	Success     int64       `json:"success"`
+	Rejected    int64       `json:"rejected"`
+	Canceled    int64       `json:"canceled"`
+	Errors      int64       `json:"errors"`
+	HTTP        Latency     `json:"http"`
+	Stream      Latency     `json:"stream"`
+	StreamTotal int64       `json:"stream_total"`
+	WebSocket   Connections `json:"websocket"`
 }
 
-type overviewBucket struct {
+type Bucket struct {
 	From time.Time `json:"from"`
 	To   time.Time `json:"to"`
-	overviewStats
+	Counts
 }
 
-type overviewTraffic struct {
-	overviewBucket
-	Previous    overviewStats    `json:"previous"`
-	Buckets     []overviewBucket `json:"buckets"`
-	Unavailable []string         `json:"unavailable"`
+type Traffic struct {
+	Bucket
+	Previous    Counts   `json:"previous"`
+	Buckets     []Bucket `json:"buckets"`
+	Unavailable []string `json:"unavailable"`
 }
 
-type overviewReason struct {
+type Reason struct {
 	Reason   string `json:"reason"`
 	Category string `json:"category"`
 	Count    int64  `json:"count"`
 }
 
-type overviewRoute struct {
+type Route struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Method string `json:"method"`
 	Path   string `json:"path"`
 }
 
-type overviewAPI struct {
-	overviewRoute
+type RankedAPI struct {
+	Route
 	Total     int64 `json:"total"`
 	Success   int64 `json:"success"`
 	Rejected  int64 `json:"rejected"`
@@ -69,15 +69,14 @@ type overviewAPI struct {
 	P95       *int  `json:"p95_ms"`
 }
 
-type overviewWindow struct {
-	from, to time.Time
-	step     time.Duration
+type Window struct {
+	From, To time.Time
+	Step     time.Duration
 }
 
-func parseOverviewWindow(r *http.Request, now time.Time) (overviewWindow, bool) {
-	values := r.URL.Query()
+func ParseWindow(values url.Values, now time.Time) (Window, bool) {
 	if len(values["range"]) > 1 {
-		return overviewWindow{}, false
+		return Window{}, false
 	}
 	var duration, step time.Duration
 	switch values.Get("range") {
@@ -88,28 +87,28 @@ func parseOverviewWindow(r *http.Request, now time.Time) (overviewWindow, bool) 
 	case "7d":
 		duration, step = 7*24*time.Hour, 6*time.Hour
 	default:
-		return overviewWindow{}, false
+		return Window{}, false
 	}
 	to := now.UTC().Truncate(time.Millisecond)
-	return overviewWindow{from: to.Add(-duration), to: to, step: step}, true
+	return Window{From: to.Add(-duration), To: to, Step: step}, true
 }
 
-func (w overviewWindow) previousFrom() time.Time {
+func (w Window) previousFrom() time.Time {
 	// Subtract elapsed time, including across a database time zone's DST change.
-	return w.from.Add(w.from.Sub(w.to))
+	return w.From.Add(w.From.Sub(w.To))
 }
 
-func (w overviewWindow) traffic() overviewTraffic {
-	return overviewTraffic{
-		overviewBucket: overviewBucket{From: w.from, To: w.to},
-		Buckets:        []overviewBucket{},
-		Unavailable:    []string{},
+func (w Window) EmptyTraffic() Traffic {
+	return Traffic{
+		Bucket:      Bucket{From: w.From, To: w.To},
+		Buckets:     []Bucket{},
+		Unavailable: []string{},
 	}
 }
 
 // A partially available dashboard must be distinguishable from an empty window.
 // Never include database details or user-provided filter values in the response.
-func (t *overviewTraffic) unavailable(ctx context.Context, module string, err error) {
+func (t *Traffic) MarkUnavailable(ctx context.Context, module string, err error) {
 	t.Unavailable = append(t.Unavailable, module)
 	var pgErr *pgconn.PgError
 	code := ""
@@ -122,7 +121,7 @@ func (t *overviewTraffic) unavailable(ctx context.Context, module string, err er
 // The two callers supply an authorized activity relation. Both time windows
 // use identical filters. Percentiles are calculated over individual calls,
 // never over bucket percentiles. A stream with no event has no latency sample.
-const overviewTrafficSQL = `
+const trafficSQL = `
 , samples AS (
  SELECT occurred_at >= $1 AS current_period,
         CASE WHEN occurred_at >= $1 THEN date_bin($3::interval,occurred_at,$1) END AS bucket,
@@ -172,7 +171,7 @@ const overviewTrafficSQL = `
 )
 `
 
-const overviewMetricsSQL = `
+const metricsSQL = `
  SELECT coalesce((SELECT metrics FROM stats WHERE current_period AND bucket IS NULL),'{}'::jsonb),
         coalesce((SELECT metrics FROM stats WHERE NOT current_period AND bucket IS NULL),'{}'::jsonb),
         (SELECT buckets FROM timeseries),

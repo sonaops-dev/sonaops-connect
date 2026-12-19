@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/server/statistics"
 )
 
 var performanceScopes = []string{"releases:read", "logs:read", "apis:read", "applications:read"}
@@ -52,14 +53,14 @@ type performancePair struct {
 }
 
 type performanceSample struct {
-	Total    int64           `json:"total"`
-	Success  int64           `json:"success"`
-	Rejected int64           `json:"rejected"`
-	Canceled int64           `json:"canceled"`
-	Errors   int64           `json:"errors"`
-	Timeouts int64           `json:"timeouts"`
-	HTTP     overviewLatency `json:"http"`
-	Stream   overviewLatency `json:"stream"`
+	Total    int64              `json:"total"`
+	Success  int64              `json:"success"`
+	Rejected int64              `json:"rejected"`
+	Canceled int64              `json:"canceled"`
+	Errors   int64              `json:"errors"`
+	Timeouts int64              `json:"timeouts"`
+	HTTP     statistics.Latency `json:"http"`
+	Stream   statistics.Latency `json:"stream"`
 }
 
 func (s *service) releasePerformanceHTTP(w http.ResponseWriter, r *http.Request) {

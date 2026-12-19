@@ -92,6 +92,8 @@ go test -race ./internal/gateway ./internal/platform
 
 ### 两端工作台与请求日志
 
+Server 的 `internal/server/statistics` 包集中处理滚动窗口、调用聚合和排行。HTTP 入口负责复核主体和资源访问，并按模块返回查询可用性。
+
 Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/overview` 聚合 PostgreSQL 审计数据。控制台应用概览授权范围，排行使用活动发布对应的名称、方法和路径。管理员可见网关当前状态与历史发布确认。门户只统计所属应用对当前已发布、已授权公开 API 的访问，可按 `application_id` 筛选。门户概览和 API 文档共用数据库的授权目录，概览在数据库内读取统计需要的元数据。Gateway 在调用成功结束后按应用合并写入首次成功时间。该写入有独立的有界待处理集合和重试，调用日志写入失败或清理不会重置已记录的进度。
 
 `range` 采用滚动 UTC 窗口，1h 为 12 × 5 分钟，24h（默认）为 24 × 1 小时，7d 为 28 × 6 小时。当前窗口和紧邻的等长上一窗口均为左闭右开区间。空桶计数为零，成功率和分位数无样本则缺省。
