@@ -167,3 +167,17 @@ resource-scoped access. The sample status is empty if either window has no
 included calls, small below 100 on either side, and sufficient otherwise. This
 volume indicator does not establish statistical significance or confirm rollout.
 Check shortened windows, protocol counts and deployment evidence separately.
+
+### 离线签名和合成负例
+
+签名方在离线受控工作区使用独立 Ed25519 PKCS#8 PEM 私钥。通过独立可信渠道将对应的 SPKI PEM 公钥交给目标方，核对公钥指纹。私钥不上传，不放入配置包或服务容器。用标准输入读取已导出的原生 Bundle，将独立文件与原包一同移交。
+
+```sh
+go run ./cmd/sign-bundle -key /secure/signing.pem < orders.sonaops.json > orders.cases.json
+```
+
+在目标 Server 只读挂载受信任公钥并设置 `BUNDLE_TRUSTED_PUBLIC_KEY_FILE` 为容器内路径。配置后所有 Bundle 导入均须验签，文件缺失、公钥不可用、错包、未知来源、断言被改都会拒绝。发布提交时重新验签，切换公钥可能使旧预览失效。未配置公钥时只接受未签名的原生配置导入，页面明确标为未验证。导入预览的验证结果仅表示预览当时的状态。签名不保证新鲜度，也不免除目标侧检查。
+
+在 API Bundles 的导入第一步选择配置文件并附加签名文件。REST `POST /v1/bundles/plan` 与 MCP `plan_bundle_import` 的 `signed_cases` 为独立 JSON 文件的原始 UTF-8 文本，最大 256 KiB。签名覆盖完整规范化 Bundle 内容摘要（包括分组和 Schema 闭包）、签名公钥指纹、格式标识和有序断言。目标环境的本地上游映射仍在预览中单独核对。
+
+签名工具只根据公开输入契约生成静态拒绝断言，不连接数据库，不读取用例库，不携带真实请求、响应、凭证或执行证据。支持单个必填参数缺失、未声明查询参数、未声明请求体、Raw 拒绝 JSON 和必填体缺失。多个必填参数可能导致不同的首个错误，此类契约不生成负例。没有适用断言时仍可验证来源，计数为零。仅变更的候选提供重跑按钮。重跑走目标变更集的常规内联测试，结果绑定该候选，不写入用例库，不替代成功用例。

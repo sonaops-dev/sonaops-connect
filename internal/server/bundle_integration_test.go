@@ -116,6 +116,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	unpublished.APIs[0].Definition.Path = pendingRoute.Path
 	unpublished.APIs[0].Definition.Name = "Overwrite local draft"
 	checkReport(bundlePlanInput{Bundle: unpublished, UpstreamBindings: in.UpstreamBindings}, "DRAFT_CONFLICT")
+	testSignedImport(t, ctx, target, in)
 	plan, err := target.planBundleImport(ctx, in)
 	if err != nil {
 		t.Fatal(err)

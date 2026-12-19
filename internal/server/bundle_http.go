@@ -21,7 +21,7 @@ func (s *service) bundleExport(w http.ResponseWriter, r *http.Request) {
 
 func (s *service) bundleImportPlan(w http.ResponseWriter, r *http.Request) {
 	var in bundlePlanInput
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, contract.MaxBundleBytes+4096))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, contract.MaxBundleBytes+2*contract.MaxSignedCases+4096))
 	if err != nil || contract.DecodeDocument(raw, &in) != nil {
 		platform.Problem(w, 400, "Invalid bundle document")
 		return

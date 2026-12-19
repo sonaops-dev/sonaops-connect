@@ -12,6 +12,7 @@ import (
 )
 
 type bundlePlanInput struct {
+	SignedCases      *string            `json:"signed_cases,omitempty"`
 	Bundle           contract.APIBundle `json:"bundle"`
 	UpstreamBindings map[string]string  `json:"upstream_bindings,omitempty"`
 }
@@ -22,6 +23,7 @@ type bundlePublishInput struct {
 }
 
 type bundleChangeDocument struct {
+	verified       *contract.SyntheticSuite
 	resolved       []bundleAPITarget // Only used while constructing the preview.
 	Input          bundlePlanInput   `json:"input"`
 	TargetRevision string            `json:"target_revision"`
@@ -45,6 +47,10 @@ func (s *service) planBundleImport(ctx context.Context, in bundlePlanInput) (bun
 	var out bundleImportPlan
 	if err := in.Bundle.Validate(); err != nil {
 		return out, bundleInputError(err.Error())
+	}
+	verified, err := s.verifySource(in)
+	if err != nil {
+		return out, err
 	}
 	digest, err := in.Bundle.ContentDigest()
 	if err != nil {
@@ -74,7 +80,7 @@ func (s *service) planBundleImport(ctx context.Context, in bundlePlanInput) (bun
 	if err != nil {
 		return out, err
 	}
-	meta := &bundleChangeDocument{resolved: target.APIs, Input: in, TargetRevision: revision, Name: in.Bundle.Name, Changes: []bundleChange{}}
+	meta := &bundleChangeDocument{verified: verified, resolved: target.APIs, Input: in, TargetRevision: revision, Name: in.Bundle.Name, Changes: []bundleChange{}}
 	for _, item := range target.APIs {
 		meta.Changes = append(meta.Changes, item.Change)
 	}
@@ -129,6 +135,9 @@ func recheckBundle(ctx context.Context, tx pgx.Tx, meta *bundleChangeDocument, i
 }
 
 func (s *service) prepareBundleCommit(ctx context.Context, tx pgx.Tx, meta *bundleChangeDocument, id string, base int64) ([]apiSelection, error) {
+	if _, err := s.verifySource(meta.Input); err != nil {
+		return nil, err
+	}
 	target, err := recheckBundle(ctx, tx, meta, id, base, "releases:publish")
 	if err != nil {
 		return nil, err

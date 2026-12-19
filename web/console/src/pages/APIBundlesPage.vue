@@ -130,6 +130,16 @@ watch([page, pageSize], () => void refresh(), { flush: 'post' })
 providePageVisibility(status, refresh)
 const { busy: working, error: actionError, run } = useAction()
 const bundleDocument = ref<unknown>()
+const signedCases = ref<{ name: string; text: string }>()
+function loadCases(file?: File) {
+  if (!file) return
+  return run(async () => {
+    signedCases.value = undefined
+    if (file.size > 256 * 1024 || !file.size) throw new Error(t('apiBundles.invalidSuite'))
+    const text = await file.text()
+    signedCases.value = { name: file.name, text }
+  })
+}
 const sourceUpstreams = ref<string[]>([])
 const upstreamBindings = ref<Record<string, string>>({})
 const selectedFile = ref<File>()
@@ -137,7 +147,7 @@ const importOpen = ref(false)
 const importStep = ref(1)
 const savedImport = ref('')
 const importSignature = computed(() =>
-  JSON.stringify([bundleDocument.value, upstreamBindings.value]),
+  JSON.stringify([bundleDocument.value, upstreamBindings.value, signedCases.value?.text]),
 )
 const report = ref<BundleReport>()
 watch(
@@ -272,6 +282,7 @@ function resetImport() {
   focused.value = undefined
   note.value = ''
   reviewRevision.value = undefined
+  signedCases.value = undefined
   bundleDocument.value = undefined
   selectedFile.value = undefined
   sourceUpstreams.value = []
@@ -334,6 +345,7 @@ async function loadFile(file?: File) {
     }
     if (!Array.isArray(document?.apis))
       throw new Error(t('apiBundles.theBundleMustContainAnApiList'))
+    signedCases.value = undefined
     bundleDocument.value = document
     selectedFile.value = file
     upstreamBindings.value = {}
@@ -362,6 +374,7 @@ async function inspect() {
     try {
       const result = await admin.send<ImportPlan>('bundles/plan', 'POST', {
         bundle: bundleDocument.value,
+        signed_cases: signedCases.value?.text,
         upstream_bindings,
       })
       if (signature !== importSignature.value) return
@@ -569,6 +582,23 @@ async function download() {
           >
             {{ selectedFile.name }}
           </p>
+          <template v-if="selectedFile">
+            <Upload
+              :file-list="[]"
+              :auto-upload="false"
+              :show-file-list="false"
+              :limit="1"
+              accept=".json,application/json"
+              :disabled="working"
+              @change="(_, item) => loadCases(item.file)"
+            >
+              <template #upload-button
+                ><Button :disabled="working">{{ t('apiBundles.signedFile') }}</Button></template
+              >
+            </Upload>
+            <p v-if="signedCases">{{ signedCases.name }} · {{ t('apiBundles.pending') }}</p>
+            <p v-else>{{ t('apiBundles.unsigned') }}</p>
+          </template>
         </section>
         <section
           v-else-if="importStep === 2"
@@ -645,6 +675,17 @@ async function download() {
             {{ t('apiBundles.targetBaseRelease', { id: focused.base_version_id }) }} ·
             {{ planLabel(focused) }}
           </p>
+          <Alert
+            v-if="focused.source"
+            type="success"
+            style="overflow-wrap: anywhere"
+            >{{ t('apiBundles.signed', { ...focused.source }) }}</Alert
+          >
+          <Alert
+            v-else
+            type="warning"
+            >{{ t('apiBundles.unsigned') }}</Alert
+          >
           <p v-if="focused.published_version_id">
             {{ t('apiBundles.publishedRelease', { id: focused.published_version_id }) }}.
           </p>

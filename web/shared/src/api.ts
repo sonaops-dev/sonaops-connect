@@ -403,7 +403,19 @@ export type PublicCompatibility = 'compatible' | 'review_required' | 'unknown' |
 export interface ReviewablePlan {
   id: string
   revision: string
-  candidates: { api_id: string; name: string; definition: APIRoute }[]
+  source?: { signer: string; digest: string; count: number }
+  candidates: {
+    api_id: string
+    name: string
+    definition: APIRoute
+    synthetic_cases?: {
+      case_key: string
+      definition: {
+        input: Record<string, unknown>
+        expectation: { kind: 'validation_error'; validation: { field: string; message: string } }
+      }
+    }[]
+  }[]
   changed?: {
     id: string
     name: string

@@ -159,14 +159,29 @@ function archiveCase(api: string, item: SavedCase) {
     await fetchCases(api)
   })
 }
-async function execute(api: string, key: string, saved?: SavedCase) {
+const replayed = ref<Record<string, boolean>>({})
+type Assertion = NonNullable<ReviewablePlan['candidates'][number]['synthetic_cases']>[number]
+function replay(api: string, item: Assertion) {
+  if (props.blocked || busy.value) return
+  revision.value = undefined
+  return run(async () => {
+    await execute(api, item.case_key, undefined, item.definition)
+  })
+}
+async function execute(
+  api: string,
+  key: string,
+  saved?: SavedCase,
+  synthetic?: Assertion['definition'],
+) {
   const source = saved
     ? { kind: 'revision', revision: saved.revision }
-    : { kind: 'inline', definition: parse(api) }
+    : { kind: 'inline', definition: synthetic ?? parse(api) }
   const request = { api_id: api, case_key: key, source }
   const plan = props.plan.id
   const result = await admin.send<CaseResult>('change-sets/' + plan + '/test', 'POST', request)
   if (plan !== props.plan.id) return
+  if (synthetic) replayed.value[api + '/' + key] = result.passed
   if (!cases.value.has(api)) cases.value.set(api, new Map())
   cases.value.get(api)!.set(key, result.evidence)
   if (!differences.value.has(api)) differences.value.set(api, new Map())
@@ -209,6 +224,7 @@ watch(
     unchanged.value = {}
     results.value = {}
     approvedSamples.value = {}
+    replayed.value = {}
     cases.value.clear()
     differences.value.clear()
   },
@@ -270,6 +286,28 @@ function review() {
       class="candidate-review"
     >
       <legend>{{ candidate.name }}</legend>
+      <template v-if="candidate.synthetic_cases?.length && access.can('apis:simulate')">
+        <p>{{ t('apiBundles.assertions') }}</p>
+        <Space
+          v-for="item in candidate.synthetic_cases"
+          :key="item.case_key"
+          wrap
+        >
+          <code>{{ item.case_key }} · {{ item.definition.expectation.validation.field }}</code>
+          <Button
+            :disabled="busy || blocked"
+            @click="replay(candidate.api_id, item)"
+            >{{ t('apiBundles.replay') }}</Button
+          >
+          <span v-if="replayed[candidate.api_id + '/' + item.case_key] !== undefined">{{
+            t(
+              replayed[candidate.api_id + '/' + item.case_key]
+                ? 'evidence.passed'
+                : 'evidence.failed',
+            )
+          }}</span>
+        </Space>
+      </template>
       <CandidateCoverage
         v-if="access.can('apis:read') && access.can('apis:simulate')"
         :key="plan.id + candidate.api_id"

@@ -23,6 +23,7 @@ type apiSelection struct {
 }
 
 type apiChangePreview struct {
+	Source              *bundleSource                           `json:"source,omitempty"`
 	Upstream            *upstreamChange                         `json:"upstream,omitempty"`
 	Candidates          []changeCandidate                       `json:"candidates"`
 	EffectiveGovernance map[string]contract.EffectiveGovernance `json:"effective_governance"`
@@ -218,6 +219,7 @@ func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, 
 	}
 	out.Candidates = candidates
 	if bundle != nil {
+		bundle.attachSuite(&out)
 		out.Name = bundle.Name
 		out.Changes = bundle.Changes
 	}

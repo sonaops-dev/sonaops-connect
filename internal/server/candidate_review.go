@@ -17,9 +17,10 @@ import (
 )
 
 type changeCandidate struct {
-	APIID      string         `json:"api_id"`
-	Name       string         `json:"name"`
-	Definition contract.Route `json:"definition"`
+	Synthetic  []syntheticCase `json:"synthetic_cases,omitempty"`
+	APIID      string          `json:"api_id"`
+	Name       string          `json:"name"`
+	Definition contract.Route  `json:"definition"`
 }
 
 type sampleEvent struct {

@@ -34,6 +34,7 @@ type browser struct {
 }
 
 type service struct {
+	bundleTrustFile    string
 	regressionReadOnly []string
 	*platform.Resources
 	store    *store.Queries
@@ -52,6 +53,7 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 	console := platform.Origin(platform.Required("CONSOLE_ORIGIN"))
 	portal := platform.Origin(platform.Required("PORTAL_ORIGIN"))
 	s := &service{
+		bundleTrustFile:    os.Getenv("BUNDLE_TRUSTED_PUBLIC_KEY_FILE"),
 		regressionReadOnly: strings.Fields(os.Getenv("TEST_REGRESSION_READONLY_API_IDS")),
 		Resources:          resources,
 		store:              store.New(resources.DB),
