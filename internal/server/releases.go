@@ -306,79 +306,6 @@ func activeRoutesFrom(ctx context.Context, db store.DBTX) ([]contract.Route, err
 	return expandedSchemaRoutes(snapshot.Routes)
 }
 
-func (s *service) publicRoutes(ctx context.Context, developerID string) ([]contract.PublicAPI, error) {
-	return publicRoutesFrom(ctx, s.DB, developerID)
-}
-
-func publicRoutesFrom(ctx context.Context, db store.DBTX, developerID string) ([]contract.PublicAPI, error) {
-	routes, err := activeRoutesFrom(ctx, db)
-	if err != nil || len(routes) == 0 {
-		return nil, err
-	}
-	apiIDs := make([]string, 0, len(routes))
-	serviceIDs := make([]string, 0, len(routes))
-	productIDs := make([]string, 0, len(routes))
-	for _, route := range routes {
-		apiIDs = append(apiIDs, route.ID)
-		serviceIDs = append(serviceIDs, route.ServiceID)
-		productIDs = append(productIDs, route.ProductID)
-	}
-	rows, err := db.Query(ctx, `SELECT route.api_id,product.name FROM unnest($1::text[],$2::text[],$4::text[]) route(api_id,service_id,product_id)
-JOIN management.apis a ON a.id=route.api_id::uuid AND a.enabled AND a.consumer_retired_at IS NULL
-  AND (a.consumer_sunset_at IS NULL OR a.consumer_sunset_at > now())
-JOIN management.services u ON u.id=route.service_id::uuid AND u.enabled
-JOIN management.products product ON product.id=route.product_id::uuid
-JOIN management.developer_api_permissions p ON p.developer_id=$3 AND p.api_id=a.id
-JOIN management.developers d ON d.id=p.developer_id AND d.enabled`, apiIDs, serviceIDs, developerID, productIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	eligible := make(map[string]string)
-	for rows.Next() {
-		var id, name string
-		if err := rows.Scan(&id, &name); err != nil {
-			return nil, err
-		}
-		eligible[id] = name
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	visiblePaths := make(map[string]bool, len(eligible))
-	visibleVersions := make(map[[2]string]string, len(eligible))
-	for _, route := range routes {
-		if eligible[route.ID] != "" && route.Method == http.MethodGet {
-			visiblePaths[route.Path] = true
-		}
-		if v := route.ConsumerVersion; eligible[route.ID] != "" && v != nil {
-			visibleVersions[[2]string{v.FamilyID, v.Version}] = route.ID
-		}
-	}
-	out := make([]contract.PublicAPI, 0, len(eligible))
-	for _, route := range routes {
-		if name := eligible[route.ID]; name != "" {
-			route.Product = name
-			api, err := route.PublicAPI()
-			if err != nil {
-				return nil, err
-			}
-			if api.CallPolicy != nil && api.CallPolicy.Idempotency != nil {
-				key := *api.CallPolicy.Idempotency
-				if !visiblePaths[key.ResultPath] {
-					key.ResultPath = ""
-				}
-				api.CallPolicy.Idempotency = &key
-			}
-			if v := route.ConsumerVersion; v != nil && v.ReplacementVersion != "" {
-				api.ConsumerVersion.ReplacementAPIID = visibleVersions[[2]string{v.FamilyID, v.ReplacementVersion}]
-			}
-			out = append(out, api)
-		}
-	}
-	return out, nil
-}
-
 func (s *service) catalog(w http.ResponseWriter, r *http.Request) {
 	routes, err := s.publicRoutes(r.Context(), actor(r.Context()).DeveloperID)
 	if err != nil {
@@ -516,6 +443,9 @@ func persistReleaseKind(ctx context.Context, tx pgx.Tx, snapshot contract.Snapsh
 	if err := tx.QueryRow(ctx, `INSERT INTO gateway.versions(snapshot,kind,actor,actor_type,actor_name,note)
  VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, raw, kind, publisher.ID, access.ActorType(), name, note).
 		Scan(&out.VersionID); err != nil {
+		return err
+	}
+	if err := storeReleaseCatalog(ctx, tx, out.VersionID, snapshot); err != nil {
 		return err
 	}
 	if err := tx.QueryRow(ctx, "UPDATE gateway.active SET version_id=$1,generation=generation+1 RETURNING generation", out.VersionID).

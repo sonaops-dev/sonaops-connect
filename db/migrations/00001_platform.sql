@@ -407,6 +407,23 @@ CREATE TABLE gateway.versions (
   note text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+-- Derived from the immutable release before its active pointer can advance.
+-- UUID columns retain the identities at publication independently of draft edits.
+CREATE TABLE management.release_api_catalog (
+  version_id bigint NOT NULL REFERENCES gateway.versions,
+  api_id uuid NOT NULL,
+  service_id uuid NOT NULL,
+  product_id uuid NOT NULL,
+  group_id uuid NOT NULL,
+  group_name text NOT NULL,
+  draft_hash bytea NOT NULL CHECK (octet_length(draft_hash) = 32),
+  replacement_version text NOT NULL,
+  public_definition jsonb NOT NULL CHECK (jsonb_typeof(public_definition) = 'object'),
+  PRIMARY KEY (version_id, api_id)
+);
+CREATE TRIGGER immutable_release_api_catalog BEFORE UPDATE OR DELETE ON management.release_api_catalog
+  FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
+
 CREATE TABLE management.service_applications (
   release_id bigint PRIMARY KEY REFERENCES gateway.versions,
   service_id uuid NOT NULL REFERENCES management.services,
@@ -914,7 +931,7 @@ GRANT UPDATE (attempt, batch_id, lease_until, offline, successful, differences, 
 REVOKE UPDATE ON management.api_test_cases, management.api_test_case_revisions, management.candidate_attempts FROM sona_server;
 GRANT UPDATE (generation, revision, archived_at) ON management.api_test_cases TO sona_server;
 GRANT USAGE ON SEQUENCE management.candidate_attempts_id_seq TO sona_server;
-REVOKE UPDATE ON management.service_applications, management.api_revisions, management.service_revisions, management.test_evidence, management.change_set_reviews FROM sona_server;
+REVOKE UPDATE ON management.release_api_catalog, management.service_applications, management.api_revisions, management.service_revisions, management.test_evidence, management.change_set_reviews FROM sona_server;
 GRANT DELETE ON management.resource_permissions, management.products, management.product_service_references TO sona_server;
 REVOKE SELECT, INSERT, UPDATE ON management.service_credentials FROM sona_server;
 GRANT SELECT (id, service_id, state), INSERT (id, service_id, ciphertext, state), UPDATE (state)
