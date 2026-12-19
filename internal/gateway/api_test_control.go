@@ -189,8 +189,7 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	item.governance = effective.Limits
 	item.spec.TimeoutMS = effective.Limits.TimeoutMS
-	defer item.upstream.http.CloseIdleConnections()
-	defer item.upstream.closeAuthClients()
+	defer item.upstream.closeIdle()
 	token := s.identityFor(r.Context(), item, invocation, request.ActorID)
 	invocation.Credential = credentialResolver(token)
 	mapped, err := plan.BuildWithBudget(input, invocation, item.evaluation)
@@ -479,8 +478,7 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 422, "Invalid upstream destination")
 		return
 	}
-	defer target.http.CloseIdleConnections()
-	defer target.closeAuthClients()
+	defer target.closeIdle()
 	item := &route{spec: request.Route, upstream: target, plan: plan, evaluation: contract.NewStreamEvaluationBudget()}
 	item.id, _ = platform.ParseUUID(request.Route.ID)
 	item.upstreamID, _ = platform.ParseUUID(request.Upstream.ID)

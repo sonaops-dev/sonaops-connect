@@ -33,8 +33,35 @@ type upstream struct {
 	tlsPools []tlsPoolEntry
 	spec     contract.Upstream
 	origin   url.URL
-	http     *http.Client
+	pools    outboundPools
 	breaker  *circuit
+}
+
+// Long-lived bodies consume a stream lease and must never queue behind the
+// short-request connection limit, or exhaust the pool serving JSON and probes.
+type outboundPools struct {
+	short, continuous *http.Client
+}
+
+func newOutboundPools(transport *http.Transport, streamLimit int) outboundPools {
+	makeClient := func(t *http.Transport) *http.Client {
+		return &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	streams := transport.Clone()
+	streams.MaxConnsPerHost = streamLimit
+	return outboundPools{short: makeClient(transport), continuous: makeClient(streams)}
+}
+
+func (p outboundPools) client(plan *contract.Plan) *http.Client {
+	if plan != nil && (plan.IsStream() || plan.IsTransfer()) {
+		return p.continuous
+	}
+	return p.short
+}
+
+func (p outboundPools) closeIdle() {
+	p.short.CloseIdleConnections()
+	p.continuous.CloseIdleConnections()
 }
 
 func newUpstream(spec contract.Upstream, policy egressPolicy, defaults contract.RuntimePolicy) (*upstream, error) {
@@ -52,12 +79,9 @@ func newUpstream(spec contract.Upstream, policy egressPolicy, defaults contract.
 		spec.BreakerCooldownMS = defaults.DefaultBreakerCooldownMS
 	}
 	origin := url.URL{Scheme: spec.Scheme, Host: net.JoinHostPort(spec.Host, strconv.Itoa(spec.Port))}
-	client := &http.Client{
-		Transport:     policy.transport(origin, cidrs),
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	limit := min(defaults.MaxStreamsPerInstance, defaults.MaxStreamsPerUpstream)
 	return &upstream{
-		spec: spec, origin: origin, http: client,
+		spec: spec, origin: origin, pools: newOutboundPools(policy.transport(origin, cidrs), limit),
 		breaker: &circuit{threshold: spec.BreakerFailures, cooldown: time.Duration(spec.BreakerCooldownMS) * time.Millisecond},
 	}, nil
 }
@@ -380,11 +404,12 @@ func (c *circuit) record(epoch int, now time.Time, observation circuitObservatio
 	}
 }
 
-func (u *upstream) closeAuthClients() {
+func (u *upstream) closeIdle() {
+	u.pools.closeIdle()
 	u.authMu.Lock()
 	defer u.authMu.Unlock()
 	for _, e := range u.tlsPools {
-		e.client.CloseIdleConnections()
+		e.pools.closeIdle()
 	}
 	u.tlsPools = nil
 }

@@ -79,8 +79,7 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 		platform.JSON(w, http.StatusOK, probeResult{Code: "egress_denied"})
 		return
 	}
-	defer upstream.http.CloseIdleConnections()
-	defer upstream.closeAuthClients()
+	defer upstream.closeIdle()
 	var auth *outboundAuth
 	if spec.HealthPath != "" || spec.Authentication.Type != "signed_identity" {
 		item := &route{spec: contract.Route{ID: platform.UUID(), UpstreamID: spec.ID}, upstream: upstream}

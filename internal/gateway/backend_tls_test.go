@@ -70,28 +70,32 @@ func certificateFixture(t *testing.T) contract.AuthSecret {
 
 func TestCertificateTransportPoolsUseExactVersionAndStayBounded(t *testing.T) {
 	secret := certificateFixture(t)
-	u := &upstream{http: &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}}}
-	first, e := u.clientForCertificate("one", secret)
+	u := &upstream{pools: newOutboundPools(&http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}, 100)}
+	first, e := u.poolsForCertificate("one", secret)
 	if e != nil {
 		t.Fatal(e)
 	}
-	again, e := u.clientForCertificate("one", secret)
+	again, e := u.poolsForCertificate("one", secret)
 	if e != nil || again != first {
 		t.Fatal("same immutable version lost connection pool")
 	}
-	second, e := u.clientForCertificate("two", secret)
+	second, e := u.poolsForCertificate("two", secret)
 	if e != nil || second == first {
 		t.Fatal("rotation reused old certificate pool")
 	}
-	third, e := u.clientForCertificate("three", secret)
+	third, e := u.poolsForCertificate("three", secret)
 	if e != nil || third == first || third == second || len(u.tlsPools) != 2 {
 		t.Fatal("certificate pools unbounded or version confused")
 	}
-	transport := third.Transport.(*http.Transport)
+	transport := third.short.Transport.(*http.Transport)
 	if transport.TLSClientConfig.InsecureSkipVerify || transport.TLSClientConfig.RootCAs == nil || len(transport.TLSClientConfig.Certificates) != 1 {
 		t.Fatal("mTLS disabled server validation or missed identity")
 	}
-	u.closeAuthClients()
+	streamTLS := third.continuous.Transport.(*http.Transport)
+	if streamTLS == transport || streamTLS.MaxConnsPerHost != 100 || len(streamTLS.TLSClientConfig.Certificates) != 1 || streamTLS.TLSClientConfig.RootCAs == nil || streamTLS.TLSClientConfig.InsecureSkipVerify {
+		t.Fatal("incorrect continuous mTLS pool")
+	}
+	u.closeIdle()
 	if len(u.tlsPools) != 0 {
 		t.Fatal("retired snapshot retained certificate transports")
 	}

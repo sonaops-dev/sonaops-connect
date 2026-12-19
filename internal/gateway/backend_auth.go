@@ -33,7 +33,7 @@ type outboundAuth struct {
 
 type tlsPoolEntry struct {
 	version string
-	client  *http.Client
+	pools   outboundPools
 }
 
 type oauthCacheEntry struct {
@@ -102,7 +102,7 @@ func (s *Service) resolveBackendAuth(ctx context.Context, item *route, identity 
 	out := &outboundAuth{
 		identityVersion: item.identityCredentialID,
 		identity:        identity,
-		client:          item.upstream.http,
+		client:          item.upstream.pools.client(item.plan),
 		versions:        map[string]string{},
 		service:         s,
 		upstreamID:      item.spec.UpstreamID,
@@ -116,10 +116,11 @@ func (s *Service) resolveBackendAuth(ctx context.Context, item *route, identity 
 			return nil, e
 		}
 		out.versions[t.ProfileID] = v
-		out.client, e = item.upstream.clientForCertificate(v, secret)
+		pools, e := item.upstream.poolsForCertificate(v, secret)
 		if e != nil {
 			return nil, errUpstreamAuthUnavailable
 		}
+		out.client = pools.client(item.plan)
 	}
 	item.auth = out
 	if a.Type == "none" {
@@ -165,19 +166,19 @@ func (s *Service) resolveBackendAuth(ctx context.Context, item *route, identity 
 	return out, nil
 }
 
-func (u *upstream) clientForCertificate(version string, secret contract.AuthSecret) (*http.Client, error) {
+func (u *upstream) poolsForCertificate(version string, secret contract.AuthSecret) (outboundPools, error) {
 	u.authMu.Lock()
 	defer u.authMu.Unlock()
 	for _, entry := range u.tlsPools {
 		if entry.version == version {
-			return entry.client, nil
+			return entry.pools, nil
 		}
 	}
 	cert, e := secret.Certificate()
 	if e != nil {
-		return nil, e
+		return outboundPools{}, e
 	}
-	transport := u.http.Transport.(*http.Transport).Clone()
+	transport := u.pools.short.Transport.(*http.Transport).Clone()
 	transport.TLSClientConfig = transport.TLSClientConfig.Clone()
 	transport.TLSClientConfig.Certificates = []tls.Certificate{cert}
 	if secret.CAPEM != "" {
@@ -186,20 +187,19 @@ func (u *upstream) clientForCertificate(version string, secret contract.AuthSecr
 			pool = x509.NewCertPool()
 		}
 		if !pool.AppendCertsFromPEM([]byte(secret.CAPEM)) {
-			return nil, errors.New("invalid CA")
+			return outboundPools{}, errors.New("invalid CA")
 		}
 		transport.TLSClientConfig.RootCAs = pool
 	}
-	client := &http.Client{Transport: transport, CheckRedirect: u.http.CheckRedirect}
+	pools := newOutboundPools(transport, u.pools.continuous.Transport.(*http.Transport).MaxConnsPerHost)
 	for _, entry := range u.tlsPools {
-		entry.client.CloseIdleConnections()
+		entry.pools.closeIdle()
 	}
 	if len(u.tlsPools) >= 2 {
-		u.tlsPools[0].client.CloseIdleConnections()
 		u.tlsPools = u.tlsPools[1:]
 	}
-	u.tlsPools = append(u.tlsPools, tlsPoolEntry{version, client})
-	return client, nil
+	u.tlsPools = append(u.tlsPools, tlsPoolEntry{version, pools})
+	return pools, nil
 }
 
 func (item *route) applyBackendAuth(req *http.Request, token string) {
@@ -223,7 +223,7 @@ func (item *route) outboundClient() *http.Client {
 	if item.auth != nil {
 		return item.auth.client
 	}
-	return item.upstream.http
+	return item.upstream.pools.client(item.plan)
 }
 
 func (item *route) redactBackend(value any, token string) any {

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sonaops/sonaops-connect/internal/contract"
 )
@@ -141,7 +142,7 @@ func TestProbeUsesHeadAndRefusesRedirect(t *testing.T) {
 	}
 	// Supply the fixture transport independently of the production network guard.
 	u.origin = *origin
-	u.http.Transport = health.Client().Transport
+	u.pools.short.Transport = health.Client().Transport
 	result := probe(context.Background(), u)
 	if result.Status != http.StatusTemporaryRedirect || result.Code != "unexpected_status" {
 		t.Fatalf("unexpected probe result: %+v", result)
@@ -172,7 +173,7 @@ func TestProbeDefaultsToRootConnectivityCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.origin = *origin
-	u.http.Transport = health.Client().Transport
+	u.pools.short.Transport = health.Client().Transport
 	result := probe(context.Background(), u)
 	if result.Status != http.StatusNotFound || result.Code != "ok" {
 		t.Fatalf("unexpected probe result: %+v", result)
@@ -204,5 +205,59 @@ func TestInternalServiceDNSOutageDoesNotBlockIndependentUpstream(t *testing.T) {
 	delete(resolver, "identity.example")
 	if _, err := policy.resolve(context.Background(), resolver, "business.example", nil); !errors.Is(err, errResolve) {
 		t.Fatal("unresolved external identity endpoint was not rejected")
+	}
+}
+
+func TestContinuousPoolDoesNotStarveShortRequests(t *testing.T) {
+	policy := contract.DefaultRuntimePolicy()
+	policy.MaxStreamsPerUpstream = 3
+	policy.MaxStreamsPerInstance = 1
+	target, err := newUpstream(fixtureUpstream(""), fixturePolicy(t), policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.closeIdle()
+	streams := target.pools.continuous.Transport.(*http.Transport)
+	short := target.pools.short.Transport.(*http.Transport)
+	if streams == short || streams.MaxConnsPerHost != 1 || short.MaxConnsPerHost != 64 {
+		t.Fatal("expected independent per-host connection limits")
+	}
+	sse := streamFixture(t, "subscription", func(http.ResponseWriter, *http.Request) { t.Error("wrong target") })
+	transfer := rawTarget(t, func(http.ResponseWriter, *http.Request) { t.Error("wrong target") }, true)
+	if target.pools.client(sse.plan) != target.pools.continuous || target.pools.client(transfer.plan) != target.pools.continuous {
+		t.Fatal("continuous traffic selected the short-request pool")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/hold" {
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	// Use the local test server only after checking the production pool settings.
+	streams.DialContext = nil
+	short.DialContext = nil
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	get := func(client *http.Client, path string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	held := get(target.pools.client(sse.plan), "/hold")
+	defer held.Body.Close()
+	response := get(target.pools.client(nil), "/probe")
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatal(response.StatusCode)
 	}
 }

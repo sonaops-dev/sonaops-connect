@@ -357,7 +357,7 @@ func TestR06EarlyResponseWaitsForUploadAccounting(t *testing.T) {
 		item := rawTarget(t, func(http.ResponseWriter, *http.Request) { t.Error("fixture transport bypassed") }, true)
 		item.governance.MaxStreamBytes = budget
 		reader, writer := io.Pipe()
-		item.upstream.http = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+		item.upstream.pools.continuous = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
 			go func() { _, _ = io.Copy(io.Discard, req.Body); _ = req.Body.Close() }()
 			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/pdf"}}, ContentLength: 4, Body: io.NopCloser(strings.NewReader("done"))}, nil
 		})}
@@ -391,7 +391,7 @@ func TestR06EarlyResponseWaitsForUploadAccounting(t *testing.T) {
 
 func TestEarlyResponseCannotConcealIncompleteUpload(t *testing.T) {
 	item := rawTarget(t, func(http.ResponseWriter, *http.Request) { t.Error("fixture transport bypassed") }, true)
-	item.upstream.http = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+	item.upstream.pools.continuous = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
 		_ = req.Body.Close()
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/pdf"}}, ContentLength: 4, Body: io.NopCloser(strings.NewReader("done"))}, nil
 	})}
@@ -581,7 +581,7 @@ func TestR17R18UnconfirmedWritesPreserveTerminationCauseAcrossFormats(t *testing
 				}
 				var calls int
 				var bodyRead string
-				item.upstream.http = &http.Client{Transport: transportFunc(func(request *http.Request) (*http.Response, error) {
+				item.upstream.pools.continuous = &http.Client{Transport: transportFunc(func(request *http.Request) (*http.Response, error) {
 					calls++
 					if test.sent {
 						httptrace.ContextClientTrace(request.Context()).WroteHeaders()
@@ -597,6 +597,7 @@ func TestR17R18UnconfirmedWritesPreserveTerminationCauseAcrossFormats(t *testing
 					<-request.Context().Done()
 					return nil, request.Context().Err()
 				})}
+				item.upstream.pools.short = item.upstream.pools.continuous
 				ctx, cancel := context.WithCancelCause(context.Background())
 				defer cancel(nil)
 				if test.expire {

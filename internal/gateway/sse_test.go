@@ -100,7 +100,7 @@ func streamFixture(t *testing.T, kind string, handler http.HandlerFunc) *route {
 		spec: spec, plan: plan,
 		upstream: &upstream{
 			breaker: &circuit{},
-			origin:  *origin, http: server.Client(),
+			origin:  *origin, pools: outboundPools{short: server.Client(), continuous: server.Client()},
 			spec: contract.Upstream{
 				Authentication: contract.UpstreamAuthentication{Type: "signed_identity"},
 				CallerIdentity: contract.CallerIdentity{Type: "signed_jwt"},

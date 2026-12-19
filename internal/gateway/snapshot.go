@@ -182,8 +182,7 @@ func (s *snapshot) retire() {
 func (s *snapshot) closeIfIdle() {
 	if s.retired && s.inUse == 0 {
 		for _, upstream := range s.upstreams {
-			upstream.closeAuthClients()
-			upstream.http.CloseIdleConnections()
+			upstream.closeIdle()
 		}
 	}
 }

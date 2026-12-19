@@ -60,7 +60,7 @@ func TestRetryOnlyReplaysSafeOperationsOrUnsentWrites(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
-			item := &route{upstream: &upstream{breaker: &circuit{}, http: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+			item := &route{upstream: &upstream{breaker: &circuit{}, pools: outboundPools{short: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
 				if test.sent || calls > 1 {
 					httptrace.ContextClientTrace(r.Context()).WroteHeaders()
@@ -75,7 +75,7 @@ func TestRetryOnlyReplaysSafeOperationsOrUnsentWrites(t *testing.T) {
 					return nil, errors.New("lost response")
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("{}")), Header: make(http.Header)}, nil
-			})}}}
+			})}}}}
 			method := http.MethodPost
 			semantics := "idempotent"
 			var body io.Reader = strings.NewReader("payload")
@@ -118,7 +118,7 @@ func TestWriteOutcomeDistinguishesDialFailureFromLostResponse(t *testing.T) {
 		target := streamFixture(t, "finite", func(http.ResponseWriter, *http.Request) {})
 		target.spec.Method = "POST"
 		target.spec.UpstreamMethod = "POST"
-		target.upstream.http.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
+		target.upstream.pools.short.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
 			if sent {
 				trace := httptrace.ContextClientTrace(request.Context())
 				trace.WroteHeaders()
@@ -147,7 +147,7 @@ func TestLostCancellationRequiresStatusLookupWithoutAutomaticReplay(t *testing.T
 	}
 	target.spec.CallPolicy = &contract.CallPolicy{PublicSemantics: "idempotent", UpstreamSemantics: "idempotent"}
 	calls := 0
-	target.upstream.http.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
+	target.upstream.pools.short.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
 		calls++
 		trace := httptrace.ContextClientTrace(request.Context())
 		trace.WroteHeaders()
@@ -177,7 +177,7 @@ func TestLostTaskSubmissionOnlyAdvertisesDeclaredRecovery(t *testing.T) {
 			_, target.spec.CallPolicy.Idempotency.ResultPath = contract.TaskPath(target.spec.Task.BasePath, "lookup")
 		}
 		calls := 0
-		target.upstream.http.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
+		target.upstream.pools.short.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
 			calls++
 			httptrace.ContextClientTrace(request.Context()).WroteHeaders()
 			return nil, errors.New("lost submission response")

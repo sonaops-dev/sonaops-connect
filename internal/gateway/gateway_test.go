@@ -99,7 +99,7 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	transport.origin = *origin
-	transport.http.Transport = upstream.Client().Transport
+	transport.pools.short.Transport = upstream.Client().Transport
 	request := httptest.NewRequest(http.MethodPost, "/api/fixture/%C3%A9?count=12", strings.NewReader(`{"ticket":"mapped"}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer malicious")
@@ -351,7 +351,7 @@ func TestReleasePreservesCircuitForUnchangedUpstream(t *testing.T) {
 	policy.DefaultRatePerMinute++
 	second := apply(target, 2, policy)
 	next := second.upstreams[target.ID]
-	if next.breaker != prior.breaker || next.http == prior.http {
+	if next.breaker != prior.breaker || next.pools.short == prior.pools.short || next.pools.continuous == prior.pools.continuous {
 		t.Fatal("unrelated publication replaced the circuit or reused the transport")
 	}
 	first.release()
