@@ -27,18 +27,18 @@ func (s *service) catalog(w http.ResponseWriter, r *http.Request) {
 }
 
 type version struct {
-	Deployment        deploymentView  `json:"deployment"`
-	CurrentDeployment *deploymentView `json:"current_deployment,omitempty"`
-	Kind              string          `json:"kind"`
-	CanRestore        bool            `json:"can_restore"`
-	ID                int64           `json:"id"`
-	CreatedAt         time.Time       `json:"created_at"`
-	ActorType         string          `json:"actor_type"`
-	ActorName         string          `json:"actor_name,omitempty"`
-	Note              string          `json:"note"`
-	Active            bool            `json:"active"`
-	Count             int             `json:"route_count"`
-	ServiceCount      int             `json:"service_count"`
+	Deployment        deploymentView       `json:"deployment"`
+	CurrentDeployment *deploymentView      `json:"current_deployment,omitempty"`
+	Kind              contract.ReleaseKind `json:"kind"`
+	CanRestore        bool                 `json:"can_restore"`
+	ID                int64                `json:"id"`
+	CreatedAt         time.Time            `json:"created_at"`
+	ActorType         string               `json:"actor_type"`
+	ActorName         string               `json:"actor_name,omitempty"`
+	Note              string               `json:"note"`
+	Active            bool                 `json:"active"`
+	Count             int                  `json:"route_count"`
+	ServiceCount      int                  `json:"service_count"`
 }
 
 func (s *service) versions(w http.ResponseWriter, r *http.Request) {
@@ -127,12 +127,15 @@ func loadRelease(ctx context.Context, tx pgx.Tx, id int64) (contract.Snapshot, e
 	return contract.DecodeSnapshot(raw)
 }
 
-func persistReleaseKind(ctx context.Context, tx pgx.Tx, snapshot contract.Snapshot, note, kind, action, subject string, out *releaseResult) error {
+func persistReleaseKind(ctx context.Context, tx pgx.Tx, snapshot contract.Snapshot, note string, kind contract.ReleaseKind, action, subject string, out *releaseResult) error {
+	if !kind.Valid() {
+		return errors.New("invalid release kind")
+	}
 	raw, err := contract.EncodeSnapshot(snapshot)
 	if err != nil {
 		return releaseFault{err.Error()}
 	}
-	if kind != "inbound" && kind != "service" && kind != "policy" {
+	if kind != contract.ReleaseInbound && kind != contract.ReleaseService && kind != contract.ReleasePolicy {
 		if err := saveConsumerLifecycle(ctx, tx, snapshot.Routes); err != nil {
 			return err
 		}

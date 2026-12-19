@@ -14,7 +14,8 @@ import type { EffectiveGovernance } from '../../../shared/src/api'
 import APISelection from '../../../shared/src/APISelection.vue'
 import type { APIListItem } from '../consoleAPI'
 import ListToolbar from '../../../shared/src/ListToolbar.vue'
-import DataTable from '../../../shared/src/DataTable.vue'
+import TablePagination from '../../../shared/src/TablePagination.vue'
+import { releaseKindLabels } from '../releaseKinds'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import PageSkeleton from '../../../shared/src/PageSkeleton.vue'
@@ -59,22 +60,32 @@ watch(
   { immediate: true },
 )
 const viewing = computed(() => versions.value.find((version) => version.id === viewingId.value))
-const changeKinds = {
-  api: 'versions.changeKindApi',
-  bundle: 'versions.changeKindBundle',
-  rollback: 'versions.changeKindRollback',
-  service: 'versions.changeKindService',
-  policy: 'versions.changeKindPolicy',
-  system: 'versions.changeKindSystem',
-} as const satisfies Record<Version['kind'], string>
 const kindFilter = ref<Version['kind'] | ''>('')
 const kindOptions = computed(() =>
-  Object.entries(changeKinds).map(([value, key]) => ({ value, label: t(key) })),
+  Object.entries(releaseKindLabels).map(([value, key]) => ({ value, label: t(key) })),
 )
 const filteredVersions = computed(() =>
   kindFilter.value
     ? versions.value.filter((version) => version.kind === kindFilter.value)
     : versions.value,
+)
+const releasePage = ref(1)
+const releasePageSize = ref(10)
+const visibleVersions = computed(() =>
+  filteredVersions.value.slice(
+    (releasePage.value - 1) * releasePageSize.value,
+    releasePage.value * releasePageSize.value,
+  ),
+)
+watch(kindFilter, () => (releasePage.value = 1))
+watch(
+  () => filteredVersions.value.length,
+  (length) => {
+    releasePage.value = Math.min(
+      releasePage.value,
+      Math.max(1, Math.ceil(length / releasePageSize.value)),
+    )
+  },
 )
 let polling: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
@@ -296,75 +307,81 @@ useListPosition(() => !!record.value)
           class="list-toolbar__field"
         />
       </ListToolbar>
-      <div class="table-wrap">
-        <DataTable
-          :action-column-width="144"
-          :numeric-columns="[4, 5]"
-          :column-widths="[126, 114, 186, undefined, 76, 86, 124, 124]"
-          :column-min-widths="[undefined, undefined, undefined, 160]"
-          v-if="filteredVersions.length"
-          :rows="filteredVersions"
-          :columns="[
-            t('versions.number'),
-            t('versions.changeKind'),
-            t('versions.publishedAt'),
-            t('versions.publishedBy'),
-            t('versions.routes'),
-            t('console.services'),
-            t('deployment.historicalState'),
-            t('deployment.currentState'),
-            t('common.actions'),
-          ]"
+      <ul
+        v-if="visibleVersions.length"
+        class="releases"
+      >
+        <li
+          v-for="release in visibleVersions"
+          :key="release.id"
+          class="release-row"
         >
-          <template #default="{ row: r, column }">
-            <template v-if="column === 0"
-              ><Button
-                type="text"
-                @click="viewingId = r.id"
-                >#{{ r.id }}</Button
-              >
-              <small
-                style="margin-inline-start: 8px"
-                v-if="r.active"
-                >{{ t('versions.activeShort') }}</small
-              ></template
-            >
-            <template v-if="column === 1">{{ t(changeKinds[r.kind]) }}</template>
-            <template v-if="column === 2">{{ timestamp(r.created_at) }}</template>
-            <template v-if="column === 3">{{ publisher(r) }}</template>
-            <template v-if="column === 4">{{ r.route_count }}</template>
-            <template v-if="column === 5">{{ r.service_count }}</template>
-            <template v-if="column === 6">
-              <StatusText
-                :status="deploymentLabels[r.deployment.status].status"
-                :text="t(deploymentLabels[r.deployment.status].text)"
-              />
-            </template>
-            <template v-if="column === 7 && r.current_deployment">
-              <StatusText
-                :status="deploymentLabels[r.current_deployment.status].status"
-                :text="t(deploymentLabels[r.current_deployment.status].text)"
-              />
-            </template>
-            <template v-if="column === 8"
-              ><Button
-                type="text"
-                @click="viewingId = r.id"
-                >{{ t('deployment.viewInstances') }}</Button
-              >
+          <div class="release-identity">
+            <div class="action-row">
               <Button
-                v-if="r.can_restore && access.can('releases:rollback')"
                 type="text"
-                :aria-label="t('versions.rollbackTo', { id: r.id })"
-                :disabled="status !== 'ready'"
-                @click="openRelease(r.id)"
-                >{{ t('versions.restore') }}</Button
-              ></template
+                @click="viewingId = release.id"
+                >#{{ release.id }}</Button
+              >
+              <small v-if="release.active">{{ t('versions.activeShort') }}</small>
+            </div>
+            <strong>{{ t(releaseKindLabels[release.kind]) }}</strong>
+            <span class="muted"
+              >{{ publisher(release) }} · {{ timestamp(release.created_at) }}</span
             >
-          </template>
-        </DataTable>
-        <EmptyState v-else />
-      </div>
+          </div>
+          <dl class="release-attributes">
+            <div>
+              <dt>{{ t('deployment.historicalState') }}</dt>
+              <dd>
+                <StatusText
+                  :status="deploymentLabels[release.deployment.status].status"
+                  :text="t(deploymentLabels[release.deployment.status].text)"
+                />
+              </dd>
+            </div>
+            <div v-if="release.current_deployment">
+              <dt>{{ t('deployment.currentState') }}</dt>
+              <dd>
+                <StatusText
+                  :status="deploymentLabels[release.current_deployment.status].status"
+                  :text="t(deploymentLabels[release.current_deployment.status].text)"
+                />
+              </dd>
+            </div>
+            <div>
+              <dt>{{ t('versions.routes') }}</dt>
+              <dd>{{ release.route_count }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('console.services') }}</dt>
+              <dd>{{ release.service_count }}</dd>
+            </div>
+          </dl>
+          <div class="action-row release-actions">
+            <Button
+              type="text"
+              @click="viewingId = release.id"
+              >{{ t('deployment.viewInstances') }}</Button
+            >
+            <Button
+              v-if="release.can_restore && access.can('releases:rollback')"
+              type="text"
+              :aria-label="t('versions.rollbackTo', { id: release.id })"
+              :disabled="status !== 'ready'"
+              @click="openRelease(release.id)"
+              >{{ t('versions.restore') }}</Button
+            >
+          </div>
+        </li>
+      </ul>
+      <EmptyState v-else />
+      <TablePagination
+        v-if="filteredVersions.length > 10"
+        v-model:page="releasePage"
+        v-model:page-size="releasePageSize"
+        :total="filteredVersions.length"
+      />
     </section>
 
     <section
@@ -581,7 +598,7 @@ useListPosition(() => !!record.value)
       >
         <section class="deployment-summary">
           <p>
-            {{ t(changeKinds[viewing.kind]) }} · {{ publisher(viewing) }} ·
+            {{ t(releaseKindLabels[viewing.kind]) }} · {{ publisher(viewing) }} ·
             {{ timestamp(viewing.created_at) }}
           </p>
           <p
@@ -617,6 +634,55 @@ useListPosition(() => !!record.value)
   </PageView>
 </template>
 <style scoped>
+.releases {
+  container: releases / inline-size;
+  margin: 16px 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-border-1);
+}
+.release-row {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 1.4fr) auto;
+  gap: 8px 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-border-1);
+}
+.release-identity {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.release-identity strong {
+  font-weight: 500;
+}
+.release-attributes {
+  display: flex;
+  gap: 4px 16px;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.release-attributes dt {
+  color: var(--color-text-2);
+  font-size: 12px;
+}
+.release-attributes dd {
+  margin: 0;
+}
+.release-actions {
+  justify-content: end;
+  flex-wrap: wrap;
+}
+@container releases (max-width: 620px) {
+  .release-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .release-actions {
+    justify-content: start;
+  }
+}
+
 .release-editor {
   display: grid;
   gap: 20px;

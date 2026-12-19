@@ -688,6 +688,7 @@ export default {
   'versions.changeKindApi': 'API publication',
   'versions.changeKindBundle': 'Bundle publication',
   'versions.changeKindRollback': 'API recovery',
+  'versions.changeKindInbound': 'Inbound Webhook',
   'versions.changeKindService': 'Service configuration',
   'versions.changeKindPolicy': 'Platform policies',
   'versions.changeKindSystem': 'System release',

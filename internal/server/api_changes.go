@@ -429,9 +429,9 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 			return out, err
 		}
 	} else {
-		kind := doc.Kind
+		kind := contract.ReleaseKind(doc.Kind)
 		if kind == "selected" {
-			kind = "api"
+			kind = contract.ReleaseAPI
 		}
 		if err = persistReleaseKind(ctx, tx, doc.Snapshot, in.Note, kind, "change-set.published", id, &out); err != nil {
 			return out, err

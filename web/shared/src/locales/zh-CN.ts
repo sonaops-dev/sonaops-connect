@@ -634,6 +634,7 @@ export default {
   'versions.changeKindApi': 'API 发布',
   'versions.changeKindBundle': '配置包发布',
   'versions.changeKindRollback': 'API 恢复',
+  'versions.changeKindInbound': 'Webhook 接收端点',
   'versions.changeKindService': '服务配置',
   'versions.changeKindPolicy': '平台策略',
   'versions.changeKindSystem': '系统发布',

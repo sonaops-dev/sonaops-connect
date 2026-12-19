@@ -1,6 +1,7 @@
 import { manageAPI } from '../../shared/src/pageData'
 import type { Application, EffectiveGovernance, GovernanceLimits } from '../../shared/src/api'
 import type { PlatformBrand } from '../../shared/src/usePlatform'
+import type { ReleaseKind } from './releaseKinds'
 
 export interface APIListItem {
   id: string
@@ -355,7 +356,7 @@ export interface Deployment {
 export interface Version {
   deployment: Deployment
   current_deployment?: Deployment
-  kind: 'api' | 'bundle' | 'rollback' | 'service' | 'policy' | 'system'
+  kind: ReleaseKind
   can_restore: boolean
   id: number
   active: boolean

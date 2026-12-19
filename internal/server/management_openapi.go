@@ -36,9 +36,15 @@ var serviceReferencesSchema = func() *jsonschema.Schema {
 }()
 
 func managementSchema[T any]() *jsonschema.Schema {
+	kinds := contract.ReleaseKinds()
+	releaseKindEnum := make([]any, len(kinds))
+	for i, kind := range kinds {
+		releaseKindEnum[i] = string(kind)
+	}
 	schema, err := managementmcp.SchemaFor[T](map[reflect.Type]*jsonschema.Schema{
-		reflect.TypeFor[time.Time]():         {Type: "string", Format: "date-time"},
-		reflect.TypeFor[serviceReferences](): serviceReferencesSchema,
+		reflect.TypeFor[contract.ReleaseKind](): {Type: "string", Enum: releaseKindEnum},
+		reflect.TypeFor[time.Time]():            {Type: "string", Format: "date-time"},
+		reflect.TypeFor[serviceReferences]():    serviceReferencesSchema,
 		reflect.TypeFor[parameterValues](): {Type: "object", AdditionalProperties: &jsonschema.Schema{
 			AnyOf: []*jsonschema.Schema{{Type: "string"}, {Type: "array", Items: &jsonschema.Schema{Type: "string"}}},
 		}},

@@ -153,6 +153,7 @@ const actions = computed<Record<string, string>>(() => ({
   'release.service': t('versions.changeKindService'),
   'release.policy': t('versions.changeKindPolicy'),
   'release.system': t('versions.changeKindSystem'),
+  'inbound.published': t('versions.changeKindInbound'),
   'api.created': t('overviewConsole.createdApi'),
   'api.updated': t('overviewConsole.updatedApi'),
   'service.configuration_updated': t('overviewConsole.updatedService'),
