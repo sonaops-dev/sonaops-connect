@@ -35,7 +35,6 @@ export function responseMode(route: APIRoute, format: APIRoute['public_response'
       heartbeat_interval_ms: 10000,
       write_timeout_ms: 5000,
     }
-    delete route.inbound_webhook
     delete route.call_policy
     delete route.task
     delete route.transfer_policy
@@ -174,31 +173,4 @@ export function requestFormat(
     delete target.raw
     delete target.body_required
   }
-}
-
-export function enableWebhook(route: APIRoute) {
-  route.request_mode = 'transform'
-  route.response_mode = 'transform'
-  route.inbound_webhook = {
-    protocol: 'standard_webhooks',
-    profile_key: '',
-    tolerance_seconds: 300,
-    retention_seconds: 86400,
-    max_body_bytes: 262144,
-  }
-  route.method = 'POST'
-  route.upstream_method = 'POST'
-  if (!route.path.startsWith('/api/webhooks/') || /[{}]/.test(route.path))
-    route.path = '/api/webhooks/'
-  const previous = route.public_request.body ?? { type: 'object', properties: {} }
-  route.public_request = { format: 'json', body_required: true, body: previous }
-  const upstream = route.upstream_request.body ?? { type: 'object', properties: {} }
-  route.upstream_request = { format: 'json', body_required: true, body: upstream }
-  route.bindings = route.bindings.filter((binding) => binding.target.startsWith('body.'))
-  route.public_response = { mode: 'single', format: 'json', status: 204 }
-  route.outcome = { success_statuses: [204], errors: [] }
-  delete route.stream_policy
-  delete route.transfer_policy
-  delete route.call_policy
-  delete route.task
 }

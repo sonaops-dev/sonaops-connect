@@ -43,13 +43,6 @@ export interface AuthProfile {
   pending_credential_id?: string
   credentials?: { id: string; state: string; created_at: string }[]
 }
-export interface InboundWebhookProfile {
-  id: string
-  key: string
-  name: string
-  enabled: boolean
-  versions: { id: string; state: string; expires_at?: string }[]
-}
 export interface UpstreamNode {
   host: string
   port: number
@@ -162,6 +155,7 @@ export interface UpstreamApplyPreview {
     proposed: UpstreamConfig
     id: string
     regression?: { digest: string; total: number; uncovered: string[]; live_eligible: string[] }
+    affected_inbound?: { id: string; name: string; method: string; path: string }[]
     affected_apis: { id: string; name: string; method: string; path: string }[]
     probe?: UpstreamProbe
   }

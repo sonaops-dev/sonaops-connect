@@ -139,7 +139,6 @@ function confirmChange() {
       v-if="
         route.public_response.format === 'json' &&
         route.public_request.format !== 'raw' &&
-        !route.inbound_webhook &&
         !route.task
       "
       :route="route"
@@ -189,11 +188,7 @@ function confirmChange() {
         v-if="route.public_response.mode === 'single'"
       >
         <h2>
-          {{
-            route.inbound_webhook
-              ? t('responseEditor.upstreamAcknowledgement')
-              : t('responseEditor.successCriteria')
-          }}
+          {{ t('responseEditor.successCriteria') }}
         </h2>
         <PredicateEditor
           success
@@ -229,7 +224,6 @@ function confirmChange() {
           v-else-if="route.websocket_policy"
           :policy="route.websocket_policy"
         />
-        <p v-else-if="route.inbound_webhook">{{ t('workspace.webhook.response') }}</p>
         <StreamEditor
           v-else-if="route.public_response.mode !== 'single'"
           :route="route"

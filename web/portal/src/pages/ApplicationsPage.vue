@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ApplicationWebhooks from '../ApplicationWebhooks.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
 import CopyButton from '../../../shared/src/CopyButton.vue'
@@ -64,6 +65,7 @@ const canManageCredentials = computed(
 )
 const mayViewSnapshot = computed(() => ['ready', 'refreshing', 'stale'].includes(status.value))
 const activeTab = ref('details')
+const webhookPanel = ref<InstanceType<typeof ApplicationWebhooks>>()
 const initialDraft = ref('')
 const initialApplication = ref('')
 const selectedApiBaseline = ref<Record<string, string>>({})
@@ -84,7 +86,7 @@ watch(
 )
 const dirty = computed(() => !!draft.value && JSON.stringify(draft.value) !== initialDraft.value)
 async function canLeave() {
-  if (saving.value) return false
+  if (saving.value || (webhookPanel.value && !(await webhookPanel.value.canLeave()))) return false
   return (
     (!credentialApp.value || ((await credentialsDialog.value?.canLeave()) ?? true)) &&
     (!dirty.value || (await confirmDiscard(t('applications.discardUnsavedApplicationChanges'))))
@@ -157,7 +159,8 @@ watch(
     selectionMissing.value = !app
     if (app) {
       openApplication(app)
-      if (props.tab === 'scope' || props.tab === 'credentials') activeTab.value = props.tab
+      if (props.tab === 'scope' || props.tab === 'credentials' || props.tab === 'webhooks')
+        activeTab.value = props.tab
     }
     emit('selectionOpened')
   },
@@ -188,6 +191,7 @@ function editCreatedScope() {
   activeTab.value = 'scope'
 }
 async function save() {
+  if (activeTab.value === 'webhooks') return
   const values = draft.value
   if (!values || status.value !== 'ready' || draftConflict.value) return
   if (!values.name.trim()) {
@@ -446,6 +450,19 @@ async function save() {
                     >{{ t('credentialsDialog.applicationCredentials') }}</Button
                   >
                 </TabPane>
+                <TabPane
+                  v-if="editingApplication"
+                  key="webhooks"
+                  :title="t('wh.notifications')"
+                >
+                  <ApplicationWebhooks
+                    v-if="activeTab === 'webhooks'"
+                    ref="webhookPanel"
+                    :key="editingApplication.id"
+                    :application="editingApplication.id"
+                    :disabled="status !== 'ready' || draftConflict"
+                  />
+                </TabPane>
               </Tabs>
             </div>
             <Alert
@@ -466,6 +483,7 @@ async function save() {
 
         <template #actions
           ><Button
+            v-if="activeTab !== 'webhooks'"
             type="primary"
             html-type="submit"
             form="portal-application-form"

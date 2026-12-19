@@ -1,6 +1,6 @@
 import type { APIRoute, RequestSpec } from '../../../shared/src/api'
 import { inferPathParameters, matchBindings } from './editor'
-import { requestFormat, responseMode, enableWebhook } from './formats'
+import { requestFormat, responseMode } from './formats'
 export function newRoute(): APIRoute {
   return {
     name: '',
@@ -34,7 +34,6 @@ export const scenarios = [
   ['sse', 'GET', 'routeTemplate.scenario.sse'],
   ['ndjson', 'GET', 'routeTemplate.scenario.ndjson'],
   ['websocket', 'GET', 'routeTemplate.scenario.websocket'],
-  ['webhook', 'POST', 'routeTemplate.scenario.webhook'],
 ] as const
 export type Scenario = (typeof scenarios)[number][0]
 export function buildRoute(scenario: Scenario, resource: string) {
@@ -46,7 +45,7 @@ export function buildRoute(scenario: Scenario, resource: string) {
   const item = ['detail', 'update', 'delete'].includes(scenario)
   route.key = resource + '.' + scenario
   route.upstream_path = '/' + resource + (item ? '/{id}' : '')
-  route.path = (scenario === 'webhook' ? '/api/webhooks' : '/api') + route.upstream_path
+  route.path = '/api' + route.upstream_path
   if (scenario === 'list') {
     const query = (): NonNullable<RequestSpec['query']> => ({
       page: { schema: { type: 'integer', minimum: 1 } },
@@ -65,7 +64,6 @@ export function buildRoute(scenario: Scenario, resource: string) {
   if (scenario === 'download') responseMode(route, 'raw')
   if (scenario === 'websocket' || scenario === 'ndjson' || scenario === 'sse')
     responseMode(route, scenario)
-  if (scenario === 'webhook') enableWebhook(route)
   inferPathParameters(route)
   matchBindings(route)
   return route

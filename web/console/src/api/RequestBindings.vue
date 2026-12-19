@@ -9,7 +9,9 @@ import Modal from '../../../shared/src/Modal.vue'
 import { hasInvalidSourceInput, hasSourceContent } from './sourceDraft'
 import { matchBindings, missingUpstreamTargets, requestPaths } from './editor'
 
-const props = defineProps<{ route: APIRoute }>()
+const props = defineProps<{
+  route: Pick<APIRoute, 'bindings' | 'public_request' | 'upstream_request'>
+}>()
 const bindingKeys = new WeakMap<object, number>()
 let nextBindingKey = 0
 const pendingRemoval = ref<number>()

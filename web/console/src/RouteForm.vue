@@ -28,12 +28,10 @@ import RequestBindings from './api/RequestBindings.vue'
 import RequestEditor from './api/RequestEditor.vue'
 import RequestSelection from './api/RequestSelection.vue'
 import ConsumerVersionEditor from './api/ConsumerVersionEditor.vue'
-import WebhookIngressEditor from './api/WebhookIngressEditor.vue'
 
 const props = defineProps<{
   route: APIRoute
   apiId?: string
-  profileVersion?: number
   blocked?: boolean
   groups: { id: string; name: string }[]
   upstreams: {
@@ -47,27 +45,6 @@ const props = defineProps<{
   invalidSections?: string[]
   importFixed?: boolean
 }>()
-const emit = defineEmits<{ manageWebhookProfiles: [] }>()
-const upstreamSelect = ref<HTMLElement>()
-function selectUpstream() {
-  upstreamSelect.value?.scrollIntoView({ block: 'center' })
-  upstreamSelect.value?.querySelector('input')?.focus({ preventScroll: true })
-}
-const webhookBase = '/api/webhooks/'
-const webhookPattern = /[^\{\}?#%\/\s]+(?:\/[^\{\}?#%\/\s]+)*/.source
-const webhookPath = computed({
-  get: () =>
-    props.route.path.startsWith(webhookBase)
-      ? props.route.path.slice(webhookBase.length)
-      : props.route.path,
-  set: (value: string) => {
-    const suffix = value
-      .trim()
-      .replace(/^\/?api\/webhooks\//, '')
-      .replace(/^\/+/, '')
-    props.route.path = webhookBase + suffix
-  },
-})
 watch(
   () => [
     props.route.path,
@@ -137,12 +114,7 @@ function proposeResponseFormat(format: APIRoute['public_response']['format']) {
     effects.push(t('formatChange.stream'))
   if (format === 'websocket') {
     effects.push(t('formatChange.websocketRequest'))
-    if (
-      props.route.call_policy ||
-      props.route.task ||
-      props.route.inbound_webhook ||
-      props.route.transfer_policy
-    )
+    if (props.route.call_policy || props.route.task || props.route.transfer_policy)
       effects.push(t('formatChange.policies'))
   } else if (
     (format !== 'json' || props.route.public_request.format === 'raw') &&
@@ -239,7 +211,6 @@ const previewAvailable = computed(
     ['api-request', 'api-response'].includes(activeSection.value) &&
     props.route.public_response.format === 'json' &&
     props.route.public_request.format !== 'raw' &&
-    !props.route.inbound_webhook &&
     access.can('apis:simulate') &&
     access.can('apis:write') &&
     (!props.apiId ||
@@ -431,33 +402,7 @@ watch(activeSection, async (current, previous) => {
         <div class="basics-column">
           <div class="form-grid access-fields">
             <h3 class="full">{{ t('apiUx.publicAccess') }}</h3>
-            <div
-              v-if="route.inbound_webhook"
-              class="select-field full"
-            >
-              <span>{{ t('routeForm.publicPath') }}</span>
-              <Input
-                v-model="webhookPath"
-                :input-attrs="{
-                  'aria-label': t('routeForm.publicPath'),
-                  required: true,
-                  pattern: webhookPattern,
-                  title: t('ingress.pathHint'),
-                }"
-                placeholder="orders/created"
-              >
-                <template #prepend
-                  ><span class="webhook-prefix"
-                    ><HttpMethod method="POST" /><code>{{ webhookBase }}</code></span
-                  ></template
-                >
-              </Input>
-              <small class="muted">{{ t('ingress.pathHint') }}</small>
-            </div>
-            <div
-              v-else
-              class="endpoint-fields full"
-            >
+            <div class="endpoint-fields full">
               <div class="select-field route-method">
                 <span>{{ t('routeForm.publicMethod') }}</span
                 ><Select
@@ -479,10 +424,7 @@ watch(activeSection, async (current, previous) => {
                   placeholder="/api/v1/…"
               /></label>
             </div>
-            <div
-              v-if="!route.inbound_webhook"
-              class="select-field full"
-            >
+            <div class="select-field full">
               <span>{{ t('workspace.responseMode') }}</span>
               <RadioGroup
                 type="button"
@@ -515,7 +457,7 @@ watch(activeSection, async (current, previous) => {
             </div>
             <div
               class="full"
-              v-if="!route.inbound_webhook && !route.task && !route.websocket_policy"
+              v-if="!route.task && !route.websocket_policy"
             >
               <BodyModePicker
                 v-if="route.public_request.format !== 'raw'"
@@ -531,22 +473,11 @@ watch(activeSection, async (current, previous) => {
               />
             </div>
           </div>
-          <WebhookIngressEditor
-            v-if="!route.websocket_policy"
-            :route="route"
-            :blocked="blocked"
-            :profile-version="profileVersion"
-            @manage="emit('manageWebhookProfiles')"
-            @select-upstream="selectUpstream"
-          />
         </div>
         <div class="basics-column">
           <div class="form-grid upstream-fields">
             <h3 class="full">{{ t('apiUx.upstreamRequest') }}</h3>
-            <div
-              class="select-field"
-              ref="upstreamSelect"
-            >
+            <div class="select-field">
               <span>{{ t('routeForm.upstream') }}</span
               ><Select
                 v-model="route.upstream_id"
@@ -563,24 +494,7 @@ watch(activeSection, async (current, previous) => {
                 "
               />
             </div>
-            <div
-              v-if="route.inbound_webhook"
-              class="endpoint-fields full fixed-method"
-            >
-              <label
-                >{{ t('routeForm.upstreamPath')
-                }}<Input
-                  v-model.trim="route.upstream_path"
-                  :readonly="importFixed"
-                  :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
-                  placeholder="/events"
-                  ><template #prepend><HttpMethod method="POST" /></template></Input
-              ></label>
-            </div>
-            <div
-              v-else
-              class="endpoint-fields full"
-            >
+            <div class="endpoint-fields full">
               <div class="select-field route-method">
                 <span>{{ t('routeForm.upstreamMethod') }}</span
                 ><Select
@@ -642,7 +556,7 @@ watch(activeSection, async (current, previous) => {
         </div>
       </section>
       <CallPolicyEditor
-        v-if="!route.inbound_webhook && !route.websocket_policy"
+        v-if="!route.websocket_policy"
         v-model="route.call_policy"
         :direct="directRequest(route) && route.public_request.format === 'json'"
         :streaming="route.public_response.mode !== 'single'"
@@ -656,12 +570,7 @@ watch(activeSection, async (current, previous) => {
     class="panel padded editor-section"
   >
     <BodyModePicker
-      v-if="
-        !route.inbound_webhook &&
-        !route.task &&
-        !route.websocket_policy &&
-        route.public_request.format !== 'raw'
-      "
+      v-if="!route.task && !route.websocket_policy && route.public_request.format !== 'raw'"
       :route="route"
       direction="request"
     />
@@ -673,7 +582,6 @@ watch(activeSection, async (current, previous) => {
     <RequestEditor
       :spec="route.public_request"
       :untyped="route.request_mode === 'passthrough'"
-      :webhook="!!route.inbound_webhook"
       :title="t('routeForm.publicRequest')"
       :body-allowed="bodyAllowed(route.method)"
       public-input
@@ -690,7 +598,6 @@ watch(activeSection, async (current, previous) => {
     <RequestEditor
       v-if="!directRequest(route)"
       :spec="route.upstream_request"
-      :webhook="!!route.inbound_webhook"
       :title="t('routeForm.upstreamRequest')"
       :body-allowed="bodyAllowed(route.upstream_method)"
       @format="(value, fromToggle) => proposeRequestFormat('upstream', value, fromToggle)"
@@ -728,18 +635,6 @@ watch(activeSection, async (current, previous) => {
 </template>
 
 <style scoped>
-.webhook-prefix {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
-}
-.webhook-prefix code {
-  font-size: 13px;
-}
-.endpoint-fields.fixed-method {
-  grid-template-columns: minmax(0, 1fr);
-}
 .endpoint-fields {
   display: grid;
   grid-template-columns: 132px minmax(0, 1fr);
@@ -949,8 +844,7 @@ watch(activeSection, async (current, previous) => {
   padding-top: 16px;
   border-top: 1px solid var(--line);
 }
-.basics-column :deep(label.option-toggle),
-.basics-column :deep(.webhook > .action-row:first-child) {
+.basics-column :deep(label.option-toggle) {
   justify-content: space-between;
   display: flex;
   flex-direction: row;

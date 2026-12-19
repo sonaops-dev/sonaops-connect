@@ -166,6 +166,21 @@ function apply() {
           </li>
         </ul>
       </section>
+      <section
+        v-if="!plan.validation_error && plan.upstream.affected_inbound?.length"
+        class="apply-impact"
+      >
+        <h3>{{ t('wh.affected') }}</h3>
+        <ul :aria-label="t('wh.affected')">
+          <li
+            v-for="entry in plan.upstream.affected_inbound"
+            :key="entry.id"
+          >
+            <span>{{ entry.name }}</span
+            ><code>{{ entry.method }} {{ entry.path }}</code>
+          </li>
+        </ul>
+      </section>
       <UpstreamRegression
         v-if="plan.id && plan.upstream.regression"
         :key="plan.id"

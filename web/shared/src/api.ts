@@ -320,14 +320,6 @@ export interface WebSocketPolicy extends WebSocketLimits {
   upstream_to_client: WebSocketMessage
 }
 
-export interface InboundWebhookPolicy {
-  protocol: 'standard_webhooks'
-  profile_key: string
-  tolerance_seconds: number
-  retention_seconds: number
-  max_body_bytes: number
-}
-
 export interface StreamPolicy {
   kind: 'finite' | 'subscription'
   completion_event?: string
@@ -367,7 +359,6 @@ export interface TestEvidence {
 
 export interface APIRoute extends APIIdentity {
   websocket_policy?: WebSocketPolicy
-  inbound_webhook?: InboundWebhookPolicy
   consumer_version?: ConsumerVersion
   task?: TaskOperation
   transfer_policy?: TransferPolicy

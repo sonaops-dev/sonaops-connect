@@ -15,7 +15,7 @@ const props = defineProps<{
   bodyAllowed: boolean
   publicInput?: boolean
   untyped?: boolean
-  webhook?: boolean
+  fixedJson?: boolean
 }>()
 const emit = defineEmits<{ format: [value: RequestSpec['format'], fromToggle?: boolean] }>()
 const scalars: SchemaType[] = ['string', 'integer', 'number', 'boolean']
@@ -45,7 +45,7 @@ const sections = [
 ] as const
 type Location = (typeof sections)[number]['key']
 const selected = ref(0)
-const bodyOnly = computed(() => props.webhook && props.publicInput)
+const bodyOnly = computed(() => props.fixedJson && props.publicInput)
 const active = ref<Location | 'body'>('path')
 watch(
   () => props.spec,
@@ -348,7 +348,7 @@ function reveal(event: Event) {
       v-show="bodyOnly || active === 'body'"
     >
       <div class="body-options">
-        <span v-if="webhook">JSON · {{ t('requestEditor.requireBody') }}</span>
+        <span v-if="fixedJson">JSON · {{ t('requestEditor.requireBody') }}</span>
         <template v-else>
           <div class="control-field">
             {{ t('raw.format')

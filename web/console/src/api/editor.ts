@@ -81,7 +81,6 @@ export function inferPathParameters(route: APIRoute) {
       route.public_request.format !== 'raw'
     )
       continue
-    if (route.inbound_webhook && spec === route.public_request) continue
     for (const match of template.matchAll(/\{([-_A-Za-z0-9]+)\}/g)) {
       spec.path ??= {}
       spec.path[match[1]] ??= { schema: { type: 'string' }, required: true }
@@ -89,7 +88,9 @@ export function inferPathParameters(route: APIRoute) {
   }
 }
 
-export function matchBindings(route: APIRoute) {
+export function matchBindings(
+  route: Pick<APIRoute, 'bindings' | 'public_request' | 'upstream_request'>,
+) {
   const schemaAt = (spec: RequestSpec, field: string): Schema | undefined => {
     const [location, ...parts] = field.split('.')
     if (location !== 'body')

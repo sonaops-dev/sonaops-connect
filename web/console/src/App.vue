@@ -35,7 +35,12 @@ const pages: Record<string, ReturnType<typeof defineWorkspacePage>> = {
   schemas: defineWorkspacePage(() => import('./pages/SchemasPage.vue')),
   groups: defineWorkspacePage(() => import('./pages/GroupsPage.vue')),
   upstreams: defineWorkspacePage(() => import('./pages/UpstreamsPage.vue')),
-  'webhook-delivery': defineWorkspacePage(() => import('./pages/WebhookDeliveryPage.vue')),
+  'event-types': defineWorkspacePage(() => import('./pages/WebhooksPage.vue')),
+  'event-endpoints': defineWorkspacePage(() => import('./pages/WebhooksPage.vue')),
+  'event-deliveries': defineWorkspacePage(() => import('./pages/WebhooksPage.vue')),
+  'inbound-endpoints': defineWorkspacePage(() => import('./pages/WebhooksPage.vue')),
+  'inbound-receipts': defineWorkspacePage(() => import('./pages/WebhooksPage.vue')),
+
   bundles: defineWorkspacePage(() => import('./pages/APIBundlesPage.vue')),
   operators: defineWorkspacePage(() => import('./pages/OperatorsPage.vue')),
   'management-clients': defineWorkspacePage(() => import('./pages/ManagementClientsPage.vue')),
@@ -83,11 +88,30 @@ const navigation = computed(() => [
     icon: IconImport,
     group: t('console.apiManagement'),
   },
+  { name: 'event-types', title: t('wh.event-types'), icon: IconCodeBlock, group: t('wh.group') },
   {
-    name: 'webhook-delivery',
-    title: t('webhookDelivery.title'),
+    name: 'event-endpoints',
+    title: t('wh.event-endpoints'),
+    icon: IconCloud,
+    group: t('wh.group'),
+  },
+  {
+    name: 'event-deliveries',
+    title: t('wh.event-deliveries'),
     icon: IconSend,
-    group: t('console.apiManagement'),
+    group: t('wh.group'),
+  },
+  {
+    name: 'inbound-endpoints',
+    title: t('wh.inbound-endpoints'),
+    icon: IconStorage,
+    group: t('wh.group'),
+  },
+  {
+    name: 'inbound-receipts',
+    title: t('wh.inbound-receipts'),
+    icon: IconHistory,
+    group: t('wh.group'),
   },
   {
     name: 'developers',
@@ -154,7 +178,12 @@ const scopeForPage: Record<string, string> = {
   schemas: 'schemas:read',
   groups: 'groups:read',
   upstreams: 'upstreams:read',
-  'webhook-delivery': 'webhooks:read',
+  'event-types': 'events:read',
+  'event-endpoints': 'events:read',
+  'event-deliveries': 'events:read',
+  'inbound-endpoints': 'inbound:read',
+  'inbound-receipts': 'inbound:read',
+
   bundles: 'bundles:read',
   versions: 'releases:read',
   developers: 'developers:read',
@@ -254,17 +283,19 @@ const heading = computed(() => ({
         :key="page"
         :heading="heading"
         v-bind="
-          page === 'settings'
-            ? { accountEmail: session.email, refreshPlatform }
-            : page === 'logs' ||
-                page === 'versions' ||
-                page === 'overview' ||
-                page === 'applications' ||
-                page === 'upstreams' ||
-                page === 'audit' ||
-                page === 'apis'
-              ? { params }
-              : {}
+          page.startsWith('event-') || page.startsWith('inbound-')
+            ? { section: page }
+            : page === 'settings'
+              ? { accountEmail: session.email, refreshPlatform }
+              : page === 'logs' ||
+                  page === 'versions' ||
+                  page === 'overview' ||
+                  page === 'applications' ||
+                  page === 'upstreams' ||
+                  page === 'audit' ||
+                  page === 'apis'
+                ? { params }
+                : {}
         "
         v-on="
           page === 'logs'

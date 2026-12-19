@@ -48,7 +48,8 @@ const { data, busy, error, status, refresh } = usePageData(
       developers,
       applications,
       schemas,
-      webhookTargets,
+      eventTypes,
+      inboundEndpoints,
     ] = await Promise.all([
       admin.list<Operator>('operator-accounts'),
       admin.list<string>('management-scopes'),
@@ -58,7 +59,8 @@ const { data, busy, error, status, refresh } = usePageData(
       admin.list<{ id: string; name: string }>('developers'),
       admin.list<{ id: string; name: string }>('applications'),
       admin.list<{ id: string; name: string }>('schemas'),
-      admin.list<{ id: string; key: string }>('webhook-delivery/targets'),
+      admin.list<{ id: string; key: string; version: string }>('event-types'),
+      admin.list<{ id: string; name: string }>('webhooks/inbound-endpoints'),
     ])
     return {
       accounts,
@@ -70,7 +72,8 @@ const { data, busy, error, status, refresh } = usePageData(
         developer: developers,
         application: applications,
         schema: schemas,
-        webhook_target: webhookTargets.map((target) => ({ id: target.id, name: target.key })),
+        event_type: eventTypes.map((e) => ({ id: e.id, name: e.key + ' · ' + e.version })),
+        inbound_endpoint: inboundEndpoints,
       },
     }
   },
@@ -84,7 +87,8 @@ const { data, busy, error, status, refresh } = usePageData(
       developer: [],
       application: [],
       schema: [],
-      webhook_target: [],
+      event_type: [],
+      inbound_endpoint: [],
     },
   },
 )

@@ -20,7 +20,6 @@ import {
   Tag,
   Textarea,
 } from '@arco-design/web-vue'
-import InboundWebhookProfiles from '../InboundWebhookProfiles.vue'
 import { timestamp, type TestEvidence as EvidenceRecord } from '../../../shared/src/api'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -132,13 +131,6 @@ const { busy: saving, error: actionError, run } = useAction()
 const route = ref<APIRoute>()
 const routeID = ref('')
 const importOpen = ref(false)
-const profilesOpen = ref(false)
-const profileVersion = ref(0)
-const profilesEditor = ref<InstanceType<typeof InboundWebhookProfiles>>()
-function closeProfiles() {
-  profilesOpen.value = false
-  profileVersion.value++
-}
 const taskOpen = ref(false)
 type DraftForm = {
   hasChanges: () => boolean
@@ -608,8 +600,7 @@ const dirty = computed(
 )
 const canTestCurrent = computed(() => canTestAPI(routeID.value))
 async function canLeave() {
-  if (saving.value || workbenchBusy() || profilesEditor.value?.isBusy()) return false
-  if (profilesEditor.value?.hasWork() && !(await profilesEditor.value.canLeave())) return false
+  if (saving.value || workbenchBusy()) return false
   if (plan.value && !(await canClosePlan())) return false
   if (importForm.value?.hasChanges()) return await confirmDiscard(t('apiDraft.discardImport'))
   if (taskForm.value?.hasChanges()) return await confirmDiscard(t('apiDraft.discardTask'))
@@ -637,8 +628,6 @@ async function closeTask() {
 function beforeUnload(event: BeforeUnloadEvent) {
   if (
     saving.value ||
-    profilesEditor.value?.isBusy() ||
-    profilesEditor.value?.hasWork() ||
     reviewPanel.value?.isBusy() ||
     reviewPanel.value?.hasWork() ||
     (plan.value && !!releaseNote.value.trim()) ||
@@ -699,7 +688,6 @@ watch(
     if ((id !== previous && id !== routeID.value) || upstream !== previousUpstream) {
       route.value = undefined
       routeID.value = ''
-      profilesOpen.value = false
       if (id) {
         testingID.value = ''
         importOpen.value = false
@@ -797,8 +785,6 @@ const missingTargets = computed(() => {
 const testProblem = computed(() => {
   if (missingTargets.value.length)
     return t('apiTesting.missingTargets', { fields: missingTargets.value.join(', ') })
-  if (route.value?.inbound_webhook && !route.value.inbound_webhook.profile_key)
-    return t('apiTesting.missingProfile')
   return !needsSave.value ? currentApi.value?.validation_error : ''
 })
 const publishAllowed = computed(
@@ -1157,9 +1143,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
       </section>
       <RouteForm
         :api-id="routeID"
-        :profile-version="profileVersion"
         :blocked="blocked || saving"
-        @manage-webhook-profiles="profilesOpen = true"
         v-model:section="activeSection"
         :invalid-sections="invalidFields.map((item) => item.section)"
         :route="route"
@@ -1213,11 +1197,6 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
             @click="activeSection = 'api-request'"
             >{{ t('workspace.forward') }}</Button
           >
-          <Button
-            v-else-if="route.inbound_webhook && !route.inbound_webhook.profile_key"
-            @click="activeSection = 'api-base'"
-            >{{ t('routeForm.endpoint') }}</Button
-          >
         </div>
         <TestWorkbench
           v-if="showWorkbench && testRoute"
@@ -1270,22 +1249,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         </div>
       </template>
     </section>
-    <template #dialogs>
-      <InboundWebhookProfiles
-        v-if="
-          profilesOpen &&
-          route.upstream_id &&
-          access.can('upstreams:read', 'upstream', route.upstream_id)
-        "
-        ref="profilesEditor"
-        :upstream-id="route.upstream_id"
-        :blocked="blocked"
-        :restricted="restricted"
-        :can-write="access.can('upstreams:write', 'upstream', route.upstream_id)"
-        :can-rotate="access.can('credentials:rotate', 'upstream', route.upstream_id)"
-        @close="closeProfiles"
-      />
-    </template>
+    <template #dialogs> </template>
   </PageView>
 
   <ImportCandidates

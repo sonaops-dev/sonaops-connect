@@ -37,7 +37,6 @@ import UpstreamChanges from '../UpstreamChanges.vue'
 import UpstreamCredentials from '../UpstreamCredentials.vue'
 import UpstreamForm from '../UpstreamForm.vue'
 import AuthProfiles from '../AuthProfiles.vue'
-import InboundWebhookProfiles from '../InboundWebhookProfiles.vue'
 import UpstreamApply from '../UpstreamApply.vue'
 import UpstreamAPIReferences from '../UpstreamAPIReferences.vue'
 import UpstreamHistory from '../UpstreamHistory.vue'
@@ -156,7 +155,7 @@ async function allUpstreams() {
   selectedSnapshot.value = undefined
   operationBaseline.value = ''
 }
-function openDialog(next: 'apply' | 'credentials' | 'auth-profiles' | 'webhook-profiles') {
+function openDialog(next: 'apply' | 'credentials' | 'auth-profiles') {
   if (!ready.value || !actualSelected.value) return
   if (next === 'apply' && !actualSelected.value.can_apply) return
   operationBaseline.value = JSON.stringify(upstreamBaseline(actualSelected.value))
@@ -239,7 +238,6 @@ type ProfileEditor = {
   isBusy: () => boolean
 }
 const authProfileDialog = ref<ProfileEditor>()
-const webhookProfileDialog = ref<ProfileEditor>()
 async function canLeave() {
   return (
     !applyDialog.value?.isBusy() &&
@@ -248,8 +246,7 @@ async function canLeave() {
     !saving.value &&
     (!formDirty.value || (await confirmDiscard(t('draftGuard.upstream')))) &&
     ((await credentialDialog.value?.canLeave()) ?? true) &&
-    ((await authProfileDialog.value?.canLeave()) ?? true) &&
-    ((await webhookProfileDialog.value?.canLeave()) ?? true)
+    ((await authProfileDialog.value?.canLeave()) ?? true)
   )
 }
 defineExpose({ canLeave })
@@ -264,9 +261,7 @@ function beforeUnload(event: BeforeUnloadEvent) {
     applyDialog.value?.isBusy() ||
     historyPanel.value?.isBusy() ||
     authProfileDialog.value?.hasWork() ||
-    authProfileDialog.value?.isBusy() ||
-    webhookProfileDialog.value?.hasWork() ||
-    webhookProfileDialog.value?.isBusy()
+    authProfileDialog.value?.isBusy()
   ) {
     event.preventDefault()
     event.returnValue = ''
@@ -304,7 +299,7 @@ const registration = ref<{
   pending_credential_id: string
 }>()
 const signingUpstream = computed(() => selected.value ?? registration.value)
-const dialog = ref<'apply' | 'credentials' | 'probe' | 'auth-profiles' | 'webhook-profiles'>()
+const dialog = ref<'apply' | 'credentials' | 'probe' | 'auth-profiles'>()
 const result = ref<UpstreamProbe>()
 const testedAt = ref('')
 
@@ -976,12 +971,6 @@ useListPosition(() => !!(selected.value || form.value))
                 >{{ t('backendAuth.profiles') }}</Button
               >
               <Button
-                v-if="access.can('upstreams:read', 'upstream', selected.id)"
-                :disabled="blocked"
-                @click="openDialog('webhook-profiles')"
-                >{{ t('workspace.webhook.profiles') }}</Button
-              >
-              <Button
                 v-if="
                   (selected.caller_identity.type === 'signed_jwt' ||
                     selected.published_config?.caller_identity.type === 'signed_jwt') &&
@@ -1176,16 +1165,6 @@ useListPosition(() => !!(selected.value || form.value))
         :upstream-id="selected.id"
         :blocked="blocked"
         :restricted="restricted"
-        @close="closeDialog"
-      />
-      <InboundWebhookProfiles
-        v-if="selected && dialog === 'webhook-profiles'"
-        ref="webhookProfileDialog"
-        :upstream-id="selected.id"
-        :blocked="blocked"
-        :restricted="restricted"
-        :can-write="access.can('upstreams:write', 'upstream', selected.id)"
-        :can-rotate="access.can('credentials:rotate', 'upstream', selected.id)"
         @close="closeDialog"
       />
       <UpstreamCredentials
