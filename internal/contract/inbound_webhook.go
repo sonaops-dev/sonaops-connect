@@ -2,83 +2,66 @@ package contract
 
 import (
 	"errors"
-	"fmt"
-	"net/http"
 	"strings"
 )
 
-const (
-	WebhookPublicPathPrefix  = "/api/webhooks/"
-	StandardWebhooksProtocol = "standard_webhooks"
-	WebhookCredentialKind    = "inbound_webhook"
-)
+const WebhookPublicPathPrefix = "/api/webhooks/"
+const WebhookCredentialKind = "inbound_endpoint"
 
-type InboundWebhookPolicy struct {
-	Protocol         string `json:"protocol"`
-	ProfileKey       string `json:"profile_key"`
-	ToleranceSeconds int    `json:"tolerance_seconds"`
-	RetentionSeconds int    `json:"retention_seconds"`
-	MaxBodyBytes     int    `json:"max_body_bytes"`
+type InboundBundle struct {
+	APIVersion         string            `json:"api_version"`
+	Kind               string            `json:"kind"`
+	UpstreamIdentifier string            `json:"upstream_identifier"`
+	Definition         InboundDefinition `json:"definition"`
 }
 
-type PublicInboundWebhook struct {
-	Protocol         string `json:"protocol"`
-	ToleranceSeconds int    `json:"tolerance_seconds"`
-	RetentionSeconds int    `json:"retention_seconds"`
-	MaxBodyBytes     int    `json:"max_body_bytes"`
+const InboundBundleKind = "InboundEndpointBundle"
+
+type InboundEndpoint struct {
+	InboundDefinition
+	UpstreamID string `json:"upstream_id"`
 }
 
-func (p InboundWebhookPolicy) public() *PublicInboundWebhook {
-	return &PublicInboundWebhook{p.Protocol, p.ToleranceSeconds, p.RetentionSeconds, p.MaxBodyBytes}
+type InboundDefinition struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+
+	UpstreamPath     string      `json:"upstream_path"`
+	RequestMode      string      `json:"request_mode"`
+	PublicRequest    RequestSpec `json:"public_request"`
+	UpstreamRequest  RequestSpec `json:"upstream_request"`
+	Bindings         []Binding   `json:"bindings"`
+	ToleranceSeconds int         `json:"tolerance_seconds"`
+	RetentionSeconds int         `json:"retention_seconds"`
+	MaxBodyBytes     int         `json:"max_body_bytes"`
+	TimeoutMS        int         `json:"timeout_ms"`
+	RatePerMinute    int         `json:"rate_per_minute"`
 }
 
-func validateInboundWebhook(route Route) error {
-	policy := route.InboundWebhook
-	if policy == nil {
-		if strings.HasPrefix(route.Path, WebhookPublicPathPrefix) || route.Path == strings.TrimSuffix(WebhookPublicPathPrefix, "/") {
-			return errors.New("the webhook path prefix requires an inbound webhook policy")
-		}
-		return nil
-	}
-	if policy.Protocol != StandardWebhooksProtocol || !ResourceKey(policy.ProfileKey) {
-		return errors.New("inbound webhook requires the Standard Webhooks protocol and an upstream profile key")
-	}
-	if policy.ToleranceSeconds < 30 || policy.ToleranceSeconds > 300 ||
-		policy.RetentionSeconds < 3600 || policy.RetentionSeconds > 30*24*3600 ||
-		policy.MaxBodyBytes < 1 || policy.MaxBodyBytes > 1<<20 {
-		return errors.New("invalid webhook clock tolerance, replay retention or body limit")
-	}
-	if route.Method != http.MethodPost || route.UpstreamMethod != http.MethodPost ||
-		!strings.HasPrefix(route.Path, WebhookPublicPathPrefix) || strings.ContainsAny(route.Path, "{}") ||
-		len(route.PublicRequest.Path) != 0 || len(route.PublicRequest.Query) != 0 || len(route.PublicRequest.Headers) != 0 {
-		return errors.New("inbound webhook requires a literal POST webhook path without unsigned public parameters")
-	}
-	if route.PublicRequest.Format != "json" || !route.PublicRequest.BodyRequired ||
-		route.UpstreamRequest.Format != "json" || !route.UpstreamRequest.BodyRequired ||
-		route.PublicResponse.Mode != "single" || route.PublicResponse.Format != "json" ||
-		route.PublicResponse.Status != http.StatusNoContent || route.PublicResponse.Schema != nil || route.PublicResponse.Mapping != nil {
-		return errors.New("inbound webhook requires JSON input and a 204 acknowledgement")
-	}
-	if route.CallPolicy != nil || route.Task != nil || route.StreamPolicy != nil || route.TransferPolicy != nil || route.WebSocketPolicy != nil {
-		return errors.New("inbound webhook policy owns delivery idempotency and requires a single acknowledgement")
-	}
-	return nil
+type InboundRevision struct {
+	ID         string          `json:"id"`
+	Revision   string          `json:"revision"`
+	Definition InboundEndpoint `json:"definition"`
 }
 
-func ValidateInboundWebhookRoutes(routes []Route) error {
-	seen := map[[2]string]string{}
-	for _, route := range routes {
-		if err := validateInboundWebhook(route); err != nil {
-			return err
-		}
-		if route.InboundWebhook == nil {
-			continue
-		}
-		key := [2]string{route.UpstreamID, route.InboundWebhook.ProfileKey}
-		if prior, exists := seen[key]; exists {
-			return fmt.Errorf("inbound webhook %s and %s require different signing profiles", prior, route.Path)
-		}
-		seen[key] = route.Path
+func (e InboundEndpoint) Compile(id string) (Route, *Plan, error) {
+	if e.Bindings == nil || !ResourceKey(e.Key) || !uuidPattern.MatchString(e.UpstreamID) || !strings.HasPrefix(e.Path, WebhookPublicPathPrefix) || strings.ContainsAny(e.Path, "{}%?#") || len(e.PublicRequest.Path)+len(e.PublicRequest.Query)+len(e.PublicRequest.Headers) != 0 {
+		return Route{}, nil, errors.New("use a stable endpoint key and literal POST /api/webhooks/... path without unsigned parameters")
 	}
-	return nil
+	if e.ToleranceSeconds < 30 || e.ToleranceSeconds > 300 || e.RetentionSeconds < 3600 || e.RetentionSeconds > 2592000 || e.MaxBodyBytes < 1 || e.MaxBodyBytes > 1<<20 {
+		return Route{}, nil, errors.New("invalid webhook clock tolerance, retention or body limit")
+	}
+	if e.PublicRequest.Format != "json" || !e.PublicRequest.BodyRequired || e.UpstreamRequest.Format != "json" || e.RequestMode == "transform" && !e.UpstreamRequest.BodyRequired {
+		return Route{}, nil, errors.New("webhooks require JSON input and a required upstream JSON body")
+	}
+	r := Route{
+		ID: id, Name: e.Name, Path: e.Path, Method: "POST",
+		UpstreamID: e.UpstreamID, UpstreamPath: e.UpstreamPath, UpstreamMethod: "POST",
+		RequestMode: e.RequestMode, PublicRequest: e.PublicRequest, UpstreamRequest: e.UpstreamRequest, Bindings: e.Bindings,
+		TimeoutMS: e.TimeoutMS, RatePerMinute: e.RatePerMinute,
+		ResponseMode: "transform", PublicResponse: ResponseSpec{Mode: "single", Format: "json", Status: 204},
+	}
+	plan, err := compileResolvedRoute(r, true)
+	return r, plan, err
 }

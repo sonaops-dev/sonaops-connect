@@ -82,6 +82,8 @@ class Handler(BaseHTTPRequestHandler):
             assert claims["webhook_event_id"] == self.headers["Idempotency-Key"] == event
             data = self.rfile.read(int(self.headers["Content-Length"]))
             mode = json.loads(data)["event"]
+            if mode == "exact":
+                assert data == b'{ "event": "exact" }\n'
             assert self.headers.get("Webhook-Signature") is None
         except (AssertionError, KeyError, OSError, TypeError, ValueError):
             self.send_json(403, {})

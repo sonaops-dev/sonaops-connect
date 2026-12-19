@@ -26,14 +26,14 @@ func Compile(route Route) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	return compileResolvedRoute(expanded)
+	return compileResolvedRoute(expanded, false)
 }
 
-func compileResolvedRoute(route Route) (*Plan, error) {
+func compileResolvedRoute(route Route, inbound bool) (*Plan, error) {
 	if err := route.checkModes(); err != nil {
 		return nil, err
 	}
-	if err := validateRoute(route); err != nil {
+	if err := validateRoute(route, inbound); err != nil {
 		return nil, err
 	}
 	if err := validateRawTransfer(route); err != nil {
@@ -50,7 +50,7 @@ func compileResolvedRoute(route Route) (*Plan, error) {
 	if socket != nil {
 		handshakeOutcome := route.Outcome
 		handshakeOutcome.SuccessStatuses = []int{200}
-		handshake, err := compileResponse(ResponseSpec{Mode: "single", Format: "json", Status: 200}, handshakeOutcome, false)
+		handshake, err := compileResponse(ResponseSpec{Mode: "single", Format: "json", Status: 200}, handshakeOutcome)
 		if err != nil {
 			return nil, err
 		}
@@ -65,7 +65,7 @@ func compileResolvedRoute(route Route) (*Plan, error) {
 		return nil, err
 	}
 	if events != nil || records != nil {
-		handshake, err := compileResponse(ResponseSpec{Mode: "single", Format: "json", Status: 200}, route.Outcome, false)
+		handshake, err := compileResponse(ResponseSpec{Mode: "single", Format: "json", Status: 200}, route.Outcome)
 		if err != nil {
 			return nil, err
 		}
@@ -78,7 +78,10 @@ func compileResolvedRoute(route Route) (*Plan, error) {
 		}
 		return &Plan{request: request, response: response}, nil
 	}
-	response, err := compileResponse(route.PublicResponse, route.Outcome, route.InboundWebhook != nil)
+	if inbound {
+		return &Plan{request: request, response: responsePlan{acknowledge: true, status: 204}}, nil
+	}
+	response, err := compileResponse(route.PublicResponse, route.Outcome)
 	if err != nil {
 		return nil, err
 	}
@@ -401,6 +404,7 @@ type errorPlan struct {
 }
 
 type responsePlan struct {
+	acknowledge    bool
 	direct         bool
 	schema         *Schema
 	business       map[int]bool
@@ -412,8 +416,8 @@ type responsePlan struct {
 	fallbackErr    map[int]Result
 }
 
-func compileResponse(spec ResponseSpec, outcome Outcome, allowAcknowledgement bool) (responsePlan, error) {
-	if spec.Status < 200 || spec.Status > 299 || spec.Status == 204 && !allowAcknowledgement || spec.Status == 205 || spec.Status == 206 ||
+func compileResponse(spec ResponseSpec, outcome Outcome) (responsePlan, error) {
+	if spec.Status < 200 || spec.Status > 299 || spec.Status == 204 || spec.Status == 205 || spec.Status == 206 ||
 		(spec.Schema == nil) != (spec.Mapping == nil) {
 		return responsePlan{}, errors.New("public response needs a success status that supports the JSON envelope and a matching schema/mapping pair")
 	}
@@ -497,6 +501,13 @@ func (plan *Plan) Respond(status int, body any, hasBody bool, publicPath map[str
 func (plan *Plan) RespondWithBudget(status int, body any, hasBody bool, evaluation *EvaluationBudget, publicPath map[string]string) Result {
 	evaluation = evaluationBudget([]*EvaluationBudget{evaluation})
 	p := plan.response
+	if p.acknowledge {
+		if status >= 200 && status < 300 && status != 206 {
+			return Result{Status: 204, Code: "OK"}
+		}
+		// An explicit rejection is retryable. Do not disclose the upstream body or status.
+		return Result{Status: 502, Code: "WEBHOOK_NOT_ACCEPTED", Message: "Upstream did not accept the event"}
+	}
 	if p.direct {
 		return plan.directResult(status, body, hasBody)
 	}

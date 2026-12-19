@@ -1,6 +1,5 @@
 """Exercise exact-byte authentication and durable inbound Webhook admission."""
 
-from sample_fixtures import exchange_case
 import base64
 import hashlib
 import hmac
@@ -14,82 +13,52 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 def check_inbound_webhook(a):
     admin, _, _ = a.setup()
-    base, upstream, _, _ = a.add_api(admin)
+    spec, upstream, _, _ = a.add_api(admin, upstream_identifier="signed-inbound")
     prefix = "/manage/admin"
-    profiles = f"{prefix}/upstreams/{upstream['id']}/webhook-profiles"
-    profile = admin.post(a.console, profiles, {"key": "example", "name": "example"}, 201)
-    credentials = profiles + f"/{profile['id']}/credentials"
+    admin.post(a.console, prefix + "/apis", dict(spec, inbound_webhook={}), 400)
+    admin.post(a.console, prefix + "/apis", dict(spec, path="/api/webhooks/reserved"), 400)
+    admin.send(a.console, prefix + "/upstreams/" + upstream["id"] + "/webhook-profiles", status=404)
+    endpoints = prefix + "/webhooks/inbound-endpoints"
+    schema = a.object_schema({"event": {"type": "string"}}, "event")
+    body = {"format": "json", "body": schema, "body_required": True}
 
-    def activate(secret, overlap=0):
+    def endpoint(mode):
+        draft = {
+            "key": mode,
+            "name": mode,
+            "upstream_id": upstream["id"],
+            "path": "/api/webhooks/" + mode,
+            "upstream_path": "/inbound-webhooks",
+            "request_mode": mode,
+            "public_request": body
+            if mode != "passthrough"
+            else {"format": "json", "body_required": True},
+            "upstream_request": body if mode == "transform" else {"format": "json"},
+            "bindings": [a.binding("body.event", "public", ref="body.event")]
+            if mode == "transform"
+            else [],
+            "tolerance_seconds": 60,
+            "retention_seconds": 3600,
+            "max_body_bytes": 2048,
+            "timeout_ms": 10000,
+            "rate_per_minute": 0,
+        }
+        api = admin.post(a.console, endpoints, draft, 201)
+        return api, draft["path"], endpoints + "/" + api["id"]
+
+    api, path, url = endpoint("transform")
+    credentials = url + "/credentials"
+
+    def activate(secret, overlap=0, root=credentials):
         key = admin.post(
-            a.console, credentials, {"secret": "whsec_" + base64.b64encode(secret).decode()}, 201
+            a.console, root, {"secret": "whsec_" + base64.b64encode(secret).decode()}, 201
         )
-        admin.post(
-            a.console, credentials + f"/{key['id']}/activate", {"overlap_seconds": overlap}, 204
-        )
+        admin.post(a.console, root + "/" + key["id"] + "/activate", {"grace_seconds": overlap}, 204)
         return key
 
     old = os.urandom(32)
     old_key = activate(old)
-    schema = a.object_schema({"event": {"type": "string"}}, "event")
-    body = {"format": "json", "body": schema, "body_required": True}
-    path = "/api/webhooks/example"
-    api = admin.post(
-        a.console,
-        prefix + "/apis",
-        {
-            "name": "Inbound webhook",
-            "group_id": base["group_id"],
-            "upstream_id": upstream["id"],
-            "method": "POST",
-            "path": path,
-            "upstream_method": "POST",
-            "upstream_path": "/inbound-webhooks",
-            "timeout_ms": 10000,
-            "request_mode": "transform",
-            "response_mode": "transform",
-            "public_request": body,
-            "upstream_request": body,
-            "bindings": [a.binding("body.event", "public", ref="body.event")],
-            "public_response": {"mode": "single", "format": "json", "status": 204},
-            "outcome": {"success_statuses": [204]},
-            "inbound_webhook": {
-                "protocol": "standard_webhooks",
-                "profile_key": "example",
-                "tolerance_seconds": 60,
-                "retention_seconds": 3600,
-                "max_body_bytes": 2048,
-            },
-        },
-        201,
-    )
-    plan = admin.post(a.console, prefix + "/publish/plan", {"api_ids": [api["id"]]}, 201)
-    change = prefix + f"/change-sets/{plan['id']}"
-    tested = admin.post(
-        a.console,
-        change + "/test",
-        exchange_case(
-            api["id"],
-            {"body": {"event": "ok"}},
-            {"status": 204},
-            {
-                "path": {},
-                "query": {},
-                "headers": {},
-                "has_body": True,
-                "body": {"event": "ok"},
-            },
-            {"status": 204, "code": "OK", "data": None},
-            "success",
-        ),
-    )
-    assert tested["passed"], tested
-    reviewed = admin.post(a.console, change + "/review", {"revision": plan["revision"]}, 201)
-    release = admin.post(
-        a.console,
-        change + "/publish",
-        {"revision": reviewed["revision"], "note": "Inbound webhook fixture"},
-    )
+    release = admin.post(a.console, url + "/publish", {"generation": 1})
 
     def loaded():
         status = admin.json(a.console, prefix + "/gateway-status")
@@ -122,10 +91,11 @@ def check_inbound_webhook(a):
                 assert response.status == expected, (response.status, expected, raw_response)
             return response.status, json.loads(raw_response) if raw_response else None
 
-    deliver("tampered", old, 401, signed=b'{"event":"ok"}')
+    deliver("original", old, 401, signed=b'{"event":"ok"}')
     deliver("stale", old, 401, timestamp=time.time() - 90)
     deliver("malformed", old, 400, raw=b"{")
     deliver("oversized", old, 413, raw=b"x" * 2049)
+    assert admin.json(a.console, url + "/receipts") == []
     deliver("original", old, 204)
     deliver("original", old, 204)
     deliver("original", old, 409, raw=b'{"event":"changed"}')
@@ -170,7 +140,7 @@ finally:
     deliver("unknown", old, 504, raw=unknown)
     deliver("unknown", old, 503, raw=unknown)
     a.sql(
-        "UPDATE gateway.webhook_receipts SET leased_until=now()-interval '1 second' WHERE event_id='unknown'"
+        "UPDATE gateway.inbound_receipts SET leased_until=now()-interval '1 second' WHERE event_id='unknown'"
     )
     a.compose("restart", "gateway")
     a.eventually(lambda: deliver("unknown", old, 204, raw=unknown))
@@ -182,7 +152,7 @@ finally:
     admin.post(a.console, credentials + f"/{old_key['id']}/revoke", {}, 204)
     deliver("retired", old, 401)
     deliver("original", new, 204)
-    persisted = a.sql("SELECT count(*) FROM gateway.webhook_receipts WHERE accepted").stdout.strip()
+    persisted = a.sql("SELECT count(*) FROM gateway.inbound_receipts WHERE accepted").stdout.strip()
     assert persisted == "5", persisted
     attempts = a.compose(
         "exec",
@@ -217,7 +187,40 @@ with sqlite3.connect('/tmp/sonaops-inbound-webhooks.db') as db:
         raise AssertionError("No delivered webhook in audit log")
 
     a.eventually(check_webhook_timing)
+    records = admin.json(a.console, url + "/receipts")
+    assert all(row["state"] == "accepted" for row in records) and len(records) == 5, records
+    assert next(row for row in records if row["event_id"] == "unknown")["attempts"] == 2
+    for mode in ["validate", "passthrough"]:
+        _, path, url = endpoint(mode)
+        secret = os.urandom(32)
+        activate(secret, root=url + "/credentials")
+        release = admin.post(a.console, url + "/publish", {"generation": 1})
+        a.eventually(loaded)
+        deliver("original", new, 401)
+        if mode == "validate":
+            deliver("original", secret, 400, raw=b'{"event":false}')
+        assert admin.json(a.console, url + "/receipts") == []
+        raw = b'{ "event": "exact" }\n'
+        deliver("original", secret, 204, raw=raw)
+        deliver("original", secret, 204, raw=raw)
+        rows = admin.json(a.console, url + "/receipts")
+        assert len(rows) == 1 and rows[0]["attempts"] == 1 and rows[0]["state"] == "accepted", rows
+        admin.json(a.console, url, method="PATCH", payload={"enabled": False}, status=204)
+        deliver("original", secret, 401)
+    bundle = admin.json(a.console, url + "/bundle")
+    assert bundle["api_version"] == "sonaops.io/v9" and bundle["kind"] == "InboundEndpointBundle"
+    assert all(
+        x not in json.dumps(bundle) for x in [upstream["id"], "credentials", "whsec_", "enabled"]
+    )
+    bundle["definition"].update(key="imported", path="/api/webhooks/imported")
+    preview = admin.post(a.console, endpoints + "/bundle/preview", bundle)
+    assert preview["credential_required"] and preview["upstream_id"] == upstream["id"]
+    admin.post(a.console, endpoints + "/bundle/import", dict(bundle, credentials=[]), 400)
+    created = admin.post(a.console, endpoints + "/bundle/import", bundle, 201)
+    imported = next(row for row in admin.json(a.console, endpoints) if row["id"] == created["id"])
+    assert imported["credentials"] == [] and not imported["enabled"] and imported["pending_changes"]
+    admin.post(a.console, endpoints + "/" + created["id"] + "/publish", {"generation": 1}, 409)
     print(
-        "PASS D03 exact signatures, bounded replay, concurrent admission, durable retry, rotation and revocation",
+        "PASS WH01-WH02 three request modes, exact signatures, replay, concurrency, durable retry, rotation, revocation and disabled Bundle import",
         flush=True,
     )

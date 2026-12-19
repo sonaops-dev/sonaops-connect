@@ -271,6 +271,9 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	route, fields := current.match(r)
+	if route != nil && route.inbound == nil && (r.URL.Path == "/api/webhooks" || strings.HasPrefix(r.URL.Path, contract.WebhookPublicPathPrefix)) {
+		route = nil
+	}
 	if route == nil {
 		record.terminate(reasonRequestRejected)
 		record.respond(w, 404, "API_NOT_FOUND", "API not found", nil, nil)
@@ -286,7 +289,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	if route.plan.IsStream() {
 		record.streamKind = route.plan.StreamPolicy().Kind
 	}
-	if route.spec.InboundWebhook != nil {
+	if route.inbound != nil {
 		if fromPortal {
 			record.terminate(reasonRequestRejected)
 			record.respond(w, 404, "API_NOT_FOUND", "API not found", nil, nil)

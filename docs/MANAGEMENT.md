@@ -138,7 +138,7 @@ REST 使用 `GET /v1/apis/{id}/migration-impact`。MCP 使用只读工具 `get_a
 
 REST 使用 `POST /v1/bundles/plan` 提交 `{"bundle": {...}}`，可选附带 `upstream_bindings`。对有变化的候选先提交断言样例并验证通过，再调用 `POST /v1/change-sets/{id}/review` 绑定预览摘要与测试证据。最后将审核返回的 `revision` 交给 `POST /v1/change-sets/{id}/publish`，请求体为 `{"revision": "...", "note": "..."}`。MCP 对应 `plan_bundle_import`、`test_change_set_candidate`、`review_change_set` 和 `publish_change_set`。预览、测试、审核、发布分别需要 `bundles:import`、`apis:simulate`、`releases:review`、`releases:publish`，并逐项验证目标资源权限。
 
-可移植文件使用 `api_version`、`kind`、`name`、`groups`、`schemas` 和 `apis`。api_version 固定为 sonaops.io/v8，schemas 必填（无依赖时为空数组），每项包含稳定 key、sha256 修订和定义。结构定义见管理 OpenAPI 的导入请求模型。服务端从导入内容和目标状态计算校验摘要。保存的预览可重复提交。同样内容再次导入时，服务端会报告无变化并返回当前发布版本。
+可移植文件使用 `api_version`、`kind`、`name`、`groups`、`schemas` 和 `apis`。api_version 固定为 sonaops.io/v9，schemas 必填（无依赖时为空数组），每项包含稳定 key、sha256 修订和定义。结构定义见管理 OpenAPI 的导入请求模型。服务端从导入内容和目标状态计算校验摘要。保存的预览可重复提交。同样内容再次导入时，服务端会报告无变化并返回当前发布版本。
 
 本版本使用唯一的 PostgreSQL 空库初始化基线。使用独立的 Compose 项目和数据库部署测试与生产环境。
 
@@ -338,3 +338,7 @@ REST `GET /v1/applications/{id}/access/{apiID}` 和 MCP `diagnose_application_ac
 - 直接 JSON 响应使用 `single`、`json`，无 `mapping`。仅校验模式填写 `schema`。在 `outcome.success_statuses` 填写 1 到 16 个明确的 2xx 状态，不允许 206。`public_response.status` 与首项一致。可选 `outcome.error_statuses` 最多声明 64 个 4xx 或 5xx 状态。禁止配置业务谓词或映射错误规则。204、205 不带正文。
 - 用例断言保留诊断结构。成功使用 `code=OK`，允许的上游错误使用 `code=UPSTREAM_BUSINESS_ERROR`，`status` 匹配实际状态，`data` 填完整业务正文。204 和 205 的夹具省略正文，预期数据填 `null`。离线执行会验证输入与转发字节、夹具与直接响应字节分别一致。用例内容按结构化 JSON 保存，不保证存储时保留空白和原始排版。
 - 门户使用顶层 `request_mode`、`response_mode`，直接响应另附 `success_statuses` 及可选 `error_statuses`。OpenAPI 以 `x-sonaops-request-mode`、`x-sonaops-response-mode`、`x-sonaops-success-statuses`、`x-sonaops-error-statuses` 表明这些约束。导入时不会从普通 HTTP 错误文档推断错误正文可公开。
+
+## Webhook
+
+入站端点具有独立资源权限和发布修订。详见[接收、签名、收据和跨环境导入](WEBSOCKET_AND_WEBHOOKS.md#webhook-接收)。事件授权、订阅、投递和重放详见[出站事件与投递](OUTBOUND_EVENTS.md)。

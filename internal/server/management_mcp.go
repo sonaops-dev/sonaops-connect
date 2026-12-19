@@ -262,15 +262,53 @@ func (s *service) managementMCP(resource string) http.Handler {
 			}) (struct{}, error) {
 				return struct{}{}, mcpServiceError(s.restoreUpstreamDraft(ctx, in.ID, upstreamRestoreInput{Generation: in.Generation, RecordID: in.RecordID}))
 			}),
-		managementmcp.BuildTool("list_webhook_targets", "List authorized outbound webhook destinations.", []string{"webhooks:read"}, true,
-			func(ctx context.Context, _ struct{}) (mcpItems[webhook.Target], error) {
-				if s.webhooks == nil {
-					return mcpItems[webhook.Target]{}, mcpWebhookError(errors.New("delivery unavailable"))
-				}
-				out, err := s.deliveryTargets(ctx)
-				return mcpItems[webhook.Target]{Items: out}, mcpWebhookError(err)
+		managementmcp.BuildTool("export_inbound_bundle", "Export a published endpoint using a stable upstream name only.", []string{"inbound:read", "upstreams:read"}, true, func(ctx context.Context, in inboundID) (contract.InboundBundle, error) {
+			out, err := s.inboundBundle(ctx, in.ID)
+			return out, mcpServiceError(err)
+		}),
+		managementmcp.BuildTool("preview_inbound_bundle", "Check the local upstream and endpoint conflicts.", []string{"inbound:write", "upstreams:read"}, true, func(ctx context.Context, in contract.InboundBundle) (inboundPreview, error) {
+			out, _, err := s.resolveInbound(ctx, in, false)
+			return out, mcpServiceError(err)
+		}),
+		managementmcp.BuildTool("import_inbound_bundle", "Create a disabled draft with no keys or assignments.", []string{"inbound:write", "upstreams:read"}, false, func(ctx context.Context, in contract.InboundBundle) (inboundID, error) {
+			_, out, err := s.resolveInbound(ctx, in, true)
+			return out, mcpServiceError(err)
+		}),
+		managementmcp.BuildTool("list_inbound_endpoints", "List authorized inbound webhook drafts and credential metadata.", []string{"inbound:read"}, true,
+			func(ctx context.Context, _ struct{}) (mcpItems[inboundView], error) {
+				out, err := s.inboundList(ctx)
+				return mcpItems[inboundView]{Items: out}, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("enqueue_webhook_event", "Persist an event for explicit webhook destinations and return the queued deliveries.", []string{"webhooks:send"}, false,
+		managementmcp.BuildTool("list_inbound_receipts", "List the most recent receipts for one inbound endpoint.", []string{"inbound:read"}, true,
+			func(ctx context.Context, in inboundID) (mcpItems[inboundReceipt], error) {
+				out, err := s.receipts(ctx, in.ID)
+				return mcpItems[inboundReceipt]{Items: out}, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("publish_inbound_endpoint", "Publish an inbound endpoint draft with its current generation.", []string{"inbound:publish", "upstreams:read"}, false,
+			func(ctx context.Context, in struct {
+				ID         string `json:"id"`
+				Generation int64  `json:"generation"`
+			}) (releaseResult, error) {
+				out, err := s.publishInboundRevision(ctx, in.ID, in.Generation)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("save_inbound_endpoint", "Create a new draft or update an endpoint using its ID and generation. Credentials stay local.", []string{"inbound:write", "upstreams:read"}, false,
+			func(ctx context.Context, in struct {
+				ID    string       `json:"id,omitempty"`
+				Draft inboundDraft `json:"draft"`
+			}) (inboundID, error) {
+				out, err := s.saveInboundDraft(ctx, in.ID, in.Draft)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("list_event_types", "List authorized event definitions.", []string{"events:read"}, true,
+			func(ctx context.Context, _ struct{}) (mcpItems[webhook.EventType], error) {
+				if s.webhooks == nil {
+					return mcpItems[webhook.EventType]{}, mcpWebhookError(errors.New("delivery unavailable"))
+				}
+				out, err := s.eventTypes(ctx)
+				return mcpItems[webhook.EventType]{Items: out}, mcpWebhookError(err)
+			}),
+		managementmcp.BuildTool("publish_event", "Publish an event to one authorized application or developer.", []string{"events:publish"}, false,
 			func(ctx context.Context, in webhook.EventInput) (webhook.EventReceipt, error) {
 				if s.webhooks == nil {
 					return webhook.EventReceipt{}, mcpWebhookError(errors.New("delivery unavailable"))
@@ -278,7 +316,7 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.stageDeliveryEvent(ctx, in)
 				return out, mcpWebhookError(err)
 			}),
-		managementmcp.BuildTool("replay_webhook_delivery", "Queue an authorized failed delivery with its original event identity.", []string{"webhooks:replay"}, false,
+		managementmcp.BuildTool("replay_event_delivery", "Queue an authorized failed delivery with its original event identity.", []string{"events:replay"}, false,
 			func(ctx context.Context, in struct {
 				ID string `json:"id"`
 			}) (webhook.Delivery, error) {

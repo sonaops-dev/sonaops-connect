@@ -3,9 +3,7 @@ package server
 import (
 	"context"
 	"errors"
-	"maps"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -16,13 +14,14 @@ import (
 )
 
 type upstreamChange struct {
-	Regression   *regressionPlan    `json:"regression,omitempty"`
-	ID           string             `json:"id"`
-	Generation   int64              `json:"generation"`
-	Current      *contract.Upstream `json:"current"`
-	Proposed     contract.Upstream  `json:"proposed"`
-	AffectedAPIs []routeChange      `json:"affected_apis"`
-	Probe        *upstreamProbe     `json:"probe,omitempty"`
+	Regression      *regressionPlan    `json:"regression,omitempty"`
+	ID              string             `json:"id"`
+	Generation      int64              `json:"generation"`
+	Current         *contract.Upstream `json:"current"`
+	Proposed        contract.Upstream  `json:"proposed"`
+	AffectedInbound []routeChange      `json:"affected_inbound,omitempty"`
+	AffectedAPIs    []routeChange      `json:"affected_apis"`
+	Probe           *upstreamProbe     `json:"probe,omitempty"`
 }
 
 type upstreamDraftInput struct {
@@ -69,7 +68,23 @@ func authorizeUpstreamImpact(ctx context.Context, tx pgx.Tx, id string, affected
 	if err := requireLockedResource(ctx, tx, "upstreams:apply", "upstream", id); err != nil {
 		return err
 	}
-	if actor(ctx).Role == "admin" || len(affected) == 0 {
+	if actor(ctx).Role == "admin" {
+		return nil
+	}
+	// A changed target could redirect signed endpoint traffic even when no API uses it.
+	var inbound []string
+	if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT id::text FROM management.inbound_endpoints
+ WHERE upstream_id=$1 AND published_revision IS NOT NULL ORDER BY id)`, id).Scan(&inbound); err != nil {
+		return err
+	}
+	for _, endpoint := range inbound {
+		for _, scope := range []string{"inbound:read", "inbound:publish"} {
+			if err := requireLockedResource(ctx, tx, scope, "inbound_endpoint", endpoint); err != nil {
+				return err
+			}
+		}
+	}
+	if len(affected) == 0 {
 		return nil
 	}
 	denied := &pgconn.PgError{Code: "42501", Message: "Access to all published upstream references is required"}
@@ -191,45 +206,33 @@ func (s *service) checkUpstreamImpact(ctx context.Context, tx pgx.Tx, snapshot c
 		}
 		effective[route.ID] = resolved
 	}
-	if change.Probe != nil {
-		if err := validateUpstreamWebhookProfiles(ctx, tx, change.ID, affected); err != nil {
-			return nil, err
+	for _, v := range snapshot.Inbound {
+		if v.Definition.UpstreamID != change.ID {
+			continue
 		}
+		if change.Proposed.CallerIdentity.Type != "signed_jwt" {
+			return nil, releaseFault{"Inbound webhook endpoints require signed caller identity"}
+		}
+		route, _, err := v.Definition.Compile(v.ID)
+		if err != nil {
+			return nil, releaseFault{err.Error()}
+		}
+		if err := contract.ValidateRouteUpstream(route, change.Proposed); err != nil {
+			return nil, releaseFault{err.Error()}
+		}
+		resolved, err := contract.ResolveGovernance(snapshot.Policy, change.Proposed, route, nil)
+		if err != nil {
+			return nil, releaseFault{err.Error()}
+		}
+		effective[v.ID] = resolved
+		change.AffectedInbound = append(change.AffectedInbound, routeChange{ID: v.ID, Name: route.Name, Method: route.Method, Path: route.Path})
+	}
+	if change.Probe != nil {
 		if err := validateUpstreamCredentials(ctx, tx, change.Proposed); err != nil {
 			return nil, err
 		}
 	}
 	return effective, nil
-}
-
-func validateUpstreamWebhookProfiles(ctx context.Context, tx pgx.Tx, id string, routes []contract.Route) error {
-	required := map[string]bool{}
-	for _, route := range routes {
-		if route.InboundWebhook != nil {
-			required[route.InboundWebhook.ProfileKey] = true
-		}
-	}
-	if len(required) == 0 {
-		return nil
-	}
-	keys := slices.Collect(maps.Keys(required))
-	rows, err := tx.Query(ctx, `SELECT p.key FROM management.webhook_profiles p
- JOIN management.webhook_credentials c ON c.profile_id=p.id AND c.state='active'
- WHERE p.upstream_id=$1 AND p.enabled AND p.key=ANY($2::text[]) FOR SHARE OF p,c`, id, keys)
-	if err != nil {
-		return err
-	}
-	active, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return err
-	}
-	for _, key := range active {
-		delete(required, key)
-	}
-	if len(required) != 0 {
-		return releaseFault{"Activate the signing profiles used by published inbound webhooks"}
-	}
-	return nil
 }
 
 func (s *service) planUpstreamApply(ctx context.Context, id string, generation int64) (apiChangePreview, error) {
@@ -458,9 +461,6 @@ func (s *service) commitUpstreamApply(ctx context.Context, id string, in upstrea
 	}
 	config := change.Proposed
 	if change.Probe != nil {
-		if err := validateUpstreamWebhookProfiles(ctx, tx, id, slices.DeleteFunc(slices.Clone(snapshot.Routes), func(route contract.Route) bool { return route.UpstreamID != id })); err != nil {
-			return out, err
-		}
 		if err := validateUpstreamCredentials(ctx, tx, config); err != nil {
 			return out, err
 		}

@@ -90,7 +90,7 @@ func (s *service) previewAPI(w http.ResponseWriter, r *http.Request) {
 func evaluatePreview(in apiPreviewInput) (apiPreviewResult, error) {
 	var out apiPreviewResult
 	route := in.Route
-	if route.PublicResponse.Format != "json" || route.PublicRequest.Format == "raw" || route.InboundWebhook != nil {
+	if route.PublicResponse.Format != "json" || route.PublicRequest.Format == "raw" {
 		return out, errors.New("Preview requires a JSON API with a JSON or empty request body")
 	}
 	plan, err := contract.Compile(route)

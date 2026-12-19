@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	BundleVersion  = "sonaops.io/v8"
+	BundleVersion  = "sonaops.io/v9"
 	BundleKind     = "ApiBundle"
 	MaxBundleBytes = 4 << 20
 	MaxBundleAPIs  = 200
@@ -23,33 +23,32 @@ func ResourceKey(key string) bool { return resourceKey.MatchString(key) }
 // APIDefinition contains portable route settings. Database IDs and live switches
 // belong to the target deployment.
 type APIDefinition struct {
-	InboundWebhook  *InboundWebhookPolicy `json:"inbound_webhook,omitempty"`
-	WebSocketPolicy *WebSocketPolicy      `json:"websocket_policy,omitempty"`
-	ConsumerVersion *ConsumerVersion      `json:"consumer_version,omitempty"`
-	Task            *TaskOperation        `json:"task,omitempty"`
-	TransferPolicy  *TransferPolicy       `json:"transfer_policy,omitempty"`
-	StreamPolicy    *StreamPolicy         `json:"stream_policy,omitempty"`
-	Governance      *GovernanceLimits     `json:"governance,omitempty"`
-	CallPolicy      *CallPolicy           `json:"call_policy,omitempty"`
-	Name            string                `json:"name"`
-	Description     string                `json:"description,omitempty"`
-	Method          string                `json:"method"`
-	Path            string                `json:"path"`
-	UpstreamMethod  string                `json:"upstream_method"`
-	UpstreamPath    string                `json:"upstream_path"`
-	TimeoutMS       int                   `json:"timeout_ms"`
-	RatePerMinute   int                   `json:"rate_per_minute"`
-	RequestMode     string                `json:"request_mode"`
-	ResponseMode    string                `json:"response_mode"`
-	PublicRequest   RequestSpec           `json:"public_request"`
-	UpstreamRequest RequestSpec           `json:"upstream_request"`
-	Bindings        []Binding             `json:"bindings"`
-	PublicResponse  ResponseSpec          `json:"public_response"`
-	Outcome         Outcome               `json:"outcome"`
+	WebSocketPolicy *WebSocketPolicy  `json:"websocket_policy,omitempty"`
+	ConsumerVersion *ConsumerVersion  `json:"consumer_version,omitempty"`
+	Task            *TaskOperation    `json:"task,omitempty"`
+	TransferPolicy  *TransferPolicy   `json:"transfer_policy,omitempty"`
+	StreamPolicy    *StreamPolicy     `json:"stream_policy,omitempty"`
+	Governance      *GovernanceLimits `json:"governance,omitempty"`
+	CallPolicy      *CallPolicy       `json:"call_policy,omitempty"`
+	Name            string            `json:"name"`
+	Description     string            `json:"description,omitempty"`
+	Method          string            `json:"method"`
+	Path            string            `json:"path"`
+	UpstreamMethod  string            `json:"upstream_method"`
+	UpstreamPath    string            `json:"upstream_path"`
+	TimeoutMS       int               `json:"timeout_ms"`
+	RatePerMinute   int               `json:"rate_per_minute"`
+	RequestMode     string            `json:"request_mode"`
+	ResponseMode    string            `json:"response_mode"`
+	PublicRequest   RequestSpec       `json:"public_request"`
+	UpstreamRequest RequestSpec       `json:"upstream_request"`
+	Bindings        []Binding         `json:"bindings"`
+	PublicResponse  ResponseSpec      `json:"public_response"`
+	Outcome         Outcome           `json:"outcome"`
 }
 
 func DefinitionOf(r Route) APIDefinition {
-	return APIDefinition{InboundWebhook: r.InboundWebhook, ConsumerVersion: r.ConsumerVersion, Task: r.Task, TransferPolicy: r.TransferPolicy, StreamPolicy: r.StreamPolicy, Governance: r.Governance, CallPolicy: r.CallPolicy, WebSocketPolicy: r.WebSocketPolicy,
+	return APIDefinition{ConsumerVersion: r.ConsumerVersion, Task: r.Task, TransferPolicy: r.TransferPolicy, StreamPolicy: r.StreamPolicy, Governance: r.Governance, CallPolicy: r.CallPolicy, WebSocketPolicy: r.WebSocketPolicy,
 		Name: r.Name, Description: r.Description, Method: r.Method, Path: r.Path,
 		UpstreamMethod: r.UpstreamMethod, UpstreamPath: r.UpstreamPath,
 		TimeoutMS: r.TimeoutMS, RatePerMinute: r.RatePerMinute,
@@ -59,7 +58,7 @@ func DefinitionOf(r Route) APIDefinition {
 }
 
 func (d APIDefinition) Route(groupID, upstreamID string) Route {
-	return Route{InboundWebhook: d.InboundWebhook, ConsumerVersion: d.ConsumerVersion, Task: d.Task, TransferPolicy: d.TransferPolicy, StreamPolicy: d.StreamPolicy, Governance: d.Governance, CallPolicy: d.CallPolicy, WebSocketPolicy: d.WebSocketPolicy,
+	return Route{ConsumerVersion: d.ConsumerVersion, Task: d.Task, TransferPolicy: d.TransferPolicy, StreamPolicy: d.StreamPolicy, Governance: d.Governance, CallPolicy: d.CallPolicy, WebSocketPolicy: d.WebSocketPolicy,
 		Name: d.Name, Description: d.Description, Method: d.Method, Path: d.Path,
 		GroupID: groupID, UpstreamID: upstreamID,
 		UpstreamMethod: d.UpstreamMethod, UpstreamPath: d.UpstreamPath,
@@ -130,9 +129,6 @@ func (b APIBundle) Validate() error {
 	}
 	// Portable subsets may omit peers; the merged desired release must be complete.
 	if err := validateTaskFamilies(routes, false); err != nil {
-		return err
-	}
-	if err := ValidateInboundWebhookRoutes(routes); err != nil {
 		return err
 	}
 	if err := ValidateConsumerVersions(routes, false); err != nil {

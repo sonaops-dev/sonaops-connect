@@ -56,7 +56,7 @@
 
 持久上游夹具覆盖同键并发、键冲突、首个响应丢失后查证、独立保留窗口、进程重启、取消、终态、PDF、跨主体隔离和权限撤销。数据库生命周期专项验证受限身份的原子创建和权限边界。
 
-当前快照格式为 schema 12，配置包格式为 sonaops.io/v8。[Azure 异步请求应答模式](https://learn.microsoft.com/en-us/azure/architecture/patterns/asynchronous-request-reply) · [HTTP 202 语义](https://www.rfc-editor.org/rfc/rfc9110#section-15.3.3)
+当前快照格式为 schema 13，配置包格式为 sonaops.io/v9。[Azure 异步请求应答模式](https://learn.microsoft.com/en-us/azure/architecture/patterns/asynchronous-request-reply) · [HTTP 202 语义](https://www.rfc-editor.org/rfc/rfc9110#section-15.3.3)
 
 ## 公开任务身份
 

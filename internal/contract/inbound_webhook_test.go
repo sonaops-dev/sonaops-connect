@@ -50,56 +50,62 @@ func TestStandardWebhookBindsExactBytesAndMetadata(t *testing.T) {
 	}
 }
 
-func webhookRoute() Route {
-	body := &Schema{
-		Type: "object", Properties: map[string]Schema{"event": {Type: "string"}}, Required: []string{"event"},
-	}
-	req := RequestSpec{Format: "json", Body: body, BodyRequired: true}
-	return Route{
-		ID: "route", Name: "Webhook", Method: "POST", UpstreamMethod: "POST",
-		Path: "/api/webhooks/shape", UpstreamPath: "/events",
-		UpstreamID: "first", RequestMode: "transform", ResponseMode: "transform",
-		PublicRequest: req, UpstreamRequest: req,
-		Bindings:       []Binding{{Target: "body.event", Source: Source{Kind: "public", Ref: "body.event"}}},
-		PublicResponse: ResponseSpec{Mode: "single", Format: "json", Status: 204},
-		Outcome:        Outcome{SuccessStatuses: []int{204}},
-		InboundWebhook: &InboundWebhookPolicy{
-			Protocol: StandardWebhooksProtocol, ProfileKey: "provider", ToleranceSeconds: 60,
-			RetentionSeconds: 3600, MaxBodyBytes: 2048,
+func TestInboundRevisionIsolatedFromAPIAndResponse(t *testing.T) {
+	snapshot := snapshotFixture()
+	endpoint := InboundEndpoint{
+		UpstreamID: snapshot.Upstreams[0].ID,
+		InboundDefinition: InboundDefinition{
+			Key: "alerts", Name: "Alerts", Path: "/api/webhooks/alerts", UpstreamPath: "/consume",
+			RequestMode: "passthrough", PublicRequest: RequestSpec{Format: "json", BodyRequired: true},
+			UpstreamRequest: RequestSpec{Format: "json"}, Bindings: []Binding{},
+			ToleranceSeconds: 300, RetentionSeconds: 3600, MaxBodyBytes: 4096,
 		},
 	}
-}
-
-func TestInboundWebhookContractProtectsUnsignedFieldsAndProfileScope(t *testing.T) {
-	route := webhookRoute()
-	plan, err := Compile(route)
+	revision := InboundRevision{ID: "00000000-0000-4000-8000-000000000004", Revision: "00000000-0000-4000-8000-000000000005", Definition: endpoint}
+	snapshot.Inbound = []InboundRevision{revision}
+	raw, err := EncodeSnapshot(snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if output := plan.Respond(204, nil, false, nil); !output.Successful() || output.Status != 204 {
-		t.Fatalf("unexpected acknowledgement: %+v", output)
+	restored, plans, err := DecodeCompiledSnapshot(raw)
+	if err != nil || len(restored.Routes) != 1 || len(restored.Inbound) != 1 || len(plans) != 2 {
+		t.Fatalf("invalid endpoint snapshot: %v", err)
 	}
-	public, err := route.PublicAPI()
-	if err != nil || public.InboundWebhook.Protocol != StandardWebhooksProtocol {
-		t.Fatalf("public webhook contract missing: %+v %v", public, err)
+	for _, item := range plans {
+		if item.Route.ID != revision.ID {
+			continue
+		}
+		if item.Inbound == nil || item.Inbound.Revision != revision.Revision {
+			t.Fatal("lost endpoint revision")
+		}
+		if _, err := Compile(item.Route); err == nil {
+			t.Fatal("ordinary API claimed an inbound path")
+		}
+		for _, status := range []int{200, 201, 202, 204, 205, 299, 206, 301, 400, 503} {
+			result := item.Plan.Respond(status, map[string]any{"secret": "hidden"}, true, nil)
+			if result.Data != nil || item.Plan.NeedsResponseBody(status) || (result.Status == 204) != (status >= 200 && status < 300 && status != 206) {
+				t.Fatalf("invalid webhook response %d: %+v", status, result)
+			}
+		}
 	}
-	plain := route
-	plain.InboundWebhook = nil
-	if _, err := Compile(plain); err == nil {
-		t.Fatal("regular OAuth operation used reserved webhook path")
+	snapshot.Inbound = append(snapshot.Inbound, revision)
+	if _, err := EncodeSnapshot(snapshot); err == nil {
+		t.Fatal("duplicate inbound route accepted")
 	}
-	query := route
-	query.PublicRequest.Query = map[string]Parameter{"extra": {Schema: Schema{Type: "string"}}}
-	if _, err := Compile(query); err == nil {
-		t.Fatal("accepted input outside the signed body")
-	}
-	second := route
-	second.Path = "/api/webhooks/another"
-	if err := ValidateInboundWebhookRoutes([]Route{route, second}); err == nil {
-		t.Fatal("signing profile allowed replay to sibling route")
-	}
-	second.UpstreamID = "second"
-	if err := ValidateInboundWebhookRoutes([]Route{route, second}); err != nil {
-		t.Fatal(err)
+	for name, mutate := range map[string]func(*InboundEndpoint){
+		"outside":      func(e *InboundEndpoint) { e.Path = "/api/alerts" },
+		"variable":     func(e *InboundEndpoint) { e.Path += "/{id}" },
+		"unsigned":     func(e *InboundEndpoint) { e.PublicRequest.Query = map[string]Parameter{"a": {}} },
+		"missing mode": func(e *InboundEndpoint) { e.RequestMode = "" },
+		"missing body": func(e *InboundEndpoint) { e.PublicRequest.BodyRequired = false },
+		"oversized":    func(e *InboundEndpoint) { e.MaxBodyBytes = 1<<20 + 1 },
+		"clock":        func(e *InboundEndpoint) { e.ToleranceSeconds = 301 },
+		"retention":    func(e *InboundEndpoint) { e.RetentionSeconds = 3599 },
+	} {
+		draft := endpoint
+		mutate(&draft)
+		if _, _, err := draft.Compile(revision.ID); err == nil {
+			t.Errorf("accepted malformed endpoint: %s", name)
+		}
 	}
 }

@@ -23,26 +23,46 @@
 
 ## Webhook 接收
 
-在上游管理页创建签名配置，暂存并激活标准 `whsec_` 密钥。可在有界重叠期内接受新旧两个版本，也可立即撤销。绑定固定的 `POST /api/webhooks/...`，配置时间偏差、正文上限、接收记录保留期和公开到上游的 JSON 映射。发布和回滚会核对新绑定的有效签名配置。密钥保留在目标环境。
+运营人员在 Webhook 模块创建独立接收端点。每个端点有唯一稳定键、固定的 `POST /api/webhooks/...` 字面路径、内部 POST 路径和上游连接池。键、接收路径和上游首次保存后不可更换。普通 API、应用授权和门户调试均不提供此入口。编辑草稿须提交当前 generation。发布会创建不可变修订，原子更新活动快照，并通知各网关加载；尚未加载新修订的网关不能再用旧修订接收。停用、撤销和轮换在数据库实时生效，已进入上游的请求可能继续完成。普通 API 回滚保留当前接收修订。
 
-发送方用 Standard Webhooks 的 `webhook-id`、`webhook-timestamp` 和 `webhook-signature`。网关在解析前检查准确原始字节的签名。已确认事件重试返回 204。相同 ID 和不同正文返回 409。事件正处理时返回可重试的 503。上游凭可信签名身份和同一事件 ID 持久去重，只有上游确认才完成接收记录。续投按原 ID 处理，签名时间戳按每次发送更新。[Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)
+### 验签与上游边界
 
-## Webhook 可靠主动投递
+发送方遵循 [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) 的对称签名协议。请求必须是未压缩 JSON，不得带查询串。网关要求唯一的 `webhook-id`、`webhook-timestamp`、`webhook-signature` 头。事件 ID 允许 1 至 128 个英文字母、数字、下划线及连字符。使用 `whsec_` 后标准 Base64 解码的密钥，对事件 ID、点、Unix 秒、点、原始正文按顺序做 HMAC-SHA256。签名为 `v1,` 和标准 Base64 编码结果，轮换期间可按空格分隔多枚签名。
 
-管理员创建稳定目标键与 HTTPS URL。管理 REST 使用 `/v1/webhook-delivery`，控制台提供目标、凭证轮换、事件入队、投递历史与人工重放。管理 MCP 提供已授权目标列表、入队及重放。目标授权显式绑定目标 UUID，事件身份与认证来源绑定。持久接收事件和全部目标投递后返回 202。
+- 每个端点单独暂存 24 至 64 字节密钥，密文绑定端点和版本，同一密钥禁止跨端点或版本复用。仅返回版本元数据。激活新版本可指定 0 至 3600 秒重叠期，撤销立即阻止后续验签。
+- 允许时间偏差为 30 至 300 秒，正文上限为 1 至 1048576 字节。先验签原始字节，再按请求契约处理。透传只检查 JSON 语法，校验模式执行声明的 Schema 并保持原始字节，转换模式执行字段映射。签名未覆盖的路径参数、查询和请求头不能成为公开输入。
+- 内部调用复用已发布上游的独立凭证、签名调用身份、负载均衡、故障保护、治理和审计。上游必须启用 `signed_jwt`，校验网关签发的 `sonaops-upstream-webhook+jwt` 身份和事件 ID。外部验签密钥和签名不转发。上游按端点 ID 和事件 ID 联合幂等，签名身份中的 `api_id` 为端点 ID，`webhook_event_id` 对应 `X-Sonaops-Webhook-ID` 和 `Idempotency-Key`。
 
-Server 通过 PostgreSQL 持有投递租约，各次投递重新解析和校验目标地址，使用活跃签名密钥和新的时间戳。HTTPS 目标校验包含连接地址、TLS 主机和禁止重定向。响应丢失或下游临时失败可触发有限次数的退避重试。接收方按 `webhook-id` 去重。超过重试期限或遇到永久失败时保留失败状态，获授权人员可按原事件身份重放。审计记录状态和操作者，私有指标保留有界的状态和原因。
+### 确认和重试
 
-投递历史通过 `GET /v1/webhook-delivery/targets/{key}/deliveries` 查询，需要 `webhooks:read` 及目标资源授权。`page` 从 1 开始，默认 1，上限 1000000。`page_size` 默认为 10，接受 1–100。返回对象包含 `rows`、`total` 和 `summary`。记录按创建时间降序、内部投递 ID 升序排列，当前页与总数来自同一次数据库快照。页码超出范围时，`rows` 为空，`total` 仍为该目标的实际记录数。列表使用发送方提交的事件键 `event_key`，`event_id` 与投递 ID `id` 用于核对详情。尝试详情保留状态码和原始失败原因。列表和详情仅返回投递元数据。
+[PostgreSQL 冲突处理](https://www.postgresql.org/docs/current/sql-insert.html)与行锁按端点和事件 ID 协调并发。验签或契约校验失败不写入收据。收据仅保存摘要和状态元数据，保留 3600 至 2592000 秒。重试请保留事件 ID 和原始正文，使用新时间戳重新签名。
 
-### 目标投递统计
+| 条件 | 调用方结果 |
+| --- | --- |
+| 上游返回完整成功状态（2xx，排除 206），且确认已落库 | 204 无正文；保留期内重复请求仍返回 204，不再访问上游 |
+| 同一端点、同一 ID 但原始正文摘要不同 | 409 |
+| 相同事件正在处理 | 503，按 Retry-After 重试 |
+| 上游明确拒绝 | 502，不公开内部正文；允许相同事件重试 |
+| 超时、写入结果未知或无法持久化确认 | 不返回成功。45 秒租约内阻止重复投递，租约过期后相同事件可重新取得处理权 |
 
-投递历史中的 `summary` 与当前页使用同一数据库快照，范围是已授权目标近 24 小时创建的全部投递，与翻页无关。按投递 ID 计数，`total` 含等待和发送中的投递，`succeeded` 与 `failed` 取当前终态。`failures` 按最终失败原因汇总，重试和重放不重复计数。成功投递的 `p50_ms` 与 `p95_ms` 从初次入队算到最后成功，含排队、退避和人工重放等待。无成功样本时返回 null，零毫秒是实际观测值。
+接收记录可查询最近 100 条未过期事件的最近请求 ID、修订、尝试次数和状态。pending 表示租约占用，accepted 表示已确认，failed 表示已明确失败，unknown 表示租约结束后仍未确认。若网关在内部写入成功后断线，下次投递可能再次到达内部服务，需由内部服务落实业务幂等。
 
-### 积压和持续失败
+### 管理与跨环境
 
-目标投递页的 `summary.backlog` 与分页共用数据库快照和单目标授权。统计保留中的记录，事件正常保留 7 天，到期清理后不再计数。最近 24 小时的投递摘要仍按原始入队时间筛选。
+管理 REST 以 `/v1/webhooks/inbound-endpoints` 为根路径，控制台使用 `/manage/admin/webhooks/inbound-endpoints`。限定操作员及管理客户端需持有对应作用域和端点资源权限。创建、更新、发布以及 Bundle 操作还须持有对应上游的读取权限。
 
-- `pending` 包含新入队和退避中的投递，`sending` 包含持有租约的投递。两者中已到下次尝试时间或租约已过期的子集为 `due`，不能重复相加。
-- `oldest_seconds` 是最早未完成投递从初次入队起的秒数，包含重试与重放等待，空队列为 null。
-- `failed` 和 `failures` 统计当前最终失败数和原因。`failed_over_day` 仅统计本次失败后至少 24 小时未重放的记录。重放后重新按当前状态统计。
+| 操作 | 路径 | 权限 |
+| --- | --- | --- |
+| 列表、收据、导出已发布版本 | GET 根路径、`/{id}/receipts`、`/{id}/bundle` | inbound:read |
+| 创建、编辑、启停 | POST 根路径、PUT 或 PATCH `/{id}` | inbound:write |
+| 预览、导入 | POST `/bundle/preview`、`/bundle/import` | inbound:write |
+| 发布 | POST `/{id}/publish` | inbound:publish |
+| 暂存、激活、撤销 | POST `/{id}/credentials`、`/{id}/credentials/{credentialID}/activate`、`/{id}/credentials/{credentialID}/revoke` | inbound:credentials |
+
+管理 MCP 可列出端点和接收记录、保存和发布草稿、导出及预览导入，密钥仅通过受控 REST 或控制台配置。仅当上游和端点均已启用、上游已发布且验签密钥已激活时允许发布。更换上游配置还须有所有已发布接收端点的读取与发布权限。
+
+独立 `InboundEndpointBundle` 使用 `sonaops.io/v9`、上游稳定标识 `upstream_identifier` 和可移植 `definition`。预览和导入均检查本地上游、权限、格式和键或路径冲突；导入只创建停用草稿，不能覆盖现有资源。上游连接、接收密钥、授权、收据、启停状态及本地修订 ID 不随包传输。请在目标环境设置本地密钥、启用后单独发布。
+
+## Webhook 主动投递
+
+参阅[出站事件与投递](OUTBOUND_EVENTS.md)。

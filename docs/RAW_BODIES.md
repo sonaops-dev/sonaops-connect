@@ -27,7 +27,7 @@ Multipart 的 Content-Type boundary 和原始字节完整保留。公开请求�
 
 验收覆盖表单、Multipart、较大上传的字节完整性、PDF 下载、两侧混合格式、已知和未知长度超限、取消、错误及敏感头隔离。手动检查控制台的格式编辑和文件模拟，以及门户的上传和下载。JSON/SSE 由常规验收继续覆盖。
 
-当前唯一格式为快照 schema 12、ApiBundle sonaops.io/v8；不支持旧格式解码。
+当前唯一格式为快照 schema 13、ApiBundle sonaops.io/v9；不支持旧格式解码。
 
 ## 提交成功前的完整预算检查
 

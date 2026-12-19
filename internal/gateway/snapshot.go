@@ -30,6 +30,7 @@ type snapshot struct {
 }
 
 type route struct {
+	inbound               *contract.InboundRevision
 	media                 responseMedia
 	identityCredentialID  string
 	auth                  *outboundAuth
@@ -112,7 +113,7 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		}
 		specificity := strings.Count(item.Path, "/") - strings.Count(item.Path, "{")
 		result.routes[item.Method] = append(result.routes[item.Method], &route{
-			declaredTimeoutMS: declaredTimeout, declaredRatePerMinute: declaredRate, spec: item, id: id, upstreamID: upstreamID, upstream: upstream, plan: resolved.Plan, specificity: specificity,
+			inbound: resolved.Inbound, declaredTimeoutMS: declaredTimeout, declaredRatePerMinute: declaredRate, spec: item, id: id, upstreamID: upstreamID, upstream: upstream, plan: resolved.Plan, specificity: specificity,
 			taskDependencies: required,
 		})
 	}

@@ -7,7 +7,7 @@ VERSION = "sonaops_gateway_release_version"
 GENERATION = "sonaops_gateway_release_generation"
 SCHEMA = "sonaops_gateway_release_schema_version"
 FAILURES = "sonaops_gateway_release_load_failures_total"
-CURRENT_SCHEMA = 12
+CURRENT_SCHEMA = 13
 
 
 def _release_metrics(compose):

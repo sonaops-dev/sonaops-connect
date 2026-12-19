@@ -197,7 +197,7 @@ CREATE TABLE management.resource_permissions (
   actor_type text NOT NULL CHECK (actor_type IN ('operator_account', 'management_client', 'external_operator')),
   actor_key text NOT NULL CHECK (length(actor_key) BETWEEN 1 AND 512),
   scope text NOT NULL CHECK (length(scope) BETWEEN 1 AND 80),
-  resource_kind text NOT NULL CHECK (resource_kind IN ('upstream', 'api_group', 'api', 'developer', 'application', 'change_set', 'schema', 'webhook_target')),
+  resource_kind text NOT NULL CHECK (resource_kind IN ('upstream', 'api_group', 'api', 'developer', 'application', 'change_set', 'schema', 'event_type', 'inbound_endpoint')),
   resource_id uuid NOT NULL,
   granted_by uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -222,7 +222,7 @@ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $function$
         'releases:review', 'releases:rollback', 'schemas:read', 'schemas:write',
         'schemas:publish', 'settings:read', 'settings:write', 'upstreams:apply',
         'upstreams:read', 'upstreams:restore', 'upstreams:test', 'upstreams:write',
-        'webhooks:read', 'webhooks:replay', 'webhooks:send', 'webhooks:targets'
+        'events:read', 'events:manage', 'events:publish', 'events:replay', 'inbound:read', 'inbound:write', 'inbound:publish', 'inbound:credentials'
       ]::text[]));
 $function$;
 -- +goose StatementEnd
@@ -340,7 +340,7 @@ INSERT INTO gateway.management_api_baseline DEFAULT VALUES;
 CREATE TABLE gateway.versions (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   snapshot jsonb NOT NULL CHECK (jsonb_typeof(snapshot) = 'object'),
-  kind text NOT NULL CHECK (kind IN ('api', 'bundle', 'rollback', 'upstream', 'policy', 'system')),
+  kind text NOT NULL CHECK (kind IN ('api', 'bundle', 'rollback', 'inbound', 'upstream', 'policy', 'system')),
   actor uuid NOT NULL,
   actor_type text NOT NULL CHECK (actor_type IN ('account', 'operator_account', 'management_client', 'external_operator')),
   actor_name text NOT NULL,
@@ -1300,20 +1300,49 @@ FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
 GRANT SELECT, INSERT, UPDATE ON management.schemas TO sona_server;
 GRANT SELECT, INSERT ON management.schema_revisions TO sona_server;
 
-CREATE TABLE management.webhook_delivery_targets (
+CREATE TABLE management.event_types (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  key text NOT NULL CHECK (key ~ '^[a-z][a-z0-9._-]{0,79}$'),
+  version text NOT NULL CHECK (version ~ '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$'),
+  group_id uuid NOT NULL REFERENCES management.api_groups,
+  source_id uuid NOT NULL REFERENCES management.clients,
+  public_schema jsonb NOT NULL CHECK (jsonb_typeof(public_schema)='object'),
+  published boolean NOT NULL DEFAULT false,
+  UNIQUE (key,version)
+);
+CREATE TABLE management.event_grants (
+  id uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+  event_type_id uuid NOT NULL REFERENCES management.event_types,
+  developer_id uuid NOT NULL REFERENCES management.developers,
+  PRIMARY KEY (event_type_id,developer_id)
+);
+CREATE TABLE management.event_endpoints (
   id uuid PRIMARY KEY,
-  key text NOT NULL UNIQUE CHECK (key ~ '^[a-z][a-z0-9._-]{0,64}$'),
+  application_id uuid NOT NULL REFERENCES management.applications,
   url text NOT NULL CHECK (length(url) BETWEEN 1 AND 2048),
-  enabled boolean NOT NULL DEFAULT true,
+  revision bigint NOT NULL DEFAULT 1 CHECK (revision>0),
+  verified boolean NOT NULL DEFAULT false,
+  enabled boolean NOT NULL DEFAULT false CHECK (NOT enabled OR verified),
   credential_id uuid NOT NULL,
-  credential_ciphertext bytea NOT NULL CHECK (octet_length(credential_ciphertext) = 60),
+  credential_ciphertext bytea NOT NULL CHECK (octet_length(credential_ciphertext)=60),
   created_at timestamptz NOT NULL DEFAULT now(),
-  rotated_at timestamptz NOT NULL DEFAULT now()
+  rotated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (application_id,url)
+);
+CREATE TABLE management.event_selections (
+  id uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+  endpoint_id uuid NOT NULL REFERENCES management.event_endpoints,
+  grant_id uuid NOT NULL REFERENCES management.event_grants(id) ON DELETE CASCADE,
+  PRIMARY KEY (endpoint_id,grant_id)
 );
 
 CREATE TABLE management.webhook_delivery_events (
   id uuid PRIMARY KEY,
   source text NOT NULL CHECK (length(source) BETWEEN 1 AND 512),
+  event_type_id uuid NOT NULL REFERENCES management.event_types,
+  recipient_kind text NOT NULL CHECK (recipient_kind IN ('application','developer')),
+  recipient_id uuid NOT NULL,
+  synthetic boolean NOT NULL,
   source_event_id text NOT NULL CHECK (source_event_id ~ '^[A-Za-z0-9_-]{1,128}$'),
   digest bytea NOT NULL CHECK (octet_length(digest) = 32),
   body_ciphertext bytea NOT NULL CHECK (octet_length(body_ciphertext) BETWEEN 29 AND 65564),
@@ -1326,9 +1355,11 @@ CREATE INDEX webhook_delivery_events_expiry ON management.webhook_delivery_event
 CREATE TABLE management.webhook_deliveries (
   id uuid PRIMARY KEY,
   event_id uuid NOT NULL REFERENCES management.webhook_delivery_events ON DELETE CASCADE,
-  target_key text NOT NULL REFERENCES management.webhook_delivery_targets(key),
+  endpoint_id uuid NOT NULL REFERENCES management.event_endpoints,
+  endpoint_revision bigint NOT NULL,
+  selection_id uuid NOT NULL,
   target_url text NOT NULL CHECK (length(target_url) BETWEEN 1 AND 2048),
-  state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'sending', 'succeeded', 'failed')),
+  state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'sending', 'succeeded', 'cancelled', 'failed')),
   cycle_attempts integer NOT NULL DEFAULT 0 CHECK (cycle_attempts BETWEEN 0 AND 8),
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 32),
   replays integer NOT NULL DEFAULT 0 CHECK (replays BETWEEN 0 AND 3),
@@ -1338,47 +1369,88 @@ CREATE TABLE management.webhook_deliveries (
   last_status integer CHECK (last_status BETWEEN 100 AND 599),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (event_id, target_key),
+  UNIQUE (event_id, endpoint_id),
   CHECK ((state = 'sending') = (lease_token IS NOT NULL))
 );
 CREATE INDEX webhook_deliveries_due ON management.webhook_deliveries(next_attempt_at, id)
   WHERE state IN ('pending', 'sending');
-CREATE INDEX webhook_deliveries_target_time ON management.webhook_deliveries(target_key, created_at DESC, id);
+CREATE INDEX webhook_deliveries_target_time ON management.webhook_deliveries(endpoint_id, created_at DESC, id);
 
 CREATE TABLE management.webhook_delivery_attempts (
   delivery_id uuid NOT NULL REFERENCES management.webhook_deliveries ON DELETE CASCADE,
   number integer NOT NULL CHECK (number BETWEEN 1 AND 32),
   started_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz,
-  outcome text NOT NULL DEFAULT 'sending' CHECK (outcome IN ('sending', 'succeeded', 'retry', 'failed', 'lease_expired')),
+  outcome text NOT NULL DEFAULT 'sending' CHECK (outcome IN ('sending', 'succeeded', 'retry', 'cancelled', 'failed', 'lease_expired')),
   reason text NOT NULL DEFAULT '',
   status integer CHECK (status BETWEEN 100 AND 599),
   PRIMARY KEY (delivery_id, number),
   CHECK ((outcome = 'sending') = (finished_at IS NULL))
 );
 
-GRANT SELECT, INSERT ON management.webhook_delivery_targets TO sona_server;
-GRANT UPDATE (enabled, credential_id, credential_ciphertext, rotated_at)
-  ON management.webhook_delivery_targets TO sona_server;
+-- Each dispatch and replay re-evaluates the current authorization graph.
+-- Revoking and then restoring a grant creates a new selection identity.
+CREATE VIEW management.authorized_event_deliveries AS
+SELECT d.id, ep.credential_id, ep.credential_ciphertext
+FROM management.webhook_deliveries d
+JOIN management.webhook_delivery_events e ON e.id=d.event_id
+JOIN management.event_types t ON t.id=e.event_type_id AND t.published
+JOIN management.event_endpoints ep ON ep.id=d.endpoint_id AND ep.enabled AND ep.verified
+  AND ep.url=d.target_url AND ep.revision=d.endpoint_revision
+JOIN management.applications a ON a.id=ep.application_id AND a.enabled
+JOIN management.developers dev ON dev.id=a.developer_id AND dev.enabled
+JOIN management.event_grants g ON g.developer_id=dev.id AND g.event_type_id=t.id
+JOIN management.event_selections sel ON sel.endpoint_id=ep.id AND sel.grant_id=g.id AND sel.id=d.selection_id
+WHERE e.expires_at>now() AND
+  e.recipient_id=CASE e.recipient_kind WHEN 'application' THEN a.id ELSE dev.id END AND
+  (e.synthetic OR (e.source=t.source_id::text
+   AND EXISTS (SELECT 1 FROM management.clients c WHERE c.id=t.source_id AND c.enabled AND 'events:publish'=ANY(c.scopes))
+   AND EXISTS (SELECT 1 FROM management.resource_permissions p WHERE p.actor_type='management_client'
+     AND p.actor_key=e.source AND p.scope='events:publish' AND p.resource_kind='event_type' AND p.resource_id=t.id)
+   AND EXISTS (SELECT 1 FROM management.resource_permissions p WHERE p.actor_type='management_client'
+     AND p.actor_key=e.source AND p.scope='events:publish' AND p.resource_kind=e.recipient_kind AND p.resource_id=e.recipient_id)));
+
+GRANT SELECT ON management.authorized_event_deliveries TO sona_server;
+GRANT SELECT, INSERT ON management.event_types, management.event_endpoints TO sona_server;
+GRANT UPDATE (published) ON management.event_types TO sona_server;
+GRANT UPDATE (url,revision,verified,enabled,credential_id,credential_ciphertext,rotated_at)
+  ON management.event_endpoints TO sona_server;
+GRANT SELECT, INSERT, DELETE ON management.event_grants, management.event_selections TO sona_server;
 GRANT SELECT, INSERT, DELETE ON management.webhook_delivery_events TO sona_server;
 GRANT SELECT, INSERT ON management.webhook_deliveries, management.webhook_delivery_attempts TO sona_server;
 GRANT UPDATE (state, cycle_attempts, attempts, replays, next_attempt_at, lease_token, last_reason, last_status, updated_at)
   ON management.webhook_deliveries TO sona_server;
 GRANT UPDATE (finished_at, outcome, reason, status) ON management.webhook_delivery_attempts TO sona_server;
 
-CREATE TABLE management.webhook_profiles (
+CREATE TABLE management.inbound_endpoints (
   id uuid PRIMARY KEY,
   upstream_id uuid NOT NULL REFERENCES management.upstreams,
-  key text NOT NULL CHECK (key ~ '^[a-z][a-z0-9._-]{0,79}$'),
-  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
+  key text UNIQUE NOT NULL CHECK (key ~ '^[a-z][a-z0-9._-]{0,79}$'),
+  path text UNIQUE NOT NULL CHECK (path LIKE '/api/webhooks/%'),
   enabled boolean NOT NULL DEFAULT true,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (upstream_id, key)
+  generation bigint NOT NULL DEFAULT 1 CHECK(generation > 0),
+  draft jsonb NOT NULL CHECK (draft->>'path'=path AND draft->>'key'=key AND draft->>'upstream_id'=upstream_id::text),
+  published_revision uuid,
+  created_at timestamptz NOT NULL DEFAULT now()
 );
-
-CREATE TABLE management.webhook_credentials (
+CREATE TABLE management.inbound_revisions (
   id uuid PRIMARY KEY,
-  profile_id uuid NOT NULL REFERENCES management.webhook_profiles,
+  endpoint_id uuid NOT NULL REFERENCES management.inbound_endpoints,
+  definition jsonb NOT NULL,
+  generation bigint NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(endpoint_id, generation),
+  UNIQUE(endpoint_id, id)
+);
+ALTER TABLE management.inbound_endpoints ADD FOREIGN KEY (id,published_revision)
+  REFERENCES management.inbound_revisions(endpoint_id,id);
+GRANT SELECT, INSERT ON management.inbound_endpoints, management.inbound_revisions TO sona_server;
+GRANT UPDATE (enabled,generation,draft,published_revision) ON management.inbound_endpoints TO sona_server;
+
+CREATE TABLE management.inbound_credentials (
+  id uuid PRIMARY KEY,
+  endpoint_id uuid NOT NULL REFERENCES management.inbound_endpoints,
+  fingerprint bytea NOT NULL UNIQUE CHECK (octet_length(fingerprint)=32),
   ciphertext bytea NOT NULL CHECK (octet_length(ciphertext) BETWEEN 52 AND 92),
   state text NOT NULL CHECK (state IN ('pending', 'active', 'retiring', 'revoked')),
   expires_at timestamptz,
@@ -1386,12 +1458,12 @@ CREATE TABLE management.webhook_credentials (
   CHECK (state <> 'retiring' OR expires_at IS NOT NULL)
 );
 
-CREATE UNIQUE INDEX webhook_credentials_one_per_live_state
-  ON management.webhook_credentials(profile_id, state)
+CREATE UNIQUE INDEX inbound_credentials_one_per_live_state
+  ON management.inbound_credentials(endpoint_id, state)
   WHERE state <> 'revoked';
 
 -- +goose StatementBegin
-CREATE FUNCTION management.webhook_credential_transition()
+CREATE FUNCTION management.inbound_credential_transition()
 RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog
 AS $function$
 BEGIN
@@ -1406,80 +1478,82 @@ BEGIN
 END;
 $function$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION management.webhook_credential_transition() FROM PUBLIC;
-CREATE TRIGGER webhook_credential_transition BEFORE UPDATE ON management.webhook_credentials
-  FOR EACH ROW EXECUTE FUNCTION management.webhook_credential_transition();
+REVOKE ALL ON FUNCTION management.inbound_credential_transition() FROM PUBLIC;
+CREATE TRIGGER inbound_credential_transition BEFORE UPDATE ON management.inbound_credentials
+  FOR EACH ROW EXECUTE FUNCTION management.inbound_credential_transition();
 
-GRANT SELECT, INSERT ON management.webhook_profiles TO sona_server;
-GRANT UPDATE (enabled, name) ON management.webhook_profiles TO sona_server;
-GRANT SELECT (id, profile_id, state, expires_at, created_at),
-  INSERT (id, profile_id, ciphertext, state, expires_at), UPDATE (state, expires_at)
-  ON management.webhook_credentials TO sona_server;
+GRANT SELECT (id, endpoint_id, state, expires_at, created_at),
+  INSERT (id, endpoint_id, ciphertext, fingerprint, state, expires_at), UPDATE (state, expires_at)
+  ON management.inbound_credentials TO sona_server;
 
-CREATE TABLE gateway.webhook_receipts (
-  api_id uuid NOT NULL REFERENCES management.apis,
+CREATE TABLE gateway.inbound_receipts (
+  endpoint_id uuid NOT NULL REFERENCES management.inbound_endpoints,
   event_id text NOT NULL CHECK (event_id ~ '^[A-Za-z0-9_-]{1,128}$'),
+  revision_id uuid NOT NULL REFERENCES management.inbound_revisions,
+  request_id uuid NOT NULL,
+  attempts integer NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
   digest bytea NOT NULL CHECK (octet_length(digest) = 32),
   nonce uuid,
   leased_until timestamptz,
   accepted boolean NOT NULL DEFAULT false,
   expires_at timestamptz NOT NULL,
-  PRIMARY KEY (api_id, event_id),
+  PRIMARY KEY (endpoint_id, event_id),
   CHECK ((nonce IS NULL) = (leased_until IS NULL)),
   CHECK (NOT accepted OR nonce IS NULL)
 );
-CREATE INDEX webhook_receipt_expiry ON gateway.webhook_receipts(expires_at);
+GRANT SELECT(endpoint_id, event_id, revision_id, request_id, attempts, created_at, leased_until, accepted, expires_at) ON gateway.inbound_receipts TO sona_server;
+CREATE INDEX inbound_receipt_history ON gateway.inbound_receipts(endpoint_id, created_at DESC);
+CREATE INDEX inbound_receipt_expiry ON gateway.inbound_receipts(expires_at);
 
 -- +goose StatementBegin
-CREATE FUNCTION gateway.webhook_credentials(api_key uuid, upstream_key uuid, profile_key text)
-RETURNS TABLE(profile_id uuid, id uuid, ciphertext bytea)
+CREATE FUNCTION gateway.inbound_credentials(endpoint_key uuid, upstream_key uuid, revision_key uuid)
+RETURNS TABLE(endpoint_id uuid, id uuid, ciphertext bytea)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
   SELECT p.id, c.id, c.ciphertext
-  FROM management.webhook_profiles p
-  JOIN management.webhook_credentials c ON c.profile_id = p.id
+  FROM management.inbound_endpoints p
+  JOIN management.inbound_credentials c ON c.endpoint_id = p.id
   JOIN management.upstreams u ON u.id = p.upstream_id
-  JOIN management.apis a ON a.id = api_key
-  WHERE p.key = profile_key AND u.id = upstream_key AND p.enabled AND u.enabled AND a.enabled
-    AND a.consumer_retired_at IS NULL AND (a.consumer_sunset_at IS NULL OR a.consumer_sunset_at > now())
+  WHERE p.id = endpoint_key AND p.published_revision=revision_key AND u.id=upstream_key AND p.enabled AND u.enabled
     AND c.state IN ('active', 'retiring')
     AND (c.expires_at IS NULL OR c.expires_at > now())
   ORDER BY c.state, c.id;
 $function$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION gateway.webhook_credentials(uuid, uuid, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION gateway.webhook_credentials(uuid, uuid, text) TO sona_gateway;
+REVOKE ALL ON FUNCTION gateway.inbound_credentials(uuid, uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION gateway.inbound_credentials(uuid, uuid, uuid) TO sona_gateway;
 
 -- +goose StatementBegin
-CREATE FUNCTION gateway.claim_webhook_receipt(
-  api_key uuid, upstream_key uuid, profile_key text, credential_key uuid,
-  event_key text, body_digest bytea, claim_nonce uuid, retention_seconds integer
+CREATE FUNCTION gateway.claim_inbound_receipt(
+  endpoint_key uuid, upstream_key uuid, revision_key uuid, credential_key uuid,
+  event_key text, body_digest bytea, claim_nonce uuid, retention_seconds integer, request_key uuid
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
 DECLARE
-  receipt gateway.webhook_receipts%ROWTYPE;
+  receipt gateway.inbound_receipts%ROWTYPE;
   called_at timestamptz := clock_timestamp();
 BEGIN
   IF retention_seconds NOT BETWEEN 3600 AND 2592000 OR claim_nonce IS NULL THEN
     RAISE check_violation USING MESSAGE = 'Invalid webhook receipt claim';
   END IF;
   IF NOT EXISTS (
-    SELECT 1 FROM gateway.webhook_credentials(api_key, upstream_key, profile_key) c WHERE c.id = credential_key
+    SELECT 1 FROM gateway.inbound_credentials(endpoint_key, upstream_key, revision_key) c WHERE c.id = credential_key
   ) THEN
     RETURN 'denied';
   END IF;
-  INSERT INTO gateway.webhook_receipts(api_id, event_id, digest, nonce, leased_until, expires_at)
-    VALUES (api_key, event_key, body_digest, claim_nonce, called_at + interval '45 seconds',
+  INSERT INTO gateway.inbound_receipts(endpoint_id, event_id, revision_id, request_id, digest, nonce, leased_until, expires_at)
+    VALUES (endpoint_key, event_key, revision_key, request_key, body_digest, claim_nonce, called_at + interval '45 seconds',
       called_at + make_interval(secs => retention_seconds))
-    ON CONFLICT (api_id, event_id) DO NOTHING;
-  SELECT * INTO STRICT receipt FROM gateway.webhook_receipts
-    WHERE api_id = api_key AND event_id = event_key FOR UPDATE;
+    ON CONFLICT (endpoint_id, event_id) DO NOTHING;
+  SELECT * INTO STRICT receipt FROM gateway.inbound_receipts
+    WHERE endpoint_id = endpoint_key AND event_id = event_key FOR UPDATE;
   IF receipt.expires_at <= called_at THEN
-    UPDATE gateway.webhook_receipts
-    SET digest = body_digest, nonce = claim_nonce, accepted = false,
+    UPDATE gateway.inbound_receipts
+    SET revision_id=revision_key, request_id=request_key, attempts=1, created_at=called_at, digest = body_digest, nonce = claim_nonce, accepted = false,
         leased_until = called_at + interval '45 seconds',
         expires_at = called_at + make_interval(secs => retention_seconds)
-    WHERE api_id = api_key AND event_id = event_key;
+    WHERE endpoint_id = endpoint_key AND event_id = event_key;
     RETURN 'claimed';
   END IF;
   IF receipt.digest <> body_digest THEN
@@ -1494,50 +1568,50 @@ BEGIN
   IF receipt.leased_until > called_at THEN
     RETURN 'pending';
   END IF;
-  UPDATE gateway.webhook_receipts
-  SET nonce = claim_nonce, leased_until = called_at + interval '45 seconds'
-  WHERE api_id = api_key AND event_id = event_key;
+  UPDATE gateway.inbound_receipts
+  SET revision_id=revision_key, request_id=request_key, attempts=attempts+1, nonce = claim_nonce, leased_until = called_at + interval '45 seconds'
+  WHERE endpoint_id = endpoint_key AND event_id = event_key;
   RETURN 'claimed';
 END;
 $function$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION gateway.claim_webhook_receipt(uuid, uuid, text, uuid, text, bytea, uuid, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION gateway.claim_webhook_receipt(uuid, uuid, text, uuid, text, bytea, uuid, integer) TO sona_gateway;
+REVOKE ALL ON FUNCTION gateway.claim_inbound_receipt(uuid, uuid, uuid, uuid, text, bytea, uuid, integer, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION gateway.claim_inbound_receipt(uuid, uuid, uuid, uuid, text, bytea, uuid, integer, uuid) TO sona_gateway;
 
 -- +goose StatementBegin
-CREATE FUNCTION gateway.finish_webhook_receipt(api_key uuid, event_key text, claim_nonce uuid, confirmed boolean)
+CREATE FUNCTION gateway.finish_inbound_receipt(endpoint_key uuid, event_key text, claim_nonce uuid, confirmed boolean)
 RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
   WITH updated AS (
-    UPDATE gateway.webhook_receipts SET accepted = confirmed, nonce = NULL, leased_until = NULL
-    WHERE api_id = api_key AND event_id = event_key AND nonce = claim_nonce AND NOT accepted
+    UPDATE gateway.inbound_receipts SET accepted = confirmed, nonce = NULL, leased_until = NULL
+    WHERE endpoint_id = endpoint_key AND event_id = event_key AND nonce = claim_nonce AND NOT accepted
       AND leased_until > clock_timestamp()
     RETURNING 1
   )
   SELECT EXISTS(SELECT FROM updated);
 $function$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION gateway.finish_webhook_receipt(uuid, text, uuid, boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION gateway.finish_webhook_receipt(uuid, text, uuid, boolean) TO sona_gateway;
+REVOKE ALL ON FUNCTION gateway.finish_inbound_receipt(uuid, text, uuid, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION gateway.finish_inbound_receipt(uuid, text, uuid, boolean) TO sona_gateway;
 
 -- +goose StatementBegin
-CREATE FUNCTION gateway.prune_webhook_receipts()
+CREATE FUNCTION gateway.prune_inbound_receipts()
 RETURNS bigint LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
   WITH expired AS (
-    SELECT api_id, event_id FROM gateway.webhook_receipts
+    SELECT endpoint_id, event_id FROM gateway.inbound_receipts
     WHERE expires_at <= now() AND (leased_until IS NULL OR leased_until <= now())
     ORDER BY expires_at LIMIT 256 FOR UPDATE SKIP LOCKED
   ), removed AS (
-    DELETE FROM gateway.webhook_receipts r USING expired e
-    WHERE r.api_id = e.api_id AND r.event_id = e.event_id
+    DELETE FROM gateway.inbound_receipts r USING expired e
+    WHERE r.endpoint_id = e.endpoint_id AND r.event_id = e.event_id
     RETURNING 1
   )
   SELECT count(*) FROM removed;
 $function$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION gateway.prune_webhook_receipts() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION gateway.prune_webhook_receipts() TO sona_gateway;
+REVOKE ALL ON FUNCTION gateway.prune_inbound_receipts() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION gateway.prune_inbound_receipts() TO sona_gateway;
 
 -- +goose Down
 DROP SCHEMA audit CASCADE;

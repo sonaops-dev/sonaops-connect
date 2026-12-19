@@ -19,7 +19,7 @@ func rejectWebhook(w http.ResponseWriter, record *callRecord) {
 }
 
 func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, base *route, current *snapshot, record *callRecord) {
-	policy := base.spec.InboundWebhook
+	policy := base.inbound.Definition
 	if r.URL.EscapedPath() != base.spec.Path || r.URL.RawQuery != "" || r.URL.ForceQuery || len(r.Header.Values("Content-Encoding")) != 0 {
 		record.terminate(reasonRequestRejected)
 		record.respond(w, 400, "INVALID_WEBHOOK_REQUEST", "Use the webhook URL without unsigned parameters or body encoding", nil, nil)
@@ -42,7 +42,7 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 		record.respond(w, 429, "WEBHOOK_ADMISSION_LIMITED", "Webhook receiver is busy", nil, nil)
 		return
 	}
-	if len(r.Header.Values("Content-Type")) != 1 || !jsonContentType(r.Header.Get("Content-Type")) {
+	if !directJSONMedia(r.Header) {
 		respondInputError(w, record, &inputError{415, "UNSUPPORTED_MEDIA_TYPE", "Webhook body must be JSON", ""})
 		return
 	}
@@ -71,7 +71,7 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 		rejectWebhook(w, record)
 		return
 	}
-	profileID, credentialID, err := s.verifyWebhook(r.Context(), base, proof, raw)
+	endpointID, credentialID, err := s.verifyWebhook(r.Context(), base, proof, raw)
 	if err != nil {
 		webhookUnavailable(w, record)
 		return
@@ -113,18 +113,24 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 		}
 	}
 	record.clock.phase(phaseRequestMapping)
-	body, err := contract.DecodeJSON(raw)
+	values := contract.RequestValues{HasBody: true}
+	if item.plan.DirectRequest() {
+		values.JSONBytes = raw
+		values.JSONContentType = r.Header.Get("Content-Type")
+	} else {
+		values.Body, err = contract.DecodeJSON(raw)
+	}
 	if err != nil {
 		respondInputError(w, record, &inputError{400, "INVALID_BODY", "Webhook body must contain one JSON value", "body"})
 		return
 	}
 	invocation := contract.Invocation{
-		ApplicationID: profileID, APIID: item.spec.ID, RequestID: record.requestID,
+		ApplicationID: endpointID, APIID: item.spec.ID, RequestID: record.requestID,
 		ClientIP: platform.RemoteIP(r), WebhookEventID: proof.ID,
 	}
 	identity := s.identityFor(r.Context(), &item, invocation, "")
 	invocation.Credential = credentialResolver(identity)
-	mapped, err := item.plan.BuildWithBudget(contract.RequestValues{Body: body, HasBody: true}, invocation, item.evaluation)
+	mapped, err := item.plan.BuildWithBudget(values, invocation, item.evaluation)
 	if err != nil {
 		if errors.Is(err, contract.ErrEvaluationBudget) {
 			record.fail(w, executionFailure{reasonEvaluation, 503, "EVALUATION_BUDGET_EXCEEDED", "Request mapping exceeded its evaluation budget"})
@@ -139,7 +145,7 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 	mapped.RequestDigest = "sha256:" + hex.EncodeToString(digest[:])
 	record.clock.phase(phaseAdmission)
 	nonce := platform.UUID()
-	decision, err := s.claimWebhook(r.Context(), &item, credentialID, proof.ID, digest, nonce)
+	decision, err := s.claimWebhook(r.Context(), &item, credentialID, proof.ID, digest, nonce, record.requestID)
 	if err != nil {
 		webhookUnavailable(w, record)
 		return
@@ -167,39 +173,39 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 func (s *Service) verifyWebhook(ctx context.Context, item *route, proof contract.StandardWebhookProof, raw []byte) (string, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	rows, err := s.resources.DB.Query(ctx, "SELECT profile_id::text,id::text,ciphertext FROM gateway.webhook_credentials($1,$2,$3)",
-		item.id, item.upstreamID, item.spec.InboundWebhook.ProfileKey)
+	rows, err := s.resources.DB.Query(ctx, "SELECT endpoint_id::text,id::text,ciphertext FROM gateway.inbound_credentials($1,$2,$3)",
+		item.id, item.upstreamID, item.inbound.Revision)
 	if err != nil {
 		return "", "", err
 	}
 	defer rows.Close()
-	var matchedProfile, matchedKey string
+	var matchedEndpoint, matchedKey string
 	for rows.Next() {
-		var profile, key string
+		var endpoint, key string
 		var ciphertext []byte
-		if err := rows.Scan(&profile, &key, &ciphertext); err != nil {
+		if err := rows.Scan(&endpoint, &key, &ciphertext); err != nil {
 			return "", "", err
 		}
-		secret, err := platform.OpenAuthSecret(s.masterKey, item.spec.UpstreamID, profile, key, contract.WebhookCredentialKind, ciphertext)
+		secret, err := platform.OpenAuthSecret(s.masterKey, item.spec.ID, endpoint, key, contract.WebhookCredentialKind, ciphertext)
 		if err != nil {
 			return "", "", err
 		}
 		match := proof.Verify(secret, raw)
 		clear(secret)
 		if match && matchedKey == "" {
-			matchedProfile, matchedKey = profile, key
+			matchedEndpoint, matchedKey = endpoint, key
 		}
 	}
-	return matchedProfile, matchedKey, rows.Err()
+	return matchedEndpoint, matchedKey, rows.Err()
 }
 
-func (s *Service) claimWebhook(ctx context.Context, item *route, credentialID, eventID string, digest [sha256.Size]byte, nonce string) (string, error) {
+func (s *Service) claimWebhook(ctx context.Context, item *route, credentialID, eventID string, digest [sha256.Size]byte, nonce, requestID string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var decision string
-	err := s.resources.DB.QueryRow(ctx, "SELECT gateway.claim_webhook_receipt($1,$2,$3,$4,$5,$6,$7,$8)",
-		item.id, item.upstreamID, item.spec.InboundWebhook.ProfileKey, credentialID, eventID, digest[:], nonce,
-		item.spec.InboundWebhook.RetentionSeconds).Scan(&decision)
+	err := s.resources.DB.QueryRow(ctx, "SELECT gateway.claim_inbound_receipt($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+		item.id, item.upstreamID, item.inbound.Revision, credentialID, eventID, digest[:], nonce,
+		item.inbound.Definition.RetentionSeconds, requestID).Scan(&decision)
 	return decision, err
 }
 
@@ -207,7 +213,7 @@ func (s *Service) finishWebhook(ctx context.Context, item *route, eventID, nonce
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	var finished bool
-	err := s.resources.DB.QueryRow(ctx, "SELECT gateway.finish_webhook_receipt($1,$2,$3,$4)",
+	err := s.resources.DB.QueryRow(ctx, "SELECT gateway.finish_inbound_receipt($1,$2,$3,$4)",
 		item.id, eventID, nonce, accepted).Scan(&finished)
 	return err == nil && finished
 }
@@ -261,7 +267,7 @@ func (s *Service) pruneWebhookReceipts(ctx context.Context) {
 			deadline, cancel := context.WithTimeout(ctx, 3*time.Second)
 			for range 16 {
 				var removed int
-				err := s.resources.DB.QueryRow(deadline, "SELECT gateway.prune_webhook_receipts()").Scan(&removed)
+				err := s.resources.DB.QueryRow(deadline, "SELECT gateway.prune_inbound_receipts()").Scan(&removed)
 				if err != nil || removed < 256 {
 					break
 				}

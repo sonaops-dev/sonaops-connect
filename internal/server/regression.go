@@ -97,7 +97,7 @@ func (s *service) liveEligible(r contract.Route) bool {
 		r.Method == "GET" && r.UpstreamMethod == "GET" &&
 		r.PublicResponse.Mode == "single" && r.PublicResponse.Format == "json" &&
 		r.StreamPolicy == nil && r.TransferPolicy == nil && r.WebSocketPolicy == nil &&
-		r.InboundWebhook == nil && r.Task == nil && r.CallPolicy == nil && r.PublicRequest.Raw == nil
+		r.Task == nil && r.CallPolicy == nil && r.PublicRequest.Raw == nil
 }
 
 func (s *service) checkManifest(ctx context.Context, tx pgx.Tx, p apiChangePreview, snap contract.Snapshot) error {

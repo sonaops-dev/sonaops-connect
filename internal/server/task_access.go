@@ -25,9 +25,6 @@ func checkNewAPIGrants(ctx context.Context, tx pgx.Tx, added, selected []string)
 	}
 	dependencies := contract.TaskDependencies(snapshot.Routes)
 	for _, route := range snapshot.Routes {
-		if route.InboundWebhook != nil && slices.Contains(added, route.ID) {
-			return releaseFault{fmt.Sprintf("Webhook API %s uses a signing profile and cannot receive application grants", route.ID)}
-		}
 		if route.ConsumerVersion != nil && route.ConsumerVersion.State != contract.ConsumerActive && slices.Contains(added, route.ID) {
 			return releaseFault{fmt.Sprintf("Consumer API %s no longer accepts new grants", route.ID)}
 		}

@@ -52,11 +52,11 @@ func (r Route) checkModes() error {
 	if !r.directResponse() && len(r.Outcome.ErrorStatuses) != 0 {
 		return errors.New("error_statuses require a direct JSON response")
 	}
-	if r.directResponse() && (req.Format == "raw" || r.Task != nil || r.InboundWebhook != nil || r.WebSocketPolicy != nil || r.StreamPolicy != nil) {
+	if r.directResponse() && (req.Format == "raw" || r.Task != nil || r.WebSocketPolicy != nil || r.StreamPolicy != nil) {
 		return errors.New("direct JSON responses require an ordinary HTTP operation")
 	}
-	if req.Format == "json" && r.RequestMode != "transform" && (r.Task != nil || r.InboundWebhook != nil || resp.Format != "json" || r.CallPolicy != nil && r.CallPolicy.Idempotency != nil) {
-		return errors.New("direct JSON requests require a single JSON operation without task, webhook or body digest")
+	if req.Format == "json" && r.RequestMode != "transform" && (r.Task != nil || resp.Format != "json" || r.CallPolicy != nil && r.CallPolicy.Idempotency != nil) {
+		return errors.New("direct JSON requests require a single JSON operation without task or body digest")
 	}
 	return nil
 }

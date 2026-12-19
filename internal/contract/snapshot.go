@@ -14,16 +14,17 @@ import (
 )
 
 const (
-	SnapshotSchemaVersion = 12
+	SnapshotSchemaVersion = 13
 	maxSnapshotSize       = 32 << 20
 	maxSnapshotValues     = 2_000_000
 )
 
 type Snapshot struct {
-	Schemas   []SchemaRevision `json:"schemas"`
-	Upstreams []Upstream       `json:"upstreams"`
-	Routes    []Route          `json:"routes"`
-	Policy    RuntimePolicy    `json:"policy"`
+	Inbound   []InboundRevision `json:"inbound"`
+	Schemas   []SchemaRevision  `json:"schemas"`
+	Upstreams []Upstream        `json:"upstreams"`
+	Routes    []Route           `json:"routes"`
+	Policy    RuntimePolicy     `json:"policy"`
 }
 
 type snapshotDocument struct {
@@ -39,6 +40,8 @@ type snapshotDocument struct {
 // upstream keeps its stable identity. Clone both slices before sorting so
 // normalization never changes a caller's working snapshot.
 func NormalizeSnapshot(snapshot Snapshot) Snapshot {
+	snapshot.Inbound = append([]InboundRevision{}, snapshot.Inbound...)
+	slices.SortFunc(snapshot.Inbound, func(a, b InboundRevision) int { return strings.Compare(a.ID, b.ID) })
 	snapshot.Schemas = slices.Clone(snapshot.Schemas)
 	if snapshot.Schemas == nil {
 		snapshot.Schemas = []SchemaRevision{}
@@ -99,8 +102,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 // SnapshotRoute carries the fully resolved declaration and the plan produced
 // during snapshot validation. They share the same sorted order as the payload.
 type SnapshotRoute struct {
-	Route Route
-	Plan  *Plan
+	Inbound *InboundRevision
+	Route   Route
+	Plan    *Plan
 }
 
 // DecodeCompiledSnapshot verifies the release and returns the plans created
@@ -111,8 +115,8 @@ func DecodeCompiledSnapshot(data []byte) (Snapshot, []SnapshotRoute, error) {
 		return Snapshot{}, nil, err
 	}
 	routes := make([]SnapshotRoute, 0, len(snapshot.Routes))
-	if err := snapshot.validate(func(route Route, plan *Plan) {
-		routes = append(routes, SnapshotRoute{route, plan})
+	if err := snapshot.validate(func(route Route, plan *Plan, inbound *InboundRevision) {
+		routes = append(routes, SnapshotRoute{inbound, route, plan})
 	}); err != nil {
 		return Snapshot{}, nil, err
 	}
@@ -136,10 +140,10 @@ func decodeSnapshot(data []byte) (Snapshot, error) {
 	}
 	hash, hashOK := document["payload_hash"].(string)
 	payloadObject, payloadOK := document["payload"].(map[string]any)
-	if !hashOK || !payloadOK || len(payloadObject) != 4 {
+	if !hashOK || !payloadOK || len(payloadObject) != 5 {
 		return Snapshot{}, errors.New("invalid release snapshot payload")
 	}
-	for _, key := range []string{"routes", "upstreams", "schemas"} {
+	for _, key := range []string{"routes", "upstreams", "schemas", "inbound"} {
 		entries, ok := payloadObject[key].([]any)
 		if !ok {
 			return Snapshot{}, errors.New("release snapshot collections must be arrays")
@@ -189,11 +193,8 @@ func decodeSnapshot(data []byte) (Snapshot, error) {
 	return NormalizeSnapshot(snapshot), nil
 }
 
-func (snapshot Snapshot) validate(onCompile func(Route, *Plan)) error {
+func (snapshot Snapshot) validate(onCompile func(Route, *Plan, *InboundRevision)) error {
 	if err := ValidateTaskFamilies(snapshot.Routes); err != nil {
-		return err
-	}
-	if err := ValidateInboundWebhookRoutes(snapshot.Routes); err != nil {
 		return err
 	}
 	if err := ValidateConsumerVersions(snapshot.Routes, true); err != nil {
@@ -222,6 +223,32 @@ func (snapshot Snapshot) validate(onCompile func(Route, *Plan)) error {
 		audiences[upstream.Identifier] = upstream.ID
 	}
 	routes := make(map[string]bool, len(snapshot.Routes))
+	paths := map[string]bool{}
+	for i := range snapshot.Inbound {
+		v := &snapshot.Inbound[i]
+		if !uuidPattern.MatchString(v.ID) || !uuidPattern.MatchString(v.Revision) || routes[v.ID] || paths[v.Definition.Path] {
+			return errors.New("invalid or duplicate inbound revision")
+		}
+		route, plan, err := v.Definition.Compile(v.ID)
+		if err != nil {
+			return err
+		}
+		upstream, ok := snapshot.UpstreamByID(route.UpstreamID)
+		if !ok || upstream.CallerIdentity.Type != "signed_jwt" {
+			return errors.New("inbound endpoints require a signed_jwt upstream")
+		}
+		if err = ValidateRouteUpstream(route, upstream); err != nil {
+			return err
+		}
+		if _, err = ResolveGovernance(snapshot.Policy, upstream, route, nil); err != nil {
+			return err
+		}
+		routes[v.ID] = true
+		paths[route.Path] = true
+		if onCompile != nil {
+			onCompile(route, plan, v)
+		}
+	}
 	buckets := make(map[routeBucket][]Route)
 	for _, route := range snapshot.Routes {
 		if !uuidPattern.MatchString(route.ID) || !uuidPattern.MatchString(route.GroupID) ||
@@ -232,12 +259,12 @@ func (snapshot Snapshot) validate(onCompile func(Route, *Plan)) error {
 		if err != nil {
 			return err
 		}
-		plan, err := compileResolvedRoute(expanded)
+		plan, err := compileResolvedRoute(expanded, false)
 		if err != nil {
 			return err
 		}
 		if onCompile != nil {
-			onCompile(expanded, plan)
+			onCompile(expanded, plan, nil)
 		}
 		key := routeBucket{route.Method, countSegments(route.Path)}
 		for _, prior := range buckets[key] {

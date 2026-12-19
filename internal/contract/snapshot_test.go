@@ -42,7 +42,7 @@ func TestSnapshotHashSurvivesReorderedJSON(t *testing.T) {
 	if err := json.Unmarshal(doc.Payload, &fields); err != nil {
 		t.Fatal(err)
 	}
-	reordered := fmt.Sprintf(`{"payload":{"schemas":%s,"upstreams":%s,"routes":%s,"policy":%s},"schema_version":%d,"policy_hash":%q,"payload_hash":%q,"compiler_digest":%q}`,
+	reordered := fmt.Sprintf(`{"payload":{"inbound":[],"schemas":%s,"upstreams":%s,"routes":%s,"policy":%s},"schema_version":%d,"policy_hash":%q,"payload_hash":%q,"compiler_digest":%q}`,
 		fields["schemas"], fields["upstreams"], fields["routes"], fields["policy"], SnapshotSchemaVersion, doc.PolicyHash, doc.PayloadHash, CompilerDigest())
 	reordered = strings.Replace(reordered, `café \u0026 \u003clabel\u003e`, `caf\u00e9 & <label>`, 1)
 	got, err := DecodeSnapshot([]byte(reordered))
@@ -151,6 +151,7 @@ func TestSnapshotCollectionPermutationHasOneEncodingWithoutMutation(t *testing.T
 	if err = json.Unmarshal(encoded, &doc); err != nil {
 		t.Fatal(err)
 	}
+	permuted.Inbound = []InboundRevision{}
 	permuted.Schemas = []SchemaRevision{}
 	rawPermutation, err := json.Marshal(permuted)
 	if err != nil {

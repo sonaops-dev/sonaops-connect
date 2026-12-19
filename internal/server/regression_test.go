@@ -223,7 +223,6 @@ func TestRegressionLiveEligibility(t *testing.T) {
 		func(r *contract.Route) { r.PublicResponse.Format = "raw" },
 		func(r *contract.Route) { r.StreamPolicy = &contract.StreamPolicy{} },
 		func(r *contract.Route) { r.WebSocketPolicy = &contract.WebSocketPolicy{} },
-		func(r *contract.Route) { r.InboundWebhook = &contract.InboundWebhookPolicy{} },
 	} {
 		target := r
 		change(&target)

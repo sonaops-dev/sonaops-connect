@@ -93,6 +93,7 @@ func (s *service) planHistoricalRelease(ctx context.Context, id int64) (apiChang
 
 func loadHistoricalAPIState(ctx context.Context, tx pgx.Tx, id int64, current contract.Snapshot) (contract.Snapshot, error) {
 	historical, err := loadRelease(ctx, tx, id)
+	historical.Inbound = current.Inbound
 	historical.Upstreams = current.Upstreams
 	historical.Policy = current.Policy
 	return historical, err
@@ -109,9 +110,6 @@ func (s *service) validateHistoricalAPIState(ctx context.Context, tx pgx.Tx, cur
 		return err
 	}
 	if err := validateChangedTaskGrants(ctx, tx, current.Routes, desired.Routes); err != nil {
-		return err
-	}
-	if err := s.validateInboundProfiles(ctx, tx, current.Routes, desired.Routes); err != nil {
 		return err
 	}
 	return checkPublicChanges(comparison)

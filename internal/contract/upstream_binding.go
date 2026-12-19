@@ -9,9 +9,6 @@ import (
 // ValidateRouteUpstream checks the API contract against the selected upstream configuration.
 // Credential material remains outside the authored request and expression data.
 func ValidateRouteUpstream(route Route, upstream Upstream) error {
-	if route.InboundWebhook != nil && upstream.CallerIdentity.Type != "signed_jwt" {
-		return errors.New("inbound webhook APIs require signed_jwt upstream caller identity")
-	}
 	if route.WebSocketPolicy != nil && upstream.CallerIdentity.Type != "signed_jwt" {
 		return errors.New("WebSocket requires signed_jwt caller identity for upstream message ownership checks")
 	}

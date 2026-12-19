@@ -43,7 +43,7 @@ func CompilerDigest() string {
 			describe(f.Type)
 		}
 	}
-	for _, t := range []reflect.Type{reflect.TypeFor[Route](), reflect.TypeFor[Upstream](), reflect.TypeFor[RuntimePolicy](), reflect.TypeFor[APIBundle](), reflect.TypeFor[SchemaRevision]()} {
+	for _, t := range []reflect.Type{reflect.TypeFor[InboundRevision](), reflect.TypeFor[Route](), reflect.TypeFor[Upstream](), reflect.TypeFor[RuntimePolicy](), reflect.TypeFor[APIBundle](), reflect.TypeFor[SchemaRevision]()} {
 		describe(t)
 	}
 	dependencies := []string{}

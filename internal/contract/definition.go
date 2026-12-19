@@ -222,9 +222,9 @@ type PublicStreamPolicy struct {
 }
 
 type PublicAPI struct {
-	SuccessStatuses []int                  `json:"success_statuses,omitempty"`
-	ErrorStatuses   []int                  `json:"error_statuses,omitempty"`
-	InboundWebhook  *PublicInboundWebhook  `json:"inbound_webhook,omitempty"`
+	SuccessStatuses []int `json:"success_statuses,omitempty"`
+	ErrorStatuses   []int `json:"error_statuses,omitempty"`
+
 	WebSocketPolicy *PublicWebSocketPolicy `json:"websocket_policy,omitempty"`
 	ConsumerVersion *PublicConsumerVersion `json:"consumer_version,omitempty"`
 	Task            *PublicTaskOperation   `json:"task,omitempty"`
@@ -272,9 +272,6 @@ func (r Route) PublicAPI() (PublicAPI, error) {
 	}
 	if r.ConsumerVersion != nil {
 		api.ConsumerVersion = r.ConsumerVersion.public()
-	}
-	if r.InboundWebhook != nil {
-		api.InboundWebhook = r.InboundWebhook.public()
 	}
 	if p := r.WebSocketPolicy; p != nil {
 		api.WebSocketPolicy = &PublicWebSocketPolicy{

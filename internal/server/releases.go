@@ -340,7 +340,7 @@ JOIN management.developers d ON d.id=p.developer_id AND d.enabled`, apiIDs, upst
 	}
 	out := make([]contract.PublicAPI, 0, len(ids))
 	for _, route := range routes {
-		if eligible[route.ID] && route.InboundWebhook == nil {
+		if eligible[route.ID] {
 			api, err := route.PublicAPI()
 			if err != nil {
 				return nil, err
@@ -479,7 +479,7 @@ func persistReleaseKind(ctx context.Context, tx pgx.Tx, snapshot contract.Snapsh
 	if err != nil {
 		return releaseFault{err.Error()}
 	}
-	if kind != "upstream" && kind != "policy" {
+	if kind != "inbound" && kind != "upstream" && kind != "policy" {
 		if err := saveConsumerLifecycle(ctx, tx, snapshot.Routes); err != nil {
 			return err
 		}
@@ -556,6 +556,9 @@ func validateReleaseRoutes(routes []contract.Route, upstreams []contract.Upstrea
 
 // Working drafts are structurally bounded but need not be executable.
 func validateWorkingDraft(route contract.Route) error {
+	if strings.HasPrefix(route.Path, contract.WebhookPublicPathPrefix) || route.Path == "/api/webhooks" {
+		return errors.New("Use an inbound endpoint for /api/webhooks")
+	}
 	if !contract.ValidProcessingMode(route.RequestMode) || !contract.ValidProcessingMode(route.ResponseMode) {
 		return errors.New("Select both request and response processing modes")
 	}
