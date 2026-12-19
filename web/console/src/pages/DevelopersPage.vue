@@ -101,10 +101,10 @@ const grantable = computed(() =>
     )
     .map((api) => ({
       ...api,
-      product_id: api.published_product_id ?? api.product_id,
-      product: api.published_product ?? api.product,
-      group_id: api.published_group_id ?? api.group_id,
-      group: api.published_group ?? api.group,
+      product_id: api.published_product_id,
+      product: api.published_product,
+      group_id: api.published_group_id ?? '',
+      group: api.published_group,
     })),
 )
 const step = ref(1)
@@ -126,8 +126,7 @@ const apisChanged = computed(
     !!draft.value &&
     draft.value.api_ids.some(
       (id) =>
-        draftApis.value[id] !==
-        apiSelectionFingerprint(grantable.value.find((api) => api.id === id)),
+        draftApis.value[id] !== apiSelectionFingerprint(apis.value.find((api) => api.id === id)),
     ),
 )
 watch(
