@@ -35,6 +35,52 @@ func (q *Queries) CanExportSelectedAPIs(ctx context.Context, arg CanExportSelect
 	return allowed, err
 }
 
+const insertReleaseGroups = `-- name: InsertReleaseGroups :exec
+INSERT INTO management.release_groups (version_id, group_id, product_id, key, name, description)
+SELECT $1::bigint, g.id, g.product_id, g.key, g.name, g.description
+FROM management.api_groups g
+WHERE $2::bigint = 0 AND g.id = ANY($3::text[]::uuid[])
+UNION ALL
+SELECT $1::bigint, g.group_id, g.product_id, g.key, g.name, g.description
+FROM management.release_groups g
+WHERE g.version_id = $2::bigint
+  AND g.group_id = ANY($3::text[]::uuid[])
+`
+
+type InsertReleaseGroupsParams struct {
+	VersionID     int64
+	SourceVersion int64
+	GroupIds      []string
+}
+
+func (q *Queries) InsertReleaseGroups(ctx context.Context, arg InsertReleaseGroupsParams) error {
+	_, err := q.db.Exec(ctx, insertReleaseGroups, arg.VersionID, arg.SourceVersion, arg.GroupIds)
+	return err
+}
+
+const insertReleaseProducts = `-- name: InsertReleaseProducts :exec
+INSERT INTO management.release_products (version_id, product_id, key, name, description)
+SELECT $1::bigint, p.id, p.key, p.name, p.description
+FROM management.products p
+WHERE $2::bigint = 0 AND p.id = ANY($3::text[]::uuid[])
+UNION ALL
+SELECT $1::bigint, p.product_id, p.key, p.name, p.description
+FROM management.release_products p
+WHERE p.version_id = $2::bigint
+  AND p.product_id = ANY($3::text[]::uuid[])
+`
+
+type InsertReleaseProductsParams struct {
+	VersionID     int64
+	SourceVersion int64
+	ProductIds    []string
+}
+
+func (q *Queries) InsertReleaseProducts(ctx context.Context, arg InsertReleaseProductsParams) error {
+	_, err := q.db.Exec(ctx, insertReleaseProducts, arg.VersionID, arg.SourceVersion, arg.ProductIds)
+	return err
+}
+
 const listExportableReleaseAPIs = `-- name: ListExportableReleaseAPIs :many
 SELECT a.key, (published.public_definition->>'name')::text AS name,
        (published.public_definition->>'method')::text AS method,
@@ -83,6 +129,57 @@ func (q *Queries) ListExportableReleaseAPIs(ctx context.Context, arg ListExporta
 			&i.Name,
 			&i.Method,
 			&i.Path,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReleaseBundleMetadata = `-- name: ListReleaseBundleMetadata :many
+SELECT g.group_id::text AS group_id, g.key AS group_key, g.name AS group_name, g.description AS group_description,
+       p.key AS product_key, p.name AS product_name, p.description AS product_description
+FROM management.release_groups g
+JOIN management.release_products p ON p.version_id = g.version_id AND p.product_id = g.product_id
+WHERE g.version_id = $1::bigint AND g.group_id = ANY($2::text[]::uuid[])
+`
+
+type ListReleaseBundleMetadataParams struct {
+	VersionID int64
+	GroupIds  []string
+}
+
+type ListReleaseBundleMetadataRow struct {
+	GroupID            string
+	GroupKey           string
+	GroupName          string
+	GroupDescription   string
+	ProductKey         string
+	ProductName        string
+	ProductDescription string
+}
+
+func (q *Queries) ListReleaseBundleMetadata(ctx context.Context, arg ListReleaseBundleMetadataParams) ([]ListReleaseBundleMetadataRow, error) {
+	rows, err := q.db.Query(ctx, listReleaseBundleMetadata, arg.VersionID, arg.GroupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReleaseBundleMetadataRow
+	for rows.Next() {
+		var i ListReleaseBundleMetadataRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.GroupKey,
+			&i.GroupName,
+			&i.GroupDescription,
+			&i.ProductKey,
+			&i.ProductName,
+			&i.ProductDescription,
 		); err != nil {
 			return nil, err
 		}

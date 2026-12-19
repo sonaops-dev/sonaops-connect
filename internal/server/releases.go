@@ -128,8 +128,15 @@ func loadRelease(ctx context.Context, tx pgx.Tx, id int64) (contract.Snapshot, e
 }
 
 func persistReleaseKind(ctx context.Context, tx pgx.Tx, snapshot contract.Snapshot, note string, kind contract.ReleaseKind, action, subject string, out *releaseResult) error {
+	return persistRelease(ctx, tx, snapshot, note, kind, action, subject, 0, out)
+}
+
+func persistRelease(ctx context.Context, tx pgx.Tx, snapshot contract.Snapshot, note string, kind contract.ReleaseKind, action, subject string, catalogSource int64, out *releaseResult) error {
 	if !kind.Valid() {
 		return errors.New("invalid release kind")
+	}
+	if (kind == contract.ReleaseRollback) != (catalogSource > 0) {
+		return errors.New("historical catalog source required for API rollback")
 	}
 	raw, err := contract.EncodeSnapshot(snapshot)
 	if err != nil {
@@ -156,7 +163,7 @@ func persistReleaseKind(ctx context.Context, tx pgx.Tx, snapshot contract.Snapsh
 		Scan(&out.VersionID); err != nil {
 		return err
 	}
-	if err := storeReleaseCatalog(ctx, tx, out.VersionID, snapshot); err != nil {
+	if err := storeReleaseCatalog(ctx, tx, out.VersionID, catalogSource, snapshot); err != nil {
 		return err
 	}
 	if err := tx.QueryRow(ctx, "UPDATE gateway.active SET version_id=$1,generation=generation+1 RETURNING generation", out.VersionID).

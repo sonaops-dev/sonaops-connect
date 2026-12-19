@@ -72,6 +72,8 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 		exported.Groups[0].Name != localName || exported.Groups[0].Description != localDescription {
 		t.Fatal("export did not preserve localized product and group metadata")
 	}
+	renameBundleMetadata(t, ctx, source, sourceGroup)
+	assertReleaseBundleDigest(t, ctx, source, sourceRelease.VersionID, exported)
 	verifyScopedBundleExport(t, ctx, source, sourceAPI, sourceRelease.VersionID)
 
 	pendingRoute := fixture.Definition.Route(targetGroup, targetService.ID)
@@ -228,23 +230,43 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 		t.Fatalf("unchanged Bundle reordered multi-route snapshot: expected%+v got%+v", multiRelease, multiRepeat)
 	}
 	result = multiRelease
+	previousBundle, err := target.exportBundle(ctx, bundleExportInput{
+		Name: "orders", VersionID: result.VersionID, APIKeys: []string{fixture.Key},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	renameBundleMetadata(t, ctx, target, targetGroup)
+	assertReleaseBundleDigest(t, ctx, target, result.VersionID, previousBundle)
 	targetID := snapshot.Routes[0].ID
 	if _, err := target.DB.Exec(ctx, "UPDATE management.apis SET enabled=false WHERE id=$1", targetID); err != nil {
 		t.Fatal(err)
 	}
 	updated := fixtureBundle()
 	updated.APIs[0].Definition.Name = "Orders v2"
-	disabled, _ := apply(updated)
+	disabled, newer := apply(updated)
 	if disabled.Changes[0].Action != "update" || len(disabled.Changes[0].Warnings) == 0 {
 		t.Fatalf("expected warning for disabled API: %+v", disabled)
+	}
+	newBundle, err := target.exportBundle(ctx, bundleExportInput{
+		Name: "orders", VersionID: newer.VersionID, APIKeys: []string{fixture.Key},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newBundle.Products[0].Name != "Renamed product" || newBundle.Products[0].Description != "New product description" ||
+		newBundle.Groups[0].Name != "Renamed group" || newBundle.Groups[0].Description != "New group description" {
+		t.Fatal("new publication did not record current catalog metadata")
 	}
 	rollback, err := target.planHistoricalRelease(ctx, result.VersionID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := target.commitAPIChanges(ctx, rollback.ID, bundlePublishInput{Revision: reviewLifecyclePlan(t, target, ctx, rollback), Note: "rollback orders"}); err != nil {
+	rolledBack, err := target.commitAPIChanges(ctx, rollback.ID, bundlePublishInput{Revision: reviewLifecyclePlan(t, target, ctx, rollback), Note: "rollback orders"})
+	if err != nil {
 		t.Fatal(err)
 	}
+	assertReleaseBundleDigest(t, ctx, target, rolledBack.VersionID, previousBundle)
 	restored, _ := apply(exported)
 	if len(restored.Changes[0].OverwrittenDraftFields) != 1 || restored.Changes[0].OverwrittenDraftFields[0] != "name" {
 		t.Fatalf("expected rollback to permit replacing the imported draft: %+v", restored)
@@ -253,6 +275,39 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	var restoredName string
 	if err := target.DB.QueryRow(ctx, "SELECT enabled,name FROM management.apis WHERE id=$1", targetID).Scan(&enabled, &restoredName); err != nil || enabled || restoredName != route.Name {
 		t.Fatalf("restored API state enabled=%t name=%q error=%v", enabled, restoredName, err)
+	}
+}
+
+func renameBundleMetadata(t *testing.T, ctx context.Context, s *service, groupID string) {
+	t.Helper()
+	if _, err := s.DB.Exec(ctx, "UPDATE management.products SET name='Renamed product',description='New product description' WHERE key=$1", bundleFixtureProductKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, "UPDATE management.api_groups SET name='Renamed group',description='New group description' WHERE id=$1", groupID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertReleaseBundleDigest(t *testing.T, ctx context.Context, s *service, version int64, expected contract.APIBundle) {
+	t.Helper()
+	keys := make([]string, 0, len(expected.APIs))
+	for _, api := range expected.APIs {
+		keys = append(keys, api.Key)
+	}
+	exported, err := s.exportBundle(ctx, bundleExportInput{Name: expected.Name, VersionID: version, APIKeys: keys})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := expected.ContentDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := exported.ContentDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("release %d changed portable bundle digest: got %s, want %s", version, got, want)
 	}
 }
 

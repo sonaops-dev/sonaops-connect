@@ -84,7 +84,7 @@ func (s *service) planBundleImport(ctx context.Context, in bundlePlanInput) (bun
 	for _, item := range target.APIs {
 		meta.Changes = append(meta.Changes, item.Change)
 	}
-	out, err = s.createAPIChangeSet(ctx, tx, id, base, target.Snapshot, nil, "bundle", meta)
+	out, err = s.createAPIChangeSet(ctx, tx, id, base, target.Snapshot, nil, "bundle", meta, 0)
 	if err != nil {
 		var conflict releaseFault
 		if errors.As(err, &conflict) {

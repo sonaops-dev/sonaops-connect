@@ -41,6 +41,7 @@ type apiChangePreview struct {
 
 type apiChangeDocument struct {
 	ConnectionProof string                `json:"connection_proof,omitempty"`
+	RollbackSource  int64                 `json:"rollback_source,omitempty"`
 	Kind            string                `json:"kind"`
 	Bundle          *bundleChangeDocument `json:"bundle,omitempty"`
 	Snapshot        contract.Snapshot     `json:"snapshot,omitzero"`
@@ -151,14 +152,14 @@ VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text`, draft.ID, draft.Generation, diges
 		selections = append(selections, apiSelection{draft.ID, revisionID, route})
 	}
 	snapshot.Routes = mergeSelectedAPIs(snapshot.Routes, selections)
-	out, err = s.createAPIChangeSet(ctx, tx, platform.UUID(), versionID, snapshot, selections, "selected", nil)
+	out, err = s.createAPIChangeSet(ctx, tx, platform.UUID(), versionID, snapshot, selections, "selected", nil, 0)
 	if err != nil {
 		return out, err
 	}
 	return out, tx.Commit(ctx)
 }
 
-func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, base int64, snapshot contract.Snapshot, selections []apiSelection, kind string, bundle *bundleChangeDocument) (apiChangePreview, error) {
+func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, base int64, snapshot contract.Snapshot, selections []apiSelection, kind string, bundle *bundleChangeDocument, rollbackSource int64) (apiChangePreview, error) {
 	catalog, catalogErr := loadSchemaCatalog(ctx, tx, snapshot.Routes...)
 	if catalogErr != nil {
 		return apiChangePreview{}, catalogErr
@@ -263,11 +264,12 @@ func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, 
 		Kind                      string
 		Expires                   time.Time
 		Bundle                    *bundleChangeDocument
-	}{id, base, snapshot, selections, contract.CompilerDigest(), contract.PublicCompatibilityRulesVersion, kind, out.ExpiresAt, bundle})
+		RollbackSource            int64
+	}{id, base, snapshot, selections, contract.CompilerDigest(), contract.PublicCompatibilityRulesVersion, kind, out.ExpiresAt, bundle, rollbackSource})
 	if err != nil {
 		return out, err
 	}
-	doc := apiChangeDocument{Kind: kind, Snapshot: snapshot, Preview: out}
+	doc := apiChangeDocument{Kind: kind, Snapshot: snapshot, Preview: out, RollbackSource: rollbackSource}
 	if bundle != nil {
 		doc.Bundle = bundle
 	}
@@ -433,7 +435,7 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 		if kind == "selected" {
 			kind = contract.ReleaseAPI
 		}
-		if err = persistReleaseKind(ctx, tx, doc.Snapshot, in.Note, kind, "change-set.published", id, &out); err != nil {
+		if err = persistRelease(ctx, tx, doc.Snapshot, in.Note, kind, "change-set.published", id, doc.RollbackSource, &out); err != nil {
 			return out, err
 		}
 	}

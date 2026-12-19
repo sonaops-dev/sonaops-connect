@@ -78,25 +78,21 @@ func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contr
 			return bundle, &pgconn.PgError{Code: "42501", Message: "Resource access denied"}
 		}
 	}
-	rows, err = tx.Query(ctx, "SELECT id::text,key,description FROM management.api_groups WHERE id::text=ANY($1)", groupIDs)
-	if err != nil {
-		return bundle, err
-	}
-	groupDetails, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (struct{ ID, Key, Description string }, error) {
-		var group struct{ ID, Key, Description string }
-		err := row.Scan(&group.ID, &group.Key, &group.Description)
-		return group, err
+	metadata, err := store.New(tx).ListReleaseBundleMetadata(ctx, store.ListReleaseBundleMetadataParams{
+		VersionID: in.VersionID, GroupIds: groupIDs,
 	})
 	if err != nil {
 		return bundle, err
 	}
-	groupByID := make(map[string]contract.BundleGroup, len(groupDetails))
-	for _, detail := range groupDetails {
-		groupByID[detail.ID] = contract.BundleGroup{Key: detail.Key, Description: detail.Description}
-	}
-	products, err := loadBundleProducts(ctx, tx, snapshot.Routes, apiKeys)
-	if err != nil {
-		return bundle, err
+	groupByID := make(map[string]contract.BundleGroup, len(metadata))
+	products := make(map[string]contract.BundleProduct)
+	for _, item := range metadata {
+		groupByID[item.GroupID] = contract.BundleGroup{
+			Key: item.GroupKey, Name: item.GroupName, Description: item.GroupDescription, ProductKey: item.ProductKey,
+		}
+		products[item.ProductKey] = contract.BundleProduct{
+			Key: item.ProductKey, Name: item.ProductName, Description: item.ProductDescription,
+		}
 	}
 	groups := make(map[string]contract.BundleGroup)
 	services := make(map[string]contract.Service, len(snapshot.Services))
@@ -108,8 +104,10 @@ func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contr
 		if apiKey == "" {
 			continue
 		}
-		group := groupByID[route.GroupID]
-		group.Name, group.ProductKey = route.Group, products[route.ProductID].Key
+		group, found := groupByID[route.GroupID]
+		if !found {
+			return bundle, fmt.Errorf("release %d has no catalog metadata for group %s", in.VersionID, route.GroupID)
+		}
 		service := services[route.ServiceID]
 		item := contract.BundleAPI{Key: apiKey, GroupKey: group.Key, ServiceKey: service.Identifier, Definition: contract.DefinitionOf(route)}
 		bundle.APIs = append(bundle.APIs, item)
@@ -148,34 +146,6 @@ func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contr
 		return bundle, bundleInputError(err.Error())
 	}
 	return bundle, tx.Commit(ctx)
-}
-
-func loadBundleProducts(ctx context.Context, tx pgx.Tx, routes []contract.Route, apiKeys map[string]string) (map[string]contract.BundleProduct, error) {
-	ids := map[string]bool{}
-	for _, route := range routes {
-		if apiKeys[route.ID] != "" {
-			ids[route.ProductID] = true
-		}
-	}
-	productIDs := make([]string, 0, len(ids))
-	for id := range ids {
-		productIDs = append(productIDs, id)
-	}
-	rows, err := tx.Query(ctx, "SELECT id::text,key,name,description FROM management.products WHERE id=ANY($1::uuid[])", productIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := make(map[string]contract.BundleProduct, len(ids))
-	for rows.Next() {
-		var id string
-		var item contract.BundleProduct
-		if err := rows.Scan(&id, &item.Key, &item.Name, &item.Description); err != nil {
-			return nil, err
-		}
-		result[id] = item
-	}
-	return result, rows.Err()
 }
 
 func collectResourceKeys(rows pgx.Rows) (map[string]string, error) {

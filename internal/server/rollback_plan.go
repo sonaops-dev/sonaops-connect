@@ -84,7 +84,7 @@ func (s *service) planHistoricalRelease(ctx context.Context, id int64) (apiChang
 		}
 		selections = append(selections, apiSelection{APIID: route.ID, Route: route})
 	}
-	out, err = s.createAPIChangeSet(ctx, tx, platform.UUID(), base, desired, selections, "rollback", nil)
+	out, err = s.createAPIChangeSet(ctx, tx, platform.UUID(), base, desired, selections, "rollback", nil, id)
 	if err != nil {
 		return out, err
 	}

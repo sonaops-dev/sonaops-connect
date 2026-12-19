@@ -440,6 +440,32 @@ CREATE TABLE gateway.versions (
   note text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+-- The portable catalog's product and group metadata is captured once per release.
+CREATE TABLE management.release_products (
+  version_id bigint NOT NULL REFERENCES gateway.versions,
+  product_id uuid NOT NULL,
+  key text NOT NULL CHECK (key ~ '^[a-z][a-z0-9._-]{0,79}$'),
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 120),
+  description text NOT NULL CHECK (char_length(description) <= 4000),
+  PRIMARY KEY (version_id, product_id)
+);
+CREATE TRIGGER immutable_release_products BEFORE UPDATE OR DELETE ON management.release_products
+  FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
+
+CREATE TABLE management.release_groups (
+  version_id bigint NOT NULL,
+  group_id uuid NOT NULL,
+  product_id uuid NOT NULL,
+  key text NOT NULL CHECK (key ~ '^[a-z][a-z0-9._-]{0,79}$'),
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 120),
+  description text NOT NULL CHECK (char_length(description) <= 4000),
+  PRIMARY KEY (version_id, group_id),
+  UNIQUE (version_id, group_id, product_id),
+  FOREIGN KEY (version_id, product_id) REFERENCES management.release_products
+);
+CREATE TRIGGER immutable_release_groups BEFORE UPDATE OR DELETE ON management.release_groups
+  FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
+
 -- Derived from the immutable release before its active pointer can advance.
 -- UUID columns retain the identities at publication independently of draft edits.
 CREATE TABLE management.release_api_catalog (
@@ -454,7 +480,8 @@ CREATE TABLE management.release_api_catalog (
   replacement_version text NOT NULL,
   required_api_ids uuid[] NOT NULL CHECK (cardinality(required_api_ids) <= 2 AND array_position(required_api_ids, NULL) IS NULL),
   public_definition jsonb NOT NULL CHECK (jsonb_typeof(public_definition) = 'object'),
-  PRIMARY KEY (version_id, api_id)
+  PRIMARY KEY (version_id, api_id),
+  FOREIGN KEY (version_id, group_id, product_id) REFERENCES management.release_groups(version_id, group_id, product_id)
 );
 CREATE INDEX release_api_catalog_product ON management.release_api_catalog(version_id, product_id, api_id);
 CREATE INDEX release_api_catalog_group ON management.release_api_catalog(version_id, group_id, api_id);
@@ -1083,6 +1110,7 @@ REVOKE UPDATE ON management.api_test_cases, management.api_test_case_revisions, 
 GRANT UPDATE (generation, revision, archived_at) ON management.api_test_cases TO sona_server;
 GRANT USAGE ON SEQUENCE management.candidate_attempts_id_seq TO sona_server;
 REVOKE UPDATE ON management.release_api_catalog, management.service_applications, management.api_revisions, management.service_revisions, management.test_evidence, management.change_set_reviews FROM sona_server;
+REVOKE UPDATE ON management.release_products, management.release_groups FROM sona_server;
 GRANT DELETE ON management.resource_permissions, management.products, management.product_service_references TO sona_server;
 REVOKE SELECT, INSERT, UPDATE ON management.service_credentials FROM sona_server;
 GRANT SELECT (id, service_id, state), INSERT (id, service_id, ciphertext, state), UPDATE (state)
