@@ -32,18 +32,23 @@ function switchScheme(scheme: UpstreamInput['scheme']) {
 }
 function nodeError(index: number) {
   const { host, port } = draft.nodes[index]
-  if (!host || /[\s/?#@\[\]\\]/.test(host)) return t('nodes.invalidHost')
-  try {
-    const url = new URL('https://' + (host.includes(':') ? '[' + host + ']' : host))
-    if (!url.hostname) return t('nodes.invalidHost')
-  } catch {
+  if (host.includes(':')) {
+    try {
+      if (
+        /^::ffff:[a-f0-9]{1,4}:[a-f0-9]{1,4}$/.test(host) ||
+        new URL('https://[' + host + ']').hostname !== '[' + host + ']'
+      )
+        return t('nodes.invalidHost')
+    } catch {
+      return t('nodes.invalidHost')
+    }
+  } else if (
+    host.length > 253 ||
+    host.split('.').some((label) => !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+  ) {
     return t('nodes.invalidHost')
   }
-  if (
-    draft.nodes
-      .slice(0, index)
-      .some((n) => n.host.toLowerCase() === host.toLowerCase() && n.port === port)
-  )
+  if (draft.nodes.slice(0, index).some((n) => n.host === host && n.port === port))
     return t('nodes.duplicate')
 }
 function integer(min: number, max: number) {
@@ -114,7 +119,8 @@ function integer(min: number, max: number) {
         validate-trigger="blur"
       >
         <Input
-          v-model.trim="node.host"
+          :model-value="node.host"
+          @update:model-value="(value) => (node.host = value.trim().toLowerCase())"
           placeholder="service.example.com"
           :input-attrs="{ 'aria-label': t('nodes.host') + ' ' + (i + 1) }"
         />
