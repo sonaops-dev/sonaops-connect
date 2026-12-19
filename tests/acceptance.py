@@ -1692,10 +1692,14 @@ def run():
             from metrics_acceptance import check_metrics
 
             check_metrics(a)
-        case "upstream-auth" | "schema" | "authz" | "node-pool":
+        case "upstream-auth" | "schema" | "authz" | "node-pool" | "body-modes":
             admin, _, _ = setup()
             api, upstream, _, spec = add_api(admin)
             match scenario:
+                case "body-modes":
+                    from body_modes_acceptance import check_body_modes
+
+                    check_body_modes(a, admin, upstream, spec["group_id"])
                 case "node-pool":
                     from node_pool_acceptance import check_node_pool
 

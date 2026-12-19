@@ -403,6 +403,23 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        if path.path == "/body-modes":
+            claims = self.claims()
+            data = self.rfile.read(int(self.headers["Content-Length"]))
+            value = json.loads(data)["value"]
+            status = {4: 409, 5: 503, 6: 204}.get(value, 200)
+            if value == 7:
+                data = b'{"value":"not an integer"}'
+            if status == 204:
+                data = b""
+            print(f"echo request_id={claims['request_id']}", flush=True)
+            self.send_response(status)
+            if data:
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path.path == "/inbound-webhooks":
             self.receive_webhook()
             return
