@@ -1026,8 +1026,27 @@ export default {
 
   'help.1GetAnApplicationToken': '1. 获取应用令牌',
   'help.waitForCurrentEndpoint': '请刷新并获取当前令牌地址后再使用此命令。',
+  'help.check.title': '接入自检 · 选择应用',
+  'help.check.scope':
+    '只读检查当前配置和签发记录，不获取令牌或发起业务请求。签发记录不能证明令牌仍有效。',
+  'help.check.empty': '请先在应用管理中创建应用。',
+  'help.check.enabled': '应用已启用。',
+  'help.check.disabled': '应用已停用，请先启用。',
+  'help.check.assigned': '此 API 已分配给该应用。',
+  'help.check.assign': '此应用未分配该 API，请检查应用调用范围。',
+  'help.check.active': '存在未撤销的凭证。',
+  'help.check.create': '无可用凭证，请在应用管理中创建。',
+  'help.check.issued': '未撤销的凭证有令牌签发记录。',
+  'help.check.issue': '尚无签发记录，请先获取应用令牌。',
+  'help.check.loading': '正在核对凭证状态…',
+  'help.check.unknown': '凭证状态未知，请刷新后重试。',
+  'help.check.network': '应用限制来源 IP，请核对客户端出口地址是否在允许范围内。',
+  'help.check.openNetwork': '应用未限制来源 IP。',
+  'help.taskClient':
+    '任务操作为 {role}。提交后保留任务标识，按 Retry-After 或契约间隔 {retry} 秒查询状态。重复请求沿用同一 IDEMPOTENCY_KEY，新的请求须换键。',
+  'help.streamClient': '按协议拼接分块并核对终态规则 {terminal}。连接断开不代表业务成功。',
   'help.clientExampleHint':
-    '使用 {client}。设置环境变量 {origin}（仅协议与主机，不带尾斜杠）和短期 ACCESS_TOKEN。按契约替换路径、参数、示例内容和幂等键。需要文件时准备完整的 body.bin 及对应摘要。',
+    '使用 {client}。设置环境变量 {origin}（仅协议与主机，不带尾斜杠）和短期 ACCESS_TOKEN。按契约替换路径、参数、示例内容。按需设置 IDEMPOTENCY_KEY 和准备完整的 body.bin。',
   'help.noVisibleExamples': '暂无已授权的 API 可生成调用示例。',
   'help.2CallAnAuthorizedApi': '2. 调用已获授权的 API',
   'help.3TroubleshootRequests': '3. 排查请求问题',

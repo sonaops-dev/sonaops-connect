@@ -2,7 +2,8 @@
 import { t } from '../../../shared/src/locale'
 import { computed, ref } from 'vue'
 import { Select } from '@arco-design/web-vue'
-import type { PublicAPI } from '../../../shared/src/api'
+import AccessCheck from '../AccessCheck.vue'
+import type { PublicAPI, Application } from '../../../shared/src/api'
 import { portal } from '../portalAPI'
 import CatalogCallExample from '../CatalogCallExample.vue'
 import { usePageData } from '../../../shared/src/pageData'
@@ -19,18 +20,37 @@ const { data, busy, error, refresh, status } = usePageData(
     if (typeof discovery.token_endpoint !== 'string' || !discovery.token_endpoint) {
       throw new Error(t('help.tokenEndpointUnavailable'))
     }
+    const [apis, applications] = await Promise.all([
+      portal.list<PublicAPI>('catalog'),
+      portal.list<Application>('applications'),
+    ])
     return {
       settings,
+      applications,
       tokenEndpoint: discovery.token_endpoint,
-      apis: await portal.list<PublicAPI>('catalog'),
+      apis,
     }
   },
-  { settings: { title: '', support_email: '' }, tokenEndpoint: '', apis: [] as PublicAPI[] },
+  {
+    settings: { title: '', support_email: '' },
+    tokenEndpoint: '',
+    apis: [] as PublicAPI[],
+    applications: [] as Application[],
+  },
 )
 providePageVisibility(status, refresh)
 const selection = ref<string>()
 const selected = computed(
   () => data.value.apis.find((a) => a.id === selection.value) ?? data.value.apis[0],
+)
+const appID = ref<string>()
+const app = computed(
+  () =>
+    data.value.applications.find((a) => a.id === appID.value) ??
+    data.value.applications.find(
+      (a) => selected.value?.id && a.api_ids?.includes(selected.value.id),
+    ) ??
+    data.value.applications[0],
 )
 const settings = computed(() => data.value.settings)
 const tokenEndpoint = computed(() => data.value.tokenEndpoint)
@@ -81,6 +101,23 @@ const command = computed(() => {
           "
           @change="(value) => (selection = String(value))"
         />
+        <h3>{{ t('help.check.title') }}</h3>
+        <p>{{ t('help.check.scope') }}</p>
+        <template v-if="app">
+          <Select
+            :model-value="app.id"
+            :aria-label="t('help.check.title')"
+            allow-search
+            :options="data.applications.map((a) => ({ label: a.name, value: a.id }))"
+            @change="(value) => (appID = String(value))"
+          />
+          <AccessCheck
+            :key="app.id"
+            :app="app"
+            :api="selected"
+          />
+        </template>
+        <p v-else>{{ t('help.check.empty') }}</p>
         <CatalogCallExample :api="selected" />
       </template>
       <p v-else-if="status === 'ready'">{{ t('help.noVisibleExamples') }}</p>

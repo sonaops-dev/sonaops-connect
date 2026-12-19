@@ -160,8 +160,13 @@ unset TOKEN APP_KEY APP_SECRET
 
 ### 从授权契约生成示例
 
-开发者门户的帮助页和 API 文档都提供 Python 和 Node.js 示例。帮助页只能选择当前账号有权查看的已发布 API。应用仍须具备该 API 的调用范围。示例只采用公开契约，按必填字段生成占位值，不读取默认值、调试内容、调用日志或真实凭证。
+开发者门户的帮助页和 API 文档都提供 cURL、Python、Node.js、Go、Java 21+ 和 C# (.NET 10) 示例。帮助页只能选择当前账号有权查看的已发布 API。应用仍须具备该 API 的调用范围。示例只采用公开契约，按必填字段生成占位值，不读取默认值、调试内容、调用日志或真实凭证。
 
 - 将短期令牌放入本地环境变量 `ACCESS_TOKEN`。设置 `API_ORIGIN` 或 WebSocket 的 `WEBSOCKET_ORIGIN`，仅含协议、主机及必要的端口。核对目标域名与路径，替换路径参数、业务头、请求体和幂等键，再决定是否执行。示例不会自动发起请求。
-- 普通调用的 Python 使用 `requests`，Node.js 使用支持顶层 await 的 ES 模块及内置 fetch。流响应按字节块读取，应用层仍需按协议解析事件或记录。若上传原始文件，请准备完整 `body.bin`，并按实际内容配置媒体类型、表单分隔符与摘要。
-- WebSocket 示例使用 Python `websocket-client` 或 Node.js `ws`，按公开客户端消息结构生成一条示例，读取一次响应后关闭。实际收发顺序遵循接口文档。
+- 普通调用的 Python 使用 `requests`，Node.js 使用支持顶层 await 的 ES 模块及内置 fetch。流响应按字节块读取，应用层仍需按协议解析事件或记录。若上传原始文件，请准备完整 `body.bin`，并按实际内容配置媒体类型、表单分隔符。需要幂等键时设置环境变量 `IDEMPOTENCY_KEY`，仅同一操作的重试可复用。原始文件任务按实际字节计算 SHA-256，cURL 需要 OpenSSL。示例将上传文件读入内存，适合小样本。下载二进制时请将标准输出重定向到文件。
+- WebSocket 示例使用 Python `websocket-client`、Node.js `ws`、Go `github.com/coder/websocket`、Java 或 .NET 标准库，按公开客户端消息结构生成一条示例，读取一次响应后关闭。实际收发顺序遵循接口文档。
+
+
+帮助页可选择当前开发者的应用进行只读接入自检。检查应用状态、该 API 是否在应用范围中、是否有未撤销凭证和签发记录，并提醒核对来源 IP。凭证元数据读取失败显示未知。它不读取密钥、不申请令牌、不调用业务接口，无法判定当前令牌有效性、客户端实际 IP 或上游可用性。请在应用或授权变更后刷新。
+
+本地示例验证可运行 `python3 tests/client_examples.py`。安装上述语言工具、Node 25、Python 的 `requests websocket-client websockets` 以及 `npm install --prefix .local/clients ws`。脚本在回环端口核对合成的请求、幂等键、文件摘要、事件流和 WebSocket 单次收发，不使用部署环境。

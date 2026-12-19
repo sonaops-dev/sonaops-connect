@@ -1,12 +1,35 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Button, Checkbox, RadioGroup, Radio } from '@arco-design/web-vue'
+import { Button, Checkbox, Select } from '@arco-design/web-vue'
 import CopyButton from '../../shared/src/CopyButton.vue'
 import { t } from '../../shared/src/locale'
 import type { PublicAPI } from '../../shared/src/api'
 import { publicRequest } from './publicRequest'
 const props = defineProps<{ api: PublicAPI; compact?: boolean }>()
-const mode = ref<'http' | 'curl' | 'python' | 'node'>('http')
+const languages = {
+  http: 'HTTP',
+  curl: 'cURL',
+  python: 'Python',
+  node: 'Node.js',
+  go: 'Go',
+  java: 'Java',
+  csharp: 'C#',
+}
+const mode = ref<keyof typeof languages>(props.api.websocket_policy ? 'python' : 'http')
+const clients = computed(() => ({
+  node: props.api.websocket_policy ? 'ws' : 'Node.js 22+',
+  python: props.api.websocket_policy ? 'websocket-client' : 'requests',
+  go: props.api.websocket_policy ? 'Go + github.com/coder/websocket' : 'Go',
+  java: 'Java 21+',
+  csharp: '.NET 10',
+  curl: 'cURL',
+  http: 'HTTP',
+}))
+const modes = computed(() =>
+  Object.entries(languages)
+    .filter(([key]) => !props.api.websocket_policy || !['http', 'curl'].includes(key))
+    .map(([value, label]) => ({ value, label })),
+)
 const example = computed(() => publicRequest(props.api))
 const source = computed(() =>
   mode.value === 'curl'
@@ -18,7 +41,7 @@ const expanded = ref(false)
 watch(
   () => props.api.id,
   () => {
-    if (mode.value === 'curl' && !example.value.http) mode.value = 'http'
+    if (!modes.value.some((item) => item.value === mode.value)) mode.value = 'python'
   },
 )
 watch(source, () => {
@@ -36,24 +59,12 @@ const parts = computed(() => preview.value.split(/(\$[A-Z_]+|--[\w-]+|\bcurl\b)/
 <template>
   <div class="call-example">
     <div class="example-actions">
-      <RadioGroup
+      <Select
         v-model="mode"
-        type="button"
-        size="small"
+        :options="modes"
+        style="width: 128px"
         :aria-label="t('catalog.callExample')"
-      >
-        <Radio
-          v-if="example.http"
-          value="http"
-          >HTTP</Radio
-        >
-        <Radio :value="example.http ? 'curl' : 'http'">{{
-          example.http ? 'cURL' : 'websocat'
-        }}</Radio>
-        <Radio value="python">Python</Radio>
-        <Radio value="node">Node.js</Radio>
-      </RadioGroup>
-
+      />
       <Button
         v-if="canExpand"
         type="text"
@@ -76,17 +87,11 @@ const parts = computed(() => preview.value.split(/(\$[A-Z_]+|--[\w-]+|\bcurl\b)/
       :class="{ wrap: wrap || (compact && !expanded), preview: compact && !expanded }"
       tabindex="0"
     ><code><span v-for="(part,index) in parts" :key="index" :class="{syntax:index%2, variable:index%2 && part.startsWith('$')}">{{part}}</span></code></pre>
-    <p v-if="mode === 'python' || mode === 'node'">
+    <p v-if="mode !== 'http' && (!canExpand || expanded)">
       {{
         t('help.clientExampleHint', {
           origin: api.websocket_policy ? 'WEBSOCKET_ORIGIN' : 'API_ORIGIN',
-          client: api.websocket_policy
-            ? mode === 'node'
-              ? 'ws'
-              : 'websocket-client'
-            : mode === 'node'
-              ? 'Node.js 22+'
-              : 'requests',
+          client: clients[mode],
         })
       }}
     </p>
@@ -99,6 +104,20 @@ const parts = computed(() => preview.value.split(/(\$[A-Z_]+|--[\w-]+|\bcurl\b)/
               ? 'workbench.httpHelp'
               : 'catalog.callExampleHelp',
         )
+      }}
+    </p>
+    <p v-if="api.task && (!canExpand || expanded)">
+      {{ t('help.taskClient', { role: api.task.role, retry: api.task.retry_after_seconds }) }}
+    </p>
+    <p v-if="api.stream_policy && (!canExpand || expanded)">
+      {{
+        t('help.streamClient', {
+          terminal:
+            api.stream_policy.completion_event ||
+            api.stream_policy.terminal_field ||
+            api.stream_policy.completion ||
+            api.stream_policy.kind,
+        })
       }}
     </p>
   </div>

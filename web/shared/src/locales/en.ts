@@ -1112,8 +1112,28 @@ export default {
   'help.1GetAnApplicationToken': '1. Get an application token',
   'help.waitForCurrentEndpoint':
     'Refresh to get the current token endpoint before using this command.',
+  'help.check.title': 'Access check · Select an application',
+  'help.check.scope':
+    'Reads settings and issuance history only. No token or business request is sent. Past issuance does not prove current token validity.',
+  'help.check.empty': 'Create an application first.',
+  'help.check.enabled': 'Application enabled.',
+  'help.check.disabled': 'Enable this application before calling.',
+  'help.check.assigned': 'This application has access to the selected API.',
+  'help.check.assign': 'This API is missing from the application scope. Check its API assignments.',
+  'help.check.active': 'An unrevoked credential exists.',
+  'help.check.create': 'Create a credential for this application.',
+  'help.check.issued': 'An unrevoked credential has a token issuance record.',
+  'help.check.issue': 'No issuance record yet. Obtain an application token.',
+  'help.check.loading': 'Checking credentials…',
+  'help.check.unknown': 'Credential status unknown. Refresh to retry.',
+  'help.check.network': 'Check the client egress IP against the application allowlist.',
+  'help.check.openNetwork': 'No application IP restriction.',
+  'help.taskClient':
+    'Task operation {role}. Keep the task ID and poll using Retry-After or the contract interval of {retry} seconds. Reuse IDEMPOTENCY_KEY only for retries of the same operation.',
+  'help.streamClient':
+    'Reassemble chunks and check the terminal rule {terminal}. Disconnects do not imply success.',
   'help.clientExampleHint':
-    'Use {client}. Set {origin} (scheme and host only, no trailing slash) and a short-lived ACCESS_TOKEN. Replace path, parameters, sample data and idempotency keys. For uploads, prepare the exact body.bin and digest as needed.',
+    'Use {client}. Set {origin} (scheme and host only, no trailing slash) and a short-lived ACCESS_TOKEN. Replace path, parameters and sample data. Set IDEMPOTENCY_KEY and prepare the exact body.bin when required.',
   'help.noVisibleExamples': 'No authorized APIs are available for examples.',
   'help.2CallAnAuthorizedApi': '2. Call an authorized API',
   'help.3TroubleshootRequests': '3. Troubleshoot requests',

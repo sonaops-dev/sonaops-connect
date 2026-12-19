@@ -1,4 +1,4 @@
-import { clientExamples } from './clientExamples'
+import { clientExamples } from './clientExamples.ts'
 import type { PublicAPI, Schema } from '../../shared/src/api'
 
 function shellWord(value: string) {
@@ -47,11 +47,7 @@ export function publicRequest(api: PublicAPI) {
         false,
         true,
       ),
-      command: [
-        'websocat -t -H "Authorization: Bearer $ACCESS_TOKEN"',
-        ...headers.map((header) => '-H ' + shellWord(header)),
-        '"$WEBSOCKET_ORIGIN"' + shellWord(target),
-      ].join(' \\\n  '),
+      command: '',
       http: '',
     }
   }
@@ -82,10 +78,23 @@ export function publicRequest(api: PublicAPI) {
     payload = '--data-raw ' + shellWord(JSON.stringify(sample))
   }
   const command = [
-    'curl --globoff' + (streaming ? ' --no-buffer' : '') + ' --request ' + shellWord(api.method),
+    'curl --disable --fail --globoff' +
+      (streaming ? ' --no-buffer' : '') +
+      ' --request ' +
+      shellWord(api.method),
     '--url "$API_ORIGIN"' + shellWord(target),
     '--header @-',
-    ...headers.map((header) => '--header ' + shellWord(header)),
+    ...headers
+      .filter(
+        (header) => !header.startsWith('Idempotency-Key:') && !header.startsWith('Content-Digest:'),
+      )
+      .map((header) => '--header ' + shellWord(header)),
+    ...(api.call_policy?.idempotency ? ['--header "Idempotency-Key: ${IDEMPOTENCY_KEY:?}"'] : []),
+    ...(headers.some((header) => header.startsWith('Content-Digest:'))
+      ? [
+          '--header "Content-Digest: sha-256=:$(openssl dgst -sha256 -binary body.bin | openssl base64 -A):"',
+        ]
+      : []),
     ...(payload ? [payload] : []),
   ].join(' \\\n  ')
   return {
