@@ -202,13 +202,13 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		probes.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(upstreamProbe{Code: "ok", Status: http.StatusOK})
+		_ = json.NewEncoder(w).Encode(upstreamProbe{Code: "ok", Status: http.StatusOK, Results: []upstreamNodeProbe{{Host: "orders-v2.test", Port: 443, Code: "ok", Status: http.StatusOK}}})
 	}))
 	defer gateway.Close()
 	s.upstreamControl.controlClient = controlClient{origin: gateway.URL, http: gateway.Client()}
 	config := up
 	config.Revision = ""
-	config.Host = "orders-v2.test"
+	config.Nodes = []contract.UpstreamNode{{Host: "orders-v2.test", Port: 443, Weight: 1, Role: "primary"}}
 	if _, err = pool.Exec(ctx, "UPDATE management.upstreams SET draft=$2 WHERE id=$1", up.ID, config); err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Upstreams) != 1 || snapshot.Upstreams[0].Host != config.Host || len(snapshot.Routes) != 2 {
+	if len(snapshot.Upstreams) != 1 || snapshot.Upstreams[0].Nodes[0].Host != config.Nodes[0].Host || len(snapshot.Routes) != 2 {
 		t.Fatalf("upstream configuration did not apply atomically: %+v", snapshot)
 	}
 	for _, route := range snapshot.Routes {

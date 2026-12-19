@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"net/http"
-	"net/url"
+
 	"slices"
-	"strconv"
+
 	"strings"
 	"time"
 
@@ -294,10 +294,7 @@ func (s *service) updateUpstream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *service) saveUpstreamConfiguration(ctx context.Context, id string, input upstreamInput) (contract.Upstream, error) {
-	in, ok := input.spec()
-	if !ok {
-		return in, bundleInputError("Enter an HTTP or HTTPS service address with a host and optional port")
-	}
+	in := input.spec()
 	in.ID = id
 	name, description, err := input.metadata()
 	if err != nil {
@@ -349,19 +346,25 @@ func (s *service) enableUpstream(w http.ResponseWriter, r *http.Request) {
 }
 
 type upstreamInput struct {
-	Generation        int64                           `json:"generation,omitempty"`
-	Authentication    contract.UpstreamAuthentication `json:"authentication"`
-	CallerIdentity    contract.CallerIdentity         `json:"caller_identity"`
-	ClientTLS         *contract.ClientTLS             `json:"client_tls,omitempty"`
-	Governance        *contract.GovernanceLimits      `json:"governance,omitempty"`
-	Identifier        string                          `json:"identifier,omitempty"`
-	Name              string                          `json:"name"`
-	Address           string                          `json:"address"`
-	Description       string                          `json:"description"`
-	AllowCIDRs        []string                        `json:"allow_cidrs"`
-	HealthPath        string                          `json:"health_path"`
-	BreakerFailures   int                             `json:"breaker_failures"`
-	BreakerCooldownMS int                             `json:"breaker_cooldown_ms"`
+	Generation         int64                           `json:"generation,omitempty"`
+	Authentication     contract.UpstreamAuthentication `json:"authentication"`
+	CallerIdentity     contract.CallerIdentity         `json:"caller_identity"`
+	ClientTLS          *contract.ClientTLS             `json:"client_tls,omitempty"`
+	Governance         *contract.GovernanceLimits      `json:"governance,omitempty"`
+	Identifier         string                          `json:"identifier,omitempty"`
+	Name               string                          `json:"name"`
+	Scheme             string                          `json:"scheme"`
+	Nodes              []contract.UpstreamNode         `json:"nodes"`
+	Balance            string                          `json:"balance"`
+	HealthIntervalMS   int                             `json:"health_interval_ms"`
+	HealthTimeoutMS    int                             `json:"health_timeout_ms"`
+	UnhealthyThreshold int                             `json:"unhealthy_threshold"`
+	HealthyThreshold   int                             `json:"healthy_threshold"`
+	Description        string                          `json:"description"`
+	AllowCIDRs         []string                        `json:"allow_cidrs"`
+	HealthPath         string                          `json:"health_path"`
+	BreakerFailures    int                             `json:"breaker_failures"`
+	BreakerCooldownMS  int                             `json:"breaker_cooldown_ms"`
 }
 
 func (in upstreamInput) metadata() (string, string, error) {
@@ -372,29 +375,7 @@ func (in upstreamInput) metadata() (string, string, error) {
 	return name, description, nil
 }
 
-func (in upstreamInput) spec() (contract.Upstream, bool) {
-	value := strings.TrimSpace(in.Address)
-	if len(value) > 1024 || strings.Contains(value, "#") {
-		return contract.Upstream{}, false
-	}
-	address, err := url.Parse(value)
-	if err != nil || address.Hostname() == "" || address.User != nil ||
-		(address.Path != "" && address.Path != "/") || address.RawPath != "" ||
-		address.RawQuery != "" || address.ForceQuery {
-		return contract.Upstream{}, false
-	}
-	port := 80
-	if address.Scheme == "https" {
-		port = 443
-	}
-	if rawPort := address.Port(); rawPort != "" {
-		port, err = strconv.Atoi(rawPort)
-		if err != nil {
-			return contract.Upstream{}, false
-		}
-	} else if strings.HasSuffix(address.Host, ":") {
-		return contract.Upstream{}, false
-	}
+func (in upstreamInput) spec() contract.Upstream {
 	cidrs := in.AllowCIDRs
 	if cidrs == nil {
 		cidrs = []string{}
@@ -405,10 +386,16 @@ func (in upstreamInput) spec() (contract.Upstream, bool) {
 	}
 	return contract.Upstream{
 		Authentication: in.Authentication, CallerIdentity: in.CallerIdentity, ClientTLS: in.ClientTLS, Governance: governance,
-		Scheme: address.Scheme, Host: strings.ToLower(address.Hostname()), Port: port,
-		AllowCIDRs: cidrs, HealthPath: strings.TrimSpace(in.HealthPath),
+		Scheme:             in.Scheme,
+		Nodes:              in.Nodes,
+		Balance:            in.Balance,
+		HealthIntervalMS:   in.HealthIntervalMS,
+		HealthTimeoutMS:    in.HealthTimeoutMS,
+		UnhealthyThreshold: in.UnhealthyThreshold,
+		HealthyThreshold:   in.HealthyThreshold,
+		AllowCIDRs:         cidrs, HealthPath: strings.TrimSpace(in.HealthPath),
 		BreakerFailures: in.BreakerFailures, BreakerCooldownMS: in.BreakerCooldownMS,
-	}, true
+	}
 }
 
 type issuedUpstreamKey struct {
@@ -421,9 +408,9 @@ func (s *service) createUpstream(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	in, ok := input.spec()
-	if !ok || input.Generation != 0 {
-		platform.Problem(w, http.StatusBadRequest, "Enter an HTTP or HTTPS service address with a host and optional port")
+	in := input.spec()
+	if input.Generation != 0 {
+		platform.Problem(w, http.StatusBadRequest, "New upstream generation must be zero")
 		return
 	}
 	name, description, err := input.metadata()

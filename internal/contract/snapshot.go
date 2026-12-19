@@ -46,6 +46,9 @@ func NormalizeSnapshot(snapshot Snapshot) Snapshot {
 	slices.SortFunc(snapshot.Schemas, func(a, b SchemaRevision) int { return strings.Compare(a.Key+"@"+a.Revision, b.Key+"@"+b.Revision) })
 	snapshot.Routes = append([]Route{}, snapshot.Routes...)
 	snapshot.Upstreams = append([]Upstream{}, snapshot.Upstreams...)
+	for i := range snapshot.Upstreams {
+		snapshot.Upstreams[i].Nodes = slices.Clone(snapshot.Upstreams[i].Nodes)
+	}
 	slices.SortFunc(snapshot.Routes, func(a, b Route) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(snapshot.Upstreams, func(a, b Upstream) int { return strings.Compare(a.ID, b.ID) })
 	for i := range snapshot.Routes {

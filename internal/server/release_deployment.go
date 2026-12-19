@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
 type deploymentReader interface {
@@ -151,10 +152,10 @@ ORDER BY i.instance_id`, id)
 }
 
 type upstreamDeploymentInstance struct {
-	ID            string `json:"id"`
-	State         string `json:"state"`
-	Serving       bool   `json:"serving"`
-	LoadedAddress string `json:"loaded_address,omitempty"`
+	ID              string   `json:"id"`
+	State           string   `json:"state"`
+	Serving         bool     `json:"serving"`
+	LoadedAddresses []string `json:"loaded_addresses"`
 }
 
 type upstreamDeploymentView struct {
@@ -240,7 +241,7 @@ SELECT r.id::text,r.release_id,r.awaiting_first_instance,coalesce(i.instance_id:
    (i.load_error<>'' AND i.attempted_config @> jsonb_build_array(
      jsonb_build_object('id',r.id::text,'revision',r.published_revision_id::text)))
    OR greatest(r.created_at,i.first_seen_at)+interval '30 seconds'<=now(),false),
- coalesce(c.spec->>'scheme',''),coalesce(c.spec->>'host',''),coalesce((c.spec->>'port')::integer,0)
+ coalesce(c.spec->>'scheme',''),coalesce(c.spec->'nodes','[]'::jsonb)
 FROM requested r LEFT JOIN observed i ON true
 LEFT JOIN LATERAL (
  SELECT jsonb_path_query_first(i.loaded_config,'$[*] ? (@.id == $id)',jsonb_build_object('id',r.id::text)) AS spec
@@ -251,12 +252,12 @@ ORDER BY r.id,i.instance_id`, ids)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, instanceID, scheme, host string
+		var id, instanceID, scheme string
 		var releaseID int64
-		var port int
+		var nodes []contract.UpstreamNode
 		var awaitingFirstInstance, online, serving, matches, failed bool
 		if err := rows.Scan(&id, &releaseID, &awaitingFirstInstance, &instanceID, &online, &serving, &matches, &failed,
-			&scheme, &host, &port); err != nil {
+			&scheme, &nodes); err != nil {
 			return nil, err
 		}
 		view, exists := out[id]
@@ -280,8 +281,12 @@ ORDER BY r.id,i.instance_id`, ids)
 			if state == "effective" {
 				view.Ready++
 			}
+			addresses := make([]string, len(nodes))
+			for i, node := range nodes {
+				addresses[i] = loadedUpstreamAddress(scheme, node.Host, node.Port)
+			}
 			view.Instances = append(view.Instances, upstreamDeploymentInstance{
-				instanceID, state, serving, loadedUpstreamAddress(scheme, host, port),
+				instanceID, state, serving, addresses,
 			})
 		}
 		out[id] = view

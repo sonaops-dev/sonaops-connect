@@ -90,7 +90,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 			}
 		}
 		payload, _ := json.Marshal(report)
-		if strings.Contains(string(payload), targetUpstream.Host) || strings.Contains(string(payload), pending.ID) {
+		if strings.Contains(string(payload), targetUpstream.Nodes[0].Host) || strings.Contains(string(payload), pending.ID) {
 			t.Fatal("diagnostics leaked target metadata")
 		}
 		if err := target.DB.QueryRow(ctx, "SELECT count(*) FROM management.change_sets").Scan(&after); err != nil || after != before {
@@ -141,7 +141,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	}
 	if len(snapshot.Routes) != 1 || snapshot.Routes[0].ID == sourceAPI.ID || snapshot.Routes[0].ID == pending.ID ||
 		snapshot.Routes[0].UpstreamID != targetUpstream.ID || snapshot.Routes[0].GroupID != targetGroup ||
-		len(snapshot.Upstreams) != 1 || snapshot.Upstreams[0].Host != targetUpstream.Host {
+		len(snapshot.Upstreams) != 1 || snapshot.Upstreams[0].Nodes[0].Host != targetUpstream.Nodes[0].Host {
 		t.Fatalf("unexpected target publication: %+v", snapshot)
 	}
 
@@ -247,7 +247,8 @@ func seedBundleDeployment(t *testing.T, ctx context.Context, s *service, host, u
 		Authentication: contract.UpstreamAuthentication{Type: "signed_identity"},
 		CallerIdentity: contract.CallerIdentity{Type: "signed_jwt"},
 		ID:             platform.UUID(), Revision: platform.UUID(),
-		Identifier: upstreamKey, Scheme: "https", Host: host, Port: 443,
+		Identifier: upstreamKey, Scheme: "https", Nodes: []contract.UpstreamNode{{Host: host, Port: 443, Weight: 1, Role: "primary"}},
+		Balance: "weighted_round_robin", HealthIntervalMS: 10000, HealthTimeoutMS: 2000, UnhealthyThreshold: 3, HealthyThreshold: 2,
 		AllowCIDRs: []string{},
 	}
 	var groupID string

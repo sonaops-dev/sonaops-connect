@@ -2,6 +2,7 @@ package contract
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -100,7 +101,8 @@ func TestSnapshotRequiresOneConfigurationPerUpstream(t *testing.T) {
 	s := snapshotFixture()
 	second := s.Upstreams[0]
 	second.Revision = "second"
-	second.Host = "second.example.invalid"
+	second.Nodes = slices.Clone(second.Nodes)
+	second.Nodes[0].Host = "second.example.invalid"
 	s.Upstreams = append(s.Upstreams, second)
 	if _, err := EncodeSnapshot(s); err == nil {
 		t.Fatal("duplicate upstream identity accepted")

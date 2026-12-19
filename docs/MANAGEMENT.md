@@ -268,3 +268,37 @@ MCP 使用 `api_id` 和 `case_key` 表示路径参数。用例键由小写字母
 每个离线批次最多领取 16 个用例，租约 30 秒且不超过预览期限。继续提交批次直至 `status` 不再是 `running`。若剩余数未减少，先查询进度，等待正在执行的批次完成或租约过期。离线任务可以重新领取，真实联调失去租约显示 `unknown`，不会自动重发。只有整个运行达到 `passed` 才可沿原上游应用入口提交。运行结果的 `uncovered` 列出尚未通过成功路径的 API。
 
 测试部署中，控制台或 REST 可对已通过离线成功断言的单条用例发起真实验证。批次请求额外传入 `"live":{"api_id":"<API UUID>","case_key":"success"}`，需要 API 的 `apis:test` 与上游的 `upstreams:test`。客户端不能传 URL、环境、凭证或替代样例。结果只包含状态及差异路径。测试部署的启用条件见[上游指南](UPSTREAM.md#共享上游变更回归)。
+
+## 上游节点池
+
+`PUT /v1/upstreams/{id}` 与 MCP `save_upstream_configuration` 的 `configuration` 使用同一输入。下例为保存现有草稿的完整请求体，请使用读取到的实际 `draft_generation` 填写 `generation`。单节点服务也使用 `nodes` 数组。连接和治理规则见[上游配置](UPSTREAM.md#节点池配置)。
+
+```json
+{
+  "generation": 1,
+  "name": "Orders",
+  "description": "Order lookup",
+  "scheme": "https",
+  "nodes": [
+    {"host": "orders-a.example.org", "port": 443, "weight": 2, "role": "primary"},
+    {"host": "orders-b.example.org", "port": 443, "weight": 1, "role": "primary"},
+    {"host": "orders-c.example.org", "port": 8443, "weight": 1, "role": "backup"}
+  ],
+  "balance": "weighted_round_robin",
+  "health_path": "/ready",
+  "health_interval_ms": 10000,
+  "health_timeout_ms": 2000,
+  "unhealthy_threshold": 3,
+  "healthy_threshold": 2,
+  "authentication": {"type": "none"},
+  "caller_identity": {"type": "none"},
+  "allow_cidrs": [],
+  "breaker_failures": 0,
+  "breaker_cooldown_ms": 0
+}
+```
+
+- `scheme` 为 `http` 或 `https`，`balance` 为 `weighted_round_robin` 或 `least_connections`。
+- `health_interval_ms` 为 1000 到 300000，`health_timeout_ms` 为 100 到 10000，且不超过间隔。连续失败与恢复成功阈值各为 1 到 100。
+- `POST /v1/upstreams/{id}/test` 和 `test_upstream_connection` 返回总体结论。拥有上游读取权限时，`results` 按配置顺序列出各启用节点的 `host`、`port`、`code`、`latency_ms` 及可用的 `status`。探测前失败或没有读取权限时数组为空。
+- `GET /v1/upstreams/{id}/deployment` 和 `get_upstream_deployment` 的 `instances[].loaded_addresses` 按各实例实际加载的快照列出全部节点地址，包含停用节点。该列表仅用于核对配置版本，节点实时状态另行观测。

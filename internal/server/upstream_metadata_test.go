@@ -2,8 +2,7 @@ package server
 
 import (
 	"context"
-	"net"
-	"strconv"
+
 	"testing"
 )
 
@@ -18,18 +17,24 @@ func verifyUpstreamMetadataSave(t *testing.T, ctx context.Context, s *service, i
 		t.Fatal(err)
 	}
 	edit := upstreamInput{
-		Generation:        before.DraftGeneration,
-		Name:              "Order Service Renamed",
-		Description:       "Updated ownership note",
-		Address:           before.Scheme + "://" + net.JoinHostPort(before.Host, strconv.Itoa(before.Port)),
-		Authentication:    before.Authentication,
-		CallerIdentity:    before.CallerIdentity,
-		ClientTLS:         before.ClientTLS,
-		Governance:        before.Governance,
-		AllowCIDRs:        before.AllowCIDRs,
-		HealthPath:        before.HealthPath,
-		BreakerFailures:   before.BreakerFailures,
-		BreakerCooldownMS: before.BreakerCooldownMS,
+		Generation:         before.DraftGeneration,
+		Name:               "Order Service Renamed",
+		Description:        "Updated ownership note",
+		Scheme:             before.Scheme,
+		Nodes:              before.Nodes,
+		Balance:            before.Balance,
+		HealthIntervalMS:   before.HealthIntervalMS,
+		HealthTimeoutMS:    before.HealthTimeoutMS,
+		UnhealthyThreshold: before.UnhealthyThreshold,
+		HealthyThreshold:   before.HealthyThreshold,
+		Authentication:     before.Authentication,
+		CallerIdentity:     before.CallerIdentity,
+		ClientTLS:          before.ClientTLS,
+		Governance:         before.Governance,
+		AllowCIDRs:         before.AllowCIDRs,
+		HealthPath:         before.HealthPath,
+		BreakerFailures:    before.BreakerFailures,
+		BreakerCooldownMS:  before.BreakerCooldownMS,
 	}
 	if _, err := s.saveUpstreamConfiguration(ctx, before.ID, edit); err != nil {
 		t.Fatal(err)

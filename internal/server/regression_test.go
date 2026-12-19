@@ -77,7 +77,7 @@ func verifyLiveRegression(t *testing.T, s *service, ctx context.Context, p apiCh
 	var called atomic.Int32
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in gatewayDraftTest
-		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Upstream.Host != "orders-v2.test" || in.Route.ID != api || in.Mode != "live" || !in.ConfirmLive || in.Fixture != nil {
+		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Upstream.Nodes[0].Host != "orders-v2.test" || in.Route.ID != api || in.Mode != "live" || !in.ConfirmLive || in.Fixture != nil {
 			t.Error("live target did not use published route and proposed upstream")
 			http.Error(w, "invalid", 400)
 			return

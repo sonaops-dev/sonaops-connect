@@ -28,11 +28,20 @@ func loadUpstreamControl() upstreamControl {
 	}
 }
 
-type upstreamProbe struct {
-	Kind      string `json:"kind"`
+type upstreamNodeProbe struct {
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
 	Code      string `json:"code"`
 	LatencyMS int64  `json:"latency_ms"`
 	Status    int    `json:"status,omitempty"`
+}
+
+type upstreamProbe struct {
+	Results   []upstreamNodeProbe `json:"results"`
+	Kind      string              `json:"kind"`
+	Code      string              `json:"code"`
+	LatencyMS int64               `json:"latency_ms"`
+	Status    int                 `json:"status,omitempty"`
 }
 
 func (s *service) testUpstream(w http.ResponseWriter, r *http.Request) {
@@ -72,25 +81,65 @@ func (s *service) testUpstreamConnection(ctx context.Context, id string) (upstre
 	if before != after {
 		return result, releaseFault{"The connection settings or active credentials changed during the test"}
 	}
+	if err := s.requireResource(ctx, "upstreams:read", "upstream", id); err != nil {
+		result.Results = []upstreamNodeProbe{}
+	}
 	return result, s.writeManagementAudit(ctx, "upstream.tested", id+"/"+result.Code)
 }
 
 func (s *service) probeUpstreamConfiguration(ctx context.Context, upstream contract.Upstream) (upstreamProbe, error) {
 	var result upstreamProbe
-	status, err := s.request(ctx, http.MethodPost, "/internal/upstreams/probe", &upstream, &result)
+	status, err := s.requestWithLimit(ctx, http.MethodPost, "/internal/upstreams/probe", &upstream, &result, 16<<10)
 	if err != nil || status != http.StatusOK {
 		return result, errors.New("gateway connection check is unavailable")
 	}
-	switch result.Code {
-	case "ok", "egress_denied", "dns_failed", "timeout", "connection_failed", "tls_failed", "unexpected_status", "credential_unavailable":
-	default:
-		return result, errors.New("gateway connection check returned an invalid result")
+	if !result.valid(upstream.Nodes) {
+		return upstreamProbe{}, errors.New("gateway connection check returned an invalid result")
+	}
+	if result.Results == nil {
+		result.Results = []upstreamNodeProbe{}
 	}
 	result.Kind = "reachability"
 	if upstream.HealthPath != "" {
 		result.Kind = "health"
 	}
 	return result, nil
+}
+
+func validProbeCode(code string) bool {
+	switch code {
+	case "ok", "egress_denied", "dns_failed", "timeout", "connection_failed", "tls_failed", "unexpected_status", "credential_unavailable":
+		return true
+	default:
+		return false
+	}
+}
+
+// A positive aggregate must cover exactly the active pool in configuration order.
+func (p upstreamProbe) valid(nodes []contract.UpstreamNode) bool {
+	if !validProbeCode(p.Code) {
+		return false
+	}
+	if len(p.Results) == 0 {
+		return p.Code != "ok"
+	}
+	index := 0
+	passed := true
+	for _, node := range nodes {
+		if node.Role == "disabled" {
+			continue
+		}
+		if index == len(p.Results) {
+			return false
+		}
+		result := p.Results[index]
+		if node.Host != result.Host || node.Port != result.Port || !validProbeCode(result.Code) {
+			return false
+		}
+		passed = passed && result.Code == "ok"
+		index++
+	}
+	return index == len(p.Results) && passed == (p.Code == "ok")
 }
 
 type gatewayStatusView struct {

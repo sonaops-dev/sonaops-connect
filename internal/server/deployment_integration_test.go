@@ -131,7 +131,8 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 	report(two, current, current, true, "")
 
 	upstream := contract.Upstream{
-		ID: platform.UUID(), Identifier: "test-target", Scheme: "https", Host: "old.example.test", Port: 443,
+		ID: platform.UUID(), Identifier: "test-target", Scheme: "https", Nodes: []contract.UpstreamNode{{Host: "old.example.test", Port: 443, Weight: 1, Role: "primary"}},
+		Balance: "weighted_round_robin", HealthIntervalMS: 10000, HealthTimeoutMS: 2000, UnhealthyThreshold: 3, HealthyThreshold: 2,
 		Authentication: contract.UpstreamAuthentication{Type: "none"}, CallerIdentity: contract.CallerIdentity{Type: "none"},
 	}
 	if _, err := fixture.Exec(ctx, "INSERT INTO management.upstreams(id,name,identifier,draft) VALUES($1,$2,$3,$4)",
@@ -157,7 +158,10 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 	report(one, first, first, true, "")
 	report(two, first, first, true, "")
 	historical(first, "effective")
-	upstream.Host = "new.example.test"
+	upstream.Nodes = []contract.UpstreamNode{
+		{Host: "new.example.test", Port: 443, Weight: 2, Role: "primary"},
+		{Host: "reserve.example.test", Port: 8443, Weight: 1, Role: "backup"},
+	}
 	target := recordConfiguration(upstream)
 	second := publish(&target, true)
 	historical(second, "deploying")
@@ -177,7 +181,10 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 	}
 	state := upstreamStatus("partially_failed", 2, 1, 0)
 	for _, row := range state.Instances {
-		if row.ID == two && (row.LoadedAddress != "https://old.example.test" || !row.Serving) {
+		if row.ID == one && (len(row.LoadedAddresses) != 2 || row.LoadedAddresses[0] != "https://new.example.test" || row.LoadedAddresses[1] != "https://reserve.example.test:8443") {
+			t.Fatalf("active gateway omitted loaded pool: %+v", row)
+		}
+		if row.ID == two && (len(row.LoadedAddresses) != 1 || row.LoadedAddresses[0] != "https://old.example.test" || !row.Serving) {
 			t.Fatalf("failed gateway lost actual running address: %+v", row)
 		}
 	}

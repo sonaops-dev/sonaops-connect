@@ -11,7 +11,8 @@ import (
 func snapshotFixture() Snapshot {
 	upstream := Upstream{Authentication: UpstreamAuthentication{Type: "signed_identity"}, CallerIdentity: CallerIdentity{Type: "signed_jwt"}, Revision: "test-revision",
 		ID: "00000000-0000-4000-8000-000000000001", Identifier: "fixture",
-		Scheme: "https", Host: "provider.example.invalid", Port: 443, HealthPath: "/health",
+		Scheme: "https", Nodes: []UpstreamNode{{Host: "provider.example.invalid", Port: 443, Weight: 1, Role: "primary"}},
+		Balance: "weighted_round_robin", HealthIntervalMS: 10000, HealthTimeoutMS: 2000, UnhealthyThreshold: 3, HealthyThreshold: 2, HealthPath: "/health",
 		AllowCIDRs: []string{"192.0.2.10/32"}, Governance: &GovernanceLimits{TimeoutMS: 500}, BreakerFailures: 2, BreakerCooldownMS: 1000,
 	}
 	return Snapshot{
@@ -138,7 +139,7 @@ func TestSnapshotCollectionPermutationHasOneEncodingWithoutMutation(t *testing.T
 	}
 	normalized := NormalizeSnapshot(permuted)
 	normalized.Routes[0].Name = "changed copy"
-	normalized.Upstreams[0].Host = "changed-copy.example.invalid"
+	normalized.Upstreams[0].Nodes[0].Host = "changed-copy.example.invalid"
 	untouched, _ := json.Marshal(permuted)
 	if string(before) != string(untouched) {
 		t.Fatal("normalized collections alias caller slices")
