@@ -7,7 +7,9 @@ import type { Schema } from '../../shared/src/api'
 import { t } from '../../shared/src/locale'
 import TableScrollRegion from '../../shared/src/TableScrollRegion.vue'
 
-const props = defineProps<{ schema: Schema; name: string; required?: boolean }>()
+const props = withDefaults(defineProps<{ schema: Schema; name: string; required?: boolean }>(), {
+  required: undefined,
+})
 
 interface SchemaRow {
   key: string

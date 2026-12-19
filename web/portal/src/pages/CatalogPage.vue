@@ -275,7 +275,7 @@ const errorColumns = computed(() => [
         trigger="click"
         position="br"
       >
-        <Button>{{ t('products.downloadOpenAPI') }}</Button>
+        <Button>{{ t('catalog.exportOpenApiDirectory') }}</Button>
         <template #content>
           <Doption @click="openAPIExport()">{{ t('catalog.downloadAllDocumentation') }}</Doption>
           <Doption
@@ -617,6 +617,7 @@ const errorColumns = computed(() => [
                     ><SchemaTreeTable
                       :schema="selectedApi.public_request.body"
                       :name="t('catalog.requestBody')"
+                      :required="!!selectedApi.public_request.body_required"
                   /></TabPane>
                   <TabPane
                     key="json"

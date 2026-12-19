@@ -1,5 +1,4 @@
 export default {
-  'products.downloadOpenAPI': 'Download OpenAPI',
   'products.downloadProductOpenAPI': 'Product · {name}',
   'products.downloadGroupOpenAPI': 'API group · {name}',
   'products.title': 'Products',
@@ -948,8 +947,9 @@ export default {
   'catalog.completeRequestSchema': 'Complete request schema',
   'catalog.contactYourPlatformAdministratorToGrantAccessTo':
     'Contact your platform administrator to grant access to APIs.',
-  'catalog.downloadAllDocumentation': 'Download all documentation',
-  'catalog.downloadOpenapi': 'Download OpenAPI',
+  'catalog.exportOpenApiDirectory': 'Export OpenAPI catalog',
+  'catalog.downloadAllDocumentation': 'All available APIs',
+  'catalog.downloadOpenapi': 'Download this API’s OpenAPI',
   'catalog.errorCodes': 'Error codes',
   'catalog.httpStatus': 'HTTP status',
   'catalog.jsonSchema': 'JSON schema',

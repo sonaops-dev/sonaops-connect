@@ -1,7 +1,6 @@
 import type en from './en'
 
 export default {
-  'products.downloadOpenAPI': '下载 OpenAPI',
   'products.downloadProductOpenAPI': '产品 · {name}',
   'products.downloadGroupOpenAPI': 'API 分组 · {name}',
   'products.title': '产品',
@@ -876,8 +875,9 @@ export default {
   'catalog.completeParameterDefinition': '完整参数定义',
   'catalog.completeRequestSchema': '完整请求模式',
   'catalog.contactYourPlatformAdministratorToGrantAccessTo': '请联系平台管理员授予 API 访问权限。',
-  'catalog.downloadAllDocumentation': '下载全部文档',
-  'catalog.downloadOpenapi': '下载 OpenAPI',
+  'catalog.exportOpenApiDirectory': '导出 OpenAPI 目录',
+  'catalog.downloadAllDocumentation': '全部可见 API',
+  'catalog.downloadOpenapi': '下载当前 API 定义',
   'catalog.errorCodes': '错误代码',
   'catalog.httpStatus': 'HTTP 状态',
   'catalog.jsonSchema': 'JSON 模式',
