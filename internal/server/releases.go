@@ -403,7 +403,8 @@ func validateReleaseRoutes(routes []contract.Route, services []contract.Service)
 		published[service.ID] = true
 		targets[service.ID] = service
 	}
-	candidates := make(map[string][]contract.Route)
+	var index contract.RouteIndex[struct{}]
+	names := make(map[[2]string]string, len(routes))
 	for _, route := range routes {
 		if err := validateDraft(route); err != nil {
 			return releaseFault{fmt.Sprintf("API %s uses an invalid route", route.Name)}
@@ -414,12 +415,15 @@ func validateReleaseRoutes(routes []contract.Route, services []contract.Service)
 		if err := contract.ValidateRouteService(route, targets[route.ServiceID]); err != nil {
 			return releaseFault{err.Error()}
 		}
-		for _, previous := range candidates[route.Method] {
-			if contract.Overlaps(previous, route) {
-				return releaseFault{fmt.Sprintf("APIs %s and %s have overlapping paths", route.Name, previous.Name)}
+		if err := index.Add(route.Method, route.Path, struct{}{}); err != nil {
+			var conflict *contract.RouteConflict
+			if errors.As(err, &conflict) {
+				previous := names[[2]string{route.Method, conflict.Path}]
+				return releaseFault{fmt.Sprintf("APIs %s and %s have overlapping paths", route.Name, previous)}
 			}
+			return releaseFault{err.Error()}
 		}
-		candidates[route.Method] = append(candidates[route.Method], route)
+		names[[2]string{route.Method, route.Path}] = route.Name
 	}
 	return nil
 }
