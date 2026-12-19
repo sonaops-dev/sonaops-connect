@@ -6,10 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"regexp"
+
 	"github.com/jackc/pgx/v5"
+
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
-	"regexp"
 )
 
 type EventTypeInput struct {
@@ -58,6 +60,13 @@ func readType(row pgx.Row) (EventType, error) {
 	var v EventType
 	err := row.Scan(&v.ID, &v.Key, &v.Version, &v.GroupID, &v.SourceID, &v.Schema, &v.Published, &v.DeveloperIDs)
 	return v, databaseError(err)
+}
+
+func (s *Service) Type(ctx context.Context, id string) (EventType, error) {
+	if !platform.IsUUID(id) {
+		return EventType{}, ErrInvalid
+	}
+	return readType(s.db.QueryRow(ctx, typeSelect+" WHERE t.id=$1", id))
 }
 
 func (s *Service) Types(ctx context.Context, developer string) ([]EventType, error) {

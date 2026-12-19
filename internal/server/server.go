@@ -86,10 +86,12 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 				r.Use(require("admin"))
 				s.mountManagementClients(r)
 				s.mountOperatorAccounts(r)
+				s.mountEventAdmin(r)
 			})
 		})
 		r.Route("/portal", func(r chi.Router) {
 			r.Use(require("developer"))
+			s.mountEventPortal(r)
 			r.Get("/overview", s.portalOverview)
 			r.Get("/applications", s.applications)
 			r.Post("/applications", s.createApplication)

@@ -27,6 +27,8 @@ type resourcePermissionForm struct {
 
 func resourceKind(path string) string {
 	switch strings.Split(strings.TrimPrefix(path, "/"), "/")[0] {
+	case "event-types":
+		return "event_type"
 	case "schemas":
 		return "schema"
 	case "apis":
@@ -138,7 +140,7 @@ func (s *service) setResourcePermissions(w http.ResponseWriter, r *http.Request)
 		"schema": "management.schemas", "api": "management.apis", "api_group": "management.api_groups",
 		"upstream": "management.upstreams", "developer": "management.developers",
 		"application": "management.applications", "change_set": "management.change_sets",
-		"webhook_target": "management.webhook_delivery_targets",
+		"event_type": "management.event_types", "inbound_endpoint": "management.inbound_endpoints",
 	}
 	seen := map[resourcePermission]bool{}
 	for _, p := range in.Permissions {

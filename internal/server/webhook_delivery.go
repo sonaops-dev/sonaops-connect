@@ -12,8 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sonaops/sonaops-connect/internal/contract"
+
 	managementmcp "github.com/sonaops/sonaops-connect/internal/mcp"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 	"github.com/sonaops/sonaops-connect/internal/webhook"
@@ -64,12 +63,14 @@ func (s *service) metrics(w http.ResponseWriter, r *http.Request) {
 
 func (s *service) deliveryResult(w http.ResponseWriter, r *http.Request, value any, status int, err error) {
 	switch {
+	case errors.Is(err, webhook.ErrDenied):
+		platform.Problem(w, 403, "Event access denied")
 	case errors.Is(err, webhook.ErrInvalid):
 		platform.Problem(w, 400, err.Error())
 	case errors.Is(err, webhook.ErrConflict):
 		platform.Problem(w, 409, err.Error())
 	case errors.Is(err, webhook.ErrNotFound):
-		platform.Problem(w, 404, "Webhook target or delivery not found")
+		platform.Problem(w, 404, "Event resource not found")
 	case errors.Is(err, webhook.ErrCapacity):
 		w.Header().Set("Retry-After", "5")
 		platform.Problem(w, 429, "Webhook delivery capacity reached")
@@ -82,72 +83,19 @@ func (s *service) deliveryResult(w http.ResponseWriter, r *http.Request, value a
 
 func mcpWebhookError(err error) error {
 	switch {
+	case errors.Is(err, webhook.ErrDenied):
+		return managementmcp.ToolError{Code: "ACCESS_DENIED", Message: "Event access denied"}
 	case errors.Is(err, webhook.ErrInvalid):
 		return managementmcp.ToolError{Code: "INVALID_INPUT", Message: err.Error()}
 	case errors.Is(err, webhook.ErrConflict):
 		return managementmcp.ToolError{Code: "CONFLICT", Message: err.Error()}
 	case errors.Is(err, webhook.ErrNotFound):
-		return managementmcp.ToolError{Code: "RESOURCE_NOT_FOUND", Message: "Webhook target or delivery not found"}
+		return managementmcp.ToolError{Code: "RESOURCE_NOT_FOUND", Message: "Event resource not found"}
 	case errors.Is(err, webhook.ErrCapacity):
 		return managementmcp.ToolError{Code: "RATE_LIMITED", Message: "Webhook delivery capacity reached"}
 	default:
 		return mcpServiceError(err)
 	}
-}
-
-func (s *service) loadDeliveryTarget(ctx context.Context, key, scope string) (webhook.Target, error) {
-	target, err := s.webhooks.Target(ctx, key)
-	if err != nil {
-		return target, err
-	}
-	return target, s.requireResource(ctx, scope, "webhook_target", target.ID)
-}
-
-func (s *service) deliveryTargets(ctx context.Context) ([]webhook.Target, error) {
-	items, err := s.webhooks.ListTargets(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return filterResourceRows(ctx, s, "webhooks:read", "webhook_target", items)
-}
-
-func (s *service) newDeliveryTarget(ctx context.Context, in webhook.TargetInput) (webhook.TargetCredential, error) {
-	if actor(ctx).Role != "admin" {
-		return webhook.TargetCredential{}, &pgconn.PgError{Code: "42501", Message: "Administrator required to create a delivery destination"}
-	}
-	return s.webhooks.CreateTarget(ctx, in)
-}
-
-func (s *service) stageDeliveryEvent(ctx context.Context, input webhook.EventInput) (webhook.EventReceipt, error) {
-	if err := webhook.ValidateEventInput(input); err != nil {
-		return webhook.EventReceipt{}, err
-	}
-	for _, key := range input.Targets {
-		if _, err := s.loadDeliveryTarget(ctx, key, "webhooks:send"); err != nil {
-			return webhook.EventReceipt{}, err
-		}
-	}
-	source := managementAccess(ctx).ActorType() + ":" + actor(ctx).ID
-	return s.webhooks.Accept(ctx, source, input)
-}
-
-func (s *service) authorizeDelivery(ctx context.Context, id, scope string) error {
-	if !platform.IsUUID(id) {
-		return webhook.ErrInvalid
-	}
-	key, err := s.webhooks.TargetKey(ctx, id)
-	if err != nil {
-		return err
-	}
-	_, err = s.loadDeliveryTarget(ctx, key, scope)
-	return err
-}
-
-func (s *service) replayWebhookDelivery(ctx context.Context, id string) (webhook.Delivery, error) {
-	if err := s.authorizeDelivery(ctx, id, "webhooks:replay"); err != nil {
-		return webhook.Delivery{}, err
-	}
-	return s.webhooks.Replay(ctx, id)
 }
 
 func (s *service) webhookAvailable(next http.HandlerFunc) http.HandlerFunc {
@@ -161,30 +109,191 @@ func (s *service) webhookAvailable(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (s *service) listDeliveryTargets(w http.ResponseWriter, r *http.Request) {
-	out, err := s.deliveryTargets(r.Context())
-	s.deliveryResult(w, r, out, 200, err)
+func (s *service) mountEventPortal(r chi.Router) {
+	r.Get("/event-types", s.webhookAvailable(s.listEventTypes))
+	r.Get("/event-endpoints", s.webhookAvailable(s.listEventEndpoints))
+	r.Post("/event-endpoints", s.webhookAvailable(s.createEndpoint))
+	r.Put("/event-endpoints/{id}", s.webhookAvailable(s.changeEndpoint("update")))
+	for _, action := range []string{"pause", "resume", "verify", "rotate"} {
+		r.Post("/event-endpoints/{id}/"+action, s.webhookAvailable(s.changeEndpoint(action)))
+	}
+	r.Post("/event-endpoints/{id}/test", s.webhookAvailable(s.testEventEndpoint))
+	r.Get("/event-endpoints/{id}/deliveries", s.webhookAvailable(s.listTargetDeliveries))
+	r.Get("/event-deliveries/{id}/attempts", s.webhookAvailable(s.listDeliveryAttempts))
+	r.Post("/event-deliveries/{id}/replay", s.webhookAvailable(s.replayDelivery))
 }
 
-func (s *service) createDeliveryTarget(w http.ResponseWriter, r *http.Request) {
-	var in webhook.TargetInput
-	if decode(w, r, &in) {
-		out, err := s.newDeliveryTarget(r.Context(), in)
-		s.deliveryResult(w, r, out, 201, err)
+func (s *service) clientEventPermissions(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if !platform.IsUUID(id) {
+		platform.Problem(w, 400, "Invalid management client")
+		return
 	}
+	rows, err := s.DB.Query(r.Context(), `SELECT scope,resource_kind,resource_id::text FROM management.resource_permissions
+ WHERE actor_type='management_client' AND actor_key=$1 ORDER BY scope,resource_kind,resource_id`, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[resourcePermission])
+	s.writeBundleResult(w, r, out, 200, err)
+}
+
+func (s *service) eventTypes(ctx context.Context) ([]webhook.EventType, error) {
+	a := actor(ctx)
+	if a.Role == "developer" && !platform.IsUUID(a.DeveloperID) {
+		return nil, webhook.ErrDenied
+	}
+	items, err := s.webhooks.Types(ctx, a.DeveloperID)
+	if err != nil || a.Role == "admin" || a.Role == "developer" {
+		return items, err
+	}
+	for i := range items {
+		items[i].DeveloperIDs = nil
+		items[i].SourceID = ""
+	}
+	return filterResourceRows(ctx, s, "events:read", "event_type", items)
+}
+
+func (s *service) listEventTypes(w http.ResponseWriter, r *http.Request) {
+	items, err := s.eventTypes(r.Context())
+	s.deliveryResult(w, r, items, 200, err)
+}
+
+func (s *service) createEventType(w http.ResponseWriter, r *http.Request) {
+	if actor(r.Context()).Role != "admin" {
+		platform.Problem(w, 403, "Administrator required")
+		return
+	}
+	var in webhook.EventTypeInput
+	if decode(w, r, &in) {
+		v, err := s.webhooks.CreateType(r.Context(), in)
+		s.deliveryResult(w, r, v, 201, err)
+	}
+}
+
+func (s *service) publishEventType(w http.ResponseWriter, r *http.Request) {
+	if !decode(w, r, &struct{}{}) {
+		return
+	}
+	v, err := s.webhooks.UpdateType(r.Context(), chi.URLParam(r, "id"), nil)
+	if actor(r.Context()).Role != "admin" {
+		v.DeveloperIDs = nil
+		v.SourceID = ""
+	}
+	s.deliveryResult(w, r, v, 200, err)
+}
+
+func (s *service) grantEventType(w http.ResponseWriter, r *http.Request) {
+	if actor(r.Context()).Role != "admin" {
+		platform.Problem(w, 403, "Administrator required")
+		return
+	}
+	var grants webhook.Grants
+	if decode(w, r, &grants) {
+		v, err := s.webhooks.UpdateType(r.Context(), chi.URLParam(r, "id"), &grants)
+		s.deliveryResult(w, r, v, 200, err)
+	}
+}
+
+func (s *service) stageDeliveryEvent(ctx context.Context, input webhook.EventInput) (webhook.EventReceipt, error) {
+	if managementAccess(ctx).ActorType() != "management_client" || !hasManagementScopes(ctx, "events:publish") {
+		return webhook.EventReceipt{}, webhook.ErrDenied
+	}
+	return s.webhooks.Accept(ctx, actor(ctx).ID, input)
 }
 
 func (s *service) acceptDeliveryEvent(w http.ResponseWriter, r *http.Request) {
 	var in webhook.EventInput
-	if decode(w, r, &in, 2<<20) {
-		out, err := s.stageDeliveryEvent(r.Context(), in)
+	if decode(w, r, &in, 128<<10) {
+		v, err := s.stageDeliveryEvent(r.Context(), in)
+		s.deliveryResult(w, r, v, 202, err)
+	}
+}
+
+func (s *service) listEventEndpoints(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	a := actor(ctx)
+	if a.Role == "developer" && !platform.IsUUID(a.DeveloperID) {
+		platform.Problem(w, 403, "Developer required")
+		return
+	}
+	items, err := s.webhooks.Endpoints(ctx, a.DeveloperID)
+	if err == nil && a.Role != "developer" && a.Role != "admin" {
+		var allowed map[string]bool
+		allowed, err = s.allowedResourceIDs(ctx, "events:read", "application")
+		filtered := items[:0]
+		for _, item := range items {
+			if allowed[item.ApplicationID] {
+				filtered = append(filtered, item)
+			}
+		}
+		items = filtered
+	}
+	s.deliveryResult(w, r, items, 200, err)
+}
+
+func (s *service) createEndpoint(w http.ResponseWriter, r *http.Request) {
+	var in webhook.EndpointInput
+	if decode(w, r, &in) {
+		out, err := s.webhooks.CreateEndpoint(r.Context(), actor(r.Context()).DeveloperID, in)
+		s.deliveryResult(w, r, out, 201, err)
+	}
+}
+
+func (s *service) changeEndpoint(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in webhook.EndpointUpdate
+		if action == "update" {
+			if !decode(w, r, &in) {
+				return
+			}
+		} else if !decode(w, r, &struct{}{}) {
+			return
+		}
+		out, err := s.webhooks.ChangeEndpoint(r.Context(), actor(r.Context()).DeveloperID, chi.URLParam(r, "id"), action, in)
+		if action == "rotate" {
+			s.deliveryResult(w, r, out, 201, err)
+			return
+		}
+		s.deliveryResult(w, r, out.Endpoint, 200, err)
+	}
+}
+
+func (s *service) testEventEndpoint(w http.ResponseWriter, r *http.Request) {
+	var in webhook.TestInput
+	if decode(w, r, &in, 128<<10) {
+		out, err := s.webhooks.Test(r.Context(), actor(r.Context()).DeveloperID, chi.URLParam(r, "id"), in)
 		s.deliveryResult(w, r, out, 202, err)
 	}
 }
 
+func (s *service) authorizeEndpoint(ctx context.Context, id, scope string) error {
+	endpoint, err := s.webhooks.Endpoint(ctx, id)
+	if err != nil {
+		return err
+	}
+	a := actor(ctx)
+	if a.Role == "developer" {
+		if a.DeveloperID != endpoint.DeveloperID {
+			return webhook.ErrNotFound
+		}
+		return nil
+	}
+	return s.requireResource(ctx, scope, "application", endpoint.ApplicationID)
+}
+
+func (s *service) authorizeDelivery(ctx context.Context, id, scope string) error {
+	endpoint, err := s.webhooks.EndpointID(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.authorizeEndpoint(ctx, endpoint, scope)
+}
+
 func (s *service) listTargetDeliveries(w http.ResponseWriter, r *http.Request) {
-	ctx, key := r.Context(), chi.URLParam(r, "key")
-	if _, err := s.loadDeliveryTarget(ctx, key, "webhooks:read"); err != nil {
+	ctx, id := r.Context(), chi.URLParam(r, "id")
+	if err := s.authorizeEndpoint(ctx, id, "events:read"); err != nil {
 		s.deliveryResult(w, r, nil, 0, err)
 		return
 	}
@@ -194,13 +303,13 @@ func (s *service) listTargetDeliveries(w http.ResponseWriter, r *http.Request) {
 		s.deliveryResult(w, r, nil, 0, webhook.ErrInvalid)
 		return
 	}
-	out, err := s.webhooks.ListDeliveries(ctx, key, page, size)
+	out, err := s.webhooks.ListDeliveries(ctx, id, page, size)
 	s.deliveryResult(w, r, out, 200, err)
 }
 
 func (s *service) listDeliveryAttempts(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), chi.URLParam(r, "id")
-	if err := s.authorizeDelivery(ctx, id, "webhooks:read"); err != nil {
+	if err := s.authorizeDelivery(ctx, id, "events:read"); err != nil {
 		s.deliveryResult(w, r, nil, 0, err)
 		return
 	}
@@ -208,66 +317,16 @@ func (s *service) listDeliveryAttempts(w http.ResponseWriter, r *http.Request) {
 	s.deliveryResult(w, r, out, 200, err)
 }
 
+func (s *service) replayWebhookDelivery(ctx context.Context, id string) (webhook.Delivery, error) {
+	if err := s.authorizeDelivery(ctx, id, "events:replay"); err != nil {
+		return webhook.Delivery{}, err
+	}
+	return s.webhooks.Replay(ctx, id)
+}
+
 func (s *service) replayDelivery(w http.ResponseWriter, r *http.Request) {
 	if decode(w, r, &struct{}{}) {
 		out, err := s.replayWebhookDelivery(r.Context(), chi.URLParam(r, "id"))
 		s.deliveryResult(w, r, out, 202, err)
 	}
-}
-
-func (s *service) rotateDeliveryTarget(w http.ResponseWriter, r *http.Request) {
-	if !decode(w, r, &struct{}{}) {
-		return
-	}
-	ctx, key := r.Context(), chi.URLParam(r, "key")
-	_, err := s.loadDeliveryTarget(ctx, key, "webhooks:targets")
-	if err != nil {
-		s.deliveryResult(w, r, nil, 0, err)
-		return
-	}
-	out, err := s.webhooks.RotateTarget(ctx, key)
-	s.deliveryResult(w, r, out, 201, err)
-}
-
-func (s *service) disableDeliveryTarget(w http.ResponseWriter, r *http.Request) {
-	if !decode(w, r, &struct{}{}) {
-		return
-	}
-	ctx, key := r.Context(), chi.URLParam(r, "key")
-	_, err := s.loadDeliveryTarget(ctx, key, "webhooks:targets")
-	if err == nil {
-		err = s.webhooks.DisableTarget(ctx, key)
-	}
-	s.deliveryResult(w, r, nil, 204, err)
-}
-
-func (s *service) validateInboundProfiles(ctx context.Context, tx pgx.Tx, current, routes []contract.Route) error {
-	before := make(map[string]contract.Route, len(current))
-	for _, route := range current {
-		before[route.ID] = route
-	}
-	for _, route := range routes {
-		if route.InboundWebhook == nil {
-			continue
-		}
-		previous := before[route.ID]
-		if previous.InboundWebhook != nil && *previous.InboundWebhook == *route.InboundWebhook &&
-			previous.UpstreamID == route.UpstreamID &&
-			previous.Path == route.Path {
-			continue
-		}
-		var profile string
-		err := tx.QueryRow(ctx, `
-SELECT p.id::text FROM management.webhook_profiles p
- JOIN management.webhook_credentials c ON c.profile_id=p.id AND c.state='active'
- WHERE p.upstream_id=$1 AND p.key=$2 AND p.enabled FOR SHARE OF p,c`,
-			route.UpstreamID, route.InboundWebhook.ProfileKey).Scan(&profile)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return releaseFault{"Activate an inbound webhook signing key for " + route.Path}
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }

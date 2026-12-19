@@ -135,4 +135,4 @@ Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/ove
 - `sonaops_gateway_trace_batches_total{result="success|failure"}` 记录接收端确认与失败批次。
 - `sonaops_gateway_trace_spans_total{result="delivered|unconfirmed|dropped"}` 区分确认导出、发送但未完整确认、满队列或停机时未发送。部分确认归入未完整确认，不能据此断言整批丢失。采样排除、尚未结束或待发送的 Span 不计为丢弃。
 
-Server 私网提供全局 `sonaops_webhook_backlog{state="due|failed_over_day"}` 和 `sonaops_webhook_oldest_backlog_seconds`，均为瞬时值。空队列的最早积压年龄为 0。结合 pending 和 sending 总数区分无积压及刚入队。无目标或事件标识。口径见[积压和持续失败](WEBSOCKET_AND_WEBHOOKS.md#积压和持续失败)。
+Server 私网提供全局 `sonaops_webhook_backlog{state="due|failed_over_day"}` 和 `sonaops_webhook_oldest_backlog_seconds`，均为瞬时值。空队列的最早积压年龄为 0。结合 pending 和 sending 总数区分无积压及刚入队。`sonaops_webhook_deliveries{state}` 和 `sonaops_webhook_attempts{state}` 分别统计保留期内各状态的投递与尝试，均为 gauge。授权失效等取消记录计入 cancelled。无端点或事件标识。口径见[积压和持续失败](OUTBOUND_EVENTS.md#积压和持续失败)。

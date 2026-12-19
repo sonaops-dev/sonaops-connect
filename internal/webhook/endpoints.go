@@ -246,7 +246,7 @@ func (s *Service) verify(ctx context.Context, dev, id string) (Endpoint, error) 
 		return ep, err
 	}
 	defer tx.Rollback(ctx)
-	row, err := tx.Exec(ctx, `UPDATE management.event_endpoints SET verified=true,enabled=true
+	row, err := tx.Exec(ctx, `UPDATE management.event_endpoints SET verified=true,enabled=CASE WHEN verified THEN enabled ELSE true END
  WHERE id=$1 AND url=$2 AND revision=$3 AND credential_id=$4`, id, address, revision, keyID)
 	if err != nil {
 		return ep, err

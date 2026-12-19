@@ -248,7 +248,7 @@ func postWebhook(ctx context.Context, client *http.Client, url, eventID string, 
 	switch {
 	case status >= 200 && status <= 299:
 		return attemptResult{status: &status, reason: "delivered"}
-	case status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500:
+	case status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500 && status < 600:
 		return attemptResult{
 			status: &status, reason: "http_retryable", retry: true,
 			retryAfter: retryAfter(response.Header.Get("Retry-After"), time.Now()),
