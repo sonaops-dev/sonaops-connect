@@ -11,6 +11,7 @@ import { useAction } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
 const props = defineProps<{ plan: ReviewablePlan; blocked?: boolean; externalAction?: boolean }>()
 const revision = defineModel<string>()
+const datasetPlaceholder = '{{id}}'
 const samples = ref<Record<string, string>>({})
 type CaseEvidence = Pick<TestEvidence, 'successful_case' | 'passed'> & { case_key: string }
 type CaseResult = {
