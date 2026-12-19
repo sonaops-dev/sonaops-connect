@@ -100,10 +100,9 @@ func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 	}
 	// Use the same published, authorized routes as the portal catalog.
 	type logResource struct {
-		ID         string `json:"id"`
-		Name       string `json:"name"`
-		Path       string `json:"path"`
-		Debuggable bool   `json:"debuggable"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		Path string `json:"path"`
 	}
 	resources := []logResource{}
 	var db store.DBTX = s.DB
@@ -122,7 +121,7 @@ func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, route := range routes {
-			resources = append(resources, logResource{route.ID, route.Name, route.Path, route.WebSocketPolicy == nil})
+			resources = append(resources, logResource{route.ID, route.Name, route.Path})
 		}
 	}
 	rows, err := db.Query(ctx, `SELECT
@@ -133,7 +132,7 @@ c.event_count,c.response_bytes,c.first_event_ms,c.occurred_at,c.request_id,
 coalesce(app.name,''),coalesce(exposed.name,api.name,''),coalesce(exposed.path,api.path,''),
 to_char(c.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '/' || c.id::text,
 c.app_id,c.api_id,c.method,c.status,c.code,c.latency_ms,
-($1<>'' AND app.enabled AND exposed.debuggable AND c.protocol<>'websocket' AND EXISTS (
+($1<>'' AND app.enabled AND exposed.id IS NOT NULL AND EXISTS (
   SELECT 1 FROM management.application_apis g WHERE g.application_id=app.id AND g.api_id::text=c.api_id))
 FROM audit.calls c
 LEFT JOIN management.applications app ON app.id::text=c.app_id AND (
@@ -144,7 +143,7 @@ LEFT JOIN management.apis api ON api.id::text=c.api_id AND $1='' AND (
   $11 OR ($13 AND EXISTS (
     SELECT 1 FROM management.resource_permissions p WHERE p.actor_type=$7 AND p.actor_key=$8
     AND p.scope='apis:read' AND p.resource_kind='api' AND p.resource_id=api.id)))
-LEFT JOIN jsonb_to_recordset($14::jsonb) AS exposed(id text,name text,path text,debuggable boolean) ON exposed.id=c.api_id
+LEFT JOIN jsonb_to_recordset($14::jsonb) AS exposed(id text,name text,path text) ON exposed.id=c.api_id
 WHERE ($1='' OR (app.id IS NOT NULL AND exposed.id IS NOT NULL))
 AND ($2='' OR c.app_id=$2) AND ($3='' OR c.api_id=$3) AND ($4=0 OR c.status=$4)
 AND ($9::timestamptz IS NULL OR c.occurred_at >= $9) AND ($10::timestamptz IS NULL OR c.occurred_at < $10)

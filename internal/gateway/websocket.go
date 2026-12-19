@@ -92,6 +92,7 @@ func webSocketContextEnd(ctx context.Context) webSocketEnd {
 }
 
 type webSocketUsage struct {
+	debug                                   *debugSocket
 	mu                                      sync.Mutex
 	bytes                                   int64
 	messages                                int
@@ -144,6 +145,15 @@ func (item *route) relayWebSocket(ctx context.Context, source, destination *webs
 			}
 			return webSocketEnd{reasonUpstreamTransport, websocket.StatusInternalError, "UPSTREAM_ERROR"}
 		}
+		if fromClient && usage.debug != nil {
+			data = usage.debug.unwrap(data)
+			if data == nil {
+				return invalidMessage
+			}
+			if len(data) > limits.MaxMessageBytes {
+				return budgetExceeded
+			}
+		}
 		if !usage.charge(len(data), true) {
 			return budgetExceeded
 		}
@@ -187,6 +197,9 @@ func (item *route) relayWebSocket(ctx context.Context, source, destination *webs
 		}
 		if ctx.Err() != nil {
 			break
+		}
+		if !fromClient && usage.debug != nil {
+			out = append(append([]byte(`{"type":"message","data":`), out...), '}')
 		}
 		write, cancel := context.WithTimeout(ctx, time.Duration(limits.WriteTimeoutMS)*time.Millisecond)
 		start = time.Now()
@@ -233,7 +246,7 @@ func checkWebSocketHeartbeat(ctx context.Context, conn *websocket.Conn, limits c
 }
 
 func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record *callRecord, mapped contract.BuiltRequest,
-	identity string, check func(context.Context) error, updates <-chan struct{}, lifecycle context.Context) {
+	identity string, check func(context.Context) error, updates <-chan struct{}, lifecycle context.Context, debug *debugSocket) {
 	limits := item.plan.WebSocketLimits()
 	if item.governance.MaxStreamDurationMS > 0 {
 		limits.MaxDurationMS = min(limits.MaxDurationMS, item.governance.MaxStreamDurationMS)
@@ -329,20 +342,31 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 		record.failWebSocketHandshake(w, ctx)
 		return
 	}
-	// The exact Origin allowlist was checked before dialing. Upgrade is accepted
-	// only after the upstream has successfully negotiated its own socket.
-	downstream, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
-	if err != nil {
-		record.terminate(reasonDisconnected)
-		record.committed, record.status, record.code = true, 101, "CLIENT_DISCONNECTED"
-		return
+	var downstream *websocket.Conn
+	limit := int64(limits.MaxMessageBytes)
+	if debug != nil {
+		downstream = debug.conn
+		limit += envelopeLimit
+		if debug.control("ready", record.requestID, "") != nil {
+			record.terminate(reasonDisconnected)
+			record.code = "CLIENT_DISCONNECTED"
+			return
+		}
+	} else {
+		// Public clients upgrade only after the upstream accepts the handshake.
+		downstream, err = websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			record.terminate(reasonDisconnected)
+			record.committed, record.status, record.code = true, 101, "CLIENT_DISCONNECTED"
+			return
+		}
 	}
 	defer downstream.CloseNow()
 	record.committed, record.status, record.code = true, 101, "WEBSOCKET_INTERRUPTED"
 	record.execution.upstream = circuitSuccess
 	upstream.SetReadLimit(int64(limits.MaxMessageBytes))
-	downstream.SetReadLimit(int64(limits.MaxMessageBytes))
-	usage := &webSocketUsage{maxBytes: limits.MaxBytes, maxMessages: limits.MaxMessages}
+	downstream.SetReadLimit(limit)
+	usage := &webSocketUsage{debug: debug, maxBytes: limits.MaxBytes, maxMessages: limits.MaxMessages}
 	ended := make(chan webSocketEnd, 4)
 	var running sync.WaitGroup
 	start := func(fn func()) {
@@ -379,7 +403,13 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 	case reasonInvalidResponse, reasonResponseLimit:
 		upstreamStatus = websocket.StatusPolicyViolation
 	}
-	closing.Go(func() { _ = downstream.Close(ending.status, ending.code) })
+	closing.Go(func() {
+		if debug != nil {
+			debug.close(ending.status, record.requestID, ending.code)
+			return
+		}
+		_ = downstream.Close(ending.status, ending.code)
+	})
 	closing.Go(func() { _ = upstream.Close(upstreamStatus, "") })
 	closing.Wait()
 	running.Wait()

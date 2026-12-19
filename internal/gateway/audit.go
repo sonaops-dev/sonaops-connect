@@ -49,6 +49,10 @@ func (c *callRecord) respond(w http.ResponseWriter, status int, code, message st
 		return
 	}
 	c.committed = true
+	if c.status == http.StatusSwitchingProtocols {
+		c.code = code
+		return
+	}
 	c.status, c.code = status, code
 	platform.JSON(w, status, contract.Envelope{
 		Code: code, Message: message, Timestamp: c.occurred, RequestID: c.requestID,

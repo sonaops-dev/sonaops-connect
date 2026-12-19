@@ -369,7 +369,6 @@ const errorColumns = computed(() => [
                 >{{ t('catalog.downloadOpenapi') }}</Button
               >
               <Button
-                v-if="!selectedApi.websocket_policy"
                 type="primary"
                 @click="emit('debug', selectedApi.id ?? '')"
                 >{{ t('catalog.openDebugger') }}</Button

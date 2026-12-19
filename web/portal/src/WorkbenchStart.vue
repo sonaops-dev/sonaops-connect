@@ -58,7 +58,7 @@ const app = computed(() =>
 )
 function go(page: 'debug' | 'catalog') {
   const api = example.value
-  if (!api || (page === 'debug' && (!props.ready || api.websocket_policy || !app.value))) return
+  if (!api || (page === 'debug' && (!props.ready || !app.value))) return
   const query = new URLSearchParams({ api: api.id })
   if (app.value) query.set('application_id', app.value.id)
   emit('navigate', page, query)
@@ -192,7 +192,7 @@ function configure(tab: 'scope' | 'credentials') {
         class="action-row"
       >
         <Button
-          v-if="!example.websocket_policy && app.has_credentials"
+          v-if="app.has_credentials"
           :type="connected ? 'secondary' : 'primary'"
           :disabled="!ready"
           @click="go('debug')"

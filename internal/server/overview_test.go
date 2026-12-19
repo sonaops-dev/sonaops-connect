@@ -181,15 +181,13 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 	}
 	verifyPortalCallFilters(t, s, portal, first, second, one.ID, two.ID)
 	var history []call
-	invoke(portal, s.calls, "application_id="+second+"&protocol=websocket", 200, &history)
-	if len(history) != 1 || history[0].CanDebug {
-		t.Fatal("WebSocket history must not offer debugging")
-	}
 	for _, enabled := range []bool{true, false} {
 		exec("UPDATE management.applications SET enabled=$2 WHERE id=$1", second, enabled)
-		invoke(portal, s.calls, "application_id="+second+"&protocol=stream", 200, &history)
-		if len(history) != 2 || history[0].CanDebug != enabled {
-			t.Fatalf("incorrect log debug availability for enabled=%t", enabled)
+		for protocol, count := range map[string]int{"stream": 2, "websocket": 1} {
+			invoke(portal, s.calls, "application_id="+second+"&protocol="+protocol, 200, &history)
+			if len(history) != count || history[0].CanDebug != enabled {
+				t.Fatalf("incorrect %s log debug availability for enabled=%t", protocol, enabled)
+			}
 		}
 	}
 	exec("UPDATE management.applications SET enabled=true WHERE id=$1", second)

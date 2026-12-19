@@ -5,6 +5,10 @@ import hashlib
 import json
 import os
 import struct
+import threading
+
+lock = threading.Lock()
+opened = active = 0
 
 
 def accept_key(key):
@@ -57,6 +61,18 @@ def socket_route(handler):
     except (AssertionError, KeyError, ValueError, OSError):
         handler.send_json(403, {})
         return
+    global opened, active
+    with lock:
+        opened += 1
+        active += 1
+    try:
+        exchange(handler, key)
+    finally:
+        with lock:
+            active -= 1
+
+
+def exchange(handler, key):
     handler.protocol_version = "HTTP/1.1"
     handler.send_response(101)
     handler.send_header("Connection", "Upgrade")
@@ -77,6 +93,9 @@ def socket_route(handler):
             if opcode == 1:
                 message = json.loads(data)
                 assert set(message) == {"value"}
+                if message["value"] == "fixture-counts":
+                    with lock:
+                        message["value"] = f"{opened}/{active}"
                 reply = {"data": message["value"], "private": "upstream-only"}
                 write_frame(handler.wfile, 1, json.dumps(reply).encode())
     except (AssertionError, BrokenPipeError, ConnectionResetError, ValueError):

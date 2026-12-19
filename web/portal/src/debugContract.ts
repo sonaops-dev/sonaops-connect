@@ -77,6 +77,7 @@ export function debugContract(api: PublicAPI): string {
       task: api.task,
       transfer: api.transfer_policy,
       stream: api.stream_policy,
+      websocket: api.websocket_policy,
     }),
   )
 }

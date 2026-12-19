@@ -117,9 +117,7 @@ const metrics = computed<Metric[]>(() => {
 const debugActions = computed(() => {
   const byApp = new Map<string, string>()
   const byAPI = new Map<string, string>()
-  const published = new Map(
-    catalog.value.filter((item) => !item.websocket_policy).map((item, index) => [item.id, index]),
-  )
+  const published = new Map(catalog.value.map((item, index) => [item.id, index]))
   for (const app of shownApps.value) {
     if (!app.enabled) continue
     let rank = Infinity

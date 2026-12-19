@@ -33,6 +33,8 @@ type Service struct {
 	controlToken     string
 	controlCIDR      netip.Prefix
 	portalHost       string
+	portalSecure     bool
+	pending          pendingSockets
 	publicHost       string
 	portalCookie     string
 	masterKey        []byte
@@ -116,7 +118,7 @@ func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL str
 		verifier: keys, logger: newCallLogger(resources), masterKey: config.MasterKey,
 		controlToken: config.ControlToken, controlCIDR: controlCIDRs[0], probes: make(chan struct{}, 4),
 		webhookAdmission: make(chan struct{}, 16),
-		publicHost:       identityOrigin.Host, portalHost: portalOrigin.Host,
+		publicHost:       identityOrigin.Host, portalHost: portalOrigin.Host, portalSecure: portalOrigin.Scheme == "https",
 		portalCookie: platform.BrowserCookieName(config.PortalOrigin, "sonaops_session_sonaops-portal"),
 		watchDone:    make(chan struct{}), cancelWatch: cancelWatch, lifecycle: watchContext, status: controlStatus{InstanceID: instanceID()},
 	}
@@ -176,6 +178,8 @@ func (s *Service) ready(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) call(w http.ResponseWriter, r *http.Request) {
+	var debug *debugSocket
+	var open *socketOpen
 	start := time.Now()
 	incomingContext := r.Context()
 	writer := &metricResponseWriter{ResponseWriter: w}
@@ -200,6 +204,9 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 				record.respond(w, 500, "INTERNAL_ERROR", "Internal server error", nil, nil)
 			}
 		}
+		if debug != nil {
+			debug.close(1008, record.requestID, strings.ToUpper(string(record.execution.reason)))
+		}
 		record.latency = int32(time.Since(start).Milliseconds())
 		record.finish(incomingContext, writer)
 		record.timing = record.clock.finish(writer.writes)
@@ -216,7 +223,13 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	fromPortal := s.portalHost != "" && strings.EqualFold(r.Host, s.portalHost)
-	if !strings.HasPrefix(r.URL.Path, contract.PublicRoutePrefix) ||
+	if r.URL.Path == debugPath {
+		record.format, record.responseFormat = "websocket", "websocket"
+		debug, open = s.openDebug(w, r, &record)
+		if open == nil {
+			return
+		}
+	} else if !strings.HasPrefix(r.URL.Path, contract.PublicRoutePrefix) ||
 		s.publicHost != "" && !fromPortal && !strings.EqualFold(r.Host, s.publicHost) {
 		record.terminate(reasonRequestRejected)
 		record.respond(w, 404, "API_NOT_FOUND", "API not found", nil, nil)
@@ -236,6 +249,13 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		record.terminate(reasonDependency)
 		record.respond(w, 503, "RELEASE_NOT_CONVERGED", "Gateway has not loaded the desired release", nil, nil)
 		return
+	}
+	if open != nil {
+		r = open.request(r, current)
+		if r == nil {
+			record.fail(w, executionFailure{reasonRequestRejected, 400, "INVALID_DEBUG_ROUTE", "Invalid debug route"})
+			return
+		}
 	}
 	route, fields := current.match(r)
 	if route == nil {
@@ -454,6 +474,11 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			}
 			checkContext, stop := context.WithTimeout(parent, 3*time.Second)
 			defer stop()
+			if debug != nil {
+				if err := s.verifySession(checkContext, debug.session, claims.DeveloperID); err != nil {
+					return err
+				}
+			}
 			networks, err := route.checkAccess(checkContext, accessParams, s.queries.CheckAccess)
 			if err != nil {
 				if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errTaskDependencyDenied) {
@@ -482,7 +507,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		if route.plan.IsWebSocket() {
-			route.sendWebSocket(w, r, &record, mapped, token, check, checks, s.lifecycle)
+			route.sendWebSocket(w, r, &record, mapped, token, check, checks, s.lifecycle, debug)
 		} else if route.plan.IsTransfer() {
 			transferRequest, finish := beginTransfer(w, r, route, &mapped, check, checks)
 			defer finish()

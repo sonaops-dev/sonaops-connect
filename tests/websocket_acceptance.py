@@ -6,6 +6,7 @@ import os
 import secrets
 import socket
 import struct
+import urllib.request
 from urllib.parse import urlsplit
 
 from sample_fixtures import exchange_case, sample_for
@@ -39,7 +40,9 @@ def check_websocket(a):
             "public_response": {"mode": "session", "format": "websocket", "status": 101},
             "outcome": {"success_statuses": [101], "errors": []},
             "websocket_policy": {
-                "allowed_origins": [origin],
+                "allowed_origins": [origin, a.portal]
+                if a.portal.startswith("https:")
+                else [origin],
                 "max_message_bytes": 512,
                 "max_messages": 10,
                 "max_bytes": 4096,
@@ -129,7 +132,7 @@ def check_websocket(a):
     other_token, _ = a.token_for(other_client, other_credential)
     url = urlsplit(a.public)
 
-    def connect(access, site, expected, *, overrides=None):
+    def connect(access, site, expected, *, overrides=None, url=url, path=path):
         connection = socket.create_connection(
             (url.hostname, url.port or (443 if url.scheme == "https" else 80)), timeout=8
         )
@@ -186,9 +189,141 @@ def check_websocket(a):
                 return opcode, data
             write_frame(stream, 10, data, masked=True)
 
+    def debug(status=101, site=a.portal, session=developer, suffix="", **headers):
+        if session:
+            req = urllib.request.Request(a.portal + "/debug/websocket")
+            for handler in session.opener.handlers:
+                if isinstance(handler, urllib.request.HTTPCookieProcessor):
+                    handler.cookiejar.add_cookie_header(req)
+            headers["Cookie"] = req.get_header("Cookie")
+        return connect(
+            None,
+            site,
+            status,
+            overrides=headers,
+            url=urlsplit(a.portal),
+            path="/debug/websocket" + suffix,
+        )
+
+    def send(stream, frame):
+        write_frame(stream, 1, json.dumps(frame).encode(), masked=True)
+
+    def event(stream, kind):
+        opcode, data = receive(stream)
+        assert opcode == 1, opcode
+        result = json.loads(data)
+        assert (
+            result["type"] == kind
+            and token.encode() not in data
+            and other_token.encode() not in data
+        )
+        return result
+
+    def message(stream, ready, text):
+        send(stream, {"type": "message", "channel": ready["channel"], "data": {"text": text}})
+
+    def leases(application, expected):
+        count = a.compose(
+            "exec",
+            "-T",
+            "redis",
+            "sh",
+            "-c",
+            'REDISCLI_AUTH="$(cat /run/secrets/redis_password)" redis-cli --raw ZCARD sonaops:streams:app:"$1"',
+            "sh",
+            application["id"],
+            capture=True,
+        ).stdout
+        assert int(count) == expected, count
+
+    def closed(stream):
+        opcode, data = receive(stream)
+        assert opcode == 8
+        write_frame(stream, 8, data, masked=True)
+        return struct.unpack("!H", data[:2])[0]
+
+    if url.scheme == "https":
+        for status, options in [
+            (401, {"session": None}),
+            (403, {"site": origin}),
+            (400, {"suffix": "?x=1"}),
+            (400, {"Sec-WebSocket-Protocol": "test"}),
+        ]:
+            with debug(status, **options)[0]:
+                pass
+        opening = {
+            "type": "open",
+            "api_id": route["id"],
+            "path": {},
+            "headers": {},
+            "query": {},
+            "access_token": token,
+        }
+        with_pending, first = debug()
+        second, pending = debug()
+        with with_pending, first, second, pending:
+            with debug(429)[0]:
+                pass
+            assert receive(first)[0] is None
+            assert receive(pending)[0] is None
+        connection, stream = debug()
+        with connection, stream:
+            write_frame(stream, 1, b"x" * 16385, masked=True)
+            assert closed(stream) == 1009
+        for invalid in [
+            {"type": "message"},
+            {**opening, "url": a.public},
+            {**opening, "access_token": other_token},
+            {**opening, "headers": {"Authorization": "bad"}},
+        ]:
+            connection, stream = debug()
+            with connection, stream:
+                send(stream, invalid)
+                event(stream, "closed")
+                assert closed(stream) == 1008
+        connection, stream = debug()
+        with connection, stream:
+            send(stream, opening)
+            ready = event(stream, "ready")
+            message(stream, ready, "fixture-counts")
+            assert event(stream, "message")["data"] == {"text": "1/1"}
+            message(stream, ready, "x" * 515)
+            event(stream, "closed")
+            assert closed(stream) == 1009
+        a.eventually(lambda: leases(app, 0))
+
+        def debug_log():
+            query = "?request_id=" + ready["request_id"]
+            row = developer.json(a.portal, "/manage/portal/logs" + query)[0:1]
+            assert row and row[0]["can_debug"] and row[0]["status"] == 101
+            assert row[0]["protocol"] == "websocket" and "diagnostics" not in row[0]
+            assert token not in json.dumps(row) and ready["channel"] not in json.dumps(row)
+
+        a.eventually(debug_log)
+        connection, stream = debug(session=other_developer)
+        with connection, stream:
+            send(stream, {**opening, "access_token": other_token})
+            ready = event(stream, "ready")
+            message(stream, ready, "fixture-counts")
+            assert event(stream, "message")["data"] == {"text": "2/1"}
+            leases(other_app, 1)
+            other_developer.send(a.portal, "/auth/logout", method="POST", payload={}, status=204)
+            assert event(stream, "closed")["request_id"] == ready["request_id"]
+            assert closed(stream) == 1008
+        a.eventually(lambda: leases(other_app, 0))
+        for service in ("edge", "gateway"):
+            logs = a.compose("logs", "--no-color", service, capture=True).stdout
+            assert all(secret not in logs for secret in (token, other_token, ready["channel"]))
+    else:
+        with debug(404)[0]:
+            pass
+
     connection, stream = connect(token, origin, 101)
     peer, peer_stream = connect(other_token, origin, 101)
     try:
+        if url.scheme == "https":
+            write_frame(peer_stream, 1, b'{"text":"fixture-counts"}', masked=True)
+            assert json.loads(receive(peer_stream)[1]) == {"text": "4/2"}
         write_frame(stream, 1, b'{"text":"hello"}', masked=True)
         opcode, data = receive(stream)
         assert opcode == 1 and json.loads(data) == {"text": "hello"}

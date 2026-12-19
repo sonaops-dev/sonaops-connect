@@ -97,7 +97,7 @@ func TestWebSocketProjectionsAndLiveAuthorization(t *testing.T) {
 							return errTransferAuthorizationLost
 						}
 						return nil
-					}, updates, nil)
+					}, updates, nil, nil)
 				}
 				record.finish(r.Context(), writer)
 				records <- record
@@ -179,7 +179,7 @@ func TestWebSocketInvalidMessagesAreBoundedAndIsolated(t *testing.T) {
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		record := callRecord{}
-		item.sendWebSocket(w, r, &record, contract.BuiltRequest{}, "trusted", nil, nil, nil)
+		item.sendWebSocket(w, r, &record, contract.BuiltRequest{}, "trusted", nil, nil, nil, nil)
 		record.settle()
 	}))
 	defer server.Close()
@@ -273,7 +273,7 @@ func TestWebSocketInvalidOpeningHasNoUpstreamAttempt(t *testing.T) {
 			if failure := validateWebSocketHandshake(request, item.plan.WebSocketLimits()); failure != nil {
 				record.fail(writer, *failure)
 			} else {
-				item.sendWebSocket(writer, request, &record, contract.BuiltRequest{}, "trusted", nil, nil, nil)
+				item.sendWebSocket(writer, request, &record, contract.BuiltRequest{}, "trusted", nil, nil, nil, nil)
 			}
 			if writer.Code != test.want || attempts.Load() != 0 {
 				t.Fatalf("invalid handshake gave HTTP %d and %d upstream attempts", writer.Code, attempts.Load())
@@ -296,7 +296,7 @@ func TestWebSocketRefusedUpstreamCannotRetryOrRedirect(t *testing.T) {
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		record := callRecord{}
-		item.sendWebSocket(w, r, &record, contract.BuiltRequest{}, "trusted", nil, nil, nil)
+		item.sendWebSocket(w, r, &record, contract.BuiltRequest{}, "trusted", nil, nil, nil, nil)
 		record.settle()
 	}))
 	defer server.Close()

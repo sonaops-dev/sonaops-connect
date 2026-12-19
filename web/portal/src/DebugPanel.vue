@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDebugSocket } from './useDebugSocket'
 import StatusText from '../../shared/src/StatusText.vue'
 import { businessColumns } from '../../shared/src/typography'
 import { confirmDiscard } from '../../shared/src/decision'
@@ -128,6 +129,33 @@ function chooseTaskOperation(peer: PublicAPI) {
 }
 
 const busy = ref(false)
+const {
+  active: connected,
+  state,
+  entries,
+  draft,
+  buffered,
+  requestID,
+  reason,
+  closeCode,
+  invalid,
+  send,
+  connect,
+  reset,
+  stop: disconnect,
+} = useDebugSocket()
+const socketPolicy = computed(() => displayRoute.value?.websocket_policy)
+const environment = location.origin
+const socketAllowed = computed(
+  () =>
+    location.protocol === 'https:' && socketPolicy.value?.allowed_origins?.includes(environment),
+)
+watch([token, routeChanged, appError], () => reset(), { flush: 'sync' })
+function sendMessage() {
+  if (!socketPolicy.value) return
+  send(socketPolicy.value.max_message_bytes)
+  if (invalid.value) document.querySelector<HTMLTextAreaElement>('.socket-editor textarea')?.focus()
+}
 const cancelPath = ref('')
 let controller: AbortController | undefined
 let contextGeneration = 0
@@ -148,6 +176,8 @@ function hasRequestWork() {
   const initialRaw = opaqueDraft(displayRoute.value?.public_request.raw)
   return (
     busy.value ||
+    connected.value ||
+    !!draft.value ||
     !!query.value ||
     !!body.value ||
     !!cursor.value ||
@@ -256,6 +286,7 @@ function resetRequestResult() {
   latestCursor.value = ''
 }
 function resetApiInputs() {
+  reset()
   resetRequestResult()
   parameters.value = {}
   query.value = ''
@@ -275,7 +306,13 @@ async function useLatestApi() {
 }
 watch(
   apiID,
-  (id) => {
+  (id, previous) => {
+    if (
+      socketPolicy.value ||
+      connected.value ||
+      props.catalog.find((api) => api.id === previous)?.websocket_policy
+    )
+      token.value = ''
     if (props.selected !== id) emit('selectApi', id)
     resetApiInputs()
   },
@@ -441,6 +478,25 @@ async function run(confirmedCancel = false) {
       if (!/^X-Api-Param-/i.test(name)) continue
       if (parameter.required || sendHeaders.value[name])
         headers.set(name, headerValues.value[name] ?? '')
+    }
+    if (active.websocket_policy) {
+      if (!socketAllowed.value || !application.value || connected.value) return
+      const names = Object.keys(active.public_request.headers ?? {}).filter((key) =>
+        headers.has(key),
+      )
+      connect(
+        JSON.stringify({
+          type: 'open',
+          api_id: active.id,
+          access_token: token.value.trim(),
+          path: parameters.value,
+          query: Object.fromEntries(
+            Array.from(new Set(entered.keys()), (key) => [key, entered.getAll(key)]),
+          ),
+          headers: Object.fromEntries(names.map((key) => [key, headers.get(key)])),
+        }),
+      )
+      return
     }
     let data: BodyInit | undefined
     if (active.public_request.body && body.value.trim()) {
@@ -642,15 +698,34 @@ function confirmCancel() {
                 type="primary"
                 html-type="submit"
                 :loading="busy"
-                :disabled="!dataReady || !route || routeChanged || !!appError"
-                >{{ t('debugPanel.sendRequest') }}</Button
+                :disabled="
+                  !dataReady ||
+                  !route ||
+                  routeChanged ||
+                  !!appError ||
+                  connected ||
+                  (!!socketPolicy && !socketAllowed)
+                "
+                >{{ socketPolicy ? t('socket.connect') : t('debugPanel.sendRequest') }}</Button
               ><Button
-                v-if="busy"
-                @click="stop"
+                v-if="busy || connected"
+                @click="connected ? disconnect() : stop()"
                 >{{ t('stream.stop') }}</Button
               >
             </div>
           </div>
+          <Alert
+            v-if="socketPolicy"
+            type="warning"
+            >{{
+              socketAllowed
+                ? t('socket.target', {
+                    origin: environment,
+                    app: application?.name || selectedApp?.name || t('workbench.autoApp'),
+                  })
+                : t('socket.unavailable')
+            }}</Alert
+          >
           <FormItem :label="t('common.application')">
             <Select
               :key="applicationSelectKey"
@@ -962,7 +1037,7 @@ function confirmCancel() {
         </Form></template
       ><template #second>
         <div class="debug-response">
-          <h2>{{ t('debugPanel.response') }}</h2>
+          <h2>{{ socketPolicy ? 'WebSocket' : t('debugPanel.response') }}</h2>
           <Alert
             v-if="error"
             id="debug-error"
@@ -970,7 +1045,47 @@ function confirmCancel() {
             role="alert"
             >{{ error }}</Alert
           >
-          <template v-if="result">
+          <template v-if="socketPolicy">
+            <div role="status">
+              {{ t(`socket.${state}`) }} <code v-if="closeCode">{{ closeCode }} {{ reason }}</code>
+            </div>
+            <code v-if="requestID">{{ requestID }}</code>
+            <Textarea
+              class="socket-editor"
+              v-model="draft"
+              :aria-label="t('socket.message')"
+              :placeholder="t('socket.message')"
+              :disabled="state !== 'ready'"
+              :error="invalid"
+              :auto-size="{ minRows: 3, maxRows: 8 }"
+              @input="invalid = false"
+            />
+            <Alert
+              v-if="invalid"
+              type="error"
+              role="alert"
+              >{{ t('socket.invalid', { bytes: socketPolicy.max_message_bytes }) }}</Alert
+            >
+            <div class="action-row">
+              <Button
+                type="primary"
+                :disabled="state !== 'ready' || !!buffered || !draft.trim()"
+                @click="sendMessage"
+                >{{ t('socket.send') }}</Button
+              >
+              <span v-if="buffered">{{ t('socket.buffered', { bytes: buffered }) }}</span>
+            </div>
+            <div role="log">
+              <div
+                v-for="(entry, index) in entries"
+                :key="index"
+              >
+                <span>{{ entry.time }} · {{ t(`socket.${entry.direction}`) }}</span>
+                <pre class="code-block">{{ entry.text }}</pre>
+              </div>
+            </div>
+          </template>
+          <template v-else-if="result">
             <div class="action-row">
               <StatusText
                 role="status"
