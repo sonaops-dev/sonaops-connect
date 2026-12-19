@@ -2,9 +2,10 @@ package gateway
 
 import (
 	"context"
-	sdk "go.opentelemetry.io/otel/sdk/trace"
 	"testing"
 	"time"
+
+	sdk "go.opentelemetry.io/otel/sdk/trace"
 )
 
 type slowExporter struct {
@@ -24,7 +25,9 @@ func (s slowExporter) ExportSpans(ctx context.Context, _ []sdk.ReadOnlySpan) err
 		return ctx.Err()
 	}
 }
+
 func (s slowExporter) Shutdown(context.Context) error { return nil }
+
 func TestTraceQueueDoesNotBlockBusiness(t *testing.T) {
 	stats := &traceStats{}
 	sink := slowExporter{make(chan struct{}, 1), make(chan struct{})}

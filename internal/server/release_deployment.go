@@ -221,7 +221,9 @@ func (s *service) attachNodeRuntime(parent context.Context, id string, instances
 
 func (i *upstreamDeploymentInstance) readRuntime(text string, now time.Time) {
 	var runtime contract.UpstreamRuntime
-	if json.Unmarshal([]byte(text), &runtime) != nil || len(runtime.Nodes) != len(i.LoadedAddresses) || !runtime.ExpiresAt.After(now) || runtime.ExpiresAt.Sub(runtime.ObservedAt) != contract.NodeRuntimeTTL {
+	if json.Unmarshal([]byte(text), &runtime) != nil || len(runtime.Nodes) != len(i.LoadedAddresses) ||
+		runtime.ObservedAt.After(now.Add(time.Second)) || !runtime.ExpiresAt.After(now) ||
+		runtime.ExpiresAt.Sub(runtime.ObservedAt) != contract.NodeRuntimeTTL {
 		return
 	}
 	i.Runtime = &runtime

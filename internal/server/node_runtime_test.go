@@ -2,9 +2,10 @@ package server
 
 import (
 	"encoding/json"
-	"github.com/sonaops/sonaops-connect/internal/contract"
 	"testing"
 	"time"
+
+	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
 func TestNodeRuntimeFreshness(t *testing.T) {
@@ -16,6 +17,10 @@ func TestNodeRuntimeFreshness(t *testing.T) {
 		t.Fatal("mismatched topology")
 	}
 	item.LoadedAddresses = []string{"one"}
+	item.readRuntime(string(data), now.Add(-2*time.Second))
+	if item.Runtime != nil {
+		t.Fatal("future observation")
+	}
 	item.readRuntime(string(data), now.Add(contract.NodeRuntimeTTL))
 	if item.Runtime != nil {
 		t.Fatal("expired observation")
