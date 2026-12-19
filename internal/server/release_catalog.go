@@ -18,6 +18,7 @@ type releaseCatalogEntry struct {
 	ProductID          string             `json:"product_id"`
 	GroupID            string             `json:"group_id"`
 	GroupName          string             `json:"group_name"`
+	ServicePath        string             `json:"service_path"`
 	Draft              contract.Route     `json:"draft"`
 	Public             contract.PublicAPI `json:"public_definition"`
 }
@@ -33,7 +34,7 @@ func storeReleaseCatalog(ctx context.Context, tx pgx.Tx, version int64, snapshot
 		}
 		entry := releaseCatalogEntry{
 			APIID: route.ID, ServiceID: route.ServiceID, ProductID: route.ProductID,
-			GroupID: route.GroupID, GroupName: route.Group, Draft: storageRoute(route), Public: document,
+			GroupID: route.GroupID, GroupName: route.Group, ServicePath: route.ServicePath, Draft: storageRoute(route), Public: document,
 			RequiredAPIIDs: append([]string{}, requirements[route.ID]...),
 		}
 		if route.ConsumerVersion != nil {

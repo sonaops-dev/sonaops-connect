@@ -51,6 +51,7 @@ func (s *service) managementRoutes() []managementRoute {
 		{"POST", "/api-groups", "api-groups:write", s.createGroup},
 		{"PUT", "/api-groups/{id}", "api-groups:write", s.updateGroup},
 		{"GET", "/services", "services:read", s.services},
+		{"GET", "/service-choices", "services:read", s.serviceChoices},
 		{"GET", "/services/{id}/auth-profiles", "services:read", s.authProfiles},
 		{"GET", "/webhooks/inbound-endpoints/{id}/bundle", "inbound:read", s.exportInboundBundle},
 		{"POST", "/webhooks/inbound-endpoints/bundle/preview", "inbound:write", s.previewInboundBundle},

@@ -442,6 +442,7 @@ CREATE TABLE management.release_api_catalog (
   product_id uuid NOT NULL,
   group_id uuid NOT NULL,
   group_name text NOT NULL,
+  service_path text NOT NULL,
   draft_hash bytea NOT NULL CHECK (octet_length(draft_hash) = 32),
   replacement_version text NOT NULL,
   required_api_ids uuid[] NOT NULL CHECK (cardinality(required_api_ids) <= 2 AND array_position(required_api_ids, NULL) IS NULL),
@@ -450,6 +451,7 @@ CREATE TABLE management.release_api_catalog (
 );
 CREATE INDEX release_api_catalog_product ON management.release_api_catalog(version_id, product_id, api_id);
 CREATE INDEX release_api_catalog_group ON management.release_api_catalog(version_id, group_id, api_id);
+CREATE INDEX release_api_catalog_service ON management.release_api_catalog(version_id, service_id, api_id);
 CREATE TRIGGER immutable_release_api_catalog BEFORE UPDATE OR DELETE ON management.release_api_catalog
   FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
 

@@ -80,6 +80,25 @@ VALUES ('operator_account',$1,'services:read','service',$2,$5),('operator_accoun
 	if len(visibleSource.ReferencedAPIs) != 1 || len(visibleTarget.ReferencedAPIs) != 1 || visibleSource.CanApply || !visibleTarget.CanApply {
 		t.Fatal("read scope must filter references and draft-only attachments must not block application")
 	}
+	choices, err := s.listServiceChoices(scoped)
+	if err != nil || len(choices) != 2 {
+		t.Fatalf("unexpected scoped service choices: %+v, %v", choices, err)
+	}
+	for _, choice := range choices {
+		switch choice.ID {
+		case sourceID:
+			if choice.PublishedConfig == nil || choice.PublishedConfig.Revision != sourceView.PublishedConfig.Revision ||
+				choice.PublishedConfig.CallerIdentity != sourceView.PublishedConfig.CallerIdentity {
+				t.Fatalf("published choice lost its applied identity summary: %+v", choice)
+			}
+		case target.ID:
+			if choice.PublishedConfig != nil {
+				t.Fatalf("unpublished choice claims a runtime configuration: %+v", choice)
+			}
+		default:
+			t.Fatalf("service choice escaped the granted set: %+v", choice)
+		}
+	}
 	access.Scopes = []string{"services:read", "services:apply"}
 	hidden := read(context.WithValue(operatorCtx, managementIdentityKey{}, access), sourceID)
 	if hidden.ReferencedAPIs == nil || len(hidden.ReferencedAPIs) != 0 || hidden.CanApply {

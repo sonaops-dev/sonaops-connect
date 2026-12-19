@@ -212,15 +212,7 @@ func (s *service) attachServiceDeployments(ctx context.Context, items []serviceV
 }
 
 func readServices(ctx context.Context, tx pgx.Tx, id string) ([]serviceView, error) {
-	var releaseID int64
-	if err := tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active").Scan(&releaseID); err != nil {
-		return nil, err
-	}
-	snapshot, err := loadRelease(ctx, tx, releaseID)
-	if err != nil {
-		return nil, err
-	}
-	refs, err := readServiceReferences(ctx, tx, snapshot.Routes)
+	refs, err := readServiceReferences(ctx, tx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -247,61 +239,6 @@ FROM management.services u JOIN management.products p ON p.id=u.owner_product_id
 		}
 		return item, err
 	})
-}
-
-func readServiceReferences(ctx context.Context, tx pgx.Tx, published []contract.Route) (map[string]serviceReferences, error) {
-	rows, err := tx.Query(ctx, `SELECT service_id::text,id::text,name,method,path,
-  coalesce(draft_definition->>'service_path','') FROM management.apis`)
-	if err != nil {
-		return nil, err
-	}
-	publishedByID := make(map[string]contract.Route, len(published))
-	for _, route := range published {
-		publishedByID[route.ID] = route
-	}
-	refs := make(map[string]serviceReferences)
-	addPublished := func(route contract.Route, status serviceReferenceStatus) {
-		refs[route.ServiceID] = append(refs[route.ServiceID], serviceReference{
-			ID: route.ID, Name: route.Name, Method: route.Method, Path: route.Path,
-			ServicePath: route.ServicePath, Status: status,
-		})
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var serviceID string
-		var draft serviceReference
-		if err := rows.Scan(&serviceID, &draft.ID, &draft.Name, &draft.Method, &draft.Path, &draft.ServicePath); err != nil {
-			return nil, err
-		}
-		live, hasPublished := publishedByID[draft.ID]
-		delete(publishedByID, draft.ID)
-		switch {
-		case !hasPublished:
-			draft.Status = serviceReferenceUnpublished
-		case live.ServiceID == serviceID:
-			addPublished(live, serviceReferencePublished)
-			continue
-		default:
-			addPublished(live, serviceReferencePendingSwitch)
-			draft.Status = serviceReferencePendingAttach
-		}
-		refs[serviceID] = append(refs[serviceID], draft)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, route := range publishedByID {
-		addPublished(route, serviceReferencePublished)
-	}
-	for _, references := range refs {
-		slices.SortFunc(references, func(a, b serviceReference) int {
-			if order := strings.Compare(a.Name, b.Name); order != 0 {
-				return order
-			}
-			return strings.Compare(a.ID, b.ID)
-		})
-	}
-	return refs, nil
 }
 
 func (s *service) updateService(w http.ResponseWriter, r *http.Request) {

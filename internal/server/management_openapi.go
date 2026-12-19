@@ -104,6 +104,7 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /api-groups":                                  {"201", groupForm, groupSchema},
 		"PUT /api-groups/{id}":                              {"200", managementSchema[groupUpdateInput](), groupSchema},
 		"GET /services":                                     {"200", nil, managementSchema[[]serviceView]()},
+		"GET /service-choices":                              {"200", nil, managementSchema[[]serviceChoice]()},
 		"POST /services":                                    {"201", managementSchema[serviceCreateInput](), managementSchema[serviceRegistration]()},
 		"GET /services/{id}":                                {"200", nil, managementSchema[serviceView]()},
 		"PUT /services/{id}":                                {"200", managementSchema[serviceUpdateInput](), managementSchema[contract.Service]()},

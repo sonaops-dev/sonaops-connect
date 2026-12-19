@@ -57,25 +57,19 @@ LEFT JOIN management.products published_product ON published_product.id = publis
 WHERE a.id = sqlc.arg(api_id)::uuid;
 
 -- name: ListPublicCatalog :many
-SELECT catalog.public_definition, product.name AS product_name, catalog.replacement_version
-FROM gateway.active active
-JOIN management.release_api_catalog catalog ON catalog.version_id = active.version_id
-JOIN management.apis a ON a.id = catalog.api_id AND a.enabled AND a.consumer_retired_at IS NULL
-  AND (a.consumer_sunset_at IS NULL OR a.consumer_sunset_at > now())
-JOIN management.services u ON u.id = catalog.service_id AND u.enabled
-JOIN management.products product ON product.id = catalog.product_id
-JOIN management.developer_api_permissions p ON p.developer_id = sqlc.arg(developer_id)::uuid AND p.api_id = a.id
-JOIN management.developers d ON d.id = p.developer_id AND d.enabled
-ORDER BY catalog.api_id;
+SELECT public_definition, product_name, replacement_version
+FROM management.visible_public_catalog
+WHERE developer_id = sqlc.arg(developer_id)::uuid
+ORDER BY api_id;
 
 -- name: InsertReleaseCatalog :exec
 INSERT INTO management.release_api_catalog (
-  version_id, api_id, service_id, product_id, group_id, group_name, draft_hash, public_definition, replacement_version, required_api_ids
+  version_id, api_id, service_id, product_id, group_id, group_name, service_path, draft_hash, public_definition, replacement_version, required_api_ids
 )
-SELECT sqlc.arg(version_id)::bigint, entry.api_id, entry.service_id, entry.product_id, entry.group_id, entry.group_name,
+SELECT sqlc.arg(version_id)::bigint, entry.api_id, entry.service_id, entry.product_id, entry.group_id, entry.group_name, entry.service_path,
        sha256(convert_to(entry.draft::text, 'UTF8')), entry.public_definition, entry.replacement_version, entry.required_api_ids
 FROM jsonb_to_recordset(sqlc.arg(entries)::jsonb) AS entry(
-  api_id uuid, service_id uuid, product_id uuid, group_id uuid, group_name text,
+  api_id uuid, service_id uuid, product_id uuid, group_id uuid, group_name text, service_path text,
   draft jsonb, public_definition jsonb, replacement_version text, required_api_ids uuid[]
 );
 
