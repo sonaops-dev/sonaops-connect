@@ -81,17 +81,14 @@ function remember(rows: APIChoice[]) {
   seen.value = new Map([...seen.value, ...rows.map((row) => [row.id, row] as const)])
   emit('labels', rows)
 }
-const browsing = usePageData<APIChoicePage & { cursor?: string }>(
-  async () => {
-    const cursor = cursors.value.at(-1)
-    const page = await props.load({
+const browsing = usePageData<APIChoicePage>(
+  () =>
+    props.load({
       search: search.value || undefined,
-      cursor,
+      cursor: cursors.value.at(-1),
       product_id: product.value || undefined,
       group_id: group.value || undefined,
-    })
-    return { ...page, cursor }
-  },
+    }),
   { items: [] },
   { immediate: false },
 )
@@ -110,6 +107,10 @@ const error = computed(
 function refresh() {
   scopeError.value = ''
   return selectedOnly.value ? selectedLabels.refresh() : browsing.refresh()
+}
+function retry() {
+  if (!selectedOnly.value) cursors.value = []
+  return refresh()
 }
 watch([search, product, group], () => {
   cursors.value = []
@@ -211,7 +212,7 @@ async function changeScope(include: boolean) {
 }
 function next() {
   const cursor = browsing.data.value.next_cursor
-  if (!cursor || busy.value) return
+  if (!cursor || busy.value || browsing.status.value !== 'ready') return
   cursors.value = [...cursors.value, cursor]
   void refresh()
 }
@@ -304,7 +305,7 @@ const states = {
       <template #action
         ><Button
           :loading="busy"
-          @click="refresh"
+          @click="retry"
           >{{ t('pageView.retryPage') }}</Button
         ></template
       >
@@ -354,7 +355,9 @@ const states = {
       >
       <span>{{ t('dataTable.pageNumber', { page: cursors.length + 1 }) }}</span>
       <Button
-        :disabled="disabled || busy || !browsing.data.value.next_cursor"
+        :disabled="
+          disabled || busy || browsing.status.value !== 'ready' || !browsing.data.value.next_cursor
+        "
         @click="next"
         >{{ t('dataTable.next') }}</Button
       >
