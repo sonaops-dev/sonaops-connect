@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import StatusText from '../../shared/src/StatusText.vue'
 import { computed } from 'vue'
-import { Badge } from '@arco-design/web-vue'
 import { t } from '../../shared/src/locale'
 import type { MessageKey } from '../../shared/src/locale'
 import type { UpstreamProbe } from './consoleAPI'
@@ -31,7 +31,7 @@ const summary = computed(() => {
     class="action-row"
     role="status"
   >
-    <Badge
+    <StatusText
       :status="result.code === 'ok' ? 'success' : 'danger'"
       :text="summary"
     />

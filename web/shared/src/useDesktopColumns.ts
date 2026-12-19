@@ -1,4 +1,5 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { columnText } from './typography'
 
 export function useDesktopColumns() {
   const desktop = ref(window.innerWidth > 700)
@@ -13,6 +14,7 @@ export function useDesktopColumns() {
 
 export function listColumnPresentation(action: boolean) {
   return {
+    ...columnText,
     headerCellClass: action ? 'table-action-column' : undefined,
     bodyCellClass: 'business-list-cell',
     ellipsis: !action,

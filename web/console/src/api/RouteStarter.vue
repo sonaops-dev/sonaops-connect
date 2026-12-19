@@ -161,9 +161,7 @@ const valid = computed(
       }}
     </p>
     <div class="preview">
-      <strong>{{
-        resource ? (zh ? '路由预览' : 'Route preview') : zh ? '示例' : 'Example'
-      }}</strong>
+      <span>{{ resource ? (zh ? '路由预览' : 'Route preview') : zh ? '示例' : 'Example' }}</span>
       <code>{{ draft.method }} {{ draft.path }}</code
       ><IconArrowRight /><code>{{ draft.upstream_path }}</code>
       <span v-if="draft.bindings.length"

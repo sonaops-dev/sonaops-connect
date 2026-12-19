@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { computed, ref, watch } from 'vue'
-import { Button, Textarea, Badge } from '@arco-design/web-vue'
+import { Button, Textarea } from '@arco-design/web-vue'
 import SecretInput from '../../../shared/src/SecretInput.vue'
 import { t } from '../../../shared/src/locale'
 import { timestamp, type ReviewablePlan, type TestEvidence } from '../../../shared/src/api'
@@ -177,7 +178,7 @@ function review() {
         >{{ t('review.test') }}</Button
       >
       <template v-if="results[candidate.api_id]">
-        <Badge
+        <StatusText
           :status="results[candidate.api_id].passed ? 'success' : 'danger'"
           :text="results[candidate.api_id].passed ? t('evidence.passed') : t('evidence.failed')"
         />
@@ -263,9 +264,6 @@ function review() {
 .candidate-review > :is(section, fieldset, label, details, pre) {
   min-width: 0;
   width: 100%;
-}
-.candidate-review :is(h3, h4, p) {
-  margin: 0;
 }
 .candidate-review label {
   display: grid;

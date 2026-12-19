@@ -224,7 +224,11 @@ function deactivatePage(element: Element) {
           src="/logo.svg"
           alt=""
         />
-        <strong :title="platform.title">{{ platform.title }}</strong>
+        <span
+          class="product-name"
+          :title="platform.title"
+          >{{ platform.title }}</span
+        >
       </div>
       <div class="topbar-actions">
         <LanguageSelect />
@@ -262,9 +266,11 @@ function deactivatePage(element: Element) {
             v-if="accountOpen"
             id="account-menu-actions"
             class="account-popup"
-            :title="session.email"
             :body-style="{ padding: '8px' }"
           >
+            <template #title
+              ><h3>{{ session.email }}</h3></template
+            >
             <Button
               ref="signOutButton"
               long
@@ -295,7 +301,7 @@ function deactivatePage(element: Element) {
           alt=""
         />
         <div class="brand-name">
-          <strong>{{ platform.title }}</strong>
+          <span class="product-name">{{ platform.title }}</span>
           <span>{{ workspaceName }}</span>
         </div>
         <Button
@@ -319,9 +325,13 @@ function deactivatePage(element: Element) {
             v-for="[group, entries] in groups"
             :key="group"
             :is="group ? MenuItemGroup : 'div'"
-            :title="group || undefined"
             class="workspace-nav-section"
           >
+            <template
+              v-if="group"
+              #title
+              ><span class="nav-group-label">{{ group }}</span></template
+            >
             <MenuItem
               v-for="item in entries"
               :key="item.name"

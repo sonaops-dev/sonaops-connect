@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { computed, watch } from 'vue'
-import { Alert, Badge, Button, Select } from '@arco-design/web-vue'
+import { Alert, Button, Select } from '@arco-design/web-vue'
 import { locale, t } from '../../../shared/src/locale'
 import { timestamp, type PublicAPI } from '../../../shared/src/api'
 import { usePageData, type PageHeading } from '../../../shared/src/pageData'
@@ -291,7 +292,7 @@ const applicationColumns = computed(() => [
               <small>{{ call.application_name }} · {{ timestamp(call.occurred_at) }}</small>
             </div>
             <div class="stack">
-              <Badge
+              <StatusText
                 :status="
                   call.category === 'errors'
                     ? 'danger'
@@ -408,7 +409,7 @@ const applicationColumns = computed(() => [
               :href="'#applications?application_id=' + row.id"
               >{{ row.name }}</a
             >
-            <Badge
+            <StatusText
               v-else-if="column === 1"
               :status="row.enabled ? 'success' : 'normal'"
               :text="row.enabled ? t('common.enabled') : t('common.disabled')"
@@ -469,12 +470,6 @@ header {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-}
-h2 {
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 24px;
-  margin: 0;
 }
 ul {
   list-style: none;

@@ -353,7 +353,7 @@ function reveal(event: Event) {
       v-show="bodyOnly || active === 'body'"
     >
       <div class="body-options">
-        <strong v-if="webhook">JSON · {{ t('requestEditor.requireBody') }}</strong>
+        <span v-if="webhook">JSON · {{ t('requestEditor.requireBody') }}</span>
         <template v-else>
           <div class="control-field">
             {{ t('raw.format')

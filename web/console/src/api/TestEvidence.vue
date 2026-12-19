@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { computed } from 'vue'
-import { Badge } from '@arco-design/web-vue'
 import { timestamp, type TestEvidence } from '../../../shared/src/api'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import { t } from '../../../shared/src/locale'
@@ -73,7 +73,10 @@ const summary = computed(() => {
     role="status"
   >
     <div>
-      <Badge :status="summary.status" /> {{ summary.label }}
+      <StatusText
+        :status="summary.status"
+        :text="summary.label"
+      />
       <span v-if="releaseHint">{{ releaseHint }}</span>
     </div>
     <time

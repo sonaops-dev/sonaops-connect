@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { businessColumns } from '../../shared/src/typography'
 import { computed } from 'vue'
 import { Table } from '@arco-design/web-vue'
 import { IconMinus, IconPlus } from '@arco-design/web-vue/es/icon'
@@ -46,7 +47,7 @@ const columns = computed(() => [
 <template>
   <TableScrollRegion :name="name">
     <Table
-      :columns="columns"
+      :columns="businessColumns(columns)"
       :data="rows"
       :default-expanded-keys="['[]']"
       :indent-size="16"

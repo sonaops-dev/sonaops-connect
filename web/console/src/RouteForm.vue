@@ -847,11 +847,6 @@ watch(activeSection, async (current, previous) => {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0;
-  font-size: 14px;
-  line-height: 24px;
-  font-weight: 500;
-  color: var(--color-text-1);
 }
 .basics-column :deep(.form-grid > *) {
   min-width: 0;
@@ -899,11 +894,6 @@ watch(activeSection, async (current, previous) => {
   border-top: 1px solid var(--line);
   padding-top: 24px;
 }
-.policy-body :deep(h3) {
-  font-size: 14px;
-  font-weight: 500;
-  margin: 0;
-}
 .policy-body :deep(.form-grid) {
   align-items: start;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 288px), 1fr));
@@ -925,7 +915,7 @@ watch(activeSection, async (current, previous) => {
   flex-direction: row;
   gap: 8px;
   align-items: center;
-  color: var(--color-text-1);
+  color: var(--color-text-2);
   font-weight: 400;
 }
 

@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import StatusText from '../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../shared/src/decision'
 import { ref, computed, onBeforeUnmount, watch } from 'vue'
-import { Button, Input, Textarea, Select, Alert, Badge } from '@arco-design/web-vue'
+import { Button, Input, Textarea, Select, Alert } from '@arco-design/web-vue'
 import { upstreamAuthOptions } from './upstreamPresentation'
 import WorkspaceDrawer from '../../shared/src/WorkspaceDrawer.vue'
 import PageRefreshNotice from '../../shared/src/PageRefreshNotice.vue'
@@ -288,7 +289,7 @@ async function confirmControl() {
       </template>
       <template v-else>
         <div class="profile-line">
-          <Badge
+          <StatusText
             :status="selected.enabled ? 'success' : 'normal'"
             :text="t(selected.enabled ? 'common.enabled' : 'common.disabled')"
           />
@@ -311,7 +312,7 @@ async function confirmControl() {
           :key="credential.id"
           class="profile-line"
         >
-          <Badge
+          <StatusText
             :status="credential.state === 'pending' ? 'warning' : 'success'"
             :text="
               t(credential.state === 'pending' ? 'backendAuth.staged' : 'credentialsDialog.active')

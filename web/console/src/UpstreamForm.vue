@@ -334,12 +334,6 @@ function validAddress(value: string) {
   padding-top: 24px;
   border-top: 1px solid var(--color-border-2);
 }
-.upstream-form h2 {
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 500;
-  margin: 0;
-}
 .upstream-form header p {
   margin: 4px 0 0;
   line-height: 22px;

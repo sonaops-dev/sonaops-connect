@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { Badge, Button, Checkbox, Input, Radio, RadioGroup } from '@arco-design/web-vue'
+import { Button, Checkbox, Input, Radio, RadioGroup } from '@arco-design/web-vue'
 import { useConsoleAccess } from '../access'
 import { t, locale } from '../../../shared/src/locale'
 import HttpCompare from './HttpCompare.vue'
@@ -595,7 +596,7 @@ function runTest() {
           >
             <div class="action-row">
               <h3>{{ t('testWorkbench.target') }}</h3>
-              <Badge
+              <StatusText
                 :status="liveTarget === 'pending' ? 'warning' : 'normal'"
                 :text="
                   t(
@@ -779,7 +780,7 @@ function runTest() {
             <div>
               <dt>{{ t('testWorkbench.execution') }}</dt>
               <dd>
-                <Badge
+                <StatusText
                   :status="executionPresentation[execution].badge"
                   :text="t(executionPresentation[execution].label)"
                 />
@@ -990,12 +991,6 @@ function runTest() {
 }
 .test-layout section {
   min-width: 0;
-}
-.test-layout h2,
-.test-layout h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 500;
 }
 .request-panel > h2 {
   margin-bottom: 12px;

@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import StatusText from '../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../shared/src/decision'
 import { t } from '../../shared/src/locale'
-import { Alert, Button, Badge } from '@arco-design/web-vue'
+import { Alert, Button } from '@arco-design/web-vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Application } from '../../shared/src/api'
 import { APIError, request, timestamp } from '../../shared/src/api'
@@ -149,7 +150,7 @@ async function revoke() {
     wide
     @close="requestAction('close')"
   >
-    <strong v-if="mayViewSnapshot">{{ application.name }}</strong>
+    <span v-if="mayViewSnapshot">{{ application.name }}</span>
     <p v-if="mayViewSnapshot">{{ t('credentialsDialog.keepUpToTwoActiveCredentialsRevokeThe') }}</p>
     <Alert
       v-if="!canMutate"
@@ -243,7 +244,7 @@ async function revoke() {
           >
           <template v-if="column === 1">{{ timestamp(row.created_at) }}</template>
           <template v-if="column === 2"
-            ><Badge
+            ><StatusText
               :status="row.revoked_at ? 'normal' : 'success'"
               :text="
                 row.revoked_at ? t('managementClients.revoked') : t('credentialsDialog.active')

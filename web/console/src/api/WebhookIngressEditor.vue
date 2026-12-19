@@ -262,15 +262,6 @@ function confirmToggle() {
   gap: 20px;
   container-type: inline-size;
 }
-h4,
-p {
-  margin: 0;
-}
-h4 {
-  font-size: 14px;
-  line-height: 22px;
-  font-weight: 500;
-}
 .selector {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

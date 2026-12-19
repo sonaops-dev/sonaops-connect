@@ -251,7 +251,6 @@ async function save() {
 }
 .security-row h3 {
   margin: 0 0 4px;
-  font-size: 14px;
 }
 .security-row p {
   margin: 0;

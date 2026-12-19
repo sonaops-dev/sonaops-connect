@@ -282,7 +282,7 @@ watch(
         >
           <div class="interval">
             {{ label(b.from, true) }} – {{ label(b.to, b.from.slice(0, 10) !== b.to.slice(0, 10)) }}
-            <strong
+            <span
               >{{ samples(b).toLocaleString(locale) }}
               {{
                 mode === 'http' || mode === 'stream'
@@ -292,7 +292,7 @@ watch(
                   : zh
                     ? '次请求'
                     : 'requests'
-              }}</strong
+              }}</span
             >
           </div>
           <template v-if="mode === 'volume' || mode === 'success'">
@@ -312,9 +312,9 @@ watch(
                 :key="key"
               >
                 <i :style="{ background: color }" />{{ groups[key] }}
-                <strong>{{
+                <span>{{
                   mode === 'volume' ? b[key].toLocaleString(locale) : rate(b[key], b.total)
-                }}</strong>
+                }}</span>
               </span>
             </div>
           </template>
@@ -327,7 +327,7 @@ watch(
               :key="p"
             >
               {{ p.slice(0, 3).toUpperCase() }}
-              <strong>{{ b[mode][p] === null ? '-' : b[mode][p] + ' ms' }}</strong>
+              <span>{{ b[mode][p] === null ? '-' : b[mode][p] + ' ms' }}</span>
             </span>
           </div>
         </div>
@@ -385,12 +385,6 @@ header,
 header {
   justify-content: space-between;
 }
-h2 {
-  font-size: 14px;
-  line-height: 24px;
-  font-weight: 500;
-  margin: 0;
-}
 .caption,
 .empty {
   color: var(--color-text-2);
@@ -400,10 +394,6 @@ h2 {
 }
 .bucket {
   font-variant-numeric: tabular-nums;
-}
-.bucket strong {
-  font-weight: 500;
-  color: var(--color-text-1);
 }
 .bucket .interval,
 .legend,

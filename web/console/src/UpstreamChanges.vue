@@ -82,7 +82,6 @@ const rows = computed(() => upstreamChanges(props.current, props.next, props.pro
 }
 .change-table thead th {
   background: var(--color-fill-2);
-  font-weight: 500;
 }
 .change-table th:first-child {
   width: 24%;
@@ -132,8 +131,7 @@ const rows = computed(() => upstreamChanges(props.current, props.next, props.pro
   }
   .change-table tbody th:first-child {
     width: auto;
-    font-weight: 500;
-    color: var(--color-text-1);
+    color: var(--color-text-2);
   }
   .change-table td {
     display: grid;

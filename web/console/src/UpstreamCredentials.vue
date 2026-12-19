@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import StatusText from '../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../shared/src/decision'
 import { t } from '../../shared/src/locale'
-import { Alert, Button, Badge } from '@arco-design/web-vue'
+import { Alert, Button } from '@arco-design/web-vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useAction } from '../../shared/src/pageData'
 import Modal from '../../shared/src/Modal.vue'
@@ -235,8 +236,8 @@ async function apply() {
       v-if="!effectiveRestricted"
       class="action-row"
     >
-      <strong>{{ upstream.name }}</strong>
-      <Badge
+      <span>{{ upstream.name }}</span>
+      <StatusText
         :status="upstream.has_active_credential ? 'success' : 'warning'"
         :text="
           upstream.has_active_credential
@@ -287,7 +288,7 @@ async function apply() {
       v-if="pendingID && !effectiveRestricted"
       class="action-row"
     >
-      <Badge
+      <StatusText
         status="warning"
         :text="t('upstreamCredentials.stagedKey')"
       />

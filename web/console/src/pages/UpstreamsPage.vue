@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
@@ -8,7 +9,6 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { watch } from 'vue'
 import {
   Alert,
-  Badge,
   Button,
   Doption,
   Dropdown,
@@ -569,7 +569,7 @@ useListPosition(() => !!(selected.value || form.value))
       v-if="(selected || form) && dialog !== 'apply'"
       #after-title
     >
-      <Badge
+      <StatusText
         v-if="form && formDirty"
         status="warning"
         :text="t('workspace.dirty')"
@@ -578,16 +578,16 @@ useListPosition(() => !!(selected.value || form.value))
         v-if="selected && !form"
         class="action-row"
       >
-        <Badge
+        <StatusText
           :status="selected.enabled ? 'success' : 'danger'"
           :text="t(selected.enabled ? 'common.enabled' : 'common.disabled')"
         />
-        <Badge
+        <StatusText
           v-if="!selected.published"
           status="normal"
           :text="t('upstreams.notPublished')"
         />
-        <Badge
+        <StatusText
           v-if="selected.pending_changes"
           status="warning"
           :text="t('upstreams.pendingChanges')"
@@ -924,7 +924,7 @@ useListPosition(() => !!(selected.value || form.value))
                 "
               >
                 <h3>{{ t('upstreams.signingKey') }}</h3>
-                <Badge
+                <StatusText
                   :status="selected.has_active_credential ? 'success' : 'warning'"
                   :text="
                     t(
@@ -1021,22 +1021,22 @@ useListPosition(() => !!(selected.value || form.value))
               v-if="column === 2"
               class="action-row"
             >
-              <Badge
+              <StatusText
                 v-if="row.published && row.deployment"
                 :status="deploymentLabels[row.deployment.status].status"
                 :text="t(deploymentLabels[row.deployment.status].text)"
               />
-              <Badge
+              <StatusText
                 v-else
                 status="normal"
                 :text="row.published ? t('deployment.submitted') : t('upstreams.notPublished')"
               />
-              <Badge
+              <StatusText
                 v-if="row.published && row.pending_changes"
                 status="warning"
                 :text="t('upstreams.pendingChanges')"
               />
-              <Badge
+              <StatusText
                 v-if="!row.enabled"
                 status="danger"
                 :text="t('common.disabled')"
@@ -1091,7 +1091,7 @@ useListPosition(() => !!(selected.value || form.value))
         @close="registrationUnknown = undefined"
       >
         <p>
-          <strong>{{ registrationUnknown.name }}</strong
+          <span>{{ registrationUnknown.name }}</span
           ><template v-if="registrationUnknown.identifier">
             · <code>{{ registrationUnknown.identifier }}</code></template
           >
@@ -1241,10 +1241,6 @@ useListPosition(() => !!(selected.value || form.value))
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
-  line-height: 24px;
-  font-weight: 500;
-  margin: 0;
 }
 .service-fields,
 .policy-fields {
@@ -1315,9 +1311,7 @@ useListPosition(() => !!(selected.value || form.value))
   gap: 16px;
 }
 .upstream-detail h3 {
-  font-size: 14px;
   font-weight: 400;
-  color: var(--color-text-2);
   margin-bottom: 4px;
 }
 .upstream-detail code {

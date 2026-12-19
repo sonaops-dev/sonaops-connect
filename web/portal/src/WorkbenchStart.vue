@@ -233,12 +233,6 @@ function configure(tab: 'scope' | 'credentials') {
   gap: 8px;
   flex-wrap: wrap;
 }
-h2 {
-  font-size: 14px;
-  line-height: 24px;
-  font-weight: 500;
-  margin: 0;
-}
 p,
 .context {
   color: var(--color-text-2);

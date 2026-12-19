@@ -272,7 +272,6 @@ function fillExample() {
   border-radius: 4px;
 }
 .request-fields legend {
-  font-weight: 600;
   padding: 0 4px;
 }
 </style>

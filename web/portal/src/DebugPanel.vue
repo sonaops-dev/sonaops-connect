@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import StatusText from '../../shared/src/StatusText.vue'
+import { businessColumns } from '../../shared/src/typography'
 import { confirmDiscard } from '../../shared/src/decision'
 import { t } from '../../shared/src/locale'
 import {
@@ -14,7 +16,6 @@ import {
   TabPane,
   Table,
   Tabs,
-  Badge,
   Textarea,
 } from '@arco-design/web-vue'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
@@ -971,7 +972,7 @@ function confirmCancel() {
           >
           <template v-if="result">
             <div class="action-row">
-              <Badge
+              <StatusText
                 role="status"
                 :status="
                   result.status >= 400 ? 'danger' : result.status >= 300 ? 'warning' : 'success'
@@ -1052,10 +1053,12 @@ function confirmCancel() {
                 <Table
                   v-if="result.headers.length"
                   :data="result.headers"
-                  :columns="[
-                    { title: t('requestEditor.header'), dataIndex: 'name' },
-                    { title: t('projectionEditor.value'), dataIndex: 'value' },
-                  ]"
+                  :columns="
+                    businessColumns([
+                      { title: t('requestEditor.header'), dataIndex: 'name' },
+                      { title: t('projectionEditor.value'), dataIndex: 'value' },
+                    ])
+                  "
                   row-key="name"
                   :bordered="false"
                   :pagination="false"
@@ -1144,9 +1147,6 @@ function confirmCancel() {
   background: var(--color-bg-2);
   padding-block: 8px 16px;
 }
-.debug-request .request-bar h2 {
-  margin: 0;
-}
 .debug-request {
   padding-inline-end: 8px;
 }
@@ -1162,11 +1162,12 @@ function confirmCancel() {
 .debug-response {
   overflow-wrap: anywhere;
 }
+.debug-request .request-bar h2 {
+  margin: 0;
+}
 .debug-request h2,
 .debug-response h2 {
   margin: 0 0 20px;
-  font-size: 16px;
-  font-weight: 600;
 }
 .endpoint-preview {
   display: flex;

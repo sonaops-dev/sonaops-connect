@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { computed, ref, watch } from 'vue'
-import { Alert, Button, Badge, RadioGroup, Radio } from '@arco-design/web-vue'
+import { Alert, Button, RadioGroup, Radio } from '@arco-design/web-vue'
 import { IconRight } from '@arco-design/web-vue/es/icon'
 import OverviewShell from '../../../shared/src/OverviewShell.vue'
 import OverviewMetrics from '../../../shared/src/OverviewMetrics.vue'
@@ -386,18 +387,20 @@ const alerts = computed(() => {
               <div class="health">
                 <div>
                   <span>{{ zh ? '就绪实例' : 'Ready instances' }}</span
-                  ><strong>{{ deployment.ready }} / {{ deployment.total }}</strong>
+                  ><span class="health-value">{{ deployment.ready }} / {{ deployment.total }}</span>
                 </div>
                 <div>
                   <span>{{ zh ? '当前版本' : 'Current release' }}</span
-                  ><strong>{{ data.active_version ? '#' + data.active_version : '-' }}</strong>
+                  ><span class="health-value">{{
+                    data.active_version ? '#' + data.active_version : '-'
+                  }}</span>
                 </div>
               </div>
               <dl class="facts">
                 <div>
                   <dt>{{ zh ? '当前在线' : 'Live status' }}</dt>
                   <dd>
-                    <Badge
+                    <StatusText
                       :status="deploymentLabels[deployment.status].status"
                       :text="t(deploymentLabels[deployment.status].text)"
                     />
@@ -406,7 +409,7 @@ const alerts = computed(() => {
                 <div v-if="data.confirmation">
                   <dt>{{ zh ? '发布确认' : 'At release' }}</dt>
                   <dd>
-                    <Badge
+                    <StatusText
                       :status="deploymentLabels[data.confirmation.status].status"
                       :text="t(deploymentLabels[data.confirmation.status].text)"
                     />
@@ -451,7 +454,7 @@ const alerts = computed(() => {
               <span>{{ t(`callLogs.reason.${r.reason}`) }}</span
               ><span>{{ r.count }} · {{ rate(r.count, data.total - data.success) }}</span>
               <i
-                ><b
+                ><span
                   :style="{
                     width: (r.count * 100) / (data.total - data.success) + '%',
                     background: colors[r.category],
@@ -535,12 +538,6 @@ header,
 section > h2 {
   margin-bottom: var(--overview-gap);
 }
-h2 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 24px;
-}
 .health {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -551,11 +548,10 @@ h2 {
   border-inline-start: 1px solid var(--color-border-2);
   padding-inline-start: 16px;
 }
-.health strong {
+.health-value {
   display: block;
-  font-size: 22px;
-  font-weight: 500;
-  line-height: 32px;
+  font-size: 20px;
+  line-height: 28px;
   color: var(--color-text-1);
 }
 .endpoint {
@@ -568,7 +564,7 @@ h2 {
 }
 .position {
   flex: none;
-  color: var(--color-text-3);
+  color: var(--color-text-2);
   font-size: 12px;
 }
 .endpoint > div > * {
@@ -580,7 +576,7 @@ h2 {
 .endpoint small {
   font-family: monospace;
   font-size: 13px;
-  color: var(--color-text-3);
+  color: var(--color-text-2);
 }
 .stack > section > :last-child {
   margin-bottom: 0;
@@ -655,7 +651,7 @@ small {
   align-items: center;
 }
 .reason i,
-.reason b {
+.reason i > span {
   display: block;
   height: 5px;
   border-radius: 2px;

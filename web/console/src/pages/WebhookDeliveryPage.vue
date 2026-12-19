@@ -1,17 +1,9 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
 import SuggestKey from '../SuggestKey.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import {
-  Alert,
-  Button,
-  Dropdown,
-  Doption,
-  Input,
-  Select,
-  Badge,
-  Textarea,
-} from '@arco-design/web-vue'
+import { Alert, Button, Dropdown, Doption, Input, Select, Textarea } from '@arco-design/web-vue'
 import { APIError, message, timestamp, uiMessage } from '../../../shared/src/api'
 import DataTable from '../../../shared/src/DataTable.vue'
 import ListToolbar from '../../../shared/src/ListToolbar.vue'
@@ -478,7 +470,7 @@ async function showAttempts(delivery: Delivery) {
             class="list-toolbar__field"
             @change="changeTarget"
           />
-          <Badge
+          <StatusText
             v-if="target"
             :status="target.enabled ? 'success' : 'normal'"
             :text="t(target.enabled ? 'common.enabled' : 'common.disabled')"
@@ -523,7 +515,7 @@ async function showAttempts(delivery: Delivery) {
         <template #default="{ row, column }">
           <span v-if="column === 0">{{ row.event_key }}</span>
           <template v-if="column === 1">
-            <Badge
+            <StatusText
               :status="
                 row.state === 'succeeded'
                   ? 'success'

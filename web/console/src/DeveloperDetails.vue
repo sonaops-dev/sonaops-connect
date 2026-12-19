@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import StatusText from '../../shared/src/StatusText.vue'
+import { businessColumns } from '../../shared/src/typography'
 import { confirmDiscard } from '../../shared/src/decision'
 import { providePageVisibility } from '../../shared/src/pageVisibility'
 import { apiSelectionFingerprint } from './apiSelectionFingerprint'
@@ -15,7 +17,6 @@ import {
 } from 'vue'
 import {
   Alert,
-  Badge,
   Button,
   Form,
   FormItem,
@@ -495,7 +496,7 @@ async function saveAccount() {
           :title="identity?.name"
           >{{ identity?.name || t('developerDetails.developer') }}</span
         >
-        <Badge
+        <StatusText
           v-if="identity"
           :status="identity.enabled ? 'success' : 'normal'"
           :text="t(identity.enabled ? 'common.enabled' : 'common.disabled')"
@@ -724,7 +725,7 @@ async function saveAccount() {
               <section class="setting-row">
                 <div>
                   <h3>{{ t('developerDetails.portalLogin') }}</h3>
-                  <Badge
+                  <StatusText
                     :status="developer.account_enabled ? 'success' : 'normal'"
                     :text="
                       t(
@@ -779,7 +780,7 @@ async function saveAccount() {
                     v-if="developer.must_change_password"
                     class="action-row"
                   >
-                    <Badge
+                    <StatusText
                       status="warning"
                       :text="t('developerDetails.temporaryPassword')"
                     />
@@ -898,10 +899,12 @@ async function saveAccount() {
                   row-key="id"
                   :pagination="false"
                   :bordered="false"
-                  :columns="[
-                    { title: t('developerDetails.grantChange'), slotName: 'change', width: 110 },
-                    { title: t('common.api'), slotName: 'api' },
-                  ]"
+                  :columns="
+                    businessColumns([
+                      { title: t('developerDetails.grantChange'), slotName: 'change', width: 110 },
+                      { title: t('common.api'), slotName: 'api' },
+                    ])
+                  "
                 >
                   <template #change="{ record }">
                     <Tag :color="record.added ? 'green' : 'red'">{{
@@ -1068,7 +1071,7 @@ async function saveAccount() {
                     :value="row.id"
                   />
                 </div>
-                <Badge
+                <StatusText
                   v-else-if="column === 1"
                   :status="row.enabled ? 'success' : 'normal'"
                   :text="t(row.enabled ? 'common.enabled' : 'common.disabled')"
@@ -1151,7 +1154,7 @@ async function saveAccount() {
     @close="unknownReset = ''"
   >
     <p>
-      <strong>{{ unknownReset }}</strong>
+      <span>{{ unknownReset }}</span>
     </p>
     <p>{{ t('temporaryRecovery.reset') }}</p>
   </Modal>
@@ -1241,7 +1244,7 @@ async function saveAccount() {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.developer-identity :deep(.arco-badge) {
+.developer-identity .status-text {
   flex: none;
   white-space: nowrap;
 }
@@ -1267,11 +1270,6 @@ async function saveAccount() {
   gap: 8px 16px;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.developer-tab-content h3 {
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 22px;
 }
 .developer-fields {
   display: grid;

@@ -429,10 +429,6 @@ section,
   color: var(--color-text-2);
   gap: 6px;
 }
-h2 {
-  margin: 0;
-  font-size: 16px;
-}
 i {
   color: rgb(var(--danger-6));
   font-style: normal;
@@ -521,7 +517,7 @@ i {
   transform: rotate(180deg);
 }
 .rule-fields .remove-rule {
-  color: var(--color-text-3);
+  color: var(--color-text-2);
   padding: 0;
 }
 .rule-fields .remove-rule:hover {

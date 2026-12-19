@@ -66,9 +66,9 @@ dt {
 }
 dd {
   margin: 4px 0 0;
+  color: var(--color-text-1);
   font-size: 28px;
   line-height: 36px;
-  font-weight: 500;
   overflow-wrap: anywhere;
 }
 .danger {
@@ -76,9 +76,9 @@ dd {
 }
 .delta {
   font-size: 12px;
-  line-height: var(--overview-padding);
+  line-height: 20px;
   font-weight: 400;
-  color: var(--color-text-3);
+  color: var(--color-neutral-7);
 }
 .delta span {
   color: var(--color-text-2);

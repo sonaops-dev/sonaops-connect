@@ -148,7 +148,7 @@ function confirmRemove() {
     </div>
     <div class="variables">
       <div class="variable-heading">
-        <strong>{{ locale === 'zh-CN' ? '输入变量' : 'Input variables' }}</strong>
+        <span>{{ locale === 'zh-CN' ? '输入变量' : 'Input variables' }}</span>
         <Button
           type="text"
           size="small"
@@ -271,12 +271,6 @@ function confirmRemove() {
 i {
   color: rgb(var(--danger-6));
   font-style: normal;
-}
-.code label,
-.variables strong {
-  font-size: 14px;
-  color: var(--color-text-1);
-  font-weight: 600;
 }
 .code :deep(textarea) {
   font-family: ui-monospace, monospace;

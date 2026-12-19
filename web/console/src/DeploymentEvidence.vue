@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Badge, TypographyText } from '@arco-design/web-vue'
+import StatusText from '../../shared/src/StatusText.vue'
+import { TypographyText } from '@arco-design/web-vue'
 import { computed } from 'vue'
 import { timestamp } from '../../shared/src/api'
 import { t } from '../../shared/src/locale'
@@ -23,7 +24,7 @@ const lastConfirmation = computed(() =>
   <section class="deployment-evidence">
     <header>
       <h3>{{ t(current ? 'deployment.currentState' : 'deployment.historicalState') }}</h3>
-      <Badge
+      <StatusText
         :status="deploymentLabels[deployment.status].status"
         :text="t(deploymentLabels[deployment.status].text)"
       />
@@ -50,7 +51,7 @@ const lastConfirmation = computed(() =>
         >
           <header>
             <span>{{ row.name }}</span>
-            <Badge
+            <StatusText
               :status="row.ready ? 'success' : 'warning'"
               :text="t(row.ready ? 'deployment.ready' : 'deployment.notReady')"
             />
@@ -106,20 +107,14 @@ header {
   flex-wrap: wrap;
   gap: 12px;
 }
-h3,
-p,
-dd,
-ul {
-  margin: 0;
-}
-h3 {
-  font-size: 16px;
-  font-weight: 500;
-}
 summary {
   cursor: pointer;
   color: rgb(var(--primary-6));
   line-height: 24px;
+}
+dd,
+ul {
+  margin: 0;
 }
 ul {
   list-style: none;

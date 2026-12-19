@@ -587,7 +587,7 @@ function setNumber(
       @keydown.esc.stop="close"
     >
       <div class="panel-heading">
-        <strong>{{ label }} · {{ type }}</strong
+        <span>{{ label }} · {{ type }}</span
         ><Button
           :aria-label="ui('关闭', 'Close')"
           @click="close"
@@ -848,7 +848,6 @@ function setNumber(
 .views button[aria-pressed='true'] {
   color: rgb(var(--primary-6));
   background: var(--color-primary-light-1);
-  font-weight: 500;
 }
 .required-cell,
 .header span:nth-child(3),
@@ -926,10 +925,6 @@ function setNumber(
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-}
-.schema-toolbar h2 {
-  font-size: 16px;
-  line-height: 24px;
 }
 .live-preview {
   min-width: 0;

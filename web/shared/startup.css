@@ -9,7 +9,7 @@ html[data-workspace-startup][data-startup-theme='dark'] {
 
 #workspace-startup {
   --startup-accent: #165dff;
-  --startup-text: #1d2129;
+  --startup-text: #4e5969;
   --startup-surface: #fff;
   --startup-card: #fff;
   --startup-border: #e5e6eb;
@@ -28,7 +28,7 @@ html[data-workspace-startup][data-startup-theme='dark'] {
 
 [data-startup-theme='dark'] #workspace-startup {
   --startup-accent: #4080ff;
-  --startup-text: #f2f3f5;
+  --startup-text: rgb(255 255 255 / 70%);
   --startup-surface: #101114;
   --startup-card: #17181c;
   --startup-border: #2e3036;
@@ -67,9 +67,9 @@ html[data-workspace-startup][data-startup-theme='dark'] {
 
 .workspace-startup-wordmark {
   margin-top: 18px;
-  font-size: 19px;
-  font-weight: 700;
-  line-height: 1.3;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 26px;
   color: var(--startup-text);
   background-image: linear-gradient(
     90deg,
@@ -120,6 +120,7 @@ html[data-workspace-startup][data-startup-theme='dark'] {
 .workspace-startup-error {
   gap: 16px;
   font-size: 14px;
+  line-height: 22px;
 }
 
 .workspace-startup-error button {

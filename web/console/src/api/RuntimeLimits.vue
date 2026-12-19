@@ -155,7 +155,6 @@ const summary = computed(() => {
 <style scoped>
 summary {
   cursor: pointer;
-  font-weight: 500;
   line-height: 24px;
 }
 details[open] summary {

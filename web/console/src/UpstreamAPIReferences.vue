@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import StatusText from '../../shared/src/StatusText.vue'
 import { computed, ref, watch } from 'vue'
-import { Badge, Input } from '@arco-design/web-vue'
+import { Input } from '@arco-design/web-vue'
 import { IconSearch } from '@arco-design/web-vue/es/icon'
 import { locale, t } from '../../shared/src/locale'
 import DataTable from '../../shared/src/DataTable.vue'
@@ -83,7 +84,7 @@ function apiLink(id?: string) {
           <code v-else-if="column === 1">{{ row.method }}</code>
           <code v-else-if="column === 2">{{ row.path }}</code>
           <code v-else-if="column === 3">{{ row.upstream_path || '-' }}</code>
-          <Badge
+          <StatusText
             v-else
             :status="statuses[row.status].badge"
             :text="t(statuses[row.status].label)"

@@ -200,7 +200,6 @@ function hint(key: keyof GovernanceLimits) {
   }
   .scope {
     grid-column: 1/-1;
-    font-weight: 500;
   }
   .mobile-label {
     display: block;

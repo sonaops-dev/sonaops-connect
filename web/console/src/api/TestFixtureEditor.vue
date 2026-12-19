@@ -229,7 +229,6 @@ defineExpose({ validate, fixtureText })
   border-radius: 4px;
 }
 .fixture-panel legend {
-  font-weight: 500;
   padding: 0 4px;
 }
 .fixture-status {

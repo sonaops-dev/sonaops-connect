@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import NetworkList from '../../../shared/src/NetworkList.vue'
@@ -7,17 +8,7 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import { t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import {
-  Alert,
-  Button,
-  Form,
-  FormItem,
-  Input,
-  TabPane,
-  Tabs,
-  Badge,
-  Textarea,
-} from '@arco-design/web-vue'
+import { Alert, Button, Form, FormItem, Input, TabPane, Tabs, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import APISelection from '../../../shared/src/APISelection.vue'
@@ -308,7 +299,7 @@ async function save() {
               ><span>{{ row.name }}</span>
             </template>
             <template v-if="column === 1"
-              ><Badge
+              ><StatusText
                 :status="row.enabled ? 'success' : 'normal'"
                 :text="row.enabled ? t('common.enabled') : t('common.disabled')"
             /></template>
@@ -366,7 +357,7 @@ async function save() {
             class="application-summary"
           >
             <span>{{ editingApplication.name }}</span>
-            <Badge
+            <StatusText
               :status="editingApplication.enabled ? 'success' : 'normal'"
               :text="editingApplication.enabled ? t('common.enabled') : t('common.disabled')"
             />

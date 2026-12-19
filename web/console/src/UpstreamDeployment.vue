@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import StatusText from '../../shared/src/StatusText.vue'
 import { computed, onMounted, onUnmounted } from 'vue'
-import { Alert, Badge, Button } from '@arco-design/web-vue'
+import { Alert, Button } from '@arco-design/web-vue'
 import { t } from '../../shared/src/locale'
 import { usePageData } from '../../shared/src/pageData'
 import { admin } from './consoleAPI'
@@ -62,7 +63,7 @@ onUnmounted(() => clearInterval(timer))
         class="gateway-state"
         role="status"
       >
-        <Badge
+        <StatusText
           :status="deploymentLabels[view.status].status"
           :text="t(deploymentLabels[view.status].text)"
         />
@@ -132,9 +133,6 @@ onUnmounted(() => clearInterval(timer))
   gap: 8px;
   align-items: center;
   margin: 0 0 12px;
-  font-size: 14px;
-  line-height: 24px;
-  font-weight: 500;
 }
 .gateway-state {
   display: flex;

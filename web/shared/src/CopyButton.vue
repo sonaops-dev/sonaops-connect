@@ -56,7 +56,10 @@ async function copy() {
       >
         <template #icon>
           <IconCheck v-if="state === 'copied'" />
-          <IconCopy v-else />
+          <IconCopy
+            v-else
+            class="copy-icon"
+          />
         </template>
       </Button>
     </Tooltip>
@@ -84,6 +87,9 @@ async function copy() {
   flex: none;
   vertical-align: middle;
   font-size: 16px;
+}
+.copy-button:not(:hover, :focus-visible) .copy-icon {
+  color: var(--color-neutral-7);
 }
 .manual-copy {
   display: grid;

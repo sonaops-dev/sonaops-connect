@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import NetworkList from '../../../shared/src/NetworkList.vue'
@@ -8,7 +9,7 @@ import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import GovernanceEditor from '../../../shared/src/GovernanceEditor.vue'
 import { t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Alert, Button, Form, FormItem, Input, Badge, Tag, Textarea } from '@arco-design/web-vue'
+import { Alert, Button, Form, FormItem, Input, Tag, Textarea } from '@arco-design/web-vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import SearchForm from '../../../shared/src/SearchForm.vue'
@@ -182,7 +183,7 @@ function resetFilters() {
               r.developer_name || t('applications.unknownDeveloper')
             }}</template>
             <template v-if="column === 2"
-              ><Badge
+              ><StatusText
                 :status="r.enabled ? 'success' : 'normal'"
                 :text="r.enabled ? t('common.enabled') : t('common.disabled')"
             /></template>
@@ -237,7 +238,7 @@ function resetFilters() {
           <div class="application-summary">
             <span class="muted">{{ t('developerDetails.developer') }}</span>
             <span>{{ record.developer }}</span>
-            <Badge
+            <StatusText
               :status="record.enabled ? 'success' : 'normal'"
               :text="record.enabled ? t('common.enabled') : t('common.disabled')"
             />

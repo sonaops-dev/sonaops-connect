@@ -269,7 +269,7 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
       </div>
       <aside v-show="active">
         <div class="toolbar">
-          <strong>{{ tr('映射设置', 'Mapping settings') }}</strong>
+          <h3>{{ tr('映射设置', 'Mapping settings') }}</h3>
           <Button
             size="mini"
             :aria-label="tr('关闭', 'Close')"
@@ -350,7 +350,7 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
   flex-wrap: wrap;
   overflow-wrap: anywhere;
 }
-.toolbar :is(h2, strong) {
+.toolbar :is(h2, h3) {
   margin: 0 auto 0 0;
 }
 .toolbar:has(.muted) h2 {
@@ -390,7 +390,7 @@ td {
 }
 th {
   color: var(--color-text-2);
-  font-weight: 500;
+  font-weight: 400;
 }
 th,
 tr:nth-child(even) {

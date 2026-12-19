@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import StatusText from '../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../shared/src/decision'
-import { Alert, Badge, Button, Input, InputNumber } from '@arco-design/web-vue'
+import { Alert, Button, Input, InputNumber } from '@arco-design/web-vue'
 import { computed, ref, watch } from 'vue'
 import { timestamp, uiMessage } from '../../shared/src/api'
 import WorkspaceDrawer from '../../shared/src/WorkspaceDrawer.vue'
@@ -259,7 +260,7 @@ async function confirmControl() {
             :name="t('backendAuth.profileId')"
             :value="profile.id"
           />
-          <Badge
+          <StatusText
             :status="profile.enabled ? 'success' : 'normal'"
             :text="t(profile.enabled ? 'common.enabled' : 'common.disabled')"
           />
@@ -331,7 +332,7 @@ async function confirmControl() {
             :key="version.id"
             class="action-row"
           >
-            <Badge
+            <StatusText
               :status="
                 version.state === 'active'
                   ? 'success'

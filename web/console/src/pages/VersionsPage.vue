@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
+import { businessColumns } from '../../../shared/src/typography'
 import { confirmDiscard } from '../../../shared/src/decision'
 import { t } from '../../../shared/src/locale'
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
-import { Alert, Button, Table, Badge, Tag, Textarea, Select } from '@arco-design/web-vue'
+import { Alert, Button, Table, Tag, Textarea, Select } from '@arco-design/web-vue'
 import { useConsoleAccess } from '../access'
 import CandidateReview from '../api/CandidateReview.vue'
 import MockRecovery from '../api/MockRecovery.vue'
@@ -332,13 +334,13 @@ useListPosition(() => !!record.value)
             <template v-if="column === 4">{{ r.route_count }}</template>
             <template v-if="column === 5">{{ r.upstream_count }}</template>
             <template v-if="column === 6">
-              <Badge
+              <StatusText
                 :status="deploymentLabels[r.deployment.status].status"
                 :text="t(deploymentLabels[r.deployment.status].text)"
               />
             </template>
             <template v-if="column === 7 && r.current_deployment">
-              <Badge
+              <StatusText
                 :status="deploymentLabels[r.current_deployment.status].status"
                 :text="t(deploymentLabels[r.current_deployment.status].text)"
               />
@@ -425,11 +427,13 @@ useListPosition(() => !!record.value)
           row-key="id"
           :pagination="false"
           :bordered="false"
-          :columns="[
-            { title: t('versions.changeKind'), slotName: 'kind', width: 116 },
-            { title: t('common.name'), dataIndex: 'name', width: 180 },
-            { title: t('versions.endpoint'), slotName: 'route' },
-          ]"
+          :columns="
+            businessColumns([
+              { title: t('versions.changeKind'), slotName: 'kind', width: 116 },
+              { title: t('common.name'), dataIndex: 'name', width: 180 },
+              { title: t('versions.endpoint'), slotName: 'route' },
+            ])
+          "
           :scroll="{ x: 660 }"
         >
           <template #kind="{ record: row }">
@@ -607,15 +611,6 @@ useListPosition(() => !!record.value)
   padding: 24px;
   overflow-wrap: anywhere;
 }
-.release-editor p,
-.deployment-summary p,
-.release-editor h3 {
-  margin: 0;
-}
-.release-editor h3 {
-  font-size: 14px;
-  font-weight: 500;
-}
 .release-baseline,
 .release-actions {
   display: flex;
@@ -642,7 +637,7 @@ useListPosition(() => !!record.value)
   border-bottom: 1px solid var(--color-border-2);
 }
 .deployment-note {
-  color: var(--color-text-1);
+  color: var(--color-text-2);
   white-space: pre-wrap;
 }
 </style>

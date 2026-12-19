@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
 import SuggestKey from '../SuggestKey.vue'
@@ -9,7 +10,6 @@ import { t } from '../../../shared/src/locale'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Alert,
-  Badge,
   Button,
   Doption,
   Dropdown,
@@ -976,7 +976,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
       v-if="currentApi && canEditCurrent"
       #after-title
     >
-      <Badge
+      <StatusText
         :status="
           currentApi.publication_status === 'unpublished_changes'
             ? 'warning'
@@ -1450,7 +1450,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
             </template>
             <template #group="{ record: row }">{{ row.group || '-' }}</template>
             <template #release="{ record: row }"
-              ><Badge
+              ><StatusText
                 :status="
                   row.publication_status === 'unpublished_changes'
                     ? 'warning'
@@ -1467,7 +1467,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
                 "
             /></template>
             <template #availability="{ record: row }"
-              ><Badge
+              ><StatusText
                 :status="row.enabled ? 'success' : 'normal'"
                 :text="row.enabled ? t('common.enabled') : t('common.disabled')"
             /></template>
@@ -1785,7 +1785,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
   gap: 6px;
   min-height: 32px;
   overflow-wrap: anywhere;
-  color: var(--color-text-1);
+  color: var(--color-text-2);
 }
 .api-editor-form.basic-info {
   background: var(--color-bg-2);
@@ -1815,14 +1815,6 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
 }
 .publish-review {
   gap: 20px;
-}
-.publish-review h2,
-.publish-review p {
-  margin: 0;
-}
-.publish-review h2 {
-  font-size: 14px;
-  font-weight: 500;
 }
 .change {
   padding-block: 12px;

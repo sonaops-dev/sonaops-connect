@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { descriptionText } from '../../../shared/src/typography'
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
 import { locale, t, type MessageKey } from '../../../shared/src/locale'
 import { computed, ref, watch } from 'vue'
@@ -152,6 +153,7 @@ watch(
       @cancel="selected = undefined"
     >
       <Descriptions
+        v-bind="descriptionText"
         v-if="selected"
         :column="1"
         bordered

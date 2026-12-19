@@ -327,10 +327,6 @@ watch(
   gap: 12px;
   flex-wrap: wrap;
 }
-h2,
-p {
-  margin: 0;
-}
 .loading {
   display: flex;
   align-items: center;
@@ -338,10 +334,6 @@ p {
   min-height: 100px;
   gap: 8px;
   color: var(--color-text-2);
-}
-h2 {
-  font-size: 16px;
-  font-weight: 500;
 }
 .samples {
   display: grid;

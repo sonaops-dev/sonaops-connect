@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
+import { descriptionText } from '../../../shared/src/typography'
 import { confirmDiscard } from '../../../shared/src/decision'
 import ScopePresets from '../ScopePresets.vue'
 import QuickValues from '../../../shared/src/QuickValues.vue'
@@ -14,7 +16,6 @@ import {
   CheckboxGroup,
   Input,
   Textarea,
-  Badge,
   Alert,
 } from '@arco-design/web-vue'
 import WorkspaceDrawer from '../../../shared/src/WorkspaceDrawer.vue'
@@ -335,7 +336,7 @@ async function revoke() {
                 [client.allow_rest && 'REST', client.allow_mcp && 'MCP'].filter(Boolean).join(', ')
               }} </template
             ><template v-else-if="column === 2">{{ client.scopes.length }}</template>
-            <Badge
+            <StatusText
               v-else-if="column === 3"
               :status="client.enabled ? 'success' : 'normal'"
               :text="client.enabled ? t('common.enabled') : t('common.disabled')"
@@ -380,6 +381,7 @@ async function revoke() {
         @cancel="detailId = undefined"
       >
         <Descriptions
+          v-bind="descriptionText"
           v-if="detail && !restricted"
           :column="1"
         >
@@ -517,7 +519,7 @@ async function revoke() {
         wide
         @close="closeCredentials"
       >
-        <strong v-if="!restricted">{{ selected.name }}</strong>
+        <span v-if="!restricted">{{ selected.name }}</span>
         <dl
           v-if="!restricted"
           class="management-connection"
@@ -664,7 +666,7 @@ async function revoke() {
                   :value="credential.id"
               /></template>
               <template v-else-if="column === 1">{{ timestamp(credential.expires_at) }}</template>
-              <Badge
+              <StatusText
                 v-else-if="column === 2"
                 :status="
                   credential.revoked_at || Date.parse(credential.expires_at) <= Date.now()
@@ -763,7 +765,6 @@ async function revoke() {
 .credential-heading {
   margin: 0;
   font-size: 14px;
-  font-weight: 500;
 }
 .management-connection > div {
   display: flex;

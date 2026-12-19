@@ -31,6 +31,7 @@ const emit = defineEmits<{ close: []; submit: [] }>()
 
 <template>
   <ArcoModal
+    body-class="business-copy"
     :visible="modalVisible"
     :title="title"
     :width="wide ? 'min(760px, 94vw)' : 'min(520px, 94vw)'"

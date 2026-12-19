@@ -174,7 +174,7 @@ function confirmChange() {
         :data-mapping-key="row.key"
         @reveal-field="active = row.key"
       >
-        <strong>{{ row.name }}</strong>
+        <span>{{ row.name }}</span>
         <label v-if="row.parent"
           >{{ t(message ? 'workspace.socketTarget' : 'projectionEditor.publicPropertyName') }}
           <Input
@@ -282,7 +282,7 @@ function confirmChange() {
   align-items: center;
   text-align: start;
   min-height: 44px;
-  color: var(--color-text-1);
+  color: var(--color-text-2);
   padding: 8px;
   width: 100%;
   background: transparent;
@@ -294,7 +294,6 @@ function confirmChange() {
 .heading {
   cursor: default;
   background: var(--color-fill-2);
-  font-weight: 600;
 }
 button.columns:hover {
   background: var(--color-fill-1);

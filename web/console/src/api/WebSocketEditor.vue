@@ -88,7 +88,7 @@ function addOrigin() {
       </section>
     </div>
     <div class="origins">
-      <strong>{{ t('workspace.websocket.origin') }}</strong>
+      <span>{{ t('workspace.websocket.origin') }}</span>
       <div
         v-for="(_, index) in policy.allowed_origins"
         :key="index"
@@ -204,10 +204,6 @@ function addOrigin() {
     gap: 28px;
   }
 }
-h3 {
-  font-size: 15px;
-  margin: 0;
-}
 .limits h3 {
   margin-bottom: 14px;
 }
@@ -266,6 +262,5 @@ h3 {
 .parts button[aria-pressed='true'] {
   color: rgb(var(--primary-6));
   border-color: currentColor;
-  font-weight: 600;
 }
 </style>

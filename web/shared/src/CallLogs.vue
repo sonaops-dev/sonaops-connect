@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import StatusText from './StatusText.vue'
 import ListToolbar from './ListToolbar.vue'
 import CopyButton from './CopyButton.vue'
 import WorkspaceDrawer from './WorkspaceDrawer.vue'
 import { t } from './locale'
-import { Alert, Button, RangePicker, Input, Select, Badge } from '@arco-design/web-vue'
+import { Alert, Button, RangePicker, Input, Select } from '@arco-design/web-vue'
 import { IconClose, IconDown, IconUp } from '@arco-design/web-vue/es/icon'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import DataTable from './DataTable.vue'
@@ -546,12 +547,12 @@ watch(
             <template v-if="column === 1">{{ applicationName(row) }}</template>
             <template v-if="column === 2">{{ apiName(row) }}</template>
             <template v-if="column === 3">
-              <Badge
+              <StatusText
                 :status="tone[row.result_group]"
                 :text="outcomeLabel(row)"
               />
               <div v-if="row.write_outcome_unknown">
-                <Badge
+                <StatusText
                   status="warning"
                   :text="t('callLogs.unknownWriteOutcome')"
                 />
@@ -642,7 +643,7 @@ watch(
           </dd>
           <dt>{{ t('callLogs.terminalOutcome') }}</dt>
           <dd>
-            <Badge
+            <StatusText
               :status="tone[selected.result_group]"
               :text="t(`callLogs.outcome.${selected.outcome}`)"
             />
@@ -650,7 +651,7 @@ watch(
           <template v-if="selected.write_outcome_unknown">
             <dt>{{ t('callLogs.writeOutcome') }}</dt>
             <dd>
-              <Badge
+              <StatusText
                 status="warning"
                 :text="t('callLogs.unknownWriteOutcome')"
               />
@@ -795,8 +796,6 @@ watch(
 }
 .request-heading h3 {
   margin: 0 0 8px;
-  font-size: 16px;
-  font-weight: 500;
 }
 .request-heading code,
 .request-fields dt {
@@ -808,9 +807,7 @@ watch(
   gap: 14px 16px;
   margin: 0;
 }
-.request-fields dd,
-.request-help,
-.request-section h4 {
+.request-fields dd {
   margin: 0;
 }
 .request-help {
@@ -823,7 +820,6 @@ watch(
 }
 .request-section summary {
   cursor: pointer;
-  font-weight: 500;
 }
 .request-section .request-fields {
   margin-top: 16px;

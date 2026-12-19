@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
 import ScopePresets from '../ScopePresets.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
@@ -11,7 +12,6 @@ import {
   Doption,
   Input,
   Select,
-  Badge,
 } from '@arco-design/web-vue'
 import PageView from '../../../shared/src/PageView.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -292,7 +292,7 @@ function resources(kind: string) {
       >
         <template #default="{ row, column }">
           <span v-if="column === 0">{{ row.email }}</span>
-          <Badge
+          <StatusText
             v-if="column === 1"
             :status="row.enabled ? 'success' : 'normal'"
             :text="row.enabled ? t('common.enabled') : t('common.disabled')"
@@ -363,7 +363,7 @@ function resources(kind: string) {
         @close="unknownOutcome = undefined"
       >
         <p>
-          <strong>{{ unknownOutcome.email }}</strong>
+          <span>{{ unknownOutcome.email }}</span>
         </p>
         <p>
           {{
@@ -398,7 +398,7 @@ function resources(kind: string) {
           {{ t('pageView.recordChanged') }}
         </p>
         <p>
-          <strong>{{ pendingAction.account.email }}</strong>
+          <span>{{ pendingAction.account.email }}</span>
         </p>
         <p>{{ t('accountSecurity.endAllActiveSessionsForThisAccount') }}</p>
         <p v-if="pendingAction.action === 'reset_password'">

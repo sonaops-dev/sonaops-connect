@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import StatusText from '../../shared/src/StatusText.vue'
 import { computed, ref, watch } from 'vue'
-import { Alert, Badge, Textarea } from '@arco-design/web-vue'
+import { Alert, Textarea } from '@arco-design/web-vue'
 import { t } from '../../shared/src/locale'
 import PageSkeleton from '../../shared/src/PageSkeleton.vue'
 import { uiMessage } from '../../shared/src/api'
@@ -123,7 +124,7 @@ function apply() {
       />
       <section class="apply-checks">
         <h3>{{ t('upstreams.validation') }}</h3>
-        <Badge
+        <StatusText
           v-if="!plan.validation_error"
           status="success"
           :text="t('upstreams.policyChecksPassed')"
@@ -197,11 +198,6 @@ function apply() {
   display: grid;
   gap: 8px;
 }
-.application-review h3 {
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 24px;
-}
 @container workspace (max-width:560px) {
   .application-review {
     padding: 16px;
@@ -211,12 +207,6 @@ function apply() {
 .apply-impact {
   display: grid;
   gap: 8px;
-}
-.apply-checks h3,
-.apply-impact h3,
-.apply-checks p,
-.apply-impact p {
-  margin: 0;
 }
 .apply-impact ul {
   list-style: none;

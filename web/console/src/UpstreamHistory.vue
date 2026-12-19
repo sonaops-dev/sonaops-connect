@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import StatusText from '../../shared/src/StatusText.vue'
 import { computed, ref } from 'vue'
-import { Alert, Badge, Button } from '@arco-design/web-vue'
+import { Alert, Button } from '@arco-design/web-vue'
 import { IconDown, IconRight } from '@arco-design/web-vue/es/icon'
 import { timestamp, uiMessage } from '../../shared/src/api'
 import { t } from '../../shared/src/locale'
@@ -106,7 +107,7 @@ function reviewRestore(record: UpstreamHistoryRecord) {
           >
             <time :datetime="record.created_at">{{ timestamp(record.created_at) }}</time>
             <span class="record-summary">{{ summary }}</span>
-            <Badge
+            <StatusText
               v-if="record.current"
               status="processing"
               :text="t('upstreams.targetConfiguration')"
@@ -210,7 +211,7 @@ li + li {
   background: none;
   border: 0;
   padding: 0;
-  color: var(--color-text-1);
+  color: var(--color-text-2);
   font: inherit;
   text-align: start;
   cursor: pointer;

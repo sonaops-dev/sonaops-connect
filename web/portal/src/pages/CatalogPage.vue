@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { businessColumns, descriptionText } from '../../../shared/src/typography'
 import { IconDown, IconRight } from '@arco-design/web-vue/es/icon'
 import HttpMethod from '../../../shared/src/HttpMethod.vue'
 import { useSearch } from '../../../shared/src/useSearch'
@@ -322,8 +323,7 @@ const errorColumns = computed(() => [
                       :aria-current="selectedApi?.id === api.id ? 'true' : undefined"
                       @click="selectApi(api.id)"
                     >
-                      <code>{{ api.method }}</code
-                      ><span class="catalog-menu-name"
+                      <HttpMethod :method="api.method" /><span class="catalog-menu-name"
                         >{{ api.name }}<code v-if="showPath(api)">{{ api.path }}</code></span
                       >
                     </button></Tooltip
@@ -470,7 +470,7 @@ const errorColumns = computed(() => [
                 :name="t('catalog.requestParameters')"
               >
                 <Table
-                  :columns="parameterColumns"
+                  :columns="businessColumns(parameterColumns)"
                   :data="parameters"
                   row-key="key"
                   :scroll="{ x: 460 }"
@@ -682,7 +682,7 @@ const errorColumns = computed(() => [
                 v-if="selectedApi.error_responses?.length"
                 :name="t('catalog.errorCodes')"
                 ><Table
-                  :columns="errorColumns"
+                  :columns="businessColumns(errorColumns)"
                   :data="selectedApi.error_responses"
                   :scroll="{ x: 480 }"
                   :bordered="false"
@@ -706,7 +706,10 @@ const errorColumns = computed(() => [
             :key="'task-' + selectedApi.id"
             class="request-schema"
             ><CollapseItem :header="t('task.lifecycle')">
-              <Descriptions :column="1">
+              <Descriptions
+                v-bind="descriptionText"
+                :column="1"
+              >
                 <DescriptionsItem :label="t('task.operation')">{{
                   selectedApi.task.role
                 }}</DescriptionsItem>
@@ -874,18 +877,15 @@ const errorColumns = computed(() => [
   padding: 6px 12px;
 }
 .group-toggle {
-  font-weight: 500;
   color: var(--color-text-1);
   padding-inline: 4px;
 }
 .group-toggle small {
   margin-inline-start: auto;
-  color: var(--color-text-3);
+  color: var(--color-text-2);
 }
-.api-link > code {
+.api-link > .method {
   flex: 0 0 48px;
-  font-size: 12px;
-  color: var(--color-text-3);
 }
 .api-link:hover,
 .group-toggle:hover {
@@ -894,27 +894,14 @@ const errorColumns = computed(() => [
 .api-link[aria-current] {
   background: var(--color-fill-2);
   color: rgb(var(--primary-6));
-  font-weight: 500;
 }
 .required {
   color: rgb(var(--danger-6));
 }
 .location {
   display: block;
-  color: var(--color-text-3);
+  color: var(--color-text-2);
   margin-top: 4px;
-}
-.catalog-document :deep(.arco-collapse-item-header) {
-  background: transparent;
-  min-height: 44px;
-  font-weight: 500;
-}
-.catalog-document :deep(.arco-collapse-item-content) {
-  background: transparent;
-}
-.catalog-document :deep(.arco-collapse-item-content-box p) {
-  line-height: 24px;
-  margin: 12px 0;
 }
 .catalog-document ul {
   list-style: none;
@@ -927,7 +914,7 @@ const errorColumns = computed(() => [
   padding: 8px;
 }
 .catalog-document li code {
-  color: var(--color-text-3);
+  color: var(--color-text-2);
   margin-left: 12px;
   overflow-wrap: anywhere;
 }
@@ -941,7 +928,7 @@ const errorColumns = computed(() => [
 }
 .catalog-menu-name code {
   font-size: 12px;
-  color: var(--color-text-3);
+  color: var(--color-text-2);
 }
 .catalog-document > p {
   max-width: min(85ch, 800px);
@@ -966,7 +953,6 @@ const errorColumns = computed(() => [
 }
 .catalog-example-column h3 {
   margin: 0 0 8px;
-  font-size: 14px;
 }
 .catalog-empty {
   align-self: start;
@@ -994,17 +980,17 @@ const errorColumns = computed(() => [
 }
 .document-heading h2 {
   margin: 0;
-  font-size: 22px;
-  line-height: 32px;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 500;
   color: var(--color-text-1);
 }
 .document-heading p {
-  color: var(--color-text-3);
+  color: var(--color-text-2);
   margin: 4px 0 0;
 }
 .catalog-document h3 {
   margin: 24px 0 12px;
-  font-size: 14px;
 }
 .endpoint {
   margin: 12px 0 16px;

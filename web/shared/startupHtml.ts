@@ -9,7 +9,7 @@ const startup = `
       <div class="workspace-startup-mark" aria-hidden="true">
         <img src="/logo.svg" width="52" height="52" alt="" />
       </div>
-      <strong class="workspace-startup-wordmark">Sonaops Connect</strong>
+      <span class="workspace-startup-wordmark">Sonaops Connect</span>
       <div class="workspace-startup-signal" aria-hidden="true">
         <span></span><span></span><span></span><span></span><span></span>
       </div>

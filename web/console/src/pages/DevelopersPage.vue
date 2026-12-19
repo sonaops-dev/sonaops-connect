@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { apiSelectionFingerprint } from '../apiSelectionFingerprint'
@@ -6,7 +7,6 @@ import { t } from '../../../shared/src/locale'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import {
   Alert,
-  Badge,
   Button,
   Form,
   Step,
@@ -319,7 +319,7 @@ async function create() {
               ? t('developerDetails.organization')
               : t('developerDetails.individual')
           }}</template>
-          <Badge
+          <StatusText
             v-else-if="column === 2"
             :status="row.enabled ? 'success' : 'normal'"
             :text="t(row.enabled ? 'common.enabled' : 'common.disabled')"
@@ -367,7 +367,7 @@ async function create() {
         @close="unknownCreation = ''"
       >
         <p>
-          <strong>{{ unknownCreation }}</strong>
+          <span>{{ unknownCreation }}</span>
         </p>
         <p>{{ t('temporaryRecovery.creation') }}</p>
       </Modal>
@@ -575,7 +575,6 @@ async function create() {
 }
 .developer-identity__name {
   font-size: 14px;
-  font-weight: 500;
 }
 .developer-identity__email {
   display: flex;

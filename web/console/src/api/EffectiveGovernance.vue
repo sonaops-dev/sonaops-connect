@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { businessColumns } from '../../../shared/src/typography'
 import { computed } from 'vue'
 import { Table } from '@arco-design/web-vue'
 import { displayLimit } from '../../../shared/src/limitPresentation'
@@ -57,11 +58,13 @@ const rows = computed(() =>
       <summary>{{ api.name }}</summary>
       <Table
         :data="api.fields"
-        :columns="[
-          { title: t('governance.limit'), dataIndex: 'label' },
-          { title: t('governance.effectiveValue'), dataIndex: 'value' },
-          { title: t('governance.source'), dataIndex: 'source' },
-        ]"
+        :columns="
+          businessColumns([
+            { title: t('governance.limit'), dataIndex: 'label' },
+            { title: t('governance.effectiveValue'), dataIndex: 'value' },
+            { title: t('governance.source'), dataIndex: 'source' },
+          ])
+        "
         row-key="key"
         :pagination="false"
         :bordered="false"

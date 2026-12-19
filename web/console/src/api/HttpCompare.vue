@@ -129,7 +129,6 @@ section {
 header {
   padding: 8px 12px;
   font-size: 14px;
-  font-weight: 500;
   background: var(--color-bg-2);
   border-bottom: 1px solid var(--color-border-2);
 }
@@ -140,9 +139,9 @@ header {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font:
-    13px/21px ui-monospace,
+    13px/22px ui-monospace,
     monospace;
-  color: var(--color-text-1);
+  color: var(--color-text-2);
 }
 span {
   display: block;

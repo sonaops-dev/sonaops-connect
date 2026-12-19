@@ -107,9 +107,6 @@ const policy = defineModel<CallPolicy>()
   gap: 12px;
   justify-items: start;
 }
-.call-policy :is(p, h3) {
-  margin: 0;
-}
 .call-policy .form-grid {
   width: 100%;
 }

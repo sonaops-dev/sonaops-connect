@@ -210,12 +210,6 @@ const mtls = computed({
   display: grid;
   gap: 16px;
 }
-.backend-auth h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 24px;
-}
 .backend-auth header p {
   margin: 4px 0 0;
   color: var(--color-text-2);

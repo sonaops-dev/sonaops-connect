@@ -44,6 +44,7 @@ defineOptions({ inheritAttrs: false })
   margin-inline: auto;
 }
 .empty-title {
+  color: var(--color-text-2);
   margin: 0;
 }
 .empty-actions {

@@ -10,6 +10,7 @@ onBeforeUnmount(() => finishDecision(false))
 
 <template>
   <Modal
+    body-class="business-copy"
     v-if="decision"
     visible
     :width="'min(440px, 94vw)'"

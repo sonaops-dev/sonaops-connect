@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
 import { t } from '../../../shared/src/locale'
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
@@ -11,7 +12,6 @@ import {
   Select,
   Step,
   Steps,
-  Badge,
   Textarea,
   Upload,
 } from '@arco-design/web-vue'
@@ -445,7 +445,7 @@ async function download() {
       >
         <template #default="{ row, column }">
           <span v-if="column === 0">{{ row.name }}</span>
-          <Badge
+          <StatusText
             v-else-if="column === 1"
             :status="row.status === 'published' ? 'success' : 'normal'"
             :text="planLabel(row)"

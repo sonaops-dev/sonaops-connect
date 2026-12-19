@@ -1,20 +1,11 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../../shared/src/decision'
 import QuickValues from '../../../shared/src/QuickValues.vue'
 import { t } from '../../../shared/src/locale'
 import { scrollBehavior } from '../../../shared/src/motion'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import {
-  Alert,
-  Button,
-  Card,
-  Form,
-  FormItem,
-  Input,
-  Menu,
-  MenuItem,
-  Badge,
-} from '@arco-design/web-vue'
+import { Alert, Button, Card, Form, FormItem, Input, Menu, MenuItem } from '@arco-design/web-vue'
 import AccountSecurity from '../../../shared/src/AccountSecurity.vue'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
@@ -305,10 +296,10 @@ async function useLatestSettings() {
                 }
               "
             >
-              <Card
-                id="settings-platform"
-                :title="t('settings.platformDetails')"
-              >
+              <Card id="settings-platform">
+                <template #title
+                  ><h3>{{ t('settings.platformDetails') }}</h3></template
+                >
                 <div class="form-grid">
                   <FormItem
                     field="title"
@@ -342,8 +333,10 @@ async function useLatestSettings() {
                 v-for="section in sections"
                 :id="'settings-' + section.id"
                 :key="section.id"
-                :title="section.title"
               >
+                <template #title
+                  ><h3>{{ section.title }}</h3></template
+                >
                 <p class="section-description">{{ section.detail }}</p>
                 <div class="form-grid">
                   <FormItem
@@ -403,9 +396,11 @@ async function useLatestSettings() {
           </template>
           <Card
             id="settings-gateway"
-            :title="t('settings.gatewayStatus')"
             class="account-panel"
           >
+            <template #title
+              ><h3>{{ t('settings.gatewayStatus') }}</h3></template
+            >
             <Alert
               v-if="gateway.error.value"
               type="error"
@@ -423,7 +418,7 @@ async function useLatestSettings() {
                 <code>{{ gateway.data.value.instance_id }}</code>
               </p>
               <p v-if="gateway.data.value.release_id">
-                <Badge
+                <StatusText
                   status="success"
                   :text="t('settings.loaded')"
                 />
@@ -431,7 +426,7 @@ async function useLatestSettings() {
                 {{ t('upstreams.generation') }} {{ gateway.data.value.generation }}
               </p>
               <p v-else>
-                <Badge
+                <StatusText
                   :status="'normal'"
                   :text="t('settings.noPublishedReleaseLoaded')"
                 />
@@ -446,9 +441,11 @@ async function useLatestSettings() {
           </Card>
           <Card
             id="settings-account"
-            :title="t('settings.administratorAccount')"
             class="account-panel"
           >
+            <template #title
+              ><h3>{{ t('settings.administratorAccount') }}</h3></template
+            >
             <AccountSecurity
               ref="accountSecurity"
               :email="accountEmail"
@@ -515,7 +512,7 @@ async function useLatestSettings() {
   gap: 16px;
 }
 .section-description {
-  color: var(--color-text-3);
+  color: var(--color-text-2);
   margin: 0 0 16px;
 }
 .account-panel {

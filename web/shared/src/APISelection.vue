@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { businessColumns } from './typography'
 import { computed, ref, useId, useTemplateRef, watch } from 'vue'
 import { Button, Checkbox, Input, Select, Table, Tooltip } from '@arco-design/web-vue'
 import { IconSearch } from '@arco-design/web-vue/es/icon'
@@ -158,10 +159,12 @@ function reset() {
         row-key="id"
         :data="pageRows"
         size="small"
-        :columns="[
-          { titleSlotName: 'selectPage', slotName: 'selectRow', width: 64, align: 'center' },
-          { title: t('common.api'), slotName: 'api' },
-        ]"
+        :columns="
+          businessColumns([
+            { titleSlotName: 'selectPage', slotName: 'selectRow', width: 64, align: 'center' },
+            { title: t('common.api'), slotName: 'api' },
+          ])
+        "
       >
         <template #selectPage>
           <Tooltip :content="pageAction">
@@ -249,9 +252,6 @@ function reset() {
   gap: 8px 12px;
 }
 .selection-heading h3 {
-  font-size: 14px;
-  line-height: 22px;
-  font-weight: 500;
   margin-inline-end: auto;
 }
 .selection-filters > * {

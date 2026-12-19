@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import StatusText from '../../../shared/src/StatusText.vue'
 import { computed, ref, watch } from 'vue'
-import { Button, Checkbox, Input, Select, Badge, Textarea, Upload } from '@arco-design/web-vue'
+import { Button, Checkbox, Input, Select, Textarea, Upload } from '@arco-design/web-vue'
 import { t } from '../../../shared/src/locale'
 import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute, Projection, Schema } from '../../../shared/src/api'
@@ -335,9 +336,9 @@ function requestFields(route: APIRoute) {
         class="candidate"
       >
         <div class="action-row">
-          <strong v-if="candidate.route">{{ candidate.route.name }}</strong>
+          <span v-if="candidate.route">{{ candidate.route.name }}</span>
           <code>{{ candidate.source.method }} {{ candidate.source.path }}</code>
-          <Badge
+          <StatusText
             :status="
               candidate.status === 'ready'
                 ? 'success'
@@ -408,7 +409,7 @@ function requestFields(route: APIRoute) {
         open
       >
         <summary>
-          <strong>{{ row.route.name }}</strong> ·
+          <span>{{ row.route.name }}</span> ·
           <code>{{ row.route.method }} {{ row.route.path }}</code>
         </summary>
         <p>

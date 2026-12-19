@@ -54,7 +54,7 @@ watch(
   padding: 10px 12px;
   border: 1px solid var(--color-border-2);
   border-radius: 6px;
-  color: var(--color-text-1);
+  color: var(--color-text-2);
   background: var(--color-fill-1);
 }
 .page-refresh-notice .arco-btn[aria-disabled='true'] {
