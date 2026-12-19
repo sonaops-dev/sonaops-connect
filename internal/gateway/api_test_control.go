@@ -143,6 +143,10 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input, inputErr := request.Input.values(request.Route.PublicRequest, request.Route.Task.UsesRawFile())
+	if plan.DirectRequest() && input.HasBody {
+		input.JSONBytes = request.Input.Body
+		input.JSONContentType = "application/json"
+	}
 	policy := s.testPolicy()
 	result := apiTestResult{started: started, Mode: request.Mode, RequestID: platform.RequestID(r), PolicyDigest: testPolicyDigest(policy)}
 	w.Header().Set("X-Request-ID", result.RequestID)
@@ -365,7 +369,7 @@ func (response *apiTestResult) simulate(item *route, input contract.RequestValue
 	diagnostic.observe(body, hasBody)
 	response.Diagnostic = diagnostic
 	public.Data = redactValue(public.Data, testCredential)
-	if public.Code == "OK" && item.plan.ValidatePublicData(public.Data) != nil {
+	if !public.Direct && public.Code == "OK" && item.plan.ValidatePublicData(public.Data) != nil {
 		public = invalidUpstreamResponse()
 	}
 	response.setTaskResponse(item.spec.Task, public, input.Path)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -65,6 +66,22 @@ func (c *callRecord) respond(w http.ResponseWriter, status int, code, message st
 }
 
 func (c *callRecord) respondResult(w http.ResponseWriter, output contract.Result) {
+	if output.Direct {
+		if c.committed {
+			return
+		}
+		c.clock.phase(phaseIdle)
+		c.committed, c.status, c.code = true, output.Status, output.Code
+		if len(output.JSONBytes) > 0 {
+			w.Header().Set("Content-Type", output.JSONContentType)
+			w.Header().Set("Content-Length", strconv.Itoa(len(output.JSONBytes)))
+		}
+		w.WriteHeader(output.Status)
+		if len(output.JSONBytes) > 0 {
+			_, _ = w.Write(output.JSONBytes)
+		}
+		return
+	}
 	for name, values := range c.responseHeaders {
 		w.Header()[name] = values
 	}

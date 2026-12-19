@@ -25,8 +25,11 @@ type inputError struct {
 	field   string
 }
 
-func readRequest(w http.ResponseWriter, r *http.Request, path map[string]string) (contract.RequestValues, *inputError) {
+func readRequest(w http.ResponseWriter, r *http.Request, path map[string]string, direct bool) (contract.RequestValues, *inputError) {
 	input := contract.RequestValues{Path: path, Headers: r.Header}
+	if nominatedBusinessField(r.Header) {
+		return input, &inputError{400, "INVALID_HEADER", "Connection cannot nominate API parameters or representation metadata", ""}
+	}
 	if len(r.URL.RawQuery) > maxQuery {
 		return input, &inputError{400, "INVALID_QUERY", "Invalid request query", ""}
 	}
@@ -51,6 +54,13 @@ func readRequest(w http.ResponseWriter, r *http.Request, path map[string]string)
 	}
 	if len(r.Header.Values("Content-Type")) != 1 || !jsonContentType(r.Header.Get("Content-Type")) {
 		return input, &inputError{415, "UNSUPPORTED_MEDIA_TYPE", "Request body must be JSON", ""}
+	}
+	if direct {
+		if !directJSONMedia(r.Header) {
+			return input, &inputError{415, "UNSUPPORTED_MEDIA_TYPE", "Expected unencoded UTF-8 JSON", "body"}
+		}
+		input.JSONBytes, input.JSONContentType, input.HasBody = raw, r.Header.Get("Content-Type"), true
+		return input, nil
 	}
 	input.Body, err = contract.DecodeJSON(raw)
 	if err != nil {
@@ -96,11 +106,11 @@ func readAPIRequest(w http.ResponseWriter, r *http.Request, fields map[string]st
 		*r = *r.WithContext(context.WithValue(r.Context(), transferStartKey{}, time.Now()))
 	}
 	if item.spec.PublicRequest.Format != "raw" {
-		return readRequest(w, r, fields)
+		return readRequest(w, r, fields, item.plan.DirectRequest())
 	}
 	metadata := r.Clone(r.Context())
 	metadata.Body = nil
-	input, invalid := readRequest(w, metadata, fields)
+	input, invalid := readRequest(w, metadata, fields, false)
 	if invalid != nil {
 		return input, invalid
 	}

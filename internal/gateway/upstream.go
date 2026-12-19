@@ -228,7 +228,16 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 		record.terminate(reasonInternal)
 		return result(500, "INTERNAL_ERROR", "Invalid outbound request")
 	}
-	req.Header.Set("Accept", "application/json")
+	if item.plan.DirectResponse() {
+		req.Header.Set("Accept-Encoding", "identity")
+		accept := item.media.header()
+		if accept == "" {
+			accept = "application/json"
+		}
+		req.Header.Set("Accept", accept)
+	} else {
+		req.Header.Set("Accept", "application/json")
+	}
 	req, wrote := attachWriteTrace(req)
 	response, err := retryCall(ctx, item, req, wrote, record)
 	stopped := stopHeaders == nil || stopHeaders()
@@ -241,6 +250,9 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 	defer response.Body.Close()
 	if diagnostic != nil {
 		diagnostic.Status, diagnostic.Body = response.StatusCode, "not inspected"
+	}
+	if item.plan.DirectResponse() {
+		return item.directJSONResult(ctx, response, diagnostic, record, token)
 	}
 	decoded, hasBody, err := item.readUpstreamJSON(ctx, response, diagnostic)
 	if err != nil {

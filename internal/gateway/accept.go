@@ -202,6 +202,9 @@ func (a acceptHeader) negotiate(item *route) responseMedia {
 	if a.limited {
 		return responseMedia{limited: true}
 	}
+	if item.plan.DirectResponse() {
+		return a.negotiateJSON()
+	}
 	if !item.plan.IsRawResponse() {
 		kind := "application/json"
 		if item.plan.IsStream() {

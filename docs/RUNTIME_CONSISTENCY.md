@@ -2,7 +2,7 @@
 
 M8–M10 的最终设计统一任务关系、公开对象身份、传输预算、媒体协商及运行终态。平台以分组表达业务模块，批量授权固化为明确的 API ID，应用授权始终受所属开发者约束。平台由 Auth、Server、Gateway 三个服务组成，包含 Upstream、API Group、API、Developer、Application 五个核心实体。仅提供私网指标 API，不部署 Prometheus、Grafana、Alertmanager 或外部告警服务。
 
-数据库直接维护唯一空库基线。快照使用 schema 11，ApiBundle 使用 sonaops.io/v7。解释器摘要覆盖任务校验、必填 Raw 正文和类型化响应校验。不增加旧格式读取、双写、别名、透传降级、兼容开关或过渡迁移。真实数据和既有预览不参与空库验收或数据重置。
+数据库直接维护唯一空库基线。快照使用 schema 12，ApiBundle 使用 sonaops.io/v8。解释器摘要覆盖任务校验、必填 Raw 正文和类型化响应校验。不增加旧格式读取、双写、别名、透传降级、兼容开关或过渡迁移。真实数据和既有预览不参与空库验收或数据重置。
 
 ## 最终执行规则
 
@@ -30,6 +30,20 @@ submit 和 lookup 检查合法任务 ID 与状态；lookup 的请求 key 是幂�
 
 运行调用、私网模拟/真实测试和候选证据使用相同响应及事件校验接口。错配数据不输出；流已提交时发送声明的错误事件或终止，不发送错配事件或拼接 JSON。任务身份在凭证脱敏后复核，避免脱敏改变标识后仍被输出。
 
+### JSON 请求与响应模式
+
+普通 HTTP JSON 的 `request_mode` 与 `response_mode` 独立配置。每一侧只执行所选模式，调用仍经原有认证、授权、限流、节点调度、超时、追踪和审计路径。仅转换侧使用字段绑定或投影。
+
+| 模式 | 请求 | 响应 |
+|---|---|---|
+| `passthrough` | 验证 UTF-8 和单个 JSON 值的语法，原样发送正文 | 返回已声明状态和原始 JSON 正文，不添加信封 |
+| `validate` | 在相同字节上严格校验 Schema，拒绝未声明字段，随后发送原始字节 | 校验成功状态及允许公开的业务错误正文，满足同一 Schema 后返回原始字节 |
+| `transform` | 按绑定、类型转换和表达式重建请求 | 只返回允许投影的字段和公开平台信封 |
+
+直接转发的 JSON 每个方向上限 1 MiB。允许未压缩的 `application/json` 和 `application/…+json`，可带 UTF-8 字符集。路径、查询和业务头仍按声明校验并同名重建，Host 取调度结果，认证信息和请求 ID 由网关生成。拒绝通过 Connection 指定的业务参数。不会复制客户端凭证、Cookie、上游 Set-Cookie、重定向或连接管理字段。按已验证字节重新确定消息长度。参考 [Go net/http](https://pkg.go.dev/net/http)、[RFC 9110 §7.6.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.1) 和 [RFC 9112 §6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3)。
+
+直接响应仅开放 `outcome.success_statuses` 和显式列出的 `outcome.error_statuses`。204、205 不发送正文。上游错误默认收敛，网关错误保留公开信封。写入已发送且无法确认结果时返回 `504 OUTCOME_UNKNOWN`。直接响应发现注入凭证回显时拒绝输出。两种直接响应模式均会公开整个合规业务正文，包括允许公开的错误内容。需要隐藏内部字段的接口应使用转换模式。私网测试返回诊断结构中的业务数据，公开端仅直接模式保留原始字节。Raw、任务、流式传输、Webhook 和 WebSocket 各自遵循专用协议。
+
 ### Raw 正文与双向预算
 
 JSON、SSE、Raw 共用出站请求构建、可信身份和终态分类，分别保留契约投影、逐事件处理和原始字节处理器。Raw 仅对经过审核的整体公开媒体启用；路径、查询、业务头、授权、凭证注入和出站限制继续受控，正文不进入 CEL。
@@ -47,7 +61,7 @@ response_length <= min(response_declared_max_bytes,
 
 ### 媒体协商
 
-入口一次性协商完整 `Accept` 字段，合并多行，保留引号内逗号，再按媒体参数、具体度、通配符和合法 q 权重计算交集。具体的 q=0 排除优先于通配范围。无交集返回 406，且不调用上游。Raw 向上游发送规范化的获准类型、参数和偏好，并复核所选响应的实际 Content-Type。JSON 和 SSE 的公开格式由网关生成，上游类型由各自契约校验。权重与具体度依据 [RFC 9110 的 Accept 规则](https://www.rfc-editor.org/rfc/rfc9110.html#name-accept)。
+入口一次性协商完整 `Accept` 字段，合并多行，保留引号内逗号，再按媒体参数、具体度、通配符和合法 q 权重计算交集。具体的 q=0 排除优先于通配范围。无交集返回 406，且不调用上游。Raw 向上游发送规范化的获准类型、参数和偏好，并复核所选响应的实际 Content-Type。转换后的 JSON 和 SSE 的公开格式由网关生成，上游类型由各自契约校验。权重与具体度依据 [RFC 9110 的 Accept 规则](https://www.rfc-editor.org/rfc/rfc9110.html#name-accept)。
 
 同等具体度的匹配项优先应用 q=0 排除。候选排序和实际媒体复核使用同一有效权重。字段或候选超过上限时在出站前返回 431。
 

@@ -120,6 +120,7 @@ func TestRawToSSEErrorMappingSharesTransferBudget(t *testing.T) {
 		Format: "raw", BodyRequired: true,
 		Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf"}, MaxBytes: 65536},
 	}
+	item.spec.RequestMode = "passthrough"
 	item.spec.PublicRequest, item.spec.UpstreamRequest = raw, raw
 	item.spec.TransferPolicy = &contract.TransferPolicy{MaxDurationMS: 10000, IdleTimeoutMS: 1000, WriteTimeoutMS: 1000}
 	item.spec.Outcome.Errors = []contract.ErrorRule{{
@@ -202,6 +203,7 @@ func TestRawToSSETimingStartsEachPhaseIndependently(t *testing.T) {
 			item.spec.TimeoutMS = 150
 			item.spec.StreamPolicy.FirstEventTimeoutMS = 200
 			raw := contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf"}, MaxBytes: 100}}
+			item.spec.RequestMode = "passthrough"
 			item.spec.PublicRequest, item.spec.UpstreamRequest = raw, raw
 			item.spec.TransferPolicy = &contract.TransferPolicy{MaxDurationMS: 2000, IdleTimeoutMS: 250, WriteTimeoutMS: 1000}
 			if test.lifetime > 0 {

@@ -17,7 +17,7 @@ import (
 
 func rawTarget(t *testing.T, handler http.HandlerFunc, rawOutput bool) *route {
 	t.Helper()
-	spec := contract.Route{
+	spec := contract.Route{RequestMode: "passthrough", ResponseMode: "transform",
 		ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(),
 		Name: "Opaque transfer", Method: "POST", Path: "/api/files", UpstreamMethod: "POST", UpstreamPath: "/files", TimeoutMS: 1000,
 		PublicRequest:   contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf", "multipart/form-data"}, MaxBytes: 1 << 20}},
@@ -27,6 +27,7 @@ func rawTarget(t *testing.T, handler http.HandlerFunc, rawOutput bool) *route {
 		TransferPolicy:  &contract.TransferPolicy{MaxDurationMS: 10000, IdleTimeoutMS: 1000, WriteTimeoutMS: 1000},
 	}
 	if rawOutput {
+		spec.ResponseMode = "passthrough"
 		spec.PublicResponse = contract.ResponseSpec{Mode: "single", Format: "raw", Status: 200, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf"}, MaxBytes: 65536}}
 	}
 	plan, err := contract.Compile(spec)

@@ -110,7 +110,7 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 	if matched == nil {
 		t.Fatal("route did not match")
 	}
-	input, inputErr := readRequest(httptest.NewRecorder(), request, fields)
+	input, inputErr := readRequest(httptest.NewRecorder(), request, fields, false)
 	if inputErr != nil {
 		t.Fatalf("could not parse request: %+v", inputErr)
 	}
@@ -229,7 +229,7 @@ func fixturePolicy(t *testing.T) egressPolicy {
 
 func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
 	s := &Service{lifecycle: t.Context(), egress: fixturePolicy(t), logger: &callLogger{queue: make(chan callRecord, 1)}}
-	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(),
+	spec := contract.Route{RequestMode: "transform", ResponseMode: "transform", ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(),
 		Name: "Prior", Method: "GET", Path: "/api/fixture",
 		UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 100, RatePerMinute: 60,
 		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
@@ -276,7 +276,7 @@ func TestReleaseAppliesPolicyDefaultsAndPreservesExplicitValues(t *testing.T) {
 	service := &Service{lifecycle: t.Context(), egress: fixturePolicy(t)}
 	target := fixtureUpstream(platform.UUID())
 	target.Governance, target.BreakerFailures, target.BreakerCooldownMS = nil, 0, 0
-	inherited := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: target.ID,
+	inherited := contract.Route{RequestMode: "transform", ResponseMode: "transform", ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: target.ID,
 		Name: "Inherited", Method: "GET", Path: "/api/inherited", UpstreamMethod: "GET", UpstreamPath: "/",
 		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
 	custom := inherited

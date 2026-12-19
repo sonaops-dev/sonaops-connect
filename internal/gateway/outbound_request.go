@@ -29,7 +29,11 @@ func (item *route) buildUpstreamRequest(ctx context.Context, node *backendNode, 
 		body = mapped.Raw.Reader
 	}
 	if mapped.HasBody {
-		raw, err := json.Marshal(mapped.Body)
+		raw := mapped.JSONBytes
+		var err error
+		if raw == nil {
+			raw, err = json.Marshal(mapped.Body)
+		}
 		if err != nil || len(raw) > maxPayload {
 			return nil, errors.New("body too large")
 		}
@@ -63,7 +67,11 @@ func (item *route) buildUpstreamRequest(ctx context.Context, node *backendNode, 
 		}
 	}
 	if mapped.HasBody {
-		req.Header.Set("Content-Type", "application/json")
+		mediaType := "application/json"
+		if mapped.JSONBytes != nil && mapped.JSONContentType != "" {
+			mediaType = mapped.JSONContentType
+		}
+		req.Header.Set("Content-Type", mediaType)
 	}
 	if mapped.Raw != nil {
 		req.Header.Set("Content-Type", mapped.Raw.ContentType)

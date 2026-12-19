@@ -17,7 +17,7 @@ func wireRoute(t *testing.T) contract.Route {
 	t.Helper()
 	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID()}
 	err := json.Unmarshal([]byte(`{
-		"name":"Protocol mapping",
+		"name":"Protocol mapping","request_mode":"transform","response_mode":"transform",
 		"method":"POST","path":"/api/fixture/{id}",
 		"upstream_method":"PUT","upstream_path":"/target/{identifier}",
 		"timeout_ms":1000,"rate_per_minute":60,

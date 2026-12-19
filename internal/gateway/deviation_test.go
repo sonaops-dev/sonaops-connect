@@ -35,7 +35,7 @@ func TestBodyDeviationRequiresValidatorEvidence(t *testing.T) {
 	request := httptest.NewRequest("POST", "/", strings.NewReader(`{"secret":`))
 	request.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	_, err := readRequest(w, request, nil)
+	_, err := readRequest(w, request, nil, false)
 	if err == nil {
 		t.Fatal("malformed JSON accepted")
 	}

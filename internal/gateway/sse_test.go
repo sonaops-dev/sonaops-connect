@@ -61,7 +61,7 @@ func TestSSEParserFramingAndBounds(t *testing.T) {
 func streamFixture(t *testing.T, kind string, handler http.HandlerFunc) *route {
 	t.Helper()
 	object := contract.Schema{Type: "object", Properties: map[string]contract.Schema{"text": {Type: "string"}}, Required: []string{"text"}}
-	spec := contract.Route{
+	spec := contract.Route{RequestMode: "transform", ResponseMode: "transform",
 		ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(),
 		Name: "Events", Method: "GET", Path: "/api/events", UpstreamMethod: "GET", UpstreamPath: "/events",
 		TimeoutMS:     1000,
