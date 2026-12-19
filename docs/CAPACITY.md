@@ -200,3 +200,13 @@ HTTP 独立测试的客户端调用耗时包括创建 Python opener。该流程�
 独立全量 HTTP 的基线和混合 p95 为 590.06 和 638.50 ms。同批请求的 Edge p95 为 19 和 16 ms，Gateway p95 为 15 和 12 ms。全量 TLS 对应客户端 p95 为 31.94 和 31.95 ms。
 
 同栈 HTTP 和 TLS 各退出三轮，每轮三条活跃连接。18 条连接在 12.34–12.41 秒内关闭，六次容器均在 12.72–12.77 秒内退出。退出后状态采样耗时 0.094–0.142 秒，每轮活动流与租约均为零，三条审计记录完整，Gateway 重启后恢复就绪。本轮未复现历史 TLS 退出时上游仍活跃的现象，历史失败的根因仍未确认。完整输出见 `.local/m16-a16d863/paired-capacity-drain.log`。
+
+## 独立客户端与负载预算
+
+单独运行 `./tests/acceptance.sh capacity` 和 `./tests/acceptance.sh capacity --tls`。每个测试项目由主进程建立和保持 SSE。预热、基线、混合阶段分别启动独立 Python 进程，并直接连接本次部署的回环端口。主进程通过匿名管道传递临时令牌和测试证书，子进程不继承环境，不读取代理，不跟随重定向。TLS 保留测试域名、SNI 和证书验证。这里隔离的是进程，两者共享主机和网络资源，不能据此推断独立压测机或生产环境的容量。
+
+默认保持 20 条 SSE，每阶段 100 次 JSON、并发 10。独立测试可使用 `CAPACITY_STREAMS=24 CAPACITY_CALLS=120 CAPACITY_CONCURRENCY=12 ./tests/acceptance.sh capacity --tls`。启动前检查 SSE 为 1 至 64，每阶段 JSON 为 10 至 400，并发为 1 至 32 且不能超过请求数。另有 5 次预热及 3 次独立入口探测。单次连接和读写超时 5 秒，每个 JSON 子进程最长 30 秒。超预算拒绝运行，不扩大网关限额。固定配对与长稳场景仍用原测量方式，禁止直接比较不同客户端的绝对读数。
+
+可单独以 `python3 -I tests/capacity_client.py` 从标准输入读取一个 JSON 对象。仅用于临时验收栈，严格字段为整数 `port`、`count`、`concurrency` 和字符串 `token`、`ca`。由测试程序在内存中传入本次回环端口、短期应用令牌和 TLS 测试 CA 的 PEM 字符串，HTTP 的 `ca` 为空字符串。不接受主机名、URL、路径和自定义请求头。独立执行单批上限 400 次，使用外部测试控制器设置 30 秒进程时限，不将令牌写入命令行或文件。
+
+输出 `.local/capacity-http.json` 或 `.local/capacity-https.json`。每个阶段的 `client_stages_ms` 分别记录线程池排队、TCP 建连、TLS 握手、发送请求至响应头、读取并解码正文及不含排队的总耗时。各分位数独立计算，不可相加。保留按相同请求 ID 匹配的 Edge 和 Gateway 时延，额外入口探测单独列出。独立运行预算测试使用 `python3 -m unittest discover -s tests -p test_capacity_client.py`。

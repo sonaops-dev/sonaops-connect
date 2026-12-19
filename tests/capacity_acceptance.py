@@ -7,12 +7,15 @@ import os
 import re
 import platform
 import subprocess
+import sys
 import time
 import urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
+
+from capacity_client import workload
 
 TARGET = {
     "warmup_json_calls": 5,
@@ -201,6 +204,28 @@ def load_error(error):
     return type(error).__name__
 
 
+def client_job(a, token, count, concurrency):
+    job = {
+        "port": int(a.settings["PROXY_HTTPS_PORT" if a.tls_proxy else "API_PORT"]),
+        "ca": Path(a.settings["PROXY_CERT"]).read_text() if a.tls_proxy else "",
+        "token": token,
+        "count": count,
+        "concurrency": concurrency,
+    }
+    # The token is never in argv, the environment or the report.
+    child = subprocess.run(
+        [sys.executable, "-I", str(Path(__file__).with_name("capacity_client.py"))],
+        input=json.dumps(job),
+        text=True,
+        capture_output=True,
+        timeout=30,
+        env={},
+    )
+    if child.returncode != 0:
+        raise RuntimeError("isolated capacity client failed")
+    return json.loads(child.stdout)
+
+
 def measure_capacity(
     a, token, application_id, open_stream, event, fixture, origin, headers=None, *, target=TARGET
 ):
@@ -213,11 +238,37 @@ def measure_capacity(
         return (time.monotonic() - started) * 1000, result["request_id"], (started - queued) * 1000
 
     queue_ms = {}
+    client_stages = {}
+    isolated = a.scenario == "capacity"
 
     def load(phase, count, concurrency):
         started = time.monotonic()
         latency, ids = [], []
         queue_ms[phase] = []
+        if isolated:
+            try:
+                result = client_job(a, token, count, concurrency)
+            except (subprocess.TimeoutExpired, RuntimeError) as error:
+                errors.append(f"{phase}:{type(error).__name__}")
+                return [], 0, []
+            good = []
+            for sample in result["samples"]:
+                if "error" in sample:
+                    errors.append(f"{phase}:{sample['error']}")
+                else:
+                    good.append(sample)
+                    queue_ms[phase].append(sample["queue"])
+                    latency.append(sample["total"])
+                    ids.append(sample["id"])
+            if len(ids) != len(set(ids)) or len(result["samples"]) != count:
+                errors.append(f"{phase}:InvalidSampleCount")
+            client_stages[phase] = {
+                stage: latency_percentiles(
+                    [item[stage] for item in good if item[stage] is not None]
+                )
+                for stage in ("queue", "tcp", "tls", "headers", "body", "total")
+            }
+            return latency, len(latency) / result["seconds"], ids
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             futures = [pool.submit(json_call, time.monotonic()) for _ in range(count)]
             for future in futures:
@@ -340,6 +391,8 @@ def measure_capacity(
     except (AssertionError, OSError, ValueError, http.client.HTTPException) as error:
         probes["diagnostic"] = type(error).__name__
     return {
+        "client_process": "isolated_loopback" if isolated else "controller",
+        "client_stages_ms": client_stages,
         "samples_ms": {
             "baseline": baseline,
             "mixed": json_latencies,
@@ -411,10 +464,14 @@ def assert_capacity(report):
 
 
 def check_capacity(a, token, application_id, open_stream, event, fixture):
+    target = TARGET | workload(os.environ) if a.scenario == "capacity" else TARGET
     report = host_resources() | measure_capacity(
-        a, token, application_id, open_stream, event, fixture, a.public
+        a, token, application_id, open_stream, event, fixture, a.public, target=target
     )
+    report["target"] = target
     destination = Path(".local") / ("capacity-https.json" if a.tls_proxy else "capacity-http.json")
     destination.write_text(json.dumps(report, indent=2) + "\n")
     assert_capacity(report)
-    print("PASS fixed mixed-load capacity target " + json.dumps(report, sort_keys=True), flush=True)
+    print(
+        "PASS bounded mixed-load capacity target " + json.dumps(report, sort_keys=True), flush=True
+    )

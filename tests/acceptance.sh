@@ -11,6 +11,7 @@ Scenarios: core, recovery, tls-smoke, bundle-transfer, metrics, raw, tasks, ndjs
   schema, authz, node-pool, dependency, multi-gateway, idempotency, tenant, sse, capacity,
   drain, runtime-comparison, staircase, soak.
 
+capacity accepts CAPACITY_STREAMS=1..64, CAPACITY_CALLS=10..400 and CAPACITY_CONCURRENCY=1..32.
 --file-tasks adds the file task checks to the tasks scenario.
 --tls uses the TLS proxy and requires an HTTP-client scenario. Use tls-smoke
   for the core HTTPS checks. runtime-comparison, staircase and soak require --tls.
@@ -48,6 +49,10 @@ case "$scenario:$use_tls" in
 esac
 if [ "$file_tasks" = 1 ] && [ "$scenario" != tasks ]; then
   argument_error "--file-tasks requires the tasks scenario"
+fi
+
+if [ "$scenario" = capacity ]; then
+  python3 tests/capacity_client.py --validate
 fi
 
 run_deployment() (
