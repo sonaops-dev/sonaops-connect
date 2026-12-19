@@ -193,6 +193,40 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.planUpstreamApply(ctx, in.ID, in.Generation)
 				return out, mcpServiceError(err)
 			}),
+		managementmcp.BuildTool("start_upstream_regression", "Start or resume the complete offline regression manifest.", []string{"upstreams:apply", "apis:read", "apis:simulate"}, false,
+			func(ctx context.Context, in struct {
+				ID       string `json:"id"`
+				Revision string `json:"revision"`
+			}) (regressionReport, error) {
+				out, err := s.regression(ctx, in.ID, "", in.Revision, 0, false)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("get_upstream_regression", "Read a page of 50 regression results.", []string{"upstreams:apply", "apis:read", "apis:simulate"}, true,
+			func(ctx context.Context, in struct {
+				ID     string `json:"id"`
+				Run    string `json:"run"`
+				Offset int    `json:"offset,omitempty"`
+			}) (regressionReport, error) {
+				out, err := s.regression(ctx, in.ID, in.Run, "", in.Offset, false)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("run_upstream_regression", "Execute the next offline batch. Reuse the batch UUID only for a retry.", []string{"upstreams:apply", "apis:read", "apis:simulate"}, false,
+			func(ctx context.Context, in struct {
+				ID      string `json:"id"`
+				Run     string `json:"run"`
+				BatchID string `json:"batch_id"`
+			}) (regressionReport, error) {
+				out, err := s.runRegressionBatch(ctx, in.ID, in.Run, regressionBatch{ID: in.BatchID})
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("cancel_upstream_regression", "Cancel the current upstream regression.", []string{"upstreams:apply", "apis:read", "apis:simulate"}, false,
+			func(ctx context.Context, in struct {
+				ID  string `json:"id"`
+				Run string `json:"run"`
+			}) (regressionReport, error) {
+				out, err := s.regression(ctx, in.ID, in.Run, "", 0, true)
+				return out, mcpServiceError(err)
+			}),
 		managementmcp.BuildTool("apply_upstream_configuration", "Confirm the exact upstream preview and deploy all affected published APIs.", []string{"upstreams:apply"}, false,
 			func(ctx context.Context, in struct {
 				ID        string `json:"id"`

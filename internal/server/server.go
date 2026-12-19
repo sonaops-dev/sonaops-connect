@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -33,6 +34,7 @@ type browser struct {
 }
 
 type service struct {
+	regressionReadOnly []string
 	*platform.Resources
 	store    *store.Queries
 	policy   *platform.PolicyWatcher
@@ -50,9 +52,10 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 	console := platform.Origin(platform.Required("CONSOLE_ORIGIN"))
 	portal := platform.Origin(platform.Required("PORTAL_ORIGIN"))
 	s := &service{
-		Resources: resources,
-		store:     store.New(resources.DB),
-		policy:    platform.StartPolicyWatcher(ctx, resources),
+		regressionReadOnly: strings.Fields(os.Getenv("TEST_REGRESSION_READONLY_API_IDS")),
+		Resources:          resources,
+		store:              store.New(resources.DB),
+		policy:             platform.StartPolicyWatcher(ctx, resources),
 		browsers: map[string]browser{
 			console.Host: {console.String(), "admin", "sonaops-console"},
 			portal.Host:  {portal.String(), "developer", "sonaops-portal"},

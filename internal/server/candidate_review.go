@@ -285,8 +285,7 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	if err != nil {
 		return out, err
 	}
-	successful := in.ExpectedValidation == nil && in.Expected.Code == "OK" &&
-		(in.Expected.Status >= 200 && in.Expected.Status < 300 || route.WebSocketPolicy != nil && in.Expected.Status == 101)
+	successful := successfulSample(route, in)
 	evidence := &testEvidenceView{UpstreamTarget: "applied", UpstreamDigest: upstreamDigest, Asserted: true, CaseKey: in.CaseKey, ChangeSetID: id, SuccessfulCase: successful, APIDigest: digest, UpstreamRevisionID: upstream.Revision, CompilerDigest: contract.CompilerDigest(), PolicyDigest: policy, Mode: "simulate", Passed: out.Passed}
 	tx, err = s.DB.Begin(ctx)
 	if err != nil {
@@ -314,6 +313,11 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	}
 	out.Evidence = evidence
 	return out, nil
+}
+
+func successfulSample(route contract.Route, in candidateSample) bool {
+	return in.ExpectedValidation == nil && in.Expected.Code == "OK" &&
+		(in.Expected.Status >= 200 && in.Expected.Status < 300 || route.WebSocketPolicy != nil && in.Expected.Status == 101)
 }
 
 func executeCandidateSample(route contract.Route, in candidateSample) (*sampleActual, error) {

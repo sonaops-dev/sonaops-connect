@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Barrier
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from authz_target_acceptance import check_authz_targets
 from bundle_acceptance import check_bundle_source, check_bundle_target, check_bundles
@@ -29,7 +29,7 @@ from m7_auth_acceptance import check_m7_auth
 from m7_schema_acceptance import check_m7_schemas
 from management_acceptance import check_management
 from multi_gateway_acceptance import check_multi_gateway
-from sample_fixtures import review_change_set
+from sample_fixtures import review_change_set, sample_for
 from schema_bundle_acceptance import check_schema_bundle_transfer
 from snapshot_acceptance import check_snapshot_integrity
 from sse_acceptance import check_sse
@@ -512,6 +512,15 @@ def preview_upstream(admin, upstream, status=201):
 def apply_upstream(admin, upstream, note):
     preview = preview_upstream(admin, upstream)
     assert not preview["candidates"]
+    if preview["upstream"]["affected_apis"]:
+        path = f"/manage/admin/change-sets/{preview['id']}/regressions"
+        run = admin.post(console, path, {"revision": preview["revision"]})
+        assert not preview["upstream"]["regression"]["uncovered"]
+        for _ in range(10):
+            if run["status"] != "running":
+                break
+            run = admin.post(console, f"{path}/{run['id']}/batches", {"batch_id": str(uuid4())})
+        assert run["status"] == "passed", run
     return upstream_action(admin, upstream, "apply", {"preview_id": preview["id"], "note": note})
 
 
@@ -993,6 +1002,17 @@ def main():
     )
     diagnostic = upstream_action(admin, upstream, "test", {})
     assert diagnostic["code"] == "ok", diagnostic
+    missing = preview_upstream(admin, upstream)
+    assert len(missing["upstream"]["regression"]["uncovered"]) == 2
+    upstream_action(admin, upstream, "apply", {"preview_id": missing["id"], "note": ""}, 409)
+    for item in (api, added):
+        case = sample_for({"api_id": item["id"], "definition": spec})
+        admin.json(
+            console,
+            f"/manage/admin/apis/{item['id']}/test-cases/regression",
+            method="PUT",
+            payload={"generation": 0, "definition": case["source"]["definition"]},
+        )
     second = apply_upstream(admin, upstream, "Change upstream address for all published references")
     assert second["generation"] > release["generation"]
     published = sql(f"""SELECT route->>'description' FROM gateway.versions,

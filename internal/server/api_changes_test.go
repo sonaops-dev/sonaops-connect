@@ -219,6 +219,21 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if len(change.Candidates) != 0 || len(change.Upstream.AffectedAPIs) != 2 || probes.Load() != 1 {
 		t.Fatalf("expected one probe for every published reference, without candidates: %+v", change)
 	}
+	if len(change.Upstream.Regression.Uncovered) != 2 {
+		t.Fatal("missing coverage")
+	}
+	empty, err := s.regression(ctx, change.ID, "", change.Revision, 0, false)
+	if err != nil || empty.Status != "failed" {
+		t.Fatalf("empty run: %v %v", empty, err)
+	}
+	if _, err = s.commitUpstreamApply(ctx, up.ID, upstreamApplyInput{PreviewID: change.ID}); err == nil {
+		t.Fatal("applied uncovered upstream")
+	}
+	seedRegressionCase(t, s, ctx, a.ID)
+	seedRegressionCase(t, s, ctx, b.ID)
+	if _, err = s.regression(ctx, change.ID, empty.ID, "", 0, false); err == nil {
+		t.Fatal("manifest not invalidated")
+	}
 	modified := config
 	modified.BreakerFailures = 4
 	if _, err = pool.Exec(ctx, "UPDATE management.upstreams SET draft=$2 WHERE id=$1", up.ID, modified); err != nil {
@@ -234,7 +249,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	limited := context.WithValue(ctx, identityKey{}, identity{ID: operatorID, Role: "operator"})
 	limited = context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{
 		CredentialID: platform.UUID(),
-		Scopes:       []string{"upstreams:apply", "apis:read"},
+		Scopes:       []string{"upstreams:apply", "apis:read", "apis:simulate"},
 	})
 	if _, err := pool.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
  VALUES ('management_client',$1,'upstreams:apply','upstream',$2,$4),
@@ -248,6 +263,8 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 		t.Fatalf("hidden published reference did not block preview before the probe: %v", err)
 	}
 
+	verifyRegressionPermissions(t, s, limited, actor(ctx).ID, up.ID, a.ID, b.ID)
+	s.regressionReadOnly = []string{a.ID}
 	newPlan, err := s.planUpstreamApply(ctx, up.ID, 4)
 	if err != nil {
 		t.Fatal(err)
@@ -256,6 +273,8 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 		t.Fatal("upstream preview accepted API review")
 	}
 	verifyUpstreamMetadataSave(t, ctx, s, up.ID)
+	verifyRegression(t, s, ctx, newPlan)
+	verifyLiveRegression(t, s, ctx, newPlan, a.ID, b.ID)
 	publish := upstreamApplyInput{PreviewID: newPlan.ID}
 	type applyOutcome struct {
 		result releaseResult
@@ -297,39 +316,64 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 		}
 	}
 	// Seed a published fan-out without building 98 independent review fixtures.
-	// Applying the same upstream still requires one confirmation, with no API samples.
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SELECT version_id FROM gateway.active FOR UPDATE"); err != nil {
-		t.Fatal(err)
-	}
-	for i := len(snapshot.Routes); i < 100; i++ {
-		fanOut := route
-		fanOut.Path = fmt.Sprintf("/api/orders/fan-out-%d", i)
-		item, err := s.persistAPIDraftTx(ctx, tx, fanOut, "", fmt.Sprintf("orders.fan-out-%d", i), "", 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		snapshot.Routes = append(snapshot.Routes, item.Route)
-	}
-	if err = persistReleaseKind(ctx, tx, snapshot, "Test 100 published references", "system", "fixture.seed", "", &releaseResult{}); err != nil {
-		t.Fatal(err)
-	}
-	if err = tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	// Applying the same upstream still requires one confirmation, with local regression cases.
 	// Policy-only changes run static checks without another outbound request.
 	config.BreakerFailures = 5
 	if _, err = pool.Exec(ctx, "UPDATE management.upstreams SET draft=$2 WHERE id=$1", up.ID, config); err != nil {
 		t.Fatal(err)
 	}
+	for _, size := range []int{3, 100} {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		if _, err = tx.Exec(ctx, "SELECT version_id FROM gateway.active FOR UPDATE"); err != nil {
+			t.Fatal(err)
+		}
+		for i := len(snapshot.Routes); i < size; i++ {
+			fanOut := route
+			fanOut.Path = fmt.Sprintf("/api/orders/fan-out-%d", i)
+			item, err := s.persistAPIDraftTx(ctx, tx, fanOut, "", fmt.Sprintf("orders.fan-out-%d", i), "", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot.Routes = append(snapshot.Routes, item.Route)
+		}
+		if err = persistReleaseKind(ctx, tx, snapshot, "Test published references", "system", "fixture.seed", "", &releaseResult{}); err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		if size == 3 {
+			preview, err := s.planUpstreamApply(ctx, up.ID, 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := s.regression(ctx, preview.ID, "", preview.Revision, 0, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err = s.runRegressionBatch(ctx, preview.ID, run.ID, regressionBatch{ID: platform.UUID()})
+			if err != nil || len(run.Uncovered) != 1 || run.Passed != 2 || run.Status != "failed" {
+				t.Fatalf("three-way coverage: %+v %v", run, err)
+			}
+			verifyLiveRegression(t, s, ctx, preview, a.ID, b.ID)
+		}
+	}
+	for _, r := range snapshot.Routes {
+		if r.ID != a.ID && r.ID != b.ID {
+			seedRegressionCase(t, s, ctx, r.ID)
+		}
+	}
 	policyPreview, err := s.planUpstreamApply(ctx, up.ID, 5)
 	if err != nil || policyPreview.Upstream == nil || policyPreview.Upstream.Probe != nil || len(policyPreview.Upstream.AffectedAPIs) != 100 || probes.Load() != 2 {
 		t.Fatalf("policy change unexpectedly probed: %+v %v", policyPreview, err)
 	}
+	verifyRegression(t, s, ctx, policyPreview)
+	verifyCancelledRegression(t, s, ctx, up.ID, a.ID)
 	if _, err = s.commitUpstreamApply(ctx, up.ID, upstreamApplyInput{PreviewID: policyPreview.ID}); err != nil {
 		t.Fatal(err)
 	}

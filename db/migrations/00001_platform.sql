@@ -399,6 +399,42 @@ ALTER TABLE management.api_test_cases ADD FOREIGN KEY (id, revision)
 CREATE TRIGGER immutable_case_revision BEFORE UPDATE OR DELETE ON management.api_test_case_revisions
   FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
 
+CREATE TABLE management.regression_runs (
+  id uuid PRIMARY KEY,
+  change_set_id uuid NOT NULL UNIQUE REFERENCES management.change_sets ON DELETE CASCADE,
+  manifest text NOT NULL,
+  upstream_id uuid NOT NULL,
+  cancelled boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE management.regression_batches (
+  run_id uuid NOT NULL REFERENCES management.regression_runs ON DELETE CASCADE,
+  id uuid NOT NULL,
+  request_digest text NOT NULL,
+  PRIMARY KEY (run_id, id)
+);
+
+CREATE TABLE management.regression_items (
+  run_id uuid NOT NULL REFERENCES management.regression_runs ON DELETE CASCADE,
+  api_id uuid NOT NULL,
+  case_id uuid NOT NULL,
+  case_key text NOT NULL,
+  revision text NOT NULL,
+  attempt integer NOT NULL DEFAULT 0,
+  batch_id uuid,
+  lease_until timestamptz,
+  offline text NOT NULL DEFAULT 'pending' CHECK (offline IN ('pending','running','passed','failed')),
+  successful boolean NOT NULL DEFAULT false,
+  differences text[] NOT NULL DEFAULT '{}',
+  live text NOT NULL DEFAULT 'untested' CHECK (live IN ('untested','running','passed','failed','unknown')),
+  live_differences text[] NOT NULL DEFAULT '{}',
+  PRIMARY KEY (run_id, api_id, case_key),
+  FOREIGN KEY (case_id, revision) REFERENCES management.api_test_case_revisions,
+  FOREIGN KEY (run_id, batch_id) REFERENCES management.regression_batches,
+  CHECK ((lease_until IS NOT NULL) = (live='running' OR offline='running'))
+);
+CREATE INDEX regression_live_leases ON management.regression_items(lease_until) WHERE live='running';
+
 CREATE TABLE management.candidate_attempts (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   change_set_id uuid NOT NULL REFERENCES management.change_sets ON DELETE CASCADE,
@@ -701,6 +737,10 @@ REVOKE INSERT, UPDATE ON management.applications FROM sona_server;
 GRANT INSERT (developer_id, name, description, ip_allowlist, governance),
       UPDATE (name, description, enabled, ip_allowlist, governance)
   ON management.applications TO sona_server;
+REVOKE UPDATE ON management.regression_runs, management.regression_batches, management.regression_items FROM sona_server;
+GRANT UPDATE (cancelled) ON management.regression_runs TO sona_server;
+GRANT UPDATE (attempt, batch_id, lease_until, offline, successful, differences, live, live_differences)
+  ON management.regression_items TO sona_server;
 REVOKE UPDATE ON management.api_test_cases, management.api_test_case_revisions, management.candidate_attempts FROM sona_server;
 GRANT UPDATE (generation, revision, archived_at) ON management.api_test_cases TO sona_server;
 GRANT USAGE ON SEQUENCE management.candidate_attempts_id_seq TO sona_server;

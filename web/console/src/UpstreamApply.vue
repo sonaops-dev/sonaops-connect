@@ -9,6 +9,7 @@ import { useAction, usePageData } from '../../shared/src/pageData'
 import EffectiveGovernance from './api/EffectiveGovernance.vue'
 import { admin } from './consoleAPI'
 import type { AuthProfile, Upstream, UpstreamApplyPreview } from './consoleAPI'
+import UpstreamRegression from './UpstreamRegression.vue'
 import UpstreamChanges from './UpstreamChanges.vue'
 import UpstreamProbeResult from './UpstreamProbeResult.vue'
 
@@ -32,8 +33,10 @@ const plan = computed(() => preview.data.value)
 const names = computed(() =>
   Object.fromEntries((plan.value?.upstream.affected_apis ?? []).map((api) => [api.id, api.name])),
 )
+const regressionReady = ref(false)
 const expired = ref(false)
 watch(plan, (entry, _previous, cleanup) => {
+  regressionReady.value = false
   expired.value = false
   if (!entry?.id) return
   const timer = setTimeout(
@@ -56,6 +59,7 @@ const retryVisible = computed(
 const canSubmit = computed(
   () =>
     !!plan.value?.id &&
+    (!plan.value.upstream.affected_apis.length || regressionReady.value) &&
     !retryVisible.value &&
     !tooLong.value &&
     !props.blocked &&
@@ -162,6 +166,14 @@ function apply() {
           </li>
         </ul>
       </section>
+      <UpstreamRegression
+        v-if="plan.id && plan.upstream.regression"
+        :key="plan.id"
+        v-model="regressionReady"
+        :plan="plan"
+        :names="names"
+        :blocked="blocked || expired || busy || preview.busy.value"
+      />
       <section v-if="!plan.validation_error && Object.keys(plan.effective_governance).length">
         <EffectiveGovernance
           :policies="plan.effective_governance"

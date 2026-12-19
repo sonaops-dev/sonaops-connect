@@ -204,3 +204,18 @@ MCP 使用 `api_id` 和 `case_key` 表示路径参数。用例键由小写字母
 测试已保存用例时，将整个 `source` 换成 `{"kind":"revision","revision":"<读取的完整修订摘要>"}`，且用例键必须与库中相同。不能同时传定义与摘要。Query 和 Header 的值是字符串数组。若预期公开输入被拒绝，省略 `fixture`，将期望改为 `{"kind":"validation_error","validation":{"field":"body","message":"required request body is missing"}}`。Mock 的 `samples` 使用同一请求结构，仍须匹配本变更集的通过记录。
 
 同一变更集、API 和用例键按服务端登记顺序取最新一次，未返回、执行超时、失败、修订已替换或归档均不能凭先前结果提交。成功断言至少覆盖一条成功路径。结果中的 `mismatches` 最多返回 32 个 JSON Pointer 路径。对于字段映射失败，先检查上游请求差异，再检查公开输出。
+
+## 上游变更回归
+
+上游预览的 `revision` 是本次预览摘要。存在已发布引用时，`upstream.regression` 给出清单摘要、用例数量、无用例的 API ID 和测试部署可联调的 API ID。预览和执行要求上游的 `upstreams:apply`，以及所有已发布引用的 `upstreams:apply`、`apis:read` 和 `apis:simulate`。只允许创建预览的主体操作。以下路径相对管理 REST 的 `/v1/change-sets/{id}/regressions`，MCP 的 `id` 为预览 ID。
+
+| 方法与相对路径 | MCP 工具 | 请求与语义 |
+|---|---|---|
+| POST 根路径 | `start_upstream_regression` | 传 `revision`。重复提交返回同一个运行，响应中的 `id` 是运行 ID |
+| GET `/{run}?offset=0` | `get_upstream_regression` | 按 API ID 和用例键排序，返回最多 50 条。汇总覆盖整个运行 |
+| POST `/{run}/batches` | `run_upstream_regression` | 每次传新的 `batch_id` UUID。网络重试沿用原值，同键不同内容返回冲突。MCP 只执行离线批次 |
+| DELETE `/{run}` | `cancel_upstream_regression` | 取消后不能继续执行或应用，需重新预览 |
+
+每个离线批次最多领取 16 个用例，租约 30 秒且不超过预览期限。继续提交批次直至 `status` 不再是 `running`。若剩余数未减少，先查询进度，等待正在执行的批次完成或租约过期。离线任务可以重新领取，真实联调失去租约显示 `unknown`，不会自动重发。只有整个运行达到 `passed` 才可沿原上游应用入口提交。运行结果的 `uncovered` 列出尚未通过成功路径的 API。
+
+测试部署中，控制台或 REST 可对已通过离线成功断言的单条用例发起真实验证。批次请求额外传入 `"live":{"api_id":"<API UUID>","case_key":"success"}`，需要 API 的 `apis:test` 与上游的 `upstreams:test`。客户端不能传 URL、环境、凭证或替代样例。结果只包含状态及差异路径。测试部署的启用条件见[上游指南](UPSTREAM.md#共享上游变更回归)。

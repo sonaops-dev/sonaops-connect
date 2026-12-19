@@ -147,27 +147,31 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /publish/plan": {"201", managementSchema[struct {
 			APIIDs []string `json:"api_ids"`
 		}](), managementSchema[apiChangePreview]()},
-		"GET /versions":                      {"200", nil, managementSchema[[]version]()},
-		"GET /versions/{id}/apis":            {"200", nil, managementSchema[[]releasedAPI]()},
-		"GET /versions/{id}/diff":            {"200", nil, managementSchema[releaseComparison]()},
-		"POST /versions/{id}/plan":           {"201", nil, managementSchema[apiChangePreview]()},
-		"GET /logs":                          {"200", nil, managementSchema[[]call]()},
-		"GET /audit":                         {"200", nil, managementSchema[[]event]()},
-		"GET /settings":                      {"200", nil, policy},
-		"PATCH /settings":                    {"200", policy, policy},
-		"POST /bundles/export":               {"200", managementSchema[bundleExportInput](), bundle},
-		"POST /bundles/plan":                 {"201", managementSchema[bundlePlanInput](), plan},
-		"GET /change-sets":                   {"200", nil, managementSchema[changeSetPage]()},
-		"GET /change-sets/{id}":              {"200", nil, plan},
-		"GET /apis/{id}/test-cases":          {"200", nil, managementSchema[[]caseView]()},
-		"GET /apis/{id}/test-cases/{key}":    {"200", nil, managementSchema[caseView]()},
-		"PUT /apis/{id}/test-cases/{key}":    {"200", managementSchema[caseUpdate](), managementSchema[caseView]()},
-		"DELETE /apis/{id}/test-cases/{key}": {"200", managementSchema[caseArchive](), managementSchema[caseView]()},
-		"POST /change-sets/{id}/test":        {"200", managementSchema[caseRequest](), managementSchema[candidateTestResult]()},
-		"POST /change-sets/{id}/review":      {"201", managementSchema[candidateReviewInput](), managementSchema[candidateReview]()},
-		"POST /change-sets/{id}/mock":        {"201", managementSchema[mockIssueInput](), managementSchema[mockCredential]()},
-		"POST /change-sets/{id}/publish":     {"200", managementSchema[bundlePublishInput](), release},
-		"GET /capabilities":                  {"200", nil, managementSchema[managementCapabilities]()},
+		"GET /versions":                                    {"200", nil, managementSchema[[]version]()},
+		"GET /versions/{id}/apis":                          {"200", nil, managementSchema[[]releasedAPI]()},
+		"GET /versions/{id}/diff":                          {"200", nil, managementSchema[releaseComparison]()},
+		"POST /versions/{id}/plan":                         {"201", nil, managementSchema[apiChangePreview]()},
+		"GET /logs":                                        {"200", nil, managementSchema[[]call]()},
+		"GET /audit":                                       {"200", nil, managementSchema[[]event]()},
+		"GET /settings":                                    {"200", nil, policy},
+		"PATCH /settings":                                  {"200", policy, policy},
+		"POST /bundles/export":                             {"200", managementSchema[bundleExportInput](), bundle},
+		"POST /bundles/plan":                               {"201", managementSchema[bundlePlanInput](), plan},
+		"GET /change-sets":                                 {"200", nil, managementSchema[changeSetPage]()},
+		"GET /change-sets/{id}":                            {"200", nil, plan},
+		"GET /apis/{id}/test-cases":                        {"200", nil, managementSchema[[]caseView]()},
+		"GET /apis/{id}/test-cases/{key}":                  {"200", nil, managementSchema[caseView]()},
+		"PUT /apis/{id}/test-cases/{key}":                  {"200", managementSchema[caseUpdate](), managementSchema[caseView]()},
+		"DELETE /apis/{id}/test-cases/{key}":               {"200", managementSchema[caseArchive](), managementSchema[caseView]()},
+		"POST /change-sets/{id}/regressions":               {"200", managementSchema[startRegressionInput](), managementSchema[regressionReport]()},
+		"GET /change-sets/{id}/regressions/{run}":          {"200", nil, managementSchema[regressionReport]()},
+		"DELETE /change-sets/{id}/regressions/{run}":       {"200", nil, managementSchema[regressionReport]()},
+		"POST /change-sets/{id}/regressions/{run}/batches": {"200", managementSchema[regressionBatch](), managementSchema[regressionReport]()},
+		"POST /change-sets/{id}/test":                      {"200", managementSchema[caseRequest](), managementSchema[candidateTestResult]()},
+		"POST /change-sets/{id}/review":                    {"201", managementSchema[candidateReviewInput](), managementSchema[candidateReview]()},
+		"POST /change-sets/{id}/mock":                      {"201", managementSchema[mockIssueInput](), managementSchema[mockCredential]()},
+		"POST /change-sets/{id}/publish":                   {"200", managementSchema[bundlePublishInput](), release},
+		"GET /capabilities":                                {"200", nil, managementSchema[managementCapabilities]()},
 	}
 }
 
@@ -235,6 +239,9 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 		if parameters := managementParameters(route.path); len(parameters) > 0 {
 			operation["parameters"] = parameters
 		}
+		if strings.Contains(route.path, "/regressions") {
+			operation["security"] = []map[string][]string{{"ManagementOAuth": {"upstreams:apply", "apis:read", "apis:simulate"}}}
+		}
 		if route.path == "/apis/{id}/test" {
 			operation["security"] = []map[string][]string{{"ManagementOAuth": {"apis:simulate"}}, {"ManagementOAuth": {"apis:test"}}}
 		}
@@ -289,6 +296,9 @@ func managementParameters(path string) []map[string]any {
 	if path == "/webhook-delivery/targets/{key}/deliveries" || path == "/change-sets" {
 		parameters = append(parameters, map[string]any{"name": "page", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 1_000_000, "default": 1}})
 		parameters = append(parameters, map[string]any{"name": "page_size", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "default": 10}})
+	}
+	if path == "/change-sets/{id}/regressions/{run}" {
+		parameters = append(parameters, map[string]any{"name": "offset", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 0}})
 	}
 	if path == "/change-sets" {
 		parameters = append(parameters, map[string]any{"name": "kind", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"selected", "bundle", "rollback", "upstream"}}})

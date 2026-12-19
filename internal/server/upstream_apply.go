@@ -16,6 +16,7 @@ import (
 )
 
 type upstreamChange struct {
+	Regression   *regressionPlan    `json:"regression,omitempty"`
 	ID           string             `json:"id"`
 	Generation   int64              `json:"generation"`
 	Current      *contract.Upstream `json:"current"`
@@ -65,14 +66,14 @@ func (s *service) applyUpstream(w http.ResponseWriter, r *http.Request) {
 // Upstream impact authorization uses the upstream application scope for
 // the resource itself and each affected API. Read grants cover preview details.
 func authorizeUpstreamImpact(ctx context.Context, tx pgx.Tx, id string, affected []routeChange) error {
-	if err := requireResourceWith(ctx, tx.QueryRow, "upstreams:apply", "upstream", id); err != nil {
+	if err := regressionAccess(ctx, tx, "upstreams:apply", "upstream", id); err != nil {
 		return err
 	}
 	if actor(ctx).Role == "admin" || len(affected) == 0 {
 		return nil
 	}
 	denied := &pgconn.PgError{Code: "42501", Message: "Access to all published upstream references is required"}
-	if !hasManagementScopes(ctx, "apis:read") {
+	if !hasManagementScopes(ctx, "apis:read", "apis:simulate") {
 		return denied
 	}
 	ids := make([]string, 0, len(affected))
@@ -81,7 +82,7 @@ func authorizeUpstreamImpact(ctx context.Context, tx pgx.Tx, id string, affected
 	}
 	rows, err := tx.Query(ctx, `SELECT p.scope FROM management.resource_permissions p
  WHERE p.actor_type=$1 AND p.actor_key=$2 AND p.resource_kind='api'
- AND p.scope IN ('apis:read','upstreams:apply') AND p.resource_id=ANY($3::uuid[]) FOR SHARE`,
+ AND p.scope IN ('apis:read','apis:simulate','upstreams:apply') AND p.resource_id=ANY($3::uuid[]) FOR SHARE`,
 		managementAccess(ctx).ActorType(), actor(ctx).ID, ids)
 	if err != nil {
 		return err
@@ -90,7 +91,7 @@ func authorizeUpstreamImpact(ctx context.Context, tx pgx.Tx, id string, affected
 	if err != nil {
 		return err
 	}
-	if len(scopes) != 2*len(ids) {
+	if len(scopes) != 3*len(ids) {
 		return denied
 	}
 	return nil
@@ -259,14 +260,13 @@ func (s *service) planUpstreamApply(ctx context.Context, id string, generation i
 	if err != nil {
 		return out, err
 	}
-	var proof string
+	proof, err := upstreamConnectionProof(ctx, s.DB, change.Proposed)
+	if err != nil {
+		return out, err
+	}
 	// Outbound validation runs before the transaction acquires any publication locks.
 	if networkChanged {
 		if err := s.authorizeUpstreamProbe(ctx, id, base); err != nil {
-			return out, err
-		}
-		proof, err = upstreamConnectionProof(ctx, s.DB, change.Proposed)
-		if err != nil {
 			return out, err
 		}
 		result, err := s.probeUpstreamConfiguration(ctx, change.Proposed)
@@ -307,6 +307,18 @@ func (s *service) planUpstreamApply(ctx context.Context, id string, generation i
 	if err != nil {
 		return out, err
 	}
+	if len(change.AffectedAPIs) > 0 {
+		proposed := change.Proposed
+		proposed.Revision = proof
+		setUpstreamInSnapshot(&snapshot, proposed)
+		if _, err = contract.EncodeSnapshot(snapshot); err != nil {
+			return out, releaseFault{err.Error()}
+		}
+		change.Regression, err = s.regressionManifest(ctx, tx, &change, snapshot)
+		if err != nil {
+			return out, err
+		}
+	}
 	out = apiChangePreview{
 		ID: platform.UUID(), Kind: "upstream", Status: "planned", BaseVersionID: base,
 		ExpiresAt: time.Now().UTC().Add(15 * time.Minute), Upstream: &change, Candidates: []changeCandidate{},
@@ -320,6 +332,7 @@ func (s *service) planUpstreamApply(ctx context.Context, id string, generation i
 	if err != nil {
 		return out, err
 	}
+	out.Revision = digest
 	doc := apiChangeDocument{Kind: out.Kind, Preview: out, ConnectionProof: proof}
 	if _, err := tx.Exec(ctx, `INSERT INTO management.change_sets(id,actor_id,base_version_id,digest,selections,preview,expires_at)
  VALUES($1,$2,nullif($3,0),$4,'[]',$5,$6)`, out.ID, actor(ctx).ID, base, digest, doc, out.ExpiresAt); err != nil {
@@ -370,24 +383,22 @@ func checkUpstreamPreview(ctx context.Context, tx pgx.Tx, change upstreamChange,
 	if changed || current.Generation != change.Generation {
 		return releaseFault{"The upstream settings changed; preview again"}
 	}
-	if change.Probe != nil {
-		var profileIDs []string
-		if profile := current.Proposed.Authentication.ProfileID; profile != "" {
-			profileIDs = append(profileIDs, profile)
-		}
-		if tls := current.Proposed.ClientTLS; tls != nil {
-			profileIDs = append(profileIDs, tls.ProfileID)
-		}
-		if _, err := tx.Exec(ctx, `SELECT id FROM management.upstream_auth_profiles WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE`, profileIDs); err != nil {
-			return err
-		}
-		proof, err := upstreamConnectionProof(ctx, tx, current.Proposed)
-		if err != nil {
-			return err
-		}
-		if proof != expectedProof {
-			return releaseFault{"Active credentials changed; preview again"}
-		}
+	var profileIDs []string
+	if profile := current.Proposed.Authentication.ProfileID; profile != "" {
+		profileIDs = append(profileIDs, profile)
+	}
+	if tls := current.Proposed.ClientTLS; tls != nil {
+		profileIDs = append(profileIDs, tls.ProfileID)
+	}
+	if _, err := tx.Exec(ctx, `SELECT id FROM management.upstream_auth_profiles WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE`, profileIDs); err != nil {
+		return err
+	}
+	proof, err := upstreamConnectionProof(ctx, tx, current.Proposed)
+	if err != nil {
+		return err
+	}
+	if proof != expectedProof {
+		return releaseFault{"Active credentials changed; preview again"}
 	}
 
 	return nil
@@ -439,6 +450,11 @@ func (s *service) commitUpstreamApply(ctx context.Context, id string, in upstrea
 	snapshot, err := loadRelease(ctx, tx, base)
 	if err != nil {
 		return out, err
+	}
+	if len(change.AffectedAPIs) > 0 {
+		if err = s.requireRegression(ctx, tx, doc.Preview, snapshot); err != nil {
+			return out, err
+		}
 	}
 	config := change.Proposed
 	if change.Probe != nil {

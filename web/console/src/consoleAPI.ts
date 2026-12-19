@@ -117,13 +117,34 @@ export interface UpstreamProbe {
   latency_ms: number
   status?: number
 }
+export interface RegressionItem {
+  api_id: string
+  case_key: string
+  successful: boolean
+  offline: 'pending' | 'running' | 'passed' | 'failed'
+  differences: string[]
+  live: 'untested' | 'running' | 'passed' | 'failed' | 'unknown'
+  live_differences: string[]
+}
+export interface RegressionReport {
+  id: string
+  status: 'running' | 'passed' | 'failed' | 'cancelled'
+  total: number
+  passed: number
+  remaining: number
+  uncovered: string[]
+  items: RegressionItem[]
+}
 export interface UpstreamApplyPreview {
+  revision: string
   id: string
   expires_at: string
   validation_error?: string
   upstream: {
     current: UpstreamConfig | null
     proposed: UpstreamConfig
+    id: string
+    regression?: { digest: string; total: number; uncovered: string[]; live_eligible: string[] }
     affected_apis: { id: string; name: string; method: string; path: string }[]
     probe?: UpstreamProbe
   }
