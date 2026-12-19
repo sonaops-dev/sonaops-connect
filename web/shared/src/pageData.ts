@@ -1,6 +1,21 @@
-import { onMounted, onScopeDispose, ref, shallowRef } from 'vue'
+import {
+  type ComputedRef,
+  type InjectionKey,
+  onMounted,
+  onScopeDispose,
+  ref,
+  shallowRef,
+} from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { APIError, message, request } from './api'
+
+export interface WorkspaceLocation {
+  name: string
+  title: string
+  group?: string
+}
+export const workspaceLocation: InjectionKey<ComputedRef<WorkspaceLocation | undefined>> =
+  Symbol('workspaceLocation')
 
 export interface PageHeading {
   title: string
@@ -27,14 +42,14 @@ export function usePageData<T>(
   let nextRequest = 0
   let running: Promise<void> | undefined
   let disposed = false
-  async function loadSnapshot(background: boolean, requestID: number) {
+  async function loadSnapshot(background: boolean, requestID: number, loader: () => Promise<T>) {
     if (!background) {
       busy.value = true
       error.value = ''
       status.value = hasSnapshot ? 'refreshing' : 'initial-loading'
     }
     try {
-      const latest = await load()
+      const latest = await loader()
       if (requestID === nextRequest) {
         error.value = ''
         data.value = latest
@@ -62,7 +77,7 @@ export function usePageData<T>(
       if (requestID === nextRequest) busy.value = false
     }
   }
-  async function schedule(background: boolean) {
+  async function schedule(background: boolean, loader = load) {
     if (
       disposed ||
       (background &&
@@ -75,18 +90,19 @@ export function usePageData<T>(
       await running
       if (id !== nextRequest) return
     }
-    running = loadSnapshot(background, id)
+    running = loadSnapshot(background, id, loader)
     await running
     if (id === nextRequest) running = undefined
   }
   const refresh = () => schedule(false)
+  const refreshWith = (loader: () => Promise<T>) => schedule(false, loader)
   const refreshInBackground = () => schedule(true)
   if (immediate) onMounted(refresh)
   onScopeDispose(() => {
     disposed = true
     nextRequest++
   })
-  return { data, busy, error, status, refresh, refreshInBackground }
+  return { data, busy, error, status, refresh, refreshWith, refreshInBackground }
 }
 
 export function useAction() {

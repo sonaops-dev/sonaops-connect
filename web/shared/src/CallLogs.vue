@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ListToolbar from './ListToolbar.vue'
 import CopyButton from './CopyButton.vue'
 import WorkspaceDrawer from './WorkspaceDrawer.vue'
 import { t } from './locale'
@@ -16,7 +17,6 @@ import {
   callResultGroups,
   message,
   request,
-  timestamp,
   uiMessage,
 } from './api'
 import type { CallLog } from './api'
@@ -37,6 +37,7 @@ const choices = computed(() => ({
   termination_reason: callReasons.map((value) => ({ value, label: t(`callLogs.reason.${value}`) })),
 }))
 const advancedFields = [
+  { key: 'protocol', label: 'callLogs.protocol' },
   { key: 'outcome', label: 'callLogs.terminalOutcome' },
   { key: 'termination_reason', label: 'callLogs.terminationReason' },
 ] as const
@@ -79,6 +80,7 @@ const advanced = ref(false)
 const advancedCount = computed(
   () =>
     [
+      filter.value.protocol,
       filter.value.status,
       filter.value.outcome,
       filter.value.termination_reason,
@@ -95,6 +97,11 @@ function paramsFor(query: LogFilter) {
   const params = new URLSearchParams()
   for (const key of filterKeys) if (query[key]) params.set(key, query[key])
   return params
+}
+function logTime(value: string) {
+  // Preserve the fractional precision of UTC audit records.
+  const iso = /(?:Z|[+]00:00)$/.test(value) ? value : new Date(value).toISOString()
+  return iso.replace('T', ' ').replace(/(?:Z|[+]00:00)$/, '')
 }
 function utcInput(value: string) {
   const date = new Date(value)
@@ -153,6 +160,16 @@ async function load(page?: number, fromRoute = false) {
     const result = await request<CallLog[]>(props.endpoint + '?' + params)
     if (current !== revision) return
     rows.value = result.slice(0, pageSize)
+    if (
+      fromRoute &&
+      props.endpoint === '/manage/portal/logs' &&
+      submitted.request_id &&
+      submitted.application_id &&
+      submitted.api_id &&
+      result.length === 1 &&
+      result[0]?.request_id === submitted.request_id
+    )
+      selected.value = result[0]
     hasOlder.value = result.length > pageSize
     cursors.value = [...cursors.value.slice(0, page ?? 0), before]
     appliedFilter.value = submitted
@@ -262,8 +279,8 @@ watch(
     class="panel list-surface logs"
     :aria-busy="loading"
   >
-    <form
-      class="log-filters"
+    <ListToolbar
+      as="form"
       autocomplete="off"
       @submit.prevent="reload"
     >
@@ -273,7 +290,8 @@ watch(
       >
         <Button
           v-if="filter[id]"
-          class="exact-filter"
+          class="list-toolbar__field exact-filter"
+          :class="field"
           :aria-label="t('callLogs.removeFilter', { name: resourceLabel(filter, field) })"
           :disabled="loading"
           @click="filter[id] = ''"
@@ -283,6 +301,8 @@ watch(
         </Button>
         <Input
           v-else
+          class="list-toolbar__field"
+          :class="field"
           v-model="filter[field]"
           :max-length="256"
           :placeholder="t(placeholder)"
@@ -292,11 +312,12 @@ watch(
         />
       </template>
       <div
-        class="log-range"
+        class="list-toolbar__field log-range"
         role="group"
         :aria-label="t('callLogs.rangeUTC')"
       >
         <RangePicker
+          style="width: 100%"
           separator="→"
           :model-value="range"
           :placeholder="[t('callLogs.start'), t('callLogs.end')]"
@@ -308,29 +329,21 @@ watch(
           format="YYYY-MM-DD HH:mm:ss.SSS"
           :disabled="loading"
           @change="changeRange"
-        />
-        <span>UTC</span>
+          ><template #extra>{{ t('callLogs.rangeUTC') }}</template></RangePicker
+        >
       </div>
       <Select
+        class="list-toolbar__field log-group"
         :model-value="filter.result_group || undefined"
         :options="choices.result_group"
         :disabled="loading"
-        :placeholder="t('callLogs.result')"
-        :aria-label="t('callLogs.result')"
+        :placeholder="t('callLogs.resultGroup')"
+        :aria-label="t('callLogs.resultGroup')"
         allow-clear
         @change="filter.result_group = String($event ?? '')"
       />
-      <Select
-        :model-value="filter.protocol || undefined"
-        :options="choices.protocol"
-        :disabled="loading"
-        :placeholder="t('callLogs.protocol')"
-        :aria-label="t('callLogs.protocol')"
-        allow-clear
-        @change="filter.protocol = String($event ?? '')"
-      />
       <Input
-        class="log-request"
+        class="list-toolbar__field log-request"
         v-model="filter.request_id"
         :disabled="loading"
         allow-clear
@@ -338,16 +351,7 @@ watch(
         :placeholder="t('callLogs.requestExample')"
         :input-attrs="{ 'aria-label': t('audit.requestId') }"
       />
-      <div class="filter-actions">
-        <Button
-          type="text"
-          :aria-expanded="advanced"
-          @click="advanced = !advanced"
-        >
-          {{ t(advanced ? 'callLogs.collapse' : 'callLogs.advanced')
-          }}{{ !advanced && advancedCount ? ' (' + advancedCount + ')' : '' }}
-          <IconUp v-if="advanced" /><IconDown v-else />
-        </Button>
+      <div class="list-toolbar__actions">
         <Button
           html-type="submit"
           type="primary"
@@ -359,32 +363,53 @@ watch(
           @click="clearFilters"
           >{{ t('callLogs.clearFilters') }}</Button
         >
+        <Button
+          type="text"
+          :aria-expanded="advanced"
+          @click="advanced = !advanced"
+        >
+          {{ t(advanced ? 'callLogs.collapse' : 'callLogs.advanced')
+          }}{{ !advanced && advancedCount ? ' (' + advancedCount + ')' : '' }}
+          <IconUp v-if="advanced" /><IconDown v-else />
+        </Button>
       </div>
-      <template v-if="advanced">
-        <Select
+      <template
+        v-if="advanced"
+        #advanced
+      >
+        <div
+          class="list-toolbar__field"
+          :class="key"
           v-for="{ key, label } in advancedFields"
           :key="key"
-          :model-value="filter[key] || undefined"
-          :options="choices[key]"
-          :disabled="loading"
-          :placeholder="t(label)"
-          :aria-label="t(label)"
-          allow-clear
-          allow-search
-          @change="filter[key] = String($event ?? '')"
-        />
-        <Select
-          :model-value="filter.status || undefined"
-          :options="statusCodes"
-          :disabled="loading"
-          :placeholder="t('catalog.httpStatus')"
-          :aria-label="t('catalog.httpStatus')"
-          allow-create
-          allow-search
-          allow-clear
-          @change="filter.status = String($event ?? '')"
-        />
+        >
+          <Select
+            :model-value="filter[key] || undefined"
+            :options="choices[key]"
+            :disabled="loading"
+            :placeholder="t(label)"
+            :aria-label="t(label)"
+            allow-clear
+            allow-search
+            @change="filter[key] = String($event ?? '')"
+          />
+        </div>
+        <div class="list-toolbar__field log-status">
+          <Select
+            :model-value="filter.status || undefined"
+            :options="statusCodes"
+            :disabled="loading"
+            :placeholder="t('catalog.httpStatus')"
+            :aria-label="t('catalog.httpStatus')"
+            allow-create
+            allow-search
+            allow-clear
+            @change="filter.status = String($event ?? '')"
+          />
+        </div>
         <Input
+          class="list-toolbar__field log-latency"
+          :class="{ stream: filter.protocol === 'stream' }"
           v-model="filter.min_latency_ms"
           :disabled="loading"
           :placeholder="
@@ -408,7 +433,7 @@ watch(
           >{{ t('callLogs.latencyHint') }}</span
         >
       </template>
-    </form>
+    </ListToolbar>
     <Alert
       v-if="error"
       type="error"
@@ -500,7 +525,7 @@ watch(
           :scroll-key="batchRevision"
           :rows="rows"
           :columns="[
-            t('audit.time'),
+            t('callLogs.timeUTC'),
             t('common.application'),
             t('common.api'),
             t('callLogs.result'),
@@ -515,7 +540,7 @@ watch(
               ><time
                 :datetime="row.occurred_at"
                 :title="row.occurred_at"
-                >{{ timestamp(row.occurred_at) }}</time
+                >{{ logTime(row.occurred_at) }}</time
               ></template
             >
             <template v-if="column === 1">{{ applicationName(row) }}</template>
@@ -595,6 +620,7 @@ watch(
             >{{ t('portal.apiDocumentation') }} ↗</a
           >
           <a
+            v-if="selected.can_debug"
             :href="debugLink(selected)"
             target="_blank"
             rel="noopener"
@@ -606,7 +632,13 @@ watch(
           <dd>{{ applicationName(selected) }}</dd>
           <dt>{{ t('audit.time') }}</dt>
           <dd>
-            <time :datetime="selected.occurred_at">{{ timestamp(selected.occurred_at) }}</time>
+            <time :datetime="selected.occurred_at">{{
+              logTime(selected.occurred_at) + ' UTC'
+            }}</time
+            ><CopyButton
+              :name="t('callLogs.timeUTC')"
+              :value="selected.occurred_at"
+            />
           </dd>
           <dt>{{ t('callLogs.terminalOutcome') }}</dt>
           <dd>
@@ -695,43 +727,45 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.log-filters {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(310px, 1fr);
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
-  flex: none;
+.application,
+.termination_reason {
+  --field-width: 220px;
+  --field-limit: 300px;
 }
-.log-filters > * {
-  min-width: 0;
+.api {
+  --field-width: 280px;
+  --field-limit: 360px;
 }
-.filter-actions {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+.log-range {
+  --field-width: 460px;
+  --field-limit: 520px;
+}
+.log-group {
+  --field-width: 176px;
+  --field-limit: 220px;
+}
+.log-request {
+  --field-width: 260px;
+  --field-limit: 340px;
+}
+.protocol,
+.log-status,
+.log-latency {
+  --field-width: 148px;
+  --field-limit: 190px;
+}
+.outcome,
+.log-latency.stream {
+  --field-width: 200px;
+  --field-limit: 280px;
 }
 .filter-hint {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
   font-size: 12px;
   color: var(--color-text-2);
 }
 .duration {
   white-space: nowrap;
-}
-.log-range {
-  grid-column: span 2;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--color-text-3);
-  font-size: 12px;
-}
-.log-range .arco-picker {
-  flex: 1;
-  min-width: 0;
 }
 /* In short or narrow workspaces the filter rows would crowd out the table.
    Keep one vertical scroll owner for both filters and results. */
@@ -739,26 +773,6 @@ watch(
   .list-surface.logs {
     display: block;
     overflow-y: auto;
-  }
-}
-@container workspace (max-width: 999px) {
-  .log-filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .filter-actions,
-  .log-request {
-    grid-column: 1 / -1;
-  }
-  .filter-actions {
-    order: 1;
-  }
-}
-@container workspace (max-width: 639px) {
-  .log-filters {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .log-range {
-    grid-column: span 1;
   }
 }
 .log-pagination {

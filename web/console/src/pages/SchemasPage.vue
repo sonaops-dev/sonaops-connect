@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { confirmDiscard } from '../../../shared/src/decision'
 import SuggestKey from '../SuggestKey.vue'
-import { captureWorkspacePosition } from '../../../shared/src/workspaceScroll'
 import PageRefreshNotice from '../../../shared/src/PageRefreshNotice.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Button, Input, Textarea, Alert, Tag } from '@arco-design/web-vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import CodePreview from '../../../shared/src/CodePreview.vue'
-import { useListPosition } from '../../../shared/src/useListPosition'
+import { useListPosition } from '../../../shared/src/workspaceScroll'
 import PageView from '../../../shared/src/PageView.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
@@ -51,16 +50,6 @@ async function canLeave() {
 defineExpose({ canLeave })
 const listPage = ref(1)
 const listPageSize = ref(10)
-let listPosition: ReturnType<typeof captureWorkspacePosition> | undefined
-watch(draft, (value, previous) => {
-  if (value && !previous) {
-    listPosition = captureWorkspacePosition()
-    listPosition.reset()
-  } else if (!value && previous) {
-    listPosition?.restore()
-    listPosition = undefined
-  }
-})
 async function closeEditor() {
   if (await canLeave()) draft.value = undefined
 }
@@ -132,7 +121,7 @@ async function publish(row: SharedSchema) {
     await refresh()
   })
 }
-const listSurface = useListPosition(() => !!draft.value)
+useListPosition(() => !!draft.value)
 </script>
 <template>
   <PageView
@@ -140,7 +129,11 @@ const listSurface = useListPosition(() => !!draft.value)
     :class="{ 'schema-page': draft }"
     :layout="draft ? 'editor' : 'list'"
     :title="
-      draft ? (draft.id ? draft.name || t('schemas.create') : t('schemas.create')) : heading.title
+      draft
+        ? draft.id
+          ? data.find((item) => item.id === draft?.id)?.name || draft.key
+          : t('schemas.create')
+        : heading.title
     "
     :load-status="status"
     :reload-busy="busy"
@@ -179,7 +172,6 @@ const listSurface = useListPosition(() => !!draft.value)
     >
     <section
       v-if="!draft"
-      ref="listSurface"
       class="panel list-surface"
     >
       <DataTable

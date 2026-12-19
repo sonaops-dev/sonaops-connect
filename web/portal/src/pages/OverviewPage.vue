@@ -13,13 +13,7 @@ import DataTable from '../../../shared/src/DataTable.vue'
 import HttpMethod from '../../../shared/src/HttpMethod.vue'
 import WorkbenchStart from '../WorkbenchStart.vue'
 import { portal } from '../portalAPI'
-import {
-  advice,
-  priority,
-  type Workbench,
-  type PublishedAPI,
-  type WorkbenchApplication,
-} from '../workbench'
+import { advice, priority, type Workbench, type PublishedAPI } from '../workbench'
 
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams; supportEmail: string }>()
 const emit = defineEmits<{ navigate: [name: string, params?: URLSearchParams] }>()
@@ -158,27 +152,18 @@ function documentAPI(api: string) {
   if (app) params.set('application_id', app)
   navigate('catalog', params)
 }
-function applicationDetails(app: WorkbenchApplication) {
-  navigate('applications', new URLSearchParams({ application_id: app.id }))
-}
-function logs(params: URLSearchParams) {
-  if (filters.value.application) params.set('application_id', filters.value.application)
-  navigate('logs', params)
-}
-function activityLogs(filters: Record<string, string>) {
+function failureLogs(request?: { request_id: string; application_id: string; api_id: string }) {
   if (!overview.value) return
   const { from, to } = overview.value
-  logs(new URLSearchParams({ from, to, ...filters }))
+  const params = new URLSearchParams({ from, to, result_group: 'unsuccessful' })
+  const app = request?.application_id || filters.value.application
+  if (app) params.set('application_id', app)
+  if (request) {
+    params.set('request_id', request.request_id)
+    params.set('api_id', request.api_id)
+  }
+  navigate('logs', params)
 }
-function inspectTraffic(unsuccessful: boolean, applicationID?: string) {
-  const filters: Record<string, string> = {}
-  if (applicationID) filters.application_id = applicationID
-  if (unsuccessful) filters.result_group = 'unsuccessful'
-  activityLogs(filters)
-}
-const inspectFailures = computed(() =>
-  zh.value ? '查看未成功请求' : 'Inspect unsuccessful requests',
-)
 const applicationColumns = computed(() => [
   t('common.application'),
   t('common.status'),
@@ -237,7 +222,7 @@ const applicationColumns = computed(() => [
           ><Button
             type="text"
             :disabled="busy"
-            @click="refresh"
+            @click="summary.refresh"
             >{{ t('pageView.retryPage') }}</Button
           ></template
         >
@@ -255,7 +240,7 @@ const applicationColumns = computed(() => [
           ><Button
             type="text"
             :disabled="busy"
-            @click="refresh"
+            @click="examples.refresh"
             >{{ t('pageView.retryPage') }}</Button
           ></template
         >
@@ -263,20 +248,7 @@ const applicationColumns = computed(() => [
       <OverviewMetrics
         v-if="connected"
         :items="metrics"
-      >
-        <template #value="{ item }">
-          <button
-            type="button"
-            class="drill"
-            v-if="traffic && overview.total && (item.kind === 'volume' || item.kind === 'rate')"
-            :title="item.kind === 'rate' ? inspectFailures : t('overviewConsole.viewLogs')"
-            @click="inspectTraffic(item.kind === 'rate')"
-          >
-            {{ item.value.toLocaleString(locale) }}
-          </button>
-          <template v-else>{{ item.value.toLocaleString(locale) }}</template>
-        </template>
-      </OverviewMetrics>
+      />
       <small v-if="connected && filters.application">{{
         zh
           ? '应用数为账号总数，其余指标仅统计所选应用。'
@@ -305,7 +277,7 @@ const applicationColumns = computed(() => [
           <h2>{{ zh ? '最近未成功请求' : 'Recent unsuccessful requests' }}</h2>
           <Button
             type="text"
-            @click="inspectTraffic(true)"
+            @click="failureLogs()"
             >{{ t('overviewConsole.viewLogs') }}</Button
           >
         </header>
@@ -338,13 +310,7 @@ const applicationColumns = computed(() => [
             <Button
               type="text"
               :aria-label="t('audit.viewRequestDetails', { id: call.request_id })"
-              @click="
-                activityLogs({
-                  request_id: call.request_id,
-                  application_id: call.application_id,
-                  api_id: call.api_id,
-                })
-              "
+              @click="failureLogs(call)"
               >{{ t('callLogs.requestDetails') }}</Button
             >
           </li>
@@ -358,7 +324,6 @@ const applicationColumns = computed(() => [
         <OverviewTrend
           v-if="connected && traffic"
           :data="overview"
-          @logs="logs"
         >
           <template #empty>
             <span>{{
@@ -392,19 +357,10 @@ const applicationColumns = computed(() => [
                 <span>{{ item.name }}</span>
                 <code><HttpMethod :method="item.method" /> {{ item.path }}</code>
               </div>
-              <button
-                class="drill"
-                @click="activityLogs({ api_id: item.id })"
+              <span>{{ item.total.toLocaleString(locale) }} {{ zh ? '次调用' : 'requests' }}</span>
+              <span
+                >{{ t('overviewConsole.successRate') }} {{ rate(item.success, item.total) }}</span
               >
-                {{ item.total.toLocaleString(locale) }} {{ zh ? '次调用' : 'requests' }}
-              </button>
-              <button
-                class="drill"
-                :title="zh ? '查看未成功请求' : 'Inspect unsuccessful requests'"
-                @click="activityLogs({ api_id: item.id, result_group: 'unsuccessful' })"
-              >
-                {{ t('overviewConsole.successRate') }} {{ rate(item.success, item.total) }}
-              </button>
               <div class="action-row">
                 <Button
                   type="text"
@@ -442,27 +398,22 @@ const applicationColumns = computed(() => [
           :rows="shownApps"
           :columns="applicationColumns"
           :column-widths="[undefined, 108, 124, 104, 120, 202]"
-          :action-column-width="172"
+          :action-column-width="100"
           :numeric-columns="[2, 3, 4]"
           :unpaginated="shownApps.length <= 10"
         >
           <template #default="{ row, column }">
-            <template v-if="column === 0">{{ row.name }}</template>
+            <a
+              v-if="column === 0"
+              :href="'#applications?application_id=' + row.id"
+              >{{ row.name }}</a
+            >
             <Badge
               v-else-if="column === 1"
               :status="row.enabled ? 'success' : 'normal'"
               :text="row.enabled ? t('common.enabled') : t('common.disabled')"
             />
             <template v-else-if="column === 2">{{ row.apis }}</template>
-            <button
-              v-else-if="traffic && row.total && (column === 3 || column === 4)"
-              class="drill"
-              type="button"
-              :title="column === 4 ? inspectFailures : t('overviewConsole.viewLogs')"
-              @click="inspectTraffic(column === 4, row.id)"
-            >
-              {{ column === 3 ? row.total.toLocaleString(locale) : rate(row.success, row.total) }}
-            </button>
             <template v-else-if="column === 3">{{
               traffic ? row.total.toLocaleString(locale) : '-'
             }}</template>
@@ -481,12 +432,6 @@ const applicationColumns = computed(() => [
                 @click="debug(row.id, debugActions.byApp.get(row.id))"
                 >{{ zh ? '调试' : 'Debug' }}</Button
               >
-              <Button
-                type="text"
-                :aria-label="t('rowActions.details') + ' · ' + row.name"
-                @click="applicationDetails(row)"
-                >{{ t('rowActions.details') }}</Button
-              >
             </template>
           </template>
         </DataTable>
@@ -496,20 +441,6 @@ const applicationColumns = computed(() => [
 </template>
 
 <style scoped>
-.drill {
-  padding: 0;
-  min-height: 32px;
-  color: rgb(var(--primary-6));
-  font: inherit;
-  cursor: pointer;
-  background: none;
-  border: 0;
-  text-align: start;
-}
-.drill:hover,
-.drill:focus-visible {
-  text-decoration: underline;
-}
 .start-panel summary {
   cursor: pointer;
   color: rgb(var(--primary-6));
@@ -519,7 +450,7 @@ const applicationColumns = computed(() => [
   align-items: start;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--overview-gap);
 }
 .app-select {
   width: min(220px, 100%);
@@ -529,7 +460,7 @@ const applicationColumns = computed(() => [
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  padding: 16px 20px 20px;
+  padding: var(--overview-padding);
   background: var(--color-bg-2);
 }
 header {
@@ -553,12 +484,16 @@ ul {
 }
 li {
   display: grid;
-  grid-template-columns: 1.4fr 1fr 2fr auto;
+  grid-template-columns: 1.3fr 1.3fr 1.7fr auto;
   align-items: center;
-  gap: 12px 16px;
+  gap: 8px;
   border-top: 1px solid var(--color-border-2);
-  padding: 12px 0;
+  padding: 8px 0;
   overflow-wrap: anywhere;
+}
+li:first-child {
+  border-top: 0;
+  padding-top: 0;
 }
 li:last-child {
   padding-bottom: 0;
@@ -618,10 +553,6 @@ code {
   }
 }
 @container overview (max-width: 500px) {
-  .surface {
-    border-radius: var(--overview-radius);
-    padding: 12px;
-  }
   .requests li,
   .popular li {
     grid-template-columns: minmax(0, 1fr);

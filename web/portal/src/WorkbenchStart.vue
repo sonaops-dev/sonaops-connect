@@ -207,12 +207,12 @@ function configure(tab: 'scope' | 'credentials') {
 <style scoped>
 .start {
   display: grid;
-  gap: 24px;
+  gap: var(--overview-gap);
   align-content: start;
   min-width: 0;
   background: var(--color-bg-2);
   border-radius: var(--overview-radius);
-  padding: 20px;
+  padding: var(--overview-padding);
   overflow-wrap: anywhere;
 }
 .guidance,
@@ -224,7 +224,7 @@ function configure(tab: 'scope' | 'credentials') {
   min-width: 0;
 }
 .guidance {
-  gap: 16px;
+  gap: 8px;
 }
 .sample-title {
   display: flex;
@@ -248,11 +248,6 @@ p,
 @container overview (min-width: 840px) {
   .guide {
     grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr);
-  }
-}
-@container overview (max-width: 480px) {
-  .start {
-    padding: 16px;
   }
 }
 </style>

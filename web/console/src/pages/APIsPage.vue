@@ -3,7 +3,6 @@ import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
 import SuggestKey from '../SuggestKey.vue'
 import HttpMethod from '../../../shared/src/HttpMethod.vue'
-import { captureWorkspacePosition } from '../../../shared/src/workspaceScroll'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
@@ -24,9 +23,9 @@ import InboundWebhookProfiles from '../InboundWebhookProfiles.vue'
 import { timestamp, type TestEvidence as EvidenceRecord } from '../../../shared/src/api'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
-import { useListPosition } from '../../../shared/src/useListPosition'
+import { captureWorkspacePosition, useListPosition } from '../../../shared/src/workspaceScroll'
 import PageView from '../../../shared/src/PageView.vue'
-import { useDesktopColumns } from '../../../shared/src/useDesktopColumns'
+import { listColumnPresentation, useDesktopColumns } from '../../../shared/src/useDesktopColumns'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import TablePagination from '../../../shared/src/TablePagination.vue'
 import TableActions from '../../../shared/src/TableActions.vue'
@@ -421,10 +420,10 @@ async function preview(ids: string[]) {
     const next = await admin.send<NonNullable<typeof plan.value>>('publish/plan', 'POST', {
       api_ids: ids,
     })
-    returnFromPlan ??= captureWorkspacePosition()
+    if (route.value) returnFromPlan ??= captureWorkspacePosition()
     reviewRevision.value = undefined
     plan.value = next
-    returnFromPlan.reset()
+    returnFromPlan?.reset()
     releaseNote.value = ''
   })
   if (!plan.value) planIds.value = []
@@ -492,49 +491,65 @@ function resizeColumn(key: string, width: number) {
   resizedColumns.value[key] = width
 }
 
-const columns = computed(() => [
-  { title: t('common.name'), dataIndex: 'name', slotName: 'name', width: 220, minWidth: 160 },
-  { title: t('callLogs.method'), dataIndex: 'method', slotName: 'method', width: 106 },
-  {
-    title: t('routeForm.publicPath'),
-    dataIndex: 'path',
-    slotName: 'path',
-    width: 260,
-    minWidth: 180,
-  },
-  { title: t('apIs.group'), dataIndex: 'group', slotName: 'group', width: 150, minWidth: 100 },
-  {
-    title: t('apIs.release'),
-    dataIndex: 'published',
-    slotName: 'release',
-    width: 120,
-    minWidth: 100,
-  },
-  {
-    title: t('apIs.availability'),
-    dataIndex: 'enabled',
-    slotName: 'availability',
-    width: 130,
-    minWidth: 110,
-  },
-  {
-    title: t('apIs.rateLimit'),
-    dataIndex: 'rate_per_minute',
-    slotName: 'rate',
-    width: 150,
-    minWidth: 120,
-  },
-  {
-    title: t('common.actions'),
-    dataIndex: 'actions',
-    slotName: 'actions',
-    headerCellClass: 'table-action-column',
-    bodyCellClass: 'table-action-column',
-    width: 184,
-    minWidth: 184,
-    fixed: desktopColumns.value ? ('right' as const) : undefined,
-  },
-])
+const columns = computed(() =>
+  [
+    {
+      title: t('common.name'),
+      dataIndex: 'name',
+      slotName: 'name',
+      width: 220,
+      minWidth: 160,
+    },
+    { title: t('callLogs.method'), dataIndex: 'method', slotName: 'method', width: 106 },
+    {
+      title: t('routeForm.publicPath'),
+      dataIndex: 'path',
+      slotName: 'path',
+      width: 260,
+      minWidth: 180,
+    },
+    {
+      title: t('apIs.group'),
+      dataIndex: 'group',
+      slotName: 'group',
+      width: 150,
+      minWidth: 100,
+    },
+    {
+      title: t('apIs.release'),
+      dataIndex: 'published',
+      slotName: 'release',
+      width: 120,
+      minWidth: 100,
+    },
+    {
+      title: t('apIs.availability'),
+      dataIndex: 'enabled',
+      slotName: 'availability',
+      width: 130,
+      minWidth: 110,
+    },
+    {
+      title: t('apIs.rateLimit'),
+      dataIndex: 'rate_per_minute',
+      slotName: 'rate',
+      width: 150,
+      minWidth: 120,
+    },
+    {
+      title: t('common.actions'),
+      dataIndex: 'actions',
+      slotName: 'actions',
+      width: 184,
+      minWidth: 184,
+      fixed: desktopColumns.value ? ('right' as const) : undefined,
+    },
+  ].map((column) => ({
+    ...column,
+    ...listColumnPresentation(column.dataIndex === 'actions'),
+    tooltip: !['actions', 'path'].includes(column.dataIndex),
+  })),
+)
 const tableScroll = computed(() => ({
   x: '100%',
   minWidth: columns.value.reduce(
@@ -590,16 +605,6 @@ async function canLeave() {
   return await confirmEditorLeave()
 }
 defineExpose({ canLeave })
-let listReturn: ReturnType<typeof captureWorkspacePosition> | undefined
-watch(route, (value, previous) => {
-  if (value && !previous) {
-    listReturn = captureWorkspacePosition()
-    listReturn.reset()
-  } else if (!value && previous) {
-    listReturn?.restore()
-    listReturn = undefined
-  }
-})
 function hideEditor() {
   route.value = undefined
   if (linkedAPIID.value) emit('navigate', 'apis', apiParams())
@@ -938,9 +943,7 @@ async function save(stay = false) {
     if (status.value === 'ready') resetDependencies()
   }, t('apIs.apiDraftSaved'))
 }
-const listSurface = useListPosition(
-  () => !!(route.value || plan.value || importOpen.value || testing.value),
-)
+useListPosition(() => !!(route.value || plan.value || importOpen.value || testing.value))
 </script>
 
 <template>
@@ -963,15 +966,7 @@ const listSurface = useListPosition(
     layout="editor"
     v-show="!plan"
     v-if="route"
-    :title="
-      routeID
-        ? canEditCurrent
-          ? currentApi?.name
-            ? t('apIs.edit') + ' ' + currentApi.name
-            : t('apIs.editApi')
-          : currentApi?.name || t('apiSelection.unavailableApi')
-        : t('apIs.newApi')
-    "
+    :title="routeID ? currentApi?.name || t('apiSelection.unavailableApi') : t('apIs.newApi')"
     :load-status="status"
     :load-error="error"
     :reload-busy="busy"
@@ -1101,6 +1096,7 @@ const listSurface = useListPosition(
       id="api-editor-form"
       ref="editorForm"
       class="dialog-form api-editor-form"
+      :class="{ 'basic-info': activeSection === 'api-base' }"
       novalidate
       @submit.prevent="save()"
     >
@@ -1369,10 +1365,7 @@ const listSurface = useListPosition(
         {{ t('importCandidates.backToApis') }}
       </Button>
     </Alert>
-    <section
-      ref="listSurface"
-      class="panel list-surface"
-    >
+    <section class="panel list-surface">
       <div
         v-if="upstreamFilter"
         class="action-row api-upstream-filter"
@@ -1446,16 +1439,14 @@ const listSurface = useListPosition(
             </template>
             <template #method="{ record }"><HttpMethod :method="record.method" /></template>
             <template #path="{ record: row }">
-              <code
-                class="api-path"
-                :title="row.path"
-                >{{ row.path }}</code
-              >
-              <CopyButton
-                v-if="row.path"
-                :value="row.path"
-                :name="t('routeForm.publicPath')"
-              />
+              <div class="api-path">
+                <code :title="row.path">{{ row.path }}</code>
+                <CopyButton
+                  v-if="row.path"
+                  :value="row.path"
+                  :name="t('routeForm.publicPath')"
+                />
+              </div>
             </template>
             <template #group="{ record: row }">{{ row.group || '-' }}</template>
             <template #release="{ record: row }"
@@ -1587,6 +1578,7 @@ const listSurface = useListPosition(
     v-if="plan"
     :parent="{
       title: route?.name || heading.title,
+      resourceHref: routeID ? (upstreamFilter ? '#apis?' + apiParams() : '#apis') : undefined,
       href: routeID ? '#apis?' + apiParams(routeID) : '#apis',
       back: closePlan,
     }"
@@ -1771,11 +1763,16 @@ const listSurface = useListPosition(
   padding-inline-start: 20px;
 }
 .api-path {
-  display: inline-block;
-  max-width: 155px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.api-path code {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  vertical-align: middle;
+  white-space: nowrap;
 }
 .api-test {
   display: grid;
@@ -1790,8 +1787,11 @@ const listSurface = useListPosition(
   overflow-wrap: anywhere;
   color: var(--color-text-1);
 }
+.api-editor-form.basic-info {
+  background: var(--color-bg-2);
+  gap: 0;
+}
 .api-editor-form {
-  gap: 16px;
   min-width: 0;
 }
 .api-editor-form :is(input, textarea, button, [role='combobox']) {

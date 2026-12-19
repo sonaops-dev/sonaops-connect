@@ -19,7 +19,7 @@ import PageSkeleton from '../../../shared/src/PageSkeleton.vue'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { timestamp, uiMessage } from '../../../shared/src/api'
-import { useListPosition } from '../../../shared/src/useListPosition'
+import { useListPosition } from '../../../shared/src/workspaceScroll'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
@@ -249,7 +249,7 @@ function save() {
     void refresh()
   }, t('deployment.submitted'))
 }
-const listSurface = useListPosition(() => !!record.value)
+useListPosition(() => !!record.value)
 </script>
 
 <template>
@@ -281,7 +281,6 @@ const listSurface = useListPosition(() => !!record.value)
     </template>
     <section
       v-show="!record"
-      ref="listSurface"
       class="panel list-surface"
     >
       <ListToolbar>
@@ -291,7 +290,7 @@ const listSurface = useListPosition(() => !!record.value)
           :placeholder="t('versions.allChangeTypes')"
           :aria-label="t('versions.changeKind')"
           allow-clear
-          class="version-kind-filter"
+          class="list-toolbar__field"
         />
       </ListToolbar>
       <div class="table-wrap">
@@ -598,9 +597,6 @@ const listSurface = useListPosition(() => !!record.value)
   </PageView>
 </template>
 <style scoped>
-.version-kind-filter {
-  width: min(240px, 100%);
-}
 .release-editor {
   display: grid;
   gap: 20px;

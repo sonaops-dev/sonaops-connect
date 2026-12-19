@@ -10,7 +10,8 @@ import {
   IconSun,
   IconUser,
 } from '@arco-design/web-vue/es/icon'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { workspaceLocation, type WorkspaceLocation } from './pageData'
+import { provide, computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Component } from 'vue'
 import type { PlatformBrand } from './usePlatform'
 import type { Session } from './api'
@@ -21,9 +22,13 @@ const props = defineProps<{
   page: string
   session: Session
   platform: PlatformBrand
-  navigation: { name: string; title: string; icon: Component; group?: string }[]
+  navigation: (WorkspaceLocation & { icon: Component })[]
 }>()
 const emit = defineEmits<{ page: [name: string]; logout: [] }>()
+provide(
+  workspaceLocation,
+  computed(() => props.navigation.find((item) => item.name === props.page)),
+)
 const groups = computed(() => {
   const groups = new Map<string, typeof props.navigation>()
   for (const item of props.navigation) {

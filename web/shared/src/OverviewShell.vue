@@ -113,22 +113,23 @@ watch(auto, (enabled, _, cleanup) => {
 .overview-content {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--overview-gap);
 }
 .overview-shell {
   min-width: 0;
-  --overview-radius: 8px;
+  --overview-radius: var(--border-radius-small);
+  --overview-gap: 12px;
+  --overview-padding: 16px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
   container: overview / inline-size;
-  padding-bottom: 16px;
 }
 .controls,
 .auto {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .controls {
@@ -143,13 +144,14 @@ small {
 }
 .loading {
   display: grid;
-  gap: 16px;
+  gap: var(--overview-gap);
   grid-template-columns: 2fr 1fr;
   animation: reveal 0.18s 0.18s both;
 }
 .loading > * {
   background: var(--color-bg-2);
-  padding: 20px;
+  padding: var(--overview-padding);
+  border-radius: var(--overview-radius);
 }
 .loading > :first-child {
   grid-column: 1/-1;
@@ -159,12 +161,9 @@ small {
     opacity: 0;
   }
 }
-@container overview (max-width:740px) {
+@container overview (max-width:999px) {
   .loading {
     grid-template-columns: 1fr;
-  }
-  .controls {
-    gap: 8px;
   }
 }
 </style>

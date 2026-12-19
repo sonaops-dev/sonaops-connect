@@ -235,10 +235,7 @@ async function create() {
       </Button>
     </template>
     <section class="panel list-surface">
-      <SearchForm
-        class="developer-toolbar"
-        @search="applySearch"
-      >
+      <SearchForm @search="applySearch">
         <template #query>
           <Input
             v-model="draftSearch"
@@ -249,6 +246,7 @@ async function create() {
         </template>
         <template #criteria>
           <Select
+            class="list-toolbar__field"
             v-model="kind"
             :aria-label="t('common.type')"
             :placeholder="t('common.type')"
@@ -259,6 +257,7 @@ async function create() {
             allow-clear
           />
           <Select
+            class="list-toolbar__field"
             v-model="state"
             :aria-label="t('common.status')"
             :placeholder="t('common.status')"
@@ -553,33 +552,6 @@ async function create() {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
-}
-
-.developer-toolbar :deep(.list-toolbar__filters) {
-  flex: 1 1 530px;
-}
-.developer-toolbar :deep(.search-form__query) {
-  flex: 1 1 480px;
-}
-.developer-toolbar :deep(.search-form__query > .arco-select) {
-  flex: 0 1 128px;
-  min-width: 96px;
-}
-.developer-toolbar :deep(.search-form__query > .arco-input-wrapper) {
-  max-width: 320px;
-}
-@container workspace (max-width: 600px) {
-  .developer-toolbar :deep(.search-form__query) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) repeat(2, auto);
-  }
-  .developer-toolbar :deep(.search-form__query > .arco-select) {
-    grid-row: 2;
-    min-width: 0;
-  }
-  .developer-toolbar :deep(.search-form__query > .arco-btn) {
-    grid-row: 1;
-  }
 }
 
 .developer-table :deep(.arco-table-td) {

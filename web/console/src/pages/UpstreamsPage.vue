@@ -20,7 +20,6 @@ import {
   Tabs,
 } from '@arco-design/web-vue'
 import { APIError, timestamp, uiMessage } from '../../../shared/src/api'
-import { captureWorkspacePosition } from '../../../shared/src/workspaceScroll'
 import DataTable from '../../../shared/src/DataTable.vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -28,7 +27,7 @@ import Modal from '../../../shared/src/Modal.vue'
 import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import { useAction, usePageData } from '../../../shared/src/pageData'
-import { useListPosition } from '../../../shared/src/useListPosition'
+import { captureWorkspacePosition, useListPosition } from '../../../shared/src/workspaceScroll'
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 import EnableDialog from '../EnableDialog.vue'
@@ -121,18 +120,8 @@ function profileName(id: string) {
 }
 const listPage = ref(1)
 const listPageSize = ref(10)
-let listPosition: ReturnType<typeof captureWorkspacePosition> | undefined
 watch(search, () => {
   listPage.value = 1
-})
-watch(selected, (value, previous) => {
-  if (value && !previous) {
-    listPosition = captureWorkspacePosition()
-    listPosition.reset()
-  } else if (!value && previous) {
-    listPosition?.restore()
-    listPosition = undefined
-  }
 })
 const ready = computed(() => status.value === 'ready')
 const restricted = computed(() => !['ready', 'refreshing', 'stale'].includes(status.value))
@@ -158,11 +147,6 @@ const targetMissing = computed(
   () => !!selectedID.value && !!selectedSnapshot.value && !actualSelected.value,
 )
 const blocked = computed(() => !ready.value || targetChanged.value || targetMissing.value)
-function selectUpstream(row: Upstream) {
-  selectedSnapshot.value = row
-  showResource(row.id)
-  operationBaseline.value = ''
-}
 async function allUpstreams() {
   if (!(await canLeave())) return
   showResource('')
@@ -173,13 +157,7 @@ function openDialog(next: 'apply' | 'credentials' | 'auth-profiles' | 'webhook-p
   if (!ready.value || !actualSelected.value) return
   if (next === 'apply' && !actualSelected.value.can_apply) return
   operationBaseline.value = JSON.stringify(upstreamBaseline(actualSelected.value))
-  if (next === 'apply') {
-    captureDetail()
-    void nextTick(() => {
-      const pane = detailRoot.value?.closest<HTMLElement>('.page-view__body')
-      if (pane) pane.scrollTop = 0
-    })
-  }
+  if (next === 'apply') captureDetail()
   dialog.value = next
 }
 async function openAudit() {
@@ -234,11 +212,9 @@ function focusInvalid() {
   })
 }
 let editorOrigin: ReturnType<typeof captureWorkspacePosition> | undefined
-let detailPosition = 0
-const detailRoot = ref<HTMLElement>()
 function captureDetail() {
   editorOrigin = captureWorkspacePosition()
-  detailPosition = detailRoot.value?.closest<HTMLElement>('.page-view__body')?.scrollTop ?? 0
+  editorOrigin.reset()
 }
 function endEditing() {
   form.value = undefined
@@ -248,10 +224,6 @@ function endEditing() {
 function restoreDetail() {
   editorOrigin?.restore()
   editorOrigin = undefined
-  void nextTick(() => {
-    const pane = detailRoot.value?.closest<HTMLElement>('.page-view__body')
-    if (pane) pane.scrollTop = detailPosition
-  })
 }
 
 const credentialDialog = ref<{
@@ -363,7 +335,7 @@ function openForm(row?: Upstream) {
     void loadProfiles(row.id).catch(() => {
       if (selectedID.value === row.id) profiles.value = []
     })
-  if (!form.value) captureDetail()
+  if (row && !form.value) captureDetail()
   networks.value = row?.allow_cidrs?.join('\n') ?? ''
   form.value = {
     id: row?.id ?? '',
@@ -388,7 +360,6 @@ function openForm(row?: Upstream) {
     },
   }
   initialForm.value = serializedDraft()
-  editorOrigin?.reset()
   void nextTick(() => {
     const pane = editorRoot.value?.closest<HTMLElement>('.page-view__body')
     if (pane) pane.scrollTop = 0
@@ -447,7 +418,7 @@ async function save() {
     }
     if (entry.id) {
       showResource(entry.id, 'overview', true)
-      detailPosition = 0
+      editorOrigin = undefined
     }
     endEditing()
     await refresh()
@@ -550,20 +521,21 @@ function configurationRestored() {
 
 function configurationApplied() {
   dialog.value = undefined
-  detailPosition = 0
-  restoreDetail()
+  editorOrigin?.reset()
+  editorOrigin = undefined
   operationBaseline.value = ''
   void refresh()
 }
-const listSurface = useListPosition(() => !!(selected.value || form.value))
+useListPosition(() => !!(selected.value || form.value))
 </script>
 
 <template>
   <PageView
     :parent="
-      selected || form || dialog === 'apply'
+      !restricted && (selected || form || dialog === 'apply')
         ? {
             title: (form || dialog === 'apply') && selected ? selected.name : heading.title,
+            resourceHref: (form || dialog === 'apply') && selected ? '#upstreams' : undefined,
             href: (form || dialog === 'apply') && selected ? '#upstreams?' + params : '#upstreams',
             back: form ? closeForm : dialog === 'apply' ? closeDialog : allUpstreams,
           }
@@ -576,10 +548,10 @@ const listSurface = useListPosition(() => !!(selected.value || form.value))
         ? props.heading.title
         : form
           ? form.id
-            ? t('upstreamForm.editService', { name: selected?.name ?? form.draft.name })
+            ? t('upstreams.editConfiguration')
             : t('overview.registerUpstream')
           : dialog === 'apply'
-            ? t('upstreams.reviewTitle', { name: selected?.name ?? '' })
+            ? t('upstreams.reviewTitle')
             : (selected?.name ?? props.heading.title)
     "
     :load-status="status"
@@ -745,7 +717,6 @@ const listSurface = useListPosition(() => !!(selected.value || form.value))
     <div
       v-if="selected"
       v-show="!form && dialog !== 'apply'"
-      ref="detailRoot"
     >
       <Alert
         v-if="targetChanged || targetMissing"
@@ -1013,7 +984,6 @@ const listSurface = useListPosition(() => !!(selected.value || form.value))
 
     <section
       v-if="!selected && !form"
-      ref="listSurface"
       class="panel list-surface"
     >
       <Alert
@@ -1035,18 +1005,12 @@ const listSurface = useListPosition(() => !!(selected.value || form.value))
       </SearchForm>
       <div class="table-wrap">
         <DataTable
-          :action-column-width="120"
           :column-widths="[undefined, undefined, 220]"
           v-if="filtered.length"
           v-model:page="listPage"
           v-model:page-size="listPageSize"
           :rows="filtered"
-          :columns="[
-            t('routeForm.upstream'),
-            t('upstreamForm.serviceAddress'),
-            t('common.status'),
-            t('common.actions'),
-          ]"
+          :columns="[t('routeForm.upstream'), t('upstreamForm.serviceAddress'), t('common.status')]"
         >
           <template #default="{ row, column }">
             <template v-if="column === 0"
@@ -1078,20 +1042,6 @@ const listSurface = useListPosition(() => !!(selected.value || form.value))
                 :text="t('common.disabled')"
               />
             </div>
-            <Button
-              v-if="column === 3"
-              type="text"
-              :disabled="blocked"
-              :aria-label="
-                t('rowActions.resource', {
-                  action: t('upstreams.manage'),
-                  name: row.name,
-                  id: row.identifier,
-                })
-              "
-              @click="selectUpstream(row)"
-              >{{ t('upstreams.manage') }}</Button
-            >
           </template>
         </DataTable>
         <EmptyState v-else>

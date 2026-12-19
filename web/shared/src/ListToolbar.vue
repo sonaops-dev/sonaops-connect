@@ -4,8 +4,14 @@ defineProps<{ as?: 'form' }>()
 <template>
   <component
     :is="as || 'div'"
-    class="toolbar list-toolbar"
+    class="list-toolbar"
   >
     <div class="list-toolbar__filters"><slot /></div>
+    <div
+      v-if="$slots.advanced"
+      class="list-toolbar__filters"
+    >
+      <slot name="advanced" />
+    </div>
   </component>
 </template>

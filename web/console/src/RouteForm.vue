@@ -3,7 +3,16 @@ import HttpMethod from '../../shared/src/HttpMethod.vue'
 import { locale, t } from '../../shared/src/locale'
 import MappingPreview from './api/MappingPreview.vue'
 import { useConsoleAccess } from './access'
-import { Button, Input, Select, TabPane, Tabs, Textarea } from '@arco-design/web-vue'
+import {
+  Button,
+  Input,
+  Radio,
+  RadioGroup,
+  Select,
+  TabPane,
+  Tabs,
+  Textarea,
+} from '@arco-design/web-vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import RuntimeLimits from './api/RuntimeLimits.vue'
 import Modal from '../../shared/src/Modal.vue'
@@ -306,6 +315,7 @@ watch(activeSection, async (current, previous) => {
     >
       <Tabs
         v-model:active-key="activeSection"
+        hide-content
         :scroll-position="tabOffset"
       >
         <TabPane
@@ -470,17 +480,17 @@ watch(activeSection, async (current, previous) => {
               class="select-field full"
             >
               <span>{{ t('workspace.responseMode') }}</span>
-              <div
+              <RadioGroup
+                type="button"
                 class="mode-options"
-                role="group"
                 :aria-label="t('workspace.responseMode')"
+                :model-value="route.public_response.format"
+                @change="(value) => proposeResponseFormat(value as (typeof responseModes)[number])"
               >
-                <Button
+                <Radio
                   v-for="format in responseModes"
                   :key="format"
-                  :type="route.public_response.format === format ? 'outline' : 'secondary'"
-                  :aria-pressed="route.public_response.format === format"
-                  @click="proposeResponseFormat(format)"
+                  :value="format"
                 >
                   {{
                     format === 'raw'
@@ -489,8 +499,8 @@ watch(activeSection, async (current, previous) => {
                         ? 'WebSocket'
                         : format.toUpperCase()
                   }}
-                </Button>
-              </div>
+                </Radio>
+              </RadioGroup>
               <small class="mode-hint">{{ t(responseHint[route.public_response.format]) }}</small>
             </div>
           </div>
@@ -709,15 +719,13 @@ watch(activeSection, async (current, previous) => {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-  border-radius: 8px;
-  padding: 0 16px;
+  padding: 0 20px;
   background: var(--color-bg-2);
 }
 .api-sections.test-nav {
   position: static;
 }
 .section-tabs {
-  --tabs-baseline-color: transparent;
   flex: 1 1 230px;
   min-width: 0;
   order: -1;
@@ -732,9 +740,6 @@ watch(activeSection, async (current, previous) => {
   .api-sections > .arco-btn {
     margin-bottom: 8px;
   }
-}
-.api-sections :deep(.arco-tabs-nav) {
-  margin: 0;
 }
 .editor-section {
   display: grid;
@@ -762,9 +767,6 @@ watch(activeSection, async (current, previous) => {
 .upstream-fields {
   width: 100%;
   min-width: 0;
-}
-.api-sections :deep(.arco-tabs-content) {
-  display: none;
 }
 .route-line,
 .path-warning {
@@ -803,32 +805,43 @@ watch(activeSection, async (current, previous) => {
   }
 }
 
+#api-base {
+  padding: 20px;
+}
+#api-base > fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
 .basics-layout,
-.routing-fields {
+.routing-fields,
+.basics-column {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  align-items: start;
   align-content: start;
-  gap: 16px;
+  gap: 20px;
+}
+.basics-column {
+  container: settings / inline-size;
+}
+.routing-fields > .basics-column + .basics-column {
+  padding-top: 20px;
+  border-top: 1px solid var(--color-border-2);
 }
 @container workspace (min-width: 960px) {
   .basics-layout {
     grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   }
+  .routing-fields {
+    padding-inline-start: 20px;
+    border-inline-start: 1px solid var(--color-border-2);
+  }
 }
-.basics-column,
-#api-base > fieldset {
-  background: var(--color-bg-2);
-  padding: 20px;
-  border: 0;
-  border-radius: 8px;
-  margin: 0;
-}
-.basics-column {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-  container: settings / inline-size;
+@container workspace (max-width: 959px) {
+  .routing-fields {
+    padding-top: 20px;
+    border-top: 1px solid var(--color-border-2);
+  }
 }
 .basics-column h3 {
   display: flex;
@@ -865,7 +878,7 @@ watch(activeSection, async (current, previous) => {
   }
 }
 @container workspace (max-width: 640px) {
-  .basics-column {
+  #api-base {
     padding: 16px;
   }
 }
@@ -917,18 +930,10 @@ watch(activeSection, async (current, previous) => {
 }
 
 .mode-options {
-  display: flex;
-  gap: 6px;
+  display: inline-flex;
   flex-wrap: wrap;
-}
-.mode-options button {
-  flex: 0 0 auto;
-  padding-inline: 10px;
-}
-.mode-options button[aria-pressed='true'] {
-  color: rgb(var(--primary-6));
-  background: var(--color-primary-light-1);
-  font-weight: 500;
+  justify-self: start;
+  max-width: 100%;
 }
 .mode-hint {
   color: var(--color-text-2);

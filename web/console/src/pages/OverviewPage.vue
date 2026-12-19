@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Button, Badge, RadioGroup, Radio } from '@arco-design/web-vue'
+import { Alert, Button, Badge, RadioGroup, Radio } from '@arco-design/web-vue'
 import { IconRight } from '@arco-design/web-vue/es/icon'
 import OverviewShell from '../../../shared/src/OverviewShell.vue'
 import OverviewMetrics from '../../../shared/src/OverviewMetrics.vue'
@@ -52,11 +52,14 @@ const zh = computed(() => locale.value === 'zh-CN')
 const range = computed(() => period(props.params))
 const sort = ref<Sort>('volume')
 const expanded = ref(false)
-const { data, busy, status, error, refresh, refreshInBackground } = usePageData(async () => {
-  const selected = range.value
-  const snapshot = await admin.get<Overview>('overview/workspace?range=' + selected)
-  return { ...snapshot, selected }
-}, undefined)
+const { data, busy, status, error, refresh, refreshWith, refreshInBackground } = usePageData(
+  async () => {
+    const selected = range.value
+    const snapshot = await admin.get<Overview>('overview/workspace?range=' + selected)
+    return { ...snapshot, selected }
+  },
+  undefined,
+)
 watch(range, () => {
   expanded.value = false
   void refresh()
@@ -127,50 +130,75 @@ const actions = computed<Record<string, string>>(() => ({
 }))
 const canLogs = computed(() => access.can('logs:read'))
 const deployment = computed(() => data.value?.deployment)
-const failure = computed(() => {
-  const d = deployment.value
-  if (!d || d.status === 'effective') return ''
-  if (d.status === 'offline' || !d.total)
-    return zh.value
-      ? '未检测到在线实例，请检查网关心跳。'
-      : 'No online instances. Check gateway heartbeats.'
-  if (d.status === 'partially_failed' || d.status === 'unavailable')
-    return zh.value
-      ? '存在未就绪的实例，请展开部署详情排查。'
-      : 'Inspect deployment details for unready instances.'
-  return zh.value ? '等待网关加载当前版本。' : 'Waiting for gateways to load the current version.'
-})
+function retryModule(module: 'traffic' | 'resources' | 'deployment' | 'changes') {
+  const previous = data.value
+  if (!previous || busy.value) return
+  if (previous.selected !== range.value) return refresh()
+  return refreshWith(async () => {
+    const part = await admin.get<Partial<Overview>>(
+      'overview/workspace?' + new URLSearchParams({ range: previous.selected, module }),
+    )
+    return {
+      ...previous,
+      ...part,
+      unavailable: previous.unavailable.filter((key) => key !== module),
+    }
+  })
+}
+const columns = computed(() =>
+  zh.value
+    ? ['调用量', '成功率', '拒绝', '系统异常', 'HTTP P95']
+    : ['Requests', 'Success', 'Rejected', 'Errors', 'HTTP P95'],
+)
 function navigate(page: string, params: Record<string, string>) {
   emit('navigate', page, new URLSearchParams(params))
 }
 function ms(n: number | null) {
   return n === null ? '-' : n.toLocaleString(locale.value) + ' ms'
 }
-function logs(params: URLSearchParams) {
-  if (canLogs.value) emit('navigate', 'logs', params)
-}
-function drill(filters: Record<string, string> = {}) {
-  if (data.value)
-    logs(new URLSearchParams({ from: data.value.from, to: data.value.to, ...filters }))
-}
-function metricLogs(index: number) {
-  if (!data.value) return
-  if (index === 1) return drill({ result_group: 'unsuccessful' })
-  if (index === 2)
-    return drill({ protocol: 'http', min_latency_ms: String(data.value.http.p95_ms) })
-  if (index === 3) return drill({ result_group: 'errors' })
-  drill()
-}
 function unavailable(part: string) {
   return data.value?.unavailable.includes(part)
 }
 const recentVisible = computed(() => access.isAdmin() || access.can('audit:read'))
-const diagnose = computed(() => (zh.value ? '查看未成功请求' : 'Inspect unsuccessful requests'))
 const showTraffic = computed(() => !unavailable('traffic'))
+const alerts = computed(() => {
+  const d = data.value
+  const messages: string[] = []
+  if (!d) return messages
+  if (access.isAdmin() && !unavailable('deployment')) {
+    const live = d.deployment?.status
+    if (live === 'offline')
+      messages.push(
+        zh.value ? '网关离线，请检查实例心跳。' : 'Gateway offline. Check instance heartbeats.',
+      )
+    else if (live === 'partially_failed' || live === 'unavailable')
+      messages.push(
+        zh.value
+          ? '网关未全部就绪，请查看部署详情。'
+          : 'Some gateways are not ready. Check deployment details.',
+      )
+    if (
+      d.confirmation &&
+      ['partially_failed', 'unavailable', 'offline'].includes(d.confirmation.status)
+    )
+      messages.push(
+        zh.value
+          ? '发布未获全部实例确认，请核对部署记录。'
+          : 'Release confirmation incomplete. Check deployment records.',
+      )
+  }
+  if (showTraffic.value && d.errors > 0)
+    messages.push(
+      zh.value
+        ? '发生 ' + d.errors + ' 次系统异常，请检查未成功原因。'
+        : 'System errors (' + d.errors + '). Review unsuccessful requests.',
+    )
+  return messages
+})
 </script>
 <template>
   <OverviewShell
-    :title="zh ? '运行概览' : 'Operations overview'"
+    :title="heading.title"
     :busy="busy"
     :error="error"
     :status="status"
@@ -181,67 +209,20 @@ const showTraffic = computed(() => !unavailable('traffic'))
     @auto="refreshInBackground"
   >
     <template v-if="data">
-      <div
-        class="summary"
-        v-if="showTraffic || deployment"
+      <Alert
+        v-if="alerts.length"
+        type="warning"
+        >{{ alerts.join(' ') }}</Alert
       >
-        <template v-if="showTraffic">
-          <span v-if="!data.total">{{ zh ? '暂无调用' : 'No requests' }}</span>
-          <span v-else-if="data.success === data.total">{{
-            zh ? '全部调用成功' : 'All requests succeeded'
-          }}</span>
-          <template v-else>
-            <button
-              v-for="key in (['errors', 'rejected', 'canceled'] as const).filter((k) => data?.[k])"
-              :key="key"
-              :disabled="!canLogs"
-              @click="drill({ result_group: key })"
-            >
-              <Badge :color="colors[key]" />
-              {{
-                {
-                  errors: zh ? '系统异常' : 'System errors',
-                  rejected: zh ? '请求拒绝' : 'Rejected',
-                  canceled: zh ? '客户端中断' : 'Canceled',
-                }[key]
-              }}
-              {{ data[key] }}
-            </button>
-            <span v-if="!data.errors">{{ zh ? '无系统异常' : 'No system errors' }}</span>
-          </template></template
-        >
-        <span v-if="deployment"
-          >{{ zh ? '网关就绪' : 'Gateways ready' }} {{ deployment.ready }} /
-          {{ deployment.total }}</span
-        >
-        <span v-if="data.confirmation"
-          >{{ zh ? '发布确认' : 'Release confirmation' }} ·
-          {{ t(deploymentLabels[data.confirmation.status].text) }}</span
-        >
-      </div>
       <OverviewMetrics
         v-if="showTraffic"
         :items="metrics"
-      >
-        <template #value="{ item, index }">
-          <button
-            class="number"
-            :title="index === 1 ? diagnose : zh ? '查看请求日志' : 'View request logs'"
-            :disabled="!canLogs || item.current == null"
-            :class="{ danger: index === 3 && data.errors > 0 }"
-            @click="metricLogs(index)"
-          >
-            {{ item.value.toLocaleString(locale) }}
-          </button>
-        </template>
-      </OverviewMetrics>
+      />
       <div class="dashboard">
         <div class="stack">
           <OverviewTrend
             v-if="showTraffic"
             :data="data"
-            :disabled="!canLogs"
-            @logs="logs"
           >
             <template #empty>
               <span>{{ zh ? '所选时段没有请求。' : 'No requests in this range.' }}</span>
@@ -263,7 +244,7 @@ const showTraffic = computed(() => !unavailable('traffic'))
             <h2>{{ zh ? '请求统计' : 'Traffic' }}</h2>
             <Button
               :loading="busy"
-              @click="refresh"
+              @click="retryModule('traffic')"
               >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
             >
           </section>
@@ -292,12 +273,14 @@ const showTraffic = computed(() => !unavailable('traffic'))
             >
               <thead>
                 <tr>
-                  <th>API</th>
-                  <th>{{ zh ? '调用量' : 'Requests' }}</th>
-                  <th>{{ zh ? '成功率' : 'Success' }}</th>
-                  <th>{{ zh ? '拒绝' : 'Rejected' }}</th>
-                  <th>{{ zh ? '系统异常' : 'Errors' }}</th>
-                  <th>HTTP P95</th>
+                  <th scope="col">API</th>
+                  <th
+                    scope="col"
+                    v-for="label in columns"
+                    :key="label"
+                  >
+                    {{ label }}
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -305,62 +288,36 @@ const showTraffic = computed(() => !unavailable('traffic'))
                   v-for="(r, index) in data.top_apis[sort]"
                   :key="r.id"
                 >
-                  <th>
+                  <th scope="row">
                     <div class="endpoint">
                       <span class="position">{{ index + 1 }}</span>
                       <div>
-                        <button
-                          :disabled="!access.can('apis:read', 'api', r.id)"
-                          @click="navigate('apis', { id: r.id })"
+                        <a
+                          v-if="access.can('apis:read', 'api', r.id)"
+                          :title="r.name"
+                          :href="'#apis?id=' + r.id"
+                          >{{ r.name }}</a
+                        ><span
+                          v-else
+                          :title="r.name"
+                          >{{ r.name }}</span
+                        ><small :title="r.path"
+                          ><HttpMethod :method="r.method" /> {{ r.path }}</small
                         >
-                          {{ r.name }}</button
-                        ><small><HttpMethod :method="r.method" /> {{ r.path }}</small>
                       </div>
                     </div>
                   </th>
-                  <td>
-                    <button
-                      :disabled="!canLogs"
-                      @click="drill({ api_id: r.id })"
-                    >
-                      {{ r.total.toLocaleString(locale) }}
-                    </button>
+                  <td :data-label="columns[0]">{{ r.total.toLocaleString(locale) }}</td>
+                  <td :data-label="columns[1]">{{ rate(r.success, r.total) }}</td>
+                  <td :data-label="columns[2]">{{ r.rejected }}</td>
+                  <td
+                    :data-label="columns[3]"
+                    :class="{ danger: r.errors }"
+                  >
+                    {{ r.errors }}
                   </td>
-                  <td>
-                    <button
-                      :disabled="!canLogs"
-                      :title="diagnose"
-                      @click="drill({ api_id: r.id, result_group: 'unsuccessful' })"
-                    >
-                      {{ rate(r.success, r.total) }}
-                    </button>
-                  </td>
-                  <td>
-                    <button
-                      :disabled="!canLogs"
-                      @click="drill({ api_id: r.id, result_group: 'rejected' })"
-                    >
-                      {{ r.rejected }}
-                    </button>
-                  </td>
-                  <td>
-                    <button
-                      :class="{ danger: r.errors }"
-                      :disabled="!canLogs"
-                      @click="drill({ api_id: r.id, result_group: 'errors' })"
-                    >
-                      {{ r.errors }}
-                    </button>
-                  </td>
-                  <td>
-                    <button
-                      :disabled="!canLogs || r.p95_ms === null"
-                      @click="
-                        drill({ api_id: r.id, protocol: 'http', min_latency_ms: String(r.p95_ms) })
-                      "
-                    >
-                      {{ ms(r.p95_ms) }}<small v-if="r.http_count"> · n={{ r.http_count }}</small>
-                    </button>
+                  <td :data-label="columns[4]">
+                    {{ ms(r.p95_ms) }}<small v-if="r.http_count">n={{ r.http_count }}</small>
                   </td>
                 </tr>
               </tbody>
@@ -384,7 +341,7 @@ const showTraffic = computed(() => !unavailable('traffic'))
             <Button
               v-if="unavailable('changes')"
               :loading="busy"
-              @click="refresh"
+              @click="retryModule('changes')"
               >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
             >
             <p v-else-if="!data.changes.length">
@@ -422,7 +379,7 @@ const showTraffic = computed(() => !unavailable('traffic'))
             <Button
               v-if="unavailable('deployment')"
               :loading="busy"
-              @click="refresh"
+              @click="retryModule('deployment')"
               >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
             >
             <template v-else-if="deployment">
@@ -464,31 +421,32 @@ const showTraffic = computed(() => !unavailable('traffic'))
                   <dd>{{ timestamp(data.published_at) }}</dd>
                 </div>
               </dl>
-              <p v-if="failure">{{ failure }}</p>
             </template>
             <p v-else>{{ zh ? '尚无发布版本。' : 'No releases yet.' }}</p>
           </section>
           <section v-if="showTraffic && data.total">
             <header>
-              <h2>{{ zh ? '未成功原因' : 'Unsuccessful requests' }}</h2>
+              <h2>
+                {{ zh ? '未成功原因' : 'Unsuccessful requests' }} ·
+                {{ (data.total - data.success).toLocaleString(locale) }}
+              </h2>
               <Button
-                size="small"
+                v-if="canLogs && data.total > data.success"
                 type="text"
-                :disabled="!canLogs"
-                @click="drill({ result_group: 'unsuccessful' })"
-                >{{ (data.total - data.success).toLocaleString(locale) }} {{ zh ? '次' : 'requests'
-                }}<IconRight v-if="canLogs"
+                size="small"
+                @click="
+                  navigate('logs', { from: data.from, to: data.to, result_group: 'unsuccessful' })
+                "
+                >{{ t('overviewConsole.viewLogs') }}<IconRight
               /></Button>
             </header>
             <p v-if="!data.reasons.length">
               {{ zh ? '此时段所有请求均成功。' : 'All requests succeeded.' }}
             </p>
-            <button
+            <div
               v-for="r in data.reasons.slice(0, expanded ? undefined : 5)"
               :key="r.category + r.reason"
               class="reason"
-              :disabled="!canLogs"
-              @click="drill({ termination_reason: r.reason, result_group: r.category })"
             >
               <span>{{ t(`callLogs.reason.${r.reason}`) }}</span
               ><span>{{ r.count }} · {{ rate(r.count, data.total - data.success) }}</span>
@@ -499,7 +457,7 @@ const showTraffic = computed(() => !unavailable('traffic'))
                     background: colors[r.category],
                   }"
               /></i>
-            </button>
+            </div>
             <Button
               v-if="data.reasons.length > 5"
               type="text"
@@ -513,7 +471,7 @@ const showTraffic = computed(() => !unavailable('traffic'))
             <Button
               v-if="unavailable('resources')"
               :loading="busy"
-              @click="refresh"
+              @click="retryModule('resources')"
               >{{ zh ? '加载失败，点击重试' : 'Load failed. Retry' }}</Button
             >
             <dl
@@ -525,7 +483,7 @@ const showTraffic = computed(() => !unavailable('traffic'))
                 :key="resource.key"
               >
                 <dt>
-                  <button @click="emit('navigate', resource.key)">{{ resource.label }}</button>
+                  {{ resource.label }}
                 </dt>
                 <dd>
                   {{ data[resource.key]
@@ -546,7 +504,7 @@ const showTraffic = computed(() => !unavailable('traffic'))
 .dashboard {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--overview-gap);
   font-variant-numeric: tabular-nums;
 }
 .dashboard > :only-child {
@@ -555,13 +513,13 @@ const showTraffic = computed(() => !unavailable('traffic'))
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--overview-gap);
   min-width: 0;
 }
 section:not(.trend) {
   border-radius: var(--overview-radius);
   background: var(--color-bg-2);
-  padding: 20px;
+  padding: var(--overview-padding);
   min-width: 0;
   container: panel / inline-size;
 }
@@ -573,8 +531,9 @@ header,
   gap: 8px;
   flex-wrap: wrap;
 }
-header {
-  margin-bottom: 16px;
+header,
+section > h2 {
+  margin-bottom: var(--overview-gap);
 }
 h2 {
   margin: 0;
@@ -585,11 +544,12 @@ h2 {
 .health {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  background: var(--color-fill-1);
-  border-radius: 6px;
-  padding: 12px 16px;
-  margin-bottom: 10px;
+  margin-bottom: var(--overview-gap);
   color: var(--color-text-2);
+}
+.health > div + div {
+  border-inline-start: 1px solid var(--color-border-2);
+  padding-inline-start: 16px;
 }
 .health strong {
   display: block;
@@ -601,21 +561,21 @@ h2 {
 .endpoint {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
+}
+.endpoint > div {
+  min-width: 0;
 }
 .position {
   flex: none;
-  width: 24px;
-  line-height: 24px;
-  border-radius: 6px;
-  color: var(--color-text-2);
-  background: var(--color-fill-2);
-  text-align: center;
+  color: var(--color-text-3);
   font-size: 12px;
 }
-tr:first-child .position {
-  color: rgb(var(--primary-6));
-  background: var(--color-primary-light-1);
+.endpoint > div > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .endpoint small {
   font-family: monospace;
@@ -630,11 +590,14 @@ ul {
   margin: 0;
   padding: 0;
 }
-h2 + .facts {
-  margin-top: 16px;
+.facts {
+  display: grid;
+  gap: 8px;
+}
+p {
+  margin: 0;
 }
 .facts > div {
-  padding: 6px 0;
   line-height: 22px;
 }
 dt,
@@ -656,55 +619,25 @@ small {
   display: block;
   line-height: 20px;
 }
-button:not(.arco-btn) {
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  text-align: inherit;
-}
-button:not(.arco-btn):disabled {
-  cursor: default;
-}
-button:not(.arco-btn):enabled:hover,
-th button:enabled {
-  color: rgb(var(--primary-6));
-}
-button.danger:not(.arco-btn) {
+.danger {
   color: rgb(var(--red-6));
-}
-.summary {
-  display: flex;
-  gap: 8px 20px;
-  flex-wrap: wrap;
-  align-items: center;
-  color: var(--color-text-2);
-}
-.summary button:enabled,
-.ranking td button:enabled,
-button.number:enabled {
-  text-decoration: underline dotted var(--color-text-3);
-  text-underline-offset: 4px;
 }
 .ranking {
   width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
   font-size: 14px;
 }
 .ranking :is(th, td) {
   text-align: right;
-  padding: 9px 8px;
+  padding: 8px 4px;
   border-bottom: 1px solid var(--color-border-2);
   font-weight: 400;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .ranking th:first-child {
-  width: 42%;
+  width: 32%;
   text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 .ranking thead {
   background: var(--color-fill-1);
@@ -713,12 +646,12 @@ button.number:enabled {
 .ranking tbody tr:hover {
   background: var(--color-fill-1);
 }
-button.reason {
+.reason {
   display: grid;
   grid-template-columns: 1fr auto;
   width: 100%;
   gap: 8px;
-  margin: 16px 0;
+  margin: 8px 0;
   align-items: center;
 }
 .reason i,
@@ -731,12 +664,15 @@ button.reason {
   grid-column: 1/-1;
   background: var(--color-fill-2);
 }
+li + li {
+  padding-top: 8px;
+}
 li {
   display: grid;
   grid-template-columns: 1fr minmax(60px, 24%) auto;
   align-items: center;
-  gap: 12px;
-  padding: 10px 0;
+  gap: 8px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--color-border-1);
   overflow-wrap: anywhere;
   line-height: 22px;
@@ -757,14 +693,14 @@ li {
     order: 1;
   }
 }
-@container panel (max-width:760px) {
+@container panel (max-width:600px) {
   .ranking,
   .ranking tbody {
     display: block;
   }
   .ranking tr {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 94px), 1fr));
     padding: 8px 0;
     gap: 8px;
     border-bottom: 1px solid var(--color-border-2);
@@ -782,8 +718,18 @@ li {
     width: auto;
     font-size: 14px;
   }
-  .ranking thead th:first-child {
-    display: none;
+  .ranking thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .ranking td::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--color-text-2);
+    line-height: 20px;
   }
   li {
     grid-template-columns: 1fr auto;

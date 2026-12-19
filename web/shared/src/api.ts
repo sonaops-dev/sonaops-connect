@@ -457,6 +457,7 @@ export const callProtocols = ['http', 'stream', 'websocket', 'unmatched'] as con
 export const callResultGroups = ['success', 'rejected', 'canceled', 'errors'] as const
 
 export interface CallLog {
+  can_debug: boolean
   cursor: string
   app_name: string
   api_name: string

@@ -1,32 +1,65 @@
-import { nextTick } from 'vue'
+import { nextTick, watch } from 'vue'
 
-/** Capture the visible pane before a list is replaced by its editor. */
+/** Each nested view owns its return position until it closes. */
 export function captureWorkspacePosition() {
   const page = document.querySelector<HTMLElement>('.workspace-page')
-  const table = page?.querySelector<HTMLElement>('.list-surface .arco-table-content')
+  const findBody = () =>
+    Array.from(page?.querySelectorAll<HTMLElement>('.page-view__body') ?? []).find(
+      (body) => body.getClientRects().length > 0,
+    )
+  const findTable = () =>
+    findBody()?.querySelector<HTMLElement>('.list-surface .arco-table-content')
+  const table = findTable()
   const top = page?.scrollTop ?? 0
+  const bodyTop = findBody()?.scrollTop ?? 0
   const tableTop = table?.scrollTop ?? 0
   const tableLeft = table?.scrollLeft ?? 0
-  const label = document.activeElement?.getAttribute('aria-label')
+  const active = document.activeElement
+  const origin = active instanceof HTMLElement && page?.contains(active) ? active : undefined
+  const href = origin?.getAttribute('href')
+  const label = origin?.getAttribute('aria-label')
+  const text = origin?.tagName === 'BUTTON' ? origin.textContent?.trim() : ''
   return {
     reset() {
       void nextTick(() => {
         if (page) page.scrollTop = 0
+        const body = findBody()
+        if (body) body.scrollTop = 0
       })
     },
     restore() {
       void nextTick(() => {
-        const nextTable = page?.querySelector<HTMLElement>('.list-surface .arco-table-content')
+        if (!page?.isConnected) return
+        const body = findBody()
+        if (body) body.scrollTop = bodyTop
+        const nextTable = findTable()
         if (nextTable) {
           nextTable.scrollTop = tableTop
           nextTable.scrollLeft = tableLeft
         }
-        if (page) page.scrollTop = top
-        if (!label) return
-        Array.from(page?.querySelectorAll<HTMLButtonElement>('button[aria-label]') ?? [])
-          .find((button) => button.getAttribute('aria-label') === label)
-          ?.focus({ preventScroll: true })
+        page.scrollTop = top
+        const target = origin?.isConnected
+          ? origin
+          : Array.from(page.querySelectorAll<HTMLElement>('a[href], button')).find((el) => {
+              if (href) return el.getAttribute('href') === href
+              if (label) return el.getAttribute('aria-label') === label
+              return text && el.closest('.page-header') && el.textContent?.trim() === text
+            })
+        target?.focus({ preventScroll: true })
       })
     },
   }
+}
+
+export function useListPosition(inDetail: () => boolean) {
+  let origin: ReturnType<typeof captureWorkspacePosition> | undefined
+  watch(inDetail, (away) => {
+    if (away) {
+      origin = captureWorkspacePosition()
+      origin.reset()
+    } else {
+      origin?.restore()
+      origin = undefined
+    }
+  })
 }

@@ -4,8 +4,7 @@ import { Button, RadioGroup, Radio } from '@arco-design/web-vue'
 import { locale, t } from './locale'
 import { colors, rate, type Traffic, type Bucket } from './overview'
 import type { createChart } from './overviewChart'
-const props = defineProps<{ data: Traffic; disabled?: boolean }>()
-const emit = defineEmits<{ logs: [params: URLSearchParams] }>()
+const props = defineProps<{ data: Traffic }>()
 const zh = computed(() => locale.value === 'zh-CN')
 const mode = ref<'volume' | 'success' | 'http' | 'stream'>('volume')
 const chartEl = ref<HTMLDivElement>()
@@ -39,14 +38,6 @@ const groups = computed(() => ({
 function retryChart() {
   failed.value = false
   retry.value++
-}
-function open(bucket: Bucket, group?: string, protocol?: string, threshold?: number | null) {
-  if (props.disabled || !bucket.total || threshold === null) return
-  const params = new URLSearchParams({ from: bucket.from, to: bucket.to })
-  if (group) params.set('result_group', group)
-  if (protocol) params.set('protocol', protocol)
-  if (threshold !== undefined) params.set('min_latency_ms', String(threshold))
-  emit('logs', params)
 }
 function label(iso: string, long = false) {
   return new Date(iso)
@@ -90,16 +81,6 @@ function move(delta: number) {
   cursor.value = Math.max(0, Math.min(props.data.buckets.length - 1, cursor.value + delta))
   chart?.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: cursor.value })
 }
-const percentileIndex = ref(1)
-function drill(index: number, group?: string, seriesIndex = percentileIndex.value) {
-  const b = props.data.buckets[index]
-  if (!b) return
-  const k = mode.value
-  if (k === 'http' || k === 'stream') {
-    const p = percentiles[seriesIndex]
-    if (p) open(b, undefined, k, b[k][p])
-  } else open(b, k === 'success' ? 'unsuccessful' : group)
-}
 function draw() {
   const el = chartEl.value
   if (!chart || !el) return
@@ -112,7 +93,6 @@ function draw() {
   const series =
     kind === 'volume'
       ? (Object.keys(colors) as (keyof typeof colors)[]).map((k) => ({
-          id: k,
           name: groups.value[k],
           type: 'bar',
           stack: 'requests',
@@ -138,7 +118,7 @@ function draw() {
   chart.setOption(
     {
       animation: false,
-      series,
+      series: series.map((item) => ({ ...item, cursor: 'default' })),
       grid: { left: 4, right: 12, top: 12, bottom: 40, containLabel: true },
       legend: {
         show: !percent,
@@ -147,7 +127,6 @@ function draw() {
         itemWidth: 10,
         itemHeight: 8,
         textStyle: { color },
-        selectedMode: false,
       },
       xAxis: {
         type: 'category',
@@ -204,15 +183,6 @@ watch(
       const { createChart } = await import('./overviewChart')
       if (disposed) return
       chart = createChart(el)
-      chart.on('click', (event) =>
-        drill(
-          event.dataIndex,
-          mode.value === 'volume' && Object.hasOwn(colors, String(event.seriesId))
-            ? String(event.seriesId)
-            : undefined,
-          event.seriesIndex,
-        ),
-      )
       theme.observe(document.body, { attributes: true, attributeFilter: ['arco-theme'] })
       resize = new ResizeObserver(() => chart?.resize())
       resize.observe(el)
@@ -245,6 +215,7 @@ watch(
         }}
       </h2>
       <RadioGroup
+        class="dimensions"
         v-if="data.total"
         v-model="mode"
         type="button"
@@ -275,8 +246,10 @@ watch(
           {{ data.buckets.length }} · UTC</span
         >
         <span v-else>{{ label(data.from, true) }} – {{ label(data.to, true) }} UTC</span>
-        <button
-          v-if="active.length <= 2"
+        <Button
+          type="text"
+          size="mini"
+          v-if="sampleCount && active.length <= 2"
           @click="timeline = !timeline"
         >
           {{
@@ -288,26 +261,12 @@ watch(
                 ? '只看活跃时段'
                 : 'Active intervals'
           }}
-        </button>
-        <span v-if="mode === 'success'">{{
-          zh ? '选择成功率查看未成功请求' : 'Select a rate to inspect unsuccessful requests'
-        }}</span>
+        </Button>
         <span v-if="mode === 'http' || mode === 'stream'"
-          >{{ sampleCount }}
-          {{
-            zh
-              ? '个样本 · 点击分位值查看该耗时及以上请求'
-              : 'samples · select a percentile for requests at or above it'
-          }}</span
+          >{{ sampleCount }} {{ zh ? '个样本' : 'samples' }}</span
         >
         <span v-if="data.stream_total">{{ zh ? '流式' : 'Streams' }} {{ data.stream_total }}</span>
-        <button
-          v-if="data.websocket.count"
-          :disabled="disabled"
-          @click="open(data, undefined, 'websocket')"
-        >
-          WebSocket {{ data.websocket.count }}
-        </button>
+        <span v-if="data.websocket.count">WebSocket {{ data.websocket.count }}</span>
       </div>
       <div
         v-if="!sampleCount"
@@ -321,18 +280,7 @@ watch(
           :key="b.from"
           class="bucket"
         >
-          <button
-            :disabled="disabled"
-            class="interval"
-            @click="
-              open(
-                b,
-                mode === 'success' ? 'unsuccessful' : undefined,
-                mode === 'http' || mode === 'stream' ? mode : undefined,
-                mode === 'stream' ? 0 : undefined,
-              )
-            "
-          >
+          <div class="interval">
             {{ label(b.from, true) }} – {{ label(b.to, b.from.slice(0, 10) !== b.to.slice(0, 10)) }}
             <strong
               >{{ samples(b).toLocaleString(locale) }}
@@ -346,7 +294,7 @@ watch(
                     : 'requests'
               }}</strong
             >
-          </button>
+          </div>
           <template v-if="mode === 'volume' || mode === 'success'">
             <div
               class="distribution"
@@ -359,32 +307,28 @@ watch(
               />
             </div>
             <div class="legend">
-              <button
+              <span
                 v-for="(color, key) in colors"
                 :key="key"
-                :disabled="disabled || !b[key]"
-                @click="open(b, key)"
               >
                 <i :style="{ background: color }" />{{ groups[key] }}
                 <strong>{{
                   mode === 'volume' ? b[key].toLocaleString(locale) : rate(b[key], b.total)
                 }}</strong>
-              </button>
+              </span>
             </div>
           </template>
           <div
             v-else
             class="legend"
           >
-            <button
+            <span
               v-for="p in percentiles"
               :key="p"
-              :disabled="disabled || b[mode][p] === null"
-              @click="open(b, undefined, mode, b[mode][p])"
             >
               {{ p.slice(0, 3).toUpperCase() }}
               <strong>{{ b[mode][p] === null ? '-' : b[mode][p] + ' ms' }}</strong>
-            </button>
+            </span>
           </div>
         </div>
       </template>
@@ -403,24 +347,17 @@ watch(
         tabindex="0"
         role="group"
         :aria-label="
-          zh ? '左右键选择时段，回车查看日志' : 'Arrow keys select an interval. Enter opens logs.'
+          zh
+            ? '使用左右方向键浏览各时段数据'
+            : 'Use the left and right arrow keys to browse intervals.'
         "
         @focus="move(0)"
         @keydown.left.prevent="move(-1)"
         @keydown.right.prevent="move(1)"
-        @keydown.up.prevent="percentileIndex = (percentileIndex + 2) % 3"
-        @keydown.down.prevent="percentileIndex = (percentileIndex + 1) % 3"
-        @keydown.enter="drill(cursor)"
         @blur="chart?.dispatchAction({ type: 'hideTip' })"
       ></div>
       <span
-        v-if="!compact && sampleCount && !disabled && (mode === 'stream' || mode === 'http')"
-        class="caption"
-      >
-        {{ zh ? '上下键选择分位值，回车查看日志' : 'Up/down to select percentile, Enter for logs' }}
-        · {{ percentiles[percentileIndex]?.slice(0, 3).toUpperCase() }}
-      </span>
-      <span
+        v-if="!compact && sampleCount && !failed"
         class="visually-hidden"
         aria-live="polite"
         >{{ data.buckets[cursor] ? details(data.buckets[cursor]) : '' }}</span
@@ -433,16 +370,16 @@ watch(
   border-radius: var(--overview-radius);
   min-width: 0;
   background: var(--color-bg-2);
-  padding: 20px;
+  padding: var(--overview-padding);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--overview-gap);
 }
 header,
 .caption {
   display: flex;
   align-items: center;
-  gap: 8px 16px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 header {
@@ -464,27 +401,13 @@ h2 {
 .bucket {
   font-variant-numeric: tabular-nums;
 }
-.bucket button {
-  border: 0;
-  background: transparent;
-  color: var(--color-text-2);
-  padding: 0;
-  min-height: 32px;
-  font: inherit;
-}
-.bucket button:enabled {
-  cursor: pointer;
-}
-.bucket button:enabled:hover {
-  color: rgb(var(--primary-6));
-}
 .bucket strong {
   font-weight: 500;
   color: var(--color-text-1);
 }
 .bucket .interval,
 .legend,
-.legend button {
+.legend span {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -509,13 +432,6 @@ h2 {
   height: 9px;
   border-radius: 3px;
 }
-.caption button {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: rgb(var(--primary-6));
-  cursor: pointer;
-}
 .chart {
   height: 232px;
   min-width: 0;
@@ -529,10 +445,10 @@ h2 {
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  gap: 12px;
+  gap: var(--overview-gap);
   padding-block: 24px;
 }
-.trend :deep(.arco-radio-group) {
+.dimensions {
   max-width: 100%;
   flex-wrap: wrap;
 }

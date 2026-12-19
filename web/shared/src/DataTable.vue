@@ -1,7 +1,7 @@
 <script setup lang="ts" generic="Row extends object">
 import { Table } from '@arco-design/web-vue'
 import { computed, reactive, watch } from 'vue'
-import { useDesktopColumns } from './useDesktopColumns'
+import { listColumnPresentation, useDesktopColumns } from './useDesktopColumns'
 import TablePagination from './TablePagination.vue'
 import TableScrollRegion from './TableScrollRegion.vue'
 import TableActions from './TableActions.vue'
@@ -43,10 +43,7 @@ const slotColumns = computed(() =>
       (desktopColumns.value || props.pinActionsOnMobile) && isAction(index)
         ? ('right' as const)
         : undefined,
-    ellipsis: !isAction(index),
-    tooltip: !isAction(index),
-    headerCellClass: isAction(index) ? 'table-action-column' : undefined,
-    bodyCellClass: isAction(index) ? 'table-action-column' : undefined,
+    ...listColumnPresentation(isAction(index)),
   })),
 )
 const scroll = computed(() => ({

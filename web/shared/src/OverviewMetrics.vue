@@ -16,17 +16,12 @@ function change({ current, previous, points }: Metric) {
 <template>
   <dl class="metrics">
     <div
-      v-for="(item, index) in items"
+      v-for="item in items"
       :key="item.label"
     >
       <dt>{{ item.label }}</dt>
-      <dd>
-        <slot
-          name="value"
-          :item="item"
-          :index="index"
-          >{{ item.value.toLocaleString(locale) }}</slot
-        >
+      <dd :class="{ danger: item.kind === 'errors' && item.current }">
+        {{ item.value.toLocaleString(locale) }}
       </dd>
       <dd
         v-if="change(item)"
@@ -44,8 +39,8 @@ function change({ current, previous, points }: Metric) {
   background: var(--color-bg-2);
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  padding: 20px 0;
-  row-gap: 18px;
+  padding: var(--overview-padding) 0;
+  row-gap: 8px;
   font-variant-numeric: tabular-nums;
 }
 .metrics > div {
@@ -53,8 +48,8 @@ function change({ current, previous, points }: Metric) {
   flex-wrap: wrap;
   align-items: baseline;
   align-content: start;
-  column-gap: 14px;
-  padding: 0 20px;
+  column-gap: 8px;
+  padding: 0 var(--overview-padding);
   min-width: 0;
   border-inline-start: 1px solid var(--color-border-2);
 }
@@ -76,9 +71,12 @@ dd {
   font-weight: 500;
   overflow-wrap: anywhere;
 }
+.danger {
+  color: rgb(var(--red-6));
+}
 .delta {
   font-size: 12px;
-  line-height: 20px;
+  line-height: var(--overview-padding);
   font-weight: 400;
   color: var(--color-text-3);
 }
@@ -91,14 +89,6 @@ dd {
   }
   .metrics > div:nth-child(odd) {
     border: 0;
-  }
-}
-@container overview (max-width:480px) {
-  .metrics > div {
-    padding: 0 12px;
-  }
-  dd {
-    font-size: 24px;
   }
 }
 </style>

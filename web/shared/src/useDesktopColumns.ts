@@ -10,3 +10,12 @@ export function useDesktopColumns() {
   onBeforeUnmount(() => media.removeEventListener('change', update))
   return desktop
 }
+
+export function listColumnPresentation(action: boolean) {
+  return {
+    headerCellClass: action ? 'table-action-column' : undefined,
+    bodyCellClass: 'business-list-cell',
+    ellipsis: !action,
+    tooltip: !action,
+  }
+}

@@ -10,17 +10,16 @@ const emit = defineEmits<{ search: [] }>()
 <template>
   <ListToolbar
     as="form"
-    class="search-form"
     autocomplete="off"
     @submit.prevent="emit('search')"
   >
     <slot />
-    <div class="search-form__query">
-      <slot name="query" />
-      <slot name="criteria" />
+    <div class="list-toolbar__field search-query"><slot name="query" /></div>
+    <slot name="criteria" />
+    <div class="list-toolbar__actions">
       <Button
         html-type="submit"
-        type="outline"
+        type="primary"
         :loading="loading"
         >{{ t('common.search') }}</Button
       >
