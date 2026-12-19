@@ -17,6 +17,7 @@ type inboundDraft struct {
 	contract.InboundEndpoint
 	Generation int64 `json:"generation,omitempty"`
 }
+
 type inboundView struct {
 	inboundDraft
 	ID                string                  `json:"id"`
@@ -25,12 +26,15 @@ type inboundView struct {
 	PublishedRevision string                  `json:"published_revision,omitempty"`
 	Credentials       []webhookCredentialView `json:"credentials"`
 }
+
 type inboundID struct {
 	ID string `json:"id"`
 }
+
 type inboundGeneration struct {
 	Generation int64 `json:"generation"`
 }
+
 type inboundReceipt struct {
 	EventID    string    `json:"event_id"`
 	State      string    `json:"state"`
@@ -63,10 +67,12 @@ ORDER BY e.key`)
 	}
 	return filterResourceRows(ctx, s, "inbound:read", "inbound_endpoint", out)
 }
+
 func (s *service) listInbound(w http.ResponseWriter, r *http.Request) {
 	out, err := s.inboundList(r.Context())
 	s.writeBundleResult(w, r, out, 200, err)
 }
+
 func (s *service) receipts(ctx context.Context, id string) ([]inboundReceipt, error) {
 	if !platform.IsUUID(id) {
 		return nil, bundleInputError("Invalid endpoint")
@@ -83,6 +89,7 @@ FROM gateway.inbound_receipts WHERE endpoint_id=$1 AND expires_at>now() ORDER BY
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[inboundReceipt])
 }
+
 func (s *service) listReceipts(w http.ResponseWriter, r *http.Request) {
 	id := entityID(w, r)
 	if id == "" {
@@ -91,6 +98,7 @@ func (s *service) listReceipts(w http.ResponseWriter, r *http.Request) {
 	out, err := s.receipts(r.Context(), id)
 	s.writeBundleResult(w, r, out, 200, err)
 }
+
 func lockInbound(ctx context.Context, tx pgx.Tx, scope, id string) error {
 	if !platform.IsUUID(id) {
 		return bundleInputError("Invalid endpoint")
@@ -100,6 +108,7 @@ func lockInbound(ctx context.Context, tx pgx.Tx, scope, id string) error {
 	}
 	return tx.QueryRow(ctx, "SELECT id::text FROM management.inbound_endpoints WHERE id=$1 FOR UPDATE", id).Scan(&id)
 }
+
 func (s *service) saveInboundDraft(ctx context.Context, id string, d inboundDraft) (inboundID, error) {
 	create := id == ""
 	if create {
@@ -136,13 +145,18 @@ func (s *service) saveInboundDraft(ctx context.Context, id string, d inboundDraf
 	})
 	return inboundID{id}, err
 }
+
 func (s *service) saveInbound(w http.ResponseWriter, r *http.Request) {
 	var d inboundDraft
-	if !decode(w, r, &d) {
-		return
-	}
 	var id string
-	if r.Method == http.MethodPut {
+	if r.Method == http.MethodPost {
+		if !decode(w, r, &d.InboundEndpoint) {
+			return
+		}
+	} else {
+		if !decode(w, r, &d) {
+			return
+		}
 		id = entityID(w, r)
 		if id == "" {
 			return
@@ -159,6 +173,7 @@ func (s *service) saveInbound(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(204)
 }
+
 func (s *service) setInboundEnabled(w http.ResponseWriter, r *http.Request) {
 	id := entityID(w, r)
 	var form enabledInput
@@ -182,6 +197,7 @@ func (s *service) setInboundEnabled(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 	}
 }
+
 func (s *service) publishInboundRevision(ctx context.Context, id string, generation int64) (releaseResult, error) {
 	var out releaseResult
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
@@ -235,6 +251,7 @@ func (s *service) publishInboundRevision(ctx context.Context, id string, generat
 	}
 	return out, err
 }
+
 func (s *service) publishInbound(w http.ResponseWriter, r *http.Request) {
 	id := entityID(w, r)
 	var in inboundGeneration

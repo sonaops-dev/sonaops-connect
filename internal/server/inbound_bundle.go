@@ -76,6 +76,7 @@ func (s *service) resolveInbound(ctx context.Context, b contract.InboundBundle, 
 	})
 	return preview, result, err
 }
+
 func (s *service) exportInboundBundle(w http.ResponseWriter, r *http.Request) {
 	id := entityID(w, r)
 	if id == "" {
@@ -84,6 +85,7 @@ func (s *service) exportInboundBundle(w http.ResponseWriter, r *http.Request) {
 	out, err := s.inboundBundle(r.Context(), id)
 	s.writeBundleResult(w, r, out, 200, err)
 }
+
 func (s *service) previewInboundBundle(w http.ResponseWriter, r *http.Request) {
 	var b contract.InboundBundle
 	if !decode(w, r, &b) {
@@ -92,6 +94,7 @@ func (s *service) previewInboundBundle(w http.ResponseWriter, r *http.Request) {
 	out, _, err := s.resolveInbound(r.Context(), b, false)
 	s.writeBundleResult(w, r, out, 200, err)
 }
+
 func (s *service) importInboundBundle(w http.ResponseWriter, r *http.Request) {
 	var b contract.InboundBundle
 	if !decode(w, r, &b) {

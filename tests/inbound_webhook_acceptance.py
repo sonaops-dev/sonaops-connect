@@ -10,9 +10,86 @@ import urllib.error
 import urllib.request
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
+from management_acceptance import bearer, call_tool, token_request
+
+
+def check_scoped_receipts(a, admin, caller, endpoint, other, records):
+    clients = "/manage/admin/management-clients"
+    client = admin.post(
+        a.console,
+        clients,
+        {
+            "name": "Webhook observer",
+            "enabled": True,
+            "allow_mcp": True,
+            "allow_rest": True,
+            "scopes": ["inbound:read"],
+            "requests_per_minute": 120,
+            "allowed_cidrs": [],
+        },
+        201,
+    )
+    credential = admin.post(a.console, clients + "/" + client["id"] + "/credentials", {}, 201)
+    args = (caller, a.management, client["client_id"], credential["client_secret"])
+    token = token_request(*args, resource=a.management + "/mcp")["access_token"]
+    rest = bearer(token_request(*args, resource=a.management + "/v1")["access_token"])
+    root = "/v1/webhooks/inbound-endpoints"
+
+    def assign(grants):
+        admin.json(
+            a.console,
+            "/manage/admin/resource-permissions",
+            method="PUT",
+            status=204,
+            payload={
+                "actor_type": "management_client",
+                "actor_key": client["id"],
+                "permissions": grants,
+            },
+        )
+
+    def get(path="", status=200):
+        return caller.json(a.management, root + path, headers=rest, status=status)
+
+    path = "/" + endpoint + "/receipts"
+    assert get() == []
+    get(path, 403)
+    call_tool(
+        caller,
+        a.management,
+        token,
+        "list_inbound_receipts",
+        {"id": endpoint},
+        error="ACCESS_DENIED",
+    )
+    assign(
+        [{"resource_kind": "inbound_endpoint", "resource_id": endpoint, "scope": "inbound:read"}]
+    )
+    listing = get()
+    assert [item["id"] for item in listing] == [endpoint]
+    assert "whsec_" not in json.dumps(listing) and "ciphertext" not in json.dumps(listing)
+    assert get(path) == records
+    assert (
+        call_tool(caller, a.management, token, "list_inbound_receipts", {"id": endpoint})["items"]
+        == records
+    )
+    assert call_tool(caller, a.management, token, "list_inbound_endpoints")["items"] == listing
+    get("/" + other + "/receipts", 403)
+    get("/" + endpoint + "/bundle", 403)
+    assign([])
+    get(path, 403)
+    call_tool(
+        caller,
+        a.management,
+        token,
+        "list_inbound_receipts",
+        {"id": endpoint},
+        error="ACCESS_DENIED",
+    )
+
 
 def check_inbound_webhook(a):
-    admin, _, _ = a.setup()
+    admin, _, caller = a.setup()
     spec, upstream, _, _ = a.add_api(admin, upstream_identifier="signed-inbound")
     prefix = "/manage/admin"
     admin.post(a.console, prefix + "/apis", dict(spec, inbound_webhook={}), 400)
@@ -220,6 +297,7 @@ with sqlite3.connect('/tmp/sonaops-inbound-webhooks.db') as db:
     imported = next(row for row in admin.json(a.console, endpoints) if row["id"] == created["id"])
     assert imported["credentials"] == [] and not imported["enabled"] and imported["pending_changes"]
     admin.post(a.console, endpoints + "/" + created["id"] + "/publish", {"generation": 1}, 409)
+    check_scoped_receipts(a, admin, caller, api["id"], created["id"], records)
     print(
         "PASS WH01-WH02 three request modes, exact signatures, replay, concurrency, durable retry, rotation, revocation and disabled Bundle import",
         flush=True,
