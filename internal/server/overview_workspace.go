@@ -34,7 +34,7 @@ type overviewResources struct {
 	PublishedAPIs int64 `json:"published_apis"`
 	DraftAPIs     int64 `json:"draft_apis"`
 	Groups        int64 `json:"groups"`
-	Services     int64 `json:"services"`
+	Services      int64 `json:"services"`
 	Developers    int64 `json:"developers"`
 	Applications  int64 `json:"applications"`
 }
@@ -192,10 +192,10 @@ const overviewPermissionsSQL = `WITH permitted AS (
 
 const overviewResourcesSQL = overviewPermissionsSQL + `
 , published AS (
- SELECT route->>'id' AS id FROM gateway.active g JOIN gateway.versions v ON v.id=g.version_id
- CROSS JOIN LATERAL jsonb_array_elements(v.snapshot->'payload'->'routes') route
+ SELECT catalog.api_id AS id FROM gateway.active g
+ JOIN management.release_api_catalog catalog ON catalog.version_id=g.version_id
 )
-SELECT count(*),count(*) FILTER (WHERE a.id::text IN (SELECT id FROM published)),
+SELECT count(*),count(*) FILTER (WHERE a.id IN (SELECT id FROM published)),
   (SELECT count(*) FROM management.api_groups g WHERE $1 OR EXISTS (
     SELECT 1 FROM permitted p WHERE p.resource_kind='api_group' AND p.resource_id=g.id)),
   (SELECT count(*) FROM management.services u WHERE $1 OR EXISTS (
