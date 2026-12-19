@@ -316,3 +316,54 @@ func TestRegressionNDJSONDataset(t *testing.T) {
 		t.Fatal("dataset entered live execution")
 	}
 }
+
+func TestRegressionSessionAndFiniteStream(t *testing.T) {
+	var svc service
+	route := contract.Route{
+		ID: platform.UUID(), Name: "Conversation", Method: "GET", Path: "/api/session", UpstreamMethod: "GET", UpstreamPath: "/session",
+		PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"},
+		PublicResponse: contract.ResponseSpec{Mode: "session", Format: "websocket", Status: 101},
+		Outcome:        contract.Outcome{SuccessStatuses: []int{101}},
+	}
+	message := contract.WebSocketMessage{
+		Input:  contract.Schema{Type: "object", Required: []string{"flag"}, Properties: map[string]contract.Schema{"flag": {Type: "boolean"}}},
+		Output: contract.Schema{Type: "boolean"}, Mapping: contract.Projection{From: "flag"},
+	}
+	route.WebSocketPolicy = &contract.WebSocketPolicy{
+		WebSocketLimits:  contract.WebSocketLimits{MaxMessageBytes: 128, MaxMessages: 8, MaxBytes: 512, MaxDurationMS: 5000, IdleTimeoutMS: 1500, HeartbeatIntervalMS: 200, WriteTimeoutMS: 1000},
+		ClientToUpstream: message, UpstreamToClient: message,
+	}
+	run := func(fixture candidateFixture, want string, success bool) {
+		t.Helper()
+		d := caseDefinition{Input: &caseInput{}, Fixture: &fixture, Expectation: caseExpectation{
+			Kind: "exchange", Upstream: &sampleUpstream{}, Response: &sampleResponse{Status: fixture.Status, Code: "OK", Data: json.RawMessage(want)},
+		}}
+		raw, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := svc.executeRegression(t.Context(), apiChangePreview{}, route, regressionJob{API: route.ID, Key: "session", Definition: raw}, false)
+		if got.success != success || (got.status == "passed") != success {
+			t.Fatalf("wrong offline assessment: %+v", got)
+		}
+	}
+	ws := candidateFixture{Status: 101, Messages: []webSocketSampleMessage{
+		{Direction: "client_to_upstream", Data: json.RawMessage(`{"flag":false}`)},
+		{Direction: "upstream_to_client", Data: json.RawMessage(`{"flag":true}`)},
+	}}
+	const frames = `{"messages":[{"direction":"client_to_upstream","data":false},{"direction":"upstream_to_client","data":true}]}`
+	run(ws, frames, true)
+	ws.Messages[1].Direction = "client_to_upstream"
+	run(ws, frames, false)
+	route.WebSocketPolicy = nil
+	route.PublicResponse = contract.ResponseSpec{Mode: "events", Format: "sse", Status: 200, Events: map[string]contract.EventSpec{
+		"done": {From: "finish", Schema: message.Output, Mapping: message.Mapping},
+	}}
+	route.Outcome = contract.Outcome{SuccessStatuses: []int{200}}
+	route.StreamPolicy = &contract.StreamPolicy{Kind: "finite", CompletionEvent: "done", Resume: "none", FirstEventTimeoutMS: 30000, IdleTimeoutMS: 45000, HeartbeatIntervalMS: 15000, MaxDurationMS: 300000, MaxEventBytes: 262144, MaxEvents: 10000, MaxBytes: 16777216}
+	stream := candidateFixture{Status: 200, Events: []sampleEvent{{Event: "finish", Data: json.RawMessage(`{"flag":true}`)}}}
+	const events = `{"events":[{"event":"done","data":true}]}`
+	run(stream, events, true)
+	stream.Events = append(stream.Events, stream.Events[0])
+	run(stream, events, false)
+}
