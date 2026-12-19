@@ -29,6 +29,11 @@ def check_metrics(a):
             status=401,
         )
     output = metrics("gateway")
+    for dependency in ("postgres", "redis"):
+        for metric in ("waits_total", "wait_seconds_total"):
+            label = f'sonaops_gateway_pool_{metric}{{dependency="{dependency}"}}'
+            sample = next(line for line in output.splitlines() if line.startswith(label + " "))
+            assert float(sample.split()[1]) >= 0
     assert (
         'sonaops_gateway_request_results_total{format="json",reason="authentication"} 3' in output
     )

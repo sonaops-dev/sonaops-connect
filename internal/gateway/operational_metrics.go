@@ -10,6 +10,16 @@ import (
 func (s *Service) writeOperationalMetrics(w io.Writer) {
 	ready := s.release.Load() != nil && s.verifier != nil && s.verifier.Ready() && s.instanceReady()
 	s.resources.WriteHealthMetrics(w, "gateway", ready)
+	if s.resources != nil && s.resources.DB != nil && s.resources.Redis != nil {
+		pg := s.resources.DB.Stat()
+		cache := s.resources.Redis.PoolStats()
+		fmt.Fprintln(w, "# TYPE sonaops_gateway_pool_waits_total counter")
+		fmt.Fprintf(w, "sonaops_gateway_pool_waits_total{dependency=%q} %d\n", "postgres", pg.EmptyAcquireCount())
+		fmt.Fprintf(w, "sonaops_gateway_pool_waits_total{dependency=%q} %d\n", "redis", cache.WaitCount)
+		fmt.Fprintln(w, "# TYPE sonaops_gateway_pool_wait_seconds_total counter")
+		fmt.Fprintf(w, "sonaops_gateway_pool_wait_seconds_total{dependency=%q} %.9f\n", "postgres", pg.EmptyAcquireWaitTime().Seconds())
+		fmt.Fprintf(w, "sonaops_gateway_pool_wait_seconds_total{dependency=%q} %.9f\n", "redis", time.Duration(cache.WaitDurationNs).Seconds())
+	}
 	s.releaseMu.Lock()
 	desired := s.status.AttemptedGeneration
 	pending := s.pendingSince

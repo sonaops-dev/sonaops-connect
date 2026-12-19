@@ -4,9 +4,11 @@ import http.client
 import json
 import math
 import os
+import re
 import platform
 import subprocess
 import time
+import urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -30,7 +32,9 @@ def percentile(values, fraction):
 
 
 def latency_percentiles(values):
-    return {f"p{int(p * 100)}": percentile(values, p) if values else None for p in (0.95, 0.99)}
+    return {
+        f"p{int(p * 100)}": percentile(values, p) if values else None for p in (0.50, 0.95, 0.99)
+    }
 
 
 def ingress_timings(a, token, origin, headers):
@@ -109,6 +113,7 @@ def dependency_timings(a):
 import http.client
 import json
 import time
+import urllib.error
 
 samples = []
 for _ in range(3):
@@ -165,52 +170,71 @@ print(json.dumps(samples))
     return timing
 
 
-def measure_capacity(a, token, application_id, open_stream, event, fixture, origin, headers=None):
-    def resources():
-        result = a.compose(
-            "exec",
-            "-T",
-            "gateway",
-            "sh",
-            "-c",
-            "awk '/VmRSS:/ {print $2}' /proc/1/status; ls /proc/1/fd | wc -l; "
-            "if test -r /sys/fs/cgroup/cpu.stat; then awk '/^usage_usec / {print $2}' /sys/fs/cgroup/cpu.stat; fi",
-            capture=True,
-        )
-        rss, fd, *cpu = map(int, result.stdout.split())
-        return {
-            "rss_kib": rss,
-            "open_fds": fd,
-            "gateway_cgroup_cpu_usage_usec": cpu[0] if cpu else None,
-        }
+def resources(a):
+    result = a.compose(
+        "exec",
+        "-T",
+        "gateway",
+        "sh",
+        "-c",
+        "awk '/VmRSS:/ {print $2}' /proc/1/status; ls /proc/1/fd | wc -l; "
+        "if test -r /sys/fs/cgroup/cpu.stat; then awk '/^usage_usec / {print $2}' /sys/fs/cgroup/cpu.stat; fi",
+        capture=True,
+    )
+    rss, fd, *cpu = map(int, result.stdout.split())
+    return {
+        "rss_kib": rss,
+        "open_fds": fd,
+        "gateway_cgroup_cpu_usage_usec": cpu[0] if cpu else None,
+    }
 
+
+def load_error(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return f"http_{error.code}"
+    if isinstance(error, AssertionError):
+        match = re.search(r"expected [0-9]+, got ([0-9]+):", str(error))
+        if match:
+            return "http_" + match[1]
+    if isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError):
+        return "timeout"
+    return type(error).__name__
+
+
+def measure_capacity(
+    a, token, application_id, open_stream, event, fixture, origin, headers=None, *, target=TARGET
+):
     errors = []
 
-    def json_call():
+    def json_call(queued):
         started = time.monotonic()
         result = a.call(a.Browser(), token, origin=origin, headers=headers)
         assert result["code"] == "OK", result["code"]
-        return (time.monotonic() - started) * 1000, result["request_id"]
+        return (time.monotonic() - started) * 1000, result["request_id"], (started - queued) * 1000
+
+    queue_ms = {}
 
     def load(phase, count, concurrency):
         started = time.monotonic()
         latency, ids = [], []
+        queue_ms[phase] = []
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
-            futures = [pool.submit(json_call) for _ in range(count)]
+            futures = [pool.submit(json_call, time.monotonic()) for _ in range(count)]
             for future in futures:
                 try:
-                    elapsed, request_id = future.result()
+                    elapsed, request_id, queued = future.result()
+                    queue_ms[phase].append(queued)
                     latency.append(elapsed)
                     ids.append(request_id)
                 except (AssertionError, OSError, http.client.HTTPException) as error:
-                    errors.append(f"{phase}:{type(error).__name__}")
+                    errors.append(f"{phase}:{load_error(error)}")
         seconds = time.monotonic() - started
         return latency, len(latency) / seconds, ids
 
-    load("warmup", TARGET["warmup_json_calls"], 1)
-    before = resources()
+    load("warmup", target["warmup_json_calls"], 1)
+    before = resources(a)
     baseline, baseline_rps, baseline_ids = load(
-        "baseline", TARGET["baseline_json_calls"], TARGET["baseline_json_concurrency"]
+        "baseline", target["baseline_json_calls"], target["baseline_json_concurrency"]
     )
     streams, first_events, request_ids = [], [], []
     started = time.monotonic()
@@ -226,8 +250,8 @@ def measure_capacity(a, token, application_id, open_stream, event, fixture, orig
             raise
 
     try:
-        with ThreadPoolExecutor(max_workers=TARGET["streams"]) as pool:
-            futures = [pool.submit(connect) for _ in range(TARGET["streams"])]
+        with ThreadPoolExecutor(max_workers=target["streams"]) as pool:
+            futures = [pool.submit(connect) for _ in range(target["streams"])]
             for future in futures:
                 try:
                     response, elapsed = future.result()
@@ -235,10 +259,10 @@ def measure_capacity(a, token, application_id, open_stream, event, fixture, orig
                     first_events.append(elapsed)
                     request_ids.append(response.headers["X-Request-ID"])
                 except (AssertionError, OSError, http.client.HTTPException) as error:
-                    errors.append(f"stream:{type(error).__name__}")
-        during = resources()
+                    errors.append(f"stream:{load_error(error)}")
+        during = resources(a)
         json_latencies, mixed_rps, mixed_ids = load(
-            "mixed", TARGET["json_calls"], TARGET["json_concurrency"]
+            "mixed", target["json_calls"], target["json_concurrency"]
         )
     finally:
         for response in streams:
@@ -269,11 +293,11 @@ def measure_capacity(a, token, application_id, open_stream, event, fixture, orig
         return True
 
     try:
-        a.eventually(assert_released, timeout=TARGET["release_seconds"])
+        a.eventually(assert_released, timeout=target["release_seconds"])
     except AssertionError:
         errors.append("release:Timeout")
     release_seconds = time.monotonic() - released
-    resource_after = resources()
+    resource_after = resources(a)
     duration_seconds = time.monotonic() - started
 
     # Use the Gateway's own audit timestamps to distinguish time in its handler
@@ -316,6 +340,12 @@ def measure_capacity(a, token, application_id, open_stream, event, fixture, orig
     except (AssertionError, OSError, ValueError, http.client.HTTPException) as error:
         probes["diagnostic"] = type(error).__name__
     return {
+        "samples_ms": {
+            "baseline": baseline,
+            "mixed": json_latencies,
+            "first_event": first_events,
+            "client_queue": queue_ms,
+        },
         "origin": origin,
         "https": origin.startswith("https:"),
         "first_event_ms": latency_percentiles(first_events),

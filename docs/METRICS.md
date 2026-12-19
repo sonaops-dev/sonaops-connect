@@ -51,6 +51,10 @@ Histogram 的 bucket 为累积计数，单位为秒，包含 +Inf、count 与 su
 
 除直方图桶的 `le` 外仅有 `stage` 标签。不附加应用、API、请求 ID、版本、URL 或错误文本。指标与审计异步落库独立，排查单条记录缺失时同时检查 `sonaops_gateway_audit_dropped_total` 和队列深度。
 
+### Gateway 连接池等待
+
+私网指标 `sonaops_gateway_pool_waits_total` 和 `sonaops_gateway_pool_wait_seconds_total` 分别累计驱动记录的等待次数与秒数。唯一标签 `dependency` 取 `postgres` 或 `redis`。PostgreSQL 使用 pgxpool 空池后成功获取连接的次数和等待时间，Redis 使用 go-redis 的 WaitCount 和 WaitDurationNs。按同一进程相邻采样求增量。采集健康检查本身也可能使用连接。等待累计值不能直接解释为单请求耗时。
+
 ## 发布、证书和审计
 
 | 指标 | 含义 |

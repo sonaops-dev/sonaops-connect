@@ -6,6 +6,7 @@ import os
 import secrets
 import socket
 import struct
+from functools import partial
 import urllib.request
 from urllib.parse import urlsplit
 
@@ -13,9 +14,7 @@ from sample_fixtures import exchange_case, sample_for
 from websocket_fixture import accept_key, read_frame, write_frame
 
 
-def check_websocket(a):
-    admin, developer, client = a.setup()
-    base, upstream, _, _ = a.add_api(admin)
+def publish_socket(a, admin, base, upstream):
     prefix = "/manage/admin"
     path = "/api/socket"
     origin = "https://ws-client.fixture.invalid"
@@ -109,6 +108,61 @@ def check_websocket(a):
         )
 
     a.eventually(loaded)
+    return route, release
+
+
+def open_socket(a, access, site, expected, *, overrides=None, url, path):
+    connection = socket.create_connection(
+        (url.hostname, url.port or (443 if url.scheme == "https" else 80)), timeout=8
+    )
+    if url.scheme == "https":
+        connection = a.tls_context.wrap_socket(connection, server_hostname=url.hostname)
+    stream = connection.makefile("rwb")
+    key = base64.b64encode(os.urandom(16)).decode()
+    headers = {
+        "Host": url.netloc,
+        "Upgrade": "websocket",
+        "Connection": "Upgrade",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Key": key,
+    }
+    if access:
+        headers["Authorization"] = "Bearer " + access
+    if site:
+        headers["Origin"] = site
+    headers.update(overrides or {})
+    request = f"GET {path} HTTP/1.1\r\n"
+    request += "".join(f"{name}: {value}\r\n" for name, value in headers.items()) + "\r\n"
+    stream.write(request.encode())
+    stream.flush()
+    status = int(stream.readline().split()[1])
+    response = {}
+    for line in stream:
+        if line == b"\r\n":
+            break
+        name, value = line.decode().split(":", 1)
+        response[name.lower()] = value.strip()
+    assert status == expected, status
+    if expected == 101:
+        assert response.get("sec-websocket-accept") == accept_key(key)
+    return connection, stream
+
+
+def receive(stream):
+    while True:
+        opcode, data = read_frame(stream, False)
+        if opcode != 9:
+            return opcode, data
+        write_frame(stream, 10, data, masked=True)
+
+
+def check_websocket(a):
+    admin, developer, client = a.setup()
+    base, upstream, _, _ = a.add_api(admin)
+    prefix = "/manage/admin"
+    route, release = publish_socket(a, admin, base, upstream)
+    path = route["path"]
+    origin = "https://ws-client.fixture.invalid"
     owner = a.provision(admin, api_ids=[base["id"], route["id"]])
     a.activate(developer, owner)
     app = developer.post(
@@ -132,42 +186,7 @@ def check_websocket(a):
     other_token, _ = a.token_for(other_client, other_credential)
     url = urlsplit(a.public)
 
-    def connect(access, site, expected, *, overrides=None, url=url, path=path):
-        connection = socket.create_connection(
-            (url.hostname, url.port or (443 if url.scheme == "https" else 80)), timeout=8
-        )
-        if url.scheme == "https":
-            connection = a.tls_context.wrap_socket(connection, server_hostname=url.hostname)
-        stream = connection.makefile("rwb")
-        key = base64.b64encode(os.urandom(16)).decode()
-        headers = {
-            "Host": url.netloc,
-            "Upgrade": "websocket",
-            "Connection": "Upgrade",
-            "Sec-WebSocket-Version": "13",
-            "Sec-WebSocket-Key": key,
-        }
-        if access:
-            headers["Authorization"] = "Bearer " + access
-        if site:
-            headers["Origin"] = site
-        headers.update(overrides or {})
-        request = f"GET {path} HTTP/1.1\r\n"
-        request += "".join(f"{name}: {value}\r\n" for name, value in headers.items()) + "\r\n"
-        stream.write(request.encode())
-        stream.flush()
-        status = int(stream.readline().split()[1])
-        response = {}
-        for line in stream:
-            if line == b"\r\n":
-                break
-            name, value = line.decode().split(":", 1)
-            response[name.lower()] = value.strip()
-        assert status == expected, status
-        if expected == 101:
-            assert response.get("sec-websocket-accept") == accept_key(key)
-        return connection, stream
-
+    connect = partial(open_socket, a, url=url, path=path)
     for access, site, status in ((None, None, 401), (token, "https://denied.invalid", 403)):
         connection, stream = connect(access, site, status)
         stream.close()
@@ -181,13 +200,6 @@ def check_websocket(a):
         stream.close()
         connection.close()
     client.send(a.public, path, headers={"Authorization": "Bearer " + token}, status=426)
-
-    def receive(stream):
-        while True:
-            opcode, data = read_frame(stream, False)
-            if opcode != 9:
-                return opcode, data
-            write_frame(stream, 10, data, masked=True)
 
     def debug(status=101, site=a.portal, session=developer, suffix="", **headers):
         if session:

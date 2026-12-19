@@ -9,11 +9,11 @@ Usage: ./tests/acceptance.sh SCENARIO [--tls] [--file-tasks]
 Scenarios: core, tls-smoke, bundle-transfer, metrics, raw, tasks, ndjson,
   cursor, mock, websocket, inbound-webhook, webhook-delivery, upstream-auth,
   schema, authz, dependency, multi-gateway, idempotency, tenant, sse, capacity,
-  drain, runtime-comparison.
+  drain, runtime-comparison, staircase, soak.
 
 --file-tasks adds the file task checks to the tasks scenario.
 --tls uses the TLS proxy and requires an HTTP-client scenario. Use tls-smoke
-  for the core HTTPS checks. runtime-comparison requires --tls.
+  for the core HTTPS checks. runtime-comparison, staircase and soak require --tls.
 EOF
 }
 
@@ -23,7 +23,7 @@ if [ "$#" -eq 1 ] && [ "$1" = --help ]; then
 fi
 scenario=${1:-}
 case "$scenario" in
-  core|tls-smoke|bundle-transfer|metrics|raw|tasks|ndjson|cursor|mock|websocket|inbound-webhook|webhook-delivery|upstream-auth|schema|authz|dependency|multi-gateway|idempotency|tenant|sse|capacity|drain|runtime-comparison) ;;
+  core|tls-smoke|bundle-transfer|metrics|raw|tasks|ndjson|cursor|mock|websocket|inbound-webhook|webhook-delivery|upstream-auth|schema|authz|dependency|multi-gateway|idempotency|tenant|sse|capacity|drain|runtime-comparison|staircase|soak) ;;
   *) usage >&2; exit 2 ;;
 esac
 shift
@@ -44,7 +44,7 @@ done
 case "$scenario:$use_tls" in
   core:1) argument_error "Use tls-smoke for the core HTTPS checks" ;;
   tls-smoke:0) use_tls=1 ;;
-  runtime-comparison:0) argument_error "runtime-comparison requires --tls" ;;
+  runtime-comparison:0|staircase:0|soak:0) argument_error "$scenario requires --tls" ;;
 esac
 if [ "$file_tasks" = 1 ] && [ "$scenario" != tasks ]; then
   argument_error "--file-tasks requires the tasks scenario"

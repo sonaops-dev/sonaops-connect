@@ -1671,6 +1671,8 @@ def run():
             | "capacity"
             | "drain"
             | "runtime-comparison"
+            | "staircase"
+            | "soak"
         ):
             check = {
                 "dependency": check_dependencies,

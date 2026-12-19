@@ -53,7 +53,9 @@ def check_sse(a, admin, base_api, upstream):
     )
     prepared = {key: base[key] for key in fields if key in base}
     comparison = a.scenario == "runtime-comparison"
-    prepared["rate_per_minute"] = 10000 if comparison else 1000
+    prepared["rate_per_minute"] = (
+        10000 if comparison or a.scenario in ("soak", "staircase") else 1000
+    )
     base_api = a.update_api(admin, base_api, prepared)
     a.publish_apis(admin, [base_api], "Set declared mixed-load request budget")
     schema = a.object_schema({"text": {"type": "string"}}, "text")
@@ -109,6 +111,10 @@ def check_sse(a, admin, base_api, upstream):
             spec["stream_policy"]["max_duration_ms"] = 10000
         routes[kind] = admin.post(console, "/manage/admin/apis", spec, 201)
     a.publish_apis(admin, list(routes.values()), "Publish JSON-data SSE fixture operations")
+    if a.scenario == "soak":
+        from websocket_acceptance import publish_socket
+
+        routes["socket"], _ = publish_socket(a, admin, base_api, upstream)
     owner = a.provision(
         admin,
         "sse-" + secrets.token_hex(4) + "@fixture.invalid",
@@ -223,6 +229,12 @@ def check_sse(a, admin, base_api, upstream):
             event,
             fixture,
         )
+
+    if a.scenario in ("staircase", "soak"):
+        from reliability_acceptance import check_reliability
+
+        check_reliability(a, app, credential, open_stream, event, fixture, routes)
+        return
 
     if comparison:
         check_runtime_comparison(
