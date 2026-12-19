@@ -25,7 +25,8 @@
       --field: light-dark(#f2f5fa, #212b3a);
       --field-focus: light-dark(#e7eef9, #2d3a4e);
       --ink: light-dark(#192238, #f3f5fc);
-      --muted: light-dark(#526078, #b8c1d2);
+      --body: light-dark(#4e5969, #c1c5cc);
+      --muted: light-dark(#596677, #b8c1d2);
       --line: light-dark(#cbd8eb, #394960);
       --blue: light-dark(#1658eb, #a5bfff);
       --action: light-dark(#1658eb, #315fd0);
@@ -44,7 +45,9 @@
       display: grid;
       place-items: center;
       padding: 24px 16px;
-      color: var(--ink);
+      color: var(--body);
+      font-size: .875rem;
+      line-height: 22px;
       background:
         radial-gradient(ellipse at 50% 0%, light-dark(#cde1ff, #233c65), transparent 70%),
         var(--page);
@@ -78,8 +81,9 @@
       align-items: center;
       gap: 12px;
       min-width: 0;
-      font-size: 1.25rem;
-      font-weight: 700;
+      font-size: 1.125rem;
+      line-height: 26px;
+      font-weight: 500;
       overflow-wrap: anywhere;
     }
     .brand svg {
@@ -92,8 +96,8 @@
     }
     .workspace-name {
       margin: 32px 0 0;
-      font-size: clamp(28px, 3.6vw, 44px);
-      font-weight: 700;
+      font-size: clamp(24px, 3vw, 32px);
+      font-weight: 500;
       line-height: 1.22;
       overflow-wrap: anywhere;
     }
@@ -223,12 +227,13 @@
       .panel { align-content: start; padding: 20px 24px 36px; }
       .mobile-workspace { display: block; margin: 0 0 8px; color: var(--muted); font-size: .875rem; }
     }
-    h1 { font-size: clamp(26px, 5vw, 32px); line-height: 1.2; letter-spacing: -.02em; margin: 0; }
+    h1 { color: var(--ink); font-size: 1.5rem; font-weight: 500; line-height: 32px; margin: 0; }
     p { margin: 8px 0 0; }
     .intro, footer, .hint { color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
     form { margin-top: 22px; }
-    label { display: block; font-size: .875rem; font-weight: 600; margin: 16px 0 6px; }
+    label { display: block; font-size: .875rem; font-weight: 400; margin: 16px 0 6px; }
     input, button { font: inherit; }
+    input { font-size: 1rem; }
     input:not([type=hidden]) {
       display: block;
       width: 100%;
@@ -264,7 +269,7 @@
       border-radius: 7px;
       color: #fff;
       background: var(--action);
-      font-weight: 600;
+      font-weight: 400;
       text-decoration: none;
       cursor: pointer;
     }
@@ -321,7 +326,7 @@
         <p class="mobile-workspace" data-text="{{.Title}}">{{.Text .Title}}</p>
         <h1 id="sign-in-title" data-text="{{if .Setup}}{{.Heading}}{{else}}signIn{{end}}">{{if .Setup}}{{.Text .Heading}}{{else}}{{.Text "signIn"}}{{end}}</h1>
         {{if .Flow}}
-          <p class="intro">{{if .Setup}}<span data-text="accountPassword">{{.Text "accountPassword"}}</span> <strong>{{.Email}}</strong>.{{else if .Portal}}<span data-text="portalIntro">{{.Text "portalIntro"}}</span>{{else}}<span data-text="adminIntro">{{.Text "adminIntro"}}</span>{{end}}</p>
+          <p class="intro">{{if .Setup}}<span data-text="accountPassword">{{.Text "accountPassword"}}</span> <span>{{.Email}}</span>.{{else if .Portal}}<span data-text="portalIntro">{{.Text "portalIntro"}}</span>{{else}}<span data-text="adminIntro">{{.Text "adminIntro"}}</span>{{end}}</p>
         {{end}}
         {{if .Message}}
           <p class="alert" role="alert" data-text="{{.Message}}">{{.Text .Message}}</p>
