@@ -15,11 +15,11 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useSearch } from '../../../shared/src/useSearch'
 import { useConsoleAccess } from '../access'
 import { admin, type Product, type ProductService, type Service } from '../consoleAPI'
-import { useProducts } from '../products'
+import { productHref, useProducts } from '../products'
 
 defineProps<{ heading: PageHeading }>()
 const access = useConsoleAccess()
-const { data: products, status, error, refresh, selectProduct } = useProducts()
+const { data: products, status, error, refresh } = useProducts()
 providePageVisibility(status, refresh)
 const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
 const rows = computed(() =>
@@ -402,20 +402,17 @@ async function changeShare(serviceID: string, method: 'PUT' | 'DELETE') {
           <nav class="action-row">
             <a
               v-if="access.can('services:read')"
-              href="#services"
-              @click="selectProduct(inspected.id)"
+              :href="productHref('services', inspected.id)"
               >{{ t('console.services') }}</a
             >
             <a
               v-if="access.can('api-groups:read')"
-              href="#api-groups"
-              @click="selectProduct(inspected.id)"
+              :href="productHref('api-groups', inspected.id)"
               >{{ t('console.apiGroups') }}</a
             >
             <a
               v-if="access.can('apis:read')"
-              href="#apis"
-              @click="selectProduct(inspected.id)"
+              :href="productHref('apis', inspected.id)"
               >{{ t('console.apis') }}</a
             >
           </nav>

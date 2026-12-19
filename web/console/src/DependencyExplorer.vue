@@ -29,7 +29,7 @@ type Report = {
   activity_from?: string
   next?: string
 }
-const props = defineProps<Root>()
+const props = defineProps<Root & { hideTrigger?: boolean }>()
 const access = useConsoleAccess()
 const pending = ref(false)
 const visible = ref(false)
@@ -55,6 +55,7 @@ function show(target: Root = props) {
   search.value = ''
   void load()
 }
+defineExpose({ show })
 async function load(page?: string[]) {
   const history = page ?? ['']
   if (page) search.value = appliedSearch
@@ -96,7 +97,7 @@ function short(revision: string) {
 </script>
 <template>
   <Button
-    v-if="access.can('apis:read')"
+    v-if="!hideTrigger && access.can('apis:read')"
     @click="show()"
     >{{ t(kind === 'global' ? 'inventory.global' : 'deps.title') }}</Button
   >

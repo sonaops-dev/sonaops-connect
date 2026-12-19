@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { Alert, Button, InputSearch, Select, Tag } from '@arco-design/web-vue'
 import { t } from '../../shared/src/locale'
 import { message, timestamp, uiMessage } from '../../shared/src/api'
@@ -7,7 +7,7 @@ import WorkspaceDrawer from '../../shared/src/WorkspaceDrawer.vue'
 import { admin } from './consoleAPI'
 import { useProducts } from './products'
 
-const { selectedProduct, productOptions } = useProducts()
+const { productOptions } = useProducts()
 
 const reasons = [
   'unassigned',
@@ -59,14 +59,8 @@ function close() {
 }
 onBeforeUnmount(close)
 function open() {
-  product.value = selectedProduct.value
   void load()
 }
-watch(selectedProduct, (id) => {
-  if (!visible.value) return
-  product.value = id
-  void load()
-})
 async function load(history?: string[]) {
   const token = ++sequence
   visible.value = true

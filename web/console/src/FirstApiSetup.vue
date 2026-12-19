@@ -77,18 +77,20 @@ const nextStep = computed(() => steps.value.find(({ complete, ready }) => ready 
         :key="step.label"
         :aria-current="nextStep === step ? 'step' : undefined"
       >
-        <div class="step-copy">
-          <h3>{{ step.label }}</h3>
-          <p>{{ step.help }}</p>
+        <div class="step-layout">
+          <div>
+            <h3>{{ step.label }}</h3>
+            <p>{{ step.help }}</p>
+          </div>
+          <span v-if="step.complete">{{ t('setup.completed') }}</span>
+          <Button
+            v-else-if="step.ready"
+            :type="nextStep === step ? 'primary' : 'secondary'"
+            :href="step.href"
+            >{{ step.label }}</Button
+          >
+          <span v-else>{{ t('setup.waiting') }}</span>
         </div>
-        <span v-if="step.complete">{{ t('setup.completed') }}</span>
-        <Button
-          v-else-if="step.ready"
-          :type="nextStep === step ? 'primary' : 'secondary'"
-          :href="step.href"
-          >{{ step.label }}</Button
-        >
-        <span v-else>{{ t('setup.waiting') }}</span>
       </li>
     </ol>
     <p
@@ -114,8 +116,15 @@ const nextStep = computed(() => steps.value.find(({ complete, ready }) => ready 
   padding: 12px 0 12px 8px;
   border-bottom: 1px solid var(--color-border-1);
 }
-.first-api li > :last-child {
-  margin-top: 8px;
+.step-layout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.step-layout > div {
+  flex: 1 1 260px;
 }
 .first-api h2,
 .first-api h3,

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import DependencyExplorer from '../DependencyExplorer.vue'
 import ProductPrerequisite from '../ProductPrerequisite.vue'
+import ProductFilter from '../ProductFilter.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
@@ -57,22 +58,27 @@ import { admin } from '../consoleAPI'
 import type { APIListItem, Group, Service, WorkbenchService } from '../consoleAPI'
 import { useApiDirectory } from '../api/useApiDirectory'
 import { useEnable } from '../useEnable'
-import { acceptsService, productLabel, useProducts } from '../products'
+import { acceptsService, productHref, productLabel, useProducts } from '../products'
 
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 const emit = defineEmits<{ navigate: [page: string, params: URLSearchParams, replace?: boolean] }>()
 const linkedAPIID = computed(() => props.params.get('id') || '')
 const serviceFilter = computed(() => props.params.get('service') || '')
+const access = useConsoleAccess()
+const { data: products, status: productsStatus, selectedProduct } = useProducts()
 
 function apiParams(id = '', service = serviceFilter.value) {
   const params = new URLSearchParams()
+  if (selectedProduct.value) params.set('product_id', selectedProduct.value)
   if (id) params.set('id', id)
   if (service) params.set('service', service)
   return params
 }
+function apiHref(id = '') {
+  const query = apiParams(id).toString()
+  return '#apis' + (query ? '?' + query : '')
+}
 
-const access = useConsoleAccess()
-const { data: products, status: productsStatus, selectedProduct } = useProducts()
 const route = ref<APIRoute>()
 const routeID = ref('')
 const testingID = ref('')
@@ -261,6 +267,8 @@ function clearFilters() {
   if (serviceFilter.value || linkedAPIID.value) emit('navigate', 'apis', apiParams('', ''))
 }
 const reviewRevision = ref<string>()
+const dependencyExplorer = ref<{ show: () => void }>()
+const routeStarter = ref<{ start: () => void }>()
 type RouteChange = {
   id: string
   name: string
@@ -919,7 +927,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
   <PageView
     :parent="{
       title: importOpen ? t('importCandidates.importAnApiContract') : heading.title,
-      href: serviceFilter ? '#apis?' + apiParams() : '#apis',
+      href: apiHref(),
       back: closeEditor,
     }"
     layout="editor"
@@ -1264,37 +1272,38 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     :reload-busy="listBusy"
     :reload="refresh"
     :error="actionError"
-    ><template #actions>
-      <DependencyExplorer
-        v-if="entries.length || hasFilters"
-        kind="global"
-      />
-      <Button
-        v-if="access.can('apis:write') && canSelectBinding"
-        :disabled="status !== 'ready'"
-        @click="startWorkspace() && (taskOpen = true)"
-        >{{ t('task.template') }}</Button
+  >
+    <template #after-title><ProductFilter /></template>
+    <template #actions>
+      <Dropdown
+        v-if="entries.length || hasFilters || (access.can('apis:write') && canSelectBinding)"
+        trigger="click"
+        position="br"
       >
-      <Button
-        v-if="access.isAdmin() && canSelectBinding"
-        :disabled="status !== 'ready'"
-        @click="startWorkspace() && (importOpen = true)"
-        >{{ t('apIs.importApi') }}</Button
-      >
-      <RouteStarter
-        v-if="access.isAdmin() && canSelectBinding"
-        :disabled="status !== 'ready'"
-        :groups="groupsInContext"
-        :services="data.services"
-        @create="
-          (draft) => {
-            if (open()) {
-              route = draft
-              initialRoute = ''
-            }
-          }
-        "
-      />
+        <Button :disabled="status !== 'ready'">{{ t('apIs.more') }}</Button>
+        <template #content>
+          <Doption
+            v-if="access.isAdmin() && canSelectBinding"
+            @click="routeStarter?.start()"
+            >{{ t('routeTemplate.useTemplate') }}</Doption
+          >
+          <Doption
+            v-if="access.isAdmin() && canSelectBinding"
+            @click="startWorkspace() && (importOpen = true)"
+            >{{ t('apIs.importApi') }}</Doption
+          >
+          <Doption
+            v-if="access.can('apis:write') && canSelectBinding"
+            @click="startWorkspace() && (taskOpen = true)"
+            >{{ t('task.template') }}</Doption
+          >
+          <Doption
+            v-if="entries.length || hasFilters"
+            @click="dependencyExplorer?.show()"
+            >{{ t('inventory.global') }}</Doption
+          >
+        </template>
+      </Dropdown>
       <Button
         v-if="access.isAdmin() && canSelectBinding"
         type="primary"
@@ -1310,7 +1319,9 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     >
       {{ t(groupsInContext.length ? 'setup.serviceRequired' : 'setup.groupRequired') }}
       <template #action>
-        <Button :href="groupsInContext.length ? '#services' : '#api-groups'">
+        <Button
+          :href="productHref(groupsInContext.length ? 'services' : 'api-groups', selectedProduct)"
+        >
           {{ t(groupsInContext.length ? 'console.services' : 'console.apiGroups') }}
         </Button>
       </template>
@@ -1407,7 +1418,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         v-if="entries.length"
         :rows="entries"
         :blocked="listStatus !== 'ready' || saving"
-        :href="(row) => '#apis?' + apiParams(row.id)"
+        :href="(row) => apiHref(row.id)"
         :can-test="(row) => canTestAPI(row.id)"
         @test="startTest"
         @copy="copy"
@@ -1440,6 +1451,27 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
       </nav>
     </section>
     <template #dialogs>
+      <DependencyExplorer
+        v-if="entries.length || hasFilters"
+        ref="dependencyExplorer"
+        kind="global"
+        hide-trigger
+      />
+      <RouteStarter
+        v-if="access.isAdmin() && canSelectBinding"
+        ref="routeStarter"
+        :disabled="status !== 'ready'"
+        :groups="groupsInContext"
+        :services="data.services"
+        @create="
+          (draft) => {
+            if (open()) {
+              route = draft
+              initialRoute = ''
+            }
+          }
+        "
+      />
       <EnableDialog
         v-if="pendingStatus"
         entity="apis"
@@ -1455,8 +1487,8 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     v-if="plan"
     :parent="{
       title: route?.name || heading.title,
-      resourceHref: routeID ? (serviceFilter ? '#apis?' + apiParams() : '#apis') : undefined,
-      href: routeID ? '#apis?' + apiParams(routeID) : '#apis',
+      resourceHref: routeID ? apiHref() : undefined,
+      href: apiHref(routeID),
       back: closePlan,
     }"
     layout="editor"

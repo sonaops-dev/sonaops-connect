@@ -19,7 +19,7 @@ import {
   IconUserGroup,
 } from '@arco-design/web-vue/es/icon'
 import { computed, ref, provide, watch } from 'vue'
-import { Alert, Button, ConfigProvider, Select } from '@arco-design/web-vue'
+import { Alert, Button, ConfigProvider } from '@arco-design/web-vue'
 import { arcoLocale, t } from '../../shared/src/locale'
 import { uiMessage } from '../../shared/src/api'
 import PageHeader from '../../shared/src/PageHeader.vue'
@@ -61,11 +61,7 @@ const navigation = computed(() => [
     name: 'overview',
     title: t('common.overview'),
     icon: IconDashboard,
-  },
-  {
-    name: 'versions',
-    title: t('console.publishRelease'),
-    icon: IconBranch,
+    scope: t('console.platformScope'),
   },
   {
     name: 'products',
@@ -93,35 +89,35 @@ const navigation = computed(() => [
     group: t('console.apiManagement'),
   },
   {
-    name: 'bundles',
-    title: t('console.apiBundles'),
-    icon: IconImport,
+    name: 'event-types',
+    title: t('wh.event-types'),
+    icon: IconCodeBlock,
     group: t('console.apiManagement'),
   },
-  { name: 'event-types', title: t('wh.event-types'), icon: IconCodeBlock, group: t('wh.group') },
   {
     name: 'event-endpoints',
     title: t('wh.event-endpoints'),
     icon: IconCloud,
-    group: t('wh.group'),
-  },
-  {
-    name: 'event-deliveries',
-    title: t('wh.event-deliveries'),
-    icon: IconSend,
-    group: t('wh.group'),
+    group: t('console.apiManagement'),
   },
   {
     name: 'inbound-endpoints',
     title: t('wh.inbound-endpoints'),
     icon: IconStorage,
-    group: t('wh.group'),
+    group: t('console.apiManagement'),
   },
   {
-    name: 'inbound-receipts',
-    title: t('wh.inbound-receipts'),
-    icon: IconHistory,
-    group: t('wh.group'),
+    name: 'versions',
+    title: t('console.publishRelease'),
+    icon: IconBranch,
+    group: t('console.releaseManagement'),
+    scope: t('console.platformScope'),
+  },
+  {
+    name: 'bundles',
+    title: t('console.apiBundles'),
+    icon: IconImport,
+    group: t('console.releaseManagement'),
   },
   {
     name: 'developers',
@@ -136,28 +132,42 @@ const navigation = computed(() => [
     group: t('console.accessManagement'),
   },
   {
-    name: 'operators',
-    title: t('operators.title'),
-    icon: IconIdcard,
-    group: t('console.accessManagement'),
-  },
-  {
-    name: 'management-clients',
-    title: t('console.managementApplications'),
-    icon: IconLock,
-    group: t('console.accessManagement'),
-  },
-  {
     name: 'logs',
     title: t('common.requestLogs'),
     icon: IconFile,
+    scope: t('console.platformScope'),
+    group: t('console.monitoringAndAudit'),
+  },
+  {
+    name: 'event-deliveries',
+    title: t('wh.event-deliveries'),
+    icon: IconSend,
+    group: t('console.monitoringAndAudit'),
+  },
+  {
+    name: 'inbound-receipts',
+    title: t('wh.inbound-receipts'),
+    icon: IconHistory,
     group: t('console.monitoringAndAudit'),
   },
   {
     name: 'audit',
     title: t('console.auditLog'),
     icon: IconHistory,
+    scope: t('console.platformScope'),
     group: t('console.monitoringAndAudit'),
+  },
+  {
+    name: 'operators',
+    title: t('operators.title'),
+    icon: IconIdcard,
+    group: t('console.system'),
+  },
+  {
+    name: 'management-clients',
+    title: t('console.managementApplications'),
+    icon: IconLock,
+    group: t('console.system'),
   },
   {
     name: 'settings',
@@ -220,7 +230,10 @@ async function navigateMenu(name: string) {
     !(await (currentPage.value?.canLeave?.() ?? true))
   )
     return
-  navigate(name)
+  const next = new URLSearchParams()
+  if (productDirectories.has(name) && selectedProduct.value)
+    next.set('product_id', selectedProduct.value)
+  navigate(name, next)
 }
 function navigate(name: string, nextParams?: URLSearchParams, replace = false) {
   if (allowedPage(name)) setPage(name, nextParams, replace)
@@ -229,8 +242,21 @@ provide(consoleAccessKey, {
   can: (scope, kind, id) => sessionCan(session.value, scope, kind, id),
   isAdmin: () => session.value?.role === 'admin',
 })
-const productContext = provideProducts()
-const { selectedProduct, productOptions, selectProduct } = productContext
+const productDirectories = new Set(['apis', 'api-groups', 'services'])
+const selectedProduct = computed(() => {
+  const id = params.value.get('product_id') || ''
+  return productDirectories.has(page.value) &&
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
+    ? id.toLowerCase()
+    : ''
+})
+const productContext = provideProducts(selectedProduct, (id) => {
+  if (!productDirectories.has(page.value)) return
+  const next = new URLSearchParams(params.value)
+  if (id) next.set('product_id', id)
+  else next.delete('product_id')
+  navigate(page.value, next)
+})
 watch(
   () => !!session.value && allowedPage('products'),
   async (permitted) => {
@@ -288,17 +314,6 @@ const heading = computed(() => ({
       @page="navigateMenu"
       @logout="logout"
     >
-      <template #context>
-        <Select
-          v-if="allowedPage('products') && productOptions.length"
-          class="product-context"
-          :model-value="selectedProduct"
-          :aria-label="t('products.context')"
-          :options="[{ value: '', label: t('products.all') }, ...productOptions]"
-          allow-search
-          @change="selectProduct(String($event ?? ''))"
-        />
-      </template>
       <p
         v-if="error"
         class="error-notice"
@@ -343,9 +358,3 @@ const heading = computed(() => ({
     <DecisionDialog />
   </ConfigProvider>
 </template>
-
-<style scoped>
-.product-context {
-  width: clamp(108px, 17vw, 200px);
-}
-</style>

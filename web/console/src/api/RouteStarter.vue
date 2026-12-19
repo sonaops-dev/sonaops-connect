@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { Button, Input, Select } from '@arco-design/web-vue'
-import { IconApps, IconArrowRight } from '@arco-design/web-vue/es/icon'
+import { IconArrowRight } from '@arco-design/web-vue/es/icon'
 import { t } from '../../../shared/src/locale'
 import type { APIRoute } from '../../../shared/src/api'
 import Modal from '../../../shared/src/Modal.vue'
@@ -35,6 +35,7 @@ function start() {
   service.value = services.value.length === 1 ? services.value[0].id : ''
   visible.value = true
 }
+defineExpose({ start })
 function create() {
   const target = services.value.find((s) => s.id === service.value)
   if (!target || !props.groups.some((g) => g.id === group.value) || !valid.value) return
@@ -57,11 +58,6 @@ const valid = computed(
 )
 </script>
 <template>
-  <Button
-    :disabled="disabled"
-    @click="start"
-    ><template #icon><IconApps /></template>{{ title }}</Button
-  >
   <Modal
     v-if="visible"
     wide

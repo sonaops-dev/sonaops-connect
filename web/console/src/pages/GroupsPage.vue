@@ -20,6 +20,7 @@ const props = defineProps<{ heading: PageHeading }>()
 import { admin } from '../consoleAPI'
 import type { Group } from '../consoleAPI'
 import { useProducts } from '../products'
+import ProductFilter from '../ProductFilter.vue'
 import ProductPrerequisite from '../ProductPrerequisite.vue'
 const { data: products, selectedProduct } = useProducts()
 const writableProducts = computed(() =>
@@ -122,7 +123,9 @@ watch([search, selectedProduct], () => {
     :load-error="error"
     :reload="refresh"
     :reload-disabled="saving"
-    ><template #actions>
+  >
+    <template #after-title><ProductFilter /></template>
+    <template #actions>
       <Button
         v-if="access.can('api-groups:write') && writableProducts.length"
         type="primary"

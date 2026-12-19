@@ -47,6 +47,11 @@ function follow(event: MouseEvent, parent: ParentPage) {
           <BreadcrumbItem aria-current="page">{{ title }}</BreadcrumbItem>
         </template>
       </Breadcrumb>
+      <span
+        v-if="location?.scope && !parent"
+        class="scope"
+        >{{ location.scope }}</span
+      >
       <slot name="after-title" />
     </div>
     <div
@@ -66,6 +71,10 @@ function follow(event: MouseEvent, parent: ParentPage) {
   min-width: 0;
   flex-wrap: wrap;
   gap: 8px;
+}
+.scope {
+  color: var(--color-text-2);
+  font-size: 12px;
 }
 .page-header {
   flex: none;

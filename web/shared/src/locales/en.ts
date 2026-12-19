@@ -20,7 +20,8 @@ export default {
   'products.downloadGroupOpenAPI': 'API group · {name}',
   'products.title': 'Products',
   'products.product': 'Product',
-  'products.context': 'Current product',
+  'products.context': 'Filter by product',
+  'products.scopeUnavailable': 'Unavailable product',
   'products.all': 'All products',
   'products.create': 'Create product',
   'products.edit': 'Edit product',
@@ -65,7 +66,6 @@ export default {
   'wh.event-deliveries': 'Deliveries',
   'wh.inbound-endpoints': 'Inbound endpoints',
   'wh.inbound-receipts': 'Receipts',
-  'wh.group': 'Webhooks',
   'wh.create': 'Create event type',
   'wh.key': 'Key',
   'wh.version': 'Version',
@@ -1035,7 +1035,9 @@ export default {
   'console.accessManagement': 'Access management',
   'console.apiBundles': 'API bundles',
   'console.apiGroups': 'API groups',
-  'console.apiManagement': 'API management',
+  'console.apiManagement': 'Products and APIs',
+  'console.releaseManagement': 'Release management',
+  'console.platformScope': 'Platform scope',
   'console.apis': 'APIs',
   'console.auditLog': 'Audit log',
   'console.createDeveloperAccountsAndManageTheirDirectApi':
@@ -1053,7 +1055,7 @@ export default {
   'console.manageServiceConnectionsPublishedConfigurationAndSigningCredentials':
     'Manage service connections, published configuration, and signing credentials.',
   'console.managementApplications': 'Management applications',
-  'console.monitoringAndAudit': 'Monitoring and audit',
+  'console.monitoringAndAudit': 'Operations and audit',
   'console.publishConfigurationSnapshotsOrRestoreAPreviousRelease':
     'Publish configuration snapshots or restore a previous release. Access changes take effect separately.',
   'console.publishRelease': 'Publish release',
@@ -2815,7 +2817,6 @@ export default {
   'routeTemplate.resourceLowercaseSlug': 'Resource (lowercase slug)',
   'routeTemplate.reviewHint':
     'Review paths, parameters and service behavior, then select the fields to expose.',
-  'routeTemplate.routeConflict': 'This key or route already exists. Change it before saving.',
   'routeTemplate.routePreview': 'Route preview',
   'routeTemplate.scenario.create': 'Create',
   'routeTemplate.scenario.delete': 'Delete',

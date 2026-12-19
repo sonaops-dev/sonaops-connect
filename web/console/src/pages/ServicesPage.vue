@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import DependencyExplorer from '../DependencyExplorer.vue'
+import ProductFilter from '../ProductFilter.vue'
 import ProductPrerequisite from '../ProductPrerequisite.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { provideLimitValidation } from '../../../shared/src/limitValidation'
@@ -80,11 +81,19 @@ const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 const emit = defineEmits<{
   navigate: [name: string, params?: URLSearchParams, replace?: boolean]
 }>()
-function showResource(id: string, tab = 'overview', replace = false) {
+function serviceParams(id: string, tab = 'overview') {
   const params = new URLSearchParams()
+  if (selectedProduct.value) params.set('product_id', selectedProduct.value)
   if (id) params.set('id', id)
   if (id && tab !== 'overview') params.set('tab', tab)
-  emit('navigate', 'services', params, replace)
+  return params
+}
+function showResource(id: string, tab = 'overview', replace = false) {
+  emit('navigate', 'services', serviceParams(id, tab), replace)
+}
+function serviceHref(id = '') {
+  const query = serviceParams(id).toString()
+  return '#services' + (query ? '?' + query : '')
 }
 const {
   data: services,
@@ -567,8 +576,8 @@ useListPosition(() => !!(selected.value || form.value))
       !restricted && (selected || form || dialog === 'apply')
         ? {
             title: (form || dialog === 'apply') && selected ? selected.name : heading.title,
-            resourceHref: (form || dialog === 'apply') && selected ? '#services' : undefined,
-            href: (form || dialog === 'apply') && selected ? '#services?' + params : '#services',
+            resourceHref: (form || dialog === 'apply') && selected ? serviceHref() : undefined,
+            href: (form || dialog === 'apply') && selected ? '#services?' + params : serviceHref(),
             back: form ? closeForm : dialog === 'apply' ? closeDialog : allServices,
           }
         : undefined
@@ -598,9 +607,10 @@ useListPosition(() => !!(selected.value || form.value))
     :reload-disabled="saving"
   >
     <template
-      v-if="(selected || form) && dialog !== 'apply'"
+      v-if="dialog !== 'apply'"
       #after-title
     >
+      <ProductFilter v-if="!selected && !form" />
       <StatusText
         v-if="form && formDirty"
         status="warning"
@@ -1065,7 +1075,7 @@ useListPosition(() => !!(selected.value || form.value))
         type="warning"
       >
         {{ t('services.thisServiceIsUnavailable') }}
-        <a href="#services">{{ heading.title }}</a>
+        <a :href="serviceHref()">{{ heading.title }}</a>
       </Alert>
       <SearchForm @search="applySearch">
         <template #query>
@@ -1093,7 +1103,7 @@ useListPosition(() => !!(selected.value || form.value))
         >
           <template #default="{ row, column }">
             <template v-if="column === 0"
-              ><a :href="'#services?id=' + row.id">{{ row.name }}</a></template
+              ><a :href="serviceHref(row.id)">{{ row.name }}</a></template
             >
             <span v-if="column === 1">{{ row.owner_product || '-' }}</span>
             <code v-if="column === 2">{{ serviceAddress(row.published_config ?? row) }}</code>

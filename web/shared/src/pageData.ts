@@ -13,6 +13,7 @@ export interface WorkspaceLocation {
   name: string
   title: string
   group?: string
+  scope?: string
 }
 export const workspaceLocation: InjectionKey<ComputedRef<WorkspaceLocation | undefined>> =
   Symbol('workspaceLocation')

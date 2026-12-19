@@ -231,7 +231,6 @@ function deactivatePage(element: Element) {
         >
       </div>
       <div class="topbar-actions">
-        <slot name="context" />
         <LanguageSelect />
         <Button
           type="outline"
