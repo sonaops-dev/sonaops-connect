@@ -369,7 +369,7 @@ function openForm(row?: Service) {
     id: row?.id ?? '',
     draft: {
       identifier: row?.identifier,
-      generation: row?.draft_generation,
+      edit_generation: row?.edit_generation,
       owner_product_id: row ? undefined : initialOwner(),
       authentication: row
         ? JSON.parse(JSON.stringify(row.authentication))
@@ -421,12 +421,13 @@ async function save() {
     return focusInvalid()
   }
   const draft = { ...entry.draft, allow_cidrs: networks.value.split(/[\s,]+/).filter(Boolean) }
+  const { edit_generation, owner_product_id, identifier, ...configuration } = draft
   const signing = draft.caller_identity.type === 'signed_jwt'
   const path = entry.id ? 'services/' + entry.id : 'services'
   return run(async () => {
     if (entry.id) {
       try {
-        await admin.send(path, 'PUT', draft)
+        await admin.send(path, 'PUT', { ...configuration, edit_generation })
       } catch (error) {
         if (error instanceof APIError && error.status === 409) {
           await refresh()
@@ -437,7 +438,11 @@ async function save() {
     } else {
       let registered: ServiceRegistration
       try {
-        registered = await admin.send<ServiceRegistration>(path, 'POST', draft)
+        registered = await admin.send<ServiceRegistration>(path, 'POST', {
+          ...configuration,
+          owner_product_id,
+          identifier,
+        })
       } catch (err) {
         if (err instanceof APIError && err.status < 500) throw err
         registrationUnknown.value = { name: draft.name, identifier: draft.identifier, signing }

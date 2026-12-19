@@ -57,7 +57,6 @@ func managementShapes() map[string]openAPIOperation {
 	apiSchema := managementSchema[api]()
 	draft := managementSchema[apiDraftForm]()
 	release := managementSchema[releaseResult]()
-	service := managementSchema[serviceInput]()
 	enabled := managementSchema[enabledInput]()
 	policy := managementSchema[contract.RuntimePolicy]()
 	bundle := managementSchema[contract.APIBundle]()
@@ -99,9 +98,9 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /api-groups":                                  {"201", groupForm, groupSchema},
 		"PUT /api-groups/{id}":                              {"200", managementSchema[groupUpdateInput](), groupSchema},
 		"GET /services":                                     {"200", nil, managementSchema[[]serviceView]()},
-		"POST /services":                                    {"201", service, managementSchema[serviceRegistration]()},
+		"POST /services":                                    {"201", managementSchema[serviceCreateInput](), managementSchema[serviceRegistration]()},
 		"GET /services/{id}":                                {"200", nil, managementSchema[serviceView]()},
-		"PUT /services/{id}":                                {"200", service, managementSchema[contract.Service]()},
+		"PUT /services/{id}":                                {"200", managementSchema[serviceUpdateInput](), managementSchema[contract.Service]()},
 		"PATCH /services/{id}":                              {"204", enabled, nil},
 		"POST /services/{id}/test":                          {"200", nil, managementSchema[serviceProbe]()},
 		"POST /services/{id}/preview":                       {"201", managementSchema[serviceDraftInput](), managementSchema[apiChangePreview]()},

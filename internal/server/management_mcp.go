@@ -243,8 +243,8 @@ func (s *service) managementMCP(resource string) http.Handler {
 		serviceConfiguration,
 		managementmcp.BuildTool("save_service_configuration", "Save connection settings as pending changes using the current edit generation.", []string{"services:write"}, false,
 			func(ctx context.Context, in struct {
-				ID            string       `json:"id"`
-				Configuration serviceInput `json:"configuration"`
+				ID            string             `json:"id"`
+				Configuration serviceUpdateInput `json:"configuration"`
 			}) (contract.Service, error) {
 				out, err := s.saveServiceConfiguration(ctx, in.ID, in.Configuration)
 				return out, mcpServiceError(err)

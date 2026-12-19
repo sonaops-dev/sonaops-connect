@@ -16,11 +16,24 @@ DECLARE
   release_key bigint;
   document jsonb;
   generation bigint;
+  edit_version bigint;
   digest_value text := 'sha256:' || repeat('a', 64);
 BEGIN
   INSERT INTO management.products(id,key,name) VALUES(product_key,'test-product','Test product');
   INSERT INTO management.services(id,owner_product_id,name,identifier,draft)
     VALUES(service_key,product_key,'Test service','test-service','{}');
+  UPDATE management.services SET edit_generation=99,draft_generation=99 WHERE id=service_key
+    RETURNING edit_generation,draft_generation INTO edit_version,generation;
+  IF edit_version<>1 OR generation<>1 THEN RAISE EXCEPTION 'Service generations may not be advanced directly'; END IF;
+  UPDATE management.services SET name=repeat('服',120) WHERE id=service_key
+    RETURNING edit_generation,draft_generation INTO edit_version,generation;
+  IF edit_version<>2 OR generation<>1 THEN RAISE EXCEPTION 'Service metadata advanced the runtime draft'; END IF;
+  UPDATE management.services SET draft='{"new":true}' WHERE id=service_key
+    RETURNING edit_generation,draft_generation INTO edit_version,generation;
+  IF edit_version<>3 OR generation<>2 THEN RAISE EXCEPTION 'Service draft did not advance both generations'; END IF;
+  UPDATE management.services SET enabled=false WHERE id=service_key
+    RETURNING edit_generation,draft_generation INTO edit_version,generation;
+  IF edit_version<>3 OR generation<>2 THEN RAISE EXCEPTION 'Service availability advanced a draft generation'; END IF;
   INSERT INTO management.api_groups(id,product_id,key,name)
     VALUES(group_key,product_key,'test-module','Test module');
   document := jsonb_build_object('request_mode','transform','response_mode','transform','public_request','{}'::jsonb,'service_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb);

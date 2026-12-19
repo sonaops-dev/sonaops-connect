@@ -535,12 +535,12 @@ def published_service(admin, service):
 
 
 def update_service(admin, service, configuration):
-    generation = read_service(admin, service)["draft_generation"]
+    edit_generation = read_service(admin, service)["edit_generation"]
     return admin.json(
         console,
         f"/manage/admin/services/{service['id']}",
         method="PUT",
-        payload={**configuration, "generation": generation},
+        payload={**configuration, "edit_generation": edit_generation},
     )
 
 

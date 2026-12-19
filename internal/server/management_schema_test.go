@@ -93,3 +93,27 @@ func TestServiceReferencesUseStrictProjection(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceManagementSeparatesRegistrationAndEditingFields(t *testing.T) {
+	create := managementSchema[serviceCreateInput]()
+	update := managementSchema[serviceUpdateInput]()
+	spec := serviceInput{
+		Name: "Orders", Description: "Order lookup", Nodes: []contract.ServiceNode{}, AllowCIDRs: []string{},
+		Authentication: contract.ServiceAuthentication{Type: "none"}, CallerIdentity: contract.CallerIdentity{Type: "none"},
+	}
+	validateWire(t, create, serviceCreateInput{serviceInput: spec, OwnerProductID: "product"})
+	validateWire(t, update, serviceUpdateInput{serviceInput: spec, EditGeneration: 1})
+	for _, tc := range []struct {
+		schema    *jsonschema.Schema
+		forbidden []string
+	}{
+		{create, []string{"generation", "edit_generation"}},
+		{update, []string{"generation", "owner_product_id", "identifier"}},
+	} {
+		for _, field := range tc.forbidden {
+			if tc.schema.Properties[field] != nil {
+				t.Fatalf("service input schema exposes %q", field)
+			}
+		}
+	}
+}

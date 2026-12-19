@@ -6,12 +6,12 @@ CREATE SCHEMA audit AUTHORIZATION CURRENT_USER;
 CREATE TABLE management.developers (
   grant_generation bigint NOT NULL DEFAULT 1 CHECK (grant_generation > 0),
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  name text NOT NULL,
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 120),
   kind text NOT NULL CHECK (kind IN ('individual', 'organization')),
   enabled bool NOT NULL DEFAULT true,
-  contact text NOT NULL DEFAULT '',
-  phone text NOT NULL DEFAULT '',
-  note text NOT NULL DEFAULT '',
+  contact text NOT NULL DEFAULT '' CHECK (char_length(contact) <= 120),
+  phone text NOT NULL DEFAULT '' CHECK (char_length(phone) <= 40),
+  note text NOT NULL DEFAULT '' CHECK (char_length(note) <= 4000),
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE management.grant_previews (
@@ -27,8 +27,8 @@ CREATE INDEX grant_previews_expiry ON management.grant_previews(expires_at, revi
 CREATE TABLE management.applications (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   developer_id uuid NOT NULL REFERENCES management.developers,
-  name text NOT NULL,
-  description text NOT NULL DEFAULT '',
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 120),
+  description text NOT NULL DEFAULT '' CHECK (char_length(description) <= 4000),
   enabled bool NOT NULL DEFAULT true,
   ip_allowlist text[] NOT NULL DEFAULT '{}',
   governance jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(governance)='object'),
@@ -57,11 +57,12 @@ CREATE TABLE management.api_groups (
 CREATE TABLE management.services (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   owner_product_id uuid NOT NULL REFERENCES management.products,
-  name text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 120),
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 120),
   identifier text NOT NULL UNIQUE CHECK (identifier ~ '^[a-z][a-z0-9-]{0,62}$'),
-  description text NOT NULL DEFAULT '' CHECK (octet_length(description) <= 4000),
+  description text NOT NULL DEFAULT '' CHECK (char_length(description) <= 4000),
   draft jsonb NOT NULL CHECK (jsonb_typeof(draft) = 'object' AND NOT (draft ?| ARRAY['name', 'description', 'timeout_ms'])),
   draft_generation bigint NOT NULL DEFAULT 1 CHECK (draft_generation > 0),
+  edit_generation bigint NOT NULL DEFAULT 1 CHECK (edit_generation > 0),
   enabled bool NOT NULL DEFAULT true,
   UNIQUE (owner_product_id, name)
 );
@@ -89,8 +90,8 @@ CREATE TABLE management.apis (
   service_id uuid NOT NULL REFERENCES management.services,
   -- Derived by the binding trigger so the FK protects concurrent draft writes and reference removal.
   shared_service_product_id uuid,
-  name text NOT NULL,
-  description text NOT NULL DEFAULT '',
+  name text NOT NULL CHECK (char_length(name) <= 120),
+  description text NOT NULL DEFAULT '' CHECK (char_length(description) <= 4000),
   method text NOT NULL CHECK (method IN ('', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE')),
   path text NOT NULL,
   enabled bool NOT NULL DEFAULT true,
@@ -188,13 +189,16 @@ CREATE TRIGGER bind_api_product_service
   FOR EACH ROW EXECUTE FUNCTION management.bind_api_product_service();
 
 -- Work documents may be incomplete. Only fully compiled immutable revisions can be published.
-CREATE FUNCTION management.advance_draft_generation() RETURNS trigger LANGUAGE plpgsql
+CREATE FUNCTION management.advance_service_generations() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
+  NEW.draft_generation := OLD.draft_generation;
+  NEW.edit_generation := OLD.edit_generation;
   IF NEW.draft IS DISTINCT FROM OLD.draft THEN
     NEW.draft_generation := OLD.draft_generation + 1;
-  ELSE
-    NEW.draft_generation := OLD.draft_generation;
+  END IF;
+  IF (NEW.name, NEW.description, NEW.draft) IS DISTINCT FROM (OLD.name, OLD.description, OLD.draft) THEN
+    NEW.edit_generation := OLD.edit_generation + 1;
   END IF;
   RETURN NEW;
 END;
@@ -212,8 +216,8 @@ END;
 $$;
 CREATE TRIGGER advance_api_draft BEFORE UPDATE ON management.apis
   FOR EACH ROW EXECUTE FUNCTION management.advance_api_draft_generation();
-CREATE TRIGGER advance_service_draft BEFORE UPDATE ON management.services
-  FOR EACH ROW EXECUTE FUNCTION management.advance_draft_generation();
+CREATE TRIGGER advance_service_generations BEFORE UPDATE ON management.services
+  FOR EACH ROW EXECUTE FUNCTION management.advance_service_generations();
 
 CREATE TABLE management.service_revisions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1499,8 +1503,8 @@ GRANT SELECT ON gateway.certificate_health TO sona_gateway;
 CREATE TABLE management.schemas (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   key text NOT NULL UNIQUE CHECK (key ~ '^[a-z][a-z0-9._-]{0,79}$'),
-  name text NOT NULL,
-  description text NOT NULL DEFAULT '',
+  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 120),
+  description text NOT NULL DEFAULT '' CHECK (char_length(description) <= 4000),
   definition jsonb NOT NULL,
   generation bigint NOT NULL DEFAULT 1 CHECK (generation > 0),
   published_revision text,

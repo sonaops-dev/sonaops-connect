@@ -137,7 +137,7 @@ export interface ServiceConfig {
   breaker_cooldown_ms: number
 }
 export type ServiceInput = Omit<ServiceConfig, 'identifier'> & {
-  generation?: number
+  edit_generation?: number
   owner_product_id?: string
   identifier?: string
   name: string
@@ -157,6 +157,7 @@ export interface Service extends ServiceConfig {
   owner_product?: string
   shared_product_ids: string[]
   draft_generation: number
+  edit_generation: number
   pending_changes: boolean
   can_apply: boolean
   id: string

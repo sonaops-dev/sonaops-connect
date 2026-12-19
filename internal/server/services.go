@@ -21,6 +21,7 @@ type serviceView struct {
 	OwnerProduct     string   `json:"owner_product"`
 	SharedProductIDs []string `json:"shared_product_ids"`
 	DraftGeneration  int64    `json:"draft_generation"`
+	EditGeneration   int64    `json:"edit_generation"`
 	PendingChanges   bool     `json:"pending_changes"`
 	CanApply         bool     `json:"can_apply"`
 	Name             string   `json:"name"`
@@ -223,7 +224,7 @@ func readServices(ctx context.Context, tx pgx.Tx, id string) ([]serviceView, err
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT u.draft, u.name, u.description, u.enabled, u.draft_generation,
+	rows, err := tx.Query(ctx, `SELECT u.draft, u.name, u.description, u.enabled, u.draft_generation,u.edit_generation,
   u.draft IS DISTINCT FROM (SELECT definition FROM management.service_revisions WHERE id=u.published_revision_id),
   coalesce((SELECT k.id::text FROM management.service_credentials k WHERE k.service_id=u.id AND k.state='active'),''),
   coalesce((SELECT k.id::text FROM management.service_credentials k WHERE k.service_id=u.id AND k.state='pending'),''),
@@ -237,7 +238,7 @@ FROM management.services u JOIN management.products p ON p.id=u.owner_product_id
 	items := make([]serviceView, 0)
 	return pgx.AppendRows(items, rows, func(row pgx.CollectableRow) (serviceView, error) {
 		var item serviceView
-		err := row.Scan(&item.Service, &item.Name, &item.Description, &item.Enabled, &item.DraftGeneration, &item.PendingChanges, &item.ActiveCredentialID, &item.PendingCredentialID, &item.PublishedConfig, &item.OwnerProductID, &item.OwnerProduct, &item.SharedProductIDs)
+		err := row.Scan(&item.Service, &item.Name, &item.Description, &item.Enabled, &item.DraftGeneration, &item.EditGeneration, &item.PendingChanges, &item.ActiveCredentialID, &item.PendingCredentialID, &item.PublishedConfig, &item.OwnerProductID, &item.OwnerProduct, &item.SharedProductIDs)
 		item.HasActiveCredential = item.ActiveCredentialID != ""
 		item.Published = item.PublishedConfig != nil
 		item.ReferencedAPIs = refs[item.ID]
@@ -305,7 +306,7 @@ func readServiceReferences(ctx context.Context, tx pgx.Tx, published []contract.
 
 func (s *service) updateService(w http.ResponseWriter, r *http.Request) {
 	id := entityID(w, r)
-	var input serviceInput
+	var input serviceUpdateInput
 	if id == "" || !decode(w, r, &input) {
 		return
 	}
@@ -313,9 +314,9 @@ func (s *service) updateService(w http.ResponseWriter, r *http.Request) {
 	s.writeBundleResult(w, r, out, http.StatusOK, err)
 }
 
-func (s *service) saveServiceConfiguration(ctx context.Context, id string, input serviceInput) (contract.Service, error) {
-	if input.OwnerProductID != "" {
-		return contract.Service{}, bundleInputError("Service ownership is set at registration")
+func (s *service) saveServiceConfiguration(ctx context.Context, id string, input serviceUpdateInput) (contract.Service, error) {
+	if input.EditGeneration < 1 {
+		return contract.Service{}, metadataFieldError{Field: "edit_generation", Code: "SERVICE_EDIT_GENERATION_INVALID", Message: "Supply the current edit generation when updating a service"}
 	}
 	in := input.spec()
 	in.ID = id
@@ -328,20 +329,17 @@ func (s *service) saveServiceConfiguration(ctx context.Context, id string, input
 		return in, err
 	}
 	defer tx.Rollback(ctx)
-	if err = requireResourceWith(ctx, tx.QueryRow, "services:write", "service", id); err != nil {
+	if err = requireLockedResource(ctx, tx, "services:write", "service", id); err != nil {
 		return in, err
 	}
-	var generation int64
+	var draftGeneration, editGeneration int64
 	var previousName, previousDescription string
-	if err = tx.QueryRow(ctx, "SELECT identifier,draft_generation,name,description FROM management.services WHERE id=$1 FOR UPDATE", id).
-		Scan(&in.Identifier, &generation, &previousName, &previousDescription); err != nil {
+	if err = tx.QueryRow(ctx, "SELECT identifier,draft_generation,edit_generation,name,description FROM management.services WHERE id=$1 FOR UPDATE", id).
+		Scan(&in.Identifier, &draftGeneration, &editGeneration, &previousName, &previousDescription); err != nil {
 		return in, err
 	}
-	if input.Generation != generation {
+	if input.EditGeneration != editGeneration {
 		return in, releaseFault{"The service configuration changed; reload before editing"}
-	}
-	if identifier := strings.TrimSpace(input.Identifier); identifier != "" && identifier != in.Identifier {
-		return in, releaseFault{"Service identifiers are immutable"}
 	}
 	if err = in.Validate(); err != nil {
 		return in, bundleInputError(err.Error())
@@ -356,7 +354,7 @@ func (s *service) saveServiceConfiguration(ctx context.Context, id string, input
 			return in, err
 		}
 	}
-	if nextGeneration != generation {
+	if nextGeneration != draftGeneration {
 		if err = audit(ctx, tx, "service.configuration_updated", id); err != nil {
 			return in, err
 		}
@@ -368,14 +366,22 @@ func (s *service) enableService(w http.ResponseWriter, r *http.Request) {
 	s.enable(w, r, "UPDATE management.services SET enabled=$2 WHERE id=$1", "service")
 }
 
+type serviceCreateInput struct {
+	serviceInput
+	OwnerProductID string `json:"owner_product_id"`
+	Identifier     string `json:"identifier,omitempty"`
+}
+
+type serviceUpdateInput struct {
+	serviceInput
+	EditGeneration int64 `json:"edit_generation"`
+}
+
 type serviceInput struct {
-	OwnerProductID     string                         `json:"owner_product_id,omitempty"`
-	Generation         int64                          `json:"generation,omitempty"`
 	Authentication     contract.ServiceAuthentication `json:"authentication"`
 	CallerIdentity     contract.CallerIdentity        `json:"caller_identity"`
 	ClientTLS          *contract.ClientTLS            `json:"client_tls,omitempty"`
 	Governance         *contract.GovernanceLimits     `json:"governance,omitempty"`
-	Identifier         string                         `json:"identifier,omitempty"`
 	Name               string                         `json:"name"`
 	Scheme             string                         `json:"scheme" jsonschema:"Shared node protocol, http or https"`
 	Nodes              []contract.ServiceNode         `json:"nodes" jsonschema:"1 to 32 unique host and port pairs, with at least one primary"`
@@ -392,11 +398,7 @@ type serviceInput struct {
 }
 
 func (in serviceInput) metadata() (string, string, error) {
-	name, description := strings.TrimSpace(in.Name), strings.TrimSpace(in.Description)
-	if name == "" || len(name) > 120 || len(description) > 4000 {
-		return "", "", bundleInputError("Enter a service name up to 120 bytes and description up to 4,000 bytes")
-	}
-	return name, description, nil
+	return validateResourceMetadata(in.Name, in.Description)
 }
 
 func (in serviceInput) spec() contract.Service {
@@ -428,7 +430,7 @@ type issuedServiceKey struct {
 }
 
 func (s *service) createService(w http.ResponseWriter, r *http.Request) {
-	var input serviceInput
+	var input serviceCreateInput
 	if !decode(w, r, &input) {
 		return
 	}
@@ -437,13 +439,9 @@ func (s *service) createService(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, http.StatusBadRequest, "Select the product that owns this service")
 		return
 	}
-	if input.Generation != 0 {
-		platform.Problem(w, http.StatusBadRequest, "New service generation must be zero")
-		return
-	}
 	name, description, err := input.metadata()
 	if err != nil {
-		platform.Problem(w, http.StatusBadRequest, err.Error())
+		s.fail(w, r, err)
 		return
 	}
 	if in.CallerIdentity.Type == "signed_jwt" && actor(r.Context()).Role != "admin" && !hasManagementScopes(r.Context(), "credentials:rotate") {
