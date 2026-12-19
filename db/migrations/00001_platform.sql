@@ -691,6 +691,11 @@ REVOKE ALL ON FUNCTION audit.valid_call_timing(jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION audit.valid_call_timing(jsonb) TO sona_gateway;
 
 CREATE TABLE audit.calls (
+  upstream_id uuid,
+  deviation text CHECK (deviation IN (
+    'request_body','request_query','request_path','request_header','request_field',
+    'request_media','request_message','response','stream','response_message'
+  )),
   trace_id text NOT NULL CHECK (trace_id ~ '^[0-9a-f]{32}$' AND trace_id <> repeat('0',32)),
   span_id text NOT NULL CHECK (span_id ~ '^[0-9a-f]{16}$' AND span_id <> repeat('0',16)),
   version_id bigint CHECK (version_id > 0),

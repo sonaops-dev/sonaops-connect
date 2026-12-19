@@ -275,6 +275,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record.apiID = route.spec.ID
+	record.upstreamID = route.spec.UpstreamID
 	record.responseFormat = route.spec.PublicResponse.Format
 	record.format = record.responseFormat
 	if route.plan.IsTransfer() {
@@ -550,6 +551,17 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 }
 
 func respondInputError(w http.ResponseWriter, record *callRecord, err *inputError) {
+	// Never persist user-controlled field names, field values or validator text.
+	if err.code == "INVALID_FIELD" {
+		prefix, _, _ := strings.Cut(err.field, ".")
+		switch prefix {
+		case "path", "header", "query", "body":
+			record.inputDeviation = "request_" + prefix
+		default:
+			record.inputDeviation = "request_field"
+		}
+	}
+
 	var details any
 	if err.field != "" {
 		details = map[string]string{"field": err.field}

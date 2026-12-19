@@ -246,8 +246,11 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	var calls []call
 	invoke(s.calls, &calls)
 	var analysis callAnalysis
+	if _, err = writer.Exec(ctx, "UPDATE audit.calls SET upstream_id=$1 WHERE api_id=$2", up.ID, one.ID); err != nil {
+		t.Fatal(err)
+	}
 	invoke(s.callAnalysisHTTP, &analysis)
-	if len(analysis.Groups) != 1 || analysis.Groups[0].Count != 1 || analysis.Groups[0].Reason != "token_expired" || analysis.Groups[0].P95 == nil || *analysis.Groups[0].P95 != 1 || analysis.Groups[0].Trace == "" {
+	if len(analysis.Groups) != 1 || analysis.Groups[0].Count != 1 || analysis.Groups[0].Reason != "token_expired" || analysis.Groups[0].P95 == nil || *analysis.Groups[0].P95 != 1 || analysis.Groups[0].Trace == "" || analysis.Groups[0].UpstreamID != "" || analysis.Groups[0].Distribution[5] != 1 || len(analysis.Groups[0].Signature) != 64 {
 		t.Fatalf("unexpected grouped results: %+v", analysis)
 	}
 	invoke(func(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +259,26 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	}, &analysis)
 	if len(analysis.Groups) != 0 {
 		t.Fatal("version filter ignored")
+	}
+	invoke(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.RawQuery = "upstream_id=" + up.ID
+		s.callAnalysisHTTP(w, r)
+	}, &analysis)
+	if len(analysis.Groups) != 0 {
+		t.Fatal("invisible upstream revealed")
+	}
+	if _, err = writer.Exec(ctx, `UPDATE audit.calls SET deviation='request_query',termination_reason='request_rejected' WHERE api_id=$1`, one.ID); err != nil {
+		t.Fatal(err)
+	}
+	invoke(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.RawQuery = "deviations=true&upstream_id=" + up.ID
+		s.callAnalysisHTTP(w, r.WithContext(ctx))
+	}, &analysis)
+	if len(analysis.Groups) != 1 || analysis.Groups[0].Deviation != "request_query" || analysis.Groups[0].UpstreamID != up.ID {
+		t.Fatalf("unexpected contract group %+v", analysis)
+	}
+	if _, err = writer.Exec(ctx, `UPDATE audit.calls SET deviation=NULL,termination_reason='token_expired' WHERE api_id=$1`, one.ID); err != nil {
+		t.Fatal(err)
 	}
 
 	if len(calls) != 1 || calls[0].APIID != one.ID || calls[0].Diagnostics != nil {

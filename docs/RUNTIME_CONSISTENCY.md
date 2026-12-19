@@ -199,3 +199,23 @@ R15–R25 补充主链路和真实部署回归。保留 R01–R14。对比数据
 运营调用日志可按发布版本 ID 与其他筛选条件组合查询，点击「调用分析」使用已应用条件。管理接口 `GET /v1/logs/analysis` 与日志列表共享可见性及筛选逻辑，不接受分页游标。未指定时间时取最近 24 小时，最多 30 天，默认按次数展示前 50 组。每组采用实际执行版本、协议、终止原因与公开结果码。非成功模式替换结果分类筛选，慢请求模式沿用已应用耗时下限或默认 1000 ms。
 
 P95 采用离散分位数。流按有首事件记录的首事件耗时，WebSocket 按会话时长。授权、请求映射、上游尝试总时长和下游写出分别排除缺失样本，不同阶段可能重叠。点击样本追踪可按组内耗时最长记录的 Trace ID 继续查询，耗时全部缺失时取最大记录 ID。分组统计不受列表分页影响。门户不提供发布版本或追踪筛选及分组查询。
+
+### Contract deviations and repeated failures
+
+In the console, open call analysis and select contract deviations. The management
+`GET /logs/analysis` operation accepts `deviations=true` and `upstream_id` in
+addition to the time, API, release and terminal filters of the log list.
+Gateway records the selected upstream ID at routing time and a bounded category
+for rejected request fields, malformed queries, unsupported input media, invalid
+messages and invalid upstream responses/events. These are observed terminal
+failures only. No request or response samples, validator messages, field names
+or values are stored. A business code alone cannot create a deviation.
+
+Groups expose first/last matches, six equal chronological counts over the
+half-open requested interval, and a SHA-256 signature of the API, visible
+upstream ID, protocol, terminal reason, public code and deviation. Release
+is a grouping dimension outside the signature so the same failure can be
+compared across releases. Names reflect current metadata. Missing upstream
+read permission hides the upstream dimension and prevents matches by its ID.
+Use signatures only within the same visibility scope. The limit applies after
+grouping. The counts describe retained call logs, not traffic-adjusted rates.

@@ -365,6 +365,9 @@ func managementParameters(path string) []map[string]any {
 	if path == "/audit" || path == "/logs" || path == "/logs/analysis" {
 		parameters = append(parameters, map[string]any{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "maximum": 200}})
 	}
+	if path == "/logs/analysis" {
+		parameters = append(parameters, map[string]any{"name": "upstream_id", "in": "query", "schema": map[string]string{"type": "string", "format": "uuid"}}, map[string]any{"name": "deviations", "in": "query", "schema": map[string]any{"type": "boolean", "enum": []bool{true}}})
+	}
 	if path == "/logs" || path == "/logs/analysis" {
 		parameters = append(parameters, map[string]any{"name": "version_id", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1}})
 		for _, filter := range []string{"application", "api", "request_id", "trace_id", "before"} {

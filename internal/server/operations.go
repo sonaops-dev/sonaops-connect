@@ -61,7 +61,9 @@ var callLogFilters = []struct {
 	{"termination_reason", contract.CallTerminationReasons[:]},
 }
 
-const callVisibilitySQL = `FROM audit.calls c
+const callVisibilitySQL = `FROM audit.calls c` + callFiltersSQL
+
+const callFiltersSQL = `
 LEFT JOIN management.applications app ON app.id::text=c.app_id AND (
   $11 OR app.developer_id::text=$1 OR ($1='' AND $12 AND EXISTS (
     SELECT 1 FROM management.resource_permissions p WHERE p.actor_type=$7 AND p.actor_key=$8
@@ -178,7 +180,15 @@ func (s *service) readCalls(w http.ResponseWriter, r *http.Request, analysis boo
 		}
 		version = &id
 	}
+	if !analysis && (query.Has("deviations") || query.Has("upstream_id")) {
+		platform.Problem(w, 400, "Invalid log filters")
+		return
+	}
 	if analysis {
+		if (query.Has("deviations") && query.Get("deviations") != "true") || (query.Has("upstream_id") && !platform.IsUUID(query.Get("upstream_id"))) {
+			platform.Problem(w, 400, "Invalid analysis filters")
+			return
+		}
 		if identity.DeveloperID != "" || query.Has("before") {
 			platform.Problem(w, 400, "Invalid analysis filters")
 			return
@@ -202,6 +212,7 @@ func (s *service) readCalls(w http.ResponseWriter, r *http.Request, analysis boo
 		resources, appSearch, apiSearch, requestID, before, beforeID,
 		query.Get("result_group"), query.Get("outcome"), query.Get("termination_reason"), query.Get("protocol"), minLatency, traceID, version}
 	if analysis {
+		args = append(args, hasManagementScopes(ctx, "upstreams:read"), query.Get("upstream_id"), query.Has("deviations"))
 		s.analyzeCalls(w, r, db, args, *from, *to)
 		return
 	}

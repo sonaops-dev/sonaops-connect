@@ -16,6 +16,8 @@ import (
 const auditBatchSize = 100
 
 type callRecord struct {
+	upstreamID      string
+	inputDeviation  string
 	traceID         string
 	spanID          string
 	clock           timeline
@@ -134,6 +136,34 @@ func (l *callLogger) run() {
 	}
 }
 
+// Only classified terminal failures count. Business mappings are allowed
+// to reuse public codes and must never generate contract diagnostics.
+func (c *callRecord) deviation() string {
+	switch c.execution.reason {
+	case reasonInvalidResponse:
+		switch c.responseFormat {
+		case "sse", "ndjson":
+			return "stream"
+		case "websocket":
+			return "response_message"
+		default:
+			return "response"
+		}
+	case reasonRequestRejected:
+		switch c.code {
+		case "INVALID_FIELD":
+			return c.inputDeviation
+		case "INVALID_QUERY":
+			return "request_query"
+		case "UNSUPPORTED_MEDIA_TYPE":
+			return "request_media"
+		case "INVALID_WEBSOCKET_MESSAGE":
+			return "request_message"
+		}
+	}
+	return ""
+}
+
 func (l *callLogger) write(batch []callRecord) {
 	if len(batch) == 0 {
 		return
@@ -157,8 +187,15 @@ func (l *callLogger) write(batch []callRecord) {
 	unknownWrites := make([]bool, len(batch))
 	timings := make([]contract.CallTiming, len(batch))
 	versions := make([]*int64, len(batch))
+	upstreams, deviations := make([]*string, len(batch)), make([]*string, len(batch))
 	for i, call := range batch {
 		traceIDs[i], spanIDs[i] = call.traceID, call.spanID
+		if call.upstreamID != "" {
+			upstreams[i] = &call.upstreamID
+		}
+		if deviation := call.deviation(); deviation != "" {
+			deviations[i] = &deviation
+		}
 		timings[i], versions[i] = call.timing, call.version
 		formats[i] = call.responseFormat
 		at[i], requestIDs[i], appIDs[i], apiIDs[i] = call.occurred, call.requestID, call.appID, call.apiID
@@ -171,12 +208,12 @@ func (l *callLogger) write(batch []callRecord) {
 	defer cancel()
 	_, err := l.resources.DB.Exec(ctx, `INSERT INTO audit.calls(
   occurred_at, request_id, app_id, api_id, method, status, code, latency_ms, event_count, response_bytes,
-  first_event_ms, outcome, upstream_observation, termination_reason, write_outcome_unknown, response_format, timing, version_id, trace_id, span_id
+  first_event_ms, outcome, upstream_observation, termination_reason, write_outcome_unknown, response_format, timing, version_id, trace_id, span_id, upstream_id, deviation
 )
 SELECT * FROM unnest(
   $1::timestamptz[], $2::text[], $3::text[], $4::text[], $5::text[], $6::int[], $7::text[], $8::int[], $9::bigint[],
-  $10::bigint[], $11::bigint[], $12::text[], $13::text[], $14::text[], $15::boolean[], $16::text[], $17::jsonb[], $18::bigint[], $19::text[], $20::text[]
-)`, at, requestIDs, appIDs, apiIDs, methods, statuses, codes, latencies, events, bytes, first, outcomes, observations, reasons, unknownWrites, formats, timings, versions, traceIDs, spanIDs)
+  $10::bigint[], $11::bigint[], $12::text[], $13::text[], $14::text[], $15::boolean[], $16::text[], $17::jsonb[], $18::bigint[], $19::text[], $20::text[], $21::text[]::uuid[], $22::text[]
+)`, at, requestIDs, appIDs, apiIDs, methods, statuses, codes, latencies, events, bytes, first, outcomes, observations, reasons, unknownWrites, formats, timings, versions, traceIDs, spanIDs, upstreams, deviations)
 	if err != nil {
 		l.dropped.Add(uint64(len(batch)))
 		slog.Warn("gateway call audit batch unavailable", "count", len(batch))

@@ -1,13 +1,34 @@
 <script setup lang="ts">
 import { ref, onBeforeUnmount } from 'vue'
-import { Alert, Button, Select } from '@arco-design/web-vue'
+import { Alert, Button, Input, Select } from '@arco-design/web-vue'
 import { t } from './locale'
 import { message, uiMessage, timestamp, request, type CallLog } from './api'
+import CopyButton from './CopyButton.vue'
 import WorkspaceDrawer from './WorkspaceDrawer.vue'
 
 const props = defineProps<{ query: string }>()
 const emit = defineEmits<{ trace: [id: string] }>()
 type Group = {
+  api_id: string
+  api_name: string
+  upstream_id: string
+  upstream: string
+  deviation:
+    | ''
+    | 'request_body'
+    | 'request_path'
+    | 'request_query'
+    | 'request_header'
+    | 'request_field'
+    | 'request_media'
+    | 'request_message'
+    | 'response'
+    | 'stream'
+    | 'response_message'
+  distribution: number[]
+  first: string
+  last: string
+  signature: string
   version_id: number | null
   protocol: CallLog['protocol']
   termination_reason: CallLog['termination_reason']
@@ -25,7 +46,12 @@ const report = ref<Report>()
 const visible = ref(false)
 const loading = ref(false)
 const failure = ref('')
-const mode = ref<'failures' | 'slow' | 'filtered'>('filtered')
+const upstream = ref('')
+function change(counts: number[]) {
+  const delta = counts.reduce((sum, n, i) => sum + (i < 3 ? -n : n), 0)
+  return delta > 0 ? '+' + delta : String(delta)
+}
+const mode = ref<'deviations' | 'failures' | 'slow' | 'filtered'>('filtered')
 let sequence = 0
 function close() {
   sequence++
@@ -41,6 +67,8 @@ async function load() {
   failure.value = ''
   report.value = undefined
   const params = new URLSearchParams(props.query)
+  if (upstream.value.trim()) params.set('upstream_id', upstream.value.trim())
+  if (mode.value === 'deviations') params.set('deviations', 'true')
   if (mode.value === 'failures') params.set('result_group', 'unsuccessful')
   if (mode.value === 'slow' && !params.get('min_latency_ms')) params.set('min_latency_ms', '1000')
   try {
@@ -84,7 +112,16 @@ function ms(us: number | null) {
         <Select.Option value="filtered">{{ t('callAnalysis.filtered') }}</Select.Option>
         <Select.Option value="failures">{{ t('callAnalysis.failures') }}</Select.Option>
         <Select.Option value="slow">{{ t('callAnalysis.slow') }}</Select.Option>
+        <Select.Option value="deviations">{{ t('deviation.title') }}</Select.Option>
       </Select>
+      <Input
+        v-model="upstream"
+        :aria-label="t('deviation.upstream')"
+        :placeholder="t('deviation.upstream')"
+        allow-clear
+        style="width: 260px"
+        @press-enter="load"
+      />
       <Button
         @click="load"
         :loading="loading"
@@ -102,8 +139,18 @@ function ms(us: number | null) {
       <p v-if="!report.groups.length">{{ t('deps.empty') }}</p>
       <article
         v-for="row in report.groups"
-        :key="row.trace_id"
+        :key="row.signature + row.version_id"
       >
+        <div class="action-row">
+          <strong>{{ row.api_name || row.api_id }}</strong>
+          <span v-if="row.upstream_id"
+            >{{ row.upstream }}
+            <CopyButton
+              :value="row.upstream_id"
+              :name="row.upstream"
+          /></span>
+          <strong v-if="row.deviation">{{ t(`deviation.${row.deviation}`) }}</strong>
+        </div>
         <div class="action-row">
           <strong>{{ t(`callLogs.reason.${row.termination_reason}`) }}</strong>
           <code>{{ row.code }}</code> · {{ t(`callLogs.protocol.${row.protocol}`) }} ·
@@ -112,6 +159,20 @@ function ms(us: number | null) {
               ? t('migration.release', { base: row.version_id })
               : t('callAnalysis.noVersion')
           }}
+        </div>
+        <div class="action-row">
+          {{ t('deviation.signature') }} <code>{{ row.signature.slice(0, 16) }}</code>
+          <CopyButton
+            :value="row.signature"
+            :name="t('deviation.signature')"
+          />
+        </div>
+        <div>
+          {{ t('deviation.trend') }} · <strong>{{ row.distribution.join(' → ') }}</strong> ·
+          {{ t('deviation.change', { delta: change(row.distribution) }) }}
+        </div>
+        <div class="muted">
+          {{ t('deviation.range') }} · {{ timestamp(row.first) }} – {{ timestamp(row.last) }}
         </div>
         <div>
           {{ t('callAnalysis.samples', { count: row.count }) }} · P95
