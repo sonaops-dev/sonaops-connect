@@ -31,6 +31,15 @@ interface Credential {
   target: Target
   secret: string
 }
+interface DeliverySummary {
+  total: number
+  succeeded: number
+  failed: number
+  p50_ms: number | null
+  p95_ms: number | null
+  failures: { reason: string; count: number }[]
+}
+const summary = ref<DeliverySummary>()
 interface Delivery {
   id: string
   event_id: string
@@ -188,6 +197,8 @@ async function closeEvent() {
   eventOpen.value = false
 }
 const deliveryReasons: Record<string, MessageKey> = {
+  lease_expired: 'webhookDelivery.leaseExpired',
+  retention_expired: 'webhookDelivery.retentionExpired',
   target_restricted: 'webhookDelivery.reasonTargetRestricted',
   target_unavailable: 'webhookDelivery.reasonTargetUnavailable',
   signing_key_unavailable: 'webhookDelivery.reasonSigningKey',
@@ -228,10 +239,11 @@ async function refreshDeliveries() {
       page: String(deliveryPage.value),
       page_size: String(deliveryPageSize.value),
     })
-    const next = await admin.get<{ rows: Delivery[]; total: number }>(
+    const next = await admin.get<{ rows: Delivery[]; total: number; summary: DeliverySummary }>(
       area + '/targets/' + key + '/deliveries?' + query,
     )
     if (request === deliveryLoad) {
+      summary.value = next.summary
       deliveries.value = next.rows
       deliveryTotal.value = next.total
       deliveryState.value = 'ready'
@@ -254,6 +266,7 @@ async function refreshDeliveries() {
 watch(selectedKey, () => {
   deliveryPage.value = 1
   deliveryTotal.value = 0
+  summary.value = undefined
   deliveries.value = []
   eventOpen.value = false
   viewing.value = undefined
@@ -498,6 +511,30 @@ async function showAttempts(delivery: Delivery) {
       >
         {{ t(receipt.replayed ? 'webhookDelivery.existingEvent' : 'webhookDelivery.eventQueued') }}
       </Alert>
+      <section v-if="summary && target && deliveryState === 'ready' && !deliveryRestricted">
+        <h3>{{ t('webhookDelivery.summary') }}</h3>
+        <div class="action-row">
+          <span>{{
+            t('webhookDelivery.totals', {
+              total: summary.total,
+              succeeded: summary.succeeded,
+              failed: summary.failed,
+            })
+          }}</span>
+          <span v-if="summary.p50_ms !== null && summary.p95_ms !== null">{{
+            t('webhookDelivery.duration', { median: summary.p50_ms, tail: summary.p95_ms })
+          }}</span>
+          <span v-else>{{ t('webhookDelivery.noSamples') }}</span>
+        </div>
+        <ul v-if="summary.failures.length">
+          <li
+            v-for="failure in summary.failures"
+            :key="failure.reason"
+          >
+            {{ reasonLabel(failure.reason) }} · {{ failure.count }}
+          </li>
+        </ul>
+      </section>
       <DataTable
         :action-column-width="168"
         v-if="target && !deliveryRestricted"

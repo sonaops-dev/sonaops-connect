@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SocketHistory from './SocketHistory.vue'
 import { useDebugSocket } from './useDebugSocket'
 import StatusText from '../../shared/src/StatusText.vue'
 import { businessColumns } from '../../shared/src/typography'
@@ -1075,15 +1076,10 @@ function confirmCancel() {
               >
               <span v-if="buffered">{{ t('socket.buffered', { bytes: buffered }) }}</span>
             </div>
-            <div role="log">
-              <div
-                v-for="(entry, index) in entries"
-                :key="index"
-              >
-                <span>{{ entry.time }} · {{ t(`socket.${entry.direction}`) }}</span>
-                <pre class="code-block">{{ entry.text }}</pre>
-              </div>
-            </div>
+            <SocketHistory
+              v-if="entries.length"
+              :entries="entries"
+            />
           </template>
           <template v-else-if="result">
             <div class="action-row">

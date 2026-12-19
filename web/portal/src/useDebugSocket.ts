@@ -1,8 +1,8 @@
+import type { SocketEntry as Entry } from './socketHistory'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { t } from '../../shared/src/locale'
 
 type State = 'idle' | 'connecting' | 'authorizing' | 'ready' | 'closing' | 'closed' | 'unknown'
-type Entry = { direction: 'queued' | 'received'; time: string; text: string; bytes: number }
 const size = (text: string) => new TextEncoder().encode(text).length
 const historyLimit = 1 << 20
 
@@ -24,12 +24,19 @@ export function useDebugSocket() {
   let channel = ''
 
   function append(direction: Entry['direction'], text: string) {
-    if (size(text) > historyLimit) text = t('socket.truncated')
     const bytes = size(text)
-    while (entries.value.length >= 100 || historyBytes + bytes > historyLimit)
-      historyBytes -= entries.value.shift()!.bytes
-    historyBytes += bytes
-    entries.value.push({ direction, time: new Date().toLocaleTimeString(), text, bytes })
+    if (bytes > historyLimit) text = t('socket.truncated')
+    const retainedBytes = size(text)
+    while (entries.value.length >= 100 || historyBytes + retainedBytes > historyLimit)
+      historyBytes -= entries.value.shift()!.retainedBytes
+    historyBytes += retainedBytes
+    entries.value.push({
+      direction,
+      time: new Date().toLocaleTimeString(),
+      text,
+      bytes,
+      retainedBytes,
+    })
   }
   function reset() {
     const old = socket

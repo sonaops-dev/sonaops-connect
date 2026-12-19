@@ -49,7 +49,7 @@ def check_delivery_mcp(a, admin, target_key, target_id):
     params = {param["name"]: param["schema"] for param in history["parameters"]}
     assert params["page"]["default"] == 1 and params["page_size"]["default"] == 10
     schema = history["responses"]["200"]["content"]["application/json"]["schema"]
-    assert set(schema["properties"]) == {"rows", "total"}
+    assert set(schema["properties"]) == {"rows", "total", "summary"}
     event = {"id": "mcp-source-event", "targets": [target_key], "payload": {"fixture": True}}
     call_tool(caller, a.management, token, "enqueue_webhook_event", event, error="ACCESS_DENIED")
     admin.json(
@@ -126,6 +126,14 @@ def check_webhook_delivery(a):
 
     def assert_failed(count):
         page = admin.json(a.console, delivery_path + "?page=1&page_size=10")
+        assert page["summary"] == {
+            "total": 1,
+            "succeeded": 0,
+            "failed": 1,
+            "p50_ms": None,
+            "p95_ms": None,
+            "failures": [{"reason": "target_restricted", "count": 1}],
+        }
         deliveries = page["rows"]
         assert page["total"] == 1 and len(deliveries) == 1
         assert deliveries[0]["event_key"] == original["id"]
@@ -137,10 +145,8 @@ def check_webhook_delivery(a):
         assert "fixture-only" not in json.dumps((deliveries, history))
 
     a.eventually(lambda: assert_failed(1))
-    assert admin.json(a.console, delivery_path + "?page=2&page_size=10") == {
-        "rows": [],
-        "total": 1,
-    }
+    empty = admin.json(a.console, delivery_path + "?page=2&page_size=10")
+    assert empty["rows"] == [] and empty["total"] == empty["summary"]["failed"] == 1
     admin.json(a.console, delivery_path + "?page_size=101", status=400)
     replayed = admin.post(a.console, prefix + "/deliveries/" + delivery_id + "/replay", {}, 202)
     assert replayed["id"] == delivery_id and replayed["replays"] == 1

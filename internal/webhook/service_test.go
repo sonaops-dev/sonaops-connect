@@ -247,6 +247,10 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 		t.Fatal("replayed delivery", ran, err)
 	}
 	assertReceived(currentKey)
+	page, err = service.ListDeliveries(ctx, "fixture", 2, 10)
+	if err != nil || len(page.Rows) != 0 || page.Summary.Total != 1 || page.Summary.Succeeded != 1 || page.Summary.P50MS == nil || page.Summary.P95MS == nil || *page.Summary.P50MS != *page.Summary.P95MS || len(page.Summary.Failures) != 0 {
+		t.Fatal("replayed delivery must count once across pages", page, err)
+	}
 	records, err := service.ListAttempts(ctx, deliveryID)
 	if err != nil || len(records) != 4 || records[0].Outcome != "lease_expired" ||
 		records[1].Outcome != "retry" || records[2].Outcome != "failed" || records[3].Outcome != "succeeded" {

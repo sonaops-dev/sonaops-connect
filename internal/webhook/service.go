@@ -373,9 +373,24 @@ type DeliveryHistoryRow struct {
 	EventKey string `json:"event_key"`
 }
 
+type FailureCount struct {
+	Reason string `json:"reason"`
+	Count  int64  `json:"count"`
+}
+
+type DeliverySummary struct {
+	Total     int64          `json:"total"`
+	Succeeded int64          `json:"succeeded"`
+	Failed    int64          `json:"failed"`
+	P50MS     *int64         `json:"p50_ms"`
+	P95MS     *int64         `json:"p95_ms"`
+	Failures  []FailureCount `json:"failures"`
+}
+
 type DeliveryPage struct {
-	Rows  []DeliveryHistoryRow `json:"rows"`
-	Total int64                `json:"total"`
+	Summary DeliverySummary      `json:"summary"`
+	Rows    []DeliveryHistoryRow `json:"rows"`
+	Total   int64                `json:"total"`
 }
 
 func (s *Service) ListDeliveries(ctx context.Context, targetKey string, page, pageSize int) (DeliveryPage, error) {
@@ -389,6 +404,9 @@ func (s *Service) ListDeliveries(ctx context.Context, targetKey string, page, pa
 	}
 	defer tx.Rollback(ctx)
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM management.webhook_deliveries WHERE target_key=$1`, targetKey).Scan(&out.Total); err != nil {
+		return out, err
+	}
+	if err := deliverySummary(ctx, tx, targetKey, &out.Summary); err != nil {
 		return out, err
 	}
 	offset := int64(page-1) * int64(pageSize)
@@ -419,6 +437,24 @@ ORDER BY d.created_at DESC,d.id LIMIT $2 OFFSET $3`, targetKey, pageSize, offset
 		return out, err
 	}
 	return out, tx.Commit(ctx)
+}
+
+// Count the current state once per delivery, including all retries and replay
+// time in the successful end-to-end duration. Share the page's read snapshot.
+func deliverySummary(ctx context.Context, tx pgx.Tx, key string, out *DeliverySummary) error {
+	return tx.QueryRow(ctx, `
+WITH recent AS MATERIALIZED (
+ SELECT state,last_reason,greatest(0,floor(extract(epoch FROM updated_at-created_at)*1000))::bigint ms
+ FROM management.webhook_deliveries
+ WHERE target_key=$1 AND created_at>=now()-interval '24 hours' AND created_at<=now()
+), failures AS (
+ SELECT last_reason reason,count(*) AS count FROM recent WHERE state='failed' GROUP BY last_reason
+)
+SELECT count(*),count(*) FILTER(WHERE state='succeeded'),count(*) FILTER(WHERE state='failed'),
+ percentile_disc(0.50) WITHIN GROUP(ORDER BY ms) FILTER(WHERE state='succeeded'),
+ percentile_disc(0.95) WITHIN GROUP(ORDER BY ms) FILTER(WHERE state='succeeded'),
+ coalesce((SELECT jsonb_agg(f ORDER BY f.count DESC,f.reason) FROM failures f),'[]'::jsonb)
+FROM recent`, key).Scan(&out.Total, &out.Succeeded, &out.Failed, &out.P50MS, &out.P95MS, &out.Failures)
 }
 
 func (s *Service) TargetKey(ctx context.Context, deliveryID string) (string, error) {
