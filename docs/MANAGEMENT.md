@@ -64,6 +64,15 @@ curl --fail-with-body --silent --show-error \
 
 如果综合后台或桌面客户端代表员工发起操作，可配置企业 OAuth 授权服务器。服务端接受资源受众为 `/v1` 或 `/mcp` 完整 URL 的 RFC 9068 JWT 访问令牌，校验签名、`auth_time`、授权客户端与 Scope。为员工客户端注册授权码与 PKCE，确保 IdP 仅向实际获得权限的员工签发对应 Scope。通过 `MANAGEMENT_IDP_ISSUER`、`MANAGEMENT_IDP_JWKS_URL`、`MANAGEMENT_IDP_CLIENT_IDS` 和 `MANAGEMENT_IDP_SCOPES` 配置此功能。使用标准 Compose 部署且企业 JWKS 位于外部网络时，通过 `-f deploy/compose.management-idp.yaml` 为 Server 启用出站连接。审计同时记录真实操作主体、客户端和请求 ID。
 
+## 消费者版本迁移影响
+
+REST 使用 `GET /v1/apis/{id}/migration-impact`。MCP 使用只读工具 `get_api_migration_impact`，以 `key` 选择原版 API。两者共享[观测规则](CONSUMER_CONTRACTS.md#迁移影响)。
+
+- 需要 `apis:read`、`applications:read`、`logs:read`。受限主体对原版 API 要同时拥有 API 和日志读取权限，应用需要逐个授予读取权限。替代版执行相同的 API 和日志检查，缺少任一权限时省略替代版本及其活动。仅应用级日志权限不足以读取整项 API 迁移报告。
+- 省略时间窗时查询最近 7 天。也可同时传入 UTC 时间 `from` 与 `to`，例如 `2026-11-01T00:00:00Z` 至 `2026-11-08T00:00:00Z`，左闭右开，最多 30 天。每页 `limit` 默认为 50，上限 100。
+- 返回 `base_version`、时间窗、操作系列、版本、`applications` 和 `unassigned`。先按应用 UUID 排序，再列出持有原版授权且未分配给任何**可见**应用的开发者。后一组还要求 `developers:read` 和对应资源权限，不能由此推断隐藏应用的分配情况。两组共用分页上限。没有跨权限总数和批量导出。
+- 下一页将 `next_cursor` 作为 `cursor` 传入，保留同一 API 和身份，无需重传时间窗。每页使用单独的只读一致性快照并重新核权。迟到日志、授权调整和清理可能改变结果。发布版本变化返回 409，需重新查询。无已发布消费者版本返回 404。
+
 ## 用 AI 配置 API
 
 1. 在 AI 客户端建立指向测试环境 `/mcp` 的连接，授予 `groups:read`、`upstreams:read`、`apis:read`、`apis:write` 和 `apis:simulate`。导出与导入使用各自的 Scope。

@@ -279,6 +279,18 @@ func (s *service) managementMCP(resource string) http.Handler {
 			return mcpItems[api]{Items: out}, mcpServiceError(err)
 		}),
 		managementmcp.BuildTool("list_apis", "List API drafts by stable key, with optional search and pagination.", []string{"apis:read"}, true, s.listMCPAPIs),
+		managementmcp.BuildTool("get_api_migration_impact", "Compare visible application grants and terminal outcomes for a published consumer version. Use paired UTC from/to or a continuation cursor.", migrationScopes, true,
+			func(ctx context.Context, in struct {
+				Key string `json:"key"`
+				migrationQuery
+			}) (migrationImpact, error) {
+				item, err := s.mcpDraft(ctx, in.Key)
+				if err != nil {
+					return migrationImpact{}, mcpServiceError(err)
+				}
+				out, err := s.readMigration(ctx, item.ID, in.migrationQuery)
+				return out, mcpServiceError(err)
+			}),
 		managementmcp.BuildTool("get_api", "Read the full API draft and its current revision by stable key.", []string{"apis:read"}, true,
 			func(ctx context.Context, in mcpAPIKey) (api, error) {
 				item, err := s.mcpDraft(ctx, in.Key)

@@ -122,6 +122,13 @@ M8–M10 的实现和验收映射见 [阶段交付](M8_M10_IMPLEMENTATION.md)。
 - `./tests/acceptance.sh core` 在实际服务中切换共享上游。两个已发布 API 均无用例时应用应返回 409。保存本地用例、重新预览并完成回归后，两条路由一起切换，待发布草稿不进入活动快照。
 - 手工打开上游应用预览，运行离线回归，核对每条用例的真实目标仍为未验证。在隔离的测试部署显式验证一条已允许的只读用例，模拟公开字段漂移，确认保留离线结论、标出差异路径并禁用应用。再次验证通过后才能应用。生产环境不设置真实联调清单。
 
+## M20 版本迁移验收
+
+- `go test ./internal/server -run TestMigrationWindow` 覆盖默认窗口、上限、游标与 API 绑定和发布版本变化。
+- `./tests/release-lifecycle.sh` 中的 `TestRestrictedOperationalViews` 从独立 PostgreSQL 读取两版快照，验证五种观测、同时间终态、101 失败、撤权历史、无替代版本、UTC 边界、单行分页和翻页撤权。覆盖运营账号、外部运营身份、管理客户端及 REST 和 MCP，检查未知导出和总数参数被拒绝。
+- 控制台手工检查已发布 API 的迁移影响抽屉。核对双版本授权、调用与成功时间、未分配开发者、正反向分页。版本变化后应提示刷新，权限失效后不应显示旧记录。
+- 在临时 PostgreSQL 18 库对 1,000 个应用、10 个 API、20 万条合成审计记录执行 7 天窗口的 `EXPLAIN (ANALYZE, BUFFERS)`。一次 51 行查询约 9 ms，命中 `api_calls_time` 与 `app_calls_time`。保留现有基线。此记录仅用于查询计划检查，不代表并发容量。
+
 ## M19 离线 Bundle 验收
 
 - `./tests/acceptance.sh bundle-transfer` 在独立源端与目标端通过离线文件移交。核对嵌套 Schema、不同本地 UUID 与凭证、缺失绑定和另一条路径冲突同时出现、失败预览无写入、无变化重放、过期和回滚。

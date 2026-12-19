@@ -159,6 +159,7 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /bundles/plan":                               {"201", managementSchema[bundlePlanInput](), plan},
 		"GET /change-sets":                                 {"200", nil, managementSchema[changeSetPage]()},
 		"GET /change-sets/{id}":                            {"200", nil, plan},
+		"GET /apis/{id}/migration-impact":                  {"200", nil, managementSchema[migrationImpact]()},
 		"GET /apis/{id}/test-cases":                        {"200", nil, managementSchema[[]caseView]()},
 		"GET /apis/{id}/test-cases/{key}":                  {"200", nil, managementSchema[caseView]()},
 		"PUT /apis/{id}/test-cases/{key}":                  {"200", managementSchema[caseUpdate](), managementSchema[caseView]()},
@@ -242,6 +243,9 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 		if parameters := managementParameters(route.path); len(parameters) > 0 {
 			operation["parameters"] = parameters
 		}
+		if route.path == "/apis/{id}/migration-impact" {
+			operation["security"] = []map[string][]string{{"ManagementOAuth": migrationScopes}}
+		}
 		if strings.Contains(route.path, "/regressions") {
 			operation["security"] = []map[string][]string{{"ManagementOAuth": {"upstreams:apply", "apis:read", "apis:simulate"}}}
 		}
@@ -305,6 +309,13 @@ func managementParameters(path string) []map[string]any {
 	}
 	if path == "/change-sets" {
 		parameters = append(parameters, map[string]any{"name": "kind", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"selected", "bundle", "rollback", "upstream"}}})
+	}
+	if path == "/apis/{id}/migration-impact" {
+		for _, key := range []string{"from", "to"} {
+			parameters = append(parameters, map[string]any{"name": key, "in": "query", "schema": map[string]string{"type": "string", "format": "date-time"}})
+		}
+		parameters = append(parameters, map[string]any{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
+			map[string]any{"name": "cursor", "in": "query", "schema": map[string]string{"type": "string"}})
 	}
 	if path == "/audit" || path == "/logs" {
 		parameters = append(parameters, map[string]any{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "maximum": 200}})

@@ -453,6 +453,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		}
 	}
 	verifyOverviewWindows(t, ctx, limited, s, writer, one, two)
+	verifyMigrationImpact(t, ctx, s, writer, one, two)
 }
 
 // Verify atomic family creation and permission inheritance through the same

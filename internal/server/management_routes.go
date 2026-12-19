@@ -71,6 +71,7 @@ func (s *service) managementRoutes() []managementRoute {
 		{"GET", "/apis/{id}/test-cases/{key}", "apis:simulate", s.testCases},
 		{"PUT", "/apis/{id}/test-cases/{key}", "apis:write", s.testCases},
 		{"DELETE", "/apis/{id}/test-cases/{key}", "apis:write", s.testCases},
+		{"GET", "/apis/{id}/migration-impact", "apis:read", s.migrationHTTP},
 		{"GET", "/apis/{id}", "apis:read", s.apiDraft},
 		{"POST", "/apis", "apis:write", s.createAPI},
 		{"POST", "/apis/preview", "apis:simulate", s.previewAPI},

@@ -46,6 +46,7 @@ import EnableDialog from '../EnableDialog.vue'
 import { missingUpstreamTargets } from '../api/editor'
 import { newRoute } from '../api/routeTemplates'
 import RouteStarter from '../api/RouteStarter.vue'
+import MigrationImpact from '../api/MigrationImpact.vue'
 import RouteForm from '../RouteForm.vue'
 import TaskTemplate from '../api/TaskTemplate.vue'
 import ImportCandidates from '../api/ImportCandidates.vue'
@@ -996,6 +997,17 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
       />
     </template>
     <template #actions>
+      <MigrationImpact
+        v-if="
+          currentApi?.published &&
+          currentApi.consumer_version &&
+          access.can('apis:read', 'api', currentApi.id) &&
+          access.can('logs:read', 'api', currentApi.id) &&
+          access.can('applications:read')
+        "
+        :key="currentApi.id"
+        :api-id="currentApi.id"
+      />
       <span
         class="muted"
         role="status"
