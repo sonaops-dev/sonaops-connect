@@ -17,11 +17,7 @@ cleanup_release_test() {
 trap cleanup_release_test EXIT
 release_test_arch=$(docker version --format '{{.Server.Arch}}')
 GOOS=linux GOARCH="$release_test_arch" CGO_ENABLED=0 go test -c -o "$release_test_dir/server.test" ./internal/server
-python3 - "$release_test_dir" <<'PY'
-from pathlib import Path
-import sys
-Path(sys.argv[1], "baseline.sql").write_text(Path("db/migrations/00001_platform.sql").read_text().split("-- +goose Down")[0])
-PY
+GOOS=linux GOARCH="$release_test_arch" CGO_ENABLED=0 go build -o "$release_test_dir/migrate" ./cmd/migrate
 # This container has no external network and publishes no ports.
 docker run -d --network none --name "$release_test_container"   -e POSTGRES_USER=sona_admin -e POSTGRES_HOST_AUTH_METHOD=trust "$release_test_image" >/dev/null
 release_test_tries=0
@@ -31,10 +27,43 @@ until docker exec "$release_test_container" sh -c 'test "$(cat /proc/1/comm)" = 
   sleep 1
 done
 docker exec "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_admin -d postgres   -c "CREATE ROLE sona_migrate LOGIN; CREATE ROLE sona_server LOGIN; CREATE ROLE sona_gateway LOGIN; CREATE ROLE sona_auth LOGIN; ALTER ROLE sona_server SET search_path=pg_catalog;" >/dev/null
-for release_test_db in lifecycle source target deployment; do
-  docker exec "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_admin -d postgres     -c "CREATE DATABASE $release_test_db OWNER sona_migrate" >/dev/null
-  docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d "$release_test_db"     < "$release_test_dir/baseline.sql" > "$release_test_dir/schema.log"
+docker cp "$release_test_dir/migrate" "$release_test_container:/tmp/migrate"
+initialize_baseline() {
+  docker exec -e "DATABASE_URL=postgresql://sona_migrate@/$1?host=/var/run/postgresql&sslmode=disable" \
+    "$release_test_container" /tmp/migrate
+}
+test_sql() {
+  docker exec "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d "$1" -Atc "$2"
+}
+for release_test_db in lifecycle source target deployment incomplete; do
+  docker exec "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_admin -d postgres \
+    -c "CREATE DATABASE $release_test_db OWNER sona_migrate" >/dev/null
 done
+initialize_baseline lifecycle &
+first_initializer=$!
+initialize_baseline lifecycle
+wait "$first_initializer"
+for release_test_db in source target deployment; do
+  initialize_baseline "$release_test_db"
+done
+
+test_sql incomplete 'CREATE SCHEMA management' >/dev/null
+if initialize_baseline incomplete >"$release_test_dir/incomplete.log" 2>&1; then
+  echo "Unexpectedly initialized a database with an incomplete baseline" >&2
+  exit 1
+fi
+grep 'database does not match the Sonaops baseline' "$release_test_dir/incomplete.log"
+
+test_sql lifecycle "UPDATE gateway.schema_baseline SET digest='sha256:' || repeat('0',64)" >/dev/null
+if initialize_baseline lifecycle >"$release_test_dir/mismatch.log" 2>&1; then
+  echo "Unexpectedly accepted a mismatched baseline" >&2
+  exit 1
+fi
+grep 'database does not match the Sonaops baseline' "$release_test_dir/mismatch.log"
+expected_digest=sha256:$(openssl dgst -sha256 -r db/migrations/00001_platform.sql | cut -d ' ' -f 1)
+test_sql lifecycle "UPDATE gateway.schema_baseline SET digest='$expected_digest'" >/dev/null
+initialize_baseline lifecycle
+printf '%s\n' 'PASS atomic and concurrent baseline initialization, matching restart, and rejection of missing or invalid baseline'
 docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d lifecycle < db/tests/lifecycle.sql
 printf '%s\n' 'PASS fresh baseline SQL invariants, immutable evidence and review records, and service privileges'
 docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d lifecycle < db/tests/operators.sql

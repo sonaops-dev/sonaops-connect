@@ -90,7 +90,7 @@ location / {
 ./scripts/compose.sh logs --tail=40 migrate
 ```
 
-Goose 迁移成功退出后，Compose 启动三个常驻 Go 服务。Edge 可单独启动，通过 Docker DNS 动态发现各服务。管理服务不可用时，Auth 和 Gateway 继续签发令牌和处理已发布 API。各服务均有健康检查及自动重启，内置 Redis 和 PostgreSQL 使用独立命名卷。Docker 日志按容器轮转，业务调用日志和审计由 PostgreSQL 保留策略清理。
+基线初始化程序成功退出后，Compose 启动三个常驻 Go 服务。Edge 可单独启动，通过 Docker DNS 动态发现各服务。管理服务不可用时，Auth 和 Gateway 继续签发令牌和处理已发布 API。各服务均有健康检查及自动重启，内置 Redis 和 PostgreSQL 使用独立命名卷。Docker 日志按容器轮转，业务调用日志和审计由 PostgreSQL 保留策略清理。
 
 Server 每小时分批清理过期超过 1 天的未提交预览和附属审核、超过 30 天且未被审核引用的独立测试记录，以及超过 7 天没有心跳的实例。发布记录、部署确认历史和仍被引用的证据保留，审计继续遵循独立保留期。
 
@@ -126,7 +126,7 @@ curl -fsS https://api.connect.example.invalid/.well-known/jwks.json
 ./scripts/compose.sh start
 ```
 
-通过 `./scripts/compose.sh exec edge nginx -t` 校验实际加载的 Edge 配置。用响应 `X-Request-ID` 关联 Edge 访问行、网关调用审计和服务日志。Edge 自身返回的 404、413、502、504 使用统一 JSON 信封。迁移失败时先查 PostgreSQL 日志、角色权限及 Goose 版本表。网关快照拒绝时查看网关日志中的版本代数并核对服务配置，修正后重新发布。401 检查令牌有效期、签发者、凭证状态和时钟，403 检查权限和 IP 白名单，429 检查流量策略，502 或 504 检查服务、映射和超时设置。日常停止和重启保留命名卷。备份、恢复和升级使用同一固定的项目名及配置目录。
+通过 `./scripts/compose.sh exec edge nginx -t` 校验实际加载的 Edge 配置。用响应 `X-Request-ID` 关联 Edge 访问行、网关调用审计和服务日志。Edge 自身返回的 404、413、502、504 使用统一 JSON 信封。基线验证失败时检查连接的数据库、角色权限和 `gateway.schema_baseline`。网关快照拒绝时查看网关日志中的版本代数并核对服务配置，修正后重新发布。401 检查令牌有效期、签发者、凭证状态和时钟，403 检查权限和 IP 白名单，429 检查流量策略，502 或 504 检查服务、映射和超时设置。日常停止和重启保留命名卷。备份、恢复和升级使用同一固定的项目名及配置目录。
 
 ### 发布收敛与连接排空
 
@@ -140,7 +140,7 @@ curl -fsS https://api.connect.example.invalid/.well-known/jwks.json
 
 ## 升级、回滚与恢复
 
-项目采用一份完整的初始数据库定义。从空白数据库、独立 Redis 实例和新配置目录部署。数据库、镜像、契约编译摘要和配置文件共同组成一套交付基线。
+项目采用一份完整的初始数据库定义。从空白数据库、独立 Redis 实例和新配置目录部署。数据库、镜像、契约编译摘要和配置文件共同组成一套交付基线。初始化程序将唯一 SQL 基线和其 SHA-256 指纹写入同一事务。再次启动时校验记录的指纹与核心关系。指纹不同、标记缺失或核心关系缺失会中止部署。
 
 部署前保留 Git 版本及当前镜像标识，完成 PostgreSQL 和配置备份。应用镜像由 Compose 构建命名，留档可为已验收的镜像另建标签。运行 `config --quiet`、`build`、`up -d --wait`，然后执行入口和服务验收。登记 Git 提交、镜像标签和 `./scripts/compose.sh images --format json` 的镜像标识。应用镜像和数据库备份以同一基线为单位保管。发布快照回滚从运营后台执行，实时权限和签名密钥继续按当前状态生效。
 

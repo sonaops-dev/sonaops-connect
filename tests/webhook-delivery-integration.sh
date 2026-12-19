@@ -20,7 +20,7 @@ trap cleanup_webhook_test EXIT
 webhook_test_arch=$(docker version --format '{{.Server.Arch}}')
 GOOS=linux GOARCH="$webhook_test_arch" CGO_ENABLED=0 go test -c \
   -o "$webhook_test_dir/webhook.test" ./internal/webhook
-sed '/-- +goose Down/,$d' db/migrations/00001_platform.sql > "$webhook_test_dir/baseline.sql"
+GOOS=linux GOARCH="$webhook_test_arch" CGO_ENABLED=0 go build -o "$webhook_test_dir/migrate" ./cmd/migrate
 docker run -d --network none --name "$webhook_test_container" \
   -e POSTGRES_USER=sona_admin -e POSTGRES_HOST_AUTH_METHOD=trust "$webhook_test_image" >/dev/null
 webhook_test_tries=0
@@ -36,8 +36,9 @@ docker exec "$webhook_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_admin -
   -c "CREATE ROLE sona_migrate LOGIN; CREATE ROLE sona_server LOGIN; CREATE ROLE sona_gateway LOGIN; CREATE ROLE sona_auth LOGIN; ALTER ROLE sona_server SET search_path=pg_catalog;" >/dev/null
 docker exec "$webhook_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_admin -d postgres \
   -c "CREATE DATABASE outbound OWNER sona_migrate" >/dev/null
-docker exec -i "$webhook_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d outbound \
-  < "$webhook_test_dir/baseline.sql" > "$webhook_test_dir/schema.log"
+docker cp "$webhook_test_dir/migrate" "$webhook_test_container:/tmp/migrate"
+docker exec -e "DATABASE_URL=postgresql://sona_migrate@/outbound?host=/var/run/postgresql&sslmode=disable" \
+  "$webhook_test_container" /tmp/migrate
 docker exec -i "$webhook_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d outbound <<'SQL'
 INSERT INTO management.developers(name,kind) VALUES ('one','organization'),('two','organization');
 INSERT INTO management.applications(name,developer_id) SELECT name,id FROM management.developers;

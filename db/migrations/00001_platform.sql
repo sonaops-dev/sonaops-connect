@@ -1,4 +1,3 @@
--- +goose Up
 CREATE SCHEMA management AUTHORIZATION CURRENT_USER;
 CREATE SCHEMA auth AUTHORIZATION CURRENT_USER;
 CREATE SCHEMA gateway AUTHORIZATION CURRENT_USER;
@@ -116,7 +115,6 @@ CREATE TABLE management.apis (
 CREATE INDEX apis_by_group ON management.apis(group_id);
 CREATE INDEX apis_by_shared_service ON management.apis(shared_service_product_id, service_id)
   WHERE shared_service_product_id IS NOT NULL;
--- +goose StatementBegin
 CREATE FUNCTION management.keep_api_resource_key() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog
 AS $$
@@ -127,7 +125,6 @@ BEGIN
   RETURN NEW;
 END;
 $$;
--- +goose StatementEnd
 
 CREATE TRIGGER keep_api_key BEFORE UPDATE OF key ON management.apis
   FOR EACH ROW EXECUTE FUNCTION management.keep_api_resource_key();
@@ -136,14 +133,12 @@ CREATE TRIGGER keep_api_group_key BEFORE UPDATE OF key ON management.api_groups
 CREATE TRIGGER keep_product_key BEFORE UPDATE OF key ON management.products
   FOR EACH ROW EXECUTE FUNCTION management.keep_api_resource_key();
 
--- +goose StatementBegin
 CREATE FUNCTION management.reject_affiliation_change() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
   RAISE check_violation USING MESSAGE = 'Product affiliation is immutable';
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER keep_api_group_product BEFORE UPDATE OF product_id ON management.api_groups
   FOR EACH ROW WHEN (OLD.product_id IS DISTINCT FROM NEW.product_id)
   EXECUTE FUNCTION management.reject_affiliation_change();
@@ -154,7 +149,6 @@ CREATE TRIGGER keep_product_service_reference BEFORE UPDATE ON management.produc
   FOR EACH ROW WHEN (OLD IS DISTINCT FROM NEW)
   EXECUTE FUNCTION management.reject_affiliation_change();
 
--- +goose StatementBegin
 CREATE FUNCTION management.check_service_reference_owner() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
@@ -165,11 +159,9 @@ BEGIN
   RETURN NEW;
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER check_service_reference_owner BEFORE INSERT ON management.product_service_references
   FOR EACH ROW EXECUTE FUNCTION management.check_service_reference_owner();
 
--- +goose StatementBegin
 CREATE FUNCTION management.bind_api_product_service() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
@@ -181,13 +173,11 @@ BEGIN
   RETURN NEW;
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER bind_api_product_service
   BEFORE INSERT OR UPDATE OF group_id, service_id, shared_service_product_id ON management.apis
   FOR EACH ROW EXECUTE FUNCTION management.bind_api_product_service();
 
 -- Work documents may be incomplete. Only fully compiled immutable revisions can be published.
--- +goose StatementBegin
 CREATE FUNCTION management.advance_draft_generation() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
@@ -199,7 +189,6 @@ BEGIN
   RETURN NEW;
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER advance_api_draft BEFORE UPDATE ON management.apis
   FOR EACH ROW EXECUTE FUNCTION management.advance_draft_generation();
 CREATE TRIGGER advance_service_draft BEFORE UPDATE ON management.services
@@ -254,14 +243,12 @@ CREATE TABLE management.test_evidence (
   CHECK((service_target='applied' AND service_revision_id IS NOT NULL) OR (service_target='pending' AND service_revision_id IS NULL))
 );
 CREATE INDEX evidence_revision ON management.test_evidence(api_revision_id, service_revision_id, created_at DESC);
--- +goose StatementBegin
 CREATE FUNCTION management.reject_revision_mutation() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
   RAISE check_violation USING MESSAGE = 'Published evidence and revisions are immutable';
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER immutable_api_revision BEFORE UPDATE OR DELETE ON management.api_revisions
   FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
 CREATE TRIGGER immutable_service_revision BEFORE UPDATE OR DELETE ON management.service_revisions
@@ -279,7 +266,6 @@ CREATE TABLE management.resource_permissions (
 );
 
 -- Scope names mirror the contract registry and are verified by SQL lifecycle tests.
--- +goose StatementBegin
 CREATE FUNCTION auth.valid_operator_scopes(candidate text[]) RETURNS bool
 LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $function$
   SELECT candidate IS NOT NULL AND cardinality(candidate)<=64
@@ -300,7 +286,6 @@ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $function$
         'events:read', 'events:manage', 'events:publish', 'events:replay', 'inbound:read', 'inbound:write', 'inbound:publish', 'inbound:credentials'
       ]::text[]));
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION auth.valid_operator_scopes(text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION auth.valid_operator_scopes(text[]) TO sona_auth, sona_server;
 
@@ -407,10 +392,10 @@ CREATE TABLE auth.revocations (
 );
 CREATE INDEX token_expiry ON auth.revocations(expires_at);
 
-CREATE TABLE gateway.management_api_baseline (
-  singleton bool PRIMARY KEY DEFAULT true CHECK (singleton)
+CREATE TABLE gateway.schema_baseline (
+  singleton bool PRIMARY KEY DEFAULT true CHECK (singleton),
+  digest text NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$')
 );
-INSERT INTO gateway.management_api_baseline DEFAULT VALUES;
 
 CREATE TABLE gateway.versions (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -441,7 +426,6 @@ CREATE TABLE gateway.active (
 INSERT INTO gateway.active DEFAULT VALUES;
 
 -- Serialize publication and removal of shares with a single lock order.
--- +goose StatementBegin
 CREATE FUNCTION management.lock_active_for_service_reference_removal() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
@@ -449,11 +433,9 @@ BEGIN
   RETURN NULL;
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER lock_active_for_service_reference_removal BEFORE DELETE ON management.product_service_references
   FOR EACH STATEMENT EXECUTE FUNCTION management.lock_active_for_service_reference_removal();
 
--- +goose StatementBegin
 CREATE FUNCTION management.check_published_service_reference() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
@@ -468,11 +450,9 @@ BEGIN
   RETURN OLD;
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER keep_published_service_reference BEFORE DELETE ON management.product_service_references
   FOR EACH ROW EXECUTE FUNCTION management.check_published_service_reference();
 
--- +goose StatementBegin
 CREATE FUNCTION management.check_release_product_affiliations() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
@@ -494,7 +474,6 @@ BEGIN
   RETURN NEW;
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER check_release_product_affiliations BEFORE UPDATE OF version_id ON gateway.active
   FOR EACH ROW WHEN (OLD.version_id IS DISTINCT FROM NEW.version_id)
   EXECUTE FUNCTION management.check_release_product_affiliations();
@@ -617,7 +596,6 @@ CREATE INDEX test_evidence_temporary_expiry ON management.test_evidence(created_
 CREATE INDEX change_review_by_set ON management.change_set_reviews(change_set_id);
 CREATE INDEX change_review_evidence ON management.change_set_reviews USING gin(evidence_ids);
 
--- +goose StatementBegin
 CREATE FUNCTION management.guard_test_evidence_retention() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
@@ -637,11 +615,9 @@ BEGIN
   RAISE check_violation USING MESSAGE = 'Referenced or current test evidence is immutable';
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER immutable_test_evidence BEFORE UPDATE OR DELETE ON management.test_evidence
   FOR EACH ROW EXECUTE FUNCTION management.guard_test_evidence_retention();
 
--- +goose StatementBegin
 CREATE FUNCTION management.guard_change_review_retention() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
@@ -654,11 +630,9 @@ BEGIN
   RAISE check_violation USING MESSAGE = 'Published or current reviews are immutable';
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER immutable_change_review BEFORE UPDATE OR DELETE ON management.change_set_reviews
  FOR EACH ROW EXECUTE FUNCTION management.guard_change_review_retention();
 
--- +goose StatementBegin
 CREATE FUNCTION management.keep_change_set_preview() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
 BEGIN
@@ -679,7 +653,6 @@ BEGIN
   RETURN NEW;
 END;
 $$;
--- +goose StatementEnd
 CREATE TRIGGER keep_change_set_preview BEFORE UPDATE OR DELETE ON management.change_sets
   FOR EACH ROW EXECUTE FUNCTION management.keep_change_set_preview();
 CREATE TRIGGER immutable_release BEFORE UPDATE OR DELETE ON gateway.versions
@@ -721,7 +694,6 @@ CREATE TABLE gateway.release_targets (
 CREATE INDEX release_target_observations ON gateway.release_targets(instance_id, required_generation)
   WHERE confirmed_at IS NULL;
 
--- +goose StatementBegin
 CREATE FUNCTION management.prune_temporary_state() RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE
@@ -763,7 +735,6 @@ BEGIN
   );
 END;
 $$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION management.prune_temporary_state() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION management.prune_temporary_state() TO sona_server;
 
@@ -782,7 +753,6 @@ CREATE TABLE audit.events (
   oauth_client_id text
 );
 CREATE INDEX events_time ON audit.events(occurred_at);
--- +goose StatementBegin
 CREATE FUNCTION audit.call_category(outcome text, termination_reason text)
 RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
   SELECT CASE
@@ -792,11 +762,9 @@ RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
     ELSE 'errors'
   END
 $$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION audit.call_category(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION audit.call_category(text, text) TO sona_server;
 
--- +goose StatementBegin
 CREATE FUNCTION audit.valid_call_timing(doc jsonb)
 RETURNS boolean LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE SET search_path = pg_catalog AS $$
 DECLARE
@@ -834,7 +802,6 @@ BEGIN
   END LOOP;
   RETURN true;
 END $$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION audit.valid_call_timing(jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION audit.valid_call_timing(jsonb) TO sona_gateway;
 
@@ -890,7 +857,6 @@ CREATE INDEX api_calls_time ON audit.calls(api_id, occurred_at DESC, id DESC);
 
 -- One update per newly successful application per batch. Late batches may
 -- move the milestone earlier. Log retention never moves it forward.
--- +goose StatementBegin
 CREATE FUNCTION audit.record_first_success()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 BEGIN
@@ -907,7 +873,6 @@ BEGIN
   RETURN NULL;
 END
 $$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION audit.record_first_success() FROM PUBLIC;
 CREATE TRIGGER record_application_success AFTER INSERT ON audit.calls
   REFERENCING NEW TABLE AS new_calls
@@ -983,7 +948,6 @@ CREATE VIEW auth.credentialed_applications AS
 SELECT DISTINCT application_id FROM auth.credentials WHERE revoked_at IS NULL;
 GRANT SELECT ON auth.credentialed_applications TO sona_server;
 
--- +goose StatementBegin
 CREATE FUNCTION management.has_operator_permission(actor_id uuid, access_context jsonb, required_scopes text[])
 RETURNS bool
 LANGUAGE sql STABLE SET search_path = pg_catalog
@@ -1009,10 +973,8 @@ AS $function$
     )
   END;
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION management.has_operator_permission(uuid, jsonb, text[]) FROM PUBLIC;
 
--- +goose StatementBegin
 CREATE FUNCTION auth.provision_developer(
   developer_name text, login_email text, developer_kind text, internal_note text,
   api_ids uuid[], actor_id uuid, new_password_hash text, expires_at timestamptz,
@@ -1067,11 +1029,9 @@ BEGIN
   RETURN subject_id;
 END
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION auth.provision_developer(text, text, text, text, uuid[], uuid, text, timestamptz, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION auth.provision_developer(text, text, text, text, uuid[], uuid, text, timestamptz, jsonb) TO sona_auth;
 
--- +goose StatementBegin
 CREATE FUNCTION auth.control_developer_account(
   developer uuid, account_action text, set_enabled bool, new_email text, actor_id uuid, new_password_hash text, expires_at timestamptz,
   access_context jsonb
@@ -1120,11 +1080,9 @@ BEGIN
   RETURN QUERY SELECT target_account_id, target_account_email;
 END
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION auth.control_developer_account(uuid, text, bool, text, uuid, text, timestamptz, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION auth.control_developer_account(uuid, text, bool, text, uuid, text, timestamptz, jsonb) TO sona_auth;
 
--- +goose StatementBegin
 CREATE FUNCTION management.set_developer_enabled(developer uuid, set_enabled bool, actor_id uuid,
   access_context jsonb)
 RETURNS bool
@@ -1159,12 +1117,10 @@ BEGIN
   RETURN true;
 END
 $function$;
--- +goose StatementEnd
 
 REVOKE ALL ON FUNCTION management.set_developer_enabled(uuid, bool, uuid, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION management.set_developer_enabled(uuid, bool, uuid, jsonb) TO sona_server;
 
--- +goose StatementBegin
 CREATE FUNCTION management.access_checks(application_key uuid, api_key uuid, service_key uuid)
 RETURNS TABLE (
   developer_enabled boolean, application_enabled boolean, developer_granted boolean,
@@ -1193,11 +1149,9 @@ AS $function$
     WHERE a.id=application_key
   ) checks;
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION management.access_checks(uuid, uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION management.access_checks(uuid, uuid, uuid) TO sona_server;
 
--- +goose StatementBegin
 CREATE FUNCTION gateway.check_access(
   application_key uuid, api_key uuid, service_key uuid, credential_key uuid, token_key uuid
 ) RETURNS TABLE (ip_allowlist text[], governance jsonb)
@@ -1210,11 +1164,9 @@ AS $function$
     AND (SELECT allowed FROM management.access_checks(application_key, api_key, service_key))
     AND NOT EXISTS (SELECT 1 FROM auth.revocations r WHERE r.jti = token_key AND r.expires_at > now());
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION gateway.check_access(uuid, uuid, uuid, uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gateway.check_access(uuid, uuid, uuid, uuid, uuid) TO sona_gateway;
 
--- +goose StatementBegin
 CREATE FUNCTION gateway.service_credential(service_key uuid)
 RETURNS TABLE (id uuid, ciphertext bytea)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
@@ -1224,9 +1176,7 @@ AS $function$
   JOIN management.services u ON u.id = c.service_id
   WHERE u.id = service_key AND u.enabled AND c.state = 'active';
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION gateway.service_credential(uuid) FROM PUBLIC;
--- +goose StatementBegin
 CREATE FUNCTION gateway.portal_session_developer(session_digest bytea)
 RETURNS TABLE (developer_id uuid)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
@@ -1236,7 +1186,6 @@ AS $function$
   WHERE session.digest = session_digest AND session.client_id = 'sonaops-portal'
     AND session.role = 'developer' AND session.expires_at > now();
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION gateway.portal_session_developer(bytea) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gateway.portal_session_developer(bytea) TO sona_gateway;
 GRANT USAGE ON SCHEMA gateway, audit TO sona_gateway;
@@ -1253,7 +1202,6 @@ GRANT DELETE ON gateway.instances TO sona_server;
 GRANT INSERT ON audit.calls TO sona_gateway;
 GRANT USAGE ON SEQUENCE audit.calls_id_seq TO sona_gateway;
 
--- +goose StatementBegin
 CREATE FUNCTION auth.provision_operator(
   login_email text, selected_scopes text[], actor_id uuid, new_password_hash text, expires_at timestamptz
 ) RETURNS uuid
@@ -1276,11 +1224,9 @@ BEGIN
   RETURN account_key;
 END;
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION auth.provision_operator(text,text[],uuid,text,timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION auth.provision_operator(text,text[],uuid,text,timestamptz) TO sona_auth;
 
--- +goose StatementBegin
 CREATE FUNCTION auth.control_operator_account(
   account_key uuid, account_action text, set_enabled bool, new_email text, actor_id uuid,
   new_password_hash text, expires_at timestamptz, selected_scopes text[]
@@ -1319,7 +1265,6 @@ BEGIN
   RETURN QUERY SELECT target_id,target_email;
 END;
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION auth.control_operator_account(uuid,text,bool,text,uuid,text,timestamptz,text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION auth.control_operator_account(uuid,text,bool,text,uuid,text,timestamptz,text[]) TO sona_auth;
 
@@ -1345,7 +1290,6 @@ CREATE TABLE management.service_auth_credentials (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- +goose StatementBegin
 CREATE FUNCTION management.auth_credential_transition()
 RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog
@@ -1357,7 +1301,6 @@ BEGIN
   RETURN NEW;
 END;
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION management.auth_credential_transition() FROM PUBLIC;
 CREATE TRIGGER auth_credential_transition
   BEFORE UPDATE ON management.service_auth_credentials
@@ -1374,7 +1317,6 @@ GRANT SELECT (id, profile_id, state, expires_at, created_at),
   INSERT (id, profile_id, ciphertext, state, expires_at), UPDATE (state)
   ON management.service_auth_credentials TO sona_server;
 
--- +goose StatementBegin
 CREATE FUNCTION gateway.service_auth_credential(service_key uuid, profile_key uuid)
 RETURNS TABLE (id uuid, kind text, ciphertext bytea)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
@@ -1387,7 +1329,6 @@ AS $function$
     AND p.enabled AND u.enabled AND c.state = 'active'
     AND (c.expires_at IS NULL OR c.expires_at > now());
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION gateway.service_auth_credential(uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gateway.service_auth_credential(uuid, uuid) TO sona_gateway;
 
@@ -1597,7 +1538,6 @@ CREATE UNIQUE INDEX inbound_credentials_one_per_live_state
   ON management.inbound_credentials(endpoint_id, state)
   WHERE state <> 'revoked';
 
--- +goose StatementBegin
 CREATE FUNCTION management.inbound_credential_transition()
 RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog
 AS $function$
@@ -1612,7 +1552,6 @@ BEGIN
   RETURN NEW;
 END;
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION management.inbound_credential_transition() FROM PUBLIC;
 CREATE TRIGGER inbound_credential_transition BEFORE UPDATE ON management.inbound_credentials
   FOR EACH ROW EXECUTE FUNCTION management.inbound_credential_transition();
@@ -1641,7 +1580,6 @@ GRANT SELECT(endpoint_id, event_id, revision_id, request_id, attempts, created_a
 CREATE INDEX inbound_receipt_history ON gateway.inbound_receipts(endpoint_id, created_at DESC);
 CREATE INDEX inbound_receipt_expiry ON gateway.inbound_receipts(expires_at);
 
--- +goose StatementBegin
 CREATE FUNCTION gateway.inbound_credentials(endpoint_key uuid, service_key uuid, revision_key uuid)
 RETURNS TABLE(endpoint_id uuid, id uuid, ciphertext bytea)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
@@ -1655,11 +1593,9 @@ AS $function$
     AND (c.expires_at IS NULL OR c.expires_at > now())
   ORDER BY c.state, c.id;
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION gateway.inbound_credentials(uuid, uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gateway.inbound_credentials(uuid, uuid, uuid) TO sona_gateway;
 
--- +goose StatementBegin
 CREATE FUNCTION gateway.claim_inbound_receipt(
   endpoint_key uuid, service_key uuid, revision_key uuid, credential_key uuid,
   event_key text, body_digest bytea, claim_nonce uuid, retention_seconds integer, request_key uuid
@@ -1709,11 +1645,9 @@ BEGIN
   RETURN 'claimed';
 END;
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION gateway.claim_inbound_receipt(uuid, uuid, uuid, uuid, text, bytea, uuid, integer, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gateway.claim_inbound_receipt(uuid, uuid, uuid, uuid, text, bytea, uuid, integer, uuid) TO sona_gateway;
 
--- +goose StatementBegin
 CREATE FUNCTION gateway.finish_inbound_receipt(endpoint_key uuid, event_key text, claim_nonce uuid, confirmed boolean)
 RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
@@ -1725,11 +1659,9 @@ AS $function$
   )
   SELECT EXISTS(SELECT FROM updated);
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION gateway.finish_inbound_receipt(uuid, text, uuid, boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gateway.finish_inbound_receipt(uuid, text, uuid, boolean) TO sona_gateway;
 
--- +goose StatementBegin
 CREATE FUNCTION gateway.prune_inbound_receipts()
 RETURNS bigint LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
@@ -1744,12 +1676,5 @@ AS $function$
   )
   SELECT count(*) FROM removed;
 $function$;
--- +goose StatementEnd
 REVOKE ALL ON FUNCTION gateway.prune_inbound_receipts() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gateway.prune_inbound_receipts() TO sona_gateway;
-
--- +goose Down
-DROP SCHEMA audit CASCADE;
-DROP SCHEMA gateway CASCADE;
-DROP SCHEMA auth CASCADE;
-DROP SCHEMA management CASCADE;

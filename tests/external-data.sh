@@ -94,9 +94,9 @@ for service in ["migrate", "auth", "server", "gateway"]:
 '
 fixtures up -d --wait postgres redis
 app up -d --build --wait
-migration_count=$(fixtures exec -T postgres psql -X -U sona_admin -d sonaops -Atc \
-  'SELECT count(*) FROM public.goose_db_version WHERE version_id>0 AND is_applied')
-test "$migration_count" -ge 1
+baseline_count=$(fixtures exec -T postgres psql -X -U sona_admin -d sonaops -Atc \
+  'SELECT count(*) FROM gateway.schema_baseline WHERE singleton')
+test "$baseline_count" -eq 1
 CONFIG_DIR="$test_dir/app" python3 tests/external_data.py "$test_dir/settings.env" "$project"
 
 app down --remove-orphans
@@ -105,4 +105,4 @@ fixtures up -d --wait postgres redis
 app up -d --wait
 python3 tests/external_data.py "$test_dir/settings.env" "$project" verify
 
-echo "PASS external data topology, real migration, OIDC, Redis, credentials and persistence across independent stack restarts"
+echo "PASS external data topology, baseline initialization, OIDC, Redis, credentials and persistence across independent stack restarts"
