@@ -147,4 +147,6 @@ Gateway 私网的 `sonaops_gateway_application_first_success_pending` 统计本�
 - `sonaops_gateway_trace_batches_total{result="success|failure"}` 记录接收端确认与失败批次。
 - `sonaops_gateway_trace_spans_total{result="delivered|unconfirmed|dropped"}` 区分确认导出、发送但未完整确认、满队列或停机时未发送。部分确认归入未完整确认，不能据此断言整批丢失。采样排除、尚未结束或待发送的 Span 不计为丢弃。
 
-Server 私网提供全局 `sonaops_webhook_backlog{state="due|failed_over_day"}` 和 `sonaops_webhook_oldest_backlog_seconds`，均为瞬时值。空队列的最早积压年龄为 0。结合 pending 和 sending 总数区分无积压及刚入队。`sonaops_webhook_deliveries{state}` 和 `sonaops_webhook_attempts{state}` 分别统计保留期内各状态的投递与尝试，均为 gauge。授权失效等取消记录计入 cancelled。无端点或事件标识。口径见[积压和持续失败](OUTBOUND_EVENTS.md#积压和持续失败)。
+Server 私网提供全局 `sonaops_webhook_backlog{state="due|waiting_for_endpoint|failed_over_day"}` 和 `sonaops_webhook_oldest_backlog_seconds`，均为瞬时值。`waiting_for_endpoint` 统计已到期、正在等待同端点释放或接管发送租约的待处理投递，属于 due 的子集。空队列的最早积压年龄为 0。结合 pending 和 sending 总数区分无积压及刚入队。`sonaops_webhook_deliveries{state}` 和 `sonaops_webhook_attempts{state}` 分别统计保留期内各状态的投递与尝试，均为 gauge。授权失效等取消记录计入 cancelled。无端点或事件标识。口径见[积压和持续失败](OUTBOUND_EVENTS.md#积压和持续失败)。
+
+`sonaops_webhook_oldest_expired_seconds` 表示存留事件超过到期时间的最长秒数，空积压为 0。`sonaops_webhook_cleanup_removed_events_total` 和 `sonaops_webhook_cleanup_failures_total` 分别记录本实例清理的事件数和失败批次数。

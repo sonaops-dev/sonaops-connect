@@ -392,4 +392,148 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 	if err := service.Metrics(ctx, &buf); err != nil || !bytes.Contains(buf.Bytes(), []byte(`sonaops_webhook_deliveries{state="succeeded"} 1`)) {
 		t.Fatal("bounded webhook metrics", buf.String(), err)
 	}
+	verifyEndpointFairness(t, ctx, service, second, source, typ.ID, epID, owner, other, app, otherApp, input)
+	verifyExpiredDeliveryMaintenance(t, ctx, service, typ.ID, app)
+}
+
+func verifyEndpointFairness(t *testing.T, ctx context.Context, service, otherWorker *Service, source, typeID, endpoint, owner, other, app, otherApp string, input EventInput) {
+	t.Helper()
+	if _, err := service.UpdateType(ctx, typeID, &Grants{DeveloperIDs: []string{owner, other}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ChangeEndpoint(ctx, owner, endpoint, "update", EndpointUpdate{
+		URL: "https://example.com/one", EventTypeIDs: []string{typeID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.db.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
+VALUES ('management_client',$1,'events:publish','application',$2,gen_random_uuid())`, source, otherApp); err != nil {
+		t.Fatal(err)
+	}
+
+	const slowCount = 5
+	input.Recipient = Recipient{Kind: "application", ID: app}
+	var slowEndpoint string
+	for idx := range slowCount {
+		input.EventKey = "slow-" + strconv.Itoa(idx)
+		event, err := service.Accept(ctx, source, input)
+		if err != nil || len(event.Deliveries) != 1 {
+			t.Fatal("queue slow endpoint", event, err)
+		}
+		slowEndpoint = event.Deliveries[0].EndpointID
+		if _, err := service.db.Exec(ctx, "UPDATE management.webhook_deliveries SET next_attempt_at=now()-interval '1 minute' WHERE id=$1", event.Deliveries[0].ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input.EventKey = "healthy"
+	input.Recipient.ID = otherApp
+	healthy, err := service.Accept(ctx, source, input)
+	if err != nil || len(healthy.Deliveries) != 1 {
+		t.Fatal("queue healthy endpoint", healthy, err)
+	}
+	healthyEndpoint := healthy.Deliveries[0].EndpointID
+
+	var workers sync.WaitGroup
+	claims := make(chan *claimedDelivery, 8)
+	for index := range cap(claims) {
+		worker := service
+		if index%2 != 0 {
+			worker = otherWorker
+		}
+		workers.Go(func() {
+			claim, _, err := worker.claim(ctx)
+			if err != nil {
+				t.Error(err)
+			}
+			if claim != nil {
+				claims <- claim
+			}
+		})
+	}
+	workers.Wait()
+	close(claims)
+	claimed := make(map[string]*claimedDelivery)
+	for claim := range claims {
+		if claimed[claim.endpointID] != nil {
+			t.Fatal("two workers leased the same endpoint")
+		}
+		claimed[claim.endpointID] = claim
+	}
+	// A worker may have skipped a locked row just before a competing commit.
+	for len(claimed) < 2 {
+		claim, _, err := otherWorker.claim(ctx)
+		if err != nil || claim == nil || claimed[claim.endpointID] != nil {
+			t.Fatal("a busy endpoint delayed an independent endpoint", claim, err)
+		}
+		claimed[claim.endpointID] = claim
+	}
+	if claimed[slowEndpoint] == nil || claimed[healthyEndpoint] == nil {
+		t.Fatal("unexpected leased endpoints", claimed)
+	}
+	var metrics bytes.Buffer
+	if err := service.Metrics(ctx, &metrics); err != nil ||
+		!strings.Contains(metrics.String(), `sonaops_webhook_backlog{state="waiting_for_endpoint"} 4`) {
+		t.Fatal("same-endpoint backlog metric", err, metrics.String())
+	}
+	if _, err := service.db.Exec(ctx, "UPDATE management.webhook_deliveries SET next_attempt_at=now() WHERE id=$1", claimed[slowEndpoint].id); err != nil {
+		t.Fatal(err)
+	}
+	recovered, _, err := otherWorker.claim(ctx)
+	if err != nil || recovered == nil || recovered.id != claimed[slowEndpoint].id || recovered.lease == claimed[slowEndpoint].lease {
+		t.Fatal("did not recover the oldest expired lease before new same-endpoint work", recovered, err)
+	}
+}
+
+func verifyExpiredDeliveryMaintenance(t *testing.T, ctx context.Context, service *Service, typeID, application string) {
+	t.Helper()
+	var cleanupOnly bool
+	if err := service.db.QueryRow(ctx, `
+SELECT NOT has_table_privilege('sona_server','management.webhook_delivery_events','DELETE')
+AND NOT has_function_privilege('sona_gateway','management.prune_webhook_delivery_events(integer)','EXECUTE')
+AND NOT has_function_privilege('sona_auth','management.prune_webhook_delivery_events(integer)','EXECUTE')`).Scan(&cleanupOnly); err != nil || !cleanupOnly {
+		t.Fatal("unexpected delivery retention privileges", err)
+	}
+	// Fill the head of the expiry index with events whose active leases must
+	// survive cleanup. An unrelated expired event should still be removed.
+	if _, err := service.db.Exec(ctx, `
+WITH endpoints AS (
+  INSERT INTO management.event_endpoints(id,application_id,url,credential_id,credential_ciphertext)
+  SELECT gen_random_uuid(),$1,'https://example.com/retention/' || n,gen_random_uuid(),decode(repeat('00',60),'hex')
+  FROM generate_series(1,$3::int) AS rows(n) RETURNING id
+), events AS (
+  INSERT INTO management.webhook_delivery_events(id,source,event_type_id,recipient_kind,recipient_id,
+    synthetic,source_event_id,digest,body_ciphertext,expires_at)
+  SELECT gen_random_uuid(),'cleanup-fixture',$2,'application',$1,true,id::text,
+    decode(repeat('00',32),'hex'),decode(repeat('00',29),'hex'),now()-interval '2 hours'
+  FROM endpoints RETURNING id,source_event_id
+)
+INSERT INTO management.webhook_deliveries(id,event_id,endpoint_id,endpoint_revision,selection_id,
+  target_url,state,next_attempt_at,lease_token)
+SELECT gen_random_uuid(),e.id,ep.id,1,gen_random_uuid(),
+  'https://example.com/retention/lease','sending',now()+interval '30 seconds',gen_random_uuid()
+FROM events e JOIN endpoints ep ON ep.id=e.source_event_id::uuid`, application, typeID, cleanupBatch); err != nil {
+		t.Fatal("seed expiring leases", err)
+	}
+	if _, err := service.db.Exec(ctx, `
+INSERT INTO management.webhook_delivery_events(id,source,event_type_id,recipient_kind,recipient_id,
+  synthetic,source_event_id,digest,body_ciphertext,expires_at)
+VALUES(gen_random_uuid(),'cleanup-fixture',$1,'application',$2,true,'expired-free',
+  decode(repeat('00',32),'hex'),decode(repeat('00',29),'hex'),now()-interval '1 hour')`, typeID, application); err != nil {
+		t.Fatal("seed deletable event", err)
+	}
+	removed, err := service.purgeExpired(ctx)
+	if err != nil || removed != 1 {
+		t.Fatal("live leases blocked retention", removed, err)
+	}
+	var protected int
+	err = service.db.QueryRow(ctx, "SELECT count(*) FROM management.webhook_delivery_events WHERE source='cleanup-fixture'").Scan(&protected)
+	if err != nil || protected != cleanupBatch {
+		t.Fatal("retention removed a live lease", protected, err)
+	}
+	var metrics bytes.Buffer
+	if err := service.Metrics(ctx, &metrics); err != nil ||
+		!strings.Contains(metrics.String(), "sonaops_webhook_cleanup_removed_events_total 1") ||
+		strings.Contains(metrics.String(), "sonaops_webhook_oldest_expired_seconds 0\n") {
+		t.Fatal("retention progress and remaining expiry metrics", err, metrics.String())
+	}
 }

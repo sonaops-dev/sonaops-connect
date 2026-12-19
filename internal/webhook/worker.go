@@ -23,6 +23,7 @@ const (
 	attemptTimeout = 10 * time.Second
 	leaseSeconds   = 30
 	maxAttempts    = 8
+	cleanupBatch   = 100
 )
 
 type claimedDelivery struct {
@@ -47,23 +48,15 @@ type attemptResult struct {
 
 func (s *Service) Run(ctx context.Context) {
 	var workers sync.WaitGroup
-	for index := range workerCount {
-		workers.Go(func() {
-			s.runWorker(ctx, index == 0)
-		})
+	for range workerCount {
+		workers.Go(func() { s.runWorker(ctx) })
 	}
+	workers.Go(func() { s.runCleanup(ctx) })
 	workers.Wait()
 }
 
-func (s *Service) runWorker(ctx context.Context, retain bool) {
-	var nextCleanup time.Time
+func (s *Service) runWorker(ctx context.Context) {
 	for ctx.Err() == nil {
-		if retain && time.Now().After(nextCleanup) {
-			nextCleanup = time.Now().Add(time.Minute)
-			if err := s.purgeExpired(ctx); err != nil && ctx.Err() == nil {
-				slog.Warn("webhook delivery retention unavailable")
-			}
-		}
 		hadWork, err := s.workOne(ctx)
 		if hadWork && err == nil {
 			continue
@@ -71,26 +64,48 @@ func (s *Service) runWorker(ctx context.Context, retain bool) {
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("webhook delivery queue unavailable")
 		}
-		wait := time.NewTimer(time.Second)
+		timer := time.NewTimer(time.Second)
 		select {
 		case <-ctx.Done():
-			wait.Stop()
+			timer.Stop()
 			return
-		case <-wait.C:
+		case <-timer.C:
 		}
 	}
 }
 
-func (s *Service) purgeExpired(ctx context.Context) error {
+func (s *Service) runCleanup(ctx context.Context) {
+	for ctx.Err() == nil {
+		next := time.Minute
+		removed, err := s.purgeExpired(ctx)
+		if err != nil && ctx.Err() == nil {
+			s.cleanupFailures.Add(1)
+			slog.Warn("webhook delivery retention unavailable")
+		}
+		if removed == cleanupBatch {
+			// A full batch indicates that more eligible events may remain.
+			next = time.Second
+		}
+		timer := time.NewTimer(next)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (s *Service) purgeExpired(ctx context.Context) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_, err := s.db.Exec(ctx, `
-DELETE FROM management.webhook_delivery_events AS event
-WHERE id IN (SELECT id FROM management.webhook_delivery_events
-  WHERE expires_at <= now() ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED)
-AND NOT EXISTS (SELECT 1 FROM management.webhook_deliveries
-  WHERE event_id=event.id AND state='sending' AND next_attempt_at > now())`)
-	return err
+	var removed int64
+	err := s.db.QueryRow(ctx, "SELECT management.prune_webhook_delivery_events($1)", cleanupBatch).Scan(&removed)
+	if err != nil {
+		return 0, err
+	}
+	s.cleanupRemoved.Add(uint64(removed))
+	return removed, nil
 }
 
 func (s *Service) workOne(ctx context.Context) (bool, error) {
@@ -113,7 +128,7 @@ func (s *Service) workOne(ctx context.Context) (bool, error) {
 func (s *Service) claim(ctx context.Context) (*claimedDelivery, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return nil, false, err
 	}
@@ -126,8 +141,13 @@ SELECT d.id::text, d.event_id::text, d.endpoint_id, d.target_url, d.state, d.att
   e.source, e.body_ciphertext, e.expires_at, e.expires_at <= now()
 FROM management.webhook_deliveries d
 JOIN management.webhook_delivery_events e ON e.id=d.event_id
+JOIN management.event_endpoints endpoint ON endpoint.id=d.endpoint_id
 WHERE d.state IN ('pending', 'sending') AND d.next_attempt_at <= now()
-ORDER BY d.next_attempt_at, d.id FOR UPDATE OF d SKIP LOCKED LIMIT 1`).Scan(
+  AND (d.state='sending' OR NOT EXISTS (
+    SELECT 1 FROM management.webhook_deliveries occupied
+    WHERE occupied.endpoint_id=d.endpoint_id AND occupied.state='sending'
+  ))
+ORDER BY d.next_attempt_at, d.id FOR UPDATE OF d,endpoint SKIP LOCKED LIMIT 1`).Scan(
 		&item.id, &item.eventID, &item.endpointID, &item.targetURL, &state, &item.attempt, &item.cycleAttempt,
 		&item.source, &item.payload, &item.expiresAt, &expired,
 	)
@@ -162,12 +182,22 @@ WHERE id=$1`, item.id, reason); err != nil {
 	item.attempt++
 	item.cycleAttempt++
 	item.lease = platform.UUID()
-	if _, err := tx.Exec(ctx, `
+	// The endpoint lock serializes claims. Recheck availability with a fresh
+	// statement snapshot after acquiring it, since another worker may have
+	// committed its lease after the first statement began.
+	tag, err := tx.Exec(ctx, `
 UPDATE management.webhook_deliveries
 SET state='sending', attempts=attempts+1, cycle_attempts=cycle_attempts+1,
  next_attempt_at=now() + make_interval(secs => $2), lease_token=$3, updated_at=now()
-WHERE id=$1`, item.id, leaseSeconds, item.lease); err != nil {
+WHERE id=$1 AND (state='sending' OR NOT EXISTS (
+  SELECT 1 FROM management.webhook_deliveries occupied
+  WHERE occupied.endpoint_id=$4 AND occupied.state='sending'
+))`, item.id, leaseSeconds, item.lease, item.endpointID)
+	if err != nil {
 		return nil, false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, true, nil
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO management.webhook_delivery_attempts(delivery_id, number)
 VALUES($1, $2)`, item.id, item.attempt); err != nil {
@@ -321,11 +351,19 @@ UNION ALL
 SELECT 'backlog','due',count(*) FROM management.webhook_deliveries
  WHERE state IN ('pending','sending') AND next_attempt_at<=now()
 UNION ALL
+SELECT 'backlog','waiting_for_endpoint',count(*) FROM management.webhook_deliveries d
+ WHERE d.state='pending' AND d.next_attempt_at<=now()
+   AND EXISTS (SELECT 1 FROM management.webhook_deliveries occupied
+               WHERE occupied.endpoint_id=d.endpoint_id AND occupied.state='sending')
+UNION ALL
 SELECT 'backlog','failed_over_day',count(*) FROM management.webhook_deliveries
  WHERE state='failed' AND updated_at<=now()-interval '24 hours'
 UNION ALL
 SELECT 'age','oldest',greatest(0,floor(extract(epoch FROM now()-min(created_at))))::bigint
- FROM management.webhook_deliveries WHERE state IN ('pending','sending')`)
+ FROM management.webhook_deliveries WHERE state IN ('pending','sending')
+UNION ALL
+SELECT 'age','oldest_expired',greatest(0,floor(extract(epoch FROM now()-min(expires_at))))::bigint
+ FROM management.webhook_delivery_events WHERE expires_at<=now()`)
 	if err != nil {
 		return err
 	}
@@ -346,7 +384,7 @@ SELECT 'age','oldest',greatest(0,floor(extract(epoch FROM now()-min(created_at))
 		name   string
 		labels []string
 	}{
-		{"backlog", []string{"due", "failed_over_day"}},
+		{"backlog", []string{"due", "waiting_for_endpoint", "failed_over_day"}},
 		{"deliveries", []string{"pending", "sending", "succeeded", "failed", "cancelled"}},
 		{"attempts", []string{"sending", "succeeded", "retry", "failed", "cancelled", "lease_expired"}},
 	} {
@@ -359,6 +397,14 @@ SELECT 'age','oldest',greatest(0,floor(extract(epoch FROM now()-min(created_at))
 			}
 		}
 	}
-	_, err = fmt.Fprintf(w, "# TYPE sonaops_webhook_oldest_backlog_seconds gauge\nsonaops_webhook_oldest_backlog_seconds %d\n", values["age:oldest"])
+	_, err = fmt.Fprintf(w, `# TYPE sonaops_webhook_oldest_backlog_seconds gauge
+sonaops_webhook_oldest_backlog_seconds %d
+# TYPE sonaops_webhook_oldest_expired_seconds gauge
+sonaops_webhook_oldest_expired_seconds %d
+# TYPE sonaops_webhook_cleanup_removed_events_total counter
+sonaops_webhook_cleanup_removed_events_total %d
+# TYPE sonaops_webhook_cleanup_failures_total counter
+sonaops_webhook_cleanup_failures_total %d
+`, values["age:oldest"], values["age:oldest_expired"], s.cleanupRemoved.Load(), s.cleanupFailures.Load())
 	return err
 }

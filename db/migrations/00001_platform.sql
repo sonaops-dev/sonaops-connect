@@ -1606,6 +1606,8 @@ CREATE TABLE management.webhook_deliveries (
 );
 CREATE INDEX webhook_deliveries_due ON management.webhook_deliveries(next_attempt_at, id)
   WHERE state IN ('pending', 'sending');
+CREATE UNIQUE INDEX webhook_delivery_one_lease_per_endpoint ON management.webhook_deliveries(endpoint_id)
+  WHERE state = 'sending';
 CREATE INDEX webhook_deliveries_target_time ON management.webhook_deliveries(endpoint_id, created_at DESC, id);
 
 CREATE TABLE management.webhook_delivery_attempts (
@@ -1648,7 +1650,24 @@ GRANT UPDATE (published) ON management.event_types TO sona_server;
 GRANT UPDATE (url,revision,verified,enabled,credential_id,credential_ciphertext,rotated_at)
   ON management.event_endpoints TO sona_server;
 GRANT SELECT, INSERT, DELETE ON management.event_grants, management.event_selections TO sona_server;
-GRANT SELECT, INSERT, DELETE ON management.webhook_delivery_events TO sona_server;
+GRANT SELECT, INSERT ON management.webhook_delivery_events TO sona_server;
+CREATE FUNCTION management.prune_webhook_delivery_events(batch_size integer) RETURNS bigint
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $function$
+  WITH expired AS (
+    SELECT e.id FROM management.webhook_delivery_events e
+    WHERE e.expires_at <= now() AND NOT EXISTS (
+      SELECT 1 FROM management.webhook_deliveries d
+      WHERE d.event_id=e.id AND d.state='sending' AND d.next_attempt_at > now()
+    )
+    ORDER BY e.expires_at, e.id LIMIT greatest(1, least(batch_size, 100)) FOR UPDATE OF e SKIP LOCKED
+  ), removed AS (
+    DELETE FROM management.webhook_delivery_events event USING expired WHERE event.id=expired.id
+    RETURNING 1
+  )
+  SELECT count(*) FROM removed;
+$function$;
+REVOKE ALL ON FUNCTION management.prune_webhook_delivery_events(integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION management.prune_webhook_delivery_events(integer) TO sona_server;
 GRANT SELECT, INSERT ON management.webhook_deliveries, management.webhook_delivery_attempts TO sona_server;
 GRANT UPDATE (state, cycle_attempts, attempts, replays, next_attempt_at, lease_token, last_reason, last_status, updated_at)
   ON management.webhook_deliveries TO sona_server;

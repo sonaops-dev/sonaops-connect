@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,12 +32,14 @@ var (
 )
 
 type Service struct {
-	db         *pgxpool.Pool
-	masterKey  []byte
-	policy     egressPolicy
-	client     *http.Client
-	challenges chan struct{}
-	audit      func(context.Context, pgx.Tx, string, string) error
+	cleanupRemoved  atomic.Uint64
+	cleanupFailures atomic.Uint64
+	db              *pgxpool.Pool
+	masterKey       []byte
+	policy          egressPolicy
+	client          *http.Client
+	challenges      chan struct{}
+	audit           func(context.Context, pgx.Tx, string, string) error
 }
 
 type Delivery struct {
