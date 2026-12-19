@@ -506,8 +506,10 @@ export default {
   'inventory.filter': 'All observations',
   'inventory.note':
     'Only retained terminal calls since the current assignment are counted. Missing logs cannot prove non-use. Idle requires an older call. Repeated failures means the last three calls in the window were rejected or failed.',
+  'inventory.partialRetention':
+    'The requested range starts at {requested}. Retained history starts at {available}.',
   'inventory.unassigned': 'No visible assignment',
-  'inventory.unobserved': 'No recorded calls',
+  'inventory.unobserved': 'No retained calls',
   'inventory.no_success': 'No recorded success',
   'inventory.idle': 'No recent use',
   'inventory.failing': 'Repeated failures',

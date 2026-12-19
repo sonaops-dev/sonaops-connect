@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
 var inventoryScopes = []string{"apis:read", "logs:read", "developers:read", "applications:read"}
@@ -39,10 +40,12 @@ type inventoryRow struct {
 	Reasons       []string   `json:"reasons"`
 }
 type inventoryReport struct {
-	To   time.Time      `json:"to"`
-	From time.Time      `json:"from"`
-	Rows []inventoryRow `json:"rows"`
-	Next string         `json:"next,omitempty"`
+	To            time.Time      `json:"to"`
+	From          time.Time      `json:"from"`
+	RequestedFrom time.Time      `json:"requested_from"`
+	RetainedFrom  time.Time      `json:"retained_from"`
+	Rows          []inventoryRow `json:"rows"`
+	Next          string         `json:"next,omitempty"`
 }
 
 func (s *service) inventoryHTTP(w http.ResponseWriter, r *http.Request) {
@@ -117,27 +120,23 @@ func (s *service) readInventory(ctx context.Context, q inventoryQuery) (inventor
 	if err = tx.QueryRow(ctx, "SELECT coalesce(version_id,0),now() FROM gateway.active").Scan(&base, &out.To); err != nil {
 		return out, err
 	}
-	out.From = out.To.Add(-time.Duration(q.Days) * 24 * time.Hour)
-	snap, err := loadRelease(ctx, tx, base)
+	out.To = out.To.UTC()
+	out.RequestedFrom = out.To.Add(-time.Duration(q.Days) * 24 * time.Hour)
+	_, policy, err := platform.ReadOperatingPolicy(ctx, store.New(tx))
 	if err != nil {
 		return out, err
 	}
-	type published struct {
-		ID        string `json:"id"`
-		Name      string `json:"name"`
-		State     string `json:"state"`
-		ProductID string `json:"product_id"`
+	if err := tx.QueryRow(ctx, "SELECT audit.call_history_since($1,$2)", out.To, policy.CallRetentionDays).Scan(&out.RetainedFrom); err != nil {
+		return out, err
 	}
-	routes := make([]published, 0, len(snap.Routes))
-	for _, route := range snap.Routes {
-		p := published{ID: route.ID, Name: route.Name, ProductID: route.ProductID}
-		if route.ConsumerVersion != nil {
-			p.State = route.ConsumerVersion.State
-		}
-		routes = append(routes, p)
+	out.RetainedFrom = out.RetainedFrom.UTC()
+	out.From = out.RequestedFrom
+	if out.RetainedFrom.After(out.From) {
+		out.From = out.RetainedFrom
 	}
-	rows, err := tx.Query(ctx, inventorySQL, managementAccess(ctx).ActorType(), actor(ctx).ID, admin, routes,
-		q.After, strings.TrimSpace(q.Search), out.From, q.Reason, q.Limit+1, q.ProductID)
+	rows, err := tx.Query(ctx, inventorySQL, managementAccess(ctx).ActorType(), actor(ctx).ID, admin, base,
+		q.After, strings.TrimSpace(q.Search), out.From, q.Reason, q.Limit+1, q.ProductID,
+		out.RetainedFrom, out.To, !out.RetainedFrom.After(out.RequestedFrom))
 	if err != nil {
 		return out, err
 	}
@@ -163,30 +162,62 @@ WITH permissions AS MATERIALIZED (
  FROM management.application_apis link JOIN management.applications a ON a.id=link.application_id
  WHERE $3 OR EXISTS(SELECT FROM permissions p WHERE p.scope='applications:read' AND p.resource_kind='application' AND p.resource_id=a.id)
 ), visible AS (
- SELECT concat(api.id,'/',d.id,'/',a.id) AS key,api.id::text api_id,coalesce(r.name,api.name) api_name,
+ SELECT concat(api.id,'/',d.id,'/',a.id) AS key,api.id::text api_id,coalesce(r.public_definition->>'name',api.name) api_name,
  d.id::text developer_id,d.name developer,a.id::text app_id,a.name app,
  greatest(g.granted_at,a.assigned_at) AS since,d.enabled dev_enabled,a.enabled app_enabled,
- api.enabled api_enabled,r.id IS NULL unpublished,r.state,
+ api.enabled api_enabled,r.api_id IS NULL unpublished,r.public_definition->'consumer_version'->>'state' AS state,
  (api.consumer_retired_at IS NOT NULL OR api.consumer_sunset_at<=now()) retired
  FROM management.developer_api_permissions g
  JOIN management.apis api ON api.id=g.api_id
  JOIN management.api_groups draft_group ON draft_group.id=api.group_id
  JOIN management.developers d ON d.id=g.developer_id
  LEFT JOIN assignments a ON a.api_id=g.api_id AND a.developer_id=g.developer_id
- LEFT JOIN jsonb_to_recordset($4::jsonb) r(id uuid,name text,state text,product_id uuid) ON r.id=api.id
+ LEFT JOIN management.release_api_catalog r ON r.api_id=api.id AND r.version_id=$4
  WHERE ($10='' OR coalesce(r.product_id,draft_group.product_id)=nullif($10,'')::uuid)
  AND ($3 OR (
  EXISTS(SELECT FROM permissions p WHERE p.scope='apis:read' AND p.resource_kind='api' AND p.resource_id=api.id)
  AND EXISTS(SELECT FROM permissions p WHERE p.scope='logs:read' AND p.resource_kind='api' AND p.resource_id=api.id)
  AND EXISTS(SELECT FROM permissions p WHERE p.scope='developers:read' AND p.resource_kind='developer' AND p.resource_id=d.id)))
+), candidates AS MATERIALIZED (
+ SELECT * FROM visible v
+ WHERE v.key>$5 AND ($6='' OR strpos(lower(concat_ws(' ',key,api_name,developer,app)),lower($6))>0)
+ ORDER BY key LIMIT (CASE WHEN $8='' THEN $9::bigint ELSE NULL END)
+), filtered_samples AS (
+ SELECT v.key,c.occurred_at,audit.call_category(c.outcome,c.termination_reason) AS category,
+        row_number() OVER(PARTITION BY v.key ORDER BY c.occurred_at DESC,c.id DESC) AS n
+ FROM audit.calls c JOIN candidates v ON c.app_id=v.app_id AND c.api_id=v.api_id
+ WHERE $8<>'' AND c.occurred_at>=$11 AND c.occurred_at<$12 AND c.occurred_at>=v.since
+), filtered_activity AS (
+ SELECT key,max(occurred_at) AS last_call,max(occurred_at) FILTER(WHERE category='success') AS last_success,
+        count(*) FILTER(WHERE occurred_at>=$7) AS recent,
+        count(*) FILTER(WHERE n<=3 AND occurred_at>=$7 AND category IN ('errors','rejected'))=3 AS last_three_failed
+ FROM filtered_samples GROUP BY key
+), observed AS (
+ SELECT v.*,coalesce(page_activity.last_call,f.last_call) AS last_call,
+        coalesce(page_activity.last_success,f.last_success) AS last_success,
+        coalesce(page_activity.recent,f.recent,0) AS recent,
+        coalesce(page_activity.last_three_failed,f.last_three_failed,false) AS last_three_failed
+ FROM candidates v
+ LEFT JOIN filtered_activity f USING (key)
+ LEFT JOIN LATERAL (
+  SELECT max(occurred_at) AS last_call,max(occurred_at) FILTER(WHERE category='success') AS last_success,
+   count(*) FILTER(WHERE occurred_at>=$7) AS recent,
+   count(*) FILTER(WHERE n<=3 AND occurred_at>=$7 AND category IN ('errors','rejected'))=3 AS last_three_failed
+  FROM (
+   SELECT occurred_at,audit.call_category(outcome,termination_reason) AS category,
+          row_number() OVER(ORDER BY occurred_at DESC,id DESC) AS n
+   FROM audit.calls c WHERE $8='' AND c.app_id=v.app_id AND c.api_id=v.api_id
+     AND occurred_at>=greatest(v.since,$11) AND occurred_at<$12
+  ) samples
+ ) page_activity ON $8=''
 ), assessed AS (
- SELECT v.*,c.last_call,c.last_success,c.recent,
+ SELECT o.*,
  array_remove(ARRAY[
  CASE WHEN app_id IS NULL THEN 'unassigned' END,
  CASE WHEN app_id IS NOT NULL AND last_call IS NULL THEN 'unobserved' END,
  CASE WHEN last_call IS NOT NULL AND last_success IS NULL THEN 'no_success' END,
- CASE WHEN app_id IS NOT NULL AND since<=$7 AND last_call<$7 THEN 'idle' END,
- CASE WHEN c.last_three_failed THEN 'failing' END,
+ CASE WHEN $13 AND app_id IS NOT NULL AND since<=$7 AND last_call<$7 THEN 'idle' END,
+ CASE WHEN last_three_failed THEN 'failing' END,
  CASE WHEN NOT dev_enabled THEN 'developer_disabled' END,
  CASE WHEN NOT app_enabled THEN 'application_disabled' END,
  CASE WHEN NOT api_enabled THEN 'api_disabled' END,
@@ -194,16 +225,8 @@ WITH permissions AS MATERIALIZED (
  CASE WHEN state='retired' OR retired THEN 'retired' END,
  CASE WHEN unpublished THEN 'unpublished' END
  ],NULL) reasons
- FROM visible v CROSS JOIN LATERAL (
- SELECT max(occurred_at) last_call,max(occurred_at) FILTER(WHERE category='success') last_success,
- count(*) FILTER(WHERE occurred_at>=$7) recent,
- count(*) FILTER(WHERE n<=3 AND occurred_at>=$7 AND category IN ('errors','rejected'))=3 last_three_failed
- FROM (SELECT occurred_at,audit.call_category(outcome,termination_reason) category,
- row_number() OVER(ORDER BY occurred_at DESC,id DESC) n
- FROM audit.calls c WHERE c.app_id=v.app_id AND c.api_id=v.api_id AND occurred_at>=v.since AND occurred_at<now()) samples
- ) c
- WHERE v.key>$5 AND ($6='' OR strpos(lower(concat_ws(' ',key,api_name,developer,app)),lower($6))>0)
+ FROM observed o
 )
 SELECT key,api_id,api_name,developer_id,developer,coalesce(app_id,''),coalesce(app,''),since,last_call,last_success,recent,reasons
 FROM assessed WHERE $8='' OR $8=ANY(reasons)
-ORDER BY key LIMIT $9`
+ORDER BY key LIMIT $9::bigint`

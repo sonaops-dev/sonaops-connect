@@ -928,6 +928,33 @@ WHERE inheritance.inhparent = 'audit.calls'::regclass
 $function$;
 REVOKE ALL ON FUNCTION audit.call_partitions() FROM PUBLIC;
 
+CREATE TABLE audit.call_retention (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  oldest_intact_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO audit.call_retention DEFAULT VALUES;
+
+-- Reporting covers only the configured window and contiguous UTC partitions.
+-- A previous cleanup can establish a later boundary than the current policy.
+CREATE FUNCTION audit.call_history_since(window_end timestamptz, retention_days integer) RETURNS timestamptz
+LANGUAGE sql STABLE SET search_path = pg_catalog AS $function$
+  WITH bounds AS (
+    SELECT (window_end AT TIME ZONE 'UTC')::date AS today,
+           window_end-make_interval(hours => retention_days * 24) AS policy_cutoff
+  ), available AS MATERIALIZED (
+    SELECT utc_day FROM audit.call_partitions()
+  ), gap AS (
+    SELECT max(bounds.today-days.offset_days) AS missing_day
+    FROM bounds CROSS JOIN generate_series(0, retention_days) AS days(offset_days)
+    WHERE NOT EXISTS (SELECT FROM available p WHERE p.utc_day=bounds.today-days.offset_days)
+  )
+  SELECT least(window_end, greatest(bounds.policy_cutoff, floor.oldest_intact_at,
+    ((gap.missing_day+1)::timestamp AT TIME ZONE 'UTC')))
+  FROM bounds CROSS JOIN gap CROSS JOIN audit.call_retention floor;
+$function$;
+REVOKE ALL ON FUNCTION audit.call_history_since(timestamptz, integer) FROM PUBLIC;
+
+
 CREATE FUNCTION audit.create_call_partition(utc_day date) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog AS $function$
 DECLARE
@@ -968,6 +995,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog SET lock_timeout 
 DECLARE
   cutoff timestamptz;
   partition_name text;
+  partition_day date;
 BEGIN
   IF retention_days IS NULL OR retention_days NOT BETWEEN 1 AND 365 THEN
     RAISE EXCEPTION 'invalid call retention days';
@@ -976,10 +1004,11 @@ BEGIN
     RETURN;
   END IF;
   cutoff := now() - make_interval(hours => retention_days * 24);
-  SELECT name INTO partition_name FROM audit.call_partitions()
+  SELECT name, utc_day INTO partition_name, partition_day FROM audit.call_partitions()
   WHERE utc_day < (cutoff AT TIME ZONE 'UTC')::date ORDER BY utc_day LIMIT 1;
   IF FOUND THEN
     EXECUTE format('DROP TABLE audit.%I', partition_name);
+    UPDATE audit.call_retention SET oldest_intact_at=greatest(oldest_intact_at, (partition_day+1)::timestamp AT TIME ZONE 'UTC');
   END IF;
 END
 $function$;
@@ -1009,6 +1038,9 @@ BEGIN
   WHERE call.occurred_at = expired.occurred_at AND call.id = expired.id
     AND call.occurred_at >= boundary_start AND call.occurred_at < cutoff;
   GET DIAGNOSTICS removed = ROW_COUNT;
+  IF removed > 0 THEN
+    UPDATE audit.call_retention SET oldest_intact_at=greatest(oldest_intact_at, cutoff);
+  END IF;
   RETURN removed;
 END
 $function$;
@@ -1080,9 +1112,9 @@ GRANT SELECT, INSERT ON gateway.versions TO sona_server;
 GRANT USAGE ON SEQUENCE gateway.versions_id_seq TO sona_server;
 GRANT SELECT, UPDATE ON gateway.active TO sona_server;
 GRANT SELECT, INSERT, DELETE ON audit.events TO sona_server;
-GRANT SELECT ON audit.calls TO sona_server;
+GRANT SELECT ON audit.calls, audit.call_retention TO sona_server;
 GRANT EXECUTE ON FUNCTION audit.call_partitions(), audit.prepare_call_partitions(), audit.drop_expired_call_partition(integer),
-  audit.prune_call_boundary(integer) TO sona_server;
+  audit.prune_call_boundary(integer), audit.call_history_since(timestamptz, integer) TO sona_server;
 GRANT USAGE ON SEQUENCE audit.events_id_seq TO sona_server;
 
 GRANT USAGE ON SCHEMA management, auth, audit TO sona_auth;

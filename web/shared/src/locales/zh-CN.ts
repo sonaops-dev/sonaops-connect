@@ -464,8 +464,9 @@ export default {
   'inventory.filter': '全部观察结果',
   'inventory.note':
     '仅计入本次分配以来留存的终态调用。日志缺失无法证明未使用。长期未用需有更早的调用记录。连续失败表示窗口内最后三次调用均被拒绝或失败。',
+  'inventory.partialRetention': '所选区间从 {requested} 开始，记录保留范围从 {available} 开始。',
   'inventory.unassigned': '无可见分配',
-  'inventory.unobserved': '无调用记录',
+  'inventory.unobserved': '无留存调用记录',
   'inventory.no_success': '无成功记录',
   'inventory.idle': '长期未用',
   'inventory.failing': '连续失败',

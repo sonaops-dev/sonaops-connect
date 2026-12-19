@@ -27,6 +27,7 @@ BEGIN
     RAISE EXCEPTION 'Call retention privileges are incorrect';
   END IF;
 
+  UPDATE audit.call_retention SET oldest_intact_at=old_call;
   PERFORM audit.create_call_partition((old_call AT TIME ZONE 'UTC')::date);
   INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,status,code,
     response_format,latency_ms,outcome,service_observation,termination_reason,write_outcome_unknown)
@@ -51,6 +52,10 @@ BEGIN
     OR EXISTS (SELECT FROM audit.calls WHERE request_id='expired_boundary')
     OR (SELECT count(*) FROM audit.calls WHERE request_id IN ('at_cutoff','recent')) <> 2 THEN
     RAISE EXCEPTION 'Cutoff cleanup did not preserve the exact boundary, removed %', boundary_removed;
+  END IF;
+  IF (SELECT oldest_intact_at FROM audit.call_retention) IS DISTINCT FROM cutoff
+    OR audit.call_history_since(now(), 90) IS DISTINCT FROM cutoff THEN
+    RAISE EXCEPTION 'Increasing retention claimed history already deleted at the cutoff';
   END IF;
 
   INSERT INTO management.developers(name,kind) VALUES ('Grant retention', 'organization') RETURNING id INTO developer;

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/contract"
@@ -42,17 +43,22 @@ func verifyInventory(t *testing.T, admin context.Context, s *service, exec func(
 	grant("applications:read", "application", apps["failed_only"])
 	exec("UPDATE management.developer_api_permissions SET granted_at=now()-interval '90 days' WHERE developer_id=$1 AND api_id=$2", owner, apiID)
 	exec("UPDATE management.application_apis SET assigned_at=now()-interval '90 days' WHERE application_id=$1 AND api_id=$2", apps["parallel"], apiID)
-	exec("SELECT audit.create_call_partition(((now()-interval '31 days') AT TIME ZONE 'UTC')::date)")
+	exec("SELECT audit.create_call_partition((now() AT TIME ZONE 'UTC')::date-day) FROM generate_series(0,8) AS days(day)")
+	exec("UPDATE audit.call_retention SET oldest_intact_at=now()-interval '10 days'")
 	exec(`INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,outcome,service_observation,termination_reason,write_outcome_unknown)
  SELECT md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$1,now(),gen_random_uuid()::text,$2,$3,'GET',200,'OK','json',1,'rejected','ignored','business_rejected',false FROM generate_series(1,3)
- UNION ALL SELECT md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$1::jsonb,now()-interval '31 days',gen_random_uuid()::text,$4,$3,'GET',200,'OK','json',1,'success','success','completed',false`, fixtureTiming, apps["failed_only"], apiID, apps["parallel"])
+ UNION ALL SELECT md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$1::jsonb,now()-interval '8 days',gen_random_uuid()::text,$4,$3,'GET',200,'OK','json',1,'success','success','completed',false`, fixtureTiming, apps["failed_only"], apiID, apps["parallel"])
 	out = read(inventoryQuery{Reason: "failing"})
 	if len(out.Rows) != 1 || out.Rows[0].Recent != 3 || !slices.Contains(out.Rows[0].Reasons, "no_success") {
 		t.Fatalf("failure sequence: %+v", out)
 	}
-	out = read(inventoryQuery{Reason: "idle"})
+	out = read(inventoryQuery{Days: 7, Reason: "idle"})
 	if len(out.Rows) != 1 || out.Rows[0].Success == nil || out.Rows[0].Recent != 0 {
 		t.Fatalf("idle evidence: %+v", out)
+	}
+	out = read(inventoryQuery{Days: 90, Reason: "idle"})
+	if len(out.Rows) != 0 || out.To.Sub(out.RequestedFrom) != 90*24*time.Hour || !out.From.Equal(out.RetainedFrom) || !out.From.After(out.RequestedFrom) {
+		t.Fatalf("Unavailable history was presented as long-term inactivity: %+v", out)
 	}
 	out = read(inventoryQuery{Limit: 1})
 	if out.Next == "" || len(read(inventoryQuery{Limit: 1, After: out.Next}).Rows) != 1 {

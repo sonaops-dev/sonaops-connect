@@ -116,7 +116,7 @@ Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/ove
 | `sonaops_server_call_retention_overdue_seconds` | 最旧的过期调用记录超过已配置截止时间的秒数。无过期记录时为 0 |
 | `sonaops_server_retention_failures_total` | 本进程的分区维护、日志清理和临时管理记录清理失败次数 |
 
-运行策略或数据库不可用时省略两项查询指标。Server 每分钟检查分区，每次最多移除一份已完全过期的分区。滚动截止日的分批删除有时间与批次上限，数据库竞争和大幅调整保留日数均可能暂时产生积压。调用审计队列丢弃须另查 Gateway 的 `sonaops_gateway_audit_dropped_total`。
+运行策略或数据库不可用时省略两项查询指标。Server 每分钟检查分区，每次最多移除一份已完全过期的分区。滚动截止日的分批删除有时间与批次上限，数据库竞争和大幅调整保留日数均可能暂时产生积压。清理与最早可完整观察时间的更新在同一事务执行。授权盘点采用配置、连续 UTC 分区和已执行清理中最严格的起点，延长保留期不会恢复被删除的区间。调用审计队列丢弃须另查 Gateway 的 `sonaops_gateway_audit_dropped_total`。
 
 Gateway 私网的 `sonaops_gateway_application_first_success_pending` 统计本实例待确认的应用数。`sonaops_gateway_application_first_success_retries_total` 记录写入失败后仍保留的批次，`sonaops_gateway_application_first_success_dropped_total` 记录待处理集合已满或停止时丢弃的候选。进程异常退出前尚未确认的候选由后续成功调用重新提交。
 

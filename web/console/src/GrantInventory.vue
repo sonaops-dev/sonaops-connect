@@ -37,7 +37,14 @@ type Entry = {
   recent_calls: number
   reasons: Reason[]
 }
-type Report = { from: string; to: string; rows: Entry[]; next?: string }
+type Report = {
+  from: string
+  to: string
+  requested_from: string
+  retained_from: string
+  rows: Entry[]
+  next?: string
+}
 const filters = computed(() => reasons.map((value) => ({ value, label: t(`inventory.${value}`) })))
 const report = ref<Report>()
 const visible = ref(false),
@@ -147,6 +154,17 @@ async function load(history?: string[]) {
     >
     <template v-if="report">
       <p>{{ timestamp(report.from) }} – {{ timestamp(report.to) }}</p>
+      <Alert
+        v-if="Date.parse(report.requested_from) < Date.parse(report.from)"
+        type="warning"
+      >
+        {{
+          t('inventory.partialRetention', {
+            requested: timestamp(report.requested_from),
+            available: timestamp(report.from),
+          })
+        }}
+      </Alert>
       <p v-if="!report.rows.length">{{ t('deps.empty') }}</p>
       <article
         v-for="row in report.rows"
