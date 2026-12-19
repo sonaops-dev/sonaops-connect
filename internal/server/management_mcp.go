@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -69,7 +70,6 @@ type mcpAPISearch struct {
 }
 
 type mcpAPIListing struct {
-	ID     string `json:"-"`
 	Key    string `json:"key"`
 	Name   string `json:"name"`
 	Method string `json:"method"`
@@ -587,30 +587,19 @@ func (s *service) mcpResources(ctx context.Context, query string) (mcpItems[mcpR
 }
 
 func (s *service) listMCPAPIs(ctx context.Context, in mcpAPISearch) (mcpAPIPages, error) {
-	const pageSize = 100
-	if len(in.Search) > 200 || in.After != "" && !contract.ResourceKey(in.After) {
-		return mcpAPIPages{}, managementmcp.ToolError{Code: "INVALID_FILTER", Message: "Supply a search value up to 200 bytes and a valid cursor key."}
+	filter, valid := parseAPIListFilters(url.Values{"search": {in.Search}, "cursor": {in.After}, "limit": {"100"}})
+	if !valid {
+		return mcpAPIPages{}, managementmcp.ToolError{Code: "INVALID_FILTER", Message: "Supply a search value up to 200 characters and a valid cursor key."}
 	}
-	rows, err := s.DB.Query(ctx, `SELECT id::text,key,name,method,path FROM management.apis
-WHERE key>$1 AND ($2='' OR strpos(lower(key || ' ' || name || ' ' || path),lower($2))>0)
- AND ($4::boolean OR EXISTS(SELECT 1 FROM management.resource_permissions p WHERE p.resource_id=management.apis.id
- AND p.actor_type=$5 AND p.actor_key=$6 AND p.scope='apis:read' AND p.resource_kind='api'))
-ORDER BY key LIMIT $3`, in.After, strings.TrimSpace(in.Search), pageSize+1, actor(ctx).Role == "admin", managementAccess(ctx).ActorType(), actor(ctx).ID)
+	page, err := s.readAPISummaries(ctx, filter)
 	if err != nil {
 		return mcpAPIPages{}, err
 	}
-	items, err := pgx.AppendRows([]mcpAPIListing{}, rows, pgx.RowToStructByPos[mcpAPIListing])
-	if err != nil {
-		return mcpAPIPages{}, err
+	items := make([]mcpAPIListing, 0, len(page.Items))
+	for _, row := range page.Items {
+		items = append(items, mcpAPIListing{Key: row.Key, Name: row.Name, Method: row.Method, Path: row.Path})
 	}
-	items, err = filterResourceRows(ctx, s, "apis:read", "api", items, func(item mcpAPIListing) string { return item.ID })
-	if err != nil {
-		return mcpAPIPages{}, err
-	}
-	if len(items) > pageSize {
-		return mcpAPIPages{Items: items[:pageSize], Next: items[pageSize-1].Key}, nil
-	}
-	return mcpAPIPages{Items: items}, nil
+	return mcpAPIPages{Items: items, Next: page.NextCursor}, nil
 }
 
 func (s *service) mcpDraft(ctx context.Context, key string) (api, error) {

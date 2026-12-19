@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/server/catalog"
 )
 
 type overviewApp struct {
@@ -68,20 +69,20 @@ func (s *service) portalOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	catalog, err := publicRoutesFrom(ctx, tx, owner.DeveloperID)
+	publicAPIs, err := catalog.PublicContracts(ctx, tx, owner.DeveloperID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	visible := make([]overviewRoute, 0, len(catalog))
-	ids := make([]string, 0, len(catalog))
-	for _, route := range catalog {
+	visible := make([]overviewRoute, 0, len(publicAPIs))
+	ids := make([]string, 0, len(publicAPIs))
+	for _, route := range publicAPIs {
 		visible = append(visible, overviewRoute{route.ID, route.Name, route.Method, route.Path})
 		ids = append(ids, route.ID)
 	}
 	out := portalOverview{
 		overviewTraffic: window.traffic(),
-		APIs:            len(catalog),
+		APIs:            len(publicAPIs),
 		TopAPIs:         []overviewAPI{},
 		RecentFailures:  []overviewFailure{},
 	}

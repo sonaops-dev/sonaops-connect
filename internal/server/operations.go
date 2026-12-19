@@ -13,6 +13,7 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 	"github.com/sonaops/sonaops-connect/internal/platform/store"
+	"github.com/sonaops/sonaops-connect/internal/server/catalog"
 )
 
 var traceIDPattern = regexp.MustCompile("^[0-9a-f]{32}$")
@@ -162,7 +163,7 @@ func (s *service) readCalls(w http.ResponseWriter, r *http.Request, analysis boo
 		}
 		defer tx.Rollback(ctx)
 		db = tx
-		routes, err := publicRoutesFrom(ctx, tx, identity.DeveloperID)
+		routes, err := catalog.PublicContracts(ctx, tx, identity.DeveloperID)
 		if err != nil {
 			s.fail(w, r, err)
 			return

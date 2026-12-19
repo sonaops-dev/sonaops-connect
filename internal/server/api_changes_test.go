@@ -20,6 +20,7 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 	"github.com/sonaops/sonaops-connect/internal/platform/store"
+	"github.com/sonaops/sonaops-connect/internal/server/catalog"
 )
 
 func TestSelectionPreservesUnselectedRoutes(t *testing.T) {
@@ -272,12 +273,12 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if err != nil || len(publishedIDs) != 1 || publishedIDs[0] != a.ID {
 		t.Fatalf("unexpected APIs in published catalog: %v (%v)", publishedIDs, err)
 	}
-	readList := func(query string) apiListPage {
+	readList := func(query string) catalog.Page {
 		t.Helper()
 		response := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, "/apis?"+query, nil).WithContext(ctx)
 		s.apis(response, request)
-		var page apiListPage
+		var page catalog.Page
 		if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || response.Code != http.StatusOK {
 			t.Fatalf("list failed: %d %s (%v)", response.Code, response.Body.String(), err)
 		}
@@ -288,8 +289,8 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 		t.Fatalf("published list did not match the active release: %+v", published)
 	}
 	drafts := readList("publication_status=draft")
-	if !slices.ContainsFunc(drafts.Items, func(item apiListItem) bool { return item.ID == b.ID }) ||
-		slices.ContainsFunc(drafts.Items, func(item apiListItem) bool { return item.ID == a.ID }) {
+	if !slices.ContainsFunc(drafts.Items, func(item catalog.Summary) bool { return item.ID == b.ID }) ||
+		slices.ContainsFunc(drafts.Items, func(item catalog.Summary) bool { return item.ID == a.ID }) {
 		t.Fatalf("draft list did not preserve the unselected API: %+v", drafts)
 	}
 	page := readList("limit=1")

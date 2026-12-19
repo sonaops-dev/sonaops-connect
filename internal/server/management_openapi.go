@@ -12,6 +12,7 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	managementmcp "github.com/sonaops/sonaops-connect/internal/mcp"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/server/catalog"
 	"github.com/sonaops/sonaops-connect/internal/webhook"
 )
 
@@ -146,7 +147,7 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /services/{id}/credentials/{credentialID}/activate":                           {"204", nil, nil},
 		"POST /services/{id}/credentials/{credentialID}/discard":                            {"204", nil, nil},
 		"GET /gateway-status":         {"200", nil, managementSchema[gatewayStatusView]()},
-		"GET /apis":                   {"200", nil, managementSchema[apiListPage]()},
+		"GET /apis":                   {"200", nil, managementSchema[catalog.Page]()},
 		"GET /apis/{id}":              {"200", nil, apiSchema},
 		"POST /apis":                  {"201", draft, apiSchema},
 		"PUT /apis/{id}":              {"200", draft, apiSchema},
