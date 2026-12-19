@@ -64,6 +64,7 @@ func managementShapes() map[string]openAPIOperation {
 	groupSchema := managementSchema[group]()
 	groupForm := managementSchema[groupInput]()
 	return map[string]openAPIOperation{
+		"GET /dependencies": {"200", nil, managementSchema[dependencyReport]()},
 		"GET /schemas":      {"200", nil, managementSchema[[]sharedSchemaView]()},
 		"POST /schemas":     {"201", managementSchema[sharedSchemaInput](), managementSchema[sharedSchemaView]()},
 		"PUT /schemas/{id}": {"200", managementSchema[sharedSchemaInput](), managementSchema[sharedSchemaView]()},
@@ -306,6 +307,22 @@ func managementParameters(path string) []map[string]any {
 	}
 	if path == "/change-sets/{id}/regressions/{run}" {
 		parameters = append(parameters, map[string]any{"name": "offset", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 0}})
+	}
+	if path == "/dependencies" {
+		for _, key := range []string{"kind", "id", "revision", "search", "after", "base_version", "limit"} {
+			schema := map[string]any{"type": "string"}
+			switch key {
+			case "kind":
+				schema["enum"] = []string{"api", "upstream", "schema"}
+			case "id", "after":
+				schema["format"] = "uuid"
+			case "limit":
+				schema = map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "default": 10}
+			case "base_version":
+				schema = map[string]any{"type": "integer", "minimum": 1}
+			}
+			parameters = append(parameters, map[string]any{"name": key, "in": "query", "required": key == "kind" || key == "id", "schema": schema})
+		}
 	}
 	if path == "/change-sets" {
 		parameters = append(parameters, map[string]any{"name": "kind", "in": "query", "schema": map[string]any{"type": "string", "enum": []string{"selected", "bundle", "rollback", "upstream"}}})

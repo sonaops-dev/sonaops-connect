@@ -109,6 +109,11 @@ func (s *service) managementMCP(resource string) http.Handler {
 		})
 	upstreamConfiguration.OutputSchema = managementSchema[upstreamView]()
 	tools := []managementmcp.Tool{
+		managementmcp.BuildTool("get_dependencies", "Read active release dependencies by kind (api, upstream or schema) and UUID. Supply exact revision for schema. Search APIs or, for api, assigned and recently active apps. Continue with after and base_version.", []string{"apis:read"}, true,
+			func(ctx context.Context, in dependencyQuery) (dependencyReport, error) {
+				out, err := s.readDependencies(ctx, in)
+				return out, mcpServiceError(err)
+			}),
 		managementmcp.BuildTool("get_schema_impact", "Preview authorized API and schema dependents without changing their pins.", []string{"schemas:read"}, true, func(ctx context.Context, in struct {
 			ID string `json:"id"`
 		}) (map[string][]string, error) {
