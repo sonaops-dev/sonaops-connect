@@ -734,7 +734,7 @@ useListPosition(() => !!(selected.value || form.value))
       </Alert>
       <Form
         id="service-editor-form"
-        :key="form.draft.generation ?? 'new'"
+        :key="form.draft.edit_generation ?? 'new'"
         :model="form.draft"
         :disabled="saving"
         layout="vertical"
