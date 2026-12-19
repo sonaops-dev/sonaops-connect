@@ -463,6 +463,8 @@ export const callProtocols = ['http', 'stream', 'websocket', 'unmatched'] as con
 export const callResultGroups = ['success', 'rejected', 'canceled', 'errors'] as const
 
 export interface CallDiagnostics {
+  trace_id: string
+  span_id: string
   version_id: number | null
   timing: {
     authentication_us: number | null

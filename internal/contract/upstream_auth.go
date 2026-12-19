@@ -116,7 +116,7 @@ func businessAuthenticationHeader(h string) bool {
 		"accept", "accept-encoding", "accept-language", "origin", "referer",
 		"user-agent", "expect", "range", "te", "trailer", "upgrade", "via",
 		"cache-control", "pragma", "date", "keep-alive", "idempotency-key",
-		"host", "cookie", "connection", "transfer-encoding", "x-request-id", "forwarded",
+		"host", "cookie", "connection", "transfer-encoding", "x-request-id", "traceparent", "tracestate", "baggage", "forwarded",
 	} {
 		if h == name {
 			return false

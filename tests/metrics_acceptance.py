@@ -50,6 +50,11 @@ def check_metrics(a):
         assert len(detail) == 1 and detail[0]["request_id"] == key
         diagnostics = detail[0]["diagnostics"]
         assert diagnostics["version_id"] > 0
+        trace = diagnostics["trace_id"]
+        assert len(trace) == 32 and int(trace, 16) > 0
+        assert len(diagnostics["span_id"]) == 16 and int(diagnostics["span_id"], 16) > 0
+        matching = admin.json(a.console, "/manage/admin/logs?trace_id=" + trace)
+        assert [row["request_id"] for row in matching] == [key]
         timing = diagnostics["timing"]
         assert timing["authentication_us"] >= 0 and timing["authorization_us"] is None
         assert timing["downstream_write_us"] >= 0 and timing["attempts"] == []

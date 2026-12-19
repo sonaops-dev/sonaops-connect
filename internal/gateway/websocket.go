@@ -293,7 +293,7 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	handshake := timeline{start: record.clock.start}
+	handshake := timeline{start: record.clock.start, span: record.clock.span}
 	upgradeClient.Transport = upgradeTransport{base, &handshake}
 	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, func() { cancel(errUpstreamHeaderTimeout) })
 	upstream, response, err := websocket.Dial(ctx, request.URL.String(), &websocket.DialOptions{

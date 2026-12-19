@@ -170,3 +170,14 @@ PostgreSQL 是业务记录和发布状态的来源。Redis 可从空卷重建，
 从空 PostgreSQL 数据库初始化结构化契约基线。首次联调使用独立 Compose 项目、数据卷和配置目录。公开业务入口统一使用 `/api/…`。生产和测试分别部署。应用恢复时，镜像必须与其数据库和快照格式配套。
 
 运行指标 API 的字段、单位、隐私边界和故障语义见 [指标说明](METRICS.md)。平台仅提供指标，不包含外部监控或告警服务的部署。
+
+## Gateway 分布式追踪
+
+每个公开业务调用都从 Gateway 建立新的 Trace，向业务上游发送 W3C `traceparent`。在控制台的调用日志中展开单条记录的诊断信息，复制追踪 ID 到接收端检索。上游应用需要提取该头，配置自己的 OpenTelemetry SDK 和导出器，才能在同一 Trace 中看到应用内部调用。网关不部署追踪存储或监控系统。
+
+- 默认 `GATEWAY_OTLP_TRACES_ENDPOINT` 为空。网关记录 Trace ID 和自身 Span ID，继续传播上下文，采样标志为 00，不向外导出。
+- 启用时在 Gateway 的部署环境指定完整 HTTPS 接收地址，例如 `GATEWAY_OTLP_TRACES_ENDPOINT=https://collector.example.org:4318/v1/traces`。该地址由部署方维护，须使用网关信任的证书，不接受 URL 凭证、查询参数或片段。禁止重定向。网关以 OTLP/HTTP Protobuf 批量导出全部采样的业务请求，采样标志为 01，服务名为 `sonaops-gateway`。启用前确认接收端容量和数据保留要求。
+- 每批最多 256 个 Span，队列最多 2048 个，每秒定时导出，单次超时 2 秒，不重试。停机最多等待 3 秒刷新队列。接收端不可用或队列满时可能丢失追踪，独立的数据库审计、运行指标和业务响应不等待导出。
+- 公网入口遵循 [W3C Trace Context 的重建规则](https://www.w3.org/TR/trace-context/#mutating-the-traceparent-field)，即使经过 Edge 也不信任入站 Trace ID 和采样决策。忽略来访者的 `traceparent`、`tracestate` 和 `baggage`。业务认证头不能占用这些名称。
+- `gateway.request` 覆盖至实际交付终态。固定属性包括请求 ID、API ID、已加载的版本、响应格式、状态、结果与终止原因。已观测的鉴权、授权、准入、请求和响应映射及下游写入分别汇总微秒数，长连接不逐消息创建 Span。每次业务出站生成独立的 `upstream.request` 子 Span，测量至收到响应头、WebSocket 升级或传输失败。重试共享 Trace ID，使用不同子 Span ID。上游应用看到的父 ID 对应该次出站 Span。配置探测、OAuth 令牌获取和控制面调试不属于业务尝试。
+- 导出不携带 URL、凭证、任意头、正文或原始错误文本。追踪 ID 不能作为身份凭证。接收端和下游仍须独立配置访问权限及脱敏。参见 [OpenTelemetry Go 导出器](https://opentelemetry.io/docs/languages/go/exporters/)。

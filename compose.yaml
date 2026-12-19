@@ -143,6 +143,7 @@ services:
       JWKS_URL: http://auth:28410/.well-known/jwks.json
       UPSTREAM_MASTER_KEY_FILE: /run/secrets/upstream_master_key
       UPSTREAM_CONTROL_TOKEN_FILE: /run/secrets/upstream_control_token
+      GATEWAY_OTLP_TRACES_ENDPOINT: ${GATEWAY_OTLP_TRACES_ENDPOINT:-}
       UPSTREAM_CONTROL_CIDR: ${CONTROL_SUBNET:?Run scripts/compose.sh}
       PLATFORM_NETWORK_CIDRS: ${PLATFORM_NETWORK_CIDRS:?Run scripts/compose.sh}
     extra_hosts:

@@ -6,6 +6,10 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
@@ -42,6 +46,7 @@ const (
 // Only the owning goroutine advances the phase. Duplex relays accumulate
 // separately and merge once both directions have stopped.
 type timeline struct {
+	span     trace.Span
 	start    time.Time
 	active   requestPhase
 	since    time.Time
@@ -121,10 +126,23 @@ func (t *timeline) send(req *http.Request, send func(*http.Request) (*http.Respo
 	if t.start.IsZero() || len(t.attempts) >= contract.MaxCallAttempts {
 		return send(req)
 	}
+	var child trace.Span
+	if t.span != nil {
+		req, child = t.startAttempt(req)
+		defer child.End()
+	}
 	a := &attemptTrace{start: time.Now()}
 	trace := &httptrace.ClientTrace{GotConn: a.gotConn, GotFirstResponseByte: func() { a.first(time.Now()) }}
 	response, err := send(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
 	attempt := a.seal(response, time.Now())
+	if child != nil {
+		if response != nil {
+			child.SetAttributes(attribute.Int("http.response.status_code", response.StatusCode))
+		}
+		if err != nil || response == nil || response.StatusCode >= 400 {
+			child.SetStatus(codes.Error, "upstream request failed")
+		}
+	}
 	attempt.Offset = a.start.Sub(t.start).Microseconds()
 	t.attempts = append(t.attempts, attempt)
 	return response, err

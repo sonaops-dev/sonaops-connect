@@ -16,6 +16,8 @@ import (
 const auditBatchSize = 100
 
 type callRecord struct {
+	traceID         string
+	spanID          string
 	clock           timeline
 	timing          contract.CallTiming
 	version         *int64
@@ -137,6 +139,7 @@ func (l *callLogger) write(batch []callRecord) {
 		return
 	}
 	at := make([]time.Time, len(batch))
+	traceIDs, spanIDs := make([]string, len(batch)), make([]string, len(batch))
 	requestIDs := make([]string, len(batch))
 	appIDs := make([]string, len(batch))
 	apiIDs := make([]string, len(batch))
@@ -155,6 +158,7 @@ func (l *callLogger) write(batch []callRecord) {
 	timings := make([]contract.CallTiming, len(batch))
 	versions := make([]*int64, len(batch))
 	for i, call := range batch {
+		traceIDs[i], spanIDs[i] = call.traceID, call.spanID
 		timings[i], versions[i] = call.timing, call.version
 		formats[i] = call.responseFormat
 		at[i], requestIDs[i], appIDs[i], apiIDs[i] = call.occurred, call.requestID, call.appID, call.apiID
@@ -167,12 +171,12 @@ func (l *callLogger) write(batch []callRecord) {
 	defer cancel()
 	_, err := l.resources.DB.Exec(ctx, `INSERT INTO audit.calls(
   occurred_at, request_id, app_id, api_id, method, status, code, latency_ms, event_count, response_bytes,
-  first_event_ms, outcome, upstream_observation, termination_reason, write_outcome_unknown, response_format, timing, version_id
+  first_event_ms, outcome, upstream_observation, termination_reason, write_outcome_unknown, response_format, timing, version_id, trace_id, span_id
 )
 SELECT * FROM unnest(
   $1::timestamptz[], $2::text[], $3::text[], $4::text[], $5::text[], $6::int[], $7::text[], $8::int[], $9::bigint[],
-  $10::bigint[], $11::bigint[], $12::text[], $13::text[], $14::text[], $15::boolean[], $16::text[], $17::jsonb[], $18::bigint[]
-)`, at, requestIDs, appIDs, apiIDs, methods, statuses, codes, latencies, events, bytes, first, outcomes, observations, reasons, unknownWrites, formats, timings, versions)
+  $10::bigint[], $11::bigint[], $12::text[], $13::text[], $14::text[], $15::boolean[], $16::text[], $17::jsonb[], $18::bigint[], $19::text[], $20::text[]
+)`, at, requestIDs, appIDs, apiIDs, methods, statuses, codes, latencies, events, bytes, first, outcomes, observations, reasons, unknownWrites, formats, timings, versions, traceIDs, spanIDs)
 	if err != nil {
 		l.dropped.Add(uint64(len(batch)))
 		slog.Warn("gateway call audit batch unavailable", "count", len(batch))

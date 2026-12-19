@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,7 +15,11 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
+var traceIDPattern = regexp.MustCompile("^[0-9a-f]{32}$")
+
 type callDiagnostics struct {
+	TraceID   string              `json:"trace_id"`
+	SpanID    string              `json:"span_id"`
 	VersionID *int64              `json:"version_id"`
 	Timing    contract.CallTiming `json:"timing"`
 }
@@ -94,6 +99,11 @@ func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	identity := actor(ctx)
+	traceID := query.Get("trace_id")
+	if traceID != "" && (identity.DeveloperID != "" || !traceIDPattern.MatchString(traceID) || traceID == strings.Repeat("0", 32)) {
+		platform.Problem(w, http.StatusBadRequest, "Invalid log filters")
+		return
+	}
 	if identity.Role == "developer" && identity.DeveloperID == "" {
 		platform.Problem(w, http.StatusForbidden, "Developer identity required")
 		return
@@ -125,7 +135,7 @@ func (s *service) calls(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows, err := db.Query(ctx, `SELECT
-CASE WHEN $1='' AND $17<>'' THEN jsonb_build_object('version_id',c.version_id,'timing',c.timing) END,
+CASE WHEN $1='' AND $17<>'' THEN jsonb_build_object('trace_id',c.trace_id,'span_id',c.span_id,'version_id',c.version_id,'timing',c.timing) END,
 audit.call_category(c.outcome,c.termination_reason),c.protocol,c.response_format,
 c.outcome,CASE WHEN $1='' THEN c.upstream_observation ELSE '' END,c.termination_reason,c.write_outcome_unknown,
 c.event_count,c.response_bytes,c.first_event_ms,c.occurred_at,c.request_id,
@@ -155,6 +165,7 @@ AND ($15='' OR lower(c.app_id)=lower($15) OR strpos(lower(app.name),lower($15)) 
 AND ($16='' OR lower(c.api_id)=lower($16) OR strpos(lower(coalesce(exposed.name,api.name)),lower($16)) > 0
  OR strpos(lower(coalesce(exposed.path,api.path)),lower($16)) > 0)
 AND ($17='' OR c.request_id=$17)
+AND ($25='' OR c.trace_id=$25)
 AND ($18::timestamptz IS NULL OR (c.occurred_at,c.id) < ($18,$19::bigint))
 AND ($20='' OR audit.call_category(c.outcome,c.termination_reason)=$20
   OR ($20='unsuccessful' AND audit.call_category(c.outcome,c.termination_reason)<>'success'))
@@ -166,7 +177,7 @@ ORDER BY c.occurred_at DESC,c.id DESC LIMIT $5`, identity.DeveloperID, appID, ap
 		identity.Role == "admin" || identity.Role == "developer", managementAccess(ctx).ActorType(), identity.ID, from, to,
 		identity.Role == "admin", hasManagementScopes(ctx, "applications:read"), hasManagementScopes(ctx, "apis:read"),
 		resources, appSearch, apiSearch, requestID, before, beforeID,
-		query.Get("result_group"), query.Get("outcome"), query.Get("termination_reason"), query.Get("protocol"), minLatency)
+		query.Get("result_group"), query.Get("outcome"), query.Get("termination_reason"), query.Get("protocol"), minLatency, traceID)
 	if err != nil {
 		s.fail(w, r, err)
 		return

@@ -624,6 +624,8 @@ export default {
   'audit.subject': 'Subject',
   'audit.time': 'Time',
   'audit.viewDetails': 'Details',
+  'audit.traceId': 'Trace ID',
+  'audit.spanId': 'Gateway span ID',
   'audit.viewRequestDetails': 'View details: request {id}',
   'audit.viewEventDetails':
     'View details: {action} {subject} by {actor} at {time} ({request}), row {row}',

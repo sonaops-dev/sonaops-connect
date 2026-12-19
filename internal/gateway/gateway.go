@@ -23,6 +23,7 @@ import (
 )
 
 type Service struct {
+	tracing          *tracing
 	instanceName     string
 	backendAuth      backendAuthState
 	activeChecks     sync.Map
@@ -54,6 +55,7 @@ type Service struct {
 }
 
 type Config struct {
+	TraceEndpoint string
 	InstanceName  string
 	MasterKey     []byte
 	ControlToken  string
@@ -112,8 +114,13 @@ func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL str
 		return nil, err
 	}
 	policy.protectedNetworks = append(policy.protectedNetworks, controlCIDRs[0])
+	traces, err := newTracing(ctx, config.TraceEndpoint)
+	if err != nil {
+		return nil, err
+	}
 	watchContext, cancelWatch := context.WithCancel(ctx)
 	s := &Service{
+		tracing:      traces,
 		instanceName: config.InstanceName,
 		resources:    resources, queries: store.New(resources.DB), egress: policy,
 		verifier: keys, logger: newCallLogger(resources), masterKey: config.MasterKey,
@@ -138,6 +145,7 @@ func (s *Service) Close() {
 	}
 	cancel()
 	s.logger.close()
+	s.tracing.close()
 	if current := s.release.Swap(nil); current != nil {
 		current.retire()
 	}
@@ -191,6 +199,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		occurred: start.UTC(), requestID: platform.RequestID(r), method: knownMethod(r.Method),
 		status: 500, code: "INTERNAL_ERROR", responseFormat: "unmatched",
 	}
+	s.tracing.begin(&record)
 	w.Header().Set("X-Request-ID", record.requestID)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -211,6 +220,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		record.latency = int32(time.Since(start).Milliseconds())
 		record.finish(incomingContext, writer)
 		record.timing = record.clock.finish(writer.writes)
+		record.endTrace()
 		record.clock = timeline{}
 		s.metrics.stages.observe(record.timing)
 		s.metrics.requests.active.Add(-1)

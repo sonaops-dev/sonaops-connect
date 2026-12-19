@@ -348,7 +348,7 @@ func managementParameters(path string) []map[string]any {
 		parameters = append(parameters, map[string]any{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "maximum": 200}})
 	}
 	if path == "/logs" {
-		for _, filter := range []string{"application", "api", "request_id", "before"} {
+		for _, filter := range []string{"application", "api", "request_id", "trace_id", "before"} {
 			parameters = append(parameters, map[string]any{"name": filter, "in": "query", "schema": map[string]string{"type": "string"}})
 		}
 		for _, filter := range []string{"application_id", "api_id"} {

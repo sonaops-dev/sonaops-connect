@@ -571,6 +571,8 @@ export default {
   'audit.subject': '主体',
   'audit.time': '时间',
   'audit.viewDetails': '详情',
+  'audit.traceId': '追踪 ID',
+  'audit.spanId': '网关 Span ID',
   'audit.viewRequestDetails': '查看详情：请求 {id}',
   'audit.viewEventDetails':
     '查看详情：{actor} 的 {action} {subject}，{time}（{request}），第 {row} 行',

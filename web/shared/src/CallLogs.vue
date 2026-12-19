@@ -65,6 +65,7 @@ const emptyFilter = {
   application: '',
   api: '',
   request_id: '',
+  trace_id: '',
   status: '',
   result_group: '',
   protocol: '',
@@ -82,6 +83,7 @@ const advanced = ref(false)
 const advancedCount = computed(
   () =>
     [
+      filter.value.trace_id,
       filter.value.protocol,
       filter.value.status,
       filter.value.outcome,
@@ -93,6 +95,7 @@ const advancedCount = computed(
 function readFilters(params: URLSearchParams) {
   const current = { ...emptyFilter }
   for (const key of filterKeys) current[key] = params.get(key) ?? ''
+  if (props.endpoint !== '/manage/admin/logs') current.trace_id = ''
   return current
 }
 function paramsFor(query: LogFilter) {
@@ -425,6 +428,16 @@ watch(
             @change="filter[key] = String($event ?? '')"
           />
         </div>
+        <Input
+          v-if="endpoint === '/manage/admin/logs'"
+          class="list-toolbar__field log-request"
+          v-model="filter.trace_id"
+          :disabled="loading"
+          allow-clear
+          :max-length="32"
+          :placeholder="t('audit.traceId')"
+          :input-attrs="{ 'aria-label': t('audit.traceId') }"
+        />
         <div class="list-toolbar__field log-status">
           <Select
             :model-value="filter.status || undefined"
@@ -503,6 +516,9 @@ watch(
               >{{ t(label) }} · {{ resourceLabel(appliedFilter, field) }}
             </span>
           </template>
+          <span v-if="appliedFilter.trace_id"
+            >{{ t('audit.traceId') }} · <code>{{ appliedFilter.trace_id }}</code></span
+          >
           <span v-if="appliedFilter.request_id"
             >{{ t('audit.requestId') }} · <code>{{ appliedFilter.request_id }}</code></span
           >
@@ -751,6 +767,8 @@ watch(
               v-for="[label, value] in [
                 [t('callLogs.resultCode'), selected.code],
                 [t('audit.requestId'), selected.request_id],
+                [t('audit.traceId'), selected.diagnostics?.trace_id ?? ''],
+                [t('audit.spanId'), selected.diagnostics?.span_id ?? ''],
                 [t('applications.applicationId'), selected.app_id],
                 [t('callLogs.apiId'), selected.api_id],
               ]"

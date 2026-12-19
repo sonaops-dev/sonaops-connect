@@ -63,6 +63,7 @@ func runtimeConfig() (gateway.Config, error) {
 		return gateway.Config{}, errors.New("gateway instance name must contain 1 to 120 printable characters")
 	}
 	return gateway.Config{
+		TraceEndpoint: os.Getenv("GATEWAY_OTLP_TRACES_ENDPOINT"),
 		InstanceName:  name,
 		MasterKey:     master,
 		ControlToken:  token,

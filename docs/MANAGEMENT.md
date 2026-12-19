@@ -31,6 +31,7 @@
 
 控制台从调用日志打开单条详情。管理 API 使用 `GET /v1/logs?request_id=<完整请求ID>`，保留原有的数组、过滤、排序、分页与 `logs:read` 资源限制。管理端只有按完整请求 ID 查询时才包含 `diagnostics`。普通列表及门户响应均省略该字段。控制台按记录游标核对结果，避免错配相同请求 ID 的记录。
 
+- `diagnostics.trace_id` 是 32 位小写十六进制追踪 ID，`diagnostics.span_id` 是 16 位网关 Span ID。在运营控制台展开高级筛选，或使用 `GET /v1/logs?trace_id=<完整追踪ID>` 精确检索有权查看的记录。开发者门户拒绝追踪 ID 筛选。外部追踪系统的关联方式见[部署说明](DEPLOYMENT.md#gateway-分布式追踪)。
 - `diagnostics.version_id` 是 Gateway 为此请求取得的发布版本。未取得已发布快照时为 null。在途请求不会随配置刷新切换版本。
 - `diagnostics.timing` 内的阶段和尝试使用微秒。null 表示未测到，0 表示实测不足 1 微秒。详情中短横线表示缺失。总耗时 `latency_ms` 单独记录。
 - `attempts[]` 按实际出站顺序排列。每次尝试的 `offset_us` 从网关开始处理请求计时。`first_byte_us`、`headers_us` 和 `duration_us` 从该次尝试开始计时。前两者分别表示首个响应字节和完整响应头。第三项止于收到响应头或传输失败，不包含读取响应正文的时间。`retry_wait_us` 记录本次尝试结束后实际等待的退避时间。

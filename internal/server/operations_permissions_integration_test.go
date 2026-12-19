@@ -69,9 +69,9 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		if _, err = writer.Exec(ctx, "INSERT INTO management.applications(id,developer_id,name) VALUES($1,$2,$3)", application, developer, "Operations "+sample.method); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = writer.Exec(ctx, `INSERT INTO audit.calls(
+		if _, err = writer.Exec(ctx, `INSERT INTO audit.calls(trace_id,span_id,
   request_id,app_id,api_id,method,status,code,latency_ms,outcome,upstream_observation,termination_reason,write_outcome_unknown,response_format,timing
-) VALUES($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,'json',$11)`, platform.UUID(), application, sample.api, sample.method, sample.status, sample.code,
+) VALUES(md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,'json',$11)`, platform.UUID(), application, sample.api, sample.method, sample.status, sample.code,
 			sample.outcome, sample.observation, sample.reason, sample.unknown, fixtureTiming); err != nil {
 			t.Fatal(err)
 		}
@@ -263,6 +263,20 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		}, &detail)
 		if key == hiddenID && len(detail) != 0 || key != hiddenID && (len(detail) != 1 || detail[0].Diagnostics == nil || detail[0].Diagnostics.VersionID != nil || detail[0].Diagnostics.Timing.Authentication == nil) {
 			t.Fatalf("unexpected scoped timing %+v", detail)
+		}
+	}
+	for _, key := range []string{hiddenID, calls[0].RequestID} {
+		var id string
+		if err = writer.QueryRow(ctx, "SELECT trace_id FROM audit.calls WHERE request_id=$1", key).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		var detail []call
+		invoke(func(w http.ResponseWriter, r *http.Request) {
+			r.URL.RawQuery = "trace_id=" + id + "&request_id=" + key
+			s.calls(w, r)
+		}, &detail)
+		if key == hiddenID && len(detail) != 0 || key != hiddenID && (len(detail) != 1 || detail[0].Diagnostics.TraceID != id || len(detail[0].Diagnostics.SpanID) != 16) {
+			t.Fatalf("unexpected scoped trace %+v", detail)
 		}
 	}
 	var namedCalls []call
@@ -520,6 +534,11 @@ func verifyTaskTemplateDrafts(t *testing.T, s *service, ctx context.Context, gro
 // application grants as its overview. Streaming filters use time to first event.
 func verifyPortalCallFilters(t *testing.T, s *service, portal context.Context, first, second, visible, hidden string) {
 	t.Helper()
+	denied := httptest.NewRecorder()
+	s.calls(denied, httptest.NewRequest(http.MethodGet, "/?trace_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", nil).WithContext(portal))
+	if denied.Code != http.StatusBadRequest {
+		t.Fatal("portal accepted trace lookup")
+	}
 	for _, test := range []struct {
 		query string
 		count int

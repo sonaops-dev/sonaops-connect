@@ -50,18 +50,18 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 	exec("INSERT INTO management.application_apis(application_id,developer_id,api_id) VALUES($1,$2,$3),($4,$2,$3)", first, owner, one.ID, second)
 	// HTTP 200 is independent of the business outcome. Percentiles below
 	// are exact discrete observations from the fourteen 1..14 ms samples.
-	exec(`INSERT INTO audit.calls(timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,
+	exec(`INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,
  outcome,upstream_observation,termination_reason,write_outcome_unknown)
- SELECT $3::jsonb,now()-n*interval '1 minute',gen_random_uuid()::text,$1,$2,'GET',200,'OUT_OF_STOCK','json',n,
+ SELECT md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$3::jsonb,now()-n*interval '1 minute',gen_random_uuid()::text,$1,$2,'GET',200,'OUT_OF_STOCK','json',n,
  'rejected','ignored','business_rejected',false FROM generate_series(1,14) n`, first, one.ID, fixtureTiming)
-	exec(`INSERT INTO audit.calls(timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,
+	exec(`INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,
  outcome,upstream_observation,termination_reason,write_outcome_unknown,event_count,first_event_ms) VALUES
- ($5,now()-interval '80 minutes',gen_random_uuid()::text,$1,$3,'GET',429,'RATE_LIMIT','json',110,'resource_limit','ignored','rate_limit',false,0,0),
- ($5,now()-interval '10 minutes',gen_random_uuid()::text,$2,$3,'GET',200,'OK','sse',99000,'success','success','stream_closed',false,10,9),
- ($5,now()-interval '5 minutes',gen_random_uuid()::text,$2,$3,'GET',502,'TIMEOUT','ndjson',40000,'upstream_failure','failure','first_event_timeout',false,0,0),
- ($5,now()-interval '4 minutes',gen_random_uuid()::text,$2,$3,'GET',101,'OK','websocket',90000,'success','success','stream_closed',false,8,99),
- ($5,now()-interval '3 minutes',gen_random_uuid()::text,$2,$3,'GET',499,'CANCELED','unmatched',2000,'cancelled','ignored','client_cancelled',false,0,0),
- ($5,now()-interval '1 minute','forbidden-request',$1,$4,'GET',403,'FORBIDDEN','json',1,'rejected','ignored','authorization',false,0,0)`, first, second, one.ID, two.ID, fixtureTiming)
+ (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$5,now()-interval '80 minutes',gen_random_uuid()::text,$1,$3,'GET',429,'RATE_LIMIT','json',110,'resource_limit','ignored','rate_limit',false,0,0),
+ (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$5,now()-interval '10 minutes',gen_random_uuid()::text,$2,$3,'GET',200,'OK','sse',99000,'success','success','stream_closed',false,10,9),
+ (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$5,now()-interval '5 minutes',gen_random_uuid()::text,$2,$3,'GET',502,'TIMEOUT','ndjson',40000,'upstream_failure','failure','first_event_timeout',false,0,0),
+ (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$5,now()-interval '4 minutes',gen_random_uuid()::text,$2,$3,'GET',101,'OK','websocket',90000,'success','success','stream_closed',false,8,99),
+ (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$5,now()-interval '3 minutes',gen_random_uuid()::text,$2,$3,'GET',499,'CANCELED','unmatched',2000,'cancelled','ignored','client_cancelled',false,0,0),
+ (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$5,now()-interval '1 minute','forbidden-request',$1,$4,'GET',403,'FORBIDDEN','json',1,'rejected','ignored','authorization',false,0,0)`, first, second, one.ID, two.ID, fixtureTiming)
 
 	portal := context.WithValue(context.Background(), identityKey{}, identity{Role: "developer", ID: platform.UUID(), DeveloperID: owner})
 	invoke := func(ctx context.Context, handler http.HandlerFunc, query string, status int, target any) string {
