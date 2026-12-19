@@ -72,6 +72,6 @@ def check_recovery(a):
     print(
         f"PASS isolated PostgreSQL backup and restore {restored - started:.3f}s; "
         f"project cutover and application checks {time.monotonic() - restored:.3f}s; "
-        "fresh token, original grant, encrypted upstream signing, active release and audit",
+        "fresh token, original grant, encrypted service signing, active release and audit",
         flush=True,
     )

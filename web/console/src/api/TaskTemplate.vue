@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import QuickValues from '../../../shared/src/QuickValues.vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Checkbox, Input, InputNumber, Select, Textarea } from '@arco-design/web-vue'
 import Modal from '../../../shared/src/Modal.vue'
 import { t } from '../../../shared/src/locale'
 import { admin } from '../consoleAPI'
 import type { APIRoute, TaskFileInput, TaskResultMode } from '../../../shared/src/api'
-import type { Group, UpstreamChoice } from '../consoleAPI'
+import type { Group, ServiceChoice } from '../consoleAPI'
 import { useAction } from '../../../shared/src/pageData'
+import { productLabel, servicesForGroup } from '../products'
 const props = defineProps<{
   groups: Group[]
-  upstreams: UpstreamChoice[]
+  services: ServiceChoice[]
   blocked?: boolean
   restricted?: boolean
 }>()
@@ -19,9 +20,9 @@ const input = ref({
   name: '',
   key: '',
   group_id: props.groups[0]?.id || '',
-  upstream_id: '',
+  service_id: '',
   public_base_path: '/api/jobs',
-  upstream_base_path: '/jobs',
+  service_base_path: '/jobs',
   version: 'v1',
   recover_by_key: true,
   include_cancel: true,
@@ -35,8 +36,8 @@ const input = ref({
   request_media_types: 'application/octet-stream',
   max_upload_bytes: 16777216,
 })
-const validUpstreams = computed(() =>
-  props.upstreams
+const validServices = computed(() =>
+  servicesForGroup(props.groups, input.value.group_id, props.services)
     .filter(
       ({ enabled, published_config }) =>
         enabled &&
@@ -45,17 +46,24 @@ const validUpstreams = computed(() =>
     )
     .map(({ id, name }) => ({ value: id, label: name })),
 )
+watch(
+  () => input.value.group_id,
+  () => {
+    if (!validServices.value.some((service) => service.value === input.value.service_id))
+      input.value.service_id = ''
+  },
+)
 const missingContext = computed(
   () =>
     !props.groups.some(({ id }) => id === input.value.group_id) ||
-    !validUpstreams.value.some(({ value }) => value === input.value.upstream_id),
+    !validServices.value.some(({ value }) => value === input.value.service_id),
 )
 const initialInput = JSON.stringify(input.value)
 function hasChanges() {
   return JSON.stringify(input.value) !== initialInput || !!plan.value
 }
 function dependencies() {
-  return { group: input.value.group_id, upstream: input.value.upstream_id }
+  return { group: input.value.group_id, service: input.value.service_id }
 }
 defineExpose({ hasChanges, dependencies })
 const plan = ref<{ revision: string; apis: APIRoute[] }>()
@@ -132,16 +140,16 @@ async function submit() {
           v-model="input.group_id"
           :aria-label="t('task.group')"
           :placeholder="t('forms.enterValue', { field: t('task.group') })"
-          :options="groups.map(({ id, name }) => ({ value: id, label: name }))"
+          :options="groups.map((group) => ({ value: group.id, label: productLabel(group) }))"
         />
       </div>
       <div class="control-field">
-        {{ t('task.upstream')
+        {{ t('task.service')
         }}<Select
-          v-model="input.upstream_id"
-          :aria-label="t('task.upstream')"
-          :placeholder="t('forms.enterValue', { field: t('task.upstream') })"
-          :options="validUpstreams"
+          v-model="input.service_id"
+          :aria-label="t('task.service')"
+          :placeholder="t('forms.enterValue', { field: t('task.service') })"
+          :options="validServices"
         />
       </div>
       <label
@@ -152,11 +160,11 @@ async function submit() {
           :input-attrs="{ 'aria-label': t('task.publicBase'), required: true }"
       /></label>
       <label
-        >{{ t('task.upstreamBase')
+        >{{ t('task.serviceBase')
         }}<Input
-          :placeholder="t('forms.enterValue', { field: t('task.upstreamBase') })"
-          v-model="input.upstream_base_path"
-          :input-attrs="{ 'aria-label': t('task.upstreamBase'), required: true }"
+          :placeholder="t('forms.enterValue', { field: t('task.serviceBase') })"
+          v-model="input.service_base_path"
+          :input-attrs="{ 'aria-label': t('task.serviceBase'), required: true }"
       /></label>
       <label>
         {{ t('task.version') }}

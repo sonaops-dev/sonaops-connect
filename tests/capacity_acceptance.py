@@ -106,7 +106,7 @@ def dependency_timings(a):
         check=False,
         capture=True,
     )
-    upstream = a.compose(
+    service = a.compose(
         "exec",
         "-T",
         "fixture",
@@ -144,7 +144,7 @@ print(json.dumps(samples))
     timing = {
         "postgres_select_1_ms": None,
         "redis_command_latency_percentiles_usec": {},
-        "upstream_fixture_loopback_health_ms": None,
+        "service_fixture_loopback_health_ms": None,
     }
     try:
         if postgres.returncode == 0:
@@ -153,8 +153,8 @@ print(json.dumps(samples))
                 "planning": plan["Planning Time"],
                 "execution": plan["Execution Time"],
             }
-        if upstream.returncode == 0:
-            timing["upstream_fixture_loopback_health_ms"] = json.loads(upstream.stdout)
+        if service.returncode == 0:
+            timing["service_fixture_loopback_health_ms"] = json.loads(service.stdout)
         for line in redis.stdout.splitlines():
             key, _, values = line.partition(":")
             if key in {
@@ -325,7 +325,7 @@ def measure_capacity(
 
     def assert_released():
         state = fixture("/sse-control/state")
-        remaining["upstream_streams"] = sum(
+        remaining["service_streams"] = sum(
             request_id not in state or state[request_id]["active"] for request_id in request_ids
         )
         # Only the numeric count is returned. The Redis password remains inside the test service.

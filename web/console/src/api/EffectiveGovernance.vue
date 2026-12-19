@@ -13,20 +13,20 @@ const props = defineProps<{
 const labels = computed(() => ({
   application_rate_per_minute: t('governance.applicationRate'),
   api_rate_per_minute: t('governance.apiRate'),
-  upstream_rate_per_minute: t('governance.upstreamRate'),
+  service_rate_per_minute: t('governance.serviceRate'),
   instance_rate_per_minute: t('governance.instanceRate'),
   rate_per_minute: t('apIs.rateLimit'),
   timeout_ms: t('workspace.requestTimeout'),
   max_streams_per_application: t('settings.applicationStreams'),
   max_streams_per_api: t('settings.apiStreams'),
-  max_streams_per_upstream: t('settings.upstreamStreams'),
+  max_streams_per_service: t('settings.serviceStreams'),
   max_streams_per_instance: t('settings.instanceStreams'),
   max_stream_bytes: t('workspace.streamSize'),
   max_stream_duration_ms: t('workspace.streamDuration'),
 }))
 function sourceName(source?: string) {
   if (source === 'platform') return t('governance.platform')
-  if (source === 'upstream') return t('routeForm.upstream')
+  if (source === 'service') return t('routeForm.service')
   if (source === 'api') return 'API'
   if (source === 'application') return t('applications.applicationName')
   return t('governance.unknownSource')

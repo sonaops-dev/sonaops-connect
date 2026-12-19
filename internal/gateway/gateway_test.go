@@ -45,7 +45,7 @@ func TestEmptyReleaseReturnsEnvelope(t *testing.T) {
 	}
 }
 
-func TestMappingAndUpstreamIdentity(t *testing.T) {
+func TestMappingAndServiceIdentity(t *testing.T) {
 	key := make([]byte, 32)
 	application := platform.UUID()
 	developer := platform.UUID()
@@ -54,35 +54,35 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 	spec := wireRoute(t)
 	spec.ID = id
 	requestID := platform.UUID()
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "PUT" || r.URL.Path != "/target/é" || r.URL.Query().Get("ticket") != "mapped" ||
 			r.Header.Get("Cookie") != "" || r.Header.Get("X-Applicant") != "" || r.Header.Get("X-Request-ID") != requestID ||
 			r.Header.Get("X-Api-Param-Client") != "mapped-client" {
-			t.Error("unexpected upstream request metadata")
+			t.Error("unexpected service request metadata")
 		}
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		var claims upstreamIdentity
+		var claims serviceIdentity
 		_, err := jwt.ParseWithClaims(token, &claims, func(token *jwt.Token) (any, error) {
-			if token.Header["kid"] != keyID || token.Header["typ"] != "sonaops-upstream+jwt" {
-				t.Error("unexpected signed upstream identity metadata")
+			if token.Header["kid"] != keyID || token.Header["typ"] != "sonaops-service+jwt" {
+				t.Error("unexpected signed service identity metadata")
 			}
 			return key, nil
 		},
 			jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer("sonaops-gateway"),
 			jwt.WithAudience("fixture"), jwt.WithExpirationRequired())
 		if err != nil || claims.Subject != application || claims.DeveloperID != developer || claims.APIID != id || claims.RequestID != requestID {
-			t.Error("invalid signed upstream identity")
+			t.Error("invalid signed service identity")
 		}
 		raw, _ := io.ReadAll(r.Body)
 		if string(raw) != `{"options":{"count":12}}` {
 			t.Errorf("unexpected mapped body: %s", raw)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"result":{"safe":"upstream reflected %s","internal":"hidden"},"private":"hidden"}`, token)
+		_, _ = fmt.Fprintf(w, `{"result":{"safe":"service reflected %s","internal":"hidden"},"private":"hidden"}`, token)
 	}))
-	defer upstream.Close()
+	defer service.Close()
 	raw, err := contract.EncodeSnapshot(contract.Snapshot{
-		Policy: contract.DefaultRuntimePolicy(), Routes: []contract.Route{spec}, Upstreams: []contract.Upstream{fixtureUpstream(spec.UpstreamID)},
+		Policy: contract.DefaultRuntimePolicy(), Routes: []contract.Route{spec}, Services: []contract.Service{fixtureService(spec.ServiceID)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -93,13 +93,13 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 	}
 	// The wire-mapping test supplies its own in-process transport. Production
 	// policy is covered separately and permanently rejects loopback addresses.
-	transport := release.upstreams[spec.UpstreamID]
-	origin, err := url.Parse(upstream.URL)
+	transport := release.services[spec.ServiceID]
+	origin, err := url.Parse(service.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	transport.pool.nodes[0].origin = *origin
-	transport.pools.short.Transport = upstream.Client().Transport
+	transport.pools.short.Transport = service.Client().Transport
 	request := httptest.NewRequest(http.MethodPost, "/api/fixture/%C3%A9?count=12", strings.NewReader(`{"ticket":"mapped"}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer malicious")
@@ -118,14 +118,14 @@ func TestMappingAndUpstreamIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mapping rejected: %v", err)
 	}
-	token, err := matched.upstream.signIdentity(application, developer, id, requestID, false, signingKey{id: keyID, secret: key})
+	token, err := matched.service.signIdentity(application, developer, id, requestID, false, signingKey{id: keyID, secret: key})
 	if err != nil {
 		t.Fatal(err)
 	}
 	output := matched.send(context.Background(), mapped, requestID, token)
 	data, _ := json.Marshal(output.Data)
-	if output.Status != 200 || string(data) != `{"value":"upstream reflected [redacted]"}` || strings.Contains(string(data), token) {
-		t.Fatalf("unexpected upstream result: %+v", output)
+	if output.Status != 200 || string(data) != `{"value":"service reflected [redacted]"}` || strings.Contains(string(data), token) {
+		t.Fatalf("unexpected service result: %+v", output)
 	}
 
 }
@@ -210,9 +210,9 @@ func TestCircuitRecoversAfterSuccessfulProbe(t *testing.T) {
 	}
 }
 
-func fixtureUpstream(id string) contract.Upstream {
-	return contract.Upstream{Authentication: contract.UpstreamAuthentication{Type: "signed_identity"}, CallerIdentity: contract.CallerIdentity{Type: "signed_jwt"}, Revision: "r1",
-		ID: id, Identifier: "fixture", Scheme: "http", Nodes: []contract.UpstreamNode{{Host: "fixture", Port: 8080, Weight: 1, Role: "primary"}}, Balance: "weighted_round_robin", HealthIntervalMS: 10000, HealthTimeoutMS: 2000, UnhealthyThreshold: 3, HealthyThreshold: 2,
+func fixtureService(id string) contract.Service {
+	return contract.Service{Authentication: contract.ServiceAuthentication{Type: "signed_identity"}, CallerIdentity: contract.CallerIdentity{Type: "signed_jwt"}, Revision: "r1",
+		ID: id, Identifier: "fixture", Scheme: "http", Nodes: []contract.ServiceNode{{Host: "fixture", Port: 8080, Weight: 1, Role: "primary"}}, Balance: "weighted_round_robin", HealthIntervalMS: 10000, HealthTimeoutMS: 2000, UnhealthyThreshold: 3, HealthyThreshold: 2,
 		AllowCIDRs: []string{"198.51.100.4/32"}, Governance: &contract.GovernanceLimits{TimeoutMS: 1000}, HealthPath: "/health",
 		BreakerFailures: 5, BreakerCooldownMS: 15000,
 	}
@@ -229,12 +229,12 @@ func fixturePolicy(t *testing.T) egressPolicy {
 
 func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
 	s := &Service{lifecycle: t.Context(), egress: fixturePolicy(t), logger: &callLogger{queue: make(chan callRecord, 1)}}
-	spec := contract.Route{RequestMode: "transform", ResponseMode: "transform", ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(),
+	spec := contract.Route{RequestMode: "transform", ResponseMode: "transform", ID: platform.UUID(), ProductID: platform.UUID(), Product: "Fixture product", GroupID: platform.UUID(), ServiceID: platform.UUID(),
 		Name: "Prior", Method: "GET", Path: "/api/fixture",
-		UpstreamMethod: "GET", UpstreamPath: "/", TimeoutMS: 100, RatePerMinute: 60,
-		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
+		ServiceMethod: "GET", ServicePath: "/", TimeoutMS: 100, RatePerMinute: 60,
+		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
 	current, err := contract.EncodeSnapshot(contract.Snapshot{
-		Policy: contract.DefaultRuntimePolicy(), Routes: []contract.Route{spec}, Upstreams: []contract.Upstream{fixtureUpstream(spec.UpstreamID)},
+		Policy: contract.DefaultRuntimePolicy(), Routes: []contract.Route{spec}, Services: []contract.Service{fixtureService(spec.ServiceID)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -274,11 +274,11 @@ func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
 
 func TestReleaseAppliesPolicyDefaultsAndPreservesExplicitValues(t *testing.T) {
 	service := &Service{lifecycle: t.Context(), egress: fixturePolicy(t)}
-	target := fixtureUpstream(platform.UUID())
+	target := fixtureService(platform.UUID())
 	target.Governance, target.BreakerFailures, target.BreakerCooldownMS = nil, 0, 0
-	inherited := contract.Route{RequestMode: "transform", ResponseMode: "transform", ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: target.ID,
-		Name: "Inherited", Method: "GET", Path: "/api/inherited", UpstreamMethod: "GET", UpstreamPath: "/",
-		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
+	inherited := contract.Route{RequestMode: "transform", ResponseMode: "transform", ID: platform.UUID(), ProductID: platform.UUID(), Product: "Fixture product", GroupID: platform.UUID(), ServiceID: target.ID,
+		Name: "Inherited", Method: "GET", Path: "/api/inherited", ServiceMethod: "GET", ServicePath: "/",
+		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
 	custom := inherited
 	custom.ID, custom.Name, custom.Path = platform.UUID(), "Custom", "/api/custom"
 	custom.TimeoutMS, custom.RatePerMinute = 500, 12
@@ -288,7 +288,7 @@ func TestReleaseAppliesPolicyDefaultsAndPreservesExplicitValues(t *testing.T) {
 		defaults.DefaultTimeoutMS, defaults.DefaultRatePerMinute = 6000, rate
 		defaults.DefaultBreakerFailures, defaults.DefaultBreakerCooldownMS = 7, 8000
 		raw, err := contract.EncodeSnapshot(contract.Snapshot{
-			Policy: defaults, Routes: []contract.Route{inherited, custom}, Upstreams: []contract.Upstream{target},
+			Policy: defaults, Routes: []contract.Route{inherited, custom}, Services: []contract.Service{target},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -311,22 +311,22 @@ func TestReleaseAppliesPolicyDefaultsAndPreservesExplicitValues(t *testing.T) {
 			if matched == nil || matched.spec.TimeoutMS != test.timeout || matched.spec.RatePerMinute != test.rate {
 				t.Fatalf("effective route settings did not match %+v", test)
 			}
-			if u := matched.upstream; u.pool.nodes[0].breaker.threshold != defaults.DefaultBreakerFailures ||
+			if u := matched.service; u.pool.nodes[0].breaker.threshold != defaults.DefaultBreakerFailures ||
 				u.pool.nodes[0].breaker.cooldown != time.Duration(defaults.DefaultBreakerCooldownMS)*time.Millisecond {
-				t.Fatalf("effective upstream settings did not follow policy %+v", defaults)
+				t.Fatalf("effective service settings did not follow policy %+v", defaults)
 			}
 		}
 	}
 }
 
-func TestReleasePreservesCircuitForUnchangedUpstream(t *testing.T) {
+func TestReleasePreservesCircuitForUnchangedService(t *testing.T) {
 	s := &Service{lifecycle: t.Context(), egress: fixturePolicy(t)}
-	target := fixtureUpstream(platform.UUID())
+	target := fixtureService(platform.UUID())
 	target.BreakerFailures = 1
 
-	apply := func(config contract.Upstream, generation int64, defaults contract.RuntimePolicy) *snapshot {
+	apply := func(config contract.Service, generation int64, defaults contract.RuntimePolicy) *snapshot {
 		t.Helper()
-		raw, err := contract.EncodeSnapshot(contract.Snapshot{Policy: defaults, Upstreams: []contract.Upstream{config}})
+		raw, err := contract.EncodeSnapshot(contract.Snapshot{Policy: defaults, Services: []contract.Service{config}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -342,7 +342,7 @@ func TestReleasePreservesCircuitForUnchangedUpstream(t *testing.T) {
 	if !first.acquire() {
 		t.Fatal("could not acquire first snapshot")
 	}
-	prior := first.upstreams[target.ID]
+	prior := first.services[target.ID]
 	now := time.Now()
 	epoch, admitted := prior.pool.nodes[0].breaker.allow(now)
 	if !admitted {
@@ -351,7 +351,7 @@ func TestReleasePreservesCircuitForUnchangedUpstream(t *testing.T) {
 	prior.pool.nodes[0].breaker.record(epoch, now, circuitFailure)
 	policy.DefaultRatePerMinute++
 	second := apply(target, 2, policy)
-	next := second.upstreams[target.ID]
+	next := second.services[target.ID]
 	if next.pool.nodes[0].breaker != prior.pool.nodes[0].breaker || next.pools.short == prior.pools.short || next.pools.continuous == prior.pools.continuous {
 		t.Fatal("unrelated publication replaced the circuit or reused the transport")
 	}
@@ -362,7 +362,7 @@ func TestReleasePreservesCircuitForUnchangedUpstream(t *testing.T) {
 	target.Revision = "r2"
 	target.Nodes[0].Host = "another-fixture"
 	third := apply(target, 3, policy)
-	if third.upstreams[target.ID].pool.nodes[0].breaker == next.pool.nodes[0].breaker {
-		t.Fatal("changed upstream inherited the prior circuit")
+	if third.services[target.ID].pool.nodes[0].breaker == next.pool.nodes[0].breaker {
+		t.Fatal("changed service inherited the prior circuit")
 	}
 }

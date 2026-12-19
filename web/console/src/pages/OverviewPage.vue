@@ -42,7 +42,7 @@ type Overview = Traffic & {
   published_apis: number
   draft_apis: number
   groups: number
-  upstreams: number
+  services: number
   developers: number
   applications: number
   signals?: {
@@ -50,10 +50,10 @@ type Overview = Traffic & {
     added: number
     removed: number
     changed: number
-    upstream_changes: number
+    service_changes: number
     from: string
     to: string
-    upstreams: {
+    services: {
       id: string
       identifier: string
       success: number
@@ -136,23 +136,25 @@ const resources = computed(
   () =>
     [
       { key: 'apis', icon: IconCode, label: 'API' },
-      { key: 'groups', icon: IconLayers, label: t('console.apiGroups') },
-      { key: 'upstreams', icon: IconCloud, label: t('console.upstreams') },
+      { key: 'groups', scope: 'api-groups:read', icon: IconLayers, label: t('console.apiGroups') },
+      { key: 'services', icon: IconCloud, label: t('console.services') },
       { key: 'developers', icon: IconUserGroup, label: t('common.developers') },
       { key: 'applications', icon: IconApps, label: t('overview.developerApplications') },
     ] as const,
 )
-const visibleResources = computed(() => resources.value.filter((r) => access.can(r.key + ':read')))
+const visibleResources = computed(() =>
+  resources.value.filter((r) => access.can('scope' in r ? r.scope : r.key + ':read')),
+)
 const actions = computed<Record<string, string>>(() => ({
   'release.api': t('versions.changeKindApi'),
   'release.bundle': t('versions.changeKindBundle'),
   'release.rollback': t('versions.changeKindRollback'),
-  'release.upstream': t('versions.changeKindUpstream'),
+  'release.service': t('versions.changeKindService'),
   'release.policy': t('versions.changeKindPolicy'),
   'release.system': t('versions.changeKindSystem'),
   'api.created': t('overviewConsole.createdApi'),
   'api.updated': t('overviewConsole.updatedApi'),
-  'upstream.configuration_updated': t('overviewConsole.updatedUpstream'),
+  'service.configuration_updated': t('overviewConsole.updatedService'),
   'application.created': t('overviewConsole.createdApp'),
   'application.updated': t('overviewConsole.updatedApp'),
   'developer.updated': t('overviewConsole.updatedDeveloper'),
@@ -499,7 +501,7 @@ const alerts = computed(() => {
                       added: data.signals.added,
                       changed: data.signals.changed,
                       removed: data.signals.removed,
-                      upstream: data.signals.upstream_changes,
+                      service: data.signals.service_changes,
                     })
                   }}</span>
                 </div>
@@ -513,23 +515,23 @@ const alerts = computed(() => {
                       })
                     }}
                   </p>
-                  <p v-if="!data.signals.upstreams.length">{{ t('releaseSignals.empty') }}</p>
+                  <p v-if="!data.signals.services.length">{{ t('releaseSignals.empty') }}</p>
                   <div
                     class="signal-block"
-                    v-for="upstream in data.signals.upstreams"
-                    :key="upstream.id"
+                    v-for="service in data.signals.services"
+                    :key="service.id"
                   >
-                    <a :href="'#upstreams?id=' + upstream.id">{{ upstream.identifier }}</a>
+                    <a :href="'#services?id=' + service.id">{{ service.identifier }}</a>
                     <span>{{
                       t('releaseSignals.observed', {
-                        success: upstream.success,
-                        failures: upstream.failures,
-                        ignored: upstream.ignored,
+                        success: service.success,
+                        failures: service.failures,
+                        ignored: service.ignored,
                       })
                     }}</span>
-                    <span v-if="upstream.reason"
+                    <span v-if="service.reason"
                       >{{ t('releaseSignals.reason') }} ·
-                      {{ t(`callLogs.reason.${upstream.reason}`) }}</span
+                      {{ t(`callLogs.reason.${service.reason}`) }}</span
                     >
                   </div>
                 </details>

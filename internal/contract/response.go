@@ -377,7 +377,7 @@ type Result struct {
 	responseError error
 }
 
-var ErrInvalidUpstreamResponse = errors.New("upstream response does not match the API contract")
+var ErrInvalidServiceResponse = errors.New("service response does not match the API contract")
 
 // ResponseError reports a failure to evaluate or apply the response contract.
 // It is nil for a valid mapped response, including a declared business error.
@@ -393,8 +393,8 @@ func responseFailure(err error) Result {
 		}
 	}
 	return Result{
-		Status: 502, Code: "UPSTREAM_RESPONSE_INVALID", Message: "Upstream response does not match the API contract",
-		responseError: ErrInvalidUpstreamResponse,
+		Status: 502, Code: "SERVICE_RESPONSE_INVALID", Message: "Service response does not match the API contract",
+		responseError: ErrInvalidServiceResponse,
 	}
 }
 
@@ -433,7 +433,7 @@ func compileResponse(spec ResponseSpec, outcome Outcome) (responsePlan, error) {
 	}
 	for _, status := range outcome.SuccessStatuses {
 		if status < 200 || status > 299 || result.success[status] || ((status == 204 || status == 205) && (spec.Schema != nil || result.predicate != nil)) {
-			return responsePlan{}, errors.New("invalid or repeated upstream success status")
+			return responsePlan{}, errors.New("invalid or repeated service success status")
 		}
 		result.success[status] = true
 	}
@@ -455,33 +455,33 @@ func compileResponse(spec ResponseSpec, outcome Outcome) (responsePlan, error) {
 		if rule.Code == "OK" || rule.Code == "STREAM_CLOSED" {
 			return responsePlan{}, fmt.Errorf("public error code %q is reserved for success", rule.Code)
 		}
-		if rule.UpstreamStatus < 200 || rule.UpstreamStatus > 599 || rule.Status < 400 || rule.Status > 599 ||
+		if rule.ServiceStatus < 200 || rule.ServiceStatus > 599 || rule.Status < 400 || rule.Status > 599 ||
 			!code.MatchString(rule.Code) || strings.TrimSpace(rule.Message) == "" || len(rule.Message) > 200 {
 			return responsePlan{}, errors.New("invalid public error rule")
 		}
 		output := Result{Status: rule.Status, Code: rule.Code, Message: rule.Message}
 		if rule.Business == nil {
-			if _, duplicate := result.fallbackErr[rule.UpstreamStatus]; duplicate ||
-				result.success[rule.UpstreamStatus] && result.predicate == nil {
+			if _, duplicate := result.fallbackErr[rule.ServiceStatus]; duplicate ||
+				result.success[rule.ServiceStatus] && result.predicate == nil {
 				return responsePlan{}, errors.New("duplicate or unreachable status-only error rule")
 			}
-			result.fallbackErr[rule.UpstreamStatus] = output
+			result.fallbackErr[rule.ServiceStatus] = output
 			continue
 		}
 		predicate, err := compilePredicate(rule.Business, false)
 		if err != nil {
 			return responsePlan{}, err
 		}
-		for _, previous := range result.conditionalErr[rule.UpstreamStatus] {
+		for _, previous := range result.conditionalErr[rule.ServiceStatus] {
 			if previous.predicate.expression == nil && predicate.expression == nil && slices.Equal(previous.predicate.path, predicate.path) && equalScalar(previous.predicate.value, predicate.value) {
 				return responsePlan{}, errors.New("duplicate business error predicate")
 			}
 		}
-		if result.success[rule.UpstreamStatus] && result.predicate != nil && result.predicate.expression == nil && predicate.expression == nil &&
+		if result.success[rule.ServiceStatus] && result.predicate != nil && result.predicate.expression == nil && predicate.expression == nil &&
 			slices.Equal(result.predicate.path, predicate.path) && equalScalar(result.predicate.value, predicate.value) {
 			return responsePlan{}, errors.New("business success and error use the same predicate")
 		}
-		result.conditionalErr[rule.UpstreamStatus] = append(result.conditionalErr[rule.UpstreamStatus], errorPlan{predicate, output})
+		result.conditionalErr[rule.ServiceStatus] = append(result.conditionalErr[rule.ServiceStatus], errorPlan{predicate, output})
 	}
 	return result, nil
 }
@@ -505,8 +505,8 @@ func (plan *Plan) RespondWithBudget(status int, body any, hasBody bool, evaluati
 		if status >= 200 && status < 300 && status != 206 {
 			return Result{Status: 204, Code: "OK"}
 		}
-		// An explicit rejection is retryable. Do not disclose the upstream body or status.
-		return Result{Status: 502, Code: "WEBHOOK_NOT_ACCEPTED", Message: "Upstream did not accept the event"}
+		// An explicit rejection is retryable. Do not disclose the service body or status.
+		return Result{Status: 502, Code: "WEBHOOK_NOT_ACCEPTED", Message: "Service did not accept the event"}
 	}
 	if p.direct {
 		return plan.directResult(status, body, hasBody)

@@ -2,6 +2,7 @@
 import DecisionDialog from '../../shared/src/DecisionDialog.vue'
 import {
   IconDashboard,
+  IconArchive,
   IconCode,
   IconCodeBlock,
   IconApps,
@@ -18,7 +19,7 @@ import {
   IconUserGroup,
 } from '@arco-design/web-vue/es/icon'
 import { computed, ref, provide, watch } from 'vue'
-import { Alert, Button, ConfigProvider } from '@arco-design/web-vue'
+import { Alert, Button, ConfigProvider, Select } from '@arco-design/web-vue'
 import { arcoLocale, t } from '../../shared/src/locale'
 import { uiMessage } from '../../shared/src/api'
 import PageHeader from '../../shared/src/PageHeader.vue'
@@ -29,12 +30,15 @@ import { usePlatform } from '../../shared/src/usePlatform'
 import { useWorkspace } from '../../shared/src/useWorkspace'
 import { useWorkspaceLoading } from '../../shared/src/workspaceLoading'
 import { defineWorkspacePage } from '../../shared/src/defineWorkspacePage'
+import { provideProducts } from './products'
+
 const pages: Record<string, ReturnType<typeof defineWorkspacePage>> = {
   overview: defineWorkspacePage(() => import('./pages/OverviewPage.vue')),
+  products: defineWorkspacePage(() => import('./pages/ProductsPage.vue')),
   apis: defineWorkspacePage(() => import('./pages/APIsPage.vue')),
   schemas: defineWorkspacePage(() => import('./pages/SchemasPage.vue')),
-  groups: defineWorkspacePage(() => import('./pages/GroupsPage.vue')),
-  upstreams: defineWorkspacePage(() => import('./pages/UpstreamsPage.vue')),
+  'api-groups': defineWorkspacePage(() => import('./pages/GroupsPage.vue')),
+  services: defineWorkspacePage(() => import('./pages/ServicesPage.vue')),
   'event-types': defineWorkspacePage(() => import('./pages/WebhooksPage.vue')),
   'event-endpoints': defineWorkspacePage(() => import('./pages/WebhooksPage.vue')),
   'event-deliveries': defineWorkspacePage(() => import('./pages/WebhooksPage.vue')),
@@ -63,6 +67,12 @@ const navigation = computed(() => [
     title: t('console.publishRelease'),
     icon: IconBranch,
   },
+  {
+    name: 'products',
+    title: t('products.title'),
+    icon: IconArchive,
+    group: t('console.apiManagement'),
+  },
   { name: 'apis', title: t('console.apis'), icon: IconCode, group: t('console.apiManagement') },
   {
     name: 'schemas',
@@ -71,14 +81,14 @@ const navigation = computed(() => [
     group: t('console.apiManagement'),
   },
   {
-    name: 'groups',
+    name: 'api-groups',
     title: t('console.apiGroups'),
     icon: IconApps,
     group: t('console.apiManagement'),
   },
   {
-    name: 'upstreams',
-    title: t('console.upstreams'),
+    name: 'services',
+    title: t('console.services'),
     icon: IconCloud,
     group: t('console.apiManagement'),
   },
@@ -165,19 +175,20 @@ const { page, params, session, loading, error, setPage, logout, restoreSession }
       name === 'apis' &&
       next.get('id') &&
       next.get('id') === params.value.get('id') &&
-      next.get('upstream') === params.value.get('upstream')
+      next.get('service') === params.value.get('service')
     )
       return true
-    return !['apis', 'upstreams'].includes(name) || (currentPage.value?.canLeave?.() ?? true)
+    return !['apis', 'services'].includes(name) || (currentPage.value?.canLeave?.() ?? true)
   },
 )
 useWorkspaceLoading(loading)
 const scopeForPage: Record<string, string> = {
   overview: 'overview:read',
+  products: 'products:read',
   apis: 'apis:read',
   schemas: 'schemas:read',
-  groups: 'groups:read',
-  upstreams: 'upstreams:read',
+  'api-groups': 'api-groups:read',
+  services: 'services:read',
   'event-types': 'events:read',
   'event-endpoints': 'events:read',
   'event-deliveries': 'events:read',
@@ -218,6 +229,18 @@ provide(consoleAccessKey, {
   can: (scope, kind, id) => sessionCan(session.value, scope, kind, id),
   isAdmin: () => session.value?.role === 'admin',
 })
+const productContext = provideProducts()
+const { selectedProduct, productOptions, selectProduct } = productContext
+watch(
+  () => !!session.value && allowedPage('products'),
+  async (permitted) => {
+    productContext.data.value = []
+    if (!permitted) return
+    await productContext.refresh()
+  },
+  { immediate: true },
+)
+
 watch(
   [session, page],
   () => {
@@ -265,6 +288,17 @@ const heading = computed(() => ({
       @page="navigateMenu"
       @logout="logout"
     >
+      <template #context>
+        <Select
+          v-if="allowedPage('products') && productOptions.length"
+          class="product-context"
+          :model-value="selectedProduct"
+          :aria-label="t('products.context')"
+          :options="[{ value: '', label: t('products.all') }, ...productOptions]"
+          allow-search
+          @change="selectProduct(String($event ?? ''))"
+        />
+      </template>
       <p
         v-if="error"
         class="error-notice"
@@ -291,7 +325,7 @@ const heading = computed(() => ({
                   page === 'versions' ||
                   page === 'overview' ||
                   page === 'applications' ||
-                  page === 'upstreams' ||
+                  page === 'services' ||
                   page === 'audit' ||
                   page === 'apis'
                 ? { params }
@@ -300,7 +334,7 @@ const heading = computed(() => ({
         v-on="
           page === 'logs'
             ? { filters: updateLogFilters }
-            : page === 'overview' || page === 'apis' || page === 'upstreams' || page === 'audit'
+            : page === 'overview' || page === 'apis' || page === 'services' || page === 'audit'
               ? { navigate }
               : {}
         "
@@ -309,3 +343,9 @@ const heading = computed(() => ({
     <DecisionDialog />
   </ConfigProvider>
 </template>
+
+<style scoped>
+.product-context {
+  width: clamp(108px, 17vw, 200px);
+}
+</style>

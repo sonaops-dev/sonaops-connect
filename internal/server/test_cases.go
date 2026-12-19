@@ -26,7 +26,7 @@ type caseInput struct {
 type caseExpectation struct {
 	Kind       string            `json:"kind"`
 	Validation *sampleValidation `json:"validation,omitempty"`
-	Upstream   *sampleUpstream   `json:"upstream,omitempty"`
+	Service   *sampleService   `json:"service,omitempty"`
 	Response   *sampleResponse   `json:"response,omitempty"`
 }
 
@@ -84,14 +84,14 @@ func (d caseDefinition) sample(api, key string) (candidateSample, error) {
 	e := d.Expectation
 	switch e.Kind {
 	case "exchange":
-		if e.Validation != nil || e.Response == nil || e.Upstream == nil || d.Fixture == nil || e.Response.Code == "" || len(e.Response.Data) == 0 || !sampleStatus(e.Response.Status) || !sampleStatus(d.Fixture.Status) {
+		if e.Validation != nil || e.Response == nil || e.Service == nil || d.Fixture == nil || e.Response.Code == "" || len(e.Response.Data) == 0 || !sampleStatus(e.Response.Status) || !sampleStatus(d.Fixture.Status) {
 			return c, invalid
 		}
 		c.Expected = *e.Response
-		c.ExpectedUpstream = e.Upstream
+		c.ExpectedService = e.Service
 		c.Fixture = *d.Fixture
 	case "validation_error":
-		if e.Validation == nil || e.Validation.Field == "" || e.Validation.Message == "" || e.Upstream != nil || e.Response != nil || d.Fixture != nil {
+		if e.Validation == nil || e.Validation.Field == "" || e.Validation.Message == "" || e.Service != nil || e.Response != nil || d.Fixture != nil {
 			return c, invalid
 		}
 		c.ExpectedValidation = e.Validation
@@ -178,7 +178,7 @@ func validateStoredCase(d caseDefinition) error {
 		return bundleInputError("Raw contents cannot be saved")
 	}
 	headers := []map[string][]string{d.Input.Headers}
-	if e := d.Expectation.Upstream; e != nil {
+	if e := d.Expectation.Service; e != nil {
 		headers = append(headers, e.Headers)
 	}
 	for _, fields := range headers {

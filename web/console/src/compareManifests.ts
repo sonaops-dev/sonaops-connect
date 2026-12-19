@@ -1,7 +1,8 @@
 import type { MessageKey } from '../../shared/src/locale'
 interface PortableAPI {
   key: string
-  upstream: string
+  product: string
+  service: string
   group: string
   schemas: string[]
   sections: Record<string, string>
@@ -10,6 +11,7 @@ export interface Manifest {
   name: string
   digest: string
   apis: PortableAPI[]
+  products: Record<string, string>
   groups: Record<string, string>
   schemas: Record<string, string>
 }
@@ -33,7 +35,11 @@ export function compareManifests(
             .sort()
         : []
     const dependencies = (api?: PortableAPI) =>
-      api ? [api.group, api.upstream, ...api.schemas].join(' · ') : '-'
+      api ? [api.product, api.group, api.service, ...api.schemas].join(' · ') : '-'
+    const productChanged =
+      before &&
+      after &&
+      (before.product !== after.product || a.products[before.product] !== b.products[after.product])
     const groupChanged =
       before &&
       after &&
@@ -43,7 +49,7 @@ export function compareManifests(
       after &&
       (JSON.stringify(before.schemas) !== JSON.stringify(after.schemas) ||
         before.schemas.some((k) => a.schemas[k] !== b.schemas[k]))
-    const upstreamChanged = before && after && before.upstream !== after.upstream
+    const serviceChanged = before && after && before.service !== after.service
     const changes = [
       ...(fields.some((f) =>
         [
@@ -71,11 +77,12 @@ export function compareManifests(
         ? [t('drift.policy')]
         : []),
       ...(fields.some((f) =>
-        ['bindings', 'outcome', 'upstream_request', 'upstream_method', 'upstream_path'].includes(f),
+        ['bindings', 'outcome', 'service_request', 'service_method', 'service_path'].includes(f),
       )
         ? [t('drift.mapping')]
         : []),
-      ...(upstreamChanged ? [t('drift.environment')] : []),
+      ...(serviceChanged ? [t('drift.environment')] : []),
+      ...(productChanged ? [t('drift.product')] : []),
       ...(groupChanged ? [t('drift.group')] : []),
       ...(schemaChanged ? [t('drift.schema')] : []),
     ]

@@ -5,7 +5,7 @@ import re
 
 def check_metrics(a):
     admin, _, _ = a.setup()
-    api, upstream, _, _ = a.add_api(admin)
+    api, registered_service, _, _ = a.add_api(admin)
 
     def metrics(service):
         return a.compose(
@@ -18,7 +18,7 @@ def check_metrics(a):
         assert f'sonaops_dependency_up{{service="{service}",dependency="postgres"}} 1' in output
         assert f'sonaops_dependency_up{{service="{service}",dependency="redis"}} 1' in output
         assert "sonaops_process_heap_bytes" in output
-        assert upstream["credential"]["secret"] not in output
+        assert registered_service["credential"]["secret"] not in output
     a.Browser().json(a.public, "/metrics", status=404)
     for _ in range(3):
         a.Browser().json(

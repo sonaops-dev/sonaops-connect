@@ -88,13 +88,13 @@ func (c *importCandidate) applyExtensions() {
 	}
 	if ext.idempotency != nil {
 		route.CallPolicy = &contract.CallPolicy{
-			PublicSemantics: "idempotent", UpstreamSemantics: "idempotent", Idempotency: ext.idempotency,
+			PublicSemantics: "idempotent", ServiceSemantics: "idempotent", Idempotency: ext.idempotency,
 		}
-		c.warn("The upstream's durable idempotency behavior requires confirmation.")
+		c.warn("The service's durable idempotency behavior requires confirmation.")
 	}
-	if route.CallPolicy == nil && ext.stream != nil && ext.stream.Resume == contract.StreamResumeUpstream &&
-		route.Method == "GET" && route.UpstreamMethod == "GET" {
-		route.CallPolicy = &contract.CallPolicy{PublicSemantics: "safe", UpstreamSemantics: "safe"}
+	if route.CallPolicy == nil && ext.stream != nil && ext.stream.Resume == contract.StreamResumeService &&
+		route.Method == "GET" && route.ServiceMethod == "GET" {
+		route.CallPolicy = &contract.CallPolicy{PublicSemantics: "safe", ServiceSemantics: "safe"}
 	}
 	if task := ext.task; task != nil {
 		base, ok := importTaskBase(route.Path, task.Role)
@@ -118,9 +118,9 @@ func (c *importCandidate) applyExtensions() {
 			StatusRetentionSeconds: task.StatusRetentionSeconds, ResultRetentionSeconds: task.ResultRetentionSeconds,
 		}
 		if task.Role == "cancel" && route.CallPolicy == nil {
-			route.CallPolicy = &contract.CallPolicy{PublicSemantics: "idempotent", UpstreamSemantics: "idempotent"}
+			route.CallPolicy = &contract.CallPolicy{PublicSemantics: "idempotent", ServiceSemantics: "idempotent"}
 		}
-		c.warn("Task imports require explicit upstream ownership and durable lifecycle validation.")
+		c.warn("Task imports require explicit service ownership and durable lifecycle validation.")
 	}
 }
 
@@ -200,7 +200,7 @@ func (c *importCandidate) applyProcessingModes(op *openapi3.Operation) {
 				r.PublicRequest.BodyRequired = op.RequestBody.Value.Required
 				r.PublicRequest.Body = nil
 			}
-			r.UpstreamRequest = contract.RequestSpec{Format: r.PublicRequest.Format}
+			r.ServiceRequest = contract.RequestSpec{Format: r.PublicRequest.Format}
 			r.Bindings = []contract.Binding{}
 		}
 	}
@@ -233,5 +233,5 @@ func (c *importCandidate) applyProcessingModes(op *openapi3.Operation) {
 			return
 		}
 	}
-	c.warn("Review the complete upstream body for every exposed success and error status.")
+	c.warn("Review the complete service body for every exposed success and error status.")
 }

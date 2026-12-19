@@ -3,26 +3,30 @@
 BEGIN;
 DO $$
 DECLARE
-  upstream_key uuid := gen_random_uuid();
+  product_key uuid := gen_random_uuid();
+  service_key uuid := gen_random_uuid();
   group_key uuid := gen_random_uuid();
   api_key uuid := gen_random_uuid();
   actor_key uuid := gen_random_uuid();
   developer_key uuid := gen_random_uuid();
   application_key uuid := gen_random_uuid();
   api_revision_key uuid;
-  upstream_revision_key uuid;
+  service_revision_key uuid;
   change_key uuid;
   release_key bigint;
   document jsonb;
   generation bigint;
   digest_value text := 'sha256:' || repeat('a', 64);
 BEGIN
-  INSERT INTO management.upstreams(id,name,identifier,draft) VALUES(upstream_key,'Test upstream','test-upstream','{}');
-  INSERT INTO management.api_groups(id,key,name) VALUES(group_key,'test-module','Test module');
-  document := jsonb_build_object('name','','method','','path','','group_id',group_key,'upstream_id',upstream_key,
-    'request_mode','transform','response_mode','transform','public_request','{}'::jsonb,'upstream_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb);
-  INSERT INTO management.apis(id,key,group_id,upstream_id,name,method,path,draft)
-    VALUES(api_key,'test-operation',group_key,upstream_key,'','','',document);
+  INSERT INTO management.products(id,key,name) VALUES(product_key,'test-product','Test product');
+  INSERT INTO management.services(id,owner_product_id,name,identifier,draft)
+    VALUES(service_key,product_key,'Test service','test-service','{}');
+  INSERT INTO management.api_groups(id,product_id,key,name)
+    VALUES(group_key,product_key,'test-module','Test module');
+  document := jsonb_build_object('name','','method','','path','','group_id',group_key,'service_id',service_key,
+    'request_mode','transform','response_mode','transform','public_request','{}'::jsonb,'service_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb);
+  INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft)
+    VALUES(api_key,'test-operation',group_key,service_key,'','','',document);
   UPDATE management.apis SET draft_generation=99 WHERE id=api_key RETURNING draft_generation INTO generation;
   IF generation<>1 THEN RAISE EXCEPTION 'Draft generation may not be manually advanced'; END IF;
   UPDATE management.apis SET name='Test operation',draft=jsonb_set(draft,'{name}','"Test operation"') WHERE id=api_key;
@@ -37,19 +41,23 @@ BEGIN
 END $$;
 DO $$
 DECLARE
-  upstream_key uuid := gen_random_uuid(); group_key uuid := gen_random_uuid(); api_key uuid := gen_random_uuid();
+  product_key uuid := gen_random_uuid();
+  service_key uuid := gen_random_uuid(); group_key uuid := gen_random_uuid(); api_key uuid := gen_random_uuid();
   actor_key uuid := gen_random_uuid(); developer_key uuid := gen_random_uuid(); application_key uuid := gen_random_uuid();
-  api_revision_key uuid; upstream_revision_key uuid; change_key uuid; review_key uuid; evidence_key uuid; release_key bigint;
+  api_revision_key uuid; service_revision_key uuid; change_key uuid; review_key uuid; evidence_key uuid; release_key bigint;
   digest_value text := 'sha256:' || repeat('b',64); generation bigint;
 BEGIN
-  INSERT INTO management.upstreams(id,name,identifier,draft) VALUES(upstream_key,'Revision upstream','revision-upstream','{}');
-  INSERT INTO management.api_groups(id,key,name) VALUES(group_key,'revision-module','Revision module');
-  INSERT INTO management.apis(id,key,group_id,upstream_id,name,method,path,draft)
-    VALUES(api_key,'revision-operation',group_key,upstream_key,'Operation','GET','/api/test',jsonb_build_object(
-      'name','Operation','method','GET','path','/api/test','group_id',group_key,'upstream_id',upstream_key,
-      'request_mode','transform','response_mode','transform','public_request','{}'::jsonb,'upstream_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb));
-  INSERT INTO management.upstream_revisions(upstream_id,draft_generation,digest,definition,actor_id)
-    VALUES(upstream_key,1,digest_value,'{}',actor_key) RETURNING id INTO upstream_revision_key;
+  INSERT INTO management.products(id,key,name) VALUES(product_key,'revision-product','Revision product');
+  INSERT INTO management.services(id,owner_product_id,name,identifier,draft)
+    VALUES(service_key,product_key,'Revision service','revision-service','{}');
+  INSERT INTO management.api_groups(id,product_id,key,name)
+    VALUES(group_key,product_key,'revision-module','Revision module');
+  INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft)
+    VALUES(api_key,'revision-operation',group_key,service_key,'Operation','GET','/api/test',jsonb_build_object(
+      'name','Operation','method','GET','path','/api/test','group_id',group_key,'service_id',service_key,
+      'request_mode','transform','response_mode','transform','public_request','{}'::jsonb,'service_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb));
+  INSERT INTO management.service_revisions(service_id,draft_generation,digest,definition,actor_id)
+    VALUES(service_key,1,digest_value,'{}',actor_key) RETURNING id INTO service_revision_key;
   INSERT INTO management.api_revisions(api_id,draft_generation,digest,definition,compiler_digest,actor_id)
     VALUES(api_key,1,digest_value,'{}',digest_value,actor_key) RETURNING id INTO api_revision_key;
   BEGIN
@@ -57,14 +65,14 @@ BEGIN
     RAISE EXCEPTION 'API revision was mutable';
   EXCEPTION WHEN check_violation THEN NULL; END;
   BEGIN
-    DELETE FROM management.upstream_revisions WHERE id=upstream_revision_key;
-    RAISE EXCEPTION 'Upstream revision was deletable';
+    DELETE FROM management.service_revisions WHERE id=service_revision_key;
+    RAISE EXCEPTION 'Service revision was deletable';
   EXCEPTION WHEN check_violation THEN NULL; END;
   INSERT INTO management.change_sets(actor_id,digest,selections,preview,expires_at)
     VALUES(actor_key,digest_value,'[]','{}',now()+interval '1 hour') RETURNING id INTO change_key;
-  INSERT INTO management.test_evidence(api_revision_id,candidate_digest,change_set_id,candidate_api_id,upstream_revision_id,upstream_digest,
+  INSERT INTO management.test_evidence(api_revision_id,candidate_digest,change_set_id,candidate_api_id,service_revision_id,service_digest,
     policy_digest,compiler_digest,input_digest,result_digest,mode,passed,actor_id,asserted,case_key,successful_case)
-    VALUES(api_revision_key,digest_value,change_key,api_key,upstream_revision_key,digest_value,digest_value,digest_value,digest_value,digest_value,
+    VALUES(api_revision_key,digest_value,change_key,api_key,service_revision_key,digest_value,digest_value,digest_value,digest_value,digest_value,
       'simulate',true,actor_key,true,'independent-success',true) RETURNING id INTO evidence_key;
   INSERT INTO management.change_set_reviews(change_set_id,digest,plan_digest,evidence_ids,actor_id,expires_at)
     VALUES(change_key,digest_value,digest_value,ARRAY[evidence_key],actor_key,now()+interval '1 hour') RETURNING id INTO review_key;
@@ -145,17 +153,17 @@ BEGIN
   INSERT INTO management.change_sets(actor_id,digest,selections,preview,status,created_at,expires_at,published_version_id,published_generation)
     VALUES(actor_key,digest_value,'[]','{}','published',now()-interval '3 days',now()-interval '2 days',release_key,1)
     RETURNING id INTO published_preview;
-  INSERT INTO management.test_evidence(candidate_digest,change_set_id,upstream_target,upstream_digest,policy_digest,
+  INSERT INTO management.test_evidence(candidate_digest,change_set_id,service_target,service_digest,policy_digest,
     compiler_digest,input_digest,result_digest,mode,passed,actor_id)
     VALUES(digest_value,abandoned_preview,'pending',digest_value,digest_value,digest_value,digest_value,digest_value,
       'simulate',true,actor_key) RETURNING id INTO abandoned_evidence;
   INSERT INTO management.change_set_reviews(change_set_id,digest,plan_digest,evidence_ids,actor_id,expires_at)
     VALUES(abandoned_preview,digest_value,digest_value,ARRAY[abandoned_evidence],actor_key,now()-interval '2 days');
-  INSERT INTO management.test_evidence(candidate_digest,upstream_target,upstream_digest,policy_digest,
+  INSERT INTO management.test_evidence(candidate_digest,service_target,service_digest,policy_digest,
     compiler_digest,input_digest,result_digest,mode,passed,actor_id,created_at)
     VALUES(digest_value,'pending',digest_value,digest_value,digest_value,digest_value,digest_value,
       'simulate',true,actor_key,now()-interval '31 days') RETURNING id INTO temporary_evidence;
-  INSERT INTO management.test_evidence(candidate_digest,upstream_target,upstream_digest,policy_digest,
+  INSERT INTO management.test_evidence(candidate_digest,service_target,service_digest,policy_digest,
     compiler_digest,input_digest,result_digest,mode,passed,actor_id,created_at)
     VALUES(digest_value,'pending',digest_value,digest_value,digest_value,digest_value,digest_value,
       'simulate',true,actor_key,now()-interval '31 days') RETURNING id INTO retained_evidence;
@@ -216,10 +224,10 @@ BEGIN
     RAISE EXCEPTION 'Unsafe call timing accepted';
   END IF;
   INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,response_format,status,code,latency_ms,
-    outcome,upstream_observation,termination_reason,write_outcome_unknown) VALUES
+    outcome,service_observation,termination_reason,write_outcome_unknown) VALUES
     (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),measured,first_at,'rejection',application_key,api_key,'GET','json',200,'DENIED',1,'rejected','success','business_rejected',false),
     (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),measured,first_at,'cancel',application_key,api_key,'GET','websocket',101,'CANCELED',100,'disconnected','ignored','client_disconnected',false),
-    (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),measured,first_at,'error',application_key,api_key,'GET','sse',200,'ERROR',500,'upstream_failure','failure','upstream_timeout',false);
+    (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),measured,first_at,'error',application_key,api_key,'GET','sse',200,'ERROR',500,'service_failure','failure','service_timeout',false);
   IF (SELECT first_success_at FROM management.applications WHERE id=application_key) IS NOT NULL
     OR NOT EXISTS(SELECT FROM audit.calls WHERE protocol='http' AND audit.call_category(outcome,termination_reason)='rejected')
     OR NOT EXISTS(SELECT FROM audit.calls WHERE protocol='websocket' AND audit.call_category(outcome,termination_reason)='canceled')
@@ -227,14 +235,94 @@ BEGIN
     RAISE EXCEPTION 'Terminal result grouping was inferred from status or response format';
   END IF;
   INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,response_format,status,code,latency_ms,
-    outcome,upstream_observation,termination_reason,write_outcome_unknown) VALUES
+    outcome,service_observation,termination_reason,write_outcome_unknown) VALUES
     (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),measured,now(),'success',application_key,api_key,'GET','raw',200,'OK',1,'success','success','completed',false);
   INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,response_format,status,code,latency_ms,
-    outcome,upstream_observation,termination_reason,write_outcome_unknown) VALUES
+    outcome,service_observation,termination_reason,write_outcome_unknown) VALUES
     (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),measured,first_at,'stream',application_key,api_key,'GET','ndjson',200,'OK',5,'success','success','stream_closed',false);
   DELETE FROM audit.calls WHERE app_id=application_key::text;
   IF (SELECT first_success_at FROM management.applications WHERE id=application_key) IS DISTINCT FROM first_at THEN
     RAISE EXCEPTION 'Late audit batches or log retention lost the first successful call';
+  END IF;
+END $$;
+DO $$
+DECLARE
+  owner_id uuid := gen_random_uuid();
+  consumer_id uuid := gen_random_uuid();
+  owner_group_id uuid := gen_random_uuid();
+  consumer_group_id uuid := gen_random_uuid();
+  api_key uuid := gen_random_uuid();
+  service_key uuid := gen_random_uuid();
+  actor_key uuid := gen_random_uuid();
+  release_key bigint;
+  document jsonb;
+  route jsonb;
+BEGIN
+  INSERT INTO management.products(id,key,name)
+    VALUES(owner_id,'shared-owner','Shared owner'),(consumer_id,'shared-consumer','Shared consumer');
+  INSERT INTO management.api_groups(id,product_id,key,name)
+    VALUES(owner_group_id,owner_id,'shared-owner-api','Shared API'),
+          (consumer_group_id,consumer_id,'shared-consumer-api','Shared API');
+  INSERT INTO management.services(id,owner_product_id,name,identifier,draft)
+    VALUES(service_key,owner_id,'Shared service','shared-service','{}'),
+          (gen_random_uuid(),consumer_id,'Shared service','consumer-service','{}');
+  document := jsonb_build_object('name','Retrieve data','method','GET','path','/api/shared',
+    'group_id',consumer_group_id,'service_id',service_key,'request_mode','transform','response_mode','transform',
+    'public_request','{}'::jsonb,'service_request','{}'::jsonb,
+    'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb);
+  BEGIN
+    INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft)
+      VALUES(api_key,'shared-api',consumer_group_id,service_key,'Retrieve data','GET','/api/shared',document);
+    RAISE EXCEPTION 'Draft used a service without a product reference';
+  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO management.product_service_references(product_id,service_id) VALUES(owner_id,service_key);
+    RAISE EXCEPTION 'A redundant reference to an owned service was accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  INSERT INTO management.product_service_references(product_id,service_id) VALUES(consumer_id,service_key);
+  INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft)
+    VALUES(api_key,'shared-api',consumer_group_id,service_key,'Retrieve data','GET','/api/shared',document);
+  UPDATE management.apis SET shared_service_product_id=NULL WHERE id=api_key;
+  BEGIN
+    DELETE FROM management.product_service_references WHERE product_id=consumer_id AND service_id=service_key;
+    RAISE EXCEPTION 'A product reference used by a draft was removed';
+  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+  BEGIN
+    UPDATE management.api_groups SET product_id=owner_id WHERE id=consumer_group_id;
+    RAISE EXCEPTION 'An existing group changed its product';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  route := jsonb_build_object('id',api_key,'group_id',consumer_group_id,'service_id',service_key,'product_id',consumer_id);
+  INSERT INTO gateway.versions(snapshot,kind,actor,actor_type,actor_name,note)
+    VALUES(jsonb_build_object('payload',jsonb_build_object('routes',jsonb_build_array(route))),
+      'api',actor_key,'account','Fixture','Shared release') RETURNING id INTO release_key;
+  UPDATE gateway.active SET version_id=release_key,generation=generation+1;
+  UPDATE management.apis SET group_id=owner_group_id,draft=jsonb_set(draft,'{group_id}',to_jsonb(owner_group_id))
+    WHERE id=api_key;
+  BEGIN
+    DELETE FROM management.product_service_references WHERE product_id=consumer_id AND service_id=service_key;
+    RAISE EXCEPTION 'A product reference used by a published API was removed';
+  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+  INSERT INTO gateway.versions(snapshot,kind,actor,actor_type,actor_name,note)
+    VALUES(jsonb_build_object('payload',jsonb_build_object('routes',jsonb_build_array(route || jsonb_build_object('group_id',owner_group_id)))),
+      'api',actor_key,'account','Fixture','Invalid product release') RETURNING id INTO release_key;
+  BEGIN
+    UPDATE gateway.active SET version_id=release_key,generation=generation+1;
+    RAISE EXCEPTION 'An API published with the wrong product';
+  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+  INSERT INTO gateway.versions(snapshot,kind,actor,actor_type,actor_name,note)
+    VALUES(jsonb_build_object('payload',jsonb_build_object('routes',jsonb_build_array(
+      route || jsonb_build_object('product_id',owner_id,'group_id',owner_group_id)))),
+      'api',actor_key,'account','Fixture','Owned release') RETURNING id INTO release_key;
+  UPDATE gateway.active SET version_id=release_key,generation=generation+1;
+  DELETE FROM management.product_service_references WHERE product_id=consumer_id AND service_id=service_key;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Expected to remove the unused product reference';
+  END IF;
+  IF has_table_privilege('sona_gateway','management.products','SELECT') OR
+     has_table_privilege('sona_auth','management.products','SELECT') OR
+     NOT has_table_privilege('sona_server','management.products','SELECT') OR
+     NOT has_table_privilege('sona_server','management.product_service_references','DELETE') THEN
+    RAISE EXCEPTION 'Unexpected product permissions';
   END IF;
 END $$;
 ROLLBACK;

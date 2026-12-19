@@ -9,7 +9,7 @@ from management_acceptance import bearer, token_request, call_tool
 from sample_fixtures import sample_for
 
 
-def check_m7_schemas(a, admin, base_api, upstream, spec):
+def check_m7_schemas(a, admin, base_api, service, spec):
     suffix = secrets.token_hex(4)
     console, portal = a.console, a.portal
     prefix = "/manage/admin"
@@ -70,7 +70,7 @@ def check_m7_schemas(a, admin, base_api, upstream, spec):
         "schema-input-" + suffix, deepcopy(spec["public_request"]["body"])
     )
     _, private_request_r1 = create_schema(
-        "private-upstream-input-" + suffix, deepcopy(spec["upstream_request"]["body"])
+        "private-service-input-" + suffix, deepcopy(spec["service_request"]["body"])
     )
     unrelated, _ = create_schema("private-unrelated-" + suffix, {"type": "string", "minLength": 8})
     routes = []
@@ -85,7 +85,7 @@ def check_m7_schemas(a, admin, base_api, upstream, spec):
         )
         definition["public_response"]["schema"] = ref(root_r1)
         definition["public_request"]["body"] = ref(request_r1)
-        definition["upstream_request"]["body"] = ref(private_request_r1)
+        definition["service_request"]["body"] = ref(private_request_r1)
         if name == "a":
             definition["consumer_version"] = {
                 "family_id": "schema-a-" + suffix,
@@ -197,7 +197,7 @@ def check_m7_schemas(a, admin, base_api, upstream, spec):
         assert (
             unrelated["key"] not in serialized
             and private_request_r1["key"] not in serialized
-            and "upstream_identity" not in serialized
+            and "service_identity" not in serialized
         )
     developer.json(portal, "/manage/portal/schemas", status=404)
     bundle = admin.post(
@@ -229,17 +229,17 @@ def check_m7_schemas(a, admin, base_api, upstream, spec):
     event_definition = {
         "name": "Schema SSE " + suffix,
         "group_id": base_api["group_id"],
-        "upstream_id": upstream["id"],
+        "service_id": service["id"],
         "method": "GET",
         "path": "/api/m7-schema-" + suffix + "/events",
-        "upstream_method": "GET",
-        "upstream_path": "/sse/cancel",
+        "service_method": "GET",
+        "service_path": "/sse/cancel",
         "timeout_ms": 3000,
         "rate_per_minute": 100,
         "request_mode": "transform",
         "response_mode": "transform",
         "public_request": {"format": "none"},
-        "upstream_request": {"format": "none"},
+        "service_request": {"format": "none"},
         "bindings": [],
         "public_response": {
             "mode": "events",

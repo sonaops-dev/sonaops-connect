@@ -7,7 +7,7 @@ import (
 
 const (
 	StreamResumeNone     = "none"
-	StreamResumeUpstream = "upstream_cursor"
+	StreamResumeService = "service_cursor"
 	MaxStreamCursorBytes = 256
 )
 
@@ -19,7 +19,7 @@ func (p *Plan) StreamCursor(headers http.Header) (string, error) {
 	if len(values) == 0 || !p.IsStream() {
 		return "", nil
 	}
-	if p.StreamPolicy().Resume != StreamResumeUpstream {
+	if p.StreamPolicy().Resume != StreamResumeService {
 		return "", ErrStreamResumeUnsupported
 	}
 	if len(values) != 1 || !ValidStreamCursor(values[0]) {
@@ -29,7 +29,7 @@ func (p *Plan) StreamCursor(headers http.Header) (string, error) {
 }
 
 func (p *Plan) ValidateEventCursor(cursor string) bool {
-	if p.StreamPolicy().Resume == StreamResumeUpstream {
+	if p.StreamPolicy().Resume == StreamResumeService {
 		return ValidStreamCursor(cursor)
 	}
 	return cursor == ""
@@ -52,14 +52,14 @@ func validateStreamResume(route Route, policy StreamPolicy) error {
 	switch policy.Resume {
 	case StreamResumeNone:
 		if policy.CursorRetentionSeconds != 0 {
-			return errors.New("cursor retention requires upstream cursor resume")
+			return errors.New("cursor retention requires service cursor resume")
 		}
-	case StreamResumeUpstream:
+	case StreamResumeService:
 		if policy.Kind != "subscription" ||
-			route.Method != http.MethodGet || route.UpstreamMethod != http.MethodGet ||
-			route.CallPolicy == nil || route.CallPolicy.PublicSemantics != "safe" || route.CallPolicy.UpstreamSemantics != "safe" ||
+			route.Method != http.MethodGet || route.ServiceMethod != http.MethodGet ||
+			route.CallPolicy == nil || route.CallPolicy.PublicSemantics != "safe" || route.CallPolicy.ServiceSemantics != "safe" ||
 			policy.CursorRetentionSeconds < 1 || policy.CursorRetentionSeconds > 366*24*60*60 {
-			return errors.New("upstream cursor resume requires a safe GET subscription on both sides and a bounded retention window")
+			return errors.New("service cursor resume requires a safe GET subscription on both sides and a bounded retention window")
 		}
 	default:
 		return errors.New("invalid stream resume mode")

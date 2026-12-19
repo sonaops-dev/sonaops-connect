@@ -43,11 +43,11 @@ func ndjsonFixture(t *testing.T, completion string, emitError bool, handler http
 	return item
 }
 
-func TestNDJSONFlushesProjectedRecordsBeforeUpstreamCompletion(t *testing.T) {
+func TestNDJSONFlushesProjectedRecordsBeforeServiceCompletion(t *testing.T) {
 	proceed := make(chan struct{})
 	item := ndjsonFixture(t, "record", false, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Accept") != contract.NDJSONMediaType {
-			t.Errorf("upstream Accept %q", r.Header.Get("Accept"))
+			t.Errorf("service Accept %q", r.Header.Get("Accept"))
 		}
 		w.Header().Set("Content-Type", contract.NDJSONMediaType)
 		first := []byte(`{"type":"entry","text":"` + "🌊" + `","private":"hidden"}` + "\r\n")

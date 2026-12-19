@@ -46,11 +46,11 @@ class Handler(BaseHTTPRequestHandler):
         )
         metadata = json.loads(base64url(header))
         accepted_types = (
-            {"sonaops-upstream-webhook+jwt"}
+            {"sonaops-service-webhook+jwt"}
             if webhook
             else {
-                "sonaops-upstream+jwt",
-                "sonaops-upstream-test+jwt",
+                "sonaops-service+jwt",
+                "sonaops-service-test+jwt",
             }
         )
         if metadata["alg"] != "HS256" or metadata["typ"] not in accepted_types:
@@ -71,7 +71,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("unexpected audience or issuer")
         if claims["exp"] <= time.time() or claims["request_id"] != self.headers["X-Request-ID"]:
             raise ValueError("expired identity or request mismatch")
-        if (metadata["typ"] == "sonaops-upstream-test+jwt") != claims.get("test", False):
+        if (metadata["typ"] == "sonaops-service-test+jwt") != claims.get("test", False):
             raise ValueError("wrong identity type")
         return claims
 
@@ -141,7 +141,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         def heartbeat():
-            self.wfile.write(b": upstream-alive\n\n")
+            self.wfile.write(b": service-alive\n\n")
             self.wfile.flush()
 
         try:
@@ -454,13 +454,13 @@ class Handler(BaseHTTPRequestHandler):
                 200,
                 {
                     "ok": False,
-                    "error": {"code": "business-conflict", "private": "raw upstream error"},
+                    "error": {"code": "business-conflict", "private": "raw service error"},
                 },
             )
             return
         if match[1] == "unrecognized":
             self.send_json(
-                200, {"ok": False, "error": {"code": "other", "private": "raw upstream error"}}
+                200, {"ok": False, "error": {"code": "other", "private": "raw service error"}}
             )
             return
         if match[1] == "conflict":
@@ -492,7 +492,7 @@ class Handler(BaseHTTPRequestHandler):
                         result[key] = body[key]
                 result["items"] = [{"name": "listed", "sensitive": "rotated value"}]
                 if match[1] == "drift":
-                    result["items"][0]["name"] = {"private": "raw upstream object"}
+                    result["items"][0]["name"] = {"private": "raw service object"}
         except (AssertionError, KeyError, OSError, TypeError, ValueError):
             self.send_json(400, {"private": "not exposed"})
             return

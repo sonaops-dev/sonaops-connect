@@ -14,32 +14,43 @@ const props = defineProps<{
   legend: string
   empty: string
   disabled?: boolean
+  canBulk?: (kind: 'product' | 'group', id: string) => boolean
+}>()
+const emit = defineEmits<{
+  bulk: [kind: 'product' | 'group', id: string, ids: string[], include: boolean]
 }>()
 const selection = defineModel<string[]>({ required: true })
 const heading = useId()
 const tableStart = useTemplateRef('tableStart')
 const selectedOnly = ref(false)
 const filter = ref('')
+const product = ref('')
 const group = ref('')
-const upstream = ref('')
+const service = ref('')
 const page = ref(1)
 const pageSize = ref(10)
 const selected = computed(() => new Set(selection.value))
 const filtered = computed(
-  () => !!(filter.value.trim() || group.value || upstream.value || selectedOnly.value),
+  () =>
+    !!(filter.value.trim() || product.value || group.value || service.value || selectedOnly.value),
 )
 
-function optionsFor(field: 'group' | 'upstream') {
+function optionsFor(field: 'product' | 'group' | 'service') {
   const names = new Map<string, string>()
   for (const api of props.apis) {
-    const id = api[field === 'group' ? 'group_id' : 'upstream_id']
-    const label = api[field]
+    if (field !== 'product' && product.value && api.product_id !== product.value) continue
+    const id = api[`${field}_id`]
+    const label =
+      field === 'group' && !product.value && api.product
+        ? [api.product, api.group].filter(Boolean).join(' · ')
+        : api[field]
     if (id && label) names.set(id, label)
   }
   return [...names].map(([value, label]) => ({ value, label }))
 }
+const products = computed(() => optionsFor('product'))
 const groups = computed(() => optionsFor('group'))
-const upstreams = computed(() => optionsFor('upstream'))
+const services = computed(() => optionsFor('service'))
 const available = computed(() =>
   props.apis.filter((api): api is APIIdentity & { id: string } => Boolean(api.id)),
 )
@@ -49,15 +60,16 @@ const rows = computed(() => {
   const matches = available.value.filter(
     (api) =>
       (!selectedOnly.value || selected.value.has(api.id)) &&
+      (!product.value || api.product_id === product.value) &&
       (!group.value || api.group_id === group.value) &&
-      (!upstream.value || api.upstream_id === upstream.value) &&
-      [api.name, api.method, api.path, api.group, api.upstream, api.id].some((value) =>
+      (!service.value || api.service_id === service.value) &&
+      [api.name, api.method, api.path, api.product, api.group, api.service, api.id].some((value) =>
         value?.toLowerCase().includes(query),
       ),
   )
   // Never drop existing grants just because the catalog no longer lists the API.
   const unavailable = selection.value
-    .filter((id) => !listed.value.has(id) && !group.value && !upstream.value)
+    .filter((id) => !listed.value.has(id) && !product.value && !group.value && !service.value)
     .map((id) => ({ id, name: t('apiSelection.unavailableApi'), method: '', path: '' }))
     .filter((api) => (api.name + ' ' + api.id).toLowerCase().includes(query))
   return [...matches, ...unavailable]
@@ -68,7 +80,37 @@ const pageRows = computed(() =>
 const pageCount = computed(() => pageRows.value.filter((row) => selected.value.has(row.id)).length)
 const allOnPage = computed(() => pageCount.value > 0 && pageCount.value === pageRows.value.length)
 const pageAction = computed(() => t(allOnPage.value ? 'selection.removePage' : 'selection.addPage'))
-watch([filter, group, upstream, selectedOnly], () => {
+watch(product, () => {
+  if (!groups.value.some((item) => item.value === group.value)) group.value = ''
+  if (!services.value.some((item) => item.value === service.value)) service.value = ''
+})
+const scope = computed(() => {
+  if (group.value)
+    return {
+      kind: 'group' as const,
+      id: group.value,
+      label: groups.value.find((entry) => entry.value === group.value)?.label,
+      ids: available.value.filter((api) => api.group_id === group.value).map((api) => api.id),
+    }
+  if (product.value)
+    return {
+      kind: 'product' as const,
+      id: product.value,
+      label: products.value.find((entry) => entry.value === product.value)?.label,
+      ids: available.value.filter((api) => api.product_id === product.value).map((api) => api.id),
+    }
+})
+const scopeFullySelected = computed(() => scope.value?.ids.every((id) => selected.value.has(id)))
+function toggleScope() {
+  const target = scope.value
+  if (props.disabled || !target?.ids.length || props.canBulk?.(target.kind, target.id) === false)
+    return
+  const include = !scopeFullySelected.value
+  select(target.ids, include)
+  emit('bulk', target.kind, target.id, target.ids, include)
+}
+
+watch([filter, product, group, service, selectedOnly], () => {
   page.value = 1
 })
 watch(
@@ -91,7 +133,7 @@ function select(ids: string[], include: boolean) {
   selection.value = [...next]
 }
 function reset() {
-  filter.value = group.value = upstream.value = ''
+  filter.value = product.value = group.value = service.value = ''
   selectedOnly.value = false
 }
 </script>
@@ -129,7 +171,17 @@ function reset() {
         <template #prefix><IconSearch /></template>
       </Input>
       <Select
-        v-if="groups.length > 1 || group"
+        v-if="products.length"
+        v-model="product"
+        allow-search
+        allow-clear
+        :disabled="disabled"
+        :placeholder="t('products.select')"
+        :options="products"
+        :aria-label="t('products.select')"
+      />
+      <Select
+        v-if="groups.length || group"
         allow-search
         v-model="group"
         :disabled="disabled"
@@ -139,15 +191,31 @@ function reset() {
         :aria-label="t('selection.group')"
       />
       <Select
-        v-if="upstreams.length > 1 || upstream"
+        v-if="services.length > 1 || service"
         allow-search
-        v-model="upstream"
+        v-model="service"
         :disabled="disabled"
         allow-clear
-        :placeholder="t('selection.upstream')"
-        :options="upstreams"
-        :aria-label="t('selection.upstream')"
+        :placeholder="t('selection.service')"
+        :options="services"
+        :aria-label="t('selection.service')"
       />
+    </div>
+    <div
+      v-if="scope?.label && scope.ids.length && canBulk?.(scope.kind, scope.id) !== false"
+      class="action-row"
+    >
+      <Button
+        :disabled="disabled"
+        @click="toggleScope"
+      >
+        {{
+          t(scopeFullySelected ? 'products.clearSelection' : 'products.selectAll', {
+            name: scope.label,
+            count: scope.ids.length,
+          })
+        }}
+      </Button>
     </div>
     <div
       v-if="rows.length"

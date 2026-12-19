@@ -16,7 +16,7 @@ import (
 type bundleImportPlan = apiChangePreview
 
 type bundleChange struct {
-	UpstreamRevision       string               `json:"upstream_revision"`
+	ServiceRevision        string               `json:"service_revision"`
 	Schemas                []bundleSchemaTarget `json:"schemas"`
 	Key                    string               `json:"key"`
 	Name                   string               `json:"name,omitempty"`
@@ -27,15 +27,15 @@ type bundleChange struct {
 	OverwrittenDraftFields []string             `json:"overwritten_draft_fields,omitempty"`
 	ExposedFields          []string             `json:"exposed_fields,omitempty"`
 	Warnings               []string             `json:"warnings,omitempty"`
-	SourceUpstream         string               `json:"source_upstream"`
-	TargetUpstream         string               `json:"target_upstream"`
+	SourceService          string               `json:"source_service"`
+	TargetService          string               `json:"target_service"`
 	AffectedDevelopers     int64                `json:"affected_developers"`
 	AffectedApplications   int64                `json:"affected_applications"`
 }
 
 type bundleGroupTarget struct {
-	Key, ID, Name string
-	Create        bool
+	Key, ID, Name, ProductID, Product string
+	Create                            bool
 }
 
 type bundleAPITarget struct {
@@ -60,16 +60,16 @@ type bundleTarget struct {
 func (target bundleTarget) revision(planID, contentDigest string) (string, error) {
 	type apiFingerprint struct {
 		Generation                               int64
-		Grants, UpstreamRevision                 string
-		ID, GroupID, UpstreamID, DraftRevision   string
+		Grants, ServiceRevision                  string
+		ID, GroupID, ServiceID, DraftRevision    string
 		Live, Disabled                           bool
 		AffectedDevelopers, AffectedApplications int64
 	}
 	apis := make([]apiFingerprint, 0, len(target.APIs))
 	for _, api := range target.APIs {
 		apis = append(apis, apiFingerprint{
-			Generation: api.Generation, Grants: api.Grants, UpstreamRevision: api.Change.UpstreamRevision,
-			ID: api.Route.ID, GroupID: api.Route.GroupID, UpstreamID: api.Route.UpstreamID, DraftRevision: api.DraftRevision,
+			Generation: api.Generation, Grants: api.Grants, ServiceRevision: api.Change.ServiceRevision,
+			ID: api.Route.ID, GroupID: api.Route.GroupID, ServiceID: api.Route.ServiceID, DraftRevision: api.DraftRevision,
 			Live: api.Live, Disabled: api.Disabled, AffectedDevelopers: api.Change.AffectedDevelopers,
 			AffectedApplications: api.Change.AffectedApplications,
 		})
@@ -107,7 +107,11 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, in bundl
 	if err != nil {
 		return target, err
 	}
-	target.Groups, err = inspectBundleGroups(ctx, tx, planID, scope, bundle.Groups, &report)
+	products, err := inspectBundleProducts(ctx, tx, bundle.Products, &report)
+	if err != nil {
+		return target, err
+	}
+	target.Groups, err = inspectBundleGroups(ctx, tx, planID, scope, bundle.Groups, products, &report)
 	if err != nil {
 		return target, err
 	}
@@ -123,27 +127,27 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, in bundl
 	for _, r := range target.Snapshot.Routes {
 		active[r.ID] = r
 	}
-	upstreams := map[string]contract.Upstream{}
-	for _, u := range target.Snapshot.Upstreams {
-		upstreams[u.Identifier] = u
+	services := map[string]contract.Service{}
+	for _, u := range target.Snapshot.Services {
+		services[u.Identifier] = u
 	}
 	desired := slices.Clone(bundle.APIs)
 	slices.SortFunc(desired, func(a, b contract.BundleAPI) int { return strings.Compare(a.Key, b.Key) })
 	resolved := map[string]bool{}
 	for _, item := range desired {
-		key := item.UpstreamKey
-		if binding, ok := in.UpstreamBindings[key]; ok {
+		key := item.ServiceKey
+		if binding, ok := in.ServiceBindings[key]; ok {
 			key = binding
 		}
-		u := upstreams[key]
+		u := services[key]
 		if _, seen := resolved[key]; !seen {
-			allowed, err := bundleAllowed(ctx, tx, scope, "upstream", u.ID)
+			allowed, err := bundleAllowed(ctx, tx, scope, "service", u.ID)
 			if err != nil {
 				return target, err
 			}
 			if allowed {
 				var revision string
-				err = tx.QueryRow(ctx, "SELECT published_revision_id::text FROM management.upstreams WHERE id=$1 AND enabled AND published_revision_id IS NOT NULL FOR SHARE", u.ID).Scan(&revision)
+				err = tx.QueryRow(ctx, "SELECT published_revision_id::text FROM management.services WHERE id=$1 AND enabled AND published_revision_id IS NOT NULL FOR SHARE", u.ID).Scan(&revision)
 				if err != nil && err != pgx.ErrNoRows {
 					return target, err
 				}
@@ -153,7 +157,7 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, in bundl
 		}
 		group, found := groups[item.GroupKey]
 		if !resolved[key] {
-			report.add(key, "/upstream_bindings", "UPSTREAM_UNAVAILABLE", "bindUpstream")
+			report.add(key, "/service_bindings", "SERVICE_UNAVAILABLE", "bindService")
 		}
 		route := item.Definition.Route(group.ID, u.ID)
 		closure, err := contract.SchemaClosure([]contract.Route{route}, bundle.Schemas)
@@ -164,6 +168,16 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, in bundl
 		for _, v := range closure {
 			if state, ok := target.Schemas[v.Key+"@"+v.Revision]; ok {
 				schemas = append(schemas, state.Target)
+			}
+		}
+		if found && resolved[key] {
+			permitted, err := productUsesService(ctx, tx, group.ProductID, u.ID)
+			if err != nil {
+				return target, err
+			}
+			if !permitted {
+				report.add(item.Key, "/service_key", "SERVICE_NOT_AVAILABLE_FOR_PRODUCT", "shareService")
+				continue
 			}
 		}
 		if !found || !resolved[key] || len(closure) != len(schemas) {
@@ -177,11 +191,11 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, in bundl
 		if api.Route.ID == "" {
 			continue
 		}
-		api.Change.SourceUpstream, api.Change.TargetUpstream = item.UpstreamKey, key
-		api.Change.UpstreamRevision = u.Revision
+		api.Change.SourceService, api.Change.TargetService = item.ServiceKey, key
+		api.Change.ServiceRevision = u.Revision
 		api.Change.Schemas = schemas
-		if err = contract.ValidateRouteUpstream(api.Route, u); err != nil {
-			report.add(item.Key, "/upstream_key", "UPSTREAM_INCOMPATIBLE", "checkMapping")
+		if err = contract.ValidateRouteService(api.Route, u); err != nil {
+			report.add(item.Key, "/service_key", "SERVICE_INCOMPATIBLE", "checkMapping")
 		}
 		target.APIs = append(target.APIs, api)
 	}
@@ -210,10 +224,10 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, in bundl
 	return target, nil
 }
 
-func resolveBundleAPI(ctx context.Context, tx pgx.Tx, planID string, item contract.BundleAPI, group bundleGroupTarget, upstreamID string, active map[string]contract.Route, catalog []contract.SchemaRevision, scope string, report *bundleReport) (bundleAPITarget, error) {
-	route := item.Definition.Route(group.ID, upstreamID)
+func resolveBundleAPI(ctx context.Context, tx pgx.Tx, planID string, item contract.BundleAPI, group bundleGroupTarget, serviceID string, active map[string]contract.Route, catalog []contract.SchemaRevision, scope string, report *bundleReport) (bundleAPITarget, error) {
+	route := item.Definition.Route(group.ID, serviceID)
 	route.SchemaCatalog = catalog
-	route.Group = group.Name
+	route.Group, route.ProductID, route.Product = group.Name, group.ProductID, group.Product
 	target := bundleAPITarget{Key: item.Key, Route: route, Live: true,
 		Change: bundleChange{Warnings: rawExposureWarnings(route), Key: item.Key, Action: "create", Method: route.Method, Path: route.Path}}
 	var raw []byte
@@ -324,7 +338,7 @@ func inspectBundleImpact(ctx context.Context, tx pgx.Tx, api *bundleAPITarget) e
 }
 
 func storageRoute(route contract.Route) contract.Route {
-	route.ID, route.Group = "", ""
+	route.ID, route.Group, route.ProductID, route.Product = "", "", "", ""
 	return route
 }
 

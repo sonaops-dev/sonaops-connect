@@ -64,15 +64,15 @@ func (r Route) checkModes() error {
 // Direct requests share one parameter contract. Generate the internal bindings
 // on a local copy so snapshot contents and evidence remain unchanged.
 func (r *Route) inheritParameters() error {
-	up := r.UpstreamRequest
+	up := r.ServiceRequest
 	if up.Format != r.PublicRequest.Format || up.Body != nil || up.BodyRequired || len(up.Path)+len(up.Query)+len(up.Headers)+len(r.Bindings) != 0 {
-		return errors.New("direct requests require only the same upstream request format and no bindings")
+		return errors.New("direct requests require only the same service request format and no bindings")
 	}
 	r.Bindings = nil
-	r.UpstreamRequest.Path = maps.Clone(r.PublicRequest.Path)
-	r.UpstreamRequest.Query = maps.Clone(r.PublicRequest.Query)
-	r.UpstreamRequest.Headers = maps.Clone(r.PublicRequest.Headers)
-	for location, params := range wireParameters(r.UpstreamRequest) {
+	r.ServiceRequest.Path = maps.Clone(r.PublicRequest.Path)
+	r.ServiceRequest.Query = maps.Clone(r.PublicRequest.Query)
+	r.ServiceRequest.Headers = maps.Clone(r.PublicRequest.Headers)
+	for location, params := range wireParameters(r.ServiceRequest) {
 		for key, param := range params {
 			param.Default = nil
 			params[key] = param
@@ -122,7 +122,7 @@ func (r Route) compileDirectResponse() (responsePlan, error) {
 	spec, outcome := r.PublicResponse, r.Outcome
 	p := responsePlan{direct: true, schema: spec.Schema, success: map[int]bool{}, business: map[int]bool{}}
 	if spec.Mode != "single" || spec.Mapping != nil || len(spec.Events) > 0 || (r.ResponseMode == "passthrough" && spec.Schema != nil) || len(outcome.Errors) > 0 || outcome.Success != nil {
-		return p, errors.New("direct JSON responses cannot map or filter the upstream body")
+		return p, errors.New("direct JSON responses cannot map or filter the service body")
 	}
 	if len(outcome.SuccessStatuses) == 0 || len(outcome.SuccessStatuses) > 16 || len(outcome.ErrorStatuses) > 64 || spec.Status != outcome.SuccessStatuses[0] {
 		return p, errors.New("declare 1 to 16 success statuses starting with public_response.status and up to 64 error statuses")
@@ -156,10 +156,10 @@ func (p *Plan) directResult(status int, body any, present bool) Result {
 		return responseFailure(nil)
 	}
 	if !p.DirectResponse() || !(p.response.success[status] || p.response.business[status]) || present != p.NeedsResponseBody(status) {
-		return responseFailure(ErrInvalidUpstreamResponse)
+		return responseFailure(ErrInvalidServiceResponse)
 	}
 	if present && p.ValidatePublicData(body) != nil {
-		return responseFailure(ErrInvalidUpstreamResponse)
+		return responseFailure(ErrInvalidServiceResponse)
 	}
 	return p.directSuccess(status, body, nil)
 }
@@ -167,7 +167,7 @@ func (p *Plan) directResult(status int, body any, present bool) Result {
 func (p *Plan) directSuccess(status int, body any, raw []byte) Result {
 	code := "OK"
 	if p.response.business[status] {
-		code = "UPSTREAM_BUSINESS_ERROR"
+		code = "SERVICE_BUSINESS_ERROR"
 	}
 	return Result{Status: status, Code: code, Data: body, JSONBytes: raw, Direct: true}
 }
@@ -178,10 +178,10 @@ func (p *Plan) RespondJSON(status int, raw []byte) Result {
 		return responseFailure(nil)
 	}
 	if !p.DirectResponse() || !(p.response.success[status] || p.response.business[status]) || (len(raw) > 0) != p.NeedsResponseBody(status) {
-		return responseFailure(ErrInvalidUpstreamResponse)
+		return responseFailure(ErrInvalidServiceResponse)
 	}
 	if len(raw) > 0 && checkDirectJSON(p.response.schema, raw, nil) != nil {
-		return responseFailure(ErrInvalidUpstreamResponse)
+		return responseFailure(ErrInvalidServiceResponse)
 	}
 	return p.directSuccess(status, nil, raw)
 }

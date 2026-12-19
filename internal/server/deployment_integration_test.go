@@ -31,11 +31,11 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 	}
 	defer fixture.Close()
 	s := &service{Resources: &platform.Resources{DB: pool}}
-	publish := func(upstream *contract.Upstream, applied bool) releaseResult {
+	publish := func(service *contract.Service, applied bool) releaseResult {
 		t.Helper()
 		snapshot := contract.Snapshot{Policy: contract.DefaultRuntimePolicy()}
-		if upstream != nil {
-			snapshot.Upstreams = []contract.Upstream{*upstream}
+		if service != nil {
+			snapshot.Services = []contract.Service{*service}
 		}
 		tx, err := pool.Begin(ctx)
 		if err != nil {
@@ -47,10 +47,10 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 			t.Fatal(err)
 		}
 		if applied {
-			if _, err := tx.Exec(ctx, "UPDATE management.upstreams SET published_revision_id=$2 WHERE id=$1", upstream.ID, upstream.Revision); err != nil {
+			if _, err := tx.Exec(ctx, "UPDATE management.services SET published_revision_id=$2 WHERE id=$1", service.ID, service.Revision); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := tx.Exec(ctx, "INSERT INTO management.upstream_applications(release_id,upstream_id,config_id) VALUES($1,$2,$3)", result.VersionID, upstream.ID, upstream.Revision); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO management.service_applications(release_id,service_id,config_id) VALUES($1,$2,$3)", result.VersionID, service.ID, service.Revision); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -130,61 +130,66 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 	historical(current, "submitted")
 	report(two, current, current, true, "")
 
-	upstream := contract.Upstream{
-		ID: platform.UUID(), Identifier: "test-target", Scheme: "https", Nodes: []contract.UpstreamNode{{Host: "old.example.test", Port: 443, Weight: 1, Role: "primary"}},
+	service := contract.Service{
+		ID: platform.UUID(), Identifier: "test-target", Scheme: "https", Nodes: []contract.ServiceNode{{Host: "old.example.test", Port: 443, Weight: 1, Role: "primary"}},
 		Balance: "weighted_round_robin", HealthIntervalMS: 10000, HealthTimeoutMS: 2000, UnhealthyThreshold: 3, HealthyThreshold: 2,
-		Authentication: contract.UpstreamAuthentication{Type: "none"}, CallerIdentity: contract.CallerIdentity{Type: "none"},
+		Authentication: contract.ServiceAuthentication{Type: "none"}, CallerIdentity: contract.CallerIdentity{Type: "none"},
 	}
-	if _, err := fixture.Exec(ctx, "INSERT INTO management.upstreams(id,name,identifier,draft) VALUES($1,$2,$3,$4)",
-		upstream.ID, "Test deployment", upstream.Identifier, upstream); err != nil {
+	var productID string
+	if err := fixture.QueryRow(ctx, "INSERT INTO management.products(key,name) VALUES('deployment','Deployment') RETURNING id::text").
+		Scan(&productID); err != nil {
 		t.Fatal(err)
 	}
-	recordConfiguration := func(u contract.Upstream) contract.Upstream {
+	if _, err := fixture.Exec(ctx, "INSERT INTO management.services(id,owner_product_id,name,identifier,draft) VALUES($1,$2,$3,$4,$5)",
+		service.ID, productID, "Test deployment", service.Identifier, service); err != nil {
+		t.Fatal(err)
+	}
+	recordConfiguration := func(u contract.Service) contract.Service {
 		t.Helper()
 		digest, err := configDigest(u)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var id string
-		if err := fixture.QueryRow(ctx, "INSERT INTO management.upstream_revisions(upstream_id,draft_generation,digest,definition,actor_id) VALUES($1,1,$2,$3,$4) RETURNING id::text",
+		if err := fixture.QueryRow(ctx, "INSERT INTO management.service_revisions(service_id,draft_generation,digest,definition,actor_id) VALUES($1,1,$2,$3,$4) RETURNING id::text",
 			u.ID, digest, u, actor(ctx).ID).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		u.Revision = id
 		return u
 	}
-	prior := recordConfiguration(upstream)
+	prior := recordConfiguration(service)
 	first := publish(&prior, true)
 	report(one, first, first, true, "")
 	report(two, first, first, true, "")
 	historical(first, "effective")
-	upstream.Nodes = []contract.UpstreamNode{
+	service.Nodes = []contract.ServiceNode{
 		{Host: "new.example.test", Port: 443, Weight: 2, Role: "primary"},
 		{Host: "reserve.example.test", Port: 8443, Weight: 1, Role: "backup"},
 	}
-	target := recordConfiguration(upstream)
+	target := recordConfiguration(service)
 	second := publish(&target, true)
 	historical(second, "deploying")
 	report(one, second, second, true, "")
 	report(two, first, second, true, "rejected snapshot")
 	historical(second, "partially_failed")
-	upstreamStatus := func(want string, total, ready, offline int) upstreamDeploymentView {
+	serviceStatus := func(want string, total, ready, offline int) serviceDeploymentView {
 		t.Helper()
-		view, err := s.readUpstreamDeployment(ctx, upstream.ID)
+		view, err := s.readServiceDeployment(ctx, service.ID)
 		if err != nil || view.Status != want || view.Total != total || view.Ready != ready || view.Offline != offline {
-			t.Fatalf("expected upstream %s %d/%d, offline %d; got %+v %v", want, ready, total, offline, view, err)
+			t.Fatalf("expected service %s %d/%d, offline %d; got %+v %v", want, ready, total, offline, view, err)
 		}
 		if view.TargetReleaseID != second.VersionID {
-			t.Fatalf("upstream deployment target changed to unrelated release: %+v", view)
+			t.Fatalf("service deployment target changed to unrelated release: %+v", view)
 		}
 		return view
 	}
 	limited := context.WithValue(ctx, identityKey{}, identity{ID: platform.UUID(), Role: "operator"})
-	limited = context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{Scopes: []string{"upstreams:read"}})
-	if denied, err := s.readUpstreamDeployment(limited, upstream.ID); err == nil || len(denied.Instances) > 0 {
+	limited = context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{Scopes: []string{"services:read"}})
+	if denied, err := s.readServiceDeployment(limited, service.ID); err == nil || len(denied.Instances) > 0 {
 		t.Fatal("scope without resource grant returned deployment")
 	}
-	state := upstreamStatus("partially_failed", 2, 1, 0)
+	state := serviceStatus("partially_failed", 2, 1, 0)
 	for _, row := range state.Instances {
 		if row.ID == one && (len(row.LoadedAddresses) != 2 || row.LoadedAddresses[0] != "https://new.example.test" || row.LoadedAddresses[1] != "https://reserve.example.test:8443") {
 			t.Fatalf("active gateway omitted loaded pool: %+v", row)
@@ -197,21 +202,21 @@ func TestDeploymentAcknowledgementAcrossInstances(t *testing.T) {
 	historical(second, "effective")
 	newer := publish(&target, false)
 	report(two, second, newer, true, "unrelated release failed")
-	upstreamStatus("effective", 2, 2, 0)
+	serviceStatus("effective", 2, 2, 0)
 	report(two, second, newer, false, "unrelated release failed")
-	upstreamStatus("unavailable", 2, 1, 0)
+	serviceStatus("unavailable", 2, 1, 0)
 	if _, err := fixture.Exec(ctx, "UPDATE gateway.instances SET last_seen_at=now()-interval '1 minute' WHERE instance_id=$1", two); err != nil {
 		t.Fatal(err)
 	}
-	upstreamStatus("effective", 1, 1, 1)
+	serviceStatus("effective", 1, 1, 1)
 	three := platform.UUID()
 	report(three, newer, newer, true, "")
-	upstreamStatus("effective", 2, 2, 1)
+	serviceStatus("effective", 2, 2, 1)
 	oneID, _ := platform.ParseUUID(one)
 	if err := fixtureQueries.StopGatewayInstance(ctx, oneID); err != nil {
 		t.Fatal(err)
 	}
-	upstreamStatus("effective", 1, 1, 1)
+	serviceStatus("effective", 1, 1, 1)
 	historical(second, "effective")
 	verifyReleasePerformance(t, ctx, s, fixture, first.VersionID, second.VersionID, newer.VersionID)
 }

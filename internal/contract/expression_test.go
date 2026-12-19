@@ -29,10 +29,10 @@ func TestExpressionTypedAliasesAndIsolation(t *testing.T) {
 func TestExpressionRequestBindingAndOutput(t *testing.T) {
 	route := snapshotFixture().Routes[0]
 	route.Method = "POST"
-	route.UpstreamMethod = "POST"
+	route.ServiceMethod = "POST"
 	body := &Schema{Type: "object", Properties: map[string]Schema{"a": {Type: "integer"}, "b": {Type: "integer"}}, Required: []string{"a", "b"}}
 	route.PublicRequest = RequestSpec{Format: "json", Body: body, BodyRequired: true}
-	route.UpstreamRequest = RequestSpec{Format: "json", Body: &Schema{Type: "object", Properties: map[string]Schema{"sum": {Type: "integer"}}, Required: []string{"sum"}}, BodyRequired: true}
+	route.ServiceRequest = RequestSpec{Format: "json", Body: &Schema{Type: "object", Properties: map[string]Schema{"sum": {Type: "integer"}}, Required: []string{"sum"}}, BodyRequired: true}
 	expr := &Expression{Code: "a+b", Inputs: map[string]ExpressionInput{"a": {Ref: "body.a", Schema: Schema{Type: "integer"}}, "b": {Ref: "body.b", Schema: Schema{Type: "integer"}}}}
 	route.Bindings = []Binding{{Target: "body.sum", Source: Source{Kind: "expression", Expression: expr}}}
 	plan, err := Compile(route)

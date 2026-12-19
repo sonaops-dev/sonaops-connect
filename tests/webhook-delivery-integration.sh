@@ -41,7 +41,9 @@ docker exec -i "$webhook_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migr
 docker exec -i "$webhook_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d outbound <<'SQL'
 INSERT INTO management.developers(name,kind) VALUES ('one','organization'),('two','organization');
 INSERT INTO management.applications(name,developer_id) SELECT name,id FROM management.developers;
-INSERT INTO management.api_groups(name,key) VALUES ('Orders','orders');
+INSERT INTO management.products(name,key) VALUES ('Fixture','fixture');
+INSERT INTO management.api_groups(name,key,product_id)
+SELECT 'Orders','orders',id FROM management.products WHERE key='fixture';
 INSERT INTO management.clients(name,enabled,allow_rest,allow_mcp,scopes,requests_per_minute)
 VALUES ('Orders',true,true,false,ARRAY['events:publish'],600);
 SQL

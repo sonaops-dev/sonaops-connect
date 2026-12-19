@@ -32,7 +32,7 @@ export function requestPaths(spec: RequestSpec) {
   return paths
 }
 
-export function missingUpstreamTargets(spec: RequestSpec, assigned: Set<string>) {
+export function missingServiceTargets(spec: RequestSpec, assigned: Set<string>) {
   const missing: string[] = []
   for (const [location, parameters] of [
     ['path', spec.path],
@@ -73,10 +73,10 @@ export function missingUpstreamTargets(spec: RequestSpec, assigned: Set<string>)
 export function inferPathParameters(route: APIRoute) {
   for (const [template, spec] of [
     [route.path, route.public_request],
-    [route.upstream_path, route.upstream_request],
+    [route.service_path, route.service_request],
   ] as const) {
     if (
-      spec === route.upstream_request &&
+      spec === route.service_request &&
       route.request_mode !== 'transform' &&
       route.public_request.format !== 'raw'
     )
@@ -89,7 +89,7 @@ export function inferPathParameters(route: APIRoute) {
 }
 
 export function matchBindings(
-  route: Pick<APIRoute, 'bindings' | 'public_request' | 'upstream_request'>,
+  route: Pick<APIRoute, 'bindings' | 'public_request' | 'service_request'>,
 ) {
   const schemaAt = (spec: RequestSpec, field: string): Schema | undefined => {
     const [location, ...parts] = field.split('.')
@@ -102,11 +102,11 @@ export function matchBindings(
   }
   const publicFields = new Set(requestPaths(route.public_request))
   const existing = new Set(route.bindings.map((binding) => binding.target))
-  for (const target of requestPaths(route.upstream_request)) {
+  for (const target of requestPaths(route.service_request)) {
     if (!publicFields.has(target) || existing.has(target)) continue
     if (
       JSON.stringify(schemaAt(route.public_request, target)) !==
-      JSON.stringify(schemaAt(route.upstream_request, target))
+      JSON.stringify(schemaAt(route.service_request, target))
     )
       continue
     route.bindings.push({ target, source: { kind: 'public', ref: target } })
@@ -129,7 +129,7 @@ export function affectedPaths(route: APIRoute) {
     return Object.keys(spec.path ?? {}).filter((name) => !template.includes('{' + name + '}'))
   }
   const incoming = stale(route.path, route.public_request)
-  const outgoing = stale(route.upstream_path, route.upstream_request)
+  const outgoing = stale(route.service_path, route.service_request)
   const refs = new Set(incoming.map((name) => 'path.' + name))
   const targets = new Set(outgoing.map((name) => 'path.' + name))
   return {
@@ -137,7 +137,7 @@ export function affectedPaths(route: APIRoute) {
     outgoing,
     names: [
       ...incoming.map((name) => 'public.path.' + name),
-      ...outgoing.map((name) => 'upstream.path.' + name),
+      ...outgoing.map((name) => 'service.path.' + name),
     ],
     bindings: route.bindings.filter(
       (binding) => targets.has(binding.target) || referencesPath(binding.source, refs),
@@ -147,6 +147,6 @@ export function affectedPaths(route: APIRoute) {
 
 export function removePaths(route: APIRoute, changes: ReturnType<typeof affectedPaths>) {
   for (const name of changes.incoming) delete route.public_request.path?.[name]
-  for (const name of changes.outgoing) delete route.upstream_request.path?.[name]
+  for (const name of changes.outgoing) delete route.service_request.path?.[name]
   route.bindings = route.bindings.filter((binding) => !changes.bindings.includes(binding))
 }

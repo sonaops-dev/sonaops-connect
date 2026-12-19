@@ -9,7 +9,7 @@ import SchemaEditor from './SchemaEditor.vue'
 import ProjectionEditor from './ProjectionEditor.vue'
 
 const props = defineProps<{ policy: WebSocketPolicy }>()
-const directions = ['client_to_upstream', 'upstream_to_client'] as const
+const directions = ['client_to_service', 'service_to_client'] as const
 const parts = ['input', 'output', 'mapping'] as const
 const current = ref<(typeof directions)[number]>(directions[0])
 const part = ref<(typeof parts)[number]>('input')
@@ -126,7 +126,7 @@ function addOrigin() {
           @click="current = dir"
           >{{
             t(
-              dir === 'client_to_upstream'
+              dir === 'client_to_service'
                 ? 'workspace.websocket.client'
                 : 'workspace.websocket.server',
             )

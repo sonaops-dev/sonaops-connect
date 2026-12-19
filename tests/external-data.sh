@@ -85,7 +85,7 @@ assert set(model["services"]) == {"migrate", "auth", "server", "gateway", "edge"
 assert not model.get("volumes")
 assert set(model["secrets"]) == {
     "external_db_migrate", "external_db_auth", "external_db_server",
-    "external_db_gateway", "external_redis", "upstream_master_key", "upstream_control_token", "identity_control_token", "admin_password"
+    "external_db_gateway", "external_redis", "service_master_key", "service_control_token", "identity_control_token", "admin_password"
 }
 for service in ["migrate", "auth", "server", "gateway"]:
     definition = model["services"][service]

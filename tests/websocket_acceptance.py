@@ -14,7 +14,7 @@ from sample_fixtures import exchange_case, sample_for
 from websocket_fixture import accept_key, read_frame, write_frame
 
 
-def publish_socket(a, admin, base, upstream):
+def publish_socket(a, admin, base, service):
     prefix = "/manage/admin"
     path = "/api/socket"
     origin = "https://ws-client.fixture.invalid"
@@ -28,15 +28,15 @@ def publish_socket(a, admin, base, upstream):
         {
             "name": "Protected WebSocket session",
             "group_id": base["group_id"],
-            "upstream_id": upstream["id"],
+            "service_id": service["id"],
             "method": "GET",
             "path": path,
-            "upstream_method": "GET",
-            "upstream_path": "/fixture-websocket",
+            "service_method": "GET",
+            "service_path": "/fixture-websocket",
             "request_mode": "transform",
             "response_mode": "transform",
             "public_request": {"format": "none"},
-            "upstream_request": {"format": "none"},
+            "service_request": {"format": "none"},
             "bindings": [],
             "public_response": {"mode": "session", "format": "websocket", "status": 101},
             "outcome": {"success_statuses": [101], "errors": []},
@@ -51,12 +51,12 @@ def publish_socket(a, admin, base, upstream):
                 "idle_timeout_ms": 3000,
                 "heartbeat_interval_ms": 500,
                 "write_timeout_ms": 2000,
-                "client_to_upstream": {
+                "client_to_service": {
                     "input": schema("text"),
                     "output": schema("value"),
                     "mapping": {"properties": {"value": {"from": "text"}}},
                 },
-                "upstream_to_client": {
+                "service_to_client": {
                     "input": schema("data", "private"),
                     "output": schema("text"),
                     "mapping": {"properties": {"text": {"from": "data"}}},
@@ -79,9 +79,9 @@ def publish_socket(a, admin, base, upstream):
                 {
                     "status": 101,
                     "messages": [
-                        {"direction": "client_to_upstream", "data": {"text": "sample"}},
+                        {"direction": "client_to_service", "data": {"text": "sample"}},
                         {
-                            "direction": "upstream_to_client",
+                            "direction": "service_to_client",
                             "data": {"data": "sample", "private": "hidden"},
                         },
                     ],
@@ -92,8 +92,8 @@ def publish_socket(a, admin, base, upstream):
                     "code": "OK",
                     "data": {
                         "messages": [
-                            {"direction": "client_to_upstream", "data": {"value": "sample"}},
-                            {"direction": "upstream_to_client", "data": {"text": "sample"}},
+                            {"direction": "client_to_service", "data": {"value": "sample"}},
+                            {"direction": "service_to_client", "data": {"text": "sample"}},
                         ]
                     },
                 },
@@ -160,9 +160,9 @@ def receive(stream):
 
 def check_websocket(a):
     admin, developer, client = a.setup()
-    base, upstream, _, _ = a.add_api(admin)
+    base, service, _, _ = a.add_api(admin)
     prefix = "/manage/admin"
-    route, release = publish_socket(a, admin, base, upstream)
+    route, release = publish_socket(a, admin, base, service)
     path = route["path"]
     origin = "https://ws-client.fixture.invalid"
     owner = a.provision(admin, api_ids=[base["id"], route["id"]])

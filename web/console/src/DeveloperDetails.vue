@@ -73,7 +73,7 @@ const { busy: saving, error: actionError, run } = useAction()
 const { pendingStatus, toggle, statusSaved } = useEnable(refreshDeveloper)
 const profile = ref<DeveloperProfile>()
 const profileInitial = ref('')
-const grantsInitial = ref('')
+const grantsInitial = ref<string[]>([])
 const accountInitial = ref('')
 const baseline = ref('')
 const baselineApis = ref<Record<string, string>>({})
@@ -105,13 +105,22 @@ const canManageAccount = computed(() => access.can('accounts:manage', 'developer
 const canWriteGrants = computed(
   () => canReadCatalog.value && access.can('grants:write', 'developer', props.row.id),
 )
-const canManageGrants = computed(
-  () =>
-    canWriteGrants.value &&
-    developer.value?.api_ids.every((id) => access.can('grants:write', 'api', id)),
-)
+const canManageGrants = computed(() => canWriteGrants.value && !!developer.value)
 const grantable = computed(() =>
-  props.apis.filter((api) => api.id && access.can('grants:write', 'api', api.id)),
+  props.apis
+    .filter(
+      (api) =>
+        api.id &&
+        access.can('grants:write', 'api', api.id) &&
+        ((api.published && api.enabled) || developer.value?.api_ids.includes(api.id)),
+    )
+    .map((api) => ({
+      ...api,
+      product_id: api.published_product_id,
+      product: api.published_product,
+      group_id: api.published_group_id ?? '',
+      group: api.published_group,
+    })),
 )
 const catalogVisible = computed(
   () => canReadCatalog.value && ['ready', 'refreshing', 'stale'].includes(props.catalogStatus),
@@ -178,8 +187,20 @@ const profileFields = useTemplateRef('profileFields')
 const emailField = useTemplateRef('emailField')
 const id = useId()
 const apiIDs = ref<string[]>()
+type GrantScope = { kind: 'product' | 'group'; id: string; ids: string[]; include: boolean }
+const grantScopes = ref<GrantScope[]>([])
+function canChangeGrantScope(kind: 'product' | 'group', id: string) {
+  return kind === 'product'
+    ? access.can('products:read', 'product', id)
+    : access.can('api-groups:read', 'api_group', id)
+}
+function changeGrantScope(kind: GrantScope['kind'], id: string, ids: string[], include: boolean) {
+  grantScopes.value = [
+    ...grantScopes.value.filter((scope) => scope.kind !== kind || scope.id !== id),
+    { kind, id, ids, include },
+  ]
+}
 const grantPreview = ref<{
-  api_ids: string[]
   added: string[]
   removed: string[]
   affected_applications: string[]
@@ -190,6 +211,7 @@ const grantPreview = ref<{
 watch(
   apiIDs,
   (ids) => {
+    if (!ids) grantScopes.value = []
     const next: Record<string, string> = {}
     for (const apiId of ids ?? [])
       next[apiId] =
@@ -210,7 +232,10 @@ const profileDirty = computed(
   () => !!profile.value && JSON.stringify(profile.value) !== profileInitial.value,
 )
 const grantsDirty = computed(
-  () => !!apiIDs.value && JSON.stringify([...apiIDs.value].sort()) !== grantsInitial.value,
+  () =>
+    !!apiIDs.value &&
+    (grantScopes.value.length > 0 ||
+      JSON.stringify([...apiIDs.value].sort()) !== JSON.stringify(grantsInitial.value)),
 )
 const accountDirty = computed(
   () =>
@@ -338,7 +363,7 @@ const impactedNames = computed(() => {
 })
 
 const removed = computed(
-  () => new Set(developer.value?.api_ids.filter((id) => !apiIDs.value?.includes(id))),
+  () => new Set(grantsInitial.value.filter((id) => !apiIDs.value?.includes(id))),
 )
 const affected = computed(
   () =>
@@ -370,8 +395,11 @@ function editGrants() {
   grantPreview.value = undefined
   showTabStart()
   baselineApis.value = {}
-  apiIDs.value = [...(developer.value?.api_ids ?? [])]
-  grantsInitial.value = JSON.stringify([...apiIDs.value].sort())
+  grantScopes.value = []
+  grantsInitial.value = developer.value.api_ids
+    .filter((id) => access.can('grants:write', 'api', id))
+    .sort()
+  apiIDs.value = [...grantsInitial.value]
 }
 
 function openAccount(action: AccountAction) {
@@ -422,20 +450,32 @@ async function saveGrants() {
   return run(
     async () => {
       if (!grantPreview.value) {
-        const requested = [...(apiIDs.value ?? [])].sort()
+        const requested = new Set(apiIDs.value ?? [])
+        const previous = new Set(grantsInitial.value)
+        const selection = (include: boolean) => {
+          const scopes = grantScopes.value.filter((scope) => scope.include === include)
+          const covered = new Set(scopes.flatMap(({ ids }) => ids))
+          const apiIDs = include
+            ? [...requested].filter((id) => !previous.has(id) && !covered.has(id))
+            : [...previous].filter((id) => !requested.has(id) && !covered.has(id))
+          if (!scopes.length && !apiIDs.length) return
+          return {
+            product_ids: scopes.filter(({ kind }) => kind === 'product').map(({ id }) => id),
+            group_ids: scopes.filter(({ kind }) => kind === 'group').map(({ id }) => id),
+            api_ids: apiIDs,
+            exclude_api_ids: [...covered].filter((id) => requested.has(id) !== include),
+          }
+        }
         const preview = await admin.send<NonNullable<typeof grantPreview.value>>(
           path + '/apis/preview',
           'POST',
-          { api_ids: requested },
+          { add: selection(true), remove: selection(false) },
         )
-        if (JSON.stringify([...(apiIDs.value ?? [])].sort()) !== JSON.stringify(requested))
-          throw new Error(t('workspace.selectionChange'))
         grantPreview.value = preview
         showTabStart()
         return
       }
-      const { api_ids, generation, revision, expires_at } = grantPreview.value
-      await admin.send(path + '/apis', 'PUT', { api_ids, generation, revision, expires_at })
+      await admin.send(path + '/apis', 'PUT', { revision: grantPreview.value.revision })
       apiIDs.value = undefined
       showTabStart()
       await refreshDeveloper()
@@ -858,6 +898,8 @@ async function saveAccount() {
               <APISelection
                 v-show="!grantPreview"
                 v-model="apiIDs"
+                :can-bulk="canChangeGrantScope"
+                @bulk="changeGrantScope"
                 :disabled="saving || !ready || catalogStatus !== 'ready'"
                 :apis="grantable"
                 :legend="t('developerDetails.directApiGrants')"
@@ -867,7 +909,10 @@ async function saveAccount() {
                 <div class="profile-summary">
                   <h3>
                     {{
-                      t('developerDetails.previewSummary', { count: grantPreview.api_ids.length })
+                      t('developerDetails.previewSummary', {
+                        added: grantPreview.added.length,
+                        removed: grantPreview.removed.length,
+                      })
                     }}
                   </h3>
                   <span class="muted"

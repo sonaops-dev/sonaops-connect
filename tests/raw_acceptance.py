@@ -32,7 +32,7 @@ def sample(content_type, body):
 
 def check_raw(a):
     admin, _, _ = a.setup()
-    base, upstream, _, _ = a.add_api(admin)
+    base, service, _, _ = a.add_api(admin)
     suffix = secrets.token_hex(4)
     prefix = "/manage/admin"
     media = ["application/pdf", "multipart/form-data", "application/x-www-form-urlencoded"]
@@ -88,23 +88,23 @@ def check_raw(a):
             "key": "raw-" + mode + "-" + suffix,
             "name": "Opaque " + mode,
             "group_id": base["group_id"],
-            "upstream_id": upstream["id"],
+            "service_id": service["id"],
             "method": "POST" if upload else "GET",
             "path": "/api/opaque/" + suffix + "/" + mode,
-            "upstream_method": "POST" if upload else "GET",
-            "upstream_path": "/raw/" + mode,
+            "service_method": "POST" if upload else "GET",
+            "service_path": "/raw/" + mode,
             "timeout_ms": 3000,
             "rate_per_minute": 1000,
             "request_mode": "passthrough" if upload else "transform",
             "response_mode": "transform" if mode in ("inspect", "events") else "passthrough",
             "public_request": request_spec,
-            "upstream_request": deepcopy(request_spec),
+            "service_request": deepcopy(request_spec),
             "bindings": [],
             "public_response": response_spec,
             "outcome": {
                 "success_statuses": [200],
                 "errors": [
-                    {"upstream_status": 403, "status": 403, "code": "DENIED", "message": "Denied"}
+                    {"service_status": 403, "status": 403, "code": "DENIED", "message": "Denied"}
                 ],
             },
             "transfer_policy": {
@@ -259,7 +259,7 @@ def check_raw(a):
     with open_response("download") as response:
         assert response.read() == PDF
     with open_response("wrong-type", expected=502) as response:
-        assert json.load(response)["code"] == "UPSTREAM_RESPONSE_INVALID"
+        assert json.load(response)["code"] == "SERVICE_RESPONSE_INVALID"
     with open_response("error", expected=403) as response:
         assert json.load(response)["code"] == "DENIED"
     with open_response("inspect", b"x" * 524289, "application/pdf", expected=413) as response:
@@ -440,7 +440,7 @@ def check_raw(a):
             assert public and all(
                 row["protocol"] == protocol
                 and row["response_format"] == response_format
-                and "upstream_observation" not in row
+                and "service_observation" not in row
                 for row in public
             ), (mode, public)
             records = admin.json(a.console, "/manage/admin/logs?" + query)
@@ -467,7 +467,7 @@ def check_raw(a):
             assert any(
                 row["code"] == "OK"
                 and row["outcome"] == "success"
-                and row["upstream_observation"] == "success"
+                and row["service_observation"] == "success"
                 and row["response_bytes"] > 0
                 for row in records
             ), (mode, records)
@@ -475,7 +475,7 @@ def check_raw(a):
         assert any(
             row["code"] == "TRANSFER_BUDGET_EXCEEDED"
             and row["outcome"] == "resource_limit"
-            and row["upstream_observation"] == "ignored"
+            and row["service_observation"] == "ignored"
             for row in records
         ), records
         for mode, request_id, outcome, reason, observation, unknown in (
@@ -483,8 +483,8 @@ def check_raw(a):
             (
                 "too-large",
                 response_limit_id,
-                "upstream_failure",
-                "upstream_response_limit",
+                "service_failure",
+                "service_response_limit",
                 "failure",
                 False,
             ),
@@ -496,7 +496,7 @@ def check_raw(a):
             assert (
                 entry["outcome"],
                 entry["termination_reason"],
-                entry["upstream_observation"],
+                entry["service_observation"],
                 entry["write_outcome_unknown"],
             ) == (outcome, reason, observation, unknown), entry
 
@@ -540,7 +540,7 @@ def check_raw(a):
         prefix + "/bundles/export",
         {"name": "raw-transfer-" + suffix, "api_keys": [r["key"] for r in rows]},
     )
-    assert bundle["api_version"] == "sonaops.io/v9"
+    assert bundle["api_version"] == "sonaops.io/v10"
     assert all("transfer_policy" in r["definition"] for r in bundle["apis"])
     assert credential["app_secret"] not in json.dumps(bundle)
     print(

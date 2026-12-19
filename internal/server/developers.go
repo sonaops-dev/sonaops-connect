@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -32,8 +33,14 @@ type developer struct {
 
 const developerRows = `SELECT d.grant_generation,d.id::text,d.name,a.email,d.kind,d.contact,d.phone,d.note,d.enabled,a.enabled,
 a.must_change_password,a.temporary_password_expires_at,d.created_at,
-ARRAY(SELECT p.api_id::text FROM management.developer_api_permissions p WHERE p.developer_id=d.id ORDER BY p.api_id),
-(SELECT count(*) FROM management.applications app WHERE app.developer_id=d.id)
+ARRAY(SELECT p.api_id::text FROM management.developer_api_permissions p WHERE p.developer_id=d.id
+ AND ($1::boolean OR EXISTS(SELECT 1 FROM management.resource_permissions r
+  WHERE r.actor_type=$2 AND r.actor_key=$3 AND r.resource_kind='api' AND r.resource_id=p.api_id
+  AND ((r.scope='apis:read' AND $4::boolean) OR (r.scope='grants:write' AND $5::boolean))))
+ ORDER BY p.api_id),
+(SELECT count(*) FROM management.applications app WHERE app.developer_id=d.id
+ AND ($1::boolean OR ($6::boolean AND EXISTS(SELECT 1 FROM management.resource_permissions r
+  WHERE r.actor_type=$2 AND r.actor_key=$3 AND r.resource_kind='application' AND r.resource_id=app.id AND r.scope='applications:read'))))
 FROM management.developers d JOIN auth.developer_accounts a ON a.developer_id=d.id`
 
 type developerDetailsResponse struct {
@@ -42,10 +49,7 @@ type developerDetailsResponse struct {
 }
 
 type developerGrantForm struct {
-	Generation int64     `json:"generation"`
-	Revision   string    `json:"revision"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	APIIDs     *[]string `json:"api_ids"`
+	Revision string `json:"revision"`
 }
 
 type developerAccountForm struct {
@@ -54,8 +58,13 @@ type developerAccountForm struct {
 	Enabled *bool   `json:"enabled,omitempty"`
 }
 
+func developerVisibilityArgs(ctx context.Context) []any {
+	return []any{actor(ctx).Role == "admin", managementAccess(ctx).ActorType(), actor(ctx).ID,
+		hasManagementScopes(ctx, "apis:read"), hasManagementScopes(ctx, "grants:write"), hasManagementScopes(ctx, "applications:read")}
+}
+
 func (s *service) developers(w http.ResponseWriter, r *http.Request) {
-	list[developer](w, r, s, developerRows+" ORDER BY d.created_at DESC,d.id")
+	list[developer](w, r, s, developerRows+" ORDER BY d.created_at DESC,d.id", developerVisibilityArgs(r.Context())...)
 }
 
 func (s *service) developerDetails(w http.ResponseWriter, r *http.Request) {
@@ -70,7 +79,7 @@ func (s *service) developerDetails(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, developerRows+" WHERE d.id=$1", id)
+	rows, err := tx.Query(ctx, developerRows+" WHERE d.id=$7", append(developerVisibilityArgs(ctx), id)...)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -90,6 +99,14 @@ func (s *service) developerDetails(w http.ResponseWriter, r *http.Request) {
 		applications, err = filterResourceRows(ctx, s, "applications:read", "application", applications)
 	}
 	if err == nil && actor(ctx).Role != "admin" {
+		if !hasManagementScopes(ctx, "applications:read") {
+			applications = []application{}
+		}
+		for i := range applications {
+			applications[i].APIIDs = slices.DeleteFunc(applications[i].APIIDs, func(id string) bool {
+				return !slices.Contains(record.APIIDs, id)
+			})
+		}
 		record.ApplicationCount = int64(len(applications))
 	}
 	if err == nil {
@@ -198,51 +215,63 @@ func (s *service) setDeveloperAPIs(w http.ResponseWriter, r *http.Request) {
 	if id == "" || !decode(w, r, &in) {
 		return
 	}
-	if in.APIIDs == nil || !validAPIIDs(*in.APIIDs) {
-		platform.Problem(w, 400, "Select valid API IDs")
-		return
+	err := s.commitDeveloperGrants(r.Context(), id, in)
+	s.writeBundleResult(w, r, nil, http.StatusNoContent, err)
+}
+
+func (s *service) commitDeveloperGrants(ctx context.Context, id string, in developerGrantForm) error {
+	if !platform.IsUUID(id) {
+		return bundleInputError("Supply a valid developer ID")
 	}
-	ctx := r.Context()
-	ids := *in.APIIDs
-	if s.change(w, r, func(tx pgx.Tx) error {
-		if err := lockDeveloper(ctx, tx, id, false); err != nil {
-			return err
-		}
-		if err := s.verifyGrantPreview(ctx, tx, id, in); err != nil {
-			return err
-		}
-		access := managementAccess(ctx)
-		// Keep existing grants so their timestamps and app selections survive
-		// additions to the permission set. The foreign key cascades withdrawals.
-		if _, err := tx.Exec(ctx, `WITH revoked AS (
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err = requireLockedResource(ctx, tx, "grants:write", "developer", id); err != nil {
+		return err
+	}
+	if err = lockDeveloper(ctx, tx, id, false); err != nil {
+		return err
+	}
+	preview, err := s.verifyGrantPreview(ctx, tx, id, in)
+	if err != nil {
+		return err
+	}
+	access := managementAccess(ctx)
+	if _, err := tx.Exec(ctx, `WITH revoked AS (
   DELETE FROM management.developer_api_permissions
-  WHERE developer_id=$1 AND NOT (api_id=ANY($2::text[]::uuid[]))
+  WHERE developer_id=$1 AND api_id=ANY($2::uuid[])
   RETURNING api_id
 )
 INSERT INTO audit.events(actor,action,subject,actor_type,credential_id,request_id,operator_issuer,operator_subject,oauth_client_id)
 SELECT $3::uuid::text,'developer.api_revoked',$1::uuid::text || '/' || api_id::text,$4,
-       NULLIF($5,'')::uuid,NULLIF($6,'')::uuid,NULLIF($7,''),NULLIF($8,''),NULLIF($9,'') FROM revoked`, id, ids, actor(ctx).ID,
-			access.ActorType(), access.CredentialID, access.RequestID, access.OperatorIssuer, access.OperatorSubject, access.OAuthClientID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `WITH granted AS (
+       NULLIF($5,'')::uuid,NULLIF($6,'')::uuid,NULLIF($7,''),NULLIF($8,''),NULLIF($9,'') FROM revoked`, id, preview.Removed, actor(ctx).ID,
+		access.ActorType(), access.CredentialID, access.RequestID, access.OperatorIssuer, access.OperatorSubject, access.OAuthClientID); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `WITH granted AS (
   INSERT INTO management.developer_api_permissions(developer_id,api_id,granted_by)
-  SELECT $1, api_id, $3 FROM unnest($2::text[]::uuid[]) AS ids(api_id)
-  ON CONFLICT (developer_id,api_id) DO NOTHING
+  SELECT $1, api_id, $3 FROM unnest($2::uuid[]) AS ids(api_id)
   RETURNING api_id
 )
 INSERT INTO audit.events(actor,action,subject,actor_type,credential_id,request_id,operator_issuer,operator_subject,oauth_client_id)
 SELECT $3::uuid::text,'developer.api_granted',$1::uuid::text || '/' || api_id::text,$4,
-       NULLIF($5,'')::uuid,NULLIF($6,'')::uuid,NULLIF($7,''),NULLIF($8,''),NULLIF($9,'') FROM granted`, id, ids, actor(ctx).ID,
-			access.ActorType(), access.CredentialID, access.RequestID, access.OperatorIssuer, access.OperatorSubject, access.OAuthClientID)
-		if err != nil {
+       NULLIF($5,'')::uuid,NULLIF($6,'')::uuid,NULLIF($7,''),NULLIF($8,''),NULLIF($9,'') FROM granted`, id, preview.Added, actor(ctx).ID,
+		access.ActorType(), access.CredentialID, access.RequestID, access.OperatorIssuer, access.OperatorSubject, access.OAuthClientID)
+	if err != nil {
+		return err
+	}
+	if len(preview.Added)+len(preview.Removed) != 0 {
+		if _, err = tx.Exec(ctx, "UPDATE management.developers SET grant_generation=grant_generation+1 WHERE id=$1", id); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "UPDATE management.developers SET grant_generation=grant_generation+1 WHERE id=$1", id)
-		return err
-	}) {
-		w.WriteHeader(204)
 	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	platform.NotifyAccessChanged(ctx, s.Redis)
+	return nil
 }
 
 func (s *service) createDeveloper(w http.ResponseWriter, r *http.Request) {
@@ -275,7 +304,17 @@ func (s *service) createDeveloper(w http.ResponseWriter, r *http.Request) {
 		defer tx.Rollback(ctx)
 		// Hold the active release lock until Auth finishes writing the
 		// account and its initial grants in its own transaction.
-		if err := checkNewAPIGrants(ctx, tx, in.APIIDs, in.APIIDs); err != nil {
+		var version int64
+		if err := tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active FOR SHARE").Scan(&version); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		snapshot, err := loadRelease(ctx, tx, version)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if err := validateGrantAdditions(ctx, tx, snapshot, in.APIIDs, in.APIIDs); err != nil {
 			s.fail(w, r, err)
 			return
 		}

@@ -29,7 +29,7 @@ func (s *service) startWebhookDelivery(ctx context.Context) {
 	if host, _, err := net.SplitHostPort(s.Redis.Options().Addr); err == nil {
 		protected = append(protected, host)
 	}
-	for _, origin := range []string{s.issuer, s.managementOrigin, s.upstreamControl.origin, s.identityControl.origin} {
+	for _, origin := range []string{s.issuer, s.managementOrigin, s.serviceControl.origin, s.identityControl.origin} {
 		if parsed, err := url.Parse(origin); err == nil && parsed.Hostname() != "" {
 			protected = append(protected, parsed.Hostname())
 		}

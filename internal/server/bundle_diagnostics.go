@@ -111,16 +111,48 @@ func inspectBundleSchemas(ctx context.Context, tx pgx.Tx, schemas []contract.Sch
 	return states, nil
 }
 
-func inspectBundleGroups(ctx context.Context, tx pgx.Tx, planID, scope string, groups []contract.BundleGroup, report *bundleReport) ([]bundleGroupTarget, error) {
+func inspectBundleProducts(ctx context.Context, tx pgx.Tx, desired []contract.BundleProduct, report *bundleReport) (map[string]product, error) {
+	result := make(map[string]product, len(desired))
+	for _, item := range desired {
+		target := product{Key: item.Key}
+		err := tx.QueryRow(ctx, "SELECT id::text,name FROM management.products WHERE key=$1 FOR SHARE", item.Key).Scan(&target.ID, &target.Name)
+		if err != nil && err != pgx.ErrNoRows {
+			return nil, err
+		}
+		if err == nil && actor(ctx).Role != "admin" {
+			allowed, checkErr := bundleAllowed(ctx, tx, "products:read", "product", target.ID)
+			if checkErr != nil {
+				return nil, checkErr
+			}
+			if !hasManagementScopes(ctx, "products:read") || !allowed {
+				err = pgx.ErrNoRows
+			}
+		}
+		if err == pgx.ErrNoRows {
+			report.add(item.Key, "/products/key", "PRODUCT_UNAVAILABLE", "resolveProduct")
+			continue
+		}
+		result[item.Key] = target
+	}
+	return result, nil
+}
+
+func inspectBundleGroups(ctx context.Context, tx pgx.Tx, planID, scope string, groups []contract.BundleGroup, products map[string]product, report *bundleReport) ([]bundleGroupTarget, error) {
 	desired := slices.Clone(groups)
 	slices.SortFunc(desired, func(a, b contract.BundleGroup) int { return strings.Compare(a.Key, b.Key) })
 	result := make([]bundleGroupTarget, 0, len(groups))
 	for _, g := range desired {
-		target := bundleGroupTarget{Key: g.Key}
-		err := tx.QueryRow(ctx, "SELECT id::text,name FROM management.api_groups WHERE key=$1 FOR SHARE", g.Key).Scan(&target.ID, &target.Name)
+		owner, found := products[g.ProductKey]
+		if !found {
+			continue
+		}
+		target := bundleGroupTarget{Key: g.Key, ProductID: owner.ID, Product: owner.Name}
+		var existingProduct string
+		err := tx.QueryRow(ctx, "SELECT id::text,name,product_id::text FROM management.api_groups WHERE key=$1 FOR SHARE", g.Key).
+			Scan(&target.ID, &target.Name, &existingProduct)
 		if err == pgx.ErrNoRows && actor(ctx).Role == "admin" {
 			var conflict bool
-			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM management.api_groups WHERE name=$1)", g.Name).Scan(&conflict); err != nil {
+			if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM management.api_groups WHERE name=$1 AND product_id=$2)", g.Name, owner.ID).Scan(&conflict); err != nil {
 				return nil, err
 			}
 			if conflict {
@@ -137,6 +169,10 @@ func inspectBundleGroups(ctx context.Context, tx pgx.Tx, planID, scope string, g
 			}
 			if !allowed {
 				report.add(g.Key, "/groups/key", "GROUP_UNAVAILABLE", "resolveGroup")
+				continue
+			}
+			if existingProduct != owner.ID {
+				report.add(g.Key, "/groups/product_key", "GROUP_PRODUCT_MISMATCH", "resolveGroup")
 				continue
 			}
 		}

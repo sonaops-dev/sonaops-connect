@@ -15,7 +15,7 @@ function setPath(value: unknown, selector: string | undefined, next: unknown): u
   return result
 }
 
-function upstreamValue(
+function serviceValue(
   schema: Schema,
   mapping: Projection,
   budget: { remaining: number },
@@ -31,8 +31,7 @@ function upstreamValue(
       if (!schema.required?.includes(key)) continue
       const child = mapping.properties?.[key]
       if (!child) throw new Error('Required projection is unavailable')
-      const sample =
-        override?.name === key ? override.value : upstreamValue(property, child, budget)
+      const sample = override?.name === key ? override.value : serviceValue(property, child, budget)
       value = setPath(value, child.from, sample)
     }
     return value ?? {}
@@ -43,7 +42,7 @@ function upstreamValue(
     if (!items || !itemMapping) throw new Error('Array projection is unavailable')
     const count = Math.min(schema.maxItems ?? 256, Math.max(1, schema.minItems ?? 0))
     return Array.from({ length: count }, () =>
-      setPath(undefined, itemMapping.from, upstreamValue(items, itemMapping, budget)),
+      setPath(undefined, itemMapping.from, serviceValue(items, itemMapping, budget)),
     )
   }
   value = sampleValue(schema)
@@ -85,7 +84,7 @@ export function testFixtureExample(
         ? status === 200
         : (route.outcome.success_statuses ?? [200]).includes(status)
     if (errorScenario || !successStatus) {
-      const rules = route.outcome.errors?.filter((error) => error.upstream_status === status) ?? []
+      const rules = route.outcome.errors?.filter((error) => error.service_status === status) ?? []
       const [rule] = rules
       if (response.mode === 'events') return { available: false }
       if (rules.length > 1 || (successStatus && !rule?.business)) return { available: false }
@@ -106,7 +105,7 @@ export function testFixtureExample(
           data: setPath(
             undefined,
             event.mapping.from,
-            upstreamValue(resolve(event.schema), event.mapping, budget),
+            serviceValue(resolve(event.schema), event.mapping, budget),
           ),
         })),
       }
@@ -125,7 +124,7 @@ export function testFixtureExample(
     const data = setPath(
       undefined,
       response.mapping.from,
-      upstreamValue(schema, response.mapping, budget, terminal),
+      serviceValue(schema, response.mapping, budget, terminal),
     )
     return {
       available: true,

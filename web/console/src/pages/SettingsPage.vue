@@ -114,8 +114,8 @@ const sections = computed<{ id: string; title: string; detail: string; fields: S
     },
     {
       id: 'defaults',
-      title: t('settings.apiAndUpstreamDefaults'),
-      detail: t('settings.theseValuesApplyToPublishedApisAndUpstreams'),
+      title: t('settings.apiAndServiceDefaults'),
+      detail: t('settings.theseValuesApplyToPublishedApisAndServices'),
       fields: [
         {
           key: 'default_timeout_ms',
@@ -156,8 +156,8 @@ const sections = computed<{ id: string; title: string; detail: string; fields: S
         },
         { key: 'max_streams_per_api', label: t('settings.apiStreams'), min: 1, max: 100000 },
         {
-          key: 'max_streams_per_upstream',
-          label: t('settings.upstreamStreams'),
+          key: 'max_streams_per_service',
+          label: t('settings.serviceStreams'),
           min: 1,
           max: 100000,
         },
@@ -423,7 +423,7 @@ async function useLatestSettings() {
                   :text="t('settings.loaded')"
                 />
                 {{ t('settings.releaseNumber', { id: gateway.data.value.release_id }) }} ·
-                {{ t('upstreams.generation') }} {{ gateway.data.value.generation }}
+                {{ t('services.generation') }} {{ gateway.data.value.generation }}
               </p>
               <p v-else>
                 <StatusText

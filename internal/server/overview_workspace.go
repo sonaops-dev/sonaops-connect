@@ -34,7 +34,7 @@ type overviewResources struct {
 	PublishedAPIs int64 `json:"published_apis"`
 	DraftAPIs     int64 `json:"draft_apis"`
 	Groups        int64 `json:"groups"`
-	Upstreams     int64 `json:"upstreams"`
+	Services     int64 `json:"services"`
 	Developers    int64 `json:"developers"`
 	Applications  int64 `json:"applications"`
 }
@@ -99,7 +99,7 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 		modules++
 		part = &out.overviewResources
 		err := s.DB.QueryRow(ctx, overviewResourcesSQL, admin, actorType, a.ID).
-			Scan(&out.APIs, &out.PublishedAPIs, &out.Groups, &out.Upstreams, &out.Developers, &out.Applications)
+			Scan(&out.APIs, &out.PublishedAPIs, &out.Groups, &out.Services, &out.Developers, &out.Applications)
 		if err != nil {
 			out.unavailable(ctx, "resources", err)
 		} else {
@@ -198,8 +198,8 @@ const overviewResourcesSQL = overviewPermissionsSQL + `
 SELECT count(*),count(*) FILTER (WHERE a.id::text IN (SELECT id FROM published)),
   (SELECT count(*) FROM management.api_groups g WHERE $1 OR EXISTS (
     SELECT 1 FROM permitted p WHERE p.resource_kind='api_group' AND p.resource_id=g.id)),
-  (SELECT count(*) FROM management.upstreams u WHERE $1 OR EXISTS (
-    SELECT 1 FROM permitted p WHERE p.resource_kind='upstream' AND p.resource_id=u.id)),
+  (SELECT count(*) FROM management.services u WHERE $1 OR EXISTS (
+    SELECT 1 FROM permitted p WHERE p.resource_kind='service' AND p.resource_id=u.id)),
   (SELECT count(*) FROM management.developers d WHERE $1 OR EXISTS (
     SELECT 1 FROM permitted p WHERE p.resource_kind='developer' AND p.resource_id=d.id)),
   (SELECT count(*) FROM management.applications a WHERE $1 OR EXISTS (
@@ -249,7 +249,7 @@ const overviewChangesSQL = overviewPermissionsSQL + `
  JOIN management.resource_permissions q USING (resource_kind,resource_id)
  WHERE q.actor_type=$2 AND q.actor_key=$3 AND q.scope='audit:read'
 ), event_kinds(action,kind) AS (
- VALUES ('api.created','api'),('api.updated','api'),('upstream.configuration_updated','upstream'),
+ VALUES ('api.created','api'),('api.updated','api'),('service.configuration_updated','service'),
         ('application.created','application'),('application.updated','application'),('developer.updated','developer')
 ), recent_events AS MATERIALIZED (
  SELECT e.id,e.occurred_at,e.action,e.subject,e.actor,e.actor_type,k.kind
@@ -271,7 +271,7 @@ const overviewChangesSQL = overviewPermissionsSQL + `
         coalesce(api.name,u.name,app.name,d.name,'') AS subject,e.id AS sequence
  FROM recent_events e
  LEFT JOIN management.apis api ON e.kind='api' AND api.id::text=e.subject
- LEFT JOIN management.upstreams u ON e.kind='upstream' AND u.id::text=e.subject
+ LEFT JOIN management.services u ON e.kind='service' AND u.id::text=e.subject
  LEFT JOIN management.applications app ON e.kind='application' AND app.id::text=e.subject
  LEFT JOIN management.developers d ON e.kind='developer' AND d.id::text=e.subject
  LEFT JOIN management.clients c ON $1 AND e.actor_type='management_client' AND c.id::text=e.actor

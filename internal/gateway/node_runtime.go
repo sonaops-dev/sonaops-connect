@@ -26,7 +26,7 @@ func drainingRequests(id string, current *nodePool, retired []*snapshot) int {
 	seen := map[*nodePool]bool{current: true}
 	active := 0
 	for _, old := range retired {
-		u := old.upstreams[id]
+		u := old.services[id]
 		if u == nil || seen[u.pool] {
 			continue
 		}
@@ -40,8 +40,8 @@ func drainingRequests(id string, current *nodePool, retired []*snapshot) int {
 	return active
 }
 
-func (u *upstream) runtime(now time.Time) contract.UpstreamRuntime {
-	out := contract.UpstreamRuntime{ObservedAt: now, ExpiresAt: now.Add(contract.NodeRuntimeTTL), Nodes: make([]contract.NodeRuntime, len(u.spec.Nodes))}
+func (u *service) runtime(now time.Time) contract.ServiceRuntime {
+	out := contract.ServiceRuntime{ObservedAt: now, ExpiresAt: now.Add(contract.NodeRuntimeTTL), Nodes: make([]contract.NodeRuntime, len(u.spec.Nodes))}
 	p := u.pool
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -83,12 +83,12 @@ func (u *upstream) runtime(now time.Time) contract.UpstreamRuntime {
 }
 
 // Transient observations are isolated from the durable release acknowledgement.
-// Only publish for upstreams in this loaded snapshot. A failed write expires.
+// Only publish for services in this loaded snapshot. A failed write expires.
 func (s *Service) publishRuntime(parent context.Context, instance string, current *snapshot, retired []*snapshot) {
 	ctx, cancel := context.WithTimeout(parent, 500*time.Millisecond)
 	defer cancel()
 	pipe := s.resources.Redis.Pipeline()
-	for id, u := range current.upstreams {
+	for id, u := range current.services {
 		if ctx.Err() != nil {
 			return
 		}

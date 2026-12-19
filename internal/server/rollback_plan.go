@@ -94,7 +94,7 @@ func (s *service) planHistoricalRelease(ctx context.Context, id int64) (apiChang
 func loadHistoricalAPIState(ctx context.Context, tx pgx.Tx, id int64, current contract.Snapshot) (contract.Snapshot, error) {
 	historical, err := loadRelease(ctx, tx, id)
 	historical.Inbound = current.Inbound
-	historical.Upstreams = current.Upstreams
+	historical.Services = current.Services
 	historical.Policy = current.Policy
 	return historical, err
 }
@@ -103,7 +103,7 @@ func (s *service) validateHistoricalAPIState(ctx context.Context, tx pgx.Tx, cur
 	if len(comparison.Added)+len(comparison.Changed)+len(comparison.Removed) == 0 {
 		return releaseFault{"The release has no API changes to restore"}
 	}
-	if err := validateReleaseRoutes(desired.Routes, desired.Upstreams); err != nil {
+	if err := validateReleaseRoutes(desired.Routes, desired.Services); err != nil {
 		return err
 	}
 	if err := validateConsumerVersionChanges(ctx, tx, current.Routes, desired.Routes); err != nil {

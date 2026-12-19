@@ -14,7 +14,7 @@ const kinds = computed<{ id: Source['kind']; label: string }[]>(() => [
   { id: 'public', label: t('sourceEditor.publicRequestField') },
   { id: 'fixed', label: t('sourceEditor.fixedJsonValue') },
   { id: 'context', label: t('sourceEditor.requestContext') },
-  { id: 'credential', label: t('sourceEditor.upstreamIdentity') },
+  { id: 'credential', label: t('sourceEditor.serviceIdentity') },
   { id: 'concat', label: t('sourceEditor.concatenate') },
   { id: 'expression', label: 'CEL' },
 ])
@@ -68,7 +68,7 @@ function switchKind(kind: Source['kind']) {
   props.source.kind = kind
   if (kind === 'expression') props.source.expression = { code: '', inputs: {} }
   if (kind === 'context') props.source.ref = context[0]
-  if (kind === 'credential') props.source.ref = 'upstream_identity'
+  if (kind === 'credential') props.source.ref = 'service_identity'
   if (kind === 'concat') props.source.parts = [{ kind: 'public' }, { kind: 'fixed' }]
 }
 </script>
@@ -126,7 +126,7 @@ function switchKind(kind: Source['kind']) {
         v-if="source.kind === 'credential'"
         class="muted"
       >
-        {{ t('sourceEditor.bindTheUpstreamIdentityToAnAllowedUpstream') }}
+        {{ t('sourceEditor.bindTheServiceIdentityToAnAllowedService') }}
       </p>
       <ExpressionEditor
         v-if="source.kind === 'expression' && source.expression"

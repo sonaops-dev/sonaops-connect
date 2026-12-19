@@ -123,8 +123,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def explicit_request_formats(value):
     """Build explicit wire contracts from the authored HTTP fixture body declarations."""
     if isinstance(value, dict):
-        if "upstream_method" in value and "public_response" in value:
-            for key in ("public_request", "upstream_request"):
+        if "service_method" in value and "public_response" in value:
+            for key in ("public_request", "service_request"):
                 request = value.setdefault(key, {})
                 request.setdefault("format", "json" if request.get("body") is not None else "none")
         for child in value.values():
@@ -390,15 +390,23 @@ def developer_action(admin, owner, action, status=204, **fields):
 
 
 def set_grants(admin, owner, *apis):
-    endpoint = f"/manage/admin/developers/{owner['id']}/apis"
-    preview = admin.post(
-        console, endpoint + "/preview", {"api_ids": [api["id"] for api in apis]}, 201
-    )
+    developer_endpoint = f"/manage/admin/developers/{owner['id']}"
+    current = set(admin.json(console, developer_endpoint)["api_ids"])
+    target = {api["id"] for api in apis}
+    if current == target:
+        return
+    endpoint = developer_endpoint + "/apis"
+    change = {}
+    if target - current:
+        change["add"] = {"api_ids": sorted(target - current)}
+    if current - target:
+        change["remove"] = {"api_ids": sorted(current - target)}
+    preview = admin.post(console, endpoint + "/preview", change, 201)
     return admin.json(
         console,
         endpoint,
         method="PUT",
-        payload={key: preview[key] for key in ("api_ids", "generation", "revision", "expires_at")},
+        payload={"revision": preview["revision"]},
         status=204,
     )
 
@@ -485,7 +493,7 @@ def check_oidc():
     return response
 
 
-def upstream_pool(scheme, host, port):
+def service_pool(scheme, host, port):
     return {
         "scheme": scheme,
         "nodes": [{"host": host, "port": port, "weight": 1, "role": "primary"}],
@@ -497,10 +505,10 @@ def upstream_pool(scheme, host, port):
     }
 
 
-def upstream_draft(host="fixture", address=None):
+def service_draft(host="fixture", address=None):
     result = {
         "name": "Fixture",
-        **upstream_pool("http", host, 8080),
+        **service_pool("http", host, 8080),
         "description": "Protocol fixture",
         "authentication": {"type": "signed_identity"},
         "caller_identity": {"type": "signed_jwt"},
@@ -510,50 +518,50 @@ def upstream_draft(host="fixture", address=None):
     return result
 
 
-def upstream_action(admin, upstream, action, value, status=200):
-    return admin.post(console, f"/manage/admin/upstreams/{upstream['id']}/{action}", value, status)
+def service_action(admin, service, action, value, status=200):
+    return admin.post(console, f"/manage/admin/services/{service['id']}/{action}", value, status)
 
 
-def read_upstream(admin, upstream):
+def read_service(admin, service):
     return next(
         item
-        for item in admin.json(console, "/manage/admin/upstreams")
-        if item["id"] == upstream["id"]
+        for item in admin.json(console, "/manage/admin/services")
+        if item["id"] == service["id"]
     )
 
 
-def published_upstream(admin, upstream):
-    return read_upstream(admin, upstream)["published_config"]
+def published_service(admin, service):
+    return read_service(admin, service)["published_config"]
 
 
-def update_upstream(admin, upstream, configuration):
-    generation = read_upstream(admin, upstream)["draft_generation"]
+def update_service(admin, service, configuration):
+    generation = read_service(admin, service)["draft_generation"]
     return admin.json(
         console,
-        f"/manage/admin/upstreams/{upstream['id']}",
+        f"/manage/admin/services/{service['id']}",
         method="PUT",
         payload={**configuration, "generation": generation},
     )
 
 
-def preview_upstream(admin, upstream, status=201):
-    generation = read_upstream(admin, upstream)["draft_generation"]
-    return upstream_action(admin, upstream, "preview", {"generation": generation}, status)
+def preview_service(admin, service, status=201):
+    generation = read_service(admin, service)["draft_generation"]
+    return service_action(admin, service, "preview", {"generation": generation}, status)
 
 
-def apply_upstream(admin, upstream, note):
-    preview = preview_upstream(admin, upstream)
+def apply_service(admin, service, note):
+    preview = preview_service(admin, service)
     assert not preview["candidates"]
-    if preview["upstream"]["affected_apis"]:
+    if preview["service"]["affected_apis"]:
         path = f"/manage/admin/change-sets/{preview['id']}/regressions"
         run = admin.post(console, path, {"revision": preview["revision"]})
-        assert not preview["upstream"]["regression"]["uncovered"]
+        assert not preview["service"]["regression"]["uncovered"]
         for _ in range(10):
             if run["status"] != "running":
                 break
             run = admin.post(console, f"{path}/{run['id']}/batches", {"batch_id": str(uuid4())})
         assert run["status"] == "passed", run
-    return upstream_action(admin, upstream, "apply", {"preview_id": preview["id"], "note": note})
+    return service_action(admin, service, "apply", {"preview_id": preview["id"], "note": note})
 
 
 def publish_apis(admin, apis, note):
@@ -580,19 +588,83 @@ def update_api(admin, api, spec):
     )
 
 
-def install_upstream_key(admin, upstream, credential):
-    file = Path(settings["FIXTURE_KEYS_DIR"]) / str(UUID(credential["id"]))
-    file.write_text(
-        json.dumps({"secret": credential["secret"], "audience": upstream["identifier"]})
+def check_product_access(admin, api, service, spec):
+    base = "/manage/admin"
+    product = admin.post(
+        console,
+        base + "/products",
+        {"key": "product-sharing", "name": "Product sharing", "description": ""},
+        201,
     )
+    group = admin.post(
+        console,
+        base + "/api-groups",
+        {"key": "product-sharing.protocol", "name": "Protocol", "product_id": product["id"]},
+        201,
+    )
+    sharing = f"{base}/products/{product['id']}/services/{service['id']}"
+    draft = dict(spec, group_id=group["id"], path="/api/product-sharing/{type}")
+    admin.post(console, base + "/apis", draft, 409)
+    admin.json(console, sharing, method="PUT", status=204)
+    shared_api = admin.post(console, base + "/apis", draft, 201)
+    admin.json(console, sharing, method="DELETE", status=409)
+    publish_apis(admin, [shared_api], "Publish the product sharing fixture")
+
+    consumer = provision(admin, "product-access@fixture.invalid", name="Product access")
+    grants = f"{base}/developers/{consumer['id']}/apis"
+
+    def apply_grants(change):
+        preview = admin.post(console, grants + "/preview", change, 201)
+        admin.json(
+            console, grants, method="PUT", payload={"revision": preview["revision"]}, status=204
+        )
+        return preview
+
+    initial = apply_grants({"add": {"product_ids": [product["id"]], "api_ids": [api["id"]]}})
+    assert set(initial["added"]) == {api["id"], shared_api["id"]}
+    later_api = admin.post(
+        console, base + "/apis", dict(draft, path="/api/product-sharing-later/{type}"), 201
+    )
+    publish_apis(admin, [later_api], "Publish a later addition to the same product")
+    owner = Browser()
+    activate(owner, consumer)
+    catalog = owner.json(portal, "/manage/portal/catalog")
+    assert {item["id"] for item in catalog} == {api["id"], shared_api["id"]}
+    added = apply_grants({"add": {"group_ids": [group["id"]]}})
+    assert added["added"] == [later_api["id"]]
+    catalog = owner.json(portal, "/manage/portal/catalog")
+    entry = next(item for item in catalog if item["id"] == shared_api["id"])
+    assert entry["product_id"] == product["id"] and entry["product"] == product["name"]
+    assert "service_id" not in entry
+    document_endpoint = "/manage/portal/openapi.json"
+    filters = urllib.parse.urlencode({"product_id": product["id"], "group_id": group["id"]})
+    document = owner.json(portal, document_endpoint + "?" + filters)
+    assert set(document["paths"]) == {draft["path"], later_api["path"]}
+    owner.json(portal, document_endpoint + "?product_id=invalid", status=400)
+    app = owner.post(
+        portal, "/manage/portal/applications", app_spec("Product access", shared_api), 201
+    )
+    removed = apply_grants({"remove": {"api_ids": [shared_api["id"]]}})
+    assert removed["removed"] == [shared_api["id"]]
+    applications = owner.json(portal, "/manage/portal/applications")
+    assert next(item for item in applications if item["id"] == app["id"])["api_ids"] == []
+    print(
+        "PASS product ownership, explicit service sharing, bulk grants and application revocation",
+        flush=True,
+    )
+
+
+def install_service_key(admin, service, credential):
+    file = Path(settings["FIXTURE_KEYS_DIR"]) / str(UUID(credential["id"]))
+    file.write_text(json.dumps({"secret": credential["secret"], "audience": service["identifier"]}))
     file.chmod(0o600)
-    upstream_action(admin, upstream, f"credentials/{credential['id']}/activate", {}, 204)
+    service_action(admin, service, f"credentials/{credential['id']}/activate", {}, 204)
     return file
 
 
-def issue_upstream_key(admin, upstream):
-    return install_upstream_key(
-        admin, upstream, upstream_action(admin, upstream, "credentials", {}, 201)
+def issue_service_key(admin, service):
+    return install_service_key(
+        admin, service, service_action(admin, service, "credentials", {}, 201)
     )
 
 
@@ -608,37 +680,53 @@ def binding(target, kind, **values):
     return {"target": target, "source": {"kind": kind, **values}}
 
 
+def fixture_product(admin):
+    endpoint = "/manage/admin/products"
+    for product in admin.json(console, endpoint):
+        if product["key"] == "protocol-fixture":
+            return product
+    return admin.post(
+        console,
+        endpoint,
+        {"key": "protocol-fixture", "name": "Protocol fixture", "description": ""},
+        201,
+    )
+
+
 def add_api(
     admin,
     *,
     group_key=None,
     group_name="Protocol",
     api_key=None,
-    upstream_identifier=None,
-    upstream_host="fixture",
+    service_identifier=None,
+    service_host="fixture",
     public_path=path + "/{type}",
     publish=True,
 ):
-    group_spec = {"name": group_name, "description": ""}
+    product_id = fixture_product(admin)["id"]
+    group_spec = {"name": group_name, "description": "", "product_id": product_id}
     if group_key is not None:
         group_spec["key"] = group_key
-    group = admin.post(console, "/manage/admin/groups", group_spec, 201)
-    upstream_spec = upstream_draft(upstream_host)
-    if upstream_identifier is not None:
-        upstream_spec.update(identifier=upstream_identifier, name=upstream_identifier)
-    upstream = admin.post(console, "/manage/admin/upstreams", upstream_spec, 201)
-    diagnostic = upstream_action(admin, upstream, "test", {})
+    group = admin.post(console, "/manage/admin/api-groups", group_spec, 201)
+    service_spec = service_draft(service_host)
+    service_spec["owner_product_id"] = product_id
+    if service_identifier is not None:
+        service_spec.update(identifier=service_identifier, name=service_identifier)
+    service = admin.post(console, "/manage/admin/services", service_spec, 201)
+    diagnostic = service_action(admin, service, "test", {})
     assert diagnostic["code"] == "ok", diagnostic
-    install_upstream_key(admin, upstream, upstream["credential"])
-    apply_upstream(admin, upstream, "Apply first upstream configuration")
+    install_service_key(admin, service, service["credential"])
+    apply_service(admin, service, "Apply first service configuration")
+    service["owner_product_id"] = read_service(admin, service)["owner_product_id"]
     spec = {
         "name": "Protocol Echo",
         "group_id": group["id"],
-        "upstream_id": upstream["id"],
+        "service_id": service["id"],
         "method": "POST",
         "path": public_path,
-        "upstream_method": "POST",
-        "upstream_path": "/protocol/{segment}",
+        "service_method": "POST",
+        "service_path": "/protocol/{segment}",
         "timeout_ms": 3000,
         "rate_per_minute": 100,
         "request_mode": "transform",
@@ -657,7 +745,7 @@ def add_api(
                 "input",
             ),
         },
-        "upstream_request": {
+        "service_request": {
             "path": {"segment": parameter("string", required=True)},
             "query": {"out": parameter("string", required=True)},
             "headers": {
@@ -687,7 +775,7 @@ def add_api(
             binding("body.tags", "public", ref="body.tags"),
             binding("body.provider", "fixed", value="internal-fixture-value"),
             binding("header.X-Api-Param-Context", "context", ref="application_id"),
-            binding("header.X-Api-Param-Credential", "credential", ref="upstream_identity"),
+            binding("header.X-Api-Param-Credential", "credential", ref="service_identity"),
         ],
         "public_response": {
             "mode": "single",
@@ -744,13 +832,13 @@ def add_api(
             "success": {"path": "ok", "equals": True},
             "errors": [
                 {
-                    "upstream_status": 409,
+                    "service_status": 409,
                     "status": 422,
                     "code": "FIXTURE_CONFLICT",
                     "message": "Conflict",
                 },
                 {
-                    "upstream_status": 200,
+                    "service_status": 200,
                     "business": {"path": "error.code", "equals": "business-conflict"},
                     "status": 422,
                     "code": "FIXTURE_BUSINESS_CONFLICT",
@@ -763,7 +851,7 @@ def add_api(
         spec["key"] = api_key
     api = admin.post(console, "/manage/admin/apis", spec, 201)
     release = publish_apis(admin, [api], "Initial protocol release") if publish else None
-    return api, upstream, release, spec
+    return api, service, release, spec
 
 
 def assert_request_id(body, headers):
@@ -818,7 +906,7 @@ def patch(admin, segment, value):
 
 def main():
     admin, dev, anon = setup()
-    api, upstream, release, spec = add_api(admin)
+    api, service, release, spec = add_api(admin)
     owner = provision(admin, api_ids=[api["id"]])
     assert "initial_password" not in admin.json(console, f"/manage/admin/developers/{owner['id']}")
     provision(admin, name="Duplicate Developer", status=409)
@@ -836,8 +924,8 @@ def main():
     assert doc["openapi"].startswith("3.2.")
     public_data = dev.json(portal, "/manage/portal/catalog")
     for hidden in (
-        "upstream_request",
-        "upstream_identity",
+        "service_request",
+        "service_identity",
         "internal-fixture-value",
         "X-Api-Param-Context",
         "business-conflict",
@@ -861,15 +949,15 @@ def main():
     test_route = {
         "mode": "simulate",
         **test_input,
-        "upstream_status": 200,
-        "upstream_body": fixture_data,
+        "service_status": 200,
+        "service_body": fixture_data,
     }
     sim = admin.post(console, draft_target, test_route, 200)
     live = admin.post(
         console, draft_target, {"mode": "live", **test_input, "confirm_live": True}, 200
     )
     assert sim["response"] == live["response"], (sim, live)
-    assert sim["upstream_request"]["body"]["flag"] is False
+    assert sim["service_request"]["body"]["flag"] is False
     assert live["response"]["data"]["items"] == [{"label": "listed"}]
     assert "rotated value" not in json.dumps(live) and "raw debug fixture" not in json.dumps(live)
     other.post(portal, draft_target, test_route, 404)
@@ -963,7 +1051,7 @@ def main():
         assert len(calls) == 1 and calls[0]["status"] == 200
         entry = calls[0]
         assert entry["protocol"] == "http" and entry["response_format"] == "json"
-        assert entry["result_group"] == "success" and "upstream_observation" not in entry
+        assert entry["result_group"] == "success" and "service_observation" not in entry
         filters = {
             "application_id": app["id"],
             "api_id": api["id"],
@@ -998,11 +1086,13 @@ def main():
         assert dev.json(portal, endpoint + "before=invalid", status=400)
 
     eventually(check_log)
-    for service in ("edge", "fixture"):
-        rows = compose("logs", "--no-color", "--no-log-prefix", service, capture=True).stdout
+    for container_service in ("edge", "fixture"):
+        rows = compose(
+            "logs", "--no-color", "--no-log-prefix", container_service, capture=True
+        ).stdout
         assert request_id in rows and forged_id not in rows
     print(
-        "PASS request ID links Edge, Gateway audit, response and signed upstream request",
+        "PASS request ID links Edge, Gateway audit, response and signed service request",
         flush=True,
     )
     check_operating_settings(admin, other, anon, credential, token)
@@ -1019,30 +1109,30 @@ def main():
         if item["id"] == app["id"]
     )
     set_grants(admin, owner, api)
-    # Check the destination switch on two published references to the same upstream.
+    # Check the destination switch on two published references to the same service.
     set_grants(admin, owner, api, added)
     set_app_scope(dev, app, api, added)
     updated = dict(spec, description="Second durable revision")
     update_api(admin, api, updated)
     ids_before = compose("ps", "-q", "gateway", "server", capture=True).stdout
-    denied_destination = upstream_draft("127.0.0.1")
-    update_upstream(admin, upstream, denied_destination)
-    assert upstream_action(admin, upstream, "test", {})["code"] == "egress_denied"
-    assert preview_upstream(admin, upstream, 200)["upstream"]["probe"]["code"] == "egress_denied"
+    denied_destination = service_draft("127.0.0.1")
+    update_service(admin, service, denied_destination)
+    assert service_action(admin, service, "test", {})["code"] == "egress_denied"
+    assert preview_service(admin, service, 200)["service"]["probe"]["code"] == "egress_denied"
     call(anon, token)
 
-    update_upstream(admin, upstream, upstream_draft("postgres"))
-    assert upstream_action(admin, upstream, "test", {})["code"] == "egress_denied"
-    update_upstream(admin, upstream, upstream_draft("fixture-secondary", settings["FIXTURE_IP"]))
-    assert upstream_action(admin, upstream, "test", {})["code"] == "egress_denied"
-    update_upstream(
-        admin, upstream, upstream_draft("fixture-secondary", settings["FIXTURE_SECONDARY_IP"])
+    update_service(admin, service, service_draft("postgres"))
+    assert service_action(admin, service, "test", {})["code"] == "egress_denied"
+    update_service(admin, service, service_draft("fixture-secondary", settings["FIXTURE_IP"]))
+    assert service_action(admin, service, "test", {})["code"] == "egress_denied"
+    update_service(
+        admin, service, service_draft("fixture-secondary", settings["FIXTURE_SECONDARY_IP"])
     )
-    diagnostic = upstream_action(admin, upstream, "test", {})
+    diagnostic = service_action(admin, service, "test", {})
     assert diagnostic["code"] == "ok", diagnostic
-    missing = preview_upstream(admin, upstream)
-    assert len(missing["upstream"]["regression"]["uncovered"]) == 2
-    upstream_action(admin, upstream, "apply", {"preview_id": missing["id"], "note": ""}, 409)
+    missing = preview_service(admin, service)
+    assert len(missing["service"]["regression"]["uncovered"]) == 2
+    service_action(admin, service, "apply", {"preview_id": missing["id"], "note": ""}, 409)
     for item in (api, added):
         case = sample_for({"api_id": item["id"], "definition": spec})
         admin.json(
@@ -1051,7 +1141,7 @@ def main():
             method="PUT",
             payload={"generation": 0, "definition": case["source"]["definition"]},
         )
-    second = apply_upstream(admin, upstream, "Change upstream address for all published references")
+    second = apply_service(admin, service, "Change service address for all published references")
     assert second["generation"] > release["generation"]
     published = sql(f"""SELECT route->>'description' FROM gateway.versions,
       jsonb_array_elements(snapshot->'payload'->'routes') route
@@ -1072,21 +1162,21 @@ def main():
         logs = compose("logs", "--no-color", "--no-log-prefix", service, capture=True).stdout
         assert response["request_id"] in logs
 
-    # Both API routes resolve the same upstream ID after the atomic switch.
+    # Both API routes resolve the same service ID after the atomic switch.
     eventually(lambda: wait_for_destination("fixture-secondary"))
     eventually(lambda: wait_for_destination("fixture-secondary", second_api=True))
-    active_key = issue_upstream_key(admin, upstream)
+    active_key = issue_service_key(admin, service)
     eventually(lambda: wait_for_destination("fixture-secondary"))
     eventually(lambda: wait_for_destination("fixture-secondary", second_api=True))
     for file in active_key.parent.iterdir():
         if (
             file != active_key
-            and json.loads(file.read_text()).get("audience") == upstream["identifier"]
+            and json.loads(file.read_text()).get("audience") == service["identifier"]
         ):
             file.unlink()
     call(anon, token)
     wait_for_destination("fixture-secondary", second_api=True)
-    patch(admin, f"upstreams/{upstream['id']}", {"enabled": False})
+    patch(admin, f"services/{service['id']}", {"enabled": False})
     anon.send(
         public,
         added["path"].replace("{type}", "plain"),
@@ -1096,7 +1186,7 @@ def main():
         status=403,
     )
     call(anon, token, expected=403)
-    patch(admin, f"upstreams/{upstream['id']}", {"enabled": True})
+    patch(admin, f"services/{service['id']}", {"enabled": True})
     eventually(lambda: wait_for_destination("fixture-secondary"))
     eventually(lambda: wait_for_destination("fixture-secondary", second_api=True))
     set_grants(admin, owner, api)
@@ -1107,14 +1197,14 @@ def main():
     )
 
     check_authz_targets(
-        a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec
+        a=sys.modules[__name__], admin=admin, base_api=api, service=service, spec=spec
     )
-    check_m7_auth(sys.modules[__name__], admin, api, upstream, spec)
+    check_m7_auth(sys.modules[__name__], admin, api, service, spec)
 
     for segment in (
         f"applications/{app['id']}",
         f"apis/{api['id']}",
-        f"upstreams/{upstream['id']}",
+        f"services/{service['id']}",
     ):
         patch(admin, segment, {"enabled": False})
         call(anon, token, expected=403)
@@ -1140,11 +1230,11 @@ def main():
     assert denied.returncode and "permission denied" in denied.stderr
     for role in ("sona_gateway", "sona_auth", "sona_server"):
         denied = sql(
-            f"SET ROLE {role}; SELECT ciphertext FROM management.upstream_credentials", check=False
+            f"SET ROLE {role}; SELECT ciphertext FROM management.service_credentials", check=False
         )
         assert denied.returncode and "permission denied" in denied.stderr
     print(
-        "PASS published API, direct grants, application isolation, signed upstream identity, projection, errors and database boundaries",
+        "PASS published API, direct grants, application isolation, signed service identity, projection, errors and database boundaries",
         flush=True,
     )
 
@@ -1229,12 +1319,13 @@ def main():
         "PASS Compose restart preserves sessions, release, permissions and credentials", flush=True
     )
     check_restore(rolled_back["version_id"], app["id"], api["id"])
-    check_m7_schemas(sys.modules[__name__], admin, api, upstream, spec)
+    check_m7_schemas(sys.modules[__name__], admin, api, service, spec)
     check_bundles(admin, console, api, spec, release, sql)
-    check_tenant_isolation(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
-    check_sse(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
-    check_idempotency(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
-    check_dependencies(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
+    check_tenant_isolation(a=sys.modules[__name__], admin=admin, base_api=api, service=service)
+    check_sse(a=sys.modules[__name__], admin=admin, base_api=api, service=service)
+    check_idempotency(a=sys.modules[__name__], admin=admin, base_api=api, service=service)
+    check_dependencies(a=sys.modules[__name__], admin=admin, base_api=api, service=service)
+    check_product_access(admin, api, service, spec)
     check_admin_account_update_and_reset(admin)
 
 
@@ -1438,7 +1529,7 @@ def check_edge_errors(browser):
     unavailable, headers = browser.send(public, "/metrics", status=404)
     assert unavailable["code"] == "API_NOT_FOUND"
     assert_request_id(unavailable, headers)
-    private, headers = browser.send(public, "/internal/upstreams/status", status=404)
+    private, headers = browser.send(public, "/internal/services/status", status=404)
     assert private["code"] == "API_NOT_FOUND"
     assert_request_id(private, headers)
 
@@ -1468,11 +1559,11 @@ def check_tls_proxy():
     assert headers["Location"] == public + "/api/unknown"
     _, headers = anon.send(public, "/.well-known/openid-configuration")
     assert headers["Strict-Transport-Security"] == "max-age=31536000"
-    api, upstream, _, spec = add_api(admin)
-    check_tenant_isolation(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
-    check_sse(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
-    check_idempotency(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
-    check_dependencies(a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream)
+    api, service, _, spec = add_api(admin)
+    check_tenant_isolation(a=sys.modules[__name__], admin=admin, base_api=api, service=service)
+    check_sse(a=sys.modules[__name__], admin=admin, base_api=api, service=service)
+    check_idempotency(a=sys.modules[__name__], admin=admin, base_api=api, service=service)
+    check_dependencies(a=sys.modules[__name__], admin=admin, base_api=api, service=service)
     # The preceding load test publishes its declared rate budget. Management
     # no-op checks must compare against that current reviewed contract.
     current = next(
@@ -1486,10 +1577,10 @@ def check_tls_proxy():
     credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     token, _ = token_for(anon, credential)
     check_authz_targets(
-        a=sys.modules[__name__], admin=admin, base_api=api, upstream=upstream, spec=spec
+        a=sys.modules[__name__], admin=admin, base_api=api, service=service, spec=spec
     )
-    check_m7_auth(sys.modules[__name__], admin, api, upstream, spec)
-    check_m7_schemas(sys.modules[__name__], admin, api, upstream, spec)
+    check_m7_auth(sys.modules[__name__], admin, api, service, spec)
+    check_m7_schemas(sys.modules[__name__], admin, api, service, spec)
     response = eventually(
         lambda: call(
             anon,
@@ -1601,9 +1692,9 @@ def check_protocol_bundle_transfer(admin, phase, bundle_path):
     anonymous = Browser()
     fixture = {"group_key": "protocol-fixture", "api_key": "protocol-echo"}
     if phase == "source":
-        api, upstream, release, _ = add_api(admin, **fixture, upstream_identifier="protocol-source")
+        api, service, release, _ = add_api(admin, **fixture, service_identifier="protocol-source")
         check_bundle_source(
-            admin, anonymous, console, management, api, upstream, release, bundle_path
+            admin, anonymous, console, management, api, service, release, bundle_path
         )
         bundle = json.loads(bundle_path.read_text())
         bundle["apis"][0]["definition"]["public_request"]["query"]["in"]["default"] = (
@@ -1613,8 +1704,8 @@ def check_protocol_bundle_transfer(admin, phase, bundle_path):
         return
     if phase != "target":
         raise ValueError("unknown bundle transfer phase")
-    api, upstream, release, _ = add_api(
-        admin, **fixture, upstream_identifier="protocol-target", upstream_host="fixture-secondary"
+    api, service, release, _ = add_api(
+        admin, **fixture, service_identifier="protocol-target", service_host="fixture-secondary"
     )
     dev = Browser()
     owner = provision(admin, api_ids=[api["id"]])
@@ -1630,7 +1721,7 @@ def check_protocol_bundle_transfer(admin, phase, bundle_path):
         console,
         management,
         api,
-        upstream,
+        service,
         release,
         bundle_path,
         gateway_call=lambda: call(anonymous, token, query=""),
@@ -1692,26 +1783,24 @@ def run():
             from metrics_acceptance import check_metrics
 
             check_metrics(a)
-        case "upstream-auth" | "schema" | "authz" | "node-pool" | "body-modes":
+        case "service-auth" | "schema" | "authz" | "node-pool" | "body-modes":
             admin, _, _ = setup()
-            api, upstream, _, spec = add_api(admin)
+            api, service, _, spec = add_api(admin)
             match scenario:
                 case "body-modes":
                     from body_modes_acceptance import check_body_modes
 
-                    check_body_modes(a, admin, upstream, spec["group_id"])
+                    check_body_modes(a, admin, service, spec["group_id"])
                 case "node-pool":
                     from node_pool_acceptance import check_node_pool
 
-                    check_node_pool(a, admin, api, upstream, spec)
-                case "upstream-auth":
-                    check_m7_auth(a, admin, api, upstream, spec)
+                    check_node_pool(a, admin, api, service, spec)
+                case "service-auth":
+                    check_m7_auth(a, admin, api, service, spec)
                 case "schema":
-                    check_m7_schemas(a, admin, api, upstream, spec)
+                    check_m7_schemas(a, admin, api, service, spec)
                 case "authz":
-                    check_authz_targets(
-                        a=a, admin=admin, base_api=api, upstream=upstream, spec=spec
-                    )
+                    check_authz_targets(a=a, admin=admin, base_api=api, service=service, spec=spec)
         case (
             "dependency"
             | "multi-gateway"
@@ -1731,8 +1820,8 @@ def run():
                 "tenant": check_tenant_isolation,
             }.get(scenario, check_sse)
             admin, _, _ = setup()
-            api, upstream, _, _ = add_api(admin)
-            check(a=a, admin=admin, base_api=api, upstream=upstream)
+            api, service, _, _ = add_api(admin)
+            check(a=a, admin=admin, base_api=api, service=service)
         case _:
             raise ValueError(f"Unknown acceptance scenario: {scenario}")
 

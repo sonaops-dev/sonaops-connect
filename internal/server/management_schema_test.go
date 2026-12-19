@@ -30,7 +30,7 @@ func validateWire(t *testing.T, schema *jsonschema.Schema, value any) {
 func TestManagementSchemasDescribeTransformationAndRuntimeContracts(t *testing.T) {
 	route := fixtureBundle().APIs[0].Definition.Route("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002")
 	route.Governance = &contract.GovernanceLimits{MaxStreamsPerApplication: 10}
-	route.CallPolicy = &contract.CallPolicy{PublicSemantics: "safe", UpstreamSemantics: "safe"}
+	route.CallPolicy = &contract.CallPolicy{PublicSemantics: "safe", ServiceSemantics: "safe"}
 	expression := &contract.Expression{Code: "value", Inputs: map[string]contract.ExpressionInput{"value": {Ref: "value", Schema: contract.Schema{Type: "integer"}}}}
 	route.PublicResponse = contract.ResponseSpec{Mode: "events", Format: "sse", Status: 200, Events: map[string]contract.EventSpec{
 		"delta": {From: "token", Schema: contract.Schema{Type: "integer"}, Mapping: contract.Projection{Expression: expression}},
@@ -46,7 +46,7 @@ func TestManagementSchemasDescribeTransformationAndRuntimeContracts(t *testing.T
 		t.Fatal(err)
 	}
 	validateWire(t, managementSchema[contract.PublicAPI](), public)
-	validateWire(t, managementSchema[grantPreview](), grantPreview{APIIDs: []string{}, Added: []string{}, Removed: []string{}, AffectedApplications: []string{}})
+	validateWire(t, managementSchema[grantPreview](), grantPreview{Added: []string{}, Removed: []string{}, AffectedApplications: []string{}})
 }
 
 func TestPredicateExpressionSurvivesWireRoundTrip(t *testing.T) {
@@ -65,14 +65,14 @@ func TestPredicateExpressionSurvivesWireRoundTrip(t *testing.T) {
 	validateWire(t, managementSchema[contract.Predicate](), p)
 }
 
-func TestUpstreamReferencesUseStrictProjection(t *testing.T) {
-	schema := managementSchema[upstreamReferences]()
-	validateWire(t, schema, upstreamReferences{})
-	for _, status := range []upstreamReferenceStatus{
-		upstreamReferencePublished, upstreamReferenceUnpublished, upstreamReferencePendingAttach, upstreamReferencePendingSwitch,
+func TestServiceReferencesUseStrictProjection(t *testing.T) {
+	schema := managementSchema[serviceReferences]()
+	validateWire(t, schema, serviceReferences{})
+	for _, status := range []serviceReferenceStatus{
+		serviceReferencePublished, serviceReferenceUnpublished, serviceReferencePendingAttach, serviceReferencePendingSwitch,
 	} {
-		validateWire(t, schema, upstreamReferences{{
-			ID: "a", Name: "Orders", Method: "GET", Path: "/api/orders", UpstreamPath: "/orders", Status: status,
+		validateWire(t, schema, serviceReferences{{
+			ID: "a", Name: "Orders", Method: "GET", Path: "/api/orders", ServicePath: "/orders", Status: status,
 		}})
 	}
 	resolved, err := schema.Resolve(nil)
@@ -82,14 +82,14 @@ func TestUpstreamReferencesUseStrictProjection(t *testing.T) {
 	for _, invalid := range []string{
 		`null`,
 		`[{"id":"a","name":"Orders","published":true,"draft":false}]`,
-		`[{"id":"a","name":"Orders","method":"GET","path":"/api/orders","upstream_path":"/orders","status":"other"}]`,
+		`[{"id":"a","name":"Orders","method":"GET","path":"/api/orders","service_path":"/orders","status":"other"}]`,
 	} {
 		var decoded any
 		if err := json.Unmarshal([]byte(invalid), &decoded); err != nil {
 			t.Fatal(err)
 		}
 		if err := resolved.Validate(decoded); err == nil {
-			t.Fatalf("wire schema accepted an invalid upstream reference: %s", invalid)
+			t.Fatalf("wire schema accepted an invalid service reference: %s", invalid)
 		}
 	}
 }

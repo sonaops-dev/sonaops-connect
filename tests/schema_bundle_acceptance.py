@@ -60,12 +60,12 @@ def check_schema_bundle_transfer(a, browsers, phase, bundle_path):
     admin, developer, anonymous = browsers
     root = "/manage/admin"
     if phase == "source":
-        api, upstream, _, spec = a.add_api(
+        api, service, _, spec = a.add_api(
             admin,
             group_key="m7-transfer-group",
             group_name="Schema transfer",
             api_key="m7-transfer-api",
-            upstream_identifier="m7-schema-source",
+            service_identifier="m7-schema-source",
             public_path="/api/m7-transfer/{type}",
             publish=False,
         )
@@ -102,16 +102,16 @@ def check_schema_bundle_transfer(a, browsers, phase, bundle_path):
         expected = {(leaf["key"], leaf["revision"]), (revision["key"], revision["revision"])}
         assert {(s["key"], s["revision"]) for s in bundle["schemas"]} == expected
         serialized = json.dumps(bundle, indent=2) + "\n"
-        source_secret = upstream["credential"]["secret"]
+        source_secret = service["credential"]["secret"]
         assert source_secret not in serialized
-        assert upstream["id"] not in serialized and api["id"] not in serialized
+        assert service["id"] not in serialized and api["id"] not in serialized
         assert "m7-unreferenced-private" not in serialized and "profile_id" not in serialized
         bundle_path.write_text(serialized)
         metadata_path.write_text(
             json.dumps(
                 {
                     "api_id": api["id"],
-                    "upstream_id": upstream["id"],
+                    "service_id": service["id"],
                     "credential_fingerprint": hashlib.sha256(source_secret.encode()).hexdigest(),
                 }
             )
@@ -127,29 +127,29 @@ def check_schema_bundle_transfer(a, browsers, phase, bundle_path):
 
     bundle = json.loads(bundle_path.read_text())
     metadata = json.loads(metadata_path.read_text())
-    seed, upstream, _, _ = a.add_api(
+    seed, service, _, _ = a.add_api(
         admin,
         group_key="m7-transfer-group",
         group_name="Schema transfer",
         api_key="m7-target-seed",
-        upstream_identifier="m7-schema-target",
-        upstream_host="fixture-secondary",
+        service_identifier="m7-schema-target",
+        service_host="fixture-secondary",
         public_path="/api/m7-transfer-seed/{type}",
     )
-    assert upstream["id"] != metadata["upstream_id"]
+    assert service["id"] != metadata["service_id"]
     assert (
-        hashlib.sha256(upstream["credential"]["secret"].encode()).hexdigest()
+        hashlib.sha256(service["credential"]["secret"].encode()).hexdigest()
         != metadata["credential_fingerprint"]
     )
     assert admin.json(a.console, root + "/schemas") == []
-    source_upstream = bundle["apis"][0]["upstream_key"]
-    bindings = {source_upstream: upstream["identifier"]}
+    source_service = bundle["apis"][0]["service_key"]
+    bindings = {source_service: service["identifier"]}
 
     def plan(value, status=201):
         return admin.post(
             a.console,
             root + "/bundles/plan",
-            {"bundle": value, "upstream_bindings": bindings},
+            {"bundle": value, "service_bindings": bindings},
             status,
         )
 
@@ -187,7 +187,7 @@ def check_schema_bundle_transfer(a, browsers, phase, bundle_path):
         if row["key"] == bundle["apis"][0]["key"]
     )
     assert imported["id"] != metadata["api_id"]
-    assert imported["upstream_id"] == upstream["id"]
+    assert imported["service_id"] == service["id"]
     assert (
         imported["public_response"]["schema"]
         == bundle["apis"][0]["definition"]["public_response"]["schema"]

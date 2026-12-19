@@ -11,8 +11,8 @@ import (
 
 func TestFileTaskTemplatesRequireExplicitIntegrityContract(t *testing.T) {
 	input := taskTemplateInput{
-		Name: "File review", Key: "file-review", GroupID: platform.UUID(), UpstreamID: platform.UUID(),
-		PublicBasePath: "/api/file-review", UpstreamBasePath: "/review", Version: "v1", RecoverByKey: true,
+		Name: "File review", Key: "file-review", GroupID: platform.UUID(), ServiceID: platform.UUID(),
+		PublicBasePath: "/api/file-review", ServiceBasePath: "/review", Version: "v1", RecoverByKey: true,
 		StatusRetention: 86400, KeyRetention: 3600, ResultMode: "none", FileInput: contract.TaskFileReference,
 	}
 	drafts, err := buildTaskTemplate(input)
@@ -70,8 +70,8 @@ func TestFileTaskTemplatesRequireExplicitIntegrityContract(t *testing.T) {
 
 func TestTaskTemplateLifecycleContract(t *testing.T) {
 	input := taskTemplateInput{
-		Name: "Export", Key: "exports", GroupID: platform.UUID(), UpstreamID: platform.UUID(),
-		PublicBasePath: "/api/exports", UpstreamBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw",
+		Name: "Export", Key: "exports", GroupID: platform.UUID(), ServiceID: platform.UUID(),
+		PublicBasePath: "/api/exports", ServiceBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw",
 	}
 	drafts, err := buildTaskTemplate(input)
 	if err != nil {
@@ -124,10 +124,10 @@ func TestTaskTemplateLifecycleContract(t *testing.T) {
 	}
 }
 
-func TestTaskFamilySharesUpstreamAndAllowsImplementationChanges(t *testing.T) {
+func TestTaskFamilySharesServiceAndAllowsImplementationChanges(t *testing.T) {
 	drafts, err := buildTaskTemplate(taskTemplateInput{
-		Name: "Export", Key: "exports", GroupID: platform.UUID(), UpstreamID: platform.UUID(),
-		PublicBasePath: "/api/exports", UpstreamBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw",
+		Name: "Export", Key: "exports", GroupID: platform.UUID(), ServiceID: platform.UUID(),
+		PublicBasePath: "/api/exports", ServiceBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -137,22 +137,22 @@ func TestTaskFamilySharesUpstreamAndAllowsImplementationChanges(t *testing.T) {
 		routes[i] = draft.Route
 	}
 	if err := validateReleaseRoutes(routes, nil); err == nil {
-		// No upstream definitions is not a valid release; family checks below isolate the invariant.
+		// No service definitions is not a valid release; family checks below isolate the invariant.
 		t.Fatal("release without dependencies accepted")
 	}
-	routes[0].UpstreamPath = "/jobs-v2"
+	routes[0].ServicePath = "/jobs-v2"
 	if err := contract.ValidateTaskFamilies(routes); err != nil {
 		t.Fatal("independent implementation change rejected", err)
 	}
-	routes[0].UpstreamID = "second-upstream"
+	routes[0].ServiceID = "second-service"
 	if err := contract.ValidateTaskFamilies(routes); err == nil {
-		t.Fatal("submit-only upstream switch accepted")
+		t.Fatal("submit-only service switch accepted")
 	}
 	for i := range routes {
-		routes[i].UpstreamID = "second-upstream"
+		routes[i].ServiceID = "second-service"
 	}
 	if err := contract.ValidateTaskFamilies(routes); err != nil {
-		t.Fatal("atomic family upstream switch rejected", err)
+		t.Fatal("atomic family service switch rejected", err)
 	}
 	for _, role := range []string{"status", "cancel", "lookup", "events"} {
 		for _, route := range routes {
@@ -177,7 +177,7 @@ func TestTaskFamilySharesUpstreamAndAllowsImplementationChanges(t *testing.T) {
 				if result.Code != "OK" {
 					t.Fatal("lookup incorrectly treated request key as task ID")
 				}
-			} else if result.Code != "UPSTREAM_RESPONSE_INVALID" {
+			} else if result.Code != "SERVICE_RESPONSE_INVALID" {
 				t.Fatal("task path mismatch accepted", result)
 			}
 		}
@@ -185,7 +185,7 @@ func TestTaskFamilySharesUpstreamAndAllowsImplementationChanges(t *testing.T) {
 }
 
 func TestR03CandidateEvidenceRejectsTaskIdentityMismatch(t *testing.T) {
-	drafts, err := buildTaskTemplate(taskTemplateInput{Name: "Tasks", Key: "tasks", GroupID: platform.UUID(), UpstreamID: platform.UUID(), PublicBasePath: "/api/jobs", UpstreamBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", ResultFormat: "json", IncludeEvents: true})
+	drafts, err := buildTaskTemplate(taskTemplateInput{Name: "Tasks", Key: "tasks", GroupID: platform.UUID(), ServiceID: platform.UUID(), PublicBasePath: "/api/jobs", ServiceBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", ResultFormat: "json", IncludeEvents: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestR03CandidateEvidenceRejectsTaskIdentityMismatch(t *testing.T) {
 			continue
 		}
 		body := json.RawMessage(`{"task_id":"other","state":"running","progress":1}`)
-		sample := candidateSample{Input: draftTestInput{Path: map[string]string{"id": "requested"}}, ExpectedUpstream: &sampleUpstream{Path: map[string]string{"id": "requested"}}, Fixture: candidateFixture{Status: 200, Body: body}, Expected: sampleResponse{Status: 200, Code: "OK", Data: body}}
+		sample := candidateSample{Input: draftTestInput{Path: map[string]string{"id": "requested"}}, ExpectedService: &sampleService{Path: map[string]string{"id": "requested"}}, Fixture: candidateFixture{Status: 200, Body: body}, Expected: sampleResponse{Status: 200, Code: "OK", Data: body}}
 		if role == "events" {
 			sample.Fixture.Body = nil
 			sample.Fixture.Events = []sampleEvent{{Event: "progress", Data: body}}

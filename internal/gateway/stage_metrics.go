@@ -8,7 +8,7 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
-var stageNames = [...]string{"authentication", "authorization", "admission", "request_mapping", "response_mapping", "downstream_write", "upstream_first_byte", "upstream_headers", "upstream_attempt", "retry_wait"}
+var stageNames = [...]string{"authentication", "authorization", "admission", "request_mapping", "response_mapping", "downstream_write", "service_first_byte", "service_headers", "service_attempt", "retry_wait"}
 var stageBoundsUS = [...]int64{100, 500, 1000, 5000, 10000, 50000, 100000, 500000, 1000000, 5000000, 30000000}
 
 type stageHistogram struct {

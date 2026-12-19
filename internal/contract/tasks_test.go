@@ -78,10 +78,10 @@ func taskRoute(role, version, mode string, recoverByKey bool) Route {
 		projection.From = "$"
 	}
 	out := Route{
-		ID: version + "-" + role, Name: "Jobs " + role, UpstreamID: "jobs-upstream",
-		GroupID: "jobs-group", Method: method, UpstreamMethod: method, Path: path, UpstreamPath: path,
+		ID: version + "-" + role, Name: "Jobs " + role, ServiceID: "jobs-service",
+		GroupID: "jobs-group", Method: method, ServiceMethod: method, Path: path, ServicePath: path,
 		RequestMode: "transform", ResponseMode: "transform",
-		PublicRequest: RequestSpec{Format: "none"}, UpstreamRequest: RequestSpec{Format: "none"},
+		PublicRequest: RequestSpec{Format: "none"}, ServiceRequest: RequestSpec{Format: "none"},
 		PublicResponse: ResponseSpec{Mode: "single", Format: "json", Status: http.StatusOK, Schema: &schema, Mapping: &projection},
 		Outcome:        Outcome{SuccessStatuses: []int{http.StatusOK}},
 		Task: &TaskOperation{
@@ -95,7 +95,7 @@ func taskRoute(role, version, mode string, recoverByKey bool) Route {
 	switch role {
 	case "submit":
 		out.CallPolicy = &CallPolicy{
-			PublicSemantics: "idempotent", UpstreamSemantics: "idempotent",
+			PublicSemantics: "idempotent", ServiceSemantics: "idempotent",
 			Idempotency: &IdempotencyPolicy{Required: true, RetentionSeconds: 120},
 		}
 		if recoverByKey {
@@ -111,7 +111,7 @@ func taskRoute(role, version, mode string, recoverByKey bool) Route {
 			parameter = "key"
 		}
 		out.PublicRequest.Path = map[string]Parameter{parameter: {Required: true, Schema: Schema{Type: "string"}}}
-		out.UpstreamRequest.Path = out.PublicRequest.Path
+		out.ServiceRequest.Path = out.PublicRequest.Path
 		out.Bindings = []Binding{{Target: "path." + parameter, Source: Source{Kind: "public", Ref: "path." + parameter}}}
 	}
 	return out
@@ -169,7 +169,7 @@ func TestTaskFamilyUsesDeclaredRolesAndPinsVersion(t *testing.T) {
 	}
 	for _, modify := range []func(*Route){
 		func(row *Route) { row.Task.Version = "v3" },
-		func(row *Route) { row.UpstreamID = "other" },
+		func(row *Route) { row.ServiceID = "other" },
 		func(row *Route) { row.GroupID = "other" },
 		func(row *Route) { row.Task.StatusRetentionSeconds++ },
 	} {
@@ -196,12 +196,12 @@ func TestTaskRecoveryValidatesOriginalKeyAndWindow(t *testing.T) {
 	}
 	input := RequestValues{Path: map[string]string{"key": "invalid key"}}
 	if _, err := plan.Build(input, Invocation{}); err == nil {
-		t.Fatal("invalid key reached the upstream request")
+		t.Fatal("invalid key reached the service request")
 	}
 	input.Path["key"] = "original-key"
 	out, err := plan.Build(input, Invocation{})
 	if err != nil || out.Path["key"] != "original-key" {
-		t.Fatalf("original key did not reach the upstream request: %v", err)
+		t.Fatalf("original key did not reach the service request: %v", err)
 	}
 	body := map[string]any{"task_id": "assigned-id", "state": "queued"}
 	representation := plan.Respond(200, body, true, input.Path)

@@ -16,11 +16,11 @@ func TestTaskSubmitRechecksAccessToRequiredOperations(t *testing.T) {
 	status := pgtype.UUID{Bytes: [16]byte{2}, Valid: true}
 	lookup := pgtype.UUID{Bytes: [16]byte{3}, Valid: true}
 	application := pgtype.UUID{Bytes: [16]byte{4}, Valid: true}
-	upstream := pgtype.UUID{Bytes: [16]byte{5}, Valid: true}
+	service := pgtype.UUID{Bytes: [16]byte{5}, Valid: true}
 	credential := pgtype.UUID{Bytes: [16]byte{6}, Valid: true}
 	token := pgtype.UUID{Bytes: [16]byte{7}, Valid: true}
 	params := store.CheckAccessParams{
-		ApplicationID: application, ApiID: submit, UpstreamID: upstream, CredentialID: credential, TokenID: token,
+		ApplicationID: application, ApiID: submit, ServiceID: service, CredentialID: credential, TokenID: token,
 	}
 	databaseUnavailable := errors.New("database is unavailable")
 	for _, test := range []struct {
@@ -46,7 +46,7 @@ func TestTaskSubmitRechecksAccessToRequiredOperations(t *testing.T) {
 			params.ApiID = test.requested
 			access, err := test.route.checkAccess(context.Background(), params, func(_ context.Context, p store.CheckAccessParams) (store.CheckAccessRow, error) {
 				checks = append(checks, p.ApiID)
-				if p.ApplicationID != application || p.UpstreamID != upstream || p.CredentialID != credential || p.TokenID != token {
+				if p.ApplicationID != application || p.ServiceID != service || p.CredentialID != credential || p.TokenID != token {
 					t.Fatalf("authorization context changed: %+v", p)
 				}
 				if p.ApiID == test.faultAt {

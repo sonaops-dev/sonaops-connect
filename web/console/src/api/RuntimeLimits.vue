@@ -23,11 +23,10 @@ const retry = ref(0)
 const invalid = provideLimitValidation()
 const source = computed(() => {
   const r = props.route
-  if (!props.visible || !r.upstream_id || !access.can('apis:write', 'upstream', r.upstream_id))
-    return
+  if (!props.visible || !r.service_id || !access.can('apis:write', 'service', r.service_id)) return
   const stream = r.stream_policy ?? r.websocket_policy
   return {
-    upstream_id: r.upstream_id,
+    service_id: r.service_id,
     timeout_ms: r.timeout_ms,
     rate_per_minute: r.rate_per_minute,
     governance: r.governance,
@@ -74,7 +73,7 @@ const summary = computed(() => {
       <LimitField
         kind="time"
         :label="t('workspace.requestTimeout')"
-        :placeholder="t('upstreamChanges.platformDefault')"
+        :placeholder="t('serviceChanges.platformDefault')"
         v-model="route.timeout_ms"
         :min="100"
         :max="10000"
@@ -91,7 +90,7 @@ const summary = computed(() => {
       <LimitField
         kind="rate"
         :label="t('routeForm.rateLimitPerApplicationRequestsMin')"
-        :placeholder="t('upstreamChanges.platformDefault')"
+        :placeholder="t('serviceChanges.platformDefault')"
         v-model="route.rate_per_minute"
         :min="1"
         :max="60000"

@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	BundleVersion  = "sonaops.io/v9"
+	BundleVersion  = "sonaops.io/v10"
 	BundleKind     = "ApiBundle"
 	MaxBundleBytes = 4 << 20
 	MaxBundleAPIs  = 200
@@ -34,14 +34,14 @@ type APIDefinition struct {
 	Description     string            `json:"description,omitempty"`
 	Method          string            `json:"method"`
 	Path            string            `json:"path"`
-	UpstreamMethod  string            `json:"upstream_method"`
-	UpstreamPath    string            `json:"upstream_path"`
+	ServiceMethod   string            `json:"service_method"`
+	ServicePath     string            `json:"service_path"`
 	TimeoutMS       int               `json:"timeout_ms"`
 	RatePerMinute   int               `json:"rate_per_minute"`
 	RequestMode     string            `json:"request_mode"`
 	ResponseMode    string            `json:"response_mode"`
 	PublicRequest   RequestSpec       `json:"public_request"`
-	UpstreamRequest RequestSpec       `json:"upstream_request"`
+	ServiceRequest  RequestSpec       `json:"service_request"`
 	Bindings        []Binding         `json:"bindings"`
 	PublicResponse  ResponseSpec      `json:"public_response"`
 	Outcome         Outcome           `json:"outcome"`
@@ -50,34 +50,41 @@ type APIDefinition struct {
 func DefinitionOf(r Route) APIDefinition {
 	return APIDefinition{ConsumerVersion: r.ConsumerVersion, Task: r.Task, TransferPolicy: r.TransferPolicy, StreamPolicy: r.StreamPolicy, Governance: r.Governance, CallPolicy: r.CallPolicy, WebSocketPolicy: r.WebSocketPolicy,
 		Name: r.Name, Description: r.Description, Method: r.Method, Path: r.Path,
-		UpstreamMethod: r.UpstreamMethod, UpstreamPath: r.UpstreamPath,
+		ServiceMethod: r.ServiceMethod, ServicePath: r.ServicePath,
 		TimeoutMS: r.TimeoutMS, RatePerMinute: r.RatePerMinute,
-		RequestMode: r.RequestMode, ResponseMode: r.ResponseMode, PublicRequest: r.PublicRequest, UpstreamRequest: r.UpstreamRequest,
+		RequestMode: r.RequestMode, ResponseMode: r.ResponseMode, PublicRequest: r.PublicRequest, ServiceRequest: r.ServiceRequest,
 		Bindings: r.Bindings, PublicResponse: r.PublicResponse, Outcome: r.Outcome,
 	}
 }
 
-func (d APIDefinition) Route(groupID, upstreamID string) Route {
+func (d APIDefinition) Route(groupID, serviceID string) Route {
 	return Route{ConsumerVersion: d.ConsumerVersion, Task: d.Task, TransferPolicy: d.TransferPolicy, StreamPolicy: d.StreamPolicy, Governance: d.Governance, CallPolicy: d.CallPolicy, WebSocketPolicy: d.WebSocketPolicy,
 		Name: d.Name, Description: d.Description, Method: d.Method, Path: d.Path,
-		GroupID: groupID, UpstreamID: upstreamID,
-		UpstreamMethod: d.UpstreamMethod, UpstreamPath: d.UpstreamPath,
+		GroupID: groupID, ServiceID: serviceID,
+		ServiceMethod: d.ServiceMethod, ServicePath: d.ServicePath,
 		TimeoutMS: d.TimeoutMS, RatePerMinute: d.RatePerMinute,
-		RequestMode: d.RequestMode, ResponseMode: d.ResponseMode, PublicRequest: d.PublicRequest, UpstreamRequest: d.UpstreamRequest,
+		RequestMode: d.RequestMode, ResponseMode: d.ResponseMode, PublicRequest: d.PublicRequest, ServiceRequest: d.ServiceRequest,
 		Bindings: d.Bindings, PublicResponse: d.PublicResponse, Outcome: d.Outcome,
 	}
 }
 
 type BundleAPI struct {
-	Key         string        `json:"key"`
-	GroupKey    string        `json:"group_key"`
-	UpstreamKey string        `json:"upstream_key"`
-	Definition  APIDefinition `json:"definition"`
+	Key        string        `json:"key"`
+	GroupKey   string        `json:"group_key"`
+	ServiceKey string        `json:"service_key"`
+	Definition APIDefinition `json:"definition"`
 }
 
 type BundleGroup struct {
-	Key  string `json:"key"`
-	Name string `json:"name"`
+	Key        string `json:"key"`
+	Name       string `json:"name"`
+	ProductKey string `json:"product_key"`
+}
+
+type BundleProduct struct {
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 type APIBundle struct {
@@ -85,6 +92,7 @@ type APIBundle struct {
 	APIVersion string           `json:"api_version"`
 	Kind       string           `json:"kind"`
 	Name       string           `json:"name"`
+	Products   []BundleProduct  `json:"products"`
 	Groups     []BundleGroup    `json:"groups"`
 	APIs       []BundleAPI      `json:"apis"`
 }
@@ -111,18 +119,22 @@ func (b *APIBundle) UnmarshalJSON(raw []byte) error {
 	if _, ok = object["schemas"].([]any); !ok {
 		return errors.New("bundle schemas must be an explicit array")
 	}
+	if _, ok = object["products"].([]any); !ok {
+		return errors.New("bundle products must be an explicit array")
+	}
 	type bundleDocument APIBundle
 	return DecodeDocument(raw, (*bundleDocument)(b))
 }
 
 func (b APIBundle) Validate() error {
 	if b.APIVersion != BundleVersion || b.Kind != BundleKind ||
-		!ResourceKey(b.Name) || len(b.APIs) < 1 || len(b.APIs) > MaxBundleAPIs || len(b.Groups) > len(b.APIs) {
+		!ResourceKey(b.Name) || len(b.APIs) < 1 || len(b.APIs) > MaxBundleAPIs || len(b.Groups) > len(b.APIs) ||
+		len(b.Products) == 0 || len(b.Products) > len(b.Groups) {
 		return errors.New("invalid API bundle header or item limits")
 	}
 	routes := []Route{}
 	for _, api := range b.APIs {
-		route := api.Definition.Route("", api.UpstreamKey)
+		route := api.Definition.Route("", api.ServiceKey)
 		route.GroupID = api.GroupKey
 		route.SchemaCatalog = b.Schemas
 		routes = append(routes, route)
@@ -146,20 +158,37 @@ func (b APIBundle) Validate() error {
 			return fmt.Errorf("credential literal in reusable schema %q", schema.Key)
 		}
 	}
+	products := make(map[string]bool, len(b.Products))
+	productNames := make(map[string]bool, len(b.Products))
+	for _, product := range b.Products {
+		if !ResourceKey(product.Key) || strings.TrimSpace(product.Name) == "" || len(product.Name) > 120 ||
+			len(product.Description) > 4000 || products[product.Key] || productNames[product.Name] {
+			return fmt.Errorf("invalid or duplicate product key %q", product.Key)
+		}
+		products[product.Key] = true
+		productNames[product.Name] = true
+	}
 	groups := make(map[string]bool, len(b.Groups))
-	groupNames := make(map[string]bool, len(b.Groups))
+	groupNames := make(map[[2]string]bool, len(b.Groups))
+	usedProducts := make(map[string]bool, len(b.Products))
 	for _, group := range b.Groups {
-		if !ResourceKey(group.Key) || strings.TrimSpace(group.Name) == "" || len(group.Name) > 120 || groups[group.Key] || groupNames[group.Name] {
+		name := [2]string{group.ProductKey, group.Name}
+		if !ResourceKey(group.Key) || strings.TrimSpace(group.Name) == "" || len(group.Name) > 120 ||
+			groups[group.Key] || groupNames[name] || !products[group.ProductKey] {
 			return fmt.Errorf("invalid or duplicate group key %q", group.Key)
 		}
 		groups[group.Key] = true
-		groupNames[group.Name] = true
+		groupNames[name] = true
+		usedProducts[group.ProductKey] = true
+	}
+	if len(usedProducts) != len(products) {
+		return errors.New("bundle includes an unused product")
 	}
 	apis := make(map[string]BundleAPI, len(b.APIs))
 	usedGroups := make(map[string]bool, len(b.Groups))
 	paths := make(map[[2]string]bool, len(b.APIs))
 	for _, api := range b.APIs {
-		if !ResourceKey(api.Key) || apis[api.Key].Key != "" || !groups[api.GroupKey] || !UpstreamIdentifier(api.UpstreamKey) {
+		if !ResourceKey(api.Key) || apis[api.Key].Key != "" || !groups[api.GroupKey] || !ServiceIdentifier(api.ServiceKey) {
 			return fmt.Errorf("invalid key or dependency for API %q", api.Key)
 		}
 		route := api.Definition.Route("", "")
@@ -192,8 +221,10 @@ func (b APIBundle) Validate() error {
 func (b APIBundle) ContentDigest() (string, error) {
 	b.APIs = slices.Clone(b.APIs)
 	b.Groups = slices.Clone(b.Groups)
+	b.Products = slices.Clone(b.Products)
 	slices.SortFunc(b.APIs, func(a, b BundleAPI) int { return strings.Compare(a.Key, b.Key) })
 	slices.SortFunc(b.Groups, func(a, b BundleGroup) int { return strings.Compare(a.Key, b.Key) })
+	slices.SortFunc(b.Products, func(a, b BundleProduct) int { return strings.Compare(a.Key, b.Key) })
 	return bundleDigest(b)
 }
 

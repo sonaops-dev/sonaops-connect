@@ -1,4 +1,4 @@
-"""Opaque HTTP body routes served by the existing authenticated upstream fixture."""
+"""Opaque HTTP body routes served by the existing authenticated service fixture."""
 
 import hashlib
 import json
@@ -66,7 +66,7 @@ def raw_route(handler, path):
     handler.send_response(200)
     handler.send_header("Content-Type", "text/html" if mode == "wrong-type" else "application/pdf")
     handler.send_header("Content-Disposition", 'attachment; filename="../../report.pdf"')
-    handler.send_header("Set-Cookie", "upstream_private=must-not-leak")
+    handler.send_header("Set-Cookie", "service_private=must-not-leak")
     handler.send_header("X-Private", "must-not-leak")
     if mode not in ("too-large", "slow"):
         handler.send_header("Content-Length", str(len(output)))

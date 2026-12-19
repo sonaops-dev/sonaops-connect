@@ -24,7 +24,7 @@ func TestBoundedDeviation(t *testing.T) {
 		if got := record.deviation(); got != expected {
 			t.Fatal(got)
 		}
-		record.terminate(reasonUpstreamTimeout)
+		record.terminate(reasonServiceTimeout)
 		if record.deviation() != "" {
 			t.Fatal("timeout is not proof of contract deviation")
 		}

@@ -140,7 +140,7 @@ func (t *timeline) send(req *http.Request, send func(*http.Request) (*http.Respo
 			child.SetAttributes(attribute.Int("http.response.status_code", response.StatusCode))
 		}
 		if err != nil || response == nil || response.StatusCode >= 400 {
-			child.SetStatus(codes.Error, "upstream request failed")
+			child.SetStatus(codes.Error, "service request failed")
 		}
 	}
 	attempt.Offset = a.start.Sub(t.start).Microseconds()

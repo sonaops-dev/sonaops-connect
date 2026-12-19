@@ -18,15 +18,15 @@ export function responseMode(route: APIRoute, format: APIRoute['public_response'
       mapping: { from: '$', properties: {} },
     })
     route.method = 'GET'
-    route.upstream_method = 'GET'
+    route.service_method = 'GET'
     route.public_request = { format: 'none' }
-    route.upstream_request = { format: 'none' }
+    route.service_request = { format: 'none' }
     route.bindings = []
     route.public_response = { mode: 'session', format, status: 101 }
     route.outcome = { success_statuses: [101], errors: [] }
     route.websocket_policy = {
-      client_to_upstream: message(),
-      upstream_to_client: message(),
+      client_to_service: message(),
+      service_to_client: message(),
       max_message_bytes: 65536,
       max_messages: 10000,
       max_bytes: 16777216,
@@ -84,8 +84,7 @@ export function responseMode(route: APIRoute, format: APIRoute['public_response'
       : format === 'ndjson'
         ? {
             kind: 'finite',
-            completion:
-              route.method === 'GET' && route.upstream_method === 'GET' ? 'eof' : 'record',
+            completion: route.method === 'GET' && route.service_method === 'GET' ? 'eof' : 'record',
             resume: 'none',
             first_event_timeout_ms: 0,
             idle_timeout_ms: 45000,
@@ -107,12 +106,12 @@ export function responseMode(route: APIRoute, format: APIRoute['public_response'
 }
 export function requestFormat(
   route: APIRoute,
-  direction: 'public' | 'upstream',
+  direction: 'public' | 'service',
   format: RequestSpec['format'],
   fromToggle = false,
 ) {
-  const source = direction === 'public' ? route.public_request : route.upstream_request
-  const target = direction === 'public' ? route.upstream_request : route.public_request
+  const source = direction === 'public' ? route.public_request : route.service_request
+  const target = direction === 'public' ? route.service_request : route.public_request
   const wasRaw = source.format === 'raw'
   source.format = format
   delete source.raw
@@ -143,7 +142,7 @@ export function requestFormat(
   if (format !== 'raw' && route.request_mode !== 'transform') {
     if (format === 'json' && route.call_policy) delete route.call_policy.idempotency
     route.public_request.format = format
-    route.upstream_request = { format }
+    route.service_request = { format }
     if (format === 'none') {
       delete route.public_request.body
       delete route.public_request.body_required

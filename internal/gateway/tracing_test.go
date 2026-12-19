@@ -101,7 +101,7 @@ func TestTraceExportShutdown(t *testing.T) {
 	default:
 		t.Fatal("shutdown did not flush spans")
 	}
-	for _, name := range []string{"gateway.request", "upstream.request", "gateway-test-id", "internal_failure", "sonaops.authentication_us"} {
+	for _, name := range []string{"gateway.request", "service.request", "gateway-test-id", "internal_failure", "sonaops.authentication_us"} {
 		if !strings.Contains(received.String(), name) {
 			t.Errorf("missing %s", name)
 		}

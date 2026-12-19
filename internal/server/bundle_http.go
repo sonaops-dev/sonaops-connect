@@ -40,7 +40,7 @@ func (s *service) bundleChangeSets(w http.ResponseWriter, r *http.Request) {
 	kind := query.Get("kind")
 	page, pageErr := positiveFilter(query.Get("page"), 1_000_000, 1)
 	size, sizeErr := positiveFilter(query.Get("page_size"), 100, 10)
-	if pageErr != nil || sizeErr != nil || (kind != "" && kind != "selected" && kind != "bundle" && kind != "rollback" && kind != "upstream") {
+	if pageErr != nil || sizeErr != nil || (kind != "" && kind != "selected" && kind != "bundle" && kind != "rollback" && kind != "service") {
 		s.writeBundleResult(w, r, nil, 0, bundleInputError("Invalid change set filters"))
 		return
 	}
@@ -65,6 +65,10 @@ func (s *service) bundleChangeSetPublish(w http.ResponseWriter, r *http.Request)
 func (s *service) writeBundleResult(w http.ResponseWriter, r *http.Request, out any, status int, err error) {
 	if err != nil {
 		s.fail(w, r, err)
+		return
+	}
+	if status == http.StatusNoContent {
+		w.WriteHeader(status)
 		return
 	}
 	platform.JSON(w, status, out)

@@ -13,6 +13,8 @@ import {
   Card,
   Collapse,
   CollapseItem,
+  Dropdown,
+  Doption,
   InputSearch,
   Tooltip,
   Table,
@@ -50,7 +52,7 @@ const versionState = {
   retired: 'apiVersion.retired',
 } as const
 const matching = computed(() =>
-  apis.value.filter((api) => matches([api.name, api.path, api.group, api.method])),
+  apis.value.filter((api) => matches([api.name, api.path, api.group, api.product, api.method])),
 )
 watch(draftSearch, applySearch)
 const duplicateNames = computed(() => {
@@ -112,9 +114,33 @@ const grouped = computed(() => {
   }
   return [...groups.values()]
 })
+const productSections = computed(() => {
+  const products = new Map<string, { id: string; name: string; groups: typeof grouped.value }>()
+  for (const group of grouped.value) {
+    const api = group.entries[0]
+    let product = products.get(api.product_id)
+    if (!product) {
+      product = { id: api.product_id, name: api.product, groups: [] }
+      products.set(api.product_id, product)
+    }
+    product.groups.push(group)
+  }
+  return [...products.values()]
+})
 const selectedApi = computed(() =>
   props.selected ? apis.value.find((api) => api.id === props.selected) : apis.value[0],
 )
+function openAPIExport(scope?: 'product' | 'group') {
+  const params = new URLSearchParams()
+  if (scope && selectedApi.value) {
+    params.set('product_id', selectedApi.value.product_id)
+    if (scope === 'group') params.set('group_id', selectedApi.value.group_id)
+  }
+  const download = document.createElement('a')
+  download.href = '/manage/portal/openapi.json' + (params.size ? '?' + params : '')
+  download.download = 'openapi.json'
+  download.click()
+}
 watch(
   () => selectedApi.value?.id,
   () => {
@@ -244,12 +270,32 @@ const errorColumns = computed(() => [
     :reload="refresh"
   >
     <template #actions>
-      <Button
+      <Dropdown
         v-if="apis.length"
-        href="/manage/portal/openapi.json"
-        download="openapi.json"
-        >{{ t('catalog.downloadAllDocumentation') }}</Button
+        trigger="click"
+        position="br"
       >
+        <Button>{{ t('products.downloadOpenAPI') }}</Button>
+        <template #content>
+          <Doption @click="openAPIExport()">{{ t('catalog.downloadAllDocumentation') }}</Doption>
+          <Doption
+            v-if="selectedApi"
+            @click="openAPIExport('product')"
+          >
+            {{ t('products.downloadProductOpenAPI', { name: selectedApi.product }) }}
+          </Doption>
+          <Doption
+            v-if="selectedApi"
+            @click="openAPIExport('group')"
+          >
+            {{
+              t('products.downloadGroupOpenAPI', {
+                name: selectedApi.group || t('catalog.otherApis'),
+              })
+            }}
+          </Doption>
+        </template>
+      </Dropdown>
     </template>
     <Card
       :bordered="false"
@@ -294,42 +340,49 @@ const errorColumns = computed(() => [
               :aria-label="t('catalog.apiDocumentationNavigation')"
               tabindex="0"
             >
-              <nav
-                v-for="group in grouped"
-                :key="group.key"
-                :aria-label="group.title"
+              <section
+                v-for="product in productSections"
+                :key="product.id"
+                class="catalog-product"
               >
-                <button
-                  type="button"
-                  class="group-toggle"
-                  :aria-expanded="openGroups.includes(group.key)"
-                  @click="toggleGroup(group.key)"
+                <h2>{{ product.name }}</h2>
+                <nav
+                  v-for="group in product.groups"
+                  :key="group.key"
+                  :aria-label="group.title"
                 >
-                  <IconDown v-if="openGroups.includes(group.key)" /><IconRight v-else /><span>{{
-                    group.title
-                  }}</span
-                  ><small>{{ group.entries.length }}</small>
-                </button>
-                <template v-if="openGroups.includes(group.key)">
-                  <Tooltip
-                    v-for="api in group.entries"
-                    :key="api.id"
-                    :content="api.name + ' · ' + api.method + ' ' + api.path"
-                    position="right"
+                  <button
+                    type="button"
+                    class="group-toggle"
+                    :aria-expanded="openGroups.includes(group.key)"
+                    @click="toggleGroup(group.key)"
                   >
-                    <button
-                      type="button"
-                      class="api-link"
-                      :aria-current="selectedApi?.id === api.id ? 'true' : undefined"
-                      @click="selectApi(api.id)"
+                    <IconDown v-if="openGroups.includes(group.key)" /><IconRight v-else /><span>{{
+                      group.title
+                    }}</span
+                    ><small>{{ group.entries.length }}</small>
+                  </button>
+                  <template v-if="openGroups.includes(group.key)">
+                    <Tooltip
+                      v-for="api in group.entries"
+                      :key="api.id"
+                      :content="api.name + ' · ' + api.method + ' ' + api.path"
+                      position="right"
                     >
-                      <HttpMethod :method="api.method" /><span class="catalog-menu-name"
-                        >{{ api.name }}<code v-if="showPath(api)">{{ api.path }}</code></span
+                      <button
+                        type="button"
+                        class="api-link"
+                        :aria-current="selectedApi?.id === api.id ? 'true' : undefined"
+                        @click="selectApi(api.id)"
                       >
-                    </button></Tooltip
-                  ></template
-                >
-              </nav>
+                        <HttpMethod :method="api.method" /><span class="catalog-menu-name"
+                          >{{ api.name }}<code v-if="showPath(api)">{{ api.path }}</code></span
+                        >
+                      </button></Tooltip
+                    ></template
+                  >
+                </nav>
+              </section>
             </div>
             <div
               v-else-if="search && selectedApi"
@@ -626,7 +679,7 @@ const errorColumns = computed(() => [
               <template v-if="selectedApi.public_response.mode === 'events'">
                 <code>text/event-stream</code>
                 <p>{{ t('catalog.streamHelp') }}</p>
-                <template v-if="selectedApi.stream_policy?.resume === 'upstream_cursor'">
+                <template v-if="selectedApi.stream_policy?.resume === 'service_cursor'">
                   <p>{{ t('stream.cursorHelp') }}</p>
                   <p>
                     {{ t('stream.cursorRetention') }}
@@ -893,6 +946,16 @@ const errorColumns = computed(() => [
 }
 .catalog-navigation-scroll nav + nav {
   margin-top: 12px;
+}
+.catalog-product + .catalog-product {
+  margin-block-start: 16px;
+}
+.catalog-product h2 {
+  padding: 4px 8px;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
 }
 .group-toggle,
 .api-link {

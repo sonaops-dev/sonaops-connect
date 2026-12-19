@@ -95,7 +95,17 @@ const access = useConsoleAccess()
 const canCreate = computed(() => access.can('developers:write'))
 const canGrant = computed(() => access.can('grants:write') && access.can('apis:read'))
 const grantable = computed(() =>
-  apis.value.filter((api) => api.id && access.can('grants:write', 'api', api.id)),
+  apis.value
+    .filter(
+      (api) => api.id && api.published && api.enabled && access.can('grants:write', 'api', api.id),
+    )
+    .map((api) => ({
+      ...api,
+      product_id: api.published_product_id,
+      product: api.published_product,
+      group_id: api.published_group_id ?? '',
+      group: api.published_group,
+    })),
 )
 const step = ref(1)
 const stepHeading = useTemplateRef('stepHeading')

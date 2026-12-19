@@ -72,7 +72,7 @@ const selectedApiBaseline = ref<Record<string, string>>({})
 function apiSignature(id: string) {
   const api = data.value.apis.find((item) => item.id === id)
   return JSON.stringify(
-    api ? [api.id, api.name, api.method, api.path, api.group_id, api.upstream_id] : null,
+    api ? [api.id, api.name, api.method, api.path, api.group_id, api.service_id] : null,
   )
 }
 watch(

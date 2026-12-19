@@ -10,7 +10,7 @@ const options = computed(() =>
     {
       value: 'catalog',
       label: t('scopePresets.browseApis'),
-      items: ['groups:read', 'apis:read', 'schemas:read'],
+      items: ['products:read', 'api-groups:read', 'apis:read', 'schemas:read'],
     },
     {
       value: 'simulate',
@@ -18,14 +18,14 @@ const options = computed(() =>
       items: ['apis:read', 'apis:simulate'],
     },
     {
-      value: 'upstream',
-      label: t('scopePresets.operateUpstreamServices'),
+      value: 'service',
+      label: t('scopePresets.operateServices'),
       items: [
-        'upstreams:read',
-        'upstreams:write',
-        'upstreams:test',
-        'upstreams:apply',
-        'upstreams:restore',
+        'services:read',
+        'services:write',
+        'services:test',
+        'services:apply',
+        'services:restore',
         'apis:read',
       ],
     },
@@ -71,7 +71,7 @@ function apply() {
       v-if="choice"
       role="status"
       >{{ additions.length ? additions.join(' · ') : t('scopePresets.alreadySelected') }}
-      <template v-if="choice === 'upstream'">
+      <template v-if="choice === 'service'">
         {{ t('scopePresets.resourceAccessHint') }}
       </template>
     </small>

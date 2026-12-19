@@ -1,4 +1,4 @@
-"""Task templates, reviewed family publication and durable upstream lifecycle."""
+"""Task templates, reviewed family publication and durable service lifecycle."""
 
 from sample_fixtures import exchange_case
 import base64
@@ -17,7 +17,7 @@ from task_fixture import KEY_RETENTION, RESULT_RETENTION, STATUS_RETENTION
 
 def check_tasks(a):
     admin, _, _ = a.setup()
-    base, upstream, _, _ = a.add_api(admin)
+    base, service, _, _ = a.add_api(admin)
     suffix = secrets.token_hex(4)
     prefix = "/manage/admin"
     path = "/api/jobs-" + suffix
@@ -25,9 +25,9 @@ def check_tasks(a):
         "name": "Durable export",
         "key": "tasks." + suffix,
         "group_id": base["group_id"],
-        "upstream_id": upstream["id"],
+        "service_id": service["id"],
         "public_base_path": path,
-        "upstream_base_path": "/jobs",
+        "service_base_path": "/jobs",
         "version": "v1",
         "recover_by_key": True,
         "include_cancel": True,
@@ -265,7 +265,7 @@ def check_tasks(a):
     result, h = request("result", task)
     assert result == PDF and h.get_content_type() == "application/pdf"
     request("cancel", task, status=409)
-    # Both cancellation and transport disconnection leave task semantics upstream.
+    # Both cancellation and transport disconnection leave task semantics service.
     pending, _ = request(
         "submit",
         payload={"input": "wait-for-cancel"},
@@ -302,7 +302,7 @@ def check_tasks(a):
         rows = admin.json(a.console, f"{prefix}/logs?api_id={by_role['submit']['id']}&status=504")
         row = next((row for row in rows if row["request_id"] == unknown["request_id"]), None)
         assert row and row["code"] == "OUTCOME_UNKNOWN", rows
-        assert row["write_outcome_unknown"] and row["termination_reason"] == "upstream_transport", (
+        assert row["write_outcome_unknown"] and row["termination_reason"] == "service_transport", (
             row
         )
         assert unknown_key not in json.dumps(row), row
@@ -368,7 +368,7 @@ def check_tasks(a):
         prefix + "/bundles/export",
         {"name": "tasks-" + suffix, "api_keys": [row["key"] for row in rows]},
     )
-    assert bundle["api_version"] == "sonaops.io/v9" and len(bundle["apis"]) == 6
+    assert bundle["api_version"] == "sonaops.io/v10" and len(bundle["apis"]) == 6
     assert all(row["definition"]["task"]["family"] == form["key"] for row in bundle["apis"])
     individual_doc = developer.json(
         a.portal, f"/manage/portal/catalog/{by_role['submit']['id']}/openapi.json"
@@ -422,7 +422,7 @@ def check_file_tasks(a, admin, template, suffix):
         **template,
         "key": "file.tasks." + suffix,
         "public_base_path": path,
-        "upstream_base_path": "/file-jobs",
+        "service_base_path": "/file-jobs",
         "recover_by_key": True,
         "file_input": "raw_sha256_atomic",
         "request_media_types": ["application/pdf"],

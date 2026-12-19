@@ -6,7 +6,7 @@ import (
 	"errors"
 )
 
-func SealAuthSecret(master []byte, upstreamID, profileID, versionID, kind string, value []byte) ([]byte, error) {
+func SealAuthSecret(master []byte, serviceID, profileID, versionID, kind string, value []byte) ([]byte, error) {
 	if len(master) != 32 || len(value) == 0 || len(value) > 65536 {
 		return nil, errors.New("invalid auth secret size")
 	}
@@ -18,10 +18,10 @@ func SealAuthSecret(master []byte, upstreamID, profileID, versionID, kind string
 	if e != nil {
 		return nil, e
 	}
-	return g.Seal(nil, nil, value, authSecretContext(upstreamID, profileID, versionID, kind)), nil
+	return g.Seal(nil, nil, value, authSecretContext(serviceID, profileID, versionID, kind)), nil
 }
 
-func OpenAuthSecret(master []byte, upstreamID, profileID, versionID, kind string, value []byte) ([]byte, error) {
+func OpenAuthSecret(master []byte, serviceID, profileID, versionID, kind string, value []byte) ([]byte, error) {
 	if len(master) != 32 || len(value) < 28 || len(value) > 65564 {
 		return nil, errors.New("invalid auth ciphertext")
 	}
@@ -33,7 +33,7 @@ func OpenAuthSecret(master []byte, upstreamID, profileID, versionID, kind string
 	if e != nil {
 		return nil, e
 	}
-	return g.Open(nil, nil, value, authSecretContext(upstreamID, profileID, versionID, kind))
+	return g.Open(nil, nil, value, authSecretContext(serviceID, profileID, versionID, kind))
 }
 
 func authSecretContext(u, p, v, k string) []byte {

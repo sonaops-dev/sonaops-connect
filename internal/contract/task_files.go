@@ -20,8 +20,8 @@ func (t *TaskOperation) UsesRawFile() bool {
 
 func validateTaskFileSubmit(r Route) error {
 	if r.Task.UsesRawFile() {
-		if r.PublicRequest.Format != "raw" || r.UpstreamRequest.Format != "raw" ||
-			!r.PublicRequest.BodyRequired || !r.UpstreamRequest.BodyRequired {
+		if r.PublicRequest.Format != "raw" || r.ServiceRequest.Format != "raw" ||
+			!r.PublicRequest.BodyRequired || !r.ServiceRequest.BodyRequired {
 			return errors.New("atomic Raw task submit requires a required Raw request on both sides")
 		}
 		return nil
@@ -32,7 +32,7 @@ func validateTaskFileSubmit(r Route) error {
 	if r.Task.FileInput != TaskFileReference {
 		return nil
 	}
-	for _, spec := range []RequestSpec{r.PublicRequest, r.UpstreamRequest} {
+	for _, spec := range []RequestSpec{r.PublicRequest, r.ServiceRequest} {
 		if spec.Format != "json" || !spec.BodyRequired || spec.Body == nil || spec.Body.Type != "object" || spec.Body.Nullable {
 			return errors.New("file-reference task submit requires a non-null JSON object on both sides")
 		}

@@ -56,7 +56,7 @@ func (s *Service) writeNodeMetrics(w io.Writer) {
 	var primary, backup, unavailable, failedOver, exhausted int
 	now := time.Now()
 	if release := s.release.Load(); release != nil {
-		for _, u := range release.upstreams {
+		for _, u := range release.services {
 			p := u.pool
 			p.mu.Lock()
 			havePrimary, haveBackup := false, false
@@ -82,10 +82,10 @@ func (s *Service) writeNodeMetrics(w io.Writer) {
 			}
 		}
 	}
-	fmt.Fprintln(w, "# TYPE sonaops_gateway_upstream_nodes gauge")
-	fmt.Fprintf(w, "sonaops_gateway_upstream_nodes{state=%q} %d\n", "primary_ready", primary)
-	fmt.Fprintf(w, "sonaops_gateway_upstream_nodes{state=%q} %d\n", "backup_ready", backup)
-	fmt.Fprintf(w, "sonaops_gateway_upstream_nodes{state=%q} %d\n", "unavailable", unavailable)
-	fmt.Fprintf(w, "# TYPE sonaops_gateway_upstreams_on_backup gauge\nsonaops_gateway_upstreams_on_backup %d\n", failedOver)
-	fmt.Fprintf(w, "# TYPE sonaops_gateway_upstreams_exhausted gauge\nsonaops_gateway_upstreams_exhausted %d\n", exhausted)
+	fmt.Fprintln(w, "# TYPE sonaops_gateway_service_nodes gauge")
+	fmt.Fprintf(w, "sonaops_gateway_service_nodes{state=%q} %d\n", "primary_ready", primary)
+	fmt.Fprintf(w, "sonaops_gateway_service_nodes{state=%q} %d\n", "backup_ready", backup)
+	fmt.Fprintf(w, "sonaops_gateway_service_nodes{state=%q} %d\n", "unavailable", unavailable)
+	fmt.Fprintf(w, "# TYPE sonaops_gateway_services_on_backup gauge\nsonaops_gateway_services_on_backup %d\n", failedOver)
+	fmt.Fprintf(w, "# TYPE sonaops_gateway_services_exhausted gauge\nsonaops_gateway_services_exhausted %d\n", exhausted)
 }

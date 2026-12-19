@@ -108,7 +108,7 @@ WHERE change_set_id=$1 AND plan_digest=$2 AND digest=$3 AND expires_at>now()`,
 		if err != nil {
 			return output, err
 		}
-		if sample.APIID != apiID || sample.ExpectedValidation != nil || sample.ExpectedUpstream == nil {
+		if sample.APIID != apiID || sample.ExpectedValidation != nil || sample.ExpectedService == nil {
 			return output, bundleInputError("Every mock sample must be an approved response for the same API")
 		}
 		if len(sample.Fixture.Events) > 32 || sample.Fixture.Records != nil && len(*sample.Fixture.Records) > 32 {

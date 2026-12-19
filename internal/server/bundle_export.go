@@ -72,10 +72,14 @@ func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contr
 	if err != nil {
 		return bundle, err
 	}
+	products, err := loadBundleProducts(ctx, tx, snapshot.Routes, apiKeys)
+	if err != nil {
+		return bundle, err
+	}
 	groups := make(map[string]contract.BundleGroup)
-	upstreams := make(map[string]contract.Upstream, len(snapshot.Upstreams))
-	for _, upstream := range snapshot.Upstreams {
-		upstreams[upstream.ID] = upstream
+	services := make(map[string]contract.Service, len(snapshot.Services))
+	for _, service := range snapshot.Services {
+		services[service.ID] = service
 	}
 	for _, route := range snapshot.Routes {
 		apiKey := apiKeys[route.ID]
@@ -86,10 +90,10 @@ func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contr
 			return bundle, err
 		}
 		groupKey := groupKeys[route.GroupID]
-		upstream := upstreams[route.UpstreamID]
-		item := contract.BundleAPI{Key: apiKey, GroupKey: groupKey, UpstreamKey: upstream.Identifier, Definition: contract.DefinitionOf(route)}
+		service := services[route.ServiceID]
+		item := contract.BundleAPI{Key: apiKey, GroupKey: groupKey, ServiceKey: service.Identifier, Definition: contract.DefinitionOf(route)}
 		bundle.APIs = append(bundle.APIs, item)
-		groups[groupKey] = contract.BundleGroup{Key: groupKey, Name: route.Group}
+		groups[groupKey] = contract.BundleGroup{Key: groupKey, Name: route.Group, ProductKey: products[route.ProductID].Key}
 		delete(selected, apiKey)
 	}
 	if len(selected) != 0 {
@@ -100,6 +104,10 @@ func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contr
 		slices.Sort(missing)
 		return bundle, bundleInputError(fmt.Sprintf("APIs absent from selected release: %s", strings.Join(missing, ", ")))
 	}
+	for _, item := range products {
+		bundle.Products = append(bundle.Products, item)
+	}
+	slices.SortFunc(bundle.Products, func(a, b contract.BundleProduct) int { return strings.Compare(a.Key, b.Key) })
 	for _, group := range groups {
 		bundle.Groups = append(bundle.Groups, group)
 	}
@@ -120,6 +128,34 @@ func (s *service) exportBundle(ctx context.Context, in bundleExportInput) (contr
 		return bundle, bundleInputError(err.Error())
 	}
 	return bundle, tx.Commit(ctx)
+}
+
+func loadBundleProducts(ctx context.Context, tx pgx.Tx, routes []contract.Route, apiKeys map[string]string) (map[string]contract.BundleProduct, error) {
+	ids := map[string]bool{}
+	for _, route := range routes {
+		if apiKeys[route.ID] != "" {
+			ids[route.ProductID] = true
+		}
+	}
+	productIDs := make([]string, 0, len(ids))
+	for id := range ids {
+		productIDs = append(productIDs, id)
+	}
+	rows, err := tx.Query(ctx, "SELECT id::text,key,name,description FROM management.products WHERE id=ANY($1::uuid[])", productIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[string]contract.BundleProduct, len(ids))
+	for rows.Next() {
+		var id string
+		var item contract.BundleProduct
+		if err := rows.Scan(&id, &item.Key, &item.Name, &item.Description); err != nil {
+			return nil, err
+		}
+		result[id] = item
+	}
+	return result, rows.Err()
 }
 
 func collectResourceKeys(rows pgx.Rows) (map[string]string, error) {

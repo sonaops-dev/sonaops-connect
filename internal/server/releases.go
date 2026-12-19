@@ -20,8 +20,12 @@ import (
 )
 
 type api struct {
-	Upstream     string            `json:"upstream"`
-	TestEvidence *testEvidenceView `json:"test_evidence"`
+	PublishedProductID string            `json:"published_product_id,omitempty"`
+	PublishedProduct   string            `json:"published_product,omitempty"`
+	PublishedGroupID   string            `json:"published_group_id,omitempty"`
+	PublishedGroup     string            `json:"published_group,omitempty"`
+	Service            string            `json:"service"`
+	TestEvidence       *testEvidenceView `json:"test_evidence"`
 	contract.Route
 	Key               string `json:"key"`
 	GroupKey          string `json:"group_key"`
@@ -33,9 +37,9 @@ type api struct {
 	ValidationError   string `json:"validation_error,omitempty"`
 }
 
-const draftRows = `SELECT a.id::text,a.draft,g.name,a.enabled,a.key,g.key,a.draft_generation,u.name
+const draftRows = `SELECT a.id::text,a.draft,g.name,a.enabled,a.key,g.key,a.draft_generation,u.name,p.id::text,p.name
 FROM management.apis a JOIN management.api_groups g ON g.id=a.group_id
-JOIN management.upstreams u ON u.id=a.upstream_id`
+JOIN management.services u ON u.id=a.service_id JOIN management.products p ON p.id=g.product_id`
 
 type apiDraftForm struct {
 	contract.Route
@@ -47,15 +51,15 @@ type apiDraftForm struct {
 func collectDrafts(rows pgx.Rows) ([]api, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (api, error) {
 		var item api
-		var id, groupName string
+		var id, groupName, productID, productName string
 		var draft []byte
-		if err := row.Scan(&id, &draft, &groupName, &item.Enabled, &item.Key, &item.GroupKey, &item.Generation, &item.Upstream); err != nil {
+		if err := row.Scan(&id, &draft, &groupName, &item.Enabled, &item.Key, &item.GroupKey, &item.Generation, &item.Service, &productID, &productName); err != nil {
 			return item, err
 		}
 		if err := json.Unmarshal(draft, &item.Route); err != nil {
 			return item, err
 		}
-		item.ID, item.Group = id, groupName
+		item.ID, item.Group, item.ProductID, item.Product = id, groupName, productID, productName
 		var err error
 		item.Revision, err = draftRevision(item.Route)
 		return item, err
@@ -96,6 +100,8 @@ func (s *service) apis(w http.ResponseWriter, r *http.Request) {
 		items[i].Published = exists
 		items[i].PublicationStatus = "draft"
 		if exists {
+			items[i].PublishedProductID, items[i].PublishedProduct = previous.ProductID, previous.Product
+			items[i].PublishedGroupID, items[i].PublishedGroup = previous.GroupID, previous.Group
 			digest, err := draftRevision(previous)
 			if err != nil {
 				s.fail(w, r, err)
@@ -146,8 +152,8 @@ func (s *service) saveAPI(w http.ResponseWriter, r *http.Request, create bool) {
 }
 
 func validateDraft(route contract.Route) error {
-	if !platform.IsUUID(route.GroupID) || !platform.IsUUID(route.UpstreamID) {
-		return errors.New("Invalid group or upstream")
+	if !platform.IsUUID(route.GroupID) || !platform.IsUUID(route.ServiceID) {
+		return errors.New("Invalid group or service")
 	}
 	return contract.Validate(route)
 }
@@ -171,7 +177,7 @@ func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id,
 	if err := s.requireResource(ctx, "apis:write", "api_group", route.GroupID); err != nil {
 		return out, err
 	}
-	if err := s.requireResource(ctx, "apis:write", "upstream", route.UpstreamID); err != nil {
+	if err := s.requireResource(ctx, "apis:write", "service", route.ServiceID); err != nil {
 		return out, err
 	}
 	route, err := s.schemaRoute(ctx, route)
@@ -199,7 +205,9 @@ func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id,
 
 func (s *service) persistAPIDraftTx(ctx context.Context, tx pgx.Tx, route contract.Route, id, key, expectedRevision string, generation int64) (api, error) {
 	var out api
-	var err error
+	if err := validateGroupService(ctx, tx, route.GroupID, route.ServiceID); err != nil {
+		return out, err
+	}
 	out.Route, out.Key = storageRoute(route), key
 	draft, err := json.Marshal(out.Route)
 	if err != nil {
@@ -208,9 +216,9 @@ func (s *service) persistAPIDraftTx(ctx context.Context, tx pgx.Tx, route contra
 	action := "api.created"
 	if id == "" {
 		out.Enabled = true
-		err = tx.QueryRow(ctx, `INSERT INTO management.apis(group_id,upstream_id,name,method,path,draft,key)
+		err = tx.QueryRow(ctx, `INSERT INTO management.apis(group_id,service_id,name,method,path,draft,key)
 VALUES ($1,$2,$3,$4,$5,$6,coalesce(nullif($7,''),'api-' || replace(gen_random_uuid()::text,'-',''))) RETURNING id::text,key,draft_generation`,
-			route.GroupID, route.UpstreamID, route.Name, route.Method, route.Path, draft, key).Scan(&out.ID, &out.Key, &out.Generation)
+			route.GroupID, route.ServiceID, route.Name, route.Method, route.Path, draft, key).Scan(&out.ID, &out.Key, &out.Generation)
 	} else {
 		action = "api.updated"
 		var currentDraft []byte
@@ -247,8 +255,8 @@ VALUES ($1,$2,$3,$4,$5,$6,coalesce(nullif($7,''),'api-' || replace(gen_random_uu
 				return out, err
 			}
 		}
-		err = changed(tx.Exec(ctx, `UPDATE management.apis SET group_id=$2,upstream_id=$3,name=$4,method=$5,path=$6,draft=$7 WHERE id=$1`,
-			id, route.GroupID, route.UpstreamID, route.Name, route.Method, route.Path, draft))
+		err = changed(tx.Exec(ctx, `UPDATE management.apis SET group_id=$2,service_id=$3,name=$4,method=$5,path=$6,draft=$7 WHERE id=$1`,
+			id, route.GroupID, route.ServiceID, route.Name, route.Method, route.Path, draft))
 		out.ID = id
 		oldDigest, _ := draftRevision(oldRoute)
 		newDigest, _ := draftRevision(out.Route)
@@ -259,7 +267,9 @@ VALUES ($1,$2,$3,$4,$5,$6,coalesce(nullif($7,''),'api-' || replace(gen_random_uu
 	if err != nil {
 		return out, err
 	}
-	if err := tx.QueryRow(ctx, "SELECT name,key FROM management.api_groups WHERE id=$1", route.GroupID).Scan(&out.Group, &out.GroupKey); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT g.name,g.key,p.id::text,p.name,u.name FROM management.api_groups g
+JOIN management.products p ON p.id=g.product_id JOIN management.services u ON u.id=$2 WHERE g.id=$1`,
+		route.GroupID, route.ServiceID).Scan(&out.Group, &out.GroupKey, &out.ProductID, &out.Product, &out.Service); err != nil {
 		return out, err
 	}
 	out.Revision, err = draftRevision(out.Route)
@@ -267,7 +277,7 @@ VALUES ($1,$2,$3,$4,$5,$6,coalesce(nullif($7,''),'api-' || replace(gen_random_uu
 		return out, err
 	}
 	if id == "" {
-		if err := s.grantCreatedAPI(ctx, tx, out.ID, route.GroupID, route.UpstreamID); err != nil {
+		if err := s.grantCreatedAPI(ctx, tx, out.ID, route.GroupID, route.ServiceID); err != nil {
 			return out, err
 		}
 	}
@@ -306,41 +316,49 @@ func publicRoutesFrom(ctx context.Context, db store.DBTX, developerID string) ([
 		return nil, err
 	}
 	apiIDs := make([]string, 0, len(routes))
-	upstreamIDs := make([]string, 0, len(routes))
+	serviceIDs := make([]string, 0, len(routes))
+	productIDs := make([]string, 0, len(routes))
 	for _, route := range routes {
 		apiIDs = append(apiIDs, route.ID)
-		upstreamIDs = append(upstreamIDs, route.UpstreamID)
+		serviceIDs = append(serviceIDs, route.ServiceID)
+		productIDs = append(productIDs, route.ProductID)
 	}
-	rows, err := db.Query(ctx, `SELECT route.api_id FROM unnest($1::text[],$2::text[]) route(api_id,upstream_id)
+	rows, err := db.Query(ctx, `SELECT route.api_id,product.name FROM unnest($1::text[],$2::text[],$4::text[]) route(api_id,service_id,product_id)
 JOIN management.apis a ON a.id=route.api_id::uuid AND a.enabled AND a.consumer_retired_at IS NULL
   AND (a.consumer_sunset_at IS NULL OR a.consumer_sunset_at > now())
-JOIN management.upstreams u ON u.id=route.upstream_id::uuid AND u.enabled
+JOIN management.services u ON u.id=route.service_id::uuid AND u.enabled
+JOIN management.products product ON product.id=route.product_id::uuid
 JOIN management.developer_api_permissions p ON p.developer_id=$3 AND p.api_id=a.id
-JOIN management.developers d ON d.id=p.developer_id AND d.enabled`, apiIDs, upstreamIDs, developerID)
+JOIN management.developers d ON d.id=p.developer_id AND d.enabled`, apiIDs, serviceIDs, developerID, productIDs)
 	if err != nil {
 		return nil, err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
+	defer rows.Close()
+	eligible := make(map[string]string)
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		eligible[id] = name
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	eligible := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		eligible[id] = true
-	}
-	visiblePaths := make(map[string]bool, len(ids))
-	visibleVersions := make(map[[2]string]string, len(ids))
+	visiblePaths := make(map[string]bool, len(eligible))
+	visibleVersions := make(map[[2]string]string, len(eligible))
 	for _, route := range routes {
-		if eligible[route.ID] && route.Method == http.MethodGet {
+		if eligible[route.ID] != "" && route.Method == http.MethodGet {
 			visiblePaths[route.Path] = true
 		}
-		if v := route.ConsumerVersion; eligible[route.ID] && v != nil {
+		if v := route.ConsumerVersion; eligible[route.ID] != "" && v != nil {
 			visibleVersions[[2]string{v.FamilyID, v.Version}] = route.ID
 		}
 	}
-	out := make([]contract.PublicAPI, 0, len(ids))
+	out := make([]contract.PublicAPI, 0, len(eligible))
 	for _, route := range routes {
-		if eligible[route.ID] {
+		if name := eligible[route.ID]; name != "" {
+			route.Product = name
 			api, err := route.PublicAPI()
 			if err != nil {
 				return nil, err
@@ -385,7 +403,7 @@ type version struct {
 	Note              string          `json:"note"`
 	Active            bool            `json:"active"`
 	Count             int             `json:"route_count"`
-	UpstreamCount     int             `json:"upstream_count"`
+	ServiceCount      int             `json:"service_count"`
 }
 
 func (s *service) versions(w http.ResponseWriter, r *http.Request) {
@@ -399,7 +417,7 @@ func (s *service) versions(w http.ResponseWriter, r *http.Request) {
 	rows, err := tx.Query(ctx, `SELECT v.id,v.created_at,v.actor_type,
  CASE WHEN $1::boolean OR (v.actor=$2 AND v.actor_type=$3) THEN v.actor_name ELSE '' END,
  v.note,coalesce(v.id=a.version_id,false),
-jsonb_array_length(v.snapshot->'payload'->'routes'),jsonb_array_length(v.snapshot->'payload'->'upstreams'),
+jsonb_array_length(v.snapshot->'payload'->'routes'),jsonb_array_length(v.snapshot->'payload'->'services'),
  v.kind, (v.snapshot->'payload'->'routes') IS DISTINCT FROM (active_version.snapshot->'payload'->'routes')
 FROM gateway.versions v CROSS JOIN gateway.active a JOIN gateway.versions active_version ON active_version.id=a.version_id
 ORDER BY v.id DESC LIMIT 100`, actor(ctx).Role == "admin", actor(ctx).ID, managementAccess(ctx).ActorType())
@@ -409,7 +427,7 @@ ORDER BY v.id DESC LIMIT 100`, actor(ctx).Role == "admin", actor(ctx).ID, manage
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (version, error) {
 		var item version
-		err := row.Scan(&item.ID, &item.CreatedAt, &item.ActorType, &item.ActorName, &item.Note, &item.Active, &item.Count, &item.UpstreamCount, &item.Kind, &item.CanRestore)
+		err := row.Scan(&item.ID, &item.CreatedAt, &item.ActorType, &item.ActorName, &item.Note, &item.Active, &item.Count, &item.ServiceCount, &item.Kind, &item.CanRestore)
 		return item, err
 	})
 	if err != nil {
@@ -479,7 +497,7 @@ func persistReleaseKind(ctx context.Context, tx pgx.Tx, snapshot contract.Snapsh
 	if err != nil {
 		return releaseFault{err.Error()}
 	}
-	if kind != "inbound" && kind != "upstream" && kind != "policy" {
+	if kind != "inbound" && kind != "service" && kind != "policy" {
 		if err := saveConsumerLifecycle(ctx, tx, snapshot.Routes); err != nil {
 			return err
 		}
@@ -520,28 +538,28 @@ FROM gateway.instances WHERE stopped_at IS NULL AND last_seen_at>clock_timestamp
 	return nil
 }
 
-func validateReleaseRoutes(routes []contract.Route, upstreams []contract.Upstream) error {
+func validateReleaseRoutes(routes []contract.Route, services []contract.Service) error {
 	if err := contract.ValidateTaskFamilies(routes); err != nil {
 		return releaseFault{err.Error()}
 	}
 	if len(routes) > 2000 {
 		return releaseFault{"A release can contain up to 2,000 APIs"}
 	}
-	published := make(map[string]bool, len(upstreams))
-	targets := make(map[string]contract.Upstream, len(upstreams))
-	for _, upstream := range upstreams {
-		published[upstream.ID] = true
-		targets[upstream.ID] = upstream
+	published := make(map[string]bool, len(services))
+	targets := make(map[string]contract.Service, len(services))
+	for _, service := range services {
+		published[service.ID] = true
+		targets[service.ID] = service
 	}
 	candidates := make(map[string][]contract.Route)
 	for _, route := range routes {
 		if err := validateDraft(route); err != nil {
 			return releaseFault{fmt.Sprintf("API %s uses an invalid route", route.Name)}
 		}
-		if !published[route.UpstreamID] {
-			return releaseFault{fmt.Sprintf("Publish the upstream for API %s first", route.Name)}
+		if !published[route.ServiceID] {
+			return releaseFault{fmt.Sprintf("Publish the service for API %s first", route.Name)}
 		}
-		if err := contract.ValidateRouteUpstream(route, targets[route.UpstreamID]); err != nil {
+		if err := contract.ValidateRouteService(route, targets[route.ServiceID]); err != nil {
 			return releaseFault{err.Error()}
 		}
 		for _, previous := range candidates[route.Method] {
@@ -562,10 +580,10 @@ func validateWorkingDraft(route contract.Route) error {
 	if !contract.ValidProcessingMode(route.RequestMode) || !contract.ValidProcessingMode(route.ResponseMode) {
 		return errors.New("Select both request and response processing modes")
 	}
-	if !platform.IsUUID(route.GroupID) || !platform.IsUUID(route.UpstreamID) {
-		return errors.New("Select an API group and upstream")
+	if !platform.IsUUID(route.GroupID) || !platform.IsUUID(route.ServiceID) {
+		return errors.New("Select an API group and service")
 	}
-	if len(route.Name) > 120 || len(route.Description) > 4000 || len(route.Path) > 2048 || len(route.UpstreamPath) > 2048 {
+	if len(route.Name) > 120 || len(route.Description) > 4000 || len(route.Path) > 2048 || len(route.ServicePath) > 2048 {
 		return errors.New("API draft metadata exceeds its size limit")
 	}
 	raw, err := json.Marshal(route)

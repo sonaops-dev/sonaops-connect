@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 def check_ndjson(a):
     admin, developer, client = a.setup()
-    base, upstream, _, _ = a.add_api(admin)
+    base, service, _, _ = a.add_api(admin)
     admin_prefix = "/manage/admin"
     media = "application/x-ndjson"
     routes = {}
@@ -37,15 +37,15 @@ def check_ndjson(a):
             {
                 "name": "NDJSON " + kind,
                 "group_id": base["group_id"],
-                "upstream_id": upstream["id"],
+                "service_id": service["id"],
                 "method": "GET",
                 "path": "/api/ndjson/" + kind,
-                "upstream_method": "GET",
-                "upstream_path": "/ndjson/" + kind,
+                "service_method": "GET",
+                "service_path": "/ndjson/" + kind,
                 "request_mode": "transform",
                 "response_mode": "transform",
                 "public_request": {"format": "none"},
-                "upstream_request": {"format": "none"},
+                "service_request": {"format": "none"},
                 "bindings": [],
                 "public_response": {
                     "mode": "records",
@@ -75,11 +75,9 @@ def check_ndjson(a):
     ]
     complete = routes["complete"]
     test_base = f"{admin_prefix}/apis/{complete['id']}/test"
-    simulated = admin.post(a.console, test_base, {"mode": "simulate", "upstream_records": samples})
+    simulated = admin.post(a.console, test_base, {"mode": "simulate", "service_records": samples})
     assert simulated["response"]["data"] == {"records": expected}, simulated
-    invalid = admin.post(
-        a.console, test_base, {"mode": "simulate", "upstream_records": samples[:1]}
-    )
+    invalid = admin.post(a.console, test_base, {"mode": "simulate", "service_records": samples[:1]})
     assert invalid["validation"]["code"] == "INVALID_RECORD_FIXTURE", invalid
     raw, headers = admin.send(
         a.console,
@@ -165,7 +163,7 @@ def check_ndjson(a):
         details = admin.json(a.console, admin_prefix + "/logs?request_id=" + error["request_id"])
         assert len(details) == 1
         entry = details[0]
-        assert entry["status"] == 200 and entry["outcome"] == "upstream_failure"
+        assert entry["status"] == 200 and entry["outcome"] == "service_failure"
         timing = entry["diagnostics"]["timing"]
         assert timing["attempts"][0]["status"] == 200
         assert timing["response_mapping_us"] >= 0 and timing["downstream_write_us"] >= 0

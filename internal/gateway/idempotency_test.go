@@ -19,7 +19,7 @@ type transportFunc func(*http.Request) (*http.Response, error)
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func TestDurableRequestDigestExcludesCredentialsAndOrder(t *testing.T) {
 	item := streamFixture(t, "finite", func(http.ResponseWriter, *http.Request) {})
-	item.spec.CallPolicy = &contract.CallPolicy{PublicSemantics: "idempotent", UpstreamSemantics: "idempotent", Idempotency: &contract.IdempotencyPolicy{Required: true, RetentionSeconds: 3600, ResultPath: "/api/tasks/{key}"}}
+	item.spec.CallPolicy = &contract.CallPolicy{PublicSemantics: "idempotent", ServiceSemantics: "idempotent", Idempotency: &contract.IdempotencyPolicy{Required: true, RetentionSeconds: 3600, ResultPath: "/api/tasks/{key}"}}
 	request := httptest.NewRequest("POST", "/", nil)
 	request.Header.Set("Idempotency-Key", "stable-key-123")
 	request.Header.Set("Authorization", "Bearer private")
@@ -60,7 +60,7 @@ func TestRetryOnlyReplaysSafeOperationsOrUnsentWrites(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
-			item := &route{upstream: &upstream{pools: outboundPools{short: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+			item := &route{service: &service{pools: outboundPools{short: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
 				if calls > 1 && (r.URL.Host != "second.invalid" || r.Host != r.URL.Host) {
 					t.Fatal("retry did not switch nodes")
@@ -85,14 +85,14 @@ func TestRetryOnlyReplaysSafeOperationsOrUnsentWrites(t *testing.T) {
 			if test.safe {
 				method, semantics, body = http.MethodGet, "safe", nil
 			}
-			item.spec.Method, item.spec.UpstreamMethod = method, method
+			item.spec.Method, item.spec.ServiceMethod = method, method
 			if test.retry {
 				item.spec.CallPolicy = &contract.CallPolicy{
-					PublicSemantics: semantics, UpstreamSemantics: semantics,
+					PublicSemantics: semantics, ServiceSemantics: semantics,
 					Retry: &contract.RetryPolicy{MaxAttempts: 2, BackoffMS: 10, BudgetMS: 1000},
 				}
 			}
-			request, _ := http.NewRequest(method, "http://upstream.invalid", body)
+			request, _ := http.NewRequest(method, "http://service.invalid", body)
 			request.Header.Set("Idempotency-Key", "same-key")
 			request, wrote := attachWriteTrace(request)
 			pool := fixtureNodes(*request.URL)
@@ -124,8 +124,8 @@ func TestWriteOutcomeDistinguishesDialFailureFromLostResponse(t *testing.T) {
 	for _, sent := range []bool{false, true} {
 		target := streamFixture(t, "finite", func(http.ResponseWriter, *http.Request) {})
 		target.spec.Method = "POST"
-		target.spec.UpstreamMethod = "POST"
-		target.upstream.pools.short.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
+		target.spec.ServiceMethod = "POST"
+		target.service.pools.short.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
 			if sent {
 				trace := httptrace.ContextClientTrace(request.Context())
 				trace.WroteHeaders()
@@ -138,7 +138,7 @@ func TestWriteOutcomeDistinguishesDialFailureFromLostResponse(t *testing.T) {
 			if result.Code != "OUTCOME_UNKNOWN" || result.Status != 504 {
 				t.Fatal(result)
 			}
-		} else if result.Code != "UPSTREAM_UNAVAILABLE" || result.Status != 503 {
+		} else if result.Code != "SERVICE_UNAVAILABLE" || result.Status != 503 {
 			t.Fatal(result)
 		}
 	}
@@ -147,14 +147,14 @@ func TestWriteOutcomeDistinguishesDialFailureFromLostResponse(t *testing.T) {
 func TestLostCancellationRequiresStatusLookupWithoutAutomaticReplay(t *testing.T) {
 	target := streamFixture(t, "finite", func(http.ResponseWriter, *http.Request) {})
 	target.spec.Method = "DELETE"
-	target.spec.UpstreamMethod = "DELETE"
+	target.spec.ServiceMethod = "DELETE"
 	target.spec.Task = &contract.TaskOperation{
 		Family: "jobs", Version: "v1", Role: "cancel", BasePath: "/api/jobs", ResultMode: "none",
 		RetryAfterSeconds: 2, StatusRetentionSeconds: 86400,
 	}
-	target.spec.CallPolicy = &contract.CallPolicy{PublicSemantics: "idempotent", UpstreamSemantics: "idempotent"}
+	target.spec.CallPolicy = &contract.CallPolicy{PublicSemantics: "idempotent", ServiceSemantics: "idempotent"}
 	calls := 0
-	target.upstream.pools.short.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
+	target.service.pools.short.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
 		calls++
 		trace := httptrace.ContextClientTrace(request.Context())
 		trace.WroteHeaders()
@@ -171,20 +171,20 @@ func TestLostCancellationRequiresStatusLookupWithoutAutomaticReplay(t *testing.T
 func TestLostTaskSubmissionOnlyAdvertisesDeclaredRecovery(t *testing.T) {
 	for _, lookup := range []bool{false, true} {
 		target := streamFixture(t, "finite", func(http.ResponseWriter, *http.Request) {})
-		target.spec.Method, target.spec.UpstreamMethod = http.MethodPost, http.MethodPost
+		target.spec.Method, target.spec.ServiceMethod = http.MethodPost, http.MethodPost
 		target.spec.Task = &contract.TaskOperation{
 			Family: "jobs", Version: "v1", Role: "submit", BasePath: "/api/jobs", ResultMode: "none",
 			RetryAfterSeconds: 2, StatusRetentionSeconds: 86400,
 		}
 		target.spec.CallPolicy = &contract.CallPolicy{
-			PublicSemantics: "idempotent", UpstreamSemantics: "idempotent",
+			PublicSemantics: "idempotent", ServiceSemantics: "idempotent",
 			Idempotency: &contract.IdempotencyPolicy{Required: true, RetentionSeconds: 600},
 		}
 		if lookup {
 			_, target.spec.CallPolicy.Idempotency.ResultPath = contract.TaskPath(target.spec.Task.BasePath, "lookup")
 		}
 		calls := 0
-		target.upstream.pools.short.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
+		target.service.pools.short.Transport = transportFunc(func(request *http.Request) (*http.Response, error) {
 			calls++
 			httptrace.ContextClientTrace(request.Context()).WroteHeaders()
 			return nil, errors.New("lost submission response")

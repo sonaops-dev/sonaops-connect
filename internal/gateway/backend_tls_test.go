@@ -70,7 +70,7 @@ func certificateFixture(t *testing.T) contract.AuthSecret {
 
 func TestCertificateTransportPoolsUseExactVersionAndStayBounded(t *testing.T) {
 	secret := certificateFixture(t)
-	u := &upstream{pools: newOutboundPools(&http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}, 100)}
+	u := &service{pools: newOutboundPools(&http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}, 100)}
 	first, e := u.poolsForCertificate("one", secret)
 	if e != nil {
 		t.Fatal(e)

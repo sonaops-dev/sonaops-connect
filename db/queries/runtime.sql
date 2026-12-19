@@ -6,13 +6,13 @@ FROM gateway.active a LEFT JOIN gateway.versions v ON v.id = a.version_id;
 SELECT ip_allowlist::text[], governance::jsonb FROM gateway.check_access(
   sqlc.arg(application_id)::uuid,
   sqlc.arg(api_id)::uuid,
-  sqlc.arg(upstream_id)::uuid,
+  sqlc.arg(service_id)::uuid,
   sqlc.arg(credential_id)::uuid,
   sqlc.arg(token_id)::uuid
 );
 
--- name: GetUpstreamCredential :one
-SELECT id::uuid, ciphertext::bytea FROM gateway.upstream_credential(sqlc.arg(upstream_id)::uuid);
+-- name: GetServiceCredential :one
+SELECT id::uuid, ciphertext::bytea FROM gateway.service_credential(sqlc.arg(service_id)::uuid);
 
 -- name: GetBrowserSession :one
 SELECT account_id, email, role, developer_id, scopes

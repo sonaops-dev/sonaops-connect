@@ -7,13 +7,13 @@ import "errors"
 type GovernanceLimits struct {
 	ApplicationRatePerMinute int   `json:"application_rate_per_minute,omitempty"`
 	APIRatePerMinute         int   `json:"api_rate_per_minute,omitempty"`
-	UpstreamRatePerMinute    int   `json:"upstream_rate_per_minute,omitempty"`
+	ServiceRatePerMinute    int   `json:"service_rate_per_minute,omitempty"`
 	InstanceRatePerMinute    int   `json:"instance_rate_per_minute,omitempty"`
 	RatePerMinute            int   `json:"rate_per_minute,omitempty"`
 	TimeoutMS                int   `json:"timeout_ms,omitempty"`
 	MaxStreamsPerApplication int   `json:"max_streams_per_application,omitempty"`
 	MaxStreamsPerAPI         int   `json:"max_streams_per_api,omitempty"`
-	MaxStreamsPerUpstream    int   `json:"max_streams_per_upstream,omitempty"`
+	MaxStreamsPerService    int   `json:"max_streams_per_service,omitempty"`
 	MaxStreamsPerInstance    int   `json:"max_streams_per_instance,omitempty"`
 	MaxStreamBytes           int64 `json:"max_stream_bytes,omitempty"`
 	MaxStreamDurationMS      int   `json:"max_stream_duration_ms,omitempty"`
@@ -34,13 +34,13 @@ func (g *GovernanceLimits) integerLimits() [11]governanceLimit {
 	return [11]governanceLimit{
 		{"application_rate_per_minute", &g.ApplicationRatePerMinute, 1, 100000},
 		{"api_rate_per_minute", &g.APIRatePerMinute, 1, 100000},
-		{"upstream_rate_per_minute", &g.UpstreamRatePerMinute, 1, 100000},
+		{"service_rate_per_minute", &g.ServiceRatePerMinute, 1, 100000},
 		{"instance_rate_per_minute", &g.InstanceRatePerMinute, 1, 100000},
 		{"rate_per_minute", &g.RatePerMinute, 1, 100000},
 		{"timeout_ms", &g.TimeoutMS, 100, 10000},
 		{"max_streams_per_application", &g.MaxStreamsPerApplication, 1, 100000},
 		{"max_streams_per_api", &g.MaxStreamsPerAPI, 1, 100000},
-		{"max_streams_per_upstream", &g.MaxStreamsPerUpstream, 1, 100000},
+		{"max_streams_per_service", &g.MaxStreamsPerService, 1, 100000},
 		{"max_streams_per_instance", &g.MaxStreamsPerInstance, 1, 100000},
 		{"max_stream_duration_ms", &g.MaxStreamDurationMS, 1, 3600000},
 	}
@@ -79,18 +79,18 @@ func (g GovernanceLimits) TighterThan(previous GovernanceLimits) bool {
 	return tighterLimit(g.MaxStreamBytes, previous.MaxStreamBytes)
 }
 
-func ResolveGovernance(platform RuntimePolicy, upstream Upstream, api Route, application *GovernanceLimits) (EffectiveGovernance, error) {
+func ResolveGovernance(platform RuntimePolicy, service Service, api Route, application *GovernanceLimits) (EffectiveGovernance, error) {
 	out := EffectiveGovernance{
 		Limits: GovernanceLimits{
 			ApplicationRatePerMinute: 60000,
 			APIRatePerMinute:         60000,
-			UpstreamRatePerMinute:    60000,
+			ServiceRatePerMinute:    60000,
 			InstanceRatePerMinute:    60000,
 			RatePerMinute:            60000,
 			TimeoutMS:                10000,
 			MaxStreamsPerApplication: platform.MaxStreamsPerApplication,
 			MaxStreamsPerAPI:         platform.MaxStreamsPerAPI,
-			MaxStreamsPerUpstream:    platform.MaxStreamsPerUpstream,
+			MaxStreamsPerService:    platform.MaxStreamsPerService,
 			MaxStreamsPerInstance:    platform.MaxStreamsPerInstance,
 			MaxStreamBytes:           1 << 30,
 			MaxStreamDurationMS:      3600000,
@@ -141,7 +141,7 @@ func ResolveGovernance(platform RuntimePolicy, upstream Upstream, api Route, app
 	for _, layer := range []struct {
 		name   string
 		limits *GovernanceLimits
-	}{{"upstream", upstream.Governance}, {"api", api.Governance}, {"application", application}} {
+	}{{"service", service.Governance}, {"api", api.Governance}, {"application", application}} {
 		if err := apply(layer.name, layer.limits); err != nil {
 			return out, err
 		}

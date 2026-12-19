@@ -26,7 +26,7 @@ func verifyAccessDiagnostic(t *testing.T, admin context.Context, s *service, db 
 	ctx = context.WithValue(ctx, managementIdentityKey{}, access)
 	input := diagnosticInput{app, one.ID}
 	for _, p := range []resourcePermission{
-		{"applications:read", "application", app}, {"apis:read", "api", one.ID}, {"developers:read", "developer", owner}, {"upstreams:read", "upstream", one.UpstreamID},
+		{"applications:read", "application", app}, {"apis:read", "api", one.ID}, {"developers:read", "developer", owner}, {"services:read", "service", one.ServiceID},
 	} {
 		if _, err := s.diagnoseAccess(ctx, input); err == nil {
 			t.Fatal("allowed incomplete scope", p)
@@ -40,7 +40,7 @@ func verifyAccessDiagnostic(t *testing.T, admin context.Context, s *service, db 
 			t.Fatal(err)
 		}
 		var gateway bool
-		err = db.QueryRow(admin, "SELECT EXISTS(SELECT FROM gateway.check_access($1,$2,$3,$4,$5))", app, one.ID, one.UpstreamID, credential, platform.UUID()).Scan(&gateway)
+		err = db.QueryRow(admin, "SELECT EXISTS(SELECT FROM gateway.check_access($1,$2,$3,$4,$5))", app, one.ID, one.ServiceID, credential, platform.UUID()).Scan(&gateway)
 		if err != nil || report.Allowed != want || gateway != want {
 			t.Fatalf("diagnostic %+v gateway %v want %v %v", report, gateway, want, err)
 		}
@@ -49,7 +49,7 @@ func verifyAccessDiagnostic(t *testing.T, admin context.Context, s *service, db 
 	if report := check(true); report.State != contract.ConsumerDeprecated || !report.WithinSunset {
 		t.Fatal(report)
 	}
-	for _, row := range []struct{ table, id string }{{"developers", owner}, {"applications", app}, {"upstreams", one.UpstreamID}, {"apis", one.ID}} {
+	for _, row := range []struct{ table, id string }{{"developers", owner}, {"applications", app}, {"services", one.ServiceID}, {"apis", one.ID}} {
 		exec("UPDATE management."+row.table+" SET enabled=false WHERE id=$1", row.id)
 		check(false)
 		exec("UPDATE management."+row.table+" SET enabled=true WHERE id=$1", row.id)

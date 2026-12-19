@@ -2,7 +2,7 @@
 import { downloadWebhookBundle, readWebhookBundle } from './webhookBundles'
 import { computed, ref } from 'vue'
 import { Button, Input, InputNumber, Select } from '@arco-design/web-vue'
-import { admin, type UpstreamChoice } from './consoleAPI'
+import { admin, type ServiceChoice } from './consoleAPI'
 import { useConsoleAccess } from './access'
 import { timestamp, type APIRoute, type BodyMode, type RequestSpec } from '../../shared/src/api'
 import { t } from '../../shared/src/locale'
@@ -19,11 +19,11 @@ interface Draft {
   key: string
   name: string
   path: string
-  upstream_id: string
-  upstream_path: string
+  service_id: string
+  service_path: string
   request_mode: BodyMode
   public_request: RequestSpec
-  upstream_request: RequestSpec
+  service_request: RequestSpec
   bindings: APIRoute['bindings']
   tolerance_seconds: number
   retention_seconds: number
@@ -77,13 +77,13 @@ const tab = ref<
 const secret = ref('')
 const grace = ref(0)
 const credential = ref<Credential>()
-const services = ref<UpstreamChoice[]>([])
+const services = ref<ServiceChoice[]>([])
 const receipts = ref<Receipt[]>([])
 let baseline = ''
 interface BundlePreview {
   key: string
   path: string
-  upstream_id: string
+  service_id: string
   credential_required: true
 }
 const preview = ref<BundlePreview>()
@@ -114,11 +114,11 @@ function fresh(): Draft {
     key: '',
     name: '',
     path: '/api/webhooks/',
-    upstream_id: '',
-    upstream_path: '/',
+    service_id: '',
+    service_path: '/',
     request_mode: 'passthrough',
     public_request: { format: 'json', body_required: true },
-    upstream_request: { format: 'json' },
+    service_request: { format: 'json' },
     bindings: [],
     tolerance_seconds: 300,
     retention_seconds: 86400,
@@ -158,7 +158,7 @@ function open(action: NonNullable<typeof tab.value>, item?: Inbound) {
   return run(async () => {
     selected.value = item?.id ?? ''
     if (action === 'edit' || action === 'newInbound') {
-      services.value = (await admin.list<UpstreamChoice>('upstreams')).filter(
+      services.value = (await admin.list<ServiceChoice>('services')).filter(
         (u) => u.enabled && u.published_config?.caller_identity?.type === 'signed_jwt',
       )
       mapping = undefined
@@ -173,20 +173,20 @@ function open(action: NonNullable<typeof tab.value>, item?: Inbound) {
     tab.value = action
   })
 }
-let mapping: Pick<Draft, 'upstream_request' | 'bindings'> | undefined
+let mapping: Pick<Draft, 'service_request' | 'bindings'> | undefined
 let schema: RequestSpec['body']
 function changeMode(mode: BodyMode) {
   const row = draft.value
   if (!row || mode === row.request_mode) return
   if (row.request_mode === 'transform')
-    mapping = { upstream_request: row.upstream_request, bindings: row.bindings }
+    mapping = { service_request: row.service_request, bindings: row.bindings }
   if (row.public_request.body) schema = row.public_request.body
   row.request_mode = mode
   if (mode === 'passthrough') delete row.public_request.body
   else row.public_request.body ??= schema ?? { type: 'object', properties: {} }
-  row.upstream_request =
+  row.service_request =
     mode === 'transform'
-      ? (mapping?.upstream_request ?? {
+      ? (mapping?.service_request ?? {
           format: 'json',
           body_required: true,
           body: { type: 'object', properties: {} },
@@ -258,13 +258,13 @@ function submit() {
   >
     <template #actions
       ><Button
-        v-if="!history && access.can('inbound:write') && access.can('upstreams:read')"
+        v-if="!history && access.can('inbound:write') && access.can('services:read')"
         type="primary"
         :disabled="!ready || busy"
         @click="open('newInbound')"
         >{{ t('wh.newInbound') }}</Button
       ><Button
-        v-if="!history && access.can('inbound:write') && access.can('upstreams:read')"
+        v-if="!history && access.can('inbound:write') && access.can('services:read')"
         :disabled="busy || !ready"
         @click="open('importBundle')"
         >{{ t('wh.importBundle') }}</Button
@@ -329,15 +329,13 @@ function submit() {
           <Button
             v-if="
               access.can('inbound:write', 'inbound_endpoint', row.id) &&
-              access.can('upstreams:read', 'upstream', row.upstream_id)
+              access.can('services:read', 'service', row.service_id)
             "
             @click="open('edit', row)"
             >{{ t('wh.editInbound') }}</Button
           >
           <Button
-            v-if="
-              row.published_revision && access.can('upstreams:read', 'upstream', row.upstream_id)
-            "
+            v-if="row.published_revision && access.can('services:read', 'service', row.service_id)"
             @click="download(row)"
             >{{ t('apiBundles.downloadBundle') }}</Button
           >
@@ -349,7 +347,7 @@ function submit() {
           <Button
             v-if="
               access.can('inbound:publish', 'inbound_endpoint', row.id) &&
-              access.can('upstreams:read', 'upstream', row.upstream_id) &&
+              access.can('services:read', 'service', row.service_id) &&
               row.pending_changes
             "
             @click="open('publish', row)"
@@ -382,7 +380,7 @@ function submit() {
           (tab === 'credentials' && !secret) ||
           (tab === 'importBundle' && !preview) ||
           (!!draft &&
-            (!draft.upstream_id ||
+            (!draft.service_id ||
               !draft.path.startsWith('/api/webhooks/') ||
               draft.path.length <= 14 ||
               (draft.timeout_ms > 0 && draft.timeout_ms < 100)))
@@ -400,7 +398,7 @@ function submit() {
           />
           <template v-if="preview"
             ><p>{{ preview.key }} · POST {{ preview.path }}</p>
-            <p>{{ t('routeForm.upstream') }} · {{ preview.upstream_id }}</p></template
+            <p>{{ t('routeForm.service') }} · {{ preview.service_id }}</p></template
           >
         </template>
         <template v-else-if="draft">
@@ -425,18 +423,18 @@ function submit() {
               :input-attrs="{ required: true, maxlength: 512 }"
           /></label>
           <label
-            >{{ t('routeForm.upstream')
+            >{{ t('routeForm.service')
             }}<Select
               :disabled="!!current"
-              v-model="draft.upstream_id"
+              v-model="draft.service_id"
               allow-search
               :options="services.map((u) => ({ label: u.name, value: u.id }))"
           /></label>
           <p>{{ t('wh.fixed') }}</p>
           <label
-            >POST · {{ t('routeForm.upstreamPath')
+            >POST · {{ t('routeForm.servicePath')
             }}<Input
-              v-model.trim="draft.upstream_path"
+              v-model.trim="draft.service_path"
               :input-attrs="{ required: true }"
           /></label>
           <label
@@ -457,8 +455,8 @@ function submit() {
           />
           <template v-if="draft.request_mode === 'transform'">
             <RequestEditor
-              :spec="draft.upstream_request"
-              :title="t('routeForm.upstreamRequest')"
+              :spec="draft.service_request"
+              :title="t('routeForm.serviceRequest')"
               body-allowed
               fixed-json
             />
@@ -478,7 +476,7 @@ function submit() {
           </div>
         </template>
         <template v-else-if="current">
-          <p>{{ current.name }} · POST {{ current.path }} → {{ current.upstream_path }}</p>
+          <p>{{ current.name }} · POST {{ current.path }} → {{ current.service_path }}</p>
           <template v-if="tab === 'credentials'">
             <p>{{ t('wh.inboundHelp') }}</p>
             <div

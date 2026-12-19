@@ -56,7 +56,7 @@ const error = computed(() => {
   const problem = failure.value
   if (!problem) return ''
   return problem.kind === 'selection'
-    ? t('mappingPreview.selectApiGroupUpstreamFirst')
+    ? t('mappingPreview.selectApiGroupServiceFirst')
     : uiMessage(message(problem.cause))
 })
 const pinned = ref<string>()
@@ -123,7 +123,7 @@ watch(
       raw.value = undefined
       return
     }
-    if (!props.route.group_id || !props.route.upstream_id) {
+    if (!props.route.group_id || !props.route.service_id) {
       result.value = undefined
       failure.value = { kind: 'selection' }
       return
@@ -132,21 +132,21 @@ watch(
     const timer = window.setTimeout(async () => {
       try {
         const sample = parseTestInput(inputText.value)
-        const upstream = props.response
+        const service = props.response
           ? { status: status.value, body: fixtureEditor.value?.validate() }
           : undefined
         const { key, revision, generation, ...definition } = props.route
         const response = await admin.send<{
-          upstream_request: MappedRequest
+          service_request: MappedRequest
           response?: MappedResponse
         }>('apis/preview', 'POST', {
           route: { ...definition, id: props.apiId || undefined },
           input: sample,
-          fixture: upstream,
+          fixture: service,
         })
         if (!current) return
-        const left = upstream
-          ? httpResponse(upstream.status, upstream.body)
+        const left = service
+          ? httpResponse(service.status, service.body)
           : httpRequest(props.route.method, props.route.path, sample)
         const right = response.response
           ? publicResponse(
@@ -155,9 +155,9 @@ watch(
                 props.route.public_response.format === 'json',
             )
           : httpRequest(
-              props.route.upstream_method,
-              props.route.upstream_path,
-              response.upstream_request,
+              props.route.service_method,
+              props.route.service_path,
+              response.service_request,
             )
         result.value = { left, right, response: props.response }
       } catch (cause) {
@@ -302,7 +302,7 @@ watch(
           pinned !== undefined
             ? t('drift.baseline')
             : response
-              ? t('testWorkbench.upstreamFixture')
+              ? t('testWorkbench.serviceFixture')
               : t('routeForm.publicRequest')
         "
         :to="
@@ -310,7 +310,7 @@ watch(
             ? t('drift.current')
             : response
               ? t('routeForm.publicResponse')
-              : t('routeForm.upstreamRequest')
+              : t('routeForm.serviceRequest')
         "
       />
     </template>

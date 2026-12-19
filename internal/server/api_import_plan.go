@@ -79,22 +79,22 @@ func selectImportDrafts(in apiImportPlanInput, candidates []importCandidate) ([]
 		}
 		r := selection.Route
 		if r.ID != "" || r.Group != "" || len(r.SchemaCatalog) > 0 ||
-			r.GroupID != in.Source.GroupID || r.UpstreamID != in.Source.UpstreamID ||
-			r.Method != candidate.Source.Method || r.UpstreamMethod != candidate.Source.Method || r.UpstreamPath != candidate.Source.Path {
-			return nil, bundleInputError("An imported operation must retain its source method, upstream path and selected scope")
+			r.GroupID != in.Source.GroupID || r.ServiceID != in.Source.ServiceID ||
+			r.Method != candidate.Source.Method || r.ServiceMethod != candidate.Source.Method || r.ServicePath != candidate.Source.Path {
+			return nil, bundleInputError("An imported operation must retain its source method, service path and selected scope")
 		}
 		if candidate.Route.PublicResponse.Format == "sse" && r.PublicResponse.Format != "sse" {
 			return nil, bundleInputError("An SSE operation needs explicit event mappings and stream policy")
 		}
-		if candidate.requiresBody && r.UpstreamRequest.Format == "none" {
-			return nil, bundleInputError("Provide an explicit upstream request body contract")
+		if candidate.requiresBody && r.ServiceRequest.Format == "none" {
+			return nil, bundleInputError("Provide an explicit service request body contract")
 		}
 		if candidate.requiresResponse && r.ResponseMode != "passthrough" && r.PublicResponse.Schema == nil && r.PublicResponse.Raw == nil {
 			return nil, bundleInputError("Provide an explicit success response contract")
 		}
 		for name := range candidate.Route.PublicResponse.Events {
 			if _, exists := r.PublicResponse.Events[name]; !exists {
-				return nil, bundleInputError("Provide an explicit upstream mapping for every declared event")
+				return nil, bundleInputError("Provide an explicit service mapping for every declared event")
 			}
 		}
 		if err := candidate.validateExtensions(r); err != nil {
@@ -135,20 +135,19 @@ func prepareAPIImport(ctx context.Context, tx pgx.Tx, in apiImportPlanInput, can
 	if err := requireResourceWith(ctx, tx.QueryRow, "apis:write", "api_group", in.Source.GroupID); err != nil {
 		return out, err
 	}
-	if err := requireResourceWith(ctx, tx.QueryRow, "apis:write", "upstream", in.Source.UpstreamID); err != nil {
+	if err := requireResourceWith(ctx, tx.QueryRow, "apis:write", "service", in.Source.ServiceID); err != nil {
 		return out, err
 	}
-	var groupID string
-	if err := tx.QueryRow(ctx, "SELECT id::text FROM management.api_groups WHERE id=$1 FOR SHARE", in.Source.GroupID).Scan(&groupID); err != nil {
+	if err := validateGroupService(ctx, tx, in.Source.GroupID, in.Source.ServiceID); err != nil {
 		return out, err
 	}
-	var upstream contract.Upstream
+	var service contract.Service
 	var configID string
 	err = tx.QueryRow(ctx, `SELECT u.published_revision_id::text,r.definition
-FROM management.upstreams u JOIN management.upstream_revisions r ON r.id=u.published_revision_id
-WHERE u.id=$1 AND u.enabled FOR SHARE OF u`, in.Source.UpstreamID).Scan(&configID, &upstream)
+FROM management.services u JOIN management.service_revisions r ON r.id=u.published_revision_id
+WHERE u.id=$1 AND u.enabled FOR SHARE OF u`, in.Source.ServiceID).Scan(&configID, &service)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return out, releaseFault{"The current upstream configuration is unavailable."}
+		return out, releaseFault{"The current service configuration is unavailable."}
 	}
 	if err != nil {
 		return out, err
@@ -167,7 +166,7 @@ WHERE u.id=$1 AND u.enabled FOR SHARE OF u`, in.Source.UpstreamID).Scan(&configI
 		if err != nil {
 			return out, bundleInputError(fmt.Sprintf("%s: %s", draft.CandidateID, err))
 		}
-		if err := contract.ValidateRouteUpstream(expanded, upstream); err != nil {
+		if err := contract.ValidateRouteService(expanded, service); err != nil {
 			return out, bundleInputError(fmt.Sprintf("%s: %s", draft.CandidateID, err))
 		}
 		draft.Route = route

@@ -10,7 +10,10 @@ def check_webhook_delivery(a):
     endpoints = "/manage/portal/event-endpoints"
     catalog = "/manage/portal/event-types"
     group = admin.post(
-        a.console, "/manage/admin/groups", {"name": "Orders", "description": ""}, 201
+        a.console,
+        "/manage/admin/api-groups",
+        {"name": "Orders", "description": "", "product_id": a.fixture_product(admin)["id"]},
+        201,
     )
     owner = a.provision(admin, api_ids=[])
     other = a.provision(admin, "other@fixture.invalid", name="Other")

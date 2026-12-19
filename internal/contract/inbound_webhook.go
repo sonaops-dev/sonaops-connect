@@ -11,7 +11,7 @@ const WebhookCredentialKind = "inbound_endpoint"
 type InboundBundle struct {
 	APIVersion         string            `json:"api_version"`
 	Kind               string            `json:"kind"`
-	UpstreamIdentifier string            `json:"upstream_identifier"`
+	ServiceIdentifier string            `json:"service_identifier"`
 	Definition         InboundDefinition `json:"definition"`
 }
 
@@ -19,7 +19,7 @@ const InboundBundleKind = "InboundEndpointBundle"
 
 type InboundEndpoint struct {
 	InboundDefinition
-	UpstreamID string `json:"upstream_id"`
+	ServiceID string `json:"service_id"`
 }
 
 type InboundDefinition struct {
@@ -27,10 +27,10 @@ type InboundDefinition struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
 
-	UpstreamPath     string      `json:"upstream_path"`
+	ServicePath     string      `json:"service_path"`
 	RequestMode      string      `json:"request_mode"`
 	PublicRequest    RequestSpec `json:"public_request"`
-	UpstreamRequest  RequestSpec `json:"upstream_request"`
+	ServiceRequest  RequestSpec `json:"service_request"`
 	Bindings         []Binding   `json:"bindings"`
 	ToleranceSeconds int         `json:"tolerance_seconds"`
 	RetentionSeconds int         `json:"retention_seconds"`
@@ -46,19 +46,19 @@ type InboundRevision struct {
 }
 
 func (e InboundEndpoint) Compile(id string) (Route, *Plan, error) {
-	if e.Bindings == nil || !ResourceKey(e.Key) || !uuidPattern.MatchString(e.UpstreamID) || !strings.HasPrefix(e.Path, WebhookPublicPathPrefix) || strings.ContainsAny(e.Path, "{}%?#") || len(e.PublicRequest.Path)+len(e.PublicRequest.Query)+len(e.PublicRequest.Headers) != 0 {
+	if e.Bindings == nil || !ResourceKey(e.Key) || !uuidPattern.MatchString(e.ServiceID) || !strings.HasPrefix(e.Path, WebhookPublicPathPrefix) || strings.ContainsAny(e.Path, "{}%?#") || len(e.PublicRequest.Path)+len(e.PublicRequest.Query)+len(e.PublicRequest.Headers) != 0 {
 		return Route{}, nil, errors.New("use a stable endpoint key and literal POST /api/webhooks/... path without unsigned parameters")
 	}
 	if e.ToleranceSeconds < 30 || e.ToleranceSeconds > 300 || e.RetentionSeconds < 3600 || e.RetentionSeconds > 2592000 || e.MaxBodyBytes < 1 || e.MaxBodyBytes > 1<<20 {
 		return Route{}, nil, errors.New("invalid webhook clock tolerance, retention or body limit")
 	}
-	if e.PublicRequest.Format != "json" || !e.PublicRequest.BodyRequired || e.UpstreamRequest.Format != "json" || e.RequestMode == "transform" && !e.UpstreamRequest.BodyRequired {
-		return Route{}, nil, errors.New("webhooks require JSON input and a required upstream JSON body")
+	if e.PublicRequest.Format != "json" || !e.PublicRequest.BodyRequired || e.ServiceRequest.Format != "json" || e.RequestMode == "transform" && !e.ServiceRequest.BodyRequired {
+		return Route{}, nil, errors.New("webhooks require JSON input and a required service JSON body")
 	}
 	r := Route{
 		ID: id, Name: e.Name, Path: e.Path, Method: "POST",
-		UpstreamID: e.UpstreamID, UpstreamPath: e.UpstreamPath, UpstreamMethod: "POST",
-		RequestMode: e.RequestMode, PublicRequest: e.PublicRequest, UpstreamRequest: e.UpstreamRequest, Bindings: e.Bindings,
+		ServiceID: e.ServiceID, ServicePath: e.ServicePath, ServiceMethod: "POST",
+		RequestMode: e.RequestMode, PublicRequest: e.PublicRequest, ServiceRequest: e.ServiceRequest, Bindings: e.Bindings,
 		TimeoutMS: e.TimeoutMS, RatePerMinute: e.RatePerMinute,
 		ResponseMode: "transform", PublicResponse: ResponseSpec{Mode: "single", Format: "json", Status: 204},
 	}

@@ -44,6 +44,8 @@ func (s *service) enable(w http.ResponseWriter, r *http.Request, query, subject 
 }
 
 type group struct {
+	ProductID   string `json:"product_id"`
+	Product     string `json:"product"`
 	ID          string `json:"id"`
 	Key         string `json:"key"`
 	Name        string `json:"name"`
@@ -51,13 +53,14 @@ type group struct {
 }
 
 type groupInput struct {
+	ProductID   string `json:"product_id,omitempty"`
 	Key         string `json:"key,omitempty"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
 
 func (s *service) groups(w http.ResponseWriter, r *http.Request) {
-	list[group](w, r, s, "SELECT id::text,key,name,description FROM management.api_groups ORDER BY name")
+	list[group](w, r, s, "SELECT p.id::text,p.name,g.id::text,g.key,g.name,g.description FROM management.api_groups g JOIN management.products p ON p.id=g.product_id ORDER BY p.name,g.name")
 }
 
 func (s *service) createGroup(w http.ResponseWriter, r *http.Request) { s.saveGroup(w, r, true) }
@@ -81,6 +84,10 @@ func (s *service) saveGroup(w http.ResponseWriter, r *http.Request, create bool)
 		platform.Problem(w, 400, "Invalid group name or description")
 		return
 	}
+	if create && !platform.IsUUID(in.ProductID) || !create && in.ProductID != "" {
+		platform.Problem(w, http.StatusBadRequest, "Supply a product only when creating a group")
+		return
+	}
 	out.Name, out.Description = name, strings.TrimSpace(in.Description)
 	status := 200
 	action := "group.updated"
@@ -90,9 +97,12 @@ func (s *service) saveGroup(w http.ResponseWriter, r *http.Request, create bool)
 	}
 	if s.change(w, r, func(tx pgx.Tx) error {
 		if create {
-			err := tx.QueryRow(r.Context(), `INSERT INTO management.api_groups(name,description,key)
-VALUES ($1,$2,coalesce(nullif($3,''),'group-' || md5($1))) RETURNING id::text,key`,
-				out.Name, out.Description, in.Key).Scan(&out.ID, &out.Key)
+			if err := requireLockedResource(r.Context(), tx, "products:write", "product", in.ProductID); err != nil {
+				return err
+			}
+			err := tx.QueryRow(r.Context(), `INSERT INTO management.api_groups(name,description,key,product_id)
+VALUES ($1,$2,coalesce(nullif($3,''),'group-' || replace(gen_random_uuid()::text,'-','')),$4) RETURNING id::text,key`,
+				out.Name, out.Description, in.Key, in.ProductID).Scan(&out.ID, &out.Key)
 			if err != nil {
 				return err
 			}
@@ -106,6 +116,10 @@ VALUES ($1,$2,coalesce(nullif($3,''),'group-' || md5($1))) RETURNING id::text,ke
 			if err := changed(tx.Exec(r.Context(), "UPDATE management.api_groups SET name=$2,description=$3 WHERE id=$1", out.ID, out.Name, out.Description)); err != nil {
 				return err
 			}
+		}
+		if err := tx.QueryRow(r.Context(), `SELECT p.id::text,p.name FROM management.api_groups g
+JOIN management.products p ON p.id=g.product_id WHERE g.id=$1`, out.ID).Scan(&out.ProductID, &out.Product); err != nil {
+			return err
 		}
 		return audit(r.Context(), tx, action, out.ID)
 	}) {

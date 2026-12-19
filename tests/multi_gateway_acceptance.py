@@ -33,22 +33,22 @@ except Exception as error:
 """
 
 
-def check_multi_gateway(a, admin, base_api, upstream):
+def check_multi_gateway(a, admin, base_api, service):
     fields = {
         "name",
         "description",
         "group_id",
-        "upstream_id",
+        "service_id",
         "method",
         "path",
-        "upstream_method",
-        "upstream_path",
+        "service_method",
+        "service_path",
         "timeout_ms",
         "rate_per_minute",
         "request_mode",
         "response_mode",
         "public_request",
-        "upstream_request",
+        "service_request",
         "bindings",
         "public_response",
         "outcome",
@@ -60,9 +60,9 @@ def check_multi_gateway(a, admin, base_api, upstream):
         api for api in admin.json(a.console, "/manage/admin/apis") if api["id"] == base_api["id"]
     )
     original = {key: deepcopy(value) for key, value in current.items() if key in fields}
-    assert original["upstream_path"] == "/protocol/{segment}"
+    assert original["service_path"] == "/protocol/{segment}"
     assert original["public_response"]["mapping"]["properties"]["query"] == {"from": "query"}
-    stream = publish_dependency_stream(a, admin, base_api, upstream)
+    stream = publish_dependency_stream(a, admin, base_api, service)
     paused = None
     a.compose("up", "-d", "--no-deps", "--scale", "gateway=2", "--wait", "gateway")
     try:
@@ -83,8 +83,8 @@ def check_multi_gateway(a, admin, base_api, upstream):
             # The token stays in the Server container and is never returned.
             command = (
                 'wget -q -T 3 -t 1 -O - --header="Authorization: Bearer '
-                '$(cat /run/secrets/upstream_control_token)" '
-                f"http://{peer['control']}:28410/internal/upstreams/status"
+                '$(cat /run/secrets/service_control_token)" '
+                f"http://{peer['control']}:28410/internal/services/status"
             )
             result = a.compose("exec", "-T", "server", "sh", "-c", command, capture=True)
             return json.loads(result.stdout)
@@ -201,8 +201,8 @@ def check_multi_gateway(a, admin, base_api, upstream):
         def deployment():
             return deployment_record()["deployment"]
 
-        def upstream_deployment():
-            return admin.json(a.console, f"/manage/admin/upstreams/{upstream['id']}/deployment")
+        def service_deployment():
+            return admin.json(a.console, f"/manage/admin/services/{service['id']}/deployment")
 
         def healthy_updated():
             state = control(healthy)
@@ -238,12 +238,10 @@ def check_multi_gateway(a, admin, base_api, upstream):
             ), state
 
         a.eventually(partial_failure, timeout=45)
-        upstream_state = upstream_deployment()
-        assert upstream_state["status"] == "effective" and upstream_state["total"] == 1, (
-            upstream_state
-        )
-        assert upstream_state["offline"] == 1, upstream_state
-        assert upstream_state["target_release_id"] < release["version_id"], upstream_state
+        service_state = service_deployment()
+        assert service_state["status"] == "effective" and service_state["total"] == 1, service_state
+        assert service_state["offline"] == 1, service_state
+        assert service_state["target_release_id"] < release["version_id"], service_state
         print(
             "PASS two live Gateway processes publish independently; paused peer cannot make deployment effective",
             flush=True,
@@ -270,9 +268,9 @@ def check_multi_gateway(a, admin, base_api, upstream):
                 row["ready"] and row["loaded_generation"] == release["generation"]
                 for row in state["instances"]
             ), state
-            upstream_state = upstream_deployment()
-            assert upstream_state["status"] == "effective" and upstream_state["ready"] == 2, (
-                upstream_state
+            service_state = service_deployment()
+            assert service_state["status"] == "effective" and service_state["ready"] == 2, (
+                service_state
             )
 
         a.eventually(converged)

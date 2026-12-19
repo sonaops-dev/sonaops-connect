@@ -9,7 +9,7 @@ from itertools import product
 from sample_fixtures import exchange_case
 
 
-def check_body_modes(a, admin, upstream, group):
+def check_body_modes(a, admin, service, group):
     modes = ("passthrough", "validate", "transform")
     schema = a.object_schema({"value": {"type": "integer"}}, "value")
     rows = {}
@@ -19,17 +19,17 @@ def check_body_modes(a, admin, upstream, group):
             "name": name,
             "description": "Body mode fixture",
             "group_id": group,
-            "upstream_id": upstream["id"],
+            "service_id": service["id"],
             "method": "POST",
             "path": "/api/modes/" + name,
-            "upstream_method": "POST",
-            "upstream_path": "/body-modes",
+            "service_method": "POST",
+            "service_path": "/body-modes",
             "timeout_ms": 3000,
             "rate_per_minute": 100,
             "request_mode": incoming,
             "response_mode": outgoing,
             "public_request": {"format": "json", "body_required": True},
-            "upstream_request": {"format": "json"},
+            "service_request": {"format": "json"},
             "bindings": [],
             "public_response": {"mode": "single", "format": "json", "status": 200},
             "outcome": {"success_statuses": [200], "errors": []},
@@ -40,7 +40,7 @@ def check_body_modes(a, admin, upstream, group):
             route["public_request"]["body"] = a.object_schema(
                 {"input": {"type": "integer"}}, "input"
             )
-            route["upstream_request"].update(body=schema, body_required=True)
+            route["service_request"].update(body=schema, body_required=True)
             route["bindings"] = [a.binding("body.value", "public", ref="body.input")]
         if outgoing == "transform":
             route["public_response"].update(

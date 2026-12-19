@@ -6,7 +6,7 @@ import (
 	"net/http"
 )
 
-// An ignored observation neither heals nor damages upstream health.
+// An ignored observation neither heals nor damages service health.
 type circuitObservation uint8
 
 const (
@@ -33,54 +33,54 @@ func httpObservation(status int) circuitObservation {
 }
 
 var (
-	errTransferLifetime      = errors.New("transfer lifetime exceeded")
-	errStreamLifetime        = errors.New("stream lifetime exceeded")
-	errUpstreamHeaderTimeout = errors.New("upstream response header timeout")
-	errLiveDependency        = errors.New("live authorization or lease dependency unavailable")
-	errUploadIncomplete      = errors.New("upstream responded before accepting the complete upload")
-	errUploadIdle            = errors.New("request upload idle timeout")
+	errTransferLifetime     = errors.New("transfer lifetime exceeded")
+	errStreamLifetime       = errors.New("stream lifetime exceeded")
+	errServiceHeaderTimeout = errors.New("service response header timeout")
+	errLiveDependency       = errors.New("live authorization or lease dependency unavailable")
+	errUploadIncomplete     = errors.New("service responded before accepting the complete upload")
+	errUploadIdle           = errors.New("request upload idle timeout")
 )
 
 type executionReason string
 
 const (
-	reasonCompleted           executionReason = "completed"
-	reasonStreamClosed        executionReason = "stream_closed"
-	reasonRequestRejected     executionReason = "request_rejected"
-	reasonBusinessRejected    executionReason = "business_rejected"
-	reasonAuthentication      executionReason = "authentication"
-	reasonAuthorization       executionReason = "authorization"
-	reasonRate                executionReason = "rate_limit"
-	reasonConcurrency         executionReason = "concurrency_limit"
-	reasonCancelled           executionReason = "client_cancelled"
-	reasonDisconnected        executionReason = "client_disconnected"
-	reasonRevoked             executionReason = "authorization_revoked"
-	reasonExpired             executionReason = "token_expired"
-	reasonEvaluation          executionReason = "evaluation_budget"
-	reasonUploadLimit         executionReason = "upload_limit"
-	reasonTransferBudget      executionReason = "transfer_budget"
-	reasonStreamBudget        executionReason = "stream_budget"
-	reasonLifetime            executionReason = "lifetime_limit"
-	reasonUploadIdle          executionReason = "upload_idle"
-	reasonResponseLimit       executionReason = "upstream_response_limit"
-	reasonInvalidResponse     executionReason = "invalid_upstream_response"
-	reasonUpstreamStatus      executionReason = "upstream_status"
-	reasonUpstreamTimeout     executionReason = "upstream_timeout"
-	reasonUpstreamTransport   executionReason = "upstream_transport"
-	reasonUpstreamIdle        executionReason = "upstream_idle"
-	reasonFirstEvent          executionReason = "first_event_timeout"
-	reasonStreamIncomplete    executionReason = "stream_incomplete"
-	reasonUploadIncomplete    executionReason = "upload_incomplete"
-	reasonUpstreamUnavailable executionReason = "upstream_unavailable"
-	reasonDependency          executionReason = "dependency_unavailable"
-	reasonUpstreamAuth        executionReason = "upstream_authentication"
-	reasonInternal            executionReason = "internal_failure"
+	reasonCompleted          executionReason = "completed"
+	reasonStreamClosed       executionReason = "stream_closed"
+	reasonRequestRejected    executionReason = "request_rejected"
+	reasonBusinessRejected   executionReason = "business_rejected"
+	reasonAuthentication     executionReason = "authentication"
+	reasonAuthorization      executionReason = "authorization"
+	reasonRate               executionReason = "rate_limit"
+	reasonConcurrency        executionReason = "concurrency_limit"
+	reasonCancelled          executionReason = "client_cancelled"
+	reasonDisconnected       executionReason = "client_disconnected"
+	reasonRevoked            executionReason = "authorization_revoked"
+	reasonExpired            executionReason = "token_expired"
+	reasonEvaluation         executionReason = "evaluation_budget"
+	reasonUploadLimit        executionReason = "upload_limit"
+	reasonTransferBudget     executionReason = "transfer_budget"
+	reasonStreamBudget       executionReason = "stream_budget"
+	reasonLifetime           executionReason = "lifetime_limit"
+	reasonUploadIdle         executionReason = "upload_idle"
+	reasonResponseLimit      executionReason = "service_response_limit"
+	reasonInvalidResponse    executionReason = "invalid_service_response"
+	reasonServiceStatus      executionReason = "service_status"
+	reasonServiceTimeout     executionReason = "service_timeout"
+	reasonServiceTransport   executionReason = "service_transport"
+	reasonServiceIdle        executionReason = "service_idle"
+	reasonFirstEvent         executionReason = "first_event_timeout"
+	reasonStreamIncomplete   executionReason = "stream_incomplete"
+	reasonUploadIncomplete   executionReason = "upload_incomplete"
+	reasonServiceUnavailable executionReason = "service_unavailable"
+	reasonDependency         executionReason = "dependency_unavailable"
+	reasonServiceAuth        executionReason = "service_authentication"
+	reasonInternal           executionReason = "internal_failure"
 )
 
 type executionResult struct {
 	reason       executionReason
 	outcome      string
-	upstream     circuitObservation
+	service      circuitObservation
 	writeUnknown bool
 }
 
@@ -89,25 +89,25 @@ func (r *executionResult) resolve() {
 	case reasonCompleted, reasonStreamClosed:
 		r.outcome = "success"
 	case reasonCancelled:
-		r.outcome, r.upstream = "cancelled", circuitIgnore
+		r.outcome, r.service = "cancelled", circuitIgnore
 	case reasonDisconnected:
-		r.outcome, r.upstream = "disconnected", circuitIgnore
+		r.outcome, r.service = "disconnected", circuitIgnore
 	case reasonRevoked:
-		r.outcome, r.upstream = "revoked", circuitIgnore
+		r.outcome, r.service = "revoked", circuitIgnore
 	case reasonExpired:
-		r.outcome, r.upstream = "expired", circuitIgnore
+		r.outcome, r.service = "expired", circuitIgnore
 	case reasonEvaluation, reasonUploadLimit, reasonTransferBudget, reasonStreamBudget, reasonLifetime, reasonUploadIdle, reasonConcurrency, reasonRate:
-		r.outcome, r.upstream = "resource_limit", circuitIgnore
-	case reasonDependency, reasonUpstreamAuth:
-		r.outcome, r.upstream = "dependency_failure", circuitIgnore
-	case reasonResponseLimit, reasonInvalidResponse, reasonUpstreamStatus, reasonUpstreamTimeout, reasonUpstreamTransport, reasonUpstreamIdle, reasonFirstEvent, reasonStreamIncomplete, reasonUploadIncomplete:
-		r.outcome, r.upstream = "upstream_failure", circuitFailure
-	case reasonUpstreamUnavailable:
-		r.outcome, r.upstream = "upstream_failure", circuitIgnore
+		r.outcome, r.service = "resource_limit", circuitIgnore
+	case reasonDependency, reasonServiceAuth:
+		r.outcome, r.service = "dependency_failure", circuitIgnore
+	case reasonResponseLimit, reasonInvalidResponse, reasonServiceStatus, reasonServiceTimeout, reasonServiceTransport, reasonServiceIdle, reasonFirstEvent, reasonStreamIncomplete, reasonUploadIncomplete:
+		r.outcome, r.service = "service_failure", circuitFailure
+	case reasonServiceUnavailable:
+		r.outcome, r.service = "service_failure", circuitIgnore
 	case reasonRequestRejected, reasonBusinessRejected, reasonAuthentication, reasonAuthorization:
 		r.outcome = "rejected"
 	default:
-		r.reason, r.outcome, r.upstream = reasonInternal, "internal_failure", circuitIgnore
+		r.reason, r.outcome, r.service = reasonInternal, "internal_failure", circuitIgnore
 	}
 }
 
@@ -123,8 +123,8 @@ func failureForCause(cause error) executionFailure {
 		return executionFailure{reasonTransferBudget, 413, "TRANSFER_BUDGET_EXCEEDED", "Transfer byte limit exceeded"}
 	case errors.Is(cause, errUploadLimit):
 		return executionFailure{reasonUploadLimit, 413, "PAYLOAD_TOO_LARGE", "Raw request body is too large"}
-	case errors.Is(cause, errUpstreamResponseLimit):
-		return executionFailure{reasonResponseLimit, 502, "UPSTREAM_RESPONSE_INVALID", "Upstream body exceeds its declared byte limit"}
+	case errors.Is(cause, errServiceResponseLimit):
+		return executionFailure{reasonResponseLimit, 502, "SERVICE_RESPONSE_INVALID", "Service body exceeds its declared byte limit"}
 	case errors.Is(cause, errTransferAuthorizationLost):
 		return executionFailure{reasonRevoked, 403, "TRANSFER_AUTHORIZATION_LOST", "Transfer authorization was revoked"}
 	case errors.Is(cause, errLiveDependency):
@@ -138,13 +138,13 @@ func failureForCause(cause error) executionFailure {
 	case errors.Is(cause, errUploadIdle):
 		return executionFailure{reasonUploadIdle, 408, "UPLOAD_IDLE_TIMEOUT", "Request upload idle timeout"}
 	case errors.Is(cause, errTransferIdle):
-		return executionFailure{reasonUpstreamIdle, 504, "TRANSFER_IDLE_TIMEOUT", "Upstream transfer idle timeout"}
+		return executionFailure{reasonServiceIdle, 504, "TRANSFER_IDLE_TIMEOUT", "Service transfer idle timeout"}
 	case errors.Is(cause, errUploadIncomplete):
-		return executionFailure{reasonUploadIncomplete, 502, "UPLOAD_INCOMPLETE", "Upstream did not accept the complete upload"}
-	case errors.Is(cause, errUpstreamHeaderTimeout), errors.Is(cause, context.DeadlineExceeded):
-		return executionFailure{reasonUpstreamTimeout, 504, "UPSTREAM_TIMEOUT", "Upstream request timed out"}
+		return executionFailure{reasonUploadIncomplete, 502, "UPLOAD_INCOMPLETE", "Service did not accept the complete upload"}
+	case errors.Is(cause, errServiceHeaderTimeout), errors.Is(cause, context.DeadlineExceeded):
+		return executionFailure{reasonServiceTimeout, 504, "SERVICE_TIMEOUT", "Service request timed out"}
 	default:
-		return executionFailure{reasonUpstreamTransport, 502, "UPSTREAM_ERROR", "Upstream request failed"}
+		return executionFailure{reasonServiceTransport, 502, "SERVICE_ERROR", "Service request failed"}
 	}
 }
 
@@ -187,7 +187,7 @@ func (record *callRecord) finish(ctx context.Context, writer *metricResponseWrit
 func (record *callRecord) settle() {
 	record.execution.resolve()
 	if record.sample != nil {
-		record.sample.finish(record.execution.upstream)
+		record.sample.finish(record.execution.service)
 		record.sample = nil
 	}
 }

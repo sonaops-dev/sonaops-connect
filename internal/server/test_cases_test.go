@@ -17,7 +17,7 @@ func TestStrictCandidateWire(t *testing.T) {
 		valid bool
 	}{
 		{valid, true},
-		{`{"input":{},"expected_upstream":{}}`, false},
+		{`{"input":{},"expected_service":{}}`, false},
 		{`{"case_key":"a","case_key":"b"}`, false},
 		{`{"case_key":"a","source":{"kind":"inline","revision":"x","definition":{}}}`, false},
 		{`{"case_key":"a","source":{"kind":"inline","definition":{"input":{"query":{"id":"one"}}}}}`, false},

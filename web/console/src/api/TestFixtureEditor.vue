@@ -28,7 +28,7 @@ const errors = computed(() => props.route.outcome.errors ?? [])
 const errorStatuses = computed(() => [
   ...new Set([
     ...(props.route.outcome.error_statuses ?? []),
-    ...errors.value.map((rule) => rule.upstream_status),
+    ...errors.value.map((rule) => rule.service_status),
   ]),
 ])
 const commonErrorStatuses = [400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504]
@@ -37,7 +37,7 @@ const jsonLabel = computed(() =>
     ? t('stream.fixtureRecords')
     : events.value
       ? t('stream.fixtureEvents')
-      : t('testWorkbench.upstreamFixtureJson'),
+      : t('testWorkbench.serviceFixtureJson'),
 )
 const statusOptions = computed(() => {
   const available =
@@ -48,7 +48,7 @@ const statusOptions = computed(() => {
   return options.map((value) => {
     const matching =
       scenario.value === 'error'
-        ? errors.value.filter((error) => error.upstream_status === value)
+        ? errors.value.filter((error) => error.service_status === value)
         : []
     const label = matching.length === 1 ? String(value) + ' · ' + matching[0].code : String(value)
     return { value, label }
@@ -139,7 +139,7 @@ defineExpose({ validate, fixtureText })
 
 <template>
   <fieldset class="fixture-panel">
-    <legend>{{ t('testWorkbench.upstreamFixture') }}</legend>
+    <legend>{{ t('testWorkbench.serviceFixture') }}</legend>
     <small
       v-if="events"
       class="muted"
@@ -164,7 +164,7 @@ defineExpose({ validate, fixtureText })
       v-if="!events"
       class="fixture-status"
     >
-      <span>{{ t('testWorkbench.upstreamFixtureStatus') }}</span>
+      <span>{{ t('testWorkbench.serviceFixtureStatus') }}</span>
       <InputNumber
         v-if="scenario === 'custom'"
         :model-value="status"
@@ -172,14 +172,14 @@ defineExpose({ validate, fixtureText })
         :min="200"
         :max="599"
         :precision="0"
-        :input-attrs="{ 'aria-label': t('testWorkbench.upstreamFixtureStatus') }"
+        :input-attrs="{ 'aria-label': t('testWorkbench.serviceFixtureStatus') }"
         @update:model-value="(value) => value !== undefined && setStatus(value)"
       />
       <Select
         v-else
         :model-value="status"
         :disabled="disabled"
-        :aria-label="t('testWorkbench.upstreamFixtureStatus')"
+        :aria-label="t('testWorkbench.serviceFixtureStatus')"
         :options="statusOptions"
         @change="(value) => setStatus(Number(value))"
       />

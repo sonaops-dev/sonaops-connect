@@ -43,7 +43,7 @@ def drain_probes(a, fixture_service, application_id, request_ids):
             timeout=DRAIN_RELEASE_SECONDS,
         ).stdout
 
-    def upstream_streams():
+    def service_streams():
         state = execute(
             fixture_service,
             "python",
@@ -86,7 +86,7 @@ def drain_probes(a, fixture_service, application_id, request_ids):
         )
 
     return {
-        "upstream_streams_remaining": upstream_streams,
+        "service_streams_remaining": service_streams,
         "redis_leases_remaining": redis_leases,
         "audit_rows": audit_rows,
     }
@@ -143,7 +143,7 @@ def check_graceful_gateway_drain(a, open_stream, event, fixture_service, applica
                         samples = {name: observers.submit(probe) for name, probe in probes.items()}
                         report.update({name: future.result() for name, future in samples.items()})
                         assert (
-                            not report["upstream_streams_remaining"]
+                            not report["service_streams_remaining"]
                             and not report["redis_leases_remaining"]
                             and report["audit_rows"] == count
                         ), report
@@ -152,7 +152,7 @@ def check_graceful_gateway_drain(a, open_stream, event, fixture_service, applica
                     try:
                         a.eventually(assert_released, timeout=DRAIN_RELEASE_SECONDS)
                     except AssertionError:
-                        report["errors"].append("Upstream, Redis lease or audit release timed out")
+                        report["errors"].append("Service, Redis lease or audit release timed out")
                 report["release_seconds"] = time.monotonic() - stopped
                 if report["release_seconds"] > DRAIN_RELEASE_SECONDS:
                     report["errors"].append("Cleanup observation exceeded the three-second bound")
@@ -184,7 +184,7 @@ def check_gateway_drain(
     assert not report["errors"], report
     elapsed = report["connection_close_seconds"][0]
     print(
-        f"PASS actual Gateway grace, stream cancellation, upstream+lease+audit drain and restart recovery in {elapsed:.2f}s",
+        f"PASS actual Gateway grace, stream cancellation, service+lease+audit drain and restart recovery in {elapsed:.2f}s",
         flush=True,
     )
 

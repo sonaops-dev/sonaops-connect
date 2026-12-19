@@ -10,7 +10,7 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
-// A pool belongs to one upstream revision. Only the scheduler, never a
+// A pool belongs to one service revision. Only the scheduler, never a
 // request or a probe, holds mu during selection and accounting.
 type nodePool struct {
 	mu            sync.Mutex
@@ -36,7 +36,7 @@ type backendNode struct {
 	generation                                uint64
 }
 
-func newNodePool(spec contract.Upstream) *nodePool {
+func newNodePool(spec contract.Service) *nodePool {
 	p := &nodePool{least: spec.Balance == "least_connections", fail: spec.UnhealthyThreshold, recover: spec.HealthyThreshold}
 	for _, n := range spec.Nodes {
 		if n.Role == "disabled" {

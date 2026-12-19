@@ -42,7 +42,7 @@ SELECT ip_allowlist::text[], governance::jsonb FROM gateway.check_access(
 type CheckAccessParams struct {
 	ApplicationID pgtype.UUID
 	ApiID         pgtype.UUID
-	UpstreamID    pgtype.UUID
+	ServiceID     pgtype.UUID
 	CredentialID  pgtype.UUID
 	TokenID       pgtype.UUID
 }
@@ -56,7 +56,7 @@ func (q *Queries) CheckAccess(ctx context.Context, arg CheckAccessParams) (Check
 	row := q.db.QueryRow(ctx, checkAccess,
 		arg.ApplicationID,
 		arg.ApiID,
-		arg.UpstreamID,
+		arg.ServiceID,
 		arg.CredentialID,
 		arg.TokenID,
 	)
@@ -133,18 +133,18 @@ func (q *Queries) GetPortalSessionDeveloper(ctx context.Context, digest []byte) 
 	return developer_id, err
 }
 
-const getUpstreamCredential = `-- name: GetUpstreamCredential :one
-SELECT id::uuid, ciphertext::bytea FROM gateway.upstream_credential($1::uuid)
+const getServiceCredential = `-- name: GetServiceCredential :one
+SELECT id::uuid, ciphertext::bytea FROM gateway.service_credential($1::uuid)
 `
 
-type GetUpstreamCredentialRow struct {
+type GetServiceCredentialRow struct {
 	ID         pgtype.UUID
 	Ciphertext []byte
 }
 
-func (q *Queries) GetUpstreamCredential(ctx context.Context, upstreamID pgtype.UUID) (GetUpstreamCredentialRow, error) {
-	row := q.db.QueryRow(ctx, getUpstreamCredential, upstreamID)
-	var i GetUpstreamCredentialRow
+func (q *Queries) GetServiceCredential(ctx context.Context, serviceID pgtype.UUID) (GetServiceCredentialRow, error) {
+	row := q.db.QueryRow(ctx, getServiceCredential, serviceID)
+	var i GetServiceCredentialRow
 	err := row.Scan(&i.ID, &i.Ciphertext)
 	return i, err
 }

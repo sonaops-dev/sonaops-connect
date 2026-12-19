@@ -5,7 +5,7 @@ import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Button, Input, Textarea } from '@arco-design/web-vue'
+import { Button, Input, Select, Textarea } from '@arco-design/web-vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import DataTable from '../../../shared/src/DataTable.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
@@ -19,13 +19,25 @@ const access = useConsoleAccess()
 const props = defineProps<{ heading: PageHeading }>()
 import { admin } from '../consoleAPI'
 import type { Group } from '../consoleAPI'
+import { useProducts } from '../products'
+const { data: products, selectedProduct } = useProducts()
+const writableProducts = computed(() =>
+  products.value
+    .filter((product) => access.can('products:write', 'product', product.id))
+    .map((product) => ({ value: product.id, label: product.name })),
+)
+function initialProduct() {
+  if (writableProducts.value.some((product) => product.value === selectedProduct.value))
+    return selectedProduct.value
+  return writableProducts.value.length === 1 ? writableProducts.value[0].value : ''
+}
 const {
   data: groups,
   busy,
   error,
   status,
   refresh,
-} = usePageData(() => admin.list<Group>('groups'), [])
+} = usePageData(() => admin.list<Group>('api-groups'), [])
 providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const record = ref<Group>()
@@ -61,18 +73,26 @@ function openGroup(row?: Group) {
   if (status.value !== 'ready' || saving.value) return
   actionError.value = ''
   originalGroup.value = row ? { ...row } : undefined
-  record.value = row ? { ...row } : { id: '', name: '', description: '' }
+  record.value = row
+    ? { ...row }
+    : { id: '', name: '', description: '', product_id: initialProduct() }
   initialRecord.value = JSON.stringify(record.value)
 }
 async function save() {
   const entry = record.value
-  if (!entry || status.value !== 'ready' || changed.value || saving.value) return
+  if (!entry || status.value !== 'ready' || changed.value || saving.value || !entry.product_id)
+    return
   return run(async () => {
-    await admin.send(entry.id ? 'groups/' + entry.id : 'groups', entry.id ? 'PUT' : 'POST', {
-      name: entry.name,
-      key: entry.key || undefined,
-      description: entry.description,
-    })
+    await admin.send(
+      entry.id ? 'api-groups/' + entry.id : 'api-groups',
+      entry.id ? 'PUT' : 'POST',
+      {
+        ...(!entry.id ? { product_id: entry.product_id } : {}),
+        name: entry.name,
+        key: entry.key || undefined,
+        description: entry.description,
+      },
+    )
     record.value = undefined
     await refresh()
   }, t('enableDialog.changesSaved'))
@@ -82,9 +102,13 @@ const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
 const page = ref(1)
 const pageSize = ref(10)
 const visibleGroups = computed(() =>
-  groups.value.filter((row) => matches([row.name, row.description])),
+  groups.value.filter(
+    (row) =>
+      (!selectedProduct.value || row.product_id === selectedProduct.value) &&
+      matches([row.name, row.description, row.product]),
+  ),
 )
-watch(search, () => {
+watch([search, selectedProduct], () => {
   page.value = 1
 })
 </script>
@@ -99,7 +123,7 @@ watch(search, () => {
     :reload-disabled="saving"
     ><template #actions>
       <Button
-        v-if="access.isAdmin()"
+        v-if="access.can('api-groups:write') && writableProducts.length"
         type="primary"
         :disabled="status !== 'ready' || saving"
         @click="openGroup()"
@@ -124,15 +148,21 @@ watch(search, () => {
           v-model:page-size="pageSize"
           :scroll-key="`${search}/${page}/${pageSize}`"
           :rows="visibleGroups"
-          :column-widths="[220]"
-          :columns="[t('groups.groupName'), t('common.description'), t('common.actions')]"
+          :column-widths="[220, 160]"
+          :columns="[
+            t('groups.groupName'),
+            t('products.product'),
+            t('common.description'),
+            t('common.actions'),
+          ]"
         >
           <template #default="{ row: r, column }">
             <span v-if="column === 0">{{ r.name }}</span>
-            <template v-if="column === 1">{{ r.description || '-' }}</template>
-            <template v-if="column === 2"
+            <template v-if="column === 1">{{ r.product || '-' }}</template>
+            <template v-if="column === 2">{{ r.description || '-' }}</template>
+            <template v-if="column === 3"
               ><Button
-                v-if="access.can('groups:write', 'api_group', r.id)"
+                v-if="access.can('api-groups:write', 'api_group', r.id)"
                 type="text"
                 :disabled="status !== 'ready' || saving"
                 :aria-label="
@@ -163,7 +193,7 @@ watch(search, () => {
         :title="record.id ? t('groups.editApiGroup') : t('groups.newApiGroup')"
         :submit="t('common.save')"
         :busy="saving"
-        :submit-disabled="status !== 'ready' || changed"
+        :submit-disabled="status !== 'ready' || changed || !record.product_id"
         :error="actionError"
         @close="closeGroup"
         @submit="save"
@@ -180,6 +210,21 @@ watch(search, () => {
         >
           {{ t('pageView.recordChanged') }}
         </p>
+        <div
+          v-if="!record.id"
+          class="control-field"
+        >
+          <span>{{ t('products.title') }}</span>
+          <Select
+            v-model="record.product_id"
+            :aria-label="t('products.select')"
+            :placeholder="t('products.select')"
+            :options="writableProducts"
+            :disabled="saving"
+            allow-search
+          />
+        </div>
+        <p v-else-if="record.product">{{ record.product }}</p>
         <p v-if="record.key">
           <code>{{ record.key }}</code>
           <CopyButton
@@ -202,6 +247,7 @@ watch(search, () => {
             v-model="record.key"
             :disabled="saving"
             :max-length="80"
+            :input-attrs="{ 'aria-label': t('groups.stableGroupKey') }"
             placeholder="orders"
             ><template #suffix
               ><SuggestKey

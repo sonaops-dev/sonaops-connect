@@ -7,7 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-type upstreamSignal struct {
+type serviceSignal struct {
 	ID         string `json:"id"`
 	Identifier string `json:"identifier"`
 	Success    int64  `json:"success"`
@@ -21,21 +21,21 @@ type releaseSignals struct {
 	Added           int64            `json:"added"`
 	Removed         int64            `json:"removed"`
 	Changed         int64            `json:"changed"`
-	UpstreamChanges int64            `json:"upstream_changes"`
+	ServiceChanges int64            `json:"service_changes"`
 	From            time.Time        `json:"from"`
 	To              time.Time        `json:"to"`
-	Upstreams       []upstreamSignal `json:"upstreams"`
+	Services       []serviceSignal `json:"services"`
 }
 
 // Use the exact release that served the request. Never attach an older
-// observation to the upstream currently selected by a draft.
+// observation to the service currently selected by a draft.
 func readReleaseSignals(ctx context.Context, tx pgx.Tx, version int64, w overviewWindow) (releaseSignals, error) {
 	out := releaseSignals{From: w.from, To: w.to}
 	err := tx.QueryRow(ctx, `WITH snapshots AS MATERIALIZED (
  SELECT id,snapshot->'payload' AS payload FROM gateway.versions WHERE id<=$1 ORDER BY id DESC LIMIT 2
  ), entries AS (
  SELECT id,kind,entry->>'id' AS key,entry FROM snapshots
- CROSS JOIN (VALUES('routes'),('upstreams')) AS kinds(kind)
+ CROSS JOIN (VALUES('routes'),('services')) AS kinds(kind)
  CROSS JOIN LATERAL jsonb_array_elements(payload->kind) entry
  ), delta AS (
  SELECT coalesce(a.kind,b.kind) AS kind,a.entry AS current,b.entry AS previous
@@ -46,16 +46,16 @@ func readReleaseSignals(ctx context.Context, tx pgx.Tx, version int64, w overvie
  count(*) FILTER(WHERE kind='routes' AND previous IS NULL),
  count(*) FILTER(WHERE kind='routes' AND current IS NULL),
  count(*) FILTER(WHERE kind='routes' AND current IS NOT NULL AND previous IS NOT NULL),
- count(*) FILTER(WHERE kind='upstreams')
- FROM delta`, version).Scan(&out.PreviousID, &out.Added, &out.Removed, &out.Changed, &out.UpstreamChanges)
+ count(*) FILTER(WHERE kind='services')
+ FROM delta`, version).Scan(&out.PreviousID, &out.Added, &out.Removed, &out.Changed, &out.ServiceChanges)
 	if err != nil {
 		return out, err
 	}
 	rows, err := tx.Query(ctx, `WITH mapping AS MATERIALIZED (
- SELECT r->>'id' AS api_id,r->>'upstream_id' AS upstream_id FROM gateway.versions v
+ SELECT r->>'id' AS api_id,r->>'service_id' AS service_id FROM gateway.versions v
  CROSS JOIN LATERAL jsonb_array_elements(v.snapshot->'payload'->'routes') r WHERE v.id=$1
  ), observations AS (
- SELECT m.upstream_id,c.upstream_observation AS result,c.termination_reason AS reason,count(*) AS n
+ SELECT m.service_id,c.service_observation AS result,c.termination_reason AS reason,count(*) AS n
  FROM audit.calls c JOIN mapping m ON m.api_id=c.api_id
  WHERE c.version_id=$1 AND c.occurred_at >= $2 AND c.occurred_at < $3
  GROUP BY 1,2,3
@@ -65,11 +65,11 @@ func readReleaseSignals(ctx context.Context, tx pgx.Tx, version int64, w overvie
  coalesce(sum(n) FILTER(WHERE result='failure'),0)::bigint AS failures,
  coalesce(sum(n) FILTER(WHERE result='ignored'),0)::bigint,
  coalesce((array_agg(reason ORDER BY n DESC,reason) FILTER(WHERE result='failure'))[1],'')
- FROM observations o JOIN management.upstreams u ON u.id::text=o.upstream_id
+ FROM observations o JOIN management.services u ON u.id::text=o.service_id
  GROUP BY u.id,u.identifier ORDER BY failures DESC,sum(n) DESC,u.id LIMIT 5`, version, w.from, w.to)
 	if err != nil {
 		return out, err
 	}
-	out.Upstreams, err = pgx.CollectRows(rows, pgx.RowToStructByPos[upstreamSignal])
+	out.Services, err = pgx.CollectRows(rows, pgx.RowToStructByPos[serviceSignal])
 	return out, err
 }

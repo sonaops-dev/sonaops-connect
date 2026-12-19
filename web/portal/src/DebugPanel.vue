@@ -451,7 +451,7 @@ async function run(confirmedCancel = false) {
     url.search = new URLSearchParams(query.value.trim()).toString()
     const records = active.public_response.mode === 'records'
     const streaming = active.public_response.mode !== 'single'
-    const canResume = active.stream_policy?.resume === 'upstream_cursor'
+    const canResume = active.stream_policy?.resume === 'service_cursor'
     const media = records ? 'application/x-ndjson' : 'text/event-stream'
     const headers = new Headers({
       Accept: streaming
@@ -883,7 +883,7 @@ function confirmCancel() {
                 :fields="displayRoute?.public_request.query"
               />
               <FormItem
-                v-if="displayRoute?.stream_policy?.resume === 'upstream_cursor'"
+                v-if="displayRoute?.stream_policy?.resume === 'service_cursor'"
                 :label="t('stream.lastEventID')"
               >
                 <SecretInput

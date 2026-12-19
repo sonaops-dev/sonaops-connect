@@ -22,7 +22,7 @@ type snapshot struct {
 	version    int64
 	schema     int
 	routes     map[string][]*route
-	upstreams  map[string]*upstream
+	services   map[string]*service
 	mu         sync.Mutex
 	retired    bool
 	stopHealth context.CancelFunc
@@ -42,8 +42,8 @@ type route struct {
 	governance            contract.GovernanceLimits
 	spec                  contract.Route
 	id                    pgtype.UUID
-	upstreamID            pgtype.UUID
-	upstream              *upstream
+	serviceID             pgtype.UUID
+	service               *service
 	plan                  *contract.Plan
 	taskDependencies      []pgtype.UUID
 	specificity           int
@@ -66,7 +66,7 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 	}
 	result := &snapshot{
 		generation: generation, version: version, schema: contract.SnapshotSchemaVersion, policy: contents.Policy,
-		routes: map[string][]*route{}, upstreams: map[string]*upstream{},
+		routes: map[string][]*route{}, services: map[string]*service{},
 	}
 	complete := false
 	defer func() {
@@ -74,26 +74,26 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 			result.retire()
 		}
 	}()
-	for _, spec := range contents.Upstreams {
-		upstream, err := newUpstream(spec, policy, contents.Policy)
+	for _, spec := range contents.Services {
+		service, err := newService(spec, policy, contents.Policy)
 		if err != nil {
-			return nil, fmt.Errorf("upstream validation failed: %w", err)
+			return nil, fmt.Errorf("service validation failed: %w", err)
 		}
-		result.upstreams[spec.ID] = upstream
+		result.services[spec.ID] = service
 	}
 	taskDependencies := contract.TaskDependencies(contents.Routes)
 	for _, resolved := range routes {
 		item := resolved.Route
 		id, ok := platform.ParseUUID(item.ID)
-		upstreamID, validUpstream := platform.ParseUUID(item.UpstreamID)
-		if !ok || !validUpstream {
-			return nil, errors.New("invalid route or upstream identity")
+		serviceID, validService := platform.ParseUUID(item.ServiceID)
+		if !ok || !validService {
+			return nil, errors.New("invalid route or service identity")
 		}
-		upstream := result.upstreams[item.UpstreamID]
-		if upstream == nil {
-			return nil, errors.New("route references an unavailable upstream")
+		service := result.services[item.ServiceID]
+		if service == nil {
+			return nil, errors.New("route references an unavailable service")
 		}
-		if err := contract.ValidateRouteUpstream(item, upstream.spec); err != nil {
+		if err := contract.ValidateRouteService(item, service.spec); err != nil {
 			return nil, err
 		}
 		declaredTimeout, declaredRate := item.TimeoutMS, item.RatePerMinute
@@ -113,7 +113,7 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 		}
 		specificity := strings.Count(item.Path, "/") - strings.Count(item.Path, "{")
 		result.routes[item.Method] = append(result.routes[item.Method], &route{
-			inbound: resolved.Inbound, declaredTimeoutMS: declaredTimeout, declaredRatePerMinute: declaredRate, spec: item, id: id, upstreamID: upstreamID, upstream: upstream, plan: resolved.Plan, specificity: specificity,
+			inbound: resolved.Inbound, declaredTimeoutMS: declaredTimeout, declaredRatePerMinute: declaredRate, spec: item, id: id, serviceID: serviceID, service: service, plan: resolved.Plan, specificity: specificity,
 			taskDependencies: required,
 		})
 	}
@@ -129,15 +129,15 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 	return result, nil
 }
 
-// A circuit belongs to one immutable upstream configuration and its resolved
+// A circuit belongs to one immutable service configuration and its resolved
 // settings. Keep sharing its observations across a snapshot handoff without
 // sharing transports or auth clients, which have their own snapshot lifetime.
 func (s *snapshot) inheritCircuits(previous *snapshot) {
 	if previous == nil {
 		return
 	}
-	for id, candidate := range s.upstreams {
-		prior := previous.upstreams[id]
+	for id, candidate := range s.services {
+		prior := previous.services[id]
 		if prior != nil && prior.spec.Revision == candidate.spec.Revision &&
 			prior.spec.BreakerFailures == candidate.spec.BreakerFailures &&
 			prior.spec.BreakerCooldownMS == candidate.spec.BreakerCooldownMS {
@@ -187,8 +187,8 @@ func (s *snapshot) retire() {
 
 func (s *snapshot) closeIfIdle() {
 	if s.retired && s.inUse == 0 {
-		for _, upstream := range s.upstreams {
-			upstream.closeIdle()
+		for _, service := range s.services {
+			service.closeIdle()
 		}
 	}
 }

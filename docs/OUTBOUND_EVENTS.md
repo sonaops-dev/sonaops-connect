@@ -8,7 +8,7 @@
 2. 管理员在控制台通过 `POST /manage/admin/event-types` 创建草稿。字段为 `key`、`version`、`group_id`、`source_id`、`schema`。例如稳定键 `orders.ready`，版本字符串 `v1`。版本以字母或数字开头，可用字母、数字、点、下划线、中划线，最多 40 字符。公开 Schema 使用平台内联契约，校验 `data`。每组键和版本唯一，定义不可变，修改时创建新版本。业务分组不赋权。
 3. `POST /event-types/{id}/publish` 使用空对象发布。控制台接口以 `/manage/admin` 为前缀，管理 REST 以 `/v1` 为前缀。发布定义要求 `events:manage` 和对应 `event_type` 资源权限。管理员通过 `PUT /manage/admin/event-types/{id}/grants` 传入 `{"developer_ids":["开发者 UUID"]}` 全量设置接收授权。空数组撤销全部授权。撤权会清除端点选择，重新授权后需要重新选择。
 4. 来源客户端还需要在 `events:publish` 下分别绑定 `event_type` 和目标 `application` 或 `developer` 的 UUID。管理员可先从 `GET /manage/admin/management-clients/{id}/resource-permissions` 读取现有权限，再通过 `PUT /manage/admin/resource-permissions` 全量替换，保留无关条目。事件来源、接收授权和 API 授权分别管理。
-5. 管理员可通过 `GET /manage/admin/event-types/{id}/bundle` 离线导出 `api_version=sonaops.io/v9`、`kind=EventType`、`key`、`version` 和 `schema`。目标环境通过 `POST /manage/admin/event-types/import` 提交 `bundle` 及本地 `group_id`、`source_id`，仅创建新草稿。同键同版本冲突，未知字段拒绝。来源身份、权限、端点、密钥、投递和选择均留在本地。事件在 Server 数据库中即时生效，不进入 Gateway 快照。
+5. 管理员可通过 `GET /manage/admin/event-types/{id}/bundle` 离线导出 `api_version=sonaops.io/v10`、`kind=EventType`、`key`、`version` 和 `schema`。目标环境通过 `POST /manage/admin/event-types/import` 提交 `bundle` 及本地 `group_id`、`source_id`，仅创建新草稿。同键同版本冲突，未知字段拒绝。来源身份、权限、端点、密钥、投递和选择均留在本地。事件在 Server 数据库中即时生效，不进入 Gateway 快照。
 
 ## 我的应用和签名验证
 

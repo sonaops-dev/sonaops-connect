@@ -15,7 +15,7 @@ import (
 
 func seedRegressionCase(t *testing.T, s *service, ctx context.Context, id string) {
 	t.Helper()
-	d := caseDefinition{Input: &caseInput{}, Fixture: &candidateFixture{Status: 200}, Expectation: caseExpectation{Kind: "exchange", Upstream: &sampleUpstream{}, Response: &sampleResponse{Status: 200, Code: "OK", Data: []byte("null")}}}
+	d := caseDefinition{Input: &caseInput{}, Fixture: &candidateFixture{Status: 200}, Expectation: caseExpectation{Kind: "exchange", Service: &sampleService{}, Response: &sampleResponse{Status: 200, Code: "OK", Data: []byte("null")}}}
 	if _, err := s.changeCase(ctx, id, "regression", 0, &d); err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func seedRegressionCase(t *testing.T, s *service, ctx context.Context, id string
 
 func verifyRegression(t *testing.T, s *service, ctx context.Context, p apiChangePreview) {
 	t.Helper()
-	if _, err := s.commitUpstreamApply(ctx, p.Upstream.ID, upstreamApplyInput{PreviewID: p.ID}); err == nil {
+	if _, err := s.commitServiceApply(ctx, p.Service.ID, serviceApplyInput{PreviewID: p.ID}); err == nil {
 		t.Fatal("missing run allowed")
 	}
 	run, err := s.regression(ctx, p.ID, "", p.Revision, 0, false)
@@ -65,7 +65,7 @@ func verifyRegression(t *testing.T, s *service, ctx context.Context, p apiChange
 			break
 		}
 	}
-	if run.Status != "passed" || run.Passed != len(p.Upstream.AffectedAPIs) {
+	if run.Status != "passed" || run.Passed != len(p.Service.AffectedAPIs) {
 		t.Fatalf("unexpected regression status: %+v", run)
 	}
 }
@@ -77,8 +77,8 @@ func verifyLiveRegression(t *testing.T, s *service, ctx context.Context, p apiCh
 	var called atomic.Int32
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in gatewayDraftTest
-		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Upstream.Nodes[0].Host != "orders-v2.test" || in.Route.ID != api || in.Mode != "live" || !in.ConfirmLive || in.Fixture != nil {
-			t.Error("live target did not use published route and proposed upstream")
+		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Service.Nodes[0].Host != "orders-v2.test" || in.Route.ID != api || in.Mode != "live" || !in.ConfirmLive || in.Fixture != nil {
+			t.Error("live target did not use published route and proposed service")
 			http.Error(w, "invalid", 400)
 			return
 		}
@@ -109,12 +109,12 @@ func verifyLiveRegression(t *testing.T, s *service, ctx context.Context, p apiCh
 			t.Fatalf("missing safe field path: %+v", item)
 		}
 	}
-	if _, err = s.commitUpstreamApply(ctx, p.Upstream.ID, upstreamApplyInput{PreviewID: p.ID}); err == nil {
+	if _, err = s.commitServiceApply(ctx, p.Service.ID, serviceApplyInput{PreviewID: p.ID}); err == nil {
 		t.Fatal("live failure accepted")
 	}
 	retry, err := live(api)
 	expected := "passed"
-	if len(p.Upstream.Regression.Uncovered) > 0 {
+	if len(p.Service.Regression.Uncovered) > 0 {
 		expected = "failed"
 	}
 	if err != nil || retry.Status != expected || retry.Passed != 2 || called.Load() != 2 {
@@ -122,9 +122,9 @@ func verifyLiveRegression(t *testing.T, s *service, ctx context.Context, p apiCh
 	}
 }
 
-func verifyCancelledRegression(t *testing.T, s *service, ctx context.Context, upstream, api string) {
+func verifyCancelledRegression(t *testing.T, s *service, ctx context.Context, service, api string) {
 	t.Helper()
-	p, err := s.planUpstreamApply(ctx, upstream, 5)
+	p, err := s.planServiceApply(ctx, service, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func verifyCancelledRegression(t *testing.T, s *service, ctx context.Context, up
 	if err = <-done; err == nil {
 		t.Fatal("late result accepted")
 	}
-	if _, err = s.commitUpstreamApply(ctx, upstream, upstreamApplyInput{PreviewID: p.ID}); err == nil {
+	if _, err = s.commitServiceApply(ctx, service, serviceApplyInput{PreviewID: p.ID}); err == nil {
 		t.Fatal("cancelled run applied")
 	}
 }
@@ -217,7 +217,7 @@ func TestRegressionLiveEligibility(t *testing.T) {
 	}
 	for _, change := range []func(*contract.Route){
 		func(r *contract.Route) { r.Method = "POST" },
-		func(r *contract.Route) { r.UpstreamMethod = "PUT" },
+		func(r *contract.Route) { r.ServiceMethod = "PUT" },
 		func(r *contract.Route) { r.CallPolicy = &contract.CallPolicy{} },
 		func(r *contract.Route) { r.Task = &contract.TaskOperation{} },
 		func(r *contract.Route) { r.PublicResponse.Format = "raw" },
@@ -232,7 +232,7 @@ func TestRegressionLiveEligibility(t *testing.T) {
 	}
 }
 
-func verifyRegressionPermissions(t *testing.T, s *service, ctx context.Context, admin, upstream, a, b string) {
+func verifyRegressionPermissions(t *testing.T, s *service, ctx context.Context, admin, service, a, b string) {
 	t.Helper()
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
@@ -241,21 +241,21 @@ func verifyRegressionPermissions(t *testing.T, s *service, ctx context.Context, 
 	defer tx.Rollback(ctx)
 	_, err = tx.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
  VALUES ('management_client',$1,'apis:simulate','api',$2,$4),
- ('management_client',$1,'upstreams:apply','api',$3,$4),
+ ('management_client',$1,'services:apply','api',$3,$4),
  ('management_client',$1,'apis:read','api',$3,$4),
  ('management_client',$1,'apis:simulate','api',$3,$4)`, actor(ctx).ID, a, b, admin)
 	if err != nil {
 		t.Fatal(err)
 	}
 	refs := []routeChange{{ID: a}, {ID: b}}
-	if err = authorizeUpstreamImpact(ctx, tx, upstream, refs); err != nil {
+	if err = authorizeServiceImpact(ctx, tx, service, refs); err != nil {
 		t.Fatal(err)
 	}
 	_, err = tx.Exec(ctx, `DELETE FROM management.resource_permissions WHERE actor_key=$1 AND resource_id=$2 AND scope='apis:simulate'`, actor(ctx).ID, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = authorizeUpstreamImpact(ctx, tx, upstream, refs); err == nil {
+	if err = authorizeServiceImpact(ctx, tx, service, refs); err == nil {
 		t.Fatal("missing simulation permission accepted")
 	}
 }
@@ -263,10 +263,10 @@ func verifyRegressionPermissions(t *testing.T, s *service, ctx context.Context, 
 func TestRegressionSyntheticRawExchange(t *testing.T) {
 	route := fixtureBundle().APIs[0].Definition.Route(platform.UUID(), platform.UUID())
 	route.ID = platform.UUID()
-	route.Method, route.UpstreamMethod = "POST", "POST"
+	route.Method, route.ServiceMethod = "POST", "POST"
 	route.RequestMode, route.ResponseMode = "passthrough", "passthrough"
 	route.PublicRequest = contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf"}, MaxBytes: 10}}
-	route.UpstreamRequest = route.PublicRequest
+	route.ServiceRequest = route.PublicRequest
 	route.PublicResponse = contract.ResponseSpec{Format: "raw", Mode: "single", Status: 200, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf"}, MaxBytes: 10}}
 	route.Outcome = contract.Outcome{SuccessStatuses: []int{200}}
 	route.Bindings = nil
@@ -275,7 +275,7 @@ func TestRegressionSyntheticRawExchange(t *testing.T) {
 	summary := contract.SummarizeRaw(payload.ContentType, make([]byte, 10))
 	data, _ := json.Marshal(summary)
 	d := caseDefinition{Input: &caseInput{}, Fixture: &candidateFixture{Status: 200}, SyntheticRaw: &syntheticRaw{Request: &payload, Response: &payload}, Expectation: caseExpectation{
-		Kind: "exchange", Upstream: &sampleUpstream{HasBody: true, Raw: &summary}, Response: &sampleResponse{Status: 200, Code: "OK", Data: data},
+		Kind: "exchange", Service: &sampleService{HasBody: true, Raw: &summary}, Response: &sampleResponse{Status: 200, Code: "OK", Data: data},
 	}}
 	if err := validateStoredCase(d); err != nil {
 		t.Fatal(err)
@@ -299,15 +299,15 @@ func TestRegressionSyntheticRawExchange(t *testing.T) {
 }
 
 func TestRegressionNDJSONDataset(t *testing.T) {
-	route := contract.Route{ID: platform.UUID(), Name: "Export", Method: "GET", Path: "/api/export", UpstreamMethod: "GET", UpstreamPath: "/export",
+	route := contract.Route{ID: platform.UUID(), Name: "Export", Method: "GET", Path: "/api/export", ServiceMethod: "GET", ServicePath: "/export",
 		RequestMode: "transform", ResponseMode: "transform",
-		PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"},
+		PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"},
 		PublicResponse: contract.ResponseSpec{Mode: "records", Format: "ndjson", Status: 200,
 			Schema:  &contract.Schema{Type: "object", Properties: map[string]contract.Schema{"type": {Type: "string"}}, Required: []string{"type"}},
 			Mapping: &contract.Projection{Properties: map[string]contract.Projection{"type": {From: "kind"}}}},
 		Outcome:      contract.Outcome{SuccessStatuses: []int{200}},
 		StreamPolicy: &contract.StreamPolicy{Kind: "finite", Resume: "none", Completion: "record", TerminalField: "type", TerminalValue: "done", IdleTimeoutMS: 1000, MaxDurationMS: 3000, MaxEventBytes: 1024, MaxEvents: 5, MaxBytes: 4096, EmitErrorRecord: true}}
-	job := regressionJob{API: route.ID, Key: "records", Definition: []byte(`{"input":{},"fixture":{"status":200,"records":[{"kind":"{{kind}}"}]},"expectation":{"kind":"exchange","upstream":{},"response":{"status":200,"code":"OK","data":{"records":[{"type":"done"}]}}},"dataset":[{"key":"complete","values":{"kind":"done"}},{"key":"incomplete","values":{"kind":"entry"}}]}`)}
+	job := regressionJob{API: route.ID, Key: "records", Definition: []byte(`{"input":{},"fixture":{"status":200,"records":[{"kind":"{{kind}}"}]},"expectation":{"kind":"exchange","service":{},"response":{"status":200,"code":"OK","data":{"records":[{"type":"done"}]}}},"dataset":[{"key":"complete","values":{"kind":"done"}},{"key":"incomplete","values":{"kind":"entry"}}]}`)}
 	var svc service
 	got := svc.executeRegression(t.Context(), apiChangePreview{}, route, job, false)
 	if got.status != "failed" || got.success || len(got.differences) != 1 || got.differences[0] != "/dataset/incomplete/fixture" {
@@ -321,9 +321,9 @@ func TestRegressionNDJSONDataset(t *testing.T) {
 func TestRegressionSessionAndFiniteStream(t *testing.T) {
 	var svc service
 	route := contract.Route{
-		ID: platform.UUID(), Name: "Conversation", Method: "GET", Path: "/api/session", UpstreamMethod: "GET", UpstreamPath: "/session",
+		ID: platform.UUID(), Name: "Conversation", Method: "GET", Path: "/api/session", ServiceMethod: "GET", ServicePath: "/session",
 		RequestMode: "transform", ResponseMode: "transform",
-		PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"},
+		PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"},
 		PublicResponse: contract.ResponseSpec{Mode: "session", Format: "websocket", Status: 101},
 		Outcome:        contract.Outcome{SuccessStatuses: []int{101}},
 	}
@@ -333,12 +333,12 @@ func TestRegressionSessionAndFiniteStream(t *testing.T) {
 	}
 	route.WebSocketPolicy = &contract.WebSocketPolicy{
 		WebSocketLimits:  contract.WebSocketLimits{MaxMessageBytes: 128, MaxMessages: 8, MaxBytes: 512, MaxDurationMS: 5000, IdleTimeoutMS: 1500, HeartbeatIntervalMS: 200, WriteTimeoutMS: 1000},
-		ClientToUpstream: message, UpstreamToClient: message,
+		ClientToService: message, ServiceToClient: message,
 	}
 	run := func(fixture candidateFixture, want string, success bool) {
 		t.Helper()
 		d := caseDefinition{Input: &caseInput{}, Fixture: &fixture, Expectation: caseExpectation{
-			Kind: "exchange", Upstream: &sampleUpstream{}, Response: &sampleResponse{Status: fixture.Status, Code: "OK", Data: json.RawMessage(want)},
+			Kind: "exchange", Service: &sampleService{}, Response: &sampleResponse{Status: fixture.Status, Code: "OK", Data: json.RawMessage(want)},
 		}}
 		raw, err := json.Marshal(d)
 		if err != nil {
@@ -350,12 +350,12 @@ func TestRegressionSessionAndFiniteStream(t *testing.T) {
 		}
 	}
 	ws := candidateFixture{Status: 101, Messages: []webSocketSampleMessage{
-		{Direction: "client_to_upstream", Data: json.RawMessage(`{"flag":false}`)},
-		{Direction: "upstream_to_client", Data: json.RawMessage(`{"flag":true}`)},
+		{Direction: "client_to_service", Data: json.RawMessage(`{"flag":false}`)},
+		{Direction: "service_to_client", Data: json.RawMessage(`{"flag":true}`)},
 	}}
-	const frames = `{"messages":[{"direction":"client_to_upstream","data":false},{"direction":"upstream_to_client","data":true}]}`
+	const frames = `{"messages":[{"direction":"client_to_service","data":false},{"direction":"service_to_client","data":true}]}`
 	run(ws, frames, true)
-	ws.Messages[1].Direction = "client_to_upstream"
+	ws.Messages[1].Direction = "client_to_service"
 	run(ws, frames, false)
 	route.WebSocketPolicy = nil
 	route.PublicResponse = contract.ResponseSpec{Mode: "events", Format: "sse", Status: 200, Events: map[string]contract.EventSpec{

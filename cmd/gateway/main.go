@@ -38,18 +38,18 @@ func main() {
 }
 
 func runtimeConfig() (gateway.Config, error) {
-	master, err := platform.ReadUpstreamMasterKey(platform.Required("UPSTREAM_MASTER_KEY_FILE"))
+	master, err := platform.ReadServiceMasterKey(platform.Required("SERVICE_MASTER_KEY_FILE"))
 	if err != nil {
 		return gateway.Config{}, err
 	}
-	control, err := os.ReadFile(platform.Required("UPSTREAM_CONTROL_TOKEN_FILE"))
+	control, err := os.ReadFile(platform.Required("SERVICE_CONTROL_TOKEN_FILE"))
 	if err != nil {
-		return gateway.Config{}, errors.New("could not read upstream control token")
+		return gateway.Config{}, errors.New("could not read service control token")
 	}
 	token := strings.TrimSpace(string(control))
 	raw, err := hex.DecodeString(token)
 	if err != nil || len(raw) != 32 {
-		return gateway.Config{}, errors.New("upstream control token must contain 32 hex-encoded bytes")
+		return gateway.Config{}, errors.New("service control token must contain 32 hex-encoded bytes")
 	}
 	clear(raw)
 	name := strings.TrimSpace(os.Getenv("GATEWAY_INSTANCE_NAME"))
@@ -68,7 +68,7 @@ func runtimeConfig() (gateway.Config, error) {
 		InstanceName:     name,
 		MasterKey:        master,
 		ControlToken:     token,
-		ControlCIDR:      platform.Required("UPSTREAM_CONTROL_CIDR"),
+		ControlCIDR:      platform.Required("SERVICE_CONTROL_CIDR"),
 		ConsoleOrigin:    platform.Origin(platform.Required("CONSOLE_ORIGIN")).String(),
 		PortalOrigin:     platform.Origin(platform.Required("PORTAL_ORIGIN")).String(),
 		PlatformCIDRs:    strings.Split(platform.Required("PLATFORM_NETWORK_CIDRS"), ","),

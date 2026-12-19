@@ -31,7 +31,7 @@ func TestJSONCredentialRedactionCannotViolatePublicSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	origin, _ := url.Parse(server.URL)
-	item := &route{spec: spec, plan: plan, upstream: &upstream{pool: fixtureNodes(*origin), pools: outboundPools{short: server.Client(), continuous: server.Client()}}}
+	item := &route{spec: spec, plan: plan, service: &service{pool: fixtureNodes(*origin), pools: outboundPools{short: server.Client(), continuous: server.Client()}}}
 	record := callRecord{}
 	result := item.sendWithDiagnostics(context.Background(), contract.BuiltRequest{Path: map[string]string{"identifier": "safe"}}, platform.UUID(), secret, nil, &record)
 	record.settle()
@@ -67,7 +67,7 @@ func TestSSECredentialRedactionRejectsInvalidEventBeforeEmission(t *testing.T) {
 	response := httptest.NewRecorder()
 	item.sendStream(response, httptest.NewRequest("GET", "/", nil), record, contract.BuiltRequest{}, secret, nil)
 	output := response.Body.String()
-	if record.code != "UPSTREAM_RESPONSE_INVALID" || !strings.Contains(output, "event: stream_error") {
+	if record.code != "SERVICE_RESPONSE_INVALID" || !strings.Contains(output, "event: stream_error") {
 		t.Fatalf("missing controlled stream error %s %s", record.code, output)
 	}
 	if strings.Contains(output, secret) || strings.Contains(output, "event: delta") {

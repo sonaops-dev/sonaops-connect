@@ -7,7 +7,7 @@ import { t, type MessageKey } from '../../shared/src/locale'
 import { admin } from './consoleAPI'
 import { useConsoleAccess } from './access'
 
-type Root = { kind: 'upstream' | 'schema' | 'api' | 'global'; id?: string; revision?: string }
+type Root = { kind: 'service' | 'schema' | 'api' | 'global'; id?: string; revision?: string }
 type Node = { id: string; key: string; revision: string }
 type Report = {
   base_version: number
@@ -16,7 +16,7 @@ type Report = {
     name: string
     method: string
     path: string
-    upstream?: Node
+    service?: Node
     schemas: Node[]
   }[]
   applications: {
@@ -162,20 +162,20 @@ function short(revision: string) {
         </h3>
         <code>{{ api.method }} {{ api.path }}</code>
         <div
-          v-if="api.upstream"
+          v-if="api.service"
           class="line"
         >
-          <span>{{ t('deps.upstream') }}</span>
+          <span>{{ t('deps.service') }}</span>
           <a
-            :href="'#upstreams?id=' + api.upstream.id"
+            :href="'#services?id=' + api.service.id"
             @click="close"
-            >{{ api.upstream.key }}</a
+            >{{ api.service.key }}</a
           >
-          <code :title="api.upstream.revision">{{ short(api.upstream.revision) }}</code>
+          <code :title="api.service.revision">{{ short(api.service.revision) }}</code>
           <Button
             type="text"
-            v-if="root.kind !== 'upstream'"
-            @click="show({ kind: 'upstream', id: api.upstream.id })"
+            v-if="root.kind !== 'service'"
+            @click="show({ kind: 'service', id: api.service.id })"
             >{{ t('deps.related') }}</Button
           >
         </div>

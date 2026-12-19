@@ -53,11 +53,11 @@ func TestStandardWebhookBindsExactBytesAndMetadata(t *testing.T) {
 func TestInboundRevisionIsolatedFromAPIAndResponse(t *testing.T) {
 	snapshot := snapshotFixture()
 	endpoint := InboundEndpoint{
-		UpstreamID: snapshot.Upstreams[0].ID,
+		ServiceID: snapshot.Services[0].ID,
 		InboundDefinition: InboundDefinition{
-			Key: "alerts", Name: "Alerts", Path: "/api/webhooks/alerts", UpstreamPath: "/consume",
+			Key: "alerts", Name: "Alerts", Path: "/api/webhooks/alerts", ServicePath: "/consume",
 			RequestMode: "passthrough", PublicRequest: RequestSpec{Format: "json", BodyRequired: true},
-			UpstreamRequest: RequestSpec{Format: "json"}, Bindings: []Binding{},
+			ServiceRequest: RequestSpec{Format: "json"}, Bindings: []Binding{},
 			ToleranceSeconds: 300, RetentionSeconds: 3600, MaxBodyBytes: 4096,
 		},
 	}

@@ -12,9 +12,9 @@ import (
 )
 
 type bundlePlanInput struct {
-	SignedCases      *string            `json:"signed_cases,omitempty"`
-	Bundle           contract.APIBundle `json:"bundle"`
-	UpstreamBindings map[string]string  `json:"upstream_bindings,omitempty"`
+	SignedCases     *string            `json:"signed_cases,omitempty"`
+	Bundle          contract.APIBundle `json:"bundle"`
+	ServiceBindings map[string]string  `json:"service_bindings,omitempty"`
 }
 
 type bundlePublishInput struct {
@@ -56,11 +56,11 @@ func (s *service) planBundleImport(ctx context.Context, in bundlePlanInput) (bun
 	if err != nil {
 		return out, bundleInputError(err.Error())
 	}
-	if err = validateBundleBindings(in.Bundle, in.UpstreamBindings); err != nil {
+	if err = validateBundleBindings(in.Bundle, in.ServiceBindings); err != nil {
 		return out, err
 	}
-	if in.UpstreamBindings == nil {
-		in.UpstreamBindings = map[string]string{}
+	if in.ServiceBindings == nil {
+		in.ServiceBindings = map[string]string{}
 	}
 	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {
@@ -101,11 +101,11 @@ func (s *service) planBundleImport(ctx context.Context, in bundlePlanInput) (bun
 func validateBundleBindings(bundle contract.APIBundle, bindings map[string]string) error {
 	dependencies := map[string]bool{}
 	for _, item := range bundle.APIs {
-		dependencies[item.UpstreamKey] = true
+		dependencies[item.ServiceKey] = true
 	}
 	for source, target := range bindings {
-		if !dependencies[source] || !contract.UpstreamIdentifier(target) {
-			return bundleInputError(fmt.Sprintf("Invalid target upstream binding for %q", source))
+		if !dependencies[source] || !contract.ServiceIdentifier(target) {
+			return bundleInputError(fmt.Sprintf("Invalid target service binding for %q", source))
 		}
 	}
 	return nil
@@ -148,7 +148,7 @@ func (s *service) prepareBundleCommit(ctx context.Context, tx pgx.Tx, meta *bund
 	selections := make([]apiSelection, 0, len(target.APIs))
 	for _, item := range target.APIs {
 		if item.Change.Action == "create" {
-			if err = s.grantCreatedAPI(ctx, tx, item.Route.ID, item.Route.GroupID, item.Route.UpstreamID); err != nil {
+			if err = s.grantCreatedAPI(ctx, tx, item.Route.ID, item.Route.GroupID, item.Route.ServiceID); err != nil {
 				return nil, err
 			}
 		}
@@ -271,7 +271,7 @@ ON CONFLICT DO NOTHING`, id, schema.Revision, schema.Definition, actor(ctx).ID);
 	}
 	for _, group := range target.Groups {
 		if group.Create {
-			if _, err := tx.Exec(ctx, "INSERT INTO management.api_groups(id,key,name) VALUES ($1,$2,$3)", group.ID, group.Key, group.Name); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO management.api_groups(id,key,name,product_id) VALUES ($1,$2,$3,$4)", group.ID, group.Key, group.Name, group.ProductID); err != nil {
 				return false, err
 			}
 		}
@@ -292,11 +292,11 @@ ON CONFLICT DO NOTHING`, id, schema.Revision, schema.Definition, actor(ctx).ID);
 			return false, err
 		}
 		if item.Change.Action == "create" {
-			_, err = tx.Exec(ctx, `INSERT INTO management.apis(id,key,group_id,upstream_id,name,method,path,draft,enabled,last_bundle_draft_revision)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,$9)`, route.ID, item.Key, route.GroupID, route.UpstreamID, route.Name, route.Method, route.Path, draft, revision)
+			_, err = tx.Exec(ctx, `INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft,enabled,last_bundle_draft_revision)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,$9)`, route.ID, item.Key, route.GroupID, route.ServiceID, route.Name, route.Method, route.Path, draft, revision)
 		} else {
-			err = changed(tx.Exec(ctx, `UPDATE management.apis SET group_id=$2,upstream_id=$3,name=$4,method=$5,path=$6,draft=$7,last_bundle_draft_revision=$8,draft_generation=draft_generation+1 WHERE id=$1`,
-				route.ID, route.GroupID, route.UpstreamID, route.Name, route.Method, route.Path, draft, revision))
+			err = changed(tx.Exec(ctx, `UPDATE management.apis SET group_id=$2,service_id=$3,name=$4,method=$5,path=$6,draft=$7,last_bundle_draft_revision=$8,draft_generation=draft_generation+1 WHERE id=$1`,
+				route.ID, route.GroupID, route.ServiceID, route.Name, route.Method, route.Path, draft, revision))
 		}
 		if err != nil {
 			return false, err

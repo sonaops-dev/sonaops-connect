@@ -62,13 +62,13 @@ func bindIdempotency(r *http.Request, item *route, input contract.RequestValues,
 
 func uncertainWrite(item *route) bool {
 	if p := item.spec.CallPolicy; p != nil {
-		return p.PublicSemantics != "safe" || p.UpstreamSemantics != "safe"
+		return p.PublicSemantics != "safe" || p.ServiceSemantics != "safe"
 	}
-	return item.spec.Method != "GET" || item.spec.UpstreamMethod != "GET"
+	return item.spec.Method != "GET" || item.spec.ServiceMethod != "GET"
 }
 
 func outcomeUnknown(item *route) contract.Result {
-	message := "Upstream write result is unknown; verify the operation result before retrying"
+	message := "Service write result is unknown; verify the operation result before retrying"
 	if task := item.spec.Task; task != nil && task.Role == "cancel" {
 		message = "Task cancellation result is unknown; query the same task status before repeating cancellation"
 	} else if task != nil && task.Role == "submit" {
@@ -77,12 +77,12 @@ func outcomeUnknown(item *route) contract.Result {
 			message = "Task submission result is unknown; query the task using the original idempotency key before retrying"
 		}
 	} else if policy := item.spec.CallPolicy; policy != nil && policy.Idempotency != nil && policy.Idempotency.ResultPath != "" {
-		message = "Upstream write result is unknown; query with the same idempotency key before retrying"
+		message = "Service write result is unknown; query with the same idempotency key before retrying"
 	}
 	return result(504, "OUTCOME_UNKNOWN", message)
 }
 
-// Only a contract-valid result confirms what effect the upstream operation had.
+// Only a contract-valid result confirms what effect the service operation had.
 func (item *route) unconfirmed(record *callRecord, sent bool, failure executionFailure) contract.Result {
 	record.terminate(failure.reason)
 	if uncertainWrite(item) && sent {
@@ -98,7 +98,7 @@ func (item *route) outboundFailure(record *callRecord, ctx context.Context, sent
 		cause = err
 		var timeout net.Error
 		if errors.As(err, &timeout) && timeout.Timeout() {
-			cause = errUpstreamHeaderTimeout
+			cause = errServiceHeaderTimeout
 		}
 	}
 	failure := failureForCause(cause)
@@ -106,11 +106,11 @@ func (item *route) outboundFailure(record *callRecord, ctx context.Context, sent
 		record.terminate(reasonRequestRejected)
 		return result(400, "CONTENT_DIGEST_MISMATCH", "Content-Digest does not match the uploaded bytes")
 	}
-	if errors.Is(cause, contract.ErrInvalidUpstreamResponse) {
+	if errors.Is(cause, contract.ErrInvalidServiceResponse) {
 		failure = invalidResponseFailure
 	}
-	if uncertainWrite(item) && !sent && failure.reason == reasonUpstreamTransport {
-		failure.status, failure.code, failure.message = 503, "UPSTREAM_UNAVAILABLE", "Upstream request was not sent"
+	if uncertainWrite(item) && !sent && failure.reason == reasonServiceTransport {
+		failure.status, failure.code, failure.message = 503, "SERVICE_UNAVAILABLE", "Service request was not sent"
 	}
 	return item.unconfirmed(record, sent, failure)
 }

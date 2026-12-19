@@ -5,9 +5,10 @@ Sonaops Connect 是一个可自托管的 API 网关和发布管理平台。平�
 ## 主要功能
 
 - **API 契约与转换**。支持 HTTP/JSON、Server-Sent Events（SSE）、受控表单和文件传输。可视化配置请求映射和响应字段白名单，使用 CEL 处理计算与条件，复用发布后的 Schema 修订，并为已授权的接口提供 OpenAPI 文档。
-- **异步任务**。从模板生成提交、状态查询、幂等恢复、取消、结果获取和可选的 SSE 事件接口。上游服务负责持久化任务与结果。
+- **异步任务**。从模板生成提交、状态查询、幂等恢复、取消、结果获取和可选的 SSE 事件接口。服务负责持久化任务与结果。
 - **测试与发布**。可手工建草稿，也可从 OpenAPI 或 JSON 样例生成候选。支持模拟测试、真实联调、样例审核、版本回滚与网关生效状态跟踪。可用 API Bundle 在环境之间迁移接口配置。
-- **授权与运行保护**。管理员按 API 为开发者授权，开发者在已有授权范围内为应用分配接口。应用通过 OAuth 2.0 Client Credentials 换取短期令牌。网关执行实时授权、限流、并发和传输限制。
+- **产品与服务**。按产品管理服务和 API 分组，支持显式共享服务。开发者授权可以按产品、分组或 API 选择。
+- **授权与运行保护**。开发者在已有授权范围内为应用分配接口。应用通过 OAuth 2.0 Client Credentials 换取短期令牌。网关执行实时授权、限流、并发和传输限制。
 - **运营与自动化**。提供运营后台、开发者门户，以及可单独启用的管理 REST API 和 MCP 入口。运营账号和管理客户端均可按操作和资源限定权限。
 
 ## 快速开始
@@ -40,8 +41,8 @@ curl -fsS http://127.0.0.1:28414/.well-known/openid-configuration
 
 ## 发布和调用第一个 API
 
-1. 在运营后台登记一个网关可访问的 HTTP 服务，配置上游认证并发布上游修订。[上游接入指南](docs/UPSTREAM.md)
-2. 选择业务分组和上游修订，定义公开路径、请求映射和响应字段。完成样例测试和审核后发布，在版本页面确认网关已生效。[配置、测试和发布](docs/PUBLISHING.md)
+1. 在运营后台登记一个网关可访问的 HTTP 服务，配置服务认证并发布服务修订。[服务接入指南](docs/SERVICE.md)
+2. 选择业务分组和服务修订，定义公开路径、请求映射和响应字段。完成样例测试和审核后发布，在版本页面确认网关已生效。[配置、测试和发布](docs/PUBLISHING.md)
 3. 管理员开通开发者账号并授予该 API。开发者登录门户后创建应用、选中接口并生成应用凭证。[开发者接入指南](docs/DEVELOPER.md#1-开通应用和权限)
 4. 使用 AppKey 和 AppSecret 向 `POST /oauth/token` 换取访问令牌，再携带 `Authorization: Bearer <access_token>` 请求已发布的 `/api/` 路径。也可在门户中查看 OpenAPI 文档并在线调试。[令牌和调用示例](docs/DEVELOPER.md#2-用应用凭证换令牌)
 
@@ -67,7 +68,7 @@ cp .env.example .env
 | --- | --- |
 | `cmd/auth/` | Auth 服务，处理登录、会话、应用凭证和令牌 |
 | `cmd/server/` | Server 服务，处理资源管理、契约编译、测试、审核和发布 |
-| `cmd/gateway/` | Gateway 服务，执行鉴权、运行策略、请求转换和上游调用 |
+| `cmd/gateway/` | Gateway 服务，执行鉴权、运行策略、请求转换和服务调用 |
 | `web/console/`、`web/portal/` | 运营后台和开发者门户，使用 Vue 3、TypeScript、Vite 和 Arco Design Vue |
 | `db/` | PostgreSQL 迁移、SQL 查询和数据库验证 |
 | `deploy/`、`scripts/` | 容器镜像、Nginx Edge 配置与 Compose 启动脚本 |

@@ -9,9 +9,10 @@ import (
 func schemaSecretBundle(route Route, schemas []SchemaRevision) APIBundle {
 	return APIBundle{
 		APIVersion: BundleVersion, Kind: BundleKind, Name: "secret-check",
-		Groups: []BundleGroup{{Key: "group", Name: "Group"}}, Schemas: schemas,
+		Products: []BundleProduct{{Key: "product", Name: "Product"}},
+		Groups:   []BundleGroup{{Key: "group", Name: "Group", ProductKey: "product"}}, Schemas: schemas,
 		APIs: []BundleAPI{{
-			Key: "api", GroupKey: "group", UpstreamKey: "upstream", Definition: DefinitionOf(route),
+			Key: "api", GroupKey: "group", ServiceKey: "service", Definition: DefinitionOf(route),
 		}},
 	}
 }

@@ -74,7 +74,7 @@ func (s *Service) Endpoint(ctx context.Context, id string) (Endpoint, error) {
 }
 
 func (s *Service) key(id string) (string, string, []byte, error) {
-	version, key := platform.UUID(), platform.GenerateUpstreamKey()
+	version, key := platform.UUID(), platform.GenerateServiceKey()
 	defer clear(key)
 	sealed, err := platform.SealAuthSecret(s.masterKey, id, "", version, "webhook-delivery-signing", key)
 	return version, "whsec_" + base64.StdEncoding.EncodeToString(key), sealed, err

@@ -34,12 +34,12 @@ func (w *terminalEventDisconnect) Write(p []byte) (int, error) {
 func TestFiniteWriteResultConfirmedBeforeTerminalEventDelivery(t *testing.T) {
 	item := streamFixture(t, "finite", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			t.Errorf("upstream method = %q", r.Method)
+			t.Errorf("service method = %q", r.Method)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "event: finish\ndata: {\"content\":\"complete\"}\n\n")
 	})
-	item.spec.Method, item.spec.UpstreamMethod = http.MethodPost, http.MethodPost
+	item.spec.Method, item.spec.ServiceMethod = http.MethodPost, http.MethodPost
 	request := httptest.NewRequest(http.MethodPost, "/", nil)
 	downstream := &terminalEventDisconnect{ResponseRecorder: httptest.NewRecorder()}
 	writer := &metricResponseWriter{ResponseWriter: downstream}
@@ -47,8 +47,8 @@ func TestFiniteWriteResultConfirmedBeforeTerminalEventDelivery(t *testing.T) {
 	item.sendStream(writer, request, &record, contract.BuiltRequest{}, "credential", nil)
 	record.finish(request.Context(), writer)
 	if !downstream.attempted || !record.streamHandshake || record.execution.reason != reasonDisconnected ||
-		record.execution.upstream != circuitIgnore || record.execution.writeUnknown {
-		t.Fatalf("a confirmed upstream result was lost when downstream delivery failed: %+v", record)
+		record.execution.service != circuitIgnore || record.execution.writeUnknown {
+		t.Fatalf("a confirmed service result was lost when downstream delivery failed: %+v", record)
 	}
 }
 
@@ -115,20 +115,20 @@ func TestRawToSSEErrorMappingSharesTransferBudget(t *testing.T) {
 		w.WriteHeader(http.StatusConflict)
 		_, _ = io.WriteString(w, `{"reason":"conflict"}`)
 	})
-	item.spec.Method, item.spec.UpstreamMethod = "POST", "POST"
+	item.spec.Method, item.spec.ServiceMethod = "POST", "POST"
 	raw := contract.RequestSpec{
 		Format: "raw", BodyRequired: true,
 		Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf"}, MaxBytes: 65536},
 	}
 	item.spec.RequestMode = "passthrough"
-	item.spec.PublicRequest, item.spec.UpstreamRequest = raw, raw
+	item.spec.PublicRequest, item.spec.ServiceRequest = raw, raw
 	item.spec.TransferPolicy = &contract.TransferPolicy{MaxDurationMS: 10000, IdleTimeoutMS: 1000, WriteTimeoutMS: 1000}
 	item.spec.Outcome.Errors = []contract.ErrorRule{{
-		UpstreamStatus: 409,
-		Business:       &contract.Predicate{Path: "reason", Equals: []byte(`"conflict"`)},
-		Status:         409,
-		Code:           "BUSINESS_CONFLICT",
-		Message:        "Conflict",
+		ServiceStatus: 409,
+		Business:      &contract.Predicate{Path: "reason", Equals: []byte(`"conflict"`)},
+		Status:        409,
+		Code:          "BUSINESS_CONFLICT",
+		Message:       "Conflict",
 	}}
 	var err error
 	item.plan, err = contract.Compile(item.spec)
@@ -153,7 +153,7 @@ func TestRawToSSEErrorMappingSharesTransferBudget(t *testing.T) {
 	item.sendStream(response, request, &record, mapped, "trusted", nil)
 	record.settle()
 	if response.Code != 504 || record.code != "OUTCOME_UNKNOWN" || !record.execution.writeUnknown ||
-		record.execution.reason != reasonTransferBudget || record.execution.upstream != circuitIgnore {
+		record.execution.reason != reasonTransferBudget || record.execution.service != circuitIgnore {
 		t.Fatal(response.Code, record, response.Body)
 	}
 }
@@ -169,7 +169,7 @@ func TestRawToSSETimingStartsEachPhaseIndependently(t *testing.T) {
 		firstEventAfterSlowUpload bool
 	}{
 		{name: "upload and headers do not spend first event budget", headerDelay: 40 * time.Millisecond, eventDelay: 30 * time.Millisecond, status: 200, reason: reasonCompleted, firstEventAfterSlowUpload: true},
-		{name: "response headers have a separate deadline", headerDelay: time.Second, status: 504, reason: reasonUpstreamTimeout, writeUnknown: true},
+		{name: "response headers have a separate deadline", headerDelay: time.Second, status: 504, reason: reasonServiceTimeout, writeUnknown: true},
 		{name: "heartbeats do not satisfy first event deadline", eventDelay: time.Second, status: 200, reason: reasonFirstEvent, writeUnknown: true},
 		{name: "total lifetime still spans upload and streaming", eventDelay: time.Second, lifetime: 310 * time.Millisecond, status: 200, reason: reasonLifetime, writeUnknown: true},
 		{name: "token can expire before the first event", eventDelay: time.Second, expiry: 310 * time.Millisecond, status: 200, reason: reasonExpired, writeUnknown: true},
@@ -199,12 +199,12 @@ func TestRawToSSETimingStartsEachPhaseIndependently(t *testing.T) {
 					_, _ = io.WriteString(w, "event: finish\ndata: {\"content\":\"complete\"}\n\n")
 				}
 			})
-			item.spec.Method, item.spec.UpstreamMethod = "POST", "POST"
+			item.spec.Method, item.spec.ServiceMethod = "POST", "POST"
 			item.spec.TimeoutMS = 150
 			item.spec.StreamPolicy.FirstEventTimeoutMS = 200
 			raw := contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf"}, MaxBytes: 100}}
 			item.spec.RequestMode = "passthrough"
-			item.spec.PublicRequest, item.spec.UpstreamRequest = raw, raw
+			item.spec.PublicRequest, item.spec.ServiceRequest = raw, raw
 			item.spec.TransferPolicy = &contract.TransferPolicy{MaxDurationMS: 2000, IdleTimeoutMS: 250, WriteTimeoutMS: 1000}
 			if test.lifetime > 0 {
 				item.spec.TransferPolicy.MaxDurationMS = int(test.lifetime.Milliseconds())
@@ -249,7 +249,7 @@ func TestRawToSSETimingStartsEachPhaseIndependently(t *testing.T) {
 	}
 }
 
-func TestRawWriteConfirmationUsesUpstreamContractBeforeDeliveryLimits(t *testing.T) {
+func TestRawWriteConfirmationUsesServiceContractBeforeDeliveryLimits(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		declared string
@@ -263,7 +263,7 @@ func TestRawWriteConfirmationUsesUpstreamContractBeforeDeliveryLimits(t *testing
 	}{
 		{"declared length violates contract", "15", strings.Repeat("x", 15), false, 8, 504, reasonResponseLimit, circuitFailure, true},
 		{"valid headers exceed remaining governance", "6", strings.Repeat("x", 6), false, 8, 413, reasonTransferBudget, circuitIgnore, false},
-		{"chunked response truncated after confirmation", "", "data", true, 32, 200, reasonUpstreamTransport, circuitFailure, false},
+		{"chunked response truncated after confirmation", "", "data", true, 32, 200, reasonServiceTransport, circuitFailure, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var calls atomic.Int64
@@ -290,7 +290,7 @@ func TestRawWriteConfirmationUsesUpstreamContractBeforeDeliveryLimits(t *testing
 			}
 			response, record := runRawRegression(t, item, "test", true)
 			if response.Code != test.status || record.execution.reason != test.reason ||
-				record.execution.upstream != test.health || record.execution.writeUnknown != test.unknown {
+				record.execution.service != test.health || record.execution.writeUnknown != test.unknown {
 				t.Fatalf("HTTP %d, code %s, execution %+v, body %q", response.Code, record.code, record.execution, response.Body.String())
 			}
 			if test.unknown && record.code != "OUTCOME_UNKNOWN" {
@@ -300,7 +300,7 @@ func TestRawWriteConfirmationUsesUpstreamContractBeforeDeliveryLimits(t *testing
 				t.Fatalf("downstream received %q", response.Body.String())
 			}
 			if calls.Load() != 1 {
-				t.Fatalf("upstream called %d times", calls.Load())
+				t.Fatalf("service called %d times", calls.Load())
 			}
 		})
 	}
@@ -322,7 +322,7 @@ func (r *boundedTestSource) Read(p []byte) (int, error) {
 }
 
 func TestTransferByteBudgetSelectsFirstBoundaryForAnyChunking(t *testing.T) {
-	for _, localError := range []error{errUploadLimit, errUpstreamResponseLimit, errStreamByteBudget} {
+	for _, localError := range []error{errUploadLimit, errServiceResponseLimit, errStreamByteBudget} {
 		for _, test := range []struct {
 			local, shared int64
 			length        int

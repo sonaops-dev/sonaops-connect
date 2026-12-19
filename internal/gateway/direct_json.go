@@ -74,9 +74,9 @@ func (a acceptHeader) negotiateJSON() responseMedia {
 	return responseMedia{}
 }
 
-// Direct JSON is bounded and verified before commitment. Never copy upstream
+// Direct JSON is bounded and verified before commitment. Never copy service
 // framing, cookies, authentication challenges, redirects or diagnostic headers.
-func (item *route) directJSONResult(ctx context.Context, response *http.Response, diagnostic *upstreamDiagnostic, record *callRecord, token string) contract.Result {
+func (item *route) directJSONResult(ctx context.Context, response *http.Response, diagnostic *serviceDiagnostic, record *callRecord, token string) contract.Result {
 	status := response.StatusCode
 	var data []byte
 	noBody := status == http.StatusNoContent || status == http.StatusResetContent

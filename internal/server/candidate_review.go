@@ -50,7 +50,7 @@ type sampleResponse struct {
 	Data    json.RawMessage `json:"data"`
 }
 
-type sampleUpstream struct {
+type sampleService struct {
 	Raw     *contract.RawSummary `json:"raw,omitempty"`
 	Path    map[string]string    `json:"path"`
 	Query   map[string][]string  `json:"query"`
@@ -75,12 +75,12 @@ type candidateSample struct {
 	Input              draftTestInput    `json:"input"`
 	Fixture            candidateFixture  `json:"fixture"`
 	Expected           sampleResponse    `json:"expected"`
-	ExpectedUpstream   *sampleUpstream   `json:"expected_upstream"`
+	ExpectedService   *sampleService   `json:"expected_service"`
 }
 
 type sampleActual struct {
 	Validation *sampleValidation `json:"validation,omitempty"`
-	Upstream   sampleUpstream    `json:"upstream"`
+	Service   sampleService    `json:"service"`
 	Response   sampleResponse    `json:"response"`
 }
 
@@ -105,13 +105,13 @@ type candidateReview struct {
 }
 
 func changeCandidates(current, desired contract.Snapshot, bundle *bundleChangeDocument) ([]changeCandidate, error) {
-	priorUpstreams := map[string]string{}
-	for _, upstream := range current.Upstreams {
-		priorUpstreams[upstream.ID] = upstream.Revision
+	priorServices := map[string]string{}
+	for _, service := range current.Services {
+		priorServices[service.ID] = service.Revision
 	}
-	requestUpstreams := map[string]string{}
-	for _, upstream := range desired.Upstreams {
-		requestUpstreams[upstream.ID] = upstream.Revision
+	requestServices := map[string]string{}
+	for _, service := range desired.Services {
+		requestServices[service.ID] = service.Revision
 	}
 	before := map[string]string{}
 	for _, route := range current.Routes {
@@ -136,7 +136,7 @@ func changeCandidates(current, desired contract.Snapshot, bundle *bundleChangeDo
 		if err != nil {
 			return nil, err
 		}
-		if bundle == nil && before[route.ID] == digest && priorUpstreams[route.UpstreamID] == requestUpstreams[route.UpstreamID] {
+		if bundle == nil && before[route.ID] == digest && priorServices[route.ServiceID] == requestServices[route.ServiceID] {
 			continue
 		}
 		out = append(out, changeCandidate{APIID: route.ID, Name: route.Name, Definition: route})
@@ -161,8 +161,8 @@ func readCandidateDocument(ctx context.Context, tx pgx.Tx, id string) (apiChange
 	if err != nil {
 		return doc, digest, err
 	}
-	if doc.Kind == "upstream" {
-		return doc, digest, releaseFault{"Upstream configuration previews use automatic checks"}
+	if doc.Kind == "service" {
+		return doc, digest, releaseFault{"Service configuration previews use automatic checks"}
 	}
 	if !available {
 		return doc, digest, releaseFault{"Change set is published or expired"}
@@ -185,8 +185,8 @@ func (s *service) testChangeCandidate(w http.ResponseWriter, r *http.Request) {
 
 func (in *candidateSample) normalize() {
 
-	if in.ExpectedUpstream != nil {
-		normalizeSampleUpstream(in.ExpectedUpstream)
+	if in.ExpectedService != nil {
+		normalizeSampleService(in.ExpectedService)
 	}
 }
 
@@ -200,8 +200,8 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 		return out, err
 	}
 	validStatus := in.Expected.Status == http.StatusSwitchingProtocols || in.Expected.Status >= 200 && in.Expected.Status <= 599
-	if !platform.IsUUID(in.APIID) || (in.ExpectedValidation == nil && (in.ExpectedUpstream == nil || !validStatus || in.Expected.Code == "" || len(in.Expected.Data) == 0)) || (in.ExpectedValidation != nil && in.ExpectedUpstream != nil) {
-		return out, bundleInputError("Supply candidate, expected upstream request and complete expected public result")
+	if !platform.IsUUID(in.APIID) || (in.ExpectedValidation == nil && (in.ExpectedService == nil || !validStatus || in.Expected.Code == "" || len(in.Expected.Data) == 0)) || (in.ExpectedValidation != nil && in.ExpectedService != nil) {
+		return out, bundleInputError("Supply candidate, expected service request and complete expected public result")
 	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
@@ -235,7 +235,7 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 			return out, err
 		}
 	}
-	if err = s.requireResource(ctx, "apis:simulate", "upstream", route.UpstreamID); err != nil {
+	if err = s.requireResource(ctx, "apis:simulate", "service", route.ServiceID); err != nil {
 		return out, err
 	}
 	if err = s.requireResource(ctx, "apis:simulate", "api_group", route.GroupID); err != nil {
@@ -271,12 +271,12 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	if err != nil {
 		return out, err
 	}
-	upstream, upstreamDigest, err := candidateUpstream(doc.Snapshot, route.UpstreamID)
+	service, serviceDigest, err := candidateService(doc.Snapshot, route.ServiceID)
 	if err != nil {
 		return out, err
 	}
 	successful := successfulSample(route, in)
-	evidence := &testEvidenceView{UpstreamTarget: "applied", UpstreamDigest: upstreamDigest, Asserted: true, CaseKey: in.CaseKey, ChangeSetID: id, SuccessfulCase: successful, APIDigest: digest, UpstreamRevisionID: upstream.Revision, CompilerDigest: contract.CompilerDigest(), PolicyDigest: policy, Mode: "simulate", Passed: out.Passed}
+	evidence := &testEvidenceView{ServiceTarget: "applied", ServiceDigest: serviceDigest, Asserted: true, CaseKey: in.CaseKey, ChangeSetID: id, SuccessfulCase: successful, APIDigest: digest, ServiceRevisionID: service.Revision, CompilerDigest: contract.CompilerDigest(), PolicyDigest: policy, Mode: "simulate", Passed: out.Passed}
 	tx, err = s.DB.Begin(ctx)
 	if err != nil {
 		return out, err
@@ -292,9 +292,9 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 	if !valid {
 		return out, releaseFault{"Test execution expired"}
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO management.test_evidence(attempt_id,candidate_digest,change_set_id,candidate_api_id,upstream_revision_id,policy_digest,compiler_digest,input_digest,result_digest,mode,passed,asserted,successful_case,actor_id,case_key,upstream_target,upstream_digest)
+	err = tx.QueryRow(ctx, `INSERT INTO management.test_evidence(attempt_id,candidate_digest,change_set_id,candidate_api_id,service_revision_id,policy_digest,compiler_digest,input_digest,result_digest,mode,passed,asserted,successful_case,actor_id,case_key,service_target,service_digest)
  VALUES($14,$1,$2,$3,$4,$5,$6,$7,$8,'simulate',$9,true,$10,$11,$12,'applied',$13) RETURNING id::text,created_at`,
-		digest, id, in.APIID, upstream.Revision, policy, contract.CompilerDigest(), inputDigest, resultDigest, out.Passed, successful, actor(ctx).ID, in.CaseKey, upstreamDigest, attempt).Scan(&evidence.ID, &evidence.CreatedAt)
+		digest, id, in.APIID, service.Revision, policy, contract.CompilerDigest(), inputDigest, resultDigest, out.Passed, successful, actor(ctx).ID, in.CaseKey, serviceDigest, attempt).Scan(&evidence.ID, &evidence.CreatedAt)
 	if err != nil {
 		return out, err
 	}
@@ -356,32 +356,32 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 	if in.ExpectedValidation != nil {
 		return &sampleActual{}, errors.New("Expected request validation failure did not occur")
 	}
-	actual := &sampleActual{Upstream: sampleUpstream{Path: built.Path, Query: built.Query, Headers: built.Headers, HasBody: built.HasBody}}
+	actual := &sampleActual{Service: sampleService{Path: built.Path, Query: built.Query, Headers: built.Headers, HasBody: built.HasBody}}
 	if built.Raw != nil {
-		actual.Upstream.Raw = built.Raw.Summary
-		actual.Upstream.HasBody = true
+		actual.Service.Raw = built.Raw.Summary
+		actual.Service.HasBody = true
 	}
 	if built.HasBody {
 		if plan.DirectRequest() && !bytes.Equal(in.Input.Body, built.JSONBytes) {
 			return actual, errors.New("Direct request bytes changed")
 		}
-		actual.Upstream.Body, err = json.Marshal(built.Body)
+		actual.Service.Body, err = json.Marshal(built.Body)
 		if err != nil {
 			return actual, err
 		}
 	}
-	normalizeSampleUpstream(&actual.Upstream)
-	normalizeSampleUpstream(in.ExpectedUpstream)
-	got, err := configDigest(actual.Upstream)
+	normalizeSampleService(&actual.Service)
+	normalizeSampleService(in.ExpectedService)
+	got, err := configDigest(actual.Service)
 	if err != nil {
 		return actual, err
 	}
-	want, err := configDigest(in.ExpectedUpstream)
+	want, err := configDigest(in.ExpectedService)
 	if err != nil {
 		return actual, err
 	}
 	if got != want {
-		return actual, errors.New("Mapped upstream request does not match expected request")
+		return actual, errors.New("Mapped service request does not match expected request")
 	}
 	var result contract.Result
 	if plan.IsWebSocket() {
@@ -491,7 +491,7 @@ func executeCandidateSample(route contract.Route, in candidateSample) (*sampleAc
 	return actual, nil
 }
 
-func normalizeSampleUpstream(request *sampleUpstream) {
+func normalizeSampleService(request *sampleService) {
 	if request.Path == nil {
 		request.Path = map[string]string{}
 	}
@@ -503,15 +503,15 @@ func normalizeSampleUpstream(request *sampleUpstream) {
 	}
 }
 
-func candidateUpstream(snapshot contract.Snapshot, id string) (contract.Upstream, string, error) {
-	upstream, ok := snapshot.UpstreamByID(id)
+func candidateService(snapshot contract.Snapshot, id string) (contract.Service, string, error) {
+	service, ok := snapshot.ServiceByID(id)
 	if !ok {
-		return upstream, "", releaseFault{"Candidate upstream configuration is missing"}
+		return service, "", releaseFault{"Candidate service configuration is missing"}
 	}
-	config := upstream
+	config := service
 	config.Revision = ""
 	digest, err := configDigest(config)
-	return upstream, digest, err
+	return service, digest, err
 }
 
 func candidateEvidence(ctx context.Context, tx pgx.Tx, id string, doc apiChangeDocument) ([]string, error) {
@@ -531,7 +531,7 @@ func candidateEvidence(ctx context.Context, tx pgx.Tx, id string, doc apiChangeD
 		if err != nil {
 			return nil, err
 		}
-		upstream, upstreamDigest, err := candidateUpstream(doc.Snapshot, candidate.Definition.UpstreamID)
+		service, serviceDigest, err := candidateService(doc.Snapshot, candidate.Definition.ServiceID)
 		if err != nil {
 			return nil, err
 		}
@@ -543,9 +543,9 @@ SELECT coalesce(e.id::text,''),coalesce(e.passed,false) AND (a.case_id IS NULL O
  coalesce(e.successful_case,false)
  FROM latest a LEFT JOIN management.api_test_cases c
  ON c.id=a.case_id AND c.revision=a.revision AND c.archived_at IS NULL
- LEFT JOIN management.test_evidence e ON e.attempt_id=a.id AND e.candidate_digest=$3 AND e.upstream_revision_id=$4
- AND e.policy_digest=$5 AND e.compiler_digest=$6 AND e.upstream_digest=$7 AND e.asserted AND e.upstream_target='applied'
-`, id, candidate.APIID, digest, upstream.Revision, policy, contract.CompilerDigest(), upstreamDigest)
+ LEFT JOIN management.test_evidence e ON e.attempt_id=a.id AND e.candidate_digest=$3 AND e.service_revision_id=$4
+ AND e.policy_digest=$5 AND e.compiler_digest=$6 AND e.service_digest=$7 AND e.asserted AND e.service_target='applied'
+`, id, candidate.APIID, digest, service.Revision, policy, contract.CompilerDigest(), serviceDigest)
 		if err != nil {
 			return nil, err
 		}

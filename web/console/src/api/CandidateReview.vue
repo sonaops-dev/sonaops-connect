@@ -431,7 +431,7 @@ function review() {
           v-model="samples[candidate.api_id]"
           :disabled="blocked || busy"
           :aria-label="t('review.sampleFor', { name: candidate.name })"
-          placeholder='{"input":{"path":{},"query":{},"headers":{}},"fixture":{"status":200,"body":{}},"expectation":{"kind":"exchange","response":{"status":200,"code":"OK","data":null},"upstream":{"path":{},"query":{},"headers":{},"has_body":false}}}'
+          placeholder='{"input":{"path":{},"query":{},"headers":{}},"fixture":{"status":200,"body":{}},"expectation":{"kind":"exchange","response":{"status":200,"code":"OK","data":null},"service":{"path":{},"query":{},"headers":{},"has_body":false}}}'
           :auto-size="{ minRows: 6 }"
           :textarea-attrs="{ spellcheck: false }"
           @input="edited(candidate.api_id)"

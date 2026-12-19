@@ -22,7 +22,7 @@ type PublicTaskOperation struct {
 	ResultRetentionSeconds int    `json:"result_retention_seconds,omitempty"`
 }
 
-// TaskOperation declares an HTTP operation on an upstream-owned task.
+// TaskOperation declares an HTTP operation on an service-owned task.
 type TaskOperation struct {
 	Family                 string `json:"family"`
 	Version                string `json:"version"`
@@ -96,8 +96,8 @@ func validateTask(r Route) error {
 	if t.Role != "submit" && r.PublicRequest.Format != "none" {
 		return errors.New("task reads and cancellation must not contain a body")
 	}
-	if method == http.MethodGet && (r.UpstreamMethod != http.MethodGet ||
-		r.CallPolicy != nil && (r.CallPolicy.PublicSemantics != "safe" || r.CallPolicy.UpstreamSemantics != "safe")) {
+	if method == http.MethodGet && (r.ServiceMethod != http.MethodGet ||
+		r.CallPolicy != nil && (r.CallPolicy.PublicSemantics != "safe" || r.CallPolicy.ServiceSemantics != "safe")) {
 		return errors.New("task retrieval operations require safe reads on both sides")
 	}
 	switch t.Role {
@@ -121,7 +121,7 @@ func validateTask(r Route) error {
 	case "submit":
 		if r.CallPolicy == nil ||
 			r.CallPolicy.PublicSemantics != "idempotent" ||
-			r.CallPolicy.UpstreamSemantics != "idempotent" ||
+			r.CallPolicy.ServiceSemantics != "idempotent" ||
 			r.CallPolicy.Idempotency == nil ||
 			!r.CallPolicy.Idempotency.Required ||
 			r.PublicResponse.Status != 202 {
@@ -140,7 +140,7 @@ func validateTask(r Route) error {
 			}
 		}
 	case "cancel":
-		if r.CallPolicy == nil || r.CallPolicy.PublicSemantics != "idempotent" || r.CallPolicy.UpstreamSemantics != "idempotent" {
+		if r.CallPolicy == nil || r.CallPolicy.PublicSemantics != "idempotent" || r.CallPolicy.ServiceSemantics != "idempotent" {
 			return errors.New("task cancellation requires idempotent semantics on both sides")
 		}
 	case "result":
@@ -241,8 +241,8 @@ func validateTaskFamilies(routes []Route, requireComplete bool) error {
 			a, b := *peer.Task, *t
 			a.Role = ""
 			b.Role = ""
-			if a != b || peer.GroupID != r.GroupID || peer.UpstreamID != r.UpstreamID {
-				return fmt.Errorf("task family %s@%s: %s (%s) conflicts with %s (%s); publish the affected members together with consistent group, upstream, path, retention and polling settings", key.family, key.version, peer.Task.Role, peer.UpstreamID, t.Role, r.UpstreamID)
+			if a != b || peer.GroupID != r.GroupID || peer.ServiceID != r.ServiceID {
+				return fmt.Errorf("task family %s@%s: %s (%s) conflicts with %s (%s); publish the affected members together with consistent group, service, path, retention and polling settings", key.family, key.version, peer.Task.Role, peer.ServiceID, t.Role, r.ServiceID)
 			}
 		}
 		members[t.Role] = r

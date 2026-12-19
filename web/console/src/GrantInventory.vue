@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Alert, Button, InputSearch, Select, Tag } from '@arco-design/web-vue'
 import { t } from '../../shared/src/locale'
 import { message, timestamp, uiMessage } from '../../shared/src/api'
 import WorkspaceDrawer from '../../shared/src/WorkspaceDrawer.vue'
 import { admin } from './consoleAPI'
+import { useProducts } from './products'
+
+const { selectedProduct, productOptions } = useProducts()
 
 const reasons = [
   'unassigned',
@@ -44,6 +47,8 @@ const pages = ref<string[]>([''])
 const days = ref(30),
   reason = ref<Reason>(),
   search = ref('')
+const product = ref('')
+const products = computed(() => [{ label: t('products.all'), value: '' }, ...productOptions.value])
 let applied = '',
   sequence = 0
 function close() {
@@ -53,6 +58,15 @@ function close() {
   report.value = undefined
 }
 onBeforeUnmount(close)
+function open() {
+  product.value = selectedProduct.value
+  void load()
+}
+watch(selectedProduct, (id) => {
+  if (!visible.value) return
+  product.value = id
+  void load()
+})
 async function load(history?: string[]) {
   const token = ++sequence
   visible.value = true
@@ -62,6 +76,7 @@ async function load(history?: string[]) {
   if (history) search.value = applied
   else applied = search.value.trim()
   const params = new URLSearchParams({ days: String(days.value) })
+  if (product.value) params.set('product_id', product.value)
   if (reason.value) params.set('reason', reason.value)
   if (applied) params.set('search', applied)
   const after = history?.at(-1)
@@ -79,7 +94,7 @@ async function load(history?: string[]) {
 }
 </script>
 <template>
-  <Button @click="load()">{{ t('inventory.title') }}</Button>
+  <Button @click="open">{{ t('inventory.title') }}</Button>
   <WorkspaceDrawer
     :visible="visible"
     :title="t('inventory.title')"
@@ -88,6 +103,14 @@ async function load(history?: string[]) {
     @cancel="close"
   >
     <div class="action-row">
+      <Select
+        v-if="productOptions.length"
+        v-model="product"
+        :aria-label="t('products.context')"
+        :options="products"
+        style="width: 180px"
+        @change="load()"
+      />
       <InputSearch
         v-model="search"
         :aria-label="t('inventory.search')"

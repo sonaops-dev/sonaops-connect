@@ -24,7 +24,7 @@ type apiSelection struct {
 
 type apiChangePreview struct {
 	Source              *bundleSource                           `json:"source,omitempty"`
-	Upstream            *upstreamChange                         `json:"upstream,omitempty"`
+	Service             *serviceChange                          `json:"service,omitempty"`
 	Candidates          []changeCandidate                       `json:"candidates"`
 	EffectiveGovernance map[string]contract.EffectiveGovernance `json:"effective_governance"`
 	Kind                string                                  `json:"kind"`
@@ -121,7 +121,7 @@ func (s *service) planSelectedAPIs(ctx context.Context, ids []string) (apiChange
 		return out, err
 	}
 	if len(drafts) != len(ids) {
-		return out, bundleInputError("Every selected API and upstream must be enabled")
+		return out, bundleInputError("Every selected API and service must be enabled")
 	}
 	selections := make([]apiSelection, 0, len(drafts))
 	compilerDigest := contract.CompilerDigest()
@@ -169,8 +169,13 @@ func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, 
 	}
 	snapshot = contract.NormalizeSnapshot(snapshot)
 	var out apiChangePreview
-	if err := validateReleaseRoutes(snapshot.Routes, snapshot.Upstreams); err != nil {
+	if err := validateReleaseRoutes(snapshot.Routes, snapshot.Services); err != nil {
 		return out, err
+	}
+	if kind != "bundle" {
+		if err := validatePublishedServiceMembership(ctx, tx, snapshot.Routes); err != nil {
+			return out, err
+		}
 	}
 	current, err := loadRelease(ctx, tx, base)
 	if err != nil {
@@ -196,8 +201,12 @@ func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, 
 	}
 	for i := range comparison.Changed {
 		item := &comparison.Changed[i]
-		if item.Compatibility.Classification != contract.PublicCompatible {
-			if err := tx.QueryRow(ctx, "SELECT count(*) FROM management.application_apis WHERE api_id=$1", item.ID).Scan(&item.AffectedApplications); err != nil {
+		productChanged := slices.Contains(item.Fields, "product_id")
+		if productChanged || item.Compatibility.Classification != contract.PublicCompatible {
+			if err := tx.QueryRow(ctx, `SELECT
+ (SELECT count(*) FROM management.application_apis WHERE api_id=$1),
+ (SELECT count(*) FROM management.developer_api_permissions WHERE api_id=$1)`, item.ID).
+				Scan(&item.AffectedApplications, &item.AffectedDevelopers); err != nil {
 				return out, err
 			}
 		}
@@ -231,9 +240,9 @@ func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, 
 		visible[candidate.APIID] = true
 	}
 	for _, route := range snapshot.Routes {
-		for _, upstream := range snapshot.Upstreams {
-			if upstream.ID == route.UpstreamID {
-				resolved, err := contract.ResolveGovernance(snapshot.Policy, upstream, route, nil)
+		for _, service := range snapshot.Services {
+			if service.ID == route.ServiceID {
+				resolved, err := contract.ResolveGovernance(snapshot.Policy, service, route, nil)
 				if err != nil {
 					return out, err
 				}
@@ -332,8 +341,8 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 			}
 		}
 	}
-	if doc.Kind == "upstream" {
-		return out, releaseFault{"Confirm this preview through the upstream apply operation"}
+	if doc.Kind == "service" {
+		return out, releaseFault{"Confirm this preview through the service apply operation"}
 	}
 	if err = s.verifyCandidateReview(ctx, tx, id, digest, in.Revision, doc); err != nil {
 		return out, err
@@ -347,6 +356,9 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 			return out, err
 		}
 	}
+	if err := validatePublishedServiceMembership(ctx, tx, doc.Snapshot.Routes); err != nil {
+		return out, err
+	}
 	selectedTargets := map[string]bool{}
 	remaining := map[string]bool{}
 	for _, route := range doc.Snapshot.Routes {
@@ -354,12 +366,12 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 	}
 	for _, selection := range selections {
 		if remaining[selection.APIID] {
-			selectedTargets[selection.Route.UpstreamID] = true
+			selectedTargets[selection.Route.ServiceID] = true
 		}
 	}
-	for _, upstream := range doc.Snapshot.Upstreams {
-		if selectedTargets[upstream.ID] {
-			if err = validateUpstreamCredentials(ctx, tx, upstream); err != nil {
+	for _, service := range doc.Snapshot.Services {
+		if selectedTargets[service.ID] {
+			if err = validateServiceCredentials(ctx, tx, service); err != nil {
 				return out, err
 			}
 		}
@@ -370,11 +382,11 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 		}
 
 		var enabled bool
-		if err = tx.QueryRow(ctx, "SELECT a.enabled AND u.enabled FROM management.apis a JOIN management.upstreams u ON u.id=$2 WHERE a.id=$1 FOR SHARE OF a,u", item.APIID, item.Route.UpstreamID).Scan(&enabled); err != nil {
+		if err = tx.QueryRow(ctx, "SELECT a.enabled AND u.enabled FROM management.apis a JOIN management.services u ON u.id=$2 WHERE a.id=$1 FOR SHARE OF a,u", item.APIID, item.Route.ServiceID).Scan(&enabled); err != nil {
 			return out, err
 		}
 		if !enabled && doc.Kind != "bundle" && doc.Kind != "rollback" {
-			return out, releaseFault{"Selected API or upstream was disabled; preview again"}
+			return out, releaseFault{"Selected API or service was disabled; preview again"}
 		}
 	}
 	live, err := loadRelease(ctx, tx, current)
@@ -386,7 +398,7 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 	if before != after {
 		return out, releaseFault{"Runtime policy changed; preview again"}
 	}
-	if err = validateReleaseRoutes(doc.Snapshot.Routes, doc.Snapshot.Upstreams); err != nil {
+	if err = validateReleaseRoutes(doc.Snapshot.Routes, doc.Snapshot.Services); err != nil {
 		return out, err
 	}
 	if err = validateChangedTaskGrants(ctx, tx, live.Routes, doc.Snapshot.Routes); err != nil {

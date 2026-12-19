@@ -33,9 +33,9 @@ func TestApplicationFormRestrictsEnableAndNormalizesNetworks(t *testing.T) {
 func TestGeneratedOpenAPIHasValidSchemaAndClientCredentials(t *testing.T) {
 	route := contract.Route{
 		ID: "example", Name: "Lookup", Group: "Protocol fixture", Method: http.MethodPost,
-		Path: "/api/lookup/{id}", UpstreamID: "private-upstream", UpstreamPath: "/private",
-		UpstreamRequest: contract.RequestSpec{Format: "none"},
-		RequestMode:     "transform", ResponseMode: "transform",
+		Path: "/api/lookup/{id}", ServiceID: "private-service", ServicePath: "/private",
+		ServiceRequest: contract.RequestSpec{Format: "none"},
+		RequestMode:    "transform", ResponseMode: "transform",
 		PublicRequest: contract.RequestSpec{Format: "json",
 			Path:         map[string]contract.Parameter{"id": {Schema: contract.Schema{Type: "string"}, Required: true}},
 			Query:        map[string]contract.Parameter{"limit": {Schema: contract.Schema{Type: "integer"}, Default: json.RawMessage("3")}},
@@ -47,7 +47,7 @@ func TestGeneratedOpenAPIHasValidSchemaAndClientCredentials(t *testing.T) {
 			Schema:  &contract.Schema{Type: "object", Properties: map[string]contract.Schema{"value": {Type: "string", Nullable: true}}},
 			Mapping: &contract.Projection{From: "private-selector"},
 		},
-		Outcome: contract.Outcome{Errors: []contract.ErrorRule{{UpstreamStatus: 503, Status: 422, Code: "PUBLIC_ERROR", Message: "Public message"}}},
+		Outcome: contract.Outcome{Errors: []contract.ErrorRule{{ServiceStatus: 503, Status: 422, Code: "PUBLIC_ERROR", Message: "Public message"}}},
 	}
 	public, err := route.PublicAPI()
 	if err != nil {
@@ -57,7 +57,7 @@ func TestGeneratedOpenAPIHasValidSchemaAndClientCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, private := range []string{"private-upstream", "/private", "private-selector", "upstream_status", "upstream_request", "bindings"} {
+	for _, private := range []string{"private-service", "/private", "private-selector", "service_status", "service_request", "bindings"} {
 		if strings.Contains(string(raw), private) {
 			t.Fatalf("documentation disclosed %q", private)
 		}
@@ -189,12 +189,12 @@ components:
         secret: {type: string, writeOnly: true}
         extras: {type: object, additionalProperties: true}
 `
-	input := importInput{GroupID: platform.UUID(), UpstreamID: platform.UUID(), Document: spec}
+	input := importInput{GroupID: platform.UUID(), ServiceID: platform.UUID(), Document: spec}
 	routes, err := convertOpenAPI(input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(routes) != 1 || routes[0].Route.Path != "/api/fixture/{id}" || routes[0].Route.UpstreamPath != "/fixture/{id}" {
+	if len(routes) != 1 || routes[0].Route.Path != "/api/fixture/{id}" || routes[0].Route.ServicePath != "/fixture/{id}" {
 		t.Fatalf("unexpected imported paths: %+v", routes)
 	}
 	route := routes[0].Route
@@ -212,52 +212,52 @@ components:
 }
 
 func TestReleaseRejectsEquivalentRouteShapes(t *testing.T) {
-	upstreamID := platform.UUID()
-	upstreams := []contract.Upstream{{ID: upstreamID}}
+	serviceID := platform.UUID()
+	services := []contract.Service{{ID: serviceID}}
 	route := contract.Route{
-		Name: "Lookup", GroupID: platform.UUID(), UpstreamID: upstreamID, Method: http.MethodGet,
-		Path: "/api/fixture/{id}", UpstreamMethod: http.MethodGet, UpstreamPath: "/fixture",
+		Name: "Lookup", GroupID: platform.UUID(), ServiceID: serviceID, Method: http.MethodGet,
+		Path: "/api/fixture/{id}", ServiceMethod: http.MethodGet, ServicePath: "/fixture",
 		RatePerMinute: 10, TimeoutMS: 1000,
-		UpstreamRequest: contract.RequestSpec{Format: "none"},
-		RequestMode:     "transform", ResponseMode: "transform",
+		ServiceRequest: contract.RequestSpec{Format: "none"},
+		RequestMode:    "transform", ResponseMode: "transform",
 		PublicRequest:  contract.RequestSpec{Format: "none", Path: map[string]contract.Parameter{"id": {Schema: contract.Schema{Type: "string"}, Required: true}}},
 		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200},
 		Outcome:        contract.Outcome{SuccessStatuses: []int{200}},
 	}
-	if err := validateReleaseRoutes([]contract.Route{route}, upstreams); err != nil {
+	if err := validateReleaseRoutes([]contract.Route{route}, services); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateReleaseRoutes([]contract.Route{route}, nil); err == nil {
-		t.Fatal("a route must not publish until its upstream has an active configuration")
+		t.Fatal("a route must not publish until its service has an active configuration")
 	}
 	conflict := route
 	conflict.Name, conflict.Path = "Lookup fixed", "/api/fixture/fixed"
 	conflict.PublicRequest.Path = nil
-	if err := validateReleaseRoutes([]contract.Route{route, conflict}, upstreams); err == nil {
+	if err := validateReleaseRoutes([]contract.Route{route, conflict}, services); err == nil {
 		t.Fatal("overlapping runtime routes must fail validation before release")
 	}
 }
 
 func TestGatewayProbeReportsOnlySanitizedDenial(t *testing.T) {
-	upstream := contract.Upstream{ID: platform.UUID()}
+	target := contract.Service{ID: platform.UUID()}
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/internal/upstreams/probe" {
+		if r.Method != http.MethodPost || r.URL.Path != "/internal/services/probe" {
 			t.Errorf("unexpected control operation: %s %s", r.Method, r.URL.Path)
 		}
 		if r.Header.Get("Authorization") != "Bearer control-test" {
 			t.Error("control request lacks the service credential")
 		}
-		var body contract.Upstream
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID != upstream.ID {
-			t.Errorf("unexpected upstream control payload: %v", err)
+		var body contract.Service
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ID != target.ID {
+			t.Errorf("unexpected service control payload: %v", err)
 		}
 		http.Error(w, "transport diagnostics with private address", http.StatusUnprocessableEntity)
 	}))
 	defer gateway.Close()
-	s := service{upstreamControl: upstreamControl{controlClient: controlClient{
+	s := service{serviceControl: serviceControl{controlClient: controlClient{
 		origin: gateway.URL, controlKey: "control-test", http: gateway.Client(),
 	}}}
-	_, err := s.probeUpstreamConfiguration(context.Background(), upstream)
+	_, err := s.probeServiceConfiguration(context.Background(), target)
 	if err == nil || err.Error() != "gateway connection check is unavailable" {
 		t.Fatalf("expected a sanitized control error, got %v", err)
 	}

@@ -10,14 +10,14 @@ import (
 func (s *Service) startHealthChecks(release *snapshot) {
 	ctx, cancel := context.WithCancel(s.lifecycle)
 	release.stopHealth = cancel
-	for _, u := range release.upstreams {
+	for _, u := range release.services {
 		for _, node := range u.pool.nodes {
 			go s.watchNode(ctx, release, u, node)
 		}
 	}
 }
 
-func (s *Service) watchNode(ctx context.Context, release *snapshot, u *upstream, node *backendNode) {
+func (s *Service) watchNode(ctx context.Context, release *snapshot, u *service, node *backendNode) {
 	interval := time.Duration(u.spec.HealthIntervalMS) * time.Millisecond
 	for ctx.Err() == nil {
 		node.scheduleMu.Lock()
@@ -50,7 +50,7 @@ func (s *Service) watchNode(ctx context.Context, release *snapshot, u *upstream,
 
 // Serialize only probes of the same node across a snapshot handoff. Never
 // hold the scheduling pool's selection lock during network or credential I/O.
-func (s *Service) checkNode(ctx context.Context, u *upstream, node *backendNode, interval time.Duration) {
+func (s *Service) checkNode(ctx context.Context, u *service, node *backendNode, interval time.Duration) {
 	node.scheduleMu.Lock()
 	defer node.scheduleMu.Unlock()
 	start := time.Now()

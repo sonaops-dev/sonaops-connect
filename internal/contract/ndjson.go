@@ -28,10 +28,10 @@ func compileNDJSON(route Route) (*recordPlan, error) {
 		return nil, errors.New("NDJSON requires status 200, an explicit record schema and mapping, and a stream policy")
 	}
 	if !slices.Equal(route.Outcome.SuccessStatuses, []int{http.StatusOK}) {
-		return nil, errors.New("NDJSON upstream success status must be 200")
+		return nil, errors.New("NDJSON service success status must be 200")
 	}
 	for _, rule := range route.Outcome.Errors {
-		if rule.UpstreamStatus == http.StatusOK {
+		if rule.ServiceStatus == http.StatusOK {
 			return nil, errors.New("NDJSON HTTP 200 cannot carry a handshake error")
 		}
 	}
@@ -40,8 +40,8 @@ func compileNDJSON(route Route) (*recordPlan, error) {
 		policy.ErrorEvent != "" || policy.HeartbeatIntervalMS != 0 || policy.FirstEventTimeoutMS != 0 {
 		return nil, errors.New("invalid NDJSON stream policy")
 	}
-	safe := route.Method == http.MethodGet && route.UpstreamMethod == http.MethodGet &&
-		(route.CallPolicy == nil || route.CallPolicy.PublicSemantics == "safe" && route.CallPolicy.UpstreamSemantics == "safe")
+	safe := route.Method == http.MethodGet && route.ServiceMethod == http.MethodGet &&
+		(route.CallPolicy == nil || route.CallPolicy.PublicSemantics == "safe" && route.CallPolicy.ServiceSemantics == "safe")
 	switch policy.Completion {
 	case "":
 		if policy.Kind != "subscription" || !safe {

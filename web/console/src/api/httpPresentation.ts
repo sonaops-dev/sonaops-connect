@@ -59,7 +59,7 @@ export function httpResponse(status: number, body: unknown) {
 }
 
 export function publicResponse({ status, code, message, data }: MappedResponse, direct: boolean) {
-  if (direct && (code === 'OK' || code === 'UPSTREAM_BUSINESS_ERROR'))
+  if (direct && (code === 'OK' || code === 'SERVICE_BUSINESS_ERROR'))
     return httpResponse(status, status === 204 || status === 205 ? undefined : data)
   return httpResponse(status, { code, message, data })
 }

@@ -12,11 +12,11 @@ func verifyReleasePerformance(t *testing.T, ctx context.Context, s *service, fix
 	t.Helper()
 	api, app, hidden := platform.UUID(), platform.UUID(), platform.UUID()
 	_, err := fixture.Exec(ctx, `
- INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,version_id,request_id,app_id,api_id,method,status,code,response_format,latency_ms,event_count,first_event_ms,outcome,upstream_observation,termination_reason,write_outcome_unknown)
+ INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,version_id,request_id,app_id,api_id,method,status,code,response_format,latency_ms,event_count,first_event_ms,outcome,service_observation,termination_reason,write_outcome_unknown)
  SELECT md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$1,v.created_at+offset_us*interval '1 microsecond',release,gen_random_uuid()::text,application,$2,'GET',200,'OK',fmt,100,1,7,terminal,'ignored',reason,false
  FROM gateway.versions v CROSS JOIN (VALUES
  (-1,$3::bigint,$4::text,'json','success','completed'),
- (0,$5::bigint,$4,'sse','upstream_failure','upstream_timeout'),
+ (0,$5::bigint,$4,'sse','service_failure','service_timeout'),
  (0,$5,$6::text,'json','success','completed'),
  (0,$3,$4,'sse','success','stream_closed'),
  (0,NULL,$4,'json','success','completed'),

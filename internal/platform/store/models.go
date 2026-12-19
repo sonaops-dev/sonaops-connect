@@ -62,35 +62,35 @@ type ManagementChangeSet struct {
 	PublishedGeneration pgtype.Int8
 }
 
-type ManagementTestEvidence struct {
-	ID                 pgtype.UUID
-	ApiRevisionID      pgtype.UUID
-	CandidateDigest    string
-	ChangeSetID        pgtype.UUID
-	CandidateApiID     pgtype.UUID
-	Asserted           bool
-	CaseKey            string
-	SuccessfulCase     bool
-	UpstreamRevisionID pgtype.UUID
-	UpstreamTarget     string
-	UpstreamDigest     string
-	PolicyDigest       string
-	CompilerDigest     string
-	InputDigest        string
-	ResultDigest       string
-	Mode               string
-	Passed             bool
-	ActorID            pgtype.UUID
-	CreatedAt          pgtype.Timestamptz
-	AttemptID          pgtype.Int8
-}
-
-type ManagementUpstreamRevision struct {
+type ManagementServiceRevision struct {
 	ID              pgtype.UUID
-	UpstreamID      pgtype.UUID
+	ServiceID       pgtype.UUID
 	DraftGeneration int64
 	Digest          string
 	Definition      []byte
 	ActorID         pgtype.UUID
 	CreatedAt       pgtype.Timestamptz
+}
+
+type ManagementTestEvidence struct {
+	ID                pgtype.UUID
+	ApiRevisionID     pgtype.UUID
+	CandidateDigest   string
+	ChangeSetID       pgtype.UUID
+	CandidateApiID    pgtype.UUID
+	Asserted          bool
+	CaseKey           string
+	SuccessfulCase    bool
+	ServiceRevisionID pgtype.UUID
+	ServiceTarget     string
+	ServiceDigest     string
+	PolicyDigest      string
+	CompilerDigest    string
+	InputDigest       string
+	ResultDigest      string
+	Mode              string
+	Passed            bool
+	ActorID           pgtype.UUID
+	CreatedAt         pgtype.Timestamptz
+	AttemptID         pgtype.Int8
 }

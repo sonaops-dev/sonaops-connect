@@ -30,7 +30,7 @@ type call struct {
 	Protocol            string           `json:"protocol"`
 	ResponseFormat      string           `json:"response_format"`
 	Outcome             string           `json:"outcome"`
-	UpstreamObservation string           `json:"upstream_observation,omitempty"`
+	ServiceObservation  string           `json:"service_observation,omitempty"`
 	TerminationReason   string           `json:"termination_reason"`
 	WriteOutcomeUnknown bool             `json:"write_outcome_unknown"`
 	EventCount          int64            `json:"event_count"`
@@ -180,12 +180,12 @@ func (s *service) readCalls(w http.ResponseWriter, r *http.Request, analysis boo
 		}
 		version = &id
 	}
-	if !analysis && (query.Has("deviations") || query.Has("upstream_id")) {
+	if !analysis && (query.Has("deviations") || query.Has("service_id")) {
 		platform.Problem(w, 400, "Invalid log filters")
 		return
 	}
 	if analysis {
-		if (query.Has("deviations") && query.Get("deviations") != "true") || (query.Has("upstream_id") && !platform.IsUUID(query.Get("upstream_id"))) {
+		if (query.Has("deviations") && query.Get("deviations") != "true") || (query.Has("service_id") && !platform.IsUUID(query.Get("service_id"))) {
 			platform.Problem(w, 400, "Invalid analysis filters")
 			return
 		}
@@ -212,14 +212,14 @@ func (s *service) readCalls(w http.ResponseWriter, r *http.Request, analysis boo
 		resources, appSearch, apiSearch, requestID, before, beforeID,
 		query.Get("result_group"), query.Get("outcome"), query.Get("termination_reason"), query.Get("protocol"), minLatency, traceID, version}
 	if analysis {
-		args = append(args, hasManagementScopes(ctx, "upstreams:read"), query.Get("upstream_id"), query.Has("deviations"))
+		args = append(args, hasManagementScopes(ctx, "services:read"), query.Get("service_id"), query.Has("deviations"))
 		s.analyzeCalls(w, r, db, args, *from, *to)
 		return
 	}
 	rows, err := db.Query(ctx, `SELECT
 CASE WHEN $1='' AND $17<>'' THEN jsonb_build_object('trace_id',c.trace_id,'span_id',c.span_id,'version_id',c.version_id,'timing',c.timing) END,
 audit.call_category(c.outcome,c.termination_reason),c.protocol,c.response_format,
-c.outcome,CASE WHEN $1='' THEN c.upstream_observation ELSE '' END,c.termination_reason,c.write_outcome_unknown,
+c.outcome,CASE WHEN $1='' THEN c.service_observation ELSE '' END,c.termination_reason,c.write_outcome_unknown,
 c.event_count,c.response_bytes,c.first_event_ms,c.occurred_at,c.request_id,
 coalesce(app.name,''),coalesce(exposed.name,api.name,''),coalesce(exposed.path,api.path,''),
 to_char(c.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '/' || c.id::text,
@@ -287,9 +287,9 @@ type event struct {
 }
 
 func (s *service) events(w http.ResponseWriter, r *http.Request) {
-	upstream := r.URL.Query().Get("upstream_id")
+	service := r.URL.Query().Get("service_id")
 	limit, err := positiveFilter(r.URL.Query().Get("limit"), 200, 50)
-	if err != nil || (upstream != "" && !platform.IsUUID(upstream)) {
+	if err != nil || (service != "" && !platform.IsUUID(service)) {
 		platform.Problem(w, 400, "Invalid log filters")
 		return
 	}
@@ -303,21 +303,24 @@ LEFT JOIN LATERAL (
  UNION ALL
  SELECT name FROM management.developers WHERE $2 AND e.action LIKE 'developer.%' AND id::text=split_part(e.subject,'/',1)
  UNION ALL
- SELECT name FROM management.upstreams WHERE $2 AND e.action LIKE 'upstream.%' AND id::text=split_part(e.subject,'/',1)
+ SELECT name FROM management.services WHERE $2 AND e.action LIKE 'service.%' AND id::text=split_part(e.subject,'/',1)
+ UNION ALL
+ SELECT name FROM management.products WHERE $2 AND e.action LIKE 'product.%' AND id::text=split_part(e.subject,'/',1)
  UNION ALL
  SELECT name FROM management.schemas WHERE $2 AND e.action LIKE 'schema.%' AND id::text=split_part(e.subject,'/',1)
 ) target ON true
-WHERE ($5='' OR (e.action LIKE 'upstream.%' AND split_part(e.subject,'/',1)=$5))
+WHERE ($5='' OR (e.action LIKE 'service.%' AND split_part(e.subject,'/',1)=$5))
 AND ($2::boolean OR EXISTS(SELECT 1 FROM management.resource_permissions p
  WHERE p.actor_type=$3 AND p.actor_key=$4 AND p.scope='audit:read' AND (
  (p.resource_kind='api' AND (e.action LIKE 'api.%' AND p.resource_id::text=split_part(e.subject,'/',1)
  OR e.action IN ('developer.api_granted','developer.api_revoked') AND p.resource_id::text=split_part(e.subject,'/',2)))
  OR (p.resource_kind='developer' AND e.action LIKE 'developer.%' AND p.resource_id::text=split_part(e.subject,'/',1))
  OR (p.resource_kind='application' AND e.action LIKE 'application.%' AND p.resource_id::text=split_part(e.subject,'/',1))
- OR (p.resource_kind='upstream' AND e.action LIKE 'upstream.%' AND p.resource_id::text=split_part(e.subject,'/',1))
+ OR (p.resource_kind='service' AND e.action LIKE 'service.%' AND p.resource_id::text=split_part(e.subject,'/',1))
+ OR (p.resource_kind='product' AND e.action LIKE 'product.%' AND p.resource_id::text=split_part(e.subject,'/',1))
  OR (p.resource_kind='api_group' AND e.action LIKE 'group.%' AND p.resource_id::text=split_part(e.subject,'/',1))
  OR (p.resource_kind='change_set' AND e.action LIKE 'change-set.%' AND p.resource_id::text=split_part(e.subject,'/',1)))))
-ORDER BY e.occurred_at DESC,e.id DESC LIMIT $1`, limit, actor(r.Context()).Role == "admin", managementAccess(r.Context()).ActorType(), actor(r.Context()).ID, upstream)
+ORDER BY e.occurred_at DESC,e.id DESC LIMIT $1`, limit, actor(r.Context()).Role == "admin", managementAccess(r.Context()).ActorType(), actor(r.Context()).ID, service)
 }
 
 type dashboard struct {

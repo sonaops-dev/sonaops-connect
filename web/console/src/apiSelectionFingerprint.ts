@@ -7,8 +7,11 @@ export function apiSelectionFingerprint(api: APIRoute | undefined) {
         api.name,
         api.method,
         api.path,
+        api.product_id,
         api.group_id,
-        api.upstream_id,
+        api.published_product_id,
+        api.published_group_id,
+        api.service_id,
         api.revision,
       ])
     : ''

@@ -46,7 +46,7 @@ type apiTest struct {
 	IdempotencyKey string                    `json:"idempotency_key"`
 	Mode           string                    `json:"mode"`
 	Route          contract.Route            `json:"route"`
-	Upstream       contract.Upstream         `json:"upstream"`
+	Service        contract.Service          `json:"service"`
 	Input          testInput                 `json:"input"`
 	Fixture        *fixtureResponse          `json:"fixture"`
 	ActorID        string                    `json:"actor_id"`
@@ -56,15 +56,15 @@ type apiTest struct {
 
 type apiTestResult struct {
 	started      time.Time
-	Execution    string              `json:"execution"`
-	DurationMS   int64               `json:"duration_ms"`
-	PolicyDigest string              `json:"policy_digest"`
-	Mode         string              `json:"mode"`
-	RequestID    string              `json:"request_id"`
-	Upstream     *testPreview        `json:"upstream_request,omitempty"`
-	Diagnostic   *upstreamDiagnostic `json:"upstream_response,omitempty"`
-	Response     *testResult         `json:"response,omitempty"`
-	Validation   *testProblem        `json:"validation,omitempty"`
+	Execution    string             `json:"execution"`
+	DurationMS   int64              `json:"duration_ms"`
+	PolicyDigest string             `json:"policy_digest"`
+	Mode         string             `json:"mode"`
+	RequestID    string             `json:"request_id"`
+	Service      *testPreview       `json:"service_request,omitempty"`
+	Diagnostic   *serviceDiagnostic `json:"service_response,omitempty"`
+	Response     *testResult        `json:"response,omitempty"`
+	Validation   *testProblem       `json:"validation,omitempty"`
 }
 
 type testPreview struct {
@@ -118,9 +118,9 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		request.Route.ID = testAPIID
 	}
 	routeID, validRoute := platform.ParseUUID(request.Route.ID)
-	upstreamID, validUpstream := platform.ParseUUID(request.Upstream.ID)
-	if !validRoute || !validUpstream || request.Route.UpstreamID != request.Upstream.ID ||
-		!platform.IsUUID(request.ActorID) || request.Upstream.Validate() != nil ||
+	serviceID, validService := platform.ParseUUID(request.Service.ID)
+	if !validRoute || !validService || request.Route.ServiceID != request.Service.ID ||
+		!platform.IsUUID(request.ActorID) || request.Service.Validate() != nil ||
 		(!live && request.Mode != "simulate") || (live && (!request.ConfirmLive || request.Fixture != nil)) {
 		platform.Problem(w, http.StatusBadRequest, "Invalid API test mode or bound API configuration")
 		return
@@ -133,8 +133,8 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		request.ClientIP = addr.Unmap().String()
 	}
-	if err := contract.ValidateRouteUpstream(request.Route, request.Upstream); err != nil {
-		platform.Problem(w, http.StatusUnprocessableEntity, "Invalid API upstream authentication binding")
+	if err := contract.ValidateRouteService(request.Route, request.Service); err != nil {
+		platform.Problem(w, http.StatusUnprocessableEntity, "Invalid API service authentication binding")
 		return
 	}
 	plan, err := contract.Compile(request.Route)
@@ -155,7 +155,7 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		writeTestResult(w, result)
 		return
 	}
-	item := &route{spec: request.Route, id: routeID, upstreamID: upstreamID, plan: plan, evaluation: contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit)}
+	item := &route{spec: request.Route, id: routeID, serviceID: serviceID, plan: plan, evaluation: contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit)}
 	if plan.IsStream() {
 		item.evaluation = contract.NewStreamEvaluationBudget()
 	}
@@ -181,19 +181,19 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, http.StatusTooManyRequests, "Gateway test capacity is busy")
 		return
 	}
-	item.upstream, err = newUpstream(request.Upstream, s.egress, policy)
+	item.service, err = newService(request.Service, s.egress, policy)
 	if err != nil {
-		platform.Problem(w, http.StatusUnprocessableEntity, "Gateway rejected the upstream destination")
+		platform.Problem(w, http.StatusUnprocessableEntity, "Gateway rejected the service destination")
 		return
 	}
-	effective, err := contract.ResolveGovernance(policy, request.Upstream, request.Route, nil)
+	effective, err := contract.ResolveGovernance(policy, request.Service, request.Route, nil)
 	if err != nil {
 		platform.Problem(w, 422, "Invalid effective policy")
 		return
 	}
 	item.governance = effective.Limits
 	item.spec.TimeoutMS = effective.Limits.TimeoutMS
-	defer item.upstream.closeIdle()
+	defer item.service.closeIdle()
 	token := s.identityFor(r.Context(), item, invocation, request.ActorID)
 	invocation.Credential = credentialResolver(token)
 	mapped, err := plan.BuildWithBudget(input, invocation, item.evaluation)
@@ -216,17 +216,17 @@ func (s *Service) testAPI(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, "Invalid idempotency key for live test")
 		return
 	}
-	if err := s.prepareBackendAuth(r.Context(), item, credential); err != nil {
+	if err := s.prepareServiceAuth(r.Context(), item, credential); err != nil {
 		result.setProblem(mappingError(err))
 		writeTestResult(w, result)
 		return
 	}
-	result.Upstream = mappedPreview(item, mapped, credential)
+	result.Service = mappedPreview(item, mapped, credential)
 	if item.plan.IsTransfer() && !item.plan.IsStream() {
 		s.captureTransferTest(w, r, &result, item, mapped, credential)
 		return
 	}
-	diagnostic := &upstreamDiagnostic{}
+	diagnostic := &serviceDiagnostic{}
 	result.setTaskResponse(item.spec.Task, item.sendWithDiagnostics(r.Context(), mapped, result.RequestID, credential, diagnostic, nil), mapped.PublicPath)
 	if diagnostic.Status != 0 {
 		result.Diagnostic = diagnostic
@@ -250,7 +250,7 @@ func writeTestResult(w http.ResponseWriter, result apiTestResult) {
 		return
 	}
 	if len(payload) > maxPayload-1 {
-		result.Upstream, result.Response = nil, nil
+		result.Service, result.Response = nil, nil
 		result.setProblem(&inputError{413, "TEST_OUTPUT_TOO_LARGE", "API test result exceeds the response limit", ""})
 		result.Diagnostic = nil
 		result.Execution = "rejected"
@@ -318,7 +318,7 @@ func (response *apiTestResult) simulate(item *route, input contract.RequestValue
 		response.setProblem(&inputError{400, "INVALID_IDEMPOTENCY_KEY", err.Error(), ""})
 		return
 	}
-	response.Upstream = mappedPreview(item, mapped, testCredential)
+	response.Service = mappedPreview(item, mapped, testCredential)
 	if item.plan.IsNDJSON() && fixture != nil && fixture.Status == 200 {
 		response.simulateRecords(item, fixture)
 		return
@@ -352,7 +352,7 @@ func (response *apiTestResult) simulate(item *route, input contract.RequestValue
 		return
 	}
 	if fixture.Status < 200 || fixture.Status > 599 || len(fixture.Body) > maxPayload {
-		response.setProblem(&inputError{400, "INVALID_FIXTURE", "Invalid upstream response fixture", ""})
+		response.setProblem(&inputError{400, "INVALID_FIXTURE", "Invalid service response fixture", ""})
 		return
 	}
 	var body any
@@ -360,17 +360,17 @@ func (response *apiTestResult) simulate(item *route, input contract.RequestValue
 	if hasBody {
 		body, err = contract.DecodeJSON(fixture.Body)
 		if err != nil {
-			response.setProblem(&inputError{400, "INVALID_FIXTURE", "Upstream fixture must contain one JSON value", ""})
+			response.setProblem(&inputError{400, "INVALID_FIXTURE", "Service fixture must contain one JSON value", ""})
 			return
 		}
 	}
 	public := item.plan.RespondWithBudget(fixture.Status, body, hasBody, item.evaluation, input.Path)
-	diagnostic := &upstreamDiagnostic{Status: fixture.Status}
+	diagnostic := &serviceDiagnostic{Status: fixture.Status}
 	diagnostic.observe(body, hasBody)
 	response.Diagnostic = diagnostic
 	public.Data = redactValue(public.Data, testCredential)
 	if !public.Direct && public.Code == "OK" && item.plan.ValidatePublicData(public.Data) != nil {
-		public = invalidUpstreamResponse()
+		public = invalidServiceResponse()
 	}
 	response.setTaskResponse(item.spec.Task, public, input.Path)
 }
@@ -386,7 +386,7 @@ func (response *apiTestResult) setResponse(result contract.Result) {
 func mappedPreview(item *route, mapped contract.BuiltRequest, credential string) *testPreview {
 	path, _ := item.destinationPath(mapped.Path)
 	result := &testPreview{
-		Method: item.spec.UpstreamMethod, Path: redact(path, credential),
+		Method: item.spec.ServiceMethod, Path: redact(path, credential),
 		Query: url.Values{}, Headers: http.Header{},
 	}
 	for key, values := range mapped.Query {
@@ -444,8 +444,8 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	var request apiTest
 	if err := platform.ReadJSON(w, r, &request, maxAPITestControlBytes); err != nil ||
 		request.Mode != "live" || !request.ConfirmLive || request.Fixture != nil ||
-		!platform.IsUUID(request.ActorID) || request.Upstream.Validate() != nil ||
-		request.Route.UpstreamID != request.Upstream.ID {
+		!platform.IsUUID(request.ActorID) || request.Service.Validate() != nil ||
+		request.Route.ServiceID != request.Service.ID {
 		platform.Problem(w, 400, "Confirmed live stream test configuration required")
 		return
 	}
@@ -455,8 +455,8 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request.Route = expanded
-	if err := contract.ValidateRouteUpstream(request.Route, request.Upstream); err != nil {
-		platform.Problem(w, http.StatusUnprocessableEntity, "Invalid API upstream authentication binding")
+	if err := contract.ValidateRouteService(request.Route, request.Service); err != nil {
+		platform.Problem(w, http.StatusUnprocessableEntity, "Invalid API service authentication binding")
 		return
 	}
 	plan, err := contract.Compile(request.Route)
@@ -477,16 +477,16 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	policy := s.testPolicy()
-	target, err := newUpstream(request.Upstream, s.egress, policy)
+	target, err := newService(request.Service, s.egress, policy)
 	if err != nil {
-		platform.Problem(w, 422, "Invalid upstream destination")
+		platform.Problem(w, 422, "Invalid service destination")
 		return
 	}
 	defer target.closeIdle()
-	item := &route{spec: request.Route, upstream: target, plan: plan, evaluation: contract.NewStreamEvaluationBudget()}
+	item := &route{spec: request.Route, service: target, plan: plan, evaluation: contract.NewStreamEvaluationBudget()}
 	item.id, _ = platform.ParseUUID(request.Route.ID)
-	item.upstreamID, _ = platform.ParseUUID(request.Upstream.ID)
-	effective, err := contract.ResolveGovernance(policy, request.Upstream, request.Route, nil)
+	item.serviceID, _ = platform.ParseUUID(request.Service.ID)
+	effective, err := contract.ResolveGovernance(policy, request.Service, request.Route, nil)
 	if err != nil {
 		platform.Problem(w, 422, "Invalid effective policy")
 		return
@@ -503,7 +503,7 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := identity()
 	if err != nil {
-		platform.Problem(w, 503, "Upstream authentication unavailable")
+		platform.Problem(w, 503, "Service authentication unavailable")
 		return
 	}
 	idempotencyRequest := &http.Request{Header: make(http.Header)}
@@ -514,8 +514,8 @@ func (s *Service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, "Invalid idempotency key for live test")
 		return
 	}
-	if err := s.prepareBackendAuth(r.Context(), item, token); err != nil {
-		platform.ProblemCode(w, 503, "UPSTREAM_AUTH_UNAVAILABLE", "Upstream authentication unavailable")
+	if err := s.prepareServiceAuth(r.Context(), item, token); err != nil {
+		platform.ProblemCode(w, 503, "SERVICE_AUTH_UNAVAILABLE", "Service authentication unavailable")
 		return
 	}
 	record := callRecord{requestID: invocation.RequestID}
@@ -638,7 +638,7 @@ func (response *apiTestResult) simulateRecords(item *route, fixture *fixtureResp
 	response.setResponse(contract.Result{Status: 200, Code: "OK", Message: "Record simulation completed", Data: map[string]any{"records": projected}})
 }
 
-// Raw live tests return only bounded byte metadata, never an upstream file body.
+// Raw live tests return only bounded byte metadata, never an service file body.
 func (s *Service) captureTransferTest(w http.ResponseWriter, r *http.Request, result *apiTestResult, item *route, mapped contract.BuiltRequest, identity string) {
 	capture := httptest.NewRecorder()
 	item.media = parseAccept(nil).negotiate(item)
@@ -689,7 +689,7 @@ func (s *Service) captureTransferTest(w http.ResponseWriter, r *http.Request, re
 func (response *apiTestResult) setTaskResponse(task *contract.TaskOperation, result contract.Result, publicPath map[string]string) {
 	headers, err := contract.TaskHeaders(task, result, publicPath)
 	if err != nil {
-		result = invalidUpstreamResponse()
+		result = invalidServiceResponse()
 	}
 	response.setResponse(result)
 	response.Response.Headers = headers

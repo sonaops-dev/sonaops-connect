@@ -82,7 +82,7 @@ type boundTarget struct {
 
 type requestPlan struct {
 	direct           bool
-	public, upstream RequestSpec
+	public, service RequestSpec
 	bindings         []boundTarget
 }
 
@@ -230,7 +230,7 @@ func resolveField(spec RequestSpec, field string) (fieldSpec, bool) {
 
 func compileRequest(route Route) (requestPlan, error) {
 	publicSegments, _ := pattern(route.Path)
-	upstreamSegments, _ := pattern(route.UpstreamPath)
+	serviceSegments, _ := pattern(route.ServicePath)
 	direct := route.RequestMode != "transform" && route.PublicRequest.Format != "raw"
 	if direct {
 		if err := route.inheritParameters(); err != nil {
@@ -240,17 +240,17 @@ func compileRequest(route Route) (requestPlan, error) {
 	if err := checkRequest(route.PublicRequest, publicSegments, true, direct); err != nil {
 		return requestPlan{}, fmt.Errorf("public request: %w", err)
 	}
-	if err := checkRequest(route.UpstreamRequest, upstreamSegments, false, direct); err != nil {
-		return requestPlan{}, fmt.Errorf("upstream request: %w", err)
+	if err := checkRequest(route.ServiceRequest, serviceSegments, false, direct); err != nil {
+		return requestPlan{}, fmt.Errorf("service request: %w", err)
 	}
 	if len(route.Bindings) > maxBindings {
 		return requestPlan{}, errors.New("too many bindings")
 	}
-	plan := requestPlan{direct: direct && route.PublicRequest.Format == "json", public: route.PublicRequest, upstream: route.UpstreamRequest}
+	plan := requestPlan{direct: direct && route.PublicRequest.Format == "json", public: route.PublicRequest, service: route.ServiceRequest}
 	assigned := map[string]bool{}
 	for _, binding := range route.Bindings {
 		target := binding.Target
-		field, found := resolveField(route.UpstreamRequest, target)
+		field, found := resolveField(route.ServiceRequest, target)
 		location, name, _ := strings.Cut(target, ".")
 		if !found || strings.HasSuffix(target, ".") || field.schema.Type == "object" {
 			return requestPlan{}, fmt.Errorf("binding target %q must name a declared leaf or typed array", target)
@@ -271,15 +271,15 @@ func compileRequest(route Route) (requestPlan, error) {
 		parts, _ := valuePath(name)
 		plan.bindings = append(plan.bindings, boundTarget{location, name, parts, field, source})
 	}
-	for location, params := range wireParameters(route.UpstreamRequest) {
+	for location, params := range wireParameters(route.ServiceRequest) {
 		for name, parameter := range params {
 			if parameter.Required && !assigned[location+"."+name] {
 				return requestPlan{}, fmt.Errorf("missing required binding %s.%s", location, name)
 			}
 		}
 	}
-	if body := route.UpstreamRequest.Body; body != nil {
-		if err := requiredBodyBindings(*body, route.UpstreamRequest.BodyRequired, "body", assigned); err != nil {
+	if body := route.ServiceRequest.Body; body != nil {
+		if err := requiredBodyBindings(*body, route.ServiceRequest.BodyRequired, "body", assigned); err != nil {
 			return requestPlan{}, err
 		}
 	}
@@ -369,8 +369,8 @@ func compileSource(public RequestSpec, source Source, target Schema, header bool
 			return sourcePlan{}, errors.New("unknown trusted context source")
 		}
 	case "credential":
-		if !header || source.Ref != "upstream_identity" || depth != 0 || source.Conversion != nil {
-			return sourcePlan{}, errors.New("credential reference requires an upstream X-Api-Param-* header")
+		if !header || source.Ref != "service_identity" || depth != 0 || source.Conversion != nil {
+			return sourcePlan{}, errors.New("credential reference requires an service X-Api-Param-* header")
 		}
 	case "concat":
 		if len(source.Parts) == 0 || len(source.Parts) > 8 {
@@ -642,14 +642,14 @@ func (source sourcePlan) value(inputs map[string]any, invocation Invocation, bud
 		}
 	case "credential":
 		if invocation.Credential == nil {
-			return nil, false, errors.New("upstream credential is unavailable")
+			return nil, false, errors.New("service credential is unavailable")
 		}
 		credential, err := invocation.Credential(source.ref)
 		if err != nil {
 			return nil, false, err
 		}
 		if credential == "" {
-			return nil, false, errors.New("upstream credential is unavailable")
+			return nil, false, errors.New("service credential is unavailable")
 		}
 		value = credential
 	case "concat":
@@ -731,7 +731,7 @@ func (plan *Plan) BuildWithBudget(input RequestValues, invocation Invocation, ev
 			continue
 		}
 		if err := validateValue(target.field.schema, value); err != nil {
-			return out, target.source.invalid("value does not satisfy the upstream field constraints")
+			return out, target.source.invalid("value does not satisfy the service field constraints")
 		}
 		switch target.location {
 		case "body":
@@ -758,23 +758,23 @@ func (plan *Plan) BuildWithBudget(input RequestValues, invocation Invocation, ev
 		case "path":
 			text, _ := scalarText(value)
 			if !Segment(text) {
-				return out, target.source.invalid("value cannot be used as an upstream path segment")
+				return out, target.source.invalid("value cannot be used as an service path segment")
 			}
 			out.Path[target.name] = text
 		case "header":
 			text, _ := scalarText(value)
 			if strings.ContainsAny(text, "\r\n\x00") {
-				return out, target.source.invalid("value cannot be used as an upstream header")
+				return out, target.source.invalid("value cannot be used as an service header")
 			}
 			out.Headers.Set(target.name, text)
 		}
 	}
-	if schema := plan.request.upstream.Body; schema != nil {
-		if !out.HasBody && plan.request.upstream.BodyRequired && schema.Type == "object" {
+	if schema := plan.request.service.Body; schema != nil {
+		if !out.HasBody && plan.request.service.BodyRequired && schema.Type == "object" {
 			out.Body, out.HasBody = map[string]any{}, true
 		}
 		if out.HasBody && (!withinJSONSize(out.Body) || validateValue(*schema, out.Body) != nil) {
-			return out, errors.New("mapped body does not satisfy upstream contract")
+			return out, errors.New("mapped body does not satisfy service contract")
 		}
 	}
 	if len(out.Query.Encode()) > 8192 || len(out.Headers) > 32 {

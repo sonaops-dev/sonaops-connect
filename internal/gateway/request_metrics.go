@@ -23,7 +23,7 @@ type requestMetricSeries struct {
 	bytes    atomic.Uint64
 	reasons  [len(executionReasons)]atomic.Uint64
 	outcomes [len(executionOutcomes)]atomic.Uint64
-	upstream [3]atomic.Uint64
+	service  [3]atomic.Uint64
 	buckets  [len(requestDurationBounds)]atomic.Uint64
 	micros   atomic.Uint64
 }
@@ -54,7 +54,7 @@ func (m *requestMetrics) observe(record callRecord, elapsed time.Duration) {
 	if i := slices.Index(executionOutcomes[:], record.execution.outcome); i >= 0 {
 		series.outcomes[i].Add(1)
 	}
-	series.upstream[record.execution.upstream].Add(1)
+	series.service[record.execution.service].Add(1)
 	for i, bound := range requestDurationBounds {
 		if elapsed.Seconds() <= bound {
 			series.buckets[i].Add(1)
@@ -65,7 +65,7 @@ func (m *requestMetrics) observe(record callRecord, elapsed time.Duration) {
 
 func (m *requestMetrics) write(w io.Writer) {
 	fmt.Fprintf(w, "# TYPE sonaops_gateway_requests_active gauge\nsonaops_gateway_requests_active %d\n", max(int64(0), m.active.Load()))
-	fmt.Fprintln(w, "# TYPE sonaops_gateway_execution_outcomes_total counter\n# TYPE sonaops_gateway_upstream_observations_total counter")
+	fmt.Fprintln(w, "# TYPE sonaops_gateway_execution_outcomes_total counter\n# TYPE sonaops_gateway_service_observations_total counter")
 	fmt.Fprintln(w, "# TYPE sonaops_gateway_requests_total counter\n# TYPE sonaops_gateway_response_bytes_total counter\n# TYPE sonaops_gateway_request_results_total counter\n# TYPE sonaops_gateway_request_duration_seconds histogram")
 	for i, format := range requestFormats {
 		series := &m.series[i]
@@ -77,8 +77,8 @@ func (m *requestMetrics) write(w io.Writer) {
 		for j, outcome := range executionOutcomes {
 			fmt.Fprintf(w, "sonaops_gateway_execution_outcomes_total{format=%q,outcome=%q} %d\n", format, outcome, series.outcomes[j].Load())
 		}
-		for j := range series.upstream {
-			fmt.Fprintf(w, "sonaops_gateway_upstream_observations_total{format=%q,result=%q} %d\n", format, circuitObservation(j).String(), series.upstream[j].Load())
+		for j := range series.service {
+			fmt.Fprintf(w, "sonaops_gateway_service_observations_total{format=%q,result=%q} %d\n", format, circuitObservation(j).String(), series.service[j].Load())
 		}
 		var count uint64
 		for j, bound := range requestDurationBounds {
@@ -89,10 +89,10 @@ func (m *requestMetrics) write(w io.Writer) {
 		fmt.Fprintf(w, "sonaops_gateway_request_duration_seconds_count{format=%q} %d\n", format, series.count.Load())
 		fmt.Fprintf(w, "sonaops_gateway_request_duration_seconds_sum{format=%q} %.6f\n", format, float64(series.micros.Load())/1e6)
 	}
-	fmt.Fprintln(w, "# TYPE sonaops_gateway_backend_authentication_total counter")
+	fmt.Fprintln(w, "# TYPE sonaops_gateway_service_authentication_total counter")
 	for i, kind := range backendAuthenticationKinds {
 		for j, result := range []string{"success", "failure"} {
-			fmt.Fprintf(w, "sonaops_gateway_backend_authentication_total{kind=%q,result=%q} %d\n", kind, result, m.authentication[i][j].Load())
+			fmt.Fprintf(w, "sonaops_gateway_service_authentication_total{kind=%q,result=%q} %d\n", kind, result, m.authentication[i][j].Load())
 		}
 	}
 	fmt.Fprintln(w, "# TYPE sonaops_gateway_oauth_fetches_total counter")

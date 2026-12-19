@@ -98,7 +98,7 @@ func TestDelayedHeadersReuseAndPrivateStages(t *testing.T) {
 			t.Fatal("private transport metadata exposed")
 		}
 	}
-	for _, want := range []string{`_count{stage="authentication"} 1`, `_count{stage="authorization"} 0`, `_count{stage="upstream_headers"} 2`, `_count{stage="retry_wait"} 0`} {
+	for _, want := range []string{`_count{stage="authentication"} 1`, `_count{stage="authorization"} 0`, `_count{stage="service_headers"} 2`, `_count{stage="retry_wait"} 0`} {
 		if !strings.Contains(buf.String(), want) {
 			t.Fatal(want)
 		}

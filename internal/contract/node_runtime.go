@@ -8,8 +8,8 @@ import (
 const NodeRuntimeTTL = 12 * time.Second
 
 // A stale observation must never be paired with a newer node configuration.
-func NodeRuntimeKey(instance string, generation int64, upstream string) string {
-	return "sonaops:node-runtime:" + instance + ":" + strconv.FormatInt(generation, 10) + ":" + upstream
+func NodeRuntimeKey(instance string, generation int64, service string) string {
+	return "sonaops:node-runtime:" + instance + ":" + strconv.FormatInt(generation, 10) + ":" + service
 }
 
 type NodeProbe struct {
@@ -27,7 +27,7 @@ type NodeRuntime struct {
 	History []NodeProbe `json:"history"`
 }
 
-type UpstreamRuntime struct {
+type ServiceRuntime struct {
 	ObservedAt time.Time     `json:"observed_at"`
 	ExpiresAt  time.Time     `json:"expires_at"`
 	Draining   int           `json:"draining"`

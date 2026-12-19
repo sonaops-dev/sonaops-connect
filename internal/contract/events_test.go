@@ -97,20 +97,20 @@ func TestSubscriptionHeartbeatStaysWithinProxyReadTimeout(t *testing.T) {
 	}
 }
 
-func TestSnapshotRequiresOneConfigurationPerUpstream(t *testing.T) {
+func TestSnapshotRequiresOneConfigurationPerService(t *testing.T) {
 	s := snapshotFixture()
-	second := s.Upstreams[0]
+	second := s.Services[0]
 	second.Revision = "second"
 	second.Nodes = slices.Clone(second.Nodes)
 	second.Nodes[0].Host = "second.example.invalid"
-	s.Upstreams = append(s.Upstreams, second)
+	s.Services = append(s.Services, second)
 	if _, err := EncodeSnapshot(s); err == nil {
-		t.Fatal("duplicate upstream identity accepted")
+		t.Fatal("duplicate service identity accepted")
 	}
-	s.Upstreams = s.Upstreams[:1]
-	s.Routes[0].UpstreamID = "00000000-0000-4000-8000-000000000004"
+	s.Services = s.Services[:1]
+	s.Routes[0].ServiceID = "00000000-0000-4000-8000-000000000004"
 	if _, err := EncodeSnapshot(s); err == nil {
-		t.Fatal("dangling upstream identity accepted")
+		t.Fatal("dangling service identity accepted")
 	}
 }
 
@@ -135,10 +135,10 @@ func TestGeneratedStreamErrorContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	schema := public.PublicResponse.Events["stream_error"].Schema
-	if err := validateValue(schema, map[string]any{"code": "UPSTREAM_FAILED", "request_id": "request"}); err != nil {
+	if err := validateValue(schema, map[string]any{"code": "SERVICE_FAILED", "request_id": "request"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateValue(schema, map[string]any{"code": "UPSTREAM_FAILED", "request_id": "request", "secret": "hidden"}); err == nil {
+	if err := validateValue(schema, map[string]any{"code": "SERVICE_FAILED", "request_id": "request", "secret": "hidden"}); err == nil {
 		t.Fatal("undeclared error field accepted")
 	}
 	r.StreamPolicy.ErrorEvent = "delta"
@@ -149,7 +149,7 @@ func TestGeneratedStreamErrorContract(t *testing.T) {
 
 func TestStreamHandshakeErrorsUseDeclaredMappings(t *testing.T) {
 	r := streamFixture()
-	r.Outcome.Errors = []ErrorRule{{UpstreamStatus: 429, Status: 503, Code: "MODEL_BUSY", Message: "Try later"}}
+	r.Outcome.Errors = []ErrorRule{{ServiceStatus: 429, Status: 503, Code: "MODEL_BUSY", Message: "Try later"}}
 	p, err := Compile(r)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func TestStreamHandshakeErrorsUseDeclaredMappings(t *testing.T) {
 	if result := p.Respond(500, nil, false, nil); result.Status != 502 {
 		t.Fatalf("%+v", result)
 	}
-	r.Outcome.Errors[0].UpstreamStatus = 200
+	r.Outcome.Errors[0].ServiceStatus = 200
 	if _, err := Compile(r); err == nil {
 		t.Fatal("whole successful stream error predicate accepted")
 	}

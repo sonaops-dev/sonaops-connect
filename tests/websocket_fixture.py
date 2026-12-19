@@ -96,7 +96,7 @@ def exchange(handler, key):
                 if message["value"] == "fixture-counts":
                     with lock:
                         message["value"] = f"{opened}/{active}"
-                reply = {"data": message["value"], "private": "upstream-only"}
+                reply = {"data": message["value"], "private": "service-only"}
                 write_frame(handler.wfile, 1, json.dumps(reply).encode())
     except (AssertionError, BrokenPipeError, ConnectionResetError, ValueError):
         return

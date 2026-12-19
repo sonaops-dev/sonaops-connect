@@ -7,7 +7,7 @@ usage() {
 Usage: ./tests/acceptance.sh SCENARIO [--tls] [--file-tasks]
 
 Scenarios: core, recovery, tls-smoke, bundle-transfer, metrics, raw, tasks, ndjson,
-  cursor, mock, websocket, inbound-webhook, webhook-delivery, upstream-auth,
+  cursor, mock, websocket, inbound-webhook, webhook-delivery, service-auth,
   schema, authz, body-modes, node-pool, dependency, multi-gateway, idempotency, tenant, sse, capacity,
   drain, runtime-comparison, staircase, soak.
 
@@ -24,7 +24,7 @@ if [ "$#" -eq 1 ] && [ "$1" = --help ]; then
 fi
 scenario=${1:-}
 case "$scenario" in
-  core|recovery|tls-smoke|bundle-transfer|metrics|raw|tasks|ndjson|cursor|mock|websocket|inbound-webhook|webhook-delivery|upstream-auth|schema|authz|body-modes|node-pool|dependency|multi-gateway|idempotency|tenant|sse|capacity|drain|runtime-comparison|staircase|soak) ;;
+  core|recovery|tls-smoke|bundle-transfer|metrics|raw|tasks|ndjson|cursor|mock|websocket|inbound-webhook|webhook-delivery|service-auth|schema|authz|body-modes|node-pool|dependency|multi-gateway|idempotency|tenant|sse|capacity|drain|runtime-comparison|staircase|soak) ;;
   *) usage >&2; exit 2 ;;
 esac
 shift

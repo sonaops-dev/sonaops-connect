@@ -6,7 +6,7 @@ import (
 )
 
 // MaxStreamHeartbeatIntervalMS keeps downstream traffic inside the supported
-// proxy read timeout even while the upstream business stream is quiet.
+// proxy read timeout even while the service business stream is quiet.
 const MaxStreamHeartbeatIntervalMS = 30000
 
 type EventSpec struct {
@@ -75,7 +75,7 @@ func compileEvents(route Route) (*eventPlan, error) {
 		return nil, errors.New("SSE requires an explicit stream policy")
 	}
 	for _, rule := range route.Outcome.Errors {
-		if rule.UpstreamStatus == 200 {
+		if rule.ServiceStatus == 200 {
 			return nil, errors.New("SSE HTTP 200 errors must be represented as declared events")
 		}
 	}
@@ -100,7 +100,7 @@ func compileEvents(route Route) (*eventPlan, error) {
 			return nil, errors.New("invalid SSE event name")
 		}
 		if _, exists := out.outputs[event.From]; exists {
-			return nil, errors.New("upstream event names must map unambiguously")
+			return nil, errors.New("service event names must map unambiguously")
 		}
 		budget := maxSchemaNodes
 		if err := checkSchema(event.Schema, 0, &budget); err != nil {
@@ -119,7 +119,7 @@ func compileEvents(route Route) (*eventPlan, error) {
 	}
 	if p.ErrorEvent != "" {
 		if _, exists := r.Events[p.ErrorEvent]; exists {
-			return nil, errors.New("gateway error event name must not shadow an upstream event")
+			return nil, errors.New("gateway error event name must not shadow an service event")
 		}
 	}
 	if p.ErrorEvent != "" && !Identifier(p.ErrorEvent) {
@@ -168,7 +168,7 @@ func (p *Plan) ProjectEventWithBudget(name string, data []byte, evaluation *Eval
 	}
 	output, ok := p.events.outputs[name]
 	if !ok {
-		return "", nil, false, errors.New("undeclared upstream event")
+		return "", nil, false, errors.New("undeclared service event")
 	}
 	if len(data) > p.events.policy.MaxEventBytes {
 		return "", nil, false, errors.New("event exceeds size budget")
@@ -199,7 +199,7 @@ func (p *Plan) ProjectEventWithBudget(name string, data []byte, evaluation *Eval
 	return output.name, value, complete, nil
 }
 
-// StreamErrorSchema is fixed by the gateway and never reads upstream data.
+// StreamErrorSchema is fixed by the gateway and never reads service data.
 func StreamErrorSchema() Schema {
 	return Schema{Type: "object", Properties: map[string]Schema{"code": {Type: "string"}, "request_id": {Type: "string"}}, Required: []string{"code", "request_id"}}
 }

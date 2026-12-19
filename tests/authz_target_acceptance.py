@@ -1,4 +1,4 @@
-"""Exercise upstream test targets, fixed grants, and identical resource boundaries on three entrances."""
+"""Exercise service test targets, fixed grants, and identical resource boundaries on three entrances."""
 
 from copy import deepcopy
 import secrets
@@ -6,7 +6,7 @@ import secrets
 from management_acceptance import bearer, call_tool, token_request
 
 
-def check_authz_targets(a, admin, base_api, upstream, spec):
+def check_authz_targets(a, admin, base_api, service, spec):
     suffix = secrets.token_hex(4)
     console = a.console
     anonymous = a.Browser()
@@ -21,11 +21,11 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
     first = admin.post(console, "/manage/admin/apis", definition, 201)
     a.publish_apis(admin, [first], "Authorization fixture A")
 
-    # A15: the current applied connection configuration and persisted upstream draft are separate test targets.
+    # A15: the current applied connection configuration and persisted service draft are separate test targets.
     current = next(
         item
-        for item in admin.json(console, "/manage/admin/upstreams")
-        if item["id"] == upstream["id"]
+        for item in admin.json(console, "/manage/admin/services")
+        if item["id"] == service["id"]
     )
     original = {}
     for field in (
@@ -58,10 +58,10 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
     )
     draft = {
         **original,
-        **a.upstream_pool("http", alternate, 8080),
+        **a.service_pool("http", alternate, 8080),
         "allow_cidrs": [address + "/32"],
     }
-    a.update_upstream(admin, upstream, draft)
+    a.update_service(admin, service, draft)
     form = {
         "mode": "live",
         "confirm_live": True,
@@ -72,13 +72,13 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
     admin.post(
         console,
         f"/manage/admin/apis/{first['id']}/test",
-        {"mode": "simulate", "upstream_target": "pending", "path": {"type": "plain"}},
+        {"mode": "simulate", "service_target": "pending", "path": {"type": "plain"}},
         400,
     )
     admin.post(
         console,
         f"/manage/admin/apis/{first['id']}/test",
-        {**form, "upstream_target": "draft"},
+        {**form, "service_target": "draft"},
         400,
     )
     try:
@@ -90,7 +90,7 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
         edited = admin.post(
             console,
             f"/manage/admin/apis/{first['id']}/test",
-            {**form, "upstream_target": "pending"},
+            {**form, "service_target": "pending"},
         )
         assert (
             pinned["target"]["kind"] == "applied"
@@ -100,9 +100,9 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
         assert pinned["target"]["digest"] != edited["target"]["digest"]
         assert pinned["execution"] == edited["execution"] == "responded"
         assert pinned["duration_ms"] >= 0 and edited["duration_ms"] >= 0
-        assert pinned["evidence"]["upstream_target"] == "applied"
-        assert edited["evidence"]["upstream_target"] == "pending" and not edited["evidence"].get(
-            "upstream_revision_id"
+        assert pinned["evidence"]["service_target"] == "applied"
+        assert edited["evidence"]["service_target"] == "pending" and not edited["evidence"].get(
+            "service_revision_id"
         )
         for result, destination in ((pinned, published["nodes"][0]["host"]), (edited, alternate)):
             assert result["response"]["status"] == 200, result
@@ -113,7 +113,7 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
                 "live test must execute against its selected target"
             )
     finally:
-        a.update_upstream(admin, upstream, original)
+        a.update_service(admin, service, original)
 
     # A17: group additions and moving an API cannot change explicit developer/application API IDs.
     owner = a.provision(admin, "fixed-grants-" + suffix + "@fixture.invalid", [first["id"]])
@@ -171,7 +171,14 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
         status=403,
     )
     group = admin.post(
-        console, "/manage/admin/groups", {"name": "Moved group " + suffix, "description": ""}, 201
+        console,
+        "/manage/admin/api-groups",
+        {
+            "name": "Moved group " + suffix,
+            "description": "",
+            "product_id": service["owner_product_id"],
+        },
+        201,
     )
     definition["group_id"] = group["id"]
     first = a.update_api(admin, first, definition)
@@ -191,8 +198,9 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
         "apis:write",
         "apis:simulate",
         "apis:test",
-        "groups:read",
-        "upstreams:read",
+        "api-groups:read",
+        "products:read",
+        "services:read",
         "bundles:export",
         "bundles:import",
         "releases:publish",
@@ -202,7 +210,8 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
     for kind, identifier in (
         ("api", first["id"]),
         ("api_group", group["id"]),
-        ("upstream", upstream["id"]),
+        ("service", service["id"]),
+        ("product", service["owner_product_id"]),
     ):
         permissions += [
             {"scope": scope, "resource_kind": kind, "resource_id": identifier} for scope in scopes
@@ -298,7 +307,7 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
     )
     bundle_input = {
         "bundle": bundle,
-        "upstream_bindings": {upstream["identifier"]: upstream["identifier"]},
+        "service_bindings": {service["identifier"]: service["identifier"]},
     }
 
     def fingerprint():

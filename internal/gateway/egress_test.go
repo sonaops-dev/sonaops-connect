@@ -25,15 +25,15 @@ func TestEgressAllowsBusinessAddressesWithoutCIDRs(t *testing.T) {
 	policy := fixturePolicy(t)
 	for _, address := range []string{"10.20.30.4", "172.20.10.4", "192.168.20.4", "198.51.100.4", "fd40:2625::2", "2001:db8:1::2"} {
 		t.Run(address, func(t *testing.T) {
-			spec := fixtureUpstream("")
+			spec := fixtureService("")
 			spec.Nodes[0].Host = address
 			spec.Nodes[0].Port = 11383
 			spec.AllowCIDRs = nil
-			if _, err := newUpstream(spec, policy, contract.DefaultRuntimePolicy()); err != nil {
+			if _, err := newService(spec, policy, contract.DefaultRuntimePolicy()); err != nil {
 				t.Fatalf("business destination was restricted: %v", err)
 			}
 			spec.AllowCIDRs = []string{"192.0.2.0/24"}
-			if _, err := newUpstream(spec, policy, contract.DefaultRuntimePolicy()); !errors.Is(err, errEgressDenied) {
+			if _, err := newService(spec, policy, contract.DefaultRuntimePolicy()); !errors.Is(err, errEgressDenied) {
 				t.Fatalf("restricted destination was admitted: %v", err)
 			}
 		})
@@ -83,13 +83,13 @@ func TestControlAuthenticationAndProbeRedaction(t *testing.T) {
 		return w
 	}
 	for _, auth := range []string{"", service.controlToken, "Bearer invalid"} {
-		result := request(http.MethodGet, "/internal/upstreams/status", auth, "")
+		result := request(http.MethodGet, "/internal/services/status", auth, "")
 		if result.Code != http.StatusNotFound || strings.Contains(result.Body.String(), "gateway-fixture") {
 			t.Fatalf("unauthenticated control request returned %d %q", result.Code, result.Body.String())
 		}
 	}
 	token := "Bearer " + service.controlToken
-	untrusted := httptest.NewRequest(http.MethodGet, "/internal/upstreams/status", nil)
+	untrusted := httptest.NewRequest(http.MethodGet, "/internal/services/status", nil)
 	untrusted.RemoteAddr = "198.51.100.10:54321"
 	untrusted.Header.Set("Authorization", token)
 	untrusted.Header.Set("X-Real-IP", "127.0.0.1")
@@ -98,17 +98,17 @@ func TestControlAuthenticationAndProbeRedaction(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("untrusted control peer returned %d", w.Code)
 	}
-	result := request(http.MethodGet, "/internal/upstreams/status", token, "")
+	result := request(http.MethodGet, "/internal/services/status", token, "")
 	if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "gateway-fixture") {
 		t.Fatalf("authenticated control request returned %d %q", result.Code, result.Body.String())
 	}
-	spec := fixtureUpstream("")
+	spec := fixtureService("")
 	spec.Nodes[0].Host = "127.0.0.1"
 	raw, err := json.Marshal(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	result = request(http.MethodPost, "/internal/upstreams/probe", token, string(raw))
+	result = request(http.MethodPost, "/internal/services/probe", token, string(raw))
 	if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "egress_denied") ||
 		strings.Contains(result.Body.String(), spec.Nodes[0].Host) {
 		t.Fatalf("unexpected probe result %d %q", result.Code, result.Body.String())
@@ -132,7 +132,7 @@ func TestProbeUsesHeadAndRefusesRedirect(t *testing.T) {
 	}))
 	defer health.Close()
 
-	u, err := newUpstream(anonymousProbeSpec(), fixturePolicy(t), contract.DefaultRuntimePolicy())
+	u, err := newService(anonymousProbeSpec(), fixturePolicy(t), contract.DefaultRuntimePolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,9 +162,9 @@ func TestProbeDefaultsToRootConnectivityCheck(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer health.Close()
-	spec := fixtureUpstream("")
+	spec := fixtureService("")
 	spec.HealthPath = ""
-	u, err := newUpstream(spec, fixturePolicy(t), contract.DefaultRuntimePolicy())
+	u, err := newService(spec, fixturePolicy(t), contract.DefaultRuntimePolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestProbeDefaultsToRootConnectivityCheck(t *testing.T) {
 	}
 }
 
-func TestInternalServiceDNSOutageDoesNotBlockIndependentUpstream(t *testing.T) {
+func TestInternalServiceDNSOutageDoesNotBlockIndependentService(t *testing.T) {
 	policy, err := newEgressPolicy([]string{"10.240.0.0/16"}, []string{"auth", "postgres", "redis"}, []string{"auth", "postgres", "redis", "identity.example"})
 	if err != nil {
 		t.Fatal(err)
@@ -190,7 +190,7 @@ func TestInternalServiceDNSOutageDoesNotBlockIndependentUpstream(t *testing.T) {
 		t.Fatalf("independent business destination blocked by internal DNS outage: %v", err)
 	}
 	for _, name := range []string{"auth", "postgres", "redis"} {
-		if _, err := policy.upstreamCIDRs(contract.Upstream{Nodes: []contract.UpstreamNode{{Host: name}}}); !errors.Is(err, errEgressDenied) {
+		if _, err := policy.serviceCIDRs(contract.Service{Nodes: []contract.ServiceNode{{Host: name}}}); !errors.Is(err, errEgressDenied) {
 			t.Fatalf("internal name allowed: %s", name)
 		}
 	}
@@ -210,9 +210,9 @@ func TestInternalServiceDNSOutageDoesNotBlockIndependentUpstream(t *testing.T) {
 
 func TestContinuousPoolDoesNotStarveShortRequests(t *testing.T) {
 	policy := contract.DefaultRuntimePolicy()
-	policy.MaxStreamsPerUpstream = 3
+	policy.MaxStreamsPerService = 3
 	policy.MaxStreamsPerInstance = 1
-	target, err := newUpstream(fixtureUpstream(""), fixturePolicy(t), policy)
+	target, err := newService(fixtureService(""), fixturePolicy(t), policy)
 	if err != nil {
 		t.Fatal(err)
 	}

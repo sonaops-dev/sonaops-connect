@@ -19,8 +19,8 @@ func simulateWebSocketSample(plan *contract.Plan, fixture candidateFixture, budg
 	var count int64
 	var haveClient, haveServer bool
 	for _, message := range fixture.Messages {
-		fromClient := message.Direction == "client_to_upstream"
-		if !fromClient && message.Direction != "upstream_to_client" {
+		fromClient := message.Direction == "client_to_service"
+		if !fromClient && message.Direction != "service_to_client" {
 			return contract.Result{}, errors.New("invalid WebSocket fixture message direction")
 		}
 		output, err := plan.ProjectWebSocket(fromClient, message.Data, budget)

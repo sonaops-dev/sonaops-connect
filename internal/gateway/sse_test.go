@@ -62,10 +62,10 @@ func streamFixture(t *testing.T, kind string, handler http.HandlerFunc) *route {
 	t.Helper()
 	object := contract.Schema{Type: "object", Properties: map[string]contract.Schema{"text": {Type: "string"}}, Required: []string{"text"}}
 	spec := contract.Route{RequestMode: "transform", ResponseMode: "transform",
-		ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(),
-		Name: "Events", Method: "GET", Path: "/api/events", UpstreamMethod: "GET", UpstreamPath: "/events",
+		ID: platform.UUID(), ProductID: platform.UUID(), Product: "Fixture product", GroupID: platform.UUID(), ServiceID: platform.UUID(),
+		Name: "Events", Method: "GET", Path: "/api/events", ServiceMethod: "GET", ServicePath: "/events",
 		TimeoutMS:     1000,
-		PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"},
+		PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"},
 		PublicResponse: contract.ResponseSpec{
 			Mode: "events", Format: "sse", Status: 200,
 			Events: map[string]contract.EventSpec{
@@ -98,10 +98,10 @@ func streamFixture(t *testing.T, kind string, handler http.HandlerFunc) *route {
 	origin, _ := url.Parse(server.URL)
 	return &route{
 		spec: spec, plan: plan,
-		upstream: &upstream{
+		service: &service{
 			pool: fixtureNodes(*origin), pools: outboundPools{short: server.Client(), continuous: server.Client()},
-			spec: contract.Upstream{
-				Authentication: contract.UpstreamAuthentication{Type: "signed_identity"},
+			spec: contract.Service{
+				Authentication: contract.ServiceAuthentication{Type: "signed_identity"},
 				CallerIdentity: contract.CallerIdentity{Type: "signed_jwt"},
 			},
 		},
@@ -162,10 +162,10 @@ func TestSSEStreamsBeforeCompletionAndProjects(t *testing.T) {
 	}
 }
 
-func TestSlowStreamReaderHitsWriteDeadlineAndCancelsUpstream(t *testing.T) {
-	upstreamDone := make(chan struct{})
+func TestSlowStreamReaderHitsWriteDeadlineAndCancelsService(t *testing.T) {
+	serviceDone := make(chan struct{})
 	target := streamFixture(t, "subscription", func(w http.ResponseWriter, r *http.Request) {
-		defer close(upstreamDone)
+		defer close(serviceDone)
 		w.Header().Set("Content-Type", "text/event-stream")
 		payload := "event: token\ndata: {\"content\":\"" + strings.Repeat("x", 32768) + "\"}\n\n"
 		for {
@@ -209,7 +209,7 @@ func TestSlowStreamReaderHitsWriteDeadlineAndCancelsUpstream(t *testing.T) {
 	}
 	started := time.Now()
 	// Leave the real TCP receive buffer unread. The write bound must cancel
-	// the upstream before the longer stream lifetime can expire.
+	// the service before the longer stream lifetime can expire.
 	select {
 	case record := <-finished:
 		if record.timing.DownstreamWrite == nil || *record.timing.DownstreamWrite < time.Second.Microseconds() || record.timing.ResponseMapping == nil || len(record.timing.Attempts) != 1 {
@@ -222,9 +222,9 @@ func TestSlowStreamReaderHitsWriteDeadlineAndCancelsUpstream(t *testing.T) {
 		t.Fatal("slow reader retained stream beyond write deadline")
 	}
 	select {
-	case <-upstreamDone:
+	case <-serviceDone:
 	case <-time.After(2 * time.Second):
-		t.Fatal("slow reader did not cancel upstream")
+		t.Fatal("slow reader did not cancel service")
 	}
 }
 
@@ -260,9 +260,9 @@ func TestSSEHandshakeMapsControlledErrorsBeforeCommit(t *testing.T) {
 	target := streamFixture(t, "finite", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(429)
-		fmt.Fprint(w, `{"detail":"private upstream error"}`)
+		fmt.Fprint(w, `{"detail":"private service error"}`)
 	})
-	target.spec.Outcome.Errors = []contract.ErrorRule{{UpstreamStatus: 429, Status: 503, Code: "PROVIDER_BUSY", Message: "Service busy"}}
+	target.spec.Outcome.Errors = []contract.ErrorRule{{ServiceStatus: 429, Status: 503, Code: "PROVIDER_BUSY", Message: "Service busy"}}
 	plan, err := contract.Compile(target.spec)
 	if err != nil {
 		t.Fatal(err)

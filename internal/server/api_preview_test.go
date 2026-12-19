@@ -13,16 +13,16 @@ import (
 )
 
 func TestPreviewAPIMapsWithoutPersistenceOrGateway(t *testing.T) {
-	// No database, Gateway client or upstream secrets are configured.
+	// No database, Gateway client or service secrets are configured.
 	s := &service{Resources: &platform.Resources{}}
 	data := []byte(`{
         "route":{"name":"Preview","path":"/api/stock/{id}","method":"GET",
-        "upstream_method":"GET","upstream_path":"/internal/{sku}",
+        "service_method":"GET","service_path":"/internal/{sku}",
         "request_mode":"transform","response_mode":"transform","public_request":{"format":"none","path":{"id":{"required":true,"schema":{"type":"string"}}}},
-        "upstream_request":{"format":"none","path":{"sku":{"required":true,"schema":{"type":"string"}}}},
+        "service_request":{"format":"none","path":{"sku":{"required":true,"schema":{"type":"string"}}}},
         "bindings":[{"target":"path.sku","source":{"kind":"public","ref":"path.id"}}],
         "public_response":{"format":"json","mode":"single","status":200},
-        "outcome":{"success_statuses":[200],"errors":[{"upstream_status":404,"status":404,"code":"MISSING","message":"Missing"}]}},
+        "outcome":{"success_statuses":[200],"errors":[{"service_status":404,"status":404,"code":"MISSING","message":"Missing"}]}},
         "input":{"path":{"id":"AB-123"}},"fixture":{"status":404,"body":{"internal":"sensitive"}}
     }`)
 	var in apiPreviewInput
@@ -30,7 +30,7 @@ func TestPreviewAPIMapsWithoutPersistenceOrGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	in.Route.GroupID = platform.UUID()
-	in.Route.UpstreamID = platform.UUID()
+	in.Route.ServiceID = platform.UUID()
 	send := func(role string) *httptest.ResponseRecorder {
 		b, err := json.Marshal(in)
 		if err != nil {
@@ -53,7 +53,7 @@ func TestPreviewAPIMapsWithoutPersistenceOrGateway(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Upstream.Path["sku"] != "AB-123" || result.Response == nil || result.Response.Code != "MISSING" || result.Response.Status != 404 {
+	if result.Service.Path["sku"] != "AB-123" || result.Response == nil || result.Response.Code != "MISSING" || result.Response.Status != 404 {
 		t.Fatal(w.Body.String())
 	}
 	in.Fixture = nil

@@ -33,7 +33,7 @@ type dependentAPI struct {
 	Name     string           `json:"name"`
 	Method   string           `json:"method"`
 	Path     string           `json:"path"`
-	Upstream *dependencyNode  `json:"upstream,omitempty"`
+	Service *dependencyNode  `json:"service,omitempty"`
 	Schemas  []dependencyNode `json:"schemas"`
 }
 type dependentApp struct {
@@ -94,7 +94,7 @@ func (s *service) readDependencies(ctx context.Context, q dependencyQuery) (depe
 	if q.Limit == 0 {
 		q.Limit = 10
 	}
-	scope := map[string]string{"global": "apis:read", "api": "apis:read", "upstream": "upstreams:read", "schema": "schemas:read"}[q.Kind]
+	scope := map[string]string{"global": "apis:read", "api": "apis:read", "service": "services:read", "schema": "schemas:read"}[q.Kind]
 	if scope == "" || (q.Kind == "global" && q.ID != "") || (q.Kind != "global" && !platform.IsUUID(q.ID)) || len(q.Search) > 200 || q.Limit < 1 || q.Limit > 50 || q.Base < 0 ||
 		(q.After != "" && (!platform.IsUUID(q.After) || q.Base == 0)) || (q.Kind == "schema") != (q.Revision != "") {
 		return out, bundleInputError("Invalid dependency query")
@@ -126,7 +126,7 @@ func (s *service) readDependencies(ctx context.Context, q dependencyQuery) (depe
 	permissions := map[resourcePermission]bool{}
 	if !admin {
 		rows, e := tx.Query(ctx, `SELECT scope,resource_kind,resource_id::text FROM management.resource_permissions
- WHERE actor_type=$1 AND actor_key=$2 AND scope IN ('apis:read','logs:read','upstreams:read','schemas:read')`, managementAccess(ctx).ActorType(), actor(ctx).ID)
+ WHERE actor_type=$1 AND actor_key=$2 AND scope IN ('apis:read','logs:read','services:read','schemas:read')`, managementAccess(ctx).ActorType(), actor(ctx).ID)
 		if e != nil {
 			return out, e
 		}
@@ -156,10 +156,10 @@ func (s *service) readDependencies(ctx context.Context, q dependencyQuery) (depe
 			return out, e
 		}
 	}
-	upstreams := map[string]*dependencyNode{}
-	for _, u := range snap.Upstreams {
-		if can("upstreams:read", "upstream", u.ID) {
-			upstreams[u.ID] = &dependencyNode{u.ID, u.Identifier, u.Revision}
+	services := map[string]*dependencyNode{}
+	for _, u := range snap.Services {
+		if can("services:read", "service", u.ID) {
+			services[u.ID] = &dependencyNode{u.ID, u.Identifier, u.Revision}
 		}
 	}
 	if q.Kind == "schema" {
@@ -192,7 +192,7 @@ func (s *service) readDependencies(ctx context.Context, q dependencyQuery) (depe
 			if r.ID != q.ID {
 				continue
 			}
-		} else if r.ID <= q.After || q.Kind == "upstream" && r.UpstreamID != q.ID {
+		} else if r.ID <= q.After || q.Kind == "service" && r.ServiceID != q.ID {
 			continue
 		}
 		schemas, match, e := dependencySchemas(r, snap.Schemas, schemaIDs, q)
@@ -203,7 +203,7 @@ func (s *service) readDependencies(ctx context.Context, q dependencyQuery) (depe
 			continue
 		}
 		if q.Kind != "api" && !strings.Contains(strings.ToLower(r.ID+" "+r.Name+" "+r.Method+" "+r.Path), term) {
-			if q.Kind != "global" || !(appMatches[r.ID] || nodeMatch(upstreams[r.UpstreamID], schemas, term)) {
+			if q.Kind != "global" || !(appMatches[r.ID] || nodeMatch(services[r.ServiceID], schemas, term)) {
 				continue
 			}
 		}
@@ -211,7 +211,7 @@ func (s *service) readDependencies(ctx context.Context, q dependencyQuery) (depe
 			out.Next = out.APIs[q.Limit-1].ID
 			break
 		}
-		out.APIs = append(out.APIs, dependentAPI{r.ID, r.Name, r.Method, r.Path, upstreams[r.UpstreamID], schemas})
+		out.APIs = append(out.APIs, dependentAPI{r.ID, r.Name, r.Method, r.Path, services[r.ServiceID], schemas})
 	}
 	if q.Kind == "api" {
 		if len(out.APIs) == 0 {
@@ -226,11 +226,11 @@ func (s *service) readDependencies(ctx context.Context, q dependencyQuery) (depe
 	return out, tx.Commit(ctx)
 }
 
-func nodeMatch(upstream *dependencyNode, schemas []dependencyNode, term string) bool {
+func nodeMatch(service *dependencyNode, schemas []dependencyNode, term string) bool {
 	matches := func(n dependencyNode) bool {
 		return strings.Contains(strings.ToLower(n.ID+" "+n.Key+" "+n.Revision), term)
 	}
-	if upstream != nil && matches(*upstream) {
+	if service != nil && matches(*service) {
 		return true
 	}
 	for _, node := range schemas {

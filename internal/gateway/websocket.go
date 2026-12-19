@@ -83,7 +83,7 @@ func webSocketContextEnd(ctx context.Context) webSocketEnd {
 	}
 	failure := failureForCause(cause)
 	status := websocket.StatusPolicyViolation
-	if failure.reason == reasonDependency || failure.reason == reasonUpstreamAuth {
+	if failure.reason == reasonDependency || failure.reason == reasonServiceAuth {
 		status = websocket.StatusTryAgainLater
 	} else if failure.reason == reasonCancelled {
 		status = websocket.StatusGoingAway
@@ -123,7 +123,7 @@ func (item *route) relayWebSocket(ctx context.Context, source, destination *webs
 	limits contract.WebSocketLimits, usage *webSocketUsage, check func(context.Context) error, cancel context.CancelCauseFunc) webSocketEnd {
 	evaluation := contract.NewStreamEvaluationBudget()
 	budgetExceeded := webSocketEnd{reasonStreamBudget, websocket.StatusMessageTooBig, "WEBSOCKET_BUDGET_EXCEEDED"}
-	invalidMessage := webSocketEnd{reasonInvalidResponse, websocket.StatusInternalError, "UPSTREAM_RESPONSE_INVALID"}
+	invalidMessage := webSocketEnd{reasonInvalidResponse, websocket.StatusInternalError, "SERVICE_RESPONSE_INVALID"}
 	if fromClient {
 		invalidMessage = webSocketEnd{reasonRequestRejected, websocket.StatusInvalidFramePayloadData, "INVALID_WEBSOCKET_MESSAGE"}
 	}
@@ -134,7 +134,7 @@ func (item *route) relayWebSocket(ctx context.Context, source, destination *webs
 				if fromClient {
 					return budgetExceeded
 				}
-				return webSocketEnd{reasonResponseLimit, websocket.StatusMessageTooBig, "UPSTREAM_RESPONSE_INVALID"}
+				return webSocketEnd{reasonResponseLimit, websocket.StatusMessageTooBig, "SERVICE_RESPONSE_INVALID"}
 			}
 			switch websocket.CloseStatus(err) {
 			case websocket.StatusNormalClosure, websocket.StatusGoingAway, websocket.StatusNoStatusRcvd:
@@ -143,7 +143,7 @@ func (item *route) relayWebSocket(ctx context.Context, source, destination *webs
 			if fromClient {
 				return webSocketEnd{reasonDisconnected, websocket.StatusGoingAway, "CLIENT_DISCONNECTED"}
 			}
-			return webSocketEnd{reasonUpstreamTransport, websocket.StatusInternalError, "UPSTREAM_ERROR"}
+			return webSocketEnd{reasonServiceTransport, websocket.StatusInternalError, "SERVICE_ERROR"}
 		}
 		if fromClient && usage.debug != nil {
 			data = usage.debug.unwrap(data)
@@ -177,7 +177,7 @@ func (item *route) relayWebSocket(ctx context.Context, source, destination *webs
 			return invalidMessage
 		}
 		if !fromClient {
-			value = item.redactBackend(value, token)
+			value = item.redactService(value, token)
 			if item.plan.ValidateWebSocketOutput(false, value) != nil {
 				return invalidMessage
 			}
@@ -210,7 +210,7 @@ func (item *route) relayWebSocket(ctx context.Context, source, destination *webs
 		cancel()
 		if err != nil {
 			if fromClient {
-				return webSocketEnd{reasonUpstreamTimeout, websocket.StatusInternalError, "UPSTREAM_WRITE_FAILED"}
+				return webSocketEnd{reasonServiceTimeout, websocket.StatusInternalError, "SERVICE_WRITE_FAILED"}
 			}
 			return webSocketEnd{reasonDisconnected, websocket.StatusGoingAway, "CLIENT_DISCONNECTED"}
 		}
@@ -277,11 +277,11 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 		record.failWebSocketHandshake(w, ctx)
 		return
 	}
-	if !item.observeUpstream(record) {
-		record.respond(w, 503, "UPSTREAM_UNAVAILABLE", "Upstream temporarily unavailable", nil, nil)
+	if !item.observeService(record) {
+		record.respond(w, 503, "SERVICE_UNAVAILABLE", "Service temporarily unavailable", nil, nil)
 		return
 	}
-	request, err := item.buildUpstreamRequest(ctx, record.sample.node, mapped, record.requestID, identity)
+	request, err := item.buildServiceRequest(ctx, record.sample.node, mapped, record.requestID, identity)
 	if err != nil {
 		record.fail(w, executionFailure{reasonInternal, 500, "INTERNAL_ERROR", "Invalid WebSocket destination"})
 		return
@@ -295,15 +295,15 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 	}
 	handshake := timeline{start: record.clock.start, span: record.clock.span}
 	upgradeClient.Transport = upgradeTransport{base, &handshake}
-	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, func() { cancel(errUpstreamHeaderTimeout) })
-	upstream, response, err := websocket.Dial(ctx, request.URL.String(), &websocket.DialOptions{
+	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, func() { cancel(errServiceHeaderTimeout) })
+	service, response, err := websocket.Dial(ctx, request.URL.String(), &websocket.DialOptions{
 		HTTPClient: &upgradeClient, HTTPHeader: request.Header,
 	})
 	record.clock.attempts = handshake.attempts
 	stopHeaders()
 	if ctx.Err() != nil {
-		if upstream != nil {
-			_ = upstream.CloseNow()
+		if service != nil {
+			_ = service.CloseNow()
 		}
 		if response != nil && response.Body != nil {
 			_ = response.Body.Close()
@@ -314,7 +314,7 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 	if err != nil {
 		if ctx.Err() == nil && response != nil && response.StatusCode != 101 && response.StatusCode != 200 {
 			defer response.Body.Close()
-			input, hasBody, readErr := item.readUpstreamJSON(ctx, response, nil)
+			input, hasBody, readErr := item.readServiceJSON(ctx, response, nil)
 			if readErr == nil {
 				record.clock.phase(phaseResponseMapping)
 				output := item.plan.Respond(response.StatusCode, input, hasBody, mapped.PublicPath)
@@ -327,12 +327,12 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 			_ = response.Body.Close()
 		}
 		if ctx.Err() == nil && response != nil {
-			err = contract.ErrInvalidUpstreamResponse
+			err = contract.ErrInvalidServiceResponse
 		}
 		record.respondResult(w, item.outboundFailure(record, ctx, false, err))
 		return
 	}
-	defer upstream.CloseNow()
+	defer service.CloseNow()
 	if check != nil {
 		if err := check(ctx); err != nil {
 			cancel(err)
@@ -353,7 +353,7 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 			return
 		}
 	} else {
-		// Public clients upgrade only after the upstream accepts the handshake.
+		// Public clients upgrade only after the service accepts the handshake.
 		downstream, err = websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 		if err != nil {
 			record.terminate(reasonDisconnected)
@@ -363,8 +363,8 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 	}
 	defer downstream.CloseNow()
 	record.committed, record.status, record.code = true, 101, "WEBSOCKET_INTERRUPTED"
-	record.execution.upstream = circuitSuccess
-	upstream.SetReadLimit(int64(limits.MaxMessageBytes))
+	record.execution.service = circuitSuccess
+	service.SetReadLimit(int64(limits.MaxMessageBytes))
 	downstream.SetReadLimit(limit)
 	usage := &webSocketUsage{debug: debug, maxBytes: limits.MaxBytes, maxMessages: limits.MaxMessages}
 	ended := make(chan webSocketEnd, 4)
@@ -373,13 +373,13 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 		running.Go(fn)
 	}
 	start(func() {
-		ended <- item.relayWebSocket(ctx, downstream, upstream, true, identity, limits, usage, check, cancel)
+		ended <- item.relayWebSocket(ctx, downstream, service, true, identity, limits, usage, check, cancel)
 	})
 	start(func() {
-		ended <- item.relayWebSocket(ctx, upstream, downstream, false, identity, limits, usage, check, cancel)
+		ended <- item.relayWebSocket(ctx, service, downstream, false, identity, limits, usage, check, cancel)
 	})
 	start(func() {
-		checkWebSocketHeartbeat(ctx, upstream, limits, webSocketEnd{reasonUpstreamIdle, websocket.StatusInternalError, "UPSTREAM_IDLE_TIMEOUT"}, ended)
+		checkWebSocketHeartbeat(ctx, service, limits, webSocketEnd{reasonServiceIdle, websocket.StatusInternalError, "SERVICE_IDLE_TIMEOUT"}, ended)
 	})
 	start(func() {
 		checkWebSocketHeartbeat(ctx, downstream, limits, webSocketEnd{reasonDisconnected, websocket.StatusGoingAway, "CLIENT_DISCONNECTED"}, ended)
@@ -396,12 +396,12 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 	record.code = ending.code
 	cancel(nil)
 	var closing sync.WaitGroup
-	upstreamStatus := websocket.StatusGoingAway
+	serviceStatus := websocket.StatusGoingAway
 	switch ending.reason {
 	case reasonStreamClosed:
-		upstreamStatus = websocket.StatusNormalClosure
+		serviceStatus = websocket.StatusNormalClosure
 	case reasonInvalidResponse, reasonResponseLimit:
-		upstreamStatus = websocket.StatusPolicyViolation
+		serviceStatus = websocket.StatusPolicyViolation
 	}
 	closing.Go(func() {
 		if debug != nil {
@@ -410,7 +410,7 @@ func (item *route) sendWebSocket(w http.ResponseWriter, r *http.Request, record 
 		}
 		_ = downstream.Close(ending.status, ending.code)
 	})
-	closing.Go(func() { _ = upstream.Close(upstreamStatus, "") })
+	closing.Go(func() { _ = service.Close(serviceStatus, "") })
 	closing.Wait()
 	running.Wait()
 	if usage.requestMapping.observed {

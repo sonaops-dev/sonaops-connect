@@ -70,7 +70,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err = writer.Exec(ctx, `INSERT INTO audit.calls(trace_id,span_id,
-  request_id,app_id,api_id,method,status,code,latency_ms,outcome,upstream_observation,termination_reason,write_outcome_unknown,response_format,timing
+  request_id,app_id,api_id,method,status,code,latency_ms,outcome,service_observation,termination_reason,write_outcome_unknown,response_format,timing
 ) VALUES(md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,'json',$11)`, platform.UUID(), application, sample.api, sample.method, sample.status, sample.code,
 			sample.outcome, sample.observation, sample.reason, sample.unknown, fixtureTiming); err != nil {
 			t.Fatal(err)
@@ -93,9 +93,9 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	}
 	// Exercise the real restricted create path and inherited scope intersection,
 	// including PostgreSQL UUID/text casts in grantCreatedAPI.
-	writeCtx := context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: []string{"apis:write", "apis:read", "apis:simulate", "releases:publish", "bundles:import"}})
+	writeCtx := context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: []string{"apis:write", "apis:read", "apis:simulate", "releases:publish", "bundles:import", "products:read"}})
 	for _, scope := range []string{"apis:write", "apis:read", "apis:simulate", "releases:publish"} {
-		for kind, id := range map[string]string{"api_group": group, "upstream": up.ID} {
+		for kind, id := range map[string]string{"api_group": group, "service": up.ID} {
 			if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
  VALUES('management_client',$1,$2,$3,$4,$5)`, operator, scope, kind, id, actor(ctx).ID); err != nil {
 				t.Fatal(err)
@@ -135,7 +135,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	if _, err = writer.Exec(ctx, "DELETE FROM management.resource_permissions WHERE actor_type='management_client' AND actor_key=$1 AND scope='apis:simulate' AND resource_kind='api' AND resource_id=$2", operator, created.ID); err != nil {
 		t.Fatal(err)
 	}
-	sample := candidateSample{CaseKey: "success", APIID: created.ID, ExpectedUpstream: &sampleUpstream{}, Fixture: candidateFixture{Status: 200}, Expected: sampleResponse{Status: 200, Code: "OK", Data: json.RawMessage("null")}}
+	sample := candidateSample{CaseKey: "success", APIID: created.ID, ExpectedService: &sampleService{}, Fixture: candidateFixture{Status: 200}, Expected: sampleResponse{Status: 200, Code: "OK", Data: json.RawMessage("null")}}
 	if _, err = s.listCases(writeCtx, created.ID); err == nil {
 		t.Fatal("revoked simulation scope allowed case listing")
 	}
@@ -155,9 +155,14 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	portable.APIs[0].Key = "operations.candidate"
 	portable.APIs[0].Definition.Path = "/api/operations/candidate"
 	portable.APIs[0].GroupKey = "operations"
-	portable.APIs[0].UpstreamKey = up.Identifier
+	portable.APIs[0].ServiceKey = up.Identifier
 	portable.Groups[0].Key = "operations"
-	for kind, id := range map[string]string{"api_group": group, "upstream": up.ID} {
+	if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
+SELECT 'management_client',$1,'products:read','product',product_id,$3 FROM management.api_groups WHERE id=$2`,
+		operator, group, actor(ctx).ID); err != nil {
+		t.Fatal(err)
+	}
+	for kind, id := range map[string]string{"api_group": group, "service": up.ID} {
 		if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'bundles:import',$2,$3,$4)`, operator, kind, id, actor(ctx).ID); err != nil {
 			t.Fatal(err)
 		}
@@ -176,7 +181,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	}
 	// Global review scope and an unrelated API review grant must not review
 	// an owned change set for another existing API.
-	reviewCtx := context.WithValue(writeCtx, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: []string{"releases:review"}})
+	reviewCtx := context.WithValue(writeCtx, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: []string{"releases:review", "products:read"}})
 	sample.APIID = created.ID
 	if result, err = s.runCandidateSample(ctx, selected.ID, sample); err != nil || !result.Passed {
 		t.Fatalf("admin evidence setup failed: %+v %v", result, err)
@@ -190,7 +195,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	if err = pool.QueryRow(ctx, "SELECT count(*) FROM management.change_set_reviews WHERE change_set_id=$1", selected.ID).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("denied review persisted approval: %d %v", count, err)
 	}
-	for kind, id := range map[string]string{"api_group": group, "upstream": up.ID} {
+	for kind, id := range map[string]string{"api_group": group, "service": up.ID} {
 		if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'releases:review',$2,$3,$4)`, operator, kind, id, actor(ctx).ID); err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +205,8 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	}
 	// Moving an existing API requires both source and target group authority.
 	var targetGroup string
-	if err = writer.QueryRow(ctx, "INSERT INTO management.api_groups(key,name) VALUES('operations.target','Target') RETURNING id::text").Scan(&targetGroup); err != nil {
+	if err = writer.QueryRow(ctx, `INSERT INTO management.api_groups(key,name,product_id)
+VALUES('operations.target','Target',(SELECT product_id FROM management.api_groups WHERE id=$1)) RETURNING id::text`, group).Scan(&targetGroup); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'apis:write','api_group',$2,$3)`, operator, targetGroup, actor(ctx).ID); err != nil {
@@ -246,11 +252,11 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	var calls []call
 	invoke(s.calls, &calls)
 	var analysis callAnalysis
-	if _, err = writer.Exec(ctx, "UPDATE audit.calls SET upstream_id=$1 WHERE api_id=$2", up.ID, one.ID); err != nil {
+	if _, err = writer.Exec(ctx, "UPDATE audit.calls SET service_id=$1 WHERE api_id=$2", up.ID, one.ID); err != nil {
 		t.Fatal(err)
 	}
 	invoke(s.callAnalysisHTTP, &analysis)
-	if len(analysis.Groups) != 1 || analysis.Groups[0].Count != 1 || analysis.Groups[0].Reason != "token_expired" || analysis.Groups[0].P95 == nil || *analysis.Groups[0].P95 != 1 || analysis.Groups[0].Trace == "" || analysis.Groups[0].UpstreamID != "" || analysis.Groups[0].Distribution[5] != 1 || len(analysis.Groups[0].Signature) != 64 {
+	if len(analysis.Groups) != 1 || analysis.Groups[0].Count != 1 || analysis.Groups[0].Reason != "token_expired" || analysis.Groups[0].P95 == nil || *analysis.Groups[0].P95 != 1 || analysis.Groups[0].Trace == "" || analysis.Groups[0].ServiceID != "" || analysis.Groups[0].Distribution[5] != 1 || len(analysis.Groups[0].Signature) != 64 {
 		t.Fatalf("unexpected grouped results: %+v", analysis)
 	}
 	invoke(func(w http.ResponseWriter, r *http.Request) {
@@ -261,20 +267,20 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		t.Fatal("version filter ignored")
 	}
 	invoke(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.RawQuery = "upstream_id=" + up.ID
+		r.URL.RawQuery = "service_id=" + up.ID
 		s.callAnalysisHTTP(w, r)
 	}, &analysis)
 	if len(analysis.Groups) != 0 {
-		t.Fatal("invisible upstream revealed")
+		t.Fatal("invisible service revealed")
 	}
 	if _, err = writer.Exec(ctx, `UPDATE audit.calls SET deviation='request_query',termination_reason='request_rejected' WHERE api_id=$1`, one.ID); err != nil {
 		t.Fatal(err)
 	}
 	invoke(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.RawQuery = "deviations=true&upstream_id=" + up.ID
+		r.URL.RawQuery = "deviations=true&service_id=" + up.ID
 		s.callAnalysisHTTP(w, r.WithContext(ctx))
 	}, &analysis)
-	if len(analysis.Groups) != 1 || analysis.Groups[0].Deviation != "request_query" || analysis.Groups[0].UpstreamID != up.ID {
+	if len(analysis.Groups) != 1 || analysis.Groups[0].Deviation != "request_query" || analysis.Groups[0].ServiceID != up.ID {
 		t.Fatalf("unexpected contract group %+v", analysis)
 	}
 	if _, err = writer.Exec(ctx, `UPDATE audit.calls SET deviation=NULL,termination_reason='token_expired' WHERE api_id=$1`, one.ID); err != nil {
@@ -326,7 +332,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		t.Fatalf("admin logs did not resolve visible resources: %+v", namedCalls)
 	}
 	if got := calls[0]; got.ResultGroup != "rejected" || got.Protocol != "http" || got.ResponseFormat != "json" ||
-		got.Outcome != "expired" || got.TerminationReason != "token_expired" || !got.WriteOutcomeUnknown || got.UpstreamObservation != "ignored" {
+		got.Outcome != "expired" || got.TerminationReason != "token_expired" || !got.WriteOutcomeUnknown || got.ServiceObservation != "ignored" {
 		t.Fatalf("logs lost execution details: %+v", got)
 	}
 	for _, test := range []struct {
@@ -340,7 +346,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		{"protocol=websocket", 0},
 		{"min_latency_ms=2", 0},
 		{"termination_reason=business_rejected", 0},
-		{"outcome=upstream_failure", 0},
+		{"outcome=service_failure", 0},
 	} {
 		var filtered []call
 		invoke(func(w http.ResponseWriter, r *http.Request) {
@@ -355,7 +361,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	invoke(s.overviewWorkspace, &workspace)
 	if workspace.Total != 1 || workspace.Rejected != 1 || workspace.Errors != 0 || workspace.APIs != 1 ||
 		workspace.Confirmation != nil || workspace.PublishedAt != nil || workspace.PublishedBy != nil || len(workspace.Changes) > 0 ||
-		workspace.Groups != 0 || workspace.Upstreams != 0 || workspace.Applications != 0 ||
+		workspace.Groups != 0 || workspace.Services != 0 || workspace.Applications != 0 ||
 		workspace.Developers != 0 || workspace.ActiveVersion != nil || workspace.Deployment != nil {
 		t.Fatalf("workspace exposed ungranted aggregates: %+v", workspace)
 	}
@@ -521,13 +527,14 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	verifyOverviewWindows(t, ctx, limited, s, writer, one, two)
 	verifyMigrationImpact(t, ctx, s, writer, one, two)
 	verifyQuality(t, ctx, limited, s, writer, one.ID)
+	verifyProductGrantChanges(t, ctx, s, writer, up.ID, group)
 }
 
 // Verify atomic family creation and permission inheritance through the same
 // service used by HTTP and MCP, against the actual restricted database role.
-func verifyTaskTemplateDrafts(t *testing.T, s *service, ctx context.Context, group, upstream string) {
+func verifyTaskTemplateDrafts(t *testing.T, s *service, ctx context.Context, group, service string) {
 	t.Helper()
-	input := taskTemplateInput{Name: "Atomic jobs", Key: "atomic.jobs", GroupID: group, UpstreamID: upstream, PublicBasePath: "/api/atomic-jobs", UpstreamBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw"}
+	input := taskTemplateInput{Name: "Atomic jobs", Key: "atomic.jobs", GroupID: group, ServiceID: service, PublicBasePath: "/api/atomic-jobs", ServiceBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw"}
 	plan, err := s.planTaskTemplate(ctx, input)
 	if err != nil {
 		t.Fatal(err)
@@ -598,7 +605,7 @@ func verifyPortalCallFilters(t *testing.T, s *service, portal context.Context, f
 			t.Fatalf("portal logs for %s returned %d %s", test.query, rec.Code, rec.Body.String())
 		}
 		for _, row := range rows {
-			if row.APIID != visible || (row.AppID != first && row.AppID != second) || row.UpstreamObservation != "" || row.Diagnostics != nil {
+			if row.APIID != visible || (row.AppID != first && row.AppID != second) || row.ServiceObservation != "" || row.Diagnostics != nil {
 				t.Fatalf("portal logs exposed private metadata: %+v", row)
 			}
 		}

@@ -12,7 +12,7 @@ import (
 type inboundPreview struct {
 	Key                string `json:"key"`
 	Path               string `json:"path"`
-	UpstreamID         string `json:"upstream_id"`
+	ServiceID         string `json:"service_id"`
 	CredentialRequired bool   `json:"credential_required"`
 }
 
@@ -27,10 +27,10 @@ func (s *service) inboundBundle(ctx context.Context, id string) (contract.Inboun
 	var endpoint contract.InboundEndpoint
 	if err := s.DB.QueryRow(ctx, `SELECT u.identifier,r.definition FROM management.inbound_endpoints e
  JOIN management.inbound_revisions r ON r.id=e.published_revision
- JOIN management.upstreams u ON u.id=e.upstream_id WHERE e.id=$1`, id).Scan(&out.UpstreamIdentifier, &endpoint); err != nil {
+ JOIN management.services u ON u.id=e.service_id WHERE e.id=$1`, id).Scan(&out.ServiceIdentifier, &endpoint); err != nil {
 		return out, err
 	}
-	if err := s.requireResource(ctx, "upstreams:read", "upstream", endpoint.UpstreamID); err != nil {
+	if err := s.requireResource(ctx, "services:read", "service", endpoint.ServiceID); err != nil {
 		return contract.InboundBundle{}, err
 	}
 	out.APIVersion = contract.BundleVersion
@@ -42,15 +42,15 @@ func (s *service) inboundBundle(ctx context.Context, id string) (contract.Inboun
 func (s *service) resolveInbound(ctx context.Context, b contract.InboundBundle, apply bool) (inboundPreview, inboundID, error) {
 	var preview inboundPreview
 	var result inboundID
-	if b.APIVersion != contract.BundleVersion || b.Kind != contract.InboundBundleKind || b.UpstreamIdentifier == "" {
+	if b.APIVersion != contract.BundleVersion || b.Kind != contract.InboundBundleKind || b.ServiceIdentifier == "" {
 		return preview, result, bundleInputError("Invalid inbound bundle format")
 	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		draft := contract.InboundEndpoint{InboundDefinition: b.Definition}
-		if err := tx.QueryRow(ctx, "SELECT id::text FROM management.upstreams WHERE identifier=$1 FOR SHARE", b.UpstreamIdentifier).Scan(&draft.UpstreamID); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT id::text FROM management.services WHERE identifier=$1 FOR SHARE", b.ServiceIdentifier).Scan(&draft.ServiceID); err != nil {
 			return err
 		}
-		if err := requireLockedResource(ctx, tx, "upstreams:read", "upstream", draft.UpstreamID); err != nil {
+		if err := requireLockedResource(ctx, tx, "services:read", "service", draft.ServiceID); err != nil {
 			return err
 		}
 		id := platform.UUID()
@@ -64,11 +64,11 @@ func (s *service) resolveInbound(ctx context.Context, b contract.InboundBundle, 
 		if conflict {
 			return releaseFault{"An endpoint already owns the key or path"}
 		}
-		preview = inboundPreview{draft.Key, draft.Path, draft.UpstreamID, true}
+		preview = inboundPreview{draft.Key, draft.Path, draft.ServiceID, true}
 		if !apply {
 			return nil
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO management.inbound_endpoints(id,upstream_id,key,path,draft,enabled) VALUES($1,$2,$3,$4,$5,false)`, id, draft.UpstreamID, draft.Key, draft.Path, draft); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO management.inbound_endpoints(id,service_id,key,path,draft,enabled) VALUES($1,$2,$3,$4,$5,false)`, id, draft.ServiceID, draft.Key, draft.Path, draft); err != nil {
 			return err
 		}
 		result.ID = id

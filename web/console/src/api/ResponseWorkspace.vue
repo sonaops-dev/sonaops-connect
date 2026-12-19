@@ -31,13 +31,13 @@ const standardErrors = [
   [400, 'BAD_REQUEST', 'responseEditor.preset.invalidRequest'],
   [404, 'NOT_FOUND', 'responseEditor.preset.notFound'],
   [429, 'RATE_LIMITED', 'responseEditor.preset.rateLimited'],
-  [500, 'UPSTREAM_ERROR', 'responseEditor.preset.upstreamError'],
+  [500, 'SERVICE_ERROR', 'responseEditor.preset.serviceError'],
 ] as const
 function addError(status: number) {
   const item = standardErrors.find((e) => e[0] === status)
-  if (!item || props.route.outcome.errors.some((e) => e.upstream_status === status)) return
+  if (!item || props.route.outcome.errors.some((e) => e.service_status === status)) return
   props.route.outcome.errors.push({
-    upstream_status: status,
+    service_status: status,
     status: status === 500 ? 502 : status,
     code: item[1],
     message: t(item[2]),
@@ -64,7 +64,7 @@ function removeError(index: number) {
     rule.message ||
     rule.business ||
     rule.status !== 400 ||
-    rule.upstream_status !== 400
+    rule.service_status !== 400
   )
     pending.value = remove
   else remove()
@@ -149,7 +149,7 @@ function confirmChange() {
       class="direct-response"
     >
       <label
-        >{{ t('routeForm.upstreamSuccessStatuses') }}
+        >{{ t('routeForm.serviceSuccessStatuses') }}
         <Select
           multiple
           allow-search
@@ -197,11 +197,11 @@ function confirmChange() {
           :label="t('routeForm.useABusinessSuccessCondition')"
         >
           <div class="statuses">
-            <span>{{ t('routeForm.upstreamSuccessStatuses') }}</span>
+            <span>{{ t('routeForm.serviceSuccessStatuses') }}</span>
             <Select
               multiple
               allow-search
-              :aria-label="t('routeForm.upstreamSuccessStatuses')"
+              :aria-label="t('routeForm.serviceSuccessStatuses')"
               :options="statuses"
               v-model="route.outcome.success_statuses"
             />
@@ -316,7 +316,7 @@ function confirmChange() {
               standardErrors.map(([status, , labelKey]) => ({
                 value: status,
                 label: (status === 500 ? '500 → 502' : status) + ' · ' + t(labelKey),
-                disabled: route.outcome.errors.some((rule) => rule.upstream_status === status),
+                disabled: route.outcome.errors.some((rule) => rule.service_status === status),
               }))
             "
             @change="addError(Number($event))"
@@ -325,7 +325,7 @@ function confirmChange() {
             size="small"
             @click="
               route.outcome.errors.push({
-                upstream_status: 400,
+                service_status: 400,
                 status: 400,
                 code: '',
                 message: '',
@@ -346,7 +346,7 @@ function confirmChange() {
           >
             <span
               v-for="name in [
-                'routeForm.upstreamStatus',
+                'routeForm.serviceStatus',
                 'routeForm.publicStatus',
                 'routeForm.errorCode',
                 'routeForm.message',
@@ -367,11 +367,11 @@ function confirmChange() {
           >
             <div class="rule-fields">
               <label
-                ><span>{{ t('routeForm.upstreamStatus') }}<i aria-hidden="true"> *</i></span
+                ><span>{{ t('routeForm.serviceStatus') }}<i aria-hidden="true"> *</i></span
                 ><InputNumber
                   hide-button
                   :placeholder="t('forms.httpExample')"
-                  v-model="rule.upstream_status"
+                  v-model="rule.service_status"
                   :precision="0"
                   :min="100"
                   :max="599"

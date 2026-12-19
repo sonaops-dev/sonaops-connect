@@ -3,7 +3,7 @@ import StatusText from '../../shared/src/StatusText.vue'
 import { confirmDiscard } from '../../shared/src/decision'
 import { ref, computed, onBeforeUnmount, watch } from 'vue'
 import { Button, Input, Textarea, Select, Alert } from '@arco-design/web-vue'
-import { upstreamAuthOptions } from './upstreamPresentation'
+import { serviceAuthOptions } from './servicePresentation'
 import WorkspaceDrawer from '../../shared/src/WorkspaceDrawer.vue'
 import PageRefreshNotice from '../../shared/src/PageRefreshNotice.vue'
 import PageSkeleton from '../../shared/src/PageSkeleton.vue'
@@ -13,9 +13,9 @@ import { timestamp, uiMessage } from '../../shared/src/api'
 import { useAction, usePageData } from '../../shared/src/pageData'
 import { admin, type AuthProfile } from './consoleAPI'
 import { t } from '../../shared/src/locale'
-const props = defineProps<{ upstreamId: string; blocked?: boolean; restricted?: boolean }>()
+const props = defineProps<{ serviceId: string; blocked?: boolean; restricted?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
-const path = 'upstreams/' + props.upstreamId + '/auth-profiles'
+const path = 'services/' + props.serviceId + '/auth-profiles'
 const { data, busy, error, status, refresh } = usePageData(() => admin.list<AuthProfile>(path), [])
 const childRestricted = computed(() => !['ready', 'refreshing', 'stale'].includes(status.value))
 const writeBlocked = computed(
@@ -27,16 +27,16 @@ const name = ref(''),
   selectedID = ref(''),
   message = ref('')
 const kinds = computed(() => [
-  ...upstreamAuthOptions().filter((option) => !['none', 'signed_identity'].includes(option.value)),
-  { value: 'client_certificate', label: t('backendAuth.clientCertificateProfile') },
+  ...serviceAuthOptions().filter((option) => !['none', 'signed_identity'].includes(option.value)),
+  { value: 'client_certificate', label: t('serviceAuth.clientCertificateProfile') },
 ])
 const fieldLabels = computed<Record<string, string>>(() => ({
-  username: t('backendAuth.username'),
+  username: t('serviceAuth.username'),
   password: t('accountSecurity.password'),
   client_id: t('managementClients.clientId'),
   client_secret: t('managementClients.clientSecret'),
-  certificate_pem: t('backendAuth.certificate'),
-  private_key_pem: t('backendAuth.privateKey'),
+  certificate_pem: t('serviceAuth.certificate'),
+  private_key_pem: t('serviceAuth.privateKey'),
   token: t('debugPanel.bearerToken'),
   value: 'API Key',
 }))
@@ -92,10 +92,10 @@ const pending = ref<{
 }>()
 const confirmationTitle = computed(() =>
   pending.value?.action === 'disable'
-    ? t('backendAuth.disableProfile')
+    ? t('serviceAuth.disableProfile')
     : pending.value?.action === 'activate'
-      ? t('backendAuth.activate')
-      : t('backendAuth.revoke'),
+      ? t('serviceAuth.activate')
+      : t('serviceAuth.revoke'),
 )
 const confirmationDetail = computed(() =>
   pending.value?.action === 'disable'
@@ -171,7 +171,7 @@ async function stage() {
       })
       fields.value = {}
       await refresh()
-      message.value = t('backendAuth.saved')
+      message.value = t('serviceAuth.saved')
     } finally {
       fields.value = {}
     }
@@ -216,7 +216,7 @@ async function confirmControl() {
 <template>
   <WorkspaceDrawer
     :visible="!restricted"
-    :title="t('backendAuth.profiles')"
+    :title="t('serviceAuth.profiles')"
     width="min(600px, 100vw)"
     :busy="saving"
     @cancel="close"
@@ -257,12 +257,12 @@ async function confirmControl() {
         v-if="data.length"
         class="profile-picker"
       >
-        <span>{{ t('backendAuth.profile') }}</span>
+        <span>{{ t('serviceAuth.profile') }}</span>
         <Select
           :key="selectKey"
           :model-value="selected?.id ?? ''"
           :disabled="saving || writeBlocked"
-          :placeholder="t('backendAuth.createProfile')"
+          :placeholder="t('serviceAuth.createProfile')"
           @change="selectProfile"
           :options="
             data.map((p) => ({
@@ -270,17 +270,17 @@ async function confirmControl() {
               label: p.name + ' · ' + kinds.find((k) => k.value === p.kind)?.label,
             }))
           "
-          :aria-label="t('backendAuth.profile')"
+          :aria-label="t('serviceAuth.profile')"
         />
         <Button
           v-if="selected"
           :disabled="saving || writeBlocked"
           @click="selectProfile('')"
-          >{{ t('backendAuth.createProfile') }}</Button
+          >{{ t('serviceAuth.createProfile') }}</Button
         >
       </div>
       <template v-if="!selected">
-        <h3>{{ t('backendAuth.createProfile') }}</h3>
+        <h3>{{ t('serviceAuth.createProfile') }}</h3>
         <label
           >{{ t('common.name')
           }}<Input
@@ -290,12 +290,12 @@ async function confirmControl() {
             :input-attrs="{ 'aria-label': t('common.name') }"
         /></label>
         <div class="control-field">
-          {{ t('backendAuth.kind')
+          {{ t('serviceAuth.kind')
           }}<Select
             v-model="kind"
             :disabled="saving"
             :options="kinds"
-            :aria-label="t('backendAuth.kind')"
+            :aria-label="t('serviceAuth.kind')"
           />
         </div>
       </template>
@@ -306,7 +306,7 @@ async function confirmControl() {
             :text="t(selected.enabled ? 'common.enabled' : 'common.disabled')"
           />
           <CopyButton
-            :name="t('backendAuth.profileId')"
+            :name="t('serviceAuth.profileId')"
             :value="selected.id"
           />
           <Button
@@ -315,7 +315,7 @@ async function confirmControl() {
             :disabled="saving || writeBlocked"
             @click="selected.enabled ? requestControl('disable') : enable()"
             >{{
-              t(selected.enabled ? 'backendAuth.disableProfile' : 'backendAuth.enableProfile')
+              t(selected.enabled ? 'serviceAuth.disableProfile' : 'serviceAuth.enableProfile')
             }}</Button
           >
         </div>
@@ -327,7 +327,7 @@ async function confirmControl() {
           <StatusText
             :status="credential.state === 'pending' ? 'warning' : 'success'"
             :text="
-              t(credential.state === 'pending' ? 'backendAuth.staged' : 'credentialsDialog.active')
+              t(credential.state === 'pending' ? 'serviceAuth.staged' : 'credentialsDialog.active')
             "
           />
           <template v-if="credential.expires"
@@ -353,18 +353,18 @@ async function confirmControl() {
             type="text"
             :disabled="saving || writeBlocked"
             @click="requestControl('activate', credential.id)"
-            >{{ t('backendAuth.activate') }}</Button
+            >{{ t('serviceAuth.activate') }}</Button
           >
           <Button
             type="text"
             status="danger"
             :disabled="saving || writeBlocked"
             @click="requestControl('revoke', credential.id)"
-            >{{ t('backendAuth.revoke') }}</Button
+            >{{ t('serviceAuth.revoke') }}</Button
           >
         </div>
-        <h3>{{ t('backendAuth.newSecret') }}</h3>
-        <p class="muted">{{ t('backendAuth.secretHelp') }}</p>
+        <h3>{{ t('serviceAuth.newSecret') }}</h3>
+        <p class="muted">{{ t('serviceAuth.secretHelp') }}</p>
         <label
           v-for="field in fieldNames"
           :key="field"
@@ -394,11 +394,11 @@ async function confirmControl() {
           />
         </label>
         <label v-if="selected.kind === 'client_certificate'"
-          >{{ t('backendAuth.ca') }}
+          >{{ t('serviceAuth.ca') }}
           <Textarea
             v-model="fields.ca_pem"
             :disabled="saving"
-            :textarea-attrs="{ 'aria-label': t('backendAuth.ca'), autocomplete: 'off' }"
+            :textarea-attrs="{ 'aria-label': t('serviceAuth.ca'), autocomplete: 'off' }"
         /></label>
         <p
           v-if="message"
@@ -426,7 +426,7 @@ async function confirmControl() {
         :loading="saving"
         :disabled="!name.trim() || writeBlocked"
         @click="create"
-        >{{ t('backendAuth.createProfile') }}</Button
+        >{{ t('serviceAuth.createProfile') }}</Button
       >
       <Button
         v-else-if="!childRestricted && selected"
@@ -434,7 +434,7 @@ async function confirmControl() {
         :loading="saving && !pending"
         :disabled="saving || writeBlocked || fieldNames.some((f) => !fields[f])"
         @click="stage"
-        >{{ t('backendAuth.addVersion') }}</Button
+        >{{ t('serviceAuth.addVersion') }}</Button
       >
     </template>
   </WorkspaceDrawer>
@@ -454,14 +454,14 @@ async function confirmControl() {
       {{ pending.profileName }}
       <CopyButton
         :value="pending.profileId"
-        :name="t('backendAuth.profileId')"
+        :name="t('serviceAuth.profileId')"
       />
     </p>
     <p v-if="pending.credentialId">
       {{
         t(
           pending.credentialId === selected?.pending_credential_id
-            ? 'backendAuth.staged'
+            ? 'serviceAuth.staged'
             : 'credentialsDialog.active',
         )
       }}

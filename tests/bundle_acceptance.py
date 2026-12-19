@@ -68,15 +68,15 @@ def check_bundles(admin, console, api, spec, original_release, sql):
     first = export(original_release)
     selected = first["apis"][0]
     assert selected["key"] == key
-    assert set(selected) == {"key", "group_key", "upstream_key", "definition"}
-    assert "id" not in selected["definition"] and "upstream_id" not in selected["definition"]
+    assert set(selected) == {"key", "group_key", "service_key", "definition"}
+    assert "id" not in selected["definition"] and "service_id" not in selected["definition"]
     assert selected["definition"]["bindings"] == spec["bindings"]
-    assert set(first) == {"api_version", "kind", "name", "groups", "schemas", "apis"}
-    assert first["api_version"] == "sonaops.io/v9"
+    assert set(first) == {"api_version", "kind", "name", "products", "groups", "schemas", "apis"}
+    assert first["api_version"] == "sonaops.io/v10"
     assert first["schemas"] == []
 
     with_local_id = deepcopy(first)
-    with_local_id["apis"][0]["definition"]["upstream_id"] = spec["upstream_id"]
+    with_local_id["apis"][0]["definition"]["service_id"] = spec["service_id"]
     plan(with_local_id, 400)
 
     prior = active()
@@ -176,7 +176,7 @@ def bundle_manager(admin, anonymous, console, management, name, scopes):
     return bearer(result["access_token"])
 
 
-def check_bundle_source(admin, anonymous, console, management, api, upstream, release, path):
+def check_bundle_source(admin, anonymous, console, management, api, service, release, path):
     import json
 
     auth = bundle_manager(
@@ -195,14 +195,14 @@ def check_bundle_source(admin, anonymous, console, management, api, upstream, re
     )
     exported = bundle["apis"][0]
     assert exported["key"] == api["key"]
-    assert exported["upstream_key"] == "protocol-source"
+    assert exported["service_key"] == "protocol-source"
     assert exported["definition"]["public_request"]["query"]["in"]["default"] == "protocol"
     path.write_text(json.dumps(bundle, indent=2) + "\n")
     portable_json = path.read_text()
-    assert api["id"] not in portable_json and upstream["id"] not in portable_json
-    assert upstream["credential"]["secret"] not in portable_json
+    assert api["id"] not in portable_json and service["id"] not in portable_json
+    assert service["credential"]["secret"] not in portable_json
     path.with_suffix(".fixture").write_text(
-        json.dumps({"api": api["id"], "upstream": upstream["id"]})
+        json.dumps({"api": api["id"], "service": service["id"]})
     )
     print("PASS source deployment exported portable JSON from a published release", flush=True)
 
@@ -213,7 +213,7 @@ def check_bundle_target(
     console,
     management,
     api,
-    upstream,
+    service,
     release,
     path,
     *,
@@ -224,14 +224,14 @@ def check_bundle_target(
     import json
 
     source = json.loads(path.with_suffix(".fixture").read_text())
-    assert source["api"] != api["id"] and source["upstream"] != upstream["id"]
+    assert source["api"] != api["id"] and source["service"] != service["id"]
     initial_version = release["version_id"]
     bundle = json.loads(path.read_text())
     assert (
         bundle["apis"][0]["definition"]["public_request"]["query"]["in"]["default"]
         == "edited-on-disk"
     )
-    request = {"bundle": bundle, "upstream_bindings": {"protocol-source": "protocol-target"}}
+    request = {"bundle": bundle, "service_bindings": {"protocol-source": "protocol-target"}}
     auth = bundle_manager(
         admin,
         anonymous,
@@ -240,6 +240,7 @@ def check_bundle_target(
         "Publish configuration",
         [
             "bundles:import",
+            "products:read",
             "releases:publish",
             "releases:rollback",
             "releases:review",
@@ -269,7 +270,7 @@ def check_bundle_target(
     invalid = deepcopy(request)
     missing = deepcopy(bundle["apis"][0])
     missing["key"] = "missing.target"
-    missing["upstream_key"] = "absent-target"
+    missing["service_key"] = "absent-target"
     missing["definition"]["path"] = "/api/absent/{type}"
     invalid["bundle"]["apis"][0]["key"] = "conflicting.path"
     invalid["bundle"]["apis"].append(missing)
@@ -279,7 +280,7 @@ def check_bundle_target(
     assert "id" not in report and report["truncated"] is False, report
     issues = report["diagnostics"]
     assert {item["code"] for item in issues} == {
-        "UPSTREAM_UNAVAILABLE",
+        "SERVICE_UNAVAILABLE",
         "NOT_CHECKED",
         "ROUTE_CONFLICT",
     }, report
@@ -289,7 +290,7 @@ def check_bundle_target(
     [change] = preview["changes"]
     assert preview["status"] == "planned" and change["action"] == "update"
     assert change["name"] == bundle["apis"][0]["definition"]["name"]
-    assert change["target_upstream"] == "protocol-target"
+    assert change["target_service"] == "protocol-target"
     assert change["key"] == api["key"]
     competing = request_json("/v1/bundles/plan", request, status=201)
     expired = request_json("/v1/bundles/plan", request, status=201)
@@ -339,7 +340,7 @@ def check_bundle_target(
         == published
     )
     live = admin.json(console, f"/manage/admin/apis/{api['id']}")
-    assert live["id"] == api["id"] and live["upstream_id"] == upstream["id"]
+    assert live["id"] == api["id"] and live["service_id"] == service["id"]
 
     rollback = request_json(f"/v1/versions/{initial_version}/plan", {}, status=201)
     rollback_review = review_plan(

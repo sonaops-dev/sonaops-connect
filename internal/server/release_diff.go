@@ -18,6 +18,7 @@ import (
 
 type routeChange struct {
 	Compatibility        *contract.PublicComparison `json:"compatibility,omitempty"`
+	AffectedDevelopers   int                        `json:"affected_developers,omitempty"`
 	AffectedApplications int                        `json:"affected_applications,omitempty"`
 	Warnings             []string                   `json:"warnings,omitempty"`
 	ID                   string                     `json:"id"`
@@ -249,13 +250,13 @@ func collectResponseFields(schema *contract.Schema, path string, names map[strin
 func rawExposureWarnings(route contract.Route) []string {
 	warnings := []string{}
 	if route.ResponseMode != "transform" && route.PublicResponse.Format == "json" {
-		warnings = append(warnings, "The complete upstream JSON body is public for every allowed success and error status. No fields are removed.")
+		warnings = append(warnings, "The complete service JSON body is public for every allowed success and error status. No fields are removed.")
 	}
 	if route.PublicRequest.Raw != nil {
-		warnings = append(warnings, "Raw request bytes bypass field filtering; verify upstream parsing and business validation.")
+		warnings = append(warnings, "Raw request bytes bypass field filtering; verify service parsing and business validation.")
 	}
 	if route.PublicResponse.Raw != nil {
-		warnings = append(warnings, "Raw response bytes bypass the public field whitelist; approve the entire upstream response boundary.")
+		warnings = append(warnings, "Raw response bytes bypass the public field whitelist; approve the entire service response boundary.")
 	}
 	return warnings
 }

@@ -34,13 +34,14 @@ var managementScopes = []string{
 	"developers:read", "developers:status", "developers:write",
 	"gateway:read",
 	"grants:write",
-	"groups:read", "groups:write",
+	"api-groups:read", "api-groups:write",
 	"logs:read",
 	"overview:read",
+	"products:read", "products:write", "products:share",
 	"releases:publish", "releases:read", "releases:review", "releases:rollback",
 	"schemas:read", "schemas:write", "schemas:publish",
 	"settings:read", "settings:write",
-	"upstreams:apply", "upstreams:read", "upstreams:restore", "upstreams:test", "upstreams:write",
+	"services:apply", "services:read", "services:restore", "services:test", "services:write",
 	"events:read", "events:manage", "events:publish", "events:replay", "inbound:read", "inbound:write", "inbound:publish", "inbound:credentials",
 }
 

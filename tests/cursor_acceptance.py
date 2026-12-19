@@ -27,14 +27,14 @@ def frames(response):
 
 def check_cursor(a):
     admin, developer, client = a.setup()
-    base, upstream, _, _ = a.add_api(admin)
+    base, service, _, _ = a.add_api(admin)
     prefix = "/manage/admin"
     routes = {}
     for version in ("v1", "v2", "none"):
         resume = version != "none"
         policy = {
             "kind": "subscription",
-            "resume": "upstream_cursor" if resume else "none",
+            "resume": "service_cursor" if resume else "none",
             "first_event_timeout_ms": 0,
             "idle_timeout_ms": 3000,
             "heartbeat_interval_ms": 1000,
@@ -51,15 +51,15 @@ def check_cursor(a):
             {
                 "name": "SSE resume " + version,
                 "group_id": base["group_id"],
-                "upstream_id": upstream["id"],
+                "service_id": service["id"],
                 "method": "GET",
                 "path": "/api/cursor/" + version,
-                "upstream_method": "GET",
-                "upstream_path": "/sse-cursor",
+                "service_method": "GET",
+                "service_path": "/sse-cursor",
                 "request_mode": "transform",
                 "response_mode": "transform",
                 "public_request": {"format": "none"},
-                "upstream_request": {"format": "none"},
+                "service_request": {"format": "none"},
                 "bindings": [],
                 "public_response": {
                     "mode": "events",
@@ -73,19 +73,19 @@ def check_cursor(a):
                         }
                     },
                 },
-                "call_policy": {"public_semantics": "safe", "upstream_semantics": "safe"},
+                "call_policy": {"public_semantics": "safe", "service_semantics": "safe"},
                 "stream_policy": policy,
                 "outcome": {
                     "success_statuses": [200],
                     "errors": [
                         {
-                            "upstream_status": 403,
+                            "service_status": 403,
                             "status": 403,
                             "code": "CURSOR_DENIED",
                             "message": "Access denied",
                         },
                         {
-                            "upstream_status": 410,
+                            "service_status": 410,
                             "status": 410,
                             "code": "CURSOR_EXPIRED",
                             "message": "Cursor expired",
@@ -100,7 +100,7 @@ def check_cursor(a):
     )
     changes = prefix + f"/change-sets/{preview['id']}"
     for candidate in preview["candidates"]:
-        resume = candidate["definition"]["stream_policy"]["resume"] == "upstream_cursor"
+        resume = candidate["definition"]["stream_policy"]["resume"] == "service_cursor"
         sample = {"event": "token", "data": {"content": "initial", "private": "hidden"}}
         expected = {"event": "delta", "data": {"text": "initial"}}
         if resume:

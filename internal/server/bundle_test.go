@@ -9,21 +9,24 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
+const bundleFixtureProductKey = "commerce"
+
 func fixtureBundle() contract.APIBundle {
 	return contract.APIBundle{
 		APIVersion: contract.BundleVersion,
 		Kind:       contract.BundleKind,
 		Name:       "order-fixture",
 		APIs: []contract.BundleAPI{{
-			Key: "orders.get", GroupKey: "orders", UpstreamKey: "order-service",
+			Key: "orders.get", GroupKey: "orders", ServiceKey: "order-service",
 			Definition: contract.APIDefinition{
 				RequestMode: "transform", ResponseMode: "transform",
-				PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"},
-				Name: "Orders", Method: "GET", Path: "/api/orders", UpstreamMethod: "GET", UpstreamPath: "/orders",
+				PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"},
+				Name: "Orders", Method: "GET", Path: "/api/orders", ServiceMethod: "GET", ServicePath: "/orders",
 				PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, Outcome: contract.Outcome{SuccessStatuses: []int{200}},
 			},
 		}},
-		Groups: []contract.BundleGroup{{Key: "orders", Name: "Order APIs"}},
+		Products: []contract.BundleProduct{{Key: bundleFixtureProductKey, Name: "Commerce"}},
+		Groups:   []contract.BundleGroup{{Key: "orders", Name: "Order APIs", ProductKey: bundleFixtureProductKey}},
 	}
 }
 
@@ -51,12 +54,12 @@ func TestBundleContentDigestBindsDefinition(t *testing.T) {
 func TestBundleRejectsLiteralCredentials(t *testing.T) {
 	b := fixtureBundle()
 	def := &b.APIs[0].Definition
-	def.UpstreamRequest.Headers = map[string]contract.Parameter{"X-Api-Param-Credential": {Schema: contract.Schema{Type: "string"}}}
+	def.ServiceRequest.Headers = map[string]contract.Parameter{"X-Api-Param-Credential": {Schema: contract.Schema{Type: "string"}}}
 	def.Bindings = []contract.Binding{{
-		Target: "header.X-Api-Param-Credential", Source: contract.Source{Kind: "credential", Ref: "upstream_identity"},
+		Target: "header.X-Api-Param-Credential", Source: contract.Source{Kind: "credential", Ref: "service_identity"},
 	}}
 	if err := b.Validate(); err != nil {
-		t.Fatalf("the configured upstream credential reference is portable: %v", err)
+		t.Fatalf("the configured service credential reference is portable: %v", err)
 	}
 	def.Bindings[0].Source = contract.Source{Kind: "fixed", Value: json.RawMessage(`"do-not-export"`)}
 	if err := b.Validate(); err == nil {

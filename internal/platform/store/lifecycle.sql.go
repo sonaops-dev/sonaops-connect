@@ -12,7 +12,7 @@ import (
 )
 
 const getAPIDraft = `-- name: GetAPIDraft :one
-SELECT id, key, group_id, upstream_id, draft, draft_generation, enabled
+SELECT id, key, group_id, service_id, draft, draft_generation, enabled
 FROM management.apis WHERE id = $1::uuid
 `
 
@@ -20,7 +20,7 @@ type GetAPIDraftRow struct {
 	ID              pgtype.UUID
 	Key             string
 	GroupID         pgtype.UUID
-	UpstreamID      pgtype.UUID
+	ServiceID       pgtype.UUID
 	Draft           []byte
 	DraftGeneration int64
 	Enabled         bool
@@ -33,7 +33,7 @@ func (q *Queries) GetAPIDraft(ctx context.Context, id pgtype.UUID) (GetAPIDraftR
 		&i.ID,
 		&i.Key,
 		&i.GroupID,
-		&i.UpstreamID,
+		&i.ServiceID,
 		&i.Draft,
 		&i.DraftGeneration,
 		&i.Enabled,
@@ -61,16 +61,16 @@ func (q *Queries) GetAPIRevision(ctx context.Context, id pgtype.UUID) (Managemen
 	return i, err
 }
 
-const getUpstreamRevision = `-- name: GetUpstreamRevision :one
-SELECT id, upstream_id, draft_generation, digest, definition, actor_id, created_at FROM management.upstream_revisions WHERE id = $1::uuid
+const getServiceRevision = `-- name: GetServiceRevision :one
+SELECT id, service_id, draft_generation, digest, definition, actor_id, created_at FROM management.service_revisions WHERE id = $1::uuid
 `
 
-func (q *Queries) GetUpstreamRevision(ctx context.Context, id pgtype.UUID) (ManagementUpstreamRevision, error) {
-	row := q.db.QueryRow(ctx, getUpstreamRevision, id)
-	var i ManagementUpstreamRevision
+func (q *Queries) GetServiceRevision(ctx context.Context, id pgtype.UUID) (ManagementServiceRevision, error) {
+	row := q.db.QueryRow(ctx, getServiceRevision, id)
+	var i ManagementServiceRevision
 	err := row.Scan(
 		&i.ID,
-		&i.UpstreamID,
+		&i.ServiceID,
 		&i.DraftGeneration,
 		&i.Digest,
 		&i.Definition,
@@ -210,32 +210,67 @@ func (q *Queries) InsertReleaseTarget(ctx context.Context, arg InsertReleaseTarg
 	return err
 }
 
+const insertServiceRevision = `-- name: InsertServiceRevision :one
+INSERT INTO management.service_revisions(service_id, draft_generation, digest, definition, actor_id)
+VALUES ($1::uuid, $2, $3, $4::jsonb,
+  $5::uuid) RETURNING id, service_id, draft_generation, digest, definition, actor_id, created_at
+`
+
+type InsertServiceRevisionParams struct {
+	ServiceID       pgtype.UUID
+	DraftGeneration int64
+	Digest          string
+	Definition      []byte
+	ActorID         pgtype.UUID
+}
+
+func (q *Queries) InsertServiceRevision(ctx context.Context, arg InsertServiceRevisionParams) (ManagementServiceRevision, error) {
+	row := q.db.QueryRow(ctx, insertServiceRevision,
+		arg.ServiceID,
+		arg.DraftGeneration,
+		arg.Digest,
+		arg.Definition,
+		arg.ActorID,
+	)
+	var i ManagementServiceRevision
+	err := row.Scan(
+		&i.ID,
+		&i.ServiceID,
+		&i.DraftGeneration,
+		&i.Digest,
+		&i.Definition,
+		&i.ActorID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertTestEvidence = `-- name: InsertTestEvidence :one
-INSERT INTO management.test_evidence(api_revision_id, candidate_digest, upstream_revision_id, policy_digest, compiler_digest,
+INSERT INTO management.test_evidence(api_revision_id, candidate_digest, service_revision_id, policy_digest, compiler_digest,
   input_digest, result_digest, mode, passed, actor_id)
 VALUES ($1::uuid, $2, $3::uuid, $4,
   $5, $6, $7, $8, $9, $10::uuid)
-RETURNING id, api_revision_id, candidate_digest, change_set_id, candidate_api_id, asserted, case_key, successful_case, upstream_revision_id, upstream_target, upstream_digest, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at, attempt_id
+RETURNING id, api_revision_id, candidate_digest, change_set_id, candidate_api_id, asserted, case_key, successful_case, service_revision_id, service_target, service_digest, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at, attempt_id
 `
 
 type InsertTestEvidenceParams struct {
-	ApiRevisionID      pgtype.UUID
-	CandidateDigest    string
-	UpstreamRevisionID pgtype.UUID
-	PolicyDigest       string
-	CompilerDigest     string
-	InputDigest        string
-	ResultDigest       string
-	Mode               string
-	Passed             bool
-	ActorID            pgtype.UUID
+	ApiRevisionID     pgtype.UUID
+	CandidateDigest   string
+	ServiceRevisionID pgtype.UUID
+	PolicyDigest      string
+	CompilerDigest    string
+	InputDigest       string
+	ResultDigest      string
+	Mode              string
+	Passed            bool
+	ActorID           pgtype.UUID
 }
 
 func (q *Queries) InsertTestEvidence(ctx context.Context, arg InsertTestEvidenceParams) (ManagementTestEvidence, error) {
 	row := q.db.QueryRow(ctx, insertTestEvidence,
 		arg.ApiRevisionID,
 		arg.CandidateDigest,
-		arg.UpstreamRevisionID,
+		arg.ServiceRevisionID,
 		arg.PolicyDigest,
 		arg.CompilerDigest,
 		arg.InputDigest,
@@ -254,9 +289,9 @@ func (q *Queries) InsertTestEvidence(ctx context.Context, arg InsertTestEvidence
 		&i.Asserted,
 		&i.CaseKey,
 		&i.SuccessfulCase,
-		&i.UpstreamRevisionID,
-		&i.UpstreamTarget,
-		&i.UpstreamDigest,
+		&i.ServiceRevisionID,
+		&i.ServiceTarget,
+		&i.ServiceDigest,
 		&i.PolicyDigest,
 		&i.CompilerDigest,
 		&i.InputDigest,
@@ -266,41 +301,6 @@ func (q *Queries) InsertTestEvidence(ctx context.Context, arg InsertTestEvidence
 		&i.ActorID,
 		&i.CreatedAt,
 		&i.AttemptID,
-	)
-	return i, err
-}
-
-const insertUpstreamRevision = `-- name: InsertUpstreamRevision :one
-INSERT INTO management.upstream_revisions(upstream_id, draft_generation, digest, definition, actor_id)
-VALUES ($1::uuid, $2, $3, $4::jsonb,
-  $5::uuid) RETURNING id, upstream_id, draft_generation, digest, definition, actor_id, created_at
-`
-
-type InsertUpstreamRevisionParams struct {
-	UpstreamID      pgtype.UUID
-	DraftGeneration int64
-	Digest          string
-	Definition      []byte
-	ActorID         pgtype.UUID
-}
-
-func (q *Queries) InsertUpstreamRevision(ctx context.Context, arg InsertUpstreamRevisionParams) (ManagementUpstreamRevision, error) {
-	row := q.db.QueryRow(ctx, insertUpstreamRevision,
-		arg.UpstreamID,
-		arg.DraftGeneration,
-		arg.Digest,
-		arg.Definition,
-		arg.ActorID,
-	)
-	var i ManagementUpstreamRevision
-	err := row.Scan(
-		&i.ID,
-		&i.UpstreamID,
-		&i.DraftGeneration,
-		&i.Digest,
-		&i.Definition,
-		&i.ActorID,
-		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -382,18 +382,18 @@ func (q *Queries) ListReleaseTargets(ctx context.Context, versionID int64) ([]Ga
 }
 
 const listRevisionEvidence = `-- name: ListRevisionEvidence :many
-SELECT id, api_revision_id, candidate_digest, change_set_id, candidate_api_id, asserted, case_key, successful_case, upstream_revision_id, upstream_target, upstream_digest, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at, attempt_id FROM management.test_evidence
-WHERE api_revision_id = $1::uuid AND upstream_revision_id = $2::uuid
+SELECT id, api_revision_id, candidate_digest, change_set_id, candidate_api_id, asserted, case_key, successful_case, service_revision_id, service_target, service_digest, policy_digest, compiler_digest, input_digest, result_digest, mode, passed, actor_id, created_at, attempt_id FROM management.test_evidence
+WHERE api_revision_id = $1::uuid AND service_revision_id = $2::uuid
 ORDER BY created_at DESC, id
 `
 
 type ListRevisionEvidenceParams struct {
-	ApiRevisionID      pgtype.UUID
-	UpstreamRevisionID pgtype.UUID
+	ApiRevisionID     pgtype.UUID
+	ServiceRevisionID pgtype.UUID
 }
 
 func (q *Queries) ListRevisionEvidence(ctx context.Context, arg ListRevisionEvidenceParams) ([]ManagementTestEvidence, error) {
-	rows, err := q.db.Query(ctx, listRevisionEvidence, arg.ApiRevisionID, arg.UpstreamRevisionID)
+	rows, err := q.db.Query(ctx, listRevisionEvidence, arg.ApiRevisionID, arg.ServiceRevisionID)
 	if err != nil {
 		return nil, err
 	}
@@ -410,9 +410,9 @@ func (q *Queries) ListRevisionEvidence(ctx context.Context, arg ListRevisionEvid
 			&i.Asserted,
 			&i.CaseKey,
 			&i.SuccessfulCase,
-			&i.UpstreamRevisionID,
-			&i.UpstreamTarget,
-			&i.UpstreamDigest,
+			&i.ServiceRevisionID,
+			&i.ServiceTarget,
+			&i.ServiceDigest,
 			&i.PolicyDigest,
 			&i.CompilerDigest,
 			&i.InputDigest,
@@ -568,7 +568,7 @@ func (q *Queries) StopGatewayInstance(ctx context.Context, instanceID pgtype.UUI
 
 const updateAPIDraft = `-- name: UpdateAPIDraft :one
 UPDATE management.apis SET name = $1, method = $2, path = $3,
-  group_id = $4::uuid, upstream_id = $5::uuid, draft = $6::jsonb
+  group_id = $4::uuid, service_id = $5::uuid, draft = $6::jsonb
 WHERE id = $7::uuid AND draft_generation = $8::bigint
 RETURNING id, draft_generation
 `
@@ -578,7 +578,7 @@ type UpdateAPIDraftParams struct {
 	Method             string
 	Path               string
 	GroupID            pgtype.UUID
-	UpstreamID         pgtype.UUID
+	ServiceID          pgtype.UUID
 	Draft              []byte
 	ID                 pgtype.UUID
 	ExpectedGeneration int64
@@ -595,7 +595,7 @@ func (q *Queries) UpdateAPIDraft(ctx context.Context, arg UpdateAPIDraftParams) 
 		arg.Method,
 		arg.Path,
 		arg.GroupID,
-		arg.UpstreamID,
+		arg.ServiceID,
 		arg.Draft,
 		arg.ID,
 		arg.ExpectedGeneration,

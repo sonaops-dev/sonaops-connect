@@ -276,7 +276,7 @@ function resetFilters() {
               ready &&
               access.can('applications:read', 'application', record.id) &&
               access.can('developers:read') &&
-              access.can('upstreams:read') &&
+              access.can('services:read') &&
               access.can('apis:read')
             "
           />

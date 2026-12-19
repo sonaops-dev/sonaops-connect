@@ -13,9 +13,9 @@ from drain_acceptance import check_gateway_drain
 from runtime_comparison import check_runtime_comparison
 
 
-def check_sse(a, admin, base_api, upstream):
+def check_sse(a, admin, base_api, service):
     public, console, portal = a.public, a.console, a.portal
-    published = a.published_upstream(admin, upstream)
+    published = a.published_service(admin, service)
     fixture_service = (
         "fixture-secondary"
         if published["nodes"][0]["host"]
@@ -36,17 +36,17 @@ def check_sse(a, admin, base_api, upstream):
         "name",
         "description",
         "group_id",
-        "upstream_id",
+        "service_id",
         "method",
         "path",
-        "upstream_method",
-        "upstream_path",
+        "service_method",
+        "service_path",
         "timeout_ms",
         "rate_per_minute",
         "request_mode",
         "response_mode",
         "public_request",
-        "upstream_request",
+        "service_request",
         "bindings",
         "public_response",
         "outcome",
@@ -67,17 +67,17 @@ def check_sse(a, admin, base_api, upstream):
         spec = {
             "name": "SSE " + kind,
             "group_id": base_api["group_id"],
-            "upstream_id": upstream["id"],
+            "service_id": service["id"],
             "method": "POST" if kind == "finite" else "GET",
             "path": "/api/sse/" + kind,
-            "upstream_method": "POST" if kind == "finite" else "GET",
-            "upstream_path": "/sse/" + kind,
+            "service_method": "POST" if kind == "finite" else "GET",
+            "service_path": "/sse/" + kind,
             "timeout_ms": 3000,
             "rate_per_minute": 1000,
             "request_mode": "transform",
             "response_mode": "transform",
             "public_request": {},
-            "upstream_request": {},
+            "service_request": {},
             "bindings": [],
             "public_response": {
                 "mode": "events",
@@ -119,7 +119,7 @@ def check_sse(a, admin, base_api, upstream):
     if a.scenario == "soak":
         from websocket_acceptance import publish_socket
 
-        routes["socket"], _ = publish_socket(a, admin, base_api, upstream)
+        routes["socket"], _ = publish_socket(a, admin, base_api, service)
     owner = a.provision(
         admin,
         "sse-" + secrets.token_hex(4) + "@fixture.invalid",
@@ -324,7 +324,7 @@ def check_sse(a, admin, base_api, upstream):
 
         a.eventually(assert_expiry_cleanup)
         print(
-            f"PASS real 60-second application token expiry emits distinct stream error and releases upstream+lease after {elapsed:.2f}s",
+            f"PASS real 60-second application token expiry emits distinct stream error and releases service+lease after {elapsed:.2f}s",
             flush=True,
         )
 
@@ -341,7 +341,7 @@ def check_sse(a, admin, base_api, upstream):
             assert time.monotonic() - started >= 60
             assert event(response) is None
         print(
-            "PASS SSE POST first event observed before upstream completion and 60-second incremental transfer",
+            "PASS SSE POST first event observed before service completion and 60-second incremental transfer",
             flush=True,
         )
 
@@ -469,10 +469,10 @@ def check_sse(a, admin, base_api, upstream):
         with open_stream(kind) as response:
             received = event(response)
             assert (
-                received[0] == "stream_error" and received[1]["code"] == "UPSTREAM_RESPONSE_INVALID"
+                received[0] == "stream_error" and received[1]["code"] == "SERVICE_RESPONSE_INVALID"
             ), received
             assert event(response) is None
-    print("PASS stream failures emit contracted errors without raw upstream fallback", flush=True)
+    print("PASS stream failures emit contracted errors without raw service fallback", flush=True)
 
     # A single connection budget must apply across all operations of this application.
     settings = admin.json(console, "/manage/admin/settings")
@@ -498,7 +498,7 @@ def check_sse(a, admin, base_api, upstream):
     with open_stream("cancel") as restored:
         assert event(restored) == ("delta", {"text": "connected"})
     print(
-        "PASS distributed application stream quota, cancellation and upstream resource release",
+        "PASS distributed application stream quota, cancellation and service resource release",
         flush=True,
     )
     admin.json(console, "/manage/admin/settings", method="PATCH", payload=settings)

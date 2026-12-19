@@ -13,7 +13,7 @@ import (
 func reviewLifecyclePlan(t *testing.T, s *service, ctx context.Context, p apiChangePreview) string {
 	t.Helper()
 	for _, candidate := range p.Candidates {
-		sample := candidateSample{CaseKey: "success", APIID: candidate.APIID, ExpectedUpstream: &sampleUpstream{}, Fixture: candidateFixture{Status: 200},
+		sample := candidateSample{CaseKey: "success", APIID: candidate.APIID, ExpectedService: &sampleService{}, Fixture: candidateFixture{Status: 200},
 			Expected: sampleResponse{Status: 200, Code: "OK", Data: json.RawMessage("null")}}
 		result, err := s.runCandidateSample(ctx, p.ID, sample)
 		if err != nil || !result.Passed {
@@ -28,7 +28,7 @@ func reviewLifecyclePlan(t *testing.T, s *service, ctx context.Context, p apiCha
 }
 func TestCandidateSampleAssertsMappedRequestAndPublicResult(t *testing.T) {
 	route := fixtureBundle().APIs[0].Definition.Route("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002")
-	in := candidateSample{ExpectedUpstream: &sampleUpstream{}, Fixture: candidateFixture{Status: 200}, Expected: sampleResponse{Status: 200, Code: "OK", Data: json.RawMessage("null")}}
+	in := candidateSample{ExpectedService: &sampleService{}, Fixture: candidateFixture{Status: 200}, Expected: sampleResponse{Status: 200, Code: "OK", Data: json.RawMessage("null")}}
 	if _, err := executeCandidateSample(route, in); err != nil {
 		t.Fatal(err)
 	}
@@ -37,22 +37,22 @@ func TestCandidateSampleAssertsMappedRequestAndPublicResult(t *testing.T) {
 		t.Fatal("incorrect expected result accepted")
 	}
 	in.Expected.Code = "OK"
-	in.ExpectedUpstream.Query = map[string][]string{"unexpected": {"value"}}
+	in.ExpectedService.Query = map[string][]string{"unexpected": {"value"}}
 	if _, err := executeCandidateSample(route, in); err == nil {
-		t.Fatal("incorrect expected upstream accepted")
+		t.Fatal("incorrect expected service accepted")
 	}
 }
 
 func TestCandidateSampleCanAssertRejectedPublicInput(t *testing.T) {
 	route := fixtureBundle().APIs[0].Definition.Route("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002")
 	route.Method = "POST"
-	route.UpstreamMethod = "POST"
+	route.ServiceMethod = "POST"
 	route.PublicRequest.Format = "json"
-	route.UpstreamRequest.Format = "json"
+	route.ServiceRequest.Format = "json"
 	route.PublicRequest.Body = &contract.Schema{Type: "integer"}
 	route.PublicRequest.BodyRequired = true
-	route.UpstreamRequest.Body = &contract.Schema{Type: "integer"}
-	route.UpstreamRequest.BodyRequired = true
+	route.ServiceRequest.Body = &contract.Schema{Type: "integer"}
+	route.ServiceRequest.BodyRequired = true
 	route.Bindings = []contract.Binding{{Target: "body", Source: contract.Source{Kind: "public", Ref: "body"}}}
 	in := candidateSample{ExpectedValidation: &sampleValidation{Field: "body", Message: "required request body is missing"}}
 	if actual, err := executeCandidateSample(route, in); err != nil || actual.Validation == nil {

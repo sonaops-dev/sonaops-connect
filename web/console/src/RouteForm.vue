@@ -29,28 +29,45 @@ import RequestEditor from './api/RequestEditor.vue'
 import RequestSelection from './api/RequestSelection.vue'
 import ConsumerVersionEditor from './api/ConsumerVersionEditor.vue'
 
+import type { Group, ServiceChoice } from './consoleAPI'
+import { productLabel, servicesForGroup } from './products'
+
 const props = defineProps<{
   route: APIRoute
   apiId?: string
   blocked?: boolean
-  groups: { id: string; name: string }[]
-  upstreams: {
-    id: string
-    name: string
-    enabled: boolean
-    published_config?: { revision?: string } | null
-  }[]
+  groups: Group[]
+  services: ServiceChoice[]
   importedResponse?: { schema: Schema; mapping: Projection }
   importedRequest?: { request: RequestSpec; bindings: APIRoute['bindings'] }
   invalidSections?: string[]
   importFixed?: boolean
 }>()
+const availableServices = computed(() =>
+  servicesForGroup(props.groups, props.route.group_id, props.services),
+)
+const selectedService = computed(() =>
+  props.services.find((service) => service.id === props.route.service_id),
+)
+const serviceOptions = computed(() => {
+  const services = availableServices.value
+  const current = selectedService.value
+  return current && !services.some((service) => service.id === current.id)
+    ? [...services, { ...current, enabled: false }]
+    : services
+})
+function changeGroup(id: string) {
+  if (id === props.route.group_id) return
+  props.route.group_id = id
+  if (!availableServices.value.some((service) => service.id === props.route.service_id))
+    props.route.service_id = ''
+}
 watch(
   () => [
     props.route.path,
-    props.route.upstream_path,
+    props.route.service_path,
     props.route.public_request,
-    props.route.upstream_request,
+    props.route.service_request,
   ],
   () => {
     inferPathParameters(props.route)
@@ -83,11 +100,11 @@ const sectionOptions = computed(() =>
   }),
 )
 const pendingFormat = ref<
-  | { kind: 'method'; direction: 'public' | 'upstream'; effects: string[] }
+  | { kind: 'method'; direction: 'public' | 'service'; effects: string[] }
   | { kind: 'response'; format: APIRoute['public_response']['format']; effects: string[] }
   | {
       kind: 'request'
-      direction: 'public' | 'upstream'
+      direction: 'public' | 'service'
       format: RequestSpec['format']
       fromToggle: boolean
       effects: string[]
@@ -131,11 +148,11 @@ function proposeResponseFormat(format: APIRoute['public_response']['format']) {
   pendingFormat.value = { kind: 'response', format, effects }
 }
 function proposeRequestFormat(
-  direction: 'public' | 'upstream',
+  direction: 'public' | 'service',
   format: RequestSpec['format'],
   fromToggle = false,
 ) {
-  const source = direction === 'public' ? props.route.public_request : props.route.upstream_request
+  const source = direction === 'public' ? props.route.public_request : props.route.service_request
   if (source.format === format && !(fromToggle && !source.body)) return
   const effects: string[] = []
   if (source.body || source.raw) effects.push(t('formatChange.requestBody'))
@@ -154,8 +171,7 @@ function proposeRequestFormat(
     if (props.route.call_policy?.retry || props.route.call_policy?.idempotency)
       effects.push(t('formatChange.retryIdempotency'))
   } else {
-    const target =
-      direction === 'public' ? props.route.upstream_request : props.route.public_request
+    const target = direction === 'public' ? props.route.service_request : props.route.public_request
     if (target.format === 'raw') effects.push(t('formatChange.otherRequest'))
   }
   if (format === 'json' && directRequest(props.route) && props.route.call_policy?.idempotency)
@@ -164,16 +180,16 @@ function proposeRequestFormat(
     pendingFormat.value = { kind: 'request', direction, format, fromToggle, effects }
   else requestFormat(props.route, direction, format, fromToggle)
 }
-function changeMethod(direction: 'public' | 'upstream', method: string) {
+function changeMethod(direction: 'public' | 'service', method: string) {
   const route = props.route
-  const spec = direction === 'public' ? route.public_request : route.upstream_request
+  const spec = direction === 'public' ? route.public_request : route.service_request
   if (!bodyAllowed(method) && spec.format !== 'none') {
     const effects = [t('formatChange.requestBody')]
     if (spec.format === 'raw') effects.push(t('formatChange.otherRequest'))
     pendingFormat.value = { kind: 'method', direction, effects }
     return
   }
-  route[direction === 'public' ? 'method' : 'upstream_method'] = method
+  route[direction === 'public' ? 'method' : 'service_method'] = method
 }
 function confirmFormatChange() {
   const change = pendingFormat.value
@@ -266,14 +282,14 @@ watch(activeSection, async (current, previous) => {
       v-if="
         activeSection !== 'api-base' &&
         !previewAvailable &&
-        (route.path !== '/api/' || route.upstream_id)
+        (route.path !== '/api/' || route.service_id)
       "
       class="route-line"
     >
       <HttpMethod :method="route.method" /><code :title="route.path">{{ route.path }}</code
-      ><span aria-hidden="true">→</span><HttpMethod :method="route.upstream_method" /><code
-        :title="route.upstream_path"
-        >{{ route.upstream_path || t('routeForm.selectUpstream') }}</code
+      ><span aria-hidden="true">→</span><HttpMethod :method="route.service_method" /><code
+        :title="route.service_path"
+        >{{ route.service_path || t('routeForm.selectService') }}</code
       >
     </div>
     <Button
@@ -378,12 +394,13 @@ watch(activeSection, async (current, previous) => {
           <div class="select-field">
             <span>{{ t('routeForm.apiGroup') }}</span
             ><Select
-              v-model="route.group_id"
+              :model-value="route.group_id"
+              @change="changeGroup(String($event ?? ''))"
               allow-search
               :disabled="importFixed"
               :aria-label="t('routeForm.apiGroup')"
               :placeholder="t('routeForm.selectGroup')"
-              :options="groups.map((row) => ({ label: row.name, value: row.id }))"
+              :options="groups.map((row) => ({ label: productLabel(row), value: row.id }))"
             />
           </div>
           <label class="full"
@@ -475,18 +492,18 @@ watch(activeSection, async (current, previous) => {
           </div>
         </div>
         <div class="basics-column">
-          <div class="form-grid upstream-fields">
-            <h3 class="full">{{ t('apiUx.upstreamRequest') }}</h3>
+          <div class="form-grid service-fields">
+            <h3 class="full">{{ t('apiUx.serviceRequest') }}</h3>
             <div class="select-field">
-              <span>{{ t('routeForm.upstream') }}</span
+              <span>{{ t('routeForm.service') }}</span
               ><Select
-                v-model="route.upstream_id"
+                v-model="route.service_id"
                 allow-search
                 :disabled="importFixed"
-                :aria-label="t('routeForm.upstream')"
-                :placeholder="t('routeForm.selectUpstream')"
+                :aria-label="t('routeForm.service')"
+                :placeholder="t('routeForm.selectService')"
                 :options="
-                  upstreams.map((row) => ({
+                  serviceOptions.map((row) => ({
                     label: row.name,
                     value: row.id,
                     disabled: !row.enabled,
@@ -496,21 +513,21 @@ watch(activeSection, async (current, previous) => {
             </div>
             <div class="endpoint-fields full">
               <div class="select-field route-method">
-                <span>{{ t('routeForm.upstreamMethod') }}</span
+                <span>{{ t('routeForm.serviceMethod') }}</span
                 ><Select
-                  :model-value="route.upstream_method"
-                  @change="changeMethod('upstream', String($event))"
+                  :model-value="route.service_method"
+                  @change="changeMethod('service', String($event))"
                   :disabled="importFixed || !!route.websocket_policy"
-                  :aria-label="t('routeForm.upstreamMethod')"
+                  :aria-label="t('routeForm.serviceMethod')"
                   :options="methods"
                 />
               </div>
               <label
-                >{{ t('routeForm.upstreamPath')
+                >{{ t('routeForm.servicePath')
                 }}<Input
-                  v-model.trim="route.upstream_path"
+                  v-model.trim="route.service_path"
                   :readonly="importFixed"
-                  :input-attrs="{ 'aria-label': t('routeForm.upstreamPath'), required: true }"
+                  :input-attrs="{ 'aria-label': t('routeForm.servicePath'), required: true }"
                   placeholder="/…"
               /></label>
             </div>
@@ -597,10 +614,10 @@ watch(activeSection, async (current, previous) => {
     </p>
     <RequestEditor
       v-if="!directRequest(route)"
-      :spec="route.upstream_request"
-      :title="t('routeForm.upstreamRequest')"
-      :body-allowed="bodyAllowed(route.upstream_method)"
-      @format="(value, fromToggle) => proposeRequestFormat('upstream', value, fromToggle)"
+      :spec="route.service_request"
+      :title="t('routeForm.serviceRequest')"
+      :body-allowed="bodyAllowed(route.service_method)"
+      @format="(value, fromToggle) => proposeRequestFormat('service', value, fromToggle)"
     />
     <RequestBindings
       v-if="!directRequest(route)"
@@ -700,7 +717,7 @@ watch(activeSection, async (current, previous) => {
   gap: 8px;
 }
 #api-base > *,
-.upstream-fields {
+.service-fields {
   width: 100%;
   min-width: 0;
 }
@@ -787,14 +804,14 @@ watch(activeSection, async (current, previous) => {
 .basics-column :deep(.form-grid > *) {
   min-width: 0;
 }
-.upstream-fields {
+.service-fields {
   grid-template-columns: minmax(0, 1fr);
 }
 @container settings (min-width: 792px) {
-  .upstream-fields {
+  .service-fields {
     grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   }
-  .upstream-fields > .endpoint-fields {
+  .service-fields > .endpoint-fields {
     grid-column: auto;
   }
 }

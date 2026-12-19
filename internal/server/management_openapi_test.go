@@ -22,7 +22,7 @@ func TestManagementOpenAPI(t *testing.T) {
 	if err := doc.Validate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Paths.Find("/upstreams/{id}/webhook-profiles") != nil {
+	if doc.Paths.Find("/services/{id}/webhook-profiles") != nil {
 		t.Fatal("removed webhook profile API is still exposed")
 	}
 	api := doc.Paths.Find("/apis").Post.RequestBody.Value.Content.Get("application/json").Schema.Value
@@ -34,7 +34,7 @@ func TestManagementOpenAPI(t *testing.T) {
 		t.Fatal("missing independent webhook management")
 	}
 	fields := inbound.Post.RequestBody.Value.Content.Get("application/json").Schema.Value.Properties
-	for _, key := range []string{"upstream_id", "request_mode", "public_request", "upstream_request", "bindings", "key", "path"} {
+	for _, key := range []string{"service_id", "request_mode", "public_request", "service_request", "bindings", "key", "path"} {
 		if fields[key] == nil {
 			t.Errorf("missing endpoint field %s", key)
 		}

@@ -40,9 +40,9 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	target := db(targetURL)
 
 	fixture := fixtureBundle().APIs[0]
-	sourceUpstream, sourceGroup := seedBundleDeployment(t, ctx, source, "order-test.internal", fixture.UpstreamKey, fixture.GroupKey)
-	targetUpstream, targetGroup := seedBundleDeployment(t, ctx, target, "order-prod.internal", "target-order-service", fixture.GroupKey)
-	route := fixture.Definition.Route(sourceGroup, sourceUpstream.ID)
+	sourceService, sourceGroup := seedBundleDeployment(t, ctx, source, "order-test.internal", fixture.ServiceKey, fixture.GroupKey)
+	targetService, targetGroup := seedBundleDeployment(t, ctx, target, "order-prod.internal", "target-order-service", fixture.GroupKey)
+	route := fixture.Definition.Route(sourceGroup, sourceService.ID)
 
 	sourceAPI, err := source.persistAPIDraft(ctx, route, "", fixture.Key, "", 0)
 	if err != nil {
@@ -61,7 +61,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pendingRoute := fixture.Definition.Route(targetGroup, targetUpstream.ID)
+	pendingRoute := fixture.Definition.Route(targetGroup, targetService.ID)
 
 	pendingRoute.Path = "/api/unrelated"
 	pending, err := target.persistAPIDraft(ctx, pendingRoute, "", "unrelated.draft", "", 0)
@@ -69,9 +69,9 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := target.planBundleImport(ctx, bundlePlanInput{Bundle: exported}); err == nil {
-		t.Fatal("import without target upstream binding succeeded")
+		t.Fatal("import without target service binding succeeded")
 	}
-	in := bundlePlanInput{Bundle: exported, UpstreamBindings: map[string]string{fixture.UpstreamKey: targetUpstream.Identifier}}
+	in := bundlePlanInput{Bundle: exported, ServiceBindings: map[string]string{fixture.ServiceKey: targetService.Identifier}}
 	// Independent diagnostics must survive ordering changes without leaving plans.
 	checkReport := func(input bundlePlanInput, want ...string) {
 		t.Helper()
@@ -90,7 +90,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 			}
 		}
 		payload, _ := json.Marshal(report)
-		if strings.Contains(string(payload), targetUpstream.Nodes[0].Host) || strings.Contains(string(payload), pending.ID) {
+		if strings.Contains(string(payload), targetService.Nodes[0].Host) || strings.Contains(string(payload), pending.ID) {
 			t.Fatal("diagnostics leaked target metadata")
 		}
 		if err := target.DB.QueryRow(ctx, "SELECT count(*) FROM management.change_sets").Scan(&after); err != nil || after != before {
@@ -100,28 +100,28 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	broken := fixtureBundle()
 	conflict := broken.APIs[0]
 	conflict.Key = "collision"
-	conflict.UpstreamKey = targetUpstream.Identifier
+	conflict.ServiceKey = targetService.Identifier
 	conflict.Definition.Path = pendingRoute.Path
 	broken.APIs = append(broken.APIs, conflict)
-	checkReport(bundlePlanInput{Bundle: broken}, "ROUTE_CONFLICT", "UPSTREAM_UNAVAILABLE", "NOT_CHECKED")
+	checkReport(bundlePlanInput{Bundle: broken}, "ROUTE_CONFLICT", "SERVICE_UNAVAILABLE", "NOT_CHECKED")
 	broken.APIs[0], broken.APIs[1] = broken.APIs[1], broken.APIs[0]
-	checkReport(bundlePlanInput{Bundle: broken}, "ROUTE_CONFLICT", "UPSTREAM_UNAVAILABLE", "NOT_CHECKED")
+	checkReport(bundlePlanInput{Bundle: broken}, "ROUTE_CONFLICT", "SERVICE_UNAVAILABLE", "NOT_CHECKED")
 	sameName := fixtureBundle()
 	sameName.Groups[0].Key = "other.group"
 	sameName.Groups[0].Name = "Orders"
 	sameName.APIs[0].GroupKey = "other.group"
-	checkReport(bundlePlanInput{Bundle: sameName, UpstreamBindings: in.UpstreamBindings}, "NOT_CHECKED", "GROUP_NAME_CONFLICT")
+	checkReport(bundlePlanInput{Bundle: sameName, ServiceBindings: in.ServiceBindings}, "NOT_CHECKED", "GROUP_NAME_CONFLICT")
 	unpublished := fixtureBundle()
 	unpublished.APIs[0].Key = pending.Key
 	unpublished.APIs[0].Definition.Path = pendingRoute.Path
 	unpublished.APIs[0].Definition.Name = "Overwrite local draft"
-	checkReport(bundlePlanInput{Bundle: unpublished, UpstreamBindings: in.UpstreamBindings}, "DRAFT_CONFLICT")
+	checkReport(bundlePlanInput{Bundle: unpublished, ServiceBindings: in.ServiceBindings}, "DRAFT_CONFLICT")
 	testSignedImport(t, ctx, target, in)
 	plan, err := target.planBundleImport(ctx, in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Changes) != 1 || plan.Changes[0].Action != "create" || plan.Changes[0].TargetUpstream != targetUpstream.Identifier {
+	if len(plan.Changes) != 1 || plan.Changes[0].Action != "create" || plan.Changes[0].TargetService != targetService.Identifier {
 		t.Fatalf("unexpected preview: %+v", plan)
 	}
 	var apiCount int
@@ -141,14 +141,14 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(snapshot.Routes) != 1 || snapshot.Routes[0].ID == sourceAPI.ID || snapshot.Routes[0].ID == pending.ID ||
-		snapshot.Routes[0].UpstreamID != targetUpstream.ID || snapshot.Routes[0].GroupID != targetGroup ||
-		len(snapshot.Upstreams) != 1 || snapshot.Upstreams[0].Nodes[0].Host != targetUpstream.Nodes[0].Host {
+		snapshot.Routes[0].ServiceID != targetService.ID || snapshot.Routes[0].GroupID != targetGroup ||
+		len(snapshot.Services) != 1 || snapshot.Services[0].Nodes[0].Host != targetService.Nodes[0].Host {
 		t.Fatalf("unexpected target publication: %+v", snapshot)
 	}
 
 	apply := func(bundle contract.APIBundle) (bundleImportPlan, releaseResult) {
 		t.Helper()
-		plan, err := target.planBundleImport(ctx, bundlePlanInput{Bundle: bundle, UpstreamBindings: in.UpstreamBindings})
+		plan, err := target.planBundleImport(ctx, bundlePlanInput{Bundle: bundle, ServiceBindings: in.ServiceBindings})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +165,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 
 	breaking := fixtureBundle()
 	breaking.APIs[0].Definition.Path = "/api/changed-path"
-	checkReport(bundlePlanInput{Bundle: breaking, UpstreamBindings: in.UpstreamBindings}, "PUBLIC_CONTRACT_CONFLICT")
+	checkReport(bundlePlanInput{Bundle: breaking, ServiceBindings: in.ServiceBindings}, "PUBLIC_CONTRACT_CONFLICT")
 	// Reverting the content still changes the draft generation.
 	old, err := target.planBundleImport(ctx, in)
 	if err != nil {
@@ -243,23 +243,28 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	}
 }
 
-func seedBundleDeployment(t *testing.T, ctx context.Context, s *service, host, upstreamKey, groupKey string) (contract.Upstream, string) {
+func seedBundleDeployment(t *testing.T, ctx context.Context, s *service, host, serviceKey, groupKey string) (contract.Service, string) {
 	t.Helper()
-	upstream := contract.Upstream{
-		Authentication: contract.UpstreamAuthentication{Type: "signed_identity"},
+	service := contract.Service{
+		Authentication: contract.ServiceAuthentication{Type: "signed_identity"},
 		CallerIdentity: contract.CallerIdentity{Type: "signed_jwt"},
 		ID:             platform.UUID(), Revision: platform.UUID(),
-		Identifier: upstreamKey, Scheme: "https", Nodes: []contract.UpstreamNode{{Host: host, Port: 443, Weight: 1, Role: "primary"}},
+		Identifier: serviceKey, Scheme: "https", Nodes: []contract.ServiceNode{{Host: host, Port: 443, Weight: 1, Role: "primary"}},
 		Balance: "weighted_round_robin", HealthIntervalMS: 10000, HealthTimeoutMS: 2000, UnhealthyThreshold: 3, HealthyThreshold: 2,
 		AllowCIDRs: []string{},
 	}
-	var groupID string
-	if err := s.DB.QueryRow(ctx, "INSERT INTO management.api_groups(key,name) VALUES ($1,'Orders') RETURNING id::text", groupKey).Scan(&groupID); err != nil {
+	var productID, groupID string
+	if err := s.DB.QueryRow(ctx, "INSERT INTO management.products(key,name) VALUES ($1,'Commerce') RETURNING id::text", bundleFixtureProductKey).Scan(&productID); err != nil {
 		t.Fatal(err)
 	}
-	stored := upstream
+	if err := s.DB.QueryRow(ctx, "INSERT INTO management.api_groups(key,name,product_id) VALUES ($1,'Orders',$2) RETURNING id::text",
+		groupKey, productID).Scan(&groupID); err != nil {
+		t.Fatal(err)
+	}
+	stored := service
 	stored.Revision = ""
-	if _, err := s.DB.Exec(ctx, `INSERT INTO management.upstreams(id,name,identifier,draft) VALUES ($1,$2,$3,$4)`, upstream.ID, "Order Service", upstream.Identifier, stored); err != nil {
+	if _, err := s.DB.Exec(ctx, `INSERT INTO management.services(id,owner_product_id,name,identifier,draft) VALUES ($1,$2,$3,$4,$5)`,
+		service.ID, productID, "Order Service", service.Identifier, stored); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := s.DB.Begin(ctx)
@@ -271,26 +276,26 @@ func seedBundleDeployment(t *testing.T, ctx context.Context, s *service, host, u
 		s.masterKey = make([]byte, 32)
 	}
 	keyID := platform.UUID()
-	ciphertext, sealErr := platform.SealUpstreamKey(s.masterKey, upstream.ID, keyID, make([]byte, 32))
+	ciphertext, sealErr := platform.SealServiceKey(s.masterKey, service.ID, keyID, make([]byte, 32))
 	if sealErr != nil {
 		t.Fatal(sealErr)
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO management.upstream_credentials(id,upstream_id,ciphertext,state) VALUES($1,$2,$3,'active')", keyID, upstream.ID, ciphertext); err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO management.service_credentials(id,service_id,ciphertext,state) VALUES($1,$2,$3,'active')", keyID, service.ID, ciphertext); err != nil {
 		t.Fatal(err)
 	}
 	digest, _ := configDigest(stored)
-	if _, err := tx.Exec(ctx, `INSERT INTO management.upstream_revisions(id,upstream_id,draft_generation,digest,definition,actor_id) VALUES($1,$2,1,$3,$4,$5)`, upstream.Revision, upstream.ID, digest, stored, actor(ctx).ID); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO management.service_revisions(id,service_id,draft_generation,digest,definition,actor_id) VALUES($1,$2,1,$3,$4,$5)`, service.Revision, service.ID, digest, stored, actor(ctx).ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, "UPDATE management.upstreams SET published_revision_id=$2 WHERE id=$1", upstream.ID, upstream.Revision); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE management.services SET published_revision_id=$2 WHERE id=$1", service.ID, service.Revision); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := contract.Snapshot{Upstreams: []contract.Upstream{upstream}, Policy: contract.DefaultRuntimePolicy()}
-	if err := persistReleaseKind(ctx, tx, snapshot, "publish fixture upstream", "system", "fixture.seed", "", &releaseResult{}); err != nil {
+	snapshot := contract.Snapshot{Services: []contract.Service{service}, Policy: contract.DefaultRuntimePolicy()}
+	if err := persistReleaseKind(ctx, tx, snapshot, "publish fixture service", "system", "fixture.seed", "", &releaseResult{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return upstream, groupID
+	return service, groupID
 }

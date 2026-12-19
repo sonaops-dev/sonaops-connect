@@ -26,16 +26,16 @@ type apiPreviewInput struct {
 }
 
 type apiPreviewResult struct {
-	Upstream struct {
+	Service struct {
 		Path    map[string]string `json:"path"`
 		Query   url.Values        `json:"query"`
 		Headers http.Header       `json:"headers"`
 		Body    *any              `json:"body,omitempty"`
-	} `json:"upstream_request"`
+	} `json:"service_request"`
 	Response *contract.Result `json:"response,omitempty"`
 }
 
-// previewAPI evaluates the editor document, never a stored route or an upstream configuration.
+// previewAPI evaluates the editor document, never a stored route or a service configuration.
 func (s *service) previewAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "no-store")
@@ -48,8 +48,8 @@ func (s *service) previewAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	route := in.Route
-	if !platform.IsUUID(route.GroupID) || !platform.IsUUID(route.UpstreamID) || (route.ID != "" && !platform.IsUUID(route.ID)) {
-		platform.Problem(w, 400, "Select a valid API group and upstream")
+	if !platform.IsUUID(route.GroupID) || !platform.IsUUID(route.ServiceID) || (route.ID != "" && !platform.IsUUID(route.ID)) {
+		platform.Problem(w, 400, "Select a valid API group and service")
 		return
 	}
 	if route.ID != "" {
@@ -64,7 +64,7 @@ func (s *service) previewAPI(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if err := s.requireResource(ctx, "apis:write", "upstream", route.UpstreamID); err != nil {
+	if err := s.requireResource(ctx, "apis:write", "service", route.ServiceID); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -117,20 +117,20 @@ func evaluatePreview(in apiPreviewInput) (apiPreviewResult, error) {
 	if err != nil {
 		return out, err
 	}
-	out.Upstream.Path = built.Path
-	out.Upstream.Query = built.Query
-	out.Upstream.Headers = make(http.Header)
+	out.Service.Path = built.Path
+	out.Service.Query = built.Query
+	out.Service.Headers = make(http.Header)
 	for key, value := range built.Headers {
 		if strings.HasPrefix(strings.ToLower(key), "x-api-param-") {
-			out.Upstream.Headers[key] = value
+			out.Service.Headers[key] = value
 		}
 	}
 	if built.HasBody {
-		out.Upstream.Body = &built.Body
+		out.Service.Body = &built.Body
 	}
 	if f := in.Fixture; f != nil {
 		if f.Status < 200 || f.Status > 599 {
-			return out, errors.New("Select an upstream fixture status between 200 and 599")
+			return out, errors.New("Select a service fixture status between 200 and 599")
 		}
 		var body any
 		if len(f.Body) > 0 {

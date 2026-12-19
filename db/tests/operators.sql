@@ -4,17 +4,19 @@ BEGIN;
 DO $$
 DECLARE
   administrator uuid:=gen_random_uuid(); operator_key uuid; subject_id uuid;
-  group_key uuid:=gen_random_uuid(); upstream_key uuid:=gen_random_uuid(); api_key uuid:=gen_random_uuid();
+  product_key uuid:=gen_random_uuid(); group_key uuid:=gen_random_uuid();
+  service_key uuid:=gen_random_uuid(); api_key uuid:=gen_random_uuid();
   full_catalog text[]:=ARRAY[
         'accounts:manage', 'apis:read', 'apis:simulate', 'apis:status',
         'apis:test', 'apis:write', 'applications:read', 'applications:write',
         'audit:read', 'bundles:export', 'bundles:import', 'bundles:read',
         'credentials:rotate', 'developers:read', 'developers:status', 'developers:write',
-        'gateway:read', 'grants:write', 'groups:read', 'groups:write',
-        'logs:read', 'overview:read', 'releases:publish', 'releases:read',
+        'gateway:read', 'grants:write', 'api-groups:read', 'api-groups:write',
+        'logs:read', 'overview:read', 'products:read', 'products:share', 'products:write',
+        'releases:publish', 'releases:read',
         'releases:review', 'releases:rollback', 'schemas:read', 'schemas:write',
-        'schemas:publish', 'settings:read', 'settings:write', 'upstreams:apply',
-        'upstreams:read', 'upstreams:restore', 'upstreams:test', 'upstreams:write',
+        'schemas:publish', 'settings:read', 'settings:write', 'services:apply',
+        'services:read', 'services:restore', 'services:test', 'services:write',
         'events:read', 'events:manage', 'events:publish', 'events:replay', 'inbound:read', 'inbound:write', 'inbound:publish', 'inbound:credentials'
       ];
   before_version bigint; chosen_scopes text[]:=ARRAY['apis:read','developers:write','grants:write'];
@@ -63,12 +65,15 @@ BEGIN
     RAISE EXCEPTION 'Operator expanded their own scopes';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 
-  INSERT INTO management.api_groups(id,key,name) VALUES(group_key,'operator-fixture','Operator fixture');
-  INSERT INTO management.upstreams(id,name,identifier,draft) VALUES(upstream_key,'Operator upstream','operator-upstream','{}');
-  INSERT INTO management.apis(id,key,group_id,upstream_id,name,method,path,draft)
-    VALUES(api_key,'operator-api',group_key,upstream_key,'Operator API','GET','/api/operator',jsonb_build_object(
-      'name','Operator API','method','GET','path','/api/operator','group_id',group_key,'upstream_id',upstream_key,
-      'request_mode','transform','response_mode','transform','public_request',jsonb_build_object('format','none'),'upstream_request',jsonb_build_object('format','none'),
+  INSERT INTO management.products(id,key,name) VALUES(product_key,'operator-product','Operator product');
+  INSERT INTO management.api_groups(id,product_id,key,name)
+    VALUES(group_key,product_key,'operator-fixture','Operator fixture');
+  INSERT INTO management.services(id,owner_product_id,name,identifier,draft)
+    VALUES(service_key,product_key,'Operator service','operator-service','{}');
+  INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft)
+    VALUES(api_key,'operator-api',group_key,service_key,'Operator API','GET','/api/operator',jsonb_build_object(
+      'name','Operator API','method','GET','path','/api/operator','group_id',group_key,'service_id',service_key,
+      'request_mode','transform','response_mode','transform','public_request',jsonb_build_object('format','none'),'service_request',jsonb_build_object('format','none'),
       'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb));
   BEGIN
     PERFORM auth.provision_developer('Denied developer','denied@fixture.invalid','organization','',ARRAY[api_key],operator_key,'hash',now()+interval '1 hour',access_context);

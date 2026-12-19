@@ -58,7 +58,7 @@ func TestRawTaskChecksDigestAndStableFingerprintBeforeAcceptance(t *testing.T) {
 		FileInput: contract.TaskFileRaw, RetryAfterSeconds: 2, StatusRetentionSeconds: 86400,
 	}
 	item.spec.CallPolicy = &contract.CallPolicy{
-		PublicSemantics: "idempotent", UpstreamSemantics: "idempotent",
+		PublicSemantics: "idempotent", ServiceSemantics: "idempotent",
 		Idempotency: &contract.IdempotencyPolicy{Required: true, RetentionSeconds: 600},
 	}
 	states := []json.RawMessage{}
@@ -73,7 +73,7 @@ func TestRawTaskChecksDigestAndStableFingerprintBeforeAcceptance(t *testing.T) {
 	item.spec.PublicResponse.Status = 202
 	item.spec.Outcome.SuccessStatuses = []int{202}
 	item.spec.Outcome.Errors = append(item.spec.Outcome.Errors, contract.ErrorRule{
-		UpstreamStatus: 409, Status: 409, Code: "TASK_CONFLICT", Message: "Different request for the same key",
+		ServiceStatus: 409, Status: 409, Code: "TASK_CONFLICT", Message: "Different request for the same key",
 	})
 	var err error
 	item.plan, err = contract.Compile(item.spec)
@@ -146,8 +146,8 @@ func TestRawTaskChecksDigestAndStableFingerprintBeforeAcceptance(t *testing.T) {
 			if test.status != 202 && response.Header().Get("Location") != "" {
 				t.Fatal("failed upload exposed a task Location")
 			}
-			if test.code == "CONTENT_DIGEST_MISMATCH" && (record.execution.writeUnknown || record.execution.upstream != circuitIgnore) {
-				t.Fatalf("digest rejection affected write certainty or upstream health: %+v", record.execution)
+			if test.code == "CONTENT_DIGEST_MISMATCH" && (record.execution.writeUnknown || record.execution.service != circuitIgnore) {
+				t.Fatalf("digest rejection affected write certainty or service health: %+v", record.execution)
 			}
 		})
 	}

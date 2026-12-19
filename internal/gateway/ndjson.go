@@ -69,13 +69,13 @@ func (item *route) ndjsonRecord(data []byte, token string, evaluation *contract.
 	if err != nil {
 		return nil, false, err
 	}
-	value = item.redactBackend(value, token)
+	value = item.redactService(value, token)
 	finalComplete, err := item.plan.ValidatePublicRecord(value)
 	if err != nil {
 		return nil, false, err
 	}
 	if complete != finalComplete {
-		return nil, false, contract.ErrInvalidUpstreamResponse
+		return nil, false, contract.ErrInvalidServiceResponse
 	}
 	raw, err := json.Marshal(value)
 	return append(raw, '\n'), complete, err

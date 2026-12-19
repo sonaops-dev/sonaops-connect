@@ -27,7 +27,7 @@ import PageView from '../../../shared/src/PageView.vue'
 import { APIError, timestamp } from '../../../shared/src/api'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
-import { admin, type Upstream, type Version } from '../consoleAPI'
+import { admin, type Service, type Version } from '../consoleAPI'
 
 defineProps<{ heading: PageHeading }>()
 
@@ -35,7 +35,7 @@ type DiagnosticAction =
   | 'resolveSchema'
   | 'resolveGroup'
   | 'renameGroup'
-  | 'bindUpstream'
+  | 'bindService'
   | 'fixDependencies'
   | 'resolveAPI'
   | 'resolveDraft'
@@ -54,7 +54,7 @@ interface BundleReport {
   truncated: boolean
 }
 interface BundleChange {
-  upstream_revision: string
+  service_revision: string
   schemas: { key: string; revision: string; action: 'reuse' | 'publish' | 'create' }[]
   key: string
   name: string
@@ -65,8 +65,8 @@ interface BundleChange {
   exposed_fields?: string[]
   warnings?: string[]
   overwritten_draft_fields?: string[]
-  source_upstream: string
-  target_upstream: string
+  source_service: string
+  target_service: string
   affected_developers?: number
   affected_applications?: number
 }
@@ -110,18 +110,18 @@ const { data, busy, error, refresh, status } = usePageData(
       page: String(page.value),
       page_size: String(pageSize.value),
     })
-    const [changeSets, releases, upstreams, currentPlan] = await Promise.all([
+    const [changeSets, releases, services, currentPlan] = await Promise.all([
       admin.get<ChangeSetPage>('change-sets?' + query),
       admin.list<Version>('versions'),
-      admin.list<Upstream>('upstreams'),
+      admin.list<Service>('services'),
       loadCurrentPlan(checkedPlan?.id ?? ''),
     ])
-    return { changeSets, releases, upstreams, checkedPlan, currentPlan }
+    return { changeSets, releases, services, checkedPlan, currentPlan }
   },
   {
     changeSets: { rows: [], total: 0 } as ChangeSetPage,
     releases: [],
-    upstreams: [],
+    services: [],
     checkedPlan: undefined as ImportPlan | undefined,
     currentPlan: undefined as ImportPlan | undefined,
   },
@@ -140,14 +140,14 @@ function loadCases(file?: File) {
     signedCases.value = { name: file.name, text }
   })
 }
-const sourceUpstreams = ref<string[]>([])
-const upstreamBindings = ref<Record<string, string>>({})
+const sourceServices = ref<string[]>([])
+const serviceBindings = ref<Record<string, string>>({})
 const selectedFile = ref<File>()
 const importOpen = ref(false)
 const importStep = ref(1)
 const savedImport = ref('')
 const importSignature = computed(() =>
-  JSON.stringify([bundleDocument.value, upstreamBindings.value, signedCases.value?.text]),
+  JSON.stringify([bundleDocument.value, serviceBindings.value, signedCases.value?.text]),
 )
 const report = ref<BundleReport>()
 watch(
@@ -160,12 +160,12 @@ watch(
 const importDirty = computed(
   () => !!bundleDocument.value && importSignature.value !== savedImport.value,
 )
-const publishedUpstreams = computed(() =>
-  data.value.upstreams.filter((entry) => entry.enabled && entry.published),
+const publishedServices = computed(() =>
+  data.value.services.filter((entry) => entry.enabled && entry.published),
 )
 const mappingChanged = computed(() =>
-  Object.values(upstreamBindings.value).some(
-    (target) => target && !publishedUpstreams.value.some((entry) => entry.identifier === target),
+  Object.values(serviceBindings.value).some(
+    (target) => target && !publishedServices.value.some((entry) => entry.identifier === target),
   ),
 )
 const actionLabel = {
@@ -173,18 +173,18 @@ const actionLabel = {
   update: 'apiBundles.updateApi',
   unchanged: 'apiBundles.unchangedApi',
 } as const
-const reviewUpstreams = ref('')
-function upstreamSnapshot(plan: ImportPlan, upstreams = data.value.upstreams) {
+const reviewServices = ref('')
+function serviceSnapshot(plan: ImportPlan, services = data.value.services) {
   const keys = [
     ...new Set(
-      plan.changes.map((change) => change.target_upstream).filter((key): key is string => !!key),
+      plan.changes.map((change) => change.target_service).filter((key): key is string => !!key),
     ),
   ].sort()
   const targets = keys.map((key) => {
-    const entry = upstreams.find((upstream) => upstream.identifier === key)
+    const entry = services.find((service) => service.identifier === key)
     return {
       key,
-      upstream: entry
+      service: entry
         ? {
             id: entry.id,
             enabled: entry.enabled,
@@ -209,7 +209,7 @@ const reviewChanged = computed(() => {
     !latest ||
     latest.revision !== plan.revision ||
     latest.status !== plan.status ||
-    reviewUpstreams.value !== upstreamSnapshot(plan)
+    reviewServices.value !== serviceSnapshot(plan)
   )
 })
 const blocked = computed(() => status.value !== 'ready' || reviewChanged.value)
@@ -285,8 +285,8 @@ function resetImport() {
   signedCases.value = undefined
   bundleDocument.value = undefined
   selectedFile.value = undefined
-  sourceUpstreams.value = []
-  upstreamBindings.value = {}
+  sourceServices.value = []
+  serviceBindings.value = {}
   savedImport.value = ''
   importStep.value = 1
   actionError.value = ''
@@ -306,7 +306,7 @@ async function closeReview() {
   resetImport()
 }
 function planLabel(plan: ImportSummary) {
-  return t(plan.status === 'published' ? 'upstreamChanges.published' : 'apiBundles.planPending')
+  return t(plan.status === 'published' ? 'serviceChanges.published' : 'apiBundles.planPending')
 }
 async function closeExport() {
   if (!working.value && (await discardChanges(exportDirty.value))) exportDialog.value = false
@@ -348,12 +348,12 @@ async function loadFile(file?: File) {
     signedCases.value = undefined
     bundleDocument.value = document
     selectedFile.value = file
-    upstreamBindings.value = {}
+    serviceBindings.value = {}
     savedImport.value = ''
-    sourceUpstreams.value = [
+    sourceServices.value = [
       ...new Set<string>(
         document.apis
-          .map((api: { upstream_key?: string }) => api?.upstream_key)
+          .map((api: { service_key?: string }) => api?.service_key)
           .filter((key: unknown) => typeof key === 'string'),
       ),
     ].sort()
@@ -361,10 +361,10 @@ async function loadFile(file?: File) {
 }
 async function inspect() {
   if (status.value !== 'ready' || mappingChanged.value || !bundleDocument.value) return
-  const snapshot = JSON.parse(JSON.stringify(data.value.upstreams)) as Upstream[]
+  const snapshot = JSON.parse(JSON.stringify(data.value.services)) as Service[]
   return run(async () => {
-    const upstream_bindings = Object.fromEntries(
-      Object.entries(upstreamBindings.value).filter(([, target]) => target),
+    const service_bindings = Object.fromEntries(
+      Object.entries(serviceBindings.value).filter(([, target]) => target),
     )
     reviewRevision.value = undefined
     note.value = ''
@@ -375,7 +375,7 @@ async function inspect() {
       const result = await admin.send<ImportPlan>('bundles/plan', 'POST', {
         bundle: bundleDocument.value,
         signed_cases: signedCases.value?.text,
-        upstream_bindings,
+        service_bindings,
       })
       if (signature !== importSignature.value) return
       focused.value = result
@@ -387,7 +387,7 @@ async function inspect() {
       }
       throw error
     }
-    reviewUpstreams.value = upstreamSnapshot(focused.value, snapshot)
+    reviewServices.value = serviceSnapshot(focused.value, snapshot)
     savedImport.value = importSignature.value
     importStep.value = 3
     if (page.value === 1) await refresh()
@@ -400,7 +400,7 @@ async function openPlan(row: ImportSummary) {
     const plan = await admin.get<ImportPlan>('change-sets/' + row.id)
     resetImport()
     focused.value = plan
-    reviewUpstreams.value = upstreamSnapshot(plan)
+    reviewServices.value = serviceSnapshot(plan)
     importStep.value = 3
     importOpen.value = true
   })
@@ -556,7 +556,7 @@ async function download() {
           class="import-steps"
         >
           <Step :title="t('apiBundles.chooseBundle')" />
-          <Step :title="t('apiBundles.targetUpstreams')" />
+          <Step :title="t('apiBundles.targetServices')" />
           <Step :title="t('apiBundles.reviewChanges')" />
         </Steps>
         <section
@@ -607,18 +607,18 @@ async function download() {
           <p>{{ selectedFile?.name }}</p>
           <div
             class="control-field"
-            v-for="source in sourceUpstreams"
+            v-for="source in sourceServices"
             :key="source"
           >
             <code>{{ source }}</code>
             <Select
-              v-model="upstreamBindings[source]"
+              v-model="serviceBindings[source]"
               :disabled="working || status !== 'ready'"
               :aria-label="t('apiBundles.targetFor', { name: source })"
               allow-clear
               :placeholder="t('apiBundles.matchByIdentifier')"
               :options="
-                publishedUpstreams.map((entry) => ({ label: entry.name, value: entry.identifier }))
+                publishedServices.map((entry) => ({ label: entry.name, value: entry.identifier }))
               "
             />
           </div>
@@ -708,13 +708,13 @@ async function download() {
               </p>
               <p>
                 {{
-                  t('apiBundles.upstream', {
-                    name: change.source_upstream + ' → ' + change.target_upstream,
+                  t('apiBundles.service', {
+                    name: change.source_service + ' → ' + change.target_service,
                   })
                 }}
               </p>
               <p>
-                {{ t('apiBundles.targetRevision') }} <code>{{ change.upstream_revision }}</code>
+                {{ t('apiBundles.targetRevision') }} <code>{{ change.service_revision }}</code>
               </p>
               <p
                 v-for="pin in change.schemas"
@@ -829,7 +829,7 @@ async function download() {
           ><Select
             :key="versionSelectKey"
             :model-value="versionID"
-            :placeholder="t('upstreamRelease.selectARelease')"
+            :placeholder="t('serviceRelease.selectARelease')"
             :disabled="working"
             :aria-label="t('apiBundles.sourceRelease')"
             :options="

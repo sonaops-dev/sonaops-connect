@@ -121,11 +121,11 @@ func (s *service) saveInboundDraft(ctx context.Context, id string, d inboundDraf
 		return inboundID{}, bundleInputError(err.Error())
 	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		if err := requireLockedResource(ctx, tx, "upstreams:read", "upstream", d.UpstreamID); err != nil {
+		if err := requireLockedResource(ctx, tx, "services:read", "service", d.ServiceID); err != nil {
 			return err
 		}
 		if create {
-			if _, err := tx.Exec(ctx, `INSERT INTO management.inbound_endpoints(id,upstream_id,key,path,draft) VALUES($1,$2,$3,$4,$5)`, id, d.UpstreamID, d.Key, d.Path, d.InboundEndpoint); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO management.inbound_endpoints(id,service_id,key,path,draft) VALUES($1,$2,$3,$4,$5)`, id, d.ServiceID, d.Key, d.Path, d.InboundEndpoint); err != nil {
 				return err
 			}
 			return audit(ctx, tx, "inbound.created", id)
@@ -134,12 +134,12 @@ func (s *service) saveInboundDraft(ctx context.Context, id string, d inboundDraf
 			return err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE management.inbound_endpoints SET draft=$5,generation=generation+1
- WHERE id=$1 AND upstream_id=$2 AND key=$3 AND path=$4 AND generation=$6`, id, d.UpstreamID, d.Key, d.Path, d.InboundEndpoint, d.Generation)
+ WHERE id=$1 AND service_id=$2 AND key=$3 AND path=$4 AND generation=$6`, id, d.ServiceID, d.Key, d.Path, d.InboundEndpoint, d.Generation)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() != 1 {
-			return releaseFault{"Refresh the endpoint and preserve its key, path and upstream"}
+			return releaseFault{"Refresh the endpoint and preserve its key, path and service"}
 		}
 		return audit(ctx, tx, "inbound.saved", id)
 	})
@@ -212,7 +212,7 @@ func (s *service) publishInboundRevision(ctx context.Context, id string, generat
 		var current int64
 		var ready bool
 		if err := tx.QueryRow(ctx, `SELECT draft,generation,enabled AND EXISTS(SELECT FROM management.inbound_credentials c WHERE c.endpoint_id=e.id AND state='active')
- AND EXISTS(SELECT FROM management.upstreams u WHERE u.id=e.upstream_id AND u.enabled)
+ AND EXISTS(SELECT FROM management.services u WHERE u.id=e.service_id AND u.enabled)
  FROM management.inbound_endpoints e WHERE id=$1`, id).Scan(&v.Definition, &current, &ready); err != nil {
 			return err
 		}
@@ -220,20 +220,20 @@ func (s *service) publishInboundRevision(ctx context.Context, id string, generat
 			return releaseFault{"Refresh the inbound draft before publishing"}
 		}
 		if !ready {
-			return releaseFault{"Enable the endpoint and upstream and activate a signing key"}
+			return releaseFault{"Enable the endpoint and service and activate a signing key"}
 		}
-		if err := requireLockedResource(ctx, tx, "upstreams:read", "upstream", v.Definition.UpstreamID); err != nil {
+		if err := requireLockedResource(ctx, tx, "services:read", "service", v.Definition.ServiceID); err != nil {
 			return err
 		}
 		snapshot, err := loadRelease(ctx, tx, base)
 		if err != nil {
 			return err
 		}
-		i := slices.IndexFunc(snapshot.Upstreams, func(u contract.Upstream) bool { return u.ID == v.Definition.UpstreamID })
+		i := slices.IndexFunc(snapshot.Services, func(u contract.Service) bool { return u.ID == v.Definition.ServiceID })
 		if i < 0 {
-			return releaseFault{"Publish the upstream first"}
+			return releaseFault{"Publish the service first"}
 		}
-		if err := validateUpstreamCredentials(ctx, tx, snapshot.Upstreams[i]); err != nil {
+		if err := validateServiceCredentials(ctx, tx, snapshot.Services[i]); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO management.inbound_revisions(id,endpoint_id,definition,generation) VALUES($1,$2,$3,$4)`, v.Revision, id, v.Definition, current); err != nil {

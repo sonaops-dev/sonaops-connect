@@ -7,10 +7,10 @@ import MappingFlow from './MappingFlow.vue'
 import SourceEditor from './SourceEditor.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import { hasInvalidSourceInput, hasSourceContent } from './sourceDraft'
-import { matchBindings, missingUpstreamTargets, requestPaths } from './editor'
+import { matchBindings, missingServiceTargets, requestPaths } from './editor'
 
 const props = defineProps<{
-  route: Pick<APIRoute, 'bindings' | 'public_request' | 'upstream_request'>
+  route: Pick<APIRoute, 'bindings' | 'public_request' | 'service_request'>
 }>()
 const bindingKeys = new WeakMap<object, number>()
 let nextBindingKey = 0
@@ -33,10 +33,10 @@ function confirmRemoval() {
   pendingRemoval.value = undefined
 }
 const publicPaths = computed(() => requestPaths(props.route.public_request))
-const upstreamPaths = computed(() => requestPaths(props.route.upstream_request))
+const servicePaths = computed(() => requestPaths(props.route.service_request))
 const missingBindings = computed(() =>
-  missingUpstreamTargets(
-    props.route.upstream_request,
+  missingServiceTargets(
+    props.route.service_request,
     new Set(props.route.bindings.map((binding) => binding.target)),
   ),
 )
@@ -56,9 +56,9 @@ const suggestions = computed(() => {
   matchBindings(route)
   return route.bindings.slice(props.route.bindings.length)
 })
-const hasRows = computed(() => props.route.bindings.length > 0 || upstreamPaths.value.length > 0)
+const hasRows = computed(() => props.route.bindings.length > 0 || servicePaths.value.length > 0)
 const unassigned = computed(() =>
-  upstreamPaths.value.filter((field) => !props.route.bindings.some((row) => row.target === field)),
+  servicePaths.value.filter((field) => !props.route.bindings.some((row) => row.target === field)),
 )
 function closeInspector() {
   selected.value = undefined
@@ -87,7 +87,7 @@ function sourceName(source: Source) {
     public: t('sourceEditor.publicRequestField'),
     fixed: t('sourceEditor.fixedJsonValue'),
     context: t('sourceEditor.requestContext'),
-    credential: t('sourceEditor.upstreamIdentity'),
+    credential: t('sourceEditor.serviceIdentity'),
     concat: t('sourceEditor.concatenate'),
     expression: 'CEL',
   }[source.kind]
@@ -137,7 +137,7 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
     source.kind === 'public' && source.ref
       ? schema(props.route.public_request, source.ref)?.type
       : undefined
-  const to = schema(props.route.upstream_request, target)?.type
+  const to = schema(props.route.service_request, target)?.type
   if (!source.conversion && from && to && String(from) !== String(to))
     return t('requestBindings.checkTypes')
   return ''
@@ -166,7 +166,7 @@ function selectEdge(id: number) {
       <span
         v-if="!hasRows"
         class="muted"
-        >{{ t('requestBindings.noUpstreamFieldsYetAddParameters') }}</span
+        >{{ t('requestBindings.noServiceFieldsYetAddParameters') }}</span
       >
       <Button
         size="small"
@@ -185,13 +185,13 @@ function selectEdge(id: number) {
       class="missing"
       role="status"
     >
-      {{ t('routeForm.addBindingsForRequiredUpstreamFields') }}
+      {{ t('routeForm.addBindingsForRequiredServiceFields') }}
       <template
         v-for="field in missingBindings"
         :key="field"
       >
         <Button
-          v-if="upstreamPaths.includes(field)"
+          v-if="servicePaths.includes(field)"
           size="mini"
           @click="add(field)"
           >＋ {{ field }}</Button
@@ -204,9 +204,9 @@ function selectEdge(id: number) {
       :active="selected"
       @select="selectEdge"
     />
-    <datalist id="api-upstream-fields">
+    <datalist id="api-service-fields">
       <option
-        v-for="path in upstreamPaths"
+        v-for="path in servicePaths"
         :key="path"
         :value="path"
       />
@@ -228,7 +228,7 @@ function selectEdge(id: number) {
         <table class="business-table">
           <thead>
             <tr>
-              <th>{{ t('routeForm.upstreamTarget') }}</th>
+              <th>{{ t('routeForm.serviceTarget') }}</th>
               <th>{{ t('sourceEditor.source') }}</th>
               <th>{{ t('requestBindings.sourceValue') }}</th>
               <th>{{ t('common.status') }}</th>
@@ -303,11 +303,11 @@ function selectEdge(id: number) {
           @reveal-field="edit(binding)"
         >
           <label
-            >{{ t('routeForm.upstreamTarget')
+            >{{ t('routeForm.serviceTarget')
             }}<Input
               v-model.trim="binding.target"
               :input-attrs="{
-                list: 'api-upstream-fields',
+                list: 'api-service-fields',
                 'aria-label': t('routeForm.bindingTarget'),
                 required: true,
               }"

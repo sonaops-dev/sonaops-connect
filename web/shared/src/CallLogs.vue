@@ -738,9 +738,9 @@ watch(
           <dd>{{ t(`callLogs.reason.${selected.termination_reason}`) }}</dd>
           <dt>{{ t('callLogs.responseFormat') }}</dt>
           <dd>{{ formatName(selected) }}</dd>
-          <template v-if="selected.upstream_observation">
-            <dt>{{ t('callLogs.upstreamObservation') }}</dt>
-            <dd>{{ t(`callLogs.observation.${selected.upstream_observation}`) }}</dd>
+          <template v-if="selected.service_observation">
+            <dt>{{ t('callLogs.serviceObservation') }}</dt>
+            <dd>{{ t(`callLogs.observation.${selected.service_observation}`) }}</dd>
           </template>
         </dl>
         <p class="muted request-help">{{ t('callLogs.completionHelp') }}</p>

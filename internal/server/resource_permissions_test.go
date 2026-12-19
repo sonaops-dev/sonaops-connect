@@ -31,7 +31,7 @@ func TestResourcePermissionAdministrationRequiresAdmin(t *testing.T) {
 	}
 }
 func TestResourceKindsAreExplicit(t *testing.T) {
-	for path, want := range map[string]string{"/apis/{id}": "api", "/groups": "api_group", "/developers/{id}/apis": "developer", "/upstreams/{id}/credentials": "upstream", "/settings": ""} {
+	for path, want := range map[string]string{"/apis/{id}": "api", "/api-groups": "api_group", "/developers/{id}/apis": "developer", "/services/{id}/credentials": "service", "/settings": ""} {
 		if got := resourceKind(path); got != want {
 			t.Fatalf("%s: %s", path, got)
 		}

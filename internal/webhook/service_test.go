@@ -77,7 +77,7 @@ func TestDurableWebhookRecoveryAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	master := platform.GenerateUpstreamKey()
+	master := platform.GenerateServiceKey()
 	service, err := New(pool, master, nil, nil)
 	if err != nil {
 		t.Fatal(err)

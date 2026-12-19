@@ -74,7 +74,7 @@ func verifyPortableManifests(t *testing.T, ctx context.Context, target *service,
 		if api.Key == other {
 			continue
 		}
-		if a.APIs[0].Key != api.Key || a.APIs[0].Upstream == api.Upstream || !reflect.DeepEqual(a.APIs[0].Sections, api.Sections) {
+		if a.APIs[0].Key != api.Key || a.APIs[0].Service == api.Service || !reflect.DeepEqual(a.APIs[0].Sections, api.Sections) {
 			t.Fatalf("expected only an environment binding difference: %+v", api)
 		}
 	}

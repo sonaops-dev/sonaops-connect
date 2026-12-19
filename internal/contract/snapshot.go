@@ -14,17 +14,17 @@ import (
 )
 
 const (
-	SnapshotSchemaVersion = 13
+	SnapshotSchemaVersion = 14
 	maxSnapshotSize       = 32 << 20
 	maxSnapshotValues     = 2_000_000
 )
 
 type Snapshot struct {
-	Inbound   []InboundRevision `json:"inbound"`
-	Schemas   []SchemaRevision  `json:"schemas"`
-	Upstreams []Upstream        `json:"upstreams"`
-	Routes    []Route           `json:"routes"`
-	Policy    RuntimePolicy     `json:"policy"`
+	Inbound  []InboundRevision `json:"inbound"`
+	Schemas  []SchemaRevision  `json:"schemas"`
+	Services []Service         `json:"services"`
+	Routes   []Route           `json:"routes"`
+	Policy   RuntimePolicy     `json:"policy"`
 }
 
 type snapshotDocument struct {
@@ -37,7 +37,7 @@ type snapshotDocument struct {
 
 // NormalizeSnapshot gives snapshot collections one representation before hashing
 // or persistence. Collection order has no routing meaning; each route and
-// upstream keeps its stable identity. Clone both slices before sorting so
+// service keeps its stable identity. Clone both slices before sorting so
 // normalization never changes a caller's working snapshot.
 func NormalizeSnapshot(snapshot Snapshot) Snapshot {
 	snapshot.Inbound = append([]InboundRevision{}, snapshot.Inbound...)
@@ -48,12 +48,12 @@ func NormalizeSnapshot(snapshot Snapshot) Snapshot {
 	}
 	slices.SortFunc(snapshot.Schemas, func(a, b SchemaRevision) int { return strings.Compare(a.Key+"@"+a.Revision, b.Key+"@"+b.Revision) })
 	snapshot.Routes = append([]Route{}, snapshot.Routes...)
-	snapshot.Upstreams = append([]Upstream{}, snapshot.Upstreams...)
-	for i := range snapshot.Upstreams {
-		snapshot.Upstreams[i].Nodes = slices.Clone(snapshot.Upstreams[i].Nodes)
+	snapshot.Services = append([]Service{}, snapshot.Services...)
+	for i := range snapshot.Services {
+		snapshot.Services[i].Nodes = slices.Clone(snapshot.Services[i].Nodes)
 	}
 	slices.SortFunc(snapshot.Routes, func(a, b Route) int { return strings.Compare(a.ID, b.ID) })
-	slices.SortFunc(snapshot.Upstreams, func(a, b Upstream) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(snapshot.Services, func(a, b Service) int { return strings.Compare(a.ID, b.ID) })
 	for i := range snapshot.Routes {
 		snapshot.Routes[i].SchemaCatalog = snapshot.Schemas
 	}
@@ -143,7 +143,7 @@ func decodeSnapshot(data []byte) (Snapshot, error) {
 	if !hashOK || !payloadOK || len(payloadObject) != 5 {
 		return Snapshot{}, errors.New("invalid release snapshot payload")
 	}
-	for _, key := range []string{"routes", "upstreams", "schemas", "inbound"} {
+	for _, key := range []string{"routes", "services", "schemas", "inbound"} {
 		entries, ok := payloadObject[key].([]any)
 		if !ok {
 			return Snapshot{}, errors.New("release snapshot collections must be arrays")
@@ -210,17 +210,17 @@ func (snapshot Snapshot) validate(onCompile func(Route, *Plan, *InboundRevision)
 	if err := snapshot.Policy.Validate(); err != nil {
 		return err
 	}
-	upstreams := make(map[string]bool, len(snapshot.Upstreams))
-	audiences := make(map[string]string, len(snapshot.Upstreams))
-	for _, upstream := range snapshot.Upstreams {
-		if upstream.ID == "" || upstream.Revision == "" || upstreams[upstream.ID] || (audiences[upstream.Identifier] != "" && audiences[upstream.Identifier] != upstream.ID) {
-			return errors.New("missing or duplicate upstream identity")
+	services := make(map[string]bool, len(snapshot.Services))
+	audiences := make(map[string]string, len(snapshot.Services))
+	for _, service := range snapshot.Services {
+		if service.ID == "" || service.Revision == "" || services[service.ID] || (audiences[service.Identifier] != "" && audiences[service.Identifier] != service.ID) {
+			return errors.New("missing or duplicate service identity")
 		}
-		if err := upstream.Validate(); err != nil {
+		if err := service.Validate(); err != nil {
 			return err
 		}
-		upstreams[upstream.ID] = true
-		audiences[upstream.Identifier] = upstream.ID
+		services[service.ID] = true
+		audiences[service.Identifier] = service.ID
 	}
 	routes := make(map[string]bool, len(snapshot.Routes))
 	paths := map[string]bool{}
@@ -233,14 +233,14 @@ func (snapshot Snapshot) validate(onCompile func(Route, *Plan, *InboundRevision)
 		if err != nil {
 			return err
 		}
-		upstream, ok := snapshot.UpstreamByID(route.UpstreamID)
-		if !ok || upstream.CallerIdentity.Type != "signed_jwt" {
-			return errors.New("inbound endpoints require a signed_jwt upstream")
+		service, ok := snapshot.ServiceByID(route.ServiceID)
+		if !ok || service.CallerIdentity.Type != "signed_jwt" {
+			return errors.New("inbound endpoints require a signed_jwt service")
 		}
-		if err = ValidateRouteUpstream(route, upstream); err != nil {
+		if err = ValidateRouteService(route, service); err != nil {
 			return err
 		}
-		if _, err = ResolveGovernance(snapshot.Policy, upstream, route, nil); err != nil {
+		if _, err = ResolveGovernance(snapshot.Policy, service, route, nil); err != nil {
 			return err
 		}
 		routes[v.ID] = true
@@ -250,11 +250,17 @@ func (snapshot Snapshot) validate(onCompile func(Route, *Plan, *InboundRevision)
 		}
 	}
 	buckets := make(map[routeBucket][]Route)
+	groupProducts := make(map[string]string)
 	for _, route := range snapshot.Routes {
 		if !uuidPattern.MatchString(route.ID) || !uuidPattern.MatchString(route.GroupID) ||
-			routes[route.ID] || !upstreams[route.UpstreamID] {
-			return errors.New("invalid route identity or upstream reference")
+			!uuidPattern.MatchString(route.ProductID) || strings.TrimSpace(route.Product) == "" ||
+			routes[route.ID] || !services[route.ServiceID] {
+			return errors.New("invalid route identity, product or service reference")
 		}
+		if product, ok := groupProducts[route.GroupID]; ok && product != route.ProductID {
+			return errors.New("API group belongs to multiple products")
+		}
+		groupProducts[route.GroupID] = route.ProductID
 		expanded, err := ResolveRouteSchemas(route, snapshot.Schemas)
 		if err != nil {
 			return err
@@ -307,12 +313,12 @@ type routeBucket struct {
 
 func countSegments(path string) int { return strings.Count(path, "/") }
 
-// UpstreamByID resolves the current connection configuration within a snapshot.
-func (snapshot Snapshot) UpstreamByID(id string) (Upstream, bool) {
-	for _, upstream := range snapshot.Upstreams {
-		if upstream.ID == id {
-			return upstream, true
+// ServiceByID resolves the current connection configuration within a snapshot.
+func (snapshot Snapshot) ServiceByID(id string) (Service, bool) {
+	for _, service := range snapshot.Services {
+		if service.ID == id {
+			return service, true
 		}
 	}
-	return Upstream{}, false
+	return Service{}, false
 }

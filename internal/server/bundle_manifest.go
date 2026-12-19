@@ -10,17 +10,19 @@ import (
 
 type manifestAPI struct {
 	Key      string            `json:"key"`
+	Product  string            `json:"product"`
 	Group    string            `json:"group"`
-	Upstream string            `json:"upstream"`
+	Service  string            `json:"service"`
 	Schemas  []string          `json:"schemas"`
 	Sections map[string]string `json:"sections"`
 }
 type portableManifest struct {
-	Digest  string            `json:"digest"`
-	Name    string            `json:"name"`
-	APIs    []manifestAPI     `json:"apis"`
-	Groups  map[string]string `json:"groups"`
-	Schemas map[string]string `json:"schemas"`
+	Digest   string            `json:"digest"`
+	Name     string            `json:"name"`
+	APIs     []manifestAPI     `json:"apis"`
+	Groups   map[string]string `json:"groups"`
+	Products map[string]string `json:"products"`
+	Schemas  map[string]string `json:"schemas"`
 }
 
 // Each environment may compute its own manifest. No live deployment metadata
@@ -35,13 +37,22 @@ func inspectBundle(b contract.APIBundle) (portableManifest, error) {
 	if err != nil {
 		return out, invalid
 	}
-	out = portableManifest{Digest: digest, Name: b.Name, Groups: map[string]string{}, Schemas: map[string]string{}}
+	out = portableManifest{Digest: digest, Name: b.Name, Groups: map[string]string{}, Products: map[string]string{}, Schemas: map[string]string{}}
+	for _, p := range b.Products {
+		value, err := configDigest(p)
+		if err != nil {
+			return out, invalid
+		}
+		out.Products[p.Key] = value
+	}
+	groupProducts := make(map[string]string, len(b.Groups))
 	for _, g := range b.Groups {
 		value, err := configDigest(g)
 		if err != nil {
 			return out, invalid
 		}
 		out.Groups[g.Key] = value
+		groupProducts[g.Key] = g.ProductKey
 	}
 	for _, schema := range b.Schemas {
 		value, err := configDigest(schema)
@@ -51,8 +62,9 @@ func inspectBundle(b contract.APIBundle) (portableManifest, error) {
 		out.Schemas[schema.Key+"@"+schema.Revision] = value
 	}
 	for _, a := range b.APIs {
-		item := manifestAPI{Key: a.Key, Group: a.GroupKey, Upstream: a.UpstreamKey, Schemas: []string{}, Sections: map[string]string{}}
-		closure, err := contract.SchemaClosure([]contract.Route{a.Definition.Route(a.GroupKey, a.UpstreamKey)}, b.Schemas)
+		item := manifestAPI{Key: a.Key, Product: groupProducts[a.GroupKey], Group: a.GroupKey,
+			Service: a.ServiceKey, Schemas: []string{}, Sections: map[string]string{}}
+		closure, err := contract.SchemaClosure([]contract.Route{a.Definition.Route(a.GroupKey, a.ServiceKey)}, b.Schemas)
 		if err != nil {
 			return out, invalid
 		}

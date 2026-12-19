@@ -128,7 +128,7 @@ case "$command" in
     else
       data_files="external_db_migrate external_db_server external_db_auth external_db_gateway external_redis"
     fi
-    for credential in $data_files upstream_master_key upstream_control_token identity_control_token admin_password; do
+    for credential in $data_files service_master_key service_control_token identity_control_token admin_password; do
       [ -f "$CONFIG_DIR/secrets/$credential" ] && [ -s "$CONFIG_DIR/secrets/$credential" ] ||
         fail "Missing credential $credential. Restore the original file in $CONFIG_DIR/secrets."
     done

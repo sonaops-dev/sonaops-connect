@@ -25,9 +25,9 @@ func webSocketItem(t *testing.T, backend http.HandlerFunc) *route {
 		}
 		return out
 	}
-	item.spec.Path, item.spec.UpstreamPath = "/api/socket", "/socket"
-	item.spec.Method, item.spec.UpstreamMethod = "GET", "GET"
-	item.spec.PublicRequest, item.spec.UpstreamRequest = contract.RequestSpec{Format: "none"}, contract.RequestSpec{Format: "none"}
+	item.spec.Path, item.spec.ServicePath = "/api/socket", "/socket"
+	item.spec.Method, item.spec.ServiceMethod = "GET", "GET"
+	item.spec.PublicRequest, item.spec.ServiceRequest = contract.RequestSpec{Format: "none"}, contract.RequestSpec{Format: "none"}
 	item.spec.PublicResponse = contract.ResponseSpec{Mode: "session", Format: "websocket", Status: 101}
 	item.spec.Outcome = contract.Outcome{SuccessStatuses: []int{101}}
 	item.spec.TransferPolicy = nil
@@ -37,11 +37,11 @@ func webSocketItem(t *testing.T, backend http.HandlerFunc) *route {
 			MaxMessages: 8, MaxBytes: 512, MaxDurationMS: 5000,
 			IdleTimeoutMS: 1500, HeartbeatIntervalMS: 200, WriteTimeoutMS: 1000,
 		},
-		ClientToUpstream: contract.WebSocketMessage{
+		ClientToService: contract.WebSocketMessage{
 			Input: schema("text"), Output: schema("value"),
 			Mapping: contract.Projection{Properties: map[string]contract.Projection{"value": {From: "text"}}},
 		},
-		UpstreamToClient: contract.WebSocketMessage{
+		ServiceToClient: contract.WebSocketMessage{
 			Input: schema("data", "private"), Output: schema("text"),
 			Mapping: contract.Projection{Properties: map[string]contract.Projection{"text": {From: "data"}}},
 		},
@@ -58,11 +58,11 @@ func TestWebSocketProjectionsAndLiveAuthorization(t *testing.T) {
 	for _, secure := range []bool{false, true} {
 		t.Run(map[bool]string{false: "WS", true: "WSS"}[secure], func(t *testing.T) {
 			var revoked atomic.Bool
-			var upstreamCalls atomic.Int64
+			var serviceCalls atomic.Int64
 			item := webSocketItem(t, func(w http.ResponseWriter, r *http.Request) {
-				upstreamCalls.Add(1)
+				serviceCalls.Add(1)
 				if r.Header.Get("Authorization") != "Bearer trusted" || r.Header.Get("Origin") != "" || r.Header.Get("Cookie") != "" {
-					t.Error("unsafe upstream handshake metadata")
+					t.Error("unsafe service handshake metadata")
 				}
 				conn, err := websocket.Accept(w, r, nil)
 				if err != nil {
@@ -76,7 +76,7 @@ func TestWebSocketProjectionsAndLiveAuthorization(t *testing.T) {
 					}
 					var message map[string]string
 					if json.Unmarshal(in, &message) != nil || len(message) != 1 || message["value"] != "hello" {
-						t.Errorf("upstream message = %s", in)
+						t.Errorf("service message = %s", in)
 						return
 					}
 					if conn.Write(r.Context(), websocket.MessageText, []byte(`{"data":"hello","private":"secret"}`)) != nil {
@@ -123,8 +123,8 @@ func TestWebSocketProjectionsAndLiveAuthorization(t *testing.T) {
 				}
 				t.Fatal("invalid origin passed")
 			}
-			if upstreamCalls.Load() != 0 || (<-records).execution.reason != reasonAuthorization {
-				t.Fatal("invalid origin reached the upstream")
+			if serviceCalls.Load() != 0 || (<-records).execution.reason != reasonAuthorization {
+				t.Fatal("invalid origin reached the service")
 			}
 			client, _, err := dial("https://allowed.invalid")
 			if err != nil {
@@ -148,7 +148,7 @@ func TestWebSocketProjectionsAndLiveAuthorization(t *testing.T) {
 			select {
 			case ended := <-records:
 				if ended.status != 101 || ended.bytes != int64(len(output)) ||
-					ended.execution.reason != reasonRevoked || ended.execution.upstream != circuitIgnore {
+					ended.execution.reason != reasonRevoked || ended.execution.service != circuitIgnore {
 					t.Fatalf("WebSocket terminal record %+v", ended)
 				}
 			case <-ctx.Done():
@@ -172,7 +172,7 @@ func TestWebSocketInvalidMessagesAreBoundedAndIsolated(t *testing.T) {
 				return
 			}
 			messages <- string(data)
-			if strings.Contains(string(data), "invalid-upstream") {
+			if strings.Contains(string(data), "invalid-service") {
 				_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"invalid":true}`))
 			}
 		}
@@ -191,7 +191,7 @@ func TestWebSocketInvalidMessagesAreBoundedAndIsolated(t *testing.T) {
 		{"binary", "hello", websocket.MessageBinary, websocket.StatusUnsupportedData},
 		{"invalid JSON", "{", websocket.MessageText, websocket.StatusInvalidFramePayloadData},
 		{"large", strings.Repeat("x", 200), websocket.MessageText, websocket.StatusMessageTooBig},
-		{"bad upstream response", `{"text":"invalid-upstream"}`, websocket.MessageText, websocket.StatusInternalError},
+		{"bad service response", `{"text":"invalid-service"}`, websocket.MessageText, websocket.StatusInternalError},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -215,7 +215,7 @@ func TestWebSocketInvalidMessagesAreBoundedAndIsolated(t *testing.T) {
 		})
 	}
 	if n := len(messages); n != 1 {
-		t.Fatalf("upstream received %d messages, want only the valid one", n)
+		t.Fatalf("service received %d messages, want only the valid one", n)
 	}
 }
 
@@ -244,7 +244,7 @@ func TestWebSocketOutboundSelectsHTTP1OnDualProtocolTLS(t *testing.T) {
 	_ = socket.Close(websocket.StatusNormalClosure, "")
 }
 
-func TestWebSocketInvalidOpeningHasNoUpstreamAttempt(t *testing.T) {
+func TestWebSocketInvalidOpeningHasNoServiceAttempt(t *testing.T) {
 	var attempts atomic.Int64
 	item := webSocketItem(t, func(w http.ResponseWriter, r *http.Request) {
 		attempts.Add(1)
@@ -276,13 +276,13 @@ func TestWebSocketInvalidOpeningHasNoUpstreamAttempt(t *testing.T) {
 				item.sendWebSocket(writer, request, &record, contract.BuiltRequest{}, "trusted", nil, nil, nil, nil)
 			}
 			if writer.Code != test.want || attempts.Load() != 0 {
-				t.Fatalf("invalid handshake gave HTTP %d and %d upstream attempts", writer.Code, attempts.Load())
+				t.Fatalf("invalid handshake gave HTTP %d and %d service attempts", writer.Code, attempts.Load())
 			}
 		})
 	}
 }
 
-func TestWebSocketRefusedUpstreamCannotRetryOrRedirect(t *testing.T) {
+func TestWebSocketRefusedServiceCannotRetryOrRedirect(t *testing.T) {
 	var attempts atomic.Int64
 	var redirects atomic.Int64
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

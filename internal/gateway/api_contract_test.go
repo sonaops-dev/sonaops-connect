@@ -15,11 +15,11 @@ import (
 
 func wireRoute(t *testing.T) contract.Route {
 	t.Helper()
-	spec := contract.Route{ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID()}
+	spec := contract.Route{ID: platform.UUID(), ProductID: platform.UUID(), Product: "Fixture product", GroupID: platform.UUID(), ServiceID: platform.UUID()}
 	err := json.Unmarshal([]byte(`{
 		"name":"Protocol mapping","request_mode":"transform","response_mode":"transform",
 		"method":"POST","path":"/api/fixture/{id}",
-		"upstream_method":"PUT","upstream_path":"/target/{identifier}",
+		"service_method":"PUT","service_path":"/target/{identifier}",
 		"timeout_ms":1000,"rate_per_minute":60,
 		"public_request":{"format":"json",
 			"path":{"id":{"schema":{"type":"string"},"required":true}},
@@ -28,7 +28,7 @@ func wireRoute(t *testing.T) contract.Route {
 			"body":{"type":"object","properties":{"ticket":{"type":"string"}},"required":["ticket"]},
 			"body_required":true
 		},
-		"upstream_request":{"format":"json",
+		"service_request":{"format":"json",
 			"path":{"identifier":{"schema":{"type":"string"},"required":true}},
 			"query":{"ticket":{"schema":{"type":"string"},"required":true}},
 			"headers":{"X-Api-Param-Client":{"schema":{"type":"string"},"required":true}},
@@ -44,7 +44,7 @@ func wireRoute(t *testing.T) contract.Route {
 		"public_response":{"mode":"single","format":"json","status":200,"schema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]},
 			"mapping":{"properties":{"value":{"from":"result.safe"}}}},
 		"outcome":{"success_statuses":[200],"errors":[
-			{"upstream_status":409,"status":422,"code":"CONFLICT","message":"Request could not be applied"}
+			{"service_status":409,"status":422,"code":"CONFLICT","message":"Request could not be applied"}
 		]}
 	}`), &spec)
 	if err != nil {
@@ -55,13 +55,13 @@ func wireRoute(t *testing.T) contract.Route {
 
 func TestAPIControlSimulationUsesPlanAndRedactsCredential(t *testing.T) {
 	route := wireRoute(t)
-	route.UpstreamRequest.Headers["X-Api-Param-Identity"] = contract.Parameter{Schema: contract.Schema{Type: "string"}}
+	route.ServiceRequest.Headers["X-Api-Param-Identity"] = contract.Parameter{Schema: contract.Schema{Type: "string"}}
 	route.Bindings = append(route.Bindings, contract.Binding{
-		Target: "header.X-Api-Param-Identity", Source: contract.Source{Kind: "credential", Ref: "upstream_identity"},
+		Target: "header.X-Api-Param-Identity", Source: contract.Source{Kind: "credential", Ref: "service_identity"},
 	})
 	s := &Service{controlCIDR: netip.MustParsePrefix("192.0.2.1/32"), controlToken: "internal-only"}
 	request := apiTest{
-		Mode: "simulate", Route: route, Upstream: fixtureUpstream(route.UpstreamID), ActorID: platform.UUID(),
+		Mode: "simulate", Route: route, Service: fixtureService(route.ServiceID), ActorID: platform.UUID(),
 		Input: testInput{
 			Path: map[string]string{"id": "42"}, Query: map[string][]string{"count": {"12"}},
 			Headers: map[string][]string{"X-Api-Param-Name": {"mapped-client"}}, Body: json.RawMessage(`{"ticket":"test"}`),
@@ -98,9 +98,9 @@ func TestAPIControlSimulationUsesPlanAndRedactsCredential(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &actual); err != nil {
 		t.Fatal(err)
 	}
-	if actual.Validation != nil || actual.Upstream == nil || actual.Upstream.Path != "/target/42" ||
-		actual.Upstream.Query.Get("ticket") != "test" || actual.Upstream.Headers.Get("X-Api-Param-Client") != "mapped-client" ||
-		actual.Upstream.Headers.Get("X-Api-Param-Identity") != hiddenCredential || actual.Upstream.Headers.Get("Authorization") != "" ||
+	if actual.Validation != nil || actual.Service == nil || actual.Service.Path != "/target/42" ||
+		actual.Service.Query.Get("ticket") != "test" || actual.Service.Headers.Get("X-Api-Param-Client") != "mapped-client" ||
+		actual.Service.Headers.Get("X-Api-Param-Identity") != hiddenCredential || actual.Service.Headers.Get("Authorization") != "" ||
 		actual.Response == nil || actual.Response.Status != 200 ||
 		response.Header().Get("X-Request-ID") != actual.RequestID {
 		t.Fatalf("unexpected test result: %s", response.Body)
@@ -113,7 +113,7 @@ func TestAPIControlSimulationUsesPlanAndRedactsCredential(t *testing.T) {
 	request.Fixture = &fixtureResponse{Status: 409}
 	response = send("192.0.2.1:8888", s.controlToken)
 	if response.Code != 200 || !strings.Contains(response.Body.String(), `{"status":422,"code":"CONFLICT"`) {
-		t.Fatalf("could not simulate upstream error: %d %s", response.Code, response.Body)
+		t.Fatalf("could not simulate service error: %d %s", response.Code, response.Body)
 	}
 
 	request.Mode, request.Fixture = "live", nil
@@ -123,16 +123,16 @@ func TestAPIControlSimulationUsesPlanAndRedactsCredential(t *testing.T) {
 }
 
 func TestLiveTestIdentityDoesNotClaimApplication(t *testing.T) {
-	upstream := &upstream{spec: fixtureUpstream(platform.UUID())}
+	service := &service{spec: fixtureService(platform.UUID())}
 	actor, route, requestID := platform.UUID(), platform.UUID(), platform.UUID()
 	key := signingKey{id: platform.UUID(), secret: make([]byte, 32)}
-	raw, err := upstream.signIdentity(actor, "", route, requestID, true, key)
+	raw, err := service.signIdentity(actor, "", route, requestID, true, key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var claims upstreamIdentity
+	var claims serviceIdentity
 	_, err = jwt.ParseWithClaims(raw, &claims, func(token *jwt.Token) (any, error) {
-		if token.Header["typ"] != "sonaops-upstream-test+jwt" {
+		if token.Header["typ"] != "sonaops-service-test+jwt" {
 			t.Error("admin test signature is indistinguishable from an application signature")
 		}
 		return key.secret, nil
@@ -149,23 +149,23 @@ func TestAPIControlRejectsAuthenticationOwnedBindings(t *testing.T) {
 		for _, kind := range []string{"unsigned_identity", "authentication_header"} {
 			t.Run(endpoint+"/"+kind, func(t *testing.T) {
 				spec := wireRoute(t)
-				backend := fixtureUpstream(spec.UpstreamID)
+				backend := fixtureService(spec.ServiceID)
 				backend.Authentication.Type = "none"
 				backend.CallerIdentity.Type = "none"
 				header := "X-Api-Param-Identity"
-				source := contract.Source{Kind: "credential", Ref: "upstream_identity"}
+				source := contract.Source{Kind: "credential", Ref: "service_identity"}
 				if kind == "authentication_header" {
 					backend.Scheme = "https"
-					backend.Authentication = contract.UpstreamAuthentication{
+					backend.Authentication = contract.ServiceAuthentication{
 						Type: "api_key", Header: "X-Backend-Key", ProfileID: platform.UUID(),
 					}
 					header = "X-Backend-Key"
 					source = contract.Source{Kind: "fixed", Value: json.RawMessage(`"forged"`)}
 				}
-				spec.UpstreamRequest.Headers[header] = contract.Parameter{Schema: contract.Schema{Type: "string"}}
+				spec.ServiceRequest.Headers[header] = contract.Parameter{Schema: contract.Schema{Type: "string"}}
 				spec.Bindings = append(spec.Bindings, contract.Binding{Target: "header." + header, Source: source})
 				payload := apiTest{
-					Mode: "live", ConfirmLive: true, Route: spec, Upstream: backend, ActorID: platform.UUID(),
+					Mode: "live", ConfirmLive: true, Route: spec, Service: backend, ActorID: platform.UUID(),
 				}
 				raw, err := json.Marshal(payload)
 				if err != nil {

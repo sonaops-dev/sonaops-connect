@@ -215,7 +215,7 @@ async function revoke() {
           name="AppSecret"
         />
       </div>
-      <Button @click="issued = undefined">{{ t('upstreamCredentials.hideSavedSecret') }}</Button>
+      <Button @click="issued = undefined">{{ t('serviceCredentials.hideSavedSecret') }}</Button>
     </div>
     <p
       v-if="mayViewSnapshot && listStatus === 'initial-loading'"

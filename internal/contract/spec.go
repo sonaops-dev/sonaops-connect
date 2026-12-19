@@ -36,19 +36,21 @@ type Route struct {
 	ID              string            `json:"id,omitempty"`
 	Name            string            `json:"name"`
 	Description     string            `json:"description,omitempty"`
+	ProductID       string            `json:"product_id,omitempty"`
+	Product         string            `json:"product,omitempty"`
 	GroupID         string            `json:"group_id"`
 	Group           string            `json:"group,omitempty"`
-	UpstreamID      string            `json:"upstream_id"`
+	ServiceID       string            `json:"service_id"`
 	Method          string            `json:"method"`
 	Path            string            `json:"path"`
-	UpstreamMethod  string            `json:"upstream_method"`
-	UpstreamPath    string            `json:"upstream_path"`
+	ServiceMethod   string            `json:"service_method"`
+	ServicePath     string            `json:"service_path"`
 	TimeoutMS       int               `json:"timeout_ms"`
 	RatePerMinute   int               `json:"rate_per_minute"`
 	RequestMode     string            `json:"request_mode"`
 	ResponseMode    string            `json:"response_mode"`
 	PublicRequest   RequestSpec       `json:"public_request"`
-	UpstreamRequest RequestSpec       `json:"upstream_request"`
+	ServiceRequest  RequestSpec       `json:"service_request"`
 	Bindings        []Binding         `json:"bindings"`
 	PublicResponse  ResponseSpec      `json:"public_response"`
 	Outcome         Outcome           `json:"outcome"`
@@ -102,21 +104,21 @@ func validateRoute(r Route, inbound bool) error {
 	if err := r.Governance.Validate(); err != nil {
 		return err
 	}
-	if err := r.CallPolicy.Validate(r.Method, r.UpstreamMethod, r.PublicResponse.Mode == "events" || r.PublicResponse.Mode == "records"); err != nil {
+	if err := r.CallPolicy.Validate(r.Method, r.ServiceMethod, r.PublicResponse.Mode == "events" || r.PublicResponse.Mode == "records"); err != nil {
 		return err
 	}
 	if strings.TrimSpace(r.Name) == "" || len(r.Name) > 120 || len(r.Description) > 4000 {
 		return errors.New("invalid API name or description")
 	}
 	if !slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}, r.Method) ||
-		!slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}, r.UpstreamMethod) {
+		!slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}, r.ServiceMethod) {
 		return errors.New("unsupported HTTP method")
 	}
 	public, err := pattern(r.Path)
 	if err != nil || len(public) < 2 || public[0] != "api" || public[1] == "api" {
 		return errors.New("public path must use the /api/ prefix once")
 	}
-	if _, err := pattern(r.UpstreamPath); err != nil {
+	if _, err := pattern(r.ServicePath); err != nil {
 		return err
 	}
 	if (r.TimeoutMS != 0 && !within(r.TimeoutMS, 100, 10000)) ||

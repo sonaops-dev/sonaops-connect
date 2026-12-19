@@ -11,7 +11,7 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
-var diagnosticScopes = []string{"applications:read", "developers:read", "apis:read", "upstreams:read"}
+var diagnosticScopes = []string{"applications:read", "developers:read", "apis:read", "services:read"}
 
 type diagnosticInput struct {
 	Application string `json:"application_id"`
@@ -28,7 +28,7 @@ type accessDiagnostic struct {
 	Grant        bool       `json:"developer_granted"`
 	Assigned     bool       `json:"application_assigned"`
 	Enabled      bool       `json:"api_enabled"`
-	Upstream     *bool      `json:"upstream_enabled,omitempty"`
+	Service     *bool      `json:"service_enabled,omitempty"`
 	NotRetired   bool       `json:"not_retired"`
 	WithinSunset bool       `json:"within_sunset"`
 	Sunset       *time.Time `json:"sunset_at,omitempty"`
@@ -83,15 +83,15 @@ func (s *service) diagnoseAccess(ctx context.Context, in diagnosticInput) (acces
 	if err != nil {
 		return out, err
 	}
-	var upstream any
+	var service any
 	for _, route := range snapshot.Routes {
 		if route.ID != in.API {
 			continue
 		}
-		if err = check("upstream", route.UpstreamID); err != nil {
+		if err = check("service", route.ServiceID); err != nil {
 			return accessDiagnostic{}, err
 		}
-		upstream = route.UpstreamID
+		service = route.ServiceID
 		out.Published = true
 		if v := route.ConsumerVersion; v != nil {
 			out.Version, out.State = v.Version, v.State
@@ -99,8 +99,8 @@ func (s *service) diagnoseAccess(ctx context.Context, in diagnosticInput) (acces
 		break
 	}
 	err = tx.QueryRow(ctx, `SELECT developer_enabled, application_enabled, developer_granted, application_assigned,
- api_enabled, upstream_enabled, not_retired, within_sunset, sunset_at, allowed
- FROM management.access_checks($1,$2,$3)`, in.Application, in.API, upstream).Scan(&out.Developer, &out.Application, &out.Grant, &out.Assigned, &out.Enabled, &out.Upstream, &out.NotRetired, &out.WithinSunset, &out.Sunset, &out.Allowed)
+ api_enabled, service_enabled, not_retired, within_sunset, sunset_at, allowed
+ FROM management.access_checks($1,$2,$3)`, in.Application, in.API, service).Scan(&out.Developer, &out.Application, &out.Grant, &out.Assigned, &out.Enabled, &out.Service, &out.NotRetired, &out.WithinSunset, &out.Sunset, &out.Allowed)
 	if err != nil {
 		return accessDiagnostic{}, err
 	}

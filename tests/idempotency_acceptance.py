@@ -1,21 +1,21 @@
-"""Durable upstream deduplication and explicit unknown-outcome acceptance."""
+"""Durable service deduplication and explicit unknown-outcome acceptance."""
 
 import copy
 import secrets
 
 
-def check_idempotency(a, admin, base_api, upstream):
+def check_idempotency(a, admin, base_api, service):
     schema = a.object_schema(
         {"value": {"type": "integer"}, "executions": {"type": "integer"}}, "value", "executions"
     )
     common = {
         "name": "Durable write",
         "group_id": base_api["group_id"],
-        "upstream_id": upstream["id"],
+        "service_id": service["id"],
         "method": "POST",
         "path": "/api/idem/write",
-        "upstream_method": "POST",
-        "upstream_path": "/idempotent/drop",
+        "service_method": "POST",
+        "service_path": "/idempotent/drop",
         "timeout_ms": 3000,
         "rate_per_minute": 1000,
         "request_mode": "transform",
@@ -24,7 +24,7 @@ def check_idempotency(a, admin, base_api, upstream):
             "body": a.object_schema({"value": {"type": "integer"}}, "value"),
             "body_required": True,
         },
-        "upstream_request": {
+        "service_request": {
             "body": a.object_schema({"value": {"type": "integer"}}, "value"),
             "body_required": True,
         },
@@ -42,13 +42,13 @@ def check_idempotency(a, admin, base_api, upstream):
             "success_statuses": [200],
             "errors": [
                 {
-                    "upstream_status": 409,
+                    "service_status": 409,
                     "status": 409,
                     "code": "IDEMPOTENCY_CONFLICT",
                     "message": "Key reused for different input",
                 },
                 {
-                    "upstream_status": 404,
+                    "service_status": 404,
                     "status": 404,
                     "code": "RESULT_NOT_FOUND",
                     "message": "No result",
@@ -57,7 +57,7 @@ def check_idempotency(a, admin, base_api, upstream):
         },
         "call_policy": {
             "public_semantics": "idempotent",
-            "upstream_semantics": "idempotent",
+            "service_semantics": "idempotent",
             "idempotency": {
                 "required": True,
                 "retention_seconds": 3600,
@@ -73,12 +73,12 @@ def check_idempotency(a, admin, base_api, upstream):
         name="Durable result",
         method="GET",
         path="/api/idem/result/{key}",
-        upstream_method="GET",
-        upstream_path="/idempotency-result/{key}",
+        service_method="GET",
+        service_path="/idempotency-result/{key}",
         public_request={"path": {"key": a.parameter("string", required=True)}},
-        upstream_request={"path": {"key": a.parameter("string", required=True)}},
+        service_request={"path": {"key": a.parameter("string", required=True)}},
         bindings=[a.binding("path.key", "public", ref="path.key")],
-        call_policy={"public_semantics": "safe", "upstream_semantics": "safe"},
+        call_policy={"public_semantics": "safe", "service_semantics": "safe"},
     )
     apis = [
         admin.post(a.console, "/manage/admin/apis", spec, 201) for spec in (common, retry, query)

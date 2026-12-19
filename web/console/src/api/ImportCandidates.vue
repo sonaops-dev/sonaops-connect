@@ -8,11 +8,13 @@ import type { APIRoute, Projection, Schema } from '../../../shared/src/api'
 import { useAction } from '../../../shared/src/pageData'
 import type { LoadStatus } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
-import type { Group, UpstreamChoice } from '../consoleAPI'
+import type { Group, ServiceChoice } from '../consoleAPI'
+
+import { productLabel, servicesForGroup } from '../products'
 
 const props = defineProps<{
   groups: Group[]
-  upstreams: UpstreamChoice[]
+  services: ServiceChoice[]
   blocked?: boolean
   loadStatus?: LoadStatus
   loadError?: string
@@ -48,21 +50,32 @@ interface ImportSelection extends ImportDraft {
   confirm_public_fields: true
 }
 
-const draft = ref({ group_id: '', upstream_id: '', format: 'openapi', document: '' })
+const draft = ref({ group_id: '', service_id: '', format: 'openapi', document: '' })
 const candidates = ref<Candidate[]>()
 const reviewed = ref<Record<string, APIRoute>>({})
 const selected = ref<string[]>([])
 function hasChanges() {
   return Boolean(
-    draft.value.document || draft.value.group_id || draft.value.upstream_id || candidates.value,
+    draft.value.document || draft.value.group_id || draft.value.service_id || candidates.value,
   )
 }
 function dependencies() {
-  return { group: draft.value.group_id, upstream: draft.value.upstream_id }
+  return { group: draft.value.group_id, service: draft.value.service_id }
 }
 defineExpose({ hasChanges, dependencies })
-const upstreamAvailable = computed(
-  () => props.upstreams.find((row) => row.id === draft.value.upstream_id)?.published_config,
+const availableServices = computed(() =>
+  servicesForGroup(props.groups, draft.value.group_id, props.services).filter(
+    (service) => service.enabled && service.published_config?.revision,
+  ),
+)
+const serviceAvailable = computed(() =>
+  availableServices.value.find((row) => row.id === draft.value.service_id),
+)
+watch(
+  () => draft.value.group_id,
+  () => {
+    if (!serviceAvailable.value) draft.value.service_id = ''
+  },
 )
 interface PlanInput {
   source: typeof draft.value
@@ -101,8 +114,8 @@ async function readDocument(file?: File) {
 
 function analyze() {
   if (props.blocked) return
-  if (!draft.value.group_id || !upstreamAvailable.value) {
-    error.value = t('importCandidates.selectAnApiGroupAndUpstreamBeforePreviewing')
+  if (!draft.value.group_id || !serviceAvailable.value) {
+    error.value = t('importCandidates.selectAnApiGroupAndServiceBeforePreviewing')
     return
   }
   return run(async () => {
@@ -143,12 +156,12 @@ function review(candidate: Candidate) {
 
 function previewBatch() {
   if (props.blocked) return
-  if (!upstreamAvailable.value || !selected.value.length) return
+  if (!serviceAvailable.value || !selected.value.length) return
   return run(async () => {
     const selections = selected.value.map((id): ImportSelection => {
       const draft = reviewed.value[id]
       if (!draft?.key) throw new Error(t('importCandidates.keyRequired'))
-      const { key, ...route } = draft
+      const { key, product: _product, product_id: _productID, ...route } = draft
       return { candidate_id: id, key, route, confirm_public_fields: true }
     })
     const input: PlanInput = { source: { ...draft.value }, selections }
@@ -256,21 +269,17 @@ function requestFields(route: APIRoute) {
               :disabled="busy || !!plan"
               :aria-label="t('routeForm.apiGroup')"
               :placeholder="t('routeForm.selectGroup')"
-              :options="groups.map((group) => ({ label: group.name, value: group.id }))"
+              :options="groups.map((group) => ({ label: productLabel(group), value: group.id }))"
             />
           </div>
           <div class="source-field">
-            <span>{{ t('routeForm.upstream') }}</span>
+            <span>{{ t('routeForm.service') }}</span>
             <Select
-              v-model="draft.upstream_id"
+              v-model="draft.service_id"
               :disabled="busy || !!plan"
-              :aria-label="t('routeForm.upstream')"
-              :placeholder="t('routeForm.selectUpstream')"
-              :options="
-                upstreams
-                  .filter((row) => row.enabled && row.published_config?.revision)
-                  .map((row) => ({ label: row.name, value: row.id }))
-              "
+              :aria-label="t('routeForm.service')"
+              :placeholder="t('routeForm.selectService')"
+              :options="availableServices.map((row) => ({ label: row.name, value: row.id }))"
             />
           </div>
           <Upload

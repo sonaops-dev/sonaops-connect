@@ -11,25 +11,25 @@ const records = computed(() => props.route.public_response.mode === 'records')
 const safeGET = computed(
   () =>
     props.route.method === 'GET' &&
-    props.route.upstream_method === 'GET' &&
+    props.route.service_method === 'GET' &&
     (!props.route.call_policy ||
       (props.route.call_policy.public_semantics === 'safe' &&
-        props.route.call_policy.upstream_semantics === 'safe')),
+        props.route.call_policy.service_semantics === 'safe')),
 )
 const canResume = computed(
   () => !records.value && safeGET.value && props.route.stream_policy?.kind === 'subscription',
 )
-function changeResume(resume: 'none' | 'upstream_cursor') {
+function changeResume(resume: 'none' | 'service_cursor') {
   const policy = props.route.stream_policy
   if (!policy) return
   policy.resume = resume
-  if (resume === 'upstream_cursor') {
-    props.route.call_policy ??= { public_semantics: 'safe', upstream_semantics: 'safe' }
+  if (resume === 'service_cursor') {
+    props.route.call_policy ??= { public_semantics: 'safe', service_semantics: 'safe' }
     policy.cursor_retention_seconds ??= 3600
   } else delete policy.cursor_retention_seconds
 }
 watch(canResume, (available) => {
-  if (!available && props.route.stream_policy?.resume === 'upstream_cursor') changeResume('none')
+  if (!available && props.route.stream_policy?.resume === 'service_cursor') changeResume('none')
 })
 function changeCompletion(completion: 'eof' | 'record' | undefined) {
   const policy = props.route.stream_policy
@@ -150,11 +150,11 @@ function rename(name: string, value: string) {
       /></label>
       <Checkbox
         v-if="canResume"
-        :model-value="route.stream_policy.resume === 'upstream_cursor'"
-        @update:model-value="changeResume($event === true ? 'upstream_cursor' : 'none')"
-        >{{ t('stream.upstreamCursor') }}</Checkbox
+        :model-value="route.stream_policy.resume === 'service_cursor'"
+        @update:model-value="changeResume($event === true ? 'service_cursor' : 'none')"
+        >{{ t('stream.serviceCursor') }}</Checkbox
       >
-      <label v-if="route.stream_policy.resume === 'upstream_cursor'">
+      <label v-if="route.stream_policy.resume === 'service_cursor'">
         {{ t('stream.cursorRetention') }}
         <InputNumber
           :placeholder="t('forms.enterNumber')"
@@ -178,7 +178,7 @@ function rename(name: string, value: string) {
             @change="(value) => rename(name, value)"
         /></label>
         <label
-          >{{ t('stream.upstreamEvent')
+          >{{ t('stream.serviceEvent')
           }}<Input
             v-model="event.from"
             placeholder="token"

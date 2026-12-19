@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { Button, Input, Select } from '@arco-design/web-vue'
 import { IconApps, IconArrowRight } from '@arco-design/web-vue/es/icon'
 import { t } from '../../../shared/src/locale'
@@ -7,16 +7,13 @@ import type { APIRoute } from '../../../shared/src/api'
 import Modal from '../../../shared/src/Modal.vue'
 import HttpMethod from '../../../shared/src/HttpMethod.vue'
 import { buildRoute, scenarios, type Scenario } from './routeTemplates'
+import type { Group, ServiceChoice } from '../consoleAPI'
+import { productLabel, servicesForGroup } from '../products'
 const props = defineProps<{
   disabled: boolean
   existing: APIRoute[]
-  groups: { id: string; name: string }[]
-  upstreams: {
-    id: string
-    name: string
-    enabled: boolean
-    published_config?: { revision?: string } | null
-  }[]
+  groups: Group[]
+  services: ServiceChoice[]
 }>()
 const emit = defineEmits<{ create: [route: APIRoute] }>()
 const title = computed(() => t('routeTemplate.useTemplate'))
@@ -24,10 +21,15 @@ const visible = ref(false)
 const scenario = ref<Scenario>('detail')
 const resource = ref('')
 const group = ref('')
-const upstream = ref('')
+const service = ref('')
 const services = computed(() =>
-  props.upstreams.filter((u) => u.enabled && u.published_config?.revision),
+  servicesForGroup(props.groups, group.value, props.services).filter(
+    (service) => service.enabled && service.published_config?.revision,
+  ),
 )
+watch(group, () => {
+  if (!services.value.some((entry) => entry.id === service.value)) service.value = ''
+})
 const draft = computed(() => buildRoute(scenario.value, resource.value || 'orders'))
 const conflict = computed(
   () =>
@@ -40,18 +42,18 @@ const conflict = computed(
 )
 function start() {
   group.value = props.groups.length === 1 ? props.groups[0].id : ''
-  upstream.value = services.value.length === 1 ? services.value[0].id : ''
+  service.value = services.value.length === 1 ? services.value[0].id : ''
   visible.value = true
 }
 function create() {
-  const service = services.value.find((s) => s.id === upstream.value)
-  if (!service || !props.groups.some((g) => g.id === group.value) || !valid.value) return
+  const target = services.value.find((s) => s.id === service.value)
+  if (!target || !props.groups.some((g) => g.id === group.value) || !valid.value) return
   const route = buildRoute(scenario.value, resource.value)
   route.name = t('routeTemplate.defaultName', {
     resource: resource.value,
     scenario: t(scenarios.find(([id]) => id === scenario.value)![2]),
   })
-  route.upstream_id = service.id
+  route.service_id = target.id
   route.group_id = group.value
   emit('create', route)
   visible.value = false
@@ -60,7 +62,7 @@ function create() {
 const valid = computed(
   () =>
     /^[a-z][a-z0-9-]{0,49}$/.test(resource.value) &&
-    services.value.some((s) => s.id === upstream.value) &&
+    services.value.some((s) => s.id === service.value) &&
     props.groups.some((g) => g.id === group.value),
 )
 </script>
@@ -117,16 +119,16 @@ const valid = computed(
           v-model="group"
           allow-search
           :placeholder="t('routeForm.selectGroup')"
-          :options="groups.map((g) => ({ value: g.id, label: g.name }))"
+          :options="groups.map((g) => ({ value: g.id, label: productLabel(g) }))"
         />
       </div>
       <div class="control-field">
-        {{ t('routeForm.upstream')
+        {{ t('routeForm.service')
         }}<Select
-          :aria-label="t('routeForm.upstream')"
-          v-model="upstream"
+          :aria-label="t('routeForm.service')"
+          v-model="service"
           allow-search
-          :placeholder="t('routeForm.selectUpstream')"
+          :placeholder="t('routeForm.selectService')"
           :options="services.map((s) => ({ value: s.id, label: s.name }))"
         />
       </div>
@@ -152,7 +154,7 @@ const valid = computed(
     <div class="preview">
       <span>{{ resource ? t('routeTemplate.routePreview') : t('routeTemplate.example') }}</span>
       <code>{{ draft.method }} {{ draft.path }}</code
-      ><IconArrowRight /><code>{{ draft.upstream_path }}</code>
+      ><IconArrowRight /><code>{{ draft.service_path }}</code>
       <span v-if="draft.bindings.length"
         >{{ t('routeTemplate.mapped') }} ·
         {{ draft.bindings.map((b) => b.target).join(', ') }}</span

@@ -9,11 +9,11 @@ import (
 
 func rawFixture() Route {
 	r := snapshotFixture().Routes[0]
-	r.Path, r.UpstreamPath = "/api/files", "/files"
-	r.Method, r.UpstreamMethod = "POST", "POST"
+	r.Path, r.ServicePath = "/api/files", "/files"
+	r.Method, r.ServiceMethod = "POST", "POST"
 	r.RequestMode, r.ResponseMode = "passthrough", "passthrough"
 	r.PublicRequest = RequestSpec{Format: "raw", BodyRequired: true, Raw: &RawBodySpec{MediaTypes: []string{"multipart/form-data", "application/pdf"}, MaxBytes: 1024}}
-	r.UpstreamRequest = r.PublicRequest
+	r.ServiceRequest = r.PublicRequest
 	r.Bindings = nil
 	r.PublicResponse = ResponseSpec{Mode: "single", Format: "raw", Status: 200, Raw: &RawBodySpec{MediaTypes: []string{"application/pdf"}, MaxBytes: 1024}}
 	r.Outcome = Outcome{SuccessStatuses: []int{200}}
@@ -54,10 +54,10 @@ func TestRawContractsRejectAmbiguousOrUnboundedDefinitions(t *testing.T) {
 			r.PublicResponse.Schema = &Schema{Type: "string"}
 			r.PublicResponse.Mapping = &Projection{}
 		}},
-		{"unmatched sides", func(r *Route) { r.UpstreamRequest = RequestSpec{Format: "none"} }},
+		{"unmatched sides", func(r *Route) { r.ServiceRequest = RequestSpec{Format: "none"} }},
 		{"no lifetime", func(r *Route) { r.TransferPolicy = nil }},
 		{"JSON digest", func(r *Route) {
-			r.CallPolicy = &CallPolicy{PublicSemantics: "idempotent", UpstreamSemantics: "idempotent", Idempotency: &IdempotencyPolicy{Required: true, RetentionSeconds: 60, ResultPath: "/api/result/{key}"}}
+			r.CallPolicy = &CallPolicy{PublicSemantics: "idempotent", ServiceSemantics: "idempotent", Idempotency: &IdempotencyPolicy{Required: true, RetentionSeconds: 60, ResultPath: "/api/result/{key}"}}
 		}},
 		{"business condition", func(r *Route) { r.Outcome.Success = &Predicate{Path: "private", Equals: []byte("true")} }},
 		{"unused raw", func(r *Route) { r.PublicResponse.Format = "json" }},

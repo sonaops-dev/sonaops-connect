@@ -20,16 +20,16 @@ func fixtureNodes(origin url.URL) *nodePool {
 	return &nodePool{fail: 3, recover: 2, nodes: []*backendNode{{origin: origin, weight: 1, breaker: &circuit{threshold: 3}}}}
 }
 
-func anonymousProbeSpec() contract.Upstream {
-	spec := fixtureUpstream("")
+func anonymousProbeSpec() contract.Service {
+	spec := fixtureService("")
 	spec.Authentication.Type = "none"
 	spec.CallerIdentity.Type = "none"
 	return spec
 }
 
-func multiNodeSpec() contract.Upstream {
+func multiNodeSpec() contract.Service {
 	spec := anonymousProbeSpec()
-	spec.Nodes = []contract.UpstreamNode{
+	spec.Nodes = []contract.ServiceNode{
 		{Host: "a.test", Port: 8080, Weight: 3, Role: "primary"},
 		{Host: "b.test", Port: 8080, Weight: 1, Role: "primary"},
 		{Host: "disabled.test", Port: 8080, Weight: 1, Role: "disabled"},
@@ -89,11 +89,11 @@ func TestNodeFailoverDrainsAndRecovers(t *testing.T) {
 		t.Fatal("backup not selected")
 	}
 	sample.finish(circuitSuccess)
-	service := &Service{}
-	service.release.Store(&snapshot{upstreams: map[string]*upstream{"test": {pool: p}}})
+	gateway := &Service{}
+	gateway.release.Store(&snapshot{services: map[string]*service{"test": {pool: p}}})
 	var output strings.Builder
-	service.writeNodeMetrics(&output)
-	if !strings.Contains(output.String(), "sonaops_gateway_upstreams_on_backup 1") || strings.Contains(output.String(), "a.test") {
+	gateway.writeNodeMetrics(&output)
+	if !strings.Contains(output.String(), "sonaops_gateway_services_on_backup 1") || strings.Contains(output.String(), "a.test") {
 		t.Fatal(output.String())
 	}
 	p.recordProbe(backup, 0, probeStatus{Code: "timeout"})
@@ -119,7 +119,7 @@ func TestNodeFailoverDrainsAndRecovers(t *testing.T) {
 }
 
 func TestPreviewChecksEveryEnabledNode(t *testing.T) {
-	u, err := newUpstream(multiNodeSpec(), fixturePolicy(t), contract.DefaultRuntimePolicy())
+	u, err := newService(multiNodeSpec(), fixturePolicy(t), contract.DefaultRuntimePolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,9 +141,9 @@ func TestPreviewChecksEveryEnabledNode(t *testing.T) {
 }
 
 func TestScheduledHealthRetiresWithSnapshot(t *testing.T) {
-	spec := fixtureUpstream("")
+	spec := fixtureService("")
 	spec.HealthPath = ""
-	u, err := newUpstream(spec, fixturePolicy(t), contract.DefaultRuntimePolicy())
+	u, err := newService(spec, fixturePolicy(t), contract.DefaultRuntimePolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,9 +163,9 @@ func TestScheduledHealthRetiresWithSnapshot(t *testing.T) {
 		close(stopped)
 		return nil, context.Canceled
 	})
-	service := &Service{lifecycle: t.Context(), healthSlots: make(chan struct{}, 1)}
-	release := &snapshot{upstreams: map[string]*upstream{"test": u}}
-	service.startHealthChecks(release)
+	gateway := &Service{lifecycle: t.Context(), healthSlots: make(chan struct{}, 1)}
+	release := &snapshot{services: map[string]*service{"test": u}}
+	gateway.startHealthChecks(release)
 	select {
 	case <-started:
 	case <-time.After(time.Second):
@@ -201,21 +201,21 @@ func TestPreviewSignsEveryNodeIndependently(t *testing.T) {
 	spec.ID = platform.UUID()
 	spec.Authentication.Type = "signed_identity"
 	spec.CallerIdentity.Type = "signed_jwt"
-	u, err := newUpstream(spec, fixturePolicy(t), contract.DefaultRuntimePolicy())
+	u, err := newService(spec, fixturePolicy(t), contract.DefaultRuntimePolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer u.closeIdle()
 	key, _ := platform.ParseUUID(platform.UUID())
 	master, secret := make([]byte, 32), make([]byte, 32)
-	ciphertext, err := platform.SealUpstreamKey(master, spec.ID, key.String(), secret)
+	ciphertext, err := platform.SealServiceKey(master, spec.ID, key.String(), secret)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{healthSlots: make(chan struct{}, 2), masterKey: master, queries: store.New(probeCredentials{key: key, ciphertext: ciphertext})}
-	seen := make(chan upstreamIdentity, 3)
+	gateway := &Service{healthSlots: make(chan struct{}, 2), masterKey: master, queries: store.New(probeCredentials{key: key, ciphertext: ciphertext})}
+	seen := make(chan serviceIdentity, 3)
 	u.pools.short.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
-		claims := upstreamIdentity{}
+		claims := serviceIdentity{}
 		_, err := jwt.ParseWithClaims(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), &claims, func(*jwt.Token) (any, error) { return secret, nil }, jwt.WithValidMethods([]string{"HS256"}))
 		if err != nil || !claims.Test || claims.RequestID != r.Header.Get("X-Request-ID") {
 			t.Error("unexpected probe identity")
@@ -223,7 +223,7 @@ func TestPreviewSignsEveryNodeIndependently(t *testing.T) {
 		seen <- claims
 		return &http.Response{StatusCode: 204, Body: http.NoBody}, nil
 	})
-	if result := service.probeAll(t.Context(), u); result.Code != "ok" || len(seen) != 3 {
+	if result := gateway.probeAll(t.Context(), u); result.Code != "ok" || len(seen) != 3 {
 		t.Fatal(result)
 	}
 	close(seen)
@@ -240,24 +240,24 @@ func TestUnrelatedReleasePreservesProbeDeadline(t *testing.T) {
 	spec := anonymousProbeSpec()
 	spec.HealthIntervalMS = 300000
 	build := func() *snapshot {
-		u, err := newUpstream(spec, fixturePolicy(t), contract.DefaultRuntimePolicy())
+		u, err := newService(spec, fixturePolicy(t), contract.DefaultRuntimePolicy())
 		if err != nil {
 			t.Fatal(err)
 		}
-		return &snapshot{upstreams: map[string]*upstream{"fixture": u}}
+		return &snapshot{services: map[string]*service{"fixture": u}}
 	}
 	old, candidate := build(), build()
-	old.upstreams["fixture"].pool.nodes[0].nextProbe = time.Now().Add(-time.Second)
+	old.services["fixture"].pool.nodes[0].nextProbe = time.Now().Add(-time.Second)
 	candidate.inheritCircuits(old)
 	old.retire()
 	defer candidate.retire()
 	checked := make(chan struct{}, 1)
-	candidate.upstreams["fixture"].pools.short.Transport = transportFunc(func(*http.Request) (*http.Response, error) {
+	candidate.services["fixture"].pools.short.Transport = transportFunc(func(*http.Request) (*http.Response, error) {
 		checked <- struct{}{}
 		return &http.Response{StatusCode: 204, Body: http.NoBody}, nil
 	})
-	service := &Service{lifecycle: t.Context(), healthSlots: make(chan struct{}, 1)}
-	service.startHealthChecks(candidate)
+	gateway := &Service{lifecycle: t.Context(), healthSlots: make(chan struct{}, 1)}
+	gateway.startHealthChecks(candidate)
 	select {
 	case <-checked:
 	case <-time.After(time.Second):
@@ -268,7 +268,7 @@ func TestUnrelatedReleasePreservesProbeDeadline(t *testing.T) {
 func TestNodeRuntimeObservationsAndDrain(t *testing.T) {
 	spec := multiNodeSpec()
 	p := newNodePool(spec)
-	u := &upstream{spec: spec, pool: p}
+	u := &service{spec: spec, pool: p}
 	view := u.runtime(time.Now())
 	if view.Nodes[0].First != nil || view.Nodes[2].State != "disabled" || view.Nodes[3].State != "standby" {
 		t.Fatal(view)
@@ -293,18 +293,18 @@ func TestNodeRuntimeObservationsAndDrain(t *testing.T) {
 	if u.runtime(time.Now()).Nodes[3].State != "standby" {
 		t.Fatal("failover must end on recovery")
 	}
-	old := &snapshot{upstreams: map[string]*upstream{"id": u}, inUse: 1}
-	service := &Service{retired: []*snapshot{old, old}}
+	old := &snapshot{services: map[string]*service{"id": u}, inUse: 1}
+	gateway := &Service{retired: []*snapshot{old, old}}
 	next := newNodePool(spec)
-	if drainingRequests("id", p, service.drainingSnapshots()) != 0 || drainingRequests("id", next, service.drainingSnapshots()) != 1 {
+	if drainingRequests("id", p, gateway.drainingSnapshots()) != 0 || drainingRequests("id", next, gateway.drainingSnapshots()) != 1 {
 		t.Fatal("drain double-counted shared pool")
 	}
 	held.finish(circuitIgnore)
-	if drainingRequests("id", next, service.drainingSnapshots()) != 0 {
+	if drainingRequests("id", next, gateway.drainingSnapshots()) != 0 {
 		t.Fatal("drain leaked after completion")
 	}
 	old.release()
-	if len(service.drainingSnapshots()) != 0 {
+	if len(gateway.drainingSnapshots()) != 0 {
 		t.Fatal("retired snapshot retained")
 	}
 }

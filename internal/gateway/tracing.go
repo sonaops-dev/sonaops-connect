@@ -117,7 +117,7 @@ func (c *callRecord) endTrace() {
 	if c.version != nil {
 		span.SetAttributes(attribute.Int64("sonaops.version_id", *c.version))
 	}
-	if c.status >= 500 || c.execution.outcome == "upstream_failure" || c.execution.outcome == "internal_failure" || c.execution.outcome == "dependency_failure" {
+	if c.status >= 500 || c.execution.outcome == "service_failure" || c.execution.outcome == "internal_failure" || c.execution.outcome == "dependency_failure" {
 		span.SetStatus(codes.Error, string(c.execution.reason))
 	}
 	// Bounded even for long-lived streams with millions of projected events.
@@ -142,7 +142,7 @@ func (c *callRecord) endTrace() {
 func (t *timeline) startAttempt(req *http.Request) (*http.Request, trace.Span) {
 	ctx, parent := req.Context(), t.span
 	ctx = trace.ContextWithSpan(ctx, parent)
-	ctx, child := parent.TracerProvider().Tracer("sonaops/gateway").Start(ctx, "upstream.request", trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attribute.Int("sonaops.attempt", len(t.attempts)+1)))
+	ctx, child := parent.TracerProvider().Tracer("sonaops/gateway").Start(ctx, "service.request", trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attribute.Int("sonaops.attempt", len(t.attempts)+1)))
 	out := req.Clone(ctx)
 	out.Header.Del("Baggage")
 	out.Header.Del("Tracestate")

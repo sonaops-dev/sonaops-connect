@@ -18,13 +18,13 @@ import (
 func rawTarget(t *testing.T, handler http.HandlerFunc, rawOutput bool) *route {
 	t.Helper()
 	spec := contract.Route{RequestMode: "passthrough", ResponseMode: "transform",
-		ID: platform.UUID(), GroupID: platform.UUID(), UpstreamID: platform.UUID(),
-		Name: "Opaque transfer", Method: "POST", Path: "/api/files", UpstreamMethod: "POST", UpstreamPath: "/files", TimeoutMS: 1000,
-		PublicRequest:   contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf", "multipart/form-data"}, MaxBytes: 1 << 20}},
-		UpstreamRequest: contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf", "multipart/form-data"}, MaxBytes: 1 << 20}},
-		PublicResponse:  contract.ResponseSpec{Mode: "single", Format: "json", Status: 200},
-		Outcome:         contract.Outcome{SuccessStatuses: []int{200}, Errors: []contract.ErrorRule{{UpstreamStatus: 403, Status: 403, Code: "DENIED", Message: "Denied"}}},
-		TransferPolicy:  &contract.TransferPolicy{MaxDurationMS: 10000, IdleTimeoutMS: 1000, WriteTimeoutMS: 1000},
+		ID: platform.UUID(), ProductID: platform.UUID(), Product: "Fixture product", GroupID: platform.UUID(), ServiceID: platform.UUID(),
+		Name: "Opaque transfer", Method: "POST", Path: "/api/files", ServiceMethod: "POST", ServicePath: "/files", TimeoutMS: 1000,
+		PublicRequest:  contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf", "multipart/form-data"}, MaxBytes: 1 << 20}},
+		ServiceRequest: contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf", "multipart/form-data"}, MaxBytes: 1 << 20}},
+		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200},
+		Outcome:        contract.Outcome{SuccessStatuses: []int{200}, Errors: []contract.ErrorRule{{ServiceStatus: 403, Status: 403, Code: "DENIED", Message: "Denied"}}},
+		TransferPolicy: &contract.TransferPolicy{MaxDurationMS: 10000, IdleTimeoutMS: 1000, WriteTimeoutMS: 1000},
 	}
 	if rawOutput {
 		spec.ResponseMode = "passthrough"
@@ -37,7 +37,7 @@ func rawTarget(t *testing.T, handler http.HandlerFunc, rawOutput bool) *route {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	origin, _ := url.Parse(server.URL)
-	item := &route{spec: spec, plan: plan, evaluation: contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit), upstream: &upstream{pool: fixtureNodes(*origin), pools: outboundPools{short: server.Client(), continuous: server.Client()}, spec: fixtureUpstream(spec.UpstreamID)}}
+	item := &route{spec: spec, plan: plan, evaluation: contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit), service: &service{pool: fixtureNodes(*origin), pools: outboundPools{short: server.Client(), continuous: server.Client()}, spec: fixtureService(spec.ServiceID)}}
 	item.media = parseAccept(nil).negotiate(item)
 	return item
 }
@@ -85,7 +85,7 @@ func TestRawUploadAndDownloadPreserveBytesAndIsolateHeaders(t *testing.T) {
 }
 
 func TestRawKnownOversizeAndInvalidMediaRejectBeforeTransfer(t *testing.T) {
-	item := rawTarget(t, func(w http.ResponseWriter, r *http.Request) { t.Error("upstream called") }, true)
+	item := rawTarget(t, func(w http.ResponseWriter, r *http.Request) { t.Error("service called") }, true)
 	for _, test := range []struct {
 		media  string
 		size   int64
@@ -135,12 +135,12 @@ func TestRawUnknownDownloadLimitAbortsWithoutAppendingJSON(t *testing.T) {
 		}()
 		item.sendTransfer(response, r, &record, mapped, "trusted")
 	}()
-	if !aborted || !record.committed || record.code != "UPSTREAM_RESPONSE_INVALID" || record.execution.reason != reasonResponseLimit || !bytes.HasPrefix(response.Body.Bytes(), []byte("first")) || bytes.Contains(response.Body.Bytes(), []byte(`{"code"`)) {
+	if !aborted || !record.committed || record.code != "SERVICE_RESPONSE_INVALID" || record.execution.reason != reasonResponseLimit || !bytes.HasPrefix(response.Body.Bytes(), []byte("first")) || bytes.Contains(response.Body.Bytes(), []byte(`{"code"`)) {
 		t.Fatal("partial transfer was concealed", record.code, response.Body.Len())
 	}
 }
 
-func TestTransferCancellationStopsAnUpstreamRead(t *testing.T) {
+func TestTransferCancellationStopsAnServiceRead(t *testing.T) {
 	closed := make(chan struct{})
 	item := rawTarget(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -166,7 +166,7 @@ func TestTransferCancellationStopsAnUpstreamRead(t *testing.T) {
 	select {
 	case <-closed:
 	case <-time.After(2 * time.Second):
-		t.Fatal("upstream survived cancellation")
+		t.Fatal("service survived cancellation")
 	}
 }
 

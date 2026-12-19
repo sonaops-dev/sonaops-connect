@@ -46,13 +46,13 @@ func applicableScenarios(route contract.Route) []coverageCell {
 	add("duplex", route.WebSocketPolicy != nil)
 	add("raw", req.Raw != nil || route.PublicResponse.Raw != nil)
 	for _, status := range route.Outcome.ErrorStatuses {
-		add(errorScenario(status, status, "UPSTREAM_BUSINESS_ERROR"), true)
+		add(errorScenario(status, status, "SERVICE_BUSINESS_ERROR"), true)
 	}
 	if len(route.Outcome.Errors)+len(route.Outcome.ErrorStatuses) == 0 {
 		add("error", false)
 	}
 	for _, rule := range route.Outcome.Errors {
-		key := errorScenario(rule.UpstreamStatus, rule.Status, rule.Code)
+		key := errorScenario(rule.ServiceStatus, rule.Status, rule.Code)
 		if !slices.ContainsFunc(cells, func(cell coverageCell) bool { return cell.Scenario == key }) {
 			add(key, true)
 		}
@@ -69,7 +69,7 @@ func sampleScenarios(route contract.Route, in candidateSample) []string {
 	if in.ExpectedValidation != nil {
 		return []string{"validation"}
 	}
-	if len(route.Bindings) > 0 && in.ExpectedUpstream != nil {
+	if len(route.Bindings) > 0 && in.ExpectedService != nil {
 		paths = append(paths, "mapping")
 	}
 	if successfulSample(route, in) {
@@ -91,12 +91,12 @@ func sampleScenarios(route contract.Route, in candidateSample) []string {
 		}
 	}
 	for _, rule := range route.Outcome.Errors {
-		if rule.UpstreamStatus == in.Fixture.Status && rule.Status == in.Expected.Status && rule.Code == in.Expected.Code {
-			paths = append(paths, errorScenario(rule.UpstreamStatus, rule.Status, rule.Code))
+		if rule.ServiceStatus == in.Fixture.Status && rule.Status == in.Expected.Status && rule.Code == in.Expected.Code {
+			paths = append(paths, errorScenario(rule.ServiceStatus, rule.Status, rule.Code))
 			break
 		}
 	}
-	if in.Expected.Status == in.Fixture.Status && slices.Contains(route.Outcome.ErrorStatuses, in.Expected.Status) && in.Expected.Code == "UPSTREAM_BUSINESS_ERROR" {
+	if in.Expected.Status == in.Fixture.Status && slices.Contains(route.Outcome.ErrorStatuses, in.Expected.Status) && in.Expected.Code == "SERVICE_BUSINESS_ERROR" {
 		paths = append(paths, errorScenario(in.Expected.Status, in.Expected.Status, in.Expected.Code))
 	}
 	return paths
@@ -166,7 +166,7 @@ func (s *service) readCoverage(ctx context.Context, q coverageQuery) ([]coverage
 			}
 		}
 	}
-	for kind, id := range map[string]string{"api_group": route.GroupID, "upstream": route.UpstreamID} {
+	for kind, id := range map[string]string{"api_group": route.GroupID, "service": route.ServiceID} {
 		if err = requireResourceWith(ctx, tx.QueryRow, "apis:simulate", kind, id); err != nil {
 			return nil, err
 		}
@@ -184,7 +184,7 @@ func (s *service) readCoverage(ctx context.Context, q coverageQuery) ([]coverage
 	if err != nil {
 		return nil, err
 	}
-	upstream, upDigest, err := candidateUpstream(doc.Snapshot, route.UpstreamID)
+	service, upDigest, err := candidateService(doc.Snapshot, route.ServiceID)
 	if err != nil {
 		return nil, err
 	}
@@ -247,9 +247,9 @@ func (s *service) readCoverage(ctx context.Context, q coverageQuery) ([]coverage
  WHEN e.passed THEN 'passed' ELSE 'failed' END
  FROM latest a LEFT JOIN management.api_test_cases c
  ON c.id=a.case_id AND c.revision=a.revision AND c.archived_at IS NULL
- LEFT JOIN management.test_evidence e ON e.attempt_id=a.id AND e.candidate_digest=$3 AND e.upstream_revision_id=$4
- AND e.policy_digest=$5 AND e.compiler_digest=$6 AND e.upstream_digest=$7 AND e.asserted AND e.upstream_target='applied'
- AND e.input_digest=a.input_digest AND e.mode='simulate' ORDER BY a.case_key`, q.Plan, q.API, digest, upstream.Revision, policy, contract.CompilerDigest(), upDigest, valid)
+ LEFT JOIN management.test_evidence e ON e.attempt_id=a.id AND e.candidate_digest=$3 AND e.service_revision_id=$4
+ AND e.policy_digest=$5 AND e.compiler_digest=$6 AND e.service_digest=$7 AND e.asserted AND e.service_target='applied'
+ AND e.input_digest=a.input_digest AND e.mode='simulate' ORDER BY a.case_key`, q.Plan, q.API, digest, service.Revision, policy, contract.CompilerDigest(), upDigest, valid)
 	if err != nil {
 		return nil, err
 	}

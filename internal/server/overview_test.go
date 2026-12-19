@@ -51,14 +51,14 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 	// HTTP 200 is independent of the business outcome. Percentiles below
 	// are exact discrete observations from the fourteen 1..14 ms samples.
 	exec(`INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,
- outcome,upstream_observation,termination_reason,write_outcome_unknown)
+ outcome,service_observation,termination_reason,write_outcome_unknown)
  SELECT md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$3::jsonb,now()-n*interval '1 minute',gen_random_uuid()::text,$1,$2,'GET',200,'OUT_OF_STOCK','json',n,
  'rejected','ignored','business_rejected',false FROM generate_series(1,14) n`, first, one.ID, fixtureTiming)
 	exec(`INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,
- outcome,upstream_observation,termination_reason,write_outcome_unknown,event_count,first_event_ms) VALUES
+ outcome,service_observation,termination_reason,write_outcome_unknown,event_count,first_event_ms) VALUES
  (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$5,now()-interval '80 minutes',gen_random_uuid()::text,$1,$3,'GET',429,'RATE_LIMIT','json',110,'resource_limit','ignored','rate_limit',false,0,0),
  (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$5,now()-interval '10 minutes',gen_random_uuid()::text,$2,$3,'GET',200,'OK','sse',99000,'success','success','stream_closed',false,10,9),
- (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$5,now()-interval '5 minutes',gen_random_uuid()::text,$2,$3,'GET',502,'TIMEOUT','ndjson',40000,'upstream_failure','failure','first_event_timeout',false,0,0),
+ (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$5,now()-interval '5 minutes',gen_random_uuid()::text,$2,$3,'GET',502,'TIMEOUT','ndjson',40000,'service_failure','failure','first_event_timeout',false,0,0),
  (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$5,now()-interval '4 minutes',gen_random_uuid()::text,$2,$3,'GET',101,'OK','websocket',90000,'success','success','stream_closed',false,8,99),
  (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$5,now()-interval '3 minutes',gen_random_uuid()::text,$2,$3,'GET',499,'CANCELED','unmatched',2000,'cancelled','ignored','client_cancelled',false,0,0),
  (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$5,now()-interval '1 minute','forbidden-request',$1,$4,'GET',403,'FORBIDDEN','json',1,'rejected','ignored','authorization',false,0,0)`, first, second, one.ID, two.ID, fixtureTiming)
@@ -87,7 +87,7 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 		app.RecentFailures[0].Status != 200 || app.RecentFailures[0].Category != "rejected" || app.RecentFailures[0].ApplicationID != first {
 		t.Fatalf("incorrect application overview: %s", payload)
 	}
-	for _, hidden := range []string{two.ID, "forbidden-request", "private-credential-value", "upstream_observation", "actor_name", "policy_digest"} {
+	for _, hidden := range []string{two.ID, "forbidden-request", "private-credential-value", "service_observation", "actor_name", "policy_digest"} {
 		if strings.Contains(payload, hidden) {
 			t.Fatalf("portal exposed %q", hidden)
 		}
@@ -121,19 +121,19 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 	invoke(portal, s.portalOverview, "range=90d", 400, nil)
 	invoke(portal, s.portalOverview, "application_id="+first+"&application_id="+second, 400, nil)
 	invoke(admin, s.portalOverview, "", 403, nil)
-	invoke(admin, s.events, "upstream_id=invalid", 400, nil)
+	invoke(admin, s.events, "service_id=invalid", 400, nil)
 	id := platform.UUID()
-	exec("INSERT INTO audit.events(actor,action,subject) VALUES('admin','upstream.tested',$1),('admin','api.updated',$1)", id)
+	exec("INSERT INTO audit.events(actor,action,subject) VALUES('admin','service.tested',$1),('admin','api.updated',$1)", id)
 	var auditRows []event
-	invoke(admin, s.events, "upstream_id="+id, 200, &auditRows)
-	if len(auditRows) != 1 || auditRows[0].Action != "upstream.tested" {
-		t.Fatalf("unexpected upstream audit: %+v", auditRows)
+	invoke(admin, s.events, "service_id="+id, 200, &auditRows)
+	if len(auditRows) != 1 || auditRows[0].Action != "service.tested" {
+		t.Fatalf("unexpected service audit: %+v", auditRows)
 	}
 	exec("UPDATE audit.calls SET version_id=(SELECT version_id FROM gateway.active) WHERE app_id=$1", second)
 	var control overviewWorkspace
 	invoke(admin, s.overviewWorkspace, "range=1h", 200, &control)
-	if control.Signals == nil || len(control.Signals.Upstreams) != 1 || control.Signals.Upstreams[0].Failures != 1 || control.Signals.Upstreams[0].Success != 2 || control.Signals.Upstreams[0].Reason != "first_event_timeout" {
-		t.Fatalf("invalid upstream signals %+v", control.Signals)
+	if control.Signals == nil || len(control.Signals.Services) != 1 || control.Signals.Services[0].Failures != 1 || control.Signals.Services[0].Success != 2 || control.Signals.Services[0].Reason != "first_event_timeout" {
+		t.Fatalf("invalid service signals %+v", control.Signals)
 	}
 	if len(control.Unavailable) != 0 || control.Deployment == nil || control.Confirmation == nil ||
 		control.PublishedAt == nil || control.ActiveVersion == nil || control.PublishedAPIs != 2 ||

@@ -1,14 +1,14 @@
 # M8–M10 运行一致性定稿
 
-M8–M10 的最终设计统一任务关系、公开对象身份、传输预算、媒体协商及运行终态。平台以分组表达业务模块，批量授权固化为明确的 API ID，应用授权始终受所属开发者约束。平台由 Auth、Server、Gateway 三个服务组成，包含 Upstream、API Group、API、Developer、Application 五个核心实体。仅提供私网指标 API，不部署 Prometheus、Grafana、Alertmanager 或外部告警服务。
+M8–M10 的最终设计统一任务关系、公开对象身份、传输预算、媒体协商及运行终态。平台以分组表达业务模块，批量授权固化为明确的 API ID，应用授权始终受所属开发者约束。平台由 Auth、Server、Gateway 三个服务组成，包含 Service、API Group、API、Developer、Application 五个核心实体。仅提供私网指标 API，不部署 Prometheus、Grafana、Alertmanager 或外部告警服务。
 
-数据库直接维护唯一空库基线。快照使用 schema 13，ApiBundle 使用 sonaops.io/v9。解释器摘要覆盖任务校验、必填 Raw 正文和类型化响应校验。不增加旧格式读取、双写、别名、透传降级、兼容开关或过渡迁移。真实数据和既有预览不参与空库验收或数据重置。
+数据库直接维护唯一空库基线。快照使用 schema 14，ApiBundle 使用 sonaops.io/v10。解释器摘要覆盖任务校验、必填 Raw 正文和类型化响应校验。不增加旧格式读取、双写、别名、透传降级、兼容开关或过渡迁移。真实数据和既有预览不参与空库验收或数据重置。
 
 ## 最终执行规则
 
 ### 发布审核与网关部署
 
-运营后台在独立工作页预览发布和恢复。恢复沿用当前上游配置和平台策略，按所选版本的 API 契约与映射生成新版本。预览只列出实际变更，移除的公开路由单独提示访问影响。只有服务端返回候选 API 时才要求填写样例和运行测试。纯移除仍须审核并明确确认，不能记作测试通过。活动版本改变或预览过期时须重新生成预览，旧审核不能复用。服务端在提交时复核权限、版本和依赖。
+运营后台在独立工作页预览发布和恢复。恢复沿用当前服务配置和平台策略，按所选版本的 API 契约与映射生成新版本。预览只列出实际变更，移除的公开路由单独提示访问影响。只有服务端返回候选 API 时才要求填写样例和运行测试。纯移除仍须审核并明确确认，不能记作测试通过。活动版本改变或预览过期时须重新生成预览，旧审核不能复用。服务端在提交时复核权限、版本和依赖。
 
 发布事务记录主体类别和发布时的显示名称。浏览器账号取当时邮箱，管理客户端取客户端名称，外部操作员取已验证的主体标识。版本列表返回 `actor_type`，仅管理员或同一类别的发布主体可读取 `actor_name`。其他用户看到主体类别。网关数据库角色仅能读取版本 ID 和快照。
 
@@ -16,17 +16,17 @@ M8–M10 的最终设计统一任务关系、公开对象身份、传输预算�
 
 部署详情区分当前在线状态和发布确认结果。只有活动版本展示当前状态，范围为最近 15 秒内报告且未停止的进程。当前就绪要同时满足正在服务、已就绪、版本、代次和快照摘要匹配。发布确认只统计提交时选定的目标。提交时没有目标显示已提交，当前没有在线进程显示离线。展开诊断可核对进程 ID、加载代次和摘要。
 
-### 任务组与共享上游
+### 任务组与共享服务
 
-同一任务组的 上游 ID、公开基础路径及轮询间隔必须一致；角色不重复，完整目标快照必须包含 submit、status、lookup、cancel、result，可选 events。提交必须使用必填持久幂等键、202 及同组查询恢复路径。连接配置应用统一更新同一上游的已发布引用。
+同一任务组的 服务 ID、公开基础路径及轮询间隔必须一致；角色不重复，完整目标快照必须包含 submit、status、lookup、cancel、result，可选 events。提交必须使用必填持久幂等键、202 及同组查询恢复路径。连接配置应用统一更新同一服务的已发布引用。
 
-只修改单个成员的实现而不改变共同约定，允许单独发布。切换上游 ID、基础路径或共同轮询约定时，必须将受影响成员放入同一变更集。冲突信息列明任务组、角色和双方上游服务。普通发布、Bundle 合并后的完整候选、回滚及快照加载共用完整任务组校验；便携 Bundle 可以只导出获准成员，包内已有成员仍须一致，缺失成员由目标活动配置补齐后再次校验，不能发布半组。
+只修改单个成员的实现而不改变共同约定，允许单独发布。切换服务 ID、基础路径或共同轮询约定时，必须将受影响成员放入同一变更集。冲突信息列明任务组、角色和双方服务。普通发布、Bundle 合并后的完整候选、回滚及快照加载共用完整任务组校验；便携 Bundle 可以只导出获准成员，包内已有成员仍须一致，缺失成员由目标活动配置补齐后再次校验，不能发布半组。
 
 ### 公开任务身份
 
-契约执行保留原始公开路径，独立于可重命名或转换的上游路径绑定。JSON 的 status、cancel 返回 task_id 必须等于公开路径 id；events 每条 progress、done 均执行同一检查，终态与 done 完成标记保持一致。
+契约执行保留原始公开路径，独立于可重命名或转换的服务路径绑定。JSON 的 status、cancel 返回 task_id 必须等于公开路径 id；events 每条 progress、done 均执行同一检查，终态与 done 完成标记保持一致。
 
-submit 和 lookup 检查合法任务 ID 与状态；lookup 的请求 key 是幂等请求键，不要求等于返回 task_id。由上游根据可信开发者、应用及请求键关联持久任务。所有生成 Location 均在校验后构造本地地址。结果文件没有可见 ID，由上游核验路径 ID 与文件归属。原始字节、任务、文件存储及幂等去重仍由上游负责。
+submit 和 lookup 检查合法任务 ID 与状态；lookup 的请求 key 是幂等请求键，不要求等于返回 task_id。由服务根据可信开发者、应用及请求键关联持久任务。所有生成 Location 均在校验后构造本地地址。结果文件没有可见 ID，由服务核验路径 ID 与文件归属。原始字节、任务、文件存储及幂等去重仍由服务负责。
 
 运行调用、私网模拟/真实测试和候选证据使用相同响应及事件校验接口。错配数据不输出；流已提交时发送声明的错误事件或终止，不发送错配事件或拼接 JSON。任务身份在凭证脱敏后复核，避免脱敏改变标识后仍被输出。
 
@@ -40,34 +40,34 @@ submit 和 lookup 检查合法任务 ID 与状态；lookup 的请求 key 是幂�
 | `validate` | 在相同字节上严格校验 Schema，拒绝未声明字段，随后发送原始字节 | 校验成功状态及允许公开的业务错误正文，满足同一 Schema 后返回原始字节 |
 | `transform` | 按绑定、类型转换和表达式重建请求 | 只返回允许投影的字段和公开平台信封 |
 
-直接转发的 JSON 每个方向上限 1 MiB。允许未压缩的 `application/json` 和 `application/…+json`，可带 UTF-8 字符集。路径、查询和业务头仍按声明校验并同名重建，Host 取调度结果，认证信息和请求 ID 由网关生成。拒绝通过 Connection 指定的业务参数。不会复制客户端凭证、Cookie、上游 Set-Cookie、重定向或连接管理字段。按已验证字节重新确定消息长度。参考 [Go net/http](https://pkg.go.dev/net/http)、[RFC 9110 §7.6.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.1) 和 [RFC 9112 §6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3)。
+直接转发的 JSON 每个方向上限 1 MiB。允许未压缩的 `application/json` 和 `application/…+json`，可带 UTF-8 字符集。路径、查询和业务头仍按声明校验并同名重建，Host 取调度结果，认证信息和请求 ID 由网关生成。拒绝通过 Connection 指定的业务参数。不会复制客户端凭证、Cookie、服务 Set-Cookie、重定向或连接管理字段。按已验证字节重新确定消息长度。参考 [Go net/http](https://pkg.go.dev/net/http)、[RFC 9110 §7.6.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.1) 和 [RFC 9112 §6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3)。
 
-直接响应仅开放 `outcome.success_statuses` 和显式列出的 `outcome.error_statuses`。204、205 不发送正文。上游错误默认收敛，网关错误保留公开信封。写入已发送且无法确认结果时返回 `504 OUTCOME_UNKNOWN`。直接响应发现注入凭证回显时拒绝输出。两种直接响应模式均会公开整个合规业务正文，包括允许公开的错误内容。需要隐藏内部字段的接口应使用转换模式。私网测试返回诊断结构中的业务数据，公开端仅直接模式保留原始字节。Raw、任务、流式传输、Webhook 和 WebSocket 各自遵循专用协议。
+直接响应仅开放 `outcome.success_statuses` 和显式列出的 `outcome.error_statuses`。204、205 不发送正文。服务错误默认收敛，网关错误保留公开信封。写入已发送且无法确认结果时返回 `504 OUTCOME_UNKNOWN`。直接响应发现注入凭证回显时拒绝输出。两种直接响应模式均会公开整个合规业务正文，包括允许公开的错误内容。需要隐藏内部字段的接口应使用转换模式。私网测试返回诊断结构中的业务数据，公开端仅直接模式保留原始字节。Raw、任务、流式传输、Webhook 和 WebSocket 各自遵循专用协议。
 
 ### Raw 正文与双向预算
 
 JSON、SSE、Raw 共用出站请求构建、可信身份和终态分类，分别保留契约投影、逐事件处理和原始字节处理器。Raw 仅对经过审核的整体公开媒体启用；路径、查询、业务头、授权、凭证注入和出站限制继续受控，正文不进入 CEL。
 
-必填 Raw 请求若长度未知，先取得应用、API、上游和实例的并发租约，再在上游调用前探测一个字节。探测期间持续复核授权与续约，并受请求取消、令牌期限、上传空闲及传输总时限约束。EOF 拒绝，探测到的首字节进入普通上传读链，只计数一次。契约样例也拒绝长度为零的必填正文。总时限从处理正文元数据开始计算。
+必填 Raw 请求若长度未知，先取得应用、API、服务和实例的并发租约，再在服务调用前探测一个字节。探测期间持续复核授权与续约，并受请求取消、令牌期限、上传空闲及传输总时限约束。EOF 拒绝，探测到的首字节进入普通上传读链，只计数一次。契约样例也拒绝长度为零的必填正文。总时限从处理正文元数据开始计算。
 
-上游可能在上传仍进行时提前返回响应头。网关必须先确认完整上传，再提交成功响应；未接收完整上传的提前成功被拒绝。上传计量稳定后，已知响应长度必须满足：
+服务可能在上传仍进行时提前返回响应头。网关必须先确认完整上传，再提交成功响应；未接收完整上传的提前成功被拒绝。上传计量稳定后，已知响应长度必须满足：
 
 ```text
 response_length <= min(response_declared_max_bytes,
                        effective_bidirectional_max_bytes - consumed_upload_bytes)
 ```
 
-相等允许。客户端上传违反正文声明记为 `upload_limit`，上游下载违反响应声明记为 `upstream_response_limit`，双向治理额度耗尽记为 `transfer_budget`。未知长度使用同一归因，逐块计数、背压并在超限时中止。已提交的原始响应直接终止传输。上传不完整、响应截断和读写失败均记为未完成。上游须处理不完整的上传。
+相等允许。客户端上传违反正文声明记为 `upload_limit`，服务下载违反响应声明记为 `service_response_limit`，双向治理额度耗尽记为 `transfer_budget`。未知长度使用同一归因，逐块计数、背压并在超限时中止。已提交的原始响应直接终止传输。上传不完整、响应截断和读写失败均记为未完成。服务须处理不完整的上传。
 
 ### 媒体协商
 
-入口一次性协商完整 `Accept` 字段，合并多行，保留引号内逗号，再按媒体参数、具体度、通配符和合法 q 权重计算交集。具体的 q=0 排除优先于通配范围。无交集返回 406，且不调用上游。Raw 向上游发送规范化的获准类型、参数和偏好，并复核所选响应的实际 Content-Type。转换后的 JSON 和 SSE 的公开格式由网关生成，上游类型由各自契约校验。权重与具体度依据 [RFC 9110 的 Accept 规则](https://www.rfc-editor.org/rfc/rfc9110.html#name-accept)。
+入口一次性协商完整 `Accept` 字段，合并多行，保留引号内逗号，再按媒体参数、具体度、通配符和合法 q 权重计算交集。具体的 q=0 排除优先于通配范围。无交集返回 406，且不调用服务。Raw 向服务发送规范化的获准类型、参数和偏好，并复核所选响应的实际 Content-Type。转换后的 JSON 和 SSE 的公开格式由网关生成，服务类型由各自契约校验。权重与具体度依据 [RFC 9110 的 Accept 规则](https://www.rfc-editor.org/rfc/rfc9110.html#name-accept)。
 
 同等具体度的匹配项优先应用 q=0 排除。候选排序和实际媒体复核使用同一有效权重。字段或候选超过上限时在出站前返回 431。
 
 ### 执行终态、熔断及观测
 
-公开调用在下游交付结束后定案一次。固定枚举 `termination_reason` 表示实际原因，`outcome` 用于聚合，三态 `upstream_observation` 供熔断和观测使用。配置中的公开业务错误码仅用于公开响应和诊断。编译预留 `OK` 和 `STREAM_CLOSED`，允许业务使用其他同名字符串，实际分类由契约结果类型决定。JSON 和 SSE 的 CEL 预算耗尽均记为资源限制。
+公开调用在下游交付结束后定案一次。固定枚举 `termination_reason` 表示实际原因，`outcome` 用于聚合，三态 `service_observation` 供熔断和观测使用。配置中的公开业务错误码仅用于公开响应和诊断。编译预留 `OK` 和 `STREAM_CLOSED`，允许业务使用其他同名字符串，实际分类由契约结果类型决定。JSON 和 SSE 的 CEL 预算耗尽均记为资源限制。
 
 | outcome | 含义 |
 | --- | --- |
@@ -76,19 +76,19 @@ response_length <= min(response_declared_max_bytes,
 | cancelled / disconnected | 客户端取消 / 下游写出或刷新失败 |
 | revoked / expired | 实时撤权 / 令牌到期 |
 | resource_limit | 字节、总寿命、上传空闲或计算资源边界 |
-| upstream_failure | 连接、上游响应头/空闲超时、无效或不完整响应及上游 5xx |
+| service_failure | 连接、服务响应头/空闲超时、无效或不完整响应及服务 5xx |
 | dependency_failure | 授权依赖、并发租约、凭证或治理依赖不可用 |
 | internal_failure | 平台内部执行失败 |
 
-熔断采用 success、failure、ignored 三态。客户端取消、断开、撤权、令牌过期、平台资源限制和依赖故障均 ignored，不增加也不清空已有上游失败数；半开探测忽略时释放探测资格，保留原有打开状态。有效成功才恢复健康。连接、超时、损坏响应及当前策略纳入的全部上游 5xx 记 failure。 同一上游配置及其有效熔断参数在快照切换时保留熔断状态，在途请求继续记录同一熔断器。认证客户端和连接池按快照回收，已取得旧快照的请求结束后才释放。
+熔断采用 success、failure、ignored 三态。客户端取消、断开、撤权、令牌过期、平台资源限制和依赖故障均 ignored，不增加也不清空已有服务失败数；半开探测忽略时释放探测资格，保留原有打开状态。有效成功才恢复健康。连接、超时、损坏响应及当前策略纳入的全部服务 5xx 记 failure。 同一服务配置及其有效熔断参数在快照切换时保留熔断状态，在途请求继续记录同一熔断器。认证客户端和连接池按快照回收，已取得旧快照的请求结束后才释放。
 
 授权检查保留具体取消原因：对象/API/应用调用权撤销、来源限制或凭证版本失效属于撤权；数据库查询/Redis 租约/策略解析失败属于依赖故障。有限流与长期订阅原有首业务事件、保活及完成规则保持独立。
 
-审计将实际提交的 HTTP 状态、公开诊断码、终态、终止原因、上游观察及 `write_outcome_unknown` 分开记录。控制台、门户和指标直接使用同一执行结果。统一 ResponseWriter 记录实际写出字节。SSE 保留独立的握手、首事件、连接寿命、事件量、活跃连接和按流类型标注的终止计数。指标标签固定，审计只保留元数据。
+审计将实际提交的 HTTP 状态、公开诊断码、终态、终止原因、服务观察及 `write_outcome_unknown` 分开记录。控制台、门户和指标直接使用同一执行结果。统一 ResponseWriter 记录实际写出字节。SSE 保留独立的握手、首事件、连接寿命、事件量、活跃连接和按流类型标注的终止计数。指标标签固定，审计只保留元数据。
 
 ### 节点调度、排空与故障转移
 
-每个 Gateway 按上游修订维护独立节点池。新池从启用节点可选开始，停用节点不进入调度和探测。普通新调用优先主节点，主节点都被摘除或熔断时才选择备用节点。没有可选节点时返回 503 `UPSTREAM_UNAVAILABLE`。切换配置后旧快照停止定时探测，在途请求和已建立的 SSE、NDJSON、Raw、WebSocket 仍由原节点服务到结束。运维下线节点时，先将其停用并等待各网关加载新快照，再确认旧连接排空。
+每个 Gateway 按服务修订维护独立节点池。新池从启用节点可选开始，停用节点不进入调度和探测。普通新调用优先主节点，主节点都被摘除或熔断时才选择备用节点。没有可选节点时返回 503 `SERVICE_UNAVAILABLE`。切换配置后旧快照停止定时探测，在途请求和已建立的 SSE、NDJSON、Raw、WebSocket 仍由原节点服务到结束。运维下线节点时，先将其停用并等待各网关加载新快照，再确认旧连接排空。
 
 - `weighted_round_robin` 使用平滑加权轮询。`least_connections` 先选择活动请求数与权重之比最低的节点，同值时平滑加权。活动请求从取得节点计到最终结算，流式连接在整个会话内占用一次。权重控制一台 Gateway 内可选节点之间的相对分配，不能保证跨网关的短时比例。
 - 定时探测在首个间隔后开始。每个启用节点独立发送 HEAD，同一节点的定时探测不重叠，每个 Gateway 与手动探测共享 16 个并发名额。同一修订跨快照保留下一次探测时间，发布其他 API 不会延后恢复。配置健康路径时必须返回 2xx，路径留空时访问根路径并接受低于 500 的状态。沿用连接测试的出口限制、认证和 TLS 策略，不跟随重定向。每次探测使用独立的请求 ID，签名探测的 JWT 逐节点签发。获取探测凭证失败及快照退役取消均不计入节点故障。
@@ -116,7 +116,7 @@ JSON、Raw→JSON、Raw 下载和 SSE 握手按相同规则区分未发送、已
 
 Raw 成功响应头确认包含状态、内容编码、声明媒体和已知长度契约。确认后的剩余治理额度不足、实际协商失败或下游断开属于交付阶段。未知长度按小于两侧剩余额度的读块处理，并额外读取至多一个字节确定先触及的限制。相同边界优先归因到契约。错误正文也计入双向流量预算。
 
-Raw 上传完成后开始计算上游响应头时限。有限 SSE 在握手成功且刷新后开始首业务事件时限。端到端首事件监测仍包含上传和握手。公开 OpenAPI 3.2 的流项 `data` 使用字符串类型并声明内嵌 JSON Schema，生命周期扩展标注完成事件、错误事件和续传约定。[OpenAPI 3.2 SSE](https://spec.openapis.org/oas/v3.2.0.html#special-considerations-for-server-sent-events)
+Raw 上传完成后开始计算服务响应头时限。有限 SSE 在握手成功且刷新后开始首业务事件时限。端到端首事件监测仍包含上传和握手。公开 OpenAPI 3.2 的流项 `data` 使用字符串类型并声明内嵌 JSON Schema，生命周期扩展标注完成事件、错误事件和续传约定。[OpenAPI 3.2 SSE](https://spec.openapis.org/oas/v3.2.0.html#special-considerations-for-server-sent-events)
 
 提供幂等查询契约的操作使用原键恢复，任务提交查询原键对应的任务，取消查询同一任务 ID。其他写入提示先向服务核实结果。只有显式策略允许、有效请求可重建且写入已确认未发送时，才能有预算地重试写请求。安全读取可按显式预算重试。原始传输和已开始输出的流均不自动重放。
 
@@ -126,27 +126,27 @@ Raw 上传完成后开始计算上游响应头时限。有限 SSE 在握手成�
 
 | 编号 | 验收约束 | 主要入口 |
 | --- | --- | --- |
-| R01–R02 | 混用上游和仅切 submit 拒绝；单成员实现变更允许、全组上游切换允许 | TestTaskFamilySharesUpstreamAndAllowsImplementationChanges；完整候选/快照校验 |
+| R01–R02 | 混用服务和仅切 submit 拒绝；单成员实现变更允许、全组服务切换允许 | TestTaskFamilySharesServiceAndAllowsImplementationChanges；完整候选/快照校验 |
 | R03 | status/cancel JSON ID 错配拒绝；lookup 不混淆请求键和任务 ID；样例不能成为成功证据 | contract 任务测试；TestR03CandidateEvidenceRejectsTaskIdentityMismatch |
 | R04 | SSE 中途换 ID 不泄露错配事件，受控错误终止 | TestR04TaskStreamRejectsIdentityChangeWithoutExposingPayload |
 | R05–R06 | 已知下载超有效额度、上传消耗额度后下载、恰好等值、提前响应计量一致 | Raw Go 回归；真实应用额度 HTTP/TLS 验收 |
 | R07 | 未知长度必填空正文拒绝；首字节完整重放且只计数一次；空闲和取消有界 | Raw Go 回归；真实 chunked 空正文 |
-| R08 | 权重、具体度、通配符、q=0、实际返回媒体复核，空交集不调用上游 | accept 测试；真实 406 |
+| R08 | 权重、具体度、通配符、q=0、实际返回媒体复核，空交集不调用服务 | accept 测试；真实 406 |
 | R09 | 连续取消不误熔断；保留既有失败数；半开探测取消释放；JSON 下游写失败不记录成功 | circuit/请求指标/实际取消回归 |
-| R10–R11 | 撤权、依赖故障和令牌到期终止保留具体原因，不污染上游健康 | Raw/SSE 取消与令牌测试；完整部署撤权/过期验收 |
+| R10–R11 | 撤权、依赖故障和令牌到期终止保留具体原因，不污染服务健康 | Raw/SSE 取消与令牌测试；完整部署撤权/过期验收 |
 | R12 | 未知长度下载超限后终止，不追加 JSON，不记录完成 | Raw Go 与 HTTP/TLS 验收 |
-| R13 | 任务提交结果未知按原键找回，同键重试不创建重复任务 | tasks HTTP/TLS 持久上游验收 |
+| R13 | 任务提交结果未知按原键找回，同键重试不创建重复任务 | tasks HTTP/TLS 持久服务验收 |
 | R14 | Raw/JSON/SSE 混合负载、字节完整、0 请求错误 | Raw 专项 36 次请求、并发 6；常规 JSON/SSE 容量门禁 |
-| R15 | 同名公开业务错误仍是业务拒绝，保留有效上游观察 | Gateway 响应归因回归 |
+| R15 | 同名公开业务错误仍是业务拒绝，保留有效服务观察 | Gateway 响应归因回归 |
 | R16 | 编译拒绝保留的成功码 | 契约编译与响应测试 |
-| R17 | 完整上传后等待上游响应超时，保留结果未知和真实原因 | Gateway 响应头预算回归 |
+| R17 | 完整上传后等待服务响应超时，保留结果未知和真实原因 | Gateway 响应头预算回归 |
 | R18 | JSON、Raw→JSON、Raw 下载和 SSE 统一判断写结果与令牌到期 | Gateway 写入确定性回归 |
 | R19 | JSON CEL 超预算，熔断状态不变 | 契约与 Gateway 预算回归 |
-| R20 | 首字节等待占用并发租约，拒绝不调用上游，取消时回收 | 真实 HTTP/TLS Raw 专项 |
+| R20 | 首字节等待占用并发租约，拒绝不调用服务，取消时回收 | 真实 HTTP/TLS Raw 专项 |
 | R21 | 多行 Accept、带引号参数、q=0、无交集以及响应复核 | parser 回归与 HTTP/TLS |
 | R22–R23 | 未知长度违反声明和超治理额度分别归因 | 真实 HTTP/TLS Raw 专项 |
 | R24 | 同栈、同资源、预热后交替三轮对比 HTTP/TLS | [容量记录](CAPACITY.md) |
-| R25 | 每轮三条长连接，三轮 HTTP 和三轮 TLS，验证上游、租约和审计释放 | [容量记录](CAPACITY.md) |
+| R25 | 每轮三条长连接，三轮 HTTP 和三轮 TLS，验证服务、租约和审计释放 | [容量记录](CAPACITY.md) |
 
 现行验证包括受影响的 Go 测试、全仓库 race 和 vet、四项真实 SQL 生命周期检查、前端类型检查与构建，以及格式检查。在独立空库环境执行 M8 指标、M9/M10 HTTP/TLS 和相关部署验收。记录结果和未验证边界，并在目标环境执行生产容量压测。
 
@@ -174,11 +174,11 @@ Raw 上传完成后开始计算上游响应头时限。有限 SSE 在握手成�
 | 错误 | 0 | 0 |
 | 资源释放（秒） | 0.90 | 0.78 |
 
-Raw 混合测试在 HTTP/TLS 各执行 36 次请求、并发 6，错误均为 0；JSON/raw/SSE 成功与应用预算失败的审计结果均与上游观察一致。生成 sqlc 后的存储代码无差异。实际网络回归区分首字节探测和后续上传的空闲超时、治理总寿命及客户端取消；连续 10 次 race 复验通过。SSE 上游累计字节预算超限同样属于 resource_limit，不能损坏上游健康。
+Raw 混合测试在 HTTP/TLS 各执行 36 次请求、并发 6，错误均为 0；JSON/raw/SSE 成功与应用预算失败的审计结果均与服务观察一致。生成 sqlc 后的存储代码无差异。实际网络回归区分首字节探测和后续上传的空闲超时、治理总寿命及客户端取消；连续 10 次 race 复验通过。SSE 服务累计字节预算超限同样属于 resource_limit，不能损坏服务健康。
 
-验收期间曾有一次整套 TLS 退出检查未在原 3 秒窗口内观察到上游释放。独立 TLS 退出复验约 12.42 秒完成宽限和退出，随后整套 TLS 复验通过；未放宽阈值。原失败记录保留为 .local/opt-tls-drain-failure.log，独立复验为 opt-drain-tls.log。首次超时根因未再次复现，不把复验通过解释为已定位其根因。
+验收期间曾有一次整套 TLS 退出检查未在原 3 秒窗口内观察到服务释放。独立 TLS 退出复验约 12.42 秒完成宽限和退出，随后整套 TLS 复验通过；未放宽阈值。原失败记录保留为 .local/opt-tls-drain-failure.log，独立复验为 opt-drain-tls.log。首次超时根因未再次复现，不把复验通过解释为已定位其根因。
 
-未验证生产环境峰值、长期压力、目标网络及上游特定负载下的容量。初次退出超时的根因尚未定位。当前交付是本地独立空库的功能、故障和固定负载验收；不包含外部监控部署。
+未验证生产环境峰值、长期压力、目标网络及服务特定负载下的容量。初次退出超时的根因尚未定位。当前交付是本地独立空库的功能、故障和固定负载验收；不包含外部监控部署。
 
 ## 本轮执行精简验收（2026-12-16）
 
@@ -199,37 +199,37 @@ R15–R25 补充主链路和真实部署回归。保留 R01–R14。对比数据
 
 完整部署与浏览器验收先运行。最后发现的三个边界由最终代码的 Go race、vet 和 Raw HTTP/TLS 专项复验覆盖。边界分别为 SSE 已确认完成时下游断开、Raw 套接字超时的令牌归因，以及 Raw→SSE 读取错误正文的双向预算。审计和指标不重复分类。限额比较使用契约的统一字段定义，任务响应头共享任务解析，创建 API 复用请求绑定组件和草稿打开流程。
 
-原完整 HTTP 夹具对两个写入响应漂移仍断言 502。按写结果未知规范改为 504，首轮失败保留在 `.local/runtime-full-http-original-assertion.log`。任务浏览器初次审计验证受日志分页影响，修正筛选后通过。两次退出观测超门槛和历史 TLS 上游活动异常分别留存，生产峰值及长期负载尚未测量。
+原完整 HTTP 夹具对两个写入响应漂移仍断言 502。按写结果未知规范改为 504，首轮失败保留在 `.local/runtime-full-http-original-assertion.log`。任务浏览器初次审计验证受日志分页影响，修正筛选后通过。两次退出观测超门槛和历史 TLS 服务活动异常分别留存，生产峰值及长期负载尚未测量。
 
 
-## 上游连接池隔离
+## 服务连接池隔离
 
-每个活动快照为每个上游分开维护普通 HTTP 和持续传输连接池。JSON 与探测沿用每主机 64 条连接的上限。SSE、NDJSON 和 Raw 使用持续传输池，其每主机连接上限取平台的单上游和单实例最大流数的较小值。WebSocket 继续使用独立的 HTTP/1.1 升级传输。实际持续请求在拨号前仍须取得应用、API、上游和实例四个维度的 Redis 租约。
+每个活动快照为每个服务分开维护普通 HTTP 和持续传输连接池。JSON 与探测沿用每主机 64 条连接的上限。SSE、NDJSON 和 Raw 使用持续传输池，其每主机连接上限取平台的单服务和单实例最大流数的较小值。WebSocket 继续使用独立的 HTTP/1.1 升级传输。实际持续请求在拨号前仍须取得应用、API、服务和实例四个维度的 Redis 租约。
 
-两个池共用相同的出口校验、超时与重定向约束。每个客户端证书版本也分别持有两个池，轮换时关闭旧版本的闲置连接。快照被替换且最后一个使用者退出后统一释放。熔断状态仍按上游配置共享。评估部署资源时需计入两类连接及快照交接期间的在途连接。
+两个池共用相同的出口校验、超时与重定向约束。每个客户端证书版本也分别持有两个池，轮换时关闭旧版本的闲置连接。快照被替换且最后一个使用者退出后统一释放。熔断状态仍按服务配置共享。评估部署资源时需计入两类连接及快照交接期间的在途连接。
 
 ### 分组诊断
 
 运营调用日志可按发布版本 ID 与其他筛选条件组合查询，点击「调用分析」使用已应用条件。管理接口 `GET /v1/logs/analysis` 与日志列表共享可见性及筛选逻辑，不接受分页游标。未指定时间时取最近 24 小时，最多 30 天，默认按次数展示前 50 组。每组采用实际执行版本、协议、终止原因与公开结果码。非成功模式替换结果分类筛选，慢请求模式沿用已应用耗时下限或默认 1000 ms。
 
-P95 采用离散分位数。流按有首事件记录的首事件耗时，WebSocket 按会话时长。授权、请求映射、上游尝试总时长和下游写出分别排除缺失样本，不同阶段可能重叠。点击样本追踪可按组内耗时最长记录的 Trace ID 继续查询，耗时全部缺失时取最大记录 ID。分组统计不受列表分页影响。门户不提供发布版本或追踪筛选及分组查询。
+P95 采用离散分位数。流按有首事件记录的首事件耗时，WebSocket 按会话时长。授权、请求映射、服务尝试总时长和下游写出分别排除缺失样本，不同阶段可能重叠。点击样本追踪可按组内耗时最长记录的 Trace ID 继续查询，耗时全部缺失时取最大记录 ID。分组统计不受列表分页影响。门户不提供发布版本或追踪筛选及分组查询。
 
 ### Contract deviations and repeated failures
 
 In the console, open call analysis and select contract deviations. The management
-`GET /logs/analysis` operation accepts `deviations=true` and `upstream_id` in
+`GET /logs/analysis` operation accepts `deviations=true` and `service_id` in
 addition to the time, API, release and terminal filters of the log list.
-Gateway records the selected upstream ID at routing time and a bounded category
+Gateway records the selected service ID at routing time and a bounded category
 for rejected request fields, malformed queries and JSON bodies, unsupported input media, invalid
-messages and invalid upstream responses/events. These are observed terminal
+messages and invalid service responses/events. These are observed terminal
 failures only. No request or response samples, validator messages, field names
 or values are stored. A business code alone cannot create a deviation.
 
 Groups expose first/last matches, six equal chronological counts over the
 half-open requested interval, and a SHA-256 signature of the API, visible
-upstream ID, protocol, terminal reason, public code and deviation. Release
+service ID, protocol, terminal reason, public code and deviation. Release
 is a grouping dimension outside the signature so the same failure can be
-compared across releases. Names reflect current metadata. Missing upstream
-read permission hides the upstream dimension and prevents matches by its ID.
+compared across releases. Names reflect current metadata. Missing service
+read permission hides the service dimension and prevents matches by its ID.
 Use signatures only within the same visibility scope. The limit applies after
 grouping. The counts describe retained call logs, not traffic-adjusted rates.

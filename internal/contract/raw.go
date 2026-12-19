@@ -115,11 +115,11 @@ func validateRawTransfer(route Route) error {
 		if err := route.PublicRequest.Raw.Validate(true); err != nil {
 			return err
 		}
-		if err := route.UpstreamRequest.Raw.Validate(true); err != nil {
+		if err := route.ServiceRequest.Raw.Validate(true); err != nil {
 			return err
 		}
 	}
-	if rawRequest != (route.UpstreamRequest.Format == "raw") {
+	if rawRequest != (route.ServiceRequest.Format == "raw") {
 		return errors.New("raw request bytes require raw format on both request sides")
 	}
 	if !rawRequest && !rawResponse {
@@ -137,12 +137,12 @@ func validateRawTransfer(route Route) error {
 	}
 	if rawRequest {
 		for _, media := range route.PublicRequest.Raw.MediaTypes {
-			if !slices.Contains(route.UpstreamRequest.Raw.MediaTypes, media) {
-				return errors.New("upstream must accept each public raw request media type")
+			if !slices.Contains(route.ServiceRequest.Raw.MediaTypes, media) {
+				return errors.New("service must accept each public raw request media type")
 			}
 		}
-		if route.PublicRequest.Raw.MaxBytes > route.UpstreamRequest.Raw.MaxBytes || route.PublicRequest.BodyRequired != route.UpstreamRequest.BodyRequired {
-			return errors.New("raw request limits and required-body semantics must satisfy the upstream")
+		if route.PublicRequest.Raw.MaxBytes > route.ServiceRequest.Raw.MaxBytes || route.PublicRequest.BodyRequired != route.ServiceRequest.BodyRequired {
+			return errors.New("raw request limits and required-body semantics must satisfy the service")
 		}
 	}
 	if rawResponse {

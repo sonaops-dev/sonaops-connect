@@ -50,7 +50,7 @@ func verifyQuality(t *testing.T, ctx, limited context.Context, s *service, w *pg
 	if _, err = s.updateQuality(ctx, id, first); err == nil {
 		t.Fatal("stale update")
 	}
-	_, err = w.Exec(ctx, `INSERT INTO audit.calls(trace_id,span_id,request_id,app_id,api_id,method,status,code,latency_ms,event_count,first_event_ms,outcome,upstream_observation,termination_reason,write_outcome_unknown,response_format,timing)
+	_, err = w.Exec(ctx, `INSERT INTO audit.calls(trace_id,span_id,request_id,app_id,api_id,method,status,code,latency_ms,event_count,first_event_ms,outcome,service_observation,termination_reason,write_outcome_unknown,response_format,timing)
  SELECT md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),gen_random_uuid()::text,'',$1,'GET',200,'OK',200,n,ms,'success','success','completed',false,fmt,$2
  FROM (VALUES('sse',1,10),('websocket',1,12),('websocket',0,0)) x(fmt,n,ms)`, id, fixtureTiming)
 	if err != nil {

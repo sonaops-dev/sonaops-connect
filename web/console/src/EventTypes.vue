@@ -106,7 +106,7 @@ function open(next: NonNullable<typeof action.value>, item?: ManagedEvent) {
     if (next === 'create' || next === 'importType') {
       imported.value = undefined
       ;[groups.value, sources.value] = await Promise.all([
-        admin.list<Choice>('groups'),
+        admin.list<Choice>('api-groups'),
         admin
           .list<Choice & { scopes: string[]; enabled: boolean }>('management-clients')
           .then((items) => items.filter((c) => c.enabled && c.scopes.includes('events:publish'))),

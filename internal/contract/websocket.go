@@ -29,8 +29,8 @@ type WebSocketMessage struct {
 
 type WebSocketPolicy struct {
 	WebSocketLimits
-	ClientToUpstream WebSocketMessage `json:"client_to_upstream"`
-	UpstreamToClient WebSocketMessage `json:"upstream_to_client"`
+	ClientToService WebSocketMessage `json:"client_to_service"`
+	ServiceToClient WebSocketMessage `json:"service_to_client"`
 }
 
 type PublicWebSocketPolicy struct {
@@ -58,8 +58,8 @@ func compileWebSocket(route Route) (*webSocketPlan, error) {
 	}
 	if p == nil || r.Format != "websocket" || r.Mode != "session" || r.Status != 101 ||
 		r.Schema != nil || r.Mapping != nil || r.Raw != nil || len(r.Events) != 0 ||
-		route.Method != http.MethodGet || route.UpstreamMethod != http.MethodGet ||
-		route.PublicRequest.Format != "none" || route.UpstreamRequest.Format != "none" ||
+		route.Method != http.MethodGet || route.ServiceMethod != http.MethodGet ||
+		route.PublicRequest.Format != "none" || route.ServiceRequest.Format != "none" ||
 		route.TransferPolicy != nil || route.StreamPolicy != nil || route.Task != nil ||
 		!slices.Equal(route.Outcome.SuccessStatuses, []int{101}) || route.Outcome.Success != nil ||
 		route.CallPolicy != nil {
@@ -85,13 +85,13 @@ func compileWebSocket(route Route) (*webSocketPlan, error) {
 		}
 		seenOrigins[origin] = true
 	}
-	client, err := compileWebSocketMessage(p.ClientToUpstream)
+	client, err := compileWebSocketMessage(p.ClientToService)
 	if err != nil {
-		return nil, fmt.Errorf("client_to_upstream: %w", err)
+		return nil, fmt.Errorf("client_to_service: %w", err)
 	}
-	server, err := compileWebSocketMessage(p.UpstreamToClient)
+	server, err := compileWebSocketMessage(p.ServiceToClient)
 	if err != nil {
-		return nil, fmt.Errorf("upstream_to_client: %w", err)
+		return nil, fmt.Errorf("service_to_client: %w", err)
 	}
 	return &webSocketPlan{limits: limits, client: client, server: server}, nil
 }

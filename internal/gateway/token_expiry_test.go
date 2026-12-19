@@ -59,8 +59,8 @@ func TestStreamTokenExpiryIsDistinctFromClientCancellation(t *testing.T) {
 			if kind == "client" && strings.Contains(response.Body.String(), "STREAM_TOKEN_EXPIRED") {
 				t.Fatal("client cancellation mislabeled as token expiry")
 			}
-			if target.upstream.pool.nodes[0].breaker.failures != 0 {
-				t.Fatal("authorization expiry counted as upstream circuit failure")
+			if target.service.pool.nodes[0].breaker.failures != 0 {
+				t.Fatal("authorization expiry counted as service circuit failure")
 			}
 			if record.execution.reason != reason {
 				t.Fatalf("got metric reason %q want %q", record.execution.reason, reason)
@@ -73,7 +73,7 @@ func TestTokenExpiryBeforeHandshakeProducesControlledUnauthorized(t *testing.T) 
 	for _, pending := range []bool{false, true} {
 		target := streamFixture(t, "subscription", func(w http.ResponseWriter, r *http.Request) {
 			if !pending {
-				t.Error("expired token reached upstream")
+				t.Error("expired token reached service")
 			}
 			<-r.Context().Done()
 		})
@@ -89,8 +89,8 @@ func TestTokenExpiryBeforeHandshakeProducesControlledUnauthorized(t *testing.T) 
 		if response.Code != 401 || record.code != "STREAM_TOKEN_EXPIRED" || record.streamHandshake || record.execution.reason != reasonExpired {
 			t.Fatalf("invalid expired handshake %d %+v", response.Code, record)
 		}
-		if target.upstream.pool.nodes[0].breaker.failures != 0 {
-			t.Fatal("expired handshake counted as upstream failure")
+		if target.service.pool.nodes[0].breaker.failures != 0 {
+			t.Fatal("expired handshake counted as service failure")
 		}
 	}
 }
@@ -98,7 +98,7 @@ func TestTokenExpiryBeforeHandshakeProducesControlledUnauthorized(t *testing.T) 
 func TestExpiryAfterUnsafeRequestWritePreservesUnknownOutcome(t *testing.T) {
 	target := streamFixture(t, "subscription", func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
 	target.spec.Method = "POST"
-	target.spec.UpstreamMethod = "POST"
+	target.spec.ServiceMethod = "POST"
 	ctx, cancel := context.WithDeadlineCause(context.Background(), time.Now().Add(30*time.Millisecond), errStreamTokenExpired)
 	defer cancel()
 	record := &callRecord{requestID: platform.UUID()}
@@ -107,7 +107,7 @@ func TestExpiryAfterUnsafeRequestWritePreservesUnknownOutcome(t *testing.T) {
 	if response.Code != 504 || record.code != "OUTCOME_UNKNOWN" || !record.execution.writeUnknown || record.execution.reason != reasonExpired {
 		t.Fatalf("written operation falsely classified as rejected %d %+v", response.Code, record)
 	}
-	if target.upstream.pool.nodes[0].breaker.failures != 0 {
-		t.Fatal("expired authorization counted as upstream failure")
+	if target.service.pool.nodes[0].breaker.failures != 0 {
+		t.Fatal("expired authorization counted as service failure")
 	}
 }

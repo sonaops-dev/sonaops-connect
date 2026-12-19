@@ -7,7 +7,7 @@ import urllib.request
 from uuid import uuid4
 
 
-def publish_dependency_stream(a, admin, base_api, upstream):
+def publish_dependency_stream(a, admin, base_api, service):
     schema = a.object_schema({"text": {"type": "string"}}, "text")
     stream = admin.post(
         a.console,
@@ -15,17 +15,17 @@ def publish_dependency_stream(a, admin, base_api, upstream):
         {
             "name": "Dependency stream",
             "group_id": base_api["group_id"],
-            "upstream_id": upstream["id"],
+            "service_id": service["id"],
             "method": "GET",
             "path": "/api/dependencies/events",
-            "upstream_method": "GET",
-            "upstream_path": "/sse/cancel",
+            "service_method": "GET",
+            "service_path": "/sse/cancel",
             "timeout_ms": 3000,
             "rate_per_minute": 1000,
             "request_mode": "transform",
             "response_mode": "transform",
             "public_request": {"format": "none"},
-            "upstream_request": {"format": "none"},
+            "service_request": {"format": "none"},
             "bindings": [],
             "public_response": {
                 "mode": "events",
@@ -59,7 +59,7 @@ def publish_dependency_stream(a, admin, base_api, upstream):
     return stream
 
 
-def pending_batch(a, admin, upstream, routes):
+def pending_batch(a, admin, service, routes):
     for route in routes:
         case = a.sample_for({"api_id": route["id"], "definition": route})
         admin.json(
@@ -68,17 +68,17 @@ def pending_batch(a, admin, upstream, routes):
             method="PUT",
             payload={"generation": 0, "definition": case["source"]["definition"]},
         )
-    draft = a.upstream_draft("fixture-secondary", a.settings["FIXTURE_SECONDARY_IP"])
-    a.update_upstream(admin, upstream, draft)
-    preview = a.preview_upstream(admin, upstream)
+    draft = a.service_draft("fixture-secondary", a.settings["FIXTURE_SECONDARY_IP"])
+    a.update_service(admin, service, draft)
+    preview = a.preview_service(admin, service)
     path = f"/manage/admin/change-sets/{preview['id']}/regressions"
     run = admin.post(a.console, path, {"revision": preview["revision"]})
     assert run["status"] == "running"
     return preview["id"], f"{path}/{run['id']}/batches"
 
 
-def check_dependencies(a, admin, base_api, upstream):
-    stream = publish_dependency_stream(a, admin, base_api, upstream)
+def check_dependencies(a, admin, base_api, service):
+    stream = publish_dependency_stream(a, admin, base_api, service)
     owner = a.provision(
         admin,
         "dependencies-" + secrets.token_hex(4) + "@fixture.invalid",
@@ -161,7 +161,7 @@ def check_dependencies(a, admin, base_api, upstream):
 
     standalone = a.scenario == "dependency"
     if standalone:
-        preview_id, batches = pending_batch(a, admin, upstream, [base_api, stream])
+        preview_id, batches = pending_batch(a, admin, service, [base_api, stream])
     database_stream = open_stream()
     failed_group = "Uncommitted dependency test " + secrets.token_hex(4)
     try:
@@ -174,7 +174,10 @@ def check_dependencies(a, admin, base_api, upstream):
         if standalone:
             admin.post(a.console, batches, {"batch_id": str(uuid4())}, 503)
         admin.post(
-            a.console, "/manage/admin/groups", {"name": failed_group, "description": ""}, 503
+            a.console,
+            "/manage/admin/api-groups",
+            {"name": failed_group, "description": "", "product_id": service["owner_product_id"]},
+            503,
         )
         expect_closed(database_stream, max(0, 18 - (time.monotonic() - failed_at)))
     finally:
@@ -187,7 +190,7 @@ def check_dependencies(a, admin, base_api, upstream):
         flush=True,
     )
     assert all(
-        group["name"] != failed_group for group in admin.json(a.console, "/manage/admin/groups")
+        group["name"] != failed_group for group in admin.json(a.console, "/manage/admin/api-groups")
     )
     print(
         "PASS PostgreSQL outage rejects calls and configuration writes, closes active stream, and recovers without uncommitted mutation",
@@ -196,9 +199,9 @@ def check_dependencies(a, admin, base_api, upstream):
 
     if standalone:
         # Descriptive metadata leaves release evidence valid. Change the actual destination.
-        a.update_upstream(admin, upstream, a.upstream_draft("fixture", a.settings["FIXTURE_IP"]))
+        a.update_service(admin, service, a.service_draft("fixture", a.settings["FIXTURE_IP"]))
         admin.post(a.console, batches, {"batch_id": str(uuid4())}, 409)
-        a.upstream_action(admin, upstream, "apply", {"preview_id": preview_id, "note": ""}, 409)
+        a.service_action(admin, service, "apply", {"preview_id": preview_id, "note": ""}, 409)
         print(
             "PASS unavailable batch and obsolete preview cannot commit after recovery", flush=True
         )

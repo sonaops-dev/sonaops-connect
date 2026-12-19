@@ -80,24 +80,24 @@ export interface Session {
 export interface GovernanceLimits {
   application_rate_per_minute?: number
   api_rate_per_minute?: number
-  upstream_rate_per_minute?: number
+  service_rate_per_minute?: number
   instance_rate_per_minute?: number
   rate_per_minute?: number
   timeout_ms?: number
   max_streams_per_application?: number
   max_streams_per_api?: number
-  max_streams_per_upstream?: number
+  max_streams_per_service?: number
   max_streams_per_instance?: number
   max_stream_bytes?: number
   max_stream_duration_ms?: number
 }
 export interface EffectiveGovernance {
   limits: Required<GovernanceLimits>
-  sources: Record<string, 'platform' | 'upstream' | 'api' | 'application'>
+  sources: Record<string, 'platform' | 'service' | 'api' | 'application'>
 }
 export interface CallPolicy {
   public_semantics: 'safe' | 'idempotent' | 'write'
-  upstream_semantics: 'safe' | 'idempotent' | 'write'
+  service_semantics: 'safe' | 'idempotent' | 'write'
   idempotency?: { required: true; retention_seconds: number; result_path?: string }
   retry?: { max_attempts: number; backoff_ms: number; budget_ms: number }
 }
@@ -206,18 +206,20 @@ export interface PublicError {
 }
 
 export interface ErrorRule extends PublicError {
-  upstream_status: number
+  service_status: number
   business?: Predicate
 }
 
 export interface APIIdentity {
+  product_id?: string
+  product?: string
   id?: string
   name: string
   description?: string
   group_id: string
   group?: string
-  upstream_id?: string
-  upstream?: string
+  service_id?: string
+  service?: string
   method: string
   path: string
 }
@@ -257,6 +259,8 @@ export interface ConsumerVersion extends Omit<PublicConsumerVersion, 'replacemen
 
 export type BodyMode = 'passthrough' | 'validate' | 'transform'
 export interface PublicAPI extends APIIdentity {
+  product_id: string
+  product: string
   success_statuses?: number[]
   error_statuses?: number[]
   websocket_policy?: PublicWebSocketPolicy
@@ -316,15 +320,15 @@ export interface WebSocketMessage {
 }
 
 export interface WebSocketPolicy extends WebSocketLimits {
-  client_to_upstream: WebSocketMessage
-  upstream_to_client: WebSocketMessage
+  client_to_service: WebSocketMessage
+  service_to_client: WebSocketMessage
 }
 
 export interface StreamPolicy {
   kind: 'finite' | 'subscription'
   completion_event?: string
   error_event?: string
-  resume: 'none' | 'upstream_cursor'
+  resume: 'none' | 'service_cursor'
   cursor_retention_seconds?: number
   completion?: 'eof' | 'record'
   terminal_field?: string
@@ -340,15 +344,15 @@ export interface StreamPolicy {
 }
 
 export interface TestEvidence {
-  upstream_target: 'applied' | 'pending'
-  upstream_digest: string
+  service_target: 'applied' | 'pending'
+  service_digest: string
   asserted: boolean
   successful_case: boolean
   case_key?: string
   change_set_id?: string
   id: string
   api_revision_id: string
-  upstream_revision_id: string
+  service_revision_id: string
   api_digest: string
   compiler_digest: string
   policy_digest: string
@@ -368,15 +372,19 @@ export interface APIRoute extends APIIdentity {
   key?: string
   revision?: string
   group_key?: string
-  upstream_id: string
-  upstream_method: string
-  upstream_path: string
+  published_product_id?: string
+  published_product?: string
+  published_group_id?: string
+  published_group?: string
+  service_id: string
+  service_method: string
+  service_path: string
   timeout_ms: number
   rate_per_minute: number
   request_mode: BodyMode
   response_mode: BodyMode
   public_request: RequestSpec
-  upstream_request: RequestSpec
+  service_request: RequestSpec
   bindings: { target: string; source: Source }[]
   public_response: {
     mode: 'single' | 'events' | 'records' | 'session'
@@ -437,7 +445,7 @@ export const callOutcomes = [
   'revoked',
   'expired',
   'resource_limit',
-  'upstream_failure',
+  'service_failure',
   'dependency_failure',
   'internal_failure',
 ] as const
@@ -460,18 +468,18 @@ export const callReasons = [
   'stream_budget',
   'lifetime_limit',
   'upload_idle',
-  'upstream_response_limit',
-  'invalid_upstream_response',
-  'upstream_status',
-  'upstream_timeout',
-  'upstream_transport',
-  'upstream_idle',
+  'service_response_limit',
+  'invalid_service_response',
+  'service_status',
+  'service_timeout',
+  'service_transport',
+  'service_idle',
   'first_event_timeout',
   'stream_incomplete',
   'upload_incomplete',
-  'upstream_unavailable',
+  'service_unavailable',
   'dependency_unavailable',
-  'upstream_authentication',
+  'service_authentication',
   'internal_failure',
 ] as const
 export const callProtocols = ['http', 'stream', 'websocket', 'unmatched'] as const
@@ -513,7 +521,7 @@ export interface CallLog {
   response_format: 'json' | 'raw' | 'sse' | 'ndjson' | 'websocket' | 'unmatched'
   result_group: (typeof callResultGroups)[number]
   outcome: (typeof callOutcomes)[number]
-  upstream_observation?: 'success' | 'failure' | 'ignored'
+  service_observation?: 'success' | 'failure' | 'ignored'
   termination_reason: (typeof callReasons)[number]
   write_outcome_unknown: boolean
   response_bytes: number

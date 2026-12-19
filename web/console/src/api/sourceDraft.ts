@@ -12,7 +12,7 @@ export function hasSourceContent(source: Source): boolean {
     case 'context':
       return !!source.ref && source.ref !== defaultContext
     case 'credential':
-      return !!source.ref && source.ref !== 'upstream_identity'
+      return !!source.ref && source.ref !== 'service_identity'
     case 'expression':
       return (
         !!source.expression?.code.trim() || !!Object.keys(source.expression?.inputs ?? {}).length

@@ -14,7 +14,7 @@ import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 const emit = defineEmits<{ navigate: [name: string] }>()
-const upstream = computed(() => props.params.get('upstream_id') || '')
+const service = computed(() => props.params.get('service_id') || '')
 import { admin } from '../consoleAPI'
 import type { Audit } from '../consoleAPI'
 const selected = ref<Audit>()
@@ -26,11 +26,11 @@ const actionLabels: Record<string, MessageKey> = {
   'developer.created': 'audit.createdDeveloper',
   'developer.updated': 'audit.updatedDeveloper',
   'schema.published': 'audit.publishedSchema',
-  'upstream.metadata_updated': 'audit.updatedUpstreamMetadata',
-  'upstream.configuration_updated': 'audit.savedUpstreamConfiguration',
-  'upstream.tested': 'audit.testedUpstreamConnection',
-  'upstream.applied': 'audit.appliedUpstreamConfiguration',
-  'upstream.restored-draft': 'audit.restoredPendingUpstreamConfiguration',
+  'service.metadata_updated': 'audit.updatedServiceMetadata',
+  'service.configuration_updated': 'audit.savedServiceConfiguration',
+  'service.tested': 'audit.testedServiceConnection',
+  'service.applied': 'audit.appliedServiceConfiguration',
+  'service.restored-draft': 'audit.restoredPendingServiceConfiguration',
   'management.resource_permissions.updated': 'audit.updatedPermissions',
 }
 function displayAction(action: string) {
@@ -45,12 +45,12 @@ const {
 } = usePageData(
   () =>
     admin.list<Audit>(
-      upstream.value ? 'audit?' + new URLSearchParams({ upstream_id: upstream.value }) : 'audit',
+      service.value ? 'audit?' + new URLSearchParams({ service_id: service.value }) : 'audit',
     ),
   [],
 )
 const action = ref('')
-watch(upstream, () => {
+watch(service, () => {
   action.value = ''
   selected.value = undefined
   audits.value = []
@@ -87,9 +87,9 @@ watch(
     <section class="panel list-surface">
       <ListToolbar>
         <Button
-          v-if="upstream"
+          v-if="service"
           @click="emit('navigate', 'audit')"
-          >{{ t('audit.thisUpstreamOnlyClearFilter') }}</Button
+          >{{ t('audit.thisServiceOnlyClearFilter') }}</Button
         >
         <Select
           v-model="action"

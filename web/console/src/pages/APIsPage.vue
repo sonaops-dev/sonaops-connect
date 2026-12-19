@@ -43,7 +43,7 @@ import type { PageHeading } from '../../../shared/src/pageData'
 import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import EnableDialog from '../EnableDialog.vue'
-import { missingUpstreamTargets } from '../api/editor'
+import { missingServiceTargets } from '../api/editor'
 import { newRoute } from '../api/routeTemplates'
 import RouteStarter from '../api/RouteStarter.vue'
 import QualityTarget from '../api/QualityTarget.vue'
@@ -57,28 +57,30 @@ import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
 import TestEvidence from '../api/TestEvidence.vue'
 import TestWorkbench from '../api/TestWorkbench.vue'
 import { admin } from '../consoleAPI'
-import type { Group, Upstream, UpstreamChoice, WorkbenchUpstream } from '../consoleAPI'
+import type { Group, Service, ServiceChoice, WorkbenchService } from '../consoleAPI'
 import { useEnable } from '../useEnable'
+import { productLabel, useProducts } from '../products'
 
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 const emit = defineEmits<{ navigate: [page: string, params: URLSearchParams, replace?: boolean] }>()
 const linkedAPIID = computed(() => props.params.get('id') || '')
-const upstreamFilter = computed(() => props.params.get('upstream') || '')
+const serviceFilter = computed(() => props.params.get('service') || '')
 
-function apiParams(id = '', upstream = upstreamFilter.value) {
+function apiParams(id = '', service = serviceFilter.value) {
   const params = new URLSearchParams()
   if (id) params.set('id', id)
-  if (upstream) params.set('upstream', upstream)
+  if (service) params.set('service', service)
   return params
 }
 
 const access = useConsoleAccess()
+const { selectedProduct } = useProducts()
 const { data, busy, error, status, refresh } = usePageData(
   async () => {
-    const [apis, groups, upstreams] = await Promise.all([
+    const [apis, groups, services] = await Promise.all([
       admin.list<APIRoute & { id: string }>('apis'),
-      access.can('groups:read') ? admin.list<Group>('groups') : Promise.resolve([]),
-      access.can('upstreams:read') ? admin.list<Upstream>('upstreams') : Promise.resolve([]),
+      access.can('api-groups:read') ? admin.list<Group>('api-groups') : Promise.resolve([]),
+      access.can('services:read') ? admin.list<Service>('services') : Promise.resolve([]),
     ])
     const knownGroups: Group[] = groups.length
       ? groups
@@ -90,40 +92,42 @@ const { data, busy, error, status, refresh } = usePageData(
                 id: api.group_id,
                 name: api.group || t('apiTesting.missingGroup'),
                 description: '',
+                product_id: api.product_id ?? '',
+                product: api.product,
                 key: api.group_key,
               },
             ]),
           ).values(),
         ]
-    const knownUpstreams: UpstreamChoice[] = upstreams.length
-      ? upstreams
+    const knownServices: ServiceChoice[] = services.length
+      ? services
       : [
           ...new Map(
             apis.map((api) => [
-              api.upstream_id,
+              api.service_id,
               {
-                id: api.upstream_id,
-                name: api.upstream || t('apiTesting.missingUpstream'),
+                id: api.service_id,
+                name: api.service || t('apiTesting.missingService'),
                 enabled: true,
               },
             ]),
           ).values(),
         ]
-    const upstreamReferences: Record<string, Set<string>> = Object.fromEntries(
-      upstreams.map((upstream) => [
-        upstream.id,
-        new Set(upstream.referenced_apis.map((api) => api.id)),
+    const serviceReferences: Record<string, Set<string>> = Object.fromEntries(
+      services.map((service) => [
+        service.id,
+        new Set(service.referenced_apis.map((api) => api.id)),
       ]),
     )
     return {
       apis,
       groups: knownGroups,
-      upstreams: knownUpstreams,
-      upstreamDetails: upstreams,
-      upstreamReferences,
+      services: knownServices,
+      serviceDetails: services,
+      serviceReferences,
     }
   },
-  { apis: [], groups: [], upstreams: [], upstreamDetails: [], upstreamReferences: {} },
+  { apis: [], groups: [], services: [], serviceDetails: [], serviceReferences: {} },
 )
 
 providePageVisibility(status, refresh)
@@ -134,7 +138,7 @@ const importOpen = ref(false)
 const taskOpen = ref(false)
 type DraftForm = {
   hasChanges: () => boolean
-  dependencies: () => { group: string; upstream: string }
+  dependencies: () => { group: string; service: string }
 }
 const importForm = ref<DraftForm>()
 const taskForm = ref<DraftForm>()
@@ -149,16 +153,16 @@ function canTestAPI(id?: string) {
   return !!id && (access.can('apis:simulate', 'api', id) || access.can('apis:test', 'api', id))
 }
 
-function upstreamForTest(id?: string): WorkbenchUpstream | undefined {
-  if (!id || !access.can('upstreams:read', 'upstream', id)) return
-  const upstream = data.value.upstreamDetails.find((item) => item.id === id)
-  if (!upstream) return
-  const result: WorkbenchUpstream = {
-    name: upstream.name,
-    enabled: upstream.enabled,
-    applied: upstream.published_config,
+function serviceForTest(id?: string): WorkbenchService | undefined {
+  if (!id || !access.can('services:read', 'service', id)) return
+  const service = data.value.serviceDetails.find((item) => item.id === id)
+  if (!service) return
+  const result: WorkbenchService = {
+    name: service.name,
+    enabled: service.enabled,
+    applied: service.published_config,
   }
-  if (upstream.pending_changes && access.can('upstreams:test', 'upstream', id)) {
+  if (service.pending_changes && access.can('services:test', 'service', id)) {
     const {
       authentication,
       caller_identity,
@@ -176,7 +180,7 @@ function upstreamForTest(id?: string): WorkbenchUpstream | undefined {
       health_path,
       breaker_failures,
       breaker_cooldown_ms,
-    } = upstream
+    } = service
     result.pending = {
       authentication,
       caller_identity,
@@ -195,22 +199,32 @@ function upstreamForTest(id?: string): WorkbenchUpstream | undefined {
       breaker_failures,
       breaker_cooldown_ms,
     }
-    result.pendingGeneration = upstream.draft_generation
+    result.pendingGeneration = service.draft_generation
   }
   return result
 }
 
-const standaloneTestUpstream = computed(() => upstreamForTest(testing.value?.upstream_id))
+const standaloneTestService = computed(() => serviceForTest(testing.value?.service_id))
 
 const restricted = computed(() => !['ready', 'refreshing', 'stale'].includes(status.value))
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
 const { draftSearch, search, applySearch, clearSearch, matches } = useSearch()
+const groupsInContext = computed(() =>
+  data.value.groups.filter(
+    (group) => !selectedProduct.value || group.product_id === selectedProduct.value,
+  ),
+)
 const emptyFilters = { method: '', group: '', publication: '' }
 const draftFilters = ref({ ...emptyFilters })
 const appliedFilters = ref({ ...emptyFilters })
+watch(selectedProduct, () => {
+  const compatible = (id: string) => !id || groupsInContext.value.some((group) => group.id === id)
+  if (!compatible(draftFilters.value.group)) draftFilters.value.group = ''
+  if (!compatible(appliedFilters.value.group)) appliedFilters.value.group = ''
+})
 const hasFilters = computed(
   () =>
-    Boolean(upstreamFilter.value || search.value) ||
+    Boolean(serviceFilter.value || search.value) ||
     Object.values(appliedFilters.value).some(Boolean),
 )
 function applyFilters() {
@@ -221,7 +235,7 @@ function clearFilters() {
   clearSearch()
   draftFilters.value = { ...emptyFilters }
   appliedFilters.value = { ...emptyFilters }
-  if (upstreamFilter.value || linkedAPIID.value) emit('navigate', 'apis', apiParams('', ''))
+  if (serviceFilter.value || linkedAPIID.value) emit('navigate', 'apis', apiParams('', ''))
 }
 const reviewRevision = ref<string>()
 type RouteChange = {
@@ -277,7 +291,7 @@ const dependencies = computed(() => {
   const addRoute = (item?: APIRoute) => {
     if (!item) return
     add('group', item.group_id)
-    add('upstream', item.upstream_id)
+    add('service', item.service_id)
   }
   add('api', routeID.value)
   addRoute(route.value)
@@ -291,7 +305,7 @@ const dependencies = computed(() => {
   for (const form of [importForm.value, taskForm.value]) {
     const item = form?.dependencies()
     add('group', item?.group)
-    add('upstream', item?.upstream)
+    add('service', item?.service)
   }
   return [...keys].sort()
 })
@@ -304,10 +318,10 @@ function signature(key: string) {
     if (!api) return 'null'
     return JSON.stringify([api.generation, api.revision, api.enabled, api.publication_status])
   }
-  if (kind === 'upstream') {
-    const upstream = data.value.upstreams.find((item) => item.id === id)
-    if (!upstream) return 'null'
-    return JSON.stringify([upstream.enabled, upstream.published_config?.revision])
+  if (kind === 'service') {
+    const service = data.value.services.find((item) => item.id === id)
+    if (!service) return 'null'
+    return JSON.stringify([service.enabled, service.published_config?.revision])
   }
   return JSON.stringify(data.value.groups.find((item) => item.id === id) ?? null)
 }
@@ -461,23 +475,24 @@ async function publish() {
   })
 }
 const currentPage = ref(1)
-const filterUpstreamName = computed(
-  () => data.value.upstreams.find((upstream) => upstream.id === upstreamFilter.value)?.name,
+const filterServiceName = computed(
+  () => data.value.services.find((service) => service.id === serviceFilter.value)?.name,
 )
 const entries = computed(() => {
-  const id = upstreamFilter.value
-  const referenced = data.value.upstreamReferences[id]
+  const id = serviceFilter.value
+  const referenced = data.value.serviceReferences[id]
   return data.value.apis.filter(
     (row) =>
-      (!id || row.upstream_id === id || referenced?.has(row.id)) &&
-      matches([row.name, row.path, row.group, row.method]) &&
+      (!selectedProduct.value || row.product_id === selectedProduct.value) &&
+      (!id || row.service_id === id || referenced?.has(row.id)) &&
+      matches([row.name, row.path, row.group, row.product, row.method]) &&
       (!appliedFilters.value.method || row.method === appliedFilters.value.method) &&
       (!appliedFilters.value.group || row.group_id === appliedFilters.value.group) &&
       (!appliedFilters.value.publication ||
         row.publication_status === appliedFilters.value.publication),
   )
 })
-watch([search, appliedFilters, upstreamFilter], () => {
+watch([search, appliedFilters, serviceFilter, selectedProduct], () => {
   currentPage.value = 1
 })
 const pageSize = ref(10)
@@ -653,9 +668,15 @@ function editableRoute(row: APIRoute): APIRoute {
     publication_status: _status,
     validation_error: _validation,
     test_evidence: _evidence,
+    product: _product,
+    product_id: _productID,
+    published_product_id: _publishedProductID,
+    published_product: _publishedProduct,
+    published_group_id: _publishedGroupID,
+    published_group: _publishedGroup,
     group: _group,
     group_key: _groupKey,
-    upstream: _upstream,
+    service: _service,
     ...spec
   } = row
   const draft: APIRoute = {
@@ -678,14 +699,15 @@ function open(row?: APIRoute, id = row?.id ?? '', afterSave = false) {
   importedRequest.value = undefined
   routeID.value = id
   route.value = row ? editableRoute(row) : newRoute()
+  if (!row && groupsInContext.value.length === 1) route.value.group_id = groupsInContext.value[0].id
   initialRoute.value = JSON.stringify(route.value)
   return route.value
 }
 
 watch(
-  [linkedAPIID, upstreamFilter, status],
-  ([id, upstream, loadStatus], [previous, previousUpstream]) => {
-    if ((id !== previous && id !== routeID.value) || upstream !== previousUpstream) {
+  [linkedAPIID, serviceFilter, status],
+  ([id, service, loadStatus], [previous, previousService]) => {
+    if ((id !== previous && id !== routeID.value) || service !== previousService) {
       route.value = undefined
       routeID.value = ''
       if (id) {
@@ -738,7 +760,7 @@ function review(
 }
 
 const currentApi = computed(() => data.value.apis.find((api) => api.id === routeID.value))
-const editorTestUpstream = computed(() => upstreamForTest(route.value?.upstream_id))
+const editorTestService = computed(() => serviceForTest(route.value?.service_id))
 const testRoute = computed(() => route.value && { ...route.value, id: routeID.value || undefined })
 const needsSave = computed(() => !routeID.value || dirty.value)
 const showWorkbench = computed(
@@ -776,8 +798,8 @@ const canEditCurrent = computed(
 const missingTargets = computed(() => {
   const draft = route.value
   return draft
-    ? missingUpstreamTargets(
-        draft.upstream_request,
+    ? missingServiceTargets(
+        draft.service_request,
         new Set(draft.bindings.map((binding) => binding.target)),
       )
     : []
@@ -794,10 +816,10 @@ const publishProblem = computed(() => {
   if (needsSave.value) return t('apiTesting.unsaved')
   if (!publishAllowed.value) return t('versions.publishRestricted')
   if (currentApi.value?.enabled === false) return t('apiTesting.disabled')
-  if (editorTestUpstream.value && !editorTestUpstream.value.enabled)
-    return t('apiTesting.upstreamDisabled')
-  if (editorTestUpstream.value && !editorTestUpstream.value.applied)
-    return t('apiTesting.pendingUpstream')
+  if (editorTestService.value && !editorTestService.value.enabled)
+    return t('apiTesting.serviceDisabled')
+  if (editorTestService.value && !editorTestService.value.applied)
+    return t('apiTesting.pendingService')
   if (currentApi.value?.publication_status === 'published') return t('apiTesting.unchanged')
   return ''
 })
@@ -884,7 +906,7 @@ function validateEditor(draft: APIRoute, moveFocus = true) {
   }
   for (const [empty, label] of [
     [!draft.group_id, t('routeForm.apiGroup')],
-    [!draft.upstream_id, t('routeForm.upstream')],
+    [!draft.service_id, t('routeForm.service')],
   ] as const) {
     if (!empty) continue
     const field = [...form.querySelectorAll<HTMLElement>('[aria-label]')].find(
@@ -931,7 +953,12 @@ async function save(stay = false) {
   return run(async () => {
     const id = routeID.value
     const section = activeSection.value
-    const saved = await admin.send<APIRoute>(id ? 'apis/' + id : 'apis', id ? 'PUT' : 'POST', draft)
+    const { product: _product, product_id: _productID, ...definition } = draft
+    const saved = await admin.send<APIRoute>(
+      id ? 'apis/' + id : 'apis',
+      id ? 'PUT' : 'POST',
+      definition,
+    )
     open(saved, saved.id ?? id, true)
     activeSection.value = stay ? 'api-test' : section
     syncEditorURL()
@@ -946,8 +973,8 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
   <TaskTemplate
     v-if="taskOpen"
     ref="taskForm"
-    :groups="data.groups"
-    :upstreams="data.upstreams"
+    :groups="groupsInContext"
+    :services="data.services"
     :blocked="blocked"
     :restricted="restricted"
     @close="closeTask"
@@ -956,7 +983,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
   <PageView
     :parent="{
       title: importOpen ? t('importCandidates.importAnApiContract') : heading.title,
-      href: upstreamFilter ? '#apis?' + apiParams() : '#apis',
+      href: serviceFilter ? '#apis?' + apiParams() : '#apis',
       back: closeEditor,
     }"
     layout="editor"
@@ -985,8 +1012,8 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
             currentApi.publication_status === 'unpublished_changes'
               ? 'workspace.unpublished'
               : currentApi.published
-                ? 'upstreamChanges.published'
-                : 'upstreamRelease.draft',
+                ? 'serviceChanges.published'
+                : 'serviceRelease.draft',
           )
         "
       />
@@ -1047,8 +1074,8 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
           <dd>{{ currentApi.group || '-' }}</dd>
         </div>
         <div>
-          <dt>{{ t('routeForm.upstream') }}</dt>
-          <dd>{{ currentApi.upstream || '-' }}</dd>
+          <dt>{{ t('routeForm.service') }}</dt>
+          <dd>{{ currentApi.service || '-' }}</dd>
         </div>
         <div>
           <dt>{{ t('apIs.release') }}</dt>
@@ -1058,8 +1085,8 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
                 currentApi.publication_status === 'unpublished_changes'
                   ? 'workspace.unpublished'
                   : currentApi.published
-                    ? 'upstreamChanges.published'
-                    : 'upstreamRelease.draft',
+                    ? 'serviceChanges.published'
+                    : 'serviceRelease.draft',
               )
             }}
           </dd>
@@ -1071,10 +1098,10 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
           </dd>
         </div>
         <div>
-          <dt>{{ t('routeForm.upstreamPath') }}</dt>
+          <dt>{{ t('routeForm.servicePath') }}</dt>
           <dd class="action-row">
-            <HttpMethod :method="currentApi.upstream_method" /><code>{{
-              currentApi.upstream_path
+            <HttpMethod :method="currentApi.service_method" /><code>{{
+              currentApi.service_path
             }}</code>
           </dd>
         </div>
@@ -1148,7 +1175,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         :invalid-sections="invalidFields.map((item) => item.section)"
         :route="route"
         :groups="data.groups"
-        :upstreams="data.upstreams"
+        :services="data.services"
         :imported-response="importedResponse"
         :imported-request="importedRequest"
         :import-fixed="!!saveImportReview"
@@ -1202,7 +1229,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
           v-if="showWorkbench && testRoute"
           ref="embeddedWorkbench"
           :route="testRoute"
-          :upstream="editorTestUpstream"
+          :service="editorTestService"
           :blocked="blocked || !!testProblem"
           :locked="saving"
           :prepare="needsSave ? prepareTest : undefined"
@@ -1216,7 +1243,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
               v-if="!testProblem"
               :evidence="currentApi?.test_evidence"
               :revision="route.revision"
-              :upstream-config-id="editorTestUpstream?.applied?.revision"
+              :service-config-id="editorTestService?.applied?.revision"
               :notice="needsSave ? publishProblem : ''"
               :release-hint="needsSave ? '' : publishProblem || t('apiTesting.reviewRequired')"
             />
@@ -1256,8 +1283,8 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     v-show="!route"
     v-if="importOpen"
     ref="importForm"
-    :groups="data.groups"
-    :upstreams="data.upstreams"
+    :groups="groupsInContext"
+    :services="data.services"
     :blocked="blocked"
     :load-status="status"
     :load-error="error"
@@ -1274,7 +1301,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     :route="testing"
     :last-evidence="testing.test_evidence"
     @evidence="recordEvidence(testingID, $event)"
-    :upstream="standaloneTestUpstream"
+    :service="standaloneTestService"
     :blocked="blocked"
     :load-status="status"
     :load-error="error"
@@ -1287,7 +1314,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         v-if="testing.test_evidence"
         :evidence="testing.test_evidence"
         :revision="testing.revision"
-        :upstream-config-id="standaloneTestUpstream?.applied?.revision"
+        :service-config-id="standaloneTestService?.applied?.revision"
       />
     </template>
   </TestWorkbench>
@@ -1318,8 +1345,8 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         :existing="data.apis"
         v-if="access.isAdmin()"
         :disabled="status !== 'ready'"
-        :groups="data.groups"
-        :upstreams="data.upstreams"
+        :groups="groupsInContext"
+        :services="data.services"
         @create="
           (draft) => {
             if (open()) {
@@ -1338,19 +1365,19 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
       >
     </template>
     <Alert
-      v-if="access.isAdmin() && (!data.groups.length || !data.upstreams.length)"
+      v-if="access.isAdmin() && (!data.groups.length || !data.services.length)"
       type="info"
       class="api-prerequisites"
     >
       {{ t('apiUx.prerequisites') }}
       <a
-        v-if="!data.upstreams.length"
-        href="#upstreams"
-        >{{ t('overview.registerUpstream') }}</a
+        v-if="!data.services.length"
+        href="#services"
+        >{{ t('overview.registerService') }}</a
       >
       <a
         v-if="!data.groups.length"
-        href="#groups"
+        href="#api-groups"
         >{{ t('apiUx.manageGroups') }}</a
       >
     </Alert>
@@ -1368,15 +1395,15 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     </Alert>
     <section class="panel list-surface">
       <div
-        v-if="upstreamFilter"
-        class="action-row api-upstream-filter"
+        v-if="serviceFilter"
+        class="action-row api-service-filter"
       >
-        <span>{{ t('routeForm.upstream') }} · {{ filterUpstreamName || '-' }}</span>
+        <span>{{ t('routeForm.service') }} · {{ filterServiceName || '-' }}</span>
         <Button
           type="text"
           @click="emit('navigate', 'apis', apiParams('', ''))"
           >{{
-            t('callLogs.removeFilter', { name: filterUpstreamName || t('routeForm.upstream') })
+            t('callLogs.removeFilter', { name: filterServiceName || t('routeForm.service') })
           }}</Button
         >
       </div>
@@ -1395,7 +1422,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
           allow-clear
           :placeholder="t('apIs.allGroups')"
           :aria-label="t('apIs.filterByGroup')"
-          :options="data.groups.map((row) => ({ label: row.name, value: row.id }))"
+          :options="groupsInContext.map((row) => ({ label: productLabel(row), value: row.id }))"
         />
         <Select
           class="list-toolbar__field"
@@ -1404,8 +1431,8 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
           :placeholder="t('apIs.allReleases')"
           :aria-label="t('apIs.filterByRelease')"
           :options="[
-            { label: t('upstreamChanges.published'), value: 'published' },
-            { label: t('upstreamRelease.draft'), value: 'draft' },
+            { label: t('serviceChanges.published'), value: 'published' },
+            { label: t('serviceRelease.draft'), value: 'draft' },
             { label: t('workspace.unpublished'), value: 'unpublished_changes' },
           ]"
         />
@@ -1449,7 +1476,9 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
                 />
               </div>
             </template>
-            <template #group="{ record: row }">{{ row.group || '-' }}</template>
+            <template #group="{ record: row }">{{
+              [row.product, row.group].filter(Boolean).join(' · ') || '-'
+            }}</template>
             <template #release="{ record: row }"
               ><StatusText
                 :status="
@@ -1463,8 +1492,8 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
                   row.publication_status === 'unpublished_changes'
                     ? t('workspace.unpublished')
                     : row.published
-                      ? t('upstreamChanges.published')
-                      : t('upstreamRelease.draft')
+                      ? t('serviceChanges.published')
+                      : t('serviceRelease.draft')
                 "
             /></template>
             <template #availability="{ record: row }"
@@ -1475,7 +1504,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
             <template #rate="{ record: row }">{{
               row.rate_per_minute
                 ? row.rate_per_minute + ' / min'
-                : t('upstreamChanges.platformDefault')
+                : t('serviceChanges.platformDefault')
             }}</template>
             <template #actions="{ record: row }"
               ><TableActions>
@@ -1579,7 +1608,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     v-if="plan"
     :parent="{
       title: route?.name || heading.title,
-      resourceHref: routeID ? (upstreamFilter ? '#apis?' + apiParams() : '#apis') : undefined,
+      resourceHref: routeID ? (serviceFilter ? '#apis?' + apiParams() : '#apis') : undefined,
       href: routeID ? '#apis?' + apiParams(routeID) : '#apis',
       back: closePlan,
     }"
@@ -1733,7 +1762,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
 </template>
 
 <style scoped>
-.api-upstream-filter {
+.api-service-filter {
   padding: 8px 16px 0;
 }
 .api-read-details dl {

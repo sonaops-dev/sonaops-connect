@@ -8,7 +8,7 @@ import { t } from '../../../shared/src/locale'
 const props = defineProps<{
   evidence?: TestEvidence | null
   revision?: string
-  upstreamConfigId?: string
+  serviceConfigId?: string
   technical?: boolean
   notice?: string
   releaseHint?: string
@@ -18,7 +18,7 @@ const details = computed(() => {
   if (!record) return []
   return [
     [t('evidence.apiRevision'), record.api_revision_id],
-    [t('workspace.upstreamConfigRecord'), record.upstream_revision_id],
+    [t('workspace.serviceConfigRecord'), record.service_revision_id],
     [t('evidence.compiler'), record.compiler_digest],
     [t('evidence.policy'), record.policy_digest],
   ].filter(([, value]) => value)
@@ -27,14 +27,14 @@ const summary = computed(() => {
   if (props.notice) return { status: 'warning', label: props.notice } as const
   const record = props.evidence
   if (!record) return { status: 'normal', label: t('apiTesting.noRecord') } as const
-  if (record.upstream_target === 'pending')
+  if (record.service_target === 'pending')
     return { status: 'warning', label: t('apiTesting.pendingRecord') } as const
   if (
     (record.api_digest && record.api_digest !== props.revision) ||
-    (props.upstreamConfigId && record.upstream_revision_id !== props.upstreamConfigId)
+    (props.serviceConfigId && record.service_revision_id !== props.serviceConfigId)
   )
     return { status: 'warning', label: t('apiTesting.outdated') } as const
-  if (!props.upstreamConfigId || !record.api_digest || !props.revision)
+  if (!props.serviceConfigId || !record.api_digest || !props.revision)
     return { status: 'normal', label: t('apiTesting.unverified') } as const
   if (record.asserted)
     return {

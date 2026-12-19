@@ -8,9 +8,9 @@ import (
 
 func ndjsonRoute() Route {
 	return Route{
-		Name: "Export", Method: "GET", Path: "/api/export", UpstreamMethod: "GET", UpstreamPath: "/export",
+		Name: "Export", Method: "GET", Path: "/api/export", ServiceMethod: "GET", ServicePath: "/export",
 		RequestMode: "transform", ResponseMode: "transform",
-		PublicRequest: RequestSpec{Format: "none"}, UpstreamRequest: RequestSpec{Format: "none"},
+		PublicRequest: RequestSpec{Format: "none"}, ServiceRequest: RequestSpec{Format: "none"},
 		PublicResponse: ResponseSpec{
 			Mode: "records", Format: "ndjson", Status: 200,
 			Schema:  &Schema{Type: "object", Properties: map[string]Schema{"type": {Type: "string"}}, Required: []string{"type"}},
@@ -57,10 +57,10 @@ func TestNDJSONCompileAndSharedSample(t *testing.T) {
 func TestNDJSONRejectsConflictingProtocolAndUnconfirmedWrites(t *testing.T) {
 	for name, configure := range map[string]func(*Route){
 		"writes require a terminal": func(r *Route) {
-			r.Method, r.UpstreamMethod = "POST", "POST"
+			r.Method, r.ServiceMethod = "POST", "POST"
 			r.StreamPolicy.Completion, r.StreamPolicy.TerminalField, r.StreamPolicy.TerminalValue = "eof", "", ""
 		},
-		"resume unsupported":              func(r *Route) { r.StreamPolicy.Resume = StreamResumeUpstream },
+		"resume unsupported":              func(r *Route) { r.StreamPolicy.Resume = StreamResumeService },
 		"cursor retention unsupported":    func(r *Route) { r.StreamPolicy.CursorRetentionSeconds = 60 },
 		"heartbeat unsupported":           func(r *Route) { r.StreamPolicy.HeartbeatIntervalMS = 100 },
 		"required terminal discriminator": func(r *Route) { r.PublicResponse.Schema.Required = nil },
@@ -68,7 +68,7 @@ func TestNDJSONRejectsConflictingProtocolAndUnconfirmedWrites(t *testing.T) {
 			r.PublicResponse.Schema.Properties[NDJSONErrorField] = Schema{Type: "string"}
 		},
 		"no retry": func(r *Route) {
-			r.CallPolicy = &CallPolicy{PublicSemantics: "safe", UpstreamSemantics: "safe",
+			r.CallPolicy = &CallPolicy{PublicSemantics: "safe", ServiceSemantics: "safe",
 				Retry: &RetryPolicy{MaxAttempts: 2, BackoffMS: 10, BudgetMS: 100}}
 		},
 	} {

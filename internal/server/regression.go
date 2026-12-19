@@ -51,7 +51,7 @@ type regressionReport struct {
 	Uncovered []string         `json:"uncovered"`
 }
 
-func (s *service) regressionManifest(ctx context.Context, tx pgx.Tx, change *upstreamChange, snap contract.Snapshot) (*regressionPlan, error) {
+func (s *service) regressionManifest(ctx context.Context, tx pgx.Tx, change *serviceChange, snap contract.Snapshot) (*regressionPlan, error) {
 	ids := affectedIDs(change)
 	// Case creation, update and archival take an exclusive lock on this parent.
 	// Lock before reading so a concurrent insert cannot escape the final check.
@@ -79,7 +79,7 @@ func (s *service) regressionManifest(ctx context.Context, tx pgx.Tx, change *ups
 		}
 	}
 	for _, r := range snap.Routes {
-		if r.UpstreamID == change.ID && s.liveEligible(r) {
+		if r.ServiceID == change.ID && s.liveEligible(r) {
 			p.LiveEligible = append(p.LiveEligible, r.ID)
 		}
 	}
@@ -94,18 +94,18 @@ func (s *service) regressionManifest(ctx context.Context, tx pgx.Tx, change *ups
 
 func (s *service) liveEligible(r contract.Route) bool {
 	return slices.Contains(s.regressionReadOnly, r.ID) &&
-		r.Method == "GET" && r.UpstreamMethod == "GET" &&
+		r.Method == "GET" && r.ServiceMethod == "GET" &&
 		r.PublicResponse.Mode == "single" && r.PublicResponse.Format == "json" &&
 		r.StreamPolicy == nil && r.TransferPolicy == nil && r.WebSocketPolicy == nil &&
 		r.Task == nil && r.CallPolicy == nil && r.PublicRequest.Raw == nil
 }
 
 func (s *service) checkManifest(ctx context.Context, tx pgx.Tx, p apiChangePreview, snap contract.Snapshot) error {
-	m, err := s.regressionManifest(ctx, tx, p.Upstream, snap)
+	m, err := s.regressionManifest(ctx, tx, p.Service, snap)
 	if err != nil {
 		return err
 	}
-	if p.Upstream.Regression == nil || p.Upstream.Regression.Digest != m.Digest {
+	if p.Service.Regression == nil || p.Service.Regression.Digest != m.Digest {
 		return releaseFault{"Regression dependencies changed. Preview again"}
 	}
 	return nil
@@ -117,9 +117,9 @@ func (s *service) requireRegression(ctx context.Context, tx pgx.Tx, p apiChangeP
 	}
 	var run string
 	if err := tx.QueryRow(ctx, `SELECT id::text FROM management.regression_runs
- WHERE change_set_id=$1 AND manifest=$2`, p.ID, p.Upstream.Regression.Digest).Scan(&run); err != nil {
+ WHERE change_set_id=$1 AND manifest=$2`, p.ID, p.Service.Regression.Digest).Scan(&run); err != nil {
 		if err == pgx.ErrNoRows {
-			return releaseFault{"Run the upstream regression before applying"}
+			return releaseFault{"Run the service regression before applying"}
 		}
 		return err
 	}
@@ -136,7 +136,7 @@ func (s *service) requireRegression(ctx context.Context, tx pgx.Tx, p apiChangeP
 func regressionSummary(ctx context.Context, tx pgx.Tx, p apiChangePreview, run string, offset int) (regressionReport, error) {
 	out := regressionReport{ID: run, Items: []regressionItem{}, Uncovered: []string{}}
 	var cancelled bool
-	err := tx.QueryRow(ctx, `SELECT cancelled FROM management.regression_runs WHERE id=$1 AND change_set_id=$2 AND manifest=$3`, run, p.ID, p.Upstream.Regression.Digest).Scan(&cancelled)
+	err := tx.QueryRow(ctx, `SELECT cancelled FROM management.regression_runs WHERE id=$1 AND change_set_id=$2 AND manifest=$3`, run, p.ID, p.Service.Regression.Digest).Scan(&cancelled)
 	if err != nil {
 		return out, err
 	}
@@ -193,7 +193,7 @@ LEFT JOIN LATERAL (
  FROM management.regression_items h
  JOIN management.regression_runs prior ON prior.id=h.run_id
  JOIN management.change_sets p ON p.id=prior.change_set_id
- WHERE h.case_id=i.case_id AND h.api_id=i.api_id AND prior.upstream_id=r.upstream_id
+ WHERE h.case_id=i.case_id AND h.api_id=i.api_id AND prior.service_id=r.service_id
  AND p.actor_id=c.actor_id AND p.created_at<c.created_at AND NOT prior.cancelled AND h.offline IN ('passed','failed')
  ORDER BY p.created_at DESC,p.id DESC LIMIT 1
 ) previous ON true
@@ -206,7 +206,7 @@ ORDER BY i.api_id,i.case_key`, run, offset)
 			return out, err
 		}
 	}
-	for _, a := range p.Upstream.AffectedAPIs {
+	for _, a := range p.Service.AffectedAPIs {
 		if !covered[a.ID] {
 			out.Uncovered = append(out.Uncovered, a.ID)
 		}
@@ -221,7 +221,7 @@ ORDER BY i.api_id,i.case_key`, run, offset)
 		out.Status = "cancelled"
 	case out.Remaining > 0:
 		out.Status = "running"
-	case out.Total != p.Upstream.Regression.Total || out.Passed != out.Total || len(out.Uncovered) > 0:
+	case out.Total != p.Service.Regression.Total || out.Passed != out.Total || len(out.Uncovered) > 0:
 		out.Status = "failed"
 	default:
 		out.Status = "passed"
@@ -230,10 +230,10 @@ ORDER BY i.api_id,i.case_key`, run, offset)
 }
 
 func liveAccess(ctx context.Context, tx pgx.Tx, p apiChangePreview, id string) error {
-	if !slices.Contains(p.Upstream.Regression.LiveEligible, id) {
+	if !slices.Contains(p.Service.Regression.LiveEligible, id) {
 		return bundleInputError("Select an allowlisted read-only JSON API")
 	}
-	if err := requireLockedResource(ctx, tx, "upstreams:test", "upstream", p.Upstream.ID); err != nil {
+	if err := requireLockedResource(ctx, tx, "services:test", "service", p.Service.ID); err != nil {
 		return err
 	}
 	return requireLockedResource(ctx, tx, "apis:test", "api", id)
@@ -250,17 +250,17 @@ func (s *service) lockRegression(ctx context.Context, tx pgx.Tx, id string) (reg
 	if !platform.IsUUID(id) {
 		return c, pgx.ErrNoRows
 	}
-	err := tx.QueryRow(ctx, `SELECT preview FROM management.change_sets WHERE id=$1 AND actor_id=$2 AND preview->>'kind'='upstream'
+	err := tx.QueryRow(ctx, `SELECT preview FROM management.change_sets WHERE id=$1 AND actor_id=$2 AND preview->>'kind'='service'
  AND published_version_id IS NULL AND expires_at>clock_timestamp() FOR UPDATE`, id, actor(ctx).ID).Scan(&doc)
 	if err != nil {
 		return c, err
 	}
 	p := doc.Preview
-	u := p.Upstream
+	u := p.Service
 	if u == nil || u.Regression == nil || !time.Now().Before(p.ExpiresAt) {
-		return c, releaseFault{"Select an active upstream regression preview"}
+		return c, releaseFault{"Select an active service regression preview"}
 	}
-	if err = authorizeUpstreamImpact(ctx, tx, u.ID, u.AffectedAPIs); err != nil {
+	if err = authorizeServiceImpact(ctx, tx, u.ID, u.AffectedAPIs); err != nil {
 		return c, err
 	}
 	var base int64
@@ -270,7 +270,7 @@ func (s *service) lockRegression(ctx context.Context, tx pgx.Tx, id string) (reg
 	if base != p.BaseVersionID {
 		return c, releaseFault{"Active release changed. Preview again"}
 	}
-	if err = checkUpstreamPreview(ctx, tx, *u, doc.ConnectionProof); err != nil {
+	if err = checkServicePreview(ctx, tx, *u, doc.ConnectionProof); err != nil {
 		return c, err
 	}
 	c.plan = p
@@ -301,15 +301,15 @@ func (s *service) regression(ctx context.Context, id, run, revision string, offs
 			return out, releaseFault{"Preview revision changed"}
 		}
 		run = platform.UUID()
-		tag, err := tx.Exec(ctx, `INSERT INTO management.regression_runs(id,change_set_id,manifest,upstream_id)
- VALUES($1,$2,$3,$4) ON CONFLICT(change_set_id) DO NOTHING`, run, id, c.plan.Upstream.Regression.Digest, c.plan.Upstream.ID)
+		tag, err := tx.Exec(ctx, `INSERT INTO management.regression_runs(id,change_set_id,manifest,service_id)
+ VALUES($1,$2,$3,$4) ON CONFLICT(change_set_id) DO NOTHING`, run, id, c.plan.Service.Regression.Digest, c.plan.Service.ID)
 		if err != nil {
 			return out, err
 		}
 		if tag.RowsAffected() == 1 {
 			_, err = tx.Exec(ctx, `INSERT INTO management.regression_items(run_id,api_id,case_id,case_key,revision)
  SELECT $1,api_id,id,case_key,revision FROM management.api_test_cases
- WHERE api_id=ANY($2::uuid[]) AND archived_at IS NULL`, run, affectedIDs(c.plan.Upstream))
+ WHERE api_id=ANY($2::uuid[]) AND archived_at IS NULL`, run, affectedIDs(c.plan.Service))
 			if err != nil {
 				return out, err
 			}
@@ -331,7 +331,7 @@ func (s *service) regression(ctx context.Context, id, run, revision string, offs
 	return out, tx.Commit(ctx)
 }
 
-func affectedIDs(u *upstreamChange) []string {
+func affectedIDs(u *serviceChange) []string {
 	ids := make([]string, len(u.AffectedAPIs))
 	for i, a := range u.AffectedAPIs {
 		ids[i] = a.ID

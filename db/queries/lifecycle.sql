@@ -1,10 +1,10 @@
 -- name: GetAPIDraft :one
-SELECT id, key, group_id, upstream_id, draft, draft_generation, enabled
+SELECT id, key, group_id, service_id, draft, draft_generation, enabled
 FROM management.apis WHERE id = sqlc.arg(id)::uuid;
 
 -- name: UpdateAPIDraft :one
 UPDATE management.apis SET name = sqlc.arg(name), method = sqlc.arg(method), path = sqlc.arg(path),
-  group_id = sqlc.arg(group_id)::uuid, upstream_id = sqlc.arg(upstream_id)::uuid, draft = sqlc.arg(draft)::jsonb
+  group_id = sqlc.arg(group_id)::uuid, service_id = sqlc.arg(service_id)::uuid, draft = sqlc.arg(draft)::jsonb
 WHERE id = sqlc.arg(id)::uuid AND draft_generation = sqlc.arg(expected_generation)::bigint
 RETURNING id, draft_generation;
 
@@ -16,24 +16,24 @@ VALUES (sqlc.arg(api_id)::uuid, sqlc.arg(draft_generation), sqlc.arg(digest), sq
 -- name: GetAPIRevision :one
 SELECT * FROM management.api_revisions WHERE id = sqlc.arg(id)::uuid;
 
--- name: InsertUpstreamRevision :one
-INSERT INTO management.upstream_revisions(upstream_id, draft_generation, digest, definition, actor_id)
-VALUES (sqlc.arg(upstream_id)::uuid, sqlc.arg(draft_generation), sqlc.arg(digest), sqlc.arg(definition)::jsonb,
+-- name: InsertServiceRevision :one
+INSERT INTO management.service_revisions(service_id, draft_generation, digest, definition, actor_id)
+VALUES (sqlc.arg(service_id)::uuid, sqlc.arg(draft_generation), sqlc.arg(digest), sqlc.arg(definition)::jsonb,
   sqlc.arg(actor_id)::uuid) RETURNING *;
 
--- name: GetUpstreamRevision :one
-SELECT * FROM management.upstream_revisions WHERE id = sqlc.arg(id)::uuid;
+-- name: GetServiceRevision :one
+SELECT * FROM management.service_revisions WHERE id = sqlc.arg(id)::uuid;
 
 -- name: InsertTestEvidence :one
-INSERT INTO management.test_evidence(api_revision_id, candidate_digest, upstream_revision_id, policy_digest, compiler_digest,
+INSERT INTO management.test_evidence(api_revision_id, candidate_digest, service_revision_id, policy_digest, compiler_digest,
   input_digest, result_digest, mode, passed, actor_id)
-VALUES (sqlc.arg(api_revision_id)::uuid, sqlc.arg(candidate_digest), sqlc.arg(upstream_revision_id)::uuid, sqlc.arg(policy_digest),
+VALUES (sqlc.arg(api_revision_id)::uuid, sqlc.arg(candidate_digest), sqlc.arg(service_revision_id)::uuid, sqlc.arg(policy_digest),
   sqlc.arg(compiler_digest), sqlc.arg(input_digest), sqlc.arg(result_digest), sqlc.arg(mode), sqlc.arg(passed), sqlc.arg(actor_id)::uuid)
 RETURNING *;
 
 -- name: ListRevisionEvidence :many
 SELECT * FROM management.test_evidence
-WHERE api_revision_id = sqlc.arg(api_revision_id)::uuid AND upstream_revision_id = sqlc.arg(upstream_revision_id)::uuid
+WHERE api_revision_id = sqlc.arg(api_revision_id)::uuid AND service_revision_id = sqlc.arg(service_revision_id)::uuid
 ORDER BY created_at DESC, id;
 
 -- name: InsertChangeSet :one

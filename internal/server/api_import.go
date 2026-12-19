@@ -17,7 +17,7 @@ import (
 
 type importInput struct {
 	GroupID    string `json:"group_id"`
-	UpstreamID string `json:"upstream_id"`
+	ServiceID string `json:"service_id"`
 	Format     string `json:"format"`
 	Document   string `json:"document"`
 }
@@ -68,8 +68,8 @@ func (s *service) importAPIs(w http.ResponseWriter, r *http.Request) {
 }
 
 func analyzeAPIDocument(in importInput) ([]importCandidate, error) {
-	if !platform.IsUUID(in.GroupID) || !platform.IsUUID(in.UpstreamID) {
-		return nil, errors.New("Invalid group or upstream")
+	if !platform.IsUUID(in.GroupID) || !platform.IsUUID(in.ServiceID) {
+		return nil, errors.New("Invalid group or service")
 	}
 	if len(in.Document) > 512<<10 {
 		return nil, errors.New("Import file must be 512 KiB or smaller")
@@ -145,13 +145,13 @@ func convertOpenAPI(in importInput) ([]importCandidate, error) {
 	return candidates, nil
 }
 
-func baseCandidate(in importInput, name, publicPath, upstreamPath, method string) importCandidate {
+func baseCandidate(in importInput, name, publicPath, servicePath, method string) importCandidate {
 	return importCandidate{
 		Route: contract.Route{
-			Name: name, GroupID: in.GroupID, UpstreamID: in.UpstreamID,
-			Path: publicPath, Method: method, UpstreamPath: upstreamPath, UpstreamMethod: method,
+			Name: name, GroupID: in.GroupID, ServiceID: in.ServiceID,
+			Path: publicPath, Method: method, ServicePath: servicePath, ServiceMethod: method,
 			RequestMode: "transform", ResponseMode: "transform",
-			PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"}, Bindings: []contract.Binding{}, PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: http.StatusOK},
+			PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"}, Bindings: []contract.Binding{}, PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: http.StatusOK},
 			Outcome: contract.Outcome{SuccessStatuses: []int{http.StatusOK}},
 		},
 		Status:      "ready",
@@ -191,11 +191,11 @@ func operationCandidate(in importInput, item *openapi3.PathItem, op *openapi3.Op
 		} else if media := importedRawMedia(body.Content); len(media) > 0 && len(media) == len(body.Content) {
 			spec := &contract.RawBodySpec{MediaTypes: media, MaxBytes: 16 << 20}
 			candidate.Route.RequestMode = "passthrough"
-			candidate.Route.PublicRequest.Format, candidate.Route.UpstreamRequest.Format = "raw", "raw"
-			candidate.Route.PublicRequest.Raw, candidate.Route.UpstreamRequest.Raw = spec, spec
-			candidate.Route.PublicRequest.BodyRequired, candidate.Route.UpstreamRequest.BodyRequired = body.Required, body.Required
+			candidate.Route.PublicRequest.Format, candidate.Route.ServiceRequest.Format = "raw", "raw"
+			candidate.Route.PublicRequest.Raw, candidate.Route.ServiceRequest.Raw = spec, spec
+			candidate.Route.PublicRequest.BodyRequired, candidate.Route.ServiceRequest.BodyRequired = body.Required, body.Required
 			candidate.Route.TransferPolicy = defaultTransferPolicy()
-			candidate.diagnose("OPAQUE_REQUEST", "The upstream validates opaque request bodies.", "Review allowed media types and the proposed 16 MiB body limit.")
+			candidate.diagnose("OPAQUE_REQUEST", "The service validates opaque request bodies.", "Review allowed media types and the proposed 16 MiB body limit.")
 		} else {
 			candidate.warn("The request body needs a supported application/json schema.")
 			candidate.requiresBody = true
@@ -260,7 +260,7 @@ func importParameters(c *importCandidate, lists ...openapi3.Parameters) {
 		}
 		c.setParameter(param.In, param.Name, value)
 	}
-	for _, segment := range strings.Split(c.Route.UpstreamPath, "/") {
+	for _, segment := range strings.Split(c.Route.ServicePath, "/") {
 		if strings.HasPrefix(segment, "{") && strings.HasSuffix(segment, "}") {
 			name := segment[1 : len(segment)-1]
 			if _, exists := c.Route.PublicRequest.Path[name]; !exists {
@@ -283,22 +283,22 @@ func (c *importCandidate) diagnose(code, message, suggestion string) {
 
 func (c *importCandidate) setParameter(location, name string, parameter contract.Parameter) {
 	route := &c.Route
-	var public, upstream *map[string]contract.Parameter
+	var public, service *map[string]contract.Parameter
 	switch location {
 	case "path":
-		public, upstream = &route.PublicRequest.Path, &route.UpstreamRequest.Path
+		public, service = &route.PublicRequest.Path, &route.ServiceRequest.Path
 	case "query":
-		public, upstream = &route.PublicRequest.Query, &route.UpstreamRequest.Query
+		public, service = &route.PublicRequest.Query, &route.ServiceRequest.Query
 	case "header":
 		name = http.CanonicalHeaderKey(name)
-		public, upstream = &route.PublicRequest.Headers, &route.UpstreamRequest.Headers
+		public, service = &route.PublicRequest.Headers, &route.ServiceRequest.Headers
 	}
 	if *public == nil {
-		*public, *upstream = map[string]contract.Parameter{}, map[string]contract.Parameter{}
+		*public, *service = map[string]contract.Parameter{}, map[string]contract.Parameter{}
 	}
 	(*public)[name] = parameter
 	parameter.Default = nil
-	(*upstream)[name] = parameter
+	(*service)[name] = parameter
 	c.copyBinding(location + "." + name)
 }
 
@@ -308,11 +308,11 @@ func (c *importCandidate) copyBinding(ref string) {
 
 func (c *importCandidate) setBody(schema contract.Schema, required bool) {
 	c.Route.PublicRequest.Format = "json"
-	c.Route.UpstreamRequest.Format = "json"
+	c.Route.ServiceRequest.Format = "json"
 	c.Route.PublicRequest.Body = &schema
-	c.Route.UpstreamRequest.Body = &schema
+	c.Route.ServiceRequest.Body = &schema
 	c.Route.PublicRequest.BodyRequired = required
-	c.Route.UpstreamRequest.BodyRequired = required
+	c.Route.ServiceRequest.BodyRequired = required
 	c.copyBodyBindings(schema, "body")
 }
 
@@ -354,7 +354,7 @@ func importedSchema(ref *openapi3.SchemaRef, request bool, depth int, warnings *
 	}
 	out := contract.Schema{Type: kind, Nullable: nullable, Description: in.Description}
 	// Unhandled constraints require manual review. Fields remain closed even when
-	// the upstream document omitted or allowed additional object properties.
+	// the service document omitted or allowed additional object properties.
 	if in.Pattern != "" || in.ExclusiveMin.IsSet() || in.ExclusiveMax.IsSet() || in.MultipleOf != nil ||
 		in.Format == "binary" || in.AdditionalProperties.Schema != nil || (in.AdditionalProperties.Has != nil && *in.AdditionalProperties.Has) {
 		const warning = "Unsupported schema constraints or additional properties were omitted. Review inferred definitions."
@@ -440,7 +440,7 @@ func schemaBounds(min uint64, max *uint64) (lower, upper *int) {
 
 func importSuccessfulResponse(c *importCandidate, responses *openapi3.Responses) {
 	if responses == nil {
-		c.warn("Define successful upstream statuses and review the response projection.")
+		c.warn("Define successful service statuses and review the response projection.")
 		return
 	}
 	statuses := responses.Keys()
@@ -462,7 +462,7 @@ func importSuccessfulResponse(c *importCandidate, responses *openapi3.Responses)
 			if content["text/event-stream"] != nil {
 				c.Route.PublicResponse.Mode, c.Route.PublicResponse.Format = "events", "sse"
 				c.Route.PublicResponse.Events = importEventSchemas(content["text/event-stream"], c.extensions.stream, &c.warnings)
-				c.warn("SSE requires explicit upstream event mappings and lifecycle settings.")
+				c.warn("SSE requires explicit service event mappings and lifecycle settings.")
 				mapped = true
 			} else if media := content[contract.NDJSONMediaType]; media != nil && len(content) == 1 && media.ItemSchema != nil {
 				item := media.ItemSchema
@@ -493,7 +493,7 @@ func importSuccessfulResponse(c *importCandidate, responses *openapi3.Responses)
 				c.Route.PublicResponse.Format = "raw"
 				c.Route.PublicResponse.Raw = &contract.RawBodySpec{MediaTypes: media, MaxBytes: 16 << 20}
 				c.Route.TransferPolicy = defaultTransferPolicy()
-				c.diagnose("OPAQUE_RESPONSE", "The whole opaque response body will be public.", "Review the upstream boundary, allowed media types and proposed 16 MiB body limit.")
+				c.diagnose("OPAQUE_RESPONSE", "The whole opaque response body will be public.", "Review the service boundary, allowed media types and proposed 16 MiB body limit.")
 				mapped = true
 			} else if len(content) > 0 {
 				c.warn("The successful response uses unsupported or mixed media or schema.")
@@ -508,7 +508,7 @@ func importSuccessfulResponse(c *importCandidate, responses *openapi3.Responses)
 			})
 		}
 		if len(accepted) == 0 {
-			c.warn("No complete-body success status was imported. Configure the upstream outcome explicitly.")
+			c.warn("No complete-body success status was imported. Configure the service outcome explicitly.")
 			return
 		}
 		primary := accepted[0]

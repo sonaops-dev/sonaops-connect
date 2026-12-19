@@ -5,8 +5,9 @@ import { compareManifests, type Manifest } from '../web/console/src/compareManif
 test('portable comparison distinguishes dependency drift and one-sided resources', () => {
   const api = {
     key: 'orders',
+    product: 'store',
     group: 'grp',
-    upstream: 'service',
+    service: 'service',
     schemas: ['foo@1'],
     sections: { timeout_ms: 'a' },
   }
@@ -14,6 +15,7 @@ test('portable comparison distinguishes dependency drift and one-sided resources
     name: 'bundle',
     digest: 'digest1',
     groups: { grp: 'g' },
+    products: { store: 'metadata1' },
     schemas: { 'foo@1': 's' },
     apis: [api, { ...api, key: 'removed' }],
   }
@@ -21,7 +23,7 @@ test('portable comparison distinguishes dependency drift and one-sided resources
     ...base,
     digest: 'digest2',
     apis: [
-      { ...api, upstream: 'prod', schemas: ['foo@2'], sections: { timeout_ms: 'b' } },
+      { ...api, service: 'prod', schemas: ['foo@2'], sections: { timeout_ms: 'b' } },
       { ...api, key: 'added' },
     ],
   }
@@ -38,4 +40,8 @@ test('portable comparison distinguishes dependency drift and one-sided resources
   const same = compareManifests(base, base, t, true, '')
   assert.equal(same.equal, true)
   assert.deepEqual(same.rows, [])
+  const renamed = { ...base, digest: 'digest3', products: { store: 'metadata2' } }
+  const productChanges = compareManifests(base, renamed, t, true, 'store')
+  assert.equal(productChanges.rows.length, 2)
+  assert.deepEqual(productChanges.rows[0].changes, ['drift.product'])
 })

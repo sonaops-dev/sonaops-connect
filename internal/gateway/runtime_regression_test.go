@@ -83,7 +83,7 @@ func TestR05R06KnownDownloadFitsRemainingSharedBudgetBeforeCommit(t *testing.T) 
 				if !upload {
 					body = ""
 					item.spec.PublicRequest = contract.RequestSpec{Format: "none"}
-					item.spec.UpstreamRequest = contract.RequestSpec{Format: "none"}
+					item.spec.ServiceRequest = contract.RequestSpec{Format: "none"}
 					var err error
 					item.plan, err = contract.Compile(item.spec)
 					if err != nil {
@@ -98,7 +98,7 @@ func TestR05R06KnownDownloadFitsRemainingSharedBudgetBeforeCommit(t *testing.T) 
 					if response.Code != 413 || response.Header().Get("Content-Type") == "application/pdf" || bytes.Contains(response.Body.Bytes(), []byte("0123456789")) {
 						t.Fatalf("oversized success committed: %d %s", response.Code, response.Body)
 					}
-					if record.execution.outcome != "resource_limit" || record.execution.upstream != circuitIgnore {
+					if record.execution.outcome != "resource_limit" || record.execution.service != circuitIgnore {
 						t.Fatal(record.execution)
 					}
 				} else if response.Code != 200 || response.Body.String() != "0123456789" || record.code != "OK" {
@@ -132,7 +132,7 @@ func TestR07UnknownLengthRequiredBodyIsProbedAndChargedOnce(t *testing.T) {
 
 func TestR07RequiredBodyProbeHonorsIdleAndCancellation(t *testing.T) {
 	for _, clientCancel := range []bool{false, true} {
-		item := rawTarget(t, func(http.ResponseWriter, *http.Request) { t.Error("unreadable upload reached upstream") }, true)
+		item := rawTarget(t, func(http.ResponseWriter, *http.Request) { t.Error("unreadable upload reached service") }, true)
 		item.spec.TransferPolicy.IdleTimeoutMS = 100
 		item.plan, _ = contract.Compile(item.spec)
 		reader, writer := io.Pipe()
@@ -159,7 +159,7 @@ func TestR07RequiredBodyProbeHonorsIdleAndCancellation(t *testing.T) {
 	}
 }
 
-func TestR08RawNegotiationFiltersBeforeUpstreamAndRechecksActualMedia(t *testing.T) {
+func TestR08RawNegotiationFiltersBeforeServiceAndRechecksActualMedia(t *testing.T) {
 	var calls int
 	var accept string
 	item := rawTarget(t, func(w http.ResponseWriter, r *http.Request) {
@@ -210,7 +210,7 @@ func TestR09IgnoredCircuitObservationsPreserveFailuresAndReleaseProbe(t *testing
 		c.record(epoch, now, circuitIgnore)
 	}
 	if c.failures != 1 {
-		t.Fatal("ignored observation healed upstream", c.failures)
+		t.Fatal("ignored observation healed service", c.failures)
 	}
 	epoch, _ = c.allow(now)
 	c.record(epoch, now, circuitFailure)
@@ -244,11 +244,11 @@ func TestR09R10R11TransportCausesAgreeAcrossExecutionAndMetrics(t *testing.T) {
 		{errStreamTokenExpired, "expired", circuitIgnore},
 		{errRawTooLarge, "resource_limit", circuitIgnore},
 		{errLiveDependency, "dependency_failure", circuitIgnore},
-		{errTransferIdle, "upstream_failure", circuitFailure},
+		{errTransferIdle, "service_failure", circuitFailure},
 	} {
-		execution := executionResult{reason: failureForCause(test.cause).reason, upstream: circuitSuccess}
+		execution := executionResult{reason: failureForCause(test.cause).reason, service: circuitSuccess}
 		execution.resolve()
-		if execution.outcome != test.outcome || execution.upstream != test.observation {
+		if execution.outcome != test.outcome || execution.service != test.observation {
 			t.Fatal(execution)
 		}
 		record := callRecord{format: "raw", status: 200, code: "OK", execution: execution}
@@ -296,7 +296,7 @@ func TestR10R11RawTerminationPreservesAuthorizationAndDependencyCause(t *testing
 		record.settle()
 		expected := executionResult{reason: failureForCause(cause).reason}
 		expected.resolve()
-		if record.execution.reason != expected.reason || record.execution.upstream != expected.upstream || record.code == "OK" {
+		if record.execution.reason != expected.reason || record.execution.service != expected.service || record.code == "OK" {
 			t.Fatal(record, expected)
 		}
 	}
@@ -329,7 +329,7 @@ func TestR04TaskStreamRejectsIdentityChangeWithoutExposingPayload(t *testing.T) 
 	response := httptest.NewRecorder()
 	record := callRecord{}
 	item.sendStream(response, httptest.NewRequest("GET", "/api/jobs/requested/events", nil), &record, contract.BuiltRequest{PublicPath: map[string]string{"id": "requested"}}, "trusted", nil)
-	if record.code != "UPSTREAM_RESPONSE_INVALID" || record.events != 1 || strings.Contains(response.Body.String(), "other-private-id") || !strings.Contains(response.Body.String(), "event: stream_error") {
+	if record.code != "SERVICE_RESPONSE_INVALID" || record.events != 1 || strings.Contains(response.Body.String(), "other-private-id") || !strings.Contains(response.Body.String(), "event: stream_error") {
 		t.Fatal(record, response.Body)
 	}
 }
@@ -337,8 +337,8 @@ func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
 
 func TestR09ActualCancelledJSONRequestsDoNotHealCircuit(t *testing.T) {
 	item := rawTarget(t, func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, false)
-	item.upstream.pool.nodes[0].breaker.threshold = 3
-	item.upstream.pool.nodes[0].breaker.failures = 1
+	item.service.pool.nodes[0].breaker.threshold = 3
+	item.service.pool.nodes[0].breaker.failures = 1
 	for range 3 {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 		cancel()
@@ -347,8 +347,8 @@ func TestR09ActualCancelledJSONRequestsDoNotHealCircuit(t *testing.T) {
 			t.Fatal(result)
 		}
 	}
-	if item.upstream.pool.nodes[0].breaker.failures != 1 {
-		t.Fatal("client cancel altered failures", item.upstream.pool.nodes[0].breaker.failures)
+	if item.service.pool.nodes[0].breaker.failures != 1 {
+		t.Fatal("client cancel altered failures", item.service.pool.nodes[0].breaker.failures)
 	}
 }
 
@@ -357,7 +357,7 @@ func TestR06EarlyResponseWaitsForUploadAccounting(t *testing.T) {
 		item := rawTarget(t, func(http.ResponseWriter, *http.Request) { t.Error("fixture transport bypassed") }, true)
 		item.governance.MaxStreamBytes = budget
 		reader, writer := io.Pipe()
-		item.upstream.pools.continuous = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+		item.service.pools.continuous = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
 			go func() { _, _ = io.Copy(io.Discard, req.Body); _ = req.Body.Close() }()
 			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/pdf"}}, ContentLength: 4, Body: io.NopCloser(strings.NewReader("done"))}, nil
 		})}
@@ -391,7 +391,7 @@ func TestR06EarlyResponseWaitsForUploadAccounting(t *testing.T) {
 
 func TestEarlyResponseCannotConcealIncompleteUpload(t *testing.T) {
 	item := rawTarget(t, func(http.ResponseWriter, *http.Request) { t.Error("fixture transport bypassed") }, true)
-	item.upstream.pools.continuous = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+	item.service.pools.continuous = &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
 		_ = req.Body.Close()
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/pdf"}}, ContentLength: 4, Body: io.NopCloser(strings.NewReader("done"))}, nil
 	})}
@@ -408,8 +408,8 @@ func TestR09RepeatedActiveStreamCancellationPreservesCircuitHistory(t *testing.T
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	})
-	item.upstream.pool.nodes[0].breaker.threshold = 3
-	item.upstream.pool.nodes[0].breaker.failures = 1
+	item.service.pool.nodes[0].breaker.threshold = 3
+	item.service.pool.nodes[0].breaker.failures = 1
 	for range 3 {
 		ctx, cancel := context.WithCancel(context.Background())
 		timer := time.AfterFunc(30*time.Millisecond, cancel)
@@ -418,14 +418,14 @@ func TestR09RepeatedActiveStreamCancellationPreservesCircuitHistory(t *testing.T
 		timer.Stop()
 		cancel()
 		record.settle()
-		if record.code != "CLIENT_CANCELLED" || item.upstream.pool.nodes[0].breaker.failures != 1 || !item.upstream.pool.nodes[0].breaker.openUntil.IsZero() {
-			t.Fatal(record, item.upstream.pool.nodes[0].breaker.failures)
+		if record.code != "CLIENT_CANCELLED" || item.service.pool.nodes[0].breaker.failures != 1 || !item.service.pool.nodes[0].breaker.openUntil.IsZero() {
+			t.Fatal(record, item.service.pool.nodes[0].breaker.failures)
 		}
 	}
 }
 
 func TestR07BodyProbeDistinguishesTotalLifetimeFromIdleTimeout(t *testing.T) {
-	item := rawTarget(t, func(http.ResponseWriter, *http.Request) { t.Error("unreadable upload reached upstream") }, true)
+	item := rawTarget(t, func(http.ResponseWriter, *http.Request) { t.Error("unreadable upload reached service") }, true)
 	item.governance.MaxStreamDurationMS = 100
 	item.spec.TransferPolicy.IdleTimeoutMS = 1000
 	var err error
@@ -497,37 +497,37 @@ func TestR07SlowChunkedBodyReturnsBoundedHTTPTimeout(t *testing.T) {
 		if chunk != "" {
 			wantStatus, wantCode = 504, "OUTCOME_UNKNOWN"
 		}
-		if response.StatusCode != wantStatus || !bytes.Contains(body, []byte(wantCode)) || record.execution.reason != reasonUploadIdle || record.execution.outcome != "resource_limit" || record.execution.upstream != circuitIgnore {
+		if response.StatusCode != wantStatus || !bytes.Contains(body, []byte(wantCode)) || record.execution.reason != reasonUploadIdle || record.execution.outcome != "resource_limit" || record.execution.service != circuitIgnore {
 			t.Fatal(response.StatusCode, string(body), record)
 		}
 	}
 }
 
-func TestSSEInputByteBudgetDoesNotDamageUpstreamHealth(t *testing.T) {
+func TestSSEInputByteBudgetDoesNotDamageServiceHealth(t *testing.T) {
 	item := streamFixture(t, "finite", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, strings.Repeat(": alive\n\n", 1000))
 	})
 	item.governance.MaxStreamBytes = 4096
-	item.upstream.pool.nodes[0].breaker.threshold = 3
-	item.upstream.pool.nodes[0].breaker.failures = 1
+	item.service.pool.nodes[0].breaker.threshold = 3
+	item.service.pool.nodes[0].breaker.failures = 1
 	record := callRecord{}
 	item.sendStream(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/events", nil), &record, contract.BuiltRequest{}, "trusted", nil)
 	record.settle()
-	if record.code != "STREAM_BUDGET_EXCEEDED" || record.execution.outcome != "resource_limit" || item.upstream.pool.nodes[0].breaker.failures != 1 {
-		t.Fatal(record, item.upstream.pool.nodes[0].breaker.failures)
+	if record.code != "STREAM_BUDGET_EXCEEDED" || record.execution.outcome != "resource_limit" || item.service.pool.nodes[0].breaker.failures != 1 {
+		t.Fatal(record, item.service.pool.nodes[0].breaker.failures)
 	}
 }
 
 func TestR15BusinessCodesCannotClassifyExecution(t *testing.T) {
 	for _, rule := range []contract.ErrorRule{
-		{UpstreamStatus: 409, Status: 504, Code: "UPSTREAM_TIMEOUT", Message: "Business condition"},
-		{UpstreamStatus: 409, Status: 499, Code: "CLIENT_CANCELLED", Message: "Business condition"},
-		{UpstreamStatus: 409, Status: 502, Code: "UPSTREAM_RESPONSE_INVALID", Message: "Business condition"},
+		{ServiceStatus: 409, Status: 504, Code: "SERVICE_TIMEOUT", Message: "Business condition"},
+		{ServiceStatus: 409, Status: 499, Code: "CLIENT_CANCELLED", Message: "Business condition"},
+		{ServiceStatus: 409, Status: 502, Code: "SERVICE_RESPONSE_INVALID", Message: "Business condition"},
 	} {
 		t.Run(rule.Code, func(t *testing.T) {
 			item := rawTarget(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(409) }, false)
-			item.spec.PublicRequest, item.spec.UpstreamRequest = contract.RequestSpec{Format: "none"}, contract.RequestSpec{Format: "none"}
+			item.spec.PublicRequest, item.spec.ServiceRequest = contract.RequestSpec{Format: "none"}, contract.RequestSpec{Format: "none"}
 			item.spec.TransferPolicy = nil
 			item.spec.Outcome.Errors = []contract.ErrorRule{rule}
 			var err error
@@ -535,15 +535,15 @@ func TestR15BusinessCodesCannotClassifyExecution(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			item.upstream.pool.nodes[0].breaker.threshold = 3
-			item.upstream.pool.nodes[0].breaker.failures = 1
+			item.service.pool.nodes[0].breaker.threshold = 3
+			item.service.pool.nodes[0].breaker.failures = 1
 			record := callRecord{}
 			output := item.sendWithDiagnostics(context.Background(), contract.BuiltRequest{}, "request", "test", nil, &record)
 			record.settle()
 			if output.Status != rule.Status || output.Code != rule.Code || record.execution.reason != reasonBusinessRejected ||
-				record.execution.outcome != "rejected" || record.execution.upstream != circuitSuccess ||
-				record.execution.writeUnknown || item.upstream.pool.nodes[0].breaker.failures != 0 {
-				t.Fatal(output, record.execution, item.upstream.pool.nodes[0].breaker.failures)
+				record.execution.outcome != "rejected" || record.execution.service != circuitSuccess ||
+				record.execution.writeUnknown || item.service.pool.nodes[0].breaker.failures != 0 {
+				t.Fatal(output, record.execution, item.service.pool.nodes[0].breaker.failures)
 			}
 		})
 	}
@@ -559,19 +559,19 @@ func TestR17R18UnconfirmedWritesPreserveTerminationCauseAcrossFormats(t *testing
 			code   string
 			reason executionReason
 		}{
-			{"timeout after send", true, false, 504, "OUTCOME_UNKNOWN", reasonUpstreamTimeout},
+			{"timeout after send", true, false, 504, "OUTCOME_UNKNOWN", reasonServiceTimeout},
 			{"expiry after send", true, true, 504, "OUTCOME_UNKNOWN", reasonExpired},
-			{"timeout before send", false, false, 504, "UPSTREAM_TIMEOUT", reasonUpstreamTimeout},
+			{"timeout before send", false, false, 504, "SERVICE_TIMEOUT", reasonServiceTimeout},
 		} {
 			t.Run(format+"/"+test.name, func(t *testing.T) {
 				item := rawTarget(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected network") }, format == "download")
 				switch format {
 				case "json":
-					item.spec.PublicRequest, item.spec.UpstreamRequest = contract.RequestSpec{Format: "none"}, contract.RequestSpec{Format: "none"}
+					item.spec.PublicRequest, item.spec.ServiceRequest = contract.RequestSpec{Format: "none"}, contract.RequestSpec{Format: "none"}
 					item.spec.TransferPolicy = nil
 				case "sse":
 					item = streamFixture(t, "finite", func(http.ResponseWriter, *http.Request) { t.Error("unexpected network") })
-					item.spec.Method, item.spec.UpstreamMethod = "POST", "POST"
+					item.spec.Method, item.spec.ServiceMethod = "POST", "POST"
 				}
 				item.spec.TimeoutMS = 100
 				var err error
@@ -581,7 +581,7 @@ func TestR17R18UnconfirmedWritesPreserveTerminationCauseAcrossFormats(t *testing
 				}
 				var calls int
 				var bodyRead string
-				item.upstream.pools.continuous = &http.Client{Transport: transportFunc(func(request *http.Request) (*http.Response, error) {
+				item.service.pools.continuous = &http.Client{Transport: transportFunc(func(request *http.Request) (*http.Response, error) {
 					calls++
 					if test.sent {
 						httptrace.ContextClientTrace(request.Context()).WroteHeaders()
@@ -597,7 +597,7 @@ func TestR17R18UnconfirmedWritesPreserveTerminationCauseAcrossFormats(t *testing
 					<-request.Context().Done()
 					return nil, request.Context().Err()
 				})}
-				item.upstream.pools.short = item.upstream.pools.continuous
+				item.service.pools.short = item.service.pools.continuous
 				ctx, cancel := context.WithCancelCause(context.Background())
 				defer cancel(nil)
 				if test.expire {
@@ -633,7 +633,7 @@ func TestR17R18UnconfirmedWritesPreserveTerminationCauseAcrossFormats(t *testing
 				}
 				if calls != 1 || recorder.Code != test.status || record.code != test.code ||
 					record.execution.reason != test.reason || record.execution.writeUnknown != test.sent ||
-					record.execution.upstream != wantObservation || strings.Contains(recorder.Body.String(), "idempotency key") ||
+					record.execution.service != wantObservation || strings.Contains(recorder.Body.String(), "idempotency key") ||
 					(item.plan.IsTransfer() && bodyRead != "upload") {
 					t.Fatal(calls, recorder.Code, record, recorder.Body.String())
 				}
@@ -642,13 +642,13 @@ func TestR17R18UnconfirmedWritesPreserveTerminationCauseAcrossFormats(t *testing
 	}
 }
 
-func TestR19JSONEvaluationLimitDoesNotChangeUpstreamHealth(t *testing.T) {
+func TestR19JSONEvaluationLimitDoesNotChangeServiceHealth(t *testing.T) {
 	item := rawTarget(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"n":2}`)
 	}, false)
-	item.spec.Method, item.spec.UpstreamMethod = "GET", "GET"
-	item.spec.PublicRequest, item.spec.UpstreamRequest = contract.RequestSpec{Format: "none"}, contract.RequestSpec{Format: "none"}
+	item.spec.Method, item.spec.ServiceMethod = "GET", "GET"
+	item.spec.PublicRequest, item.spec.ServiceRequest = contract.RequestSpec{Format: "none"}, contract.RequestSpec{Format: "none"}
 	item.spec.TransferPolicy = nil
 	item.spec.PublicResponse.Schema = &contract.Schema{Type: "integer"}
 	item.spec.PublicResponse.Mapping = &contract.Projection{
@@ -662,13 +662,13 @@ func TestR19JSONEvaluationLimitDoesNotChangeUpstreamHealth(t *testing.T) {
 		t.Fatal(err)
 	}
 	item.evaluation = contract.NewEvaluationBudget(1)
-	item.upstream.pool.nodes[0].breaker.threshold = 3
-	item.upstream.pool.nodes[0].breaker.failures = 1
+	item.service.pool.nodes[0].breaker.threshold = 3
+	item.service.pool.nodes[0].breaker.failures = 1
 	record := callRecord{}
 	output := item.sendWithDiagnostics(context.Background(), contract.BuiltRequest{}, "request", "trusted", nil, &record)
 	record.settle()
 	if output.Status != 503 || output.Code != "EVALUATION_BUDGET_EXCEEDED" || record.execution.outcome != "resource_limit" ||
-		record.execution.reason != reasonEvaluation || record.execution.upstream != circuitIgnore || item.upstream.pool.nodes[0].breaker.failures != 1 {
-		t.Fatal(output, record.execution, item.upstream.pool.nodes[0].breaker.failures)
+		record.execution.reason != reasonEvaluation || record.execution.service != circuitIgnore || item.service.pool.nodes[0].breaker.failures != 1 {
+		t.Fatal(output, record.execution, item.service.pool.nodes[0].breaker.failures)
 	}
 }

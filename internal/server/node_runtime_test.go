@@ -10,8 +10,8 @@ import (
 
 func TestNodeRuntimeFreshness(t *testing.T) {
 	now := time.Now()
-	data, _ := json.Marshal(contract.UpstreamRuntime{ObservedAt: now, ExpiresAt: now.Add(contract.NodeRuntimeTTL), Nodes: []contract.NodeRuntime{{State: "disabled"}}})
-	item := upstreamDeploymentInstance{}
+	data, _ := json.Marshal(contract.ServiceRuntime{ObservedAt: now, ExpiresAt: now.Add(contract.NodeRuntimeTTL), Nodes: []contract.NodeRuntime{{State: "disabled"}}})
+	item := serviceDeploymentInstance{}
 	item.readRuntime(string(data), now)
 	if item.Runtime != nil {
 		t.Fatal("mismatched topology")
@@ -29,8 +29,8 @@ func TestNodeRuntimeFreshness(t *testing.T) {
 	if item.Runtime == nil {
 		t.Fatal("missing observation")
 	}
-	key := contract.NodeRuntimeKey("instance", 1, "upstream")
-	if key == contract.NodeRuntimeKey("different", 1, "upstream") || key == contract.NodeRuntimeKey("instance", 2, "upstream") || key == contract.NodeRuntimeKey("instance", 1, "other") {
+	key := contract.NodeRuntimeKey("instance", 1, "service")
+	if key == contract.NodeRuntimeKey("different", 1, "service") || key == contract.NodeRuntimeKey("instance", 2, "service") || key == contract.NodeRuntimeKey("instance", 1, "other") {
 		t.Fatal("snapshot scope collision")
 	}
 }

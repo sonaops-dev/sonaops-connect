@@ -5,7 +5,7 @@ import { computed } from 'vue'
 import type { EffectiveGovernance, GovernanceLimits } from './api'
 import { t } from './locale'
 const props = defineProps<{
-  upstream?: boolean
+  service?: boolean
   effective?: EffectiveGovernance
   previewing?: boolean
 }>()
@@ -20,9 +20,9 @@ const scopes = computed(
       },
       { title: 'API', rate: 'api_rate_per_minute', streams: 'max_streams_per_api' },
       {
-        title: t('routeForm.upstream'),
-        rate: 'upstream_rate_per_minute',
-        streams: 'max_streams_per_upstream',
+        title: t('routeForm.service'),
+        rate: 'service_rate_per_minute',
+        streams: 'max_streams_per_service',
       },
       {
         title: t('governance.gatewayInstance'),
@@ -44,8 +44,8 @@ const caps = computed(
       {
         key: 'timeout_ms',
         kind: 'time',
-        label: props.upstream
-          ? t('governance.upstreamTimeoutCap')
+        label: props.service
+          ? t('governance.serviceTimeoutCap')
           : t('governance.requestTimeoutCap'),
         min: 100,
         max: 10000,
@@ -86,15 +86,15 @@ function hint(key: keyof GovernanceLimits) {
   const name =
     source === 'platform'
       ? t('governance.platform')
-      : source === 'upstream'
-        ? t('routeForm.upstream')
+      : source === 'service'
+        ? t('routeForm.service')
         : 'API'
   return displayLimit(key, value) + ' · ' + name
 }
 </script>
 <template>
   <div class="limit-fields">
-    <p class="muted">{{ upstream ? t('governance.upstreamHelp') : t('governance.help') }}</p>
+    <p class="muted">{{ service ? t('governance.serviceHelp') : t('governance.help') }}</p>
     <div class="matrix">
       <div class="matrix-row columns column-heading">
         <span>{{ t('governance.scope') }}</span>

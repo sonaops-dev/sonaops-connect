@@ -21,8 +21,8 @@ type egressPolicy struct {
 
 var (
 	errEgressDenied  = errors.New("egress destination is restricted")
-	errResolve       = errors.New("upstream hostname could not be resolved")
-	errConnect       = errors.New("upstream connection failed")
+	errResolve       = errors.New("service hostname could not be resolved")
+	errConnect       = errors.New("service connection failed")
 	reservedNetworks = []netip.Prefix{
 		netip.MustParsePrefix("0.0.0.0/8"),
 		netip.MustParsePrefix("100.100.100.200/32"), // Alibaba Cloud metadata
@@ -56,7 +56,7 @@ func newEgressPolicy(protectedCIDRs, infrastructureHosts, infrastructureEndpoint
 	}
 	// Named platform services are confined to protected deployment CIDRs.
 	// Their names remain denied below. Resolving them for each business dial
-	// would couple unrelated upstream availability to stopped service DNS.
+	// would couple unrelated service availability to stopped service DNS.
 	// Public infrastructure endpoints still require resolution and IP denial.
 	for _, host := range infrastructureEndpoints {
 		host = canonicalHost(host)
@@ -95,7 +95,7 @@ func parseCIDRs(values []string) ([]netip.Prefix, error) {
 	return result, nil
 }
 
-func (p egressPolicy) upstreamCIDRs(spec contract.Upstream) ([]netip.Prefix, error) {
+func (p egressPolicy) serviceCIDRs(spec contract.Service) ([]netip.Prefix, error) {
 	cidrs, err := parseCIDRs(spec.AllowCIDRs)
 	if err != nil {
 		return nil, err
@@ -111,7 +111,7 @@ func (p egressPolicy) upstreamCIDRs(spec contract.Upstream) ([]netip.Prefix, err
 	return cidrs, nil
 }
 
-func (p egressPolicy) eligibleAddress(address netip.Addr, upstream []netip.Prefix) bool {
+func (p egressPolicy) eligibleAddress(address netip.Addr, service []netip.Prefix) bool {
 	if !address.IsValid() || address.Zone() != "" {
 		return false
 	}
@@ -129,10 +129,10 @@ func (p egressPolicy) eligibleAddress(address netip.Addr, upstream []netip.Prefi
 			return false
 		}
 	}
-	if len(upstream) == 0 {
+	if len(service) == 0 {
 		return true
 	}
-	for _, prefix := range upstream {
+	for _, prefix := range service {
 		if prefix.Contains(address) {
 			return true
 		}
@@ -174,14 +174,14 @@ func (p egressPolicy) transport(origin url.URL, cidrs []netip.Prefix) *http.Tran
 	return p.nodeTransport(map[string]url.URL{origin.Host: origin}, cidrs)
 }
 func (p egressPolicy) nodeTransport(origins map[string]url.URL, cidrs []netip.Prefix) *http.Transport {
-	dialer := &net.Dialer{KeepAlive: upstreamKeepAlive}
+	dialer := &net.Dialer{KeepAlive: serviceKeepAlive}
 	return &http.Transport{
 		DialContext: func(ctx context.Context, network, authority string) (net.Conn, error) {
 			origin, ok := origins[authority]
 			if !ok || network != "tcp" {
 				return nil, errEgressDenied
 			}
-			ctx, cancel := context.WithTimeout(ctx, upstreamDialTimeout)
+			ctx, cancel := context.WithTimeout(ctx, serviceDialTimeout)
 			defer cancel()
 			addresses, err := p.resolve(ctx, net.DefaultResolver, origin.Hostname(), cidrs)
 			if err != nil {
@@ -198,8 +198,8 @@ func (p egressPolicy) nodeTransport(origins map[string]url.URL, cidrs []netip.Pr
 			}
 			return nil, errConnect
 		},
-		ForceAttemptHTTP2: true, IdleConnTimeout: upstreamIdleTimeout, MaxIdleConns: 32,
-		MaxIdleConnsPerHost: 16, MaxConnsPerHost: 64, TLSHandshakeTimeout: upstreamDialTimeout,
+		ForceAttemptHTTP2: true, IdleConnTimeout: serviceIdleTimeout, MaxIdleConns: 32,
+		MaxIdleConnsPerHost: 16, MaxConnsPerHost: 64, TLSHandshakeTimeout: serviceDialTimeout,
 		MaxResponseHeaderBytes: 32 << 10, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 }

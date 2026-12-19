@@ -19,9 +19,9 @@ func jsonModeRoute(t *testing.T, request, response string) *route {
 	spec.RequestMode = request
 	spec.ResponseMode = response
 	if request != "transform" {
-		spec.UpstreamRequest = contract.RequestSpec{Format: "json"}
-		spec.UpstreamMethod = "POST"
-		spec.UpstreamPath = "/target/{id}"
+		spec.ServiceRequest = contract.RequestSpec{Format: "json"}
+		spec.ServiceMethod = "POST"
+		spec.ServicePath = "/target/{id}"
 		spec.Bindings = nil
 		if request == "passthrough" {
 			spec.PublicRequest.Body = nil
@@ -38,7 +38,7 @@ func jsonModeRoute(t *testing.T, request, response string) *route {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &route{spec: spec, plan: plan, evaluation: contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit), upstream: &upstream{pool: fixtureNodes(url.URL{Scheme: "https", Host: "business.example"}), spec: fixtureUpstream(spec.UpstreamID)}}
+	return &route{spec: spec, plan: plan, evaluation: contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit), service: &service{pool: fixtureNodes(url.URL{Scheme: "https", Host: "business.example"}), spec: fixtureService(spec.ServiceID)}}
 }
 
 func jsonModeInput(t *testing.T, item *route, body string) (contract.BuiltRequest, error) {
@@ -69,13 +69,13 @@ func TestJSONProcessingModes(t *testing.T) {
 				if response == "transform" {
 					expected = `{"result":{"safe":"ok","hidden":42}}`
 				}
-				item.upstream.pools.short = &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+				item.service.pools.short = &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 					raw, err := io.ReadAll(r.Body)
 					if err != nil {
 						t.Fatal(err)
 					}
-					if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "Bearer upstream-secret" || r.URL.Host != "business.example" {
-						t.Fatal("unexpected upstream authority or credentials")
+					if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "Bearer service-secret" || r.URL.Host != "business.example" {
+						t.Fatal("unexpected service authority or credentials")
 					}
 					if request != "transform" && (string(raw) != body || r.Header.Get("Content-Type") != "application/vendor+json; charset=utf-8" || r.Header.Get("X-Api-Param-Name") != "Alice" || r.URL.RequestURI() != "/target/42?count=12") {
 						t.Fatalf("request changed %q %s", raw, r.URL)
@@ -88,7 +88,7 @@ func TestJSONProcessingModes(t *testing.T) {
 				item.media = parseAccept(nil).negotiate(item)
 				record := &callRecord{}
 				w := httptest.NewRecorder()
-				record.respondResult(w, item.sendWithDiagnostics(t.Context(), mapped, "id", "upstream-secret", nil, record))
+				record.respondResult(w, item.sendWithDiagnostics(t.Context(), mapped, "id", "service-secret", nil, record))
 				record.settle()
 				if w.Code != 200 || w.Header().Get("Set-Cookie") != "" || w.Header().Get("X-Private") != "" || record.execution.reason != reasonCompleted {
 					t.Fatal(w.Code, w.Body.String())
@@ -118,14 +118,14 @@ func TestDirectJSONLimitsAndDisclosure(t *testing.T) {
 		{500, "passthrough", `{"private":42}`, false},
 		{200, "validate", `{"value":123}`, false},
 		{200, "validate", `{"value":"ok","extra":true}`, false},
-		{200, "passthrough", `{"value":"upstream-\u0073ecret"}`, false},
+		{200, "passthrough", `{"value":"service-\u0073ecret"}`, false},
 		{200, "passthrough", `{"value":`, false},
 		{200, "passthrough", strings.Repeat(" ", maxPayload) + "0", false},
 	} {
 		item := jsonModeRoute(t, "passthrough", tc.mode)
 		response := &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body)), ContentLength: -1, Header: http.Header{"Content-Type": {"application/json"}}}
 		record := &callRecord{}
-		result := item.directJSONResult(t.Context(), response, nil, record, "upstream-secret")
+		result := item.directJSONResult(t.Context(), response, nil, record, "service-secret")
 		w := httptest.NewRecorder()
 		record.respondResult(w, result)
 		if result.Direct != tc.direct {
@@ -170,7 +170,7 @@ func TestDirectRequestBoundaries(t *testing.T) {
 
 func TestDirectJSONMediaAndFrameValidation(t *testing.T) {
 	item := jsonModeRoute(t, "passthrough", "passthrough")
-	item.spec.Method, item.spec.UpstreamMethod = "GET", "GET"
+	item.spec.Method, item.spec.ServiceMethod = "GET", "GET"
 	item.media = parseAccept([]string{"application/custom+json, application/json;q=0"}).negotiate(item)
 	if item.media.header() == "" || parseAccept([]string{"image/png"}).negotiate(item).header() != "" {
 		t.Fatal("invalid direct media negotiation")

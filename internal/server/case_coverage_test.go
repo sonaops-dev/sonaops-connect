@@ -9,7 +9,7 @@ import (
 
 func TestCoverageScenarios(t *testing.T) {
 	r := fixtureBundle().APIs[0].Definition.Route("g", "u")
-	r.Outcome.Errors = []contract.ErrorRule{{UpstreamStatus: 404, Status: 422, Code: "MISSING"}}
+	r.Outcome.Errors = []contract.ErrorRule{{ServiceStatus: 404, Status: 422, Code: "MISSING"}}
 	in := candidateSample{Fixture: candidateFixture{Status: 404}, Expected: sampleResponse{Status: 422, Code: "MISSING"}}
 	if !slices.Equal(sampleScenarios(r, in), []string{"error/404/422/MISSING"}) {
 		t.Fatal(sampleScenarios(r, in))
@@ -20,6 +20,6 @@ func TestCoverageScenarios(t *testing.T) {
 	}
 	in.ExpectedValidation = &sampleValidation{Field: "body", Message: "required"}
 	if !slices.Equal(sampleScenarios(r, in), []string{"validation"}) {
-		t.Fatal("validation mistaken for upstream request")
+		t.Fatal("validation mistaken for service request")
 	}
 }

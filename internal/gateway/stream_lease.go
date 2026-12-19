@@ -21,10 +21,10 @@ type streamLease struct {
 
 func (s *Service) acquireStream(ctx context.Context, item *route, app string) (*streamLease, bool, error) {
 	p := item.governance
-	lease := &streamLease{s.resources.Redis, []string{"sonaops:streams:app:" + app, "sonaops:streams:api:" + item.spec.ID, "sonaops:streams:upstream:" + item.spec.UpstreamID, "sonaops:streams:instance:" + s.status.InstanceID}, platform.UUID()}
+	lease := &streamLease{s.resources.Redis, []string{"sonaops:streams:app:" + app, "sonaops:streams:api:" + item.spec.ID, "sonaops:streams:service:" + item.spec.ServiceID, "sonaops:streams:instance:" + s.status.InstanceID}, platform.UUID()}
 	limitCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	n, err := acquireStreams.Run(limitCtx, lease.client, lease.keys, lease.id, 30000, p.MaxStreamsPerApplication, p.MaxStreamsPerAPI, p.MaxStreamsPerUpstream, p.MaxStreamsPerInstance).Int()
+	n, err := acquireStreams.Run(limitCtx, lease.client, lease.keys, lease.id, 30000, p.MaxStreamsPerApplication, p.MaxStreamsPerAPI, p.MaxStreamsPerService, p.MaxStreamsPerInstance).Int()
 	return lease, n == 1, err
 }
 func (l *streamLease) renew(ctx context.Context) error {

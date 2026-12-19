@@ -83,7 +83,7 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 
 	record.clock.phase(phaseAdmission)
 	item := *base
-	effective, err := contract.ResolveGovernance(current.policy, item.upstream.spec, item.governanceSpec(), nil)
+	effective, err := contract.ResolveGovernance(current.policy, item.service.spec, item.governanceSpec(), nil)
 	if err != nil {
 		webhookUnavailable(w, record)
 		return
@@ -97,7 +97,7 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 	}{
 		{"webhook:" + item.spec.ID, effective.Limits.RatePerMinute},
 		{"aggregate-rate:api:" + item.spec.ID, effective.Limits.APIRatePerMinute},
-		{"aggregate-rate:upstream:" + item.spec.UpstreamID, effective.Limits.UpstreamRatePerMinute},
+		{"aggregate-rate:service:" + item.spec.ServiceID, effective.Limits.ServiceRatePerMinute},
 		{"aggregate-rate:instance:" + s.status.InstanceID, effective.Limits.InstanceRatePerMinute},
 	} {
 		allowed, err := platform.Allow(r.Context(), s.resources.Redis, "sonaops:"+bucket.key, bucket.limit, time.Minute)
@@ -174,7 +174,7 @@ func (s *Service) verifyWebhook(ctx context.Context, item *route, proof contract
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	rows, err := s.resources.DB.Query(ctx, "SELECT endpoint_id::text,id::text,ciphertext FROM gateway.inbound_credentials($1,$2,$3)",
-		item.id, item.upstreamID, item.inbound.Revision)
+		item.id, item.serviceID, item.inbound.Revision)
 	if err != nil {
 		return "", "", err
 	}
@@ -204,7 +204,7 @@ func (s *Service) claimWebhook(ctx context.Context, item *route, credentialID, e
 	defer cancel()
 	var decision string
 	err := s.resources.DB.QueryRow(ctx, "SELECT gateway.claim_inbound_receipt($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-		item.id, item.upstreamID, item.inbound.Revision, credentialID, eventID, digest[:], nonce,
+		item.id, item.serviceID, item.inbound.Revision, credentialID, eventID, digest[:], nonce,
 		item.inbound.Definition.RetentionSeconds, requestID).Scan(&decision)
 	return decision, err
 }
@@ -221,7 +221,7 @@ func (s *Service) finishWebhook(ctx context.Context, item *route, eventID, nonce
 func (s *Service) deliverInboundWebhook(w http.ResponseWriter, r *http.Request, item *route, mapped contract.BuiltRequest, identity func() (string, error), nonce string, record *callRecord) {
 	token, err := identity()
 	if err == nil {
-		err = s.prepareBackendAuth(r.Context(), item, token)
+		err = s.prepareServiceAuth(r.Context(), item, token)
 	}
 	if err != nil {
 		s.finishWebhook(r.Context(), item, mapped.WebhookEventID, nonce, false)

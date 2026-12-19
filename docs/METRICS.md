@@ -14,7 +14,7 @@ Auth、Server、Gateway 的内部监听地址均提供 `GET /metrics`，返回 `
 
 这些地址不经 Edge 对外路由。不要将内部 Go 端口直接发布到公网。每个实例提供自己的计数，采集方负责区分实例。Counter 在进程重启后归零，不能用相邻原值差直接判断失败量。
 
-标签只使用固定服务、格式、认证类型、结果和错误分类。应用、开发者、请求 ID、路由、上游地址、令牌和正文不进入指标。需要定位具体请求时，使用有资源权限约束的审计查询。
+标签只使用固定服务、格式、认证类型、结果和错误分类。应用、开发者、请求 ID、路由、服务地址、令牌和正文不进入指标。需要定位具体请求时，使用有资源权限约束的审计查询。
 
 ## 三个服务共用的指标
 
@@ -37,17 +37,17 @@ Auth、Server、Gateway 的内部监听地址均提供 `GET /metrics`，返回 `
 | sonaops_gateway_request_duration_seconds | Histogram，完整请求时长；流包含其连接寿命 |
 | sonaops_gateway_stage_duration_seconds | Histogram，按固定的 `stage` 分阶段统计，缺失值不采样 |
 | sonaops_gateway_response_bytes_total | Counter，实际写给下游的字节数 |
-| sonaops_gateway_backend_authentication_total | Counter，六种认证的成功与失败次数，包含受控联调和探针 |
+| sonaops_gateway_service_authentication_total | Counter，六种认证的成功与失败次数，包含受控联调和探针 |
 | sonaops_gateway_oauth_fetches_total | Counter，实际令牌获取成功/失败次数，缓存命中不算获取 |
 | sonaops_gateway_oauth_cache_hits_total | Counter，令牌缓存命中次数 |
 
-结果原因直接使用固定的 `termination_reason`，例如 `completed`、`business_rejected`、`upstream_timeout` 和 `transfer_budget`。配置的业务公开码只作诊断。SSE 握手后的失败仍记录真实原因。
+结果原因直接使用固定的 `termination_reason`，例如 `completed`、`business_rejected`、`service_timeout` 和 `transfer_budget`。配置的业务公开码只作诊断。SSE 握手后的失败仍记录真实原因。
 
 Histogram 的 bucket 为累积计数，单位为秒，包含 +Inf、count 与 sum。普通 JSON 延迟应单独选择 json；不要把长订阅寿命合并为 JSON 请求延迟。
 
 ### 网关阶段直方图
 
-仅通过私网指标 API 暴露。请求终止时，`authentication`、`authorization`、`admission`、`request_mapping`、`response_mapping`、`downstream_write` 各按实际进入的阶段累计一次。`upstream_first_byte`、`upstream_headers`、`upstream_attempt`、`retry_wait` 按各次尝试中实际发生的事件分别采样，因此样本数可以不同。桶上界从 0.0001 秒至 30 秒，另有 +Inf。实测为零的阶段会进入首个桶。
+仅通过私网指标 API 暴露。请求终止时，`authentication`、`authorization`、`admission`、`request_mapping`、`response_mapping`、`downstream_write` 各按实际进入的阶段累计一次。`service_first_byte`、`service_headers`、`service_attempt`、`retry_wait` 按各次尝试中实际发生的事件分别采样，因此样本数可以不同。桶上界从 0.0001 秒至 30 秒，另有 +Inf。实测为零的阶段会进入首个桶。
 
 除直方图桶的 `le` 外仅有 `stage` 标签。不附加应用、API、请求 ID、版本、URL 或错误文本。指标与审计异步落库独立，排查单条记录缺失时同时检查 `sonaops_gateway_audit_dropped_total` 和队列深度。
 
@@ -64,7 +64,7 @@ Histogram 的 bucket 为累积计数，单位为秒，包含 +Inf、count 与 su
 | sonaops_gateway_release_pending_seconds | 处于加载失败或等待收敛状态的时间，正常为 0 |
 | sonaops_gateway_release_load_failures_total | 快照校验或编译失败次数 |
 | sonaops_gateway_certificate_health_available | 是否成功读取证书汇总；为 0 时，其余证书指标不可据此判定健康 |
-| sonaops_gateway_certificates_active | 已启用上游与配置中处于 active 状态的客户端证书数 |
+| sonaops_gateway_certificates_active | 已启用服务与配置中处于 active 状态的客户端证书数 |
 | sonaops_gateway_certificates_expired | 上述 active 证书中已经过期的数量 |
 | sonaops_gateway_certificate_earliest_expiry_timestamp_seconds | 最早证书失效时间的 Unix 秒数；没有 active 证书时不返回该序列 |
 | sonaops_gateway_audit_written_total | 成功写入数据库的调用记录数 |
@@ -86,9 +86,9 @@ go test -race ./internal/gateway ./internal/platform
 
 专项从空库启动真实服务，验证三个服务的指标、实际请求计数与耗时、内部端点隔离、数据库和 Redis 失效时的可观察性及恢复，不部署任何外部监控组件。
 
-## 传输终态与上游观察
+## 传输终态与服务观察
 
-`sonaops_gateway_execution_outcomes_total{format,outcome}` 与 `sonaops_gateway_upstream_observations_total{format,result}` 使用固定枚举标签。前者区分完成、拒绝、取消、断开、撤权、过期、资源限制、上游/依赖/内部故障；后者仅 success、failure、ignored。JSON、SSE、NDJSON、Raw 共享执行分类，在公开响应写出结束后记录。实际成功写出的响应字节与 HTTP 提交状态分别统计。控制台请求日志 API 提供必填的 `outcome`、`termination_reason`、`upstream_observation` 和 `write_outcome_unknown`，界面和概览直接读取执行结果。取消、下游写失败、撤权、过期、资源限制及依赖故障不清空也不累加上游失败数，半开探测忽略后可重新探测。
+`sonaops_gateway_execution_outcomes_total{format,outcome}` 与 `sonaops_gateway_service_observations_total{format,result}` 使用固定枚举标签。前者区分完成、拒绝、取消、断开、撤权、过期、资源限制、服务/依赖/内部故障；后者仅 success、failure、ignored。JSON、SSE、NDJSON、Raw 共享执行分类，在公开响应写出结束后记录。实际成功写出的响应字节与 HTTP 提交状态分别统计。控制台请求日志 API 提供必填的 `outcome`、`termination_reason`、`service_observation` 和 `write_outcome_unknown`，界面和概览直接读取执行结果。取消、下游写失败、撤权、过期、资源限制及依赖故障不清空也不累加服务失败数，半开探测忽略后可重新探测。
 
 ### 两端工作台与请求日志
 
@@ -96,7 +96,7 @@ Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/ove
 
 `range` 采用滚动 UTC 窗口，1h 为 12 × 5 分钟，24h（默认）为 24 × 1 小时，7d 为 28 × 6 小时。当前窗口和紧邻的等长上一窗口均为左闭右开区间。空桶计数为零，成功率和分位数无样本则缺省。
 
-`audit.call_category` 将调用互斥归组，HTTP 状态独立记录。success 且以 completed 或 stream_closed 结束计成功。cancelled、disconnected 计客户端中断。rejected、revoked、expired、resource_limit 计拒绝，包含业务拒绝、参数、权限和限制。其余计系统异常，包括上游、依赖和内部故障。未成功包含后三组。
+`audit.call_category` 将调用互斥归组，HTTP 状态独立记录。success 且以 completed 或 stream_closed 结束计成功。cancelled、disconnected 计客户端中断。rejected、revoked、expired、resource_limit 计拒绝，包含业务拒绝、参数、权限和限制。其余计系统异常，包括服务、依赖和内部故障。未成功包含后三组。
 
 按网关写入的历史协议计算离散分位数 P50、P95、P99。普通 HTTP 取 JSON 和 Raw 请求总耗时，SSE 和 NDJSON 只取实际产生事件的首事件耗时（可为 0 ms）。WebSocket 与未匹配请求单列。协议及首次成功字段随空库基线创建。
 
@@ -104,27 +104,27 @@ Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/ove
 
 控制台工作台可指定单个 module（traffic、resources、deployment 或 changes）重试该模块，响应仅包含对应字段。流量重试重新计算所选范围及同期。部署仅管理员可读，变更要求管理员或 audit:read。未知、空或重复模块返回 400，越权返回 403，所请求模块全部失败返回 503。
 
-日志查询独立鉴权，支持 RFC 3339 的 `from`、`to`、应用和 API 条件，以及 `result_group`（success、rejected、canceled、errors、unsuccessful）、`outcome`、`termination_reason`、`protocol`（http、stream、websocket、unmatched）和 `min_latency_ms`。流式耗时阈值仅匹配有事件的请求。门户不返回内部上游观测。
+日志查询独立鉴权，支持 RFC 3339 的 `from`、`to`、应用和 API 条件，以及 `result_group`（success、rejected、canceled、errors、unsuccessful）、`outcome`、`termination_reason`、`protocol`（http、stream、websocket、unmatched）和 `min_latency_ms`。流式耗时阈值仅匹配有事件的请求。门户不返回内部服务观测。
 
 完整规则与回归映射见 [运行一致性定稿](RUNTIME_CONSISTENCY.md)。
 
-## 上游节点池
+## 服务节点池
 
 每个 Gateway 按当前快照汇总，停用节点不参与统计。以下均为即时值，查询不触发探测。负载均衡只使用本实例的节点状态。
 
 | 指标 | 含义 |
 |---|---|
-| `sonaops_gateway_upstream_nodes{state}` | 可选主节点 `primary_ready`、可选备用节点 `backup_ready`、摘除或熔断中不可选的节点 `unavailable` 数量 |
-| `sonaops_gateway_upstreams_on_backup` | 无可选主节点且至少有一个可选备用节点的上游数 |
-| `sonaops_gateway_upstreams_exhausted` | 所有节点都不可选的上游数 |
+| `sonaops_gateway_service_nodes{state}` | 可选主节点 `primary_ready`、可选备用节点 `backup_ready`、摘除或熔断中不可选的节点 `unavailable` 数量 |
+| `sonaops_gateway_services_on_backup` | 无可选主节点且至少有一个可选备用节点的服务数 |
+| `sonaops_gateway_services_exhausted` | 所有节点都不可选的服务数 |
 
-可选表示调度器可以接纳新请求。冷却到期且尚未占用半开探测资格的节点可以接纳一次请求。地址、上游标识和凭证不进入标签。定位具体节点可在有权限的上游详情中执行连接测试，结果反映测试时刻的连通性。
+可选表示调度器可以接纳新请求。冷却到期且尚未占用半开探测资格的节点可以接纳一次请求。地址、服务标识和凭证不进入标签。定位具体节点可在有权限的服务详情中执行连接测试，结果反映测试时刻的连通性。
 
-## 运营首页的发布变化与上游健康
+## 运营首页的发布变化与服务健康
 
-管理员的部署面板以当前活动快照和紧邻的上一个发布快照为准，分别统计 API 新增、修改、移除数量与上游定义变更数量。按发布快照中稳定 ID 进行比对，单纯的上游变更不会计作 API 定义修改。
+管理员的部署面板以当前活动快照和紧邻的上一个发布快照为准，分别统计 API 新增、修改、移除数量与服务定义变更数量。按发布快照中稳定 ID 进行比对，单纯的服务变更不会计作 API 定义修改。
 
-展开「当前版本上游健康分析」查看所选时段当前发布版本中已结束的调用。仅将记录了实际执行版本的调用映射到该版本的上游。按失败次数、观测总数、上游 ID 排序显示前五项，并展示失败记录中最常见的终止原因。忽略项不参与上游健康判断。缺失日志、版本切换和在途流会影响可见样本。此处为调用观测，节点实时健康仍由各 Gateway 独立维护。
+展开「当前版本服务健康分析」查看所选时段当前发布版本中已结束的调用。仅将记录了实际执行版本的调用映射到该版本的服务。按失败次数、观测总数、服务 ID 排序显示前五项，并展示失败记录中最常见的终止原因。忽略项不参与服务健康判断。缺失日志、版本切换和在途流会影响可见样本。此处为调用观测，节点实时健康仍由各 Gateway 独立维护。
 
 ### Gateway 追踪质量
 

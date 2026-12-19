@@ -2,7 +2,7 @@
 
 ## 主机与配置
 
-使用 Docker Engine、BuildKit、Docker Compose v2.33.1 或更新版本，以及 OpenSSL。Go 1.27.5、Node.js 24 LTS、PostgreSQL 18.7、Redis 8.12.2 和 Nginx 1.30.9 的镜像固定 OCI 摘要。生产和测试使用各自独立的主机、网络、DNS、TLS 证书、签名密钥、数据库、Redis、上游和日志。
+使用 Docker Engine、BuildKit、Docker Compose v2.33.1 或更新版本，以及 OpenSSL。Go 1.27.5、Node.js 24 LTS、PostgreSQL 18.7、Redis 8.12.2 和 Nginx 1.30.9 的镜像固定 OCI 摘要。生产和测试使用各自独立的主机、网络、DNS、TLS 证书、签名密钥、数据库、Redis、服务和日志。
 
 ```sh
 cp .env.example .env
@@ -14,7 +14,7 @@ cp .env.example .env
 ./scripts/compose.sh up -d --build --wait
 ```
 
-启动器默认使用项目 `sonaops-connect`，从专用的 10.240.0.0/12 范围为各网桥分配 /28 子网，创建时由 Docker 检查地址重叠并重选候选，保留 Edge 的固定内部地址并据此建立精确信任。生成的数据源密码、认证签名文件、上游加密主密钥及私网凭证默认保存在权限受限的 `.local/sonaops-connect/config`，按服务只读挂载。重复启动复用文件和数据卷。发现已有内置数据卷却缺少凭证时，启动器要求从备份恢复。地址池管理与冲突排查参见 [Docker Compose 网络说明](https://docs.docker.com/compose/how-tos/networking/)。
+启动器默认使用项目 `sonaops-connect`，从专用的 10.240.0.0/12 范围为各网桥分配 /28 子网，创建时由 Docker 检查地址重叠并重选候选，保留 Edge 的固定内部地址并据此建立精确信任。生成的数据源密码、认证签名文件、服务加密主密钥及私网凭证默认保存在权限受限的 `.local/sonaops-connect/config`，按服务只读挂载。重复启动复用文件和数据卷。发现已有内置数据卷却缺少凭证时，启动器要求从备份恢复。地址池管理与冲突排查参见 [Docker Compose 网络说明](https://docs.docker.com/compose/how-tos/networking/)。
 
 ## 部署前选择数据源
 
@@ -24,7 +24,7 @@ cp .env.example .env
 
 由宿主机反向代理或负载均衡器管理证书、续期、80/443、HTTP 升级到 HTTPS 及 HSTS。项目 Edge 用 HTTP 接收同机代理的请求，只在 `127.0.0.1` 发布三个可配置端口。
 
-| 对外入口 | 传给 Edge 的 Host | 宿主机代理的 HTTP 上游 | Edge 容器端口 |
+| 对外入口 | 传给 Edge 的 Host | 宿主机代理的 HTTP 服务 | Edge 容器端口 |
 | --- | --- | --- | --- |
 | 运营后台 | `console.connect.example.invalid` | `127.0.0.1:${CONSOLE_PORT}`，默认 `28401` | `28401` |
 | 开发者门户 | `developers.connect.example.invalid` | `127.0.0.1:${PORTAL_PORT}`，默认 `28402` | `28402` |
@@ -35,7 +35,7 @@ cp .env.example .env
 
 上线前确认目标主机上的监听和临时端口范围。Linux 上可用 `ss -ltn` 和 `sysctl net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports` 检查。所选范围位于 IANA 的 TCP 未分配段 `28241–28588`。 [IANA 端口登记表](https://www.iana.org/assignments/service-names-port-numbers/) · [Linux 临时端口配置](https://docs.kernel.org/networking/ip-sysctl.html#ip-variables)
 
-每个域名应转发到所属端口，保留请求的公开 Host、路径和查询串。Edge 对端口与 Host 不匹配的请求返回 421。在宿主机 TLS 虚拟主机中，把下列上游和首部设置应用到对应入口。此处以公开 API 为例。
+每个域名应转发到所属端口，保留请求的公开 Host、路径和查询串。Edge 对端口与 Host 不匹配的请求返回 421。在宿主机 TLS 虚拟主机中，把下列服务和首部设置应用到对应入口。此处以公开 API 为例。
 
 ```nginx
 location / {
@@ -46,7 +46,7 @@ location / {
     proxy_request_buffering off;
     proxy_buffering off;
     proxy_read_timeout 60s;
-    proxy_next_upstream off;
+    proxy_next_service off;
     gzip off;
     proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
@@ -57,17 +57,17 @@ location / {
 }
 ```
 
-公开 API、管理测试台和门户调试经过的每一层代理都应使用这些流式设置。读取超时按相邻数据块之间的空闲时间计算，必须长于 Gateway 向下游发送心跳的间隔。编译器限定该间隔不超过 30 秒。上游保活应短于契约声明的上游空闲超时，该超时最大 300 秒；它与 Gateway 的下游心跳分别计时。重试由 Gateway 根据操作语义控制。验证时使用延迟输出夹具，确认首事件在流结束前可见。
+公开 API、管理测试台和门户调试经过的每一层代理都应使用这些流式设置。读取超时按相邻数据块之间的空闲时间计算，必须长于 Gateway 向下游发送心跳的间隔。编译器限定该间隔不超过 30 秒。服务保活应短于契约声明的服务空闲超时，该超时最大 300 秒；它与 Gateway 的下游心跳分别计时。重试由 Gateway 根据操作语义控制。验证时使用延迟输出夹具，确认首事件在流结束前可见。
 
 若有更外层的受管负载均衡器，先在宿主机代理限定其可信地址并解析真实连接来源，再重新设置 `X-Real-IP`。项目只从 `EDGE_TRUSTED_PROXY` 指定的一个 TCP 对端接受该头。填写 Edge 容器实际看到的代理源地址。经 Docker NAT 时应先确认映射后的精确地址，避免将能直连 Edge 的共享桥接节点当成可信代理。将宿主机回环端口的访问范围限定在同机受信进程。未配置可信代理时，Edge 使用 TCP 对端的 IP。Edge 按固定配置重建转发协议，覆盖外部请求 ID，并清除其他转发头。Go 服务仅信任启动器为 Edge 保留的内部地址。启用 IP 白名单前，通过真实客户端完成一次允许和一次拒绝测试。
 
-浏览器使用公开 HTTPS origin、Issuer 和安全 Cookie。三个 Go 容器在 Compose 网络内使用 `server:28410`、`auth:28410` 和 `gateway:28410`。Edge 探针为容器内 `127.0.0.1:28409/edge-ready`，Go 探针为各容器内 `127.0.0.1:28410/readyz`。内置 PostgreSQL 和 Redis 分别在私网使用 `5432` 和 `6379`，外置端口由连接 URI 指定。容器内数据库和上游连接各自按目标服务的 TLS 配置运行。真实地址处理参考 [NGINX Real IP 模块](https://nginx.org/en/docs/http/ngx_http_realip_module.html)。
+浏览器使用公开 HTTPS origin、Issuer 和安全 Cookie。三个 Go 容器在 Compose 网络内使用 `server:28410`、`auth:28410` 和 `gateway:28410`。Edge 探针为容器内 `127.0.0.1:28409/edge-ready`，Go 探针为各容器内 `127.0.0.1:28410/readyz`。内置 PostgreSQL 和 Redis 分别在私网使用 `5432` 和 `6379`，外置端口由连接 URI 指定。容器内数据库和服务连接各自按目标服务的 TLS 配置运行。真实地址处理参考 [NGINX Real IP 模块](https://nginx.org/en/docs/http/ngx_http_realip_module.html)。
 
-## 上游网络和运营设置
+## 服务网络和运营设置
 
-在运营后台注册上游时填写名称和 HTTP 或 HTTPS 服务地址。可用自定义端口，HTTPS 校验原主机名与证书。公网、企业私网及 IPv4/IPv6 目标的可达性由部署现场 DNS、出站路由和防火墙决定。网关也需要解析三个公开域名和外置数据源域名，以排除这些平台地址。高级区可为空，按需通过 CIDR 收窄目标地址。应用来源 IP 白名单也默认允许。网关自动拒绝回环、云元数据、平台内部网桥、数据源及其他敏感地址，且会在每次新连接前验证解析结果、直连已验证的 IP 并禁用重定向。 [上游接入](UPSTREAM.md)
+在运营后台注册服务时填写名称和 HTTP 或 HTTPS 服务地址。可用自定义端口，HTTPS 校验原主机名与证书。公网、企业私网及 IPv4/IPv6 目标的可达性由部署现场 DNS、出站路由和防火墙决定。网关也需要解析三个公开域名和外置数据源域名，以排除这些平台地址。高级区可为空，按需通过 CIDR 收窄目标地址。应用来源 IP 白名单也默认允许。网关自动拒绝回环、云元数据、平台内部网桥、数据源及其他敏感地址，且会在每次新连接前验证解析结果、直连已验证的 IP 并禁用重定向。 [服务接入](SERVICE.md)
 
-后台「Settings」保存平台名称、支持邮箱、会话和应用令牌时长、请求超时、限流及熔断默认值，以及调用和审计日志各自的保留日数。Auth 仅为新浏览器会话和新应用令牌使用修改后的有效期，原会话与令牌按其既有时长处理。API 可覆盖请求策略默认值，上游及其他治理上限约束最终策略。未配置熔断参数的上游继承平台默认值。日志清理由 Server 在定时任务中按已加载配置处理。 [运营设置与发布模型](ARCHITECTURE.md#数据与发布)
+后台「Settings」保存平台名称、支持邮箱、会话和应用令牌时长、请求超时、限流及熔断默认值，以及调用和审计日志各自的保留日数。Auth 仅为新浏览器会话和新应用令牌使用修改后的有效期，原会话与令牌按其既有时长处理。API 可覆盖请求策略默认值，服务及其他治理上限约束最终策略。未配置熔断参数的服务继承平台默认值。日志清理由 Server 在定时任务中按已加载配置处理。 [运营设置与发布模型](ARCHITECTURE.md#数据与发布)
 
 ### 高级部署
 
@@ -126,7 +126,7 @@ curl -fsS https://api.connect.example.invalid/.well-known/jwks.json
 ./scripts/compose.sh start
 ```
 
-通过 `./scripts/compose.sh exec edge nginx -t` 校验实际加载的 Edge 配置。用响应 `X-Request-ID` 关联 Edge 访问行、网关调用审计和上游日志。Edge 自身返回的 404、413、502、504 使用统一 JSON 信封。迁移失败时先查 PostgreSQL 日志、角色权限及 Goose 版本表。网关快照拒绝时查看网关日志中的版本代数并核对上游配置，修正后重新发布。401 检查令牌有效期、签发者、凭证状态和时钟，403 检查权限和 IP 白名单，429 检查流量策略，502 或 504 检查上游、映射和超时设置。日常停止和重启保留命名卷。备份、恢复和升级使用同一固定的项目名及配置目录。
+通过 `./scripts/compose.sh exec edge nginx -t` 校验实际加载的 Edge 配置。用响应 `X-Request-ID` 关联 Edge 访问行、网关调用审计和服务日志。Edge 自身返回的 404、413、502、504 使用统一 JSON 信封。迁移失败时先查 PostgreSQL 日志、角色权限及 Goose 版本表。网关快照拒绝时查看网关日志中的版本代数并核对服务配置，修正后重新发布。401 检查令牌有效期、签发者、凭证状态和时钟，403 检查权限和 IP 白名单，429 检查流量策略，502 或 504 检查服务、映射和超时设置。日常停止和重启保留命名卷。备份、恢复和升级使用同一固定的项目名及配置目录。
 
 ### 发布收敛与连接排空
 
@@ -142,7 +142,7 @@ curl -fsS https://api.connect.example.invalid/.well-known/jwks.json
 
 项目采用一份完整的初始数据库定义。从空白数据库、独立 Redis 实例和新配置目录部署。数据库、镜像、契约编译摘要和配置文件共同组成一套交付基线。
 
-部署前保留 Git 版本及当前镜像标识，完成 PostgreSQL 和配置备份。应用镜像由 Compose 构建命名，留档可为已验收的镜像另建标签。运行 `config --quiet`、`build`、`up -d --wait`，然后执行入口和上游验收。登记 Git 提交、镜像标签和 `./scripts/compose.sh images --format json` 的镜像标识。应用镜像和数据库备份以同一基线为单位保管。发布快照回滚从运营后台执行，实时权限和签名密钥继续按当前状态生效。
+部署前保留 Git 版本及当前镜像标识，完成 PostgreSQL 和配置备份。应用镜像由 Compose 构建命名，留档可为已验收的镜像另建标签。运行 `config --quiet`、`build`、`up -d --wait`，然后执行入口和服务验收。登记 Git 提交、镜像标签和 `./scripts/compose.sh images --format json` 的镜像标识。应用镜像和数据库备份以同一基线为单位保管。发布快照回滚从运营后台执行，实时权限和签名密钥继续按当前状态生效。
 
 ```sh
 umask 077
@@ -163,7 +163,7 @@ PostgreSQL 是业务记录和发布状态的来源。Redis 可从空卷重建，
 
 ### 签名密钥轮换
 
-`auth/signing.json` 的 `active` 是当前 key ID，`seed` 是 32 字节 Ed25519 私钥种子，均使用部署提供的安全随机数。可用 `public` 保留其他 key ID 对应的 Ed25519 公钥，编码使用无填充 base64url。从现有 JWKS 得到旧公钥。多副本先向所有副本发布新公钥，确认每个网关已可取得它，再原子替换签名密钥文件并保留旧公钥。等待轮换前签发的最长令牌有效期和 JWKS 刷新缓冲后移除旧公钥。应用令牌最长 15 分钟。网关的上游身份密钥独立轮换，协调上游接受新旧密钥的交接窗口。
+`auth/signing.json` 的 `active` 是当前 key ID，`seed` 是 32 字节 Ed25519 私钥种子，均使用部署提供的安全随机数。可用 `public` 保留其他 key ID 对应的 Ed25519 公钥，编码使用无填充 base64url。从现有 JWKS 得到旧公钥。多副本先向所有副本发布新公钥，确认每个网关已可取得它，再原子替换签名密钥文件并保留旧公钥。等待轮换前签发的最长令牌有效期和 JWKS 刷新缓冲后移除旧公钥。应用令牌最长 15 分钟。网关的服务身份密钥独立轮换，协调服务接受新旧密钥的交接窗口。
 
 ### 结构化契约基线
 
@@ -173,12 +173,12 @@ PostgreSQL 是业务记录和发布状态的来源。Redis 可从空卷重建，
 
 ## Gateway 分布式追踪
 
-每个公开业务调用都从 Gateway 建立新的 Trace，向业务上游发送 W3C `traceparent`。在控制台的调用日志中展开单条记录的诊断信息，复制追踪 ID 到接收端检索。上游应用需要提取该头，配置自己的 OpenTelemetry SDK 和导出器，才能在同一 Trace 中看到应用内部调用。网关不部署追踪存储或监控系统。
+每个公开业务调用都从 Gateway 建立新的 Trace，向业务服务发送 W3C `traceparent`。在控制台的调用日志中展开单条记录的诊断信息，复制追踪 ID 到接收端检索。服务应用需要提取该头，配置自己的 OpenTelemetry SDK 和导出器，才能在同一 Trace 中看到应用内部调用。网关不部署追踪存储或监控系统。
 
 - 默认 `GATEWAY_OTLP_TRACES_ENDPOINT` 为空。网关记录 Trace ID 和自身 Span ID，继续传播上下文，采样标志为 00，不向外导出。
 - 启用时在 Gateway 的部署环境指定完整 HTTPS 接收地址，例如 `GATEWAY_OTLP_TRACES_ENDPOINT=https://collector.example.org:4318/v1/traces`。该地址由部署方维护，须使用网关信任的证书，不接受 URL 凭证、查询参数或片段。禁止重定向。网关以 OTLP/HTTP Protobuf 批量导出全部采样的业务请求，采样标志为 01，服务名为 `sonaops-gateway`。启用前确认接收端容量和数据保留要求。
 - 设置 `GATEWAY_TRACE_SAMPLE_RATIO` 控制根请求采样比例，范围 0 到 1，默认 1。例如 0.1 表示约 10% 的根追踪。每次重试继承同一采样决定。比例为 0 或未配置接收地址时，追踪 ID 仍用于关联审计，出站采样标志为 00。非法比例将阻止 Gateway 启动。
 - 每批最多 256 个 Span，队列最多 2048 个，每秒定时导出，单次超时 2 秒，不重试。停机最多等待 3 秒刷新队列。接收端不可用或队列满时可能丢失追踪，独立的数据库审计、运行指标和业务响应不等待导出。
 - 公网入口遵循 [W3C Trace Context 的重建规则](https://www.w3.org/TR/trace-context/#mutating-the-traceparent-field)，即使经过 Edge 也不信任入站 Trace ID 和采样决策。忽略来访者的 `traceparent`、`tracestate` 和 `baggage`。业务认证头不能占用这些名称。
-- `gateway.request` 覆盖至实际交付终态。固定属性包括请求 ID、API ID、已加载的版本、响应格式、状态、结果与终止原因。已观测的鉴权、授权、准入、请求和响应映射及下游写入分别汇总微秒数，长连接不逐消息创建 Span。每次业务出站生成独立的 `upstream.request` 子 Span，测量至收到响应头、WebSocket 升级或传输失败。重试共享 Trace ID，使用不同子 Span ID。上游应用看到的父 ID 对应该次出站 Span。配置探测、OAuth 令牌获取和控制面调试不属于业务尝试。
+- `gateway.request` 覆盖至实际交付终态。固定属性包括请求 ID、API ID、已加载的版本、响应格式、状态、结果与终止原因。已观测的鉴权、授权、准入、请求和响应映射及下游写入分别汇总微秒数，长连接不逐消息创建 Span。每次业务出站生成独立的 `service.request` 子 Span，测量至收到响应头、WebSocket 升级或传输失败。重试共享 Trace ID，使用不同子 Span ID。服务应用看到的父 ID 对应该次出站 Span。配置探测、OAuth 令牌获取和控制面调试不属于业务尝试。
 - 导出不携带 URL、凭证、任意头、正文或原始错误文本。追踪 ID 不能作为身份凭证。接收端和下游仍须独立配置访问权限及脱敏。参见 [OpenTelemetry Go 导出器](https://opentelemetry.io/docs/languages/go/exporters/)。

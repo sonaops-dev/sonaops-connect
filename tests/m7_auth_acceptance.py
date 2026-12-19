@@ -10,19 +10,19 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
-def check_m7_auth(a, admin, base_api, upstream, spec):
+def check_m7_auth(a, admin, base_api, service, spec):
     console, portal = a.console, a.portal
     material = Path(a.settings["M7_AUTH_DIR"])
     credentials = json.loads((material / "config.json").read_text())
     identity = {"type": "signed_jwt"}
     public = {"type": "none"}
     prefix = "/api/m7-auth-" + secrets.token_hex(4)
-    upstream_name = "M7 authentication " + secrets.token_hex(4)
+    service_name = "M7 authentication " + secrets.token_hex(4)
 
     def config(name, auth, caller=identity, port=8443, host="m7-auth"):
         return {
-            "name": upstream_name + " " + name,
-            **a.upstream_pool("https", host, port),
+            "name": service_name + " " + name,
+            **a.service_pool("https", host, port),
             "description": "Private TLS fixture",
             "health_path": "/health",
             "allow_cidrs": [a.settings["M7_AUTH_IP"] + "/32"],
@@ -31,23 +31,25 @@ def check_m7_auth(a, admin, base_api, upstream, spec):
         }
 
     def register(name, caller):
-        item = admin.post(console, "/manage/admin/upstreams", config(name, public, public), 201)
+        draft = config(name, public, public)
+        draft["owner_product_id"] = service["owner_product_id"]
+        item = admin.post(console, "/manage/admin/services", draft, 201)
         assert not item.get("credential")
         if caller == identity:
-            a.issue_upstream_key(admin, item)
+            a.issue_service_key(admin, item)
         return item
 
     def profile_endpoint(item):
-        return f"/manage/admin/upstreams/{item['upstream_id']}/auth-profiles/{item['id']}"
+        return f"/manage/admin/services/{item['service_id']}/auth-profiles/{item['id']}"
 
-    def profile(upstream, kind, secret):
+    def profile(service, kind, secret):
         item = admin.post(
             console,
-            f"/manage/admin/upstreams/{upstream['id']}/auth-profiles",
+            f"/manage/admin/services/{service['id']}/auth-profiles",
             {"kind": kind, "name": kind},
             201,
         )
-        item["upstream_id"] = upstream["id"]
+        item["service_id"] = service["id"]
         version = stage(item, secret)
         activate(item, version)
         return item, version
@@ -83,7 +85,7 @@ def check_m7_auth(a, admin, base_api, upstream, spec):
             "client_secret": credentials["client_secret"],
         },
     }
-    profiles, upstreams = {}, {}
+    profiles, services = {}, {}
     oauth = {
         "type": "oauth2_client_credentials",
         "token_endpoint": "https://m7-auth:8443/oauth/token/basic",
@@ -93,14 +95,14 @@ def check_m7_auth(a, admin, base_api, upstream, spec):
     }
 
     def prepare(name, auth, caller=identity, port=8443, host="m7-auth", profile_kind=None):
-        target = upstreams[name] = register(name, caller)
+        target = services[name] = register(name, caller)
         auth = dict(auth)
         if auth["type"] in profile_secrets:
             kind = profile_kind or auth["type"]
             profiles[name] = profile(target, kind, profile_secrets[kind])
             auth["profile_id"] = profiles[name][0]["id"]
         tls_profile, _ = profile(target, "client_certificate", certificate(1))
-        a.update_upstream(
+        a.update_service(
             admin,
             target,
             {
@@ -130,17 +132,17 @@ def check_m7_auth(a, admin, base_api, upstream, spec):
         route = {
             "name": prefix + " " + name,
             "group_id": base_api["group_id"],
-            "upstream_id": target["id"],
+            "service_id": target["id"],
             "method": "GET",
             "path": prefix + "/" + name,
-            "upstream_method": "GET",
-            "upstream_path": ("/events/" if stream else "/auth/") + mode,
+            "service_method": "GET",
+            "service_path": ("/events/" if stream else "/auth/") + mode,
             "timeout_ms": 5000,
             "rate_per_minute": 1000,
             "request_mode": "transform",
             "response_mode": "transform",
             "public_request": {"format": "none"},
-            "upstream_request": {"format": "none"},
+            "service_request": {"format": "none"},
             "bindings": [],
             "outcome": {"success_statuses": [200], "errors": []},
             "public_response": {
@@ -174,13 +176,13 @@ def check_m7_auth(a, admin, base_api, upstream, spec):
         return result
 
     bad, _ = prepare("wrong-profile-kind", {"type": "basic"}, profile_kind="bearer")
-    assert a.upstream_action(admin, bad, "test", {})["code"] == "credential_unavailable"
-    assert a.preview_upstream(admin, bad, 200)["status"] == "failed"
+    assert a.service_action(admin, bad, "test", {})["code"] == "credential_unavailable"
+    assert a.preview_service(admin, bad, 200)["status"] == "failed"
     blocked, _ = prepare(
         "blocked-token-host",
         {**oauth, "token_endpoint": "https://127.0.0.1:8443/oauth/token/basic"},
     )
-    assert a.preview_upstream(admin, blocked, 200)["status"] == "failed"
+    assert a.preview_service(admin, blocked, 200)["status"] == "failed"
     for mode in (
         "none",
         "signed_identity",
@@ -195,13 +197,13 @@ def check_m7_auth(a, admin, base_api, upstream, spec):
         if mode == "oauth2_client_credentials":
             auth = oauth
         target, _ = prepare(mode, auth, public if mode == "none" else identity)
-        a.apply_upstream(admin, target, "M7 explicit authentication")
+        a.apply_service(admin, target, "M7 explicit authentication")
         create_route(mode, target)
-    create_route("identity-stream", upstreams["basic"], "basic", True)
-    create_route("bearer-stream", upstreams["bearer"], "bearer", True)
+    create_route("identity-stream", services["basic"], "basic", True)
+    create_route("bearer-stream", services["bearer"], "bearer", True)
 
     mtls, tls_profile = prepare("mtls", public, public, 9443)
-    a.apply_upstream(admin, mtls, "M7 mTLS")
+    a.apply_service(admin, mtls, "M7 mTLS")
     create_route("mtls", mtls)
     for name, suffix, method in (
         ("oauth-post", "/post", "client_secret_post"),
@@ -215,12 +217,12 @@ def check_m7_auth(a, admin, base_api, upstream, spec):
                 "client_authentication": method,
             },
         )
-        a.apply_upstream(admin, target, "M7 OAuth authentication")
+        a.apply_service(admin, target, "M7 OAuth authentication")
         create_route(name, target, "oauth2_client_credentials")
 
     wrong, _ = prepare("wrong-hostname", public, public, host="m7-wrong-host")
-    assert a.upstream_action(admin, wrong, "test", {})["code"] == "tls_failed"
-    assert a.preview_upstream(admin, wrong, 200)["status"] == "failed"
+    assert a.service_action(admin, wrong, "test", {})["code"] == "tls_failed"
+    assert a.preview_service(admin, wrong, 200)["status"] == "failed"
     for suffix in ("/failure", "/redirect", "/slow"):
         target, _ = prepare(
             "oauth" + suffix.replace("/", "-"),
@@ -230,10 +232,10 @@ def check_m7_auth(a, admin, base_api, upstream, spec):
             },
         )
         started = time.monotonic()
-        result = a.upstream_action(admin, target, "test", {})
+        result = a.service_action(admin, target, "test", {})
         assert result["code"] == "credential_unavailable", result
         assert time.monotonic() - started < 5
-        assert a.preview_upstream(admin, target, 200)["status"] == "failed"
+        assert a.preview_service(admin, target, 200)["status"] == "failed"
 
     preview = admin.post(
         console, "/manage/admin/publish/plan", {"api_ids": [r["id"] for r in routes.values()]}, 201
@@ -330,7 +332,7 @@ with urllib.request.urlopen("https://m7-auth:8443/stats", context=context) as re
                 result
             )
     print(
-        "PASS M7 six typed upstream authentication schemes, independent trusted identity and private-CA mTLS",
+        "PASS M7 six typed service authentication schemes, independent trusted identity and private-CA mTLS",
         flush=True,
     )
     # Probe exercised the same token injection path. Rotate the profile before
@@ -369,7 +371,7 @@ with urllib.request.urlopen("https://m7-auth:8443/stats", context=context) as re
     wrong = certificate(1)
     wrong["private_key_pem"] = certificate(2)["private_key_pem"]
     stage(tls_profile, wrong, 400)
-    raw = json.dumps(admin.json(console, f"/manage/admin/upstreams/{mtls['id']}/auth-profiles"))
+    raw = json.dumps(admin.json(console, f"/manage/admin/services/{mtls['id']}/auth-profiles"))
     assert credentials["password"] not in raw and "PRIVATE KEY" not in raw
     print(
         "PASS M7 certificate version selects new connection pool and mismatched private keys are rejected",
@@ -401,7 +403,7 @@ with urllib.request.urlopen("https://m7-auth:8443/stats", context=context) as re
 
     assert read_event(identity_stream)[0] == "delta"
     started = time.monotonic()
-    a.issue_upstream_key(admin, upstreams["basic"])
+    a.issue_service_key(admin, services["basic"])
     event_name, closed = read_event(identity_stream)
     identity_stream.close()
     assert event_name == "stream_error" and closed["code"] == "STREAM_AUTHORIZATION_LOST", closed
@@ -442,11 +444,11 @@ with urllib.request.urlopen("https://m7-auth:8443/stats", context=context) as re
     response.close()
     assert name == "stream_error" and error["code"] == "STREAM_AUTHORIZATION_LOST", error
     assert time.monotonic() - started < 5
-    assert call("bearer", 503)["code"] == "UPSTREAM_AUTH_UNAVAILABLE"
-    diagnostic = a.upstream_action(admin, upstreams["bearer"], "test", {})
+    assert call("bearer", 503)["code"] == "SERVICE_AUTH_UNAVAILABLE"
+    diagnostic = a.service_action(admin, services["bearer"], "test", {})
     assert diagnostic["code"] == "credential_unavailable", diagnostic
 
-    # An unrelated revoked profile cannot prevent selecting an independent upstream.
+    # An unrelated revoked profile cannot prevent selecting an independent service.
     none = routes["none"]
     draft = next(r for r in admin.json(console, "/manage/admin/apis") if r["id"] == none["id"])
     fields = set(spec) | {"stream_policy", "governance", "call_policy"}
@@ -484,7 +486,7 @@ with urllib.request.urlopen("https://m7-auth:8443/stats", context=context) as re
         {"client_id": credentials["client_id"], "client_secret": "wrong-active-secret"},
     )
     activate(oauth_profile, broken)
-    assert call("oauth2_client_credentials", 503)["code"] == "UPSTREAM_AUTH_UNAVAILABLE"
+    assert call("oauth2_client_credentials", 503)["code"] == "SERVICE_AUTH_UNAVAILABLE"
     call("basic")
     admin.json(
         console,
@@ -493,7 +495,7 @@ with urllib.request.urlopen("https://m7-auth:8443/stats", context=context) as re
         payload={"enabled": False},
         status=204,
     )
-    assert call("basic", 503)["code"] == "UPSTREAM_AUTH_UNAVAILABLE"
+    assert call("basic", 503)["code"] == "SERVICE_AUTH_UNAVAILABLE"
     basic_profile, _ = profiles["basic"]
     admin.json(
         console,

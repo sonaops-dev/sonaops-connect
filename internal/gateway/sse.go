@@ -44,7 +44,7 @@ type sseUnit struct {
 	err   error
 }
 
-// Each emitted unit represents upstream progress, including comment heartbeats.
+// Each emitted unit represents service progress, including comment heartbeats.
 // Network chunks are never treated as events. The unbuffered handoff bounds read-ahead.
 func readSSE(ctx context.Context, body io.Reader, maxEvent int, maxBytes int64, out chan<- sseUnit, withCursor bool) {
 	defer close(out)
@@ -204,14 +204,14 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			<-done
 		}()
 	}
-	if !item.observeUpstream(record) {
-		record.respond(w, 503, "UPSTREAM_UNAVAILABLE", "Upstream temporarily unavailable", nil, nil)
+	if !item.observeService(record) {
+		record.respond(w, 503, "SERVICE_UNAVAILABLE", "Service temporarily unavailable", nil, nil)
 		return
 	}
-	req, err := item.buildUpstreamRequest(ctx, record.sample.node, mapped, record.requestID, token)
+	req, err := item.buildServiceRequest(ctx, record.sample.node, mapped, record.requestID, token)
 	if err != nil {
 		record.terminate(reasonInternal)
-		record.respond(w, 500, "INTERNAL_ERROR", "Invalid upstream request", nil, nil)
+		record.respond(w, 500, "INTERNAL_ERROR", "Invalid service request", nil, nil)
 		return
 	}
 	streamMedia := item.plan.StreamMediaType()
@@ -221,7 +221,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	}
 	req.GetBody = nil
 	// Header timeout ends only the handshake, independently of stream lifetime.
-	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, func() { cancel(errUpstreamHeaderTimeout) })
+	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, func() { cancel(errServiceHeaderTimeout) })
 	defer stopHeaders()
 	req, wrote := attachWriteTrace(req)
 	response, err := record.clock.send(req, item.outboundClient().Do)
@@ -247,7 +247,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			timer := time.AfterFunc(3*time.Second, func() { cancel(errTransferIdle) })
 			defer timer.Stop()
 		}
-		decoded, hasBody, err := item.readUpstreamJSON(ctx, response, nil)
+		decoded, hasBody, err := item.readServiceJSON(ctx, response, nil)
 		if err != nil {
 			respondFailure(true, err)
 			return
@@ -260,7 +260,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	}
 	media, params, mediaErr := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if mediaErr != nil || media != streamMedia || len(response.Header.Values("Content-Type")) != 1 || (params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8")) {
-		respondFailure(true, contract.ErrInvalidUpstreamResponse)
+		respondFailure(true, contract.ErrInvalidServiceResponse)
 		return
 	}
 	if err := awaitUpload(ctx, mapped); err != nil {
@@ -271,7 +271,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 		respondFailure(true, executionCause(ctx))
 		return
 	}
-	record.execution.upstream = circuitSuccess
+	record.execution.service = circuitSuccess
 	record.execution.writeUnknown = p.Kind == "finite" && uncertainWrite(item)
 	controller := http.NewResponseController(w)
 	writeTimeout := 15 * time.Second
@@ -301,11 +301,11 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 	ndjson := item.plan.IsNDJSON()
 	var activity <-chan struct{}
 	if ndjson {
-		upstreamRead := make(chan struct{}, 1)
-		activity = upstreamRead
-		go readNDJSON(ctx, response.Body, p.MaxEventBytes, inputBytes, upstreamRead, units)
+		serviceRead := make(chan struct{}, 1)
+		activity = serviceRead
+		go readNDJSON(ctx, response.Body, p.MaxEventBytes, inputBytes, serviceRead, units)
 	} else {
-		go readSSE(ctx, response.Body, p.MaxEventBytes, inputBytes, units, p.Resume == contract.StreamResumeUpstream)
+		go readSSE(ctx, response.Body, p.MaxEventBytes, inputBytes, units, p.Resume == contract.StreamResumeService)
 	}
 	idle := time.NewTimer(time.Duration(p.IdleTimeoutMS) * time.Millisecond)
 	defer idle.Stop()
@@ -364,8 +364,8 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			fail(reasonTransferBudget, "STREAM_BUDGET_EXCEEDED")
 		case reasonExpired:
 			fail(reasonExpired, "STREAM_TOKEN_EXPIRED")
-		case reasonUpstreamIdle:
-			fail(reasonUpstreamIdle, "UPSTREAM_IDLE_TIMEOUT")
+		case reasonServiceIdle:
+			fail(reasonServiceIdle, "SERVICE_IDLE_TIMEOUT")
 		case reasonLifetime:
 			fail(reasonLifetime, "STREAM_LIFETIME_EXCEEDED")
 		case reasonCancelled:
@@ -389,7 +389,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 			fail(reasonFirstEvent, "FIRST_EVENT_TIMEOUT")
 			return
 		case <-idle.C:
-			fail(reasonUpstreamIdle, "UPSTREAM_IDLE_TIMEOUT")
+			fail(reasonServiceIdle, "SERVICE_IDLE_TIMEOUT")
 			return
 		case <-activity:
 			idle.Reset(time.Duration(p.IdleTimeoutMS) * time.Millisecond)
@@ -431,7 +431,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 					fail(reasonStreamBudget, "STREAM_BUDGET_EXCEEDED")
 					return
 				}
-				fail(reasonInvalidResponse, "UPSTREAM_RESPONSE_INVALID")
+				fail(reasonInvalidResponse, "SERVICE_RESPONSE_INVALID")
 				return
 			}
 			if !idle.Stop() {
@@ -461,7 +461,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 				case errors.Is(err, contract.ErrRecordByteBudget):
 					fail(reasonStreamBudget, "STREAM_BUDGET_EXCEEDED")
 				default:
-					fail(reasonInvalidResponse, "UPSTREAM_RESPONSE_INVALID")
+					fail(reasonInvalidResponse, "SERVICE_RESPONSE_INVALID")
 				}
 				return
 			}
@@ -506,9 +506,9 @@ func (item *route) ssePayload(event *sseEvent, token string, path map[string]str
 	if err != nil {
 		return nil, false, err
 	}
-	value = item.redactBackend(value, token)
+	value = item.redactService(value, token)
 	if item.plan.ValidatePublicEvent(name, value) != nil || contract.ValidateTaskIdentity(item.spec.Task, value, path) != nil {
-		return nil, false, contract.ErrInvalidUpstreamResponse
+		return nil, false, contract.ErrInvalidServiceResponse
 	}
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -516,8 +516,8 @@ func (item *route) ssePayload(event *sseEvent, token string, path map[string]str
 	}
 	payload := []byte(fmt.Sprintf("event: %s\ndata: %s\n\n", name, raw))
 	if event.id != "" {
-		if item.redactBackend(event.id, token) != event.id {
-			return nil, false, contract.ErrInvalidUpstreamResponse
+		if item.redactService(event.id, token) != event.id {
+			return nil, false, contract.ErrInvalidServiceResponse
 		}
 		payload = append([]byte("id: "+event.id+"\n"), payload...)
 	}

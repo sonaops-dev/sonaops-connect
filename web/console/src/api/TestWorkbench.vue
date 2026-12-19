@@ -23,8 +23,8 @@ import OpaqueInput from '../../../shared/src/OpaqueInput.vue'
 import TestEvidence from './TestEvidence.vue'
 import TestRequestEditor from './TestRequestEditor.vue'
 import TestFixtureEditor from './TestFixtureEditor.vue'
-import { admin, type WorkbenchUpstream } from '../consoleAPI'
-import { upstreamAddress, upstreamAuthOptions } from '../upstreamPresentation'
+import { admin, type WorkbenchService } from '../consoleAPI'
+import { serviceAddress, serviceAuthOptions } from '../servicePresentation'
 
 type Mode = 'simulate' | 'live'
 type Target = 'applied' | 'pending'
@@ -32,7 +32,7 @@ type ServerExecution = 'prepared' | 'responded' | 'rejected'
 type Execution = ServerExecution | 'failed' | 'streaming' | 'ended' | 'cancelled'
 type TestTarget = {
   kind: Target
-  upstream_id: string
+  service_id: string
   revision?: string
   digest: string
   draft_generation?: number
@@ -42,8 +42,8 @@ type TestResult = {
   evidence?: EvidenceRecord | null
   target?: TestTarget
   request_id: string
-  upstream_request?: MappedRequest
-  upstream_response?: unknown
+  service_request?: MappedRequest
+  service_response?: unknown
   response?: MappedResponse
   validation?: { code: string; message: string; field?: string }
 }
@@ -51,7 +51,7 @@ type TestResult = {
 const access = useConsoleAccess()
 const props = defineProps<{
   route: APIRoute
-  upstream?: WorkbenchUpstream
+  service?: WorkbenchService
   embedded?: boolean
   blocked?: boolean
   prepare?: () => Promise<boolean>
@@ -72,25 +72,24 @@ const modeAllowed = computed(() =>
 )
 const usePending = ref(false)
 const canTestPending = computed(
-  () =>
-    !!props.upstream?.pending && access.can('upstreams:test', 'upstream', props.route.upstream_id),
+  () => !!props.service?.pending && access.can('services:test', 'service', props.route.service_id),
 )
 const liveTarget = computed<Target>(() =>
   usePending.value && canTestPending.value ? 'pending' : 'applied',
 )
 const liveConfiguration = computed(() =>
-  liveTarget.value === 'pending' ? props.upstream?.pending : props.upstream?.applied,
+  liveTarget.value === 'pending' ? props.service?.pending : props.service?.applied,
 )
 const liveTargetUnavailable = computed(() => {
-  if (mode.value !== 'live' || !props.upstream) return ''
-  if (!props.upstream.enabled) return 'testWorkbench.upstreamDisabled'
-  if (liveTarget.value === 'applied' && !props.upstream.applied)
+  if (mode.value !== 'live' || !props.service) return ''
+  if (!props.service.enabled) return 'testWorkbench.serviceDisabled'
+  if (liveTarget.value === 'applied' && !props.service.applied)
     return 'testWorkbench.noAppliedTarget'
   return ''
 })
 const liveAuth = computed(
   () =>
-    upstreamAuthOptions().find(
+    serviceAuthOptions().find(
       (option) => option.value === liveConfiguration.value?.authentication.type,
     )?.label,
 )
@@ -113,7 +112,7 @@ const bodyDigest = ref('')
 const rawInput = ref(opaqueDraft(props.route.public_request.raw))
 const rawFixture = ref(opaqueDraft(props.route.public_response.raw))
 const exactUpload = computed(() => props.route.task?.file_input === 'raw_sha256_atomic')
-const allowsCursor = computed(() => props.route.stream_policy?.resume === 'upstream_cursor')
+const allowsCursor = computed(() => props.route.stream_policy?.resume === 'service_cursor')
 const needsIdempotency = computed(() => !!props.route.call_policy?.idempotency)
 const records = computed(() => props.route.public_response.mode === 'records')
 const streaming = computed(() => records.value || sse.value)
@@ -155,7 +154,7 @@ const compareResponse = computed(
       props.route.public_response.format === 'json'
     ),
 )
-const diagnostics = computed(() => simulatedResponse.value ?? result.value?.upstream_response)
+const diagnostics = computed(() => simulatedResponse.value ?? result.value?.service_response)
 const routeIdentity = computed(() =>
   JSON.stringify([
     props.route.id,
@@ -163,11 +162,11 @@ const routeIdentity = computed(() =>
     props.route.generation,
     props.route.method,
     props.route.path,
-    props.route.upstream_id,
-    props.route.upstream_method,
-    props.route.upstream_path,
+    props.route.service_id,
+    props.route.service_method,
+    props.route.service_path,
     props.route.public_request,
-    props.route.upstream_request,
+    props.route.service_request,
     props.route.bindings,
     props.route.public_response,
     props.route.outcome,
@@ -179,11 +178,11 @@ const routeIdentity = computed(() =>
 )
 const targetIdentity = computed(() =>
   JSON.stringify([
-    mode.value === 'live' ? props.upstream?.enabled : undefined,
-    props.upstream?.applied?.revision,
-    liveTarget.value === 'pending' ? props.upstream?.pendingGeneration : undefined,
+    mode.value === 'live' ? props.service?.enabled : undefined,
+    props.service?.applied?.revision,
+    liveTarget.value === 'pending' ? props.service?.pendingGeneration : undefined,
     liveConfiguration.value && [
-      upstreamAddress(liveConfiguration.value),
+      serviceAddress(liveConfiguration.value),
       liveConfiguration.value.authentication,
       liveConfiguration.value.client_tls,
       liveConfiguration.value.caller_identity,
@@ -212,7 +211,7 @@ function invalidateRequest() {
 }
 
 watch(
-  [mode, () => props.route.id, () => props.route.upstream_id],
+  [mode, () => props.route.id, () => props.route.service_id],
   () => {
     usePending.value = false
   },
@@ -355,7 +354,7 @@ async function sendStream(
     await response.body.cancel().catch(() => undefined)
     return
   }
-  const kind = response.headers.get('X-Sonaops-Test-Upstream-Target')
+  const kind = response.headers.get('X-Sonaops-Test-Service-Target')
   result.value = {
     mode: 'live',
     request_id: response.headers.get('X-Request-ID') ?? '',
@@ -363,11 +362,11 @@ async function sendStream(
       kind === 'pending' || kind === 'applied'
         ? {
             kind,
-            upstream_id: props.route.upstream_id,
-            revision: response.headers.get('X-Sonaops-Test-Upstream-Revision') || undefined,
-            digest: response.headers.get('X-Sonaops-Test-Upstream-Digest') || '',
+            service_id: props.route.service_id,
+            revision: response.headers.get('X-Sonaops-Test-Service-Revision') || undefined,
+            digest: response.headers.get('X-Sonaops-Test-Service-Digest') || '',
             draft_generation:
-              Number(response.headers.get('X-Sonaops-Test-Upstream-Draft-Generation')) || undefined,
+              Number(response.headers.get('X-Sonaops-Test-Service-Draft-Generation')) || undefined,
           }
         : undefined,
   }
@@ -450,16 +449,16 @@ function runTest() {
           ? { idempotency_key: idempotencyKey.value.trim() }
           : {}),
         ...(requestedMode === 'live'
-          ? { upstream_target: target, confirm_live: true }
+          ? { service_target: target, confirm_live: true }
           : {
-              upstream_status: fixtureStatus.value,
+              service_status: fixtureStatus.value,
               ...(props.route.public_response.raw
-                ? { upstream_raw: fixtureSample }
+                ? { service_raw: fixtureSample }
                 : records.value && fixtureStatus.value === 200
-                  ? { upstream_records: fixtureValue }
+                  ? { service_records: fixtureValue }
                   : sse.value
-                    ? { upstream_events: fixtureValue }
-                    : { upstream_body: fixtureValue }),
+                    ? { service_events: fixtureValue }
+                    : { service_body: fixtureValue }),
             }),
       }
       submitted.value = submittedRequest(publicInput, requestSample)
@@ -608,24 +607,24 @@ function runTest() {
               />
             </div>
             <dl class="workbench-facts">
-              <div v-if="upstream">
-                <dt>{{ t('routeForm.upstream') }}</dt>
-                <dd>{{ upstream.name }}</dd>
+              <div v-if="service">
+                <dt>{{ t('routeForm.service') }}</dt>
+                <dd>{{ service.name }}</dd>
               </div>
               <div>
-                <dt>{{ t('routeForm.upstreamMethod') }}</dt>
+                <dt>{{ t('routeForm.serviceMethod') }}</dt>
                 <dd>
-                  <code>{{ route.upstream_method }} {{ route.upstream_path }}</code>
+                  <code>{{ route.service_method }} {{ route.service_path }}</code>
                 </dd>
               </div>
               <div v-if="liveConfiguration">
-                <dt>{{ t('upstreamForm.serviceAddress') }}</dt>
+                <dt>{{ t('serviceForm.serviceAddress') }}</dt>
                 <dd>
-                  <code>{{ upstreamAddress(liveConfiguration) }}</code>
+                  <code>{{ serviceAddress(liveConfiguration) }}</code>
                 </dd>
               </div>
               <div v-if="liveAuth">
-                <dt>{{ t('backendAuth.title') }}</dt>
+                <dt>{{ t('serviceAuth.title') }}</dt>
                 <dd>{{ liveAuth }}<span v-if="liveConfiguration?.client_tls"> · mTLS</span></dd>
               </div>
             </dl>
@@ -637,7 +636,7 @@ function runTest() {
               {{ t(liveTargetUnavailable) }}
             </p>
             <p
-              v-else-if="!upstream"
+              v-else-if="!service"
               class="muted"
             >
               {{ t('testWorkbench.targetDetailsUnavailable') }}
@@ -649,7 +648,7 @@ function runTest() {
               <summary>{{ t('testWorkbench.advancedTarget') }}</summary>
               <Checkbox
                 v-model="usePending"
-                :disabled="disabled || !upstream?.enabled"
+                :disabled="disabled || !service?.enabled"
               >
                 {{ t('testWorkbench.usePendingTarget') }}
               </Checkbox>
@@ -659,7 +658,7 @@ function runTest() {
               v-model="liveConfirmation"
               :disabled="disabled || !!liveTargetUnavailable || !modeAllowed"
             >
-              {{ t('testWorkbench.confirmLiveRequest', { method: route.upstream_method }) }}
+              {{ t('testWorkbench.confirmLiveRequest', { method: route.service_method }) }}
             </Checkbox>
           </section>
 
@@ -736,7 +735,7 @@ function runTest() {
               :disabled="disabled"
               class="workbench-opaque"
             >
-              <legend>{{ t('raw.upstreamFixture') }}</legend>
+              <legend>{{ t('raw.serviceFixture') }}</legend>
               <OpaqueInput
                 v-model="rawFixture"
                 :spec="route.public_response.raw"
@@ -810,7 +809,7 @@ function runTest() {
 
           <HttpCompare
             v-if="compareResponse && result?.response && simulatedResponse"
-            :from="t('testWorkbench.upstreamFixture')"
+            :from="t('testWorkbench.serviceFixture')"
             :to="t('routeForm.publicResponse')"
             :left="httpResponse(simulatedResponse.status, simulatedResponse.body)"
             :right="
@@ -866,17 +865,15 @@ function runTest() {
           <details
             v-if="submitted"
             class="test-disclosure"
-            :open="!!result?.upstream_request && !result.response"
+            :open="!!result?.service_request && !result.response"
           >
             <summary>{{ t('apiTesting.compareRequests') }}</summary>
             <HttpCompare
-              v-if="result?.upstream_request"
+              v-if="result?.service_request"
               :left="httpRequest(route.method, route.path, submitted)"
-              :right="
-                httpRequest(route.upstream_method, route.upstream_path, result.upstream_request)
-              "
+              :right="httpRequest(route.service_method, route.service_path, result.service_request)"
               :from="t('routeForm.publicRequest')"
-              :to="t('routeForm.upstreamRequest')"
+              :to="t('routeForm.serviceRequest')"
             />
             <pre
               v-else
@@ -892,8 +889,8 @@ function runTest() {
               {{
                 t(
                   simulatedResponse
-                    ? 'testWorkbench.upstreamFixture'
-                    : 'testWorkbench.upstreamResponse',
+                    ? 'testWorkbench.serviceFixture'
+                    : 'testWorkbench.serviceResponse',
                 )
               }}
             </summary>

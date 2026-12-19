@@ -113,14 +113,14 @@ services:
       GATEWAY_CONTROL_URL: http://gateway-control:28410
       AUTH_CONTROL_URL: http://auth-control:28410
       IDENTITY_CONTROL_TOKEN_FILE: /run/secrets/identity_control_token
-      UPSTREAM_MASTER_KEY_FILE: /run/secrets/upstream_master_key
-      UPSTREAM_CONTROL_TOKEN_FILE: /run/secrets/upstream_control_token
+      SERVICE_MASTER_KEY_FILE: /run/secrets/service_master_key
+      SERVICE_CONTROL_TOKEN_FILE: /run/secrets/service_control_token
       PLATFORM_NETWORK_CIDRS: ${PLATFORM_NETWORK_CIDRS:?Run scripts/compose.sh}
     secrets:
       - {source: db_server, target: db_connection}
       - {source: redis_password, target: redis_connection}
-      - upstream_master_key
-      - upstream_control_token
+      - service_master_key
+      - service_control_token
       - identity_control_token
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -141,19 +141,19 @@ services:
       <<: *app-env
       DB_USER: sona_gateway
       JWKS_URL: http://auth:28410/.well-known/jwks.json
-      UPSTREAM_MASTER_KEY_FILE: /run/secrets/upstream_master_key
-      UPSTREAM_CONTROL_TOKEN_FILE: /run/secrets/upstream_control_token
+      SERVICE_MASTER_KEY_FILE: /run/secrets/service_master_key
+      SERVICE_CONTROL_TOKEN_FILE: /run/secrets/service_control_token
       GATEWAY_OTLP_TRACES_ENDPOINT: ${GATEWAY_OTLP_TRACES_ENDPOINT:-}
       GATEWAY_TRACE_SAMPLE_RATIO: ${GATEWAY_TRACE_SAMPLE_RATIO:-1}
-      UPSTREAM_CONTROL_CIDR: ${CONTROL_SUBNET:?Run scripts/compose.sh}
+      SERVICE_CONTROL_CIDR: ${CONTROL_SUBNET:?Run scripts/compose.sh}
       PLATFORM_NETWORK_CIDRS: ${PLATFORM_NETWORK_CIDRS:?Run scripts/compose.sh}
     extra_hosts:
       sonaops-host-gateway: host-gateway
     secrets:
       - {source: db_gateway, target: db_connection}
       - {source: redis_password, target: redis_connection}
-      - upstream_master_key
-      - upstream_control_token
+      - service_master_key
+      - service_control_token
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -208,7 +208,7 @@ secrets:
   db_auth: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/db_auth"}
   db_gateway: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/db_gateway"}
   redis_password: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/redis_password"}
-  upstream_master_key: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/upstream_master_key"}
-  upstream_control_token: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/upstream_control_token"}
+  service_master_key: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/service_master_key"}
+  service_control_token: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/service_control_token"}
   identity_control_token: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/identity_control_token"}
   admin_password: {file: "${CONFIG_DIR:?Run scripts/compose.sh}/secrets/admin_password"}

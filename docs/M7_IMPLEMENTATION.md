@@ -1,4 +1,4 @@
-# M7 上游认证与公共 Schema
+# M7 服务认证与公共 Schema
 
 本阶段已完成认证、类型复用、发布和控制台，并通过下列验收。采用单一空库基线。后续 M8–M10 已将当前唯一格式推进到快照 schema_version=7、配置包 sonaops.io/v4；读写只接受当前格式。
 
@@ -6,8 +6,8 @@
 
 | 能力 | 实现入口 | 当时的验证入口 |
 | --- | --- | --- |
-| 六种 HTTP 认证与调用身份分离 | internal/contract/upstream_auth.go、internal/gateway/backend_auth.go | tests/m7_auth_acceptance.py |
-| 加密秘密、配置权限与版本生命周期 | internal/platform/auth_secret.go、internal/server/upstream_auth_profiles.go、db/migrations/00001_platform.sql | db/tests/upstream_auth.sql、上游认证单元测试 |
+| 六种 HTTP 认证与调用身份分离 | internal/contract/service_auth.go、internal/gateway/backend_auth.go | tests/m7_auth_acceptance.py |
+| 加密秘密、配置权限与版本生命周期 | internal/platform/auth_secret.go、internal/server/service_auth_profiles.go、db/migrations/00001_platform.sql | db/tests/service_auth.sql、服务认证单元测试 |
 | mTLS 与凭证版本连接池 | internal/gateway/backend_auth.go、internal/contract/auth_secret.go | internal/gateway/backend_tls_test.go、真实私有 CA 夹具 |
 | Schema 精确引用、有界闭包与类型编译 | internal/contract/schema_registry.go、internal/contract/compiler.go | internal/contract/schema_registry_test.go |
 | Schema 草稿、发布、历史与引用影响 | internal/server/schema_registry.go | internal/server/schema_registry_integration_test.go、tests/m7_schema_acceptance.py |
@@ -18,11 +18,11 @@
 
 | 编号 | 证明场景 | 当时的自动检查 |
 | --- | --- | --- |
-| B01 | 必填模式、类型互斥、HTTPS、保留认证头、配置归属 | upstream_auth_test.go、upstream_binding_test.go、控制面与实际调用专项 |
+| B01 | 必填模式、类型互斥、HTTPS、保留认证头、配置归属 | service_auth_test.go、service_binding_test.go、控制面与实际调用专项 |
 | B02 | 六模式真实调用，签名身份独立，调用方令牌无法覆盖 | m7_auth_acceptance.py |
 | B03 | 秘密加密，元数据读取无秘密，响应/事件/联调脱敏，导出无秘密 | auth_secret_test.go、m7_auth_acceptance.py、schema_bundle_acceptance.py |
 | B04 | OAuth 并发合并、版本缓存、短有效期、端点失败/重定向/超时/网络限制 | backend_auth_test.go、m7_auth_acceptance.py |
-| B05 | HTTP 与签名凭证轮换、撤销、配置禁用和流终止 | m7_auth_acceptance.py、upstream_auth.sql |
+| B05 | HTTP 与签名凭证轮换、撤销、配置禁用和流终止 | m7_auth_acceptance.py、service_auth.sql |
 | B06 | 真实私有 CA、客户端证书、主机名错误、到期、私钥错配和轮换 | backend_tls_test.go、m7_auth_acceptance.py |
 | B07 | 缺失/错误摘要/循环/远程引用/深度节点与累计限额 | schema_registry_test.go、schema_registry_integration_test.go |
 | B08 | 乐观编辑、不可变发布，Schema 单独发布不推进网关 | schema_registry_integration_test.go、m7_schema_acceptance.py |
@@ -36,11 +36,11 @@
 
 ## 执行边界
 
-认证配置 kind 不可变，凭证版本为 pending、active、revoked。上游业务修订选择配置，运行时复核有效秘密版本，撤销后不回退旧秘密。签名调用身份使用独立专用密钥，HTTP 认证与 mTLS 均不替代业务数据授权。
+认证配置 kind 不可变，凭证版本为 pending、active、revoked。服务业务修订选择配置，运行时复核有效秘密版本，撤销后不回退旧秘密。签名调用身份使用独立专用密钥，HTTP 认证与 mTLS 均不替代业务数据授权。
 
-OAuth 令牌缓存最多 256 项，获取并发最多 8 个，单次获取超时 3 秒；同键刷新合并。秘密材料缓存有界，命中后仍检查当前数据库状态。TLS 客户端按上游及凭证版本隔离连接池，轮换关闭旧空闲池，服务端证书与主机名始终验证。
+OAuth 令牌缓存最多 256 项，获取并发最多 8 个，单次获取超时 3 秒；同键刷新合并。秘密材料缓存有界，命中后仍检查当前数据库状态。TLS 客户端按服务及凭证版本隔离连接池，轮换关闭旧空闲池，服务端证书与主机名始终验证。
 
-Schema 使用稳定 key 与 sha256 修订。控制面一次依赖读取最多 256 个修订、累计 4 MiB，并继续受编译器深度、节点、数组及输入输出限制。引用解析结果只用于执行上下文，保存的 API 保留明确修订引用。授权文档仅展开已授权公开模型，私有上游请求类型不对外出现。
+Schema 使用稳定 key 与 sha256 修订。控制面一次依赖读取最多 256 个修订、累计 4 MiB，并继续受编译器深度、节点、数组及输入输出限制。引用解析结果只用于执行上下文，保存的 API 保留明确修订引用。授权文档仅展开已授权公开模型，私有服务请求类型不对外出现。
 
 未纳入本阶段的能力包括云厂商工作负载身份适配、其它 OAuth 流程、外部 JSON Schema 获取及任意脚本执行。后续能力按独立需求交付。
 

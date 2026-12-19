@@ -3,7 +3,7 @@
 import secrets
 
 
-def check_node_pool(a, admin, api, upstream, spec):
+def check_node_pool(a, admin, api, service, spec):
     primary, secondary = "fixture", "fixture-secondary"
     sample = a.sample_for({"api_id": api["id"], "definition": spec})
     admin.json(
@@ -23,7 +23,7 @@ def check_node_pool(a, admin, api, upstream, spec):
     credential = developer.post(a.portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     lifetime = admin.json(a.console, "/manage/admin/settings")["token_seconds"]
     token, _ = a.token_for(client, credential, expires_in=lifetime)
-    draft = a.upstream_draft()
+    draft = a.service_draft()
     draft.update(
         health_path="/health",
         health_interval_ms=1000,
@@ -35,32 +35,32 @@ def check_node_pool(a, admin, api, upstream, spec):
     draft["nodes"].append({"host": secondary, "port": 8080, "weight": 1, "role": "primary"})
 
     def deployed():
-        state = admin.json(a.console, f"/manage/admin/upstreams/{upstream['id']}/deployment")
+        state = admin.json(a.console, f"/manage/admin/services/{service['id']}/deployment")
         assert state["status"] == "effective", state
 
     def deploy():
-        a.update_upstream(admin, upstream, draft)
-        probe = a.upstream_action(admin, upstream, "test", {})
+        a.update_service(admin, service, draft)
+        probe = a.service_action(admin, service, "test", {})
         assert probe["code"] == "ok", probe
         assert [r["host"] for r in probe["results"] if r["code"] == "ok"] == [
             node["host"] for node in draft["nodes"] if node["role"] != "disabled"
         ], probe
-        a.apply_upstream(admin, upstream, "Verify node pool")
+        a.apply_service(admin, service, "Verify node pool")
         a.eventually(deployed)
 
     def check_health(failed_over, exhausted=0):
         output = a.compose(
             "exec", "-T", "gateway", "wget", "-qO-", "http://127.0.0.1:28410/metrics", capture=True
         ).stdout.splitlines()
-        assert f"sonaops_gateway_upstreams_on_backup {failed_over}" in output
+        assert f"sonaops_gateway_services_on_backup {failed_over}" in output
         assert (
-            f'sonaops_gateway_upstream_nodes{{state="unavailable"}} {failed_over + exhausted}'
+            f'sonaops_gateway_service_nodes{{state="unavailable"}} {failed_over + exhausted}'
             in output
         )
-        assert f"sonaops_gateway_upstreams_exhausted {exhausted}" in output
+        assert f"sonaops_gateway_services_exhausted {exhausted}" in output
 
     def check_runtime(expected):
-        state = admin.json(a.console, f"/manage/admin/upstreams/{upstream['id']}/deployment")
+        state = admin.json(a.console, f"/manage/admin/services/{service['id']}/deployment")
         assert state["instances"], state
         for instance in state["instances"]:
             runtime = instance.get("runtime")
@@ -87,7 +87,7 @@ def check_node_pool(a, admin, api, upstream, spec):
 
     deploy()
     traffic(8, 4)
-    print("PASS weighted 2:1 split with unique request IDs on both upstreams", flush=True)
+    print("PASS weighted 2:1 split with unique request IDs on both services", flush=True)
     draft["balance"] = "least_connections"
     draft["nodes"][1]["role"] = "backup"
     deploy()
@@ -123,7 +123,7 @@ def check_node_pool(a, admin, api, upstream, spec):
         a.eventually(lambda: check_health(0, exhausted=1))
         a.eventually(lambda: check_runtime(["disabled", "probe_failure"]))
         denied = a.call(client, token, expected=503)
-        assert denied["code"] == "UPSTREAM_UNAVAILABLE", denied
+        assert denied["code"] == "SERVICE_UNAVAILABLE", denied
         logs = a.compose("logs", "--no-color", "--no-log-prefix", primary, capture=True).stdout
         assert denied["request_id"] not in logs
     finally:

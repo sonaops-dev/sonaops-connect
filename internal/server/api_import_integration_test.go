@@ -9,7 +9,7 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
 
-func verifyAPIImportLifecycle(t *testing.T, ctx context.Context, s *service, upstream contract.Upstream, group string) {
+func verifyAPIImportLifecycle(t *testing.T, ctx context.Context, s *service, service contract.Service, group string) {
 	t.Helper()
 	const doc = `openapi: 3.2.0
 info: {title: Previewed import, version: 1.0.0}
@@ -29,7 +29,7 @@ paths:
           content:
             application/json: {schema: {type: string}}
 `
-	source := importInput{GroupID: group, UpstreamID: upstream.ID, Format: "openapi", Document: doc}
+	source := importInput{GroupID: group, ServiceID: service.ID, Format: "openapi", Document: doc}
 	candidates, err := analyzeAPIDocument(source)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ paths:
 	limited := context.WithValue(ctx, identityKey{}, identity{ID: platform.UUID(), Role: "management"})
 	limited = context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{Scopes: []string{"apis:write"}})
 	if _, err := s.applyAPIImport(limited, apiImportApply{plan, review.Digest}); err == nil {
-		t.Fatal("an operator without upstream and group grants created drafts")
+		t.Fatal("an operator without service and group grants created drafts")
 	}
 	checkCount(0)
 	first := make(chan error, 2)

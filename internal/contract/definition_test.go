@@ -85,16 +85,16 @@ func TestBuildDefaultsValidationAndBindings(t *testing.T) {
 	route.PublicRequest.Body = &Schema{Type: "object", Properties: map[string]Schema{
 		"meta": {Type: "object", Properties: map[string]Schema{"enabled": {Type: "boolean", Default: json.RawMessage("true")}}},
 	}}
-	route.UpstreamRequest.Format = "json"
-	route.UpstreamRequest.Body = &Schema{Type: "object", Properties: map[string]Schema{
+	route.ServiceRequest.Format = "json"
+	route.ServiceRequest.Body = &Schema{Type: "object", Properties: map[string]Schema{
 		"count": {Type: "integer"}, "enabled": {Type: "boolean"}, "flag": {Type: "string"},
 	}}
-	route.UpstreamRequest.Headers = map[string]Parameter{"X-Api-Param-Proof": {Schema: Schema{Type: "string"}}}
+	route.ServiceRequest.Headers = map[string]Parameter{"X-Api-Param-Proof": {Schema: Schema{Type: "string"}}}
 	route.Bindings = []Binding{
 		{"body.count", Source{Kind: "public", Ref: "query.count"}},
 		{"body.enabled", Source{Kind: "public", Ref: "body.meta.enabled"}},
 		{"body.flag", Source{Kind: "concat", Parts: []Source{{Kind: "fixed", Value: json.RawMessage(`"app:"`)}, {Kind: "context", Ref: "application_id"}}}},
-		{"header.X-Api-Param-Proof", Source{Kind: "credential", Ref: "upstream_identity"}},
+		{"header.X-Api-Param-Proof", Source{Kind: "credential", Ref: "service_identity"}},
 	}
 	plan, err := Compile(route)
 	if err != nil {
@@ -148,9 +148,9 @@ func TestExplicitRequestFormatsAreMandatoryAndExclusive(t *testing.T) {
 			t.Fatalf("invalid public request accepted %+v", spec)
 		}
 		candidate = route
-		candidate.UpstreamRequest = spec
+		candidate.ServiceRequest = spec
 		if _, err := Compile(candidate); err == nil {
-			t.Fatalf("invalid upstream request accepted %+v", spec)
+			t.Fatalf("invalid service request accepted %+v", spec)
 		}
 	}
 }

@@ -16,7 +16,7 @@ const checks = [
   'api_enabled',
   'not_retired',
   'within_sunset',
-  'upstream_enabled',
+  'service_enabled',
 ] as const
 type Diagnostic = Partial<Record<(typeof checks)[number], boolean>> & {
   base_version: number

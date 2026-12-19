@@ -26,7 +26,7 @@ type mcpDraftInput struct {
 	Generation int64          `json:"generation" jsonschema:"Current draft generation required when updating"`
 	Key        string         `json:"key" jsonschema:"Stable API resource identifier"`
 	Revision   string         `json:"revision,omitempty" jsonschema:"Current draft revision, required when updating"`
-	Route      contract.Route `json:"route" jsonschema:"Working API definition with local group and upstream IDs; incomplete configuration can be saved"`
+	Route      contract.Route `json:"route" jsonschema:"Working API definition with local group and service IDs; incomplete configuration can be saved"`
 }
 
 type mcpSimulationInput struct {
@@ -36,9 +36,9 @@ type mcpSimulationInput struct {
 }
 
 type mcpLiveTestInput struct {
-	UpstreamTarget string         `json:"upstream_target,omitempty"`
-	Key            string         `json:"key" jsonschema:"Stable API resource identifier"`
-	Input          draftTestInput `json:"input"`
+	ServiceTarget string         `json:"service_target,omitempty"`
+	Key           string         `json:"key" jsonschema:"Stable API resource identifier"`
+	Input         draftTestInput `json:"input"`
 }
 
 type mcpDraftTestResult struct {
@@ -96,18 +96,18 @@ type mcpDraftPlan struct {
 }
 
 func (s *service) managementMCP(resource string) http.Handler {
-	simulate := managementmcp.BuildTool("simulate_api", "Run a draft against the supplied response fixture, with no upstream connection.", []string{"apis:read", "apis:simulate"}, true, s.simulateMCPDraft)
+	simulate := managementmcp.BuildTool("simulate_api", "Run a draft against the supplied response fixture, with no service connection.", []string{"apis:read", "apis:simulate"}, true, s.simulateMCPDraft)
 	simulate.InputSchema = mcpTestSchema[mcpSimulationInput]()
-	live := managementmcp.BuildTool("test_api_live", "Send a live GET request through the gateway. The persisted draft must use GET for both public and upstream methods.", []string{"apis:read", "apis:test"}, false, s.testMCPDraftLive)
+	live := managementmcp.BuildTool("test_api_live", "Send a live GET request through the gateway. The persisted draft must use GET for both public and service methods.", []string{"apis:read", "apis:test"}, false, s.testMCPDraftLive)
 	live.InputSchema = mcpTestSchema[mcpLiveTestInput]()
-	upstreamConfiguration := managementmcp.BuildTool("get_upstream_configuration", "Read applied and pending upstream settings, edit generation and authorized API associations.", []string{"upstreams:read"}, true,
+	serviceConfiguration := managementmcp.BuildTool("get_service_configuration", "Read applied and pending service settings, edit generation and authorized API associations.", []string{"services:read"}, true,
 		func(ctx context.Context, in struct {
 			ID string `json:"id"`
-		}) (upstreamView, error) {
-			out, err := s.readUpstream(ctx, in.ID)
+		}) (serviceView, error) {
+			out, err := s.readService(ctx, in.ID)
 			return out, mcpServiceError(err)
 		})
-	upstreamConfiguration.OutputSchema = managementSchema[upstreamView]()
+	serviceConfiguration.OutputSchema = managementSchema[serviceView]()
 	tools := []managementmcp.Tool{
 		managementmcp.BuildTool("diagnose_application_access", "Explain the published application and API configuration by UUID. Does not validate a request, token or runtime availability.", diagnosticScopes, true,
 			func(ctx context.Context, in diagnosticInput) (accessDiagnostic, error) {
@@ -122,7 +122,7 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.readInventory(ctx, in)
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("get_dependencies", "Use kind global without id to search visible APIs, upstreams, schemas and assigned apps, or use kind (api, upstream or schema) and UUID. Supply exact revision for schema. Search APIs or, for api, assigned and recently active apps. Continue with after and base_version.", []string{"apis:read"}, true,
+		managementmcp.BuildTool("get_dependencies", "Use kind global without id to search visible APIs, services, schemas and assigned apps, or use kind (api, service or schema) and UUID. Supply exact revision for schema. Search APIs or, for api, assigned and recently active apps. Continue with after and base_version.", []string{"apis:read"}, true,
 			func(ctx context.Context, in dependencyQuery) (dependencyReport, error) {
 				out, err := s.readDependencies(ctx, in)
 				return out, mcpServiceError(err)
@@ -165,53 +165,121 @@ func (s *service) managementMCP(resource string) http.Handler {
 			func(ctx context.Context, _ struct{}) (mcpScopeList, error) {
 				return mcpScopeList{Scopes: managementScopes(ctx), Resource: resource}, nil
 			}),
-		managementmcp.BuildTool("list_groups", "Find API groups and their local IDs.", []string{"groups:read"}, true,
+		managementmcp.BuildTool("list_products", "List authorized products and their stable keys.", []string{"products:read"}, true,
+			func(ctx context.Context, _ struct{}) ([]product, error) {
+				out, err := s.listProducts(ctx)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("get_product", "Read an authorized product.", []string{"products:read"}, true,
+			func(ctx context.Context, in struct {
+				ID string `json:"id"`
+			}) (product, error) {
+				out, err := s.readProduct(ctx, in.ID)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("create_product", "Create a product with a stable key.", []string{"products:write"}, false,
+			func(ctx context.Context, in productInput) (product, error) {
+				out, err := s.saveProduct(ctx, "", in)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("update_product", "Update the name and description of an authorized product.", []string{"products:write"}, false,
+			func(ctx context.Context, in struct {
+				ID          string `json:"id"`
+				Name        string `json:"name"`
+				Description string `json:"description"`
+			}) (product, error) {
+				if !platform.IsUUID(in.ID) {
+					return product{}, mcpServiceError(bundleInputError("Supply a valid product ID"))
+				}
+				out, err := s.saveProduct(ctx, in.ID, productInput{Name: in.Name, Description: in.Description})
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("delete_product", "Delete an empty product.", []string{"products:write"}, false,
+			func(ctx context.Context, in struct {
+				ID string `json:"id"`
+			}) (struct{}, error) {
+				return struct{}{}, mcpServiceError(s.deleteProduct(ctx, in.ID))
+			}),
+		managementmcp.BuildTool("list_product_services", "List authorized services owned by or shared with a product.", []string{"products:read", "services:read"}, true,
+			func(ctx context.Context, in struct {
+				ID string `json:"id"`
+			}) ([]productService, error) {
+				out, err := s.productServices(ctx, in.ID)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("set_product_service_sharing", "Share an owned service with another product or remove an unused reference.", []string{"products:share", "services:read"}, false,
+			func(ctx context.Context, in struct {
+				ProductID string `json:"product_id"`
+				ServiceID string `json:"service_id"`
+				Shared    *bool  `json:"shared"`
+			}) (struct{}, error) {
+				if in.Shared == nil {
+					return struct{}{}, mcpServiceError(bundleInputError("Specify whether to share the service"))
+				}
+				return struct{}{}, mcpServiceError(s.setProductService(ctx, in.ProductID, in.ServiceID, *in.Shared))
+			}),
+		managementmcp.BuildTool("preview_developer_grants", "Preview the API IDs added and removed by explicit product, group or API selections.", []string{"grants:write"}, false,
+			func(ctx context.Context, in struct {
+				DeveloperID string            `json:"developer_id"`
+				Change      grantPreviewInput `json:"change"`
+			}) (grantPreview, error) {
+				out, err := s.planDeveloperGrants(ctx, in.DeveloperID, in.Change)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("apply_developer_grants", "Apply the exact API grant revision from a recent preview.", []string{"grants:write"}, false,
+			func(ctx context.Context, in struct {
+				DeveloperID string `json:"developer_id"`
+				Revision    string `json:"revision"`
+			}) (struct{}, error) {
+				return struct{}{}, mcpServiceError(s.commitDeveloperGrants(ctx, in.DeveloperID, developerGrantForm{Revision: in.Revision}))
+			}),
+		managementmcp.BuildTool("list_groups", "Find API groups and their local IDs.", []string{"api-groups:read"}, true,
 			func(ctx context.Context, _ struct{}) (mcpItems[mcpResource], error) {
 				return s.mcpResources(ctx, "SELECT id::text, key, name FROM management.api_groups ORDER BY key LIMIT 200")
 			}),
-		managementmcp.BuildTool("list_upstreams", "Find registered upstreams by identifier. Returns identifiers and labels.", []string{"upstreams:read"}, true,
+		managementmcp.BuildTool("list_services", "Find registered services by identifier. Returns identifiers and labels.", []string{"services:read"}, true,
 			func(ctx context.Context, _ struct{}) (mcpItems[mcpResource], error) {
-				return s.mcpResources(ctx, "SELECT id::text, identifier, name FROM management.upstreams WHERE enabled ORDER BY identifier LIMIT 200")
+				return s.mcpResources(ctx, "SELECT id::text, identifier, name FROM management.services WHERE enabled ORDER BY identifier LIMIT 200")
 			}),
-		upstreamConfiguration,
-		managementmcp.BuildTool("save_upstream_configuration", "Save connection settings as pending changes using the current edit generation.", []string{"upstreams:write"}, false,
+		serviceConfiguration,
+		managementmcp.BuildTool("save_service_configuration", "Save connection settings as pending changes using the current edit generation.", []string{"services:write"}, false,
 			func(ctx context.Context, in struct {
-				ID            string        `json:"id"`
-				Configuration upstreamInput `json:"configuration"`
-			}) (contract.Upstream, error) {
-				out, err := s.saveUpstreamConfiguration(ctx, in.ID, in.Configuration)
+				ID            string       `json:"id"`
+				Configuration serviceInput `json:"configuration"`
+			}) (contract.Service, error) {
+				out, err := s.saveServiceConfiguration(ctx, in.ID, in.Configuration)
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("list_upstream_history", "Read application records for a single upstream.", []string{"upstreams:read"}, true,
+		managementmcp.BuildTool("list_service_history", "Read application records for a single service.", []string{"services:read"}, true,
 			func(ctx context.Context, in struct {
 				ID string `json:"id"`
-			}) (mcpItems[upstreamHistoryRecord], error) {
-				items, err := s.readUpstreamHistory(ctx, in.ID)
-				return mcpItems[upstreamHistoryRecord]{Items: items}, mcpServiceError(err)
+			}) (mcpItems[serviceHistoryRecord], error) {
+				items, err := s.readServiceHistory(ctx, in.ID)
+				return mcpItems[serviceHistoryRecord]{Items: items}, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("get_upstream_deployment", "Check the deployment status of an applied upstream configuration.", []string{"upstreams:read"}, true,
+		managementmcp.BuildTool("get_service_deployment", "Check the deployment status of an applied service configuration.", []string{"services:read"}, true,
 			func(ctx context.Context, in struct {
 				ID string `json:"id"`
-			}) (upstreamDeploymentView, error) {
-				out, err := s.readUpstreamDeployment(ctx, in.ID)
+			}) (serviceDeploymentView, error) {
+				out, err := s.readServiceDeployment(ctx, in.ID)
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("test_upstream_connection", "Test the saved upstream connection and record its result.", []string{"upstreams:test"}, false,
+		managementmcp.BuildTool("test_service_connection", "Test the saved service connection and record its result.", []string{"services:test"}, false,
 			func(ctx context.Context, in struct {
 				ID string `json:"id"`
-			}) (upstreamProbe, error) {
-				out, err := s.testUpstreamConnection(ctx, in.ID)
+			}) (serviceProbe, error) {
+				out, err := s.testServiceConnection(ctx, in.ID)
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("plan_upstream_apply", "Automatically check the pending configuration and preview all published API references.", []string{"upstreams:apply"}, false,
+		managementmcp.BuildTool("plan_service_apply", "Automatically check the pending configuration and preview all published API references.", []string{"services:apply"}, false,
 			func(ctx context.Context, in struct {
 				ID         string `json:"id"`
 				Generation int64  `json:"generation"`
 			}) (apiChangePreview, error) {
-				out, err := s.planUpstreamApply(ctx, in.ID, in.Generation)
+				out, err := s.planServiceApply(ctx, in.ID, in.Generation)
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("start_upstream_regression", "Start or resume the complete offline regression manifest.", []string{"upstreams:apply", "apis:read", "apis:simulate"}, false,
+		managementmcp.BuildTool("start_service_regression", "Start or resume the complete offline regression manifest.", []string{"services:apply", "apis:read", "apis:simulate"}, false,
 			func(ctx context.Context, in struct {
 				ID       string `json:"id"`
 				Revision string `json:"revision"`
@@ -219,7 +287,7 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.regression(ctx, in.ID, "", in.Revision, 0, false)
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("get_upstream_regression", "Read a page of 50 regression results.", []string{"upstreams:apply", "apis:read", "apis:simulate"}, true,
+		managementmcp.BuildTool("get_service_regression", "Read a page of 50 regression results.", []string{"services:apply", "apis:read", "apis:simulate"}, true,
 			func(ctx context.Context, in struct {
 				ID     string `json:"id"`
 				Run    string `json:"run"`
@@ -228,7 +296,7 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.regression(ctx, in.ID, in.Run, "", in.Offset, false)
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("run_upstream_regression", "Execute the next offline batch. Reuse the batch UUID only for a retry.", []string{"upstreams:apply", "apis:read", "apis:simulate"}, false,
+		managementmcp.BuildTool("run_service_regression", "Execute the next offline batch. Reuse the batch UUID only for a retry.", []string{"services:apply", "apis:read", "apis:simulate"}, false,
 			func(ctx context.Context, in struct {
 				ID      string `json:"id"`
 				Run     string `json:"run"`
@@ -237,7 +305,7 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.runRegressionBatch(ctx, in.ID, in.Run, regressionBatch{ID: in.BatchID})
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("cancel_upstream_regression", "Cancel the current upstream regression.", []string{"upstreams:apply", "apis:read", "apis:simulate"}, false,
+		managementmcp.BuildTool("cancel_service_regression", "Cancel the current service regression.", []string{"services:apply", "apis:read", "apis:simulate"}, false,
 			func(ctx context.Context, in struct {
 				ID  string `json:"id"`
 				Run string `json:"run"`
@@ -245,32 +313,32 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.regression(ctx, in.ID, in.Run, "", 0, true)
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("apply_upstream_configuration", "Confirm the exact upstream preview and deploy all affected published APIs.", []string{"upstreams:apply"}, false,
+		managementmcp.BuildTool("apply_service_configuration", "Confirm the exact service preview and deploy all affected published APIs.", []string{"services:apply"}, false,
 			func(ctx context.Context, in struct {
 				ID        string `json:"id"`
 				PreviewID string `json:"preview_id"`
 				Note      string `json:"note,omitempty"`
 			}) (releaseResult, error) {
-				out, err := s.commitUpstreamApply(ctx, in.ID, upstreamApplyInput{PreviewID: in.PreviewID, Note: in.Note})
+				out, err := s.commitServiceApply(ctx, in.ID, serviceApplyInput{PreviewID: in.PreviewID, Note: in.Note})
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("restore_upstream_configuration", "Copy an exact application record to the pending upstream configuration for testing and review.", []string{"upstreams:restore", "upstreams:write"}, false,
+		managementmcp.BuildTool("restore_service_configuration", "Copy an exact application record to the pending service configuration for testing and review.", []string{"services:restore", "services:write"}, false,
 			func(ctx context.Context, in struct {
 				ID         string `json:"id"`
 				Generation int64  `json:"generation"`
 				RecordID   int64  `json:"record_id"`
 			}) (struct{}, error) {
-				return struct{}{}, mcpServiceError(s.restoreUpstreamDraft(ctx, in.ID, upstreamRestoreInput{Generation: in.Generation, RecordID: in.RecordID}))
+				return struct{}{}, mcpServiceError(s.restoreServiceDraft(ctx, in.ID, serviceRestoreInput{Generation: in.Generation, RecordID: in.RecordID}))
 			}),
-		managementmcp.BuildTool("export_inbound_bundle", "Export a published endpoint using a stable upstream name only.", []string{"inbound:read", "upstreams:read"}, true, func(ctx context.Context, in inboundID) (contract.InboundBundle, error) {
+		managementmcp.BuildTool("export_inbound_bundle", "Export a published endpoint using a stable service name only.", []string{"inbound:read", "services:read"}, true, func(ctx context.Context, in inboundID) (contract.InboundBundle, error) {
 			out, err := s.inboundBundle(ctx, in.ID)
 			return out, mcpServiceError(err)
 		}),
-		managementmcp.BuildTool("preview_inbound_bundle", "Check the local upstream and endpoint conflicts.", []string{"inbound:write", "upstreams:read"}, true, func(ctx context.Context, in contract.InboundBundle) (inboundPreview, error) {
+		managementmcp.BuildTool("preview_inbound_bundle", "Check the local service and endpoint conflicts.", []string{"inbound:write", "services:read"}, true, func(ctx context.Context, in contract.InboundBundle) (inboundPreview, error) {
 			out, _, err := s.resolveInbound(ctx, in, false)
 			return out, mcpServiceError(err)
 		}),
-		managementmcp.BuildTool("import_inbound_bundle", "Create a disabled draft with no keys or assignments.", []string{"inbound:write", "upstreams:read"}, false, func(ctx context.Context, in contract.InboundBundle) (inboundID, error) {
+		managementmcp.BuildTool("import_inbound_bundle", "Create a disabled draft with no keys or assignments.", []string{"inbound:write", "services:read"}, false, func(ctx context.Context, in contract.InboundBundle) (inboundID, error) {
 			_, out, err := s.resolveInbound(ctx, in, true)
 			return out, mcpServiceError(err)
 		}),
@@ -284,7 +352,7 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.receipts(ctx, in.ID)
 				return mcpItems[inboundReceipt]{Items: out}, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("publish_inbound_endpoint", "Publish an inbound endpoint draft with its current generation.", []string{"inbound:publish", "upstreams:read"}, false,
+		managementmcp.BuildTool("publish_inbound_endpoint", "Publish an inbound endpoint draft with its current generation.", []string{"inbound:publish", "services:read"}, false,
 			func(ctx context.Context, in struct {
 				ID         string `json:"id"`
 				Generation int64  `json:"generation"`
@@ -292,7 +360,7 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.publishInboundRevision(ctx, in.ID, in.Generation)
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("save_inbound_endpoint", "Create a new draft or update an endpoint using its ID and generation. Credentials stay local.", []string{"inbound:write", "upstreams:read"}, false,
+		managementmcp.BuildTool("save_inbound_endpoint", "Create a new draft or update an endpoint using its ID and generation. Credentials stay local.", []string{"inbound:write", "services:read"}, false,
 			func(ctx context.Context, in struct {
 				ID    string       `json:"id,omitempty"`
 				Draft inboundDraft `json:"draft"`
@@ -326,7 +394,7 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.replayWebhookDelivery(ctx, in.ID)
 				return out, mcpWebhookError(err)
 			}),
-		managementmcp.BuildTool("plan_task_template", "Preview a durable upstream task family before creating drafts.", []string{"apis:write"}, true, func(ctx context.Context, in taskTemplateInput) (taskTemplatePlan, error) {
+		managementmcp.BuildTool("plan_task_template", "Preview a durable service task family before creating drafts.", []string{"apis:write"}, true, func(ctx context.Context, in taskTemplateInput) (taskTemplatePlan, error) {
 			out, err := s.planTaskTemplate(ctx, in)
 			return out, mcpServiceError(err)
 		}),
@@ -508,9 +576,9 @@ func (s *service) mcpResources(ctx context.Context, query string) (mcpItems[mcpR
 	if err != nil {
 		return mcpItems[mcpResource]{}, err
 	}
-	kind, scope := "api_group", "groups:read"
-	if strings.Contains(query, "management.upstreams") {
-		kind, scope = "upstream", "upstreams:read"
+	kind, scope := "api_group", "api-groups:read"
+	if strings.Contains(query, "management.services") {
+		kind, scope = "service", "services:read"
 	}
 	items, err = filterResourceRows(ctx, s, scope, kind, items)
 	if len(items) > 200 {
@@ -635,14 +703,14 @@ func mcpTestSchema[T any]() *jsonschema.Schema {
 func (s *service) simulateMCPDraft(ctx context.Context, in mcpSimulationInput) (mcpDraftTestResult, error) {
 	return s.runMCPDraftTest(ctx, draftTestTarget{key: in.Key}, draftTestForm{
 		Mode: "simulate", Path: in.Input.Path, Query: in.Input.Query, Headers: in.Input.Headers,
-		Body: in.Input.Body, Raw: in.Input.Raw, UpstreamRaw: in.Fixture.Raw, UpstreamStatus: in.Fixture.Status, UpstreamBody: in.Fixture.Body, UpstreamEvents: in.Fixture.Events,
-		UpstreamRecords: in.Fixture.Records,
+		Body: in.Input.Body, Raw: in.Input.Raw, ServiceRaw: in.Fixture.Raw, ServiceStatus: in.Fixture.Status, ServiceBody: in.Fixture.Body, ServiceEvents: in.Fixture.Events,
+		ServiceRecords: in.Fixture.Records,
 	})
 }
 
 func (s *service) testMCPDraftLive(ctx context.Context, in mcpLiveTestInput) (mcpDraftTestResult, error) {
 	return s.runMCPDraftTest(ctx, draftTestTarget{key: in.Key, liveGETOnly: true}, draftTestForm{
-		UpstreamTarget: in.UpstreamTarget, Mode: "live", ConfirmLive: true, Path: in.Input.Path, Query: in.Input.Query,
+		ServiceTarget: in.ServiceTarget, Mode: "live", ConfirmLive: true, Path: in.Input.Path, Query: in.Input.Query,
 		Headers: in.Input.Headers, Body: in.Input.Body, Raw: in.Input.Raw,
 	})
 }

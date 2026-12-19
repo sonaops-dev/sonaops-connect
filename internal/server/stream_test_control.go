@@ -32,11 +32,11 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 403, "Live stream tests require confirmation and apis:test permission")
 		return
 	}
-	if !validLiveTestTarget(form.UpstreamTarget) {
-		platform.Problem(w, 400, "Select the applied or pending upstream configuration")
+	if !validLiveTestTarget(form.ServiceTarget) {
+		platform.Problem(w, 400, "Select the applied or pending service configuration")
 		return
 	}
-	if form.UpstreamStatus != 0 || len(form.UpstreamBody) > 0 || len(form.UpstreamEvents) > 0 || form.UpstreamRecords != nil || form.UpstreamRaw != nil {
+	if form.ServiceStatus != 0 || len(form.ServiceBody) > 0 || len(form.ServiceEvents) > 0 || form.ServiceRecords != nil || form.ServiceRaw != nil {
 		platform.Problem(w, 400, "Remove simulated response before live testing")
 		return
 	}
@@ -54,7 +54,7 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, err.Error())
 		return
 	}
-	upstream, testTarget, err := s.resolveTestUpstream(r.Context(), draft.Route, form.Mode, form.UpstreamTarget)
+	service, testTarget, err := s.resolveTestService(r.Context(), draft.Route, form.Mode, form.ServiceTarget)
 	var problem draftTestProblem
 	if errors.As(err, &problem) {
 		platform.Problem(w, problem.status, problem.message)
@@ -64,7 +64,7 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	if err = contract.ValidateRouteUpstream(draft.Route, upstream); err != nil {
+	if err = contract.ValidateRouteService(draft.Route, service); err != nil {
 		platform.Problem(w, 400, err.Error())
 		return
 	}
@@ -72,7 +72,7 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, "Select a streaming API")
 		return
 	}
-	input := gatewayDraftTest{Schemas: draft.SchemaCatalog, IdempotencyKey: form.IdempotencyKey, Mode: "live", Route: draft.Route, Upstream: upstream, ActorID: actor(r.Context()).ID, ClientIP: platform.RemoteIP(r), ConfirmLive: true,
+	input := gatewayDraftTest{Schemas: draft.SchemaCatalog, IdempotencyKey: form.IdempotencyKey, Mode: "live", Route: draft.Route, Service: service, ActorID: actor(r.Context()).ID, ClientIP: platform.RemoteIP(r), ConfirmLive: true,
 		Input: draftTestInput{Raw: form.Raw, Path: form.Path, Query: form.Query, Headers: form.Headers, Body: form.Body}}
 	if err = s.writeManagementAudit(r.Context(), "api.test.stream.live", id); err != nil {
 		s.fail(w, r, err)
@@ -85,7 +85,7 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(min(draft.StreamPolicy.MaxDurationMS, 120000))*time.Millisecond)
 	defer cancel()
-	go s.watchOperatorTest(ctx, r, id, upstream.ID, testTarget.Kind, cancel)
+	go s.watchOperatorTest(ctx, r, id, service.ID, testTarget.Kind, cancel)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.origin+"/internal/apis/test/stream", bytes.NewReader(body))
 	if err != nil {
 		s.fail(w, r, err)
@@ -120,10 +120,10 @@ func (s *service) testAPIStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.Header().Set("X-Request-ID", response.Header.Get("X-Request-ID"))
-	w.Header().Set("X-Sonaops-Test-Upstream-Target", testTarget.Kind)
-	w.Header().Set("X-Sonaops-Test-Upstream-Digest", testTarget.Digest)
-	w.Header().Set("X-Sonaops-Test-Upstream-Revision", testTarget.Revision)
-	w.Header().Set("X-Sonaops-Test-Upstream-Draft-Generation", strconv.FormatInt(testTarget.DraftGeneration, 10))
+	w.Header().Set("X-Sonaops-Test-Service-Target", testTarget.Kind)
+	w.Header().Set("X-Sonaops-Test-Service-Digest", testTarget.Digest)
+	w.Header().Set("X-Sonaops-Test-Service-Revision", testTarget.Revision)
+	w.Header().Set("X-Sonaops-Test-Service-Draft-Generation", strconv.FormatInt(testTarget.DraftGeneration, 10))
 	_ = control.SetWriteDeadline(time.Now().Add(15 * time.Second))
 	w.WriteHeader(200)
 	if control.Flush() != nil {

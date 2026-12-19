@@ -180,11 +180,11 @@ type Predicate struct {
 }
 
 type ErrorRule struct {
-	UpstreamStatus int        `json:"upstream_status"`
-	Business       *Predicate `json:"business,omitempty"`
-	Status         int        `json:"status"`
-	Code           string     `json:"code"`
-	Message        string     `json:"message"`
+	ServiceStatus int        `json:"service_status"`
+	Business      *Predicate `json:"business,omitempty"`
+	Status        int        `json:"status"`
+	Code          string     `json:"code"`
+	Message       string     `json:"message"`
 }
 
 type Outcome struct {
@@ -234,6 +234,8 @@ type PublicAPI struct {
 	ID              string                 `json:"id"`
 	Name            string                 `json:"name"`
 	Description     string                 `json:"description,omitempty"`
+	ProductID       string                 `json:"product_id,omitempty"`
+	Product         string                 `json:"product,omitempty"`
 	GroupID         string                 `json:"group_id"`
 	Group           string                 `json:"group,omitempty"`
 	Method          string                 `json:"method"`
@@ -252,7 +254,8 @@ func (r Route) PublicAPI() (PublicAPI, error) {
 	}
 	r = expanded
 	api := PublicAPI{
-		ID: r.ID, Name: r.Name, Description: r.Description, GroupID: r.GroupID, Group: r.Group,
+		ID: r.ID, Name: r.Name, Description: r.Description, ProductID: r.ProductID, Product: r.Product,
+		GroupID: r.GroupID, Group: r.Group,
 		RequestMode: r.RequestMode, ResponseMode: r.ResponseMode, Method: r.Method, Path: r.Path, PublicRequest: r.PublicRequest,
 		TransferPolicy: r.TransferPolicy,
 		PublicResponse: PublicResponse{Raw: r.PublicResponse.Raw, Mode: r.PublicResponse.Mode, Format: r.PublicResponse.Format, Status: r.PublicResponse.Status, Schema: r.PublicResponse.Schema, Events: publicEvents(r.PublicResponse.Events)},
@@ -276,8 +279,8 @@ func (r Route) PublicAPI() (PublicAPI, error) {
 	if p := r.WebSocketPolicy; p != nil {
 		api.WebSocketPolicy = &PublicWebSocketPolicy{
 			WebSocketLimits: p.WebSocketLimits,
-			ClientMessage:   p.ClientToUpstream.Input,
-			ServerMessage:   p.UpstreamToClient.Output,
+			ClientMessage:   p.ClientToService.Input,
+			ServerMessage:   p.ServiceToClient.Output,
 		}
 	}
 	if r.CallPolicy != nil {

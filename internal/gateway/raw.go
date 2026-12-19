@@ -22,7 +22,7 @@ import (
 
 var errRawTooLarge = errors.New("raw transfer byte limit exceeded")
 var errUploadLimit = errors.New("raw upload exceeds its declared byte limit")
-var errUpstreamResponseLimit = errors.New("raw response exceeds its declared byte limit")
+var errServiceResponseLimit = errors.New("raw response exceeds its declared byte limit")
 var errTransferIdle = errors.New("raw transfer idle timeout")
 var errContentDigestMismatch = errors.New("raw upload Content-Digest mismatch")
 
@@ -47,7 +47,7 @@ func (s *transferState) remaining() int64 {
 }
 
 // byteBudget bounds an individual body or stream and optionally shares a
-// combined quota across the upload and upstream response.
+// combined quota across the upload and service response.
 type byteBudget struct {
 	remaining int64
 	exceeded  error
@@ -303,14 +303,14 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 		record.respondResult(w, item.sendWithDiagnostics(ctx, mapped, record.requestID, identity, nil, record))
 		return
 	}
-	if !item.observeUpstream(record) {
-		record.respond(w, 503, "UPSTREAM_UNAVAILABLE", "Upstream temporarily unavailable", nil, nil)
+	if !item.observeService(record) {
+		record.respond(w, 503, "SERVICE_UNAVAILABLE", "Service temporarily unavailable", nil, nil)
 		return
 	}
-	req, err := item.buildUpstreamRequest(ctx, record.sample.node, mapped, record.requestID, identity)
+	req, err := item.buildServiceRequest(ctx, record.sample.node, mapped, record.requestID, identity)
 	if err != nil {
 		record.terminate(reasonInternal)
-		record.respond(w, 500, "INTERNAL_ERROR", "Could not construct upstream request", nil, nil)
+		record.respond(w, 500, "INTERNAL_ERROR", "Could not construct service request", nil, nil)
 		return
 	}
 	req.Header.Set("Accept", item.media.header())
@@ -318,7 +318,7 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 	req.GetBody = nil
 	req, wrote := attachWriteTrace(req)
 	state := ctx.Value(transferContextKey{}).(*transferState)
-	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, func() { state.abort(errUpstreamHeaderTimeout) })
+	stopHeaders := responseHeaderTimeout(ctx, mapped, time.Duration(item.spec.TimeoutMS)*time.Millisecond, func() { state.abort(errServiceHeaderTimeout) })
 	defer stopHeaders()
 	response, err := record.clock.send(req, item.outboundClient().Do)
 	stopped := stopHeaders()
@@ -353,16 +353,16 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 	spec := item.spec.PublicResponse.Raw
 	encodings := response.Header.Values("Content-Encoding")
 	if len(encodings) > 1 || (len(encodings) == 1 && !strings.EqualFold(strings.TrimSpace(encodings[0]), "identity")) {
-		fail(contract.ErrInvalidUpstreamResponse)
+		fail(contract.ErrInvalidServiceResponse)
 		return
 	}
 	if len(response.Header.Values("Content-Type")) != 1 || spec.Accepts(response.Header.Get("Content-Type"), -1) != nil {
-		fail(contract.ErrInvalidUpstreamResponse)
+		fail(contract.ErrInvalidServiceResponse)
 		return
 	}
 	// Test the response declaration first, then the effective shared budget.
 	if response.ContentLength > spec.MaxBytes {
-		fail(errUpstreamResponseLimit)
+		fail(errServiceResponseLimit)
 		return
 	}
 	confirmed = true
@@ -380,7 +380,7 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 	defer timer.Stop()
 	reader := &transferReader{
 		reader: response.Body, timer: timer, idle: idle,
-		budget: byteBudget{remaining: spec.MaxBytes, exceeded: errUpstreamResponseLimit, transfer: state},
+		budget: byteBudget{remaining: spec.MaxBytes, exceeded: errServiceResponseLimit, transfer: state},
 	}
 	buffer := make([]byte, 32<<10)
 	n, readErr := reader.Read(buffer)
@@ -429,12 +429,12 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 		fail(readErr)
 	}
 	record.execution.writeUnknown = false
-	record.execution.upstream = circuitSuccess
+	record.execution.service = circuitSuccess
 	record.terminate(reasonCompleted)
 	record.code = "OK"
 }
 
-// The upstream header budget starts after an opaque upload finishes, while the
+// The service header budget starts after an opaque upload finishes, while the
 // overall transfer lifetime and upload idle deadline remain active throughout.
 func responseHeaderTimeout(ctx context.Context, mapped contract.BuiltRequest, timeout time.Duration, cancel func()) func() bool {
 	var mu sync.Mutex

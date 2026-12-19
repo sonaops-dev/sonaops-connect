@@ -13,7 +13,7 @@ func validatePortableLiterals(def APIDefinition) error {
 			return fmt.Errorf("credential literal in binding %q", binding.Target)
 		}
 	}
-	if requestHasCredentialLiteral(def.PublicRequest) || requestHasCredentialLiteral(def.UpstreamRequest) {
+	if requestHasCredentialLiteral(def.PublicRequest) || requestHasCredentialLiteral(def.ServiceRequest) {
 		return fmt.Errorf("credential literal in request schema")
 	}
 	if def.PublicResponse.Schema != nil && schemaHasCredentialLiteral(*def.PublicResponse.Schema, false) {

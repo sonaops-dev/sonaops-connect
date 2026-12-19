@@ -6,17 +6,17 @@ export function newRoute(): APIRoute {
     name: '',
     description: '',
     group_id: '',
-    upstream_id: '',
+    service_id: '',
     method: 'GET',
     path: '/api/',
-    upstream_method: 'GET',
-    upstream_path: '/',
+    service_method: 'GET',
+    service_path: '/',
     timeout_ms: 0,
     rate_per_minute: 0,
     request_mode: 'passthrough',
     response_mode: 'passthrough',
     public_request: { format: 'none' },
-    upstream_request: { format: 'none' },
+    service_request: { format: 'none' },
     bindings: [],
     public_response: { mode: 'single', format: 'json', status: 200 },
     outcome: { success_statuses: [200], errors: [] },
@@ -41,11 +41,11 @@ export function buildRoute(scenario: Scenario, resource: string) {
   route.request_mode = 'transform'
   route.response_mode = 'transform'
   const template = scenarios.find((item) => item[0] === scenario)!
-  route.method = route.upstream_method = template[1]
+  route.method = route.service_method = template[1]
   const item = ['detail', 'update', 'delete'].includes(scenario)
   route.key = resource + '.' + scenario
-  route.upstream_path = '/' + resource + (item ? '/{id}' : '')
-  route.path = '/api' + route.upstream_path
+  route.service_path = '/' + resource + (item ? '/{id}' : '')
+  route.path = '/api' + route.service_path
   if (scenario === 'list') {
     const query = (): NonNullable<RequestSpec['query']> => ({
       page: { schema: { type: 'integer', minimum: 1 } },
@@ -54,11 +54,11 @@ export function buildRoute(scenario: Scenario, resource: string) {
     route.public_request.query = query()
     route.public_request.query.page.default = 1
     route.public_request.query.pageSize.default = 20
-    route.upstream_request.query = query()
+    route.service_request.query = query()
   }
   if (scenario === 'create' || scenario === 'update') {
     requestFormat(route, 'public', 'json', true)
-    requestFormat(route, 'upstream', 'json', true)
+    requestFormat(route, 'service', 'json', true)
   }
   if (scenario === 'upload') requestFormat(route, 'public', 'raw')
   if (scenario === 'download') responseMode(route, 'raw')

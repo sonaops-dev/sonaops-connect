@@ -33,9 +33,11 @@ func resourceKind(path string) string {
 		return "schema"
 	case "apis":
 		return "api"
-	case "upstreams":
-		return "upstream"
-	case "groups":
+	case "services":
+		return "service"
+	case "products":
+		return "product"
+	case "api-groups":
 		return "api_group"
 	case "developers":
 		return "developer"
@@ -137,8 +139,8 @@ func (s *service) setResourcePermissions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	tables := map[string]string{
-		"schema": "management.schemas", "api": "management.apis", "api_group": "management.api_groups",
-		"upstream": "management.upstreams", "developer": "management.developers",
+		"product": "management.products", "schema": "management.schemas", "api": "management.apis", "api_group": "management.api_groups",
+		"service": "management.services", "developer": "management.developers",
 		"application": "management.applications", "change_set": "management.change_sets",
 		"event_type": "management.event_types", "inbound_endpoint": "management.inbound_endpoints",
 	}
@@ -208,8 +210,8 @@ func filterResourceRows[T any](ctx context.Context, s *service, scope, kind stri
 }
 
 // Newly created API rights are the intersection of the actor's group and
-// upstream grants, further bounded by current operation scopes.
-func (s *service) grantCreatedAPI(ctx context.Context, tx pgx.Tx, apiID, groupID, upstreamID string) error {
+// service grants, further bounded by current operation scopes.
+func (s *service) grantCreatedAPI(ctx context.Context, tx pgx.Tx, apiID, groupID, serviceID string) error {
 	if actor(ctx).Role == "admin" {
 		return nil
 	}
@@ -220,8 +222,8 @@ func (s *service) grantCreatedAPI(ctx context.Context, tx pgx.Tx, apiID, groupID
  WHERE p.actor_type=$3 AND p.actor_key=$2::text AND p.resource_kind='api_group' AND p.resource_id=$4
  AND p.scope=ANY($6::text[])
  AND EXISTS(SELECT 1 FROM management.resource_permissions u WHERE u.actor_type=p.actor_type AND u.actor_key=p.actor_key
-  AND u.scope=p.scope AND u.resource_kind='upstream' AND u.resource_id=$5)
- ON CONFLICT DO NOTHING`, apiID, actor(ctx).ID, access.ActorType(), groupID, upstreamID, access.Scopes)
+  AND u.scope=p.scope AND u.resource_kind='service' AND u.resource_id=$5)
+ ON CONFLICT DO NOTHING`, apiID, actor(ctx).ID, access.ActorType(), groupID, serviceID, access.Scopes)
 	return err
 }
 

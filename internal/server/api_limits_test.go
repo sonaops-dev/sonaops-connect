@@ -13,7 +13,7 @@ func TestAPILimits(t *testing.T) {
 	limits := &contract.GovernanceLimits{TimeoutMS: 3000}
 	in := apiLimitInput{Governance: &contract.GovernanceLimits{APIRatePerMinute: 600}}
 	result, err := in.resolve(policy, limits)
-	if err != nil || result.DefaultTimeoutMS != 5000 || result.Effective.Limits.TimeoutMS != 3000 || result.Effective.Sources["timeout_ms"] != "upstream" || result.Effective.Limits.APIRatePerMinute != 600 || result.Effective.Limits.RatePerMinute != 120 {
+	if err != nil || result.DefaultTimeoutMS != 5000 || result.Effective.Limits.TimeoutMS != 3000 || result.Effective.Sources["timeout_ms"] != "service" || result.Effective.Limits.APIRatePerMinute != 600 || result.Effective.Limits.RatePerMinute != 120 {
 		t.Fatalf("unexpected preview %+v %v", result, err)
 	}
 	in.RatePerMinute = 240

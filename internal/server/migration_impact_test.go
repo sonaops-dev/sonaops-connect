@@ -93,7 +93,7 @@ func verifyMigrationImpact(t *testing.T, admin context.Context, s *service, writ
 		exec("INSERT INTO management.application_apis(application_id,developer_id,api_id) VALUES($1,$2,$3)", id, owner, one.ID)
 	}
 	exec("INSERT INTO management.application_apis(application_id,developer_id,api_id) VALUES($1,$2,$3)", apps["parallel"], owner, two.ID)
-	exec(`INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,outcome,upstream_observation,termination_reason,write_outcome_unknown)
+	exec(`INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,outcome,service_observation,termination_reason,write_outcome_unknown)
  VALUES (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$7,'2025-01-01T00:00:00Z','a',$1,$5,'GET',101,'OK','websocket',1,'revoked','ignored','authorization_revoked',false),
  (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$7,'2025-01-01T00:00:00Z','b',$2,$5,'GET',200,'OK','json',1,'success','success','completed',false),
  (md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$7,'2025-01-01T00:00:00Z','c',$2,$6,'GET',200,'OK','json',1,'success','success','completed',false),

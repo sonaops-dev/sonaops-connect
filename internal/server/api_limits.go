@@ -11,7 +11,7 @@ import (
 // Only accept the numeric inputs needed by ResolveGovernance. An incomplete
 // API can inspect its limits without sending bindings, fixtures or credentials.
 type apiLimitInput struct {
-	UpstreamID    string                     `json:"upstream_id"`
+	ServiceID    string                     `json:"service_id"`
 	TimeoutMS     int                        `json:"timeout_ms"`
 	RatePerMinute int                        `json:"rate_per_minute"`
 	Governance    *contract.GovernanceLimits `json:"governance,omitempty"`
@@ -40,7 +40,7 @@ func (in apiLimitInput) resolve(policy contract.RuntimePolicy, limits *contract.
 		// The gateway applies the same two stream caps to SSE, NDJSON and WebSocket.
 		route.StreamPolicy = &contract.StreamPolicy{MaxBytes: stream.MaxBytes, MaxDurationMS: stream.MaxDurationMS}
 	}
-	effective, err := contract.ResolveGovernance(policy, contract.Upstream{Governance: limits}, route, nil)
+	effective, err := contract.ResolveGovernance(policy, contract.Service{Governance: limits}, route, nil)
 	out.Effective = effective
 	return out, err
 }
@@ -51,12 +51,12 @@ func (s *service) previewAPILimits(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in, 8192) {
 		return
 	}
-	if !platform.IsUUID(in.UpstreamID) {
-		platform.Problem(w, 400, "Select a valid upstream")
+	if !platform.IsUUID(in.ServiceID) {
+		platform.Problem(w, 400, "Select a valid service")
 		return
 	}
 	ctx := r.Context()
-	if err := s.requireResource(ctx, "apis:write", "upstream", in.UpstreamID); err != nil {
+	if err := s.requireResource(ctx, "apis:write", "service", in.ServiceID); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -64,10 +64,10 @@ func (s *service) previewAPILimits(w http.ResponseWriter, r *http.Request) {
 	var policy contract.RuntimePolicy
 	var limits *contract.GovernanceLimits
 	err := s.DB.QueryRow(ctx, `SELECT p.policy, rev.definition->'governance'
-FROM management.upstreams u
-JOIN management.upstream_revisions rev ON rev.id=u.published_revision_id
+FROM management.services u
+JOIN management.service_revisions rev ON rev.id=u.published_revision_id
 CROSS JOIN auth.active_operating_policy p
-WHERE u.id=$1 AND p.policy IS NOT NULL`, in.UpstreamID).Scan(&policy, &limits)
+WHERE u.id=$1 AND p.policy IS NOT NULL`, in.ServiceID).Scan(&policy, &limits)
 	if err != nil {
 		s.fail(w, r, err)
 		return

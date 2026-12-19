@@ -32,7 +32,7 @@ func TestDebugFrameBoundary(t *testing.T) {
 	if open == nil {
 		t.Fatal("valid open refused")
 	}
-	item := webSocketItem(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected upstream") })
+	item := webSocketItem(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected service") })
 	item.spec.ID, item.spec.Path = "socket", "/api/socket/{id}"
 	current := &snapshot{routes: map[string][]*route{"GET": {item}}}
 	r := httptest.NewRequest("GET", debugPath, nil)
@@ -160,7 +160,7 @@ func TestDebugLifecycle(t *testing.T) {
 			select {
 			case <-released:
 			case <-ctx.Done():
-				t.Fatal("upstream still connected")
+				t.Fatal("service still connected")
 			}
 		})
 	}

@@ -116,7 +116,7 @@ func TestPublicCompatibilityCoversStreamMediaRecoveryAndRetention(t *testing.T) 
 	next := old
 	next.PublicRequest.Raw = &RawBodySpec{MediaTypes: []string{"application/xml"}, MaxBytes: 2048}
 	next.PublicResponse.Events = map[string]PublicEvent{"end": {Schema: Schema{Type: "string"}}}
-	next.StreamPolicy = &PublicStreamPolicy{Kind: "finite", CompletionEvent: "end", Resume: "upstream_cursor"}
+	next.StreamPolicy = &PublicStreamPolicy{Kind: "finite", CompletionEvent: "end", Resume: "service_cursor"}
 	next.CallPolicy = &PublicCallPolicy{Semantics: "idempotent", Idempotency: &IdempotencyPolicy{Required: true, RetentionSeconds: 120, ResultPath: "/api/jobs/{key}"}}
 	next.Task = &PublicTaskOperation{Family: "jobs", Version: "v1", Role: "submit", ResultMode: "inline", StatusRetentionSeconds: 60, ResultRetentionSeconds: 60}
 

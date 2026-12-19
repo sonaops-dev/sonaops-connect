@@ -30,7 +30,7 @@ func (p *Plan) ValidatePublicData(value any) error {
 }
 
 // ValidatePublicEvent checks a named public event after final processing. It
-// uses the public schema, independently of the upstream event name or mapping.
+// uses the public schema, independently of the service event name or mapping.
 func (p *Plan) ValidatePublicEvent(name string, value any) error {
 	if p == nil || p.events == nil {
 		return errors.New("public event requires an event response plan")

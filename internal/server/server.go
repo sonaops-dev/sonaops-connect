@@ -40,7 +40,7 @@ type service struct {
 	store    *store.Queries
 	policy   *platform.PolicyWatcher
 	browsers map[string]browser
-	upstreamControl
+	serviceControl
 	identityControl            controlClient
 	issuer                     string
 	managementOrigin           string
@@ -62,7 +62,7 @@ func New(ctx context.Context, resources *platform.Resources) http.Handler {
 			console.Host: {console.String(), "admin", "sonaops-console"},
 			portal.Host:  {portal.String(), "developer", "sonaops-portal"},
 		},
-		upstreamControl:  loadUpstreamControl(),
+		serviceControl:  loadServiceControl(),
 		identityControl:  loadControlClient("AUTH_CONTROL_URL", "IDENTITY_CONTROL_TOKEN_FILE"),
 		managementOrigin: platform.ManagementOrigin(),
 		issuer:           platform.Origin(platform.Required("AUTH_ISSUER")).String(),

@@ -11,8 +11,8 @@ const emit = defineEmits<{ trace: [id: string] }>()
 type Group = {
   api_id: string
   api_name: string
-  upstream_id: string
-  upstream: string
+  service_id: string
+  service: string
   deviation:
     | ''
     | 'request_body'
@@ -37,7 +37,7 @@ type Group = {
   p95_ms: number | null
   authorization_p95_us: number | null
   mapping_p95_us: number | null
-  upstream_p95_us: number | null
+  service_p95_us: number | null
   write_p95_us: number | null
   trace_id: string
 }
@@ -46,7 +46,7 @@ const report = ref<Report>()
 const visible = ref(false)
 const loading = ref(false)
 const failure = ref('')
-const upstream = ref('')
+const service = ref('')
 function change(counts: number[]) {
   const delta = counts.reduce((sum, n, i) => sum + (i < 3 ? -n : n), 0)
   return delta > 0 ? '+' + delta : String(delta)
@@ -67,7 +67,7 @@ async function load() {
   failure.value = ''
   report.value = undefined
   const params = new URLSearchParams(props.query)
-  if (upstream.value.trim()) params.set('upstream_id', upstream.value.trim())
+  if (service.value.trim()) params.set('service_id', service.value.trim())
   if (mode.value === 'deviations') params.set('deviations', 'true')
   if (mode.value === 'failures') params.set('result_group', 'unsuccessful')
   if (mode.value === 'slow' && !params.get('min_latency_ms')) params.set('min_latency_ms', '1000')
@@ -115,9 +115,9 @@ function ms(us: number | null) {
         <Select.Option value="deviations">{{ t('deviation.title') }}</Select.Option>
       </Select>
       <Input
-        v-model="upstream"
-        :aria-label="t('deviation.upstream')"
-        :placeholder="t('deviation.upstream')"
+        v-model="service"
+        :aria-label="t('deviation.service')"
+        :placeholder="t('deviation.service')"
         allow-clear
         style="width: 260px"
         @press-enter="load"
@@ -143,11 +143,11 @@ function ms(us: number | null) {
       >
         <div class="action-row">
           <strong>{{ row.api_name || row.api_id }}</strong>
-          <span v-if="row.upstream_id"
-            >{{ row.upstream }}
+          <span v-if="row.service_id"
+            >{{ row.service }}
             <CopyButton
-              :value="row.upstream_id"
-              :name="row.upstream"
+              :value="row.service_id"
+              :name="row.service"
           /></span>
           <strong v-if="row.deviation">{{ t(`deviation.${row.deviation}`) }}</strong>
         </div>
@@ -183,7 +183,7 @@ function ms(us: number | null) {
             t('callAnalysis.stages', {
               auth: ms(row.authorization_p95_us),
               mapping: ms(row.mapping_p95_us),
-              upstream: ms(row.upstream_p95_us),
+              service: ms(row.service_p95_us),
               write: ms(row.write_p95_us),
             })
           }}

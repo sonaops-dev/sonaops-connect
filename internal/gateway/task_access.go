@@ -15,7 +15,7 @@ func (r *route) checkAccess(ctx context.Context, params store.CheckAccessParams,
 	if err != nil {
 		return access, err
 	}
-	// The validated task family shares its upstream. Preserve the app,
+	// The validated task family shares its service. Preserve the app,
 	// credential and token for every check of an explicitly required API.
 	for _, dependency := range r.taskDependencies {
 		params.ApiID = dependency

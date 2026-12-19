@@ -13,7 +13,7 @@ const MaxApplicationTokenSeconds = 900
 type RuntimePolicy struct {
 	MaxStreamsPerApplication int    `json:"max_streams_per_application"`
 	MaxStreamsPerAPI         int    `json:"max_streams_per_api"`
-	MaxStreamsPerUpstream    int    `json:"max_streams_per_upstream"`
+	MaxStreamsPerService    int    `json:"max_streams_per_service"`
 	MaxStreamsPerInstance    int    `json:"max_streams_per_instance"`
 	Title                    string `json:"title"`
 	SupportEmail             string `json:"support_email"`
@@ -29,7 +29,7 @@ type RuntimePolicy struct {
 
 func DefaultRuntimePolicy() RuntimePolicy {
 	return RuntimePolicy{
-		MaxStreamsPerApplication: 100, MaxStreamsPerAPI: 500, MaxStreamsPerUpstream: 500, MaxStreamsPerInstance: 1000,
+		MaxStreamsPerApplication: 100, MaxStreamsPerAPI: 500, MaxStreamsPerService: 500, MaxStreamsPerInstance: 1000,
 		Title: "Sonaops Connect", SessionMinutes: 480, TokenSeconds: 300,
 		DefaultTimeoutMS: 10000, DefaultRatePerMinute: 60,
 		DefaultBreakerFailures: 5, DefaultBreakerCooldownMS: 30000,
@@ -38,7 +38,7 @@ func DefaultRuntimePolicy() RuntimePolicy {
 }
 
 func (p RuntimePolicy) Validate() error {
-	for _, n := range []int{p.MaxStreamsPerApplication, p.MaxStreamsPerAPI, p.MaxStreamsPerUpstream, p.MaxStreamsPerInstance} {
+	for _, n := range []int{p.MaxStreamsPerApplication, p.MaxStreamsPerAPI, p.MaxStreamsPerService, p.MaxStreamsPerInstance} {
 		if !within(n, 1, 100000) {
 			return errors.New("stream concurrency limit out of range")
 		}

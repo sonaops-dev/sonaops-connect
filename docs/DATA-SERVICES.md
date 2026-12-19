@@ -34,7 +34,7 @@
 | `external_db_gateway` | `sona_gateway` |
 | `external_redis` | 平台专属 Redis 账号或有认证的实例连接 |
 
-生产 PostgreSQL URI 使用 `postgresql://账号:密码@主机:5432/数据库?sslmode=verify-full`，Redis URI 使用 `rediss://账号:密码@主机:6379/0`。连接 URI 中的保留字符需要百分号编码。连接文件应与应用签名密钥和上游主密钥一起纳入加密备份。外部部署的边缘代理与域名配置参见 [部署运维](DEPLOYMENT.md)。
+生产 PostgreSQL URI 使用 `postgresql://账号:密码@主机:5432/数据库?sslmode=verify-full`，Redis URI 使用 `rediss://账号:密码@主机:6379/0`。连接 URI 中的保留字符需要百分号编码。连接文件应与应用签名密钥和服务主密钥一起纳入加密备份。外部部署的边缘代理与域名配置参见 [部署运维](DEPLOYMENT.md)。
 
 ```sh
 ./scripts/compose.sh --external-data config --services

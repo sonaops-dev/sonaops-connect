@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 )
@@ -40,7 +42,7 @@ func verifyInventory(t *testing.T, admin context.Context, s *service, exec func(
 	grant("applications:read", "application", apps["failed_only"])
 	exec("UPDATE management.developer_api_permissions SET granted_at=now()-interval '90 days' WHERE developer_id=$1 AND api_id=$2", owner, apiID)
 	exec("UPDATE management.application_apis SET assigned_at=now()-interval '90 days' WHERE application_id=$1 AND api_id=$2", apps["parallel"], apiID)
-	exec(`INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,outcome,upstream_observation,termination_reason,write_outcome_unknown)
+	exec(`INSERT INTO audit.calls(trace_id,span_id,timing,occurred_at,request_id,app_id,api_id,method,status,code,response_format,latency_ms,outcome,service_observation,termination_reason,write_outcome_unknown)
  SELECT md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$1,now(),gen_random_uuid()::text,$2,$3,'GET',200,'OK','json',1,'rejected','ignored','business_rejected',false FROM generate_series(1,3)
  UNION ALL SELECT md5(gen_random_uuid()::text),left(md5(gen_random_uuid()::text),16),$1::jsonb,now()-interval '31 days',gen_random_uuid()::text,$4,$3,'GET',200,'OK','json',1,'success','success','completed',false`, fixtureTiming, apps["failed_only"], apiID, apps["parallel"])
 	out = read(inventoryQuery{Reason: "failing"})
@@ -55,6 +57,48 @@ func verifyInventory(t *testing.T, admin context.Context, s *service, exec func(
 	if out.Next == "" || len(read(inventoryQuery{Limit: 1, After: out.Next}).Rows) != 1 {
 		t.Fatal("missing continuation")
 	}
+	var productID, groupID, serviceID string
+	if err := s.DB.QueryRow(admin, `SELECT g.product_id::text,g.id::text,a.service_id::text
+FROM management.apis a JOIN management.api_groups g ON g.id=a.group_id WHERE a.id=$1`, apiID).
+		Scan(&productID, &groupID, &serviceID); err != nil {
+		t.Fatal(err)
+	}
+	expectProductDenied := func() {
+		t.Helper()
+		_, err := s.readInventory(ctx, inventoryQuery{ProductID: productID})
+		var denied *pgconn.PgError
+		if !errors.As(err, &denied) || denied.Code != "42501" {
+			t.Fatalf("product filter allowed without scope or exact product permission: %v", err)
+		}
+	}
+	grant("products:read", "product", productID)
+	expectProductDenied()
+	access.Scopes = append(slices.Clone(inventoryScopes), "products:read")
+	ctx = context.WithValue(ctx, managementIdentityKey{}, access)
+	exec("DELETE FROM management.resource_permissions WHERE actor_key=$1 AND scope='products:read'", user)
+	expectProductDenied()
+	grant("products:read", "product", productID)
+	otherProduct, otherGroup := platform.UUID(), platform.UUID()
+	exec("INSERT INTO management.products(id,key,name) VALUES($1,'inventory.other','Other inventory product')", otherProduct)
+	exec("INSERT INTO management.api_groups(id,product_id,key,name) VALUES($1,$2,'inventory.other','Inventory group')", otherGroup, otherProduct)
+	exec("INSERT INTO management.product_service_references(product_id,service_id) VALUES($1,$2)", otherProduct, serviceID)
+	exec("UPDATE management.apis SET group_id=$2,draft=jsonb_set(draft,'{group_id}',to_jsonb($2::uuid)) WHERE id=$1", apiID, otherGroup)
+	grant("products:read", "product", otherProduct)
+	out = read(inventoryQuery{ProductID: productID})
+	if len(out.Rows) != 2 || out.Rows[0].APIID != apiID || len(read(inventoryQuery{ProductID: otherProduct}).Rows) != 0 {
+		t.Fatalf("published API did not stay in its published product: %+v", out)
+	}
+	unpublished := platform.UUID()
+	exec(`INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft)
+SELECT $2,'inventory.unpublished',group_id,service_id,name,method,path,draft FROM management.apis WHERE id=$1`, apiID, unpublished)
+	exec("INSERT INTO management.developer_api_permissions(developer_id,api_id,granted_by) VALUES($1,$2,$3)", owner, unpublished, actor(admin).ID)
+	grant("apis:read", "api", unpublished)
+	grant("logs:read", "api", unpublished)
+	out = read(inventoryQuery{ProductID: otherProduct})
+	if len(out.Rows) != 1 || out.Rows[0].APIID != unpublished || !slices.Contains(out.Rows[0].Reasons, "unpublished") {
+		t.Fatalf("unpublished API did not use its draft group product: %+v", out)
+	}
+	exec("UPDATE management.apis SET group_id=$2,draft=jsonb_set(draft,'{group_id}',to_jsonb($2::uuid)) WHERE id=$1", apiID, groupID)
 	exec("DELETE FROM management.resource_permissions WHERE actor_key=$1 AND scope='logs:read'", user)
 	if len(read(inventoryQuery{After: out.Next}).Rows) != 0 {
 		t.Fatal("stale permissions")

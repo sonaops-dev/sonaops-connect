@@ -1,6 +1,6 @@
 # Sonaops Connect contributor instructions
 
-Sonaops Connect is a non-commercial API gateway. Keep Auth, Server, and Gateway as separate Go services backed by PostgreSQL and Redis. The core resources are Upstream, API Group, API, Developer, and Application. Keep commercial products, subscriptions, billing, and metering outside the project. Expose operational metrics through the private metrics API. Keep external monitoring and alerting deployments out of the repository. [Architecture](docs/ARCHITECTURE.md) / [Metrics API](docs/METRICS.md)
+Sonaops Connect is a non-commercial API gateway. Keep Auth, Server, and Gateway as separate Go services backed by PostgreSQL and Redis. The core resources are Product, Service, API Group, API, Developer, and Application. Product organizes software products and their API catalogs. Keep commercial plans, subscriptions, billing, and metering outside the project. Expose operational metrics through the private metrics API. Keep external monitoring and alerting deployments out of the repository. [Architecture](docs/ARCHITECTURE.md) / [Metrics API](docs/METRICS.md)
 
 ## Working agreements
 

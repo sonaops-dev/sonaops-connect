@@ -17,11 +17,12 @@ var inventoryScopes = []string{"apis:read", "logs:read", "developers:read", "app
 var inventoryReasons = []string{"unassigned", "unobserved", "no_success", "idle", "failing", "developer_disabled", "application_disabled", "api_disabled", "deprecated", "retired", "unpublished"}
 
 type inventoryQuery struct {
-	Days   int    `json:"days,omitempty"`
-	Search string `json:"search,omitempty"`
-	Reason string `json:"reason,omitempty"`
-	After  string `json:"after,omitempty"`
-	Limit  int    `json:"limit,omitempty"`
+	Days      int    `json:"days,omitempty"`
+	Search    string `json:"search,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	After     string `json:"after,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+	ProductID string `json:"product_id,omitempty" jsonschema:"Restrict the inventory to this product UUID; requires products:read for the product"`
 }
 type inventoryRow struct {
 	Key           string     `json:"key"`
@@ -51,7 +52,7 @@ func (s *service) inventoryHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for k, v := range p {
-		if len(v) != 1 || v[0] == "" || !slices.Contains([]string{"days", "search", "reason", "after", "limit"}, k) {
+		if len(v) != 1 || v[0] == "" || !slices.Contains([]string{"days", "search", "reason", "after", "limit", "product_id"}, k) {
 			platform.Problem(w, 400, "Invalid inventory query")
 			return
 		}
@@ -62,7 +63,9 @@ func (s *service) inventoryHTTP(w http.ResponseWriter, r *http.Request) {
 		platform.Problem(w, 400, "Invalid inventory window or page size")
 		return
 	}
-	report, err := s.readInventory(r.Context(), inventoryQuery{days, p.Get("search"), p.Get("reason"), p.Get("after"), limit})
+	report, err := s.readInventory(r.Context(), inventoryQuery{
+		Days: days, Search: p.Get("search"), Reason: p.Get("reason"), After: p.Get("after"), Limit: limit, ProductID: p.Get("product_id"),
+	})
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -76,6 +79,14 @@ func (s *service) readInventory(ctx context.Context, q inventoryQuery) (inventor
 	admin := actor(ctx).Role == "admin"
 	if !admin && !hasManagementScopes(ctx, inventoryScopes...) {
 		return out, &pgconn.PgError{Code: "42501"}
+	}
+	if q.ProductID != "" {
+		if !platform.IsUUID(q.ProductID) {
+			return out, bundleInputError("Invalid product ID")
+		}
+		if !admin && !hasManagementScopes(ctx, "products:read") {
+			return out, &pgconn.PgError{Code: "42501"}
+		}
 	}
 	if q.Days == 0 {
 		q.Days = 30
@@ -97,6 +108,11 @@ func (s *service) readInventory(ctx context.Context, q inventoryQuery) (inventor
 		return out, err
 	}
 	defer tx.Rollback(ctx)
+	if q.ProductID != "" {
+		if err = requireResourceWith(ctx, tx.QueryRow, "products:read", "product", q.ProductID); err != nil {
+			return out, err
+		}
+	}
 	var base int64
 	if err = tx.QueryRow(ctx, "SELECT coalesce(version_id,0),now() FROM gateway.active").Scan(&base, &out.To); err != nil {
 		return out, err
@@ -107,19 +123,21 @@ func (s *service) readInventory(ctx context.Context, q inventoryQuery) (inventor
 		return out, err
 	}
 	type published struct {
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-		State string `json:"state"`
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		State     string `json:"state"`
+		ProductID string `json:"product_id"`
 	}
 	routes := make([]published, 0, len(snap.Routes))
 	for _, route := range snap.Routes {
-		p := published{ID: route.ID, Name: route.Name}
+		p := published{ID: route.ID, Name: route.Name, ProductID: route.ProductID}
 		if route.ConsumerVersion != nil {
 			p.State = route.ConsumerVersion.State
 		}
 		routes = append(routes, p)
 	}
-	rows, err := tx.Query(ctx, inventorySQL, managementAccess(ctx).ActorType(), actor(ctx).ID, admin, routes, q.After, strings.TrimSpace(q.Search), out.From, q.Reason, q.Limit+1)
+	rows, err := tx.Query(ctx, inventorySQL, managementAccess(ctx).ActorType(), actor(ctx).ID, admin, routes,
+		q.After, strings.TrimSpace(q.Search), out.From, q.Reason, q.Limit+1, q.ProductID)
 	if err != nil {
 		return out, err
 	}
@@ -152,13 +170,15 @@ WITH permissions AS MATERIALIZED (
  (api.consumer_retired_at IS NOT NULL OR api.consumer_sunset_at<=now()) retired
  FROM management.developer_api_permissions g
  JOIN management.apis api ON api.id=g.api_id
+ JOIN management.api_groups draft_group ON draft_group.id=api.group_id
  JOIN management.developers d ON d.id=g.developer_id
  LEFT JOIN assignments a ON a.api_id=g.api_id AND a.developer_id=g.developer_id
- LEFT JOIN jsonb_to_recordset($4::jsonb) r(id uuid,name text,state text) ON r.id=api.id
- WHERE $3 OR (
+ LEFT JOIN jsonb_to_recordset($4::jsonb) r(id uuid,name text,state text,product_id uuid) ON r.id=api.id
+ WHERE ($10='' OR coalesce(r.product_id,draft_group.product_id)=nullif($10,'')::uuid)
+ AND ($3 OR (
  EXISTS(SELECT FROM permissions p WHERE p.scope='apis:read' AND p.resource_kind='api' AND p.resource_id=api.id)
  AND EXISTS(SELECT FROM permissions p WHERE p.scope='logs:read' AND p.resource_kind='api' AND p.resource_id=api.id)
- AND EXISTS(SELECT FROM permissions p WHERE p.scope='developers:read' AND p.resource_kind='developer' AND p.resource_id=d.id))
+ AND EXISTS(SELECT FROM permissions p WHERE p.scope='developers:read' AND p.resource_kind='developer' AND p.resource_id=d.id)))
 ), assessed AS (
  SELECT v.*,c.last_call,c.last_success,c.recent,
  array_remove(ARRAY[

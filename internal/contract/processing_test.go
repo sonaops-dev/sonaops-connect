@@ -11,15 +11,15 @@ import (
 func modeFixture(request, response string) Route {
 	r := snapshotFixture().Routes[0]
 	r.RequestMode, r.ResponseMode = request, response
-	r.Method, r.UpstreamMethod = "POST", "POST"
+	r.Method, r.ServiceMethod = "POST", "POST"
 	schema := &Schema{Type: "object", Properties: map[string]Schema{"n": {Type: "integer"}}, Required: []string{"n"}}
 	r.PublicRequest = RequestSpec{Format: "json", BodyRequired: true}
-	r.UpstreamRequest = RequestSpec{Format: "json"}
+	r.ServiceRequest = RequestSpec{Format: "json"}
 	if request != "passthrough" {
 		r.PublicRequest.Body = schema
 	}
 	if request == "transform" {
-		r.UpstreamRequest = r.PublicRequest
+		r.ServiceRequest = r.PublicRequest
 		r.Bindings = []Binding{{Target: "body.n", Source: Source{Kind: "public", Ref: "body.n"}}}
 	}
 	if response != "passthrough" {
@@ -83,7 +83,7 @@ func TestIndependentJSONModes(t *testing.T) {
 
 func TestDirectParameterContract(t *testing.T) {
 	r := modeFixture("validate", "validate")
-	r.Path, r.UpstreamPath = "/api/item/{id}", "/product/{id}"
+	r.Path, r.ServicePath = "/api/item/{id}", "/product/{id}"
 	p := Parameter{Schema: Schema{Type: "string"}, Required: true}
 	r.PublicRequest.Path = map[string]Parameter{"id": p}
 	r.PublicRequest.Query = map[string]Parameter{"name": p}
@@ -118,7 +118,7 @@ func TestStrictModeRejections(t *testing.T) {
 		func(r *Route) { r.RequestMode = "" },
 		func(r *Route) { r.ResponseMode = "" },
 		func(r *Route) { r.RequestMode = "passthrough" },
-		func(r *Route) { r.UpstreamRequest.Body = r.PublicRequest.Body },
+		func(r *Route) { r.ServiceRequest.Body = r.PublicRequest.Body },
 		func(r *Route) { r.Bindings = []Binding{{Target: "body"}} },
 		func(r *Route) { r.PublicRequest.Body.Default = json.RawMessage(`{}`) },
 		func(r *Route) { r.PublicResponse.Mapping = &Projection{From: "n"} },

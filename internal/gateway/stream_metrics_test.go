@@ -42,7 +42,7 @@ func TestStreamMetricsSeparateHandshakeAndCompletionAndBoundLabels(t *testing.T)
 		"sonaops_gateway_streams_active 0\n",
 		`sonaops_gateway_stream_handshakes_total{kind="finite",result="accepted"} 2`,
 		`sonaops_gateway_stream_outcomes_total{kind="finite",outcome="completed"} 1`,
-		`sonaops_gateway_stream_outcomes_total{kind="finite",outcome="invalid_upstream_response"} 1`,
+		`sonaops_gateway_stream_outcomes_total{kind="finite",outcome="invalid_service_response"} 1`,
 		`sonaops_gateway_stream_outcomes_total{kind="finite",outcome="business_rejected"} 1`,
 		`sonaops_gateway_stream_outcomes_total{kind="subscription",outcome="concurrency_limit"} 1`,
 		`sonaops_gateway_stream_handshakes_total{kind="subscription",result="rejected"} 1`,

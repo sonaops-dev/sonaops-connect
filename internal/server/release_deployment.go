@@ -152,41 +152,41 @@ ORDER BY i.instance_id`, id)
 	return view, nil
 }
 
-type upstreamDeploymentInstance struct {
+type serviceDeploymentInstance struct {
 	ID               string                    `json:"id"`
 	State            string                    `json:"state"`
 	Serving          bool                      `json:"serving"`
 	LoadedAddresses  []string                  `json:"loaded_addresses"`
 	LoadedGeneration int64                     `json:"loaded_generation"`
-	Runtime          *contract.UpstreamRuntime `json:"runtime,omitempty"`
+	Runtime          *contract.ServiceRuntime `json:"runtime,omitempty"`
 }
 
-type upstreamDeploymentView struct {
+type serviceDeploymentView struct {
 	Status          string                       `json:"status"`
 	Ready           int                          `json:"ready"`
 	Total           int                          `json:"total"`
 	Serving         int                          `json:"serving"`
 	Offline         int                          `json:"offline"`
 	TargetReleaseID int64                        `json:"target_release_id"`
-	Instances       []upstreamDeploymentInstance `json:"instances"`
+	Instances       []serviceDeploymentInstance `json:"instances"`
 }
 
-func (s *service) upstreamDeployment(w http.ResponseWriter, r *http.Request) {
+func (s *service) serviceDeployment(w http.ResponseWriter, r *http.Request) {
 	id := entityID(w, r)
 	if id == "" {
 		return
 	}
-	out, err := s.readUpstreamDeployment(r.Context(), id)
+	out, err := s.readServiceDeployment(r.Context(), id)
 	s.writeBundleResult(w, r, out, http.StatusOK, err)
 }
 
-func (s *service) readUpstreamDeployment(ctx context.Context, id string) (upstreamDeploymentView, error) {
-	if err := s.requireResource(ctx, "upstreams:read", "upstream", id); err != nil {
-		return upstreamDeploymentView{}, err
+func (s *service) readServiceDeployment(ctx context.Context, id string) (serviceDeploymentView, error) {
+	if err := s.requireResource(ctx, "services:read", "service", id); err != nil {
+		return serviceDeploymentView{}, err
 	}
-	views, err := s.readUpstreamDeployments(ctx, []string{id})
+	views, err := s.readServiceDeployments(ctx, []string{id})
 	if err != nil {
-		return upstreamDeploymentView{}, err
+		return serviceDeploymentView{}, err
 	}
 	view, ok := views[id]
 	if !ok {
@@ -197,8 +197,8 @@ func (s *service) readUpstreamDeployment(ctx context.Context, id string) (upstre
 }
 
 // This is called only by the authorized single-resource operation. Collection
-// reads never trigger per-upstream runtime queries.
-func (s *service) attachNodeRuntime(parent context.Context, id string, instances []upstreamDeploymentInstance) {
+// reads never trigger per-service runtime queries.
+func (s *service) attachNodeRuntime(parent context.Context, id string, instances []serviceDeploymentInstance) {
 	if len(instances) == 0 || s.Redis == nil {
 		return
 	}
@@ -219,8 +219,8 @@ func (s *service) attachNodeRuntime(parent context.Context, id string, instances
 	}
 }
 
-func (i *upstreamDeploymentInstance) readRuntime(text string, now time.Time) {
-	var runtime contract.UpstreamRuntime
+func (i *serviceDeploymentInstance) readRuntime(text string, now time.Time) {
+	var runtime contract.ServiceRuntime
 	if json.Unmarshal([]byte(text), &runtime) != nil || len(runtime.Nodes) != len(i.LoadedAddresses) ||
 		runtime.ObservedAt.After(now.Add(time.Second)) || !runtime.ExpiresAt.After(now) ||
 		runtime.ExpiresAt.Sub(runtime.ObservedAt) != contract.NodeRuntimeTTL {
@@ -229,7 +229,7 @@ func (i *upstreamDeploymentInstance) readRuntime(text string, now time.Time) {
 	i.Runtime = &runtime
 }
 
-func upstreamInstanceState(matches, serving, failed bool) string {
+func serviceInstanceState(matches, serving, failed bool) string {
 	switch {
 	case matches && serving:
 		return "effective"
@@ -242,13 +242,13 @@ func upstreamInstanceState(matches, serving, failed bool) string {
 	}
 }
 
-func (s *service) readUpstreamDeployments(ctx context.Context, ids []string) (map[string]upstreamDeploymentView, error) {
-	out := make(map[string]upstreamDeploymentView, len(ids))
+func (s *service) readServiceDeployments(ctx context.Context, ids []string) (map[string]serviceDeploymentView, error) {
+	out := make(map[string]serviceDeploymentView, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
-	// Compare the immutable upstream configuration in each actually loaded
-	// snapshot. Global readiness can lag while the requested upstream is already
+	// Compare the immutable service configuration in each actually loaded
+	// snapshot. Global readiness can lag while the requested service is already
 	// in service. Keep absence, a different configuration, and fencing distinct.
 	rows, err := s.DB.Query(ctx, `
 WITH requested AS (
@@ -256,14 +256,14 @@ WITH requested AS (
    v.created_at > now()-interval '30 seconds'
    AND NOT EXISTS(SELECT 1 FROM gateway.release_targets t WHERE t.version_id=r.release_id)
    AND NOT EXISTS(SELECT 1 FROM gateway.instances i WHERE i.loaded_version_id>=r.release_id) AS awaiting_first_instance
- FROM management.upstreams u
- CROSS JOIN LATERAL (SELECT a.release_id FROM management.upstream_applications a
-   WHERE a.upstream_id=u.id ORDER BY a.release_id DESC LIMIT 1) r
+ FROM management.services u
+ CROSS JOIN LATERAL (SELECT a.release_id FROM management.service_applications a
+   WHERE a.service_id=u.id ORDER BY a.release_id DESC LIMIT 1) r
  JOIN gateway.versions v ON v.id=r.release_id
  WHERE u.id=ANY($1::uuid[])
 ), observed AS (
- SELECT i.*, loaded.snapshot->'payload'->'upstreams' AS loaded_config,
-   attempted.snapshot->'payload'->'upstreams' AS attempted_config
+ SELECT i.*, loaded.snapshot->'payload'->'services' AS loaded_config,
+   attempted.snapshot->'payload'->'services' AS attempted_config
  FROM gateway.instances i
  LEFT JOIN gateway.versions loaded ON loaded.id=i.loaded_version_id
    AND i.snapshot_digest='sha256:'||(loaded.snapshot->>'payload_hash')
@@ -291,7 +291,7 @@ ORDER BY r.id,i.instance_id`, ids)
 	for rows.Next() {
 		var id, instanceID, scheme string
 		var releaseID, generation int64
-		var nodes []contract.UpstreamNode
+		var nodes []contract.ServiceNode
 		var awaitingFirstInstance, online, serving, matches, failed bool
 		if err := rows.Scan(&id, &releaseID, &awaitingFirstInstance, &instanceID, &online, &serving, &matches, &failed,
 			&scheme, &nodes, &generation); err != nil {
@@ -299,7 +299,7 @@ ORDER BY r.id,i.instance_id`, ids)
 		}
 		view, exists := out[id]
 		if !exists {
-			view = upstreamDeploymentView{Status: "submitted", TargetReleaseID: releaseID, Instances: []upstreamDeploymentInstance{}}
+			view = serviceDeploymentView{Status: "submitted", TargetReleaseID: releaseID, Instances: []serviceDeploymentInstance{}}
 			if !awaitingFirstInstance {
 				view.Status = "offline"
 			}
@@ -314,15 +314,15 @@ ORDER BY r.id,i.instance_id`, ids)
 			if serving {
 				view.Serving++
 			}
-			state := upstreamInstanceState(matches, serving, failed)
+			state := serviceInstanceState(matches, serving, failed)
 			if state == "effective" {
 				view.Ready++
 			}
 			addresses := make([]string, len(nodes))
 			for i, node := range nodes {
-				addresses[i] = loadedUpstreamAddress(scheme, node.Host, node.Port)
+				addresses[i] = loadedServiceAddress(scheme, node.Host, node.Port)
 			}
-			view.Instances = append(view.Instances, upstreamDeploymentInstance{
+			view.Instances = append(view.Instances, serviceDeploymentInstance{
 				ID: instanceID, State: state, Serving: serving, LoadedAddresses: addresses, LoadedGeneration: generation,
 			})
 		}
@@ -352,7 +352,7 @@ ORDER BY r.id,i.instance_id`, ids)
 	return out, nil
 }
 
-func loadedUpstreamAddress(scheme, host string, port int) string {
+func loadedServiceAddress(scheme, host string, port int) string {
 	if scheme == "" || host == "" || port == 0 {
 		return ""
 	}

@@ -90,11 +90,11 @@ def check_scoped_receipts(a, admin, caller, endpoint, other, records):
 
 def check_inbound_webhook(a):
     admin, _, caller = a.setup()
-    spec, upstream, _, _ = a.add_api(admin, upstream_identifier="signed-inbound")
+    spec, service, _, _ = a.add_api(admin, service_identifier="signed-inbound")
     prefix = "/manage/admin"
     admin.post(a.console, prefix + "/apis", dict(spec, inbound_webhook={}), 400)
     admin.post(a.console, prefix + "/apis", dict(spec, path="/api/webhooks/reserved"), 400)
-    admin.send(a.console, prefix + "/upstreams/" + upstream["id"] + "/webhook-profiles", status=404)
+    admin.send(a.console, prefix + "/services/" + service["id"] + "/webhook-profiles", status=404)
     endpoints = prefix + "/webhooks/inbound-endpoints"
     schema = a.object_schema({"event": {"type": "string"}}, "event")
     body = {"format": "json", "body": schema, "body_required": True}
@@ -103,14 +103,14 @@ def check_inbound_webhook(a):
         draft = {
             "key": mode,
             "name": mode,
-            "upstream_id": upstream["id"],
+            "service_id": service["id"],
             "path": "/api/webhooks/" + mode,
-            "upstream_path": "/inbound-webhooks",
+            "service_path": "/inbound-webhooks",
             "request_mode": mode,
             "public_request": body
             if mode != "passthrough"
             else {"format": "json", "body_required": True},
-            "upstream_request": body if mode == "transform" else {"format": "json"},
+            "service_request": body if mode == "transform" else {"format": "json"},
             "bindings": [a.binding("body.event", "public", ref="body.event")]
             if mode == "transform"
             else [],
@@ -177,7 +177,7 @@ def check_inbound_webhook(a):
     deliver("original", old, 204)
     deliver("original", old, 409, raw=b'{"event":"changed"}')
 
-    def release_upstream_fixture(host, expected):
+    def release_service_fixture(host, expected):
         a.compose(
             "exec",
             "-T",
@@ -199,7 +199,7 @@ finally:
             str(expected),
         )
 
-    release_upstream_fixture("fixture", 404)
+    release_service_fixture("fixture", 404)
     with ThreadPoolExecutor(2) as executor:
         attempts = [
             executor.submit(deliver, "single-admission", old, None, b'{"event":"latch"}')
@@ -211,7 +211,7 @@ finally:
             status, error = next(iter(completed)).result()
             assert status == 503 and error["code"] == "WEBHOOK_EVENT_PENDING", (status, error)
         finally:
-            release_upstream_fixture("127.0.0.1", 204)
+            release_service_fixture("127.0.0.1", 204)
         assert next(iter(pending)).result() == (204, None)
     unknown = b'{"event":"unknown"}'
     deliver("unknown", old, 504, raw=unknown)
@@ -285,13 +285,13 @@ with sqlite3.connect('/tmp/sonaops-inbound-webhooks.db') as db:
         admin.json(a.console, url, method="PATCH", payload={"enabled": False}, status=204)
         deliver("original", secret, 401)
     bundle = admin.json(a.console, url + "/bundle")
-    assert bundle["api_version"] == "sonaops.io/v9" and bundle["kind"] == "InboundEndpointBundle"
+    assert bundle["api_version"] == "sonaops.io/v10" and bundle["kind"] == "InboundEndpointBundle"
     assert all(
-        x not in json.dumps(bundle) for x in [upstream["id"], "credentials", "whsec_", "enabled"]
+        x not in json.dumps(bundle) for x in [service["id"], "credentials", "whsec_", "enabled"]
     )
     bundle["definition"].update(key="imported", path="/api/webhooks/imported")
     preview = admin.post(a.console, endpoints + "/bundle/preview", bundle)
-    assert preview["credential_required"] and preview["upstream_id"] == upstream["id"]
+    assert preview["credential_required"] and preview["service_id"] == service["id"]
     admin.post(a.console, endpoints + "/bundle/import", dict(bundle, credentials=[]), 400)
     created = admin.post(a.console, endpoints + "/bundle/import", bundle, 201)
     imported = next(row for row in admin.json(a.console, endpoints) if row["id"] == created["id"])

@@ -73,9 +73,9 @@ func claimRegression(ctx context.Context, tx pgx.Tx, p apiChangePreview, run str
 			return nil, err
 		}
 		var full bool
-		if err = tx.QueryRow(ctx, `SELECT count(*)>=4 OR count(*) FILTER(WHERE r.upstream_id=$1)>0
+		if err = tx.QueryRow(ctx, `SELECT count(*)>=4 OR count(*) FILTER(WHERE r.service_id=$1)>0
  FROM management.regression_items i JOIN management.regression_runs r ON r.id=i.run_id
- WHERE i.live='running' AND i.lease_until>clock_timestamp()`, p.Upstream.ID).Scan(&full); err != nil {
+ WHERE i.live='running' AND i.lease_until>clock_timestamp()`, p.Service.ID).Scan(&full); err != nil {
 			return nil, err
 		}
 		if full {
@@ -113,7 +113,7 @@ func claimRegression(ctx context.Context, tx pgx.Tx, p apiChangePreview, run str
 		if contract.DecodeDocument(jobs[0].Definition, &definition) != nil || definition.Dataset != nil || definition.SyntheticRaw != nil {
 			return nil, bundleInputError("Live verification requires one non-parameterized JSON exchange")
 		}
-		if err = audit(ctx, tx, "upstream.regression.live", api); err != nil {
+		if err = audit(ctx, tx, "service.regression.live", api); err != nil {
 			return nil, err
 		}
 	}
@@ -152,7 +152,7 @@ func (s *service) runRegressionBatch(ctx context.Context, id, run string, b regr
 	}
 	routes := map[string]contract.Route{}
 	for _, r := range c.snapshot.Routes {
-		if r.UpstreamID == c.plan.Upstream.ID {
+		if r.ServiceID == c.plan.Service.ID {
 			r.SchemaCatalog = c.snapshot.Schemas
 			routes[r.ID] = r
 		}
@@ -272,10 +272,10 @@ func (s *service) verifyLive(ctx context.Context, p apiChangePreview, r contract
 		return unknown
 	}
 	var enabled bool
-	if err = s.DB.QueryRow(ctx, "SELECT enabled FROM management.upstreams WHERE id=$1", r.UpstreamID).Scan(&enabled); err != nil || !enabled {
+	if err = s.DB.QueryRow(ctx, "SELECT enabled FROM management.services WHERE id=$1", r.ServiceID).Scan(&enabled); err != nil || !enabled {
 		return unknown
 	}
-	input := gatewayDraftTest{Schemas: r.SchemaCatalog, Mode: "live", ActorID: actor(ctx).ID, ConfirmLive: true, Route: r, Upstream: p.Upstream.Proposed, Input: in.Input}
+	input := gatewayDraftTest{Schemas: r.SchemaCatalog, Mode: "live", ActorID: actor(ctx).ID, ConfirmLive: true, Route: r, Service: p.Service.Proposed, Input: in.Input}
 	var result draftTestResult
 	code, err := s.requestWithLimit(ctx, http.MethodPost, "/internal/apis/test", &input, &result, 1<<20)
 	if err != nil || code != 200 || result.Mode != "live" || result.Execution != "responded" || result.Response == nil || !platform.IsUUID(result.RequestID) {
@@ -308,7 +308,7 @@ func (s *service) watchRegression(ctx context.Context, stop context.CancelFunc, 
 			var active bool
 			err = tx.QueryRow(ctx, `SELECT NOT cancelled FROM management.regression_runs WHERE id=$1`, run).Scan(&active)
 			if err == nil {
-				err = authorizeUpstreamImpact(ctx, tx, p.Upstream.ID, p.Upstream.AffectedAPIs)
+				err = authorizeServiceImpact(ctx, tx, p.Service.ID, p.Service.AffectedAPIs)
 			}
 			if err == nil && api != "" {
 				err = liveAccess(ctx, tx, p, api)

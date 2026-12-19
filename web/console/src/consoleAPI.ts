@@ -4,27 +4,44 @@ import type { PlatformBrand } from '../../shared/src/usePlatform'
 
 export const admin = manageAPI('/manage/admin')
 
+export interface Product {
+  id: string
+  key: string
+  name: string
+  description: string
+}
+export interface ProductService {
+  id: string
+  identifier: string
+  name: string
+  owned: boolean
+  owner_product_id: string
+}
 export interface Group {
+  product_id: string
+  product?: string
   key?: string
   id: string
   name: string
   description: string
 }
-export interface UpstreamChoice {
+export interface ServiceChoice {
+  owner_product_id?: string
+  shared_product_ids?: string[]
   id: string
   name: string
   enabled: boolean
   published_config?: { revision?: string; caller_identity?: { type: string } } | null
 }
-export type BackendAuthType =
+export type ServiceAuthType =
   | 'signed_identity'
   | 'none'
   | 'basic'
   | 'bearer'
   | 'api_key'
   | 'oauth2_client_credentials'
-export interface BackendAuthentication {
-  type: BackendAuthType
+export interface ServiceAuthentication {
+  type: ServiceAuthType
   profile_id?: string
   header?: string
   token_endpoint?: string
@@ -43,21 +60,21 @@ export interface AuthProfile {
   pending_credential_id?: string
   credentials?: { id: string; state: string; created_at: string }[]
 }
-export interface UpstreamNode {
+export interface ServiceNode {
   host: string
   port: number
   weight: number
   role: 'primary' | 'backup' | 'disabled'
 }
-export interface UpstreamConfig {
-  authentication: BackendAuthentication
+export interface ServiceConfig {
+  authentication: ServiceAuthentication
   caller_identity: { type: 'signed_jwt' | 'none' }
   client_tls?: { profile_id: string }
   governance?: GovernanceLimits
   revision?: string
   identifier: string
   scheme: 'http' | 'https'
-  nodes: UpstreamNode[]
+  nodes: ServiceNode[]
   balance: 'weighted_round_robin' | 'least_connections'
   health_interval_ms: number
   health_timeout_ms: number
@@ -68,22 +85,26 @@ export interface UpstreamConfig {
   breaker_failures: number
   breaker_cooldown_ms: number
 }
-export type UpstreamInput = Omit<UpstreamConfig, 'identifier'> & {
+export type ServiceInput = Omit<ServiceConfig, 'identifier'> & {
   generation?: number
+  owner_product_id?: string
   identifier?: string
   name: string
   description: string
 }
-export interface UpstreamCredential {
+export interface ServiceCredential {
   id: string
   secret: string
 }
-export interface UpstreamRegistration {
+export interface ServiceRegistration {
   id: string
   identifier: string
-  credential?: UpstreamCredential
+  credential?: ServiceCredential
 }
-export interface Upstream extends UpstreamConfig {
+export interface Service extends ServiceConfig {
+  owner_product_id: string
+  owner_product?: string
+  shared_product_ids: string[]
   draft_generation: number
   pending_changes: boolean
   can_apply: boolean
@@ -92,27 +113,27 @@ export interface Upstream extends UpstreamConfig {
   description: string
   enabled: boolean
   published: boolean
-  published_config: UpstreamConfig | null
-  deployment?: UpstreamDeployment
-  referenced_apis: UpstreamAPIReference[]
+  published_config: ServiceConfig | null
+  deployment?: ServiceDeployment
+  referenced_apis: ServiceAPIReference[]
   has_active_credential: boolean
   active_credential_id?: string
   pending_credential_id?: string
 }
-export interface WorkbenchUpstream {
+export interface WorkbenchService {
   name: string
   enabled: boolean
-  applied: UpstreamConfig | null
-  pending?: UpstreamConfig
+  applied: ServiceConfig | null
+  pending?: ServiceConfig
   pendingGeneration?: number
 }
 
-export interface UpstreamAPIReference {
+export interface ServiceAPIReference {
   id: string
   name: string
   method: string
   path: string
-  upstream_path: string
+  service_path: string
   status: 'published' | 'unpublished' | 'pending_attach' | 'pending_switch'
 }
 export interface ProbeStatus {
@@ -120,7 +141,7 @@ export interface ProbeStatus {
   latency_ms: number
   status?: number
 }
-export interface UpstreamProbe extends ProbeStatus {
+export interface ServiceProbe extends ProbeStatus {
   kind: 'health' | 'reachability'
   results: (ProbeStatus & { host: string; port: number })[]
 }
@@ -145,29 +166,29 @@ export interface RegressionReport {
   uncovered: string[]
   items: RegressionItem[]
 }
-export interface UpstreamApplyPreview {
+export interface ServiceApplyPreview {
   revision: string
   id: string
   expires_at: string
   validation_error?: string
-  upstream: {
-    current: UpstreamConfig | null
-    proposed: UpstreamConfig
+  service: {
+    current: ServiceConfig | null
+    proposed: ServiceConfig
     id: string
     regression?: { digest: string; total: number; uncovered: string[]; live_eligible: string[] }
     affected_inbound?: { id: string; name: string; method: string; path: string }[]
     affected_apis: { id: string; name: string; method: string; path: string }[]
-    probe?: UpstreamProbe
+    probe?: ServiceProbe
   }
   effective_governance: Record<string, EffectiveGovernance>
 }
-export interface UpstreamHistoryRecord {
+export interface ServiceHistoryRecord {
   id: number
   actor_name?: string
   created_at: string
   note: string
   current: boolean
-  config: UpstreamConfig
+  config: ServiceConfig
 }
 export type DeploymentStatus =
   | 'submitted'
@@ -184,7 +205,7 @@ export interface RuntimeProbe {
   status?: number
   latency_ms: number
 }
-export interface UpstreamRuntime {
+export interface ServiceRuntime {
   observed_at: string
   expires_at: string
   draining: number
@@ -204,7 +225,7 @@ export interface UpstreamRuntime {
   }[]
 }
 
-export interface UpstreamDeployment {
+export interface ServiceDeployment {
   status: DeploymentStatus
   ready: number
   total: number
@@ -217,7 +238,7 @@ export interface UpstreamDeployment {
     serving: boolean
     loaded_addresses: string[]
     loaded_generation: number
-    runtime?: UpstreamRuntime
+    runtime?: ServiceRuntime
   }[]
 }
 export interface GatewayStatus {
@@ -282,7 +303,7 @@ export interface Deployment {
 export interface Version {
   deployment: Deployment
   current_deployment?: Deployment
-  kind: 'api' | 'bundle' | 'rollback' | 'upstream' | 'policy' | 'system'
+  kind: 'api' | 'bundle' | 'rollback' | 'service' | 'policy' | 'system'
   can_restore: boolean
   id: number
   active: boolean
@@ -290,7 +311,7 @@ export interface Version {
   actor_name?: string
   note: string
   route_count: number
-  upstream_count: number
+  service_count: number
   created_at: string
 }
 export interface Audit {
@@ -309,7 +330,7 @@ export interface Audit {
 export interface SettingsData extends PlatformBrand {
   max_streams_per_application: number
   max_streams_per_api: number
-  max_streams_per_upstream: number
+  max_streams_per_service: number
   max_streams_per_instance: number
   session_minutes: number
   token_seconds: number

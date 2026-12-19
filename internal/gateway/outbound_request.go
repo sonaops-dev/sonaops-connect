@@ -11,9 +11,9 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 )
 
-// buildUpstreamRequest is shared by JSON, SSE and raw execution. Only declared
+// buildServiceRequest is shared by JSON, SSE and raw execution. Only declared
 // business headers, gateway credentials and trusted identity enter the request.
-func (item *route) buildUpstreamRequest(ctx context.Context, node *backendNode, mapped contract.BuiltRequest, requestID, token string) (*http.Request, error) {
+func (item *route) buildServiceRequest(ctx context.Context, node *backendNode, mapped contract.BuiltRequest, requestID, token string) (*http.Request, error) {
 	destination := node.origin
 	path, ok := item.destinationPath(mapped.Path)
 	if !ok {
@@ -39,7 +39,7 @@ func (item *route) buildUpstreamRequest(ctx context.Context, node *backendNode, 
 		}
 		body = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, item.spec.UpstreamMethod, destination.String(), body)
+	req, err := http.NewRequestWithContext(ctx, item.spec.ServiceMethod, destination.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (item *route) buildUpstreamRequest(ctx context.Context, node *backendNode, 
 			}
 		}
 	}
-	item.applyBackendAuth(req, token)
+	item.applyServiceAuth(req, token)
 	req.Header.Set("X-Request-ID", requestID)
 	if mapped.WebhookEventID != "" {
 		req.Header.Set("X-Sonaops-Webhook-ID", mapped.WebhookEventID)

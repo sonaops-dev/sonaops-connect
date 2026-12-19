@@ -38,37 +38,55 @@ CREATE TABLE management.applications (
   UNIQUE (id, developer_id)
 );
 
-CREATE TABLE management.api_groups (
+CREATE TABLE management.products (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   key text NOT NULL UNIQUE CHECK (key ~ '^[a-z][a-z0-9._-]{0,79}$'),
-  name text NOT NULL UNIQUE,
-  description text NOT NULL DEFAULT ''
-);
-CREATE TABLE management.upstreams (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name text NOT NULL UNIQUE CHECK (octet_length(name) BETWEEN 1 AND 120),
+  description text NOT NULL DEFAULT '' CHECK (octet_length(description) <= 4000)
+);
+CREATE TABLE management.api_groups (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id uuid NOT NULL REFERENCES management.products,
+  key text NOT NULL UNIQUE CHECK (key ~ '^[a-z][a-z0-9._-]{0,79}$'),
+  name text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 120),
+  description text NOT NULL DEFAULT '' CHECK (octet_length(description) <= 4000),
+  UNIQUE (product_id, name)
+);
+CREATE TABLE management.services (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_product_id uuid NOT NULL REFERENCES management.products,
+  name text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 120),
   identifier text NOT NULL UNIQUE CHECK (identifier ~ '^[a-z][a-z0-9-]{0,62}$'),
   description text NOT NULL DEFAULT '' CHECK (octet_length(description) <= 4000),
   draft jsonb NOT NULL CHECK (jsonb_typeof(draft) = 'object' AND NOT (draft ?| ARRAY['name', 'description', 'timeout_ms'])),
   draft_generation bigint NOT NULL DEFAULT 1 CHECK (draft_generation > 0),
-  enabled bool NOT NULL DEFAULT true
+  enabled bool NOT NULL DEFAULT true,
+  UNIQUE (owner_product_id, name)
 );
-CREATE TABLE management.upstream_credentials (
+CREATE TABLE management.product_service_references (
+  product_id uuid NOT NULL REFERENCES management.products,
+  service_id uuid NOT NULL REFERENCES management.services,
+  PRIMARY KEY (product_id, service_id)
+);
+CREATE INDEX product_service_references_by_service ON management.product_service_references(service_id, product_id);
+CREATE TABLE management.service_credentials (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  upstream_id uuid NOT NULL REFERENCES management.upstreams,
+  service_id uuid NOT NULL REFERENCES management.services,
   ciphertext bytea NOT NULL CHECK (octet_length(ciphertext) = 60),
   state text NOT NULL CHECK (state IN ('pending', 'active', 'revoked')),
   created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX upstream_one_pending_key ON management.upstream_credentials(upstream_id) WHERE state = 'pending';
-CREATE UNIQUE INDEX upstream_one_active_key ON management.upstream_credentials(upstream_id) WHERE state = 'active';
+CREATE UNIQUE INDEX service_one_pending_key ON management.service_credentials(service_id) WHERE state = 'pending';
+CREATE UNIQUE INDEX service_one_active_key ON management.service_credentials(service_id) WHERE state = 'active';
 CREATE TABLE management.apis (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   key text NOT NULL UNIQUE CHECK (key ~ '^[a-z][a-z0-9._-]{0,79}$'),
   last_bundle_draft_revision text NOT NULL DEFAULT ''
     CHECK (last_bundle_draft_revision = '' OR last_bundle_draft_revision ~ '^sha256:[0-9a-f]{64}$'),
   group_id uuid NOT NULL REFERENCES management.api_groups,
-  upstream_id uuid NOT NULL REFERENCES management.upstreams,
+  service_id uuid NOT NULL REFERENCES management.services,
+  -- Derived by the binding trigger so the FK protects concurrent draft writes and reference removal.
+  shared_service_product_id uuid,
   name text NOT NULL,
   method text NOT NULL CHECK (method IN ('', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE')),
   path text NOT NULL,
@@ -77,23 +95,27 @@ CREATE TABLE management.apis (
   consumer_retired_at timestamptz,
   draft jsonb NOT NULL,
   draft_generation bigint NOT NULL DEFAULT 1 CHECK (draft_generation > 0),
+  FOREIGN KEY (shared_service_product_id, service_id) REFERENCES management.product_service_references(product_id, service_id),
   CHECK (
     jsonb_typeof(draft) = 'object'
-    AND draft ?& ARRAY['name','method','path','group_id','upstream_id','request_mode','response_mode','public_request','upstream_request','bindings','public_response','outcome']
+    AND draft ?& ARRAY['name','method','path','group_id','service_id','request_mode','response_mode','public_request','service_request','bindings','public_response','outcome']
     AND draft->>'name' IS NOT DISTINCT FROM name
     AND draft->>'method' IS NOT DISTINCT FROM method
     AND draft->>'path' IS NOT DISTINCT FROM path
     AND draft->>'group_id' IS NOT DISTINCT FROM group_id::text
-    AND draft->>'upstream_id' IS NOT DISTINCT FROM upstream_id::text
+    AND draft->>'service_id' IS NOT DISTINCT FROM service_id::text
     AND coalesce(draft->>'request_mode','') IN ('passthrough','validate','transform')
     AND coalesce(draft->>'response_mode','') IN ('passthrough','validate','transform')
     AND jsonb_typeof(draft->'public_request') = 'object'
-    AND jsonb_typeof(draft->'upstream_request') = 'object'
+    AND jsonb_typeof(draft->'service_request') = 'object'
     AND jsonb_typeof(draft->'bindings') IN ('array','null')
     AND jsonb_typeof(draft->'public_response') = 'object'
     AND jsonb_typeof(draft->'outcome') = 'object'
   )
 );
+CREATE INDEX apis_by_group ON management.apis(group_id);
+CREATE INDEX apis_by_shared_service ON management.apis(shared_service_product_id, service_id)
+  WHERE shared_service_product_id IS NOT NULL;
 -- +goose StatementBegin
 CREATE FUNCTION management.keep_api_resource_key() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog
@@ -111,6 +133,58 @@ CREATE TRIGGER keep_api_key BEFORE UPDATE OF key ON management.apis
   FOR EACH ROW EXECUTE FUNCTION management.keep_api_resource_key();
 CREATE TRIGGER keep_api_group_key BEFORE UPDATE OF key ON management.api_groups
   FOR EACH ROW EXECUTE FUNCTION management.keep_api_resource_key();
+CREATE TRIGGER keep_product_key BEFORE UPDATE OF key ON management.products
+  FOR EACH ROW EXECUTE FUNCTION management.keep_api_resource_key();
+
+-- +goose StatementBegin
+CREATE FUNCTION management.reject_affiliation_change() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+  RAISE check_violation USING MESSAGE = 'Product affiliation is immutable';
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER keep_api_group_product BEFORE UPDATE OF product_id ON management.api_groups
+  FOR EACH ROW WHEN (OLD.product_id IS DISTINCT FROM NEW.product_id)
+  EXECUTE FUNCTION management.reject_affiliation_change();
+CREATE TRIGGER keep_service_owner BEFORE UPDATE OF owner_product_id ON management.services
+  FOR EACH ROW WHEN (OLD.owner_product_id IS DISTINCT FROM NEW.owner_product_id)
+  EXECUTE FUNCTION management.reject_affiliation_change();
+CREATE TRIGGER keep_product_service_reference BEFORE UPDATE ON management.product_service_references
+  FOR EACH ROW WHEN (OLD IS DISTINCT FROM NEW)
+  EXECUTE FUNCTION management.reject_affiliation_change();
+
+-- +goose StatementBegin
+CREATE FUNCTION management.check_service_reference_owner() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+  IF EXISTS (SELECT FROM management.services
+    WHERE id=NEW.service_id AND owner_product_id=NEW.product_id) THEN
+    RAISE check_violation USING MESSAGE = 'A product already has access to its own service';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER check_service_reference_owner BEFORE INSERT ON management.product_service_references
+  FOR EACH ROW EXECUTE FUNCTION management.check_service_reference_owner();
+
+-- +goose StatementBegin
+CREATE FUNCTION management.bind_api_product_service() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+  SELECT CASE WHEN g.product_id <> s.owner_product_id THEN g.product_id END
+  INTO NEW.shared_service_product_id
+  FROM management.api_groups g
+  CROSS JOIN management.services s
+  WHERE g.id=NEW.group_id AND s.id=NEW.service_id;
+  RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER bind_api_product_service
+  BEFORE INSERT OR UPDATE OF group_id, service_id, shared_service_product_id ON management.apis
+  FOR EACH ROW EXECUTE FUNCTION management.bind_api_product_service();
 
 -- Work documents may be incomplete. Only fully compiled immutable revisions can be published.
 -- +goose StatementBegin
@@ -128,23 +202,23 @@ $$;
 -- +goose StatementEnd
 CREATE TRIGGER advance_api_draft BEFORE UPDATE ON management.apis
   FOR EACH ROW EXECUTE FUNCTION management.advance_draft_generation();
-CREATE TRIGGER advance_upstream_draft BEFORE UPDATE ON management.upstreams
+CREATE TRIGGER advance_service_draft BEFORE UPDATE ON management.services
   FOR EACH ROW EXECUTE FUNCTION management.advance_draft_generation();
 
-CREATE TABLE management.upstream_revisions (
+CREATE TABLE management.service_revisions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  upstream_id uuid NOT NULL REFERENCES management.upstreams,
+  service_id uuid NOT NULL REFERENCES management.services,
   draft_generation bigint NOT NULL CHECK (draft_generation > 0),
   digest text NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),
   definition jsonb NOT NULL CHECK (jsonb_typeof(definition) = 'object' AND NOT (definition ?| ARRAY['name', 'description', 'timeout_ms'])),
   actor_id uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (upstream_id, digest),
-  UNIQUE (id, upstream_id)
+  UNIQUE (service_id, digest),
+  UNIQUE (id, service_id)
 );
-ALTER TABLE management.upstreams ADD COLUMN published_revision_id uuid;
-ALTER TABLE management.upstreams ADD CONSTRAINT published_upstream_revision
-  FOREIGN KEY (published_revision_id, id) REFERENCES management.upstream_revisions(id, upstream_id);
+ALTER TABLE management.services ADD COLUMN published_revision_id uuid;
+ALTER TABLE management.services ADD CONSTRAINT published_service_revision
+  FOREIGN KEY (published_revision_id, id) REFERENCES management.service_revisions(id, service_id);
 CREATE TABLE management.api_revisions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   api_id uuid NOT NULL REFERENCES management.apis,
@@ -166,9 +240,9 @@ CREATE TABLE management.test_evidence (
   asserted bool NOT NULL DEFAULT false,
   case_key text NOT NULL DEFAULT '',
   successful_case bool NOT NULL DEFAULT false,
-  upstream_revision_id uuid REFERENCES management.upstream_revisions,
-  upstream_target text NOT NULL DEFAULT 'applied' CHECK(upstream_target IN ('applied','pending')),
-  upstream_digest text NOT NULL CHECK(upstream_digest ~ '^sha256:[0-9a-f]{64}$'),
+  service_revision_id uuid REFERENCES management.service_revisions,
+  service_target text NOT NULL DEFAULT 'applied' CHECK(service_target IN ('applied','pending')),
+  service_digest text NOT NULL CHECK(service_digest ~ '^sha256:[0-9a-f]{64}$'),
   policy_digest text NOT NULL CHECK (policy_digest ~ '^sha256:[0-9a-f]{64}$'),
   compiler_digest text NOT NULL CHECK (compiler_digest ~ '^sha256:[0-9a-f]{64}$'),
   input_digest text NOT NULL CHECK (input_digest ~ '^sha256:[0-9a-f]{64}$'),
@@ -177,9 +251,9 @@ CREATE TABLE management.test_evidence (
   passed bool NOT NULL,
   actor_id uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  CHECK((upstream_target='applied' AND upstream_revision_id IS NOT NULL) OR (upstream_target='pending' AND upstream_revision_id IS NULL))
+  CHECK((service_target='applied' AND service_revision_id IS NOT NULL) OR (service_target='pending' AND service_revision_id IS NULL))
 );
-CREATE INDEX evidence_revision ON management.test_evidence(api_revision_id, upstream_revision_id, created_at DESC);
+CREATE INDEX evidence_revision ON management.test_evidence(api_revision_id, service_revision_id, created_at DESC);
 -- +goose StatementBegin
 CREATE FUNCTION management.reject_revision_mutation() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
@@ -190,14 +264,14 @@ $$;
 -- +goose StatementEnd
 CREATE TRIGGER immutable_api_revision BEFORE UPDATE OR DELETE ON management.api_revisions
   FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
-CREATE TRIGGER immutable_upstream_revision BEFORE UPDATE OR DELETE ON management.upstream_revisions
+CREATE TRIGGER immutable_service_revision BEFORE UPDATE OR DELETE ON management.service_revisions
   FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
 
 CREATE TABLE management.resource_permissions (
   actor_type text NOT NULL CHECK (actor_type IN ('operator_account', 'management_client', 'external_operator')),
   actor_key text NOT NULL CHECK (length(actor_key) BETWEEN 1 AND 512),
   scope text NOT NULL CHECK (length(scope) BETWEEN 1 AND 80),
-  resource_kind text NOT NULL CHECK (resource_kind IN ('upstream', 'api_group', 'api', 'developer', 'application', 'change_set', 'schema', 'event_type', 'inbound_endpoint')),
+  resource_kind text NOT NULL CHECK (resource_kind IN ('product', 'service', 'api_group', 'api', 'developer', 'application', 'change_set', 'schema', 'event_type', 'inbound_endpoint')),
   resource_id uuid NOT NULL,
   granted_by uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -217,11 +291,12 @@ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $function$
         'apis:test', 'apis:write', 'applications:read', 'applications:write',
         'audit:read', 'bundles:export', 'bundles:import', 'bundles:read',
         'credentials:rotate', 'developers:read', 'developers:status', 'developers:write',
-        'gateway:read', 'grants:write', 'groups:read', 'groups:write',
-        'logs:read', 'overview:read', 'releases:publish', 'releases:read',
+        'gateway:read', 'grants:write', 'api-groups:read', 'api-groups:write',
+        'logs:read', 'overview:read', 'products:read', 'products:share', 'products:write',
+        'releases:publish', 'releases:read',
         'releases:review', 'releases:rollback', 'schemas:read', 'schemas:write',
-        'schemas:publish', 'settings:read', 'settings:write', 'upstreams:apply',
-        'upstreams:read', 'upstreams:restore', 'upstreams:test', 'upstreams:write',
+        'schemas:publish', 'settings:read', 'settings:write', 'services:apply',
+        'services:read', 'services:restore', 'services:test', 'services:write',
         'events:read', 'events:manage', 'events:publish', 'events:replay', 'inbound:read', 'inbound:write', 'inbound:publish', 'inbound:credentials'
       ]::text[]));
 $function$;
@@ -340,21 +415,21 @@ INSERT INTO gateway.management_api_baseline DEFAULT VALUES;
 CREATE TABLE gateway.versions (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   snapshot jsonb NOT NULL CHECK (jsonb_typeof(snapshot) = 'object'),
-  kind text NOT NULL CHECK (kind IN ('api', 'bundle', 'rollback', 'inbound', 'upstream', 'policy', 'system')),
+  kind text NOT NULL CHECK (kind IN ('api', 'bundle', 'rollback', 'inbound', 'service', 'policy', 'system')),
   actor uuid NOT NULL,
   actor_type text NOT NULL CHECK (actor_type IN ('account', 'operator_account', 'management_client', 'external_operator')),
   actor_name text NOT NULL,
   note text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-CREATE TABLE management.upstream_applications (
+CREATE TABLE management.service_applications (
   release_id bigint PRIMARY KEY REFERENCES gateway.versions,
-  upstream_id uuid NOT NULL REFERENCES management.upstreams,
+  service_id uuid NOT NULL REFERENCES management.services,
   config_id uuid NOT NULL,
-  FOREIGN KEY (config_id, upstream_id) REFERENCES management.upstream_revisions(id, upstream_id)
+  FOREIGN KEY (config_id, service_id) REFERENCES management.service_revisions(id, service_id)
 );
-CREATE INDEX upstream_application_history ON management.upstream_applications(upstream_id, release_id DESC);
-CREATE TRIGGER immutable_upstream_application BEFORE UPDATE OR DELETE ON management.upstream_applications
+CREATE INDEX service_application_history ON management.service_applications(service_id, release_id DESC);
+CREATE TRIGGER immutable_service_application BEFORE UPDATE OR DELETE ON management.service_applications
   FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
 
 CREATE TABLE gateway.active (
@@ -364,6 +439,66 @@ CREATE TABLE gateway.active (
   CHECK ((version_id IS NULL) = (generation = 0))
 );
 INSERT INTO gateway.active DEFAULT VALUES;
+
+-- Serialize publication and removal of shares with a single lock order.
+-- +goose StatementBegin
+CREATE FUNCTION management.lock_active_for_service_reference_removal() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+  PERFORM 1 FROM gateway.active FOR SHARE;
+  RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER lock_active_for_service_reference_removal BEFORE DELETE ON management.product_service_references
+  FOR EACH STATEMENT EXECUTE FUNCTION management.lock_active_for_service_reference_removal();
+
+-- +goose StatementBegin
+CREATE FUNCTION management.check_published_service_reference() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+  IF EXISTS (
+    SELECT FROM gateway.active a
+    JOIN gateway.versions v ON v.id=a.version_id
+    CROSS JOIN LATERAL jsonb_array_elements(v.snapshot #> '{payload,routes}') AS route
+    WHERE route->>'product_id'=OLD.product_id::text AND route->>'service_id'=OLD.service_id::text
+  ) THEN
+    RAISE foreign_key_violation USING MESSAGE = 'Published APIs still use this shared service';
+  END IF;
+  RETURN OLD;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER keep_published_service_reference BEFORE DELETE ON management.product_service_references
+  FOR EACH ROW EXECUTE FUNCTION management.check_published_service_reference();
+
+-- +goose StatementBegin
+CREATE FUNCTION management.check_release_product_affiliations() RETURNS trigger LANGUAGE plpgsql
+SET search_path = pg_catalog AS $$
+BEGIN
+  IF EXISTS (
+    SELECT FROM gateway.versions v
+    CROSS JOIN LATERAL jsonb_array_elements(v.snapshot #> '{payload,routes}') AS route
+    LEFT JOIN management.api_groups g ON g.id=(route->>'group_id')::uuid
+    LEFT JOIN management.services s ON s.id=(route->>'service_id')::uuid
+    WHERE v.id=NEW.version_id
+      AND (g.id IS NULL OR s.id IS NULL OR (route->>'product_id')::uuid IS DISTINCT FROM g.product_id
+        OR (g.product_id <> s.owner_product_id AND NOT EXISTS (
+          SELECT FROM management.product_service_references ref
+          WHERE ref.product_id=g.product_id AND ref.service_id=s.id
+          FOR KEY SHARE
+        )))
+  ) THEN
+    RAISE foreign_key_violation USING MESSAGE = 'A published API has an invalid product or service affiliation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER check_release_product_affiliations BEFORE UPDATE OF version_id ON gateway.active
+  FOR EACH ROW WHEN (OLD.version_id IS DISTINCT FROM NEW.version_id)
+  EXECUTE FUNCTION management.check_release_product_affiliations();
+
 CREATE TABLE management.change_sets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   actor_id uuid NOT NULL,
@@ -418,7 +553,7 @@ CREATE TABLE management.regression_runs (
   id uuid PRIMARY KEY,
   change_set_id uuid NOT NULL UNIQUE REFERENCES management.change_sets ON DELETE CASCADE,
   manifest text NOT NULL,
-  upstream_id uuid NOT NULL,
+  service_id uuid NOT NULL,
   cancelled boolean NOT NULL DEFAULT false
 );
 
@@ -704,7 +839,7 @@ REVOKE ALL ON FUNCTION audit.valid_call_timing(jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION audit.valid_call_timing(jsonb) TO sona_gateway;
 
 CREATE TABLE audit.calls (
-  upstream_id uuid,
+  service_id uuid,
   deviation text CHECK (deviation IN (
     'request_body','request_query','request_path','request_header','request_field',
     'request_media','request_message','response','stream','response_message'
@@ -735,15 +870,15 @@ CREATE TABLE audit.calls (
   event_count bigint NOT NULL DEFAULT 0 CHECK (event_count >= 0),
   response_bytes bigint NOT NULL DEFAULT 0 CHECK (response_bytes >= 0),
   first_event_ms bigint NOT NULL DEFAULT 0 CHECK (first_event_ms >= 0),
-  outcome text NOT NULL CHECK (outcome IN ('success','rejected','cancelled','disconnected','revoked','expired','resource_limit','upstream_failure','dependency_failure','internal_failure')),
-  upstream_observation text NOT NULL CHECK (upstream_observation IN ('success','failure','ignored')),
+  outcome text NOT NULL CHECK (outcome IN ('success','rejected','cancelled','disconnected','revoked','expired','resource_limit','service_failure','dependency_failure','internal_failure')),
+  service_observation text NOT NULL CHECK (service_observation IN ('success','failure','ignored')),
   termination_reason text NOT NULL CHECK (termination_reason IN (
     'completed', 'stream_closed', 'request_rejected', 'business_rejected', 'authentication', 'authorization',
     'rate_limit', 'concurrency_limit', 'client_cancelled', 'client_disconnected', 'authorization_revoked', 'token_expired',
     'evaluation_budget', 'upload_limit', 'transfer_budget', 'stream_budget', 'lifetime_limit', 'upload_idle',
-    'upstream_response_limit', 'invalid_upstream_response', 'upstream_status', 'upstream_timeout', 'upstream_transport',
-    'upstream_idle', 'first_event_timeout', 'stream_incomplete', 'upload_incomplete', 'upstream_unavailable',
-    'dependency_unavailable', 'upstream_authentication', 'internal_failure'
+    'service_response_limit', 'invalid_service_response', 'service_status', 'service_timeout', 'service_transport',
+    'service_idle', 'first_event_timeout', 'stream_incomplete', 'upload_incomplete', 'service_unavailable',
+    'dependency_unavailable', 'service_authentication', 'internal_failure'
   )),
   write_outcome_unknown boolean NOT NULL
 );
@@ -814,11 +949,11 @@ GRANT UPDATE (attempt, batch_id, lease_until, offline, successful, differences, 
 REVOKE UPDATE ON management.api_test_cases, management.api_test_case_revisions, management.candidate_attempts FROM sona_server;
 GRANT UPDATE (generation, revision, archived_at) ON management.api_test_cases TO sona_server;
 GRANT USAGE ON SEQUENCE management.candidate_attempts_id_seq TO sona_server;
-REVOKE UPDATE ON management.upstream_applications, management.api_revisions, management.upstream_revisions, management.test_evidence, management.change_set_reviews FROM sona_server;
-GRANT DELETE ON management.resource_permissions TO sona_server;
-REVOKE SELECT, INSERT, UPDATE ON management.upstream_credentials FROM sona_server;
-GRANT SELECT (id, upstream_id, state), INSERT (id, upstream_id, ciphertext, state), UPDATE (state)
-  ON management.upstream_credentials TO sona_server;
+REVOKE UPDATE ON management.service_applications, management.api_revisions, management.service_revisions, management.test_evidence, management.change_set_reviews FROM sona_server;
+GRANT DELETE ON management.resource_permissions, management.products, management.product_service_references TO sona_server;
+REVOKE SELECT, INSERT, UPDATE ON management.service_credentials FROM sona_server;
+GRANT SELECT (id, service_id, state), INSERT (id, service_id, ciphertext, state), UPDATE (state)
+  ON management.service_credentials TO sona_server;
 GRANT SELECT ON auth.browser_sessions, auth.developer_accounts TO sona_server;
 GRANT SELECT (id, client_id, created_at, expires_at, revoked_at, last_issued_at),
       INSERT (client_id, digest, expires_at), UPDATE (revoked_at)
@@ -1030,16 +1165,16 @@ REVOKE ALL ON FUNCTION management.set_developer_enabled(uuid, bool, uuid, jsonb)
 GRANT EXECUTE ON FUNCTION management.set_developer_enabled(uuid, bool, uuid, jsonb) TO sona_server;
 
 -- +goose StatementBegin
-CREATE FUNCTION management.access_checks(application_key uuid, api_key uuid, upstream_key uuid)
+CREATE FUNCTION management.access_checks(application_key uuid, api_key uuid, service_key uuid)
 RETURNS TABLE (
   developer_enabled boolean, application_enabled boolean, developer_granted boolean,
-  application_assigned boolean, api_enabled boolean, upstream_enabled boolean,
+  application_assigned boolean, api_enabled boolean, service_enabled boolean,
   not_retired boolean, within_sunset boolean, sunset_at timestamptz, allowed boolean
 )
 LANGUAGE sql STABLE SECURITY INVOKER
 AS $function$
   SELECT checks.*, developer_enabled AND application_enabled AND developer_granted
-    AND application_assigned AND api_enabled AND coalesce(upstream_enabled, false)
+    AND application_assigned AND api_enabled AND coalesce(service_enabled, false)
     AND not_retired AND within_sunset
   FROM (
     SELECT d.enabled AS developer_enabled, a.enabled AS application_enabled,
@@ -1047,14 +1182,14 @@ AS $function$
               WHERE g.developer_id=d.id AND g.api_id=api.id) AS developer_granted,
       EXISTS (SELECT FROM management.application_apis l
               WHERE l.application_id=a.id AND l.developer_id=d.id AND l.api_id=api.id) AS application_assigned,
-      api.enabled AS api_enabled, u.enabled AS upstream_enabled,
+      api.enabled AS api_enabled, u.enabled AS service_enabled,
       api.consumer_retired_at IS NULL AS not_retired,
       (api.consumer_sunset_at IS NULL OR api.consumer_sunset_at > now()) AS within_sunset,
       api.consumer_sunset_at AS sunset_at
     FROM management.applications a
     JOIN management.developers d ON d.id=a.developer_id
     JOIN management.apis api ON api.id=api_key
-    LEFT JOIN management.upstreams u ON u.id=upstream_key
+    LEFT JOIN management.services u ON u.id=service_key
     WHERE a.id=application_key
   ) checks;
 $function$;
@@ -1064,7 +1199,7 @@ GRANT EXECUTE ON FUNCTION management.access_checks(uuid, uuid, uuid) TO sona_ser
 
 -- +goose StatementBegin
 CREATE FUNCTION gateway.check_access(
-  application_key uuid, api_key uuid, upstream_key uuid, credential_key uuid, token_key uuid
+  application_key uuid, api_key uuid, service_key uuid, credential_key uuid, token_key uuid
 ) RETURNS TABLE (ip_allowlist text[], governance jsonb)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
@@ -1072,7 +1207,7 @@ AS $function$
   FROM management.applications a
   JOIN auth.credentials c ON c.application_id = a.id
   WHERE a.id = application_key AND c.id = credential_key AND c.revoked_at IS NULL
-    AND (SELECT allowed FROM management.access_checks(application_key, api_key, upstream_key))
+    AND (SELECT allowed FROM management.access_checks(application_key, api_key, service_key))
     AND NOT EXISTS (SELECT 1 FROM auth.revocations r WHERE r.jti = token_key AND r.expires_at > now());
 $function$;
 -- +goose StatementEnd
@@ -1080,17 +1215,17 @@ REVOKE ALL ON FUNCTION gateway.check_access(uuid, uuid, uuid, uuid, uuid) FROM P
 GRANT EXECUTE ON FUNCTION gateway.check_access(uuid, uuid, uuid, uuid, uuid) TO sona_gateway;
 
 -- +goose StatementBegin
-CREATE FUNCTION gateway.upstream_credential(upstream_key uuid)
+CREATE FUNCTION gateway.service_credential(service_key uuid)
 RETURNS TABLE (id uuid, ciphertext bytea)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
   SELECT c.id, c.ciphertext
-  FROM management.upstream_credentials c
-  JOIN management.upstreams u ON u.id = c.upstream_id
-  WHERE u.id = upstream_key AND u.enabled AND c.state = 'active';
+  FROM management.service_credentials c
+  JOIN management.services u ON u.id = c.service_id
+  WHERE u.id = service_key AND u.enabled AND c.state = 'active';
 $function$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION gateway.upstream_credential(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION gateway.service_credential(uuid) FROM PUBLIC;
 -- +goose StatementBegin
 CREATE FUNCTION gateway.portal_session_developer(session_digest bytea)
 RETURNS TABLE (developer_id uuid)
@@ -1105,7 +1240,7 @@ $function$;
 REVOKE ALL ON FUNCTION gateway.portal_session_developer(bytea) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gateway.portal_session_developer(bytea) TO sona_gateway;
 GRANT USAGE ON SCHEMA gateway, audit TO sona_gateway;
-GRANT EXECUTE ON FUNCTION gateway.upstream_credential(uuid) TO sona_gateway;
+GRANT EXECUTE ON FUNCTION gateway.service_credential(uuid) TO sona_gateway;
 GRANT SELECT (id, snapshot) ON gateway.versions TO sona_gateway;
 GRANT SELECT ON gateway.active TO sona_gateway;
 GRANT SELECT, INSERT, UPDATE ON gateway.instances TO sona_gateway;
@@ -1188,22 +1323,22 @@ $function$;
 REVOKE ALL ON FUNCTION auth.control_operator_account(uuid,text,bool,text,uuid,text,timestamptz,text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION auth.control_operator_account(uuid,text,bool,text,uuid,text,timestamptz,text[]) TO sona_auth;
 
--- Backend authentication profiles have immutable kinds; only Gateway decrypts secrets.
-CREATE TABLE management.upstream_auth_profiles (
+-- Service authentication profiles have immutable kinds; only Gateway decrypts secrets.
+CREATE TABLE management.service_auth_profiles (
   id uuid PRIMARY KEY,
-  upstream_id uuid NOT NULL REFERENCES management.upstreams,
+  service_id uuid NOT NULL REFERENCES management.services,
   kind text NOT NULL CHECK (kind IN (
     'basic', 'bearer', 'api_key', 'oauth2_client_credentials', 'client_certificate'
   )),
   name text NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
   enabled boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (id, upstream_id)
+  UNIQUE (id, service_id)
 );
 
-CREATE TABLE management.upstream_auth_credentials (
+CREATE TABLE management.service_auth_credentials (
   id uuid PRIMARY KEY,
-  profile_id uuid NOT NULL REFERENCES management.upstream_auth_profiles,
+  profile_id uuid NOT NULL REFERENCES management.service_auth_profiles,
   ciphertext bytea NOT NULL CHECK (octet_length(ciphertext) BETWEEN 29 AND 65564),
   state text NOT NULL CHECK (state IN ('pending', 'active', 'revoked')),
   expires_at timestamptz,
@@ -1225,45 +1360,45 @@ $function$;
 -- +goose StatementEnd
 REVOKE ALL ON FUNCTION management.auth_credential_transition() FROM PUBLIC;
 CREATE TRIGGER auth_credential_transition
-  BEFORE UPDATE ON management.upstream_auth_credentials
+  BEFORE UPDATE ON management.service_auth_credentials
   FOR EACH ROW EXECUTE FUNCTION management.auth_credential_transition();
 
-CREATE UNIQUE INDEX upstream_auth_one_active
-  ON management.upstream_auth_credentials(profile_id) WHERE state = 'active';
-CREATE UNIQUE INDEX upstream_auth_one_pending
-  ON management.upstream_auth_credentials(profile_id) WHERE state = 'pending';
+CREATE UNIQUE INDEX service_auth_one_active
+  ON management.service_auth_credentials(profile_id) WHERE state = 'active';
+CREATE UNIQUE INDEX service_auth_one_pending
+  ON management.service_auth_credentials(profile_id) WHERE state = 'pending';
 
-GRANT SELECT, INSERT ON management.upstream_auth_profiles TO sona_server;
-GRANT UPDATE (enabled, name) ON management.upstream_auth_profiles TO sona_server;
+GRANT SELECT, INSERT ON management.service_auth_profiles TO sona_server;
+GRANT UPDATE (enabled, name) ON management.service_auth_profiles TO sona_server;
 GRANT SELECT (id, profile_id, state, expires_at, created_at),
   INSERT (id, profile_id, ciphertext, state, expires_at), UPDATE (state)
-  ON management.upstream_auth_credentials TO sona_server;
+  ON management.service_auth_credentials TO sona_server;
 
 -- +goose StatementBegin
-CREATE FUNCTION gateway.backend_credential(upstream_key uuid, profile_key uuid)
+CREATE FUNCTION gateway.service_auth_credential(service_key uuid, profile_key uuid)
 RETURNS TABLE (id uuid, kind text, ciphertext bytea)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
   SELECT c.id, p.kind, c.ciphertext
-  FROM management.upstream_auth_profiles p
-  JOIN management.upstream_auth_credentials c ON c.profile_id = p.id
-  JOIN management.upstreams u ON u.id = p.upstream_id
-  WHERE p.id = profile_key AND p.upstream_id = upstream_key
+  FROM management.service_auth_profiles p
+  JOIN management.service_auth_credentials c ON c.profile_id = p.id
+  JOIN management.services u ON u.id = p.service_id
+  WHERE p.id = profile_key AND p.service_id = service_key
     AND p.enabled AND u.enabled AND c.state = 'active'
     AND (c.expires_at IS NULL OR c.expires_at > now());
 $function$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION gateway.backend_credential(uuid, uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION gateway.backend_credential(uuid, uuid) TO sona_gateway;
+REVOKE ALL ON FUNCTION gateway.service_auth_credential(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION gateway.service_auth_credential(uuid, uuid) TO sona_gateway;
 
 -- Only aggregate certificate metadata crosses the operational boundary.
 CREATE VIEW gateway.certificate_health AS
 SELECT count(*) AS active_certificates,
   count(*) FILTER (WHERE c.expires_at <= now()) AS expired_certificates,
   min(c.expires_at) AS earliest_expiry
-FROM management.upstream_auth_credentials c
-JOIN management.upstream_auth_profiles p ON p.id = c.profile_id
-JOIN management.upstreams u ON u.id = p.upstream_id
+FROM management.service_auth_credentials c
+JOIN management.service_auth_profiles p ON p.id = c.profile_id
+JOIN management.services u ON u.id = p.service_id
 WHERE c.state = 'active' AND p.kind = 'client_certificate' AND p.enabled AND u.enabled;
 GRANT SELECT ON gateway.certificate_health TO sona_gateway;
 
@@ -1424,12 +1559,12 @@ GRANT UPDATE (finished_at, outcome, reason, status) ON management.webhook_delive
 
 CREATE TABLE management.inbound_endpoints (
   id uuid PRIMARY KEY,
-  upstream_id uuid NOT NULL REFERENCES management.upstreams,
+  service_id uuid NOT NULL REFERENCES management.services,
   key text UNIQUE NOT NULL CHECK (key ~ '^[a-z][a-z0-9._-]{0,79}$'),
   path text UNIQUE NOT NULL CHECK (path LIKE '/api/webhooks/%'),
   enabled boolean NOT NULL DEFAULT true,
   generation bigint NOT NULL DEFAULT 1 CHECK(generation > 0),
-  draft jsonb NOT NULL CHECK (draft->>'path'=path AND draft->>'key'=key AND draft->>'upstream_id'=upstream_id::text),
+  draft jsonb NOT NULL CHECK (draft->>'path'=path AND draft->>'key'=key AND draft->>'service_id'=service_id::text),
   published_revision uuid,
   created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -1507,15 +1642,15 @@ CREATE INDEX inbound_receipt_history ON gateway.inbound_receipts(endpoint_id, cr
 CREATE INDEX inbound_receipt_expiry ON gateway.inbound_receipts(expires_at);
 
 -- +goose StatementBegin
-CREATE FUNCTION gateway.inbound_credentials(endpoint_key uuid, upstream_key uuid, revision_key uuid)
+CREATE FUNCTION gateway.inbound_credentials(endpoint_key uuid, service_key uuid, revision_key uuid)
 RETURNS TABLE(endpoint_id uuid, id uuid, ciphertext bytea)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
   SELECT p.id, c.id, c.ciphertext
   FROM management.inbound_endpoints p
   JOIN management.inbound_credentials c ON c.endpoint_id = p.id
-  JOIN management.upstreams u ON u.id = p.upstream_id
-  WHERE p.id = endpoint_key AND p.published_revision=revision_key AND u.id=upstream_key AND p.enabled AND u.enabled
+  JOIN management.services u ON u.id = p.service_id
+  WHERE p.id = endpoint_key AND p.published_revision=revision_key AND u.id=service_key AND p.enabled AND u.enabled
     AND c.state IN ('active', 'retiring')
     AND (c.expires_at IS NULL OR c.expires_at > now())
   ORDER BY c.state, c.id;
@@ -1526,7 +1661,7 @@ GRANT EXECUTE ON FUNCTION gateway.inbound_credentials(uuid, uuid, uuid) TO sona_
 
 -- +goose StatementBegin
 CREATE FUNCTION gateway.claim_inbound_receipt(
-  endpoint_key uuid, upstream_key uuid, revision_key uuid, credential_key uuid,
+  endpoint_key uuid, service_key uuid, revision_key uuid, credential_key uuid,
   event_key text, body_digest bytea, claim_nonce uuid, retention_seconds integer, request_key uuid
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
@@ -1538,7 +1673,7 @@ BEGIN
     RAISE check_violation USING MESSAGE = 'Invalid webhook receipt claim';
   END IF;
   IF NOT EXISTS (
-    SELECT 1 FROM gateway.inbound_credentials(endpoint_key, upstream_key, revision_key) c WHERE c.id = credential_key
+    SELECT 1 FROM gateway.inbound_credentials(endpoint_key, service_key, revision_key) c WHERE c.id = credential_key
   ) THEN
     RETURN 'denied';
   END IF;

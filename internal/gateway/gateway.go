@@ -69,7 +69,7 @@ type Config struct {
 
 func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL string, config Config) (*Service, error) {
 	if len(config.MasterKey) != 32 || len(config.ControlToken) != 64 {
-		return nil, errors.New("invalid upstream control credentials")
+		return nil, errors.New("invalid service control credentials")
 	}
 	controlCIDRs, err := parseCIDRs([]string{config.ControlCIDR})
 	if err != nil || len(controlCIDRs) != 1 || controlCIDRs[0].Bits() == 0 {
@@ -280,7 +280,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record.apiID = route.spec.ID
-	record.upstreamID = route.spec.UpstreamID
+	record.serviceID = route.spec.ServiceID
 	record.responseFormat = route.spec.PublicResponse.Format
 	record.format = record.responseFormat
 	if route.plan.IsTransfer() {
@@ -321,7 +321,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	accessParams := store.CheckAccessParams{
-		ApplicationID: applicationID, ApiID: route.id, UpstreamID: route.upstreamID,
+		ApplicationID: applicationID, ApiID: route.id, ServiceID: route.serviceID,
 		CredentialID: credentialID, TokenID: tokenID,
 	}
 	access, err := route.checkAccess(ctx, accessParams, s.queries.CheckAccess)
@@ -352,7 +352,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		record.respond(w, 503, "POLICY_UNAVAILABLE", "Application policy unavailable", nil, nil)
 		return
 	}
-	effective, err := contract.ResolveGovernance(current.policy, route.upstream.spec, route.governanceSpec(), &applicationGovernance)
+	effective, err := contract.ResolveGovernance(current.policy, route.service.spec, route.governanceSpec(), &applicationGovernance)
 	if err != nil {
 		record.terminate(reasonDependency)
 		record.respond(w, 503, "POLICY_UNAVAILABLE", "Effective policy unavailable", nil, nil)
@@ -385,7 +385,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 	for _, bucket := range []struct {
 		key   string
 		limit int
-	}{{"application:" + claims.Subject, route.governance.ApplicationRatePerMinute}, {"api:" + route.spec.ID, route.governance.APIRatePerMinute}, {"upstream:" + route.spec.UpstreamID, route.governance.UpstreamRatePerMinute}, {"instance:" + s.status.InstanceID, route.governance.InstanceRatePerMinute}} {
+	}{{"application:" + claims.Subject, route.governance.ApplicationRatePerMinute}, {"api:" + route.spec.ID, route.governance.APIRatePerMinute}, {"service:" + route.spec.ServiceID, route.governance.ServiceRatePerMinute}, {"instance:" + s.status.InstanceID, route.governance.InstanceRatePerMinute}} {
 		allowed, err := platform.Allow(r.Context(), s.resources.Redis, "sonaops:aggregate-rate:"+bucket.key, bucket.limit, time.Minute)
 		if err != nil {
 			record.terminate(reasonDependency)
@@ -473,7 +473,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer lease.release()
-		if err := s.prepareBackendAuth(r.Context(), route, token); err != nil {
+		if err := s.prepareServiceAuth(r.Context(), route, token); err != nil {
 			respondInputError(w, &record, mappingError(err))
 			return
 		}
@@ -514,7 +514,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 			if latest := s.release.Load(); latest != nil {
 				policy = latest.policy
 			}
-			latest, err := contract.ResolveGovernance(policy, route.upstream.spec, route.governanceSpec(), &latestApplication)
+			latest, err := contract.ResolveGovernance(policy, route.service.spec, route.governanceSpec(), &latestApplication)
 			if err != nil {
 				return errors.Join(errLiveDependency, err)
 			}
@@ -547,7 +547,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if err := s.prepareBackendAuth(r.Context(), route, token); err != nil {
+	if err := s.prepareServiceAuth(r.Context(), route, token); err != nil {
 		respondInputError(w, &record, mappingError(err))
 		return
 	}
@@ -575,7 +575,7 @@ func respondInputError(w http.ResponseWriter, record *callRecord, err *inputErro
 	case 413:
 		record.terminate(reasonUploadLimit)
 	case 503:
-		record.terminate(reasonUpstreamAuth)
+		record.terminate(reasonServiceAuth)
 	case 500:
 		record.terminate(reasonInternal)
 	default:

@@ -11,7 +11,7 @@ const MaxCallAttempts = 3
 // Omission requests a single attempt without a durable idempotency guarantee.
 type CallPolicy struct {
 	PublicSemantics   string             `json:"public_semantics"`
-	UpstreamSemantics string             `json:"upstream_semantics"`
+	ServiceSemantics string             `json:"service_semantics"`
 	Idempotency       *IdempotencyPolicy `json:"idempotency,omitempty"`
 	Retry             *RetryPolicy       `json:"retry,omitempty"`
 }
@@ -26,19 +26,19 @@ type RetryPolicy struct {
 	BudgetMS    int `json:"budget_ms"`
 }
 
-func (p *CallPolicy) Validate(publicMethod, upstreamMethod string, stream bool) error {
+func (p *CallPolicy) Validate(publicMethod, serviceMethod string, stream bool) error {
 	if p == nil {
 		return nil
 	}
 	valid := func(s string) bool { return s == "safe" || s == "idempotent" || s == "write" }
-	if !valid(p.PublicSemantics) || !valid(p.UpstreamSemantics) {
+	if !valid(p.PublicSemantics) || !valid(p.ServiceSemantics) {
 		return errors.New("explicit operation semantics required")
 	}
 	if p.PublicSemantics == "safe" && publicMethod != "GET" {
 		return errors.New("safe public operation must use GET")
 	}
-	if p.UpstreamSemantics == "safe" && upstreamMethod != "GET" {
-		return errors.New("safe upstream operation must use GET")
+	if p.ServiceSemantics == "safe" && serviceMethod != "GET" {
+		return errors.New("safe service operation must use GET")
 	}
 	if p.Idempotency != nil {
 		i := p.Idempotency
@@ -59,8 +59,8 @@ func (p *CallPolicy) Validate(publicMethod, upstreamMethod string, stream bool) 
 		if r.MaxAttempts < 2 || r.MaxAttempts > MaxCallAttempts || r.BackoffMS < 10 || r.BackoffMS > 1000 || r.BudgetMS < 100 || r.BudgetMS > 10000 || stream {
 			return errors.New("invalid retry budget or streaming retries")
 		}
-		safe := p.PublicSemantics == "safe" && p.UpstreamSemantics == "safe"
-		durable := p.PublicSemantics == "idempotent" && p.UpstreamSemantics == "idempotent" && p.Idempotency != nil
+		safe := p.PublicSemantics == "safe" && p.ServiceSemantics == "safe"
+		durable := p.PublicSemantics == "idempotent" && p.ServiceSemantics == "idempotent" && p.Idempotency != nil
 		if !safe && !durable {
 			return errors.New("both operation semantics must permit a retry")
 		}
@@ -80,7 +80,7 @@ func ValidIdempotencyKey(key string) bool {
 	return true
 }
 
-// PublicCallPolicy omits all upstream details and internal retry decisions.
+// PublicCallPolicy omits all service details and internal retry decisions.
 type PublicCallPolicy struct {
 	Semantics   string             `json:"semantics"`
 	Idempotency *IdempotencyPolicy `json:"idempotency,omitempty"`

@@ -17,7 +17,7 @@ import (
 
 func TestJSONExampleImportProducesCandidatesWithoutWritingDrafts(t *testing.T) {
 	example := `{"method":"POST","path":"/fixture/{id}","request":{"nested":{"value":3}},"response":{"items":[{"name":"a"},{"name":"b"}]}}`
-	input, err := json.Marshal(importInput{GroupID: platform.UUID(), UpstreamID: platform.UUID(), Format: "json", Document: example})
+	input, err := json.Marshal(importInput{GroupID: platform.UUID(), ServiceID: platform.UUID(), Format: "json", Document: example})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ paths:
       responses:
         "204": {description: No data}
 `
-	in := importInput{GroupID: platform.UUID(), UpstreamID: platform.UUID(), Format: "openapi", Document: spec}
+	in := importInput{GroupID: platform.UUID(), ServiceID: platform.UUID(), Format: "openapi", Document: spec}
 	operations, err := analyzeAPIDocument(in)
 	if err != nil {
 		t.Fatal(err)
@@ -167,12 +167,12 @@ paths:
 		Selections: []apiImportSelection{{got["/basic"].ID, "import.basic", got["/basic"].Route, true}},
 	}
 	drafts, err := selectImportDrafts(plan, operations)
-	if err != nil || len(drafts) != 1 || drafts[0].Route.UpstreamID != plan.Source.UpstreamID {
+	if err != nil || len(drafts) != 1 || drafts[0].Route.ServiceID != plan.Source.ServiceID {
 		t.Fatalf("safe operation could not be selected independently: %+v %v", drafts, err)
 	}
 	plan.Selections = []apiImportSelection{{got["/complex"].ID, "import.complex", got["/complex"].Route, true}}
 	if _, err := selectImportDrafts(plan, operations); err == nil {
-		t.Fatal("a missing upstream body contract passed review")
+		t.Fatal("a missing service body contract passed review")
 	}
 }
 
@@ -242,7 +242,7 @@ func TestTestModeUsesItsOwnPermission(t *testing.T) {
 			router.Post("/apis/{id}/test", s.testAPI)
 			// Deliberately invalid fixture values stop execution after the scope
 			// gate and before database access for an otherwise permitted mode.
-			body := `{"mode":"` + c.mode + `","confirm_live":true,"upstream_status":199}`
+			body := `{"mode":"` + c.mode + `","confirm_live":true,"service_status":199}`
 			request := httptest.NewRequest("POST", "/apis/"+platform.UUID()+"/test", strings.NewReader(body))
 			ctx := context.WithValue(request.Context(), identityKey{}, identity{ID: platform.UUID(), Role: "management"})
 			ctx = context.WithValue(ctx, managementIdentityKey{}, contract.ManagementAccess{Scopes: []string{c.scope}})

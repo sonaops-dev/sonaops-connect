@@ -3,6 +3,7 @@ package server
 import (
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,25 +14,32 @@ import (
 )
 
 func (s *service) openAPI(w http.ResponseWriter, r *http.Request) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		platform.Problem(w, http.StatusBadRequest, "Invalid API catalog filter")
+		return
+	}
+	for key, values := range query {
+		if (key != "product_id" && key != "group_id") || len(values) != 1 || !platform.IsUUID(values[0]) {
+			platform.Problem(w, http.StatusBadRequest, "Invalid API catalog filter")
+			return
+		}
+	}
 	routes, err := s.publicRoutes(r.Context(), actor(r.Context()).DeveloperID)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	if id := chi.URLParam(r, "id"); id != "" {
-		filtered := make([]contract.PublicAPI, 0, 1)
-		for _, route := range routes {
-			if route.ID == id {
-				filtered = append(filtered, route)
-				break
-			}
-		}
-		if len(filtered) == 0 {
-			platform.Problem(w, 404, "API not found")
-			return
-		}
-		routes = filtered
+	id, productID, groupID := chi.URLParam(r, "id"), query.Get("product_id"), query.Get("group_id")
+	routes = slices.DeleteFunc(routes, func(route contract.PublicAPI) bool {
+		return id != "" && route.ID != id || productID != "" && route.ProductID != productID ||
+			groupID != "" && route.GroupID != groupID
+	})
+	if id != "" && len(routes) == 0 {
+		platform.Problem(w, http.StatusNotFound, "API not found")
+		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	platform.JSON(w, 200, publicDocument(routes, s.issuer))
 }
 
@@ -66,7 +74,7 @@ func publicDocument(routes []contract.PublicAPI, issuer string) jsonObject {
 				"retry_after_seconds":      route.Task.RetryAfterSeconds,
 				"operations":               links,
 				"states":                   contract.TaskStates,
-				"ownership":                "upstream validates trusted developer and application identity",
+				"ownership":                "service validates trusted developer and application identity",
 			}
 			if route.Task.FileInput != "" {
 				taskExtension["file_input"] = route.Task.FileInput
@@ -104,10 +112,10 @@ func publicOperation(route contract.PublicAPI, path string) jsonObject {
 			"schema":      jsonObject{"type": "string", "pattern": "^sha-256=:[A-Za-z0-9+/]{43}=:$"},
 		})
 	}
-	if p := route.StreamPolicy; p != nil && p.Resume == contract.StreamResumeUpstream {
+	if p := route.StreamPolicy; p != nil && p.Resume == contract.StreamResumeService {
 		parameters = append(parameters, jsonObject{
 			"name": "Last-Event-ID", "in": "header", "required": false,
-			"description": "Last processed event ID. The upstream can replay events within the declared retention window. Event IDs may be received more than once.",
+			"description": "Last processed event ID. The service can replay events within the declared retention window. Event IDs may be received more than once.",
 			"schema":      jsonObject{"type": "string", "minLength": 1, "maxLength": contract.MaxStreamCursorBytes, "pattern": "^[!-+--~]+$"},
 		})
 	}
@@ -197,11 +205,11 @@ func documentResponses(route contract.PublicAPI) jsonObject {
 			schema = route.PublicResponse.Schema
 		}
 		for _, status := range slices.Concat(route.SuccessStatuses, route.ErrorStatuses) {
-			response := jsonObject{"description": "Complete upstream response without an envelope", "headers": platformError["headers"]}
+			response := jsonObject{"description": "Complete service response without an envelope", "headers": platformError["headers"]}
 			if status != 204 && status != 205 {
 				data := schema
 				if status >= 400 {
-					response["description"] = "Upstream business response or gateway error"
+					response["description"] = "Service business response or gateway error"
 					data = jsonObject{"anyOf": []any{schema, platformError["content"].(jsonObject)["application/json"].(jsonObject)["schema"]}}
 				}
 				response["content"] = jsonContent(data)
@@ -233,7 +241,7 @@ func documentResponses(route contract.PublicAPI) jsonObject {
 		headers["Cache-Control"] = jsonObject{"schema": jsonObject{"type": "string", "const": "no-store"}}
 	}
 	if route.PublicResponse.Raw != nil {
-		responses[strconv.Itoa(successStatus)] = jsonObject{"description": "Opaque streamed body; upstream defines its public data boundary", "content": rawContent(route.PublicResponse.Raw), "headers": jsonObject{
+		responses[strconv.Itoa(successStatus)] = jsonObject{"description": "Opaque streamed body; service defines its public data boundary", "content": rawContent(route.PublicResponse.Raw), "headers": jsonObject{
 			"Content-Disposition": jsonObject{"schema": jsonObject{"type": "string"}},
 			"X-Request-ID":        jsonObject{"schema": jsonObject{"type": "string"}},
 		}}
@@ -257,7 +265,7 @@ func documentResponses(route contract.PublicAPI) jsonObject {
 				},
 			}
 			required := []string{"event", "data"}
-			if p := route.StreamPolicy; p != nil && p.Resume == contract.StreamResumeUpstream && p.ErrorEvent != name {
+			if p := route.StreamPolicy; p != nil && p.Resume == contract.StreamResumeService && p.ErrorEvent != name {
 				properties["id"] = jsonObject{"type": "string", "minLength": 1, "maxLength": contract.MaxStreamCursorBytes, "pattern": "^[!-+--~]+$"}
 				required = append(required, "id")
 			}

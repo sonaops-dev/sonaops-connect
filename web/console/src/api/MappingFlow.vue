@@ -26,7 +26,7 @@ function branches(src: Source): string[][] {
       paths = [[t('sourceEditor.fixedJsonValue')]]
       break
     case 'credential':
-      paths = [[t('sourceEditor.upstreamIdentity')]]
+      paths = [[t('sourceEditor.serviceIdentity')]]
       break
     default:
       paths = [[src.ref || '…']]

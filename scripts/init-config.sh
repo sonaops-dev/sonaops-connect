@@ -26,7 +26,7 @@ fi
 trap 'rmdir "$directory/.initializing"' EXIT
 mkdir "$directory/secrets" "$directory/auth"
 chmod 0755 "$directory/auth"
-for name in $data_files upstream_master_key upstream_control_token identity_control_token; do
+for name in $data_files service_master_key service_control_token identity_control_token; do
   openssl rand -hex 32 > "$directory/secrets/$name"
   chmod 0444 "$directory/secrets/$name"
 done

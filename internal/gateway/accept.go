@@ -213,7 +213,7 @@ func (a acceptHeader) negotiate(item *route) responseMedia {
 		if a.preference(kind, map[string]string{"charset": "utf-8"}).quality == 0 {
 			return responseMedia{}
 		}
-		// The gateway generates the fixed public representation. Upstream
+		// The gateway generates the fixed public representation. Service
 		// media are set and validated independently by their protocol handlers.
 		return responseMedia{outbound: kind}
 	}

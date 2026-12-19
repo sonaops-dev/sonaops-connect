@@ -149,8 +149,8 @@ func assessSample(route contract.Route, in candidateSample) candidateTestResult 
 	out.Passed = runErr == nil
 	if runErr != nil {
 		out.Validation = runErr.Error()
-		if result != nil && in.ExpectedUpstream != nil && result.Validation == nil {
-			out.Mismatches = mismatchPaths("/upstream", in.ExpectedUpstream, result.Upstream)
+		if result != nil && in.ExpectedService != nil && result.Validation == nil {
+			out.Mismatches = mismatchPaths("/service", in.ExpectedService, result.Service)
 			if len(out.Mismatches) == 0 && result.Response.Status != 0 {
 				out.Mismatches = mismatchPaths("/response", in.Expected, result.Response)
 			}

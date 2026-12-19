@@ -13,30 +13,30 @@ import (
 )
 
 type taskTemplateInput struct {
-	Name             string   `json:"name"`
-	Key              string   `json:"key"`
-	GroupID          string   `json:"group_id"`
-	UpstreamID       string   `json:"upstream_id"`
-	PublicBasePath   string   `json:"public_base_path"`
-	UpstreamBasePath string   `json:"upstream_base_path"`
-	Version          string   `json:"version"`
-	RecoverByKey     bool     `json:"recover_by_key"`
-	IncludeCancel    bool     `json:"include_cancel"`
-	IncludeEvents    bool     `json:"include_events"`
-	ResultMode       string   `json:"result_mode"`
-	ResultFormat     string   `json:"result_format,omitempty"`
-	StatusRetention  int      `json:"status_retention_seconds"`
-	ResultRetention  int      `json:"result_retention_seconds,omitempty"`
-	KeyRetention     int      `json:"key_retention_seconds"`
-	FileInput        string   `json:"file_input,omitempty"`
-	RequestMedia     []string `json:"request_media_types,omitempty"`
-	MaxUploadBytes   int64    `json:"max_upload_bytes,omitempty"`
+	Name            string   `json:"name"`
+	Key             string   `json:"key"`
+	GroupID         string   `json:"group_id"`
+	ServiceID       string   `json:"service_id"`
+	PublicBasePath  string   `json:"public_base_path"`
+	ServiceBasePath string   `json:"service_base_path"`
+	Version         string   `json:"version"`
+	RecoverByKey    bool     `json:"recover_by_key"`
+	IncludeCancel   bool     `json:"include_cancel"`
+	IncludeEvents   bool     `json:"include_events"`
+	ResultMode      string   `json:"result_mode"`
+	ResultFormat    string   `json:"result_format,omitempty"`
+	StatusRetention int      `json:"status_retention_seconds"`
+	ResultRetention int      `json:"result_retention_seconds,omitempty"`
+	KeyRetention    int      `json:"key_retention_seconds"`
+	FileInput       string   `json:"file_input,omitempty"`
+	RequestMedia    []string `json:"request_media_types,omitempty"`
+	MaxUploadBytes  int64    `json:"max_upload_bytes,omitempty"`
 }
 type taskTemplatePlan struct {
-	upstreamConfigID string
-	Input            taskTemplateInput `json:"input"`
-	Revision         string            `json:"revision"`
-	APIs             []apiDraftForm    `json:"apis"`
+	serviceConfigID string
+	Input           taskTemplateInput `json:"input"`
+	Revision        string            `json:"revision"`
+	APIs            []apiDraftForm    `json:"apis"`
 }
 type taskTemplateApply struct {
 	Input    taskTemplateInput `json:"input"`
@@ -70,15 +70,15 @@ func taskProjection(schema contract.Schema) *contract.Projection {
 func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 	if !contract.ResourceKey(in.Key) || len(in.Key) > 65 ||
 		strings.TrimSpace(in.Name) == "" || len(in.Name) > 100 ||
-		!platform.IsUUID(in.GroupID) || !platform.IsUUID(in.UpstreamID) ||
+		!platform.IsUUID(in.GroupID) || !platform.IsUUID(in.ServiceID) ||
 		!contract.ResourceKey(in.Version) || len(in.Version) > 32 ||
 		(in.ResultMode != "none" && in.ResultMode != "inline" && in.ResultMode != "resource") ||
 		(in.ResultMode == "resource" && in.ResultFormat != "json" && in.ResultFormat != "raw") ||
 		(in.ResultMode != "resource" && in.ResultFormat != "") {
 		return nil, errors.New("invalid task template settings")
 	}
-	if !strings.HasPrefix(in.UpstreamBasePath, "/") || strings.ContainsAny(in.UpstreamBasePath, "{}?#%") || strings.HasSuffix(in.UpstreamBasePath, "/") {
-		return nil, errors.New("upstream task base must be a literal path without trailing slash")
+	if !strings.HasPrefix(in.ServiceBasePath, "/") || strings.ContainsAny(in.ServiceBasePath, "{}?#%") || strings.HasSuffix(in.ServiceBasePath, "/") {
+		return nil, errors.New("service task base must be a literal path without trailing slash")
 	}
 	rawInput := &contract.RawBodySpec{MediaTypes: in.RequestMedia, MaxBytes: in.MaxUploadBytes}
 	if in.FileInput == contract.TaskFileRaw {
@@ -105,32 +105,32 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 	out := []apiDraftForm{}
 	for _, role := range roles {
 		method, path := contract.TaskPath(in.PublicBasePath, role)
-		_, upPath := contract.TaskPath(in.UpstreamBasePath, role)
+		_, upPath := contract.TaskPath(in.ServiceBasePath, role)
 		r := contract.Route{
-			Name:           in.Name + " · " + role,
-			GroupID:        in.GroupID,
-			UpstreamID:     in.UpstreamID,
-			Method:         method,
-			Path:           path,
-			UpstreamMethod: method,
-			UpstreamPath:   upPath,
+			Name:          in.Name + " · " + role,
+			GroupID:       in.GroupID,
+			ServiceID:     in.ServiceID,
+			Method:        method,
+			Path:          path,
+			ServiceMethod: method,
+			ServicePath:   upPath,
 			Task: &contract.TaskOperation{
 				Family: in.Key, Version: in.Version, Role: role, BasePath: in.PublicBasePath,
 				RetryAfterSeconds: 2, ResultMode: in.ResultMode,
 				FileInput:              in.FileInput,
 				StatusRetentionSeconds: in.StatusRetention, ResultRetentionSeconds: in.ResultRetention,
 			},
-			Description: "Durable task owned by the upstream. Validate trusted developer/application ownership for every task, key and event. Disconnecting does not cancel the task.",
+			Description: "Durable task owned by the service. Validate trusted developer/application ownership for every task, key and event. Disconnecting does not cancel the task.",
 			RequestMode: "transform", ResponseMode: "transform",
-			PublicRequest:   contract.RequestSpec{Format: "none"},
-			UpstreamRequest: contract.RequestSpec{Format: "none"},
-			Bindings:        []contract.Binding{},
-			PublicResponse:  contract.ResponseSpec{Mode: "single", Format: "json", Status: 200, Schema: &representation, Mapping: taskProjection(representation)},
+			PublicRequest:  contract.RequestSpec{Format: "none"},
+			ServiceRequest: contract.RequestSpec{Format: "none"},
+			Bindings:       []contract.Binding{},
+			PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200, Schema: &representation, Mapping: taskProjection(representation)},
 			Outcome: contract.Outcome{SuccessStatuses: []int{200}, Errors: []contract.ErrorRule{
-				{UpstreamStatus: 403, Status: 403, Code: "TASK_ACCESS_DENIED", Message: "Task access denied"},
-				{UpstreamStatus: 404, Status: 404, Code: "TASK_NOT_FOUND", Message: "Task not found"},
-				{UpstreamStatus: 409, Status: 409, Code: "TASK_CONFLICT", Message: "Task operation conflicts with its current state or idempotency key"},
-				{UpstreamStatus: 410, Status: 410, Code: "TASK_EXPIRED", Message: "Task or result expired"},
+				{ServiceStatus: 403, Status: 403, Code: "TASK_ACCESS_DENIED", Message: "Task access denied"},
+				{ServiceStatus: 404, Status: 404, Code: "TASK_NOT_FOUND", Message: "Task not found"},
+				{ServiceStatus: 409, Status: 409, Code: "TASK_CONFLICT", Message: "Task operation conflicts with its current state or idempotency key"},
+				{ServiceStatus: 410, Status: 410, Code: "TASK_EXPIRED", Message: "Task or result expired"},
 			}},
 		}
 		if role == "submit" {
@@ -150,12 +150,12 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 				}
 				r.PublicRequest = contract.RequestSpec{Format: "json", Body: &body, BodyRequired: true}
 			}
-			r.UpstreamRequest = r.PublicRequest
+			r.ServiceRequest = r.PublicRequest
 			r.PublicResponse.Status = 202
 			r.Outcome.SuccessStatuses = []int{202}
 			r.CallPolicy = &contract.CallPolicy{
-				PublicSemantics:   "idempotent",
-				UpstreamSemantics: "idempotent",
+				PublicSemantics:  "idempotent",
+				ServiceSemantics: "idempotent",
 				Idempotency: &contract.IdempotencyPolicy{
 					Required:         true,
 					RetentionSeconds: in.KeyRetention,
@@ -171,13 +171,13 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 			}
 			parameters := map[string]contract.Parameter{name: {Schema: contract.Schema{Type: "string"}, Required: true}}
 			r.PublicRequest.Path = parameters
-			r.UpstreamRequest.Path = parameters
+			r.ServiceRequest.Path = parameters
 			r.Bindings = append(r.Bindings, contract.Binding{Target: "path." + name, Source: contract.Source{Kind: "public", Ref: "path." + name}})
 			semantics := "safe"
 			if role == "cancel" {
 				semantics = "idempotent"
 			}
-			r.CallPolicy = &contract.CallPolicy{PublicSemantics: semantics, UpstreamSemantics: semantics}
+			r.CallPolicy = &contract.CallPolicy{PublicSemantics: semantics, ServiceSemantics: semantics}
 		}
 		if role == "status" && in.ResultMode == "inline" {
 			schema := taskRepresentation()
@@ -187,11 +187,11 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 		}
 		if role == "result" {
 			r.Outcome.Errors[2] = contract.ErrorRule{
-				UpstreamStatus: 409, Status: 409, Code: "TASK_NOT_READY", Message: "Task result is not ready",
+				ServiceStatus: 409, Status: 409, Code: "TASK_NOT_READY", Message: "Task result is not ready",
 			}
 			r.Outcome.Errors = append(r.Outcome.Errors,
-				contract.ErrorRule{UpstreamStatus: 422, Status: 409, Code: "TASK_FAILED", Message: "Task failed"},
-				contract.ErrorRule{UpstreamStatus: 424, Status: 409, Code: "TASK_CANCELLED", Message: "Task was cancelled"},
+				contract.ErrorRule{ServiceStatus: 422, Status: 409, Code: "TASK_FAILED", Message: "Task failed"},
+				contract.ErrorRule{ServiceStatus: 424, Status: 409, Code: "TASK_CANCELLED", Message: "Task was cancelled"},
 			)
 			if in.ResultFormat == "raw" {
 				r.ResponseMode = "passthrough"
@@ -244,9 +244,9 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 
 func (s *service) planTaskTemplate(ctx context.Context, in taskTemplateInput) (taskTemplatePlan, error) {
 	out := taskTemplatePlan{Input: in}
-	for kind, id := range map[string]string{"api_group": in.GroupID, "upstream": in.UpstreamID} {
+	for kind, id := range map[string]string{"api_group": in.GroupID, "service": in.ServiceID} {
 		if !platform.IsUUID(id) {
-			return out, bundleInputError("Invalid group or upstream")
+			return out, bundleInputError("Invalid group or service")
 		}
 		if err := s.requireResource(ctx, "apis:write", kind, id); err != nil {
 			return out, err
@@ -256,27 +256,30 @@ func (s *service) planTaskTemplate(ctx context.Context, in taskTemplateInput) (t
 	if err != nil {
 		return out, bundleInputError(err.Error())
 	}
+	if err := validateGroupService(ctx, s.DB, in.GroupID, in.ServiceID); err != nil {
+		return out, err
+	}
 	var revision string
-	var upstream contract.Upstream
+	var service contract.Service
 	if err := s.DB.QueryRow(ctx, `SELECT u.published_revision_id::text,r.definition
-FROM management.upstreams u JOIN management.upstream_revisions r ON r.id=u.published_revision_id
-WHERE u.id=$1 AND u.enabled`, in.UpstreamID).Scan(&revision, &upstream); err != nil {
+FROM management.services u JOIN management.service_revisions r ON r.id=u.published_revision_id
+WHERE u.id=$1 AND u.enabled`, in.ServiceID).Scan(&revision, &service); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return out, bundleInputError("Select a published, enabled upstream")
+			return out, bundleInputError("Select a published, enabled service")
 		}
 		return out, err
 	}
 	for i := range apis {
-		if err := contract.ValidateRouteUpstream(apis[i].Route, upstream); err != nil {
+		if err := contract.ValidateRouteService(apis[i].Route, service); err != nil {
 			return out, bundleInputError(err.Error())
 		}
 	}
 	out.APIs = apis
-	out.upstreamConfigID = revision
+	out.serviceConfigID = revision
 	out.Revision, err = configDigest(struct {
-		APIs             []apiDraftForm
-		Compiler         string
-		UpstreamConfigID string
+		APIs            []apiDraftForm
+		Compiler        string
+		ServiceConfigID string
 	}{apis, contract.CompilerDigest(), revision})
 	return out, err
 }
@@ -294,13 +297,13 @@ func (s *service) createTaskTemplate(ctx context.Context, in taskTemplateApply) 
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	// Hold the current upstream configuration until the entire draft family has been created.
+	// Hold the current service configuration until the entire draft family has been created.
 	var revision string
-	if err = tx.QueryRow(ctx, "SELECT published_revision_id::text FROM management.upstreams WHERE id=$1 AND enabled FOR SHARE", in.Input.UpstreamID).Scan(&revision); err != nil {
+	if err = tx.QueryRow(ctx, "SELECT published_revision_id::text FROM management.services WHERE id=$1 AND enabled FOR SHARE", in.Input.ServiceID).Scan(&revision); err != nil {
 		return nil, err
 	}
-	if revision != plan.upstreamConfigID {
-		return nil, releaseFault{"The upstream configuration changed; preview again"}
+	if revision != plan.serviceConfigID {
+		return nil, releaseFault{"The service configuration changed; preview again"}
 	}
 	out := []api{}
 	for _, draft := range plan.APIs {

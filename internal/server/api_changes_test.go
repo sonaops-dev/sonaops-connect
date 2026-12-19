@@ -34,7 +34,7 @@ func TestSelectionPreservesUnselectedRoutes(t *testing.T) {
 }
 
 func TestWorkingDraftAllowsIncompleteContract(t *testing.T) {
-	route := contract.Route{RequestMode: "transform", ResponseMode: "transform", GroupID: platform.UUID(), UpstreamID: platform.UUID()}
+	route := contract.Route{RequestMode: "transform", ResponseMode: "transform", GroupID: platform.UUID(), ServiceID: platform.UUID()}
 	if err := validateWorkingDraft(route); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	}
 	partial := route
 	partial.Path = "/api/orders/unfinished"
-	partial.UpstreamPath = ""
+	partial.ServicePath = ""
 	savedPartial, err := s.applyMCPDraft(ctx, mcpDraftInput{Key: "orders.partial", Route: partial})
 	if err != nil {
 		t.Fatalf("MCP could not save working draft: %v", err)
@@ -101,7 +101,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if _, err = s.readCoverage(context.WithValue(ctx, identityKey{}, identity{ID: platform.UUID(), Role: "management"}), coverageQuery{Plan: plan.ID, API: a.ID}); err == nil {
 		t.Fatal("unscoped coverage allowed")
 	}
-	failed, err := s.runCandidateSample(ctx, plan.ID, candidateSample{CaseKey: "success", APIID: a.ID, ExpectedUpstream: &sampleUpstream{}, Fixture: candidateFixture{Status: 200}, Expected: sampleResponse{Status: 200, Code: "OK", Data: []byte(`"wrong"`)}})
+	failed, err := s.runCandidateSample(ctx, plan.ID, candidateSample{CaseKey: "success", APIID: a.ID, ExpectedService: &sampleService{}, Fixture: candidateFixture{Status: 200}, Expected: sampleResponse{Status: 200, Code: "OK", Data: []byte(`"wrong"`)}})
 	if err != nil || failed.Passed {
 		t.Fatalf("incorrect assertion passed: %+v %v", failed, err)
 	}
@@ -110,7 +110,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	}
 	checkCoverage("failed")
 	{
-		definition := caseDefinition{Input: &caseInput{}, Fixture: &candidateFixture{Status: 200}, Expectation: caseExpectation{Kind: "exchange", Upstream: &sampleUpstream{}, Response: &sampleResponse{Status: 200, Code: "OK", Data: []byte("null")}}}
+		definition := caseDefinition{Input: &caseInput{}, Fixture: &candidateFixture{Status: 200}, Expectation: caseExpectation{Kind: "exchange", Service: &sampleService{}, Response: &sampleResponse{Status: 200, Code: "OK", Data: []byte("null")}}}
 		dataset := definition
 		dataset.Expectation.Response = &sampleResponse{Status: 200, Code: "OK", Data: json.RawMessage(`"{{result}}"`)}
 		dataset.Dataset = []caseParameters{{Key: "one", Values: map[string]json.RawMessage{"result": []byte("null")}}, {Key: "two", Values: map[string]json.RawMessage{"result": []byte("42")}}}
@@ -160,7 +160,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 		for _, value := range []string{"123", "234"} {
 			go func() {
 				d := definition
-				d.Expectation.Upstream = &sampleUpstream{}
+				d.Expectation.Service = &sampleService{}
 				d.Expectation.Response = &sampleResponse{Status: 200, Code: "OK", Data: []byte(value)}
 				_, err := s.changeCase(ctx, a.ID, "success", saved.Generation, &d)
 				updates <- err
@@ -233,7 +233,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if err != nil || len(active) != 1 || active[0].ID != a.ID {
 		t.Fatalf("unselected B %s escaped: %+v %v", b.ID, active, err)
 	}
-	// Publish B and stage an upstream connection change while A has an unpublished edit.
+	// Publish B and stage a service connection change while A has an unpublished edit.
 	publishB, err := s.planSelectedAPIs(ctx, []string{b.ID})
 	if err != nil {
 		t.Fatal(err)
@@ -251,32 +251,32 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		probes.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(upstreamProbe{Code: "ok", Status: http.StatusOK, Results: []upstreamNodeProbe{{Host: "orders-v2.test", Port: 443, Code: "ok", Status: http.StatusOK}}})
+		_ = json.NewEncoder(w).Encode(serviceProbe{Code: "ok", Status: http.StatusOK, Results: []serviceNodeProbe{{Host: "orders-v2.test", Port: 443, Code: "ok", Status: http.StatusOK}}})
 	}))
 	defer gateway.Close()
-	s.upstreamControl.controlClient = controlClient{origin: gateway.URL, http: gateway.Client()}
+	s.serviceControl.controlClient = controlClient{origin: gateway.URL, http: gateway.Client()}
 	config := up
 	config.Revision = ""
-	config.Nodes = []contract.UpstreamNode{{Host: "orders-v2.test", Port: 443, Weight: 1, Role: "primary"}}
-	if _, err = pool.Exec(ctx, "UPDATE management.upstreams SET draft=$2 WHERE id=$1", up.ID, config); err != nil {
+	config.Nodes = []contract.ServiceNode{{Host: "orders-v2.test", Port: 443, Weight: 1, Role: "primary"}}
+	if _, err = pool.Exec(ctx, "UPDATE management.services SET draft=$2 WHERE id=$1", up.ID, config); err != nil {
 		t.Fatal(err)
 	}
-	change, err := s.planUpstreamApply(ctx, up.ID, 2)
+	change, err := s.planServiceApply(ctx, up.ID, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(change.Candidates) != 0 || len(change.Upstream.AffectedAPIs) != 2 || probes.Load() != 1 {
+	if len(change.Candidates) != 0 || len(change.Service.AffectedAPIs) != 2 || probes.Load() != 1 {
 		t.Fatalf("expected one probe for every published reference, without candidates: %+v", change)
 	}
-	if len(change.Upstream.Regression.Uncovered) != 2 {
+	if len(change.Service.Regression.Uncovered) != 2 {
 		t.Fatal("missing coverage")
 	}
 	empty, err := s.regression(ctx, change.ID, "", change.Revision, 0, false)
 	if err != nil || empty.Status != "failed" {
 		t.Fatalf("empty run: %v %v", empty, err)
 	}
-	if _, err = s.commitUpstreamApply(ctx, up.ID, upstreamApplyInput{PreviewID: change.ID}); err == nil {
-		t.Fatal("applied uncovered upstream")
+	if _, err = s.commitServiceApply(ctx, up.ID, serviceApplyInput{PreviewID: change.ID}); err == nil {
+		t.Fatal("applied uncovered service")
 	}
 	seedRegressionCase(t, s, ctx, a.ID)
 	seedRegressionCase(t, s, ctx, b.ID)
@@ -285,28 +285,28 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	}
 	modified := config
 	modified.BreakerFailures = 4
-	if _, err = pool.Exec(ctx, "UPDATE management.upstreams SET draft=$2 WHERE id=$1", up.ID, modified); err != nil {
+	if _, err = pool.Exec(ctx, "UPDATE management.services SET draft=$2 WHERE id=$1", up.ID, modified); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.commitUpstreamApply(ctx, up.ID, upstreamApplyInput{PreviewID: change.ID}); err == nil {
+	if _, err = s.commitServiceApply(ctx, up.ID, serviceApplyInput{PreviewID: change.ID}); err == nil {
 		t.Fatal("stale reviewed configuration applied")
 	}
-	if _, err = pool.Exec(ctx, "UPDATE management.upstreams SET draft=$2 WHERE id=$1", up.ID, config); err != nil {
+	if _, err = pool.Exec(ctx, "UPDATE management.services SET draft=$2 WHERE id=$1", up.ID, config); err != nil {
 		t.Fatal(err)
 	}
 	operatorID := platform.UUID()
 	limited := context.WithValue(ctx, identityKey{}, identity{ID: operatorID, Role: "operator"})
 	limited = context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{
 		CredentialID: platform.UUID(),
-		Scopes:       []string{"upstreams:apply", "apis:read", "apis:simulate"},
+		Scopes:       []string{"services:apply", "apis:read", "apis:simulate"},
 	})
 	if _, err := pool.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
- VALUES ('management_client',$1,'upstreams:apply','upstream',$2,$4),
-        ('management_client',$1,'upstreams:apply','api',$3,$4),
+ VALUES ('management_client',$1,'services:apply','service',$2,$4),
+        ('management_client',$1,'services:apply','api',$3,$4),
         ('management_client',$1,'apis:read','api',$3,$4)`, operatorID, up.ID, a.ID, actor(ctx).ID); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.planUpstreamApply(limited, up.ID, 4)
+	_, err = s.planServiceApply(limited, up.ID, 4)
 	var denied *pgconn.PgError
 	if !errors.As(err, &denied) || denied.Code != "42501" || probes.Load() != 1 {
 		t.Fatalf("hidden published reference did not block preview before the probe: %v", err)
@@ -314,17 +314,17 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 
 	verifyRegressionPermissions(t, s, limited, actor(ctx).ID, up.ID, a.ID, b.ID)
 	s.regressionReadOnly = []string{a.ID}
-	newPlan, err := s.planUpstreamApply(ctx, up.ID, 4)
+	newPlan, err := s.planServiceApply(ctx, up.ID, 4)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.reviewCandidates(ctx, newPlan.ID, newPlan.Revision); err == nil {
-		t.Fatal("upstream preview accepted API review")
+		t.Fatal("service preview accepted API review")
 	}
-	verifyUpstreamMetadataSave(t, ctx, s, up.ID)
+	verifyServiceMetadataSave(t, ctx, s, up.ID)
 	verifyRegression(t, s, ctx, newPlan)
 	verifyLiveRegression(t, s, ctx, newPlan, a.ID, b.ID)
-	publish := upstreamApplyInput{PreviewID: newPlan.ID}
+	publish := serviceApplyInput{PreviewID: newPlan.ID}
 	type applyOutcome struct {
 		result releaseResult
 		err    error
@@ -334,7 +334,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	for range 2 {
 		go func() {
 			<-start
-			result, err := s.commitUpstreamApply(ctx, up.ID, publish)
+			result, err := s.commitServiceApply(ctx, up.ID, publish)
 			completed <- applyOutcome{result: result, err: err}
 		}()
 	}
@@ -344,7 +344,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 		t.Fatalf("concurrent confirmation did not return a single result: %+v %+v", firstApply, secondApply)
 	}
 	result := firstApply.result
-	history, err := s.readUpstreamHistory(ctx, up.ID)
+	history, err := s.readServiceHistory(ctx, up.ID)
 	if err != nil || len(history) != 1 || history[0].ID != result.VersionID {
 		t.Fatalf("expected one application record: %+v, %v", history, err)
 	}
@@ -356,19 +356,19 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Upstreams) != 1 || snapshot.Upstreams[0].Nodes[0].Host != config.Nodes[0].Host || len(snapshot.Routes) != 2 {
-		t.Fatalf("upstream configuration did not apply atomically: %+v", snapshot)
+	if len(snapshot.Services) != 1 || snapshot.Services[0].Nodes[0].Host != config.Nodes[0].Host || len(snapshot.Routes) != 2 {
+		t.Fatalf("service configuration did not apply atomically: %+v", snapshot)
 	}
 	for _, route := range snapshot.Routes {
-		if route.UpstreamID != up.ID || route.Description == pending.Description {
+		if route.ServiceID != up.ID || route.Description == pending.Description {
 			t.Fatalf("unexpected change to published API: %+v", route)
 		}
 	}
 	// Seed a published fan-out without building 98 independent review fixtures.
-	// Applying the same upstream still requires one confirmation, with local regression cases.
+	// Applying the same service still requires one confirmation, with local regression cases.
 	// Policy-only changes run static checks without another outbound request.
 	config.BreakerFailures = 5
-	if _, err = pool.Exec(ctx, "UPDATE management.upstreams SET draft=$2 WHERE id=$1", up.ID, config); err != nil {
+	if _, err = pool.Exec(ctx, "UPDATE management.services SET draft=$2 WHERE id=$1", up.ID, config); err != nil {
 		t.Fatal(err)
 	}
 	for _, size := range []int{3, 100} {
@@ -397,7 +397,7 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 		}
 
 		if size == 3 {
-			preview, err := s.planUpstreamApply(ctx, up.ID, 5)
+			preview, err := s.planServiceApply(ctx, up.ID, 5)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -417,16 +417,16 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 			seedRegressionCase(t, s, ctx, r.ID)
 		}
 	}
-	policyPreview, err := s.planUpstreamApply(ctx, up.ID, 5)
-	if err != nil || policyPreview.Upstream == nil || policyPreview.Upstream.Probe != nil || len(policyPreview.Upstream.AffectedAPIs) != 100 || probes.Load() != 2 {
+	policyPreview, err := s.planServiceApply(ctx, up.ID, 5)
+	if err != nil || policyPreview.Service == nil || policyPreview.Service.Probe != nil || len(policyPreview.Service.AffectedAPIs) != 100 || probes.Load() != 2 {
 		t.Fatalf("policy change unexpectedly probed: %+v %v", policyPreview, err)
 	}
 	verifyRegression(t, s, ctx, policyPreview)
 	verifyCancelledRegression(t, s, ctx, up.ID, a.ID)
-	if _, err = s.commitUpstreamApply(ctx, up.ID, upstreamApplyInput{PreviewID: policyPreview.ID}); err != nil {
+	if _, err = s.commitServiceApply(ctx, up.ID, serviceApplyInput{PreviewID: policyPreview.ID}); err != nil {
 		t.Fatal(err)
 	}
-	verifyUpstreamHistoryRestorePreservesMetadata(t, ctx, s, up.ID, result.VersionID)
+	verifyServiceHistoryRestorePreservesMetadata(t, ctx, s, up.ID, result.VersionID)
 	updated := a.Route
 	updated.Description = "changed"
 	saved, err := s.persistAPIDraft(ctx, updated, a.ID, a.Key, a.Revision, a.Generation)
@@ -455,5 +455,5 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	}
 	verifySharedSchemaLifecycle(t, ctx, s)
 	verifyWorkbenchTargets(t, ctx, s, up, saved)
-	verifyUpstreamReferences(t, ctx, s, saved, b, savedPartial)
+	verifyServiceReferences(t, ctx, s, saved, b, savedPartial)
 }

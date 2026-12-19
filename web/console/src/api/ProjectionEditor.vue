@@ -154,7 +154,7 @@ function confirmChange() {
     <div class="fields">
       <div class="columns heading column-heading">
         <span>{{
-          t(message ? 'workspace.socketSource' : 'projectionEditor.upstreamSourcePath')
+          t(message ? 'workspace.socketSource' : 'projectionEditor.serviceSourcePath')
         }}</span
         ><span>{{
           t(message ? 'workspace.socketTarget' : 'projectionEditor.publicPropertyName')
@@ -217,7 +217,7 @@ function confirmChange() {
             />
           </div>
           <label v-if="!row.node.expression"
-            >{{ t(message ? 'workspace.socketSource' : 'projectionEditor.upstreamSourcePath')
+            >{{ t(message ? 'workspace.socketSource' : 'projectionEditor.serviceSourcePath')
             }}<Input
               v-model.trim="row.node.from"
               :input-attrs="{

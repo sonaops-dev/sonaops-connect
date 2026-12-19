@@ -14,12 +14,12 @@ export function setRequestMode(route: APIRoute, mode: BodyMode) {
   if (mode === 'passthrough') delete source.body
   if (directRequest(route)) {
     if (source.format === 'json' && route.call_policy) delete route.call_policy.idempotency
-    route.upstream_request = { format: source.format }
+    route.service_request = { format: source.format }
     route.bindings = []
   } else if (mode === 'transform') {
     if (source.format === 'json') source.body ??= { type: 'object', properties: {} }
-    route.upstream_request = { format: source.format }
-    if (source.format === 'json') route.upstream_request.body = { type: 'object', properties: {} }
+    route.service_request = { format: source.format }
+    if (source.format === 'json') route.service_request.body = { type: 'object', properties: {} }
     inferPathParameters(route)
     matchBindings(route)
   }

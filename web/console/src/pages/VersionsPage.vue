@@ -63,7 +63,7 @@ const changeKinds = {
   api: 'versions.changeKindApi',
   bundle: 'versions.changeKindBundle',
   rollback: 'versions.changeKindRollback',
-  upstream: 'versions.changeKindUpstream',
+  service: 'versions.changeKindService',
   policy: 'versions.changeKindPolicy',
   system: 'versions.changeKindSystem',
 } as const satisfies Record<Version['kind'], string>
@@ -310,7 +310,7 @@ useListPosition(() => !!record.value)
             t('versions.publishedAt'),
             t('versions.publishedBy'),
             t('versions.routes'),
-            t('console.upstreams'),
+            t('console.services'),
             t('deployment.historicalState'),
             t('deployment.currentState'),
             t('common.actions'),
@@ -333,7 +333,7 @@ useListPosition(() => !!record.value)
             <template v-if="column === 2">{{ timestamp(r.created_at) }}</template>
             <template v-if="column === 3">{{ publisher(r) }}</template>
             <template v-if="column === 4">{{ r.route_count }}</template>
-            <template v-if="column === 5">{{ r.upstream_count }}</template>
+            <template v-if="column === 5">{{ r.service_count }}</template>
             <template v-if="column === 6">
               <StatusText
                 :status="deploymentLabels[r.deployment.status].status"
@@ -380,7 +380,7 @@ useListPosition(() => !!record.value)
         {{
           t(
             record.id
-              ? 'versions.restoreThisReleaseSRoutesAndUpstreamsCurrent'
+              ? 'versions.restoreThisReleaseSRoutesAndServicesCurrent'
               : 'workspace.selectedOnly',
           )
         }}

@@ -19,8 +19,8 @@ function select(next: BodyMode) {
       (next === 'passthrough' && r.public_request.body) ||
       (mode.value === 'transform' &&
         (r.bindings.length ||
-          Object.keys(r.upstream_request).some((key) => key !== 'format') ||
-          r.upstream_request.format !== r.public_request.format))
+          Object.keys(r.service_request).some((key) => key !== 'format') ||
+          r.service_request.format !== r.public_request.format))
     : (next === 'passthrough' && r.public_response.schema) ||
       r.public_response.mapping ||
       r.outcome.success ||
@@ -51,7 +51,7 @@ function confirm() {
               request &&
               ((value !== 'transform' && route.public_response.format !== 'json') ||
                 (value === 'validate' &&
-                  (route.method === 'GET' || route.upstream_method === 'GET'))),
+                  (route.method === 'GET' || route.service_method === 'GET'))),
           }))
         "
         @change="(value) => select(value as BodyMode)"

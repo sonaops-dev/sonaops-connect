@@ -209,7 +209,7 @@ WITH permissions AS MATERIALIZED (
          WHEN version_id<>CASE WHEN occurred_at<$5 THEN $7::bigint ELSE $8::bigint END THEN 'other_version'
     END AS exclusion,
     audit.call_category(outcome,termination_reason) AS category,
-    termination_reason IN ('upstream_timeout','upstream_idle','first_event_timeout','upload_idle') AS timed_out,
+    termination_reason IN ('service_timeout','service_idle','first_event_timeout','upload_idle') AS timed_out,
     CASE WHEN protocol='http' THEN latency_ms END AS http_ms,
     CASE WHEN protocol='stream' AND event_count>0 THEN first_event_ms END AS stream_ms
   FROM audit.calls

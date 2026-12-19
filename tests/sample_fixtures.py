@@ -5,11 +5,11 @@ DEV = "00000000-0000-4000-8000-000000000002"
 TASK = "11111111-1111-4111-8111-111111111111"
 
 
-def exchange_case(api_id, inputs, fixture, upstream, response, key):
+def exchange_case(api_id, inputs, fixture, service, response, key):
     definition = {
         "input": inputs,
         "fixture": fixture,
-        "expectation": {"kind": "exchange", "upstream": upstream, "response": response},
+        "expectation": {"kind": "exchange", "service": service, "response": response},
     }
     return {
         "api_id": api_id,
@@ -20,7 +20,7 @@ def exchange_case(api_id, inputs, fixture, upstream, response, key):
 
 def sample_for(candidate):
     route = candidate["definition"]
-    target = route["upstream_path"]
+    target = route["service_path"]
     sample = exchange_case(
         candidate["api_id"],
         {},
@@ -29,14 +29,14 @@ def sample_for(candidate):
         {"status": 200, "code": "OK", "data": None},
         "acceptance-known-success",
     )
-    upstream = sample["source"]["definition"]["expectation"]["upstream"]
+    service = sample["source"]["definition"]["expectation"]["service"]
     if target == "/protocol/{segment}":
         sample["source"]["definition"]["input"] = {
             "path": {"type": "plain"},
             "query": {"in": ["protocol"]},
             "body": {"input": 12, "flag": False},
         }
-        upstream.update(
+        service.update(
             path={"segment": "plain"},
             query={"out": ["protocol"]},
             has_body=True,
@@ -67,12 +67,12 @@ def sample_for(candidate):
         }
     elif target == "/mcp-read":
         sample["source"]["definition"]["input"] = {"query": {"label": ["sample"]}}
-        upstream["query"] = {"requested": ["sample"]}
+        service["query"] = {"requested": ["sample"]}
         sample["source"]["definition"]["fixture"]["body"] = {"label": "sample", "private": "hidden"}
         sample["source"]["definition"]["expectation"]["response"]["data"] = {"label": "sample"}
     elif target == "/idempotent/drop":
         sample["source"]["definition"]["input"] = {"body": {"value": 12}}
-        upstream.update(body={"value": 12}, has_body=True)
+        service.update(body={"value": 12}, has_body=True)
         sample["source"]["definition"]["fixture"]["body"] = {"value": 12, "executions": 1}
         sample["source"]["definition"]["expectation"]["response"]["data"] = {
             "value": 12,
@@ -80,7 +80,7 @@ def sample_for(candidate):
         }
     elif target == "/idempotency-result/{key}":
         sample["source"]["definition"]["input"] = {"path": {"key": "sample-key-123"}}
-        upstream["path"] = {"key": "sample-key-123"}
+        service["path"] = {"key": "sample-key-123"}
         sample["source"]["definition"]["fixture"]["body"] = {"value": 12, "executions": 1}
         sample["source"]["definition"]["expectation"]["response"]["data"] = {
             "value": 12,
@@ -88,7 +88,7 @@ def sample_for(candidate):
         }
     elif target == "/tenant/tasks":
         sample["source"]["definition"]["input"] = {"body": {"value": 12}}
-        upstream.update(body={"value": 12}, has_body=True)
+        service.update(body={"value": 12}, has_body=True)
         sample["source"]["definition"]["fixture"]["status"] = 201
         sample["source"]["definition"]["expectation"]["response"]["status"] = 201
         sample["source"]["definition"]["fixture"]["body"] = {
@@ -102,7 +102,7 @@ def sample_for(candidate):
         }
     elif target in {"/tenant/tasks/{id}", "/tenant/tasks/{id}/cursor"}:
         sample["source"]["definition"]["input"] = {"path": {"id": TASK}}
-        upstream["path"] = {"id": TASK}
+        service["path"] = {"id": TASK}
         data = {"cursor": TASK + ":0"} if target.endswith("/cursor") else {"id": TASK, "value": 12}
         sample["source"]["definition"]["fixture"]["body"] = {**data, "private": "hidden"}
         sample["source"]["definition"]["expectation"]["response"]["data"] = data
@@ -120,7 +120,7 @@ def sample_for(candidate):
                 "path": {"id": TASK},
                 "query": {"cursor": [TASK + ":0"]},
             }
-            upstream.update(path={"id": TASK}, query={"cursor": [TASK + ":0"]})
+            service.update(path={"id": TASK}, query={"cursor": [TASK + ":0"]})
         sample["source"]["definition"]["fixture"]["events"] = events
         sample["source"]["definition"]["expectation"]["response"]["data"] = {"events": expected}
     else:

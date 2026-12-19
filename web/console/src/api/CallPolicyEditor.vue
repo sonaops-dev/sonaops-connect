@@ -14,7 +14,7 @@ const policy = defineModel<CallPolicy>()
       :model-value="!!policy"
       @update:model-value="
         policy =
-          $event === true ? { public_semantics: 'write', upstream_semantics: 'write' } : undefined
+          $event === true ? { public_semantics: 'write', service_semantics: 'write' } : undefined
       "
       >{{ t('governance.configure') }}</Checkbox
     >
@@ -30,9 +30,9 @@ const policy = defineModel<CallPolicy>()
         />
       </div>
       <div class="select-field">
-        <span>{{ t('callPolicy.upstream') }}</span
+        <span>{{ t('callPolicy.service') }}</span
         ><Select
-          v-model="policy.upstream_semantics"
+          v-model="policy.service_semantics"
           :options="['safe', 'idempotent', 'write']"
         />
       </div>

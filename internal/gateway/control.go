@@ -58,20 +58,20 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 		s.testAPI(w, r)
 		return
 	}
-	if r.Method == http.MethodGet && r.URL.Path == "/internal/upstreams/status" {
+	if r.Method == http.MethodGet && r.URL.Path == "/internal/services/status" {
 		s.releaseMu.Lock()
 		status := s.status
 		s.releaseMu.Unlock()
 		platform.JSON(w, http.StatusOK, status)
 		return
 	}
-	if r.Method != http.MethodPost || r.URL.Path != "/internal/upstreams/probe" {
+	if r.Method != http.MethodPost || r.URL.Path != "/internal/services/probe" {
 		http.NotFound(w, r)
 		return
 	}
-	var spec contract.Upstream
+	var spec contract.Service
 	if err := platform.ReadJSON(w, r, &spec, 128<<10); err != nil || spec.Validate() != nil {
-		platform.Problem(w, http.StatusBadRequest, "Invalid upstream specification")
+		platform.Problem(w, http.StatusBadRequest, "Invalid service specification")
 		return
 	}
 	select {
@@ -85,32 +85,32 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 	if release := s.release.Load(); release != nil {
 		defaults = release.policy
 	}
-	upstream, err := newUpstream(spec, s.egress, defaults)
+	service, err := newService(spec, s.egress, defaults)
 	if err != nil {
 		platform.JSON(w, http.StatusOK, probeStatus{Code: "egress_denied"})
 		return
 	}
-	defer upstream.closeIdle()
+	defer service.closeIdle()
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	platform.JSON(w, http.StatusOK, s.probeAll(ctx, upstream))
+	platform.JSON(w, http.StatusOK, s.probeAll(ctx, service))
 }
 
-func (s *Service) probeAuth(ctx context.Context, u *upstream, requestID string) (*outboundAuth, error) {
+func (s *Service) probeAuth(ctx context.Context, u *service, requestID string) (*outboundAuth, error) {
 	spec := u.spec
 	if spec.HealthPath == "" && spec.Authentication.Type == "signed_identity" && spec.ClientTLS == nil {
 		return nil, nil
 	}
-	item := &route{spec: contract.Route{ID: platform.UUID(), UpstreamID: spec.ID}, upstream: u}
-	item.upstreamID, _ = platform.ParseUUID(spec.ID)
+	item := &route{spec: contract.Route{ID: platform.UUID(), ServiceID: spec.ID}, service: u}
+	item.serviceID, _ = platform.ParseUUID(spec.ID)
 	token, err := s.identityFor(ctx, item, contract.Invocation{APIID: item.spec.ID, RequestID: requestID}, platform.UUID())()
 	if err != nil {
 		return nil, err
 	}
-	return s.resolveBackendAuth(ctx, item, token)
+	return s.resolveServiceAuth(ctx, item, token)
 }
 
-func (s *Service) probeAll(ctx context.Context, u *upstream) probeResult {
+func (s *Service) probeAll(ctx context.Context, u *service) probeResult {
 	start := time.Now()
 	result := probeResult{Results: make([]nodeResult, len(u.pool.nodes))}
 	var wg sync.WaitGroup
@@ -142,7 +142,7 @@ func (s *Service) probeAll(ctx context.Context, u *upstream) probeResult {
 	return result
 }
 
-func (s *Service) probeNode(parent context.Context, u *upstream, node *backendNode) probeStatus {
+func (s *Service) probeNode(parent context.Context, u *service, node *backendNode) probeStatus {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(parent, time.Duration(u.spec.HealthTimeoutMS)*time.Millisecond)
 	defer cancel()
@@ -161,9 +161,9 @@ func (s *Service) probeNode(parent context.Context, u *upstream, node *backendNo
 		return probeStatus{Code: "egress_denied"}
 	}
 	req.Header.Set("X-Request-ID", requestID)
-	item := &route{upstream: u, auth: auth}
+	item := &route{service: u, auth: auth}
 	if auth != nil {
-		item.applyBackendAuth(req, auth.identity)
+		item.applyServiceAuth(req, auth.identity)
 	}
 	response, err := item.outboundClient().Do(req)
 	result := probeStatus{Code: "ok", LatencyMS: time.Since(start).Milliseconds()}
