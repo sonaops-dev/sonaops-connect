@@ -13,19 +13,19 @@ import (
 type testEvidenceView struct {
 	ServiceTarget     string    `json:"service_target"`
 	ServiceDigest     string    `json:"service_digest"`
-	Asserted           bool      `json:"asserted"`
-	CaseKey            string    `json:"case_key,omitempty"`
-	SuccessfulCase     bool      `json:"successful_case"`
-	ChangeSetID        string    `json:"change_set_id,omitempty"`
-	ID                 string    `json:"id"`
-	APIRevisionID      string    `json:"api_revision_id"`
-	APIDigest          string    `json:"api_digest"`
+	Asserted          bool      `json:"asserted"`
+	CaseKey           string    `json:"case_key,omitempty"`
+	SuccessfulCase    bool      `json:"successful_case"`
+	ChangeSetID       string    `json:"change_set_id,omitempty"`
+	ID                string    `json:"id"`
+	APIRevisionID     string    `json:"api_revision_id"`
+	APIDigest         string    `json:"api_digest"`
 	ServiceRevisionID string    `json:"service_revision_id"`
-	CompilerDigest     string    `json:"compiler_digest"`
-	PolicyDigest       string    `json:"policy_digest"`
-	CreatedAt          time.Time `json:"created_at"`
-	Mode               string    `json:"mode"`
-	Passed             bool      `json:"passed"`
+	CompilerDigest    string    `json:"compiler_digest"`
+	PolicyDigest      string    `json:"policy_digest"`
+	CreatedAt         time.Time `json:"created_at"`
+	Mode              string    `json:"mode"`
+	Passed            bool      `json:"passed"`
 }
 
 func (s *service) recordTestEvidence(ctx context.Context, route contract.Route, form draftTestForm, result draftTestResult) (*testEvidenceView, error) {
@@ -104,9 +104,9 @@ VALUES($1,nullif($2,'')::uuid,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id::te
 	}
 	return out, tx.Commit(ctx)
 }
-func (s *service) latestTestEvidence(ctx context.Context, id string) (*testEvidenceView, error) {
+func latestTestEvidence(ctx context.Context, db resourceReader, id string) (*testEvidenceView, error) {
 	var out testEvidenceView
-	err := s.DB.QueryRow(ctx, `SELECT e.id::text,coalesce(r.id::text,''),e.candidate_digest,coalesce(e.service_revision_id::text,''),e.compiler_digest,e.policy_digest,e.created_at,e.mode,e.passed,e.asserted,e.case_key,e.successful_case,coalesce(e.change_set_id::text,''),e.service_target,e.service_digest
+	err := db.QueryRow(ctx, `SELECT e.id::text,coalesce(r.id::text,''),e.candidate_digest,coalesce(e.service_revision_id::text,''),e.compiler_digest,e.policy_digest,e.created_at,e.mode,e.passed,e.asserted,e.case_key,e.successful_case,coalesce(e.change_set_id::text,''),e.service_target,e.service_digest
 FROM management.test_evidence e LEFT JOIN management.api_revisions r ON r.id=e.api_revision_id WHERE r.api_id=$1 OR e.candidate_api_id=$1 ORDER BY e.created_at DESC,e.id DESC LIMIT 1`, id).
 		Scan(&out.ID, &out.APIRevisionID, &out.APIDigest, &out.ServiceRevisionID, &out.CompilerDigest, &out.PolicyDigest, &out.CreatedAt, &out.Mode, &out.Passed, &out.Asserted, &out.CaseKey, &out.SuccessfulCase, &out.ChangeSetID, &out.ServiceTarget, &out.ServiceDigest)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -15,7 +15,6 @@ import (
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	managementmcp "github.com/sonaops/sonaops-connect/internal/mcp"
 	"github.com/sonaops/sonaops-connect/internal/platform"
-	"github.com/sonaops/sonaops-connect/internal/platform/store"
 	"github.com/sonaops/sonaops-connect/internal/webhook"
 )
 
@@ -749,47 +748,4 @@ func mcpServiceError(err error) error {
 	default:
 		return err
 	}
-}
-
-func (s *service) apiDraft(w http.ResponseWriter, r *http.Request) {
-	id := entityID(w, r)
-	if id == "" {
-		return
-	}
-	rows, err := s.DB.Query(r.Context(), draftRows+" WHERE a.id=$1", id)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	drafts, err := collectDrafts(rows)
-	if err == nil && len(drafts) != 1 {
-		err = pgx.ErrNoRows
-	}
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	item := &drafts[0]
-	apiID, _ := platform.ParseUUID(id)
-	publication, err := store.New(s.DB).GetAPIPublication(r.Context(), apiID)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	item.Published, item.PublicationStatus = publication.Published, publication.PublicationStatus
-	item.PublishedProductID, item.PublishedProduct = publication.PublishedProductID, publication.PublishedProductName
-	item.PublishedGroupID, item.PublishedGroup = publication.PublishedGroupID, publication.PublishedGroupName
-	item.TestEvidence, err = s.latestTestEvidence(r.Context(), id)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	item.Route.SchemaCatalog, err = loadSchemaCatalog(r.Context(), s.DB, item.Route)
-	if err == nil {
-		err = validateDraft(item.Route)
-	}
-	if err != nil {
-		item.ValidationError = err.Error()
-	}
-	platform.JSON(w, 200, item)
 }

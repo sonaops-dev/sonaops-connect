@@ -1,0 +1,321 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/sonaops/sonaops-connect/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
+)
+
+type api struct {
+	PublishedProductID string            `json:"published_product_id,omitempty"`
+	PublishedProduct   string            `json:"published_product,omitempty"`
+	PublishedGroupID   string            `json:"published_group_id,omitempty"`
+	PublishedGroup     string            `json:"published_group,omitempty"`
+	Service            string            `json:"service"`
+	TestEvidence       *testEvidenceView `json:"test_evidence"`
+	contract.Route
+	Key               string `json:"key"`
+	GroupKey          string `json:"group_key"`
+	Revision          string `json:"revision"`
+	Enabled           bool   `json:"enabled"`
+	Published         bool   `json:"published"`
+	Generation        int64  `json:"generation"`
+	PublicationStatus string `json:"publication_status"`
+	ValidationError   string `json:"validation_error,omitempty"`
+}
+
+const draftRows = `SELECT a.id::text,management.api_definition(a),g.name,a.enabled,a.key,g.key,a.draft_generation,u.name,p.id::text,p.name
+FROM management.apis a JOIN management.api_groups g ON g.id=a.group_id
+JOIN management.services u ON u.id=a.service_id JOIN management.products p ON p.id=g.product_id`
+
+type apiDraftForm struct {
+	contract.Route
+	Key        string `json:"key,omitempty"`
+	Revision   string `json:"revision,omitempty"`
+	Generation int64  `json:"generation"`
+}
+
+func collectDrafts(rows pgx.Rows) ([]api, error) {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (api, error) {
+		var item api
+		var id, groupName, productID, productName string
+		var draft []byte
+		if err := row.Scan(&id, &draft, &groupName, &item.Enabled, &item.Key, &item.GroupKey, &item.Generation, &item.Service, &productID, &productName); err != nil {
+			return item, err
+		}
+		if err := json.Unmarshal(draft, &item.Route); err != nil {
+			return item, err
+		}
+		item.ID, item.Group, item.ProductID, item.Product = id, groupName, productID, productName
+		var err error
+		item.Revision, err = draftRevision(item.Route)
+		return item, err
+	})
+}
+
+func (s *service) createAPI(w http.ResponseWriter, r *http.Request) { s.saveAPI(w, r, true) }
+
+func (s *service) updateAPI(w http.ResponseWriter, r *http.Request) { s.saveAPI(w, r, false) }
+
+func (s *service) enableAPI(w http.ResponseWriter, r *http.Request) {
+	s.enable(w, r, "UPDATE management.apis SET enabled=$2 WHERE id=$1", "api")
+}
+
+func (s *service) saveAPI(w http.ResponseWriter, r *http.Request, create bool) {
+	id := ""
+	if !create {
+		if id = entityID(w, r); id == "" {
+			return
+		}
+	}
+	var in apiDraftForm
+	if !decode(w, r, &in) {
+		return
+	}
+	out, err := s.persistAPIDraft(r.Context(), in.Route, id, in.Key, in.Revision, in.Generation)
+	status := http.StatusOK
+	if create {
+		status = http.StatusCreated
+	}
+	s.writeBundleResult(w, r, out, status, err)
+}
+
+func validateDraft(route contract.Route) error {
+	if !platform.IsUUID(route.GroupID) || !platform.IsUUID(route.ServiceID) {
+		return errors.New("Invalid group or service")
+	}
+	return contract.Validate(route)
+}
+
+// Split editable metadata from the nested contract before saving a working draft.
+func draftDefinition(route contract.Route) (map[string]json.RawMessage, error) {
+	var definition map[string]json.RawMessage
+	raw, err := json.Marshal(storageRoute(route))
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &definition); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"name", "description", "method", "path", "group_id", "service_id"} {
+		delete(definition, key)
+	}
+	return definition, nil
+}
+
+func draftRevision(route contract.Route) (string, error) {
+	data, err := contract.CanonicalConfigJSON(storageRoute(route))
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id, key, expectedRevision string, generation int64) (api, error) {
+	var out api
+	if id != "" {
+		if err := s.requireResource(ctx, "apis:write", "api", id); err != nil {
+			return out, err
+		}
+	}
+	if err := s.requireResource(ctx, "apis:write", "api_group", route.GroupID); err != nil {
+		return out, err
+	}
+	if err := s.requireResource(ctx, "apis:write", "service", route.ServiceID); err != nil {
+		return out, err
+	}
+	route, err := s.schemaRoute(ctx, route)
+	if err != nil {
+		return out, err
+	}
+	route.Name = strings.TrimSpace(route.Name)
+	if key != "" && !contract.ResourceKey(key) {
+		return out, bundleInputError("Invalid stable API key")
+	}
+	if err := validateWorkingDraft(route); err != nil {
+		return out, bundleInputError(err.Error())
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	out, err = s.persistAPIDraftTx(ctx, tx, route, id, key, expectedRevision, generation)
+	if err != nil {
+		return out, err
+	}
+	return out, tx.Commit(ctx)
+}
+
+func (s *service) persistAPIDraftTx(ctx context.Context, tx pgx.Tx, route contract.Route, id, key, expectedRevision string, generation int64) (api, error) {
+	var out api
+	if err := validateGroupService(ctx, tx, route.GroupID, route.ServiceID); err != nil {
+		return out, err
+	}
+	out.Route, out.Key = storageRoute(route), key
+	draft, err := draftDefinition(out.Route)
+	if err != nil {
+		return out, err
+	}
+	action := "api.created"
+	if id == "" {
+		out.Enabled = true
+		err = tx.QueryRow(ctx, `INSERT INTO management.apis(group_id,service_id,name,description,method,path,draft_definition,key)
+VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce(nullif($8,''),'api-' || replace(gen_random_uuid()::text,'-',''))) RETURNING id::text,key,draft_generation`,
+			route.GroupID, route.ServiceID, route.Name, route.Description, route.Method, route.Path, draft, key).Scan(&out.ID, &out.Key, &out.Generation)
+	} else {
+		action = "api.updated"
+		var currentDraft []byte
+		err = tx.QueryRow(ctx, "SELECT key,management.api_definition(a),enabled,draft_generation FROM management.apis a WHERE id=$1 FOR UPDATE", id).
+			Scan(&out.Key, &currentDraft, &out.Enabled, &out.Generation)
+		if err != nil {
+			return out, err
+		}
+		if generation != out.Generation {
+			return out, releaseFault{"API draft changed; reload before saving"}
+		}
+		if key != "" && key != out.Key {
+			return out, releaseFault{"Stable API key cannot be changed"}
+		}
+		if expectedRevision != "" {
+			var current contract.Route
+			if err := json.Unmarshal(currentDraft, &current); err != nil {
+				return out, err
+			}
+			currentRevision, err := draftRevision(current)
+			if err != nil {
+				return out, err
+			}
+			if currentRevision != expectedRevision {
+				return out, releaseFault{"API draft changed; review the current draft again"}
+			}
+		}
+		var oldRoute contract.Route
+		if err := json.Unmarshal(currentDraft, &oldRoute); err != nil {
+			return out, err
+		}
+		if oldRoute.GroupID != route.GroupID {
+			if err := s.requireResource(ctx, "apis:write", "api_group", oldRoute.GroupID); err != nil {
+				return out, err
+			}
+		}
+		err = tx.QueryRow(ctx, `UPDATE management.apis SET group_id=$2,service_id=$3,name=$4,description=$5,method=$6,path=$7,draft_definition=$8
+WHERE id=$1 RETURNING draft_generation`, id, route.GroupID, route.ServiceID,
+			route.Name, route.Description, route.Method, route.Path, draft).Scan(&out.Generation)
+		out.ID = id
+	}
+	if err != nil {
+		return out, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT g.name,g.key,p.id::text,p.name,u.name FROM management.api_groups g
+JOIN management.products p ON p.id=g.product_id JOIN management.services u ON u.id=$2 WHERE g.id=$1`,
+		route.GroupID, route.ServiceID).Scan(&out.Group, &out.GroupKey, &out.ProductID, &out.Product, &out.Service); err != nil {
+		return out, err
+	}
+	out.Revision, err = draftRevision(out.Route)
+	if err != nil {
+		return out, err
+	}
+	if id == "" {
+		if err := s.grantCreatedAPI(ctx, tx, out.ID, route.GroupID, route.ServiceID); err != nil {
+			return out, err
+		}
+	}
+	if err := audit(ctx, tx, action, out.ID); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// Working drafts are structurally bounded but need not be executable.
+func validateWorkingDraft(route contract.Route) error {
+	if strings.HasPrefix(route.Path, contract.WebhookPublicPathPrefix) || route.Path == "/api/webhooks" {
+		return errors.New("Use an inbound endpoint for /api/webhooks")
+	}
+	if !contract.ValidProcessingMode(route.RequestMode) || !contract.ValidProcessingMode(route.ResponseMode) {
+		return errors.New("Select both request and response processing modes")
+	}
+	if !platform.IsUUID(route.GroupID) || !platform.IsUUID(route.ServiceID) {
+		return errors.New("Select an API group and service")
+	}
+	if len(route.Name) > 120 || len(route.Description) > 4000 || len(route.Path) > 2048 || len(route.ServicePath) > 2048 {
+		return errors.New("API draft metadata exceeds its size limit")
+	}
+	raw, err := json.Marshal(route)
+	if err != nil || len(raw) > 1<<20 {
+		return errors.New("API draft exceeds its size limit")
+	}
+	return nil
+}
+
+func (s *service) apiDraft(w http.ResponseWriter, r *http.Request) {
+	id := entityID(w, r)
+	if id == "" {
+		return
+	}
+	item, err := s.readAPIDraft(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	platform.JSON(w, http.StatusOK, item)
+}
+
+func (s *service) readAPIDraft(ctx context.Context, id string) (api, error) {
+	var item api
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return item, err
+	}
+	defer tx.Rollback(ctx)
+	if err := requireResourceWith(ctx, tx.QueryRow, "apis:read", "api", id); err != nil {
+		return item, err
+	}
+	rows, err := tx.Query(ctx, draftRows+" WHERE a.id=$1", id)
+	if err != nil {
+		return item, err
+	}
+	drafts, err := collectDrafts(rows)
+	if err != nil {
+		return item, err
+	}
+	if len(drafts) != 1 {
+		return item, pgx.ErrNoRows
+	}
+	item = drafts[0]
+	apiID, _ := platform.ParseUUID(id)
+	publication, err := store.New(tx).GetAPIPublication(ctx, apiID)
+	if err != nil {
+		return item, err
+	}
+	item.Published, item.PublicationStatus = publication.Published, publication.PublicationStatus
+	item.PublishedProductID, item.PublishedProduct = publication.PublishedProductID, publication.PublishedProductName
+	item.PublishedGroupID, item.PublishedGroup = publication.PublishedGroupID, publication.PublishedGroupName
+	item.TestEvidence, err = latestTestEvidence(ctx, tx, id)
+	if err != nil {
+		return item, err
+	}
+	item.Route.SchemaCatalog, err = loadSchemaCatalog(ctx, tx, item.Route)
+	if err == nil {
+		err = validateDraft(item.Route)
+	} else {
+		var invalid bundleInputError
+		if !errors.As(err, &invalid) {
+			return item, err
+		}
+	}
+	if err != nil {
+		item.ValidationError = err.Error()
+	}
+	return item, tx.Commit(ctx)
+}
