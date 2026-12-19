@@ -115,7 +115,7 @@ func (s *Service) serveInboundWebhook(w http.ResponseWriter, r *http.Request, ba
 	record.clock.phase(phaseRequestMapping)
 	body, err := contract.DecodeJSON(raw)
 	if err != nil {
-		respondInputError(w, record, &inputError{400, "INVALID_BODY", "Webhook body must contain one JSON value", ""})
+		respondInputError(w, record, &inputError{400, "INVALID_BODY", "Webhook body must contain one JSON value", "body"})
 		return
 	}
 	invocation := contract.Invocation{

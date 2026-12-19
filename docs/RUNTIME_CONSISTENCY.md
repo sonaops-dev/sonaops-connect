@@ -206,7 +206,7 @@ In the console, open call analysis and select contract deviations. The managemen
 `GET /logs/analysis` operation accepts `deviations=true` and `upstream_id` in
 addition to the time, API, release and terminal filters of the log list.
 Gateway records the selected upstream ID at routing time and a bounded category
-for rejected request fields, malformed queries, unsupported input media, invalid
+for rejected request fields, malformed queries and JSON bodies, unsupported input media, invalid
 messages and invalid upstream responses/events. These are observed terminal
 failures only. No request or response samples, validator messages, field names
 or values are stored. A business code alone cannot create a deviation.

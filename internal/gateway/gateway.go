@@ -554,7 +554,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 
 func respondInputError(w http.ResponseWriter, record *callRecord, err *inputError) {
 	// Never persist user-controlled field names, field values or validator text.
-	if err.code == "INVALID_FIELD" {
+	if err.code == "INVALID_FIELD" || (err.code == "INVALID_BODY" && err.field == "body") {
 		prefix, _, _ := strings.Cut(err.field, ".")
 		switch prefix {
 		case "path", "header", "query", "body":

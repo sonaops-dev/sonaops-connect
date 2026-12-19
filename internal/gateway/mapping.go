@@ -54,7 +54,7 @@ func readRequest(w http.ResponseWriter, r *http.Request, path map[string]string)
 	}
 	input.Body, err = contract.DecodeJSON(raw)
 	if err != nil {
-		return input, &inputError{400, "INVALID_BODY", "Request body must contain one JSON value", ""}
+		return input, &inputError{400, "INVALID_BODY", "Request body must contain one JSON value", "body"}
 	}
 	input.HasBody = true
 	return input, nil

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -27,5 +28,25 @@ func TestBoundedDeviation(t *testing.T) {
 		if record.deviation() != "" {
 			t.Fatal("timeout is not proof of contract deviation")
 		}
+	}
+}
+
+func TestBodyDeviationRequiresValidatorEvidence(t *testing.T) {
+	request := httptest.NewRequest("POST", "/", strings.NewReader(`{"secret":`))
+	request.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	_, err := readRequest(w, request, nil)
+	if err == nil {
+		t.Fatal("malformed JSON accepted")
+	}
+	record := &callRecord{}
+	respondInputError(w, record, err)
+	if record.deviation() != "request_body" || strings.Contains(w.Body.String(), "secret") {
+		t.Fatal("expected bounded JSON deviation")
+	}
+	record = &callRecord{}
+	respondInputError(httptest.NewRecorder(), record, &inputError{400, "INVALID_BODY", "reader failed", ""})
+	if record.deviation() != "" {
+		t.Fatal("reader failure is not a contract deviation")
 	}
 }

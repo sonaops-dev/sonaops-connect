@@ -151,7 +151,7 @@ func (c *callRecord) deviation() string {
 		}
 	case reasonRequestRejected:
 		switch c.code {
-		case "INVALID_FIELD":
+		case "INVALID_FIELD", "INVALID_BODY":
 			return c.inputDeviation
 		case "INVALID_QUERY":
 			return "request_query"
