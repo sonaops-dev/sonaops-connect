@@ -54,13 +54,13 @@ func (q *Queries) GetAPIPublication(ctx context.Context, apiID pgtype.UUID) (Get
 
 const insertReleaseCatalog = `-- name: InsertReleaseCatalog :exec
 INSERT INTO management.release_api_catalog (
-  version_id, api_id, service_id, product_id, group_id, group_name, draft_hash, public_definition, replacement_version
+  version_id, api_id, service_id, product_id, group_id, group_name, draft_hash, public_definition, replacement_version, required_api_ids
 )
 SELECT $1::bigint, entry.api_id, entry.service_id, entry.product_id, entry.group_id, entry.group_name,
-       sha256(convert_to(entry.draft::text, 'UTF8')), entry.public_definition, entry.replacement_version
+       sha256(convert_to(entry.draft::text, 'UTF8')), entry.public_definition, entry.replacement_version, entry.required_api_ids
 FROM jsonb_to_recordset($2::jsonb) AS entry(
   api_id uuid, service_id uuid, product_id uuid, group_id uuid, group_name text,
-  draft jsonb, public_definition jsonb, replacement_version text
+  draft jsonb, public_definition jsonb, replacement_version text, required_api_ids uuid[]
 )
 `
 
@@ -206,6 +206,51 @@ func (q *Queries) ListAPISummaries(ctx context.Context, arg ListAPISummariesPara
 	return items, nil
 }
 
+const listGrantableAPIs = `-- name: ListGrantableAPIs :many
+SELECT a.id::text FROM management.release_api_catalog catalog
+JOIN management.apis a ON a.id = catalog.api_id AND a.enabled AND a.consumer_retired_at IS NULL
+  AND (a.consumer_sunset_at IS NULL OR a.consumer_sunset_at > now())
+JOIN management.services s ON s.id = catalog.service_id AND s.enabled
+WHERE catalog.version_id = $1::bigint
+  AND (catalog.api_id = ANY($2::text[]::uuid[])
+    OR catalog.product_id = ANY($3::text[]::uuid[])
+    OR catalog.group_id = ANY($4::text[]::uuid[]))
+  AND coalesce(catalog.public_definition->'consumer_version'->>'state', 'active') = 'active'
+ORDER BY a.id FOR SHARE OF a,s
+`
+
+type ListGrantableAPIsParams struct {
+	VersionID  int64
+	ApiIds     []string
+	ProductIds []string
+	GroupIds   []string
+}
+
+func (q *Queries) ListGrantableAPIs(ctx context.Context, arg ListGrantableAPIsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listGrantableAPIs,
+		arg.VersionID,
+		arg.ApiIds,
+		arg.ProductIds,
+		arg.GroupIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var a_id string
+		if err := rows.Scan(&a_id); err != nil {
+			return nil, err
+		}
+		items = append(items, a_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPublicCatalog = `-- name: ListPublicCatalog :many
 SELECT catalog.public_definition, product.name AS product_name, catalog.replacement_version
 FROM gateway.active active
@@ -243,4 +288,88 @@ func (q *Queries) ListPublicCatalog(ctx context.Context, developerID pgtype.UUID
 		return nil, err
 	}
 	return items, nil
+}
+
+const listReleasedGrantMembers = `-- name: ListReleasedGrantMembers :many
+SELECT api_id::text FROM management.release_api_catalog
+WHERE version_id = $1::bigint
+  AND (product_id = ANY($2::text[]::uuid[])
+    OR group_id = ANY($3::text[]::uuid[]))
+ORDER BY api_id
+`
+
+type ListReleasedGrantMembersParams struct {
+	VersionID  int64
+	ProductIds []string
+	GroupIds   []string
+}
+
+func (q *Queries) ListReleasedGrantMembers(ctx context.Context, arg ListReleasedGrantMembersParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listReleasedGrantMembers, arg.VersionID, arg.ProductIds, arg.GroupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var api_id string
+		if err := rows.Scan(&api_id); err != nil {
+			return nil, err
+		}
+		items = append(items, api_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReleasedGrantRequirements = `-- name: ListReleasedGrantRequirements :many
+SELECT api_id::text AS api_id, required_api_ids::text[] AS required_api_ids,
+       coalesce(public_definition->'consumer_version'->>'state', 'active')::text AS consumer_state
+FROM management.release_api_catalog
+WHERE version_id = $1::bigint AND api_id = ANY($2::text[]::uuid[])
+ORDER BY api_id
+`
+
+type ListReleasedGrantRequirementsParams struct {
+	VersionID int64
+	ApiIds    []string
+}
+
+type ListReleasedGrantRequirementsRow struct {
+	ApiID          string
+	RequiredApiIds []string
+	ConsumerState  string
+}
+
+func (q *Queries) ListReleasedGrantRequirements(ctx context.Context, arg ListReleasedGrantRequirementsParams) ([]ListReleasedGrantRequirementsRow, error) {
+	rows, err := q.db.Query(ctx, listReleasedGrantRequirements, arg.VersionID, arg.ApiIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReleasedGrantRequirementsRow
+	for rows.Next() {
+		var i ListReleasedGrantRequirementsRow
+		if err := rows.Scan(&i.ApiID, &i.RequiredApiIds, &i.ConsumerState); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockActiveGrantRelease = `-- name: LockActiveGrantRelease :one
+SELECT coalesce(version_id, 0)::bigint FROM gateway.active FOR SHARE
+`
+
+func (q *Queries) LockActiveGrantRelease(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, lockActiveGrantRelease)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }

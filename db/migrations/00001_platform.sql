@@ -439,9 +439,12 @@ CREATE TABLE management.release_api_catalog (
   group_name text NOT NULL,
   draft_hash bytea NOT NULL CHECK (octet_length(draft_hash) = 32),
   replacement_version text NOT NULL,
+  required_api_ids uuid[] NOT NULL CHECK (cardinality(required_api_ids) <= 2 AND array_position(required_api_ids, NULL) IS NULL),
   public_definition jsonb NOT NULL CHECK (jsonb_typeof(public_definition) = 'object'),
   PRIMARY KEY (version_id, api_id)
 );
+CREATE INDEX release_api_catalog_product ON management.release_api_catalog(version_id, product_id, api_id);
+CREATE INDEX release_api_catalog_group ON management.release_api_catalog(version_id, group_id, api_id);
 CREATE TRIGGER immutable_release_api_catalog BEFORE UPDATE OR DELETE ON management.release_api_catalog
   FOR EACH ROW EXECUTE FUNCTION management.reject_revision_mutation();
 

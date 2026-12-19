@@ -12,6 +12,7 @@ import (
 )
 
 type releaseCatalogEntry struct {
+	RequiredAPIIDs     []string           `json:"required_api_ids"`
 	ReplacementVersion string             `json:"replacement_version"`
 	APIID              string             `json:"api_id"`
 	ServiceID          string             `json:"service_id"`
@@ -24,6 +25,7 @@ type releaseCatalogEntry struct {
 
 func storeReleaseCatalog(ctx context.Context, tx pgx.Tx, version int64, snapshot contract.Snapshot) error {
 	entries := make([]releaseCatalogEntry, 0, len(snapshot.Routes))
+	requirements := contract.TaskDependencies(snapshot.Routes)
 	for _, route := range snapshot.Routes {
 		route.SchemaCatalog = snapshot.Schemas
 		document, err := route.PublicAPI()
@@ -33,6 +35,7 @@ func storeReleaseCatalog(ctx context.Context, tx pgx.Tx, version int64, snapshot
 		entry := releaseCatalogEntry{
 			APIID: route.ID, ServiceID: route.ServiceID, ProductID: route.ProductID,
 			GroupID: route.GroupID, GroupName: route.Group, Draft: storageRoute(route), Public: document,
+			RequiredAPIIDs: append([]string{}, requirements[route.ID]...),
 		}
 		if route.ConsumerVersion != nil {
 			entry.ReplacementVersion = route.ConsumerVersion.ReplacementVersion

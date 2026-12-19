@@ -9,25 +9,33 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/contract"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
 func checkNewAPIGrants(ctx context.Context, tx pgx.Tx, added, selected []string) error {
 	if len(added) == 0 {
 		return nil
 	}
-	var version int64
-	if err := tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active FOR SHARE").Scan(&version); err != nil {
-		return err
-	}
-	snapshot, err := loadRelease(ctx, tx, version)
+	version, err := store.New(tx).LockActiveGrantRelease(ctx)
 	if err != nil {
 		return err
 	}
-	dependencies := contract.TaskDependencies(snapshot.Routes)
-	for _, route := range snapshot.Routes {
-		if route.ConsumerVersion != nil && route.ConsumerVersion.State != contract.ConsumerActive && slices.Contains(added, route.ID) {
-			return releaseFault{fmt.Sprintf("Consumer API %s no longer accepts new grants", route.ID)}
+	return validatePublishedGrantRequirements(ctx, tx, version, added, selected)
+}
+
+func validatePublishedGrantRequirements(ctx context.Context, tx pgx.Tx, version int64, added, selected []string) error {
+	requirements, err := store.New(tx).ListReleasedGrantRequirements(ctx, store.ListReleasedGrantRequirementsParams{
+		VersionID: version, ApiIds: added,
+	})
+	if err != nil {
+		return err
+	}
+	dependencies := make(map[string][]string, len(requirements))
+	for _, requirement := range requirements {
+		if requirement.ConsumerState != contract.ConsumerActive {
+			return releaseFault{fmt.Sprintf("Consumer API %s no longer accepts new grants", requirement.ApiID)}
 		}
+		dependencies[requirement.ApiID] = requirement.RequiredApiIds
 	}
 	for _, id := range added {
 		if missing := missingTaskGrants(dependencies[id], selected); len(missing) > 0 {

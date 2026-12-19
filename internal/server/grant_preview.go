@@ -11,8 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
 type grantSelector struct {
@@ -58,7 +58,7 @@ func (in grantPreviewInput) valid() bool {
 	return true
 }
 
-func expandGrantSelector(ctx context.Context, tx pgx.Tx, selection *grantSelector, routes []contract.Route, eligible map[string]bool) (map[string]bool, error) {
+func expandGrantSelector(ctx context.Context, tx pgx.Tx, selection *grantSelector, version int64, onlyAvailable bool) (map[string]bool, error) {
 	ids := make(map[string]bool)
 	if selection == nil {
 		return ids, nil
@@ -72,12 +72,24 @@ func expandGrantSelector(ctx context.Context, tx pgx.Tx, selection *grantSelecto
 	for _, id := range selection.APIIDs {
 		ids[id] = true
 	}
-	for _, route := range routes {
-		if eligible != nil && !eligible[route.ID] {
-			continue
+	if len(selection.ProductIDs)+len(selection.GroupIDs) != 0 {
+		q := store.New(tx)
+		var members []string
+		var err error
+		if onlyAvailable {
+			members, err = q.ListGrantableAPIs(ctx, store.ListGrantableAPIsParams{
+				VersionID: version, ProductIds: selection.ProductIDs, GroupIds: selection.GroupIDs,
+			})
+		} else {
+			members, err = q.ListReleasedGrantMembers(ctx, store.ListReleasedGrantMembersParams{
+				VersionID: version, ProductIds: selection.ProductIDs, GroupIds: selection.GroupIDs,
+			})
 		}
-		if slices.Contains(selection.ProductIDs, route.ProductID) || slices.Contains(selection.GroupIDs, route.GroupID) {
-			ids[route.ID] = true
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range members {
+			ids[id] = true
 		}
 	}
 	for _, id := range selection.ExcludeAPIIDs {
@@ -135,26 +147,15 @@ func buildGrantPreview(ctx context.Context, tx pgx.Tx, id string, in grantPrevie
  FROM management.developers WHERE id=$1`, id).Scan(&p.Generation, &current); err != nil {
 		return p, err
 	}
-	var version int64
-	if err := tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active FOR SHARE").Scan(&version); err != nil {
-		return p, err
-	}
-	snapshot, err := loadRelease(ctx, tx, version)
+	version, err := store.New(tx).LockActiveGrantRelease(ctx)
 	if err != nil {
 		return p, err
 	}
-	var eligible map[string]bool
-	if in.Add != nil && len(in.Add.ProductIDs)+len(in.Add.GroupIDs) != 0 {
-		eligible, err = grantAvailableAPIs(ctx, tx, snapshot.Routes, in.Add)
-		if err != nil {
-			return p, err
-		}
-	}
-	add, err := expandGrantSelector(ctx, tx, in.Add, snapshot.Routes, eligible)
+	add, err := expandGrantSelector(ctx, tx, in.Add, version, true)
 	if err != nil {
 		return p, err
 	}
-	remove, err := expandGrantSelector(ctx, tx, in.Remove, snapshot.Routes, nil)
+	remove, err := expandGrantSelector(ctx, tx, in.Remove, version, false)
 	if err != nil {
 		return p, err
 	}
@@ -177,7 +178,7 @@ func buildGrantPreview(ctx context.Context, tx pgx.Tx, id string, in grantPrevie
 			delete(granted, apiID)
 		}
 	}
-	if err := validateGrantAdditions(ctx, tx, snapshot, p.Added, slices.Sorted(maps.Keys(granted))); err != nil {
+	if err := validateGrantAdditions(ctx, tx, version, p.Added, slices.Sorted(maps.Keys(granted))); err != nil {
 		return p, err
 	}
 	access := managementAccess(ctx)
@@ -204,52 +205,20 @@ func buildGrantPreview(ctx context.Context, tx pgx.Tx, id string, in grantPrevie
 	return p, err
 }
 
-func grantAvailableAPIs(ctx context.Context, tx pgx.Tx, routes []contract.Route, selector *grantSelector) (map[string]bool, error) {
-	apiIDs, serviceIDs := []string{}, []string{}
-	for _, route := range routes {
-		if route.ConsumerVersion != nil && route.ConsumerVersion.State != contract.ConsumerActive {
-			continue
-		}
-		if selector != nil && !slices.Contains(selector.ProductIDs, route.ProductID) &&
-			!slices.Contains(selector.GroupIDs, route.GroupID) && !slices.Contains(selector.APIIDs, route.ID) {
-			continue
-		}
-		apiIDs = append(apiIDs, route.ID)
-		serviceIDs = append(serviceIDs, route.ServiceID)
-	}
-	rows, err := tx.Query(ctx, `SELECT a.id::text
-FROM unnest($1::uuid[],$2::uuid[]) request(api_id,service_id)
-JOIN management.apis a ON a.id=request.api_id JOIN management.services s ON s.id=request.service_id
-WHERE a.enabled AND a.consumer_retired_at IS NULL AND (a.consumer_sunset_at IS NULL OR a.consumer_sunset_at>now()) AND s.enabled
-ORDER BY a.id FOR SHARE OF a,s`, apiIDs, serviceIDs)
-	if err != nil {
-		return nil, err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
-	eligible := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		eligible[id] = true
-	}
-	return eligible, nil
-}
-
-func validateGrantAdditions(ctx context.Context, tx pgx.Tx, snapshot contract.Snapshot, added, final []string) error {
+func validateGrantAdditions(ctx context.Context, tx pgx.Tx, version int64, added, final []string) error {
 	if len(added) == 0 {
 		return nil
 	}
-	eligible, err := grantAvailableAPIs(ctx, tx, snapshot.Routes, &grantSelector{APIIDs: added})
+	available, err := store.New(tx).ListGrantableAPIs(ctx, store.ListGrantableAPIsParams{
+		VersionID: version, ApiIds: added,
+	})
 	if err != nil {
 		return err
 	}
-	for _, id := range added {
-		if !eligible[id] {
-			return releaseFault{"New grants require published and currently available APIs"}
-		}
+	if len(available) != len(added) {
+		return releaseFault{"New grants require published and currently available APIs"}
 	}
-	return checkNewAPIGrants(ctx, tx, added, final)
+	return validatePublishedGrantRequirements(ctx, tx, version, added, final)
 }
 
 func (s *service) previewDeveloperAPIs(w http.ResponseWriter, r *http.Request) {

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
+	"github.com/sonaops/sonaops-connect/internal/platform/store"
 )
 
 type developer struct {
@@ -304,17 +305,12 @@ func (s *service) createDeveloper(w http.ResponseWriter, r *http.Request) {
 		defer tx.Rollback(ctx)
 		// Hold the active release lock until Auth finishes writing the
 		// account and its initial grants in its own transaction.
-		var version int64
-		if err := tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active FOR SHARE").Scan(&version); err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		snapshot, err := loadRelease(ctx, tx, version)
+		version, err := store.New(tx).LockActiveGrantRelease(ctx)
 		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
-		if err := validateGrantAdditions(ctx, tx, snapshot, in.APIIDs, in.APIIDs); err != nil {
+		if err := validateGrantAdditions(ctx, tx, version, in.APIIDs, in.APIIDs); err != nil {
 			s.fail(w, r, err)
 			return
 		}
