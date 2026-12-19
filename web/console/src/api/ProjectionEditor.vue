@@ -137,7 +137,7 @@ function confirmChange() {
     ref="root"
   >
     <div class="fields">
-      <div class="columns heading">
+      <div class="columns heading column-heading">
         <span>{{
           t(message ? 'workspace.socketSource' : 'projectionEditor.upstreamSourcePath')
         }}</span
@@ -282,7 +282,6 @@ function confirmChange() {
   align-items: center;
   text-align: start;
   min-height: 44px;
-  color: var(--color-text-2);
   padding: 8px;
   width: 100%;
   background: transparent;
@@ -293,7 +292,10 @@ function confirmChange() {
 }
 .heading {
   cursor: default;
-  background: var(--color-fill-2);
+  background: var(--color-fill-1);
+}
+button.columns {
+  color: var(--color-text-2);
 }
 button.columns:hover {
   background: var(--color-fill-1);
@@ -321,10 +323,5 @@ button.columns[aria-pressed='true'] {
 .editor {
   border-radius: 6px;
   background: var(--color-bg-2);
-}
-.heading {
-  font-size: 13px;
-  color: var(--color-text-2);
-  background: var(--color-fill-1);
 }
 </style>

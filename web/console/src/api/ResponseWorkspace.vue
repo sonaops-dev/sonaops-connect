@@ -285,7 +285,7 @@ function confirmChange() {
         :class="{ raw: route.public_response.format === 'raw' }"
       >
         <div
-          class="rule-fields headings"
+          class="rule-fields headings column-heading"
           aria-hidden="true"
         >
           <span
@@ -472,8 +472,6 @@ i {
 .headings {
   background: var(--color-fill-1);
   padding: 10px 12px;
-  color: var(--color-text-2);
-  font-size: 13px;
 }
 .rule-fields label {
   display: grid;

@@ -260,7 +260,7 @@ function reveal(event: Event) {
           class="rows"
         >
           <div
-            class="header"
+            class="header column-heading"
             :class="{ path: key === 'path' }"
           >
             <span>{{ t('common.name') }}</span
@@ -462,8 +462,6 @@ function reveal(event: Event) {
   gap: 8px;
   align-items: center;
   min-height: 36px;
-  font-size: 13px;
-  color: var(--color-text-2);
   background: var(--color-fill-1);
   padding: 4px 8px;
 }

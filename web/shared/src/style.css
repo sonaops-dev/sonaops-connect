@@ -81,11 +81,23 @@ h4 {
 }
 h2,
 h3,
-h4 {
+h4,
+.section-title,
+.column-heading,
+.business-table thead th {
   color: var(--color-text-1);
   font-size: 14px;
-  font-weight: 400;
+  font-weight: 500;
   line-height: 22px;
+}
+dt {
+  color: var(--color-text-2);
+}
+dd {
+  color: var(--color-text-1);
+}
+dd :where(small, time, code, pre) {
+  color: var(--color-text-2);
 }
 small,
 time {
@@ -453,6 +465,9 @@ body[arco-theme='dark'] {
 }
 .sidebar .arco-menu-item.arco-menu-selected .nav-link svg {
   color: inherit;
+}
+.nav-link[aria-current='page'] {
+  font-weight: 500;
 }
 .nav-link span {
   min-width: 0;

@@ -148,7 +148,7 @@ function confirmRemove() {
     </div>
     <div class="variables">
       <div class="variable-heading">
-        <span>{{ locale === 'zh-CN' ? '输入变量' : 'Input variables' }}</span>
+        <h3>{{ locale === 'zh-CN' ? '输入变量' : 'Input variables' }}</h3>
         <Button
           type="text"
           size="small"

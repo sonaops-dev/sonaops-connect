@@ -270,7 +270,7 @@ const alerts = computed(() => {
             </header>
             <table
               v-if="data.top_apis[sort].length"
-              class="ranking"
+              class="ranking business-table"
             >
               <thead>
                 <tr>
@@ -628,7 +628,6 @@ small {
   text-align: right;
   padding: 8px 4px;
   border-bottom: 1px solid var(--color-border-2);
-  font-weight: 400;
   overflow-wrap: anywhere;
 }
 .ranking th:first-child {
@@ -637,7 +636,10 @@ small {
 }
 .ranking thead {
   background: var(--color-fill-1);
-  color: var(--color-text-2);
+}
+.ranking tbody th {
+  color: var(--color-text-1);
+  font-weight: 400;
 }
 .ranking tbody tr:hover {
   background: var(--color-fill-1);
@@ -724,7 +726,8 @@ li {
   .ranking td::before {
     content: attr(data-label);
     display: block;
-    color: var(--color-text-2);
+    color: var(--color-text-1);
+    font-weight: 500;
     line-height: 20px;
   }
   li {

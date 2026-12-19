@@ -1270,7 +1270,6 @@ useListPosition(() => !!(selected.value || form.value))
   gap: 8px;
 }
 .endpoint code {
-  font-size: 14px;
   user-select: all;
 }
 .policy-fields {

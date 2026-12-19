@@ -101,7 +101,7 @@ function hint(key: keyof GovernanceLimits) {
   <div class="limit-fields">
     <p class="muted">{{ upstream ? t('governance.upstreamHelp') : t('governance.help') }}</p>
     <div class="matrix">
-      <div class="matrix-row columns">
+      <div class="matrix-row columns column-heading">
         <span>{{ zh ? '统计范围' : 'Scope' }}</span>
         <span
           v-for="metric in metrics"
@@ -171,7 +171,6 @@ function hint(key: keyof GovernanceLimits) {
 }
 .columns {
   background: var(--color-fill-1);
-  color: var(--color-text-2);
 }
 .scope {
   line-height: 32px;

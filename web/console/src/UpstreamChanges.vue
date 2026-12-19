@@ -20,7 +20,7 @@ const rows = computed(() => upstreamChanges(props.current, props.next, props.pro
   >
     <table
       v-if="current"
-      class="change-table"
+      class="change-table business-table"
     >
       <thead>
         <tr>
@@ -78,7 +78,6 @@ const rows = computed(() => upstreamChanges(props.current, props.next, props.pro
   vertical-align: top;
   text-align: start;
   border-block-end: 1px solid var(--color-border-2);
-  font-weight: 400;
 }
 .change-table thead th {
   background: var(--color-fill-2);
@@ -86,7 +85,9 @@ const rows = computed(() => upstreamChanges(props.current, props.next, props.pro
 .change-table th:first-child {
   width: 24%;
 }
-.change-table tbody th,
+.change-table tbody th {
+  font-weight: 400;
+}
 .change-table td:first-of-type,
 .initial-values dt {
   color: var(--color-text-2);
@@ -131,7 +132,8 @@ const rows = computed(() => upstreamChanges(props.current, props.next, props.pro
   }
   .change-table tbody th:first-child {
     width: auto;
-    color: var(--color-text-2);
+    color: var(--color-text-1);
+    font-weight: 500;
   }
   .change-table td {
     display: grid;

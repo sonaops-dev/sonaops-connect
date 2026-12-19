@@ -50,7 +50,7 @@ function sync() {
 <template>
   <div class="query-editor">
     <div class="query-heading">
-      <span>{{ t('debugPanel.queryParameters') }}</span>
+      <h3>{{ t('debugPanel.queryParameters') }}</h3>
       <RadioGroup
         v-model="mode"
         type="button"

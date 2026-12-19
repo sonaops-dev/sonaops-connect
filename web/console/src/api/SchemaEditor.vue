@@ -425,7 +425,7 @@ function setNumber(
     >
       <div
         v-if="!depth && !parameter"
-        class="field header"
+        class="field header column-heading"
       >
         <span>{{ t('common.name') }}</span
         ><span>{{ t('common.type') }}</span
@@ -784,8 +784,6 @@ function setNumber(
 }
 .header {
   min-height: 36px;
-  font-size: 13px;
-  color: var(--color-text-2);
   background: var(--color-fill-1);
 }
 .actions {

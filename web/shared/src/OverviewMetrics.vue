@@ -74,6 +74,9 @@ dd {
 .danger {
   color: rgb(var(--red-6));
 }
+dd:first-of-type {
+  font-weight: 500;
+}
 .delta {
   font-size: 12px;
   line-height: 20px;

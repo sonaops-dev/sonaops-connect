@@ -8,8 +8,11 @@ const bodyText: CSSProperties = {
   fontWeight: 400,
 }
 
-export const descriptionText = { labelStyle: bodyText, valueStyle: bodyText }
-export const columnText = { headerCellStyle: bodyText, bodyCellStyle: bodyText }
+export const descriptionText = {
+  labelStyle: bodyText,
+  valueStyle: { ...bodyText, color: 'var(--color-text-1)' },
+}
+export const columnText = { bodyCellStyle: bodyText }
 
 export function businessColumns(columns: TableColumnData[]): TableColumnData[] {
   return columns.map((column) => ({ ...column, ...columnText }))

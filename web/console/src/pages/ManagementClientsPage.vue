@@ -524,7 +524,7 @@ async function revoke() {
           v-if="!restricted"
           class="management-connection"
         >
-          <dt class="credential-heading">{{ t('managementClients.connection') }}</dt>
+          <dt class="section-title">{{ t('managementClients.connection') }}</dt>
           <div v-if="data.origin">
             <dt>{{ t('managementClients.managementOrigin') }}</dt>
             <dd>
@@ -644,7 +644,7 @@ async function revoke() {
           <p>{{ t('temporaryLogin.expires') }} {{ timestamp(issued.expires_at) }}</p>
         </section>
         <section v-if="!restricted && !credentialRestricted && credentials.length">
-          <h3 class="credential-heading">{{ t('managementClients.existing') }}</h3>
+          <h3>{{ t('managementClients.existing') }}</h3>
           <DataTable
             unpaginated
             :rows="credentials"
@@ -761,10 +761,6 @@ async function revoke() {
   display: grid;
   gap: 12px;
   margin: 0;
-}
-.credential-heading {
-  margin: 0;
-  font-size: 14px;
 }
 .management-connection > div {
   display: flex;

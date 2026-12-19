@@ -208,7 +208,7 @@ function issue({ target, source }: APIRoute['bindings'][number]) {
       :class="{ split: active }"
     >
       <div class="list">
-        <table>
+        <table class="business-table">
           <thead>
             <tr>
               <th>{{ t('routeForm.upstreamTarget') }}</th>
@@ -387,10 +387,6 @@ td {
   padding: 0 10px;
   height: 44px;
   border-bottom: 1px solid var(--color-border-2);
-}
-th {
-  color: var(--color-text-2);
-  font-weight: 400;
 }
 th,
 tr:nth-child(even) {
