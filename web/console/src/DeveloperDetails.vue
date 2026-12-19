@@ -32,6 +32,7 @@ import CopyButton from '../../shared/src/CopyButton.vue'
 import HttpMethod from '../../shared/src/HttpMethod.vue'
 import PageSkeleton from '../../shared/src/PageSkeleton.vue'
 import APIChoicePicker from '../../shared/src/APIChoicePicker.vue'
+import { useDeveloperGrantDraft } from './developerGrantDraft'
 import DataTable from '../../shared/src/DataTable.vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
 import Modal from '../../shared/src/Modal.vue'
@@ -72,7 +73,6 @@ const { busy: saving, error: actionError, run } = useAction()
 const { pendingStatus, toggle, statusSaved } = useEnable(refreshDeveloper)
 const profile = ref<DeveloperProfile>()
 const profileInitial = ref('')
-const grantsInitial = ref<string[]>([])
 const accountInitial = ref('')
 const baseline = ref('')
 const ready = computed(() => status.value === 'ready')
@@ -123,13 +123,23 @@ const catalogLoading = computed(
   () => canReadCatalog.value && catalogStatus.value === 'initial-loading',
 )
 const catalogBusy = computed(() => catalogLoading.value || catalogStatus.value === 'refreshing')
-const selectedLabels = ref(new Map<string, APIChoice>())
-function rememberLabels(rows: APIChoice[]) {
-  selectedLabels.value = new Map([
-    ...selectedLabels.value,
-    ...rows.map((row) => [row.id, row] as const),
-  ])
-}
+const {
+  apiIDs,
+  grantScopes,
+  labels: selectedLabels,
+  grantPreview,
+  previewExpired,
+  grantsDirty,
+  removed,
+  start: startGrantDraft,
+  changeGrantScope,
+  removeGrantScope,
+  rememberLabels,
+  returnToSelection: clearGrantPreview,
+  review: reviewGrants,
+  canCommit: canCommitGrants,
+  commit: commitGrants,
+} = useDeveloperGrantDraft(path + '/apis', loadChoices)
 async function refreshDeveloper() {
   await refresh()
   if (ready.value && developer.value) emit('updated', developer.value)
@@ -177,43 +187,11 @@ function toggleDeveloper() {
 const profileFields = useTemplateRef('profileFields')
 const emailField = useTemplateRef('emailField')
 const id = useId()
-const apiIDs = ref<string[]>()
-type GrantScope = { kind: 'product' | 'group'; id: string; label: string; include: boolean }
-const grantScopes = ref<GrantScope[]>([])
 function canChangeGrantScope(kind: 'product' | 'group', id: string) {
   return kind === 'product'
     ? access.can('products:read', 'product', id)
     : access.can('api-groups:read', 'api_group', id)
 }
-function changeGrantScope(kind: GrantScope['kind'], id: string, label: string, include: boolean) {
-  grantScopes.value = [
-    ...grantScopes.value.filter((scope) => scope.id !== id),
-    { kind, id, label, include },
-  ]
-}
-function removeGrantScope(id: string) {
-  grantScopes.value = grantScopes.value.filter((scope) => scope.id !== id)
-}
-interface GrantPreview {
-  added: string[]
-  removed: string[]
-  affected_applications: string[]
-  generation: number
-  revision: string
-  expires_at: string
-}
-const grantPreview = ref<GrantPreview>()
-watch(
-  apiIDs,
-  (ids) => {
-    if (!ids) {
-      selectedLabels.value = new Map()
-      grantScopes.value = []
-    }
-    grantPreview.value = undefined
-  },
-  { deep: true, flush: 'sync' },
-)
 watch(actionError, (message) => {
   if (message && (profile.value || apiIDs.value)) showTabStart()
 })
@@ -222,12 +200,6 @@ const unknownReset = ref('')
 const temporaryLoginDialog = useTemplateRef('temporaryLoginDialog')
 const profileDirty = computed(
   () => !!profile.value && JSON.stringify(profile.value) !== profileInitial.value,
-)
-const grantsDirty = computed(
-  () =>
-    !!apiIDs.value &&
-    (grantScopes.value.length > 0 ||
-      JSON.stringify([...apiIDs.value].sort()) !== JSON.stringify(grantsInitial.value)),
 )
 const accountDirty = computed(
   () =>
@@ -324,19 +296,6 @@ const visibleGrants = computed(() => {
       ),
     )
 })
-const previewExpired = ref(false)
-watch(grantPreview, (preview, _, onCleanup) => {
-  previewExpired.value = false
-  if (!preview) return
-  const remaining = Date.parse(preview.expires_at) - Date.now()
-  const timeout = window.setTimeout(
-    () => {
-      previewExpired.value = true
-    },
-    Math.max(0, remaining),
-  )
-  onCleanup(() => window.clearTimeout(timeout))
-})
 const changes = computed(() => {
   const preview = grantPreview.value
   if (!preview) return []
@@ -354,13 +313,10 @@ const impactedNames = computed(() => {
   )
 })
 
-const removed = computed(
-  () => new Set(grantsInitial.value.filter((id) => !apiIDs.value?.includes(id))),
-)
 const affected = computed(
   () =>
     developer.value?.applications.filter((app) =>
-      app.api_ids.some((id) => removed.value.has(id)),
+      app.api_ids.some((id) => removed.value.includes(id)),
     ) ?? [],
 )
 
@@ -384,12 +340,8 @@ function editGrants() {
     return
   captureBaseline()
   actionError.value = ''
-  grantPreview.value = undefined
+  startGrantDraft(developer.value.api_ids.filter((id) => access.can('grants:write', 'api', id)))
   showTabStart()
-  grantsInitial.value = developer.value.api_ids
-    .filter((id) => access.can('grants:write', 'api', id))
-    .sort()
-  apiIDs.value = [...grantsInitial.value]
 }
 
 function openAccount(action: AccountAction) {
@@ -419,7 +371,7 @@ async function saveProfile() {
 }
 
 function returnToSelection() {
-  grantPreview.value = undefined
+  clearGrantPreview()
   actionError.value = ''
   showTabStart()
 }
@@ -432,46 +384,17 @@ async function saveGrants() {
     !canManageGrants.value
   )
     return
-  if (grantPreview.value && Date.parse(grantPreview.value.expires_at) <= Date.now()) {
-    previewExpired.value = true
-    return
-  }
   const committing = !!grantPreview.value
+  if (committing && !canCommitGrants()) return
   return run(
     async () => {
-      if (!grantPreview.value) {
-        const requested = new Set(apiIDs.value ?? [])
-        const previous = new Set(grantsInitial.value)
-        const added = [...requested].filter((id) => !previous.has(id))
-        const removed = [...previous].filter((id) => !requested.has(id))
-        function selector(include: boolean) {
-          const scopes = grantScopes.value.filter((scope) => scope.include === include)
-          const ids = include ? added : removed
-          if (!ids.length && !scopes.length) return
-          return {
-            api_ids: ids,
-            product_ids: scopes.filter(({ kind }) => kind === 'product').map(({ id }) => id),
-            group_ids: scopes.filter(({ kind }) => kind === 'group').map(({ id }) => id),
-            exclude_api_ids: scopes.length ? (include ? removed : added) : undefined,
-          }
-        }
-        const preview = await admin.send<GrantPreview>(path + '/apis/preview', 'POST', {
-          add: selector(true),
-          remove: selector(false),
-        })
-        grantPreview.value = preview
-        const labels = await loadAPIChoiceLabels(
-          [...preview.added, ...preview.removed],
-          loadChoices,
-        ).catch(() => new Map<string, APIChoice>())
-        rememberLabels([...labels.values()])
-        showTabStart()
-        return
+      if (committing) {
+        await commitGrants()
+        await refreshCurrentTab()
+      } else {
+        await reviewGrants()
       }
-      await admin.send(path + '/apis', 'PUT', { revision: grantPreview.value.revision })
-      apiIDs.value = undefined
       showTabStart()
-      await refreshCurrentTab()
     },
     committing ? t('developerDetails.directGrantsUpdated') : undefined,
   )
