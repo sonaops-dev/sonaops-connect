@@ -270,5 +270,5 @@ Gateway 停机验收通过服务夹具观察连接关闭，同时检查 Redis �
 
 - `go vet ./...`、`go test -race -count=1 ./...`、固定 sqlc v1.31.1 重生成零差异，以及冻结锁文件安装后的 `pnpm typecheck` 和 `pnpm build` 全部通过。生命周期测试四项均执行并通过，`pg_dump -Fc` 还原后的基线和活动发布投影通过校验。
 - `./tests/acceptance.sh` 的 `core`、`tls-smoke`、`recovery`、`bundle-transfer`、`metrics`、`webhook-delivery --tls`、`inbound-webhook --tls`、`multi-gateway --tls`、`runtime-comparison --tls` 和 `soak --tls` 的业务验收均通过。
-- `3f41bfc` 与其他测试并行运行时，TLS 长稳第 14 轮耗时 62.84 秒，超过门槛而失败，根因未定位。`45e48e8` 独立复跑通过 30 轮，最慢一轮 56.527 秒，最长发布确认 1.514 秒。最高单轮 JSON P95 为 50.21 ms，SSE 首事件 P95 为 42.43 ms，审计丢弃为零。该结果限于本地合成负载，生产容量仍须单独验收。
+- `3f41bfc` 与其他测试并行运行时，TLS 长稳第 14 轮耗时 62.84 秒，超过门槛而失败，根因未定位。`45e48e8` 独立复跑通过 30 轮，最慢一轮 56.527 秒，关闭 SSE 后最长资源释放确认耗时 1.514 秒。最高单轮 JSON P95 为 50.21 ms，SSE 首事件 P95 为 42.43 ms，审计丢弃为零。该结果限于本地合成负载，生产容量仍须单独验收。
 - `core` 和 `soak --tls` 完成业务断言后，Docker 在清理阶段报告网络仍有活动端点。该记录属于清理异常。
