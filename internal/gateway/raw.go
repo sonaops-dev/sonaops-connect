@@ -307,7 +307,7 @@ func (item *route) sendTransfer(w http.ResponseWriter, r *http.Request, record *
 		record.respond(w, 503, "UPSTREAM_UNAVAILABLE", "Upstream temporarily unavailable", nil, nil)
 		return
 	}
-	req, err := item.buildUpstreamRequest(ctx, mapped, record.requestID, identity)
+	req, err := item.buildUpstreamRequest(ctx, record.sample.node, mapped, record.requestID, identity)
 	if err != nil {
 		record.terminate(reasonInternal)
 		record.respond(w, 500, "INTERNAL_ERROR", "Could not construct upstream request", nil, nil)

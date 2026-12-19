@@ -7,7 +7,9 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sonaops/sonaops-connect/internal/contract"
@@ -24,7 +26,16 @@ type controlStatus struct {
 	Error               string `json:"error,omitempty"`
 }
 
+type nodeResult struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+	probeStatus
+}
 type probeResult struct {
+	probeStatus
+	Results []nodeResult `json:"results,omitempty"`
+}
+type probeStatus struct {
 	Code      string `json:"code"`
 	LatencyMS int64  `json:"latency_ms"`
 	Status    int    `json:"status,omitempty"`
@@ -59,7 +70,7 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var spec contract.Upstream
-	if err := platform.ReadJSON(w, r, &spec, 16<<10); err != nil || spec.Validate() != nil {
+	if err := platform.ReadJSON(w, r, &spec, 128<<10); err != nil || spec.Validate() != nil {
 		platform.Problem(w, http.StatusBadRequest, "Invalid upstream specification")
 		return
 	}
@@ -76,49 +87,86 @@ func (s *Service) serveControl(w http.ResponseWriter, r *http.Request) {
 	}
 	upstream, err := newUpstream(spec, s.egress, defaults)
 	if err != nil {
-		platform.JSON(w, http.StatusOK, probeResult{Code: "egress_denied"})
+		platform.JSON(w, http.StatusOK, probeStatus{Code: "egress_denied"})
 		return
 	}
 	defer upstream.closeIdle()
-	var auth *outboundAuth
-	if spec.HealthPath != "" || spec.Authentication.Type != "signed_identity" {
-		item := &route{spec: contract.Route{ID: platform.UUID(), UpstreamID: spec.ID}, upstream: upstream}
-		item.upstreamID, _ = platform.ParseUUID(spec.ID)
-		identity := s.identityFor(r.Context(), item, contract.Invocation{APIID: item.spec.ID, RequestID: platform.RequestID(r)}, platform.UUID())
-		token, err := identity()
-		if err == nil {
-			err = s.prepareBackendAuth(r.Context(), item, token)
-		}
-		if err != nil {
-			platform.JSON(w, 200, probeResult{Code: "credential_unavailable"})
-			return
-		}
-		auth = item.auth
-	}
-	platform.JSON(w, http.StatusOK, probeWithAuth(r.Context(), upstream, auth))
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	platform.JSON(w, http.StatusOK, s.probeAll(ctx, upstream))
 }
 
-func probe(parent context.Context, u *upstream) probeResult { return probeWithAuth(parent, u, nil) }
+func (s *Service) probeAuth(ctx context.Context, u *upstream, requestID string) (*outboundAuth, error) {
+	spec := u.spec
+	if spec.HealthPath == "" && spec.Authentication.Type == "signed_identity" && spec.ClientTLS == nil {
+		return nil, nil
+	}
+	item := &route{spec: contract.Route{ID: platform.UUID(), UpstreamID: spec.ID}, upstream: u}
+	item.upstreamID, _ = platform.ParseUUID(spec.ID)
+	token, err := s.identityFor(ctx, item, contract.Invocation{APIID: item.spec.ID, RequestID: requestID}, platform.UUID())()
+	if err != nil {
+		return nil, err
+	}
+	return s.resolveBackendAuth(ctx, item, token)
+}
 
-func probeWithAuth(parent context.Context, u *upstream, auth *outboundAuth) probeResult {
+func (s *Service) probeAll(ctx context.Context, u *upstream) probeResult {
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	result := probeResult{Results: make([]nodeResult, len(u.pool.nodes))}
+	var wg sync.WaitGroup
+	for i, node := range u.pool.nodes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			port, _ := strconv.Atoi(node.origin.Port())
+			var status probeStatus
+			select {
+			case <-ctx.Done():
+				status.Code = "timeout"
+			case s.healthSlots <- struct{}{}:
+				status = s.probeNode(ctx, u, node)
+				<-s.healthSlots
+			}
+			result.Results[i] = nodeResult{Host: node.origin.Hostname(), Port: port, probeStatus: status}
+		}()
+	}
+	wg.Wait()
+	result.probeStatus = result.Results[0].probeStatus
+	for _, r := range result.Results {
+		if r.Code != "ok" {
+			result.probeStatus = r.probeStatus
+			break
+		}
+	}
+	result.LatencyMS = time.Since(start).Milliseconds()
+	return result
+}
+
+func (s *Service) probeNode(parent context.Context, u *upstream, node *backendNode) probeStatus {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(parent, time.Duration(u.spec.HealthTimeoutMS)*time.Millisecond)
 	defer cancel()
-	destination := u.origin
+	requestID := platform.UUID()
+	auth, err := s.probeAuth(ctx, u, requestID)
+	if err != nil {
+		return probeStatus{Code: "credential_unavailable", LatencyMS: time.Since(start).Milliseconds()}
+	}
+	destination := node.origin
 	destination.Path = u.spec.HealthPath
 	if destination.Path == "" {
 		destination.Path = "/"
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, destination.String(), nil)
 	if err != nil {
-		return probeResult{Code: "egress_denied"}
+		return probeStatus{Code: "egress_denied"}
 	}
+	req.Header.Set("X-Request-ID", requestID)
 	item := &route{upstream: u, auth: auth}
 	if auth != nil {
 		item.applyBackendAuth(req, auth.identity)
 	}
 	response, err := item.outboundClient().Do(req)
-	result := probeResult{Code: "ok", LatencyMS: time.Since(start).Milliseconds()}
+	result := probeStatus{Code: "ok", LatencyMS: time.Since(start).Milliseconds()}
 	if err != nil {
 		var certErr *tls.CertificateVerificationError
 		switch {
@@ -137,7 +185,7 @@ func probeWithAuth(parent context.Context, u *upstream, auth *outboundAuth) prob
 	}
 	_ = response.Body.Close()
 	result.Status = response.StatusCode
-	if u.spec.HealthPath != "" && (response.StatusCode < 200 || response.StatusCode >= 300) {
+	if response.StatusCode >= 500 || u.spec.HealthPath != "" && (response.StatusCode < 200 || response.StatusCode >= 300) {
 		result.Code = "unexpected_status"
 	}
 	return result

@@ -60,8 +60,11 @@ func TestRetryOnlyReplaysSafeOperationsOrUnsentWrites(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
-			item := &route{upstream: &upstream{breaker: &circuit{}, pools: outboundPools{short: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+			item := &route{upstream: &upstream{pools: outboundPools{short: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
+				if calls > 1 && (r.URL.Host != "second.invalid" || r.Host != r.URL.Host) {
+					t.Fatal("retry did not switch nodes")
+				}
 				if test.sent || calls > 1 {
 					httptrace.ContextClientTrace(r.Context()).WroteHeaders()
 					if !test.safe {
@@ -92,8 +95,12 @@ func TestRetryOnlyReplaysSafeOperationsOrUnsentWrites(t *testing.T) {
 			request, _ := http.NewRequest(method, "http://upstream.invalid", body)
 			request.Header.Set("Idempotency-Key", "same-key")
 			request, wrote := attachWriteTrace(request)
-			clock := timeline{start: time.Now()}
-			response, err := retryCall(context.Background(), item, request, wrote, &clock)
+			pool := fixtureNodes(*request.URL)
+			pool.nodes = append(pool.nodes, &backendNode{origin: *request.URL, weight: 1, breaker: &circuit{threshold: 3}})
+			pool.nodes[1].origin.Host = "second.invalid"
+			record := &callRecord{clock: timeline{start: time.Now()}, sample: pool.take(nil)}
+			clock := &record.clock
+			response, err := retryCall(context.Background(), item, request, wrote, record)
 			if len(clock.attempts) != test.want || clock.attempts[0].FirstByte != nil || clock.attempts[0].Headers != nil || clock.attempts[0].Result != "transport_error" {
 				t.Fatalf("unexpected attempts %+v", clock.attempts)
 			}

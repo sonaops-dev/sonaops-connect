@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 )
 
 // An ignored observation neither heals nor damages upstream health.
@@ -164,8 +163,10 @@ func (record *callRecord) fail(w http.ResponseWriter, failure executionFailure) 
 // The circuit samples public delivery only after the response writer reports
 // its outcome. A private test uses a local record and settles it at its boundary.
 type circuitSample struct {
-	breaker *circuit
-	epoch   int
+	pool       *nodePool
+	node       *backendNode
+	generation uint64
+	epoch      int
 }
 
 func (record *callRecord) finish(ctx context.Context, writer *metricResponseWriter) {
@@ -186,7 +187,7 @@ func (record *callRecord) finish(ctx context.Context, writer *metricResponseWrit
 func (record *callRecord) settle() {
 	record.execution.resolve()
 	if record.sample != nil {
-		record.sample.breaker.record(record.sample.epoch, time.Now(), record.execution.upstream)
+		record.sample.finish(record.execution.upstream)
 		record.sample = nil
 	}
 }

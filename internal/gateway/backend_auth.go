@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -325,14 +324,7 @@ func (s *Service) fetchBackendAccessToken(ctx context.Context, item *route, a co
 	if e != nil {
 		return "", errUpstreamAuthUnavailable
 	}
-	spec := contract.Upstream{Scheme: endpoint.Scheme, Host: endpoint.Hostname(), Port: 443, AllowCIDRs: a.TokenAllowCIDRs}
-	if endpoint.Port() != "" {
-		port, e := strconv.Atoi(endpoint.Port())
-		if e != nil {
-			return "", errUpstreamAuthUnavailable
-		}
-		spec.Port = port
-	}
+	spec := contract.Upstream{Nodes: []contract.UpstreamNode{{Host: endpoint.Hostname()}}, AllowCIDRs: a.TokenAllowCIDRs}
 	cidrs, e := s.egress.upstreamCIDRs(spec)
 	if e != nil {
 		return "", errUpstreamAuthUnavailable

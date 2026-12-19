@@ -26,8 +26,8 @@ func TestEgressAllowsBusinessAddressesWithoutCIDRs(t *testing.T) {
 	for _, address := range []string{"10.20.30.4", "172.20.10.4", "192.168.20.4", "198.51.100.4", "fd40:2625::2", "2001:db8:1::2"} {
 		t.Run(address, func(t *testing.T) {
 			spec := fixtureUpstream("")
-			spec.Host = address
-			spec.Port = 11383
+			spec.Nodes[0].Host = address
+			spec.Nodes[0].Port = 11383
 			spec.AllowCIDRs = nil
 			if _, err := newUpstream(spec, policy, contract.DefaultRuntimePolicy()); err != nil {
 				t.Fatalf("business destination was restricted: %v", err)
@@ -103,14 +103,14 @@ func TestControlAuthenticationAndProbeRedaction(t *testing.T) {
 		t.Fatalf("authenticated control request returned %d %q", result.Code, result.Body.String())
 	}
 	spec := fixtureUpstream("")
-	spec.Host = "127.0.0.1"
+	spec.Nodes[0].Host = "127.0.0.1"
 	raw, err := json.Marshal(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	result = request(http.MethodPost, "/internal/upstreams/probe", token, string(raw))
 	if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "egress_denied") ||
-		strings.Contains(result.Body.String(), spec.Host) {
+		strings.Contains(result.Body.String(), spec.Nodes[0].Host) {
 		t.Fatalf("unexpected probe result %d %q", result.Code, result.Body.String())
 	}
 
@@ -132,7 +132,7 @@ func TestProbeUsesHeadAndRefusesRedirect(t *testing.T) {
 	}))
 	defer health.Close()
 
-	u, err := newUpstream(fixtureUpstream(""), fixturePolicy(t), contract.DefaultRuntimePolicy())
+	u, err := newUpstream(anonymousProbeSpec(), fixturePolicy(t), contract.DefaultRuntimePolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,9 +141,9 @@ func TestProbeUsesHeadAndRefusesRedirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Supply the fixture transport independently of the production network guard.
-	u.origin = *origin
+	u.pool.nodes[0].origin = *origin
 	u.pools.short.Transport = health.Client().Transport
-	result := probe(context.Background(), u)
+	result := (&Service{healthSlots: make(chan struct{}, 4)}).probeAll(context.Background(), u)
 	if result.Status != http.StatusTemporaryRedirect || result.Code != "unexpected_status" {
 		t.Fatalf("unexpected probe result: %+v", result)
 	}
@@ -172,9 +172,9 @@ func TestProbeDefaultsToRootConnectivityCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.origin = *origin
+	u.pool.nodes[0].origin = *origin
 	u.pools.short.Transport = health.Client().Transport
-	result := probe(context.Background(), u)
+	result := (&Service{healthSlots: make(chan struct{}, 4)}).probeAll(context.Background(), u)
 	if result.Status != http.StatusNotFound || result.Code != "ok" {
 		t.Fatalf("unexpected probe result: %+v", result)
 	}
@@ -190,7 +190,7 @@ func TestInternalServiceDNSOutageDoesNotBlockIndependentUpstream(t *testing.T) {
 		t.Fatalf("independent business destination blocked by internal DNS outage: %v", err)
 	}
 	for _, name := range []string{"auth", "postgres", "redis"} {
-		if _, err := policy.upstreamCIDRs(contract.Upstream{Host: name}); !errors.Is(err, errEgressDenied) {
+		if _, err := policy.upstreamCIDRs(contract.Upstream{Nodes: []contract.UpstreamNode{{Host: name}}}); !errors.Is(err, errEgressDenied) {
 			t.Fatalf("internal name allowed: %s", name)
 		}
 	}

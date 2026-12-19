@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,9 +30,8 @@ type upstream struct {
 	authMu   sync.Mutex
 	tlsPools []tlsPoolEntry
 	spec     contract.Upstream
-	origin   url.URL
+	pool     *nodePool
 	pools    outboundPools
-	breaker  *circuit
 }
 
 // Long-lived bodies consume a stream lease and must never queue behind the
@@ -78,11 +75,14 @@ func newUpstream(spec contract.Upstream, policy egressPolicy, defaults contract.
 	if spec.BreakerCooldownMS == 0 {
 		spec.BreakerCooldownMS = defaults.DefaultBreakerCooldownMS
 	}
-	origin := url.URL{Scheme: spec.Scheme, Host: net.JoinHostPort(spec.Host, strconv.Itoa(spec.Port))}
+	pool := newNodePool(spec)
+	origins := make(map[string]url.URL, len(pool.nodes))
+	for _, node := range pool.nodes {
+		origins[node.origin.Host] = node.origin
+	}
 	limit := min(defaults.MaxStreamsPerInstance, defaults.MaxStreamsPerUpstream)
 	return &upstream{
-		spec: spec, origin: origin, pools: newOutboundPools(policy.transport(origin, cidrs), limit),
-		breaker: &circuit{threshold: spec.BreakerFailures, cooldown: time.Duration(spec.BreakerCooldownMS) * time.Millisecond},
+		spec: spec, pool: pool, pools: newOutboundPools(policy.nodeTransport(origins, cidrs), limit),
 	}, nil
 }
 
@@ -223,14 +223,14 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 		timer := time.AfterFunc(timeout, func() { cancel(errUpstreamHeaderTimeout) })
 		defer timer.Stop()
 	}
-	req, err := item.buildUpstreamRequest(ctx, mapped, requestID, token)
+	req, err := item.buildUpstreamRequest(ctx, record.sample.node, mapped, requestID, token)
 	if err != nil {
 		record.terminate(reasonInternal)
 		return result(500, "INTERNAL_ERROR", "Invalid outbound request")
 	}
 	req.Header.Set("Accept", "application/json")
 	req, wrote := attachWriteTrace(req)
-	response, err := retryCall(ctx, item, req, wrote, &record.clock)
+	response, err := retryCall(ctx, item, req, wrote, record)
 	stopped := stopHeaders == nil || stopHeaders()
 	if err != nil || !stopped {
 		if response != nil {
@@ -271,12 +271,11 @@ func (item *route) sendWithDiagnostics(parent context.Context, mapped contract.B
 var invalidResponseFailure = executionFailure{reasonInvalidResponse, 502, "UPSTREAM_RESPONSE_INVALID", "Upstream response does not match the API contract"}
 
 func (item *route) observeUpstream(record *callRecord) bool {
-	epoch, admitted := item.upstream.breaker.allow(time.Now())
-	if !admitted {
+	record.sample = item.upstream.pool.take(nil)
+	if record.sample == nil {
 		record.terminate(reasonUpstreamUnavailable)
 		return false
 	}
-	record.sample = &circuitSample{breaker: item.upstream.breaker, epoch: epoch}
 	return true
 }
 

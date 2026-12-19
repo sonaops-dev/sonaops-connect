@@ -208,7 +208,7 @@ func (item *route) sendStream(w http.ResponseWriter, r *http.Request, record *ca
 		record.respond(w, 503, "UPSTREAM_UNAVAILABLE", "Upstream temporarily unavailable", nil, nil)
 		return
 	}
-	req, err := item.buildUpstreamRequest(ctx, mapped, record.requestID, token)
+	req, err := item.buildUpstreamRequest(ctx, record.sample.node, mapped, record.requestID, token)
 	if err != nil {
 		record.terminate(reasonInternal)
 		record.respond(w, 500, "INTERNAL_ERROR", "Invalid upstream request", nil, nil)

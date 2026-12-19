@@ -39,6 +39,7 @@ type Service struct {
 	portalCookie     string
 	masterKey        []byte
 	probes           chan struct{}
+	healthSlots      chan struct{}
 	webhookAdmission chan struct{}
 	watchDone        chan struct{}
 	cancelWatch      context.CancelFunc
@@ -116,7 +117,7 @@ func New(ctx context.Context, resources *platform.Resources, issuer, jwksURL str
 		instanceName: config.InstanceName,
 		resources:    resources, queries: store.New(resources.DB), egress: policy,
 		verifier: keys, logger: newCallLogger(resources), masterKey: config.MasterKey,
-		controlToken: config.ControlToken, controlCIDR: controlCIDRs[0], probes: make(chan struct{}, 4),
+		controlToken: config.ControlToken, controlCIDR: controlCIDRs[0], probes: make(chan struct{}, 4), healthSlots: make(chan struct{}, 16),
 		webhookAdmission: make(chan struct{}, 16),
 		publicHost:       identityOrigin.Host, portalHost: portalOrigin.Host, portalSecure: portalOrigin.Scheme == "https",
 		portalCookie: platform.BrowserCookieName(config.PortalOrigin, "sonaops_session_sonaops-portal"),
@@ -662,6 +663,7 @@ func (s *Service) applyRelease(row store.ActiveVersionRow) error {
 	}
 	candidate.inheritCircuits(current)
 	s.release.Store(candidate)
+	s.startHealthChecks(candidate)
 	s.status.Generation = candidate.generation
 	s.status.ReleaseID = candidate.version
 	s.status.SchemaVersion = candidate.schema

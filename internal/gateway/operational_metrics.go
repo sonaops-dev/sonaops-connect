@@ -8,6 +8,7 @@ import (
 )
 
 func (s *Service) writeOperationalMetrics(w io.Writer) {
+	s.writeNodeMetrics(w)
 	ready := s.release.Load() != nil && s.verifier != nil && s.verifier.Ready() && s.instanceReady()
 	s.resources.WriteHealthMetrics(w, "gateway", ready)
 	if s.resources != nil && s.resources.DB != nil && s.resources.Redis != nil {
@@ -47,4 +48,43 @@ func (s *Service) writeOperationalMetrics(w io.Writer) {
 	if earliest != nil {
 		fmt.Fprintf(w, "# TYPE sonaops_gateway_certificate_earliest_expiry_timestamp_seconds gauge\nsonaops_gateway_certificate_earliest_expiry_timestamp_seconds %d\n", earliest.Unix())
 	}
+}
+
+// Topology labels would expose private addresses and create unbounded series.
+func (s *Service) writeNodeMetrics(w io.Writer) {
+	var primary, backup, unavailable, failedOver, exhausted int
+	now := time.Now()
+	if release := s.release.Load(); release != nil {
+		for _, u := range release.upstreams {
+			p := u.pool
+			p.mu.Lock()
+			havePrimary, haveBackup := false, false
+			for _, node := range p.nodes {
+				switch {
+				case node.down || !node.breaker.available(now):
+					unavailable++
+				case node.backup:
+					backup++
+					haveBackup = true
+				default:
+					primary++
+					havePrimary = true
+				}
+			}
+			p.mu.Unlock()
+			if !havePrimary {
+				if haveBackup {
+					failedOver++
+				} else {
+					exhausted++
+				}
+			}
+		}
+	}
+	fmt.Fprintln(w, "# TYPE sonaops_gateway_upstream_nodes gauge")
+	fmt.Fprintf(w, "sonaops_gateway_upstream_nodes{state=%q} %d\n", "primary_ready", primary)
+	fmt.Fprintf(w, "sonaops_gateway_upstream_nodes{state=%q} %d\n", "backup_ready", backup)
+	fmt.Fprintf(w, "sonaops_gateway_upstream_nodes{state=%q} %d\n", "unavailable", unavailable)
+	fmt.Fprintf(w, "# TYPE sonaops_gateway_upstreams_on_backup gauge\nsonaops_gateway_upstreams_on_backup %d\n", failedOver)
+	fmt.Fprintf(w, "# TYPE sonaops_gateway_upstreams_exhausted gauge\nsonaops_gateway_upstreams_exhausted %d\n", exhausted)
 }

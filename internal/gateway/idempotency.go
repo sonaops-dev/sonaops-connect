@@ -124,7 +124,8 @@ type cancellingBody struct {
 
 func (b *cancellingBody) Close() error { err := b.ReadCloser.Close(); b.cancel(); return err }
 
-func retryCall(ctx context.Context, item *route, request *http.Request, wrote *atomic.Bool, clock *timeline) (finalResponse *http.Response, finalError error) {
+func retryCall(ctx context.Context, item *route, request *http.Request, wrote *atomic.Bool, record *callRecord) (finalResponse *http.Response, finalError error) {
+	clock := &record.clock
 	if trace := httptrace.ContextClientTrace(request.Context()); trace != nil {
 		ctx = httptrace.WithClientTrace(ctx, trace)
 	}
@@ -187,6 +188,29 @@ func retryCall(ctx context.Context, item *route, request *http.Request, wrote *a
 				return nil, err
 			}
 		}
+		// Replay is already authorized by the policy and write trace above.
+		// Attribute only this failed attempt to its node. Keep the same
+		// request body, headers, write trace and remaining time budget.
+		if ctx.Err() != nil {
+			if next.Body != nil {
+				next.Body.Close()
+			}
+			return nil, ctx.Err()
+		}
+		prior := record.sample
+		prior.finish(circuitFailure)
+		record.sample = prior.pool.take(prior.node)
+		if record.sample == nil {
+			record.sample = prior.pool.take(nil)
+		}
+		if record.sample == nil {
+			if next.Body != nil {
+				next.Body.Close()
+			}
+			return nil, errConnect
+		}
+		next.URL.Host = record.sample.node.origin.Host
+		next.Host = next.URL.Host
 		request = next
 	}
 }

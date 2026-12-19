@@ -96,15 +96,17 @@ func parseCIDRs(values []string) ([]netip.Prefix, error) {
 }
 
 func (p egressPolicy) upstreamCIDRs(spec contract.Upstream) ([]netip.Prefix, error) {
-	if p.protectedHosts[canonicalHost(spec.Host)] {
-		return nil, errEgressDenied
-	}
 	cidrs, err := parseCIDRs(spec.AllowCIDRs)
 	if err != nil {
 		return nil, err
 	}
-	if literal, err := netip.ParseAddr(spec.Host); err == nil && !p.eligibleAddress(literal, cidrs) {
-		return nil, errEgressDenied
+	for _, n := range spec.Nodes {
+		if p.protectedHosts[canonicalHost(n.Host)] {
+			return nil, errEgressDenied
+		}
+		if literal, err := netip.ParseAddr(n.Host); err == nil && !p.eligibleAddress(literal, cidrs) {
+			return nil, errEgressDenied
+		}
 	}
 	return cidrs, nil
 }
@@ -169,10 +171,14 @@ func (p egressPolicy) resolve(ctx context.Context, resolver interface {
 }
 
 func (p egressPolicy) transport(origin url.URL, cidrs []netip.Prefix) *http.Transport {
+	return p.nodeTransport(map[string]url.URL{origin.Host: origin}, cidrs)
+}
+func (p egressPolicy) nodeTransport(origins map[string]url.URL, cidrs []netip.Prefix) *http.Transport {
 	dialer := &net.Dialer{KeepAlive: upstreamKeepAlive}
 	return &http.Transport{
 		DialContext: func(ctx context.Context, network, authority string) (net.Conn, error) {
-			if authority != origin.Host || network != "tcp" {
+			origin, ok := origins[authority]
+			if !ok || network != "tcp" {
 				return nil, errEgressDenied
 			}
 			ctx, cancel := context.WithTimeout(ctx, upstreamDialTimeout)

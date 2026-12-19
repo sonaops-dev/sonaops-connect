@@ -69,7 +69,7 @@ func TestMetricWriterPreservesResponseControllerErrorsAndCountsOnlyWrittenBytes(
 func TestJSONDeliveryFailureDoesNotHealCircuitOrCountAsCompleted(t *testing.T) {
 	breaker := &circuit{threshold: 3, failures: 1}
 	epoch, _ := breaker.allow(time.Now())
-	record := callRecord{status: 200, code: "OK", format: "json", execution: executionResult{reason: reasonCompleted, upstream: circuitSuccess}, sample: &circuitSample{breaker: breaker, epoch: epoch}}
+	record := callRecord{status: 200, code: "OK", format: "json", execution: executionResult{reason: reasonCompleted, upstream: circuitSuccess}, sample: &circuitSample{node: &backendNode{breaker: breaker, active: 1}, pool: &nodePool{fail: 3}, epoch: epoch}}
 	writer := &metricResponseWriter{ResponseWriter: failingFlushWriter{httptest.NewRecorder()}}
 	_, _ = writer.Write([]byte("partial"))
 	_ = writer.FlushError()

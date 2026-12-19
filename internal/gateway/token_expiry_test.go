@@ -59,7 +59,7 @@ func TestStreamTokenExpiryIsDistinctFromClientCancellation(t *testing.T) {
 			if kind == "client" && strings.Contains(response.Body.String(), "STREAM_TOKEN_EXPIRED") {
 				t.Fatal("client cancellation mislabeled as token expiry")
 			}
-			if target.upstream.breaker.failures != 0 {
+			if target.upstream.pool.nodes[0].breaker.failures != 0 {
 				t.Fatal("authorization expiry counted as upstream circuit failure")
 			}
 			if record.execution.reason != reason {
@@ -89,7 +89,7 @@ func TestTokenExpiryBeforeHandshakeProducesControlledUnauthorized(t *testing.T) 
 		if response.Code != 401 || record.code != "STREAM_TOKEN_EXPIRED" || record.streamHandshake || record.execution.reason != reasonExpired {
 			t.Fatalf("invalid expired handshake %d %+v", response.Code, record)
 		}
-		if target.upstream.breaker.failures != 0 {
+		if target.upstream.pool.nodes[0].breaker.failures != 0 {
 			t.Fatal("expired handshake counted as upstream failure")
 		}
 	}
@@ -107,7 +107,7 @@ func TestExpiryAfterUnsafeRequestWritePreservesUnknownOutcome(t *testing.T) {
 	if response.Code != 504 || record.code != "OUTCOME_UNKNOWN" || !record.execution.writeUnknown || record.execution.reason != reasonExpired {
 		t.Fatalf("written operation falsely classified as rejected %d %+v", response.Code, record)
 	}
-	if target.upstream.breaker.failures != 0 {
+	if target.upstream.pool.nodes[0].breaker.failures != 0 {
 		t.Fatal("expired authorization counted as upstream failure")
 	}
 }

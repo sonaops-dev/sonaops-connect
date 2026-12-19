@@ -13,8 +13,8 @@ import (
 
 // buildUpstreamRequest is shared by JSON, SSE and raw execution. Only declared
 // business headers, gateway credentials and trusted identity enter the request.
-func (item *route) buildUpstreamRequest(ctx context.Context, mapped contract.BuiltRequest, requestID, token string) (*http.Request, error) {
-	destination := item.upstream.origin
+func (item *route) buildUpstreamRequest(ctx context.Context, node *backendNode, mapped contract.BuiltRequest, requestID, token string) (*http.Request, error) {
+	destination := node.origin
 	path, ok := item.destinationPath(mapped.Path)
 	if !ok {
 		return nil, errors.New("invalid destination")

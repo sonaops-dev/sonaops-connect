@@ -36,7 +36,7 @@ func rawTarget(t *testing.T, handler http.HandlerFunc, rawOutput bool) *route {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	origin, _ := url.Parse(server.URL)
-	item := &route{spec: spec, plan: plan, evaluation: contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit), upstream: &upstream{breaker: &circuit{}, origin: *origin, pools: outboundPools{short: server.Client(), continuous: server.Client()}, spec: fixtureUpstream(spec.UpstreamID)}}
+	item := &route{spec: spec, plan: plan, evaluation: contract.NewEvaluationBudget(contract.RequestEvaluationCostLimit), upstream: &upstream{pool: fixtureNodes(*origin), pools: outboundPools{short: server.Client(), continuous: server.Client()}, spec: fixtureUpstream(spec.UpstreamID)}}
 	item.media = parseAccept(nil).negotiate(item)
 	return item
 }

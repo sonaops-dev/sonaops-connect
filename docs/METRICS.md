@@ -107,3 +107,15 @@ Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/ove
 日志查询独立鉴权，支持 RFC 3339 的 `from`、`to`、应用和 API 条件，以及 `result_group`（success、rejected、canceled、errors、unsuccessful）、`outcome`、`termination_reason`、`protocol`（http、stream、websocket、unmatched）和 `min_latency_ms`。流式耗时阈值仅匹配有事件的请求。门户不返回内部上游观测。
 
 完整规则与回归映射见 [运行一致性定稿](RUNTIME_CONSISTENCY.md)。
+
+## 上游节点池
+
+每个 Gateway 按当前快照汇总，停用节点不参与统计。以下均为即时值，查询不触发探测。负载均衡只使用本实例的节点状态。
+
+| 指标 | 含义 |
+|---|---|
+| `sonaops_gateway_upstream_nodes{state}` | 可选主节点 `primary_ready`、可选备用节点 `backup_ready`、摘除或熔断中不可选的节点 `unavailable` 数量 |
+| `sonaops_gateway_upstreams_on_backup` | 无可选主节点且至少有一个可选备用节点的上游数 |
+| `sonaops_gateway_upstreams_exhausted` | 所有节点都不可选的上游数 |
+
+可选表示调度器可以接纳新请求。冷却到期且尚未占用半开探测资格的节点可以接纳一次请求。地址、上游标识和凭证不进入标签。定位具体节点可在有权限的上游详情中执行连接测试，结果反映测试时刻的连通性。

@@ -337,8 +337,8 @@ func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
 
 func TestR09ActualCancelledJSONRequestsDoNotHealCircuit(t *testing.T) {
 	item := rawTarget(t, func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, false)
-	item.upstream.breaker.threshold = 3
-	item.upstream.breaker.failures = 1
+	item.upstream.pool.nodes[0].breaker.threshold = 3
+	item.upstream.pool.nodes[0].breaker.failures = 1
 	for range 3 {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 		cancel()
@@ -347,8 +347,8 @@ func TestR09ActualCancelledJSONRequestsDoNotHealCircuit(t *testing.T) {
 			t.Fatal(result)
 		}
 	}
-	if item.upstream.breaker.failures != 1 {
-		t.Fatal("client cancel altered failures", item.upstream.breaker.failures)
+	if item.upstream.pool.nodes[0].breaker.failures != 1 {
+		t.Fatal("client cancel altered failures", item.upstream.pool.nodes[0].breaker.failures)
 	}
 }
 
@@ -408,8 +408,8 @@ func TestR09RepeatedActiveStreamCancellationPreservesCircuitHistory(t *testing.T
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	})
-	item.upstream.breaker.threshold = 3
-	item.upstream.breaker.failures = 1
+	item.upstream.pool.nodes[0].breaker.threshold = 3
+	item.upstream.pool.nodes[0].breaker.failures = 1
 	for range 3 {
 		ctx, cancel := context.WithCancel(context.Background())
 		timer := time.AfterFunc(30*time.Millisecond, cancel)
@@ -418,8 +418,8 @@ func TestR09RepeatedActiveStreamCancellationPreservesCircuitHistory(t *testing.T
 		timer.Stop()
 		cancel()
 		record.settle()
-		if record.code != "CLIENT_CANCELLED" || item.upstream.breaker.failures != 1 || !item.upstream.breaker.openUntil.IsZero() {
-			t.Fatal(record, item.upstream.breaker.failures)
+		if record.code != "CLIENT_CANCELLED" || item.upstream.pool.nodes[0].breaker.failures != 1 || !item.upstream.pool.nodes[0].breaker.openUntil.IsZero() {
+			t.Fatal(record, item.upstream.pool.nodes[0].breaker.failures)
 		}
 	}
 }
@@ -509,13 +509,13 @@ func TestSSEInputByteBudgetDoesNotDamageUpstreamHealth(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Repeat(": alive\n\n", 1000))
 	})
 	item.governance.MaxStreamBytes = 4096
-	item.upstream.breaker.threshold = 3
-	item.upstream.breaker.failures = 1
+	item.upstream.pool.nodes[0].breaker.threshold = 3
+	item.upstream.pool.nodes[0].breaker.failures = 1
 	record := callRecord{}
 	item.sendStream(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/events", nil), &record, contract.BuiltRequest{}, "trusted", nil)
 	record.settle()
-	if record.code != "STREAM_BUDGET_EXCEEDED" || record.execution.outcome != "resource_limit" || item.upstream.breaker.failures != 1 {
-		t.Fatal(record, item.upstream.breaker.failures)
+	if record.code != "STREAM_BUDGET_EXCEEDED" || record.execution.outcome != "resource_limit" || item.upstream.pool.nodes[0].breaker.failures != 1 {
+		t.Fatal(record, item.upstream.pool.nodes[0].breaker.failures)
 	}
 }
 
@@ -535,15 +535,15 @@ func TestR15BusinessCodesCannotClassifyExecution(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			item.upstream.breaker.threshold = 3
-			item.upstream.breaker.failures = 1
+			item.upstream.pool.nodes[0].breaker.threshold = 3
+			item.upstream.pool.nodes[0].breaker.failures = 1
 			record := callRecord{}
 			output := item.sendWithDiagnostics(context.Background(), contract.BuiltRequest{}, "request", "test", nil, &record)
 			record.settle()
 			if output.Status != rule.Status || output.Code != rule.Code || record.execution.reason != reasonBusinessRejected ||
 				record.execution.outcome != "rejected" || record.execution.upstream != circuitSuccess ||
-				record.execution.writeUnknown || item.upstream.breaker.failures != 0 {
-				t.Fatal(output, record.execution, item.upstream.breaker.failures)
+				record.execution.writeUnknown || item.upstream.pool.nodes[0].breaker.failures != 0 {
+				t.Fatal(output, record.execution, item.upstream.pool.nodes[0].breaker.failures)
 			}
 		})
 	}
@@ -662,13 +662,13 @@ func TestR19JSONEvaluationLimitDoesNotChangeUpstreamHealth(t *testing.T) {
 		t.Fatal(err)
 	}
 	item.evaluation = contract.NewEvaluationBudget(1)
-	item.upstream.breaker.threshold = 3
-	item.upstream.breaker.failures = 1
+	item.upstream.pool.nodes[0].breaker.threshold = 3
+	item.upstream.pool.nodes[0].breaker.failures = 1
 	record := callRecord{}
 	output := item.sendWithDiagnostics(context.Background(), contract.BuiltRequest{}, "request", "trusted", nil, &record)
 	record.settle()
 	if output.Status != 503 || output.Code != "EVALUATION_BUDGET_EXCEEDED" || record.execution.outcome != "resource_limit" ||
-		record.execution.reason != reasonEvaluation || record.execution.upstream != circuitIgnore || item.upstream.breaker.failures != 1 {
-		t.Fatal(output, record.execution, item.upstream.breaker.failures)
+		record.execution.reason != reasonEvaluation || record.execution.upstream != circuitIgnore || item.upstream.pool.nodes[0].breaker.failures != 1 {
+		t.Fatal(output, record.execution, item.upstream.pool.nodes[0].breaker.failures)
 	}
 }

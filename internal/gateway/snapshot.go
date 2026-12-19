@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -24,6 +25,7 @@ type snapshot struct {
 	upstreams  map[string]*upstream
 	mu         sync.Mutex
 	retired    bool
+	stopHealth context.CancelFunc
 	inUse      int
 }
 
@@ -136,9 +138,9 @@ func (s *snapshot) inheritCircuits(previous *snapshot) {
 	for id, candidate := range s.upstreams {
 		prior := previous.upstreams[id]
 		if prior != nil && prior.spec.Revision == candidate.spec.Revision &&
-			prior.breaker.threshold == candidate.breaker.threshold &&
-			prior.breaker.cooldown == candidate.breaker.cooldown {
-			candidate.breaker = prior.breaker
+			prior.spec.BreakerFailures == candidate.spec.BreakerFailures &&
+			prior.spec.BreakerCooldownMS == candidate.spec.BreakerCooldownMS {
+			candidate.pool = prior.pool
 		}
 	}
 }
@@ -176,6 +178,9 @@ func (s *snapshot) retire() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.retired = true
+	if s.stopHealth != nil {
+		s.stopHealth()
+	}
 	s.closeIfIdle()
 }
 
