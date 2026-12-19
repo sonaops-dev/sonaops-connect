@@ -355,7 +355,7 @@ function review() {
       /></label>
       <details>
         <summary>{{ t('review.dataset') }}</summary>
-        <p>{{t('review.datasetHint',{placeholder:'{{id}}'})}}</p>
+        <p>{{ t('review.datasetHint', { placeholder: datasetPlaceholder }) }}</p>
         <pre
           class="code-block"
           v-pre
