@@ -98,6 +98,8 @@ function readPage(n: number) {
 function canVerify(item: RegressionItem) {
   return (
     item.successful &&
+    !item.dataset_rows &&
+    item.fixture_kind === 'single' &&
     manifest.value.live_eligible.includes(item.api_id) &&
     access.can('apis:test', 'api', item.api_id) &&
     access.can('upstreams:test', 'upstream', props.plan.upstream.id)
@@ -167,6 +169,23 @@ function verify(item: RegressionItem) {
         <Space wrap>
           <span>{{ names[item.api_id] }}</span
           ><code>{{ item.case_key }}</code>
+          <span>{{ t(`regression.fixture.${item.fixture_kind}`) }}</span>
+          <span v-if="item.dataset_rows">{{
+            t('regression.dataset', { count: item.dataset_rows })
+          }}</span>
+          <span
+            v-if="item.previous"
+            :title="item.previous.preview_at"
+          >
+            {{
+              t('regression.previous', {
+                time: new Date(item.previous.preview_at).toLocaleString(),
+                result: t(`regression.${item.previous.offline}`),
+              })
+            }}
+            <strong v-if="item.previous.revision_changed">{{ t('regression.revision') }}</strong>
+          </span>
+          <span v-else>{{ t('regression.first') }}</span>
           <span>{{ t('regression.offline') }} · {{ t(`regression.${item.offline}`) }}</span>
           <code
             v-for="field in item.differences"

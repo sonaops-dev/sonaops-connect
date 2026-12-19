@@ -132,6 +132,11 @@ func verifyCancelledRegression(t *testing.T, s *service, ctx context.Context, up
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, item := range run.Items {
+		if item.Previous == nil || item.Previous.Offline != "passed" || item.Previous.RevisionChanged || item.FixtureKind != "single" || item.DatasetRows != 0 {
+			t.Fatalf("missing or misattributed prior offline result: %+v", item)
+		}
+	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -253,5 +258,61 @@ func verifyRegressionPermissions(t *testing.T, s *service, ctx context.Context, 
 	}
 	if err = authorizeUpstreamImpact(ctx, tx, upstream, refs); err == nil {
 		t.Fatal("missing simulation permission accepted")
+	}
+}
+
+func TestRegressionSyntheticRawExchange(t *testing.T) {
+	route := fixtureBundle().APIs[0].Definition.Route(platform.UUID(), platform.UUID())
+	route.ID = platform.UUID()
+	route.Method, route.UpstreamMethod = "POST", "POST"
+	route.PublicRequest = contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf"}, MaxBytes: 10}}
+	route.UpstreamRequest = route.PublicRequest
+	route.PublicResponse = contract.ResponseSpec{Format: "raw", Mode: "single", Status: 200, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf"}, MaxBytes: 10}}
+	route.Outcome = contract.Outcome{SuccessStatuses: []int{200}}
+	route.Bindings = nil
+	route.TransferPolicy = &contract.TransferPolicy{MaxDurationMS: 30000, IdleTimeoutMS: 5000, WriteTimeoutMS: 5000}
+	payload := zeroPayload{"application/pdf", new(10)}
+	summary := contract.SummarizeRaw(payload.ContentType, make([]byte, 10))
+	data, _ := json.Marshal(summary)
+	d := caseDefinition{Input: &caseInput{}, Fixture: &candidateFixture{Status: 200}, SyntheticRaw: &syntheticRaw{Request: &payload, Response: &payload}, Expectation: caseExpectation{
+		Kind: "exchange", Upstream: &sampleUpstream{HasBody: true, Raw: &summary}, Response: &sampleResponse{Status: 200, Code: "OK", Data: data},
+	}}
+	if err := validateStoredCase(d); err != nil {
+		t.Fatal(err)
+	}
+	var svc service
+	run := func() regressionResult {
+		raw, _ := json.Marshal(d)
+		return svc.executeRegression(t.Context(), apiChangePreview{}, route, regressionJob{API: route.ID, Key: "file", Definition: raw}, false)
+	}
+	if got := run(); !got.success {
+		t.Fatalf("raw exchange rejected %+v", got)
+	}
+	payload.Bytes = new(11)
+	if got := run(); got.status != "failed" {
+		t.Fatal("excess payload accepted")
+	}
+	payload.Bytes = new(65537)
+	if _, err := d.samples(route.ID, "file"); err == nil {
+		t.Fatal("unbounded fixture")
+	}
+}
+
+func TestRegressionNDJSONDataset(t *testing.T) {
+	route := contract.Route{ID: platform.UUID(), Name: "Export", Method: "GET", Path: "/api/export", UpstreamMethod: "GET", UpstreamPath: "/export",
+		PublicRequest: contract.RequestSpec{Format: "none"}, UpstreamRequest: contract.RequestSpec{Format: "none"},
+		PublicResponse: contract.ResponseSpec{Mode: "records", Format: "ndjson", Status: 200,
+			Schema:  &contract.Schema{Type: "object", Properties: map[string]contract.Schema{"type": {Type: "string"}}, Required: []string{"type"}},
+			Mapping: &contract.Projection{Properties: map[string]contract.Projection{"type": {From: "kind"}}}},
+		Outcome:      contract.Outcome{SuccessStatuses: []int{200}},
+		StreamPolicy: &contract.StreamPolicy{Kind: "finite", Resume: "none", Completion: "record", TerminalField: "type", TerminalValue: "done", IdleTimeoutMS: 1000, MaxDurationMS: 3000, MaxEventBytes: 1024, MaxEvents: 5, MaxBytes: 4096, EmitErrorRecord: true}}
+	job := regressionJob{API: route.ID, Key: "records", Definition: []byte(`{"input":{},"fixture":{"status":200,"records":[{"kind":"{{kind}}"}]},"expectation":{"kind":"exchange","upstream":{},"response":{"status":200,"code":"OK","data":{"records":[{"type":"done"}]}}},"dataset":[{"key":"complete","values":{"kind":"done"}},{"key":"incomplete","values":{"kind":"entry"}}]}`)}
+	var svc service
+	got := svc.executeRegression(t.Context(), apiChangePreview{}, route, job, false)
+	if got.status != "failed" || got.success || len(got.differences) != 1 || got.differences[0] != "/dataset/incomplete/fixture" {
+		t.Fatalf("missing per-row failure %+v", got)
+	}
+	if got = svc.executeRegression(t.Context(), apiChangePreview{}, route, job, true); got.status != "unknown" {
+		t.Fatal("dataset entered live execution")
 	}
 }

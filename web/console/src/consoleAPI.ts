@@ -130,6 +130,9 @@ export interface UpstreamProbe extends ProbeStatus {
   results: (ProbeStatus & { host: string; port: number })[]
 }
 export interface RegressionItem {
+  previous?: { preview_at: string; offline: 'passed' | 'failed'; revision_changed: boolean }
+  dataset_rows: number
+  fixture_kind: 'raw' | 'validation' | 'single' | 'websocket' | 'sse' | 'ndjson'
   api_id: string
   case_key: string
   successful: boolean

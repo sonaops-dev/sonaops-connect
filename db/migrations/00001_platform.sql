@@ -433,6 +433,7 @@ CREATE TABLE management.regression_items (
   FOREIGN KEY (run_id, batch_id) REFERENCES management.regression_batches,
   CHECK ((lease_until IS NOT NULL) = (live='running' OR offline='running'))
 );
+CREATE INDEX regression_case_history ON management.regression_items(case_id, run_id) WHERE offline IN ('passed','failed');
 CREATE INDEX regression_live_leases ON management.regression_items(lease_until) WHERE live='running';
 
 CREATE TABLE management.candidate_attempts (

@@ -23,14 +23,23 @@ type frozenCase struct {
 	Revision   string
 	Generation int64
 }
+type regressionPrevious struct {
+	PreviewAt       time.Time `json:"preview_at"`
+	Offline         string    `json:"offline"`
+	RevisionChanged bool      `json:"revision_changed"`
+}
+
 type regressionItem struct {
-	Successful      bool     `json:"successful"`
-	API             string   `json:"api_id"`
-	Key             string   `json:"case_key"`
-	Offline         string   `json:"offline"`
-	Differences     []string `json:"differences"`
-	Live            string   `json:"live"`
-	LiveDifferences []string `json:"live_differences"`
+	Previous        *regressionPrevious `json:"previous,omitempty"`
+	DatasetRows     int                 `json:"dataset_rows"`
+	FixtureKind     string              `json:"fixture_kind"`
+	Successful      bool                `json:"successful"`
+	API             string              `json:"api_id"`
+	Key             string              `json:"case_key"`
+	Offline         string              `json:"offline"`
+	Differences     []string            `json:"differences"`
+	Live            string              `json:"live"`
+	LiveDifferences []string            `json:"live_differences"`
 }
 type regressionReport struct {
 	ID        string           `json:"id"`
@@ -162,9 +171,33 @@ func regressionSummary(ctx context.Context, tx pgx.Tx, p apiChangePreview, run s
 		return out, err
 	}
 	if offset >= 0 {
-		page, err := tx.Query(ctx, `SELECT successful,api_id::text,case_key,offline,differences,
- CASE WHEN live='running' AND lease_until<=statement_timestamp() THEN 'unknown' ELSE live END,
- live_differences FROM management.regression_items WHERE run_id=$1 ORDER BY api_id,case_key LIMIT 50 OFFSET $2`, run, offset)
+		page, err := tx.Query(ctx, `WITH page AS MATERIALIZED (
+ SELECT * FROM management.regression_items WHERE run_id=$1 ORDER BY api_id,case_key LIMIT 50 OFFSET $2
+)
+SELECT previous.result,coalesce(jsonb_array_length(d.definition->'dataset'),0),
+ CASE WHEN d.definition ? 'synthetic_raw' THEN 'raw'
+      WHEN d.definition->'fixture' ? 'messages' THEN 'websocket'
+      WHEN d.definition->'fixture' ? 'events' THEN 'sse'
+      WHEN d.definition->'fixture' ? 'records' THEN 'ndjson'
+      WHEN d.definition->'expectation'->>'kind'='validation_error' THEN 'validation'
+      ELSE 'single' END,
+ i.successful,i.api_id::text,i.case_key,i.offline,i.differences,
+ CASE WHEN i.live='running' AND i.lease_until<=statement_timestamp() THEN 'unknown' ELSE i.live END,
+ i.live_differences
+FROM page i
+JOIN management.api_test_case_revisions d ON d.case_id=i.case_id AND d.digest=i.revision
+JOIN management.regression_runs r ON r.id=i.run_id
+JOIN management.change_sets c ON c.id=r.change_set_id
+LEFT JOIN LATERAL (
+ SELECT jsonb_build_object('preview_at',p.created_at,'offline',h.offline,'revision_changed',h.revision<>i.revision) result
+ FROM management.regression_items h
+ JOIN management.regression_runs prior ON prior.id=h.run_id
+ JOIN management.change_sets p ON p.id=prior.change_set_id
+ WHERE h.case_id=i.case_id AND h.api_id=i.api_id AND prior.upstream_id=r.upstream_id
+ AND p.actor_id=c.actor_id AND p.created_at<c.created_at AND NOT prior.cancelled AND h.offline IN ('passed','failed')
+ ORDER BY p.created_at DESC,p.id DESC LIMIT 1
+) previous ON true
+ORDER BY i.api_id,i.case_key`, run, offset)
 		if err != nil {
 			return out, err
 		}

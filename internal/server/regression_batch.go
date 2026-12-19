@@ -109,6 +109,10 @@ func claimRegression(ctx context.Context, tx pgx.Tx, p apiChangePreview, run str
 		if len(jobs) != 1 {
 			return nil, releaseFault{"Live verification requires a passed success case"}
 		}
+		var definition caseDefinition
+		if contract.DecodeDocument(jobs[0].Definition, &definition) != nil || definition.Dataset != nil || definition.SyntheticRaw != nil {
+			return nil, bundleInputError("Live verification requires one non-parameterized JSON exchange")
+		}
 		if err = audit(ctx, tx, "upstream.regression.live", api); err != nil {
 			return nil, err
 		}
@@ -207,7 +211,7 @@ func (s *service) executeRegression(ctx context.Context, p apiChangePreview, rou
 	if route.ID == "" || contract.DecodeDocument(j.Definition, &d) != nil {
 		return fail
 	}
-	in, err := d.sample(j.API, j.Key)
+	samples, err := d.samples(j.API, j.Key)
 	if err != nil {
 		return fail
 	}
@@ -218,19 +222,45 @@ func (s *service) executeRegression(ctx context.Context, p apiChangePreview, rou
 		return fail
 	}
 	if live {
-		return s.verifyLive(ctx, p, route, in)
-	}
-	actual, err := executeCandidateSample(route, in)
-	if err != nil {
-		if actual != nil && in.ExpectedUpstream != nil && actual.Validation == nil {
-			fail.differences = mismatchPaths("/upstream", in.ExpectedUpstream, actual.Upstream)
-			if len(fail.differences) == 0 {
-				fail.differences = mismatchPaths("/response", in.Expected, actual.Response)
-			}
+		if len(samples) != 1 || d.Dataset != nil || d.SyntheticRaw != nil {
+			return regressionResult{status: "unknown", differences: []string{}}
 		}
-		return fail
+		return s.verifyLive(ctx, p, route, samples[0])
 	}
-	return regressionResult{status: "passed", success: successfulSample(route, in), differences: []string{}}
+	out := regressionResult{status: "passed", differences: []string{}}
+	for _, in := range samples {
+		if ctx.Err() != nil {
+			return fail
+		}
+		actual := assessSample(route, in)
+		if actual.Passed {
+			out.success = out.success || successfulSample(route, in)
+			continue
+		}
+		out.status = "failed"
+		prefix := ""
+		if in.datasetKey != "" {
+			prefix = "/dataset/" + in.datasetKey
+		}
+		paths := actual.Mismatches
+		if len(paths) == 0 {
+			field := "/input"
+			if in.ExpectedValidation != nil || actual.Actual != nil && actual.Actual.Validation != nil {
+				field = "/validation"
+			} else if actual.Actual != nil {
+				field = "/fixture"
+			}
+			paths = []string{field}
+		}
+		for _, path := range paths {
+			if len(out.differences) >= 32 {
+				break
+			}
+			out.differences = append(out.differences, prefix+path)
+		}
+	}
+	out.success = out.success && out.status == "passed"
+	return out
 }
 
 var regressionSlots = make(chan struct{}, 4)
