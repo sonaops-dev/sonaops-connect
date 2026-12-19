@@ -215,8 +215,9 @@ type event struct {
 }
 
 func (s *service) events(w http.ResponseWriter, r *http.Request) {
+	upstream := r.URL.Query().Get("upstream_id")
 	limit, err := positiveFilter(r.URL.Query().Get("limit"), 200, 50)
-	if err != nil {
+	if err != nil || (upstream != "" && !platform.IsUUID(upstream)) {
 		platform.Problem(w, 400, "Invalid log filters")
 		return
 	}
@@ -234,7 +235,8 @@ LEFT JOIN LATERAL (
  UNION ALL
  SELECT name FROM management.schemas WHERE $2 AND e.action LIKE 'schema.%' AND id::text=split_part(e.subject,'/',1)
 ) target ON true
-WHERE ($2::boolean OR EXISTS(SELECT 1 FROM management.resource_permissions p
+WHERE ($5='' OR (e.action LIKE 'upstream.%' AND split_part(e.subject,'/',1)=$5))
+AND ($2::boolean OR EXISTS(SELECT 1 FROM management.resource_permissions p
  WHERE p.actor_type=$3 AND p.actor_key=$4 AND p.scope='audit:read' AND (
  (p.resource_kind='api' AND (e.action LIKE 'api.%' AND p.resource_id::text=split_part(e.subject,'/',1)
  OR e.action IN ('developer.api_granted','developer.api_revoked') AND p.resource_id::text=split_part(e.subject,'/',2)))
@@ -243,7 +245,7 @@ WHERE ($2::boolean OR EXISTS(SELECT 1 FROM management.resource_permissions p
  OR (p.resource_kind='upstream' AND e.action LIKE 'upstream.%' AND p.resource_id::text=split_part(e.subject,'/',1))
  OR (p.resource_kind='api_group' AND e.action LIKE 'group.%' AND p.resource_id::text=split_part(e.subject,'/',1))
  OR (p.resource_kind='change_set' AND e.action LIKE 'change-set.%' AND p.resource_id::text=split_part(e.subject,'/',1)))))
-ORDER BY e.occurred_at DESC,e.id DESC LIMIT $1`, limit, actor(r.Context()).Role == "admin", managementAccess(r.Context()).ActorType(), actor(r.Context()).ID)
+ORDER BY e.occurred_at DESC,e.id DESC LIMIT $1`, limit, actor(r.Context()).Role == "admin", managementAccess(r.Context()).ActorType(), actor(r.Context()).ID, upstream)
 }
 
 type dashboard struct {

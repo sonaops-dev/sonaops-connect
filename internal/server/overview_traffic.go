@@ -61,10 +61,12 @@ type overviewRoute struct {
 
 type overviewAPI struct {
 	overviewRoute
-	Total   int64 `json:"total"`
-	Success int64 `json:"success"`
-	Errors  int64 `json:"errors"`
-	P95     *int  `json:"p95_ms"`
+	Total     int64 `json:"total"`
+	Success   int64 `json:"success"`
+	Rejected  int64 `json:"rejected"`
+	HTTPCount int64 `json:"http_count"`
+	Errors    int64 `json:"errors"`
+	P95       *int  `json:"p95_ms"`
 }
 
 type overviewWindow struct {
@@ -160,10 +162,12 @@ const overviewTrafficSQL = `
  SELECT api_id,count(*) AS total,
         count(*) FILTER (WHERE category='success') AS success,
         count(*) FILTER (WHERE category='errors') AS errors,
+        count(*) FILTER (WHERE category='rejected') AS rejected,
+        count(*) FILTER (WHERE protocol='http') AS http_count,
         percentile_disc(0.95) WITHIN GROUP (ORDER BY latency_ms) FILTER (WHERE protocol='http') AS p95_ms
  FROM activity WHERE occurred_at >= $1 AND api_id<>'' GROUP BY api_id
 ), ranked AS (
- SELECT a.id,a.name,a.method,a.path,c.total,c.success,c.errors,c.p95_ms
+ SELECT a.id,a.name,a.method,a.path,c.total,c.success,c.errors,c.rejected,c.http_count,c.p95_ms
  FROM api_counts c JOIN visible_apis a ON a.id=c.api_id
 )
 `

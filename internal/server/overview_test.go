@@ -121,12 +121,21 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 	invoke(portal, s.portalOverview, "range=90d", 400, nil)
 	invoke(portal, s.portalOverview, "application_id="+first+"&application_id="+second, 400, nil)
 	invoke(admin, s.portalOverview, "", 403, nil)
+	invoke(admin, s.events, "upstream_id=invalid", 400, nil)
+	id := platform.UUID()
+	exec("INSERT INTO audit.events(actor,action,subject) VALUES('admin','upstream.tested',$1),('admin','api.updated',$1)", id)
+	var auditRows []event
+	invoke(admin, s.events, "upstream_id="+id, 200, &auditRows)
+	if len(auditRows) != 1 || auditRows[0].Action != "upstream.tested" {
+		t.Fatalf("unexpected upstream audit: %+v", auditRows)
+	}
 	var control overviewWorkspace
 	invoke(admin, s.overviewWorkspace, "range=1h", 200, &control)
 	if len(control.Unavailable) != 0 || control.Deployment == nil || control.Confirmation == nil ||
 		control.PublishedAt == nil || control.ActiveVersion == nil || control.PublishedAPIs != 2 ||
 		control.DraftAPIs < 1 || control.DraftAPIs+control.PublishedAPIs != control.APIs ||
 		len(control.Changes) == 0 || len(control.TopAPIs.Errors) == 0 || control.TopAPIs.Errors[0].ID != one.ID ||
+		len(control.TopAPIs.Rejected) == 0 || control.TopAPIs.Rejected[0].Rejected != 15 || control.TopAPIs.Rejected[0].HTTPCount != 15 ||
 		len(control.TopAPIs.Latency) == 0 || control.TopAPIs.Latency[0].ID != one.ID {
 		t.Fatalf("invalid administrator release context: %+v", control)
 	}
@@ -153,7 +162,7 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 	var byApplication overviewWorkspace
 	body := invoke(appOnly, s.overviewWorkspace, "range=1h", 200, &byApplication)
 	if byApplication.Total != 4 || byApplication.Applications != 1 || byApplication.APIs != 0 || byApplication.PublishedAPIs != 0 ||
-		len(byApplication.TopAPIs.Volume)+len(byApplication.TopAPIs.Errors)+len(byApplication.TopAPIs.Latency) != 0 ||
+		len(byApplication.TopAPIs.Rejected)+len(byApplication.TopAPIs.Volume)+len(byApplication.TopAPIs.Errors)+len(byApplication.TopAPIs.Latency) != 0 ||
 		len(byApplication.Changes) != 0 || byApplication.PublishedAt != nil || strings.Contains(body, one.ID) {
 		t.Fatalf("application grant exposed API metadata: %s", body)
 	}

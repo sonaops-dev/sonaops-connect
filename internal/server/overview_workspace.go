@@ -16,9 +16,10 @@ type overviewDeployment struct {
 }
 
 type overviewRankings struct {
-	Volume  []overviewAPI `json:"volume"`
-	Errors  []overviewAPI `json:"errors"`
-	Latency []overviewAPI `json:"latency"`
+	Volume   []overviewAPI `json:"volume"`
+	Rejected []overviewAPI `json:"rejected"`
+	Errors   []overviewAPI `json:"errors"`
+	Latency  []overviewAPI `json:"latency"`
 }
 
 type overviewChange struct {
@@ -68,11 +69,11 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 		overviewTraffic: window.traffic(),
 		Reasons:         []overviewReason{},
 		Changes:         []overviewChange{},
-		TopAPIs:         overviewRankings{Volume: []overviewAPI{}, Errors: []overviewAPI{}, Latency: []overviewAPI{}},
+		TopAPIs:         overviewRankings{Volume: []overviewAPI{}, Rejected: []overviewAPI{}, Errors: []overviewAPI{}, Latency: []overviewAPI{}},
 	}
 	modules := 2 // Traffic and resource counts are available to every console operator.
 	err := s.DB.QueryRow(ctx, overviewWorkspaceSQL, window.from, window.to, window.step, admin, actorType, a.ID, window.previousFrom()).
-		Scan(&out.overviewStats, &out.Previous, &out.Buckets, &out.TopAPIs.Volume, &out.TopAPIs.Errors, &out.TopAPIs.Latency, &out.Reasons)
+		Scan(&out.overviewStats, &out.Previous, &out.Buckets, &out.TopAPIs.Volume, &out.TopAPIs.Rejected, &out.TopAPIs.Errors, &out.TopAPIs.Latency, &out.Reasons)
 	if err != nil {
 		out.unavailable(ctx, "traffic", err)
 	}
@@ -186,6 +187,9 @@ const overviewWorkspaceSQL = `WITH permitted AS (
      OR (p.resource_kind='application' AND p.resource_id::text=c.app_id)
  ))
 )` + overviewTrafficSQL + overviewMetricsSQL + `,
+ coalesce((SELECT jsonb_agg(v ORDER BY v.rejected DESC,v.id) FROM (
+   SELECT * FROM ranked WHERE rejected>0 ORDER BY rejected DESC,id LIMIT 5
+ ) v),'[]'::jsonb),
  coalesce((SELECT jsonb_agg(v ORDER BY v.errors DESC,v.id) FROM (
    SELECT * FROM ranked WHERE errors>0 ORDER BY errors DESC,id LIMIT 5
  ) v),'[]'::jsonb),
