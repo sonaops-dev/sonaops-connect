@@ -82,6 +82,7 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /developers/{id}/apis/preview":                 {"201", managementSchema[grantPreviewInput](), managementSchema[grantPreview]()},
 		"PUT /developers/{id}/apis":                          {"204", managementSchema[developerGrantForm](), nil},
 		"POST /developers/{id}/account":                      {"200", managementSchema[developerAccountForm](), managementSchema[contract.DeveloperProvisionResult]()},
+		"GET /applications/{id}/access/{apiID}":              {"200", nil, managementSchema[accessDiagnostic]()},
 		"GET /applications":                                  {"200", nil, managementSchema[[]application]()},
 		"PATCH /applications/{id}":                           {"200", managementSchema[applicationInput](), managementSchema[application]()},
 		"GET /groups":                                        {"200", nil, managementSchema[[]group]()},
@@ -244,6 +245,9 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 		}
 		if parameters := managementParameters(route.path); len(parameters) > 0 {
 			operation["parameters"] = parameters
+		}
+		if route.path == "/applications/{id}/access/{apiID}" {
+			operation["security"] = []map[string][]string{{"ManagementOAuth": diagnosticScopes}}
 		}
 		if route.path == "/apis/{id}/migration-impact" {
 			operation["security"] = []map[string][]string{{"ManagementOAuth": migrationScopes}}

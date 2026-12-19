@@ -109,6 +109,14 @@ func (s *service) managementMCP(resource string) http.Handler {
 		})
 	upstreamConfiguration.OutputSchema = managementSchema[upstreamView]()
 	tools := []managementmcp.Tool{
+		managementmcp.BuildTool("diagnose_application_access", "Explain the published application and API configuration by UUID. Does not validate a request, token or runtime availability.", diagnosticScopes, true,
+			func(ctx context.Context, in diagnosticInput) (accessDiagnostic, error) {
+				out, err := s.diagnoseAccess(ctx, in)
+				if err != nil {
+					return accessDiagnostic{}, mcpServiceError(err)
+				}
+				return out, nil
+			}),
 		managementmcp.BuildTool("get_dependencies", "Read active release dependencies by kind (api, upstream or schema) and UUID. Supply exact revision for schema. Search APIs or, for api, assigned and recently active apps. Continue with after and base_version.", []string{"apis:read"}, true,
 			func(ctx context.Context, in dependencyQuery) (dependencyReport, error) {
 				out, err := s.readDependencies(ctx, in)

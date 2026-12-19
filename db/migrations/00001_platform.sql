@@ -1006,6 +1006,39 @@ REVOKE ALL ON FUNCTION management.set_developer_enabled(uuid, bool, uuid, jsonb)
 GRANT EXECUTE ON FUNCTION management.set_developer_enabled(uuid, bool, uuid, jsonb) TO sona_server;
 
 -- +goose StatementBegin
+CREATE FUNCTION management.access_checks(application_key uuid, api_key uuid, upstream_key uuid)
+RETURNS TABLE (
+  developer_enabled boolean, application_enabled boolean, developer_granted boolean,
+  application_assigned boolean, api_enabled boolean, upstream_enabled boolean,
+  not_retired boolean, within_sunset boolean, sunset_at timestamptz, allowed boolean
+)
+LANGUAGE sql STABLE SECURITY INVOKER
+AS $function$
+  SELECT checks.*, developer_enabled AND application_enabled AND developer_granted
+    AND application_assigned AND api_enabled AND coalesce(upstream_enabled, false)
+    AND not_retired AND within_sunset
+  FROM (
+    SELECT d.enabled AS developer_enabled, a.enabled AS application_enabled,
+      EXISTS (SELECT FROM management.developer_api_permissions g
+              WHERE g.developer_id=d.id AND g.api_id=api.id) AS developer_granted,
+      EXISTS (SELECT FROM management.application_apis l
+              WHERE l.application_id=a.id AND l.developer_id=d.id AND l.api_id=api.id) AS application_assigned,
+      api.enabled AS api_enabled, u.enabled AS upstream_enabled,
+      api.consumer_retired_at IS NULL AS not_retired,
+      (api.consumer_sunset_at IS NULL OR api.consumer_sunset_at > now()) AS within_sunset,
+      api.consumer_sunset_at AS sunset_at
+    FROM management.applications a
+    JOIN management.developers d ON d.id=a.developer_id
+    JOIN management.apis api ON api.id=api_key
+    LEFT JOIN management.upstreams u ON u.id=upstream_key
+    WHERE a.id=application_key
+  ) checks;
+$function$;
+-- +goose StatementEnd
+REVOKE ALL ON FUNCTION management.access_checks(uuid, uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION management.access_checks(uuid, uuid, uuid) TO sona_server;
+
+-- +goose StatementBegin
 CREATE FUNCTION gateway.check_access(
   application_key uuid, api_key uuid, upstream_key uuid, credential_key uuid, token_key uuid
 ) RETURNS TABLE (ip_allowlist text[], governance jsonb)
@@ -1013,17 +1046,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
   SELECT a.ip_allowlist, a.governance
   FROM management.applications a
-  JOIN management.developers d ON d.id = a.developer_id
-  JOIN management.application_apis scope ON scope.application_id = a.id AND scope.developer_id = a.developer_id
-  JOIN management.developer_api_permissions grant_row ON grant_row.developer_id = a.developer_id AND grant_row.api_id = scope.api_id
-  JOIN management.apis api ON api.id = scope.api_id
-  JOIN management.upstreams upstream ON upstream.id = upstream_key
   JOIN auth.credentials c ON c.application_id = a.id
-  WHERE a.id = application_key AND api.id = api_key
-    AND c.id = credential_key AND c.revoked_at IS NULL
-    AND a.enabled AND d.enabled AND api.enabled AND upstream.enabled
-    AND api.consumer_retired_at IS NULL
-    AND (api.consumer_sunset_at IS NULL OR api.consumer_sunset_at > now())
+  WHERE a.id = application_key AND c.id = credential_key AND c.revoked_at IS NULL
+    AND (SELECT allowed FROM management.access_checks(application_key, api_key, upstream_key))
     AND NOT EXISTS (SELECT 1 FROM auth.revocations r WHERE r.jti = token_key AND r.expires_at > now());
 $function$;
 -- +goose StatementEnd

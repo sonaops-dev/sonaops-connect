@@ -35,6 +35,7 @@ func (s *service) managementRoutes() []managementRoute {
 		{"POST", "/developers/{id}/apis/preview", "grants:write", s.previewDeveloperAPIs},
 		{"PUT", "/developers/{id}/apis", "grants:write", s.setDeveloperAPIs},
 		{"POST", "/developers/{id}/account", "accounts:manage", s.manageDeveloperAccount},
+		{"GET", "/applications/{id}/access/{apiID}", "applications:read", s.diagnoseHTTP},
 		{"GET", "/applications", "applications:read", s.applications},
 		{"PATCH", "/applications/{id}", "applications:write", s.updateApplication},
 		{"GET", "/groups", "groups:read", s.groups},
