@@ -353,13 +353,13 @@ type upstreamInput struct {
 	Governance         *contract.GovernanceLimits      `json:"governance,omitempty"`
 	Identifier         string                          `json:"identifier,omitempty"`
 	Name               string                          `json:"name"`
-	Scheme             string                          `json:"scheme"`
-	Nodes              []contract.UpstreamNode         `json:"nodes"`
-	Balance            string                          `json:"balance"`
-	HealthIntervalMS   int                             `json:"health_interval_ms"`
-	HealthTimeoutMS    int                             `json:"health_timeout_ms"`
-	UnhealthyThreshold int                             `json:"unhealthy_threshold"`
-	HealthyThreshold   int                             `json:"healthy_threshold"`
+	Scheme             string                          `json:"scheme" jsonschema:"Shared node protocol, http or https"`
+	Nodes              []contract.UpstreamNode         `json:"nodes" jsonschema:"1 to 32 unique host and port pairs, with at least one primary"`
+	Balance            string                          `json:"balance" jsonschema:"weighted_round_robin or least_connections"`
+	HealthIntervalMS   int                             `json:"health_interval_ms" jsonschema:"Probe interval, 1000 to 300000 ms"`
+	HealthTimeoutMS    int                             `json:"health_timeout_ms" jsonschema:"Probe timeout, 100 to 10000 ms and no longer than the interval"`
+	UnhealthyThreshold int                             `json:"unhealthy_threshold" jsonschema:"Consecutive failures before ejection, 1 to 100"`
+	HealthyThreshold   int                             `json:"healthy_threshold" jsonschema:"Consecutive successful probes before recovery, 1 to 100"`
 	Description        string                          `json:"description"`
 	AllowCIDRs         []string                        `json:"allow_cidrs"`
 	HealthPath         string                          `json:"health_path"`

@@ -8,10 +8,10 @@ import (
 )
 
 type UpstreamNode struct {
-	Host   string `json:"host"`
-	Port   int    `json:"port"`
-	Weight int    `json:"weight"`
-	Role   string `json:"role"`
+	Host   string `json:"host" jsonschema:"Lowercase DNS name or canonical IP address without brackets"`
+	Port   int    `json:"port" jsonschema:"1 to 65535"`
+	Weight int    `json:"weight" jsonschema:"1 to 100"`
+	Role   string `json:"role" jsonschema:"primary, backup or disabled"`
 }
 
 type Upstream struct {

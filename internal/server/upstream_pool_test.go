@@ -49,3 +49,29 @@ func TestProbeRequiresExactEnabledPool(t *testing.T) {
 		}
 	}
 }
+
+func TestPoolPolicyChangesInvalidateConnectionProof(t *testing.T) {
+	original := contract.Upstream{
+		Nodes:           []contract.UpstreamNode{{Host: "a.test", Port: 443, Weight: 1, Role: "primary"}},
+		Balance:         "weighted_round_robin",
+		HealthTimeoutMS: 2000,
+	}
+	for name, change := range map[string]func(*contract.Upstream){
+		"weight": func(u *contract.Upstream) { u.Nodes[0].Weight++ },
+		"backup": func(u *contract.Upstream) {
+			u.Nodes = append(u.Nodes, contract.UpstreamNode{Host: "b.test", Port: 443, Weight: 1, Role: "backup"})
+		},
+		"strategy": func(u *contract.Upstream) { u.Balance = "least_connections" },
+		"probe":    func(u *contract.Upstream) { u.HealthTimeoutMS++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			next := original
+			next.Nodes = append([]contract.UpstreamNode(nil), original.Nodes...)
+			change(&next)
+			changed, err := connectionChanged(upstreamChange{Current: &original, Proposed: next})
+			if err != nil || !changed {
+				t.Fatalf("pool change failed to invalidate probe: %v", err)
+			}
+		})
+	}
+}
