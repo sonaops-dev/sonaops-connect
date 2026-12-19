@@ -1157,9 +1157,11 @@ export default {
   'help.check.assigned': 'This application has access to the selected API.',
   'help.check.assign': 'This API is missing from the application scope. Check its API assignments.',
   'help.check.active': 'An unrevoked credential exists.',
-  'help.check.create': 'Create a credential for this application.',
+  'help.check.create':
+    'No active credential in the latest 50 records. Check the application credentials.',
   'help.check.issued': 'An unrevoked credential has a token issuance record.',
-  'help.check.issue': 'No issuance record yet. Obtain an application token.',
+  'help.check.issue':
+    'No issuance found for active credentials in the latest 50 records. Check the application token.',
   'help.check.loading': 'Checking credentials…',
   'help.check.unknown': 'Credential status unknown. Refresh to retry.',
   'help.check.network': 'Check the client egress IP against the application allowlist.',

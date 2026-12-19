@@ -231,3 +231,10 @@ Gateway 停机验收通过上游夹具观察连接关闭，同时检查 Redis �
 - `7613d3d` 上执行 `./tests/acceptance.sh webhook-delivery`，验证授权、目标隔离、分页、重放、失败计数、OpenAPI、MCP 和私网指标。另用 `./tests/webhook-delivery-integration.sh` 验证持有租约、尚未到期的退避、待处理、失败超过 24 小时以及重放成功后移出积压。
 - `2995d4b` 的独立客户端 HTTP 与 HTTPS 结果见[容量记录](CAPACITY.md#独立进程实测)。核对本轮四项 Compose 验收的容器、网络及数据卷均已清理。
 - `898b3b3` 归档执行 `go vet ./...`、`go test -count=1 -race ./...`，并使用 sqlc v1.31.1 重新生成后比对，全部通过。单元测试覆盖时钟超前和过期快照、共享节点池排空去重、采样率 0、0.5、1、无效配置、满队列、TLS 接收端错误和停机刷新。未部署外部追踪系统。
+
+## 候选覆盖、签名、接入与编辑器
+
+- 使用 PostgreSQL 17 临时数据库执行 `TestSelectedReleaseLifecycle` 和 `TestCoverageScenarios`，双库执行 `TestPortableBundleAcrossDatabases`、`TestBundleCasesRejectTampering`，均启用 `-race`。包括篡改、未知密钥、强制验签环境中移除签名、错包及目标负例重跑。未声明参数的 API 在有合成拒绝用例时覆盖状态从未执行转为通过，仍需额外正例。
+- `python3 tests/client_examples.py` 真实运行 Go、Java 21、.NET 10、Python、Node.js、cURL 的 SSE 与任务文件上传，前五种另运行 WebSocket，合计 17 组。只使用临时回环接收端和合成令牌，核对原始字节、摘要、幂等键及收发。未连接业务上游或测试长连接耐久性。
+- Safari 临时页面挂载生产组件，通过两个独立数据库及 Server 处理器查看签名预览、执行两个拒绝用例、刷新矩阵并核对成功用例门槛。切换开发者已授权和未分配的应用，核对接入提示和 cURL 切换。展开请求映射路径、选择绑定、检查 CEL 并定位重复变量的第二次引用。身份上下文、平台发现信息和 Auth 凭证列表为测试夹具。未在浏览器中重新验证文件选择器、真实登录、发令牌和复杂响应投影路径。
+- 全仓 `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm build` 通过，两个站点构建无大分块告警。
