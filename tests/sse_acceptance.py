@@ -18,10 +18,11 @@ def check_sse(a, admin, base_api, upstream):
     published = a.published_upstream(admin, upstream)
     fixture_service = (
         "fixture-secondary"
-        if published["host"] in {"fixture-secondary", a.settings["FIXTURE_SECONDARY_IP"]}
+        if published["nodes"][0]["host"]
+        in {"fixture-secondary", a.settings["FIXTURE_SECONDARY_IP"]}
         else "fixture"
     )
-    assert published["host"] in {
+    assert published["nodes"][0]["host"] in {
         "fixture",
         "fixture-secondary",
         a.settings["FIXTURE_IP"],

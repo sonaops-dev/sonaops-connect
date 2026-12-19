@@ -485,10 +485,22 @@ def check_oidc():
     return response
 
 
+def upstream_pool(scheme, host, port):
+    return {
+        "scheme": scheme,
+        "nodes": [{"host": host, "port": port, "weight": 1, "role": "primary"}],
+        "balance": "weighted_round_robin",
+        "health_interval_ms": 10000,
+        "health_timeout_ms": 2000,
+        "unhealthy_threshold": 3,
+        "healthy_threshold": 2,
+    }
+
+
 def upstream_draft(host="fixture", address=None):
     result = {
         "name": "Fixture",
-        "address": f"http://{host}:8080",
+        **upstream_pool("http", host, 8080),
         "description": "Protocol fixture",
         "authentication": {"type": "signed_identity"},
         "caller_identity": {"type": "signed_jwt"},

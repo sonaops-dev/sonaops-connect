@@ -27,16 +27,18 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
         for item in admin.json(console, "/manage/admin/upstreams")
         if item["id"] == upstream["id"]
     )
-    original = a.upstream_draft(
-        current["host"], (current.get("allow_cidrs") or [""])[0].removesuffix("/32") or None
-    )
-    original.update(
-        name=current["name"],
-        description=current.get("description", ""),
-        allow_cidrs=current.get("allow_cidrs", []),
-        address=current["scheme"] + "://" + current["host"] + ":" + str(current["port"]),
-    )
+    original = {}
     for field in (
+        "name",
+        "description",
+        "allow_cidrs",
+        "scheme",
+        "nodes",
+        "balance",
+        "health_interval_ms",
+        "health_timeout_ms",
+        "healthy_threshold",
+        "unhealthy_threshold",
         "health_path",
         "breaker_failures",
         "breaker_cooldown_ms",
@@ -48,7 +50,7 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
         if field in current:
             original[field] = current[field]
     published = current["published_config"]
-    alternate = "fixture-secondary" if published["host"] == "fixture" else "fixture"
+    alternate = "fixture-secondary" if published["nodes"][0]["host"] == "fixture" else "fixture"
     address = (
         a.settings["FIXTURE_SECONDARY_IP"]
         if alternate == "fixture-secondary"
@@ -56,7 +58,7 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
     )
     draft = {
         **original,
-        "address": "http://" + alternate + ":8080",
+        **a.upstream_pool("http", alternate, 8080),
         "allow_cidrs": [address + "/32"],
     }
     a.update_upstream(admin, upstream, draft)
@@ -102,7 +104,7 @@ def check_authz_targets(a, admin, base_api, upstream, spec):
         assert edited["evidence"]["upstream_target"] == "pending" and not edited["evidence"].get(
             "upstream_revision_id"
         )
-        for result, destination in ((pinned, published["host"]), (edited, alternate)):
+        for result, destination in ((pinned, published["nodes"][0]["host"]), (edited, alternate)):
             assert result["response"]["status"] == 200, result
             logs = a.compose(
                 "logs", "--no-color", "--no-log-prefix", destination, capture=True

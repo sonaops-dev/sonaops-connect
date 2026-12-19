@@ -22,7 +22,7 @@ def check_m7_auth(a, admin, base_api, upstream, spec):
     def config(name, auth, caller=identity, port=8443, host="m7-auth"):
         return {
             "name": upstream_name + " " + name,
-            "address": f"https://{host}:{port}",
+            **a.upstream_pool("https", host, port),
             "description": "Private TLS fixture",
             "health_path": "/health",
             "allow_cidrs": [a.settings["M7_AUTH_IP"] + "/32"],
