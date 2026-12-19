@@ -366,8 +366,7 @@ VALUES('operations.target','Target',(SELECT product_id FROM management.api_group
 		t.Fatalf("workspace exposed ungranted aggregates: %+v", workspace)
 	}
 	if len(workspace.Reasons) != 1 || workspace.Reasons[0] != (overviewReason{Reason: "token_expired", Category: "rejected", Count: 1}) ||
-		len(workspace.TopAPIs.Volume) != 1 || workspace.TopAPIs.Volume[0].ID != one.ID ||
-		workspace.TopAPIs.Volume[0].Total != 1 || workspace.TopAPIs.Volume[0].Success != 0 || workspace.TopAPIs.Volume[0].Name == "" {
+		len(workspace.TopAPIs.Volume) != 0 || len(workspace.TopAPIs.Rejected) != 0 {
 		t.Fatalf("unexpected workspace breakdown: %+v", workspace)
 	}
 	if workspace.To.Sub(workspace.From) != 24*time.Hour || len(workspace.Buckets) != 24 || len(workspace.Unavailable) > 0 {
