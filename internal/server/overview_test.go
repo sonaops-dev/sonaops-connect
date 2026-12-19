@@ -129,8 +129,12 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 	if len(auditRows) != 1 || auditRows[0].Action != "upstream.tested" {
 		t.Fatalf("unexpected upstream audit: %+v", auditRows)
 	}
+	exec("UPDATE audit.calls SET version_id=(SELECT version_id FROM gateway.active) WHERE app_id=$1", second)
 	var control overviewWorkspace
 	invoke(admin, s.overviewWorkspace, "range=1h", 200, &control)
+	if control.Signals == nil || len(control.Signals.Upstreams) != 1 || control.Signals.Upstreams[0].Failures != 1 || control.Signals.Upstreams[0].Success != 2 || control.Signals.Upstreams[0].Reason != "first_event_timeout" {
+		t.Fatalf("invalid upstream signals %+v", control.Signals)
+	}
 	if len(control.Unavailable) != 0 || control.Deployment == nil || control.Confirmation == nil ||
 		control.PublishedAt == nil || control.ActiveVersion == nil || control.PublishedAPIs != 2 ||
 		control.DraftAPIs < 1 || control.DraftAPIs+control.PublishedAPIs != control.APIs ||
@@ -176,7 +180,7 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 	body := invoke(appOnly, s.overviewWorkspace, "range=1h", 200, &byApplication)
 	if byApplication.Total != 4 || byApplication.Applications != 1 || byApplication.APIs != 0 || byApplication.PublishedAPIs != 0 ||
 		len(byApplication.TopAPIs.Rejected)+len(byApplication.TopAPIs.Volume)+len(byApplication.TopAPIs.Errors)+len(byApplication.TopAPIs.Latency) != 0 ||
-		len(byApplication.Changes) != 0 || byApplication.PublishedAt != nil || strings.Contains(body, one.ID) {
+		byApplication.Signals != nil || len(byApplication.Changes) != 0 || byApplication.PublishedAt != nil || strings.Contains(body, one.ID) {
 		t.Fatalf("application grant exposed API metadata: %s", body)
 	}
 	verifyPortalCallFilters(t, s, portal, first, second, one.ID, two.ID)

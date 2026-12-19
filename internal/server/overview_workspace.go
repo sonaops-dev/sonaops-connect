@@ -40,6 +40,7 @@ type overviewResources struct {
 }
 
 type overviewRelease struct {
+	Signals       *releaseSignals     `json:"signals,omitempty"`
 	ActiveVersion *int64              `json:"active_version"`
 	PublishedAt   *time.Time          `json:"published_at"`
 	PublishedBy   *string             `json:"published_by"`
@@ -108,7 +109,7 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 	if admin && (module == "" || module == "deployment") {
 		part = &out.overviewRelease
 		modules++
-		release, err := s.overviewRelease(ctx)
+		release, err := s.overviewRelease(ctx, window)
 		if err != nil {
 			out.unavailable(ctx, "deployment", err)
 		} else {
@@ -146,7 +147,7 @@ func (s *service) overviewWorkspace(w http.ResponseWriter, r *http.Request) {
 	platform.JSON(w, http.StatusOK, part)
 }
 
-func (s *service) overviewRelease(ctx context.Context) (overviewRelease, error) {
+func (s *service) overviewRelease(ctx context.Context, window overviewWindow) (overviewRelease, error) {
 	var result overviewRelease
 	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -174,6 +175,11 @@ func (s *service) overviewRelease(ctx context.Context) (overviewRelease, error) 
 	summary := func(view deploymentView) *overviewDeployment {
 		return &overviewDeployment{Status: view.Status, Ready: view.ReadyCount, Total: len(view.Instances)}
 	}
+	signals, err := readReleaseSignals(ctx, tx, version, window)
+	if err != nil {
+		return result, err
+	}
+	result.Signals = &signals
 	result.Deployment = summary(current)
 	result.Confirmation = summary(targets[version])
 	return result, tx.Commit(ctx)

@@ -305,6 +305,15 @@ export default {
   'callAnalysis.trace': '查看样本追踪',
   'callAnalysis.stages':
     'P95 · 授权 {auth} · 请求映射 {mapping} · 上游尝试 {upstream} · 下游写出 {write}',
+  'releaseSignals.first': '首次发布',
+  'releaseSignals.delta':
+    'API 新增 {added}、修改 {changed}、移除 {removed}，上游变更 {upstream} 个',
+  'releaseSignals.health': '当前版本上游健康分析',
+  'releaseSignals.window':
+    '{from} 至 {to}。按观测失败次数显示前五个上游。统计已结束的调用，不代表实时节点探测状态。',
+  'releaseSignals.empty': '该版本在此时段暂无上游观测记录。',
+  'releaseSignals.observed': '成功 {success} · 失败 {failures} · 未参与健康判断 {ignored}',
+  'releaseSignals.reason': '最常见失败原因',
   'credentialUsage.issued': '最近签发令牌',
   'credentialUsage.none': '暂无签发记录',
   'credentialUsage.note': '令牌签发记录可证明凭证已用于换取令牌，无法证明令牌送达或 API 调用成功。',

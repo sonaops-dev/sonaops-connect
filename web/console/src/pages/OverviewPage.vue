@@ -45,6 +45,23 @@ type Overview = Traffic & {
   upstreams: number
   developers: number
   applications: number
+  signals?: {
+    previous_id: number | null
+    added: number
+    removed: number
+    changed: number
+    upstream_changes: number
+    from: string
+    to: string
+    upstreams: {
+      id: string
+      identifier: string
+      success: number
+      failures: number
+      ignored: number
+      reason: CallLog['termination_reason'] | ''
+    }[]
+  }
   active_version: number | null
   deployment: Deployment | null
   confirmation: Deployment | null
@@ -470,6 +487,53 @@ const alerts = computed(() => {
                   <dd>{{ timestamp(data.published_at) }}</dd>
                 </div>
               </dl>
+              <template v-if="data.signals">
+                <div class="signal-block">
+                  <strong>{{
+                    data.signals.previous_id
+                      ? '#' + data.signals.previous_id + ' → #' + data.active_version
+                      : t('releaseSignals.first')
+                  }}</strong>
+                  <span>{{
+                    t('releaseSignals.delta', {
+                      added: data.signals.added,
+                      changed: data.signals.changed,
+                      removed: data.signals.removed,
+                      upstream: data.signals.upstream_changes,
+                    })
+                  }}</span>
+                </div>
+                <details class="signal-details">
+                  <summary>{{ t('releaseSignals.health') }}</summary>
+                  <p>
+                    {{
+                      t('releaseSignals.window', {
+                        from: timestamp(data.signals.from),
+                        to: timestamp(data.signals.to),
+                      })
+                    }}
+                  </p>
+                  <p v-if="!data.signals.upstreams.length">{{ t('releaseSignals.empty') }}</p>
+                  <div
+                    class="signal-block"
+                    v-for="upstream in data.signals.upstreams"
+                    :key="upstream.id"
+                  >
+                    <a :href="'#upstreams?id=' + upstream.id">{{ upstream.identifier }}</a>
+                    <span>{{
+                      t('releaseSignals.observed', {
+                        success: upstream.success,
+                        failures: upstream.failures,
+                        ignored: upstream.ignored,
+                      })
+                    }}</span>
+                    <span v-if="upstream.reason"
+                      >{{ t('releaseSignals.reason') }} ·
+                      {{ t(`callLogs.reason.${upstream.reason}`) }}</span
+                    >
+                  </div>
+                </details>
+              </template>
             </template>
             <p v-else>{{ t('overviewConsole.noReleasesYet') }}</p>
           </section>
@@ -573,6 +637,20 @@ const alerts = computed(() => {
   </OverviewShell>
 </template>
 <style scoped>
+.signal-block {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--color-border-2);
+  padding-block: 12px;
+}
+.signal-block a {
+  color: rgb(var(--primary-6));
+}
+.signal-details summary {
+  cursor: pointer;
+}
+
 .dashboard {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);

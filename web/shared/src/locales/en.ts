@@ -334,6 +334,15 @@ export default {
   'callAnalysis.trace': 'View sample trace',
   'callAnalysis.stages':
     'P95 · authorization {auth} · request mapping {mapping} · upstream attempts {upstream} · downstream write {write}',
+  'releaseSignals.first': 'First release',
+  'releaseSignals.delta':
+    'APIs · {added} added, {changed} modified, {removed} removed. Upstreams changed · {upstream}',
+  'releaseSignals.health': 'Upstream health in the current release',
+  'releaseSignals.window':
+    '{from} – {to}. Top five upstreams by observed failures. Counts reflect completed requests, not live node probes.',
+  'releaseSignals.empty': 'No upstream observations in this release and window.',
+  'releaseSignals.observed': '{success} succeeded · {failures} failed · {ignored} ignored',
+  'releaseSignals.reason': 'Most frequent failure',
   'credentialUsage.issued': 'Last token issued',
   'credentialUsage.none': 'No issuance recorded',
   'credentialUsage.note':
