@@ -3,15 +3,23 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/sonaops/sonaops-connect/db"
 )
+
+//go:embed baseline_structure.sql
+var baselineStructureSQL string
+
+var errBaselineMismatch = errors.New("database does not match the Sonaops baseline; use an empty database or restore a backup from this baseline")
 
 func main() {
 	if len(os.Args) != 1 {
@@ -55,51 +63,64 @@ func installBaseline(ctx context.Context, conn *pgx.Conn) error {
 		return fmt.Errorf("acquire database baseline lock: %w", err)
 	}
 
+	// PostgreSQL deparses expressions against the session settings. Set the
+	// same reference environment for installation, restart, and restoration.
+	if _, err := tx.Exec(ctx, `SET LOCAL search_path = pg_catalog;
+SET LOCAL TimeZone = 'UTC';
+SET LOCAL DateStyle = 'ISO, MDY';
+SET LOCAL IntervalStyle = 'postgres';
+SET LOCAL quote_all_identifiers = off;
+SET LOCAL standard_conforming_strings = on`); err != nil {
+		return fmt.Errorf("set database baseline verification environment: %w", err)
+	}
 	var existing, recorded bool
 	err = tx.QueryRow(ctx, `SELECT
-		EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname IN ('management', 'auth', 'gateway', 'audit')),
-		pg_catalog.to_regclass('gateway.schema_baseline') IS NOT NULL`).Scan(&existing, &recorded)
+		EXISTS (SELECT 1 FROM pg_namespace WHERE nspname IN ('management', 'auth', 'gateway', 'audit')),
+		to_regclass('gateway.schema_baseline') IS NOT NULL`).Scan(&existing, &recorded)
 	if err != nil {
 		return fmt.Errorf("inspect database baseline: %w", err)
 	}
-	mismatch := errors.New("database does not match the Sonaops baseline; use an empty database or restore a backup from this baseline")
-	switch {
-	case !existing:
-		if _, err := tx.Exec(ctx, string(baseline)); err != nil {
-			return fmt.Errorf("install database baseline: %w", err)
+
+	var installedStructure map[string]string
+	if existing {
+		if !recorded {
+			return errBaselineMismatch
 		}
-		if _, err := tx.Exec(ctx, "INSERT INTO gateway.schema_baseline(digest) VALUES ($1)", digest); err != nil {
-			return fmt.Errorf("record database baseline: %w", err)
-		}
-	case !recorded:
-		return mismatch
-	default:
-		var installed string
-		err := tx.QueryRow(ctx, "SELECT digest FROM gateway.schema_baseline WHERE singleton").Scan(&installed)
+		var installedDigest string
+		err := tx.QueryRow(ctx, "SELECT digest, structure FROM gateway.schema_baseline WHERE singleton").Scan(&installedDigest, &installedStructure)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return mismatch
+			return errBaselineMismatch
 		}
 		if err != nil {
-			return fmt.Errorf("read database baseline: %w", err)
+			return fmt.Errorf("%w: read the recorded identity: %v", errBaselineMismatch, err)
 		}
-		if installed != digest {
-			return mismatch
+		if installedDigest != digest {
+			return errBaselineMismatch
 		}
-		var complete bool
-		err = tx.QueryRow(ctx, `SELECT NOT EXISTS (
-			SELECT 1 FROM unnest(ARRAY[
-				'management.products', 'management.api_groups', 'management.services',
-				'management.apis', 'management.developers', 'management.applications',
-				'auth.accounts', 'gateway.active', 'gateway.versions', 'audit.calls', 'audit.events'
-			]) AS required(name) WHERE pg_catalog.to_regclass(required.name) IS NULL
-		)`).Scan(&complete)
-		if err != nil {
-			return fmt.Errorf("verify database baseline relations: %w", err)
-		}
-		if !complete {
-			return mismatch
-		}
+	} else if _, err := tx.Exec(ctx, string(baseline)); err != nil {
+		return fmt.Errorf("install database baseline: %w", err)
 	}
+
+	var currentStructure map[string]string
+	if err := tx.QueryRow(ctx, baselineStructureSQL).Scan(&currentStructure); err != nil {
+		return fmt.Errorf("verify database baseline structure: %w", err)
+	}
+	if existing {
+		if err := verifyStructure(installedStructure, currentStructure); err != nil {
+			return err
+		}
+	} else if _, err := tx.Exec(ctx, "INSERT INTO gateway.schema_baseline(digest, structure) VALUES ($1, $2)", digest, currentStructure); err != nil {
+		return fmt.Errorf("record database baseline: %w", err)
+	}
+
+	var pointerValid bool
+	if err := tx.QueryRow(ctx, activePointerSQL).Scan(&pointerValid); err != nil {
+		return fmt.Errorf("verify active release pointer: %w", err)
+	}
+	if !pointerValid {
+		return fmt.Errorf("%w: active release pointer or published catalog is invalid", errBaselineMismatch)
+	}
+
 	// An existing deployment can outlive the partition horizon while Server
 	// is stopped. Prepare current coverage before Compose starts listening.
 	if _, err := tx.Exec(ctx, "SELECT audit.prepare_call_partitions()"); err != nil {
@@ -120,3 +141,45 @@ func installBaseline(ctx context.Context, conn *pgx.Conn) error {
 	}
 	return nil
 }
+
+func verifyStructure(expected, actual map[string]string) error {
+	for _, key := range slices.Sorted(maps.Keys(expected)) {
+		digest, found := actual[key]
+		if !found {
+			return fmt.Errorf("%w: missing %s", errBaselineMismatch, key)
+		}
+		if digest != expected[key] {
+			return fmt.Errorf("%w: changed %s", errBaselineMismatch, key)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(actual)) {
+		if _, found := expected[key]; !found {
+			return fmt.Errorf("%w: unexpected %s", errBaselineMismatch, key)
+		}
+	}
+	return nil
+}
+
+// Compare both directions, including duplicates. The singleton and its release
+// projection are read from one database snapshot during concurrent publication.
+const activePointerSQL = `
+WITH pointer AS (
+  SELECT a.singleton, a.generation, a.version_id, v.snapshot #> '{payload,routes}' AS routes
+  FROM gateway.active a LEFT JOIN gateway.versions v ON v.id = a.version_id
+), routed AS (
+  SELECT route->>'id' AS api, route->>'service_id' AS service,
+         route->>'group_id' AS api_group, route->>'product_id' AS product
+  FROM pointer p CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(p.routes) = 'array' THEN p.routes ELSE '[]'::jsonb END
+  ) AS route
+), projected AS (
+  SELECT c.api_id::text, c.service_id::text, c.group_id::text, c.product_id::text
+  FROM management.release_api_catalog c JOIN pointer p ON c.version_id = p.version_id
+)
+SELECT (SELECT count(*) = 1 FROM pointer)
+  AND EXISTS (SELECT FROM pointer WHERE singleton AND (
+    (generation = 0 AND version_id IS NULL) OR
+    (generation > 0 AND version_id IS NOT NULL AND jsonb_typeof(routes) = 'array')
+  ))
+  AND NOT EXISTS (SELECT * FROM routed EXCEPT ALL SELECT * FROM projected)
+  AND NOT EXISTS (SELECT * FROM projected EXCEPT ALL SELECT * FROM routed)`

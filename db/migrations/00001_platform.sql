@@ -415,7 +415,8 @@ CREATE INDEX token_expiry ON auth.revocations(expires_at);
 
 CREATE TABLE gateway.schema_baseline (
   singleton bool PRIMARY KEY DEFAULT true CHECK (singleton),
-  digest text NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$')
+  digest text NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),
+  structure jsonb NOT NULL CHECK (jsonb_typeof(structure) = 'object' AND structure <> '{}')
 );
 
 CREATE TABLE gateway.versions (

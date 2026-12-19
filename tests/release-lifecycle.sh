@@ -70,6 +70,29 @@ test_sql lifecycle "DROP TABLE audit.$today_partition" >/dev/null
 initialize_baseline lifecycle
 test "$(test_sql lifecycle "SELECT count(*) FROM audit.call_partitions() WHERE utc_day=(now() AT TIME ZONE 'UTC')::date")" -eq 1
 printf '%s\n' 'PASS matching restart restores current call partition coverage'
+
+expect_baseline_drift() {
+  docker exec "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_admin -d postgres \
+    -c 'CREATE DATABASE drift OWNER sona_migrate TEMPLATE source' >/dev/null
+  test_sql drift "$1" >/dev/null
+  test "$(test_sql drift 'SELECT digest FROM gateway.schema_baseline')" = "$expected_digest"
+  if initialize_baseline drift >"$release_test_dir/drift.log" 2>&1; then
+    echo "Unexpectedly accepted same-fingerprint drift in $2" >&2
+    exit 1
+  fi
+  grep -F 'database does not match the Sonaops baseline' "$release_test_dir/drift.log" >/dev/null
+  grep -F "$2" "$release_test_dir/drift.log"
+  docker exec "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_admin -d postgres \
+    -c 'DROP DATABASE drift' >/dev/null
+}
+expect_baseline_drift 'DROP TABLE management.release_api_catalog' 'management.release_api_catalog'
+expect_baseline_drift 'ALTER TABLE management.release_api_catalog ALTER COLUMN replacement_version DROP NOT NULL' 'management.release_api_catalog.replacement_version'
+expect_baseline_drift 'ALTER TABLE management.application_apis DROP CONSTRAINT application_apis_developer_id_api_id_fkey' 'management.application_apis.application_apis_developer_id_api_id_fkey'
+expect_baseline_drift 'ALTER TABLE management.release_api_catalog DISABLE TRIGGER immutable_release_api_catalog' 'management.release_api_catalog.immutable_release_api_catalog'
+expect_baseline_drift 'REVOKE EXECUTE ON FUNCTION gateway.check_access(uuid,uuid,uuid,uuid,uuid,uuid[]) FROM sona_gateway' 'gateway.check_access'
+expect_baseline_drift 'DELETE FROM gateway.active' 'active release pointer'
+printf '%s\n' 'PASS matching fingerprints cannot bypass schema, authorization, or active-pointer validation'
+
 docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d lifecycle < db/tests/lifecycle.sql
 printf '%s\n' 'PASS fresh baseline SQL invariants, immutable evidence and review records, and service privileges'
 docker exec -i "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_migrate -d lifecycle < db/tests/retention.sql
@@ -95,3 +118,15 @@ assert passed == expected, ("Expected every lifecycle scenario to execute", pass
 assert "--- SKIP:" not in output and "--- FAIL:" not in output, output
 print("PASS all four lifecycle scenarios executed without skips")
 PYTHON
+
+# A custom-format backup changes the database and relation OIDs and can reorder
+# ACL entries. It must preserve the active release and structural identity.
+docker exec "$release_test_container" pg_dump -U sona_admin -Fc deployment >"$release_test_dir/deployment.dump"
+docker exec "$release_test_container" psql -X -v ON_ERROR_STOP=1 -U sona_admin -d postgres \
+  -c 'CREATE DATABASE restored OWNER sona_migrate' >/dev/null
+docker exec -i "$release_test_container" pg_restore -U sona_admin -d restored --exit-on-error --single-transaction \
+  <"$release_test_dir/deployment.dump"
+initialize_baseline restored
+test "$(test_sql restored 'SELECT version_id FROM gateway.active')" = "$(test_sql deployment 'SELECT version_id FROM gateway.active')"
+test "$(test_sql restored 'SELECT count(*) FROM management.release_api_catalog')" -gt 0
+printf '%s\n' 'PASS custom-format backup restores the validated schema and active release projection'
