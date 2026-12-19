@@ -5,6 +5,7 @@ export default {
   'setup.title': '发布第一个 API',
   'setup.product': '创建用于归属 API 分组和服务的产品。',
   'setup.service': '登记网关可访问的 HTTP 服务，并在发布 API 前应用服务连接配置。',
+  'setup.compatibleService': '在 API 分组所属产品中，应用其拥有或通过显式共享可用的启用服务。',
   'setup.group': '在产品下建立 API 分组，组织对外接口。',
   'setup.api': '选择分组和可用的服务，然后定义公开契约。',
   'setup.publishTitle': '测试并发布',

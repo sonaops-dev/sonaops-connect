@@ -79,6 +79,10 @@ type Overview = Traffic & {
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 const emit = defineEmits<{ navigate: [page: string, params?: URLSearchParams] }>()
 const access = useConsoleAccess()
+const setupPage = ref<{ refresh: () => Promise<unknown> }>()
+async function refreshOverview() {
+  await Promise.all([refresh(), setupPage.value?.refresh()])
+}
 const range = computed(() => period(props.params))
 const sort = ref<Sort>('volume')
 const expanded = ref(false)
@@ -258,13 +262,12 @@ const alerts = computed(() => {
     :updated="data?.to"
     :show-range="!firstApiSetup"
     @range="changeRange"
-    @refresh="refresh"
+    @refresh="refreshOverview"
     @auto="refreshInBackground"
   >
     <FirstApiSetup
       v-if="data && firstApiSetup"
-      :services="data.services"
-      :groups="data.groups"
+      ref="setupPage"
       :apis="data.apis"
     />
     <template v-else-if="data">

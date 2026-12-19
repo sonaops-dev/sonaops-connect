@@ -4,6 +4,8 @@ export default {
   'setup.product': 'Create the product that will own the API group and service.',
   'setup.service':
     'Add a reachable HTTP service and apply its connection configuration before publishing.',
+  'setup.compatibleService':
+    'Apply an enabled service that the API group’s product owns or can use through an explicit share.',
   'setup.group': 'Create an API group in the product to organize its public endpoints.',
   'setup.api': 'Choose a group and an available service, then define the public contract.',
   'setup.publishTitle': 'Test and publish',

@@ -21,7 +21,12 @@ import {
   Tag,
   Textarea,
 } from '@arco-design/web-vue'
-import { APIError, timestamp, type TestEvidence as EvidenceRecord } from '../../../shared/src/api'
+import {
+  APIError,
+  timestamp,
+  uiMessage,
+  type TestEvidence as EvidenceRecord,
+} from '../../../shared/src/api'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import { captureWorkspacePosition, useListPosition } from '../../../shared/src/workspaceScroll'
@@ -48,7 +53,14 @@ import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
 import TestEvidence from '../api/TestEvidence.vue'
 import TestWorkbench from '../api/TestWorkbench.vue'
 import { admin } from '../consoleAPI'
-import type { APIListItem, Group, GroupChoice, Service, WorkbenchService } from '../consoleAPI'
+import type {
+  APIListItem,
+  Group,
+  GroupChoice,
+  Service,
+  ServiceChoice,
+  WorkbenchService,
+} from '../consoleAPI'
 import { useApiDirectory } from '../api/useApiDirectory'
 import { useApiReleaseReview, type ApiReleasePlan } from '../api/useApiReleaseReview'
 import { useEnable } from '../useEnable'
@@ -99,7 +111,9 @@ const {
     const [api, groups, services] = await Promise.all([
       readAPI(detailID.value),
       access.can('api-groups:read') ? admin.list<Group>('api-groups') : Promise.resolve([]),
-      access.can('services:read') ? admin.list<Service>('services') : Promise.resolve([]),
+      access.can('services:read')
+        ? admin.list<ServiceChoice>('service-choices')
+        : Promise.resolve([]),
     ])
     const knownGroups: GroupChoice[] =
       api && !groups.some((group) => group.id === api.group_id)
@@ -116,7 +130,7 @@ const {
         : groups
     return { api, groups: knownGroups, services }
   },
-  { api: undefined, groups: [] as GroupChoice[], services: [] as Service[] },
+  { api: undefined, groups: [] as GroupChoice[], services: [] as ServiceChoice[] },
 )
 providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
@@ -142,8 +156,8 @@ function canTestAPI(id?: string) {
 
 function serviceForTest(id?: string): WorkbenchService | undefined {
   if (!id || !access.can('services:read', 'service', id)) return
-  const service = data.value.services.find((item) => item.id === id)
-  if (!service) return
+  const service = testDetails.data.value
+  if (!service || service.id !== id) return
   const result: WorkbenchService = {
     name: service.name,
     enabled: service.enabled,
@@ -234,7 +248,11 @@ const entries = computed(() => directoryPage.value.items)
 const listStatus = computed(() => (status.value === 'ready' ? directoryStatus.value : status.value))
 const listBusy = computed(() => busy.value || directoryBusy.value)
 async function refresh() {
-  await Promise.all([refreshWorkspace(), directory.refresh()])
+  await Promise.all([
+    refreshWorkspace(),
+    directory.refresh(),
+    testServiceID.value ? testDetails.refresh() : undefined,
+  ])
 }
 const advancedFilters = ref(false)
 const activeFilterCount = computed(() => Object.values(appliedFilters.value).filter(Boolean).length)
@@ -440,6 +458,29 @@ const sectionParam = computed(() => {
     : 'api-base'
 })
 const activeSection = ref('api-base')
+const testServiceID = computed(() => {
+  const id =
+    testing.value?.service_id || (activeSection.value === 'api-test' ? route.value?.service_id : '')
+  return id && access.can('services:read', 'service', id) ? id : ''
+})
+const testDetails = usePageData(
+  () =>
+    testServiceID.value
+      ? admin.get<Service>('services/' + testServiceID.value)
+      : Promise.resolve(undefined),
+  undefined,
+  { immediate: false },
+)
+watch(testServiceID, (id) => {
+  if (id) void testDetails.refresh()
+})
+const testServiceBlocked = computed(() =>
+  Boolean(
+    testServiceID.value &&
+      (testDetails.status.value !== 'ready' || testDetails.data.value?.id !== testServiceID.value),
+  ),
+)
+const testServiceError = computed(() => (testServiceID.value ? testDetails.error.value : ''))
 watch(sectionParam, (section) => {
   if (linkedAPIID.value === routeID.value) activeSection.value = section
 })
@@ -680,10 +721,9 @@ const publishProblem = computed(() => {
   if (needsSave.value) return t('apiTesting.unsaved')
   if (!publishAllowed.value) return t('versions.publishRestricted')
   if (currentApi.value?.enabled === false) return t('apiTesting.disabled')
-  if (editorTestService.value && !editorTestService.value.enabled)
-    return t('apiTesting.serviceDisabled')
-  if (editorTestService.value && !editorTestService.value.applied)
-    return t('apiTesting.pendingService')
+  const service = data.value.services.find((item) => item.id === route.value?.service_id)
+  if (service && !service.enabled) return t('apiTesting.serviceDisabled')
+  if (service && !service.published_config) return t('apiTesting.pendingService')
   if (currentApi.value?.publication_status === 'published') return t('apiTesting.unchanged')
   return ''
 })
@@ -1089,12 +1129,22 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
             >{{ t('workspace.forward') }}</Button
           >
         </div>
+        <Alert
+          v-if="testServiceError"
+          type="error"
+          role="alert"
+        >
+          {{ uiMessage(testServiceError) }}
+          <template #action
+            ><Button @click="testDetails.refresh()">{{ t('pageView.retryPage') }}</Button></template
+          >
+        </Alert>
         <TestWorkbench
           v-if="showWorkbench && testRoute"
           ref="embeddedWorkbench"
           :route="testRoute"
           :service="editorTestService"
-          :blocked="blocked || !!testProblem"
+          :blocked="blocked || !!testProblem || testServiceBlocked"
           :locked="saving"
           :prepare="needsSave ? prepareTest : undefined"
           :saving="testingSave"
@@ -1166,10 +1216,10 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     :last-evidence="testing.test_evidence"
     @evidence="recordEvidence(testingID, $event)"
     :service="standaloneTestService"
-    :blocked="blocked"
+    :blocked="blocked || testServiceBlocked"
     :load-status="status"
-    :load-error="error"
-    :reload-busy="busy"
+    :load-error="error || testServiceError"
+    :reload-busy="busy || testDetails.busy.value"
     :reload="refresh"
     @close="closeTest"
   >

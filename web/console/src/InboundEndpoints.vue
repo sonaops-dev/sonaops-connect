@@ -158,7 +158,7 @@ function open(action: NonNullable<typeof tab.value>, item?: Inbound) {
   return run(async () => {
     selected.value = item?.id ?? ''
     if (action === 'edit' || action === 'newInbound') {
-      services.value = (await admin.list<ServiceChoice>('services')).filter(
+      services.value = (await admin.list<ServiceChoice>('service-choices')).filter(
         (u) => u.enabled && u.published_config?.caller_identity?.type === 'signed_jwt',
       )
       mapping = undefined

@@ -3,13 +3,41 @@ import { computed } from 'vue'
 import { Alert, Button } from '@arco-design/web-vue'
 import { uiMessage } from '../../shared/src/api'
 import { t } from '../../shared/src/locale'
-import { useProducts } from './products'
+import { usePageData } from '../../shared/src/pageData'
+import { admin, type GroupChoice, type ServiceChoice } from './consoleAPI'
+import { acceptsService, productHref, useProducts } from './products'
 
-const props = defineProps<{ services: number; groups: number; apis: number }>()
-const { data: products, status, busy, error, refresh } = useProducts()
+const props = defineProps<{ apis: number }>()
+const products = useProducts()
+const topology = usePageData(
+  async () => {
+    const [groups, services] = await Promise.all([
+      admin.list<GroupChoice>('api-groups'),
+      admin.list<ServiceChoice>('service-choices'),
+    ])
+    return { groups, services }
+  },
+  { groups: [] as GroupChoice[], services: [] as ServiceChoice[] },
+)
+const error = computed(() => products.error.value || topology.error.value)
+const busy = computed(() => products.busy.value || topology.busy.value)
+const ready = computed(() =>
+  [products.status.value, topology.status.value].every((status) => status === 'ready'),
+)
+function refresh() {
+  return Promise.all([products.refresh(), topology.refresh()])
+}
+defineExpose({ refresh })
 const steps = computed(() => {
-  const hasProduct = products.value.length > 0
-  const hasResources = hasProduct && props.services > 0 && props.groups > 0
+  const hasProduct = products.data.value.length > 0
+  const { groups, services } = topology.data.value
+  const appliedServices = services.filter((service) => service.enabled && service.published_config)
+  const availableGroup = groups.find((group) =>
+    appliedServices.some((service) => acceptsService(group.product_id, service)),
+  )
+  const nextGroup = availableGroup ?? groups[0]
+  const productID = nextGroup?.product_id ?? ''
+  const hasResources = hasProduct && !!availableGroup
   return [
     {
       label: t('products.create'),
@@ -20,29 +48,29 @@ const steps = computed(() => {
     },
     {
       label: t('overview.registerService'),
-      help: t('setup.service'),
-      href: '#services',
-      complete: hasProduct && props.services > 0,
+      help: t(nextGroup && !availableGroup ? 'setup.compatibleService' : 'setup.service'),
+      href: productHref('services', productID),
+      complete: hasProduct && (groups.length ? !!availableGroup : appliedServices.length > 0),
       ready: hasProduct,
     },
     {
       label: t('groups.newGroup'),
       help: t('setup.group'),
       href: '#api-groups',
-      complete: hasProduct && props.groups > 0,
+      complete: hasProduct && groups.length > 0,
       ready: hasProduct,
     },
     {
       label: t('apIs.newApi'),
       help: t('setup.api'),
-      href: '#apis',
+      href: productHref('apis', productID),
       complete: hasResources && props.apis > 0,
       ready: hasResources,
     },
     {
       label: t('setup.publishTitle'),
       help: t('setup.publish'),
-      href: '#apis',
+      href: productHref('apis', productID),
       complete: false,
       ready: hasResources && props.apis > 0,
     },
@@ -71,7 +99,7 @@ const nextStep = computed(() => steps.value.find(({ complete, ready }) => ready 
         >
       </template>
     </Alert>
-    <ol v-else-if="status === 'ready' || status === 'refreshing'">
+    <ol v-else-if="ready">
       <li
         v-for="step in steps"
         :key="step.label"
