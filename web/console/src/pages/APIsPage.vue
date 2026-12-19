@@ -28,14 +28,7 @@ import { captureWorkspacePosition, useListPosition } from '../../../shared/src/w
 import PageView from '../../../shared/src/PageView.vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import ApiDirectoryRows from '../api/ApiDirectoryRows.vue'
-import type {
-  APIRoute,
-  EffectiveGovernance,
-  Projection,
-  RequestSpec,
-  ReviewablePlan,
-  Schema,
-} from '../../../shared/src/api'
+import type { APIRoute, Projection, RequestSpec, Schema } from '../../../shared/src/api'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import type { PageHeading } from '../../../shared/src/pageData'
 import SearchForm from '../../../shared/src/SearchForm.vue'
@@ -57,6 +50,7 @@ import TestWorkbench from '../api/TestWorkbench.vue'
 import { admin } from '../consoleAPI'
 import type { APIListItem, Group, GroupChoice, Service, WorkbenchService } from '../consoleAPI'
 import { useApiDirectory } from '../api/useApiDirectory'
+import { useApiReleaseReview, type ApiReleasePlan } from '../api/useApiReleaseReview'
 import { useEnable } from '../useEnable'
 import { acceptsService, productHref, productLabel, useProducts } from '../products'
 
@@ -265,53 +259,28 @@ function clearFilters() {
   appliedFilters.value = { ...emptyFilters }
   if (serviceFilter.value || linkedAPIID.value) emit('navigate', 'apis', apiParams('', ''))
 }
-const reviewRevision = ref<string>()
 const dependencyExplorer = ref<{ show: () => void }>()
 const routeStarter = ref<{ start: () => void }>()
-type RouteChange = {
-  id: string
-  name: string
-  method: string
-  path: string
-  fields?: string[]
-  warnings?: string[]
-  exposed_fields?: string[]
-  affected_applications?: number
-}
-const plan = ref<
-  ReviewablePlan & {
-    id: string
-    revision: string
-    active_version: number
-    effective_governance: Record<string, EffectiveGovernance>
-    added: RouteChange[]
-    changed: RouteChange[]
-    removed: RouteChange[]
-    validation_error?: string
-    expires_at: string
-  }
->()
-const changes = computed(() => {
-  const current = plan.value
-  if (!current) return []
-  return (['added', 'changed', 'removed'] as const).flatMap((kind) =>
-    current[kind].map((row) => ({ ...row, kind })),
-  )
-})
-const releaseNote = ref('')
-const noteTooLong = computed(() => new TextEncoder().encode(releaseNote.value).byteLength > 500)
-const expired = ref(false)
-watch(plan, (value, _, onCleanup) => {
-  expired.value = false
-  if (!value) return
-  const timer = window.setTimeout(
-    () => (expired.value = true),
-    Math.max(0, Date.parse(value.expires_at) - Date.now()),
-  )
-  onCleanup(() => window.clearTimeout(timer))
-})
-
-const planIds = ref<string[]>([])
+const {
+  plan,
+  planIds,
+  changes,
+  releaseNote,
+  noteTooLong,
+  expired,
+  reviewPanel,
+  reviewRevision,
+  reviewHint,
+  recoveryMock,
+  showPlan,
+  resetPlan,
+  canClosePlan,
+  closeRecoveryMock,
+} = useApiReleaseReview(status, saving, () =>
+  blocked.value
+    ? t(workspaceChanged.value ? 'pageView.recordChanged' : 'pageView.writeUnavailable')
+    : '',
+)
 const dependencySnapshot = ref<Record<string, string>>({})
 const dependencies = computed(() => {
   const keys = new Set<string>()
@@ -384,38 +353,6 @@ function startWorkspace() {
   resetDependencies()
   return true
 }
-const reviewPanel = ref<{
-  canReview: boolean
-  review: () => void
-  hasWork: () => boolean
-  isBusy: () => boolean
-  getMock: () => { url: string; token: string; method: string; expires_at: string } | undefined
-  clearMock: () => void
-}>()
-const recoveryMock = ref<{ url: string; token: string; method: string; expires_at: string }>()
-watch(
-  status,
-  (value) => {
-    if (value === 'unauthenticated' || value === 'forbidden')
-      recoveryMock.value = reviewPanel.value?.getMock()
-    else if (value === 'ready') recoveryMock.value = undefined
-  },
-  { flush: 'sync' },
-)
-const reviewHint = computed(() => {
-  if (expired.value) return t('versions.expired')
-  if (blocked.value)
-    return t(workspaceChanged.value ? 'pageView.recordChanged' : 'pageView.writeUnavailable')
-  if (plan.value?.validation_error) return plan.value.validation_error
-  if (!access.can('releases:review')) return t('versions.reviewRestricted')
-  if (reviewRevision.value)
-    return access.can('releases:publish') ? t('apiTesting.ready') : t('versions.publishRestricted')
-  if (plan.value?.candidates.length && !access.can('apis:simulate'))
-    return t('apiTesting.noCandidatePermission')
-  if (plan.value?.candidates.length && !reviewPanel.value?.canReview)
-    return t('apiTesting.needSuccess')
-  return t('apiTesting.verifyImpact')
-})
 async function regenerate() {
   if (
     !plan.value ||
@@ -429,19 +366,9 @@ async function regenerate() {
   await preview(ids)
   releaseNote.value = note
 }
-async function canClosePlan() {
-  if (saving.value || reviewPanel.value?.isBusy()) return false
-  return (
-    (!reviewPanel.value?.hasWork() && !releaseNote.value.trim()) ||
-    (await confirmDiscard(t('versions.discardReview')))
-  )
-}
 let returnFromPlan: ReturnType<typeof captureWorkspacePosition> | undefined
 function clearPlan() {
-  plan.value = undefined
-  planIds.value = []
-  releaseNote.value = ''
-  reviewRevision.value = undefined
+  resetPlan()
   actionError.value = ''
   returnFromPlan?.restore()
   returnFromPlan = undefined
@@ -450,10 +377,6 @@ async function closePlan() {
   if (await canClosePlan()) {
     clearPlan()
   }
-}
-function closeRecoveryMock() {
-  reviewPanel.value?.clearMock()
-  recoveryMock.value = undefined
 }
 function taskCreated() {
   taskOpen.value = false
@@ -467,14 +390,12 @@ async function preview(ids: string[]) {
   if (!startWorkspace()) return
   planIds.value = [...ids]
   await run(async () => {
-    const next = await admin.send<NonNullable<typeof plan.value>>('publish/plan', 'POST', {
+    const next = await admin.send<ApiReleasePlan>('publish/plan', 'POST', {
       api_ids: ids,
     })
     if (route.value) returnFromPlan ??= captureWorkspacePosition()
-    reviewRevision.value = undefined
-    plan.value = next
+    showPlan(next)
     returnFromPlan?.reset()
-    releaseNote.value = ''
   })
   if (!plan.value) planIds.value = []
 }
@@ -647,8 +568,8 @@ watch([linkedAPIID, serviceFilter], ([id, service], [previous, previousService])
       testingID.value = ''
       importOpen.value = false
       taskOpen.value = false
-      plan.value = undefined
-      planIds.value = []
+      resetPlan()
+      returnFromPlan = undefined
       pendingStatus.value = undefined
     }
   }
