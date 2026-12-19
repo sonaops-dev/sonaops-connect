@@ -263,3 +263,12 @@ Gateway 停机验收通过服务夹具观察连接关闭，同时检查 Redis �
 - 独立归档 `b31be7e` 的 `./tests/acceptance.sh tls-smoke` 通过。基线 JSON、混合 JSON 和 SSE 首事件 P95 分别为 13.71、11.31、24.12 ms，零请求错误。同批代码通过 `go vet ./...`、`go test -race -count=1 ./...`、冻结锁文件的 pnpm 安装、前端类型检查和构建，以及 sqlc 生成结果比对。精确基线重启与补齐分区新增回归在 `a7b5e74` 通过，四项数据库生命周期场景全部执行。
 - 独立归档 `2b37604` 的 `./tests/external-data.sh` 通过，验证外置 PostgreSQL 与 Redis 及独立重启后的会话、凭据和发布。指标验收另外验证了调用日志写入失败时，开发者首次成功记录仍可持久化。浏览器核对范围见[前端验收](FRONTEND_UX.md)。
 - 在 `a7b5e74` 上运行 `./tests/acceptance.sh runtime-comparison --tls`。三对交替轮次及直连对照均达到原容量门槛，七轮请求零错误。HTTP 和 HTTPS 的混合 JSON P95 轮次中位数分别为 9.33 和 12.74 ms。六轮优雅退出均通过，每轮核对三条在途流及退出后的服务流、租约和审计。实验使用同一隔离部署和固定负载，本轮没有重复 30 分钟长稳。
+
+### 2026-12-20 同版验收
+
+从 `main` 的 `45e48e8` 创建独立源码归档，使用本机临时数据库、独立 Compose 项目和合成流量。原始日志位于 `.local/round2.Fa4XDP/45*/*.log`。
+
+- `go vet ./...`、`go test -race -count=1 ./...`、固定 sqlc v1.31.1 重生成零差异，以及冻结锁文件安装后的 `pnpm typecheck` 和 `pnpm build` 全部通过。生命周期测试四项均执行并通过，`pg_dump -Fc` 还原后的基线和活动发布投影通过校验。
+- `./tests/acceptance.sh` 的 `core`、`tls-smoke`、`recovery`、`bundle-transfer`、`metrics`、`webhook-delivery --tls`、`inbound-webhook --tls`、`multi-gateway --tls`、`runtime-comparison --tls` 和 `soak --tls` 的业务验收均通过。
+- `3f41bfc` 与其他测试并行运行时，TLS 长稳第 14 轮耗时 62.84 秒，超过门槛而失败，根因未定位。`45e48e8` 独立复跑通过 30 轮，最慢一轮 56.527 秒，最长发布确认 1.514 秒。最高单轮 JSON P95 为 50.21 ms，SSE 首事件 P95 为 42.43 ms，审计丢弃为零。该结果限于本地合成负载，生产容量仍须单独验收。
+- `core` 和 `soak --tls` 完成业务断言后，Docker 在清理阶段报告网络仍有活动端点。该记录属于清理异常。
