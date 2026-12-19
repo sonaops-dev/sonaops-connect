@@ -6,7 +6,7 @@ usage() {
   cat <<'EOF'
 Usage: ./tests/acceptance.sh SCENARIO [--tls] [--file-tasks]
 
-Scenarios: core, tls-smoke, bundle-transfer, metrics, raw, tasks, ndjson,
+Scenarios: core, recovery, tls-smoke, bundle-transfer, metrics, raw, tasks, ndjson,
   cursor, mock, websocket, inbound-webhook, webhook-delivery, upstream-auth,
   schema, authz, node-pool, dependency, multi-gateway, idempotency, tenant, sse, capacity,
   drain, runtime-comparison, staircase, soak.
@@ -23,7 +23,7 @@ if [ "$#" -eq 1 ] && [ "$1" = --help ]; then
 fi
 scenario=${1:-}
 case "$scenario" in
-  core|tls-smoke|bundle-transfer|metrics|raw|tasks|ndjson|cursor|mock|websocket|inbound-webhook|webhook-delivery|upstream-auth|schema|authz|node-pool|dependency|multi-gateway|idempotency|tenant|sse|capacity|drain|runtime-comparison|staircase|soak) ;;
+  core|recovery|tls-smoke|bundle-transfer|metrics|raw|tasks|ndjson|cursor|mock|websocket|inbound-webhook|webhook-delivery|upstream-auth|schema|authz|node-pool|dependency|multi-gateway|idempotency|tenant|sse|capacity|drain|runtime-comparison|staircase|soak) ;;
   *) usage >&2; exit 2 ;;
 esac
 shift
@@ -78,8 +78,12 @@ run_deployment() (
       compose down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
       ./scripts/compose.sh -p "$project" remove-networks || true
       if [ -f "$test_dir/restore.dump" ]; then
-        ./scripts/compose.sh -p "$project-restore" --env-file "$test_dir/settings.env" \
-          down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
+        if [ "$scenario" = recovery ]; then
+          (project="$project-restore"; compose down --volumes --remove-orphans --rmi local) >/dev/null 2>&1 || true
+        else
+          ./scripts/compose.sh -p "$project-restore" --env-file "$test_dir/settings.env" \
+            down --volumes --remove-orphans --rmi local >/dev/null 2>&1 || true
+        fi
         ./scripts/compose.sh -p "$project-restore" remove-networks || true
       fi
     fi

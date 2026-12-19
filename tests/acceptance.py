@@ -1682,6 +1682,10 @@ def run():
             from raw_acceptance import check_raw
 
             check_raw(a)
+        case "recovery":
+            from recovery_acceptance import check_recovery
+
+            check_recovery(a)
         case "metrics":
             from metrics_acceptance import check_metrics
 

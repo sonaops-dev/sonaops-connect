@@ -222,8 +222,26 @@ def check_gateway_drain(
                 raise AssertionError("Waiting for killed process lease to expire") from None
 
         a.eventually(expired_lease_admits, timeout=40)
-        state = fixture("/sse-control/state")
-        assert not state[crashed_id]["active"], state
+        probes = drain_probes(a, fixture_service, application_id, [str(UUID(crashed_id))])
+
+        def fully_released():
+            assert probes["redis_leases_remaining"]() == 0
+            state = fixture("/sse-control/state")
+            assert not any(row["active"] for row in state.values())
+            output = a.compose(
+                "exec",
+                "-T",
+                "gateway",
+                "wget",
+                "-qO-",
+                "http://127.0.0.1:28410/metrics",
+                capture=True,
+            ).stdout
+            assert "sonaops_gateway_requests_active 0\n" in output
+            assert "sonaops_gateway_audit_dropped_total 0\n" in output
+            return True
+
+        a.eventually(fully_released, timeout=15)
     finally:
         crashed.close()
         admin.json(a.console, "/manage/admin/settings", method="PATCH", payload=settings)
