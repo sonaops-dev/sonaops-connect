@@ -131,6 +131,12 @@ WHERE m.id=$1 AND c.digest=$2 AND m.enabled AND c.revoked_at IS NULL AND c.expir
 		oauthError(w, 503, "temporarily_unavailable")
 		return
 	}
+	// Record successful signing only, without storing the token or caller data.
+	tag, err := s.DB.Exec(r.Context(), `UPDATE auth.management_credentials SET last_issued_at=greatest(last_issued_at,statement_timestamp()) WHERE id=$1 AND revoked_at IS NULL AND expires_at>statement_timestamp()`, credentialID)
+	if err != nil || tag.RowsAffected() != 1 {
+		oauthError(w, 503, "temporarily_unavailable")
+		return
+	}
 	w.Header().Set("Pragma", "no-cache")
 	platform.JSON(w, 200, map[string]any{
 		"access_token": token, "token_type": "Bearer", "expires_in": int(duration.Seconds()), "scope": claims.Scope,

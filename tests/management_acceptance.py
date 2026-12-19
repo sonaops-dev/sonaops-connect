@@ -150,7 +150,9 @@ def check_management(admin, anonymous, console, management, public, portal, api,
     initial_args = (anonymous, management, client["client_id"], initial["client_secret"])
     assert token_request(*initial_args, expected=400, scope="releases:rollback")["error"] == "invalid_scope"
     assert token_request(*initial_args, expected=400, resource=public + "/mcp")["error"] == "invalid_target"
+    assert admin.json(console, credentials_endpoint)[0]["last_issued_at"] is None
     rest = token_request(*initial_args, scope="apis:read")
+    assert admin.json(console, credentials_endpoint)[0]["last_issued_at"]
     assert rest["scope"] == "apis:read" and rest["token_type"] == "Bearer" and 0 < rest["expires_in"] <= 300
     rest_token = rest["access_token"]
     assert anonymous.json(management, "/v1/capabilities", headers=bearer(rest_token))["scopes"] == ["apis:read"]

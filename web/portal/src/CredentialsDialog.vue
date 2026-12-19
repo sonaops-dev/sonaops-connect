@@ -13,6 +13,7 @@ import EmptyState from '../../shared/src/EmptyState.vue'
 import DataTable from '../../shared/src/DataTable.vue'
 
 interface Credential {
+  last_issued_at: string | null
   id: string
   created_at: string
   revoked_at?: string
@@ -223,6 +224,12 @@ async function revoke() {
     >
       {{ t('credentialsDialog.loadingCredentials') }}
     </p>
+    <p v-if="mayViewCredentials && credentials.length">{{ t('credentialUsage.note') }}</p>
+    <Alert
+      v-if="mayViewCredentials && credentials.filter((c) => !c.revoked_at).length > 1"
+      type="warning"
+      >{{ t('credentialUsage.overlap') }}</Alert
+    >
     <EmptyState v-if="mayViewCredentials && !credentials.length" />
     <div
       v-else-if="mayViewCredentials"
@@ -242,7 +249,13 @@ async function revoke() {
           <template v-if="column === 0"
             ><code>{{ row.id }}</code></template
           >
-          <template v-if="column === 1">{{ timestamp(row.created_at) }}</template>
+          <template v-if="column === 1"
+            >{{ timestamp(row.created_at) }}
+            <div class="muted">
+              {{ t('credentialUsage.issued') }} ·
+              {{ row.last_issued_at ? timestamp(row.last_issued_at) : t('credentialUsage.none') }}
+            </div></template
+          >
           <template v-if="column === 2"
             ><StatusText
               :status="row.revoked_at ? 'normal' : 'success'"

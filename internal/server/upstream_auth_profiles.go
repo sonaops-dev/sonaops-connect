@@ -14,12 +14,14 @@ import (
 )
 
 type authProfileView struct {
-	ID      string `json:"id"`
-	Kind    string `json:"kind"`
-	Name    string `json:"name"`
-	Enabled bool   `json:"enabled"`
-	Active  string `json:"active_credential_id"`
-	Pending string `json:"pending_credential_id"`
+	ID             string     `json:"id"`
+	Kind           string     `json:"kind"`
+	Name           string     `json:"name"`
+	Enabled        bool       `json:"enabled"`
+	Active         string     `json:"active_credential_id"`
+	Pending        string     `json:"pending_credential_id"`
+	ActiveExpires  *time.Time `json:"active_expires_at"`
+	PendingExpires *time.Time `json:"pending_expires_at"`
 }
 
 func (s *service) authProfiles(w http.ResponseWriter, r *http.Request) {
@@ -31,7 +33,9 @@ func (s *service) authProfiles(w http.ResponseWriter, r *http.Request) {
   coalesce((SELECT id::text FROM management.upstream_auth_credentials c
     WHERE c.profile_id = p.id AND state = 'active'), ''),
   coalesce((SELECT id::text FROM management.upstream_auth_credentials c
-    WHERE c.profile_id = p.id AND state = 'pending'), '')
+    WHERE c.profile_id = p.id AND state = 'pending'), ''),
+  (SELECT expires_at FROM management.upstream_auth_credentials WHERE profile_id=p.id AND state='active'),
+  (SELECT expires_at FROM management.upstream_auth_credentials WHERE profile_id=p.id AND state='pending')
 FROM management.upstream_auth_profiles p
 WHERE upstream_id = $1
 ORDER BY p.created_at, p.id`, id)

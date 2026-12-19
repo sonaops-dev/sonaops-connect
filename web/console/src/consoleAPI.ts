@@ -33,6 +33,8 @@ export interface BackendAuthentication {
   scopes?: string[]
 }
 export interface AuthProfile {
+  active_expires_at: string | null
+  pending_expires_at: string | null
   id: string
   kind: string
   name: string

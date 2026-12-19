@@ -9,7 +9,7 @@ import PageRefreshNotice from '../../shared/src/PageRefreshNotice.vue'
 import PageSkeleton from '../../shared/src/PageSkeleton.vue'
 import CopyButton from '../../shared/src/CopyButton.vue'
 import Modal from '../../shared/src/Modal.vue'
-import { uiMessage } from '../../shared/src/api'
+import { timestamp, uiMessage } from '../../shared/src/api'
 import { useAction, usePageData } from '../../shared/src/pageData'
 import { admin, type AuthProfile } from './consoleAPI'
 import { t } from '../../shared/src/locale'
@@ -108,10 +108,22 @@ const credentials = computed(() =>
   selected.value
     ? [
         ...(selected.value.pending_credential_id
-          ? [{ id: selected.value.pending_credential_id, state: 'pending' }]
+          ? [
+              {
+                id: selected.value.pending_credential_id,
+                state: 'pending',
+                expires: selected.value.pending_expires_at,
+              },
+            ]
           : []),
         ...(selected.value.active_credential_id
-          ? [{ id: selected.value.active_credential_id, state: 'active' }]
+          ? [
+              {
+                id: selected.value.active_credential_id,
+                state: 'active',
+                expires: selected.value.active_expires_at,
+              },
+            ]
           : []),
       ]
     : [],
@@ -318,6 +330,20 @@ async function confirmControl() {
               t(credential.state === 'pending' ? 'backendAuth.staged' : 'credentialsDialog.active')
             "
           />
+          <template v-if="credential.expires"
+            ><span
+              >{{ t('credentialUsage.certificate') }} · {{ timestamp(credential.expires) }}</span
+            ><StatusText
+              v-if="Date.parse(credential.expires) - Date.now() <= 2592000000"
+              :status="Date.parse(credential.expires) <= Date.now() ? 'danger' : 'warning'"
+              :text="
+                t(
+                  Date.parse(credential.expires) <= Date.now()
+                    ? 'managementClients.expired'
+                    : 'credentialUsage.expiring',
+                )
+              "
+          /></template>
           <CopyButton
             :name="t('audit.credentialId')"
             :value="credential.id"

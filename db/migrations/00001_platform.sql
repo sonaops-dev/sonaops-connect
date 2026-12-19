@@ -246,6 +246,7 @@ CREATE TABLE auth.management_credentials (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   client_id uuid NOT NULL REFERENCES management.clients,
   digest bytea NOT NULL UNIQUE CHECK (octet_length(digest) = 32),
+  last_issued_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,
   revoked_at timestamptz,
@@ -317,6 +318,7 @@ CREATE TABLE auth.credentials (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   application_id uuid NOT NULL REFERENCES management.applications,
   digest bytea NOT NULL,
+  last_issued_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   revoked_at timestamptz
 );
@@ -798,7 +800,7 @@ REVOKE SELECT, INSERT, UPDATE ON management.upstream_credentials FROM sona_serve
 GRANT SELECT (id, upstream_id, state), INSERT (id, upstream_id, ciphertext, state), UPDATE (state)
   ON management.upstream_credentials TO sona_server;
 GRANT SELECT ON auth.browser_sessions, auth.developer_accounts TO sona_server;
-GRANT SELECT (id, client_id, created_at, expires_at, revoked_at),
+GRANT SELECT (id, client_id, created_at, expires_at, revoked_at, last_issued_at),
       INSERT (client_id, digest, expires_at), UPDATE (revoked_at)
   ON auth.management_credentials TO sona_server;
 REVOKE INSERT, UPDATE ON management.developers FROM sona_server;
@@ -818,6 +820,7 @@ GRANT SELECT ON management.clients TO sona_auth;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA auth TO sona_auth;
 REVOKE UPDATE, DELETE ON auth.initialization FROM sona_auth;
 REVOKE INSERT, UPDATE, DELETE ON auth.management_credentials FROM sona_auth;
+GRANT UPDATE (last_issued_at) ON auth.management_credentials TO sona_auth;
 GRANT INSERT ON audit.events TO sona_auth;
 GRANT USAGE ON SEQUENCE audit.events_id_seq TO sona_auth;
 

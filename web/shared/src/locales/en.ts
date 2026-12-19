@@ -334,6 +334,14 @@ export default {
   'callAnalysis.trace': 'View sample trace',
   'callAnalysis.stages':
     'P95 · authorization {auth} · request mapping {mapping} · upstream attempts {upstream} · downstream write {write}',
+  'credentialUsage.issued': 'Last token issued',
+  'credentialUsage.none': 'No issuance recorded',
+  'credentialUsage.note':
+    'Issuance confirms use of a secret, not delivery or a successful API call.',
+  'credentialUsage.overlap':
+    'Two credentials are active. Verify adoption before revoking the old one.',
+  'credentialUsage.expiring': 'Expires within 30 days',
+  'credentialUsage.certificate': 'Certificate expiry',
   'accessCheck.title': 'Diagnose API access',
   'accessCheck.select': 'Select an API',
   'accessCheck.scope':

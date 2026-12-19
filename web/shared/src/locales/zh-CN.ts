@@ -305,6 +305,12 @@ export default {
   'callAnalysis.trace': '查看样本追踪',
   'callAnalysis.stages':
     'P95 · 授权 {auth} · 请求映射 {mapping} · 上游尝试 {upstream} · 下游写出 {write}',
+  'credentialUsage.issued': '最近签发令牌',
+  'credentialUsage.none': '暂无签发记录',
+  'credentialUsage.note': '令牌签发记录可证明凭证已用于换取令牌，无法证明令牌送达或 API 调用成功。',
+  'credentialUsage.overlap': '两套凭证同时有效。请核实新凭证使用情况再撤销旧凭证。',
+  'credentialUsage.expiring': '30 天内到期',
+  'credentialUsage.certificate': '证书到期',
   'accessCheck.title': '诊断 API 权限',
   'accessCheck.select': '选择 API',
   'accessCheck.scope':

@@ -130,6 +130,12 @@ func (s *service) appToken(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 503, "temporarily_unavailable")
 		return
 	}
+	// Record successful signing only, without storing the token or caller data.
+	tag, err := s.DB.Exec(r.Context(), `UPDATE auth.credentials SET last_issued_at=greatest(last_issued_at,statement_timestamp()) WHERE id=$1 AND revoked_at IS NULL`, credential)
+	if err != nil || tag.RowsAffected() != 1 {
+		oauthError(w, 503, "temporarily_unavailable")
+		return
+	}
 	w.Header().Set("Pragma", "no-cache")
 	platform.JSON(w, 200, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": policy.TokenSeconds})
 }
@@ -249,9 +255,10 @@ WHERE id=$1 AND ($2='admin' OR developer_id::text=$3))`, id, a.Role, a.Developer
 }
 
 type credentialInfo struct {
-	ID        string     `json:"id"`
-	CreatedAt time.Time  `json:"created_at"`
-	RevokedAt *time.Time `json:"revoked_at"`
+	ID         string     `json:"id"`
+	CreatedAt  time.Time  `json:"created_at"`
+	RevokedAt  *time.Time `json:"revoked_at"`
+	LastIssued *time.Time `json:"last_issued_at"`
 }
 
 func (s *service) credentials(w http.ResponseWriter, r *http.Request) {
@@ -259,7 +266,7 @@ func (s *service) credentials(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := s.DB.Query(r.Context(), "SELECT id::text,created_at,revoked_at FROM auth.credentials WHERE application_id=$1 ORDER BY created_at DESC LIMIT 50", id)
+	rows, err := s.DB.Query(r.Context(), "SELECT id::text,created_at,revoked_at,last_issued_at FROM auth.credentials WHERE application_id=$1 ORDER BY created_at DESC LIMIT 50", id)
 	if err != nil {
 		platform.Problem(w, 503, "Authentication service temporarily unavailable")
 		return

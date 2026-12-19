@@ -126,10 +126,11 @@ WHERE id=$1 RETURNING created_at`, id, input.Name, input.Description, input.Enab
 }
 
 type managementCredentialInfo struct {
-	ID        string     `json:"id"`
-	CreatedAt time.Time  `json:"created_at"`
-	ExpiresAt time.Time  `json:"expires_at"`
-	RevokedAt *time.Time `json:"revoked_at"`
+	ID         string     `json:"id"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	RevokedAt  *time.Time `json:"revoked_at"`
+	LastIssued *time.Time `json:"last_issued_at"`
 }
 
 func (s *service) managementCredentials(w http.ResponseWriter, r *http.Request) {
@@ -137,7 +138,7 @@ func (s *service) managementCredentials(w http.ResponseWriter, r *http.Request) 
 	if id == "" {
 		return
 	}
-	list[managementCredentialInfo](w, r, s, `SELECT id::text,created_at,expires_at,revoked_at
+	list[managementCredentialInfo](w, r, s, `SELECT id::text,created_at,expires_at,revoked_at,last_issued_at
 FROM auth.management_credentials WHERE client_id=$1 ORDER BY created_at DESC,id LIMIT 50`, id)
 }
 

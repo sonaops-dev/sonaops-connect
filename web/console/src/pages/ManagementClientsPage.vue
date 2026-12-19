@@ -49,6 +49,7 @@ interface ManagementClient extends ClientPolicy {
   client_id: string
 }
 interface Credential {
+  last_issued_at: string | null
   id: string
   created_at: string
   expires_at: string
@@ -645,6 +646,15 @@ async function revoke() {
         </section>
         <section v-if="!restricted && !credentialRestricted && credentials.length">
           <h3>{{ t('managementClients.existing') }}</h3>
+          <p>{{ t('credentialUsage.note') }}</p>
+          <Alert
+            v-if="
+              credentials.filter((c) => !c.revoked_at && Date.parse(c.expires_at) > Date.now())
+                .length > 1
+            "
+            type="warning"
+            >{{ t('credentialUsage.overlap') }}</Alert
+          >
           <DataTable
             unpaginated
             :rows="credentials"
@@ -665,7 +675,26 @@ async function revoke() {
                   :name="credential.id"
                   :value="credential.id"
               /></template>
-              <template v-else-if="column === 1">{{ timestamp(credential.expires_at) }}</template>
+              <template v-else-if="column === 1"
+                ><div>{{ timestamp(credential.expires_at) }}</div>
+                <StatusText
+                  v-if="
+                    !credential.revoked_at &&
+                    Date.parse(credential.expires_at) > Date.now() &&
+                    Date.parse(credential.expires_at) - Date.now() <= 2592000000
+                  "
+                  status="warning"
+                  :text="t('credentialUsage.expiring')"
+                />
+                <div class="muted">
+                  {{ t('credentialUsage.issued') }} ·
+                  {{
+                    credential.last_issued_at
+                      ? timestamp(credential.last_issued_at)
+                      : t('credentialUsage.none')
+                  }}
+                </div></template
+              >
               <StatusText
                 v-else-if="column === 2"
                 :status="

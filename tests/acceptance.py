@@ -892,6 +892,10 @@ def main():
     credential = dev.post(portal, f"/auth/apps/{app['id']}/credentials", {}, 201)
     second_app_credential = dev.post(portal, f"/auth/apps/{second_app['id']}/credentials", {}, 201)
     token, basic = token_for(anon, credential)
+    assert dev.json(portal, f"/auth/apps/{app['id']}/credentials")[0]["last_issued_at"]
+    assert (
+        dev.json(portal, f"/auth/apps/{second_app['id']}/credentials")[0]["last_issued_at"] is None
+    )
     check_management(admin, anon, console, management, public, portal, api, spec, token)
     second_token, _ = token_for(anon, second_app_credential)
     eventually(lambda: call(anon, second_token, expected=403))
