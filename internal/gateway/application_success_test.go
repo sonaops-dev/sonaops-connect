@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"slices"
@@ -18,8 +19,9 @@ func TestApplicationSuccessRetriesAndRetainsEarlierInFlightCompletion(t *testing
 	now := time.Now()
 	earliest := now.Add(-2 * time.Second)
 	var attempts []time.Time
-	r := &applicationSuccessRecorder{pending: make(map[pgtype.UUID]pendingApplicationSuccess)}
-	r.persist = func(_ context.Context, arg store.RecordApplicationSuccessesParams) error {
+	r := &applicationSuccessRecorder{pending: make(map[pgtype.UUID]*list.Element)}
+	var failedAt time.Time
+	r.persist = func(_ context.Context, arg store.RecordApplicationSuccessesParams) ([]pgtype.UUID, error) {
 		apps, times := arg.ApplicationIds, arg.SuccessTimes
 		if len(apps) != 1 || apps[0] != app {
 			t.Fatalf("first success write should coalesce by application: %v", apps)
@@ -27,31 +29,35 @@ func TestApplicationSuccessRetriesAndRetainsEarlierInFlightCompletion(t *testing
 		attempts = append(attempts, times[0].Time)
 		switch len(attempts) {
 		case 1:
-			return errors.New("database unavailable")
+			failedAt = time.Now()
+			return nil, errors.New("database unavailable")
 		case 2:
 			r.enqueue(app, earliest)
 		}
-		return nil
+		return apps, nil
 	}
 	confirmation := r.enqueue(app, now.Add(-time.Second))
 	if r.enqueue(app, now) != confirmation {
 		t.Fatal("concurrent candidates did not share one confirmation")
 	}
-	r.flush(true)
+	retryAt := r.flush(t.Context(), now)
+	if retryAt.Before(failedAt.Add(applicationSuccessRetryDelay)) {
+		t.Fatalf("retry %v started counting before failure finished at %v", retryAt, failedAt)
+	}
 	if r.enqueue(app, now) != nil {
 		t.Fatal("a failed batch caused another request to wait during backoff")
 	}
-	r.flush(true)
+	r.flush(t.Context(), retryAt.Add(-time.Nanosecond))
 	if len(attempts) != 1 {
 		t.Fatal("a new candidate triggered a write during backoff")
 	}
-	r.flush(false)
+	r.flush(t.Context(), retryAt)
 	select {
 	case <-confirmation:
 		t.Fatal("confirmed while an earlier candidate was still pending")
 	default:
 	}
-	r.flush(true)
+	r.flush(t.Context(), retryAt)
 	select {
 	case <-confirmation:
 	default:
@@ -68,17 +74,17 @@ func TestApplicationFirstSuccessWakesWriterAndSharesCommit(t *testing.T) {
 	at := time.Now()
 	writes := make(chan store.RecordApplicationSuccessesParams, 2)
 	commit := make(chan struct{})
-	r := newApplicationSuccessRecorder(func(ctx context.Context, batch store.RecordApplicationSuccessesParams) error {
+	r := newApplicationSuccessRecorder(func(ctx context.Context, batch store.RecordApplicationSuccessesParams) ([]pgtype.UUID, error) {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case writes <- batch:
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-commit:
-			return nil
+			return batch.ApplicationIds, nil
 		}
 	})
 	t.Cleanup(func() { <-r.close() })
@@ -120,12 +126,12 @@ func TestApplicationFirstSuccessWakesWriterAndSharesCommit(t *testing.T) {
 func TestApplicationSuccessWaitIsBoundedAndGracefulCloseConfirmsPending(t *testing.T) {
 	app, _ := platform.ParseUUID(platform.UUID())
 	commit := make(chan struct{})
-	r := newApplicationSuccessRecorder(func(ctx context.Context, _ store.RecordApplicationSuccessesParams) error {
+	r := newApplicationSuccessRecorder(func(ctx context.Context, batch store.RecordApplicationSuccessesParams) ([]pgtype.UUID, error) {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-commit:
-			return nil
+			return batch.ApplicationIds, nil
 		}
 	})
 	t.Cleanup(func() { <-r.close() })
@@ -142,5 +148,54 @@ func TestApplicationSuccessWaitIsBoundedAndGracefulCloseConfirmsPending(t *testi
 	case <-confirmed:
 	default:
 		t.Fatal("request timeout discarded a pending success during graceful close")
+	}
+}
+
+func TestApplicationSuccessLimitsBatchesAndDefersLockedEntries(t *testing.T) {
+	r := &applicationSuccessRecorder{pending: make(map[pgtype.UUID]*list.Element)}
+	apps := make([]pgtype.UUID, applicationSuccessBatchSize+1)
+	confirmations := make([]<-chan struct{}, len(apps))
+	now := time.Now()
+	for i := range apps {
+		apps[i], _ = platform.ParseUUID(platform.UUID())
+		confirmations[i] = r.enqueue(apps[i], now)
+	}
+	var batches [][]pgtype.UUID
+	r.persist = func(_ context.Context, batch store.RecordApplicationSuccessesParams) ([]pgtype.UUID, error) {
+		batches = append(batches, batch.ApplicationIds)
+		if len(batches) == 1 {
+			return batch.ApplicationIds[1:], nil
+		}
+		return batch.ApplicationIds, nil
+	}
+	if next := r.flush(t.Context(), now); next.IsZero() {
+		t.Fatal("remaining applications were not scheduled")
+	}
+	r.flush(t.Context(), now)
+	if len(batches) != 2 || !slices.Equal(batches[0], apps[:applicationSuccessBatchSize]) ||
+		!slices.Equal(batches[1], apps[applicationSuccessBatchSize:]) {
+		t.Fatalf("new applications were delayed by a contended row or batch order changed: %v", batches)
+	}
+	for i, confirmation := range confirmations {
+		select {
+		case <-confirmation:
+			if i == 0 {
+				t.Fatal("deferred application was incorrectly confirmed")
+			}
+		default:
+			if i != 0 {
+				t.Fatal("unblocked application was not confirmed")
+			}
+		}
+	}
+	retryAt := r.flush(t.Context(), now)
+	if retryAt.IsZero() || len(batches) != 2 || len(r.pending) != 1 || r.deferred.Load() != 1 {
+		t.Fatal("contended application was not retained with a scheduled retry")
+	}
+	r.flush(t.Context(), retryAt)
+	select {
+	case <-confirmations[0]:
+	default:
+		t.Fatal("previously contended application did not recover")
 	}
 }

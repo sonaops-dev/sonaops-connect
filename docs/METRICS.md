@@ -122,7 +122,7 @@ Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/ove
 
 运行策略或数据库不可用时省略两项查询指标。Server 每分钟检查分区，每次最多移除一份已完全过期的分区。滚动截止日的分批删除有时间与批次上限，数据库竞争和大幅调整保留日数均可能暂时产生积压。清理与最早可完整观察时间的更新在同一事务执行。授权盘点采用配置、连续 UTC 分区和已执行清理中最严格的起点，延长保留期不会恢复被删除的区间。调用审计队列丢弃须另查 Gateway 的 `sonaops_gateway_audit_dropped_total`。
 
-Gateway 私网的 `sonaops_gateway_application_first_success_pending` 统计本实例待确认的应用数。`sonaops_gateway_application_first_success_retries_total` 统计失败后仍保留的写入批次。发生故障时按一秒间隔重试，等待队列最多保留 4,096 个应用。`sonaops_gateway_application_first_success_wait_timeouts_total` 统计处理器等待确认超时的次数，`sonaops_gateway_application_first_success_dropped_total` 统计集合已满或关闭时丢弃的候选。处理器等待计入总耗时和活跃请求数，协议各阶段的耗时口径独立。
+Gateway 私网的 `sonaops_gateway_application_first_success_pending` 统计本实例待确认的应用数。队列最多保留 4,096 个应用，每批最多写入 128 个。`sonaops_gateway_application_first_success_retries_total` 统计失败后仍保留的写入批次，失败结束后等待一秒再尝试。`sonaops_gateway_application_first_success_deferred_total` 统计部分确认批次中需要延后重试的应用项。数据库跳过被其他事务锁住的应用，这些应用留在队列尾部，一秒后可再次写入，其他可写应用继续处理。`sonaops_gateway_application_first_success_wait_timeouts_total` 统计处理器等待确认超时的次数，`sonaops_gateway_application_first_success_dropped_total` 统计集合已满或关闭时丢弃的候选。处理器等待计入总耗时和活跃请求数，协议各阶段的耗时口径独立。
 
 PostgreSQL 确认后的首次成功时间在 Gateway 崩溃、重启和清理调用日志后仍保留。若 Gateway 在确认前退出，特别是流式响应已经输出、数据依赖异常或等待超时的情况，未写入的候选仍可能丢失。后续成功调用可继续记录进度，写入重试只处理时间标记。
 

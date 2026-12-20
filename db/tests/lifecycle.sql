@@ -271,8 +271,12 @@ BEGIN
     RAISE EXCEPTION 'Writing call logs also wrote the application milestone';
   END IF;
   DELETE FROM audit.calls WHERE app_id=application_key::text;
-  PERFORM gateway.record_application_successes(ARRAY[application_key], ARRAY[now()]);
-  PERFORM gateway.record_application_successes(ARRAY[application_key,application_key], ARRAY[first_at, now()]);
+  IF NOT EXISTS (SELECT FROM gateway.record_application_successes(ARRAY[application_key], ARRAY[now()]) AS confirmed(id)
+    WHERE confirmed.id=application_key) THEN RAISE EXCEPTION 'New application milestone was not confirmed'; END IF;
+  IF NOT EXISTS (SELECT FROM gateway.record_application_successes(ARRAY[application_key,application_key], ARRAY[first_at, now()]) AS confirmed(id)
+    WHERE confirmed.id=application_key) THEN RAISE EXCEPTION 'Earlier milestone was not confirmed'; END IF;
+  IF NOT EXISTS (SELECT FROM gateway.record_application_successes(ARRAY[application_key], ARRAY[now()]) AS confirmed(id)
+    WHERE confirmed.id=application_key) THEN RAISE EXCEPTION 'Already recorded milestone was not confirmed'; END IF;
   IF (SELECT first_success_at FROM management.applications WHERE id=application_key) IS DISTINCT FROM first_at THEN
     RAISE EXCEPTION 'An earlier successful call did not move the milestone, or the update required call logs';
   END IF;

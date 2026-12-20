@@ -13,8 +13,9 @@ FROM gateway.check_access(
   sqlc.arg(required_api_ids)::uuid[]
 );
 
--- name: RecordApplicationSuccesses :exec
-SELECT gateway.record_application_successes(sqlc.arg(application_ids)::uuid[], sqlc.arg(success_times)::timestamptz[]);
+-- name: RecordApplicationSuccesses :many
+SELECT confirmed.id::uuid AS application_id
+FROM gateway.record_application_successes(sqlc.arg(application_ids)::uuid[], sqlc.arg(success_times)::timestamptz[]) AS confirmed(id);
 
 -- name: GetServiceCredential :one
 SELECT id::uuid, ciphertext::bytea FROM gateway.service_credential(sqlc.arg(service_id)::uuid);

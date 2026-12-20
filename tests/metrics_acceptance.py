@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID
 
 
@@ -166,16 +167,12 @@ def check_metrics(a):
     print("PASS first successful call is recorded when its call log is dropped", flush=True)
 
     application_id, token = milestone_app("Milestone retry fixture")
-    wait_timeouts = "sonaops_gateway_application_first_success_wait_timeouts_total"
 
-    def timeout_count(samples):
-        return next(
-            int(line.split()[1])
-            for line in samples.splitlines()
-            if line.startswith(wait_timeouts + " ")
-        )
+    def milestone_count(samples, suffix):
+        key = f"sonaops_gateway_application_first_success_{suffix} "
+        return next(int(line.split()[1]) for line in samples.splitlines() if line.startswith(key))
 
-    timeouts_before = timeout_count(metrics("gateway"))
+    timeouts_before = milestone_count(metrics("gateway"), "wait_timeouts_total")
     a.sql(
         "ALTER TABLE management.applications ADD CONSTRAINT milestone_write_unavailable "
         f"CHECK (id <> '{application_id}' OR first_success_at IS NULL)"
@@ -186,7 +183,7 @@ def check_metrics(a):
         assert not first_success(application_id)
         samples = metrics("gateway")
         assert "sonaops_gateway_application_first_success_pending 1\n" in samples
-        assert timeout_count(samples) == timeouts_before + 1
+        assert milestone_count(samples, "wait_timeouts_total") == timeouts_before + 1
     finally:
         a.sql("ALTER TABLE management.applications DROP CONSTRAINT milestone_write_unavailable")
 
@@ -203,6 +200,56 @@ def check_metrics(a):
 
     a.eventually(recovered_milestone)
     print("PASS a failed milestone write is retried without another business call", flush=True)
+
+    locked_app, locked_token = milestone_app("Contended milestone fixture")
+    healthy_app, healthy_token = milestone_app("Available milestone fixture")
+    lock_session = "sonaops_metric_milestone_lock"
+    deferred_before = milestone_count(metrics("gateway"), "deferred_total")
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        lock = workers.submit(
+            a.sql,
+            f"SET application_name='{lock_session}'; BEGIN; "
+            f"SELECT id FROM management.applications WHERE id='{locked_app}' FOR UPDATE; "
+            "SELECT pg_sleep(30); ROLLBACK;",
+            check=False,
+        )
+        try:
+
+            def app_locked():
+                assert (
+                    a.sql(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        f"WHERE application_name='{lock_session}' AND wait_event='PgSleep'"
+                    ).stdout.strip()
+                    == "1"
+                )
+
+            a.eventually(app_locked, timeout=8)
+            locked_result = a.call(anonymous, locked_token)
+            assert locked_result["code"] == "OK"
+            assert a.call(anonymous, healthy_token)["code"] == "OK"
+            assert first_success(healthy_app), "a contended application stalled an available one"
+            app_locked()
+            assert not first_success(locked_app)
+            assert milestone_count(metrics("gateway"), "deferred_total") > deferred_before
+        finally:
+            a.sql(
+                f"SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE application_name='{lock_session}'"
+            )
+        assert lock.result(timeout=5).returncode != 0
+
+    def recovered_lock():
+        assert first_success(locked_app)
+        request_id = UUID(locked_result["request_id"])
+        assert (
+            a.sql(
+                f"SELECT count(*) FROM audit.calls WHERE request_id='{request_id}'"
+            ).stdout.strip()
+            == "1"
+        )
+
+    a.eventually(recovered_lock)
+    print("PASS one locked application defers while other milestone writes complete", flush=True)
 
     application_id, token = milestone_app("Gateway crash fixture")
     (gateway_container,) = a.owned_containers("gateway")

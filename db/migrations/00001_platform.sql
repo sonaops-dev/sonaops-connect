@@ -1410,25 +1410,32 @@ $function$;
 REVOKE ALL ON FUNCTION gateway.check_access(uuid, uuid, uuid, uuid, uuid, uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gateway.check_access(uuid, uuid, uuid, uuid, uuid, uuid[]) TO sona_gateway;
 
--- Lock applications in a consistent order and retain the earliest success
--- when multiple Gateways report a milestone or an older call finishes late.
-CREATE FUNCTION gateway.record_application_successes(application_keys uuid[], success_times timestamptz[]) RETURNS void
+-- A busy application stays pending without delaying the others in this batch.
+-- Concurrent reports can only move the milestone to an earlier timestamp.
+CREATE FUNCTION gateway.record_application_successes(application_keys uuid[], success_times timestamptz[]) RETURNS SETOF uuid
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $function$
   WITH earliest AS (
     SELECT application, min(successful_at) AS first_at
     FROM unnest(application_keys, success_times) AS batch(application, successful_at)
-    WHERE cardinality(application_keys) = cardinality(success_times) AND cardinality(application_keys) <= 4096
+    WHERE cardinality(application_keys) = cardinality(success_times) AND cardinality(application_keys) <= 128
+      AND application IS NOT NULL AND successful_at IS NOT NULL
     GROUP BY application
   ), pending AS (
     SELECT app.id, earliest.first_at
     FROM management.applications AS app JOIN earliest ON earliest.application = app.id
-    WHERE earliest.first_at IS NOT NULL
-      AND (app.first_success_at IS NULL OR earliest.first_at < app.first_success_at)
-    ORDER BY app.id FOR UPDATE OF app
+    WHERE app.first_success_at IS NULL OR earliest.first_at < app.first_success_at
+    ORDER BY app.id FOR UPDATE OF app SKIP LOCKED
+  ), applied AS (
+    UPDATE management.applications AS app
+    SET first_success_at = least(app.first_success_at, pending.first_at)
+    FROM pending WHERE app.id = pending.id
+    RETURNING app.id
   )
-  UPDATE management.applications AS app
-  SET first_success_at = least(app.first_success_at, pending.first_at)
-  FROM pending WHERE app.id = pending.id;
+  SELECT earliest.application
+  FROM earliest
+  LEFT JOIN management.applications AS app ON app.id = earliest.application
+  LEFT JOIN applied ON applied.id = earliest.application
+  WHERE applied.id IS NOT NULL OR app.id IS NULL OR app.first_success_at <= earliest.first_at;
 $function$;
 REVOKE ALL ON FUNCTION gateway.record_application_successes(uuid[], timestamptz[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION gateway.record_application_successes(uuid[], timestamptz[]) TO sona_gateway;

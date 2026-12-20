@@ -160,8 +160,9 @@ func (q *Queries) GetServiceCredential(ctx context.Context, serviceID pgtype.UUI
 	return i, err
 }
 
-const recordApplicationSuccesses = `-- name: RecordApplicationSuccesses :exec
-SELECT gateway.record_application_successes($1::uuid[], $2::timestamptz[])
+const recordApplicationSuccesses = `-- name: RecordApplicationSuccesses :many
+SELECT confirmed.id::uuid AS application_id
+FROM gateway.record_application_successes($1::uuid[], $2::timestamptz[]) AS confirmed(id)
 `
 
 type RecordApplicationSuccessesParams struct {
@@ -169,7 +170,22 @@ type RecordApplicationSuccessesParams struct {
 	SuccessTimes   []pgtype.Timestamptz
 }
 
-func (q *Queries) RecordApplicationSuccesses(ctx context.Context, arg RecordApplicationSuccessesParams) error {
-	_, err := q.db.Exec(ctx, recordApplicationSuccesses, arg.ApplicationIds, arg.SuccessTimes)
-	return err
+func (q *Queries) RecordApplicationSuccesses(ctx context.Context, arg RecordApplicationSuccessesParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, recordApplicationSuccesses, arg.ApplicationIds, arg.SuccessTimes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var application_id pgtype.UUID
+		if err := rows.Scan(&application_id); err != nil {
+			return nil, err
+		}
+		items = append(items, application_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
