@@ -1,6 +1,7 @@
 """Private metrics API, actual traffic and dependency fault/recovery checks."""
 
 import re
+import subprocess
 from uuid import UUID
 
 
@@ -123,19 +124,30 @@ def check_metrics(a):
 
     owner = a.provision(admin, api_ids=[api["id"]])
     a.activate(developer, owner)
-    application = developer.post(
-        a.portal, "/manage/portal/applications", a.app_spec("First success fixture", api), 201
-    )
-    credential = developer.post(a.portal, f"/auth/apps/{application['id']}/credentials", {}, 201)
-    token, _ = a.token_for(anonymous, credential)
-    application_id = UUID(application["id"])
+
+    def milestone_app(name):
+        application = developer.post(
+            a.portal, "/manage/portal/applications", a.app_spec(name, api), 201
+        )
+        credential = developer.post(
+            a.portal, f"/auth/apps/{application['id']}/credentials", {}, 201
+        )
+        token, _ = a.token_for(anonymous, credential)
+        return UUID(application["id"]), token
+
+    def first_success(application_id):
+        return a.sql(
+            f"SELECT first_success_at FROM management.applications WHERE id='{application_id}'"
+        ).stdout.strip()
+
+    application_id, token = milestone_app("Audit failure fixture")
     a.owned_containers("postgres")
     a.sql(
         "ALTER TABLE audit.calls ADD CONSTRAINT milestone_audit_unavailable "
         f"CHECK (app_id <> '{application_id}')"
     )
     try:
-        a.call(anonymous, token)
+        assert a.call(anonymous, token)["code"] == "OK"
 
         def retained_first_success():
             overview = developer.json(a.portal, "/manage/portal/overview")
@@ -152,3 +164,59 @@ def check_metrics(a):
     finally:
         a.sql("ALTER TABLE audit.calls DROP CONSTRAINT milestone_audit_unavailable")
     print("PASS first successful call is recorded when its call log is dropped", flush=True)
+
+    application_id, token = milestone_app("Milestone retry fixture")
+    wait_timeouts = "sonaops_gateway_application_first_success_wait_timeouts_total"
+
+    def timeout_count(samples):
+        return next(
+            int(line.split()[1])
+            for line in samples.splitlines()
+            if line.startswith(wait_timeouts + " ")
+        )
+
+    timeouts_before = timeout_count(metrics("gateway"))
+    a.sql(
+        "ALTER TABLE management.applications ADD CONSTRAINT milestone_write_unavailable "
+        f"CHECK (id <> '{application_id}' OR first_success_at IS NULL)"
+    )
+    try:
+        result = a.call(anonymous, token)
+        assert result["code"] == "OK"
+        assert not first_success(application_id)
+        samples = metrics("gateway")
+        assert "sonaops_gateway_application_first_success_pending 1\n" in samples
+        assert timeout_count(samples) == timeouts_before + 1
+    finally:
+        a.sql("ALTER TABLE management.applications DROP CONSTRAINT milestone_write_unavailable")
+
+    def recovered_milestone():
+        assert first_success(application_id)
+        # The milestone retry operates on metadata while the original audit is retained once.
+        request_id = UUID(result["request_id"])
+        assert (
+            a.sql(
+                f"SELECT count(*) FROM audit.calls WHERE request_id='{request_id}'"
+            ).stdout.strip()
+            == "1"
+        )
+
+    a.eventually(recovered_milestone)
+    print("PASS a failed milestone write is retried without another business call", flush=True)
+
+    application_id, token = milestone_app("Gateway crash fixture")
+    (gateway_container,) = a.owned_containers("gateway")
+    assert not first_success(application_id)
+    assert a.call(anonymous, token)["code"] == "OK"
+    subprocess.run(
+        ["docker", "kill", "--signal", "KILL", gateway_container], check=True, capture_output=True
+    )
+    try:
+        committed = first_success(application_id)
+        assert committed, "the first successful call was lost on abrupt Gateway exit"
+    finally:
+        a.compose("up", "-d", "--wait", "gateway")
+    assert first_success(application_id) == committed
+    overview = developer.json(a.portal, f"/manage/portal/overview?application_id={application_id}")
+    assert overview["first_success_at"], overview
+    print("PASS first confirmed success survives SIGKILL and Gateway restart", flush=True)

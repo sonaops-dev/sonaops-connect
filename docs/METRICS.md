@@ -96,7 +96,7 @@ Server 的 `internal/server/statistics` 包集中处理滚动窗口、调用聚�
 
 工作台的调用统计返回 `retained_from` 和 `comparison_complete`。趋势图标记留存之前的区间，控制台和门户仅在所选区间和上一等长区间均受留存覆盖时显示变化比例。
 
-Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/overview` 聚合 PostgreSQL 审计数据。控制台应用概览授权范围，排行使用活动发布对应的名称、方法和路径。管理员可见网关当前状态与历史发布确认。门户只统计所属应用对当前已发布、已授权公开 API 的访问，可按 `application_id` 筛选。门户概览和 API 文档共用数据库的授权目录，概览在数据库内读取统计需要的元数据。Gateway 在调用成功结束后按应用合并写入首次成功时间。该写入有独立的有界待处理集合和重试，调用日志写入失败或清理不会重置已记录的进度。
+Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/overview` 聚合 PostgreSQL 审计数据。控制台应用概览授权范围，排行使用活动发布对应的名称、方法和路径。管理员可见网关当前状态与历史发布确认。门户只统计所属应用对当前已发布、已授权公开 API 的访问，可按 `application_id` 筛选。门户概览和 API 文档共用数据库的授权目录，概览在数据库内读取统计需要的元数据。Gateway 在调用判定为成功后立即尝试合并写入该应用最早成功请求的开始时间，处理器最多等待 200 毫秒确认。已记录且无需回填更早时间的调用不参与写入。调用日志与这条独立写入路径各有自己的生命周期。
 
 `range` 采用滚动 UTC 窗口，1h 为 12 × 5 分钟，24h（默认）为 24 × 1 小时，7d 为 28 × 6 小时。当前窗口和紧邻的等长上一窗口均为左闭右开区间。空桶计数为零，成功率和分位数无样本则缺省。
 
@@ -122,7 +122,9 @@ Server 通过 `GET /manage/admin/overview/workspace` 和 `GET /manage/portal/ove
 
 运行策略或数据库不可用时省略两项查询指标。Server 每分钟检查分区，每次最多移除一份已完全过期的分区。滚动截止日的分批删除有时间与批次上限，数据库竞争和大幅调整保留日数均可能暂时产生积压。清理与最早可完整观察时间的更新在同一事务执行。授权盘点采用配置、连续 UTC 分区和已执行清理中最严格的起点，延长保留期不会恢复被删除的区间。调用审计队列丢弃须另查 Gateway 的 `sonaops_gateway_audit_dropped_total`。
 
-Gateway 私网的 `sonaops_gateway_application_first_success_pending` 统计本实例待确认的应用数。`sonaops_gateway_application_first_success_retries_total` 记录写入失败后仍保留的批次，`sonaops_gateway_application_first_success_dropped_total` 记录待处理集合已满或停止时丢弃的候选。进程异常退出前尚未确认的候选由后续成功调用重新提交。
+Gateway 私网的 `sonaops_gateway_application_first_success_pending` 统计本实例待确认的应用数。`sonaops_gateway_application_first_success_retries_total` 统计失败后仍保留的写入批次。发生故障时按一秒间隔重试，等待队列最多保留 4,096 个应用。`sonaops_gateway_application_first_success_wait_timeouts_total` 统计处理器等待确认超时的次数，`sonaops_gateway_application_first_success_dropped_total` 统计集合已满或关闭时丢弃的候选。处理器等待计入总耗时和活跃请求数，协议各阶段的耗时口径独立。
+
+PostgreSQL 确认后的首次成功时间在 Gateway 崩溃、重启和清理调用日志后仍保留。若 Gateway 在确认前退出，特别是流式响应已经输出、数据依赖异常或等待超时的情况，未写入的候选仍可能丢失。后续成功调用可继续记录进度，写入重试只处理时间标记。
 
 ## 服务节点池
 

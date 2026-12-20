@@ -220,19 +220,20 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		if debug != nil {
 			debug.close(1008, record.requestID, strings.ToUpper(string(record.execution.reason)))
 		}
-		record.latency = int32(time.Since(start).Milliseconds())
 		record.finish(incomingContext, writer)
 		record.timing = record.clock.finish(writer.writes)
+		s.metrics.streams.observe(record, time.Now())
+		if firstSuccessApp.Valid && record.execution.outcome == "success" && s.successRecorder != nil {
+			s.successRecorder.confirm(firstSuccessApp, record.occurred)
+		}
+		elapsed := time.Since(start)
+		record.latency = int32(elapsed.Milliseconds())
 		record.endTrace()
 		record.clock = timeline{}
 		s.metrics.stages.observe(record.timing)
 		s.metrics.requests.active.Add(-1)
-		s.metrics.requests.observe(record, time.Since(start))
+		s.metrics.requests.observe(record, elapsed)
 		s.metrics.observe(record.status)
-		s.metrics.streams.observe(record, time.Now())
-		if firstSuccessApp.Valid && record.execution.outcome == "success" {
-			s.successRecorder.record(firstSuccessApp, record.occurred)
-		}
 		s.logger.record(record)
 		if failure == http.ErrAbortHandler {
 			panic(failure)
