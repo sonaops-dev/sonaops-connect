@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -319,7 +320,7 @@ VALUES ($1,$2,'apis:read','api',$3,$4)`, managementAccess(selectionContext).Acto
 	if len(selectedPage.Items) != 1 || selectedPage.Items[0].ID != a.ID || selectedPage.NextCursor != "" {
 		t.Fatalf("selected ID lookup did not respect resource permissions: %+v", selectedPage)
 	}
-	assertTestStatus := func(id, status, blocker string) {
+	assertTestStatus := func(id string, status contract.TestEvidenceStatus, blocker contract.APIPublishBlocker) {
 		t.Helper()
 		summary := readList(ctx, "selected_ids="+id).Items[0]
 		if summary.TestStatus != status || summary.PublishBlocker != blocker {
@@ -327,13 +328,13 @@ VALUES ($1,$2,'apis:read','api',$3,$4)`, managementAccess(selectionContext).Acto
 		}
 		detail, err := s.readAPIDraft(ctx, id)
 		if err != nil || (detail.TestEvidence == nil && status != "none") ||
-			(detail.TestEvidence != nil && detail.TestEvidence.Status != status) {
+			(detail.TestEvidence != nil && contract.TestEvidenceStatus(detail.TestEvidence.Status) != status) {
 			t.Fatalf("detail and summary disagree about evidence: %+v, %v", detail.TestEvidence, err)
 		}
 	}
 	assertTestStatus(a.ID, "candidate", "unchanged")
 	assertTestStatus(b.ID, "none", "")
-	recordPassingTest := func(route contract.Route, mode, serviceTarget, expected string) {
+	recordPassingTest := func(route contract.Route, mode, serviceTarget string, expected contract.RecordedTestEvidenceStatus) {
 		t.Helper()
 		_, target, err := s.resolveTestService(ctx, route, mode, serviceTarget)
 		if err != nil {
@@ -565,8 +566,8 @@ VALUES ($1,$2,'apis:read','api',$3,$4)`, managementAccess(selectionContext).Acto
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Generation != a.Generation+1 {
-		t.Fatal("generation did not advance")
+	if saved.Generation != a.Generation+1 || !saved.Published || saved.PublicationStatus != contract.APIUnpublishedChanges {
+		t.Fatalf("updated API did not return its new draft state: %+v", saved)
 	}
 	if _, err = s.persistAPIDraft(ctx, updated, a.ID, a.Key, a.Revision, a.Generation); err == nil {
 		t.Fatal("stale draft write succeeded")
@@ -588,4 +589,59 @@ VALUES ($1,$2,'apis:read','api',$3,$4)`, managementAccess(selectionContext).Acto
 	verifySharedSchemaLifecycle(t, ctx, s)
 	verifyWorkbenchTargets(t, ctx, s, up, saved)
 	verifyServiceReferences(t, ctx, s, saved, b, savedPartial)
+	current, err := s.readAPIDraft(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyAPIDraftGroupMoveWithOneConnection(t, ctx, s, current)
+}
+
+func verifyAPIDraftGroupMoveWithOneConnection(t *testing.T, admin context.Context, s *service, draft api) {
+	t.Helper()
+	var target string
+	if err := s.DB.QueryRow(admin, `INSERT INTO management.api_groups(key,name,product_id)
+SELECT 'orders-move-target','Move target',product_id FROM management.api_groups WHERE id=$1 RETURNING id::text`, draft.GroupID).Scan(&target); err != nil {
+		t.Fatal(err)
+	}
+	operator := platform.UUID()
+	limited := context.WithValue(admin, identityKey{}, identity{ID: operator, Role: "management"})
+	limited = context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{
+		CredentialID: platform.UUID(),
+		Scopes:       []string{"apis:write"},
+	})
+	grant := func(kind, id string) {
+		t.Helper()
+		if _, err := s.DB.Exec(admin, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
+VALUES('management_client',$1,'apis:write',$2,$3,$4)`, operator, kind, id, actor(admin).ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant("api", draft.ID)
+	grant("api_group", target)
+	grant("service", draft.ServiceID)
+	cfg := s.DB.Config()
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(limited, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	restricted := &service{Resources: &platform.Resources{DB: pool}}
+	moved := draft.Route
+	moved.GroupID = target
+	move := func() (api, error) {
+		ctx, cancel := context.WithTimeout(limited, 2*time.Second)
+		defer cancel()
+		return restricted.persistAPIDraft(ctx, moved, draft.ID, draft.Key, draft.Revision, draft.Generation)
+	}
+	var denied *pgconn.PgError
+	if _, err := move(); !errors.As(err, &denied) || denied.Code != "42501" {
+		t.Fatalf("moving an API without its old group grant returned %v", err)
+	}
+	grant("api_group", draft.GroupID)
+	result, err := move()
+	if err != nil || result.GroupID != target || result.Generation != draft.Generation+1 ||
+		!result.Published || result.PublicationStatus != contract.APIUnpublishedChanges || result.PublishedGroupID != "" {
+		t.Fatalf("moving the API with one connection returned %+v, %v", result, err)
+	}
 }

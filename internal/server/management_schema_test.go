@@ -40,13 +40,39 @@ func TestManagementSchemasDescribeTransformationAndRuntimeContracts(t *testing.T
 	route.Outcome.Success = &contract.Predicate{Expression: &contract.Expression{Code: "value > 0", Inputs: expression.Inputs}}
 	validateWire(t, managementSchema[mcpDraftInput](), mcpDraftInput{Key: "schema.events", Route: route, Generation: 3})
 	validateWire(t, managementSchema[apiDraftForm](), apiDraftForm{Route: route, Generation: 3})
-	validateWire(t, managementSchema[api](), api{Route: route, Generation: 3})
+	validateWire(t, managementSchema[api](), api{Route: route, Generation: 3, PublicationStatus: contract.APIDraft})
 	public, err := route.PublicAPI()
 	if err != nil {
 		t.Fatal(err)
 	}
 	validateWire(t, managementSchema[contract.PublicAPI](), public)
 	validateWire(t, managementSchema[grantPreview](), grantPreview{Added: []string{}, Removed: []string{}, AffectedApplications: []string{}})
+}
+
+func TestManagementStateSchemasRejectUnknownValues(t *testing.T) {
+	for _, test := range []struct {
+		schema *jsonschema.Schema
+		value  string
+	}{
+		{managementSchema[contract.ReleaseKind](), "unknown"},
+		{managementSchema[contract.APIPublicationStatus](), ""},
+		{managementSchema[contract.TestEvidenceStatus](), "unknown"},
+		{managementSchema[contract.RecordedTestEvidenceStatus](), "none"},
+		{managementSchema[contract.APIPublishBlocker](), ""},
+	} {
+		resolved, err := test.schema.Resolve(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := resolved.Validate(test.value); err == nil {
+			t.Fatalf("%v accepted an invalid value %q", test.schema.Enum, test.value)
+		}
+		for _, value := range test.schema.Enum {
+			if err := resolved.Validate(value); err != nil {
+				t.Errorf("%v rejected declared value %q: %v", test.schema.Enum, value, err)
+			}
+		}
+	}
 }
 
 func TestPredicateExpressionSurvivesWireRoundTrip(t *testing.T) {

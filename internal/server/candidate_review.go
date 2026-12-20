@@ -276,7 +276,7 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 		return out, err
 	}
 	successful := successfulSample(route, in)
-	evidence := &testEvidenceView{Status: "candidate", ServiceTarget: "applied", ServiceDigest: serviceDigest, Asserted: true, CaseKey: in.CaseKey, ChangeSetID: id, SuccessfulCase: successful, APIDigest: digest, ServiceRevisionID: service.Revision, CompilerDigest: contract.CompilerDigest(), PolicyDigest: policy, Mode: "simulate", Passed: out.Passed}
+	evidence := &testEvidenceView{Status: contract.EvidenceCandidate, ServiceTarget: "applied", ServiceDigest: serviceDigest, Asserted: true, CaseKey: in.CaseKey, ChangeSetID: id, SuccessfulCase: successful, APIDigest: digest, ServiceRevisionID: service.Revision, CompilerDigest: contract.CompilerDigest(), PolicyDigest: policy, Mode: "simulate", Passed: out.Passed}
 	tx, err = s.DB.Begin(ctx)
 	if err != nil {
 		return out, err

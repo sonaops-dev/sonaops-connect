@@ -23,14 +23,14 @@ type api struct {
 	Service            string            `json:"service"`
 	TestEvidence       *testEvidenceView `json:"test_evidence"`
 	contract.Route
-	Key               string `json:"key"`
-	GroupKey          string `json:"group_key"`
-	Revision          string `json:"revision"`
-	Enabled           bool   `json:"enabled"`
-	Published         bool   `json:"published"`
-	Generation        int64  `json:"generation"`
-	PublicationStatus string `json:"publication_status"`
-	ValidationError   string `json:"validation_error,omitempty"`
+	Key               string                        `json:"key"`
+	GroupKey          string                        `json:"group_key"`
+	Revision          string                        `json:"revision"`
+	Enabled           bool                          `json:"enabled"`
+	Published         bool                          `json:"published"`
+	Generation        int64                         `json:"generation"`
+	PublicationStatus contract.APIPublicationStatus `json:"publication_status"`
+	ValidationError   string                        `json:"validation_error,omitempty"`
 }
 
 const draftRows = `SELECT a.id::text,management.api_definition(a),g.name,a.enabled,a.key,g.key,a.draft_generation,u.name,p.id::text,p.name
@@ -155,6 +155,17 @@ func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id,
 		return out, err
 	}
 	defer tx.Rollback(ctx)
+	if id != "" {
+		if err := requireLockedResource(ctx, tx, "apis:write", "api", id); err != nil {
+			return out, err
+		}
+	}
+	if err := requireLockedResource(ctx, tx, "apis:write", "api_group", route.GroupID); err != nil {
+		return out, err
+	}
+	if err := requireLockedResource(ctx, tx, "apis:write", "service", route.ServiceID); err != nil {
+		return out, err
+	}
 	out, err = s.persistAPIDraftTx(ctx, tx, route, id, key, expectedRevision, generation)
 	if err != nil {
 		return out, err
@@ -175,6 +186,7 @@ func (s *service) persistAPIDraftTx(ctx context.Context, tx pgx.Tx, route contra
 	action := "api.created"
 	if id == "" {
 		out.Enabled = true
+		out.PublicationStatus = contract.APIDraft
 		err = tx.QueryRow(ctx, `INSERT INTO management.apis(group_id,service_id,name,description,method,path,draft_definition,key)
 VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce(nullif($8,''),'api-' || replace(gen_random_uuid()::text,'-',''))) RETURNING id::text,key,draft_generation`,
 			route.GroupID, route.ServiceID, route.Name, route.Description, route.Method, route.Path, draft, key).Scan(&out.ID, &out.Key, &out.Generation)
@@ -210,7 +222,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce(nullif($8,''),'api-' || replace(gen_random
 			return out, err
 		}
 		if oldRoute.GroupID != route.GroupID {
-			if err := s.requireResource(ctx, "apis:write", "api_group", oldRoute.GroupID); err != nil {
+			if err := requireLockedResource(ctx, tx, "apis:write", "api_group", oldRoute.GroupID); err != nil {
 				return out, err
 			}
 		}
@@ -235,6 +247,8 @@ JOIN management.products p ON p.id=g.product_id JOIN management.services u ON u.
 		if err := s.grantCreatedAPI(ctx, tx, out.ID, route.GroupID, route.ServiceID); err != nil {
 			return out, err
 		}
+	} else if err := readAPIPublication(ctx, tx, &out, false); err != nil {
+		return out, err
 	}
 	if err := audit(ctx, tx, action, out.ID); err != nil {
 		return out, err
@@ -301,14 +315,9 @@ func (s *service) readAPIDraft(ctx context.Context, id string) (api, error) {
 		return item, pgx.ErrNoRows
 	}
 	item = drafts[0]
-	apiID, _ := platform.ParseUUID(id)
-	publication, err := store.New(tx).GetAPIPublication(ctx, apiID)
-	if err != nil {
+	if err := readAPIPublication(ctx, tx, &item, true); err != nil {
 		return item, err
 	}
-	item.Published, item.PublicationStatus = publication.Published, publication.PublicationStatus
-	item.PublishedProductID, item.PublishedProduct = publication.PublishedProductID, publication.PublishedProductName
-	item.PublishedGroupID, item.PublishedGroup = publication.PublishedGroupID, publication.PublishedGroupName
 	item.TestEvidence, err = readTestEvidence(ctx, tx, id, "")
 	if err != nil {
 		return item, err
@@ -326,4 +335,24 @@ func (s *service) readAPIDraft(ctx context.Context, id string) (api, error) {
 		item.ValidationError = err.Error()
 	}
 	return item, tx.Commit(ctx)
+}
+
+func readAPIPublication(ctx context.Context, db store.DBTX, item *api, includeLabels bool) error {
+	apiID, ok := platform.ParseUUID(item.ID)
+	if !ok {
+		return errors.New("Invalid API ID")
+	}
+	publication, err := store.New(db).GetAPIPublication(ctx, apiID)
+	if err != nil {
+		return err
+	}
+	item.Published, item.PublicationStatus = publication.Published, contract.APIPublicationStatus(publication.PublicationStatus)
+	if !item.PublicationStatus.Valid() {
+		return errors.New("Invalid API publication status")
+	}
+	if includeLabels {
+		item.PublishedProductID, item.PublishedProduct = publication.PublishedProductID, publication.PublishedProductName
+		item.PublishedGroupID, item.PublishedGroup = publication.PublishedGroupID, publication.PublishedGroupName
+	}
+	return nil
 }

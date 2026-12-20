@@ -1,4 +1,5 @@
-import type { TestEvidenceStatus } from '../../../shared/src/api'
+import type { MessageKey } from '../../../shared/src/locale'
+import type { TestEvidenceStatus } from '../../../shared/src/managementContracts.generated'
 
 export const testEvidenceLabels = {
   none: 'evidence.untested',
@@ -10,7 +11,7 @@ export const testEvidenceLabels = {
   pending: 'apiTesting.pendingRecord',
   passed: 'evidence.passed',
   failed: 'evidence.failed',
-} as const
+} as const satisfies Record<TestEvidenceStatus, MessageKey>
 
 export function testEvidenceTone(status: TestEvidenceStatus): 'normal' | 'success' | 'warning' {
   if (status === 'none') return 'normal'

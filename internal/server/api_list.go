@@ -71,9 +71,7 @@ func parseAPIListFilters(query url.Values) (apiListFilters, bool) {
 	default:
 		return filters, false
 	}
-	switch filters.Publication {
-	case "", "draft", "published", "unpublished_changes":
-	default:
+	if filters.Publication != "" && !contract.APIPublicationStatus(filters.Publication).Valid() {
 		return filters, false
 	}
 	return filters, true

@@ -6,6 +6,7 @@
 go test -race ./...
 go vet ./...
 sqlc generate
+go generate ./internal/contract
 pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm build
@@ -13,7 +14,7 @@ pnpm build
 ./scripts/compose.sh -p sonaops-compose-model remove-networks
 ```
 
-前端 CI 执行冻结锁安装、类型检查和生产构建。仓库自有文件禁止新增或生成 `.mjs`，CI 检查 Git 跟踪的文件。界面改动按前端体验文档进行手动验证。[前端体验与验证](FRONTEND_UX.md)
+前端 CI 执行冻结锁安装、类型检查和生产构建。发布类型、API 发布状态、测试证据状态及发布阻塞原因以 Go 契约为准。修改后执行 `go generate ./internal/contract`，提交生成的 `web/shared/src/managementContracts.generated.ts`，同时更新界面文案映射。CI 检查生成文件的差异及文案覆盖。仓库自有文件禁止新增或生成 `.mjs`，CI 检查 Git 跟踪的文件。界面改动按前端体验文档进行手动验证。[前端体验与验证](FRONTEND_UX.md)
 
 ## 可重复运行的 Compose 验收
 
@@ -272,3 +273,7 @@ Gateway 停机验收通过服务夹具观察连接关闭，同时检查 Redis �
 - `./tests/acceptance.sh` 的 `core`、`tls-smoke`、`recovery`、`bundle-transfer`、`metrics`、`webhook-delivery --tls`、`inbound-webhook --tls`、`multi-gateway --tls`、`runtime-comparison --tls` 和 `soak --tls` 的业务验收均通过。
 - `3f41bfc` 与其他测试并行运行时，TLS 长稳第 14 轮耗时 62.84 秒，超过门槛而失败，根因未定位。`45e48e8` 独立复跑通过 30 轮，最慢一轮 56.527 秒，关闭 SSE 后最长资源释放确认耗时 1.514 秒。最高单轮 JSON P95 为 50.21 ms，SSE 首事件 P95 为 42.43 ms，审计丢弃为零。该结果限于本地合成负载，生产容量仍须单独验收。
 - `core` 和 `soak --tls` 完成业务断言后，Docker 在清理阶段报告网络仍有活动端点。该记录属于清理异常。
+
+### API 目录查询基线
+
+在基于 `2b57c4e` 的本机工作区使用独立 PostgreSQL、临时 Go overlay 和合成数据。2,000 条 API 各有 50 个字符串查询参数和 100 条测试证据，最新证据通过，其余失败。预热后每种查询运行 30 次，每次请求从连接池取一次连接。默认 25 条、最大 100 条和受限单条查询的中位耗时分别为 2.87、6.18 和 0.29 ms。本次改动后与其他测试并行复测，中位耗时分别为 3.10、6.40 和 0.32 ms。这组结果仅描述本机测量，生产容量仍须在目标环境验收。

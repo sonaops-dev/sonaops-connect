@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { Button, Doption, Dropdown } from '@arco-design/web-vue'
-import { t } from '../../../shared/src/locale'
+import { t, type MessageKey } from '../../../shared/src/locale'
+import type {
+  APIPublicationStatus,
+  APIPublishBlocker,
+} from '../../../shared/src/managementContracts.generated'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import HttpMethod from '../../../shared/src/HttpMethod.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
@@ -25,7 +29,15 @@ const publishBlockerLabels = {
   api_disabled: 'apiTesting.disabled',
   service_disabled: 'apiTesting.serviceDisabled',
   service_unapplied: 'apiTesting.pendingService',
-} as const
+} as const satisfies Record<Exclude<APIPublishBlocker, 'unchanged'>, MessageKey>
+const publicationLabels = {
+  draft: { label: 'serviceRelease.draft', tone: 'normal' },
+  published: { label: 'serviceChanges.published', tone: 'success' },
+  unpublished_changes: { label: 'workspace.unpublished', tone: 'warning' },
+} as const satisfies Record<
+  APIPublicationStatus,
+  { label: MessageKey; tone: 'normal' | 'success' | 'warning' }
+>
 </script>
 
 <template>
@@ -54,22 +66,8 @@ const publishBlockerLabels = {
       </div>
       <div class="api-state">
         <StatusText
-          :status="
-            row.publication_status === 'unpublished_changes'
-              ? 'warning'
-              : row.published
-                ? 'success'
-                : 'normal'
-          "
-          :text="
-            t(
-              row.publication_status === 'unpublished_changes'
-                ? 'workspace.unpublished'
-                : row.published
-                  ? 'serviceChanges.published'
-                  : 'serviceRelease.draft',
-            )
-          "
+          :status="publicationLabels[row.publication_status].tone"
+          :text="t(publicationLabels[row.publication_status].label)"
         />
         <StatusText
           :status="row.enabled ? 'success' : 'normal'"

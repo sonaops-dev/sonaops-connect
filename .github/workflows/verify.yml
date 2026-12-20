@@ -14,6 +14,9 @@ jobs:
       - run: go test -race ./...
       - run: go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate
       - run: git diff --exit-code -- internal/platform/store
+      - run: go generate ./internal/contract
+      - run: git ls-files --error-unmatch web/shared/src/managementContracts.generated.ts
+      - run: git diff --exit-code -- web/shared/src/managementContracts.generated.ts
   web:
     runs-on: ubuntu-latest
     steps:

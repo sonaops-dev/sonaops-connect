@@ -1,5 +1,9 @@
 import { locale, t } from './locale'
 import type { MessageKey } from './locale'
+import type {
+  APIPublicationStatus,
+  RecordedTestEvidenceStatus,
+} from './managementContracts.generated'
 
 const problemMessages = new Map<string, MessageKey>([
   ['DEVELOPER_ACCOUNT_CONFLICT', 'errors.developerAccountConflict'],
@@ -352,19 +356,8 @@ export interface StreamPolicy {
   max_bytes: number
 }
 
-export type TestEvidenceStatus =
-  | 'none'
-  | 'candidate'
-  | 'compiler_changed'
-  | 'policy_changed'
-  | 'api_changed'
-  | 'service_changed'
-  | 'pending'
-  | 'passed'
-  | 'failed'
-
 export interface TestEvidence {
-  status: Exclude<TestEvidenceStatus, 'none'>
+  status: RecordedTestEvidenceStatus
   service_target: 'applied' | 'pending'
   service_digest: string
   asserted: boolean
@@ -418,7 +411,7 @@ export interface APIRoute extends APIIdentity {
   }
   stream_policy?: StreamPolicy
   generation?: number
-  publication_status?: 'draft' | 'published' | 'unpublished_changes'
+  publication_status?: APIPublicationStatus
   validation_error?: string
   outcome: {
     success_statuses: number[]

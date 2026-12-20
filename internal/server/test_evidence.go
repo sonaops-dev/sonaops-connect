@@ -12,22 +12,22 @@ import (
 )
 
 type testEvidenceView struct {
-	Status            string    `json:"status"`
-	ServiceTarget     string    `json:"service_target"`
-	ServiceDigest     string    `json:"service_digest"`
-	Asserted          bool      `json:"asserted"`
-	CaseKey           string    `json:"case_key,omitempty"`
-	SuccessfulCase    bool      `json:"successful_case"`
-	ChangeSetID       string    `json:"change_set_id,omitempty"`
-	ID                string    `json:"id"`
-	APIRevisionID     string    `json:"api_revision_id"`
-	APIDigest         string    `json:"api_digest"`
-	ServiceRevisionID string    `json:"service_revision_id"`
-	CompilerDigest    string    `json:"compiler_digest"`
-	PolicyDigest      string    `json:"policy_digest"`
-	CreatedAt         time.Time `json:"created_at"`
-	Mode              string    `json:"mode"`
-	Passed            bool      `json:"passed"`
+	Status            contract.RecordedTestEvidenceStatus `json:"status"`
+	ServiceTarget     string                              `json:"service_target"`
+	ServiceDigest     string                              `json:"service_digest"`
+	Asserted          bool                                `json:"asserted"`
+	CaseKey           string                              `json:"case_key,omitempty"`
+	SuccessfulCase    bool                                `json:"successful_case"`
+	ChangeSetID       string                              `json:"change_set_id,omitempty"`
+	ID                string                              `json:"id"`
+	APIRevisionID     string                              `json:"api_revision_id"`
+	APIDigest         string                              `json:"api_digest"`
+	ServiceRevisionID string                              `json:"service_revision_id"`
+	CompilerDigest    string                              `json:"compiler_digest"`
+	PolicyDigest      string                              `json:"policy_digest"`
+	CreatedAt         time.Time                           `json:"created_at"`
+	Mode              string                              `json:"mode"`
+	Passed            bool                                `json:"passed"`
 }
 
 var evidenceCompilerDigest = sync.OnceValue(contract.CompilerDigest)
@@ -140,5 +140,11 @@ WHERE a.id=$1`, apiID, evidenceID, policyDigest, evidenceCompilerDigest()).
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
-	return &out, err
+	if err != nil {
+		return nil, err
+	}
+	if !out.Status.Valid() {
+		return nil, errors.New("Invalid recorded API test evidence status")
+	}
+	return &out, nil
 }

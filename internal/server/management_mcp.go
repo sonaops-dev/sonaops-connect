@@ -603,7 +603,12 @@ func (s *service) listMCPAPIs(ctx context.Context, in mcpAPISearch) (mcpAPIPages
 }
 
 func (s *service) mcpDraft(ctx context.Context, key string) (api, error) {
-	rows, err := s.DB.Query(ctx, draftRows+" WHERE a.key=$1", key)
+	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return api{}, err
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, draftRows+" WHERE a.key=$1", key)
 	if err != nil {
 		return api{}, err
 	}
@@ -614,11 +619,15 @@ func (s *service) mcpDraft(ctx context.Context, key string) (api, error) {
 	if len(drafts) != 1 {
 		return api{}, pgx.ErrNoRows
 	}
-	if err = s.requireResource(ctx, "apis:read", "api", drafts[0].ID); err != nil {
+	if err = requireResourceWith(ctx, tx.QueryRow, "apis:read", "api", drafts[0].ID); err != nil {
 		return api{}, err
 	}
-	drafts[0].Route, err = s.schemaRoute(ctx, drafts[0].Route)
-	return drafts[0], err
+	item := drafts[0]
+	if err := readAPIPublication(ctx, tx, &item, true); err != nil {
+		return api{}, err
+	}
+	item.Route, err = schemaRouteWith(ctx, tx, item.Route)
+	return item, err
 }
 
 func (s *service) planMCPDraft(ctx context.Context, in mcpDraftInput) (mcpDraftPlan, error) {

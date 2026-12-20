@@ -36,19 +36,21 @@ var serviceReferencesSchema = func() *jsonschema.Schema {
 }()
 
 func managementSchema[T any]() *jsonschema.Schema {
-	kinds := contract.ReleaseKinds()
-	releaseKindEnum := make([]any, len(kinds))
-	for i, kind := range kinds {
-		releaseKindEnum[i] = string(kind)
-	}
-	schema, err := managementmcp.SchemaFor[T](map[reflect.Type]*jsonschema.Schema{
-		reflect.TypeFor[contract.ReleaseKind](): {Type: "string", Enum: releaseKindEnum},
-		reflect.TypeFor[time.Time]():            {Type: "string", Format: "date-time"},
-		reflect.TypeFor[serviceReferences]():    serviceReferencesSchema,
+	overrides := map[reflect.Type]*jsonschema.Schema{
+		reflect.TypeFor[time.Time]():         {Type: "string", Format: "date-time"},
+		reflect.TypeFor[serviceReferences](): serviceReferencesSchema,
 		reflect.TypeFor[parameterValues](): {Type: "object", AdditionalProperties: &jsonschema.Schema{
 			AnyOf: []*jsonschema.Schema{{Type: "string"}, {Type: "array", Items: &jsonschema.Schema{Type: "string"}}},
 		}},
-	})
+	}
+	for _, enum := range contract.ManagementEnums() {
+		values := make([]any, len(enum.Values))
+		for i, value := range enum.Values {
+			values[i] = value
+		}
+		overrides[enum.Type] = &jsonschema.Schema{Type: "string", Enum: values}
+	}
+	schema, err := managementmcp.SchemaFor[T](overrides)
 	if err != nil {
 		panic(err)
 	}
@@ -388,7 +390,7 @@ func managementParameters(path string) []map[string]any {
 			case "method":
 				schema["enum"] = []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
 			case "publication_status":
-				schema["enum"] = []string{"draft", "published", "unpublished_changes"}
+				schema["enum"] = contract.APIPublicationStatuses()
 			}
 			parameters = append(parameters, map[string]any{"name": key, "in": "query", "schema": schema})
 		}
