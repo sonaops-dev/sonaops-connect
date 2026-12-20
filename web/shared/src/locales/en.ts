@@ -1043,14 +1043,15 @@ export default {
   'common.unrestricted': 'Unrestricted',
   'common.workspace': 'Workspace',
 
-  'console.accessManagement': 'Access management',
   'console.apiBundles': 'API bundles',
   'console.apiGroups': 'API groups',
   'console.apiManagement': 'Products and APIs',
   'console.releaseManagement': 'Release management',
+  'console.releasesAndDeployments': 'Releases & rollout',
   'console.platformScope': 'Platform scope',
   'console.apis': 'APIs',
   'console.auditLog': 'Audit log',
+  'console.developerAccess': 'Developer access',
   'console.createDeveloperAccountsAndManageTheirDirectApi':
     'Create developer accounts and manage their direct API grants.',
   'console.definePublicRoutesRequestAndResponseMappingsAnd':
@@ -1081,6 +1082,7 @@ export default {
   'console.transferApiConfigurationBetweenDeploymentsAndReviewThe':
     'Transfer API configuration between deployments and review the changes before publication.',
   'console.services': 'Services',
+  'console.webhooks': 'Webhooks',
 
   'conversionEditor.enumMappingJsonObject': 'Enum mapping (JSON object)',
   'conversionEditor.keepType': 'Keep type',

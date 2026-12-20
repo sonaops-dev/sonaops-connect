@@ -964,15 +964,16 @@ export default {
   'common.unrestricted': '无限制',
   'common.workspace': '工作区',
 
-  'console.accessManagement': '访问管理',
   'console.apiBundles': 'API 配置包',
   'console.apiGroups': 'API 分组',
   'console.apiManagement': '产品与 API',
   'console.releaseManagement': '发布管理',
+  'console.releasesAndDeployments': '版本与部署',
   'console.platformScope': '平台范围',
   'console.apis': 'API',
   'console.auditLog': '审计日志',
   'console.createDeveloperAccountsAndManageTheirDirectApi': '创建开发者账户并管理直接 API 授权。',
+  'console.developerAccess': '开发者访问',
   'console.definePublicRoutesRequestAndResponseMappingsAnd':
     '定义公开路由、请求与响应映射以及错误。',
   'console.filterRedactedRequestLogsByApplicationApiOr':
@@ -998,6 +999,7 @@ export default {
   'console.transferApiConfigurationBetweenDeploymentsAndReviewThe':
     '在部署之间迁移 API 配置，并在发布前查看变更。',
   'console.services': '服务',
+  'console.webhooks': 'Webhook',
 
   'conversionEditor.enumMappingJsonObject': '枚举映射（JSON 对象）',
   'conversionEditor.keepType': '保留类型',
