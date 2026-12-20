@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import { t } from '../../shared/src/locale'
 import RemoteAPISelect from '../../shared/src/RemoteAPISelect.vue'
-import { admin, type APIListItem } from './consoleAPI'
+import { admin } from './consoleAPI'
 
 const selected = defineModel<string>({ required: true })
 function load(search: string, cursor?: string) {
-  const params = new URLSearchParams({ search })
-  if (cursor) params.set('cursor', cursor)
-  return admin.apiPage(params)
+  return admin.apiPage({ search, cursor })
 }
-const lookup = (id: string) => admin.get<APIListItem>('apis/' + id)
+const lookup = async (id: string) => (await admin.apiPage({ selected_ids: [id] })).items[0]
 </script>
 
 <template>

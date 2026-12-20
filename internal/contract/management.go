@@ -75,15 +75,26 @@ type ManagementAccess struct {
 	Scopes            []string `json:"scopes,omitempty"`
 }
 
+const (
+	managementAccount          = "account"
+	managementOperator         = "operator_account"
+	managementClient           = "management_client"
+	managementExternalOperator = "external_operator"
+)
+
+func ManagementActorTypes() []string {
+	return []string{managementAccount, managementOperator, managementClient, managementExternalOperator}
+}
+
 func (a ManagementAccess) ActorType() string {
 	switch {
 	case a.OperatorAccountID != "":
-		return "operator_account"
+		return managementOperator
 	case a.OperatorIssuer != "":
-		return "external_operator"
+		return managementExternalOperator
 	case a.CredentialID != "":
-		return "management_client"
+		return managementClient
 	default:
-		return "account"
+		return managementAccount
 	}
 }

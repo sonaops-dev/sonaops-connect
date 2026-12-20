@@ -8,6 +8,7 @@ go vet ./...
 sqlc generate
 go generate ./internal/contract
 pnpm install --frozen-lockfile
+./scripts/generate-management-api.sh
 pnpm typecheck
 pnpm build
 ./scripts/compose.sh -p sonaops-compose-model --env-file .env.example config --quiet
@@ -15,6 +16,8 @@ pnpm build
 ```
 
 前端 CI 执行冻结锁安装、类型检查和生产构建。发布类型、API 发布状态、测试证据状态及发布阻塞原因以 Go 契约为准。修改后执行 `go generate ./internal/contract`，提交生成的 `web/shared/src/managementContracts.generated.ts`，同时更新界面文案映射。CI 检查生成文件的差异及文案覆盖。仓库自有文件禁止新增或生成 `.mjs`，CI 检查 Git 跟踪的文件。界面改动按前端体验文档进行手动验证。[前端体验与验证](FRONTEND_UX.md)
+
+控制台的 API 目录、服务保存与探测、发布列表、性能对照及提交使用 Server 管理 OpenAPI 生成的操作类型。修改这些操作后执行 `./scripts/generate-management-api.sh`，提交生成的 `web/shared/src/managementAPI.generated.ts`。脚本按实际接入的路径和方法导出规范，使用 YAML 锁文件固定的生成器。CI 检查生成结果，并通过 TypeScript 验证错误方法、路径参数、查询和请求体会被拒绝。
 
 ## 可重复运行的 Compose 验收
 

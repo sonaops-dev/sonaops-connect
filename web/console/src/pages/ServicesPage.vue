@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import DependencyExplorer from '../DependencyExplorer.vue'
 import ProductFilter from '../ProductFilter.vue'
 import ProductPrerequisite from '../ProductPrerequisite.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
@@ -20,12 +19,9 @@ import {
   Select,
   Message,
   Tooltip,
-  TabPane,
-  Tabs,
 } from '@arco-design/web-vue'
-import { APIError, timestamp, uiMessage } from '../../../shared/src/api'
+import { APIError, uiMessage } from '../../../shared/src/api'
 import DataTable from '../../../shared/src/DataTable.vue'
-import CopyButton from '../../../shared/src/CopyButton.vue'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import Modal from '../../../shared/src/Modal.vue'
 import SearchForm from '../../../shared/src/SearchForm.vue'
@@ -35,15 +31,11 @@ import { captureWorkspacePosition, useListPosition } from '../../../shared/src/w
 import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 import EnableDialog from '../EnableDialog.vue'
-import { milliseconds } from '../serviceComparison'
-import ServiceChanges from '../ServiceChanges.vue'
 import ServiceCredentials from '../ServiceCredentials.vue'
 import ServiceForm from '../ServiceForm.vue'
+import ServiceDetails from '../ServiceDetails.vue'
 import AuthProfiles from '../AuthProfiles.vue'
 import ServiceApply from '../ServiceApply.vue'
-import ServiceAPIReferences from '../ServiceAPIReferences.vue'
-import ServiceHistory from '../ServiceHistory.vue'
-import ServiceDeployment from '../ServiceDeployment.vue'
 import ServiceProbeResult from '../ServiceProbeResult.vue'
 import { useEnable } from '../useEnable'
 import { useResourceData } from '../useResourceData'
@@ -52,12 +44,8 @@ import { useServiceProbe } from '../useServiceProbe'
 import { acceptsService, useProducts } from '../products'
 import { admin } from '../consoleAPI'
 import { deploymentLabels } from '../deploymentPresentation'
-import {
-  callerIdentityOptions,
-  serviceAddress,
-  nodeAddress,
-  serviceAuthOptions,
-} from '../servicePresentation'
+import { serviceAddress } from '../servicePresentation'
+import { managementRequest } from '../managementAPI'
 import type { Service, ServiceCredential, ServiceRegistration, AuthProfile } from '../consoleAPI'
 
 const access = useConsoleAccess()
@@ -135,30 +123,6 @@ watch(
   },
   { immediate: true },
 )
-const shownConfig = computed(() => selected.value?.published_config ?? selected.value)
-const shownAddress = computed(() => (shownConfig.value ? serviceAddress(shownConfig.value) : ''))
-const connectionTimeout = computed(() => {
-  const timeout = shownConfig.value?.governance?.timeout_ms
-  if (!timeout) return t('serviceChanges.notConfigured')
-  return milliseconds(timeout)
-})
-const shownAuthentication = computed(
-  () =>
-    serviceAuthOptions().find((option) => option.value === shownConfig.value?.authentication.type)
-      ?.label,
-)
-const shownCallerIdentity = computed(
-  () =>
-    callerIdentityOptions().find(
-      (option) => option.value === shownConfig.value?.caller_identity.type,
-    )?.label,
-)
-function profileName(id: string) {
-  return (
-    profiles.value.find((profile) => profile.id === id)?.name ??
-    t('serviceChanges.profileUnavailable')
-  )
-}
 const listPage = ref(1)
 const listPageSize = ref(10)
 watch([search, selectedProduct], () => {
@@ -211,7 +175,7 @@ function toggleSelected(row: Service) {
   toggle(row.id, row.name, row.enabled)
 }
 const applyDialog = ref<InstanceType<typeof ServiceApply>>()
-const historyPanel = ref<InstanceType<typeof ServiceHistory>>()
+const details = ref<InstanceType<typeof ServiceDetails>>()
 const editorRoot = ref<HTMLElement>()
 const invalidQuantity = provideLimitValidation()
 const editor = useServiceDraft(invalidQuantity)
@@ -253,7 +217,7 @@ const authProfileDialog = ref<ProfileEditor>()
 async function canLeave() {
   return (
     !applyDialog.value?.isBusy() &&
-    !historyPanel.value?.isBusy() &&
+    !details.value?.isBusy() &&
     (!applyDialog.value?.hasWork() || (await confirmDiscard(t('services.discardApplyReview')))) &&
     !saving.value &&
     !probeBusy.value &&
@@ -273,7 +237,7 @@ function beforeUnload(event: BeforeUnloadEvent) {
     probeBusy.value ||
     applyDialog.value?.hasWork() ||
     applyDialog.value?.isBusy() ||
-    historyPanel.value?.isBusy() ||
+    details.value?.isBusy() ||
     authProfileDialog.value?.hasWork() ||
     authProfileDialog.value?.isBusy()
   ) {
@@ -365,11 +329,14 @@ async function save() {
   const draft = servicePayload(entry)
   const { edit_generation, owner_product_id, identifier, ...configuration } = draft
   const signing = draft.caller_identity.type === 'signed_jwt'
-  const path = entry.id ? 'services/' + entry.id : 'services'
   return run(async () => {
     if (entry.id) {
+      if (edit_generation === undefined) return
       try {
-        await admin.send(path, 'PUT', { ...configuration, edit_generation })
+        await managementRequest('put', '/services/{id}', {
+          path: { id: entry.id },
+          body: { ...configuration, edit_generation },
+        })
       } catch (error) {
         if (error instanceof APIError && error.status === 409) {
           await refresh()
@@ -378,12 +345,11 @@ async function save() {
         throw error
       }
     } else {
+      if (!owner_product_id) return
       let registered: ServiceRegistration
       try {
-        registered = await admin.send<ServiceRegistration>(path, 'POST', {
-          ...configuration,
-          owner_product_id,
-          identifier,
+        registered = await managementRequest('post', '/services', {
+          body: { ...configuration, owner_product_id, identifier },
         })
       } catch (err) {
         if (err instanceof APIError && err.status < 500) throw err
@@ -392,7 +358,7 @@ async function save() {
         return
       }
       if (entry !== form.value) return
-      registrationKey.value = registered.credential
+      registrationKey.value = registered.credential ?? undefined
       if (registered.credential)
         registration.value = {
           id: registered.id,
@@ -717,292 +683,21 @@ useListPosition(() => !!(selected.value || form.value))
         @applied="configurationApplied"
       />
     </template>
-    <div
+    <ServiceDetails
       v-if="selected"
       v-show="!form && dialog !== 'apply'"
-    >
-      <Alert
-        v-if="targetChanged || targetMissing"
-        type="warning"
-        role="status"
-        >{{ t('pageView.recordChanged') }}</Alert
-      >
-      <p
-        v-if="selected.description"
-        class="service-status muted"
-      >
-        {{ selected.description }}
-      </p>
-      <Tabs
-        :active-key="detailTab"
-        @change="showResource(selectedID, String($event))"
-        lazy-load
-        class="service-tabs"
-      >
-        <TabPane
-          key="overview"
-          :title="t('common.overview')"
-        >
-          <div class="service-tab-content">
-            <div
-              v-if="shownConfig"
-              class="connection-overview"
-            >
-              <section class="service-card">
-                <h2>{{ t('serviceForm.connection') }}</h2>
-                <dl class="service-fields">
-                  <div class="endpoint">
-                    <dt>
-                      {{
-                        t(
-                          selected.published
-                            ? 'services.publishedAddress'
-                            : 'serviceForm.serviceAddress',
-                        )
-                      }}
-                    </dt>
-                    <dd
-                      v-for="node in shownConfig.nodes"
-                      :key="nodeAddress(shownConfig.scheme, node)"
-                    >
-                      <code>{{ nodeAddress(shownConfig.scheme, node) }}</code>
-                      <span
-                        >{{ t(`nodes.${node.role}`) }} · {{ t('nodes.weight') }}
-                        {{ node.weight }}</span
-                      >
-                      <CopyButton
-                        :value="nodeAddress(shownConfig.scheme, node)"
-                        :name="t('serviceForm.serviceAddress')"
-                      />
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{{ t('serviceForm.serviceIdentifier') }}</dt>
-                    <dd>
-                      <code>{{ shownConfig.identifier }}</code
-                      ><CopyButton
-                        v-if="shownConfig.identifier"
-                        :value="shownConfig.identifier"
-                        :name="t('serviceForm.serviceIdentifier')"
-                      />
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{{ t('nodes.balance') }}</dt>
-                    <dd>{{ t(`nodes.${shownConfig.balance}`) }}</dd>
-                  </div>
-                  <div
-                    v-for="key in [
-                      'health_interval_ms',
-                      'health_timeout_ms',
-                      'unhealthy_threshold',
-                      'healthy_threshold',
-                    ] as const"
-                    :key="key"
-                  >
-                    <dt>{{ t(`nodes.${key}`) }}</dt>
-                    <dd>{{ shownConfig[key] }}</dd>
-                  </div>
-                  <div>
-                    <dt>{{ t('serviceChanges.healthCheckPath') }}</dt>
-                    <dd>
-                      <code v-if="shownConfig.health_path">{{ shownConfig.health_path }}</code>
-                      <code v-else>HEAD /</code>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{{ t('serviceAuth.title') }}</dt>
-                    <dd>{{ shownAuthentication }}</dd>
-                  </div>
-                  <div>
-                    <dt>{{ t('serviceChanges.allowedCidrs') }}</dt>
-                    <dd>
-                      <code v-if="shownConfig.allow_cidrs?.length">{{
-                        shownConfig.allow_cidrs.join(', ')
-                      }}</code>
-                      <span v-else>{{ t('common.unrestricted') }}</span>
-                    </dd>
-                  </div>
-                </dl>
-              </section>
-              <div class="operations">
-                <section
-                  v-if="probeEvidence"
-                  class="service-card"
-                >
-                  <h2>
-                    {{ t('services.connectionTest') }} · {{ timestamp(probeEvidence.testedAt) }}
-                  </h2>
-                  <ServiceProbeResult :result="probeEvidence.result" />
-                  <small>{{ t('services.probeScopeHint') }}</small>
-                </section>
-                <ServiceDeployment
-                  v-if="selected.published && detailTab === 'overview'"
-                  :key="selected.id + ':' + selected.published_config?.revision"
-                  class="service-card"
-                  :service-id="selected.id"
-                  :target-address="shownAddress"
-                />
-                <section class="service-card">
-                  <h2>{{ t('workspace.policy') }}</h2>
-                  <dl class="policy-fields">
-                    <div>
-                      <dt>{{ t('governance.serviceTimeoutCap') }}</dt>
-                      <dd>{{ connectionTimeout }}</dd>
-                    </div>
-                    <div>
-                      <dt>{{ t('serviceForm.circuitBreakerFailures') }}</dt>
-                      <dd>
-                        {{ shownConfig.breaker_failures || t('serviceChanges.platformDefault') }}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{{ t('serviceForm.circuitBreakerCooldown') }}</dt>
-                      <dd>
-                        {{
-                          shownConfig.breaker_cooldown_ms
-                            ? milliseconds(shownConfig.breaker_cooldown_ms)
-                            : t('serviceChanges.platformDefault')
-                        }}
-                      </dd>
-                    </div>
-                  </dl>
-                </section>
-              </div>
-            </div>
-            <section
-              v-if="selected.pending_changes"
-              class="panel"
-            >
-              <div class="panel-title">
-                <h2>{{ t('services.pendingChanges') }}</h2>
-                <Button
-                  v-if="selected.can_apply"
-                  type="primary"
-                  :disabled="blocked"
-                  :aria-label="t('services.previewApply')"
-                  @click="openDialog('apply')"
-                >
-                  {{ t('services.previewApply') }}
-                </Button>
-              </div>
-              <div class="service-content">
-                <p class="muted change-description">
-                  {{
-                    t(
-                      selected.can_apply
-                        ? 'services.preflightHelp'
-                        : 'services.applyPermissionRequired',
-                    )
-                  }}
-                </p>
-                <ServiceChanges
-                  :current="selected.published_config"
-                  :next="selected"
-                  :current-label="t('services.targetConfiguration')"
-                  :next-label="t('services.proposedConfig')"
-                  :profiles="profiles"
-                />
-              </div>
-            </section>
-          </div>
-        </TabPane>
-        <TabPane
-          key="apis"
-          :title="t('services.referencedApiCount', { count: selected.referenced_apis.length })"
-        >
-          <DependencyExplorer
-            kind="service"
-            :id="selected.id"
-          />
-          <ServiceAPIReferences
-            :key="selected.id"
-            :service-id="selected.id"
-            :references="selected.referenced_apis"
-            :can-read="access.can('apis:read')"
-            :is-admin="access.isAdmin()"
-          />
-        </TabPane>
-        <TabPane
-          key="auth"
-          :title="t('services.authenticationAndCredentials')"
-        >
-          <section class="panel">
-            <div class="service-detail">
-              <div>
-                <h3>{{ t('serviceAuth.title') }}</h3>
-                <span>{{ shownAuthentication }}</span>
-              </div>
-              <div>
-                <h3>{{ t('serviceAuth.identity') }}</h3>
-                <span>{{ shownCallerIdentity }}</span>
-              </div>
-              <div v-if="shownConfig?.authentication.profile_id">
-                <h3>{{ t('serviceAuth.profile') }}</h3>
-                <span>{{ profileName(shownConfig.authentication.profile_id) }}</span>
-              </div>
-              <div v-if="shownConfig?.client_tls">
-                <h3>{{ t('serviceAuth.clientCertificateProfile') }}</h3>
-                <span>{{ profileName(shownConfig.client_tls.profile_id) }}</span>
-              </div>
-              <div
-                v-if="
-                  selected.caller_identity.type === 'signed_jwt' ||
-                  selected.published_config?.caller_identity.type === 'signed_jwt'
-                "
-              >
-                <h3>{{ t('services.signingKey') }}</h3>
-                <StatusText
-                  :status="selected.has_active_credential ? 'success' : 'warning'"
-                  :text="
-                    t(
-                      selected.has_active_credential
-                        ? 'services.activeKey'
-                        : 'services.noActiveKey',
-                    )
-                  "
-                />
-              </div>
-            </div>
-            <div class="service-detail-actions action-row">
-              <Button
-                v-if="access.can('credentials:rotate', 'service', selected.id)"
-                :disabled="blocked"
-                @click="openDialog('auth-profiles')"
-                >{{ t('serviceAuth.profiles') }}</Button
-              >
-              <Button
-                v-if="
-                  (selected.caller_identity.type === 'signed_jwt' ||
-                    selected.published_config?.caller_identity.type === 'signed_jwt') &&
-                  access.can('credentials:rotate', 'service', selected.id)
-                "
-                :disabled="blocked"
-                @click="openDialog('credentials')"
-                >{{ t('serviceCredentials.signingCredentials') }}</Button
-              >
-            </div>
-          </section>
-        </TabPane>
-        <TabPane
-          key="history"
-          :title="t('services.history')"
-        >
-          <ServiceHistory
-            :key="selected.id + ':' + selected.published_config?.revision"
-            ref="historyPanel"
-            :service="selected"
-            :profiles="profiles"
-            :can-restore="
-              access.can('services:restore', 'service', selected.id) &&
-              access.can('services:write', 'service', selected.id)
-            "
-            :blocked="blocked"
-            @restored="configurationRestored"
-          />
-        </TabPane>
-      </Tabs>
-    </div>
+      :key="selected.id"
+      ref="details"
+      :selected="selected"
+      :profiles="profiles"
+      :detail-tab="detailTab"
+      :blocked="blocked"
+      :changed="targetChanged || targetMissing"
+      :probe-evidence="probeEvidence"
+      @tab="showResource(selectedID, $event)"
+      @open="openDialog"
+      @restored="configurationRestored"
+    />
 
     <ProductPrerequisite
       v-if="!selected && !form && access.can('services:write') && !writableProducts.length"
@@ -1225,123 +920,5 @@ useListPosition(() => !!(selected.value || form.value))
 .service-editor {
   width: min(100%, 1040px);
   margin-inline: auto;
-}
-
-.service-status {
-  margin: 0 0 12px;
-  line-height: 22px;
-  overflow-wrap: anywhere;
-}
-.service-tabs {
-  container: detail / inline-size;
-}
-.service-tabs :deep(.arco-tabs-nav) {
-  background: var(--color-bg-2);
-  border-radius: 8px;
-  padding-inline: 4px;
-}
-.service-tabs :deep(.arco-tabs-content) {
-  padding-block-start: 16px;
-}
-.service-tab-content,
-.connection-overview,
-.operations {
-  display: grid;
-  gap: 16px;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-}
-.service-card,
-.service-tabs :deep(.history-content) {
-  padding: 20px;
-  background: var(--color-bg-2);
-  border-radius: 8px;
-  min-width: 0;
-}
-.service-tabs :deep(.panel) {
-  border: none;
-  border-radius: 8px;
-}
-.service-card h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.service-fields,
-.policy-fields {
-  margin: 16px 0 0;
-  display: grid;
-  gap: 16px;
-  line-height: 22px;
-  overflow-wrap: anywhere;
-}
-.service-fields {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.service-card dt {
-  color: var(--color-text-2);
-}
-.service-card dd {
-  margin: 4px 0 0;
-}
-.endpoint {
-  grid-column: 1/-1;
-  border-bottom: 1px solid var(--color-border-2);
-  padding-bottom: 12px;
-}
-.endpoint dd {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.endpoint code {
-  user-select: all;
-}
-.policy-fields {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
-.policy-fields > div {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-}
-.policy-fields dd {
-  margin: 0;
-}
-.policy-fields dt {
-  flex: 0 1 160px;
-}
-@container detail (min-width: 900px) {
-  .connection-overview {
-    grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr);
-    align-items: start;
-  }
-}
-@container detail (max-width: 500px) {
-  .service-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.service-content,
-.service-detail,
-.service-detail-actions {
-  padding: 16px 20px;
-}
-.service-detail {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
-  gap: 16px;
-}
-.service-detail h3 {
-  font-weight: 400;
-  margin-bottom: 4px;
-}
-.service-detail code {
-  overflow-wrap: anywhere;
-}
-.change-description {
-  margin: 0 0 8px;
 }
 </style>

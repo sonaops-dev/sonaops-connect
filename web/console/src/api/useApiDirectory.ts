@@ -1,16 +1,14 @@
 import { computed, ref, watch, type ComputedRef } from 'vue'
 import { usePageData } from '../../../shared/src/pageData'
-import { admin, type APIListItem } from '../consoleAPI'
+import { admin, type APIListItem, type APIListQuery } from '../consoleAPI'
 
-export function useApiDirectory(filters: ComputedRef<URLSearchParams>) {
+export function useApiDirectory(filters: ComputedRef<APIListQuery>) {
   const cursors = ref([''])
-  const filterKey = computed(() => filters.value.toString())
+  const filterKey = computed(() => JSON.stringify(filters.value))
   const directory = usePageData(
     async () => {
-      const query = new URLSearchParams(filters.value)
       const cursor = cursors.value[cursors.value.length - 1]
-      if (cursor) query.set('cursor', cursor)
-      return await admin.apiPage(query)
+      return admin.apiPage({ ...filters.value, cursor: cursor || undefined })
     },
     { items: [] as APIListItem[], next_cursor: undefined as string | undefined },
   )

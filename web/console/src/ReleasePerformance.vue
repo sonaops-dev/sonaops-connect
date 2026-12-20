@@ -4,54 +4,17 @@ import { Alert, Button, Select, Skeleton, Table } from '@arco-design/web-vue'
 import { timestamp, uiMessage } from '../../shared/src/api'
 import { t } from '../../shared/src/locale'
 import { businessColumns } from '../../shared/src/typography'
-import { admin } from './consoleAPI'
+import { managementRequest, type ManagementQuery, type ManagementResponse } from './managementAPI'
 import type { Version } from './consoleAPI'
 
-interface Latency {
-  count: number
-  p50_ms: number | null
-  p95_ms: number | null
-  p99_ms: number | null
-}
-interface Sample {
-  total: number
-  success: number
-  errors: number
-  timeouts: number
-  rejected: number
-  canceled: number
-  http: Latency
-  stream: Latency
-}
-interface Pair {
-  id: string
-  name: string
-  before: Sample
-  after: Sample
-}
-interface Exclusions {
-  missing_resource: number
-  missing_version: number
-  other_version: number
-}
-interface Report {
-  sample_status: 'empty' | 'small' | 'sufficient'
-  before_excluded: Exclusions
-  after_excluded: Exclusions
-  version_id: number
-  previous_id: number
-  from: string
-  published_at: string
-  to: string
-  confirmed: boolean
-  shortened: boolean
-  summary: Pair
-  apis: Pair[]
-  applications: Pair[]
-}
+type PerformancePath = '/versions/{id}/performance'
+type Report = ManagementResponse<PerformancePath, 'get'>
+type Pair = Report['summary']
+type Sample = Pair['before']
+type WindowMinutes = NonNullable<ManagementQuery<PerformancePath, 'get'>['minutes']>
 const props = defineProps<{ version: number; versions: Version[]; rollback: boolean }>()
 defineEmits<{ restore: [id: number] }>()
-const minutes = ref(30)
+const minutes = ref<WindowMinutes>(30)
 const api = ref<string>()
 const application = ref<string>()
 const report = ref<Report>()
@@ -64,11 +27,11 @@ async function load() {
   const token = ++generation
   busy.value = true
   failure.value = ''
-  const query = new URLSearchParams({ minutes: String(minutes.value) })
-  if (api.value) query.set('api_id', api.value)
-  if (application.value) query.set('application_id', application.value)
   try {
-    const result = await admin.get<Report>('versions/' + props.version + '/performance?' + query)
+    const result = await managementRequest('get', '/versions/{id}/performance', {
+      path: { id: props.version },
+      query: { minutes: minutes.value, api_id: api.value, application_id: application.value },
+    })
     if (token === generation) report.value = result
   } catch (e) {
     if (token !== generation) return

@@ -1,6 +1,7 @@
 import { onScopeDispose, ref, shallowRef, watch, type ComputedRef } from 'vue'
 import { message } from '../../shared/src/api'
-import { admin, type ServiceProbe } from './consoleAPI'
+import type { ServiceProbe } from './consoleAPI'
+import { managementRequest } from './managementAPI'
 
 export function useServiceProbe(serviceID: ComputedRef<string>, refresh: () => Promise<void>) {
   const evidence = shallowRef<{ result: ServiceProbe; testedAt: string }>()
@@ -27,7 +28,10 @@ export function useServiceProbe(serviceID: ComputedRef<string>, refresh: () => P
     const request = sequence
     busy.value = true
     try {
-      const result = await admin.send<ServiceProbe>('services/' + id + '/test', 'POST', {})
+      const result = await managementRequest('post', '/services/{id}/test', {
+        path: { id },
+        body: {},
+      })
       if (request !== sequence) return
       evidence.value = { result, testedAt: new Date().toISOString() }
       await refresh()

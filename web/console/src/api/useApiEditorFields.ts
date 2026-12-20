@@ -35,22 +35,23 @@ export function useApiEditorFields(
 
   async function focusField(error: (typeof invalidFields.value)[number]) {
     activeSection.value = error.section
-    void nextTick(async () => {
-      error.field.dispatchEvent(new Event('reveal-field', { bubbles: true }))
-      await nextTick()
-      for (
-        let details = error.field.closest('details');
-        details;
-        details = details.parentElement?.closest('details') ?? null
-      ) {
-        details.open = true
-      }
-      const target =
-        error.field.querySelector<HTMLElement>('input:not([disabled]),textarea,[tabindex]') ??
-        error.field
-      target.focus({ preventScroll: true })
-      error.field.scrollIntoView({ block: 'center' })
-    })
+    await nextTick()
+    if (!editorForm.value?.contains(error.field)) return
+    error.field.dispatchEvent(new Event('reveal-field', { bubbles: true }))
+    await nextTick()
+    if (!editorForm.value?.contains(error.field)) return
+    for (
+      let details = error.field.closest('details');
+      details;
+      details = details.parentElement?.closest('details') ?? null
+    ) {
+      details.open = true
+    }
+    const target =
+      error.field.querySelector<HTMLElement>('input:not([disabled]),textarea,[tabindex]') ??
+      error.field
+    target.focus({ preventScroll: true })
+    error.field.scrollIntoView({ block: 'center' })
   }
 
   function validateEditor(draft: APIRoute, moveFocus = true) {
@@ -99,8 +100,10 @@ export function useApiEditorFields(
 
   watch(
     [route, invalidQuantity],
-    ([draft]) => {
-      if (draft && invalidFields.value.length) validateEditor(draft, false)
+    async ([draft]) => {
+      if (!draft || !invalidFields.value.length) return
+      await nextTick()
+      if (route.value === draft && invalidFields.value.length) validateEditor(draft, false)
     },
     { deep: true, flush: 'post' },
   )

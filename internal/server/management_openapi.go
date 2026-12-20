@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -61,6 +62,28 @@ type managementCapabilities struct {
 	Scopes []string `json:"scopes"`
 }
 
+func nonNullArray(schema *jsonschema.Schema) {
+	schema.Type, schema.Types = "array", nil
+}
+
+func managementVersionsSchema() *jsonschema.Schema {
+	schema := managementSchema[[]version]()
+	nonNullArray(schema)
+	properties := schema.Items.Properties
+	for _, actor := range contract.ManagementActorTypes() {
+		properties["actor_type"].Enum = append(properties["actor_type"].Enum, actor)
+	}
+	for _, key := range []string{"deployment", "current_deployment"} {
+		deployment := properties[key].Properties
+		deployment["status"].Enum = []any{
+			deploymentSubmitted, deploymentDeploying, deploymentEffective,
+			deploymentPartiallyFailed, deploymentOffline, deploymentSuperseded,
+		}
+		nonNullArray(deployment["instances"])
+	}
+	return schema
+}
+
 func managementShapes() map[string]openAPIOperation {
 	apiSchema := managementSchema[api]()
 	draft := managementSchema[apiDraftForm]()
@@ -71,6 +94,13 @@ func managementShapes() map[string]openAPIOperation {
 	plan := managementSchema[bundleImportPlan]()
 	groupSchema := managementSchema[group]()
 	groupForm := managementSchema[groupCreateInput]()
+	apiPage := managementSchema[catalog.Page]()
+	nonNullArray(apiPage.Properties["items"])
+	serviceProbeSchema := managementSchema[serviceProbe]()
+	nonNullArray(serviceProbeSchema.Properties["results"])
+	performanceSchema := managementSchema[releasePerformance]()
+	nonNullArray(performanceSchema.Properties["apis"])
+	nonNullArray(performanceSchema.Properties["applications"])
 	return map[string]openAPIOperation{
 		"GET /grant-inventory": {"200", nil, managementSchema[inventoryReport]()},
 		"GET /dependencies":    {"200", nil, managementSchema[dependencyReport]()},
@@ -114,7 +144,7 @@ func managementShapes() map[string]openAPIOperation {
 		"GET /services/{id}":                                {"200", nil, managementSchema[serviceView]()},
 		"PUT /services/{id}":                                {"200", managementSchema[serviceUpdateInput](), managementSchema[contract.Service]()},
 		"PATCH /services/{id}":                              {"204", enabled, nil},
-		"POST /services/{id}/test":                          {"200", nil, managementSchema[serviceProbe]()},
+		"POST /services/{id}/test":                          {"200", managementSchema[struct{}](), serviceProbeSchema},
 		"POST /services/{id}/preview":                       {"201", managementSchema[serviceDraftInput](), managementSchema[apiChangePreview]()},
 		"POST /services/{id}/apply":                         {"200", managementSchema[serviceApplyInput](), release},
 		"POST /services/{id}/restore":                       {"200", managementSchema[serviceRestoreInput](), managementSchema[struct{}]()},
@@ -158,7 +188,7 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /services/{id}/credentials/{credentialID}/activate":                           {"204", nil, nil},
 		"POST /services/{id}/credentials/{credentialID}/discard":                            {"204", nil, nil},
 		"GET /gateway-status":         {"200", nil, managementSchema[gatewayStatusView]()},
-		"GET /apis":                   {"200", nil, managementSchema[catalog.Page]()},
+		"GET /apis":                   {"200", nil, apiPage},
 		"GET /apis/{id}":              {"200", nil, apiSchema},
 		"POST /apis":                  {"201", draft, apiSchema},
 		"PUT /apis/{id}":              {"200", draft, apiSchema},
@@ -176,9 +206,9 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /publish/plan": {"201", managementSchema[struct {
 			APIIDs []string `json:"api_ids"`
 		}](), managementSchema[apiChangePreview]()},
-		"GET /versions":                                    {"200", nil, managementSchema[[]version]()},
+		"GET /versions":                                    {"200", nil, managementVersionsSchema()},
 		"GET /versions/{id}/apis":                          {"200", nil, managementSchema[[]releasedAPI]()},
-		"GET /versions/{id}/performance":                   {"200", nil, managementSchema[releasePerformance]()},
+		"GET /versions/{id}/performance":                   {"200", nil, performanceSchema},
 		"GET /versions/{id}/diff":                          {"200", nil, managementSchema[releaseComparison]()},
 		"POST /versions/{id}/plan":                         {"201", nil, managementSchema[apiChangePreview]()},
 		"GET /logs/analysis":                               {"200", nil, managementSchema[callAnalysis]()},
@@ -215,10 +245,21 @@ func managementShapes() map[string]openAPIOperation {
 var managementPathParam = regexp.MustCompile(`\{([a-zA-Z]+)\}`)
 
 func (s *service) managementOpenAPI() http.HandlerFunc {
+	payload, err := ManagementOpenAPISpec(s.managementOrigin)
+	if err != nil {
+		panic(err)
+	}
+	return func(w http.ResponseWriter, _ *http.Request) {
+		platform.JSON(w, http.StatusOK, payload)
+	}
+}
+
+// ManagementOpenAPISpec builds the management contract without a deployment.
+func ManagementOpenAPISpec(origin string) (json.RawMessage, error) {
 	paths := map[string]map[string]any{}
 	schemas := map[string]*jsonschema.Schema{}
 	operations := managementShapes()
-	routes := append(s.managementRoutes(), managementRoute{method: "GET", path: "/capabilities"})
+	routes := append((&service{}).managementRoutes(), managementRoute{method: "GET", path: "/capabilities"})
 	oauthScopes := map[string]string{}
 	for _, scope := range contract.ManagementScopes() {
 		oauthScopes[scope] = scope
@@ -226,7 +267,7 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 	catalog := map[string]any{
 		"openapi": "3.1.0",
 		"info":    map[string]string{"title": "Sonaops Connect Management API", "version": "1.0.0"},
-		"servers": []map[string]string{{"url": s.managementOrigin + "/v1"}},
+		"servers": []map[string]string{{"url": origin + "/v1"}},
 		"paths":   paths,
 		"components": map[string]any{
 			"schemas": schemas,
@@ -234,7 +275,7 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 				"ManagementOAuth": map[string]any{
 					"type": "oauth2",
 					"flows": map[string]any{"clientCredentials": map[string]any{
-						"tokenUrl": s.managementOrigin + "/oauth/management/token", "scopes": oauthScopes,
+						"tokenUrl": origin + "/oauth/management/token", "scopes": oauthScopes,
 					}},
 				},
 			},
@@ -243,7 +284,7 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 	for _, route := range routes {
 		shape, ok := operations[route.method+" "+route.path]
 		if !ok {
-			panic("Missing management OpenAPI contract for " + route.method + " " + route.path)
+			return nil, fmt.Errorf("missing management OpenAPI contract for %s %s", route.method, route.path)
 		}
 		id := strings.NewReplacer("/", "_", "-", "_", "{", "", "}", "").Replace(strings.ToLower(route.method) + route.path)
 		scopes := []string{}
@@ -325,12 +366,9 @@ func (s *service) managementOpenAPI() http.HandlerFunc {
 	}
 	payload, err := json.Marshal(catalog)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
-	payload = []byte(strings.ReplaceAll(string(payload), "#/$defs/", "#/components/schemas/"))
-	return func(w http.ResponseWriter, _ *http.Request) {
-		platform.JSON(w, http.StatusOK, json.RawMessage(payload))
-	}
+	return json.RawMessage(strings.ReplaceAll(string(payload), "#/$defs/", "#/components/schemas/")), nil
 }
 
 func parseStatus(status string) int {

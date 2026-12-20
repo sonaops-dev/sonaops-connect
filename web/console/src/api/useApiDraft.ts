@@ -2,12 +2,13 @@ import { computed, ref, type Ref } from 'vue'
 import type { APIRoute, Projection, RequestSpec, Schema } from '../../../shared/src/api'
 import { newRoute } from './routeTemplates'
 
-type ImportReview = {
+export type ApiImportReview = {
   warnings: string[]
-  save: (route: APIRoute) => void
   response?: { schema: Schema; mapping: Projection }
   request?: { request: RequestSpec; bindings: APIRoute['bindings'] }
 }
+
+type ImportReview = ApiImportReview & { save: (route: APIRoute) => void }
 
 function editableRoute(row: APIRoute): APIRoute {
   const {

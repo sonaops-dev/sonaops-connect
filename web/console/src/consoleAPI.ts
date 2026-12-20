@@ -1,52 +1,19 @@
 import { manageAPI } from '../../shared/src/pageData'
 import type { Application, EffectiveGovernance, GovernanceLimits } from '../../shared/src/api'
-import type {
-  APIPublicationStatus,
-  APIPublishBlocker,
-  ReleaseKind,
-  TestEvidenceStatus,
-} from '../../shared/src/managementContracts.generated'
 import type { PlatformBrand } from '../../shared/src/usePlatform'
+import { managementRequest, type ManagementQuery, type ManagementResponse } from './managementAPI'
 
-export interface APIListItem {
-  id: string
-  key: string
-  name: string
-  method: string
-  path: string
-  group_id: string
-  group: string
-  product_id: string
-  product: string
-  service_id: string
-  service: string
-  enabled: boolean
-  published: boolean
-  publication_status: APIPublicationStatus
-  published_product_id?: string
-  published_product?: string
-  published_group_id?: string
-  published_group?: string
-  rate_per_minute: number
-  generation: number
-  test_status: TestEvidenceStatus
-  test_mode?: 'simulate' | 'live'
-  publish_blocker?: APIPublishBlocker
-}
-
-export interface APIListPage {
-  items: APIListItem[]
-  next_cursor?: string
-}
+export type APIListQuery = ManagementQuery<'/apis', 'get'>
+type APIListPage = ManagementResponse<'/apis', 'get'>
+export type APIListItem = APIListPage['items'][number]
 
 const manage = manageAPI('/manage/admin')
 
-function apiPage(params = new URLSearchParams()) {
-  const query = params.toString()
-  return manage.get<APIListPage>(query ? 'apis?' + query : 'apis')
+export const admin = {
+  ...manage,
+  apiPage: (query?: APIListQuery) => managementRequest('get', '/apis', { query }),
+  versions: () => managementRequest('get', '/versions'),
 }
-
-export const admin = { ...manage, apiPage }
 
 export interface SharedSchemaImpact {
   apis: { id: string; name: string }[]
@@ -148,11 +115,7 @@ export interface ServiceCredential {
   id: string
   secret: string
 }
-export interface ServiceRegistration {
-  id: string
-  identifier: string
-  credential?: ServiceCredential
-}
+export type ServiceRegistration = ManagementResponse<'/services', 'post'>
 export interface Service extends ServiceConfig {
   owner_product_id: string
   owner_product?: string
@@ -189,15 +152,7 @@ export interface ServiceAPIReference {
   service_path: string
   status: 'published' | 'unpublished' | 'pending_attach' | 'pending_switch'
 }
-export interface ProbeStatus {
-  code: string
-  latency_ms: number
-  status?: number
-}
-export interface ServiceProbe extends ProbeStatus {
-  kind: 'health' | 'reachability'
-  results: (ProbeStatus & { host: string; port: number })[]
-}
+export type ServiceProbe = ManagementResponse<'/services/{id}/test', 'post'>
 export interface RegressionItem {
   previous?: { preview_at: string; offline: 'passed' | 'failed'; revision_changed: boolean }
   dataset_rows: number
@@ -337,36 +292,8 @@ export interface TemporaryLogin {
   initial_password: string
   expires_at: string
 }
-export interface Deployment {
-  status: DeploymentStatus
-  instances: {
-    id: string
-    name: string
-    snapshot_digest: string
-    expected_digest: string
-    required_generation: number
-    loaded_generation: number
-    ready: boolean
-    last_seen?: string
-    confirmed_at?: string
-    deadline: string
-    error?: string
-  }[]
-}
-export interface Version {
-  deployment: Deployment
-  current_deployment?: Deployment
-  kind: ReleaseKind
-  can_restore: boolean
-  id: number
-  active: boolean
-  actor_type: 'account' | 'operator_account' | 'management_client' | 'external_operator'
-  actor_name?: string
-  note: string
-  route_count: number
-  service_count: number
-  created_at: string
-}
+export type Version = ManagementResponse<'/versions', 'get'>[number]
+export type Deployment = Version['deployment']
 export interface Audit {
   actor: string
   actor_type?: string

@@ -27,6 +27,7 @@ import PageView from '../../../shared/src/PageView.vue'
 import type { PageHeading } from '../../../shared/src/pageData'
 const props = defineProps<{ heading: PageHeading; params: URLSearchParams }>()
 import { admin } from '../consoleAPI'
+import { managementRequest } from '../managementAPI'
 import type { Version } from '../consoleAPI'
 import ReleasePerformance from '../ReleasePerformance.vue'
 import DeploymentEvidence from '../DeploymentEvidence.vue'
@@ -48,7 +49,7 @@ const {
   refresh,
   refreshInBackground,
   status,
-} = usePageData(() => admin.list<Version>('versions'), [])
+} = usePageData(admin.versions, [])
 providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const viewingId = ref<number>()
@@ -175,16 +176,7 @@ function rememberSelectionNames(choices: APIChoice[]) {
   }
 }
 const loadReleaseChoices: LoadAPIChoices = async (query) => {
-  const params = new URLSearchParams()
-  if (query.selected_ids) params.set('selected_ids', query.selected_ids.join(','))
-  else {
-    if (query.search) params.set('search', query.search)
-    if (query.cursor) params.set('cursor', query.cursor)
-    if (query.product_id) params.set('product_id', query.product_id)
-    if (query.group_id) params.set('group_id', query.group_id)
-    if (query.limit) params.set('limit', String(query.limit))
-  }
-  const page = await admin.apiPage(params)
+  const page = await admin.apiPage(query.selected_ids ? { selected_ids: query.selected_ids } : query)
   return {
     ...page,
     items: page.items.map((row) => ({
@@ -268,20 +260,22 @@ async function regenerate() {
 const noteTooLong = computed(() => new TextEncoder().encode(record.value?.note ?? '').length > 500)
 function save() {
   const entry = record.value
+  const plan = diff.value
+  const revision = reviewRevision.value
   if (
     blocked.value ||
     !entry ||
     !access.can('releases:publish') ||
     noteTooLong.value ||
-    !diff.value ||
-    diff.value.validation_error ||
-    !reviewRevision.value
+    !plan ||
+    plan.validation_error ||
+    !revision
   )
     return
   return run(async () => {
-    await admin.send('change-sets/' + diff.value!.id + '/publish', 'POST', {
-      revision: reviewRevision.value,
-      note: entry.note,
+    await managementRequest('post', '/change-sets/{id}/publish', {
+      path: { id: plan.id },
+      body: { revision, note: entry.note },
     })
     record.value = undefined
     void refresh()

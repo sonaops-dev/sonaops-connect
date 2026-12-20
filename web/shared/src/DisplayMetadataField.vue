@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, watchEffect } from 'vue'
+import { computed, ref, useId, watchEffect } from 'vue'
 import { Input, Textarea } from '@arco-design/web-vue'
 import { displayTextIssue } from './displayText'
 
@@ -23,16 +23,15 @@ const controlAttrs = computed(() => ({
   'data-metadata-field': props.field,
   required: props.required,
 }))
-watchEffect(() => {
-  const message = props.inactive ? '' : issue.value
-  const container = root.value
-  if (!container) return
-  void nextTick(() => {
-    container
-      .querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
+watchEffect(
+  () => {
+    const message = props.inactive ? '' : issue.value
+    root.value
+      ?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
       ?.setCustomValidity(message)
-  })
-})
+  },
+  { flush: 'post' },
+)
 </script>
 
 <template>

@@ -5,7 +5,6 @@ import ProductFilter from '../ProductFilter.vue'
 import StatusText from '../../../shared/src/StatusText.vue'
 import { provideLimitValidation } from '../../../shared/src/limitValidation'
 import { confirmDiscard } from '../../../shared/src/decision'
-import SuggestKey from '../SuggestKey.vue'
 import HttpMethod from '../../../shared/src/HttpMethod.vue'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
 import { useConsoleAccess } from '../access'
@@ -26,7 +25,6 @@ import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import { captureWorkspacePosition, useListPosition } from '../../../shared/src/workspaceScroll'
 import PageView from '../../../shared/src/PageView.vue'
-import CopyButton from '../../../shared/src/CopyButton.vue'
 import ApiDirectoryRows from '../api/ApiDirectoryRows.vue'
 import type { APIRoute } from '../../../shared/src/api'
 import { useAction, usePageData } from '../../../shared/src/pageData'
@@ -38,7 +36,8 @@ import { missingServiceTargets } from '../api/editor'
 import RouteStarter from '../api/RouteStarter.vue'
 import QualityTarget from '../api/QualityTarget.vue'
 import MigrationImpact from '../api/MigrationImpact.vue'
-import RouteForm from '../RouteForm.vue'
+import ApiDraftEditor from '../api/ApiDraftEditor.vue'
+import ApiReadDetails from '../api/ApiReadDetails.vue'
 import TaskTemplate from '../api/TaskTemplate.vue'
 import ImportCandidates from '../api/ImportCandidates.vue'
 import CandidateReview from '../api/CandidateReview.vue'
@@ -46,11 +45,11 @@ import MockRecovery from '../api/MockRecovery.vue'
 import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
 import TestEvidence from '../api/TestEvidence.vue'
 import TestWorkbench from '../api/TestWorkbench.vue'
+import { managementRequest } from '../managementAPI'
 import { admin } from '../consoleAPI'
-import type { APIListItem, Group, GroupChoice, ServiceChoice } from '../consoleAPI'
+import type { APIListItem, APIListQuery, Group, GroupChoice, ServiceChoice } from '../consoleAPI'
 import { useApiDirectory } from '../api/useApiDirectory'
 import { useApiDraft } from '../api/useApiDraft'
-import { useApiEditorFields } from '../api/useApiEditorFields'
 import { useApiWorkbenchService } from '../api/useApiWorkbenchService'
 import { useResourceData } from '../useResourceData'
 import { useApiReleaseReview, type ApiReleasePlan } from '../api/useApiReleaseReview'
@@ -79,10 +78,9 @@ function apiHref(id = '') {
 const invalidQuantity = provideLimitValidation()
 const editor = useApiDraft(invalidQuantity)
 const { route, id: routeID, dirty } = editor
-const saveImportReview = computed(() => editor.review.value?.save)
-const warnings = computed(() => editor.review.value?.warnings ?? [])
-const importedResponse = computed(() => editor.review.value?.response)
-const importedRequest = computed(() => editor.review.value?.request)
+const { review: importReview } = editor
+const saveImportReview = computed(() => importReview.value?.save)
+const draftEditor = ref<InstanceType<typeof ApiDraftEditor>>()
 const testingID = ref('')
 const detailID = computed(() => {
   const id = routeID.value || linkedAPIID.value || testingID.value
@@ -169,22 +167,21 @@ const canSelectBinding = computed(() =>
     data.value.services.some((service) => acceptsService(group.product_id, service)),
   ),
 )
-const emptyFilters = { method: '', group: '', publication: '' }
+const emptyFilters: {
+  method: APIListQuery['method'] | ''
+  group: string
+  publication: APIListQuery['publication_status'] | ''
+} = { method: '', group: '', publication: '' }
 const draftFilters = ref({ ...emptyFilters })
 const appliedFilters = ref({ ...emptyFilters })
-const directoryFilters = computed(() => {
-  const filters = new URLSearchParams()
-  const fields = {
-    search: search.value,
-    product_id: selectedProduct.value,
-    group_id: appliedFilters.value.group,
-    service_id: serviceFilter.value,
-    method: appliedFilters.value.method,
-    publication_status: appliedFilters.value.publication,
-  }
-  for (const [key, value] of Object.entries(fields)) if (value) filters.set(key, value)
-  return filters
-})
+const directoryFilters = computed<APIListQuery>(() => ({
+  search: search.value || undefined,
+  product_id: selectedProduct.value || undefined,
+  group_id: appliedFilters.value.group || undefined,
+  service_id: serviceFilter.value || undefined,
+  method: appliedFilters.value.method || undefined,
+  publication_status: appliedFilters.value.publication || undefined,
+}))
 const directory = useApiDirectory(directoryFilters)
 const {
   data: directoryPage,
@@ -376,20 +373,23 @@ async function preview(ids: string[]) {
   if (!plan.value) planIds.value = []
 }
 async function publish() {
+  const id = plan.value?.id
+  const revision = reviewRevision.value
   if (
     blocked.value ||
     reviewPanel.value?.isBusy() ||
+    !id ||
     !plan.value ||
     expired.value ||
     noteTooLong.value ||
     plan.value.validation_error ||
-    !reviewRevision.value
+    !revision
   )
     return
   return run(async () => {
-    await admin.send('change-sets/' + plan.value!.id + '/publish', 'POST', {
-      revision: reviewRevision.value,
-      note: releaseNote.value,
+    await managementRequest('post', '/change-sets/{id}/publish', {
+      path: { id },
+      body: { revision, note: releaseNote.value },
     })
     clearPlan()
     await refresh()
@@ -414,11 +414,6 @@ const sectionParam = computed(() => {
     : 'api-base'
 })
 const activeSection = ref('api-base')
-const { editorForm, invalidFields, focusField, validateEditor } = useApiEditorFields(
-  route,
-  activeSection,
-  invalidQuantity,
-)
 const testDetails = useApiWorkbenchService(
   computed(
     () =>
@@ -511,7 +506,6 @@ function open(row?: APIRoute, id = row?.id ?? '', afterSave = false) {
   if (afterSave) resetDependencies()
   else if (!startWorkspace()) return
   activeSection.value = id && id === linkedAPIID.value ? sectionParam.value : 'api-base'
-  invalidFields.value = []
   actionError.value = ''
   const group = groupsInContext.value.length === 1 ? groupsInContext.value[0].id : undefined
   return editor.start({ id, row, group })
@@ -651,7 +645,7 @@ async function save(stay = false) {
     !canEditCurrent.value ||
     workbenchBusy() ||
     blocked.value ||
-    !validateEditor(draft)
+    !draftEditor.value?.validate()
   )
     return
   if (editor.saveImportReview()) return
@@ -769,50 +763,10 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         >{{ t(saveImportReview ? 'importCandidates.saveReview' : 'apIs.saveDraft') }}</Button
       >
     </template>
-    <section
+    <ApiReadDetails
       v-if="!canEditCurrent && currentApi"
-      class="panel padded api-read-details"
-    >
-      <p v-if="currentApi.description">{{ currentApi.description }}</p>
-      <dl>
-        <div>
-          <dt>{{ t('routeForm.apiGroup') }}</dt>
-          <dd>{{ currentApi.group || '-' }}</dd>
-        </div>
-        <div>
-          <dt>{{ t('routeForm.service') }}</dt>
-          <dd>{{ currentApi.service || '-' }}</dd>
-        </div>
-        <div>
-          <dt>{{ t('apIs.release') }}</dt>
-          <dd>
-            {{
-              t(
-                currentApi.publication_status === 'unpublished_changes'
-                  ? 'workspace.unpublished'
-                  : currentApi.published
-                    ? 'serviceChanges.published'
-                    : 'serviceRelease.draft',
-              )
-            }}
-          </dd>
-        </div>
-        <div>
-          <dt>{{ t('routeForm.publicPath') }}</dt>
-          <dd class="action-row">
-            <HttpMethod :method="currentApi.method" /><code>{{ currentApi.path }}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>{{ t('routeForm.servicePath') }}</dt>
-          <dd class="action-row">
-            <HttpMethod :method="currentApi.service_method" /><code>{{
-              currentApi.service_path
-            }}</code>
-          </dd>
-        </div>
-      </dl>
-    </section>
+      :api="currentApi"
+    />
     <EmptyState v-else-if="!canEditCurrent" />
     <Alert
       v-if="canEditCurrent && actionError"
@@ -832,85 +786,18 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         >{{ t('oneTimeRecovery.retryRefresh') }}</Button
       ></Alert
     >
-    <section
-      v-if="warnings.length"
-      class="panel padded import-warnings"
-    >
-      <h2>{{ t('apIs.reviewImportedFields') }}</h2>
-      <ul>
-        <li
-          v-for="warning in warnings"
-          :key="warning"
-        >
-          {{ warning }}
-        </li>
-      </ul>
-    </section>
-    <form
+    <ApiDraftEditor
       v-if="canEditCurrent"
-      id="api-editor-form"
-      ref="editorForm"
-      class="dialog-form api-editor-form"
-      :class="{ 'basic-info': activeSection === 'api-base' }"
-      novalidate
-      @submit.prevent="save()"
-    >
-      <section
-        v-if="invalidFields.length"
-        class="panel padded validation-summary"
-        role="alert"
-      >
-        <h2>{{ t('forms.invalidFields') }}</h2>
-        <ul>
-          <li
-            v-for="(item, index) in invalidFields"
-            :key="index"
-          >
-            <Button
-              type="text"
-              @click="focusField(item)"
-              >{{ item.label }}</Button
-            >
-          </li>
-        </ul>
-      </section>
-      <RouteForm
-        :api-id="routeID"
-        :blocked="blocked || saving"
-        v-model:section="activeSection"
-        :invalid-sections="invalidFields.map((item) => item.section)"
-        :route="route"
-        :groups="data.groups"
-        :services="data.services"
-        :imported-response="importedResponse"
-        :imported-request="importedRequest"
-        :import-fixed="!!saveImportReview"
-      >
-        <template #identity>
-          <label
-            >{{ t('apIs.stableApiKey')
-            }}<span
-              v-if="routeID"
-              class="stable-key"
-              ><code>{{ route.key }}</code
-              ><CopyButton
-                v-if="route.key"
-                :value="route.key"
-                :name="t('apIs.stableApiKey')" /></span
-            ><Input
-              v-else
-              v-model="route.key"
-              :max-length="80"
-              placeholder="orders.get-detail"
-              ><template #suffix
-                ><SuggestKey
-                  v-model="route.key"
-                  :name="route.name"
-                  prefix="api" /></template></Input
-          ></label>
-        </template>
-      </RouteForm>
-    </form>
+      ref="draftEditor"
+      :api-id="routeID"
+      :route="route"
+      :bindings="data"
+      :blocked="blocked || saving"
+      :invalid-quantity="invalidQuantity"
+      :review="importReview"
+      v-model:section="activeSection"
+      @save="save()"
+    />
     <section
       v-if="canEditCurrent"
       v-show="activeSection === 'api-test'"
@@ -990,7 +877,6 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         </div>
       </template>
     </section>
-    <template #dialogs> </template>
   </PageView>
 
   <ImportCandidates
@@ -1410,33 +1296,6 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
 .api-service-filter {
   padding: 8px 16px 0;
 }
-.api-read-details dl {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-  gap: 16px;
-  margin: 0;
-}
-.api-read-details dd {
-  margin: 4px 0 0;
-  overflow-wrap: anywhere;
-}
-.api-read-details dt {
-  color: var(--color-text-2);
-}
-
-.import-warnings {
-  margin-bottom: 16px;
-}
-.import-warnings ul {
-  padding-inline-start: 25px;
-}
-.validation-summary {
-  border-inline-start: 3px solid rgb(var(--danger-6));
-}
-.validation-summary ul {
-  margin-block: 8px 0;
-  padding-inline-start: 20px;
-}
 .api-list-filters {
   display: flex;
   flex-wrap: wrap;
@@ -1454,24 +1313,6 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
   display: grid;
   gap: 12px;
   grid-template-columns: minmax(0, 1fr);
-}
-.stable-key {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  overflow-wrap: anywhere;
-  color: var(--color-text-2);
-}
-.api-editor-form.basic-info {
-  background: var(--color-bg-2);
-  gap: 0;
-}
-.api-editor-form {
-  min-width: 0;
-}
-.api-editor-form :is(input, textarea, button, [role='combobox']) {
-  scroll-margin-block: 100px 16px;
 }
 .review-row {
   display: flex;

@@ -38,9 +38,18 @@ type deploymentView struct {
 	ReadyCount int                  `json:"-"`
 }
 
+const (
+	deploymentSubmitted       = "submitted"
+	deploymentDeploying       = "deploying"
+	deploymentEffective       = "effective"
+	deploymentPartiallyFailed = "partially_failed"
+	deploymentOffline         = "offline"
+	deploymentSuperseded      = "superseded"
+)
+
 func deploymentReadiness(instances []deploymentInstance, now time.Time) (string, int) {
 	if len(instances) == 0 {
-		return "submitted", 0
+		return deploymentSubmitted, 0
 	}
 	var ready int
 	var failed, superseded bool
@@ -59,13 +68,13 @@ func deploymentReadiness(instances []deploymentInstance, now time.Time) (string,
 	}
 	switch {
 	case failed:
-		return "partially_failed", ready
+		return deploymentPartiallyFailed, ready
 	case ready == len(instances):
-		return "effective", ready
+		return deploymentEffective, ready
 	case superseded:
-		return "superseded", ready
+		return deploymentSuperseded, ready
 	default:
-		return "deploying", ready
+		return deploymentDeploying, ready
 	}
 }
 
@@ -79,7 +88,7 @@ func classifyDeployment(instances []deploymentInstance, now time.Time) string {
 func readReleaseDeployments(ctx context.Context, reader deploymentReader, ids []int64) (map[int64]deploymentView, error) {
 	out := make(map[int64]deploymentView, len(ids))
 	for _, id := range ids {
-		out[id] = deploymentView{Status: "submitted", Instances: []deploymentInstance{}}
+		out[id] = deploymentView{Status: deploymentSubmitted, Instances: []deploymentInstance{}}
 	}
 	if len(ids) == 0 {
 		return out, nil
@@ -147,27 +156,27 @@ ORDER BY i.instance_id`, id)
 	}
 	view.Status, view.ReadyCount = deploymentReadiness(view.Instances, time.Now())
 	if len(view.Instances) == 0 {
-		view.Status = "offline"
+		view.Status = deploymentOffline
 	}
 	return view, nil
 }
 
 type serviceDeploymentInstance struct {
-	ID               string                    `json:"id"`
-	State            string                    `json:"state"`
-	Serving          bool                      `json:"serving"`
-	LoadedAddresses  []string                  `json:"loaded_addresses"`
-	LoadedGeneration int64                     `json:"loaded_generation"`
+	ID               string                   `json:"id"`
+	State            string                   `json:"state"`
+	Serving          bool                     `json:"serving"`
+	LoadedAddresses  []string                 `json:"loaded_addresses"`
+	LoadedGeneration int64                    `json:"loaded_generation"`
 	Runtime          *contract.ServiceRuntime `json:"runtime,omitempty"`
 }
 
 type serviceDeploymentView struct {
-	Status          string                       `json:"status"`
-	Ready           int                          `json:"ready"`
-	Total           int                          `json:"total"`
-	Serving         int                          `json:"serving"`
-	Offline         int                          `json:"offline"`
-	TargetReleaseID int64                        `json:"target_release_id"`
+	Status          string                      `json:"status"`
+	Ready           int                         `json:"ready"`
+	Total           int                         `json:"total"`
+	Serving         int                         `json:"serving"`
+	Offline         int                         `json:"offline"`
+	TargetReleaseID int64                       `json:"target_release_id"`
 	Instances       []serviceDeploymentInstance `json:"instances"`
 }
 

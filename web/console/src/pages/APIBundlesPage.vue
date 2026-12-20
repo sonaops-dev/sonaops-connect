@@ -27,7 +27,7 @@ import PageView from '../../../shared/src/PageView.vue'
 import { APIError, timestamp } from '../../../shared/src/api'
 import { useAction, usePageData, type PageHeading } from '../../../shared/src/pageData'
 import { providePageVisibility } from '../../../shared/src/pageVisibility'
-import { admin, type Service, type Version } from '../consoleAPI'
+import { admin, type Service } from '../consoleAPI'
 
 defineProps<{ heading: PageHeading }>()
 
@@ -112,7 +112,7 @@ const { data, busy, error, refresh, status } = usePageData(
     })
     const [changeSets, releases, services, currentPlan] = await Promise.all([
       admin.get<ChangeSetPage>('change-sets?' + query),
-      admin.list<Version>('versions'),
+      admin.versions(),
       admin.list<Service>('services'),
       loadCurrentPlan(checkedPlan?.id ?? ''),
     ])
