@@ -46,6 +46,9 @@ import ServiceHistory from '../ServiceHistory.vue'
 import ServiceDeployment from '../ServiceDeployment.vue'
 import ServiceProbeResult from '../ServiceProbeResult.vue'
 import { useEnable } from '../useEnable'
+import { useResourceData } from '../useResourceData'
+import { servicePayload, useServiceDraft } from '../useServiceDraft'
+import { useServiceProbe } from '../useServiceProbe'
 import { acceptsService, useProducts } from '../products'
 import { admin } from '../consoleAPI'
 import { deploymentLabels } from '../deploymentPresentation'
@@ -53,17 +56,9 @@ import {
   callerIdentityOptions,
   serviceAddress,
   nodeAddress,
-  newNode,
   serviceAuthOptions,
 } from '../servicePresentation'
-import type {
-  Service,
-  ServiceCredential,
-  ServiceInput,
-  ServiceRegistration,
-  ServiceProbe,
-  AuthProfile,
-} from '../consoleAPI'
+import type { Service, ServiceCredential, ServiceRegistration, AuthProfile } from '../consoleAPI'
 
 const access = useConsoleAccess()
 const { data: products, selectedProduct } = useProducts()
@@ -117,14 +112,28 @@ const filtered = computed(() =>
       ]),
   ),
 )
-const selectedID = ref('')
-const detailTab = ref<string | number>('overview')
+const selectedID = computed(() => props.params.get('id') || '')
+const detailTab = computed(() => {
+  const tab = props.params.get('tab') || ''
+  return ['auth', 'history', 'apis'].includes(tab) ? tab : 'overview'
+})
 const selectedSnapshot = ref<Service>()
 const actualSelected = computed(() => services.value.find((row) => row.id === selectedID.value))
-const selected = computed(
-  () =>
+const selected = computed(() => {
+  if (status.value === 'unauthenticated' || status.value === 'forbidden') return
+  return (
     actualSelected.value ??
-    (selectedSnapshot.value?.id === selectedID.value ? selectedSnapshot.value : undefined),
+    (selectedSnapshot.value?.id === selectedID.value ? selectedSnapshot.value : undefined)
+  )
+})
+watch(
+  [selectedID, actualSelected, status],
+  ([id, item, loadStatus], [previous]) => {
+    if (id !== previous || loadStatus === 'unauthenticated' || loadStatus === 'forbidden')
+      selectedSnapshot.value = undefined
+    if (item && ['ready', 'refreshing', 'stale'].includes(loadStatus)) selectedSnapshot.value = item
+  },
+  { immediate: true },
 )
 const shownConfig = computed(() => selected.value?.published_config ?? selected.value)
 const shownAddress = computed(() => (shownConfig.value ? serviceAddress(shownConfig.value) : ''))
@@ -201,39 +210,12 @@ function toggleSelected(row: Service) {
   operationBaseline.value = JSON.stringify(serviceBaseline(actualSelected.value))
   toggle(row.id, row.name, row.enabled)
 }
-const form = ref<{ id: string; draft: ServiceInput }>()
 const applyDialog = ref<InstanceType<typeof ServiceApply>>()
 const historyPanel = ref<InstanceType<typeof ServiceHistory>>()
-const networks = ref('')
-const initialForm = ref('')
 const editorRoot = ref<HTMLElement>()
 const invalidQuantity = provideLimitValidation()
-function serializedDraft() {
-  if (!form.value) return ''
-  const { governance, authentication, ...rest } = form.value.draft
-  const limits = Object.entries(governance ?? {})
-    .filter(([, value]) => !!value)
-    .sort(([a], [b]) => a.localeCompare(b))
-  return JSON.stringify({
-    ...rest,
-    identifier: rest.identifier || undefined,
-    allow_cidrs: networks.value
-      .split(/[\s,]+/)
-      .filter(Boolean)
-      .sort(),
-    governance: limits,
-    authentication: {
-      ...authentication,
-      scopes: authentication.scopes?.length ? authentication.scopes : undefined,
-      token_allow_cidrs: authentication.token_allow_cidrs?.length
-        ? authentication.token_allow_cidrs
-        : undefined,
-    },
-  })
-}
-const formDirty = computed(
-  () => !!form.value && (invalidQuantity.value || serializedDraft() !== initialForm.value),
-)
+const editor = useServiceDraft(invalidQuantity)
+const { form, dirty: formDirty } = editor
 function focusInvalid() {
   void nextTick(() => {
     const control = editorRoot.value?.querySelector<HTMLElement>(
@@ -249,7 +231,7 @@ function captureDetail() {
   editorOrigin.reset()
 }
 function endEditing() {
-  form.value = undefined
+  editor.close()
   operationBaseline.value = ''
   restoreDetail()
 }
@@ -274,6 +256,7 @@ async function canLeave() {
     !historyPanel.value?.isBusy() &&
     (!applyDialog.value?.hasWork() || (await confirmDiscard(t('services.discardApplyReview')))) &&
     !saving.value &&
+    !probeBusy.value &&
     (!formDirty.value || (await confirmDiscard(t('draftGuard.service')))) &&
     ((await credentialDialog.value?.canLeave()) ?? true) &&
     ((await authProfileDialog.value?.canLeave()) ?? true)
@@ -287,6 +270,7 @@ function beforeUnload(event: BeforeUnloadEvent) {
   if (
     formDirty.value ||
     saving.value ||
+    probeBusy.value ||
     applyDialog.value?.hasWork() ||
     applyDialog.value?.isBusy() ||
     historyPanel.value?.isBusy() ||
@@ -309,16 +293,15 @@ onUnmounted(() => {
   window.removeEventListener('beforeunload', beforeUnload)
   clearInterval(polling)
 })
-const profiles = ref<AuthProfile[]>([])
-async function loadProfiles(id: string) {
-  if (!access.can('services:read', 'service', id)) return
-  const next = await admin.list<AuthProfile>('services/' + id + '/auth-profiles')
-  if (selectedID.value === id) profiles.value = next
-}
-watch(selectedID, (id) => {
-  profiles.value = []
-  if (id) void loadProfiles(id).catch(() => undefined)
-})
+const profileID = computed(() =>
+  selectedID.value && access.can('services:read', 'service', selectedID.value)
+    ? selectedID.value
+    : '',
+)
+const profileDetails = useResourceData(profileID, (id) =>
+  admin.list<AuthProfile>('services/' + id + '/auth-profiles'),
+)
+const profiles = computed(() => profileDetails.data.value ?? [])
 const registrationKey = ref<ServiceCredential>()
 const registrationUnknown = ref<{ name: string; identifier?: string; signing: boolean }>()
 const registration = ref<{
@@ -328,73 +311,32 @@ const registration = ref<{
   has_active_credential: boolean
   pending_credential_id: string
 }>()
-const signingService = computed(() => selected.value ?? registration.value)
+const signingService = computed(() => {
+  const row = selected.value
+  const recent = registration.value
+  return recent && recent.id !== row?.id ? recent : (row ?? recent)
+})
 const dialog = ref<'apply' | 'credentials' | 'probe' | 'auth-profiles'>()
-const result = ref<ServiceProbe>()
-const testedAt = ref('')
-
+const probe = useServiceProbe(selectedID, refresh)
+const { busy: probeBusy, error: probeError, evidence: probeEvidence } = probe
 const { busy: saving, error: actionError, run } = useAction()
-watch(
-  () => props.params,
-  (params) => {
-    const id = params.get('id') || ''
-    const tab = params.get('tab')
-    if (selectedID.value !== id) {
-      selectedSnapshot.value = services.value.find((u) => u.id === id)
-      selectedID.value = id
-      result.value = undefined
-    }
-    if (!saving.value) {
-      form.value = undefined
-      dialog.value = undefined
-      operationBaseline.value = ''
-    }
-    detailTab.value = tab && ['auth', 'history', 'apis'].includes(tab) ? tab : 'overview'
-  },
-  { immediate: true },
-)
+watch(selectedID, (id) => {
+  if (saving.value && registration.value?.id === id) return
+  editor.close()
+  dialog.value = undefined
+  operationBaseline.value = ''
+  editorOrigin = undefined
+  actionError.value = ''
+})
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
 
 function openForm(row?: Service) {
   if (!ready.value || (row && !actualSelected.value)) return
   operationBaseline.value = row ? JSON.stringify(serviceBaseline(row)) : ''
   actionError.value = ''
-  if (row)
-    void loadProfiles(row.id).catch(() => {
-      if (selectedID.value === row.id) profiles.value = []
-    })
+  if (row && !profileDetails.busy.value) void profileDetails.refreshInBackground()
   if (row && !form.value) captureDetail()
-  networks.value = row?.allow_cidrs?.join('\n') ?? ''
-  form.value = {
-    id: row?.id ?? '',
-    draft: {
-      identifier: row?.identifier,
-      edit_generation: row?.edit_generation,
-      owner_product_id: row ? undefined : initialOwner(),
-      authentication: row
-        ? JSON.parse(JSON.stringify(row.authentication))
-        : { type: 'signed_identity' },
-      caller_identity: row
-        ? JSON.parse(JSON.stringify(row.caller_identity))
-        : { type: 'signed_jwt' },
-      client_tls: row?.client_tls ? JSON.parse(JSON.stringify(row.client_tls)) : undefined,
-      governance: row?.governance ? JSON.parse(JSON.stringify(row.governance)) : undefined,
-      name: row?.name ?? '',
-      scheme: row?.scheme ?? 'https',
-      nodes: row ? row.nodes.map((node) => ({ ...node })) : [newNode('https')],
-      balance: row?.balance ?? 'weighted_round_robin',
-      health_interval_ms: row?.health_interval_ms ?? 10000,
-      health_timeout_ms: row?.health_timeout_ms ?? 2000,
-      unhealthy_threshold: row?.unhealthy_threshold ?? 3,
-      healthy_threshold: row?.healthy_threshold ?? 2,
-      description: row?.description ?? '',
-      allow_cidrs: [],
-      health_path: row?.health_path ?? '',
-      breaker_failures: row?.breaker_failures ?? 0,
-      breaker_cooldown_ms: row?.breaker_cooldown_ms ?? 0,
-    },
-  }
-  initialForm.value = serializedDraft()
+  editor.open(row, initialOwner())
   void nextTick(() => {
     const pane = editorRoot.value?.closest<HTMLElement>('.page-view__body')
     if (pane) pane.scrollTop = 0
@@ -420,7 +362,7 @@ async function save() {
     editorRoot.value?.querySelector('input:invalid')?.dispatchEvent(new Event('reveal-field'))
     return focusInvalid()
   }
-  const draft = { ...entry.draft, allow_cidrs: networks.value.split(/[\s,]+/).filter(Boolean) }
+  const draft = servicePayload(entry)
   const { edit_generation, owner_product_id, identifier, ...configuration } = draft
   const signing = draft.caller_identity.type === 'signed_jwt'
   const path = entry.id ? 'services/' + entry.id : 'services'
@@ -449,8 +391,7 @@ async function save() {
         await refresh()
         return
       }
-      selectedID.value = registered.id
-      showResource(registered.id)
+      if (entry !== form.value) return
       registrationKey.value = registered.credential
       if (registered.credential)
         registration.value = {
@@ -461,8 +402,10 @@ async function save() {
           pending_credential_id: registered.credential.id,
         }
       if (registered.credential) dialog.value = 'credentials'
+      showResource(registered.id)
     }
     if (entry.id) {
+      if (entry !== form.value || selectedID.value !== entry.id) return
       showResource(entry.id, 'overview', true)
       editorOrigin = undefined
     }
@@ -520,8 +463,7 @@ async function refreshCredentials(change?: { action: 'activate' | 'discard'; id:
 async function closeDialog() {
   const applying = dialog.value === 'apply'
   if (applying && !(await canLeave())) return
-  if (dialog.value === 'auth-profiles' && selectedID.value)
-    void loadProfiles(selectedID.value).catch(() => undefined)
+  if (dialog.value === 'auth-profiles') void profileDetails.refresh()
   dialog.value = undefined
   operationBaseline.value = ''
   if (applying) restoreDetail()
@@ -549,15 +491,10 @@ async function reload() {
   return refresh()
 }
 
-async function test(row: Service) {
-  if (!ready.value || !actualSelected.value) return
+function test(row: Service) {
+  if (!ready.value || !actualSelected.value || saving.value) return
   dialog.value = 'probe'
-  result.value = undefined
-  return run(async () => {
-    result.value = await admin.send<ServiceProbe>('services/' + row.id + '/test', 'POST', {})
-    testedAt.value = new Date().toISOString()
-    await refresh()
-  })
+  void probe.test(row.id)
 }
 
 function configurationRestored() {
@@ -758,7 +695,7 @@ useListPosition(() => !!(selected.value || form.value))
           {{ t('products.owner') }} · {{ selected.owner_product }}
         </p>
         <ServiceForm
-          v-model:networks="networks"
+          v-model:networks="form.networks"
           :draft="form.draft"
           :editing="!!form.id"
           :profiles="profiles"
@@ -773,6 +710,7 @@ useListPosition(() => !!(selected.value || form.value))
       >
       <ServiceApply
         ref="applyDialog"
+        :key="selected.id"
         :service="selected"
         :profiles="profiles"
         :blocked="blocked"
@@ -889,11 +827,13 @@ useListPosition(() => !!(selected.value || form.value))
               </section>
               <div class="operations">
                 <section
-                  v-if="result && testedAt"
+                  v-if="probeEvidence"
                   class="service-card"
                 >
-                  <h2>{{ t('services.connectionTest') }} · {{ timestamp(testedAt) }}</h2>
-                  <ServiceProbeResult :result="result" />
+                  <h2>
+                    {{ t('services.connectionTest') }} · {{ timestamp(probeEvidence.testedAt) }}
+                  </h2>
+                  <ServiceProbeResult :result="probeEvidence.result" />
                   <small>{{ t('services.probeScopeHint') }}</small>
                 </section>
                 <ServiceDeployment
@@ -1217,20 +1157,20 @@ useListPosition(() => !!(selected.value || form.value))
         v-if="dialog === 'probe'"
         :visible="!restricted"
         :title="t('services.connectionTest')"
-        :busy="saving"
-        :error="actionError"
+        :busy="probeBusy"
+        :error="probeError"
         @close="closeDialog"
       >
         <p class="muted">{{ t('services.connectionTestHelp') }}</p>
         <p
-          v-if="saving"
+          v-if="probeBusy"
           role="status"
         >
           {{ t('services.testingConnection') }}
         </p>
         <ServiceProbeResult
-          v-else-if="result"
-          :result="result"
+          v-else-if="probeEvidence"
+          :result="probeEvidence.result"
         />
       </Modal>
       <AuthProfiles

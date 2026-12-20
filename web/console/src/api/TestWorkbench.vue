@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import StatusText from '../../../shared/src/StatusText.vue'
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { Button, Checkbox, Input, Radio, RadioGroup } from '@arco-design/web-vue'
 import { useConsoleAccess } from '../access'
 import { t } from '../../../shared/src/locale'
@@ -15,7 +15,7 @@ import {
 import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute, RawSample, TestEvidence as EvidenceRecord } from '../../../shared/src/api'
 import { uiMessage } from '../../../shared/src/api'
-import { useAction } from '../../../shared/src/pageData'
+import { useApiTestExecution } from './useApiTestExecution'
 import { readEvents } from '../../../shared/src/sse'
 import { readRecords } from '../../../shared/src/ndjson'
 import { opaqueDraft, opaqueSample } from '../../../shared/src/opaque'
@@ -125,8 +125,7 @@ const elapsed = ref<number>()
 const streamHTTPStatus = ref<number>()
 const events = ref<{ event: string; data: string; ms: number }[]>([])
 const firstEvent = ref<number>()
-const controller = shallowRef<AbortController>()
-const { busy, error, run } = useAction()
+const { controller, busy, error, run, invalidate, alive } = useApiTestExecution()
 const disabled = computed(() => !!props.blocked || !!props.saving || !!props.locked || busy.value)
 const canRun = computed(
   () =>
@@ -189,7 +188,6 @@ const targetIdentity = computed(() =>
     ],
   ]),
 )
-let contextVersion = 0
 
 function resetResult() {
   result.value = undefined
@@ -200,12 +198,10 @@ function resetResult() {
   streamHTTPStatus.value = undefined
   events.value = []
   firstEvent.value = undefined
-  error.value = ''
 }
 
 function invalidateRequest() {
-  contextVersion++
-  controller.value?.abort()
+  invalidate()
   liveConfirmation.value = false
   resetResult()
 }
@@ -250,10 +246,6 @@ watch(
   invalidateRequest,
   { deep: true, flush: 'sync' },
 )
-onBeforeUnmount(() => {
-  contextVersion++
-  controller.value?.abort()
-})
 
 function hasWork() {
   return (
@@ -329,7 +321,7 @@ function setSpecialHeaders(publicInput: Record<string, unknown>) {
 async function sendStream(
   apiID: string,
   payload: Record<string, unknown>,
-  active: number,
+  current: () => boolean,
   start: number,
   signal: AbortSignal,
 ) {
@@ -350,7 +342,7 @@ async function sendStream(
   }
   if (!response.body || !response.headers.get('Content-Type')?.startsWith(media))
     throw new Error(t('stream.invalidResponse'))
-  if (active !== contextVersion) {
+  if (!current()) {
     await response.body.cancel().catch(() => undefined)
     return
   }
@@ -373,7 +365,7 @@ async function sendStream(
   streamHTTPStatus.value = response.status
   execution.value = 'streaming'
   const add = (event: { event: string; data: string }) => {
-    if (active !== contextVersion) return
+    if (!current()) return
     const ms = Math.round(performance.now() - start)
     firstEvent.value ??= ms
     events.value.push({ event: event.event, data: event.data, ms })
@@ -386,17 +378,27 @@ async function sendStream(
       signal,
     )
   else await readEvents(response.body, add, signal)
-  if (active === contextVersion) execution.value = signal.aborted ? 'cancelled' : 'ended'
+  if (current()) execution.value = signal.aborted ? 'cancelled' : 'ended'
 }
 
 async function test() {
   if (!canRun.value) return
   if (props.prepare) {
     const requested = mode.value
+    const id = props.route.id
+    const service = props.route.service_id
     if (!(await props.prepare())) return
     await nextTick()
     // A live call always requires a separate confirmation of the saved target.
-    if (requested !== 'simulate' || mode.value !== requested || !canRun.value) return
+    if (
+      !alive() ||
+      (id && props.route.id !== id) ||
+      props.route.service_id !== service ||
+      requested !== 'simulate' ||
+      mode.value !== requested ||
+      !canRun.value
+    )
+      return
   }
   return runTest()
 }
@@ -413,13 +415,12 @@ function runTest() {
     (requestedMode === 'simulate' && !fixtureForm)
   )
     return
-  const active = ++contextVersion
   const target = liveTarget.value
-  const signalOwner =
-    requestedMode === 'live' && streaming.value ? new AbortController() : undefined
+  const shouldStream = requestedMode === 'live' && streaming.value
   liveConfirmation.value = false
   resetResult()
-  return run(async () => {
+  return run(async ({ current, startStream }) => {
+    let signal: AbortSignal | undefined
     let start: number | undefined
     let serverDuration: number | undefined
     try {
@@ -439,7 +440,7 @@ function runTest() {
         requestedMode === 'simulate' && props.route.public_response.raw
           ? await opaqueSample(rawFixture.value, props.route.public_response.raw)
           : undefined
-      if (active !== contextVersion) return
+      if (!current()) return
 
       setSpecialHeaders(publicInput)
       const payload = {
@@ -468,32 +469,31 @@ function runTest() {
           body: fixtureSample ? rawSummary(fixtureSample) : fixtureValue,
         }
       start = performance.now()
-      if (signalOwner) {
-        controller.value = signalOwner
-        await sendStream(apiID, payload, active, start, signalOwner.signal)
+      if (shouldStream) {
+        signal = startStream()
+        await sendStream(apiID, payload, current, start, signal)
       } else {
         const response = await admin.send<
           TestResult & { execution: ServerExecution; duration_ms: number }
         >('apis/' + apiID + '/test', 'POST', payload)
-        if (active !== contextVersion) return
+        if (!current()) return
         result.value = response
         if (response.evidence) emit('evidence', response.evidence)
         execution.value = response.execution
         serverDuration = response.duration_ms
       }
     } catch (cause) {
-      if (active !== contextVersion) return
-      if (signalOwner?.signal.aborted) {
+      if (!current()) return
+      if (signal?.aborted) {
         execution.value = 'cancelled'
         return
       }
       execution.value = start === undefined ? 'rejected' : 'failed'
       throw cause
     } finally {
-      if (active === contextVersion && start !== undefined) {
+      if (current() && start !== undefined) {
         elapsed.value = serverDuration ?? Math.round(performance.now() - start)
       }
-      if (controller.value === signalOwner) controller.value = undefined
     }
   })
 }

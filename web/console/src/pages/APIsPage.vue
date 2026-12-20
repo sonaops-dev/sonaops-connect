@@ -21,26 +21,20 @@ import {
   Tag,
   Textarea,
 } from '@arco-design/web-vue'
-import {
-  APIError,
-  timestamp,
-  uiMessage,
-  type TestEvidence as EvidenceRecord,
-} from '../../../shared/src/api'
+import { APIError, timestamp, uiMessage } from '../../../shared/src/api'
 import { IconPlus } from '@arco-design/web-vue/es/icon'
 import EmptyState from '../../../shared/src/EmptyState.vue'
 import { captureWorkspacePosition, useListPosition } from '../../../shared/src/workspaceScroll'
 import PageView from '../../../shared/src/PageView.vue'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import ApiDirectoryRows from '../api/ApiDirectoryRows.vue'
-import type { APIRoute, Projection, RequestSpec, Schema } from '../../../shared/src/api'
+import type { APIRoute } from '../../../shared/src/api'
 import { useAction, usePageData } from '../../../shared/src/pageData'
 import type { PageHeading } from '../../../shared/src/pageData'
 import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import EnableDialog from '../EnableDialog.vue'
 import { missingServiceTargets } from '../api/editor'
-import { newRoute } from '../api/routeTemplates'
 import RouteStarter from '../api/RouteStarter.vue'
 import QualityTarget from '../api/QualityTarget.vue'
 import MigrationImpact from '../api/MigrationImpact.vue'
@@ -53,15 +47,12 @@ import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
 import TestEvidence from '../api/TestEvidence.vue'
 import TestWorkbench from '../api/TestWorkbench.vue'
 import { admin } from '../consoleAPI'
-import type {
-  APIListItem,
-  Group,
-  GroupChoice,
-  Service,
-  ServiceChoice,
-  WorkbenchService,
-} from '../consoleAPI'
+import type { APIListItem, Group, GroupChoice, ServiceChoice } from '../consoleAPI'
 import { useApiDirectory } from '../api/useApiDirectory'
+import { useApiDraft } from '../api/useApiDraft'
+import { useApiEditorFields } from '../api/useApiEditorFields'
+import { useApiWorkbenchService } from '../api/useApiWorkbenchService'
+import { useResourceData } from '../useResourceData'
 import { useApiReleaseReview, type ApiReleasePlan } from '../api/useApiReleaseReview'
 import { useEnable } from '../useEnable'
 import { acceptsService, productHref, productLabel, useProducts } from '../products'
@@ -85,10 +76,18 @@ function apiHref(id = '') {
   return '#apis' + (query ? '?' + query : '')
 }
 
-const route = ref<APIRoute>()
-const routeID = ref('')
+const invalidQuantity = provideLimitValidation()
+const editor = useApiDraft(invalidQuantity)
+const { route, id: routeID, dirty } = editor
+const saveImportReview = computed(() => editor.review.value?.save)
+const warnings = computed(() => editor.review.value?.warnings ?? [])
+const importedResponse = computed(() => editor.review.value?.response)
+const importedRequest = computed(() => editor.review.value?.request)
 const testingID = ref('')
-const detailID = computed(() => routeID.value || linkedAPIID.value || testingID.value)
+const detailID = computed(() => {
+  const id = routeID.value || linkedAPIID.value || testingID.value
+  return id && access.can('apis:read', 'api', id) ? id : ''
+})
 
 async function readAPI(id: string) {
   if (!id || !access.can('apis:read', 'api', id)) return
@@ -100,38 +99,45 @@ async function readAPI(id: string) {
   }
 }
 
-const {
-  data,
-  busy,
-  error,
-  status,
-  refresh: refreshWorkspace,
-} = usePageData(
+const detail = useResourceData(detailID, readAPI)
+const bindings = usePageData(
   async () => {
-    const [api, groups, services] = await Promise.all([
-      readAPI(detailID.value),
+    const [groups, services] = await Promise.all([
       access.can('api-groups:read') ? admin.list<Group>('api-groups') : Promise.resolve([]),
       access.can('services:read')
         ? admin.list<ServiceChoice>('service-choices')
         : Promise.resolve([]),
     ])
-    const knownGroups: GroupChoice[] =
-      api && !groups.some((group) => group.id === api.group_id)
-        ? [
-            ...groups,
-            {
-              id: api.group_id,
-              name: api.group || t('apiTesting.missingGroup'),
-              product_id: api.product_id ?? '',
-              product: api.product,
-              key: api.group_key,
-            },
-          ]
-        : groups
-    return { api, groups: knownGroups, services }
+    return { groups, services }
   },
-  { api: undefined, groups: [] as GroupChoice[], services: [] as ServiceChoice[] },
+  { groups: [] as GroupChoice[], services: [] as ServiceChoice[] },
 )
+const data = computed(() => {
+  const { groups, services } = bindings.data.value
+  const api = detail.data.value
+  if (!api || groups.some((group) => group.id === api.group_id)) return { groups, services }
+  return {
+    groups: [
+      ...groups,
+      {
+        id: api.group_id,
+        name: api.group || t('apiTesting.missingGroup'),
+        product_id: api.product_id ?? '',
+        product: api.product,
+        key: api.group_key,
+      },
+    ],
+    services,
+  }
+})
+const status = computed(() => {
+  const bindingStatus = bindings.status.value
+  const detailStatus = detail.status.value
+  if (detailStatus === 'unauthenticated' || detailStatus === 'forbidden') return detailStatus
+  return bindingStatus === 'ready' ? detailStatus : bindingStatus
+})
+const busy = computed(() => bindings.busy.value || detail.busy.value)
+const error = computed(() => bindings.error.value || detail.error.value)
 providePageVisibility(status, refresh)
 const { busy: saving, error: actionError, run } = useAction()
 const importOpen = ref(false)
@@ -142,70 +148,13 @@ type DraftForm = {
 }
 const importForm = ref<DraftForm>()
 const taskForm = ref<DraftForm>()
-const warnings = ref<string[]>([])
-const saveImportReview = ref<(route: APIRoute) => void>()
-const importedResponse = ref<{ schema: Schema; mapping: Projection }>()
-const importedRequest = ref<{ request: RequestSpec; bindings: APIRoute['bindings'] }>()
 const testing = computed(() =>
-  data.value.api?.id === testingID.value ? data.value.api : undefined,
+  detail.data.value?.id === testingID.value ? detail.data.value : undefined,
 )
 
 function canTestAPI(id?: string) {
   return !!id && (access.can('apis:simulate', 'api', id) || access.can('apis:test', 'api', id))
 }
-
-function serviceForTest(id?: string): WorkbenchService | undefined {
-  if (!id || !access.can('services:read', 'service', id)) return
-  const service = testDetails.data.value
-  if (!service || service.id !== id) return
-  const result: WorkbenchService = {
-    name: service.name,
-    enabled: service.enabled,
-    applied: service.published_config,
-  }
-  if (service.pending_changes && access.can('services:test', 'service', id)) {
-    const {
-      authentication,
-      caller_identity,
-      client_tls,
-      governance,
-      identifier,
-      scheme,
-      nodes,
-      balance,
-      health_interval_ms,
-      health_timeout_ms,
-      unhealthy_threshold,
-      healthy_threshold,
-      allow_cidrs,
-      health_path,
-      breaker_failures,
-      breaker_cooldown_ms,
-    } = service
-    result.pending = {
-      authentication,
-      caller_identity,
-      client_tls,
-      governance,
-      identifier,
-      scheme,
-      nodes,
-      balance,
-      health_interval_ms,
-      health_timeout_ms,
-      unhealthy_threshold,
-      healthy_threshold,
-      allow_cidrs,
-      health_path,
-      breaker_failures,
-      breaker_cooldown_ms,
-    }
-    result.pendingGeneration = service.draft_generation
-  }
-  return result
-}
-
-const standaloneTestService = computed(() => serviceForTest(testing.value?.service_id))
 
 const restricted = computed(() => !['ready', 'refreshing', 'stale'].includes(status.value))
 const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
@@ -249,9 +198,10 @@ const listStatus = computed(() => (status.value === 'ready' ? directoryStatus.va
 const listBusy = computed(() => busy.value || directoryBusy.value)
 async function refresh() {
   await Promise.all([
-    refreshWorkspace(),
+    bindings.refresh(),
+    detail.refresh(),
     directory.refresh(),
-    testServiceID.value ? testDetails.refresh() : undefined,
+    testDetails.refresh(),
   ])
 }
 const advancedFilters = ref(false)
@@ -327,7 +277,9 @@ const dependencies = computed(() => {
   return [...keys].sort()
 })
 function availableAPI(id: string) {
-  return data.value.api?.id === id ? data.value.api : entries.value.find((item) => item.id === id)
+  return detail.data.value?.id === id
+    ? detail.data.value
+    : entries.value.find((item) => item.id === id)
 }
 function signature(key: string) {
   const separator = key.indexOf(':')
@@ -406,11 +358,17 @@ function importCreated() {
 }
 async function preview(ids: string[]) {
   if (!startWorkspace()) return
-  planIds.value = [...ids]
+  const requested = [...ids]
+  planIds.value = requested
   await run(async () => {
     const next = await admin.send<ApiReleasePlan>('publish/plan', 'POST', {
-      api_ids: ids,
+      api_ids: requested,
     })
+    if (
+      planIds.value.length !== requested.length ||
+      planIds.value.some((id, i) => id !== requested[i])
+    )
+      return
     if (route.value) returnFromPlan ??= captureWorkspacePosition()
     showPlan(next)
     returnFromPlan?.reset()
@@ -449,8 +407,6 @@ async function publish() {
 const filterServiceName = computed(
   () => data.value.services.find((service) => service.id === serviceFilter.value)?.name,
 )
-const invalidQuantity = provideLimitValidation()
-const initialRoute = ref('')
 const sectionParam = computed(() => {
   const value = props.params.get('section')
   return value && ['api-request', 'api-response', 'api-policy', 'api-test'].includes(value)
@@ -458,29 +414,24 @@ const sectionParam = computed(() => {
     : 'api-base'
 })
 const activeSection = ref('api-base')
-const testServiceID = computed(() => {
-  const id =
-    testing.value?.service_id || (activeSection.value === 'api-test' ? route.value?.service_id : '')
-  return id && access.can('services:read', 'service', id) ? id : ''
-})
-const testDetails = usePageData(
-  () =>
-    testServiceID.value
-      ? admin.get<Service>('services/' + testServiceID.value)
-      : Promise.resolve(undefined),
-  undefined,
-  { immediate: false },
+const { editorForm, invalidFields, focusField, validateEditor } = useApiEditorFields(
+  route,
+  activeSection,
+  invalidQuantity,
 )
-watch(testServiceID, (id) => {
-  if (id) void testDetails.refresh()
-})
-const testServiceBlocked = computed(() =>
-  Boolean(
-    testServiceID.value &&
-      (testDetails.status.value !== 'ready' || testDetails.data.value?.id !== testServiceID.value),
+const testDetails = useApiWorkbenchService(
+  computed(
+    () =>
+      testing.value?.service_id ||
+      (activeSection.value === 'api-test' ? route.value?.service_id : undefined),
   ),
 )
-const testServiceError = computed(() => (testServiceID.value ? testDetails.error.value : ''))
+const {
+  service: testService,
+  blocked: testServiceBlocked,
+  error: testServiceError,
+  busy: testServiceBusy,
+} = testDetails
 watch(sectionParam, (section) => {
   if (linkedAPIID.value === routeID.value) activeSection.value = section
 })
@@ -506,10 +457,6 @@ async function confirmEditorLeave() {
   if (editorDirty) return await confirmDiscard(t('apIs.discardUnsavedApiChanges'))
   return !testDirty || (await confirmDiscard(t('apiWorkbench.discard')))
 }
-const dirty = computed(
-  () =>
-    !!route.value && (invalidQuantity.value || JSON.stringify(route.value) !== initialRoute.value),
-)
 const canTestCurrent = computed(() => canTestAPI(routeID.value))
 async function canLeave() {
   if (saving.value || workbenchBusy()) return false
@@ -520,7 +467,7 @@ async function canLeave() {
 }
 defineExpose({ canLeave })
 function hideEditor() {
-  route.value = undefined
+  editor.close()
   if (linkedAPIID.value) emit('navigate', 'apis', apiParams())
 }
 async function closeEditor() {
@@ -560,54 +507,19 @@ function beforeUnload(event: BeforeUnloadEvent) {
 onMounted(() => window.addEventListener('beforeunload', beforeUnload))
 onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
-function editableRoute(row: APIRoute): APIRoute {
-  const {
-    id: _id,
-    enabled: _enabled,
-    published: _published,
-    publication_status: _status,
-    validation_error: _validation,
-    test_evidence: _evidence,
-    product: _product,
-    product_id: _productID,
-    published_product_id: _publishedProductID,
-    published_product: _publishedProduct,
-    published_group_id: _publishedGroupID,
-    published_group: _publishedGroup,
-    group: _group,
-    group_key: _groupKey,
-    service: _service,
-    ...spec
-  } = row
-  const draft: APIRoute = {
-    ...JSON.parse(JSON.stringify(spec)),
-  }
-  draft.bindings ??= []
-  draft.outcome.errors ??= []
-  return draft
-}
-
 function open(row?: APIRoute, id = row?.id ?? '', afterSave = false) {
   if (afterSave) resetDependencies()
   else if (!startWorkspace()) return
   activeSection.value = id && id === linkedAPIID.value ? sectionParam.value : 'api-base'
   invalidFields.value = []
   actionError.value = ''
-  warnings.value = []
-  saveImportReview.value = undefined
-  importedResponse.value = undefined
-  importedRequest.value = undefined
-  routeID.value = id
-  route.value = row ? editableRoute(row) : newRoute()
-  if (!row && groupsInContext.value.length === 1) route.value.group_id = groupsInContext.value[0].id
-  initialRoute.value = JSON.stringify(route.value)
-  return route.value
+  const group = groupsInContext.value.length === 1 ? groupsInContext.value[0].id : undefined
+  return editor.start({ id, row, group })
 }
 
 watch([linkedAPIID, serviceFilter], ([id, service], [previous, previousService]) => {
   if ((id !== previous && id !== routeID.value) || service !== previousService) {
-    route.value = undefined
-    routeID.value = ''
+    editor.close()
     if (id) {
       testingID.value = ''
       importOpen.value = false
@@ -618,20 +530,22 @@ watch([linkedAPIID, serviceFilter], ([id, service], [previous, previousService])
     }
   }
 })
-watch([linkedAPIID, status, () => data.value.api], ([id, loadStatus, entry]) => {
+watch([linkedAPIID, status, detail.data], ([id, loadStatus, entry]) => {
   if (id && loadStatus === 'ready' && entry?.id === id && !route.value && !saving.value) open(entry)
 })
-watch(detailID, () => {
-  if (detailID.value && detailID.value !== data.value.api?.id) void refreshWorkspace()
-})
+function openTemplate(row: APIRoute) {
+  if (open(row, '')) editor.requireSave()
+}
 function startTest(row: APIListItem) {
   if (!startWorkspace()) return
   testingID.value = row.id
 }
 async function copy(row: APIListItem) {
   if (!startWorkspace()) return
+  const originalURL = props.params.toString()
   await run(async () => {
     const api = await readAPI(row.id)
+    if (props.params.toString() !== originalURL || route.value) return
     if (!api) throw new Error(t('apiSelection.unavailableApi'))
     const draft = open(api, '', true)
     if (!draft) return
@@ -639,7 +553,7 @@ async function copy(row: APIListItem) {
     delete draft.revision
     delete draft.generation
     draft.name += ' (copy)'
-    initialRoute.value = ''
+    editor.requireSave()
   })
 }
 
@@ -652,25 +566,12 @@ function review(
   if (blocked.value) return
   const imported = open(candidate, '')
   if (!imported) return
-  saveImportReview.value = saveReview
-  warnings.value = notices
-  if (firstReview && imported.request_mode === 'transform' && !imported.public_request.raw) {
-    importedRequest.value = { request: imported.public_request, bindings: imported.bindings }
-    imported.public_request = { format: 'none' }
-    imported.bindings = []
-  }
-  const response = imported.public_response
-  if (firstReview && response.format === 'json' && response.schema && response.mapping) {
-    importedResponse.value = { schema: response.schema, mapping: response.mapping }
-    imported.public_response = { mode: 'single', format: 'json', status: response.status }
-  }
-  initialRoute.value = JSON.stringify(imported)
+  editor.importReview(saveReview, notices, firstReview)
 }
 
 const currentApi = computed(() =>
-  data.value.api?.id === routeID.value ? data.value.api : undefined,
+  detail.data.value?.id === routeID.value ? detail.data.value : undefined,
 )
-const editorTestService = computed(() => serviceForTest(route.value?.service_id))
 const testRoute = computed(() => route.value && { ...route.value, id: routeID.value || undefined })
 const needsSave = computed(() => !routeID.value || dirty.value)
 const showWorkbench = computed(
@@ -695,9 +596,8 @@ async function prepareTest() {
     testingSave.value = false
   }
 }
-function recordEvidence(id: string, record: EvidenceRecord) {
-  const api = data.value.api
-  if (api?.id === id) data.value = { ...data.value, api: { ...api, test_evidence: record } }
+function refreshEvidence() {
+  void detail.refreshInBackground()
   void directory.refreshInBackground()
 }
 
@@ -742,104 +642,6 @@ async function reviewSaved() {
     return
   await preview([routeID.value])
 }
-const editorForm = ref<HTMLFormElement>()
-watch(
-  editorForm,
-  (form, _, cleanup) => {
-    const body = form?.closest<HTMLElement>('.page-view__body')
-    const nav = form?.querySelector('nav')
-    if (!body || !nav || !form) return
-    function measure() {
-      if (!body || !nav || !form) return
-      const box = body.getBoundingClientRect()
-      form.style.setProperty('--panel-top', box.top + nav.getBoundingClientRect().height + 'px')
-      form.style.setProperty('--panel-right', Math.max(0, innerWidth - box.right) + 'px')
-    }
-    const observer = new ResizeObserver(measure)
-    observer.observe(body)
-    observer.observe(nav)
-    window.addEventListener('resize', measure)
-    cleanup(() => {
-      observer.disconnect()
-      window.removeEventListener('resize', measure)
-    })
-  },
-  { flush: 'post' },
-)
-const invalidFields = ref<{ label: string; field: HTMLElement; section: string }[]>([])
-
-async function focusField(error: (typeof invalidFields.value)[number]) {
-  activeSection.value = error.section
-  void nextTick(async () => {
-    error.field.dispatchEvent(new Event('reveal-field', { bubbles: true }))
-    await nextTick()
-    for (
-      let details = error.field.closest('details');
-      details;
-      details = details.parentElement?.closest('details') ?? null
-    ) {
-      details.open = true
-    }
-    const target =
-      error.field.querySelector<HTMLElement>('input:not([disabled]),textarea,[tabindex]') ??
-      error.field
-    target.focus({ preventScroll: true })
-    error.field.scrollIntoView({ block: 'center' })
-  })
-}
-
-function validateEditor(draft: APIRoute, moveFocus = true) {
-  const form = editorForm.value
-  if (!form) return true
-  const fields: typeof invalidFields.value = []
-  for (const field of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
-    'input:invalid, textarea:invalid',
-  )) {
-    const section = field.closest('[id^="api-"]:is(section, #api-response)')?.id
-    if (!section || field.closest('.arco-modal')) continue
-    const label =
-      field.getAttribute('aria-label') ??
-      field.labels?.[0]?.textContent?.trim() ??
-      t('forms.enterText')
-    fields.push({
-      label,
-      field,
-      section:
-        section === 'api-outcomes'
-          ? 'api-response'
-          : section === 'api-bindings'
-            ? 'api-request'
-            : section,
-    })
-  }
-  for (const [empty, label] of [
-    [!draft.group_id, t('routeForm.apiGroup')],
-    [!draft.service_id, t('routeForm.service')],
-  ] as const) {
-    if (!empty) continue
-    const field = [...form.querySelectorAll<HTMLElement>('[aria-label]')].find(
-      (item) => item.getAttribute('aria-label') === label,
-    )
-    if (field)
-      fields.push({
-        label,
-        field,
-        section: 'api-base',
-      })
-  }
-  invalidFields.value = fields
-  if (fields.length && moveFocus) void focusField(fields[0])
-  return !fields.length
-}
-
-watch(
-  [route, invalidQuantity],
-  ([draft]) => {
-    if (draft && invalidFields.value.length) validateEditor(draft, false)
-  },
-  { deep: true, flush: 'post' },
-)
-
 async function save(stay = false) {
   const draft = route.value
   if (
@@ -852,12 +654,7 @@ async function save(stay = false) {
     !validateEditor(draft)
   )
     return
-  if (saveImportReview.value) {
-    saveImportReview.value(draft)
-    saveImportReview.value = undefined
-    route.value = undefined
-    return
-  }
+  if (editor.saveImportReview()) return
   return run(async () => {
     const id = routeID.value
     const section = activeSection.value
@@ -867,6 +664,7 @@ async function save(stay = false) {
       id ? 'PUT' : 'POST',
       definition,
     )
+    if (route.value !== draft) return
     open(saved, saved.id ?? id, true)
     activeSection.value = stay ? 'api-test' : section
     syncEditorURL()
@@ -1147,13 +945,13 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
           v-if="showWorkbench && testRoute"
           ref="embeddedWorkbench"
           :route="testRoute"
-          :service="editorTestService"
+          :service="testService"
           :blocked="blocked || !!testProblem || testServiceBlocked"
           :locked="saving"
           :prepare="needsSave ? prepareTest : undefined"
           :saving="testingSave"
           :last-evidence="currentApi?.test_evidence"
-          @evidence="recordEvidence(routeID, $event)"
+          @evidence="refreshEvidence"
           embedded
         >
           <template #status>
@@ -1214,14 +1012,15 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
   <TestWorkbench
     v-else-if="testing && canTestAPI(testing.id)"
     ref="standaloneWorkbench"
+    :key="testing.id"
     :route="testing"
     :last-evidence="testing.test_evidence"
-    @evidence="recordEvidence(testingID, $event)"
-    :service="standaloneTestService"
+    @evidence="refreshEvidence"
+    :service="testService"
     :blocked="blocked || testServiceBlocked"
     :load-status="status"
     :load-error="error || testServiceError"
-    :reload-busy="busy || testDetails.busy.value"
+    :reload-busy="busy || testServiceBusy"
     :reload="refresh"
     @close="closeTest"
   >
@@ -1433,14 +1232,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         :disabled="status !== 'ready'"
         :groups="groupsInContext"
         :services="data.services"
-        @create="
-          (draft) => {
-            if (open()) {
-              route = draft
-              initialRoute = ''
-            }
-          }
-        "
+        @create="openTemplate"
       />
       <EnableDialog
         v-if="pendingStatus"

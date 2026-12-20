@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { shallowRef } from 'vue'
 import { Button, FormItem, Input, InputNumber, Select } from '@arco-design/web-vue'
+import type { ServiceDraft } from './useServiceDraft'
 import { t } from '../../shared/src/locale'
-import type { ServiceInput, ServiceNode } from './consoleAPI'
+import type { ServiceNode } from './consoleAPI'
 import { newNode } from './servicePresentation'
 
-const { draft } = defineProps<{ draft: ServiceInput }>()
+const { draft } = defineProps<{ draft: ServiceDraft }>()
 const roles = ['primary', 'backup', 'disabled'] as const
 const balances = ['weighted_round_robin', 'least_connections'] as const
 const checks = {
@@ -24,7 +25,7 @@ function undo() {
   draft.nodes.splice(removed.value.index, 0, removed.value.node)
   removed.value = undefined
 }
-function switchScheme(scheme: ServiceInput['scheme']) {
+function switchScheme(scheme: ServiceDraft['scheme']) {
   const previous = newNode(draft.scheme).port
   for (const node of draft.nodes)
     if (!node.host && node.port === previous) node.port = newNode(scheme).port
@@ -72,7 +73,7 @@ function integer(min: number, max: number) {
         { value: 'https', label: 'HTTPS' },
         { value: 'http', label: 'HTTP' },
       ]"
-      @change="(value) => switchScheme(value as ServiceInput['scheme'])"
+      @change="(value) => switchScheme(value as ServiceDraft['scheme'])"
     />
   </FormItem>
   <FormItem

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { FormItem, Input, Textarea, Menu, MenuItem } from '@arco-design/web-vue'
 import ServiceNodes from './ServiceNodes.vue'
 import SuggestKey from './SuggestKey.vue'
+import type { ServiceDraft } from './useServiceDraft'
 import { t } from '../../shared/src/locale'
 import {
   displayTextIssue,
@@ -14,10 +15,10 @@ import GovernanceFields from '../../shared/src/GovernanceFields.vue'
 import LimitField from '../../shared/src/LimitField.vue'
 import ServiceAuthEditor from './ServiceAuthEditor.vue'
 import { useConsoleAccess } from './access'
-import { admin, type AuthProfile, type SettingsData, type ServiceInput } from './consoleAPI'
+import { admin, type AuthProfile, type SettingsData } from './consoleAPI'
 import { milliseconds } from './serviceComparison'
 
-defineProps<{ draft: ServiceInput; editing?: boolean; profiles: AuthProfile[] }>()
+defineProps<{ draft: ServiceDraft; editing?: boolean; profiles: AuthProfile[] }>()
 const networks = defineModel<string>('networks', { required: true })
 const access = useConsoleAccess()
 const defaults =

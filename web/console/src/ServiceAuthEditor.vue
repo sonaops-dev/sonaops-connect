@@ -2,15 +2,11 @@
 import { computed } from 'vue'
 import { profileLabel } from './serviceComparison'
 import { Select, Input, Textarea, Alert, Checkbox, FormItem } from '@arco-design/web-vue'
+import type { ServiceDraft } from './useServiceDraft'
 import { t } from '../../shared/src/locale'
-import type {
-  ServiceInput,
-  AuthProfile,
-  ServiceAuthType,
-  ServiceAuthentication,
-} from './consoleAPI'
+import type { AuthProfile, ServiceAuthType, ServiceAuthentication } from './consoleAPI'
 import { callerIdentityOptions, serviceAuthOptions } from './servicePresentation'
-const props = defineProps<{ draft: ServiceInput; profiles: AuthProfile[]; editing?: boolean }>()
+const props = defineProps<{ draft: ServiceDraft; profiles: AuthProfile[]; editing?: boolean }>()
 const types = computed(() =>
   serviceAuthOptions().filter(
     (option) => props.editing || option.value === 'none' || option.value === 'signed_identity',

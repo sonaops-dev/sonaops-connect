@@ -30,6 +30,23 @@ export type LoadStatus =
   | 'unauthenticated'
   | 'forbidden'
 
+export function pageLoadFailure(cause: unknown, hasSnapshot: boolean) {
+  const status = cause instanceof APIError ? cause.status : 0
+  const state: LoadStatus =
+    status === 401
+      ? 'unauthenticated'
+      : status === 403
+        ? 'forbidden'
+        : hasSnapshot
+          ? 'stale'
+          : 'initial-error'
+  return {
+    status: state,
+    error: status === 401 ? 'common.sessionExpired' : message(cause),
+    restricted: status === 401 || status === 403,
+  }
+}
+
 export function usePageData<T>(
   load: () => Promise<T>,
   initial: T,
@@ -59,20 +76,13 @@ export function usePageData<T>(
       }
     } catch (err) {
       if (requestID === nextRequest) {
-        status.value =
-          err instanceof APIError && err.status === 401
-            ? 'unauthenticated'
-            : err instanceof APIError && err.status === 403
-              ? 'forbidden'
-              : hasSnapshot
-                ? 'stale'
-                : 'initial-error'
-        if (status.value === 'unauthenticated' || status.value === 'forbidden') {
+        const failure = pageLoadFailure(err, hasSnapshot)
+        status.value = failure.status
+        if (failure.restricted) {
           hasSnapshot = false
           data.value = initial
         }
-        error.value =
-          err instanceof APIError && err.status === 401 ? 'common.sessionExpired' : message(err)
+        error.value = failure.error
       }
     } finally {
       if (requestID === nextRequest) busy.value = false
