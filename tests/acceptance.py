@@ -1806,6 +1806,7 @@ def run():
             | "capacity"
             | "drain"
             | "runtime-comparison"
+            | "publication-load"
             | "staircase"
             | "soak"
         ):

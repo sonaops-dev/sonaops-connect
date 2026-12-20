@@ -173,6 +173,21 @@ print(json.dumps(samples))
     return timing
 
 
+GATEWAY_RESOURCE_COMMAND = (
+    "awk '/VmRSS:/ {print $2}' /proc/1/status; ls /proc/1/fd | wc -l; "
+    "if test -r /sys/fs/cgroup/cpu.stat; then awk '/^usage_usec / {print $2}' /sys/fs/cgroup/cpu.stat; fi"
+)
+
+
+def parse_gateway_resources(text):
+    rss, fd, *cpu = map(int, text.split())
+    return {
+        "rss_kib": rss,
+        "open_fds": fd,
+        "gateway_cgroup_cpu_usage_usec": cpu[0] if cpu else None,
+    }
+
+
 def resources(a):
     result = a.compose(
         "exec",
@@ -180,16 +195,10 @@ def resources(a):
         "gateway",
         "sh",
         "-c",
-        "awk '/VmRSS:/ {print $2}' /proc/1/status; ls /proc/1/fd | wc -l; "
-        "if test -r /sys/fs/cgroup/cpu.stat; then awk '/^usage_usec / {print $2}' /sys/fs/cgroup/cpu.stat; fi",
+        GATEWAY_RESOURCE_COMMAND,
         capture=True,
     )
-    rss, fd, *cpu = map(int, result.stdout.split())
-    return {
-        "rss_kib": rss,
-        "open_fds": fd,
-        "gateway_cgroup_cpu_usage_usec": cpu[0] if cpu else None,
-    }
+    return parse_gateway_resources(result.stdout)
 
 
 def load_error(error):

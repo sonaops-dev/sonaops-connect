@@ -9,12 +9,13 @@ Usage: ./tests/acceptance.sh SCENARIO [--tls] [--file-tasks]
 Scenarios: core, recovery, tls-smoke, bundle-transfer, metrics, raw, tasks, ndjson,
   cursor, mock, websocket, inbound-webhook, webhook-delivery, service-auth,
   schema, authz, body-modes, node-pool, dependency, multi-gateway, idempotency, tenant, sse, capacity,
-  drain, runtime-comparison, staircase, soak.
+  drain, runtime-comparison, publication-load, staircase, soak.
 
 capacity accepts CAPACITY_STREAMS=1..64, CAPACITY_CALLS=10..400 and CAPACITY_CONCURRENCY=1..32.
+soak accepts SOAK_MINUTES=1..4320 (default 30).
 --file-tasks adds the file task checks to the tasks scenario.
 --tls uses the TLS proxy and requires an HTTP-client scenario. Use tls-smoke
-  for the core HTTPS checks. runtime-comparison, staircase and soak require --tls.
+  for the core HTTPS checks. runtime-comparison, publication-load, staircase and soak require --tls.
 EOF
 }
 
@@ -24,7 +25,7 @@ if [ "$#" -eq 1 ] && [ "$1" = --help ]; then
 fi
 scenario=${1:-}
 case "$scenario" in
-  core|recovery|tls-smoke|bundle-transfer|metrics|raw|tasks|ndjson|cursor|mock|websocket|inbound-webhook|webhook-delivery|service-auth|schema|authz|body-modes|node-pool|dependency|multi-gateway|idempotency|tenant|sse|capacity|drain|runtime-comparison|staircase|soak) ;;
+  core|recovery|tls-smoke|bundle-transfer|metrics|raw|tasks|ndjson|cursor|mock|websocket|inbound-webhook|webhook-delivery|service-auth|schema|authz|body-modes|node-pool|dependency|multi-gateway|idempotency|tenant|sse|capacity|drain|runtime-comparison|publication-load|staircase|soak) ;;
   *) usage >&2; exit 2 ;;
 esac
 shift
@@ -45,7 +46,7 @@ done
 case "$scenario:$use_tls" in
   core:1) argument_error "Use tls-smoke for the core HTTPS checks" ;;
   tls-smoke:0) use_tls=1 ;;
-  runtime-comparison:0|staircase:0|soak:0) argument_error "$scenario requires --tls" ;;
+  runtime-comparison:0|publication-load:0|staircase:0|soak:0) argument_error "$scenario requires --tls" ;;
 esac
 if [ "$file_tasks" = 1 ] && [ "$scenario" != tasks ]; then
   argument_error "--file-tasks requires the tasks scenario"
@@ -53,6 +54,16 @@ fi
 
 if [ "$scenario" = capacity ]; then
   python3 tests/capacity_client.py --validate
+fi
+if [ "$scenario" = soak ]; then
+  soak_minutes=${SOAK_MINUTES-30}
+  case "$soak_minutes" in
+    ""|0*|*[!0-9]*|?????*) argument_error "SOAK_MINUTES must be an integer between 1 and 4320" ;;
+  esac
+  if [ "$soak_minutes" -gt 4320 ]; then
+    argument_error "SOAK_MINUTES must be an integer between 1 and 4320"
+  fi
+  export SOAK_MINUTES="$soak_minutes"
 fi
 
 run_deployment() (

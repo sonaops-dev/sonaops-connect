@@ -236,13 +236,19 @@ def check_sse(a, admin, base_api, service):
     if a.scenario in ("staircase", "soak"):
         from reliability_acceptance import check_reliability
 
-        check_reliability(a, app, credential, open_stream, event, fixture, routes)
+        check_reliability(a, app, credential, open_stream, event, fixture_service, routes)
         return
 
     if comparison:
         check_runtime_comparison(
             a, open_stream, event, fixture, fixture_service, developer, base_api, routes
         )
+        return
+
+    if a.scenario == "publication-load":
+        from publication_load_acceptance import check_publication_load
+
+        check_publication_load(a, admin, prepared, token, open_stream, event, fixture)
         return
 
     if a.scenario == "drain":

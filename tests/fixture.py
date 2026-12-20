@@ -370,10 +370,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(403, {"private": "identity rejected"})
             return
         if path.path == "/sse-control/state":
+            ids = parse_qs(path.query).get("id")
             with stream_lock:
                 state = {
-                    key: {"active": value["active"], "mode": value["mode"]}
-                    for key, value in streams.items()
+                    key: {"active": streams[key]["active"], "mode": streams[key]["mode"]}
+                    for key in (ids if ids else streams)
+                    if key in streams
                 }
             self.send_json(200, state)
             return

@@ -1,6 +1,7 @@
 """Single-variable capacity steps and a 30-minute mixed transport run."""
 
 import json
+import os
 import struct
 import subprocess
 import time
@@ -8,21 +9,21 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
 from capacity_acceptance import (
+    GATEWAY_RESOURCE_COMMAND,
     TARGET,
     assert_capacity,
     host_resources,
     latency_percentiles,
     measure_capacity,
-    resources,
+    parse_gateway_resources,
 )
 from websocket_acceptance import open_socket, receive
 from websocket_fixture import write_frame
 
-MINUTES = 30
 STEPS = ((20, 10), (40, 10), (80, 10), (20, 20), (20, 40))
 BUDGET = {"rss_kib": 524288, "open_fds": 1024}
 PREFIX = "sonaops_gateway_"
@@ -39,18 +40,27 @@ def inventory(a):
     return [line.split() for line in rows.splitlines()]
 
 
-def observe(a):
-    text = a.compose(
-        "exec", "-T", "gateway", "wget", "-qO-", "http://127.0.0.1:28410/metrics", capture=True
-    ).stdout
+def container_output(container, *command):
+    return subprocess.check_output(["docker", "exec", container, *command], text=True, timeout=5)
+
+
+def observe(container):
+    output = container_output(
+        container,
+        "sh",
+        "-ec",
+        GATEWAY_RESOURCE_COMMAND + "; printf '\\n'; wget -T 2 -qO- http://127.0.0.1:28410/metrics",
+    )
+    resource_text, separator, metrics_text = output.partition("\n\n")
+    assert separator
     values = {}
-    for line in text.splitlines():
+    for line in metrics_text.splitlines():
         if line.startswith(PREFIX):
             key, value = line.removeprefix(PREFIX).split()
             if key in ("requests_active", "audit_dropped_total") or key.startswith("pool_wait"):
                 values[key] = float(value)
     assert len(values) == 6, values
-    return resources(a) | values
+    return parse_gateway_resources(resource_text) | values
 
 
 def within_budget(sample):
@@ -59,8 +69,9 @@ def within_budget(sample):
     assert not sample["audit_dropped_total"], sample
 
 
-def check_reliability(a, app, credential, open_stream, event, fixture, routes):
+def check_reliability(a, app, credential, open_stream, event, fixture_service, routes):
     assert a.tls_proxy
+    minutes = int(os.environ.get("SOAK_MINUTES", "30"))
     directory = Path(".local") / ("reliability-" + a.env.parent.name)
     directory.mkdir(mode=0o700)
     print("Evidence:", directory, flush=True)
@@ -78,7 +89,7 @@ def check_reliability(a, app, credential, open_stream, event, fixture, routes):
             "budget": BUDGET,
             "scenario": a.scenario,
             "steps": STEPS,
-            "minutes": MINUTES,
+            "minutes": minutes,
             "tls": a.tls_context.minimum_version.name,
             "client": "urllib, fresh HTTP connections",
         },
@@ -87,14 +98,15 @@ def check_reliability(a, app, credential, open_stream, event, fixture, routes):
     def access():
         return a.token_for(a.Browser(), credential)[0]
 
-    initial = observe(a)
+    (gateway,) = a.owned_containers("gateway")
+    initial = observe(gateway)
     save("initial", initial)
     within_budget(initial)
     if a.scenario == "staircase":
         for count, workers in STEPS:
             target = TARGET | {"streams": count, "json_concurrency": workers}
             token = access()
-            start = observe(a)
+            start = observe(gateway)
             measured = measure_capacity(
                 a,
                 token,
@@ -105,7 +117,7 @@ def check_reliability(a, app, credential, open_stream, event, fixture, routes):
                 a.public,
                 target=target,
             )
-            end = observe(a)
+            end = observe(gateway)
             save(
                 f"streams-{count}-workers-{workers}",
                 measured | {"target": target, "start": start, "end": end},
@@ -119,19 +131,20 @@ def check_reliability(a, app, credential, open_stream, event, fixture, routes):
         print("PASS five TLS load steps", flush=True)
         return
 
+    release_probes = soak_release_probes(a, fixture_service, UUID(app["id"]))
     start = time.monotonic()
     with ThreadPoolExecutor(max_workers=20) as pool:
-        for index in range(MINUTES):
+        for index in range(minutes):
             wait_until(start + index * 60)
             row = soak_minute(
                 a,
                 pool,
                 access(),
-                app["id"],
                 open_stream,
                 event,
-                fixture,
                 routes["socket"],
+                release_probes,
+                gateway,
                 start + index * 60,
             )
             save(f"minute-{index + 1:02}", row)
@@ -144,12 +157,12 @@ def check_reliability(a, app, credential, open_stream, event, fixture, routes):
                 flush=True,
             )
             verify_minute(row)
-    wait_until(start + MINUTES * 60)
-    final = observe(a)
+    wait_until(start + minutes * 60)
+    final = observe(gateway)
     save("final", final | {"duration_seconds": time.monotonic() - start})
     within_budget(final)
     assert not final["requests_active"]
-    print(f"PASS {MINUTES}-minute TLS soak", flush=True)
+    print(f"PASS {minutes}-minute TLS soak", flush=True)
 
 
 def verify_minute(row):
@@ -188,7 +201,39 @@ def socket_exchange(a, token, route):
     return elapsed
 
 
-def soak_minute(a, pool, token, app_id, open_stream, event, fixture, route, start):
+def soak_release_probes(a, fixture_service, app_id):
+    (upstream,) = a.owned_containers(fixture_service)
+    (redis,) = a.owned_containers("redis")
+
+    def service_streams(ids):
+        url = "http://127.0.0.1:8080/sse-control/state?" + urlencode({"id": ids}, doseq=True)
+        state = json.loads(
+            container_output(
+                upstream,
+                "python",
+                "-c",
+                "import sys; from urllib.request import urlopen; print(urlopen(sys.argv[1], timeout=3).read().decode())",
+                url,
+            )
+        )
+        return sum(request_id not in state or state[request_id]["active"] for request_id in ids)
+
+    def leases():
+        return int(
+            container_output(
+                redis,
+                "sh",
+                "-c",
+                'REDISCLI_AUTH="$(cat /run/secrets/redis_password)" redis-cli --raw ZCARD sonaops:streams:app:"$1"',
+                "sh",
+                str(app_id),
+            )
+        )
+
+    return service_streams, leases
+
+
+def soak_minute(a, pool, token, open_stream, event, route, probes, gateway, start):
     def call():
         begin = time.monotonic()
         assert a.call(a.Browser(), token)["code"] == "OK"
@@ -225,32 +270,31 @@ def soak_minute(a, pool, token, app_id, open_stream, event, fixture, route, star
                 socket = pool.submit(socket_exchange, a, token, route)
                 latency.extend(clients.map(lambda _: call(), range(50)))
                 wss.append(socket.result())
-        during = observe(a)
+        during = observe(gateway)
         assert during["requests_active"] == 20, during
         wait_until(start + 55)
 
     released = time.monotonic()
 
-    def cleared():
-        state = fixture("/sse-control/state")
-        assert not any(state[key]["active"] for key in ids)
-        count = a.compose(
-            "exec",
-            "-T",
-            "redis",
-            "sh",
-            "-c",
-            'REDISCLI_AUTH="$(cat /run/secrets/redis_password)" redis-cli --raw ZCARD sonaops:streams:app:"$1"',
-            "sh",
-            str(UUID(app_id)),
-            capture=True,
-        )
-        assert int(count.stdout) == 0
-        end = observe(a)
-        assert not end["requests_active"]
-        return end
+    def measure(probe, *args):
+        before = time.monotonic()
+        result = probe(*args)
+        return result, time.monotonic() - before
 
-    end = a.eventually(cleared, timeout=TARGET["release_seconds"])
+    def cleared():
+        submitted = {
+            "service": pool.submit(measure, probes[0], ids),
+            "redis": pool.submit(measure, probes[1]),
+            "gateway": pool.submit(measure, observe, gateway),
+        }
+        samples = {name: result.result() for name, result in submitted.items()}
+        end = samples["gateway"][0]
+        assert (
+            not samples["service"][0] and not samples["redis"][0] and not end["requests_active"]
+        ), samples
+        return end, {name: seconds for name, (_, seconds) in samples.items()}
+
+    end, probe_seconds = a.eventually(cleared, timeout=TARGET["release_seconds"])
     return {
         "json_ms": latency_percentiles(latency),
         "first_event_ms": latency_percentiles(first),
@@ -258,5 +302,6 @@ def soak_minute(a, pool, token, app_id, open_stream, event, fixture, route, star
         "during": during,
         "end": end,
         "release_seconds": time.monotonic() - released,
+        "release_probe_seconds": probe_seconds,
         "elapsed_seconds": time.monotonic() - start,
     }
