@@ -8,4 +8,4 @@
 - Preserve `OUTCOME_UNKNOWN` when an unsafe request may have been sent and its effect is unconfirmed. Use declared recovery identifiers. Never automatically replay a possibly sent write, an opaque upload, or an output stream that has started.
 - Keep task templates optional. Validate that each task family shares one stable service ID and check visible task identity against the public path. Services own task persistence, deduplication, file storage, and result ownership.
 
-Verify transport changes with focused Go regressions and the applicable HTTP and TLS acceptance scenarios. [Runtime consistency](../../docs/RUNTIME_CONSISTENCY.md) / [Raw bodies](../../docs/RAW_BODIES.md) / [Async tasks](../../docs/ASYNC_TASKS.md)
+Verify transport changes with focused Go regressions and the applicable HTTP and TLS acceptance scenarios. [Runtime consistency](../../docs/reference/gateway-runtime.md) / [Raw bodies](../../docs/reference/api-contracts.md#forms-and-files) / [Async tasks](../../docs/reference/api-contracts.md#asynchronous-tasks)

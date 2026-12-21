@@ -13,4 +13,4 @@ go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate
 ./tests/release-lifecycle.sh
 ```
 
-[SQL test notes](tests/README.md) / [CI workflow](../.github/workflows/verify.yml)
+[SQL test notes](../docs/development/testing.md#database-lifecycle) / [CI workflow](../.github/workflows/verify.yml)

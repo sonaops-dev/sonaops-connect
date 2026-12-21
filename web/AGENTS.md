@@ -1,6 +1,6 @@
 # Console and developer portal
 
-Read [UI design standards](../docs/UI_DESIGN.md) before UI work. Follow the shared interaction, typography, scrolling, and feedback rules. Document manual checks and any unverified flows. UI standards are development guidance only. Do not add automated UI checks to CI.
+Read [UI design standards](../docs/development/ui-guidelines.md) before UI work. Follow the shared interaction, typography, scrolling, and feedback rules. Document manual checks and any unverified flows. UI standards are development guidance only. Do not add automated UI checks to CI.
 
 - Follow the existing Vue 3, TypeScript, and Arco Design Vue conventions. Keep console and portal behavior in their respective apps and reuse `shared/` for common API types, views, and UI conventions.
 - Use existing components and locale keys where they fit. Keep English and Simplified Chinese strings in sync. Format changed source using `.prettierrc.json` and the pinned formatter listed in the verification guide.
@@ -17,4 +17,4 @@ pnpm typecheck
 pnpm build
 ```
 
-[Verification and formatting](../docs/VERIFICATION.md) / [Acceptance test instructions](../tests/AGENTS.md)
+[Verification and formatting](../docs/development/testing.md) / [Acceptance test instructions](../tests/AGENTS.md)

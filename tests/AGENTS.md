@@ -15,4 +15,4 @@ Run from the repository root.
 ./tests/release-lifecycle.sh
 ```
 
-Select the Raw, task, metrics, multi-instance, or performance scenario from the verification guide as needed. [Verification](../docs/VERIFICATION.md) / [Capacity and graceful shutdown](../docs/CAPACITY.md)
+Select the Raw, task, metrics, multi-instance, or performance scenario from the verification guide as needed. [Verification](../docs/development/testing.md) / [Capacity and graceful shutdown](../docs/development/testing.md#capacity-and-shutdown)
