@@ -388,7 +388,7 @@ useListPosition(() => !!record.value)
               :aria-label="t('versions.rollbackTo', { id: release.id })"
               :disabled="status !== 'ready'"
               @click="openRelease(release.id)"
-              >{{ t('versions.restore') }}</Button
+              >{{ t('versions.rollbackShort') }}</Button
             >
           </div>
         </li>
@@ -412,13 +412,7 @@ useListPosition(() => !!record.value)
         >{{ t(expired ? 'versions.expired' : 'versions.snapshotChanged') }}</Alert
       >
       <p class="muted">
-        {{
-          t(
-            record.id
-              ? 'versions.restoreThisReleaseSRoutesAndServicesCurrent'
-              : 'workspace.selectedOnly',
-          )
-        }}
+        {{ t(record.id ? 'versions.restoreApiContractsHelp' : 'workspace.selectedOnly') }}
       </p>
       <Alert
         v-if="actionError || diff?.validation_error"

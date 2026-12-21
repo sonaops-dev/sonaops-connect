@@ -2040,7 +2040,7 @@ export default {
   'versions.publishedBy': 'Published by',
   'versions.releaseHistory': 'Release history',
   'versions.removed': 'Removed',
-  'versions.restoreThisReleaseSRoutesAndServicesCurrent':
+  'versions.restoreApiContractsHelp':
     'Confirmation creates a new release with the selected API contracts and mappings. Current service settings and platform policy stay in effect.',
   'versions.rollBackToThisRelease': 'Roll back to this release',
   'versions.rollbackShort': 'Restore API contracts',
@@ -2156,7 +2156,6 @@ export default {
   'workspace.forward': 'Request mapping',
   'workspace.policy': 'Runtime policy',
   'versions.activeShort': 'Active',
-  'versions.restore': 'Restore',
   'workspace.obsolete': 'No longer in the URL template',
   'workspace.clean': 'Remove obsolete parameters',
   'workspace.loss':

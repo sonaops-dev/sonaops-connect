@@ -25,4 +25,4 @@ Grant the published API to a developer and have them select it for an applicatio
 
 Publish breaking changes as distinct operations. Check old and new grants, recent successful outcomes and low-frequency callers before retirement. Missing logs can reflect retention, async writes or open streams. Transfer reviewed definitions between environments with a [Bundle](../reference/management-api.md).
 
-For rollback, preview a historical revision against current services. Resolve incompatibilities, retest, review and republish. Live grants, activation and credentials keep their current values.
+To roll back API contracts and mappings, choose **Restore API contracts** on **Releases & rollout**. Preview the historical revision against current services and platform policy. Resolve incompatibilities, retest, review and republish. Live grants, activation and credentials keep their current values.

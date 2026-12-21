@@ -1884,7 +1884,7 @@ export default {
   'versions.publishedBy': '发布者',
   'versions.releaseHistory': '发布历史',
   'versions.removed': '移除',
-  'versions.restoreThisReleaseSRoutesAndServicesCurrent':
+  'versions.restoreApiContractsHelp':
     '确认后将创建新版本，恢复所选版本的 API 契约和映射，沿用当前服务配置与平台策略。',
   'versions.rollBackToThisRelease': '回滚到此版本',
   'versions.rollbackShort': '恢复 API 契约',
@@ -1994,7 +1994,6 @@ export default {
   'workspace.forward': '请求转发',
   'workspace.policy': '运行策略',
   'versions.activeShort': '当前',
-  'versions.restore': '恢复',
   'workspace.obsolete': '以下参数已不在路径模板中',
   'workspace.clean': '移除失效参数',
   'workspace.loss': '将移除这些参数、对应的约束和以下绑定。',
