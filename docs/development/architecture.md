@@ -2,6 +2,26 @@
 
 **English** · [简体中文](../zh-CN/development/architecture.md)
 
+## Service dependencies
+
+Edge routes incoming traffic to the three Go services. Arrows point from each caller to the components it depends on.
+
+```mermaid
+flowchart LR
+    Providers[Console] --> Server
+    Developers[Portal] --> Server
+    Providers --> Auth
+    Developers --> Auth
+    Apps[Applications] --> Auth
+    Apps --> Gateway --> Upstream[HTTP services]
+    Server --> PG[(PostgreSQL)]
+    Auth --> PG
+    Gateway --> PG
+    Server --> Redis[(Redis)]
+    Auth --> Redis
+    Gateway --> Redis
+```
+
 ## Resource ownership
 
 A Product owns its catalog of API Groups. Each API belongs to one group and derives its product from it. A Service has one owner product and can be explicitly shared with others. Validate ownership or sharing at save and publish time. A Developer receives concrete API IDs. An Application can use only a subset of its developer’s grants.

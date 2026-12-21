@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 224" width="1080" height="224" role="img" aria-labelledby="title">
+  <title id="title">从 API 发布到应用调用</title>
+  <rect width="1080" height="224" rx="18" fill="#f4f7fb"/>
+  <g font-family="Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+    <g transform="translate(16 16)">
+      <rect width="340" height="192" rx="12" fill="#fff" stroke="#dce4ef"/>
+      <g fill="#175ad4">
+        <rect x="20" y="19" width="42" height="42" rx="11" opacity=".09"/>
+        <path transform="translate(26 25) scale(.94)" d="M4 10V5h24v18H4z M11 28h10 M16 23v5 M12 10l-4 4 4 4 M20 10l4 4-4 4" fill="none" stroke="currentColor" color="#175ad4" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="76" y="46" font-size="18" font-weight="700" letter-spacing="1">运营后台</text>
+      </g>
+      <text x="21" y="99" font-size="27" font-weight="700" fill="#122640">发布 API</text>
+      <g font-size="19" fill="#384c64">
+        <text x="21" y="134">接入服务，选择公开字段</text>
+        <text x="21" y="163">测试、审核后授权开发者</text>
+      </g>
+    </g>
+    <g transform="translate(370 16)">
+      <rect width="340" height="192" rx="12" fill="#fff" stroke="#dce4ef"/>
+      <g fill="#6343bc">
+        <rect x="20" y="19" width="42" height="42" rx="11" opacity=".09"/>
+        <path transform="translate(26 25) scale(.94)" d="M15 17a8 8 0 1 1 5 5l-7 7H5v-6l10-6Z M23 10h.1" fill="none" stroke="currentColor" color="#6343bc" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="76" y="46" font-size="18" font-weight="700" letter-spacing="1">开发者门户</text>
+      </g>
+      <text x="21" y="99" font-size="27" font-weight="700" fill="#122640">创建应用</text>
+      <g font-size="19" fill="#384c64">
+        <text x="21" y="134">查看获授权的 API 文档</text>
+        <text x="21" y="163">选择接口，生成应用凭证</text>
+      </g>
+    </g>
+    <g transform="translate(724 16)">
+      <rect width="340" height="192" rx="12" fill="#fff" stroke="#dce4ef"/>
+      <g fill="#02766a">
+        <rect x="20" y="19" width="42" height="42" rx="11" opacity=".09"/>
+        <path transform="translate(26 25) scale(.94)" d="M4 9h24l-5-5 M28 23H4l5 5 M4 9v5 M28 23v-5" fill="none" stroke="currentColor" color="#02766a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="76" y="46" font-size="18" font-weight="700" letter-spacing="1">API 网关</text>
+      </g>
+      <text x="21" y="99" font-size="27" font-weight="700" fill="#122640">处理调用</text>
+      <g font-size="19" fill="#384c64">
+        <text x="21" y="134">校验令牌和权限，执行限流</text>
+        <text x="21" y="163">转发请求，返回获准字段</text>
+      </g>
+    </g>
+  </g>
+  <g fill="#fff" stroke="#dce4ef">
+    <circle cx="363" cy="111" r="16"/>
+    <circle cx="717" cy="111" r="16"/>
+  </g>
+  <path d="M357 111h12m-5-5 5 5-5 5m347-5h12m-5-5 5 5-5 5" fill="none" stroke="#55687e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

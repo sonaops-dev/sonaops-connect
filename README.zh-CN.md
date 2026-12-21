@@ -4,11 +4,23 @@
 
 [![Verify](https://github.com/sonaops-dev/sonaops-connect/actions/workflows/verify.yml/badge.svg)](https://github.com/sonaops-dev/sonaops-connect/actions/workflows/verify.yml)
 
-**可自托管的 API 网关与管理平台。**
+**Sonaops Connect 是可自托管的 API 网关与管理平台。** 将已有 HTTP 服务开放给合作伙伴时，你可以决定哪些应用能调用接口、请求如何转发、响应中哪些字段可以公开。
 
-将现有 HTTP 服务发布为契约稳定的公开 API。服务提供方指定网关允许传递的字段，测试并审核修订后发布。开发者在门户中查看已授权的 API，使用应用凭证接入。
+[快速开始](#快速开始) · [发布第一个 API](docs/zh-CN/guides/getting-started.md) · [部署运维](docs/zh-CN/operations/deployment.md) · [全部文档](docs/zh-CN/README.md)
 
-[第一个 API](docs/zh-CN/guides/getting-started.md) · [文档](docs/zh-CN/README.md) · [部署](docs/zh-CN/operations/deployment.md) · [参与贡献](CONTRIBUTING.zh-CN.md)
+## 从发布到调用
+
+![运营后台接入服务、发布并授权 API，开发者在门户创建应用并获取凭证，网关校验访问权限、转发请求并过滤响应。](docs/assets/diagrams/product-overview.zh-CN.svg)
+
+### 示例：让合作伙伴查库存，隐藏采购成本
+
+假设库存服务的 `GET /stock.json` 返回 `{"quantity":7,"cost":12}`。合作伙伴只需要知道还有多少件商品。
+
+1. **服务提供方**在[运营后台](docs/zh-CN/guides/api-publishing.md)配置 `GET /api/stock`，只映射 `quantity`。测试并审核通过后发布，将接口授权给合作伙伴。
+2. **合作伙伴**在[开发者门户](docs/zh-CN/guides/developer-guide.md)查看接口文档，创建应用并选择该接口。应用后端使用凭证向 `POST /oauth/token` 换取访问令牌。
+3. **应用**携带令牌查询库存。[网关](docs/zh-CN/reference/gateway-runtime.md)检查访问权限和限流策略，向库存服务发起请求。合作伙伴看到的业务数据是 `{"quantity":7}`，其中没有 `cost`。
+
+[按教程发布并验证这个接口 →](docs/zh-CN/guides/getting-started.md)
 
 ## 快速开始
 
@@ -31,48 +43,21 @@ curl -fsS http://127.0.0.1:28414/.well-known/openid-configuration
 | 公开 API 与 OAuth | <http://127.0.0.1:28414> |
 | 管理 REST 与 MCP | <http://127.0.0.1:28415> |
 
-初始目录为空。请按[入门教程](docs/zh-CN/guides/getting-started.md)发布并调用第一个 API。使用 `./scripts/preview.sh stop` 暂停，使用 `./scripts/preview.sh start` 保留数据恢复运行。
+首次登录后，在**概览**页选择**新建产品**，按引导接入服务并发布 API。
 
-## 核心能力
+![运营后台概览依次引导用户新建产品、注册服务、新建分组、新建 API、测试并发布。](docs/assets/screenshots/console-setup.zh-CN.png)
 
-- **组织服务**。按产品管理服务，显式共享服务，并对相关 API 分组。
-- **定义契约**。从 OpenAPI 或样例开始，用 CEL 映射请求，按白名单公开响应字段。
-- **审核变更**。复用测试用例，发布不可变修订，跟踪各网关实例的生效情况。
-- **控制访问**。结合 OAuth 客户端凭证、API 授权、来源限制与并发上限保护服务。
-- **处理流和文件**。支持 SSE、NDJSON、WebSocket、受限文件传输、异步任务和 Webhook。
-- **自动化运维**。通过管理 REST、MCP 和跨环境 Bundle 执行管理操作。
+使用 `./scripts/preview.sh stop` 暂停，使用 `./scripts/preview.sh start` 保留数据恢复运行。
 
-项目专注于 API 交付，范围不包含商业套餐、订阅、计费和计量。
+## 更多功能
 
-## 系统架构
+- [服务接入](docs/zh-CN/guides/service-integration.md) · 按产品组织服务，配置认证、主备节点和健康检查。
+- [API 设计与发布](docs/zh-CN/guides/api-publishing.md) · 导入 OpenAPI，使用 Schema 和 CEL 映射字段，复用测试用例并回滚版本。
+- [协议与传输](docs/zh-CN/reference/api-contracts.md) · 支持 SSE、NDJSON、WebSocket、Webhook、文件传输和异步任务。
+- [运营与自动化](docs/zh-CN/reference/management-api.md) · 查询请求日志，通过 REST 和 MCP 管理 API，使用 Bundle 跨环境发布。
+- [系统架构](docs/zh-CN/development/architecture.md) · 了解服务边界、发布机制和[私网指标](docs/zh-CN/reference/metrics-api.md)。
 
-```mermaid
-flowchart LR
-    Providers[Console] --> Server
-    Developers[Portal] --> Server
-    Providers --> Auth
-    Developers --> Auth
-    Apps[Applications] --> Auth
-    Apps --> Gateway --> Upstream[HTTP services]
-    Server --> PG[(PostgreSQL)]
-    Auth --> PG
-    Gateway --> PG
-    Server --> Redis[(Redis)]
-    Auth --> Redis
-    Gateway --> Redis
-```
-
-Auth 签发身份凭证，Server 管理配置与发布，Gateway 执行公开请求。上图展示逻辑依赖，入口流量由 Edge 路由。信任边界见[系统架构](docs/zh-CN/development/architecture.md)。
-
-## 文档导航
-
-| 目标 | 指南 |
-| --- | --- |
-| 接入上游服务 | [服务接入](docs/zh-CN/guides/service-integration.md) |
-| 公开接口 | [API 发布](docs/zh-CN/guides/api-publishing.md) |
-| 调用接口 | [开发者指南](docs/zh-CN/guides/developer-guide.md) |
-| 运行平台 | [部署](docs/zh-CN/operations/deployment.md) · [私网指标](docs/zh-CN/reference/metrics-api.md) |
-| 管理自动化 | [管理 API](docs/zh-CN/reference/management-api.md) |
+项目范围不包含商业套餐、订阅、计费和计量。
 
 ## 开发与社区
 

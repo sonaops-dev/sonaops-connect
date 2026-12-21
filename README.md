@@ -4,11 +4,23 @@
 
 [![Verify](https://github.com/sonaops-dev/sonaops-connect/actions/workflows/verify.yml/badge.svg)](https://github.com/sonaops-dev/sonaops-connect/actions/workflows/verify.yml)
 
-**A self-hosted API gateway and management platform.**
+**Sonaops Connect is a self-hosted API gateway and management platform.** Share existing HTTP services with partners while controlling which applications can call each API, how requests reach your services and which fields leave them.
 
-Publish an existing HTTP service under a stable public contract. Providers define exactly which fields cross the gateway, test a revision and review it before release. Developers discover authorized APIs in the portal and call them with application credentials.
+[Quick start](#quick-start) · [Publish your first API](docs/guides/getting-started.md) · [Deployment](docs/operations/deployment.md) · [All docs](docs/README.md)
 
-[First API](docs/guides/getting-started.md) · [Documentation](docs/README.md) · [Deployment](docs/operations/deployment.md) · [Contributing](CONTRIBUTING.md)
+## How it works
+
+![Providers publish APIs and grant access in the console. Developers create apps and issue credentials in the portal. The gateway checks access, routes calls and filters responses.](docs/assets/diagrams/product-overview.svg)
+
+### Share stock levels without revealing costs
+
+Suppose your inventory service returns `{"quantity":7,"cost":12}` from `GET /stock.json`. A partner only needs the number of units available.
+
+1. **The provider** defines `GET /api/stock` in the [console](docs/guides/api-publishing.md) and maps only `quantity`. After testing and review, the provider publishes the API and grants the partner access.
+2. **The partner** reads the docs in the [developer portal](docs/guides/developer-guide.md), creates an application and selects the API. The application backend exchanges its credentials for an access token at `POST /oauth/token`.
+3. **The application** requests stock with the token. The [gateway](docs/reference/gateway-runtime.md) checks permissions and rate limits, then calls the inventory service. The partner receives `{"quantity":7}` as the business data. The `cost` field stays private.
+
+[Follow the tutorial to publish and test this API →](docs/guides/getting-started.md)
 
 ## Quick start
 
@@ -31,48 +43,21 @@ Expect a JSON discovery document. On a new database, sign in to the console as `
 | Public API and OAuth | <http://127.0.0.1:28414> |
 | Management REST and MCP | <http://127.0.0.1:28415> |
 
-The catalog starts empty. [Publish and call your first API](docs/guides/getting-started.md). Use `./scripts/preview.sh stop` and `./scripts/preview.sh start` to pause and resume with the same data.
+On the **Overview** page, select **Create product** to start the guided setup for your first API.
 
-## What you can do
+![The console guides you through product creation, service registration, grouping, API design, testing and publication.](docs/assets/screenshots/console-setup.png)
 
-- **Organize services** by product, share them explicitly and group related APIs.
-- **Define contracts** from OpenAPI or examples, map requests with CEL and allowlist response fields.
-- **Review changes** with stored test cases, publish immutable revisions and track each gateway instance.
-- **Protect access** with OAuth client credentials, API grants, source restrictions and concurrency limits.
-- **Handle streams and files** with SSE, NDJSON, WebSocket, bounded transfers, asynchronous tasks and webhooks.
-- **Automate operations** through management REST, MCP and cross-environment Bundles.
+Use `./scripts/preview.sh stop` and `./scripts/preview.sh start` to pause and resume with the same data.
 
-The project focuses on API delivery. Commercial plans, subscriptions, billing and metering are outside its scope.
+## Explore the platform
 
-## Architecture
+- [Service integration](docs/guides/service-integration.md) · Organize services by product and configure authentication, backup nodes and health checks.
+- [API design and publishing](docs/guides/api-publishing.md) · Import OpenAPI, map fields with schemas and CEL, reuse test cases and roll back releases.
+- [Protocols and transfers](docs/reference/api-contracts.md) · Work with SSE, NDJSON, WebSocket, webhooks, file transfers and asynchronous tasks.
+- [Operations and automation](docs/reference/management-api.md) · Inspect request logs, manage APIs through REST or MCP and promote Bundles across environments.
+- [System architecture](docs/development/architecture.md) · Explore service boundaries, releases and [private metrics](docs/reference/metrics-api.md).
 
-```mermaid
-flowchart LR
-    Providers[Console] --> Server
-    Developers[Portal] --> Server
-    Providers --> Auth
-    Developers --> Auth
-    Apps[Applications] --> Auth
-    Apps --> Gateway --> Upstream[HTTP services]
-    Server --> PG[(PostgreSQL)]
-    Auth --> PG
-    Gateway --> PG
-    Server --> Redis[(Redis)]
-    Auth --> Redis
-    Gateway --> Redis
-```
-
-Auth issues identities, Server manages configuration and releases, and Gateway executes public requests. The diagram shows logical dependencies. Edge routes inbound traffic. See the [architecture](docs/development/architecture.md) for trust boundaries.
-
-## Documentation
-
-| Goal | Guide |
-| --- | --- |
-| Connect a provider | [Service integration](docs/guides/service-integration.md) |
-| Expose a route | [API publishing](docs/guides/api-publishing.md) |
-| Call an API | [Developer guide](docs/guides/developer-guide.md) |
-| Operate a deployment | [Deployment](docs/operations/deployment.md) · [Private metrics](docs/reference/metrics-api.md) |
-| Automate administration | [Management API](docs/reference/management-api.md) |
+Commercial plans, subscriptions, billing and metering are outside the project’s scope.
 
 ## Development and community
 

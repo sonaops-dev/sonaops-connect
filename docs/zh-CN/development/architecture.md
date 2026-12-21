@@ -2,6 +2,26 @@
 
 [English](../../development/architecture.md) · **简体中文**
 
+## 服务依赖
+
+Edge 将入口流量路由至三个 Go 服务。下图展示逻辑依赖，箭头从调用方指向所依赖的组件。
+
+```mermaid
+flowchart LR
+    Providers[Console] --> Server
+    Developers[Portal] --> Server
+    Providers --> Auth
+    Developers --> Auth
+    Apps[Applications] --> Auth
+    Apps --> Gateway --> Upstream[HTTP services]
+    Server --> PG[(PostgreSQL)]
+    Auth --> PG
+    Gateway --> PG
+    Server --> Redis[(Redis)]
+    Auth --> Redis
+    Gateway --> Redis
+```
+
 ## 资源归属
 
 产品拥有由 API 分组组成的目录。API 归属一个分组，由分组决定产品。服务归属一个产品，可显式共享给其他产品。保存和发布时均校验归属或共享。开发者获得明确的 API ID 集合。应用只能使用所属开发者授权的子集。
