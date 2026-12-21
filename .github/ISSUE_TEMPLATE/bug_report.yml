@@ -1,0 +1,28 @@
+name: Bug report / 缺陷报告
+description: Report a reproducible problem. / 报告可复现的问题。
+body:
+  - type: markdown
+    attributes:
+      value: "For vulnerabilities follow [SECURITY.md](https://github.com/sonaops-dev/sonaops-connect/blob/main/SECURITY.md). Remove secrets and private data. / 漏洞请按安全策略报告。请移除密钥和隐私数据。"
+  - type: input
+    id: environment
+    attributes:
+      label: Version, component and deployment / 版本、组件和部署环境
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior / 预期与实际行为
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized logs or screenshots / 脱敏日志或截图

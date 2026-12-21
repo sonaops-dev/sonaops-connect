@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security reports / 安全报告
+    url: https://github.com/sonaops-dev/sonaops-connect/blob/main/SECURITY.md
+    about: Request a private channel before sharing details. / 请先确认私密渠道再提供细节。

@@ -1,0 +1,19 @@
+name: Feature request / 功能建议
+description: Describe a use case for Sonaops Connect. / 描述希望支持的使用场景。
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Who is affected and what is difficult today? / 使用者和当前困难
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired behavior and example / 期望行为与示例
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Alternatives and impact on existing workflows / 备选方案与现有流程影响
