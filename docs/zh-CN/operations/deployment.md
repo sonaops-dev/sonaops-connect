@@ -71,7 +71,7 @@ location / {
 
 1. 核实迁移成功退出且常驻服务就绪。在容器内检查 Edge 的 `127.0.0.1:28409/edge-ready` 和各 Go 服务的 `127.0.0.1:28410/readyz`。检查公开 `AUTH_ISSUER` 下的 `/.well-known/openid-configuration`。
 2. 使用 `admin@sonaops.local` 和配置目录中的初始 `secrets/admin_password` 登录。修改密码，验收门户登录、换令牌、授权调用与撤权。查看[私网指标](../reference/metrics-api.md)。
-3. 异常时运行 `./scripts/compose.sh logs --tail=100 edge auth server gateway`。检查 DNS、代理头和就绪状态。没有就绪实例时 Edge 回退到 Docker DNS。按请求 ID 区分上游错误与超时。`stop` 暂停服务，`down` 移除容器并保留命名卷。
+3. 异常时运行 `./scripts/compose.sh logs --tail=100 edge auth server gateway`。检查 DNS、代理头和就绪状态。Edge 优先使用已就绪的 Gateway。发现的实例均未就绪时，Edge 将请求转发给其中一个实例，由实例报告故障。Edge 发现没有实例地址后，新发往 Gateway 的请求返回 `502 BAD_GATEWAY`。按请求 ID 区分上游错误与超时。`stop` 停止服务，`down` 移除容器并保留命名卷。
 
 ## 发布与追踪
 

@@ -35,19 +35,25 @@ while :; do
     ) &
   done
   wait
-  set -- "$scratch"/ready.*
-  if [ -f "$1" ]; then
+  ready=
+  for address in $addresses; do
+    if [ -f "$scratch/ready.$address" ]; then
+      ready="$ready $address"
+      rm "$scratch/ready.$address"
+    fi
+  done
+  # A discovered but unready Gateway can still report why it is unable to serve.
+  targets=${ready:-$addresses}
+  if [ -n "$targets" ]; then
     {
-      printf 'upstream ready_gateways {\n'
-      for result do
-        printf '    server %s:28410;\n' "${result##*/ready.}"
+      printf 'upstream gateway_targets {\n'
+      for address in $targets; do
+        printf '    server %s:28410;\n' "$address"
       done
-      printf '}\nmap $host $gateway_backend { default http://ready_gateways; }\n'
+      printf '}\nmap $host $gateway_backend { default http://gateway_targets; }\n'
     } > "$scratch/next"
-    rm "$@"
   else
-    # A DNS-selected Gateway can still report the current dependency failure.
-    printf 'map $host $gateway_backend { default http://gateway:28410; }\n' > "$scratch/next"
+    printf 'map $host $gateway_backend { default ""; }\n' > "$scratch/next"
   fi
   if [ "$recheck" -eq 1 ] || ! cmp -s "$configuration" "$scratch/next"; then
     cp "$configuration" "$scratch/previous"

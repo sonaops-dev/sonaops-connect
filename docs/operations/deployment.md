@@ -71,7 +71,7 @@ Trust only the exact proxy peer seen by Edge after NAT in `EDGE_TRUSTED_PROXY`. 
 
 1. Check the migration exited successfully and long-running services are ready. Probe Edge internally at `127.0.0.1:28409/edge-ready` and each Go service at `127.0.0.1:28410/readyz`. Check public `AUTH_ISSUER` plus `/.well-known/openid-configuration`.
 2. Use `admin@sonaops.local` and the initial `secrets/admin_password` from the configuration directory. Change the password and verify portal login, token exchange, an authorized call and revocation. Check [private metrics](../reference/metrics-api.md).
-3. For errors run `./scripts/compose.sh logs --tail=100 edge auth server gateway`. Inspect DNS, proxy headers and readiness. With no ready instances Edge falls back to Docker DNS. Distinguish an upstream error from a timeout using request IDs. `stop` pauses services. `down` removes containers while keeping named volumes.
+3. For errors run `./scripts/compose.sh logs --tail=100 edge auth server gateway`. Inspect DNS, proxy headers and readiness. Edge prefers ready gateways. If all discovered gateways are unready, Edge forwards to a discovered gateway so it can report its failure. Once Edge sees no gateway addresses, new gateway requests receive `502 BAD_GATEWAY`. Use request IDs to distinguish upstream errors from timeouts. `stop` stops services. `down` removes containers while keeping named volumes.
 
 ## Rollout and tracing
 

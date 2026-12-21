@@ -51,7 +51,7 @@ fi
   fi
 } > /etc/nginx/ingress.conf
 cat > /etc/nginx/gateway-upstream.conf <<'EOF'
-map $host $gateway_backend { default http://gateway:28410; }
+map $host $gateway_backend { default ""; }
 EOF
 nginx -t
 

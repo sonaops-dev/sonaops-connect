@@ -5,6 +5,7 @@ import time
 
 VERSION = "sonaops_gateway_release_version"
 GENERATION = "sonaops_gateway_release_generation"
+DESIRED_GENERATION = "sonaops_gateway_desired_generation"
 SCHEMA = "sonaops_gateway_release_schema_version"
 FAILURES = "sonaops_gateway_release_load_failures_total"
 CURRENT_SCHEMA = 14
@@ -20,7 +21,7 @@ def _release_metrics(compose):
         "http://127.0.0.1:28410/metrics",
         capture=True,
     )
-    keys = {VERSION, GENERATION, SCHEMA, FAILURES}
+    keys = {VERSION, GENERATION, DESIRED_GENERATION, SCHEMA, FAILURES}
     metrics = {}
     for line in result.stdout.splitlines():
         name, separator, value = line.partition(" ")
@@ -92,7 +93,9 @@ def check_snapshot_integrity(
         _, rejected = _inject_release(sql, original, "jsonb_set(snapshot, '{schema_version}', '1')")
         rejected_metrics = _wait_for_metrics(
             compose,
-            lambda metrics: metrics[FAILURES] > loaded[FAILURES],
+            lambda metrics: (
+                metrics[DESIRED_GENERATION] == rejected and metrics[FAILURES] > loaded[FAILURES]
+            ),
             "a rejected schema version",
         )
         if read_status:
@@ -105,7 +108,10 @@ def check_snapshot_integrity(
         )
         retained = _wait_for_metrics(
             compose,
-            lambda metrics: metrics[FAILURES] > rejected_metrics[FAILURES],
+            lambda metrics: (
+                metrics[DESIRED_GENERATION] == damaged
+                and metrics[FAILURES] > rejected_metrics[FAILURES]
+            ),
             "a rejected snapshot digest",
         )
         assert (retained[VERSION], retained[GENERATION], retained[SCHEMA]) == (
@@ -123,7 +129,9 @@ def check_snapshot_integrity(
         )
         _wait_for_metrics(
             compose,
-            lambda metrics: metrics[FAILURES] > retained[FAILURES],
+            lambda metrics: (
+                metrics[DESIRED_GENERATION] == bad_policy and metrics[FAILURES] > retained[FAILURES]
+            ),
             "a rejected policy digest",
         )
         if read_status:

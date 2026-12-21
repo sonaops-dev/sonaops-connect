@@ -1540,10 +1540,23 @@ def check_edge_errors(browser):
         compose("unpause", "gateway")
 
     compose("stop", "gateway")
-    bad_gateway, headers = browser.send(public, "/api/unknown", status=502)
-    assert bad_gateway["code"] == "BAD_GATEWAY"
-    assert_request_id(bad_gateway, headers)
+
+    def check_stopped_gateway(origin):
+        bad_gateway, headers = browser.send(origin, "/api/unknown", status=502, timeout_seconds=5)
+        assert bad_gateway["code"] == "BAD_GATEWAY"
+        assert_request_id(bad_gateway, headers)
+
+    # A request can still reach a previous worker while Edge refreshes its targets.
+    eventually(lambda: check_stopped_gateway(public), timeout=10)
+    check_stopped_gateway(portal)
     compose("up", "-d", "--wait", "gateway")
+
+    def check_restored_gateway():
+        missing, headers = browser.send(public, "/api/unknown", status=404, timeout_seconds=5)
+        assert missing["code"] == "API_NOT_FOUND"
+        assert_request_id(missing, headers)
+
+    eventually(check_restored_gateway, timeout=10)
     print(
         "PASS Edge 404, 413, 502 and 504 use the public envelope and a matching request ID",
         flush=True,
