@@ -994,7 +994,12 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     </Alert>
     <section
       v-if="
-        entries.length || products.length || canSelectBinding || !access.isAdmin() || hasFilters
+        entries.length ||
+        products.length ||
+        selectedProduct ||
+        canSelectBinding ||
+        !access.isAdmin() ||
+        hasFilters
       "
       class="panel list-surface"
     >

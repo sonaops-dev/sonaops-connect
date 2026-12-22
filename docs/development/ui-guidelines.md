@@ -8,6 +8,8 @@ Use Vue 3, TypeScript and Arco Design Vue. Reuse [shared components](../../web/s
 
 Use an accessible single h1 with breadcrumb navigation. In CSS pixels use 16/24 at weight 500 for dialogs, 14/22 at 500 for sections and table headings, 14/22 at 400 for values and 13/20 at 400 for sidebar grouping. Distinguish related sections with spacing. Use real links for navigation and buttons for actions.
 
+Place product scope controls for lists alongside the other list filters. Keep them available when the selected scope has no results, and retain the shared product context when navigating between pages.
+
 ## Forms, scrolling and focus
 
 - Give Arco Select controls a visible caption and an accessible name. Do not wrap them in a native label: its forwarded click can immediately close the popup.

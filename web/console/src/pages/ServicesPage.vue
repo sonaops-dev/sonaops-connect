@@ -518,7 +518,6 @@ useListPosition(() => !!(selected.value || form.value))
       v-if="dialog !== 'apply'"
       #after-title
     >
-      <ProductFilter v-if="!selected && !form" />
       <StatusText
         v-if="form && formDirty"
         status="warning"
@@ -706,7 +705,11 @@ useListPosition(() => !!(selected.value || form.value))
       v-if="
         !selected &&
         !form &&
-        (services.length || selectedID || writableProducts.length || !access.can('services:write'))
+        (services.length ||
+          selectedID ||
+          products.length ||
+          selectedProduct ||
+          !access.can('services:write'))
       "
       class="panel list-surface"
     >
@@ -718,6 +721,7 @@ useListPosition(() => !!(selected.value || form.value))
         <a :href="serviceHref()">{{ heading.title }}</a>
       </Alert>
       <SearchForm @search="applySearch">
+        <ProductFilter class="list-toolbar__field" />
         <template #query>
           <Input
             v-model="draftSearch"

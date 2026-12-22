@@ -175,7 +175,6 @@ watch([search, selectedProduct], () => {
     :reload="refresh"
     :reload-disabled="saving"
   >
-    <template #after-title><ProductFilter /></template>
     <template #actions>
       <Button
         v-if="access.can('api-groups:write') && writableProducts.length"
@@ -187,10 +186,11 @@ watch([search, selectedProduct], () => {
     </template>
     <ProductPrerequisite v-if="access.can('api-groups:write') && !writableProducts.length" />
     <section
-      v-if="groups.length || writableProducts.length || !access.can('api-groups:write')"
+      v-if="groups.length || products.length || selectedProduct || !access.can('api-groups:write')"
       class="panel list-surface"
     >
       <SearchForm @search="applySearch">
+        <ProductFilter class="list-toolbar__field" />
         <template #query>
           <Input
             v-model="draftSearch"
