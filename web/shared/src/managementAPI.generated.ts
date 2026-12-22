@@ -20,6 +20,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/apis/{id}/copy-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_apis_id_copy_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/apis/{id}/lifecycle": {
         parameters: {
             query?: never;
@@ -135,7 +151,79 @@ export interface paths {
 }
 export type webhooks = Record<string, never>;
 export interface components {
-    schemas: never;
+    schemas: {
+        conversion: {
+            kind: string;
+            values?: Record<string, never>;
+        };
+        expression: {
+            code: string;
+            inputs: {
+                [key: string]: {
+                    ref: string;
+                    schema: components["schemas"]["schema"];
+                };
+            };
+        };
+        inline_schema: {
+            /** @enum {boolean} */
+            additionalProperties?: false;
+            default?: unknown;
+            description?: string;
+            enum?: unknown[];
+            format?: string;
+            items?: components["schemas"]["schema"];
+            maxItems?: number;
+            maxLength?: number;
+            maximum?: number;
+            minItems?: number;
+            minLength?: number;
+            minimum?: number;
+            properties?: {
+                [key: string]: components["schemas"]["schema"];
+            };
+            required?: string[];
+            type: ("object" | "array" | "string" | "integer" | "number" | "boolean" | "null") | [
+                "object" | "array" | "string" | "integer" | "number" | "boolean" | "null",
+                "null"
+            ];
+        };
+        predicate: {
+            equals?: unknown;
+            expression?: components["schemas"]["expression"];
+            path?: string;
+        } & ({
+            expression?: never;
+        } | {
+            equals?: never;
+            path?: never;
+        });
+        projection: {
+            conversion?: components["schemas"]["conversion"];
+            expression?: components["schemas"]["expression"];
+            from?: string;
+            items?: components["schemas"]["projection"];
+            properties?: {
+                [key: string]: components["schemas"]["projection"];
+            };
+            when?: components["schemas"]["predicate"];
+        };
+        schema: components["schemas"]["inline_schema"] | {
+            reference: {
+                key: string;
+                revision: string;
+            };
+        };
+        source: {
+            conversion?: components["schemas"]["conversion"];
+            expression?: components["schemas"]["expression"];
+            /** @enum {string} */
+            kind: "public" | "fixed" | "context" | "credential" | "concat" | "expression";
+            parts?: components["schemas"]["source"][];
+            ref?: string;
+            value?: unknown;
+        };
+    };
     responses: never;
     parameters: never;
     requestBodies: never;
@@ -203,6 +291,296 @@ export interface operations {
                             publish_blocker?: "api_disabled" | "service_disabled" | "service_unapplied" | "unchanged";
                         }[];
                         next_cursor?: string;
+                    };
+                };
+            };
+            /** @description Invalid input */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Resource missing */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Configuration conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_apis_id_copy_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        source: {
+                            api_id: string;
+                            revision: string;
+                            kind: string;
+                            name: string;
+                            version?: string;
+                            path: string;
+                        };
+                        draft: {
+                            websocket_policy?: null | {
+                                allowed_origins?: null | string[];
+                                max_message_bytes: number;
+                                max_messages: number;
+                                max_bytes: number;
+                                max_duration_ms: number;
+                                idle_timeout_ms: number;
+                                heartbeat_interval_ms: number;
+                                write_timeout_ms: number;
+                                client_to_service: {
+                                    input: components["schemas"]["schema"];
+                                    output: components["schemas"]["schema"];
+                                    mapping: components["schemas"]["projection"];
+                                };
+                                service_to_client: {
+                                    input: components["schemas"]["schema"];
+                                    output: components["schemas"]["schema"];
+                                    mapping: components["schemas"]["projection"];
+                                };
+                            };
+                            consumer_version?: null | {
+                                family_id: string;
+                                version: string;
+                                state: string;
+                                /** Format: date-time */
+                                deprecated_at?: null | string;
+                                /** Format: date-time */
+                                sunset_at?: null | string;
+                                replacement_version?: string;
+                                migration_guide?: string;
+                                drain_evidence?: string;
+                            };
+                            task?: null | {
+                                family: string;
+                                version: string;
+                                role: string;
+                                file_input?: string;
+                                base_path: string;
+                                result_mode: string;
+                                retry_after_seconds: number;
+                                status_retention_seconds: number;
+                                result_retention_seconds?: number;
+                            };
+                            transfer_policy?: null | {
+                                max_duration_ms: number;
+                                idle_timeout_ms: number;
+                                write_timeout_ms: number;
+                            };
+                            governance?: null | {
+                                application_rate_per_minute?: number;
+                                api_rate_per_minute?: number;
+                                service_rate_per_minute?: number;
+                                instance_rate_per_minute?: number;
+                                rate_per_minute?: number;
+                                timeout_ms?: number;
+                                max_streams_per_application?: number;
+                                max_streams_per_api?: number;
+                                max_streams_per_service?: number;
+                                max_streams_per_instance?: number;
+                                max_stream_bytes?: number;
+                                max_stream_duration_ms?: number;
+                            };
+                            call_policy?: null | {
+                                public_semantics: string;
+                                service_semantics: string;
+                                idempotency?: null | {
+                                    required: boolean;
+                                    retention_seconds: number;
+                                    result_path?: string;
+                                };
+                                retry?: null | {
+                                    max_attempts: number;
+                                    backoff_ms: number;
+                                    budget_ms: number;
+                                };
+                            };
+                            stream_policy?: null | {
+                                kind: string;
+                                completion_event?: string;
+                                error_event?: string;
+                                resume: string;
+                                cursor_retention_seconds?: number;
+                                first_event_timeout_ms: number;
+                                idle_timeout_ms: number;
+                                heartbeat_interval_ms: number;
+                                max_duration_ms: number;
+                                max_event_bytes: number;
+                                max_events: number;
+                                max_bytes: number;
+                                completion?: string;
+                                terminal_field?: string;
+                                terminal_value?: string;
+                                emit_error_record?: boolean;
+                            };
+                            id?: string;
+                            name: string;
+                            description?: string;
+                            product_id?: string;
+                            product?: string;
+                            group_id: string;
+                            group?: string;
+                            service_id: string;
+                            method: string;
+                            path: string;
+                            service_method: string;
+                            service_path: string;
+                            timeout_ms: number;
+                            rate_per_minute: number;
+                            request_mode: string;
+                            response_mode: string;
+                            public_request: {
+                                raw?: null | {
+                                    media_types: null | string[];
+                                    max_bytes: number;
+                                    filename?: string;
+                                };
+                                format: string;
+                                path?: {
+                                    [key: string]: {
+                                        schema: components["schemas"]["schema"];
+                                        required?: boolean;
+                                        default?: null | boolean | number | string | unknown[] | Record<string, never>;
+                                    };
+                                };
+                                query?: {
+                                    [key: string]: {
+                                        schema: components["schemas"]["schema"];
+                                        required?: boolean;
+                                        default?: null | boolean | number | string | unknown[] | Record<string, never>;
+                                    };
+                                };
+                                headers?: {
+                                    [key: string]: {
+                                        schema: components["schemas"]["schema"];
+                                        required?: boolean;
+                                        default?: null | boolean | number | string | unknown[] | Record<string, never>;
+                                    };
+                                };
+                                body?: components["schemas"]["schema"];
+                                body_required?: boolean;
+                            };
+                            service_request: {
+                                raw?: null | {
+                                    media_types: null | string[];
+                                    max_bytes: number;
+                                    filename?: string;
+                                };
+                                format: string;
+                                path?: {
+                                    [key: string]: {
+                                        schema: components["schemas"]["schema"];
+                                        required?: boolean;
+                                        default?: null | boolean | number | string | unknown[] | Record<string, never>;
+                                    };
+                                };
+                                query?: {
+                                    [key: string]: {
+                                        schema: components["schemas"]["schema"];
+                                        required?: boolean;
+                                        default?: null | boolean | number | string | unknown[] | Record<string, never>;
+                                    };
+                                };
+                                headers?: {
+                                    [key: string]: {
+                                        schema: components["schemas"]["schema"];
+                                        required?: boolean;
+                                        default?: null | boolean | number | string | unknown[] | Record<string, never>;
+                                    };
+                                };
+                                body?: components["schemas"]["schema"];
+                                body_required?: boolean;
+                            };
+                            bindings: null | {
+                                target: string;
+                                source: components["schemas"]["source"];
+                            }[];
+                            public_response: {
+                                raw?: null | {
+                                    media_types: null | string[];
+                                    max_bytes: number;
+                                    filename?: string;
+                                };
+                                mode: string;
+                                format: string;
+                                events?: {
+                                    [key: string]: {
+                                        from: string;
+                                        schema: components["schemas"]["schema"];
+                                        mapping: components["schemas"]["projection"];
+                                    };
+                                };
+                                status: number;
+                                schema?: components["schemas"]["schema"];
+                                mapping?: components["schemas"]["projection"];
+                            };
+                            outcome: {
+                                error_statuses?: null | number[];
+                                success_statuses: null | number[];
+                                success?: components["schemas"]["predicate"];
+                                errors?: null | {
+                                    service_status: number;
+                                    business?: components["schemas"]["predicate"];
+                                    status: number;
+                                    code: string;
+                                    message: string;
+                                }[];
+                            };
+                        };
+                        requires_review: boolean;
                     };
                 };
             };

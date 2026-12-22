@@ -155,6 +155,7 @@ func verifyManagedAPIVersions(t *testing.T, ctx context.Context, s *service, ser
 		newAPI.PublishedVersion.FamilyID != old.PublishedVersion.FamilyID || newAPI.PublicationStatus != contract.APIPublished {
 		t.Fatalf("v2 was not published as an independent version: %+v, %v", newAPI, err)
 	}
+	verifyAPICopy(t, ctx, s, newAPI, old)
 
 	if _, err := s.saveProduct(ctx, laterProduct.ID, productInput{Generation: laterProduct.Generation, Name: "Renamed successor product"}); err != nil {
 		t.Fatal(err)
@@ -176,6 +177,7 @@ WHERE a.version_id=$1 AND a.api_id=$2`, restored.VersionID, next.APIID).Scan(&re
 		t.Fatalf("rollback did not preserve the successor's released product and group: %q, %q, %v", restoredProduct, restoredGroup, err)
 	}
 
+	verifyLifecycleReplacementAvailability(t, ctx, s, original.ID, newAPI)
 	sunset := time.Now().UTC().Add(time.Hour)
 	if _, err = s.changeAPILifecycle(ctx, original.ID, apiLifecycleInput{
 		State: contract.ConsumerDeprecated, SunsetAt: &sunset, MigrationGuide: "Use v2", ReplacementAPIID: &next.APIID,

@@ -90,6 +90,10 @@ func managementShapes() map[string]openAPIOperation {
 	delete(draft.Properties, "consumer_version")
 	draft.Properties["path"].Description = businessPathInputHelp
 	draft.Properties["path"].Pattern = `^[^/]`
+	createDraft := managementSchema[apiCreateForm]()
+	delete(createDraft.Properties, "consumer_version")
+	createDraft.Properties["path"] = draft.Properties["path"]
+	createDraft.Properties["copy_source"].Description = "Source selection from the optional read-only API copy preview. Checked again at creation."
 	release := managementSchema[releaseResult]()
 	enabled := managementSchema[enabledInput]()
 	policy := managementSchema[contract.RuntimePolicy]()
@@ -195,7 +199,8 @@ func managementShapes() map[string]openAPIOperation {
 		"GET /gateway-status":                              {"200", nil, managementSchema[gatewayStatusView]()},
 		"GET /apis":                                        {"200", nil, apiPage},
 		"GET /apis/{id}":                                   {"200", nil, apiSchema},
-		"POST /apis":                                       {"201", draft, apiSchema},
+		"GET /apis/{id}/copy-preview":                      {"200", nil, managementSchema[apiCopyPreview]()},
+		"POST /apis":                                       {"201", createDraft, apiSchema},
 		"PUT /apis/{id}":                                   {"200", draft, apiSchema},
 		"POST /apis/expression-check":                      {"200", managementSchema[expressionCheckInput](), managementSchema[expressionCheckResult]()},
 		"POST /apis/preview":                               {"200", managementSchema[apiPreviewInput](), managementSchema[apiPreviewResult]()},

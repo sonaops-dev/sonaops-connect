@@ -176,6 +176,70 @@ paths:
 	}
 }
 
+func TestJSONImportCanReviewPublicPathSeparatelyFromUpstream(t *testing.T) {
+	in := importInput{
+		GroupID: platform.UUID(), ServiceID: platform.UUID(), Format: "json",
+		Document: `{"path":"/groups/v1/orders","response":{"id":"123"}}`,
+	}
+	operations, err := analyzeAPIDocument(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := operations[0]
+	if candidate.Status != "needs_review" || candidate.Route.Path != "/api/v1/" ||
+		candidate.Route.ServicePath != "/groups/v1/orders" {
+		t.Fatalf("expected an editable path with the upstream route intact: %+v", candidate)
+	}
+	plan := apiImportPlanInput{
+		Source:     in,
+		Selections: []apiImportSelection{{candidate.ID, "orders.import", candidate.Route, true}},
+	}
+	for _, path := range []string{"/api/v1/", "/api/groups/orders", "/api/v1/v1/orders", "/api/v2/groups/orders"} {
+		plan.Selections[0].Route.Path = path
+		if _, err := selectImportDrafts(plan, operations); err == nil {
+			t.Errorf("invalid import path %q passed review", path)
+		}
+	}
+	plan.Selections[0].Route.Path = "/api/v1/groups/orders"
+	drafts, err := selectImportDrafts(plan, operations)
+	if err != nil || drafts[0].Route.ServicePath != candidate.Route.ServicePath {
+		t.Fatalf("a valid v1 public path could not be reviewed independently: %+v, %v", drafts, err)
+	}
+}
+
+func TestTaskImportKeepsRecoveryWithReviewedPublicBase(t *testing.T) {
+	const upstream = "/v2/exports"
+	const lookup = upstream + "/requests/{key}/task"
+	candidate := baseCandidate(importInput{}, "Export", upstream, http.MethodPost)
+	candidate.Source = importSource{Method: http.MethodPost, Path: upstream}
+	candidate.extensions = importExtensions{
+		task: &importTaskExtension{
+			PublicTaskOperation: contract.PublicTaskOperation{Family: "exports", Version: "v2", Role: "submit"},
+			States:              contract.TaskStates,
+			Operations:          map[string]string{"submit": upstream, "lookup": lookup},
+		},
+		idempotency: &contract.IdempotencyPolicy{Required: true, RetentionSeconds: 60, ResultPath: lookup},
+	}
+	candidate.applyExtensions()
+	route := candidate.Route
+	if candidate.Status == "unsupported" || route.ServicePath != upstream ||
+		route.Task.Version != "v1" || route.Task.BasePath != "/api/v1/exports" ||
+		route.CallPolicy.Idempotency.ResultPath != "/api/v1/exports/requests/{key}/task" {
+		t.Fatalf("unexpected task import proposal: %+v", candidate)
+	}
+	task, policy, recovery := *route.Task, *route.CallPolicy, *route.CallPolicy.Idempotency
+	task.BasePath = "/api/v1/archive-exports"
+	route.Path = task.BasePath
+	route.Task, route.CallPolicy, policy.Idempotency = &task, &policy, &recovery
+	if err := candidate.validateExtensions(route); err == nil {
+		t.Fatal("the reviewed task still targets the old recovery path")
+	}
+	_, recovery.ResultPath = contract.TaskPath(task.BasePath, "lookup")
+	if err := candidate.validateExtensions(route); err != nil {
+		t.Fatalf("an adjusted v1 task family base was rejected: %v", err)
+	}
+}
+
 func TestOpenAPIImportRejectsReferenceCyclesAndAmbiguousDocuments(t *testing.T) {
 	for _, document := range []string{
 		`components: {schemas: {Tree: {properties: {child: {$ref: "#/components/schemas/Tree"}}}}}`,

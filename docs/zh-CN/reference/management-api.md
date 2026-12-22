@@ -61,7 +61,9 @@ curl --fail-with-body --silent --show-error \
 
 ## API 版本与生命周期
 
-`POST /v1/apis` 和 `PUT /v1/apis/{id}` 的 `path` 字段填写业务路径，例如 `demo/inventory/{id}`。MCP 草稿工具使用同样的写入格式。读取响应与发布候选展示完整的版本地址。`GET /v1/apis` 按 `family_id` 分页，并返回每个匹配系列的可见版本。
+`POST /v1/apis` 和 `PUT /v1/apis/{id}` 的 `path` 字段填写业务路径，例如 `demo/inventory/{id}`。MCP 草稿工具使用同样的写入格式。对于同一请求方法，如果路径与另一 API 的已保存草稿或当前发布地址重叠，服务端返回 409。固定段能匹配参数段时也算重叠。读取响应与发布候选展示完整的版本地址。`GET /v1/apis` 按 `family_id` 分页，并返回每个匹配系列的可见版本。
+
+`GET /v1/apis/{id}/copy-preview` 需要 `apis:read`，返回所选版本的已发布修订或已保存的草稿修订，以及清理后的草稿模板。保存副本时填写名称和业务路径，再将编辑后的模板提交到 `POST /v1/apis`。把预览中的 `api_id`、`kind` 和 `revision` 放入 `copy_source`。服务端重新检查来源读取权限、目标写入权限、依赖和路由冲突。来源修订过期或路由冲突时返回 409。新草稿拥有独立 ID，从 `v1` 开始。参阅[复制 API](../guides/api-publishing.md#复制-api)。
 
 `POST /v1/publish/plan`（`plan_api_publication`）接收 `api_ids`，并返回 `api_versions`。新版候选包含旧版的 `source_api_id`。针对候选的新 ID 提交测试，之后审核并发布变更集。草稿写入表单省略 `consumer_version`。
 

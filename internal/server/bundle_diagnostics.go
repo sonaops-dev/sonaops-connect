@@ -207,8 +207,7 @@ func (bundle *bundleChangeDocument) publicConflicts(comparison releaseComparison
 			continue
 		}
 		for _, finding := range change.Compatibility.Changes {
-			switch finding.Classification {
-			case contract.PublicBreaking, contract.PublicUnknown:
+			if finding.Classification != contract.PublicCompatible {
 				report.add(key, "/definition"+finding.Path, "PUBLIC_CONTRACT_CONFLICT", "versionAPI")
 			}
 		}

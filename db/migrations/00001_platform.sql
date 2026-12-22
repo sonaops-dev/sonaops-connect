@@ -83,10 +83,27 @@ CREATE UNIQUE INDEX service_one_pending_key ON management.service_credentials(se
 CREATE UNIQUE INDEX service_one_active_key ON management.service_credentials(service_id) WHERE state = 'active';
 CREATE FUNCTION management.is_business_api_path(path text) RETURNS boolean
 LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
-  SELECT CASE WHEN length(path) <= 512 AND path ~ '^/api/v[1-9][0-9]{0,19}/[^/]+(/[^/]+)*$' THEN
+  SELECT CASE WHEN octet_length(path) <= 512 AND path COLLATE "C" ~ '^/api/v[1-9][0-9]{0,19}/[^/]+(/[^/]+)*$' THEN
     substring(split_part(path, '/', 3) from 2)::numeric <= 18446744073709551615
-    AND split_part(path, '/', 4) !~* '^api$'
-    AND substring(path from '^/api/v[1-9][0-9]*/(.*)$') !~* '(^|/)v[0-9]+(/|$)'
+    AND (
+      SELECT bool_and(
+        (ordinal <> 1 OR segment COLLATE "C" !~* '^api$')
+        AND segment COLLATE "C" !~ '^[vV][0-9]+$'
+        AND (
+          segment COLLATE "C" ~ '^[-_A-Za-z0-9]{1,80}$'
+          OR is_parameter
+          OR (octet_length(segment) <= 256 AND strpos(segment, '.') > 0 AND segment NOT IN ('.', '..')
+            AND segment !~ '[?#%{} ]' AND strpos(segment, chr(92)) = 0
+            AND strpos(segment, chr(13)) = 0 AND strpos(segment, chr(10)) = 0)
+        )
+      )
+      AND count(*) FILTER (WHERE is_parameter) = count(DISTINCT segment COLLATE "C") FILTER (WHERE is_parameter)
+      FROM (
+        SELECT segment, ordinality - 3 AS ordinal, segment COLLATE "C" ~ '^\{[-_A-Za-z0-9]{1,80}\}$' AS is_parameter
+        FROM unnest(string_to_array(path, '/')) WITH ORDINALITY AS parts(segment, ordinality)
+        WHERE ordinality > 3
+      ) AS segments
+    )
   ELSE false END
 $$;
 REVOKE ALL ON FUNCTION management.is_business_api_path(text) FROM PUBLIC;

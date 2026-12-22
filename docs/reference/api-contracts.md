@@ -8,7 +8,7 @@ Public business endpoints use `/api/v{major}/{business-path}`. The major number 
 
 Use the authorized OpenAPI export for the public method, path, accepted media, required parameters, status and response shape. A service schema can contain private fields. Only explicitly projected fields reach the consumer. Bind each path variable, query value, header and body field to an approved source. Gateway owns authentication headers.
 
-Importing an OpenAPI definition creates candidates. Inspect unsupported features, required fields and enum changes before review. A published Schema revision stays fixed until referenced explicitly by a new revision. Test public error codes and missing optional values separately.
+Importing an OpenAPI definition creates candidates. Each candidate keeps the source method and service path. Review the proposed `v1` public business path independently. For example, `/api/orders` and `/v2/orders` can both propose `/api/v1/orders`. Give their drafts distinct public paths before importing both. Inspect unsupported features, required fields and enum changes before review. A published Schema revision stays fixed until referenced explicitly by a new revision. Test public error codes and missing optional values separately.
 
 ## Forms and files
 

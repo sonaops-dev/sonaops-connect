@@ -17,6 +17,7 @@ import (
 )
 
 type apiSelection struct {
+	// Without a SourceID, the published APIID is also the working draft ID.
 	SourceID         string         `json:"source_id,omitempty"`
 	SourceGeneration int64          `json:"source_generation,omitempty"`
 	APIID            string         `json:"api_id"`
@@ -356,8 +357,8 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 	if expired && status != "published" {
 		return out, releaseFault{"The release preview expired"}
 	}
-	var current int64
-	if err = tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active FOR UPDATE").Scan(&current); err != nil {
+	current, err := lockAPIPaths(ctx, tx)
+	if err != nil {
 		return out, err
 	}
 	if current != base && status != "published" {
@@ -422,12 +423,20 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 		if item.SourceID != "" {
 			continue
 		}
+		var draftGeneration int64
 		var enabled bool
-		if err = tx.QueryRow(ctx, "SELECT a.enabled AND a.consumer_retired_at IS NULL AND u.enabled FROM management.apis a JOIN management.services u ON u.id=$2 WHERE a.id=$1 FOR SHARE OF a,u", item.APIID, item.Route.ServiceID).Scan(&enabled); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT a.draft_generation,a.enabled AND a.consumer_retired_at IS NULL AND u.enabled
+FROM management.apis a JOIN management.services u ON u.id=$2 WHERE a.id=$1 FOR SHARE OF a,u`, item.APIID, item.Route.ServiceID).Scan(&draftGeneration, &enabled); err != nil {
 			return out, err
 		}
-		if !enabled && doc.Kind != "bundle" && doc.Kind != "rollback" {
+		if doc.Kind != "selected" {
+			continue
+		}
+		if !enabled {
 			return out, releaseFault{"Selected API or service was disabled; preview again"}
+		}
+		if draftGeneration != item.SourceGeneration {
+			return out, releaseFault{"Selected API draft changed; preview again"}
 		}
 	}
 	live, err := loadRelease(ctx, tx, current)

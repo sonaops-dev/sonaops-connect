@@ -19,6 +19,7 @@ const props = defineProps<{
   blocked: boolean
   href: (row: APIListItem) => string
   canTest: (row: APIListItem) => boolean
+  canCopy: (row: APIListItem) => boolean
 }>()
 const groups = computed(() => {
   const byFamily = new Map<string, APIListItem[]>()
@@ -216,7 +217,7 @@ const publicationLabels = {
           </td>
           <td class="api-actions">
             <Dropdown
-              v-if="access.isAdmin()"
+              v-if="access.isAdmin() || canCopy(row)"
               trigger="click"
               position="br"
             >
@@ -228,14 +229,20 @@ const publicationLabels = {
                 >{{ t('apIs.more') }}</Button
               >
               <template #content>
-                <Doption @click="emit('copy', row)">{{ t('workspace.copy') }}</Doption>
                 <Doption
-                  v-if="!row.publish_blocker && row.lifecycle_state !== 'retired'"
+                  v-if="canCopy(row)"
+                  @click="emit('copy', row)"
+                  >{{ t('workspace.copy') }}</Doption
+                >
+                <Doption
+                  v-if="
+                    access.isAdmin() && !row.publish_blocker && row.lifecycle_state !== 'retired'
+                  "
                   @click="emit('preview', row)"
                   >{{ t('workspace.preview') }}</Doption
                 >
                 <Doption
-                  v-if="row.lifecycle_state !== 'retired'"
+                  v-if="access.isAdmin() && row.lifecycle_state !== 'retired'"
                   @click="emit('toggle', row)"
                   >{{ t(row.enabled ? 'enableDialog.disable' : 'enableDialog.enable') }}</Doption
                 >

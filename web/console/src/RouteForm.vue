@@ -26,7 +26,8 @@ import LimitField from '../../shared/src/LimitField.vue'
 import type { APIRoute, Projection, RequestSpec, Schema } from '../../shared/src/api'
 import { responseMode, requestFormat } from './api/formats'
 import { inferPathParameters, affectedPaths, removePaths } from './api/editor'
-import { businessPath, businessPathPattern, publicRoutePrefix } from './api/publicRoutePath'
+import { businessPath, publicRoutePrefix } from './api/publicRoutePath'
+import BusinessPathField from './api/BusinessPathField.vue'
 import ResponseWorkspace from './api/ResponseWorkspace.vue'
 import RequestBindings from './api/RequestBindings.vue'
 import RequestEditor from './api/RequestEditor.vue'
@@ -50,7 +51,7 @@ const publicPrefix = computed(() => publicRoutePrefix(props.route.path))
 const publicBusinessPath = computed({
   get: () => businessPath(props.route.path),
   set: (path: string) => {
-    props.route.path = publicPrefix.value + path.trim()
+    props.route.path = publicPrefix.value + path
   },
 })
 const taskBasePath = computed({
@@ -59,7 +60,7 @@ const taskBasePath = computed({
     const task = props.route.task
     if (!task) return
     const previous = task.base_path
-    const base = publicRoutePrefix(previous) + path.trim()
+    const base = publicRoutePrefix(previous) + path
     task.base_path = base
     props.route.path = base + props.route.path.slice(previous.length)
     const recovery = props.route.call_policy?.idempotency
@@ -394,22 +395,13 @@ watch(activeSection, async (current, previous) => {
           v-model="route.task.family"
           :input-attrs="{ 'aria-label': t('task.key') }"
       /></label>
-      <label
-        >{{ t('task.publicBase')
-        }}<Input
-          v-model="taskBasePath"
-          placeholder="jobs/export"
-          :input-attrs="{
-            'aria-label': t('task.publicBase'),
-            required: true,
-            pattern: businessPathPattern,
-          }"
-        >
-          <template #prefix
-            ><code>{{ publicRoutePrefix(route.task.base_path) }}</code></template
-          >
-        </Input>
-      </label>
+      <BusinessPathField
+        v-model="taskBasePath"
+        :label="t('task.publicBase')"
+        :prefix="publicRoutePrefix(route.task.base_path)"
+        placeholder="jobs/export"
+        literal
+      />
       <p>{{ t('task.operation') }}: {{ route.task.role }}</p>
     </fieldset>
     <div class="basics-layout">
@@ -465,22 +457,13 @@ watch(activeSection, async (current, previous) => {
                   :options="methods"
                 />
               </div>
-              <label v-if="!route.task">
-                {{ t('routeForm.businessPath') }}
-                <Input
-                  v-model="publicBusinessPath"
-                  :input-attrs="{
-                    'aria-label': t('routeForm.businessPath'),
-                    required: true,
-                    pattern: businessPathPattern,
-                  }"
-                  placeholder="demo/inventory"
-                >
-                  <template #prefix
-                    ><code>{{ publicPrefix }}</code></template
-                  >
-                </Input>
-              </label>
+              <BusinessPathField
+                v-if="!route.task"
+                v-model="publicBusinessPath"
+                :label="t('routeForm.businessPath')"
+                :prefix="publicPrefix"
+                placeholder="demo/inventory"
+              />
             </div>
             <div class="select-field full public-path-preview">
               <span>{{ t('routeForm.publicPathPreview') }}</span>

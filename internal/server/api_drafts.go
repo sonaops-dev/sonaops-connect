@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sonaops/sonaops-connect/internal/contract"
 	"github.com/sonaops/sonaops-connect/internal/platform"
 	"github.com/sonaops/sonaops-connect/internal/platform/store"
@@ -79,7 +81,23 @@ func (s *service) saveAPI(w http.ResponseWriter, r *http.Request, create bool) {
 		}
 	}
 	var in apiDraftForm
-	if !decode(w, r, &in) {
+	if create {
+		var form apiCreateForm
+		if !decode(w, r, &form) {
+			return
+		}
+		if form.CopySource != nil {
+			out, err := s.createAPICopy(r.Context(), form)
+			var problem apiCopyProblem
+			if errors.As(err, &problem) {
+				platform.ProblemCode(w, problem.status, problem.code, problem.message)
+				return
+			}
+			s.writeBundleResult(w, r, out, http.StatusCreated, err)
+			return
+		}
+		in = form.apiDraftForm
+	} else if !decode(w, r, &in) {
 		return
 	}
 	out, err := s.persistBusinessAPIDraft(r.Context(), in.Route, id, in.Key, in.Revision, in.Generation)
@@ -125,6 +143,39 @@ func draftRevision(route contract.Route) (string, error) {
 const initialAPIMajor = "v1"
 const businessPathInputHelp = "Business path without a leading slash or API version, for example orders/{id}. Responses return the full public path."
 
+var apiPathConflict = releaseFault{"The API business path overlaps an existing route for this method"}
+
+// All route writes take the publication lock before checking draft and live
+// path reservations. Read committed writers then see the preceding commit.
+func lockAPIPaths(ctx context.Context, tx pgx.Tx) (int64, error) {
+	var versionID int64
+	err := tx.QueryRow(ctx, "SELECT coalesce(version_id,0) FROM gateway.active FOR UPDATE").Scan(&versionID)
+	return versionID, err
+}
+
+func checkAPIPath(ctx context.Context, tx pgx.Tx, route contract.Route, excludeID string) error {
+	rows, err := tx.Query(ctx, `SELECT path FROM management.apis
+WHERE method=$1 AND id IS DISTINCT FROM nullif($2,'')::uuid
+UNION
+SELECT public_definition->>'path' FROM management.release_api_catalog
+WHERE version_id=(SELECT version_id FROM gateway.active)
+  AND public_definition->>'method'=$1 AND api_id IS DISTINCT FROM nullif($2,'')::uuid`, route.Method, excludeID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		existing := contract.Route{Method: route.Method}
+		if err := rows.Scan(&existing.Path); err != nil {
+			return err
+		}
+		if contract.Overlaps(existing, route) {
+			return apiPathConflict
+		}
+	}
+	return rows.Err()
+}
+
 func routeAtVersion(route contract.Route, version string) (contract.Route, error) {
 	path, err := contract.BuildBusinessAPIPath(version, route.Path)
 	if err != nil {
@@ -158,6 +209,10 @@ func (s *service) persistBusinessAPIDraft(ctx context.Context, route contract.Ro
 }
 
 func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id, key, expectedRevision string, generation int64) (api, error) {
+	return s.persistAPIDraftWithSource(ctx, route, id, key, expectedRevision, generation, nil)
+}
+
+func (s *service) persistAPIDraftWithSource(ctx context.Context, route contract.Route, id, key, expectedRevision string, generation int64, source *apiCopySelection) (api, error) {
 	var out api
 	if id != "" {
 		if err := s.requireResource(ctx, "apis:write", "api", id); err != nil {
@@ -170,14 +225,24 @@ func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id,
 	if err := s.requireResource(ctx, "apis:write", "service", route.ServiceID); err != nil {
 		return out, err
 	}
-	route, err := s.schemaRoute(ctx, route)
-	if err != nil {
-		return out, err
-	}
 	route.Name = strings.TrimSpace(route.Name)
 	route.Description = strings.TrimSpace(route.Description)
 	if key != "" && !contract.ResourceKey(key) {
 		return out, bundleInputError("Invalid stable API key")
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	releaseID, err := lockAPIPaths(ctx, tx)
+	if err != nil {
+		return out, err
+	}
+	if source != nil {
+		if err := validateAPICopy(ctx, tx, releaseID, &route, *source); err != nil {
+			return out, err
+		}
 	}
 	if err := validateWorkingDraft(route); err != nil {
 		var metadata metadataFieldError
@@ -186,11 +251,6 @@ func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id,
 		}
 		return out, bundleInputError(err.Error())
 	}
-	tx, err := s.DB.Begin(ctx)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback(ctx)
 	if id != "" {
 		if err := requireLockedResource(ctx, tx, "apis:write", "api", id); err != nil {
 			return out, err
@@ -202,8 +262,24 @@ func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id,
 	if err := requireLockedResource(ctx, tx, "apis:write", "service", route.ServiceID); err != nil {
 		return out, err
 	}
+	route, err = schemaRouteWith(ctx, tx, route)
+	if err != nil {
+		var denied *pgconn.PgError
+		if source != nil && errors.As(err, &denied) && denied.Code == "42501" {
+			return out, apiCopyProblem{http.StatusForbidden, "API_COPY_SCHEMA_UNAVAILABLE", "You cannot use one or more shared Schemas in this draft"}
+		}
+		return out, err
+	}
+	if source != nil && slices.ContainsFunc(route.SchemaCatalog, func(revision contract.SchemaRevision) bool {
+		return copySchemaHasValues(revision.Definition)
+	}) {
+		return out, apiCopyProblem{http.StatusBadRequest, "API_COPY_SCHEMA_REVIEW_REQUIRED", "Replace shared Schema references that contain defaults, enumerations or descriptions"}
+	}
 	out, err = s.persistAPIDraftTx(ctx, tx, route, id, key, expectedRevision, generation)
 	if err != nil {
+		if source != nil && errors.Is(err, apiPathConflict) {
+			return out, apiCopyProblem{http.StatusConflict, "API_COPY_PATH_CONFLICT", err.Error()}
+		}
 		return out, err
 	}
 	return out, tx.Commit(ctx)
@@ -216,6 +292,9 @@ func (s *service) persistAPIDraftTx(ctx context.Context, tx pgx.Tx, route contra
 		return out, bundleInputError(err.Error())
 	}
 	if err := validateGroupService(ctx, tx, route.GroupID, route.ServiceID); err != nil {
+		return out, err
+	}
+	if err := checkAPIPath(ctx, tx, route, id); err != nil {
 		return out, err
 	}
 	out.Route, out.Key = storageRoute(route), key

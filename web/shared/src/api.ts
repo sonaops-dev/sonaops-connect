@@ -6,6 +6,14 @@ import type {
 } from './managementContracts.generated'
 
 const problemMessages = new Map<string, MessageKey>([
+  ['API_COPY_PATH_CONFLICT', 'workspace.copyPathConflict'],
+  ['API_COPY_RECOVERY_UNAVAILABLE', 'workspace.copyRecoveryUnavailable'],
+  ['API_COPY_SCHEMA_REVIEW_REQUIRED', 'workspace.copySchemaReviewRequired'],
+  ['API_COPY_SCHEMA_UNAVAILABLE', 'workspace.copySchemaUnavailable'],
+  ['API_COPY_SOURCE_CHANGED', 'workspace.copySourceChanged'],
+  ['API_REPLACEMENT_UNAVAILABLE', 'apiVersion.replacementUnavailable'],
+  ['API_TASK_DEPENDENCY_DEPRECATION', 'apiVersion.taskDependencyDeprecation'],
+  ['API_TASK_DEPENDENCY_RETIREMENT', 'apiVersion.taskDependencyRetirement'],
   ['DEVELOPER_ACCOUNT_CONFLICT', 'errors.developerAccountConflict'],
   ['DEVELOPER_INPUT_INVALID', 'errors.developerInputInvalid'],
   ['IDENTITY_UNAVAILABLE', 'errors.identityUnavailable'],

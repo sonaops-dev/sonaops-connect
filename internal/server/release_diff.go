@@ -179,8 +179,7 @@ func diffRoutes(current, desired []contract.Route) (releaseComparison, error) {
 func checkPublicChanges(comparison releaseComparison) error {
 	for _, change := range comparison.Changed {
 		for _, finding := range change.Compatibility.Changes {
-			switch finding.Classification {
-			case contract.PublicBreaking, contract.PublicUnknown:
+			if finding.Classification != contract.PublicCompatible {
 				return releaseFault{change.Method + " " + change.Path + " " + finding.Path + ": " + finding.Reason + ". Publish under an independent consumer API version."}
 			}
 		}

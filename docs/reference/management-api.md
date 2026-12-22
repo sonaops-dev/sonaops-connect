@@ -61,7 +61,9 @@ Use unique host and port pairs and at least one primary. Weights range from 1 to
 
 ## API versions and lifecycle
 
-`POST /v1/apis` and `PUT /v1/apis/{id}` take a bare business path in `path`, such as `demo/inventory/{id}`. MCP draft tools use the same write format. Read responses and release candidates show the full published address. `GET /v1/apis` paginates by `family_id` and includes the visible versions of each matching family.
+`POST /v1/apis` and `PUT /v1/apis/{id}` take a bare business path in `path`, such as `demo/inventory/{id}`. MCP draft tools use the same write format. For a given method, a path that overlaps another API's saved draft or active release returns 409. This includes a literal segment that matches a parameter segment. Read responses and release candidates show the full published address. `GET /v1/apis` paginates by `family_id` and includes the visible versions of each matching family.
+
+`GET /v1/apis/{id}/copy-preview` requires `apis:read`. It returns the exact published revision of the selected version or the saved draft revision, plus a sanitized draft template. To save the copy, submit the edited template with a name and bare business path to `POST /v1/apis`. Set `copy_source` to the preview's `api_id`, `kind` and `revision`. The service rechecks source access, destination write grants, dependencies and route overlap. A stale source or conflicting route returns 409. The new draft receives its own ID and starts at `v1`. See [Copy an API](../guides/api-publishing.md#copy-an-api).
 
 `POST /v1/publish/plan` (`plan_api_publication`) takes `api_ids` and returns `api_versions`. A successor candidate includes the previous version's `source_api_id`. Test the new candidate ID, then review and publish the change set. Omit `consumer_version` from draft write forms.
 

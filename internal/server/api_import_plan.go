@@ -68,7 +68,7 @@ func selectImportDrafts(in apiImportPlanInput, candidates []importCandidate) ([]
 		byID[candidate.ID] = candidate
 	}
 	drafts := make([]apiImportDraft, 0, len(in.Selections))
-	seenIDs, seenKeys, seenRoutes := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	seenIDs, seenKeys := map[string]bool{}, map[string]bool{}
 	for _, selection := range in.Selections {
 		candidate, found := byID[selection.CandidateID]
 		if !found || seenIDs[candidate.ID] || candidate.Status == "unsupported" || candidate.Status == "conflict" {
@@ -108,11 +108,10 @@ func selectImportDrafts(in apiImportPlanInput, candidates []importCandidate) ([]
 			return nil, bundleInputError(err.Error())
 		}
 		r.Name = strings.TrimSpace(r.Name)
-		shape := contract.Shape(r)
-		if seenRoutes[shape] {
-			return nil, releaseFault{"Selected operations have conflicting public route shapes"}
+		if slices.ContainsFunc(drafts, func(draft apiImportDraft) bool { return contract.Overlaps(draft.Route, r) }) {
+			return nil, releaseFault{"Selected operations have overlapping public paths"}
 		}
-		seenIDs[candidate.ID], seenKeys[selection.Key], seenRoutes[shape] = true, true, true
+		seenIDs[candidate.ID], seenKeys[selection.Key] = true, true
 		drafts = append(drafts, apiImportDraft{candidate.ID, selection.Key, r})
 	}
 	slices.SortFunc(drafts, func(a, b apiImportDraft) int { return strings.Compare(a.CandidateID, b.CandidateID) })
@@ -179,14 +178,15 @@ WHERE u.id=$1 AND u.enabled FOR SHARE OF u`, in.Source.ServiceID).Scan(&configID
 		draft.Route = route
 		taskRoutes = append(taskRoutes, route)
 		var duplicate bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM management.apis
-WHERE key=$1 OR method=$2 AND regexp_replace(path,'\{[^{}]+\}', '{}', 'g') = $3)`,
-			draft.Key, route.Method, strings.TrimPrefix(contract.Shape(route), route.Method+" ")).Scan(&duplicate)
+		err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM management.apis WHERE key=$1)", draft.Key).Scan(&duplicate)
 		if err != nil {
 			return out, err
 		}
 		if duplicate {
-			return out, releaseFault{"An imported key or public route conflicts with an existing API"}
+			return out, releaseFault{"An imported key conflicts with an existing API"}
+		}
+		if err := checkAPIPath(ctx, tx, route, ""); err != nil {
+			return out, err
 		}
 	}
 	if err := contract.ValidateTaskFamilies(taskRoutes); err != nil {
@@ -208,11 +208,14 @@ func (s *service) applyAPIImport(ctx context.Context, in apiImportApply) ([]api,
 	if err != nil {
 		return nil, bundleInputError(err.Error())
 	}
-	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if _, err := lockAPIPaths(ctx, tx); err != nil {
+		return nil, err
+	}
 	reviewed, err := prepareAPIImport(ctx, tx, in.Plan, candidates)
 	if err != nil {
 		return nil, apiImportConflict(err)

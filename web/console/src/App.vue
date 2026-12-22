@@ -21,7 +21,7 @@ import {
 import { computed, ref, provide, watch } from 'vue'
 import { Alert, Button, ConfigProvider } from '@arco-design/web-vue'
 import { arcoLocale, t } from '../../shared/src/locale'
-import { uiMessage } from '../../shared/src/api'
+import { request, uiMessage, type Session } from '../../shared/src/api'
 import PageHeader from '../../shared/src/PageHeader.vue'
 import AppFrame from '../../shared/src/AppFrame.vue'
 import EmptyState from '../../shared/src/EmptyState.vue'
@@ -241,6 +241,11 @@ function navigate(name: string, nextParams?: URLSearchParams, replace = false) {
 provide(consoleAccessKey, {
   can: (scope, kind, id) => sessionCan(session.value, scope, kind, id),
   isAdmin: () => session.value?.role === 'admin',
+  async refreshPermissions() {
+    const previous = session.value
+    const next = await request<Session>('/manage/session')
+    if (session.value === previous) session.value = next
+  },
 })
 const productDirectories = new Set(['apis', 'api-groups', 'services'])
 const selectedProduct = computed(() => {

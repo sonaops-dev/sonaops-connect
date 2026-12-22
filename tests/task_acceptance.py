@@ -8,6 +8,7 @@ import secrets
 import urllib.request
 from urllib.error import HTTPError
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 
 from management_acceptance import bearer, call_tool, grant_resources, token_request
 from raw_acceptance import sample, summary
@@ -195,6 +196,23 @@ def check_tasks(a):
 
     a.eventually(loaded)
     by_id = {role: row["id"] for role, row in by_role.items()}
+    sunset = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    for role in ("status", "lookup"):
+        lifecycle = prefix + f"/apis/{by_id[role]}/lifecycle"
+        blocked = admin.json(
+            a.console,
+            lifecycle,
+            method="PATCH",
+            payload={
+                "state": "deprecated",
+                "sunset_at": sunset,
+                "migration_guide": "Use the current task",
+            },
+            status=409,
+        )
+        assert blocked["code"] == "API_TASK_DEPENDENCY_DEPRECATION", blocked
+        assert admin.json(a.console, lifecycle)["version"]["state"] == "active"
+    loaded()
     denied = a.provision(
         admin,
         email="incomplete-tasks-" + suffix + "@fixture.invalid",

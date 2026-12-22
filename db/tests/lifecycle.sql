@@ -3,6 +3,32 @@
 BEGIN;
 DO $$
 DECLARE
+  path text;
+BEGIN
+  FOREACH path IN ARRAY ARRAY[
+    '/api/v1/demo/api/{id}', '/api/v18446744073709551615/orders',
+    '/api/v1/demo/资料.json/{id}/{ID}', '/api/v1/' || repeat('资',85) || '.',
+    '/api/v1/' || repeat('a',80) || '/' || repeat('资',85) || './' || repeat('b',165) || '.'
+  ] LOOP
+    IF NOT management.is_business_api_path(path) THEN
+      RAISE EXCEPTION 'Canonical public route rejected: %', path;
+    END IF;
+  END LOOP;
+  FOREACH path IN ARRAY ARRAY[
+    '/api/demo', '/api/v01/demo', '/api/v18446744073709551616/demo',
+    '/api/v1/Api/demo', '/api/v1/demo/V2', '/api/v1/demo//id',
+    '/api/v1/demo/{id}/{id}', '/api/v1/{bad.id}', '/api/v1/demo/..',
+    '/api/v1/demo/invalid?', '/api/v1/demo/invalid?.json', E'/api/v1/demo/line\n.json',
+    '/api/v1/' || repeat('a',81), '/api/v1/' || repeat('资',86) || '.',
+    '/api/v1/' || repeat('a',80) || '/' || repeat('资',85) || './' || repeat('b',166) || '.'
+  ] LOOP
+    IF management.is_business_api_path(path) THEN
+      RAISE EXCEPTION 'Invalid public route accepted: %', path;
+    END IF;
+  END LOOP;
+END $$;
+DO $$
+DECLARE
   product_key uuid := gen_random_uuid();
   service_key uuid := gen_random_uuid();
   group_key uuid := gen_random_uuid();

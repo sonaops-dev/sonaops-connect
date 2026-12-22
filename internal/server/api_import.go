@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -96,8 +97,7 @@ func convertOpenAPI(in importInput) ([]importCandidate, error) {
 		return nil, errors.New("Could not read the OpenAPI 3.x file. Use JSON or YAML with internal references.")
 	}
 	candidates := make([]importCandidate, 0)
-	operationIDs := map[string]int{}
-	shapes := map[string]int{}
+	operationIDs, serviceShapes, publicShapes := map[string]int{}, map[string]int{}, map[string]int{}
 	for _, path := range slices.Sorted(maps.Keys(doc.Paths.Map())) {
 		item := doc.Paths.Value(path)
 		if item == nil {
@@ -120,7 +120,10 @@ func convertOpenAPI(in importInput) ([]importCandidate, error) {
 			} else {
 				candidate := operationCandidate(in, item, op, source)
 				if candidate.Status != "unsupported" {
-					shapes[contract.Shape(candidate.Route)]++
+					serviceShapes[contract.Shape(contract.Route{Method: method, Path: path})]++
+					if _, _, err := contract.ParseBusinessAPIPath(candidate.Route.Path); err == nil {
+						publicShapes[contract.Shape(candidate.Route)]++
+					}
 					annotateCandidate(&candidate)
 				}
 				candidates = append(candidates, candidate)
@@ -139,19 +142,23 @@ func convertOpenAPI(in importInput) ([]importCandidate, error) {
 		if candidate.Status == "unsupported" {
 			continue
 		}
-		if (source.OperationID != "" && operationIDs[source.OperationID] > 1) || shapes[contract.Shape(candidate.Route)] > 1 {
+		serviceShape := contract.Shape(contract.Route{Method: source.Method, Path: source.Path})
+		if (source.OperationID != "" && operationIDs[source.OperationID] > 1) || serviceShapes[serviceShape] > 1 {
 			candidate.Status = "conflict"
-			candidate.diagnose("DUPLICATE_OPERATION", "The operation ID or public route shape occurs more than once.", "Assign unique operation IDs and public route shapes in the source document.")
+			candidate.diagnose("DUPLICATE_OPERATION", "The operation ID or service route shape occurs more than once.", "Assign unique operation IDs and route shapes in the source document.")
+		} else if publicShapes[contract.Shape(candidate.Route)] > 1 {
+			candidate.Status = "needs_review"
+			candidate.diagnose("PUBLIC_PATH_CONFLICT", "Multiple operations propose the same public route.", "Choose distinct business paths for the drafts you want to import.")
 		}
 	}
 	return candidates, nil
 }
 
-func baseCandidate(in importInput, name, publicPath, servicePath, method string) importCandidate {
+func baseCandidate(in importInput, name, servicePath, method string) importCandidate {
 	return importCandidate{
 		Route: contract.Route{
 			Name: name, GroupID: in.GroupID, ServiceID: in.ServiceID,
-			Path: publicPath, Method: method, ServicePath: servicePath, ServiceMethod: method,
+			Method: method, ServicePath: servicePath, ServiceMethod: method,
 			RequestMode: "transform", ResponseMode: "transform",
 			PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"}, Bindings: []contract.Binding{}, PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: http.StatusOK},
 			Outcome: contract.Outcome{SuccessStatuses: []int{http.StatusOK}},
@@ -161,15 +168,35 @@ func baseCandidate(in importInput, name, publicPath, servicePath, method string)
 	}
 }
 
-func importedPublicPath(path string) (string, error) {
-	_, business, err := contract.ParseBusinessAPIPath(path)
-	if err != nil {
-		business = strings.TrimPrefix(path, "/")
-		if path == "/" {
-			business = "root"
-		}
+var importSourceVersion = regexp.MustCompile(`^[vV][0-9]+$`)
+
+// proposeImportPath derives a new v1 public route from a source URL. The service route
+// retains the original path, including any namespace used by the upstream API.
+func proposeImportPath(source string) (string, error) {
+	business := strings.TrimPrefix(source, "/")
+	segment, rest, _ := strings.Cut(business, "/")
+	if strings.EqualFold(segment, "api") {
+		business = rest
+		segment, rest, _ = strings.Cut(business, "/")
+	}
+	if importSourceVersion.MatchString(segment) {
+		business = rest
+	}
+	if business == "" {
+		business = "root"
 	}
 	return contract.BuildBusinessAPIPath(initialAPIMajor, business)
+}
+
+func (c *importCandidate) proposePublicPath() {
+	path, err := proposeImportPath(c.Source.Path)
+	if err != nil {
+		c.Route.Path = contract.PublicRoutePrefix + initialAPIMajor + "/"
+		c.Status = "needs_review"
+		c.diagnose("INVALID_PUBLIC_PATH", "The source path needs a separate public business path.", "Enter a business path for the new v1 API.")
+		return
+	}
+	c.Route.Path = path
 }
 
 func operationCandidate(in importInput, item *openapi3.PathItem, op *openapi3.Operation, source importSource) importCandidate {
@@ -181,16 +208,18 @@ func operationCandidate(in importInput, item *openapi3.PathItem, op *openapi3.Op
 	if name == "" {
 		name = method + " " + path
 	}
-	publicPath, err := importedPublicPath(path)
-	candidate := baseCandidate(in, name, publicPath, path, method)
+	candidate := baseCandidate(in, name, path, method)
 	candidate.ID, candidate.Source = method+" "+path, source
-	if err != nil {
+	if err := contract.ValidateServicePath(path); err != nil {
 		candidate.Status = "unsupported"
-		candidate.diagnose("INVALID_PUBLIC_PATH", "The source path cannot be expressed as a public API business path.", "Use a valid public path in the source operation.")
+		candidate.diagnose("INVALID_SERVICE_PATH", "The source path is not a supported service route template.", "Correct the path in the source operation.")
 		return candidate
 	}
 	candidate.Route.Description = op.Description
 	candidate.readExtensions(op)
+	if candidate.extensions.task == nil && candidate.Status != "unsupported" {
+		candidate.proposePublicPath()
+	}
 	importParameters(&candidate, item.Parameters, op.Parameters)
 	if op.RequestBody != nil && op.RequestBody.Value != nil {
 		body := op.RequestBody.Value
@@ -580,13 +609,13 @@ func inferCandidate(in importInput) (importCandidate, error) {
 	if path == "" {
 		path = "/example"
 	}
-	publicPath, err := importedPublicPath(path)
-	if err != nil {
+	if err := contract.ValidateServicePath(path); err != nil {
 		return importCandidate{}, err
 	}
-	candidate := baseCandidate(in, name, publicPath, path, method)
+	candidate := baseCandidate(in, name, path, method)
 	candidate.ID = method + " " + path
 	candidate.Source = importSource{Method: method, Path: path, Pointer: "#"}
+	candidate.proposePublicPath()
 	candidate.diagnose("INFERRED_SAMPLE", "Sample values only infer field types.", "Review required fields, limits and business outcomes.")
 	importParameters(&candidate)
 	for _, direction := range []struct {

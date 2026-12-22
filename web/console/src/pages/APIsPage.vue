@@ -16,6 +16,7 @@ import {
   Doption,
   Dropdown,
   Input,
+  Message,
   Select,
   Tag,
   Textarea,
@@ -28,6 +29,7 @@ import PageView from '../../../shared/src/PageView.vue'
 import ApiDirectoryRows from '../api/ApiDirectoryRows.vue'
 import type { APIRoute } from '../../../shared/src/api'
 import { useAction, usePageData } from '../../../shared/src/pageData'
+import { countCodePoints, displayNameLimit, sliceCodePoints } from '../../../shared/src/displayText'
 import type { PageHeading } from '../../../shared/src/pageData'
 import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
@@ -47,7 +49,7 @@ import MockRecovery from '../api/MockRecovery.vue'
 import EffectiveGovernanceView from '../api/EffectiveGovernance.vue'
 import TestEvidence from '../api/TestEvidence.vue'
 import TestWorkbench from '../api/TestWorkbench.vue'
-import { managementRequest } from '../managementAPI'
+import { managementRequest, type ManagementResponse } from '../managementAPI'
 import { admin } from '../consoleAPI'
 import type { APIListItem, APIListQuery, Group, GroupChoice, ServiceChoice } from '../consoleAPI'
 import { useApiDirectory } from '../api/useApiDirectory'
@@ -80,6 +82,8 @@ function apiHref(id = '') {
 const invalidQuantity = provideLimitValidation()
 const editor = useApiDraft(invalidQuantity)
 const { route, id: routeID, dirty } = editor
+type CopyPreview = ManagementResponse<'/apis/{id}/copy-preview', 'get'>
+const copyPreview = ref<Pick<CopyPreview, 'source' | 'requires_review'>>()
 const { review: importReview } = editor
 const saveImportReview = computed(() => importReview.value?.save)
 const draftEditor = ref<InstanceType<typeof ApiDraftEditor>>()
@@ -169,6 +173,23 @@ const canSelectBinding = computed(() =>
     data.value.services.some((service) => acceptsService(group.product_id, service)),
   ),
 )
+const copyBindings = computed(() => ({
+  groups: bindings.data.value.groups.filter((group) =>
+    access.can('apis:write', 'api_group', group.id),
+  ),
+  services: bindings.data.value.services.filter((service) =>
+    access.can('apis:write', 'service', service.id),
+  ),
+}))
+function canCopy(row: APIListItem) {
+  return (
+    access.can('apis:read', 'api', row.id) &&
+    access.can('apis:write') &&
+    copyBindings.value.groups.some((group) =>
+      copyBindings.value.services.some((service) => acceptsService(group.product_id, service)),
+    )
+  )
+}
 const emptyFilters: {
   method: APIListQuery['method'] | ''
   group: string
@@ -479,6 +500,7 @@ async function canLeave() {
 defineExpose({ canLeave })
 function hideEditor() {
   editor.close()
+  copyPreview.value = undefined
   if (linkedAPIID.value) emit('navigate', 'apis', apiParams())
 }
 async function closeEditor() {
@@ -523,6 +545,7 @@ function open(row?: APIRoute, id = row?.id ?? '', afterSave = false) {
   else if (!startWorkspace()) return
   activeSection.value = id && id === linkedAPIID.value ? sectionParam.value : 'api-base'
   actionError.value = ''
+  copyPreview.value = undefined
   const group = groupsInContext.value.length === 1 ? groupsInContext.value[0].id : undefined
   return editor.start({ id, row, group })
 }
@@ -530,6 +553,7 @@ function open(row?: APIRoute, id = row?.id ?? '', afterSave = false) {
 watch([linkedAPIID, serviceFilter], ([id, service], [previous, previousService]) => {
   if ((id !== previous && id !== routeID.value) || service !== previousService) {
     editor.close()
+    copyPreview.value = undefined
     if (id) {
       testingID.value = ''
       importOpen.value = false
@@ -551,19 +575,32 @@ function startTest(row: APIListItem) {
   testingID.value = row.id
 }
 async function copy(row: APIListItem) {
-  if (!startWorkspace()) return
+  if (!canCopy(row) || !startWorkspace()) return
   const originalURL = props.params.toString()
   await run(async () => {
-    const api = await readAPI(row.id)
+    const preview = await managementRequest('get', '/apis/{id}/copy-preview', {
+      path: { id: row.id },
+    })
     if (props.params.toString() !== originalURL || route.value) return
-    if (!api) throw new Error(t('apiSelection.unavailableApi'))
-    const draft = open(api, '', true)
-    if (!draft) return
-    delete draft.key
-    delete draft.revision
-    delete draft.generation
-    draft.name += ' (copy)'
-    editor.requireSave()
+    // Draft editors share the stricter handwritten route model for schemas and methods.
+    const template = preview.draft as APIRoute
+    const nameSpace = displayNameLimit - countCodePoints(t('workspace.copyName', { name: '' }))
+    template.name = t('workspace.copyName', {
+      name: sliceCodePoints(preview.source.name, nameSpace).trimEnd(),
+    })
+    const group = copyBindings.value.groups.find((item) => item.id === template.group_id)
+    if (!group) template.group_id = ''
+    if (
+      !group ||
+      !copyBindings.value.services.some(
+        (service) =>
+          service.id === template.service_id && acceptsService(group.product_id, service),
+      )
+    )
+      template.service_id = ''
+    if (open(template, '', true)) {
+      copyPreview.value = { source: preview.source, requires_review: preview.requires_review }
+    }
   })
 }
 
@@ -691,18 +728,38 @@ async function save(stay = false) {
   return run(async () => {
     const id = routeID.value
     const section = activeSection.value
+    const source = copyPreview.value?.source
     const { product: _product, product_id: _productID, ...definition } = draft
     const saved = await admin.send<APIRoute>(id ? 'apis/' + id : 'apis', id ? 'PUT' : 'POST', {
       ...definition,
       path: businessPath(definition.path),
+      ...(source && {
+        copy_source: { api_id: source.api_id, kind: source.kind, revision: source.revision },
+      }),
     })
     if (route.value !== draft) return
+    if (source && saved.id && !access.can('apis:read', 'api', saved.id)) {
+      await access.refreshPermissions().catch(() => undefined)
+      if (!access.can('apis:read', 'api', saved.id)) {
+        hideEditor()
+        await refresh()
+        Message.success({
+          content: t('workspace.copySavedWithoutAccess', {
+            name: saved.name,
+            key: saved.key || saved.id,
+          }),
+          duration: 8000,
+        })
+        return
+      }
+    }
     open(saved, saved.id ?? id, true)
     activeSection.value = stay ? 'api-test' : section
     syncEditorURL()
     await refresh()
     if (status.value === 'ready') resetDependencies()
-  }, t('apIs.apiDraftSaved'))
+    Message.success(t('apIs.apiDraftSaved'))
+  })
 }
 useListPosition(() => !!(route.value || plan.value || importOpen.value || testing.value))
 </script>
@@ -866,7 +923,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
       v-if="canEditCurrent && actionError"
       type="error"
       role="alert"
-      >{{ actionError }}</Alert
+      >{{ uiMessage(actionError) }}</Alert
     >
     <Alert
       v-if="canEditCurrent && blocked"
@@ -885,10 +942,11 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
       ref="draftEditor"
       :api-id="routeID"
       :route="route"
-      :bindings="data"
+      :bindings="copyPreview ? copyBindings : data"
       :blocked="blocked || saving"
       :invalid-quantity="invalidQuantity"
       :review="importReview"
+      :copy-preview="copyPreview"
       v-model:section="activeSection"
       @save="save()"
     />
@@ -1176,6 +1234,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         :blocked="listStatus !== 'ready' || saving"
         :href="(row) => apiHref(row.id)"
         :can-test="(row) => canTestAPI(row.id)"
+        :can-copy="canCopy"
         @test="startTest"
         @copy="copy"
         @preview="(row) => preview([row.id])"

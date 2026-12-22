@@ -94,6 +94,10 @@ const statusLabel = {
   unsupported: 'importCandidates.unsupported',
   conflict: 'importCandidates.conflict',
 } as const
+function candidatePath(candidate: Candidate) {
+  const path = (reviewed.value[candidate.id] || candidate.route)?.path
+  return path && businessPath(path) ? path : ''
+}
 watch(
   draft,
   () => {
@@ -134,16 +138,13 @@ function review(candidate: Candidate) {
   const route = reviewed.value[candidate.id] || candidate.route
   if (!route) return
   const firstReview = !reviewed.value[candidate.id]
-  const derivedKey = [
-    route.method.toLowerCase(),
-    businessPath(route.path)
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-'),
-  ]
-    .join('-')
-    .replace(/-+/g, '-')
-    .slice(0, 65)
-    .replace(/-$/, '')
+  const path = businessPath(route.path)
+  const derivedKey = path
+    ? (route.method.toLowerCase() + '-' + path.toLowerCase().replace(/[^a-z0-9]+/g, '-'))
+        .replace(/-+/g, '-')
+        .slice(0, 65)
+        .replace(/-$/, '')
+    : ''
   emit(
     'review',
     { ...route, key: route.key || derivedKey },
@@ -372,6 +373,10 @@ function requestFields(route: APIRoute) {
             >{{ t('importCandidates.reviewDraft') }}</Button
           >
         </div>
+        <p v-if="candidatePath(candidate)">
+          {{ t('routeForm.publicPathPreview') }}
+          <code>{{ candidatePath(candidate) }}</code>
+        </p>
         <p class="muted">
           <code>{{ candidate.source.pointer }}</code
           >{{ candidate.source.operation_id ? ' · ' + candidate.source.operation_id : '' }}

@@ -6,6 +6,7 @@ export function useApiEditorFields(
   route: Readonly<Ref<APIRoute | undefined>>,
   activeSection: Ref<string>,
   invalidQuantity: Ref<boolean>,
+  copyingWithOmissions?: Readonly<Ref<boolean>>,
 ) {
   const editorForm = ref<HTMLFormElement>()
   watch(
@@ -63,6 +64,7 @@ export function useApiEditorFields(
     )) {
       const section = field.closest('[id^="api-"]:is(section, #api-response)')?.id
       if (!section || field.closest('.arco-modal')) continue
+      if (copyingWithOmissions?.value && field.closest('#api-outcomes, .error-rule')) continue
       const label =
         field.getAttribute('aria-label') ??
         field.labels?.[0]?.textContent?.trim() ??

@@ -86,10 +86,12 @@ func (c *importCandidate) applyExtensions() {
 	if ext.transfer != nil {
 		route.TransferPolicy = ext.transfer
 	}
+	sourceRecovery := ""
 	if ext.idempotency != nil {
-		if ext.idempotency.ResultPath != "" {
-			path, err := importedPublicPath(ext.idempotency.ResultPath)
-			if err != nil {
+		sourceRecovery = ext.idempotency.ResultPath
+		if sourceRecovery != "" && ext.task == nil {
+			path, err := proposeImportPath(sourceRecovery)
+			if err != nil || contract.ValidateServicePath(sourceRecovery) != nil {
 				c.Status = "unsupported"
 				c.diagnose("INVALID_RECOVERY_PATH", "The recovery path cannot be expressed as a public API business path.", "Fix the recovery path in the source operation.")
 				return
@@ -106,9 +108,8 @@ func (c *importCandidate) applyExtensions() {
 		route.CallPolicy = &contract.CallPolicy{PublicSemantics: "safe", ServiceSemantics: "safe"}
 	}
 	if task := ext.task; task != nil {
-		base, ok := importTaskBase(route.Path, task.Role)
-		sourceBase, sourceOK := importTaskBase(c.Source.Path, task.Role)
-		if !ok || !sourceOK || !slices.Equal(task.States, contract.TaskStates) {
+		sourceBase, ok := importTaskBase(c.Source.Path, task.Role)
+		if !ok || !slices.Equal(task.States, contract.TaskStates) {
 			c.Status = "unsupported"
 			c.diagnose("INVALID_TASK_RELATION", "The task role, states or operation path is inconsistent.", "Correct the public task metadata in the source.")
 			return
@@ -120,6 +121,26 @@ func (c *importCandidate) applyExtensions() {
 				c.diagnose("INVALID_TASK_RELATION", "The task relationship points outside the declared public family.", "Correct the related operation paths in the source.")
 				return
 			}
+		}
+		if sourceRecovery != "" {
+			_, expected := contract.TaskPath(sourceBase, "lookup")
+			if task.Role != "submit" || sourceRecovery != expected {
+				c.Status = "unsupported"
+				c.diagnose("INVALID_RECOVERY_PATH", "Task recovery must use the declared lookup path.", "Correct the recovery path in the source operation.")
+				return
+			}
+		}
+		base, err := proposeImportPath(sourceBase)
+		if err != nil {
+			base = contract.PublicRoutePrefix + initialAPIMajor + "/imported-task"
+			if c.Status == "ready" {
+				c.Status = "needs_review"
+			}
+			c.diagnose("INVALID_PUBLIC_PATH", "The task family needs a separate public business path.", "Choose one public base path for the related v1 drafts.")
+		}
+		_, route.Path = contract.TaskPath(base, task.Role)
+		if sourceRecovery != "" {
+			_, ext.idempotency.ResultPath = contract.TaskPath(base, "lookup")
 		}
 		route.Task = &contract.TaskOperation{
 			Family: task.Family, Version: initialAPIMajor, Role: task.Role, BasePath: base,
@@ -176,8 +197,15 @@ func importEventSchemas(media *openapi3.MediaType, policy *contract.PublicStream
 }
 
 func (c importCandidate) validateExtensions(route contract.Route) error {
-	if c.extensions.task != nil && !reflect.DeepEqual(c.Route.Task, route.Task) {
-		return errors.New("the reviewed task contract must match the declared task relationship")
+	if c.extensions.task != nil {
+		if route.Task == nil {
+			return errors.New("retain the declared task relationship")
+		}
+		expected := *c.Route.Task
+		expected.BasePath = route.Task.BasePath
+		if !reflect.DeepEqual(expected, *route.Task) {
+			return errors.New("the reviewed task contract must preserve the declared task relationship")
+		}
 	}
 	if c.extensions.stream != nil {
 		// Operational budgets are local configuration and may be reviewed independently.
@@ -192,8 +220,14 @@ func (c importCandidate) validateExtensions(route contract.Route) error {
 	if c.extensions.transfer != nil && !reflect.DeepEqual(c.extensions.transfer, route.TransferPolicy) {
 		return errors.New("the reviewed transfer policy must match the declared transfer extension")
 	}
-	if c.extensions.idempotency != nil && (route.CallPolicy == nil || !reflect.DeepEqual(c.extensions.idempotency, route.CallPolicy.Idempotency)) {
-		return errors.New("the reviewed recovery policy must match the declared idempotency extension")
+	if c.extensions.idempotency != nil {
+		expected := *c.extensions.idempotency
+		if c.extensions.task != nil && expected.ResultPath != "" {
+			_, expected.ResultPath = contract.TaskPath(route.Task.BasePath, "lookup")
+		}
+		if route.CallPolicy == nil || !reflect.DeepEqual(&expected, route.CallPolicy.Idempotency) {
+			return errors.New("the reviewed recovery policy must match the declared idempotency extension")
+		}
 	}
 	return nil
 }

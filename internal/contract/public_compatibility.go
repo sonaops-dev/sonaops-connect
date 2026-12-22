@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const PublicCompatibilityRulesVersion = 2
+const PublicCompatibilityRulesVersion = 3
 
 type CompatibilityLevel string
 
@@ -355,7 +355,7 @@ func (diff *PublicComparison) compareEnum(path string, before, after []json.RawM
 	if removed && direction == requestDirection {
 		level = PublicBreaking
 	} else if added && direction == responseDirection {
-		level = PublicReviewRequired
+		level = PublicBreaking
 	}
 	diff.add(path, level, "accepted or emitted enum values changed", before, after)
 }

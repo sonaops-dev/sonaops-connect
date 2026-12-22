@@ -89,6 +89,12 @@ func pattern(s string) ([]string, error) {
 	return segments, nil
 }
 
+// ValidateServicePath checks an upstream route template independently of the public URL.
+func ValidateServicePath(path string) error {
+	_, err := pattern(path)
+	return err
+}
+
 func validateRoute(r Route, inbound bool) error {
 	if inbound {
 		if _, err := inboundPattern(r.Path); err != nil {
@@ -122,7 +128,7 @@ func validateRoute(r Route, inbound bool) error {
 		!slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}, r.ServiceMethod) {
 		return errors.New("unsupported HTTP method")
 	}
-	if _, err := pattern(r.ServicePath); err != nil {
+	if err := ValidateServicePath(r.ServicePath); err != nil {
 		return err
 	}
 	if (r.TimeoutMS != 0 && !within(r.TimeoutMS, 100, 10000)) ||

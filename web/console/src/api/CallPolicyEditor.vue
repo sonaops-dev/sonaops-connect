@@ -42,9 +42,7 @@ const policy = defineModel<CallPolicy>()
         :model-value="!!policy.idempotency"
         @update:model-value="
           policy.idempotency =
-            $event === true
-              ? { required: true, retention_seconds: 86400, result_path: '/api/v1/results/{key}' }
-              : undefined
+            $event === true ? { required: true, retention_seconds: 86400 } : undefined
         "
         >{{ t('callPolicy.idempotency') }}</Checkbox
       >

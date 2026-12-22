@@ -208,8 +208,8 @@ func TestBreakingTaskChangeVersionsThePublishedFamily(t *testing.T) {
 	planner := newAPIVersionPlanner(live)
 	draft := api{Route: changed, Key: forms[0].Key, Generation: 3}
 	selection, decision, err := planner.selectDraft(draft, changed)
-	if err != nil || selection.SourceID == "" {
-		t.Fatalf("breaking task change was not isolated: %+v, %v", decision, err)
+	if err != nil || !requiresAPISuccessor(decision) {
+		t.Fatalf("breaking task change did not require a successor: %+v, %v", decision, err)
 	}
 	newFamily, decisions, err := planner.versionTaskFamilies([]apiSelection{selection}, []apiVersionDecision{decision}, []api{draft})
 	if err != nil || len(newFamily) != len(live) || len(decisions) != len(live) {
@@ -222,6 +222,77 @@ func TestBreakingTaskChangeVersionsThePublishedFamily(t *testing.T) {
 		}
 	}
 	if err := contract.ValidateTaskFamilies(mergeSelectedAPIs(live, newFamily)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBreakingChangesAdvanceEachTaskCohortTogether(t *testing.T) {
+	forms, err := buildTaskTemplate(taskTemplateInput{
+		Name: "Export", Key: "exports", GroupID: platform.UUID(), ServiceID: platform.UUID(),
+		PublicBasePath: "exports", ServiceBasePath: "/jobs", RecoverByKey: true,
+		StatusRetention: 172800, KeyRetention: 86400, ResultMode: "none",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var live []contract.Route
+	var v1Status, v2Submit api
+	for _, form := range forms {
+		for _, version := range []string{"v1", "v2"} {
+			route := form.Route
+			route.ID = platform.UUID()
+			route.ConsumerVersion = &contract.ConsumerVersion{FamilyID: form.Key, Version: version, State: contract.ConsumerActive}
+			setTaskVersion(&route, *route.Task, "/api/"+version+"/exports", version)
+			live = append(live, route)
+			switch {
+			case version == "v1" && route.Task.Role == "status":
+				v1Status = api{Route: route, Key: form.Key, Generation: 3}
+			case version == "v2" && route.Task.Role == "submit":
+				v2Submit = api{Route: route, Key: form.Key, Generation: 7}
+			}
+		}
+	}
+	// Process the newer cohort's draft first to verify that input order does not assign its major.
+	drafts := []api{v2Submit, v1Status}
+	planner := newAPIVersionPlanner(live)
+	var selections []apiSelection
+	var decisions []apiVersionDecision
+	for _, draft := range drafts {
+		route := draft.Route
+		task := *route.Task
+		task.StatusRetentionSeconds--
+		route.Task = &task
+		selection, decision, err := planner.selectDraft(draft, route)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selections = append(selections, selection)
+		decisions = append(decisions, decision)
+	}
+	selections, decisions, err = planner.versionTaskFamilies(selections, decisions, drafts)
+	if err != nil || len(selections) != len(live) {
+		t.Fatalf("both complete successor cohorts must be planned: %d, %v", len(selections), err)
+	}
+	versions := map[string]string{"v1": "v3", "v2": "v4"}
+	generations := map[string]int64{v1Status.ID: 3, v2Submit.ID: 7}
+	for i, selection := range selections {
+		source, ok := planner.published[selection.SourceID]
+		if !ok {
+			t.Fatalf("candidate is missing a published source: %+v", selection)
+		}
+		wantVersion := versions[source.Task.Version]
+		route := selection.Route
+		if route.ConsumerVersion.Version != wantVersion || route.Task.Version != wantVersion ||
+			route.Task.BasePath != "/api/"+wantVersion+"/exports" || selection.SourceGeneration != generations[source.ID] ||
+			selection.APIID == selection.SourceID || decisions[i].Version != wantVersion || decisions[i].Path != route.Path {
+			t.Fatalf("wrong successor for %s %s: %+v", source.Task.Version, source.Task.Role, selection)
+		}
+	}
+	candidate := mergeSelectedAPIs(live, selections)
+	if err := contract.ValidateTaskFamilies(candidate); err != nil {
+		t.Fatal(err)
+	}
+	if err := contract.ValidateConsumerVersions(candidate, true); err != nil {
 		t.Fatal(err)
 	}
 }

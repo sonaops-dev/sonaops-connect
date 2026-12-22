@@ -1,7 +1,9 @@
 package server
 
 import (
+	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,9 +23,18 @@ type apiVersionDecision struct {
 	Previous      string                     `json:"previous_version,omitempty"`
 }
 
+func (d *apiVersionDecision) setRoute(route contract.Route) {
+	d.APIID, d.Version, d.Method, d.Path = route.ID, route.ConsumerVersion.Version, route.Method, route.Path
+}
+
 type apiVersionPlanner struct {
 	published map[string]contract.Route
 	latest    map[string]uint64
+}
+
+func apiVersionNumber(version string) uint64 {
+	number, _ := strconv.ParseUint(strings.TrimPrefix(version, "v"), 10, 64)
+	return number
 }
 
 func newAPIVersionPlanner(routes []contract.Route) apiVersionPlanner {
@@ -31,14 +42,13 @@ func newAPIVersionPlanner(routes []contract.Route) apiVersionPlanner {
 	for _, route := range routes {
 		p.published[route.ID] = route
 		v := route.ConsumerVersion
-		number, _ := strconv.ParseUint(strings.TrimPrefix(v.Version, "v"), 10, 64)
-		p.latest[v.FamilyID] = max(p.latest[v.FamilyID], number)
+		p.latest[v.FamilyID] = max(p.latest[v.FamilyID], apiVersionNumber(v.Version))
 	}
 	return p
 }
 
 func (p apiVersionPlanner) selectDraft(draft api, route contract.Route) (apiSelection, apiVersionDecision, error) {
-	selection := apiSelection{APIID: draft.ID}
+	selection := apiSelection{APIID: draft.ID, SourceGeneration: draft.Generation}
 	decision := apiVersionDecision{Name: route.Name}
 	prior, published := p.published[draft.ID]
 	if !published && p.latest[draft.Key] != 0 {
@@ -52,7 +62,7 @@ func (p apiVersionPlanner) selectDraft(draft api, route contract.Route) (apiSele
 		}
 		decision.Previous = route.ConsumerVersion.Version
 	}
-	major, _, err := contract.ParseBusinessAPIPath(route.Path)
+	major, business, err := contract.ParseBusinessAPIPath(route.Path)
 	if err != nil || major != route.ConsumerVersion.Version {
 		return selection, decision, releaseFault{"The draft path must match its assigned public version"}
 	}
@@ -64,25 +74,30 @@ func (p apiVersionPlanner) selectDraft(draft api, route contract.Route) (apiSele
 		if len(comparison.Changed) != 0 {
 			decision.Compatibility = comparison.Changed[0].Compatibility
 		}
-		if c := decision.Compatibility; c != nil && (c.Classification == contract.PublicBreaking || c.Classification == contract.PublicUnknown) {
-			selection.Route = route
-			if err := p.fork(&selection, draft); err != nil {
-				return selection, decision, err
-			}
-			route = selection.Route
-		}
 	}
 	selection.Route = route
-	decision.APIID, decision.Version, decision.Method, decision.Path = route.ID, route.ConsumerVersion.Version, route.Method, route.Path
+	// Published task cohorts get their next major together, after all drafts are known.
+	if requiresAPISuccessor(decision) && (prior.Task == nil || route.Task == nil) {
+		number := p.latest[route.ConsumerVersion.FamilyID] + 1
+		if number == 0 {
+			return selection, decision, releaseFault{"API version sequence is exhausted"}
+		}
+		p.fork(&selection, draft, number)
+		selection.Route.Path, err = contract.BuildBusinessAPIPath(selection.Route.ConsumerVersion.Version, business)
+		if err != nil {
+			return selection, decision, err
+		}
+	}
+	decision.setRoute(selection.Route)
 	return selection, decision, nil
 }
 
-func (p apiVersionPlanner) fork(selection *apiSelection, draft api) error {
+func requiresAPISuccessor(decision apiVersionDecision) bool {
+	return decision.Compatibility != nil && decision.Compatibility.Classification != contract.PublicCompatible
+}
+
+func (p apiVersionPlanner) fork(selection *apiSelection, draft api, number uint64) {
 	family := selection.Route.ConsumerVersion.FamilyID
-	number := max(p.latest[family], 1) + 1
-	if number == 0 {
-		return releaseFault{"API version sequence is exhausted"}
-	}
 	p.latest[family] = number
 	selection.SourceID, selection.SourceGeneration = draft.ID, draft.Generation
 	selection.APIID = platform.UUID()
@@ -90,51 +105,65 @@ func (p apiVersionPlanner) fork(selection *apiSelection, draft api) error {
 	selection.Route.ConsumerVersion = &contract.ConsumerVersion{
 		FamilyID: family, Version: "v" + strconv.FormatUint(number, 10), State: contract.ConsumerActive,
 	}
-	_, business, err := contract.ParseBusinessAPIPath(selection.Route.Path)
-	if err != nil {
-		return err
-	}
-	selection.Route.Path, err = contract.BuildBusinessAPIPath(selection.Route.ConsumerVersion.Version, business)
-	return err
 }
 
 func (p apiVersionPlanner) versionTaskFamilies(selections []apiSelection, decisions []apiVersionDecision, drafts []api) ([]apiSelection, []apiVersionDecision, error) {
-	type taskFamily struct{ name, version string }
+	type taskFamily struct {
+		name  string
+		major uint64
+	}
 	type taskDeclaration struct{ name, version, base string }
 	members := map[taskFamily][]string{}
+	latest := map[string]uint64{}
 	for id, route := range p.published {
 		if task := route.Task; task != nil {
+			major := apiVersionNumber(task.Version)
+			latest[task.Family] = max(latest[task.Family], major)
 			if route.ConsumerVersion.State != contract.ConsumerRetired {
-				family := taskFamily{task.Family, task.Version}
+				family := taskFamily{task.Family, major}
 				members[family] = append(members[family], id)
 			}
 		}
 	}
 	selected := make(map[string]int, len(drafts))
 	unpublished := map[taskDeclaration]bool{}
+	upgrades := map[taskFamily]int{}
 	for i, draft := range drafts {
 		selected[draft.ID] = i
-		if _, published := p.published[draft.ID]; !published && draft.Task != nil {
-			task := draft.Task
-			declaration := taskDeclaration{task.Family, task.Version, task.BasePath}
-			unpublished[declaration] = true
+		candidate := selections[i].Route.Task
+		if candidate == nil {
+			continue
+		}
+		prior, published := p.published[draft.ID]
+		if !published {
+			unpublished[taskDeclaration{candidate.Family, candidate.Version, candidate.BasePath}] = true
+			continue
+		}
+		if prior.Task != nil && requiresAPISuccessor(decisions[i]) {
+			family := taskFamily{prior.Task.Family, apiVersionNumber(prior.Task.Version)}
+			if _, exists := upgrades[family]; !exists {
+				upgrades[family] = i
+			}
 		}
 	}
-	processed := map[taskFamily]bool{}
-	for i, selection := range selections {
-		priorTask, candidate := p.published[drafts[i].ID].Task, selection.Route.Task
-		if selection.SourceID == "" || priorTask == nil || candidate == nil {
-			continue
-		}
-		family := taskFamily{priorTask.Family, priorTask.Version}
-		if processed[family] {
-			continue
-		}
-		processed[family] = true
+	families := slices.SortedFunc(maps.Keys(upgrades), func(a, b taskFamily) int {
+		return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.major, b.major))
+	})
+	for _, family := range families {
+		candidate := selections[upgrades[family]].Route.Task
 		if unpublished[taskDeclaration{candidate.Family, candidate.Version, candidate.BasePath}] {
 			return nil, nil, releaseFault{"A new task operation must start at v1 and cannot join a successor task family"}
 		}
-		version := selection.Route.ConsumerVersion.Version
+		last := latest[candidate.Family]
+		for _, id := range members[family] {
+			last = max(last, p.latest[p.published[id].ConsumerVersion.FamilyID])
+		}
+		number := last + 1
+		if number == 0 {
+			return nil, nil, releaseFault{"API version sequence is exhausted"}
+		}
+		latest[candidate.Family] = number
+		version := "v" + strconv.FormatUint(number, 10)
 		_, business, err := contract.ParseBusinessAPIPath(candidate.BasePath)
 		if err != nil {
 			return nil, nil, err
@@ -145,41 +174,23 @@ func (p apiVersionPlanner) versionTaskFamilies(selections []apiSelection, decisi
 		}
 		slices.Sort(members[family])
 		for _, id := range members[family] {
-			j, exists := selected[id]
-			if !exists {
-				peer := p.published[id]
-				item := apiSelection{APIID: id, Route: peer}
-				if err := p.fork(&item, api{Route: peer}); err != nil {
-					return nil, nil, err
+			j, explicit := selected[id]
+			draft := api{Route: p.published[id]}
+			task := candidate
+			if explicit {
+				draft, task = drafts[j], selections[j].Route.Task
+				if task == nil || task.Family != candidate.Family || task.BasePath != candidate.BasePath {
+					return nil, nil, releaseFault{"Select consistent task definitions for every operation in the new version"}
 				}
-				if item.Route.ConsumerVersion.Version != version {
-					return nil, nil, releaseFault{"All operations in a task family must advance to the same public version"}
-				}
-				setTaskVersion(&item.Route, *candidate, base, version)
-				selections = append(selections, item)
-				decisions = append(decisions, apiVersionDecision{
-					APIID: item.APIID, Name: peer.Name, Version: item.Route.ConsumerVersion.Version,
-					Previous: peer.ConsumerVersion.Version, Method: item.Route.Method, Path: item.Route.Path,
-				})
-				continue
+			} else {
+				j = len(selections)
+				selections = append(selections, apiSelection{Route: draft.Route})
+				decisions = append(decisions, apiVersionDecision{Name: draft.Name, Previous: draft.ConsumerVersion.Version})
 			}
 			item := &selections[j]
-			task := item.Route.Task
-			if task == nil || task.Family != candidate.Family || task.BasePath != candidate.BasePath {
-				return nil, nil, releaseFault{"Select consistent task definitions for every operation in the new version"}
-			}
-			if item.SourceID == "" {
-				if err := p.fork(item, drafts[j]); err != nil {
-					return nil, nil, err
-				}
-			}
-			if item.Route.ConsumerVersion.Version != version {
-				return nil, nil, releaseFault{"All operations in a task family must advance to the same public version"}
-			}
+			p.fork(item, draft, number)
 			setTaskVersion(&item.Route, *task, base, version)
-			decisions[j].APIID = item.APIID
-			decisions[j].Version = item.Route.ConsumerVersion.Version
-			decisions[j].Method, decisions[j].Path = item.Route.Method, item.Route.Path
+			decisions[j].setRoute(item.Route)
 		}
 	}
 	return selections, decisions, nil
@@ -264,6 +275,9 @@ FROM management.apis a JOIN management.services u ON u.id=$2 WHERE a.id=$1 FOR U
 		return releaseFault{"Source API is no longer published"}
 	}
 	prior, route := live[i], selection.Route
+	if err := checkAPIPath(ctx, tx, route, ""); err != nil {
+		return err
+	}
 	if err := authorizeVersionDraftReset(ctx, tx, prior, selection); err != nil {
 		return err
 	}

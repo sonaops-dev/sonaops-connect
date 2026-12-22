@@ -569,6 +569,12 @@ export default {
     'Retiring {version} ends access permanently. Review the migration impact and remove remaining grants before confirming.',
   'apiVersion.firstRelease': 'First release as {version}',
   'apiVersion.grantsRemain': 'Remove the existing grants before retiring this version.',
+  'apiVersion.replacementUnavailable':
+    'Select an active replacement with an enabled API and service.',
+  'apiVersion.taskDependencyDeprecation':
+    'Deprecate the task submission API before deprecating this required operation.',
+  'apiVersion.taskDependencyRetirement':
+    'Retire the task submission API before retiring this required operation.',
   'apiVersion.noGrantsRemain': 'No existing grants.',
   'apiVersion.recentCalls': 'Calls to this version in the past 7 days ({count})',
   'apiVersion.replacementCalls': 'Calls to the replacement ({count})',
@@ -1591,6 +1597,8 @@ export default {
   'routeForm.publicMethod': 'Public method',
   'routeForm.publicPath': 'Public path',
   'routeForm.businessPath': 'Business path',
+  'routeForm.invalidBusinessPath':
+    'Enter a valid business path without the API prefix or a version segment.',
   'routeForm.publicPathPreview': 'Draft public path',
   'routeForm.publicRequest': 'Public request',
   'routeForm.publicResponse': 'Public response',
@@ -2184,7 +2192,26 @@ export default {
   'workspace.dirty': 'Unsaved changes',
   'workspace.publishSelected': 'Publish selected APIs',
   'workspace.unpublished': 'Unpublished changes',
-  'workspace.copy': 'Copy API',
+  'workspace.copy': 'Copy as New API',
+  'workspace.copyName': '{name} copy',
+  'workspace.copySource': 'Source {name} · {version}',
+  'workspace.copySavedDraft': 'Saved draft',
+  'workspace.copyRevision': 'Source revision',
+  'workspace.copyPath': 'Enter a new business path. The first release will be v1.',
+  'workspace.copyReview':
+    'Review omitted bindings, values, Schema references and links. Complete the copied success and error rules before publishing.',
+  'workspace.copyDependencies':
+    'Select a destination group and a service available to its product.',
+  'workspace.copyGeneratedKey': 'Assigned when the new draft is saved',
+  'workspace.copyPathConflict': 'This method and business path conflict with another API.',
+  'workspace.copyRecoveryUnavailable': 'Select an active recovery API in the destination product.',
+  'workspace.copySchemaUnavailable':
+    'You cannot use one or more shared schemas in this draft. Replace the references or request access.',
+  'workspace.copySchemaReviewRequired':
+    'Replace shared Schema references that contain defaults, enumerations or descriptions.',
+  'workspace.copySourceChanged': 'The source revision changed. Reopen Copy as New API to use it.',
+  'workspace.copySavedWithoutAccess':
+    '{name} ({key}) was saved to the destination API group. Opening it requires read access.',
   'workspace.publish': 'Preview and publish',
   'workspace.selectedOnly':
     'Only the selected API revisions will be published. Other drafts remain unchanged.',

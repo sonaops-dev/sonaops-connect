@@ -621,6 +621,7 @@ VALUES ($1,$2,'apis:read','api',$3,$4)`, managementAccess(selectionContext).Acto
 	}
 	verifyAPIDraftGroupMoveWithOneConnection(t, ctx, s, current)
 	verifyManagedAPIVersions(t, ctx, s, up.ID, group)
+	verifyStaleSelectedDraftPublication(t, ctx, s, up.ID, group)
 }
 
 func verifyAPIDraftGroupMoveWithOneConnection(t *testing.T, admin context.Context, s *service, draft api) {

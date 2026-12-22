@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { toRef, watch } from 'vue'
-import { Button, Input } from '@arco-design/web-vue'
+import { Alert, Button, Input } from '@arco-design/web-vue'
 import { t } from '../../../shared/src/locale'
 import CopyButton from '../../../shared/src/CopyButton.vue'
 import type { APIRoute } from '../../../shared/src/api'
 import RouteForm from '../RouteForm.vue'
 import SuggestKey from '../SuggestKey.vue'
 import type { GroupChoice, ServiceChoice } from '../consoleAPI'
+import type { ManagementResponse } from '../managementAPI'
 import type { ApiImportReview } from './useApiDraft'
 import { useApiEditorFields } from './useApiEditorFields'
 
@@ -17,6 +18,10 @@ const props = defineProps<{
   blocked: boolean
   invalidQuantity: boolean
   review?: ApiImportReview
+  copyPreview?: Pick<
+    ManagementResponse<'/apis/{id}/copy-preview', 'get'>,
+    'source' | 'requires_review'
+  >
 }>()
 const emit = defineEmits<{ save: [] }>()
 const section = defineModel<string>('section', { required: true })
@@ -24,6 +29,7 @@ const { editorForm, invalidFields, focusField, validateEditor } = useApiEditorFi
   toRef(() => props.route),
   section,
   toRef(() => props.invalidQuantity),
+  toRef(() => props.copyPreview?.requires_review === true),
 )
 watch(
   () => props.route,
@@ -36,6 +42,27 @@ defineExpose({ validate: () => validateEditor(props.route) })
 </script>
 
 <template>
+  <Alert
+    v-if="copyPreview"
+    type="info"
+    class="copy-source"
+  >
+    <p>
+      {{
+        t('workspace.copySource', {
+          name: copyPreview.source.name,
+          version: copyPreview.source.version ?? t('workspace.copySavedDraft'),
+        })
+      }}
+      <code>{{ copyPreview.source.path }}</code>
+    </p>
+    <p>
+      {{ t('workspace.copyRevision') }} <code>{{ copyPreview.source.revision }}</code>
+    </p>
+    <p>{{ t('workspace.copyPath') }}</p>
+    <p v-if="copyPreview.requires_review">{{ t('workspace.copyReview') }}</p>
+    <p v-if="!route.group_id || !route.service_id">{{ t('workspace.copyDependencies') }}</p>
+  </Alert>
   <section
     v-if="review?.warnings.length"
     class="panel padded import-warnings"
@@ -93,7 +120,11 @@ defineExpose({ validate: () => validateEditor(props.route) })
         <label
           >{{ t('apIs.stableApiKey')
           }}<span
-            v-if="apiId"
+            v-if="copyPreview"
+            class="stable-key"
+            >{{ t('workspace.copyGeneratedKey') }}</span
+          ><span
+            v-else-if="apiId"
             class="stable-key"
             ><code>{{ route.key }}</code
             ><CopyButton
@@ -117,6 +148,16 @@ defineExpose({ validate: () => validateEditor(props.route) })
 </template>
 
 <style scoped>
+.copy-source {
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.copy-source p {
+  margin-block: 0 4px;
+}
+.copy-source p:last-child {
+  margin-bottom: 0;
+}
 .import-warnings {
   margin-bottom: 16px;
 }

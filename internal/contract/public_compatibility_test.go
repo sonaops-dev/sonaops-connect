@@ -58,7 +58,7 @@ func TestPublicCompatibilityPropagatesRequestAndResponseDirection(t *testing.T) 
 			field := next.PublicResponse.Schema.Properties["state"]
 			field.Enum = append(field.Enum, json.RawMessage(`"c"`))
 			next.PublicResponse.Schema.Properties["state"] = field
-		}, PublicReviewRequired, "/public_response/schema/properties/state/enum"},
+		}, PublicBreaking, "/public_response/schema/properties/state/enum"},
 		{"closed response adds field", func(next *PublicAPI) {
 			next.PublicResponse.Schema.Properties["detail"] = Schema{Type: "string"}
 		}, PublicBreaking, "/public_response/schema/properties/detail"},

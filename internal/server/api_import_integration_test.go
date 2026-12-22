@@ -14,15 +14,17 @@ func verifyAPIImportLifecycle(t *testing.T, ctx context.Context, s *service, ser
 	const doc = `openapi: 3.2.0
 info: {title: Previewed import, version: 1.0.0}
 paths:
-  /import-one:
+  /api/import-one:
     get:
+      operationId: importOne
       responses:
         "200":
           description: Success
           content:
             application/json: {schema: {type: string}}
-  /import-two:
+  /v2/import-one:
     get:
+      operationId: importTwo
       responses:
         "200":
           description: Success
@@ -36,8 +38,22 @@ paths:
 	}
 	plan := apiImportPlanInput{Source: source}
 	for i, key := range []string{"orders.import-one", "orders.import-two"} {
-		plan.Selections = append(plan.Selections, apiImportSelection{candidates[i].ID, key, candidates[i].Route, true})
+		candidate := candidates[i]
+		if candidate.Status != "needs_review" || candidate.Route.Path != "/api/v1/import-one" ||
+			candidate.Route.ServicePath != candidate.Source.Path {
+			t.Fatalf("expected an editable collision with the original service path: %+v", candidate)
+		}
+		plan.Selections = append(plan.Selections, apiImportSelection{candidate.ID, key, candidate.Route, true})
 	}
+	if _, err := s.planAPIImport(ctx, plan); err == nil {
+		t.Fatal("two drafts with the same final public route passed review")
+	}
+	plan.Selections[1].Route.Path = "/api/v1/import-two"
+	plan.Selections[1].Route.ServicePath = "/import-two"
+	if _, err := s.planAPIImport(ctx, plan); err == nil {
+		t.Fatal("import changed the original upstream route")
+	}
+	plan.Selections[1].Route.ServicePath = "/v2/import-one"
 	checkCount := func(expected int) {
 		t.Helper()
 		var count int
@@ -70,6 +86,10 @@ paths:
 			items, err := s.applyAPIImport(ctx, apiImportApply{plan, review.Digest})
 			if err == nil && len(items) != 2 {
 				err = errors.New("import did not return the complete draft selection")
+			}
+			if err == nil && (items[0].Path != "/api/v1/import-one" || items[0].ServicePath != "/api/import-one" ||
+				items[1].Path != "/api/v1/import-two" || items[1].ServicePath != "/v2/import-one") {
+				err = errors.New("import did not keep public and service paths independent")
 			}
 			first <- err
 		}()

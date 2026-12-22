@@ -13,6 +13,9 @@ func validateConsumerVersionChanges(ctx context.Context, tx pgx.Tx, current, can
 	if err := contract.ValidateConsumerVersions(candidate, true); err != nil {
 		return releaseFault{err.Error()}
 	}
+	if err := validateTaskConsumerLifecycle(candidate); err != nil {
+		return err
+	}
 	before := make(map[string]contract.Route, len(current))
 	for _, route := range current {
 		before[route.ID] = route

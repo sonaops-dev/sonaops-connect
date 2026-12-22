@@ -294,11 +294,14 @@ func (s *service) createTaskTemplate(ctx context.Context, in taskTemplateApply) 
 	if in.Revision != plan.Revision {
 		return nil, releaseFault{"Task template changed; preview it again"}
 	}
-	tx, err := s.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if _, err := lockAPIPaths(ctx, tx); err != nil {
+		return nil, err
+	}
 	// Hold the current service configuration until the entire draft family has been created.
 	var revision string
 	if err = tx.QueryRow(ctx, "SELECT published_revision_id::text FROM management.services WHERE id=$1 AND enabled FOR SHARE", in.Input.ServiceID).Scan(&revision); err != nil {

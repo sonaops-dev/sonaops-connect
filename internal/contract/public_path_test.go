@@ -1,6 +1,9 @@
 package contract
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestCanonicalBusinessAPIPath(t *testing.T) {
 	const business = "demo/api/inventory/{id}"
@@ -20,6 +23,24 @@ func TestCanonicalBusinessAPIPath(t *testing.T) {
 	for _, bad := range []string{"/api/demo/inventory", "/api/v01/demo", "/api/v0/demo", "/api/V1/demo", "/api/v18446744073709551616/demo", "/api/v1/demo/v2", "/api/v1/api/demo", "/api/v1/"} {
 		if _, _, err := ParseBusinessAPIPath(bad); err == nil {
 			t.Errorf("accepted invalid public path %q", bad)
+		}
+	}
+	const prefix = "/api/v1/"
+	largeDotted := strings.Repeat("资", 85) + "."
+	maxPath := prefix + strings.Repeat("a", 80) + "/" + largeDotted + "/" + strings.Repeat("b", 165) + "."
+	for _, path := range []string{prefix + "demo/资料.json/{id}/{ID}", prefix + largeDotted, maxPath} {
+		if _, _, err := ParseBusinessAPIPath(path); err != nil {
+			t.Errorf("rejected valid public path %q: %v", path, err)
+		}
+	}
+	for _, path := range []string{
+		maxPath + "b",
+		prefix + strings.Repeat("资", 86) + ".",
+		prefix + "invalid?.json",
+		prefix + "line\n.json",
+	} {
+		if _, _, err := ParseBusinessAPIPath(path); err == nil {
+			t.Errorf("accepted invalid public path %q", path)
 		}
 	}
 }

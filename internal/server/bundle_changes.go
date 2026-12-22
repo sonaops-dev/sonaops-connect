@@ -283,6 +283,9 @@ ON CONFLICT DO NOTHING`, id, schema.Revision, schema.Definition, actor(ctx).ID);
 		}
 		hasChanges = true
 		route := item.Route
+		if err := checkAPIPath(ctx, tx, route, route.ID); err != nil {
+			return false, err
+		}
 		draft, err := draftDefinition(route)
 		if err != nil {
 			return false, err
