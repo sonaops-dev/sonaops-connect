@@ -928,7 +928,6 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     :reload="refresh"
     :error="actionError"
   >
-    <template #after-title><ProductFilter /></template>
     <template #actions>
       <Dropdown
         v-if="entries.length || hasFilters || (access.can('apis:write') && canSelectBinding)"
@@ -994,7 +993,9 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
       </Button>
     </Alert>
     <section
-      v-if="entries.length || canSelectBinding || !access.isAdmin() || hasFilters"
+      v-if="
+        entries.length || products.length || canSelectBinding || !access.isAdmin() || hasFilters
+      "
       class="panel list-surface"
     >
       <div
@@ -1014,6 +1015,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         :loading="directoryBusy"
         @search="applyFilters"
       >
+        <ProductFilter class="list-toolbar__field" />
         <template #query>
           <Input
             v-model="draftSearch"
