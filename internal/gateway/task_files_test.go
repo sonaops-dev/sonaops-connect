@@ -8,10 +8,24 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sonaops/sonaops-connect/internal/contract"
 )
+
+type taskUploadRecorder struct {
+	*httptest.ResponseRecorder
+	interrupted atomic.Bool
+}
+
+func (w *taskUploadRecorder) SetReadDeadline(deadline time.Time) error {
+	if !deadline.IsZero() && !deadline.After(time.Now()) {
+		w.interrupted.Store(true)
+	}
+	return nil
+}
 
 func TestRawTaskChecksDigestAndStableFingerprintBeforeAcceptance(t *testing.T) {
 	const (
@@ -92,9 +106,9 @@ func TestRawTaskChecksDigestAndStableFingerprintBeforeAcceptance(t *testing.T) {
 		t.Fatal("simulation accepted an incorrect sample digest")
 	}
 
-	run := func(payload, digest, key string, length int64) (*httptest.ResponseRecorder, callRecord) {
+	run := func(t *testing.T, payload, digest, key string, length int64) (*httptest.ResponseRecorder, callRecord) {
 		t.Helper()
-		recorder := httptest.NewRecorder()
+		recorder := &taskUploadRecorder{ResponseRecorder: httptest.NewRecorder()}
 		request := httptest.NewRequest("POST", item.spec.Path, strings.NewReader(payload))
 		request.ContentLength = length
 		request.Header.Set("Content-Type", "multipart/form-data; boundary=file")
@@ -110,19 +124,24 @@ func TestRawTaskChecksDigestAndStableFingerprintBeforeAcceptance(t *testing.T) {
 		mapped, err := item.plan.Build(input, contract.Invocation{})
 		if err != nil {
 			respondInputError(recorder, &record, mappingError(err))
-			return recorder, record
+			return recorder.ResponseRecorder, record
 		}
 		if err := bindIdempotency(request, item, input, &mapped); err != nil {
 			t.Fatal(err)
 		}
 		request, finish := beginTransfer(recorder, request, item, &mapped, nil, nil)
-		defer finish()
+		defer func() {
+			finish()
+			if (record.code == "CONTENT_DIGEST_MISMATCH" || recorder.Code == 202) && recorder.interrupted.Load() {
+				t.Error("completed upload interrupted the HTTP connection's reader")
+			}
+		}()
 		if err := requireRawByte(request, item, mapped); err != nil {
 			t.Fatal(err)
 		}
 		item.sendTransfer(recorder, request, &record, mapped, "trusted")
 		record.settle()
-		return recorder, record
+		return recorder.ResponseRecorder, record
 	}
 	for _, test := range []struct {
 		name, payload, digest, key string
@@ -139,7 +158,7 @@ func TestRawTaskChecksDigestAndStableFingerprintBeforeAcceptance(t *testing.T) {
 		{"truncated fixed body", original[:len(original)-1], contentDigest(original), "truncated-key", int64(len(original)), 504, "OUTCOME_UNKNOWN"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			response, record := run(test.payload, test.digest, test.key, test.length)
+			response, record := run(t, test.payload, test.digest, test.key, test.length)
 			if response.Code != test.status || record.code != test.code {
 				t.Fatalf("HTTP %d, audit %s, response %s", response.Code, record.code, response.Body)
 			}

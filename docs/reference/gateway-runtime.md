@@ -11,7 +11,7 @@ Choose eligible primaries before backups. Each instance tracks its own nodes. Ac
 ## Delivery and recovery
 
 - Negotiate the complete `Accept` header before dispatch and validate the actual media. Acquire transfer leases before probing a required Raw body of unknown length. Count the probe byte once. Confirm upload completion and check known download size against the remaining budget before committing success.
-- Enforce idle, read, write and total limits throughout. Recheck authorization, token lifetime and leases on long connections. After output starts, emit only a declared stream error or terminate. Never append JSON to a failed binary transfer.
+- Enforce idle, read, write and total limits throughout. Scope Raw upload read deadlines to the body reads so that finishing a transfer leaves the connection ready for another request. Recheck authorization, token lifetime and leases on long connections. After output starts, emit only a declared stream error or terminate. Never append JSON to a failed binary transfer.
 - A potentially sent write with no confirmed effect yields `OUTCOME_UNKNOWN`. Look up the operation using its declared recovery key. Never automatically replay a possibly sent write, opaque upload or started output stream. Follow the [task contract](api-contracts.md) for durable recovery.
 
 ## Read the final outcome

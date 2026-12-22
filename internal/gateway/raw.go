@@ -100,6 +100,8 @@ type rawUploadReader struct {
 	budget     byteBudget
 	read       int64
 	length     int64
+	readMu     sync.Mutex
+	reading    bool
 	complete   atomic.Bool
 	err        error
 	done       chan struct{}
@@ -109,12 +111,22 @@ type rawUploadReader struct {
 }
 
 func (r *rawUploadReader) Read(p []byte) (int, error) {
+	r.readMu.Lock()
 	if r.ctx.Err() != nil {
+		r.readMu.Unlock()
 		return 0, executionCause(r.ctx)
 	}
 	deadline, timeoutCause := transferReadDeadline(r.ctx, time.Now().Add(r.idle), r.lifetime)
+	r.reading = true
 	_ = r.controller.SetReadDeadline(deadline)
+	r.readMu.Unlock()
+
 	n, err := r.budget.read(r.ReadCloser, p)
+	r.readMu.Lock()
+	r.reading = false
+	_ = r.controller.SetReadDeadline(time.Time{})
+	r.readMu.Unlock()
+
 	var timeout net.Error
 	if errors.As(err, &timeout) && timeout.Timeout() && !time.Now().Before(deadline) &&
 		(r.ctx.Err() == nil || errors.Is(executionCause(r.ctx), context.Canceled)) {
@@ -144,6 +156,16 @@ func (r *rawUploadReader) Read(p []byte) (int, error) {
 		r.finish(err)
 	}
 	return n, err
+}
+
+func (r *rawUploadReader) interruptRead() {
+	r.readMu.Lock()
+	defer r.readMu.Unlock()
+	// Expiring the socket after the body read can cancel net/http's
+	// background read and poison the context for the next request.
+	if r.reading {
+		_ = r.controller.SetReadDeadline(time.Now())
+	}
 }
 
 // Socket deadlines may cancel net/http's request context before its own
@@ -210,6 +232,7 @@ func beginTransfer(w http.ResponseWriter, r *http.Request, item *route, mapped *
 	_ = controller.SetReadDeadline(time.Time{})
 	_ = controller.SetWriteDeadline(time.Time{})
 	_ = controller.EnableFullDuplex()
+	var interruptUpload func()
 	if mapped.Raw != nil {
 		upload := &rawUploadReader{
 			ReadCloser: mapped.Raw.Reader, ctx: ctx, controller: controller, state: state,
@@ -224,13 +247,12 @@ func beginTransfer(w http.ResponseWriter, r *http.Request, item *route, mapped *
 			Reader:      upload,
 			ContentType: mapped.Raw.ContentType, Length: mapped.Raw.Length,
 		}
+		interruptUpload = upload.interruptRead
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		watchContinuous(ctx, 5*time.Second, check, updates, cancel, func() {
-			_ = controller.SetReadDeadline(time.Now())
-		})
+		watchContinuous(ctx, 5*time.Second, check, updates, cancel, interruptUpload)
 	}()
 	return r.WithContext(ctx), func() {
 		cancel(nil)
