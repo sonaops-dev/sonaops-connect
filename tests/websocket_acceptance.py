@@ -6,17 +6,17 @@ import os
 import secrets
 import socket
 import struct
-from functools import partial
 import urllib.request
+from functools import partial
 from urllib.parse import urlsplit
 
-from sample_fixtures import exchange_case, sample_for
+from sample_fixtures import api_draft, exchange_case, sample_for
 from websocket_fixture import accept_key, read_frame, write_frame
 
 
 def publish_socket(a, admin, base, service):
     prefix = "/manage/admin"
-    path = "/api/socket"
+    path = "/api/v1/socket"
     origin = "https://ws-client.fixture.invalid"
 
     def schema(*fields):
@@ -25,44 +25,46 @@ def publish_socket(a, admin, base, service):
     route = admin.post(
         a.console,
         prefix + "/apis",
-        {
-            "name": "Protected WebSocket session",
-            "group_id": base["group_id"],
-            "service_id": service["id"],
-            "method": "GET",
-            "path": path,
-            "service_method": "GET",
-            "service_path": "/fixture-websocket",
-            "request_mode": "transform",
-            "response_mode": "transform",
-            "public_request": {"format": "none"},
-            "service_request": {"format": "none"},
-            "bindings": [],
-            "public_response": {"mode": "session", "format": "websocket", "status": 101},
-            "outcome": {"success_statuses": [101], "errors": []},
-            "websocket_policy": {
-                "allowed_origins": [origin, a.portal]
-                if a.portal.startswith("https:")
-                else [origin],
-                "max_message_bytes": 512,
-                "max_messages": 10,
-                "max_bytes": 4096,
-                "max_duration_ms": 15000,
-                "idle_timeout_ms": 3000,
-                "heartbeat_interval_ms": 500,
-                "write_timeout_ms": 2000,
-                "client_to_service": {
-                    "input": schema("text"),
-                    "output": schema("value"),
-                    "mapping": {"properties": {"value": {"from": "text"}}},
+        api_draft(
+            {
+                "name": "Protected WebSocket session",
+                "group_id": base["group_id"],
+                "service_id": service["id"],
+                "method": "GET",
+                "path": path,
+                "service_method": "GET",
+                "service_path": "/fixture-websocket",
+                "request_mode": "transform",
+                "response_mode": "transform",
+                "public_request": {"format": "none"},
+                "service_request": {"format": "none"},
+                "bindings": [],
+                "public_response": {"mode": "session", "format": "websocket", "status": 101},
+                "outcome": {"success_statuses": [101], "errors": []},
+                "websocket_policy": {
+                    "allowed_origins": [origin, a.portal]
+                    if a.portal.startswith("https:")
+                    else [origin],
+                    "max_message_bytes": 512,
+                    "max_messages": 10,
+                    "max_bytes": 4096,
+                    "max_duration_ms": 15000,
+                    "idle_timeout_ms": 3000,
+                    "heartbeat_interval_ms": 500,
+                    "write_timeout_ms": 2000,
+                    "client_to_service": {
+                        "input": schema("text"),
+                        "output": schema("value"),
+                        "mapping": {"properties": {"value": {"from": "text"}}},
+                    },
+                    "service_to_client": {
+                        "input": schema("data", "private"),
+                        "output": schema("text"),
+                        "mapping": {"properties": {"text": {"from": "data"}}},
+                    },
                 },
-                "service_to_client": {
-                    "input": schema("data", "private"),
-                    "output": schema("text"),
-                    "mapping": {"properties": {"text": {"from": "data"}}},
-                },
-            },
-        },
+            }
+        ),
         201,
     )
     preview = admin.post(

@@ -81,6 +81,17 @@ CREATE TABLE management.service_credentials (
 );
 CREATE UNIQUE INDEX service_one_pending_key ON management.service_credentials(service_id) WHERE state = 'pending';
 CREATE UNIQUE INDEX service_one_active_key ON management.service_credentials(service_id) WHERE state = 'active';
+CREATE FUNCTION management.is_business_api_path(path text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
+  SELECT CASE WHEN length(path) <= 512 AND path ~ '^/api/v[1-9][0-9]{0,19}/[^/]+(/[^/]+)*$' THEN
+    substring(split_part(path, '/', 3) from 2)::numeric <= 18446744073709551615
+    AND split_part(path, '/', 4) !~* '^api$'
+    AND substring(path from '^/api/v[1-9][0-9]*/(.*)$') !~* '(^|/)v[0-9]+(/|$)'
+  ELSE false END
+$$;
+REVOKE ALL ON FUNCTION management.is_business_api_path(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION management.is_business_api_path(text) TO sona_server;
+
 CREATE TABLE management.apis (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   key text NOT NULL UNIQUE CHECK (key ~ '^[a-z][a-z0-9._-]{0,79}$'),
@@ -93,9 +104,8 @@ CREATE TABLE management.apis (
   name text NOT NULL CHECK (char_length(name) <= 120),
   description text NOT NULL DEFAULT '' CHECK (char_length(description) <= 4000),
   method text NOT NULL CHECK (method IN ('', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE')),
-  path text NOT NULL,
+  path text NOT NULL CHECK (management.is_business_api_path(path)),
   enabled bool NOT NULL DEFAULT true,
-  consumer_sunset_at timestamptz,
   consumer_retired_at timestamptz,
   draft_definition jsonb NOT NULL,
   draft_generation bigint NOT NULL DEFAULT 1 CHECK (draft_generation > 0),
@@ -103,7 +113,7 @@ CREATE TABLE management.apis (
   FOREIGN KEY (shared_service_product_id, service_id) REFERENCES management.product_service_references(product_id, service_id),
   CHECK (
     jsonb_typeof(draft_definition) = 'object'
-    AND NOT (draft_definition ?| ARRAY['name','description','method','path','group_id','service_id','id','group','product','product_id'])
+    AND NOT (draft_definition ?| ARRAY['name','description','method','path','group_id','service_id','id','group','product','product_id','consumer_version'])
     AND draft_definition ?& ARRAY['request_mode','response_mode','public_request','service_request','bindings','public_response','outcome']
     AND coalesce(draft_definition->>'request_mode','') IN ('passthrough','validate','transform')
     AND coalesce(draft_definition->>'response_mode','') IN ('passthrough','validate','transform')
@@ -507,6 +517,8 @@ CREATE TABLE management.release_api_catalog (
   replacement_version text NOT NULL,
   required_api_ids uuid[] NOT NULL CHECK (cardinality(required_api_ids) <= 2 AND array_position(required_api_ids, NULL) IS NULL),
   public_definition jsonb NOT NULL CHECK (jsonb_typeof(public_definition) = 'object'),
+  CHECK (management.is_business_api_path(public_definition->>'path')
+    AND split_part(public_definition->>'path', '/', 3) = coalesce(public_definition->'consumer_version'->>'version', '')),
   PRIMARY KEY (version_id, api_id),
   FOREIGN KEY (version_id, group_id, product_id) REFERENCES management.release_groups(version_id, group_id, product_id)
 );
@@ -1157,7 +1169,6 @@ SELECT p.developer_id, catalog.api_id, catalog.public_definition, product.name A
 FROM gateway.active active
 JOIN management.release_api_catalog catalog ON catalog.version_id = active.version_id
 JOIN management.apis a ON a.id = catalog.api_id AND a.enabled AND a.consumer_retired_at IS NULL
-  AND (a.consumer_sunset_at IS NULL OR a.consumer_sunset_at > now())
 JOIN management.services s ON s.id = catalog.service_id AND s.enabled
 JOIN management.products product ON product.id = catalog.product_id
 JOIN management.developer_api_permissions p ON p.api_id = a.id
@@ -1364,13 +1375,13 @@ CREATE FUNCTION management.access_checks(application_key uuid, api_key uuid, ser
 RETURNS TABLE (
   developer_enabled boolean, application_enabled boolean, developer_granted boolean,
   application_assigned boolean, api_enabled boolean, service_enabled boolean,
-  not_retired boolean, within_sunset boolean, sunset_at timestamptz, allowed boolean
+  not_retired boolean, allowed boolean
 )
 LANGUAGE sql STABLE SECURITY INVOKER
 AS $function$
   SELECT checks.*, developer_enabled AND application_enabled AND developer_granted
     AND application_assigned AND api_enabled AND coalesce(service_enabled, false)
-    AND not_retired AND within_sunset
+    AND not_retired
   FROM (
     SELECT d.enabled AS developer_enabled, a.enabled AS application_enabled,
       EXISTS (SELECT FROM management.developer_api_permissions g
@@ -1378,9 +1389,7 @@ AS $function$
       EXISTS (SELECT FROM management.application_apis l
               WHERE l.application_id=a.id AND l.developer_id=d.id AND l.api_id=api.id) AS application_assigned,
       api.enabled AS api_enabled, u.enabled AS service_enabled,
-      api.consumer_retired_at IS NULL AS not_retired,
-      (api.consumer_sunset_at IS NULL OR api.consumer_sunset_at > now()) AS within_sunset,
-      api.consumer_sunset_at AS sunset_at
+      api.consumer_retired_at IS NULL AS not_retired
     FROM management.applications a
     JOIN management.developers d ON d.id=a.developer_id
     JOIN management.apis api ON api.id=api_key

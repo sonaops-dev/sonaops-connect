@@ -5,6 +5,14 @@ DEV = "00000000-0000-4000-8000-000000000002"
 TASK = "11111111-1111-4111-8111-111111111111"
 
 
+def api_draft(route):
+    """Project a canonical fixture route onto the draft write form."""
+    prefix, namespace, version, business = route["path"].split("/", 3)
+    assert not prefix and namespace == "api" and version.startswith("v"), route["path"]
+    assert version[1:].isascii() and version[1:].isdecimal() and version[1] != "0", route["path"]
+    return {**route, "path": business}
+
+
 def exchange_case(api_id, inputs, fixture, service, response, key):
     definition = {
         "input": inputs,

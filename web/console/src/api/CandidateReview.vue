@@ -28,7 +28,14 @@ const differences = ref(new Map<string, Map<string, string[]>>())
 const cases = ref(new Map<string, Map<string, CaseEvidence>>())
 const approvedSamples = ref<Record<string, Record<string, unknown>>>({})
 const mock = ref<{ url: string; token: string; method: string; expires_at: string }>()
-const comparisons = computed(() => props.plan.changed?.filter((item) => item.compatibility) ?? [])
+const comparisons = computed(() =>
+  [
+    ...(props.plan.changed?.filter((item) => item.compatibility) ?? []),
+    ...(props.plan.api_versions ?? [])
+      .filter((item) => item.previous_version && item.version !== item.previous_version)
+      .map((item) => ({ id: item.api_id, name: item.name, compatibility: item.compatibility })),
+  ].filter((item) => item.compatibility),
+)
 const classificationLabels = {
   compatible: 'review.compatible',
   review_required: 'review.required',
@@ -334,6 +341,7 @@ function review() {
       </details>
       <template
         v-if="
+          !candidate.source_api_id &&
           access.can('apis:read', 'api', candidate.api_id) &&
           access.can('apis:simulate', 'api', candidate.api_id)
         "
@@ -438,6 +446,7 @@ function review() {
       /></label>
       <Popconfirm
         v-if="
+          !candidate.source_api_id &&
           access.can('apis:write', 'api', candidate.api_id) &&
           access.can('apis:read', 'api', candidate.api_id) &&
           access.can('apis:simulate', 'api', candidate.api_id)

@@ -1,7 +1,8 @@
 """Check the bundle workflow with an existing API and unrelated draft."""
 
 from copy import deepcopy
-from sample_fixtures import review_change_set, review_plan
+
+from sample_fixtures import api_draft, review_change_set, review_plan
 
 
 def check_bundles(admin, console, api, spec, original_release, sql):
@@ -24,7 +25,7 @@ def check_bundles(admin, console, api, spec, original_release, sql):
             console,
             root + f"/apis/{api['id']}",
             method="PUT",
-            payload={**value, "generation": current["generation"]},
+            payload=api_draft({**value, "generation": current["generation"]}),
         )
 
     key = api["key"]
@@ -95,8 +96,13 @@ def check_bundles(admin, console, api, spec, original_release, sql):
     pending = admin.post(
         console,
         root + "/apis",
-        dict(
-            spec, key="bundle-unrelated-draft", name="Unrelated draft", path="/api/unrelated/{type}"
+        api_draft(
+            dict(
+                spec,
+                key="bundle-unrelated-draft",
+                name="Unrelated draft",
+                path="/api/v1/unrelated/{type}",
+            )
         ),
         201,
     )
@@ -147,7 +153,7 @@ def check_bundles(admin, console, api, spec, original_release, sql):
 
 
 def bundle_manager(admin, anonymous, console, management, name, scopes):
-    from management_acceptance import bearer, token_request, grant_resources
+    from management_acceptance import bearer, grant_resources, token_request
 
     root = "/manage/admin/management-clients"
     client = admin.post(
@@ -269,7 +275,7 @@ def check_bundle_target(
     missing = deepcopy(bundle["apis"][0])
     missing["key"] = "missing.target"
     missing["service_key"] = "absent-target"
-    missing["definition"]["path"] = "/api/absent/{type}"
+    missing["definition"]["path"] = "/api/v1/absent/{type}"
     invalid["bundle"]["apis"][0]["key"] = "conflicting.path"
     invalid["bundle"]["apis"].append(missing)
     counts = "SELECT (SELECT count(*) FROM management.change_sets),(SELECT count(*) FROM management.apis),(SELECT count(*) FROM gateway.versions)"

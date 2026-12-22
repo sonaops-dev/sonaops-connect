@@ -1,6 +1,7 @@
 import type { APIRoute, RequestSpec } from '../../../shared/src/api'
 import { inferPathParameters, matchBindings } from './editor'
 import { requestFormat, responseMode } from './formats'
+import { firstPublicRoutePrefix } from './publicRoutePath'
 export function newRoute(): APIRoute {
   return {
     name: '',
@@ -8,7 +9,7 @@ export function newRoute(): APIRoute {
     group_id: '',
     service_id: '',
     method: 'GET',
-    path: '/api/',
+    path: firstPublicRoutePrefix,
     service_method: 'GET',
     service_path: '/',
     timeout_ms: 0,
@@ -44,7 +45,7 @@ export function buildRoute(scenario: Scenario, resource: string) {
   const item = ['detail', 'update', 'delete'].includes(scenario)
   route.key = resource + '.' + scenario
   route.service_path = '/' + resource + (item ? '/{id}' : '')
-  route.path = '/api' + route.service_path
+  route.path = firstPublicRoutePrefix + route.service_path.slice(1)
   if (scenario === 'list') {
     const query = (): NonNullable<RequestSpec['query']> => ({
       page: { schema: { type: 'integer', minimum: 1 } },

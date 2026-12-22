@@ -17,12 +17,15 @@ import (
 )
 
 type apiSelection struct {
-	APIID      string         `json:"api_id"`
-	RevisionID string         `json:"revision_id"`
-	Route      contract.Route `json:"route"`
+	SourceID         string         `json:"source_id,omitempty"`
+	SourceGeneration int64          `json:"source_generation,omitempty"`
+	APIID            string         `json:"api_id"`
+	RevisionID       string         `json:"revision_id"`
+	Route            contract.Route `json:"route"`
 }
 
 type apiChangePreview struct {
+	APIVersions         []apiVersionDecision                    `json:"api_versions,omitempty"`
 	Source              *bundleSource                           `json:"source,omitempty"`
 	Service             *serviceChange                          `json:"service,omitempty"`
 	Candidates          []changeCandidate                       `json:"candidates"`
@@ -37,6 +40,10 @@ type apiChangePreview struct {
 	ID        string    `json:"id"`
 	Revision  string    `json:"revision,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type apiPlanInput struct {
+	APIIDs []string `json:"api_ids"`
 }
 
 type apiChangeDocument struct {
@@ -58,9 +65,7 @@ func configDigest(value any) (string, error) {
 }
 
 func (s *service) planAPIChanges(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		APIIDs []string `json:"api_ids"`
-	}
+	var in apiPlanInput
 	if !decode(w, r, &in) {
 		return
 	}
@@ -113,7 +118,7 @@ func (s *service) planSelectedAPIs(ctx context.Context, ids []string) (apiChange
 	if err != nil {
 		return out, err
 	}
-	rows, err := tx.Query(ctx, draftRows+" WHERE a.id=ANY($1::uuid[]) AND a.enabled AND u.enabled ORDER BY a.id FOR SHARE OF a,u", ids)
+	rows, err := tx.Query(ctx, draftRows+" WHERE a.id=ANY($1::uuid[]) AND a.enabled AND a.consumer_retired_at IS NULL AND u.enabled ORDER BY a.id FOR SHARE OF a,u", ids)
 	if err != nil {
 		return out, err
 	}
@@ -125,7 +130,8 @@ func (s *service) planSelectedAPIs(ctx context.Context, ids []string) (apiChange
 		return out, bundleInputError("Every selected API and service must be enabled")
 	}
 	selections := make([]apiSelection, 0, len(drafts))
-	compilerDigest := contract.CompilerDigest()
+	planner := newAPIVersionPlanner(snapshot.Routes)
+	decisions := make([]apiVersionDecision, 0, len(drafts))
 	for _, draft := range drafts {
 		route := draft.Route
 		route, err = s.schemaRoute(ctx, route)
@@ -136,30 +142,54 @@ func (s *service) planSelectedAPIs(ctx context.Context, ids []string) (apiChange
 			return out, bundleInputError(err.Error())
 		}
 
-		digest, err := draftRevision(route)
+		selection, decision, err := planner.selectDraft(draft, route)
 		if err != nil {
 			return out, err
 		}
-		var revisionID string
-		err = tx.QueryRow(ctx, "SELECT id::text FROM management.api_revisions WHERE api_id=$1 AND digest=$2 AND compiler_digest=$3", draft.ID, digest, compilerDigest).Scan(&revisionID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			err = tx.QueryRow(ctx, `INSERT INTO management.api_revisions(api_id,draft_generation,digest,definition,compiler_digest,actor_id)
-VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text`, draft.ID, draft.Generation, digest, storageRoute(route), compilerDigest, actor(ctx).ID).Scan(&revisionID)
+		selections = append(selections, selection)
+		decisions = append(decisions, decision)
+	}
+	selections, decisions, err = planner.versionTaskFamilies(selections, decisions, drafts)
+	if err != nil {
+		return out, err
+	}
+	for i, selection := range selections {
+		if selection.SourceID != "" {
+			err = authorizeVersionCreation(ctx, tx, "releases:publish", selection)
+			if err == nil {
+				err = authorizeVersionDraftReset(ctx, tx, planner.published[selection.SourceID], selection)
+			}
+		} else {
+			selections[i].RevisionID, err = recordAPIRevision(ctx, tx, selection.Route, drafts[i].Generation)
 		}
 		if err != nil {
 			return out, err
 		}
-		selections = append(selections, apiSelection{draft.ID, revisionID, route})
 	}
 	snapshot.Routes = mergeSelectedAPIs(snapshot.Routes, selections)
-	out, err = s.createAPIChangeSet(ctx, tx, platform.UUID(), versionID, snapshot, selections, "selected", nil, 0)
+	out, err = s.createAPIChangeSet(ctx, tx, platform.UUID(), versionID, snapshot, selections, "selected", nil, 0, decisions)
 	if err != nil {
 		return out, err
 	}
 	return out, tx.Commit(ctx)
 }
 
-func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, base int64, snapshot contract.Snapshot, selections []apiSelection, kind string, bundle *bundleChangeDocument, rollbackSource int64) (apiChangePreview, error) {
+func recordAPIRevision(ctx context.Context, tx pgx.Tx, route contract.Route, generation int64) (string, error) {
+	digest, err := draftRevision(route)
+	if err != nil {
+		return "", err
+	}
+	var id string
+	compiler := contract.CompilerDigest()
+	err = tx.QueryRow(ctx, "SELECT id::text FROM management.api_revisions WHERE api_id=$1 AND digest=$2 AND compiler_digest=$3", route.ID, digest, compiler).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `INSERT INTO management.api_revisions(api_id,draft_generation,digest,definition,compiler_digest,actor_id)
+VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text`, route.ID, generation, digest, storageRoute(route), compiler, actor(ctx).ID).Scan(&id)
+	}
+	return id, err
+}
+
+func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, base int64, snapshot contract.Snapshot, selections []apiSelection, kind string, bundle *bundleChangeDocument, rollbackSource int64, decisions []apiVersionDecision) (apiChangePreview, error) {
 	catalog, catalogErr := loadSchemaCatalog(ctx, tx, snapshot.Routes...)
 	if catalogErr != nil {
 		return apiChangePreview{}, catalogErr
@@ -219,12 +249,19 @@ func (s *service) createAPIChangeSet(ctx context.Context, tx pgx.Tx, id string, 
 	if kind != "selected" && kind != "bundle" && kind != "rollback" {
 		return out, bundleInputError("Unknown change set kind")
 	}
-	out = apiChangePreview{Kind: kind, Status: "planned", BaseVersionID: base, releaseComparison: comparison, ID: id, ExpiresAt: time.Now().UTC().Add(30 * time.Minute).Truncate(time.Microsecond)}
+	out = apiChangePreview{Kind: kind, Status: "planned", BaseVersionID: base, releaseComparison: comparison, ID: id, APIVersions: decisions, ExpiresAt: time.Now().UTC().Add(30 * time.Minute).Truncate(time.Microsecond)}
 	candidates, err := changeCandidates(current, snapshot, bundle)
 	if err != nil {
 		return out, err
 	}
 	out.Candidates = candidates
+	sources := make(map[string]string, len(selections))
+	for _, selection := range selections {
+		sources[selection.APIID] = selection.SourceID
+	}
+	for i := range out.Candidates {
+		out.Candidates[i].SourceAPI = sources[out.Candidates[i].APIID]
+	}
 	if bundle != nil {
 		bundle.attachSuite(&out)
 		out.Name = bundle.Name
@@ -382,8 +419,11 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 		return out, err
 	}
 	for _, item := range selections {
+		if item.SourceID != "" {
+			continue
+		}
 		var enabled bool
-		if err = tx.QueryRow(ctx, "SELECT a.enabled AND u.enabled FROM management.apis a JOIN management.services u ON u.id=$2 WHERE a.id=$1 FOR SHARE OF a,u", item.APIID, item.Route.ServiceID).Scan(&enabled); err != nil {
+		if err = tx.QueryRow(ctx, "SELECT a.enabled AND a.consumer_retired_at IS NULL AND u.enabled FROM management.apis a JOIN management.services u ON u.id=$2 WHERE a.id=$1 FOR SHARE OF a,u", item.APIID, item.Route.ServiceID).Scan(&enabled); err != nil {
 			return out, err
 		}
 		if !enabled && doc.Kind != "bundle" && doc.Kind != "rollback" {
@@ -417,6 +457,13 @@ func (s *service) commitAPIChanges(ctx context.Context, id string, in bundlePubl
 	}
 	if err = checkPublicChanges(changes); err != nil {
 		return out, err
+	}
+	for _, item := range selections {
+		if item.SourceID != "" {
+			if err = s.commitNewAPIVersion(ctx, tx, live.Routes, item); err != nil {
+				return out, err
+			}
+		}
 	}
 	beforeSnapshot, err := configDigest(live)
 	if err != nil {
@@ -453,6 +500,9 @@ func selectedReleaseIDs(selections []apiSelection) []string {
 	ids := make([]string, len(selections))
 	for i, selection := range selections {
 		ids[i] = selection.APIID
+		if selection.SourceID != "" {
+			ids[i] = selection.SourceID
+		}
 	}
 	slices.Sort(ids)
 	return slices.Compact(ids)

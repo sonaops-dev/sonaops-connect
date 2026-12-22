@@ -23,6 +23,9 @@ type Summary struct {
 	Enabled            bool                          `json:"enabled"`
 	Published          bool                          `json:"published"`
 	PublicationStatus  contract.APIPublicationStatus `json:"publication_status"`
+	FamilyID           string                        `json:"family_id"`
+	APIVersion         string                        `json:"api_version,omitempty"`
+	LifecycleState     string                        `json:"lifecycle_state,omitempty"`
 	PublishedProductID string                        `json:"published_product_id,omitempty"`
 	PublishedProduct   string                        `json:"published_product,omitempty"`
 	PublishedGroupID   string                        `json:"published_group_id,omitempty"`
@@ -46,12 +49,18 @@ func List(ctx context.Context, db store.DBTX, params store.ListAPISummariesParam
 		return Page{}, err
 	}
 	var page Page
-	if len(rows) > limit {
-		rows = rows[:limit]
-		page.NextCursor = rows[limit-1].Key
-	}
 	page.Items = make([]Summary, 0, len(rows))
+	var family string
+	var families int
 	for _, row := range rows {
+		if row.FamilyID != family {
+			if families == limit {
+				page.NextCursor = family
+				break
+			}
+			family = row.FamilyID
+			families++
+		}
 		publication := contract.APIPublicationStatus(row.PublicationStatus)
 		evidence := contract.TestEvidenceStatus(row.TestStatus)
 		blocker := contract.APIPublishBlocker(row.PublishBlocker)
@@ -63,6 +72,7 @@ func List(ctx context.Context, db store.DBTX, params store.ListAPISummariesParam
 			GroupID: row.GroupID, Group: row.GroupName, ProductID: row.ProductID, Product: row.ProductName,
 			ServiceID: row.ServiceID, Service: row.ServiceName, Enabled: row.Enabled, Published: row.Published,
 			PublicationStatus: publication, PublishedProductID: row.PublishedProductID,
+			FamilyID: row.FamilyID, APIVersion: row.ApiVersion, LifecycleState: row.LifecycleState,
 			PublishedProduct: row.PublishedProductName, PublishedGroupID: row.PublishedGroupID,
 			PublishedGroup: row.PublishedGroupName, RatePerMinute: int(row.RatePerMinute), Generation: row.DraftGeneration,
 			TestStatus: evidence, TestMode: row.TestMode, PublishBlocker: blocker,

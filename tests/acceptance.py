@@ -29,7 +29,7 @@ from m7_auth_acceptance import check_m7_auth
 from m7_schema_acceptance import check_m7_schemas
 from management_acceptance import check_management
 from multi_gateway_acceptance import check_multi_gateway
-from sample_fixtures import review_change_set, sample_for
+from sample_fixtures import api_draft, review_change_set, sample_for
 from schema_bundle_acceptance import check_schema_bundle_transfer
 from snapshot_acceptance import check_snapshot_integrity
 from sse_acceptance import check_sse
@@ -292,6 +292,9 @@ def setup():
         "/apix/v1/protocol/plain",
         "/api",
         "/api/api/v1/protocol/plain",
+        "/api/protocol/plain",
+        "/api/v01/protocol/plain",
+        "/api/v1/v2/protocol/plain",
     ):
         result, headers = anon.send(public, obsolete, status=404)
         assert result["code"] == "API_NOT_FOUND" and headers.get("Location") is None
@@ -582,7 +585,7 @@ def update_api(admin, api, spec):
         console,
         f"/manage/admin/apis/{api['id']}",
         method="PUT",
-        payload={**spec, "generation": current["generation"]},
+        payload=api_draft({**spec, "generation": current["generation"]}),
     )
 
 
@@ -601,10 +604,10 @@ def check_product_access(admin, api, service, spec):
         201,
     )
     sharing = f"{base}/products/{product['id']}/services/{service['id']}"
-    draft = dict(spec, group_id=group["id"], path="/api/product-sharing/{type}")
-    admin.post(console, base + "/apis", draft, 409)
+    draft = dict(spec, group_id=group["id"], path="/api/v1/product-sharing/{type}")
+    admin.post(console, base + "/apis", api_draft(draft), 409)
     admin.json(console, sharing, method="PUT", status=204)
-    shared_api = admin.post(console, base + "/apis", draft, 201)
+    shared_api = admin.post(console, base + "/apis", api_draft(draft), 201)
     admin.json(console, sharing, method="DELETE", status=409)
     publish_apis(admin, [shared_api], "Publish the product sharing fixture")
 
@@ -621,7 +624,10 @@ def check_product_access(admin, api, service, spec):
     initial = apply_grants({"add": {"product_ids": [product["id"]], "api_ids": [api["id"]]}})
     assert set(initial["added"]) == {api["id"], shared_api["id"]}
     later_api = admin.post(
-        console, base + "/apis", dict(draft, path="/api/product-sharing-later/{type}"), 201
+        console,
+        base + "/apis",
+        api_draft(dict(draft, path="/api/v1/product-sharing-later/{type}")),
+        201,
     )
     publish_apis(admin, [later_api], "Publish a later addition to the same product")
     owner = Browser()
@@ -847,7 +853,7 @@ def add_api(
     }
     if api_key is not None:
         spec["key"] = api_key
-    api = admin.post(console, "/manage/admin/apis", spec, 201)
+    api = admin.post(console, "/manage/admin/apis", api_draft(spec), 201)
     release = publish_apis(admin, [api], "Initial protocol release") if publish else None
     return api, service, release, spec
 
@@ -1096,9 +1102,12 @@ def main():
     check_operating_settings(admin, other, anon, credential, token)
 
     added = admin.post(
-        console, "/manage/admin/apis", dict(spec, name="New API", path="/api/v1/new/{type}"), 201
+        console,
+        "/manage/admin/apis",
+        api_draft(dict(spec, name="New API", path="/api/v1/new/{type}")),
+        201,
     )
-    rollback_target = publish_apis(admin, [added], "Publish another API")
+    publish_apis(admin, [added], "Publish another API")
     dev.json(portal, f"/manage/portal/catalog/{added['id']}/openapi.json", status=404)
     set_grants(admin, owner, api, added)
     assert added["id"] not in next(
@@ -1246,6 +1255,8 @@ def main():
     call(anon, token)
     compose("up", "-d", "--wait", "server")
     eventually(lambda: admin.json(console, "/manage/session"))
+    update_api(admin, api, updated)
+    amended = publish_apis(admin, [api], "Publish the compatible API revision before restoration")
     set_grants(admin, owner)
     dev.json(portal, f"/manage/portal/catalog/{api['id']}/openapi.json", status=404)
     call(dev, token, origin=portal, expected=403)
@@ -1254,9 +1265,9 @@ def main():
         row["id"] for row in admin.json(console, "/manage/admin/versions") if row["active"]
     )
     admin.post(console, f"/manage/admin/versions/{active_id}/plan", {}, 409)
-    preview = admin.post(
-        console, f"/manage/admin/versions/{rollback_target['version_id']}/plan", {}, 201
-    )
+    preview = admin.post(console, f"/manage/admin/versions/{release['version_id']}/plan", {}, 201)
+    assert not preview["removed"] and not preview["added"], preview
+    assert {item["id"] for item in preview["changed"]} == {api["id"]}, preview
     reviewed = review_change_set(admin, console, preview)
     rolled_back = admin.post(
         console,
@@ -1264,8 +1275,8 @@ def main():
         {"revision": reviewed["revision"], "note": "Restore the base API revision"},
     )
     assert (
-        rolled_back["version_id"] > second["version_id"]
-        and rolled_back["generation"] > second["generation"]
+        rolled_back["version_id"] > amended["version_id"]
+        and rolled_back["generation"] > amended["generation"]
     )
     call(anon, token, expected=403)
     set_grants(admin, owner, api)

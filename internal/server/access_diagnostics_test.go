@@ -48,7 +48,7 @@ func verifyAccessDiagnostic(t *testing.T, admin context.Context, s *service, db 
 		}
 		return report
 	}
-	if report := check(true); report.State != contract.ConsumerDeprecated || !report.WithinSunset {
+	if report := check(true); report.State != contract.ConsumerDeprecated || report.Sunset == nil || !report.Sunset.Equal(*one.ConsumerVersion.SunsetAt) {
 		t.Fatal(report)
 	}
 	for _, row := range []struct{ table, id string }{{"developers", owner}, {"applications", app}, {"services", one.ServiceID}, {"apis", one.ID}} {
@@ -56,15 +56,11 @@ func verifyAccessDiagnostic(t *testing.T, admin context.Context, s *service, db 
 		check(false)
 		exec("UPDATE management."+row.table+" SET enabled=true WHERE id=$1", row.id)
 	}
-	exec("UPDATE management.apis SET consumer_sunset_at=now() WHERE id=$1", one.ID)
-	if check(false).WithinSunset {
-		t.Fatal("sunset not enforced")
-	}
 	exec("UPDATE management.apis SET consumer_retired_at=now() WHERE id=$1", one.ID)
 	if check(false).NotRetired {
 		t.Fatal("retirement not enforced")
 	}
-	exec("UPDATE management.apis SET consumer_retired_at=NULL,consumer_sunset_at=$2 WHERE id=$1", one.ID, one.ConsumerVersion.SunsetAt)
+	exec("UPDATE management.apis SET consumer_retired_at=NULL WHERE id=$1", one.ID)
 	check(true)
 	report, err := s.diagnoseAccess(admin, diagnosticInput{apps["source_only"], one.ID})
 	if err != nil || report.Allowed || !report.Grant || report.Assigned {

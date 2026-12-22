@@ -1,12 +1,13 @@
 """Exercise scoped SSE resume over the edge and on two Gateway processes."""
 
-from sample_fixtures import exchange_case
 import http.client
 import json
 import subprocess
 import time
 import urllib.request
 from urllib.parse import urlsplit
+
+from sample_fixtures import api_draft, exchange_case
 
 
 def frames(response):
@@ -48,51 +49,53 @@ def check_cursor(a):
         routes[version] = admin.post(
             a.console,
             prefix + "/apis",
-            {
-                "name": "SSE resume " + version,
-                "group_id": base["group_id"],
-                "service_id": service["id"],
-                "method": "GET",
-                "path": "/api/cursor/" + version,
-                "service_method": "GET",
-                "service_path": "/sse-cursor",
-                "request_mode": "transform",
-                "response_mode": "transform",
-                "public_request": {"format": "none"},
-                "service_request": {"format": "none"},
-                "bindings": [],
-                "public_response": {
-                    "mode": "events",
-                    "format": "sse",
-                    "status": 200,
-                    "events": {
-                        "delta": {
-                            "from": "token",
-                            "schema": a.object_schema({"text": {"type": "string"}}, "text"),
-                            "mapping": {"properties": {"text": {"from": "content"}}},
-                        }
+            api_draft(
+                {
+                    "name": "SSE resume " + version,
+                    "group_id": base["group_id"],
+                    "service_id": service["id"],
+                    "method": "GET",
+                    "path": "/api/v1/cursor/stream-" + version,
+                    "service_method": "GET",
+                    "service_path": "/sse-cursor",
+                    "request_mode": "transform",
+                    "response_mode": "transform",
+                    "public_request": {"format": "none"},
+                    "service_request": {"format": "none"},
+                    "bindings": [],
+                    "public_response": {
+                        "mode": "events",
+                        "format": "sse",
+                        "status": 200,
+                        "events": {
+                            "delta": {
+                                "from": "token",
+                                "schema": a.object_schema({"text": {"type": "string"}}, "text"),
+                                "mapping": {"properties": {"text": {"from": "content"}}},
+                            }
+                        },
                     },
-                },
-                "call_policy": {"public_semantics": "safe", "service_semantics": "safe"},
-                "stream_policy": policy,
-                "outcome": {
-                    "success_statuses": [200],
-                    "errors": [
-                        {
-                            "service_status": 403,
-                            "status": 403,
-                            "code": "CURSOR_DENIED",
-                            "message": "Access denied",
-                        },
-                        {
-                            "service_status": 410,
-                            "status": 410,
-                            "code": "CURSOR_EXPIRED",
-                            "message": "Cursor expired",
-                        },
-                    ],
-                },
-            },
+                    "call_policy": {"public_semantics": "safe", "service_semantics": "safe"},
+                    "stream_policy": policy,
+                    "outcome": {
+                        "success_statuses": [200],
+                        "errors": [
+                            {
+                                "service_status": 403,
+                                "status": 403,
+                                "code": "CURSOR_DENIED",
+                                "message": "Access denied",
+                            },
+                            {
+                                "service_status": 410,
+                                "status": 410,
+                                "code": "CURSOR_EXPIRED",
+                                "message": "Cursor expired",
+                            },
+                        ],
+                    },
+                }
+            ),
             201,
         )
     preview = admin.post(

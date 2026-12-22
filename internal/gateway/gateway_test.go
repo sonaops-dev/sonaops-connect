@@ -28,7 +28,7 @@ func TestEmptyReleaseReturnsEnvelope(t *testing.T) {
 	}
 	gateway := &Service{logger: &callLogger{queue: make(chan callRecord, 1)}}
 	gateway.release.Store(&releaseState{snapshot: release})
-	request := httptest.NewRequest(http.MethodGet, "/api/missing", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/missing", nil)
 	request.Header.Set("X-Request-ID", "untrusted")
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, request)
@@ -100,7 +100,7 @@ func TestMappingAndServiceIdentity(t *testing.T) {
 	}
 	transport.pool.nodes[0].origin = *origin
 	transport.pools.short.Transport = service.Client().Transport
-	request := httptest.NewRequest(http.MethodPost, "/api/fixture/%C3%A9?count=12", strings.NewReader(`{"ticket":"mapped"}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/fixture/%C3%A9?count=12", strings.NewReader(`{"ticket":"mapped"}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer malicious")
 	request.Header.Set("Cookie", "session=malicious")
@@ -230,8 +230,9 @@ func fixturePolicy(t *testing.T) egressPolicy {
 func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
 	s := &Service{lifecycle: t.Context(), egress: fixturePolicy(t), logger: &callLogger{queue: make(chan callRecord, 1)}}
 	spec := contract.Route{RequestMode: "transform", ResponseMode: "transform", ID: platform.UUID(), ProductID: platform.UUID(), Product: "Fixture product", GroupID: platform.UUID(), ServiceID: platform.UUID(),
-		Name: "Prior", Method: "GET", Path: "/api/fixture",
-		ServiceMethod: "GET", ServicePath: "/", TimeoutMS: 100, RatePerMinute: 60,
+		Name: "Prior", Method: "GET", Path: "/api/v1/fixture",
+		ConsumerVersion: &contract.ConsumerVersion{FamilyID: "fixture", Version: "v1", State: contract.ConsumerActive},
+		ServiceMethod:   "GET", ServicePath: "/", TimeoutMS: 100, RatePerMinute: 60,
 		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
 	current, err := contract.EncodeSnapshot(contract.Snapshot{
 		Policy: contract.DefaultRuntimePolicy(), Routes: []contract.Route{spec}, Services: []contract.Service{fixtureService(spec.ServiceID)},
@@ -250,7 +251,7 @@ func TestReleaseKeepsPreviousRoutesOnInvalidCandidate(t *testing.T) {
 	if err := applyTestRelease(s, row(3, 9, corrupt)); err == nil || s.releaseState().snapshot != loaded {
 		t.Fatalf("incorrect release after rejected candidate: %v", err)
 	}
-	request := httptest.NewRequest(http.MethodGet, "/api/fixture", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/fixture", nil)
 	activeRoute, _ := s.releaseState().snapshot.match(request)
 	if activeRoute == nil || activeRoute.spec.Name != "Prior" {
 		t.Fatal("previous release is no longer serving routes")
@@ -277,10 +278,12 @@ func TestReleaseAppliesPolicyDefaultsAndPreservesExplicitValues(t *testing.T) {
 	target := fixtureService(platform.UUID())
 	target.Governance, target.BreakerFailures, target.BreakerCooldownMS = nil, 0, 0
 	inherited := contract.Route{RequestMode: "transform", ResponseMode: "transform", ID: platform.UUID(), ProductID: platform.UUID(), Product: "Fixture product", GroupID: platform.UUID(), ServiceID: target.ID,
-		Name: "Inherited", Method: "GET", Path: "/api/inherited", ServiceMethod: "GET", ServicePath: "/",
-		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
+		Name: "Inherited", Method: "GET", Path: "/api/v1/inherited", ServiceMethod: "GET", ServicePath: "/",
+		ConsumerVersion: &contract.ConsumerVersion{FamilyID: "inherited", Version: "v1", State: contract.ConsumerActive},
+		PublicResponse:  contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"}, Outcome: contract.Outcome{SuccessStatuses: []int{200}}}
 	custom := inherited
-	custom.ID, custom.Name, custom.Path = platform.UUID(), "Custom", "/api/custom"
+	custom.ID, custom.Name, custom.Path = platform.UUID(), "Custom", "/api/v1/custom"
+	custom.ConsumerVersion = &contract.ConsumerVersion{FamilyID: "custom", Version: "v1", State: contract.ConsumerActive}
 	custom.TimeoutMS, custom.RatePerMinute = 500, 12
 
 	for generation, rate := range []int{3, 17} {

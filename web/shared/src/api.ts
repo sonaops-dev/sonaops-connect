@@ -425,12 +425,18 @@ export interface APIRoute extends APIIdentity {
 
 export type PublicCompatibility = 'compatible' | 'review_required' | 'unknown' | 'breaking'
 
+export type PublicComparison = {
+  classification: PublicCompatibility
+  changes: { classification: PublicCompatibility; path: string; reason: string }[]
+}
+
 export interface ReviewablePlan {
   id: string
   revision: string
   source?: { signer: string; digest: string; count: number }
   candidates: {
     api_id: string
+    source_api_id?: string
     name: string
     definition: APIRoute
     synthetic_cases?: {
@@ -444,10 +450,16 @@ export interface ReviewablePlan {
   changed?: {
     id: string
     name: string
-    compatibility?: {
-      classification: PublicCompatibility
-      changes: { classification: PublicCompatibility; path: string; reason: string }[]
-    }
+    compatibility?: PublicComparison
+  }[]
+  api_versions?: {
+    api_id: string
+    name: string
+    version: string
+    previous_version?: string
+    method: string
+    path: string
+    compatibility?: PublicComparison
   }[]
 }
 

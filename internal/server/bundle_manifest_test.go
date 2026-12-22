@@ -19,7 +19,7 @@ func TestPortableManifestIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(first)
-	if bytes.Contains(raw, []byte("/api/orders")) || bytes.Contains(raw, []byte("Order APIs")) {
+	if bytes.Contains(raw, []byte("/api/v1/orders")) || bytes.Contains(raw, []byte("Order APIs")) {
 		t.Fatal("configuration literal in manifest")
 	}
 	b.APIs[0].Definition.TimeoutMS = 5000

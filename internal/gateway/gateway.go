@@ -247,7 +247,7 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) {
 		if open == nil {
 			return
 		}
-	} else if !strings.HasPrefix(r.URL.Path, contract.PublicRoutePrefix) ||
+	} else if (!contract.HasBusinessAPIPrefix(r.URL.EscapedPath()) && !strings.HasPrefix(r.URL.Path, contract.WebhookPublicPathPrefix)) ||
 		s.publicHost != "" && !fromPortal && !strings.EqualFold(r.Host, s.publicHost) {
 		record.terminate(reasonRequestRejected)
 		record.respond(w, 404, "API_NOT_FOUND", "API not found", nil, nil)

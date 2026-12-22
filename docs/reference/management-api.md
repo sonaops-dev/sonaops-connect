@@ -59,9 +59,17 @@ Replace `edit_generation` with the current draft generation and submit this body
 
 Use unique host and port pairs and at least one primary. Weights range from 1 to 100. For mixed request durations, `least_connections` compares active requests per unit of weight. Set the probe interval to 1,000–300,000 ms and timeout to 100–10,000 ms within the interval. Both consecutive thresholds range from 1 to 100. Probe enabled nodes with `POST /v1/services/{id}/test`. Compare per-instance `loaded_addresses` using `GET /v1/services/{id}/deployment`. This list includes disabled nodes.
 
+## API versions and lifecycle
+
+`POST /v1/apis` and `PUT /v1/apis/{id}` take a bare business path in `path`, such as `demo/inventory/{id}`. MCP draft tools use the same write format. Read responses and release candidates show the full published address. `GET /v1/apis` paginates by `family_id` and includes the visible versions of each matching family.
+
+`POST /v1/publish/plan` (`plan_api_publication`) takes `api_ids` and returns `api_versions`. A successor candidate includes the previous version's `source_api_id`. Test the new candidate ID, then review and publish the change set. Omit `consumer_version` from draft write forms.
+
+`GET /v1/apis/{id}/lifecycle` (`get_api_lifecycle`) requires `apis:read` and returns the published state and visible replacements. `PATCH /v1/apis/{id}/lifecycle` (`change_api_lifecycle`) requires `apis:status`. Deprecation takes `state: "deprecated"`, `sunset_at`, `migration_guide` and optional `replacement_api_id`. Retirement takes `state: "retired"` and `drain_evidence`. See [publishing and lifecycle](../guides/api-publishing.md).
+
 ## Promote a Bundle
 
-Export selected APIs from an authorized release as `.sonaops.json` with `bundles:export`. Exclude secrets, environment addresses and test records. Bind local services at the destination. All paths below use POST relative to `/v1`.
+Export selected APIs from an authorized release as `.sonaops.json` with `bundles:export`. Exclude secrets, environment addresses and test records. Bind local services at the destination. The Bundle carries the operation family and version. The destination administrator manages deprecation, retirement and activation. All paths below use POST relative to `/v1`.
 
 | REST | MCP | Scope |
 | --- | --- | --- |

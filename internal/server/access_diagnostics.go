@@ -19,20 +19,19 @@ type diagnosticInput struct {
 }
 
 type accessDiagnostic struct {
-	Base         int64      `json:"base_version"`
-	Published    bool       `json:"published"`
-	Version      string     `json:"version,omitempty"`
-	State        string     `json:"state,omitempty"`
-	Developer    bool       `json:"developer_enabled"`
-	Application  bool       `json:"application_enabled"`
-	Grant        bool       `json:"developer_granted"`
-	Assigned     bool       `json:"application_assigned"`
-	Enabled      bool       `json:"api_enabled"`
+	Base        int64      `json:"base_version"`
+	Published   bool       `json:"published"`
+	Version     string     `json:"version,omitempty"`
+	State       string     `json:"state,omitempty"`
+	Developer   bool       `json:"developer_enabled"`
+	Application bool       `json:"application_enabled"`
+	Grant       bool       `json:"developer_granted"`
+	Assigned    bool       `json:"application_assigned"`
+	Enabled     bool       `json:"api_enabled"`
 	Service     *bool      `json:"service_enabled,omitempty"`
-	NotRetired   bool       `json:"not_retired"`
-	WithinSunset bool       `json:"within_sunset"`
-	Sunset       *time.Time `json:"sunset_at,omitempty"`
-	Allowed      bool       `json:"configuration_allowed"`
+	NotRetired  bool       `json:"not_retired"`
+	Sunset      *time.Time `json:"sunset_at,omitempty"`
+	Allowed     bool       `json:"configuration_allowed"`
 }
 
 func (s *service) diagnoseHTTP(w http.ResponseWriter, r *http.Request) {
@@ -93,14 +92,13 @@ func (s *service) diagnoseAccess(ctx context.Context, in diagnosticInput) (acces
 		}
 		service = route.ServiceID
 		out.Published = true
-		if v := route.ConsumerVersion; v != nil {
-			out.Version, out.State = v.Version, v.State
-		}
+		out.Version, out.State = route.ConsumerVersion.Version, route.ConsumerVersion.State
+		out.Sunset = route.ConsumerVersion.SunsetAt
 		break
 	}
 	err = tx.QueryRow(ctx, `SELECT developer_enabled, application_enabled, developer_granted, application_assigned,
- api_enabled, service_enabled, not_retired, within_sunset, sunset_at, allowed
- FROM management.access_checks($1,$2,$3)`, in.Application, in.API, service).Scan(&out.Developer, &out.Application, &out.Grant, &out.Assigned, &out.Enabled, &out.Service, &out.NotRetired, &out.WithinSunset, &out.Sunset, &out.Allowed)
+ api_enabled, service_enabled, not_retired, allowed
+ FROM management.access_checks($1,$2,$3)`, in.Application, in.API, service).Scan(&out.Developer, &out.Application, &out.Grant, &out.Assigned, &out.Enabled, &out.Service, &out.NotRetired, &out.Allowed)
 	if err != nil {
 		return accessDiagnostic{}, err
 	}

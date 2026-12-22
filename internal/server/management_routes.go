@@ -96,6 +96,8 @@ func (s *service) managementRoutes() []managementRoute {
 		{"GET", "/apis/{id}/quality", "apis:read", s.qualityHTTP},
 		{"PUT", "/apis/{id}/quality", "apis:write", s.qualityHTTP},
 		{"GET", "/apis/{id}/migration-impact", "apis:read", s.migrationHTTP},
+		{"GET", "/apis/{id}/lifecycle", "apis:read", s.apiLifecycle},
+		{"PATCH", "/apis/{id}/lifecycle", "apis:status", s.apiLifecycle},
 		{"GET", "/apis/{id}", "apis:read", s.apiDraft},
 		{"POST", "/apis", "apis:write", s.createAPI},
 		{"POST", "/apis/expression-check", "apis:write", s.checkExpressionHTTP},

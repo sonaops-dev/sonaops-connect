@@ -124,7 +124,7 @@ func compileSnapshot(generation, version int64, raw []byte, policy egressPolicy)
 
 func (s *snapshot) addRoute(item *route) error {
 	if item.inbound != nil {
-		return s.inbound.Add(item.spec.Method, item.spec.Path, item)
+		return s.inbound.AddInbound(item.spec.Method, item.spec.Path, item)
 	}
 	if err := s.routes.Add(item.spec.Method, item.spec.Path, item); err != nil {
 		return err
@@ -156,11 +156,11 @@ func (s *snapshot) inheritCircuits(previous *snapshot) {
 }
 
 func (s *snapshot) match(r *http.Request) (*route, map[string]string) {
-	index := &s.routes
-	if r.URL.Path == "/api/webhooks" || strings.HasPrefix(r.URL.Path, contract.WebhookPublicPathPrefix) {
-		index = &s.inbound
+	if strings.HasPrefix(r.URL.Path, contract.WebhookPublicPathPrefix) {
+		item, fields, _ := s.inbound.MatchInbound(r)
+		return item, fields
 	}
-	item, fields, _ := index.Match(r)
+	item, fields, _ := s.routes.Match(r)
 	return item, fields
 }
 

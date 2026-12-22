@@ -43,7 +43,7 @@ func jsonModeRoute(t *testing.T, request, response string) *route {
 
 func jsonModeInput(t *testing.T, item *route, body string) (contract.BuiltRequest, error) {
 	t.Helper()
-	r := httptest.NewRequest("POST", "/api/fixture/42?count=12", strings.NewReader(body))
+	r := httptest.NewRequest("POST", "/api/v1/fixture/42?count=12", strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer public")
 	r.Header.Set("Cookie", "secret=bad")
 	r.Header.Set("X-Api-Param-Name", "Alice")

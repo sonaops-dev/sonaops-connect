@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/sonaops/sonaops-connect/internal/contract"
@@ -23,6 +24,10 @@ func PublicContracts(ctx context.Context, db store.DBTX, developerID string) ([]
 		if err := json.Unmarshal(item.PublicDefinition, &api); err != nil {
 			return nil, err
 		}
+		major, _, err := contract.ParseBusinessAPIPath(api.Path)
+		if err != nil || api.ConsumerVersion == nil || major != api.ConsumerVersion.Version {
+			return nil, fmt.Errorf("invalid consumer version or public path for catalog API %s", api.ID)
+		}
 		api.Product = item.ProductName
 		if item.ReplacementVersion != "" {
 			replacements[api.ID] = item.ReplacementVersion
@@ -41,15 +46,14 @@ func filterCatalogLinks(apis []contract.PublicAPI, replacements map[string]strin
 		if api.Method == http.MethodGet {
 			visiblePaths[api.Path] = true
 		}
-		if v := api.ConsumerVersion; v != nil {
-			visibleVersions[[2]string{v.FamilyID, v.Version}] = api.ID
-		}
+		v := api.ConsumerVersion
+		visibleVersions[[2]string{v.FamilyID, v.Version}] = api.ID
 	}
 	for _, api := range apis {
 		if api.CallPolicy != nil && api.CallPolicy.Idempotency != nil && !visiblePaths[api.CallPolicy.Idempotency.ResultPath] {
 			api.CallPolicy.Idempotency.ResultPath = ""
 		}
-		if v := api.ConsumerVersion; v != nil && replacements[api.ID] != "" {
+		if v := api.ConsumerVersion; replacements[api.ID] != "" {
 			v.ReplacementAPIID = visibleVersions[[2]string{v.FamilyID, replacements[api.ID]}]
 		}
 	}

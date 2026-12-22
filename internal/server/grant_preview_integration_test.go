@@ -31,8 +31,8 @@ func verifyProductGrantChanges(t *testing.T, ctx context.Context, s *service, wr
 	}
 	secondGroup := platform.UUID()
 	exec("INSERT INTO management.api_groups(id,product_id,key,name) VALUES($1,$2,'grant-target.read','Grant reads')", secondGroup, target.ID)
-	route := fixtureBundle().APIs[0].Definition.Route(secondGroup, serviceID)
-	route.Path = "/api/grant-target"
+	route := fixtureDraftRoute(secondGroup, serviceID)
+	route.Path = "/api/v1/grant-target"
 	if _, err := s.persistAPIDraft(ctx, route, "", "grant-target.api", "", 0); err == nil {
 		t.Fatal("A product without a service reference can create an API")
 	}
@@ -46,7 +46,7 @@ func verifyProductGrantChanges(t *testing.T, ctx context.Context, s *service, wr
 	if err := s.setProductService(ctx, target.ID, serviceID, false); err == nil {
 		t.Fatal("Removed a service reference used by a draft")
 	}
-	route.GroupID, route.Path = firstGroup, "/api/grant-existing"
+	route.GroupID, route.Path = firstGroup, "/api/v1/grant-existing"
 	existing, err := s.persistAPIDraft(ctx, route, "", "grant-existing.api", "", 0)
 	if err != nil {
 		t.Fatal(err)

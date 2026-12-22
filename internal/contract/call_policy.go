@@ -10,10 +10,10 @@ const MaxCallAttempts = 3
 // CallPolicy is an explicit opt-in to durable write deduplication and retries.
 // Omission requests a single attempt without a durable idempotency guarantee.
 type CallPolicy struct {
-	PublicSemantics   string             `json:"public_semantics"`
+	PublicSemantics  string             `json:"public_semantics"`
 	ServiceSemantics string             `json:"service_semantics"`
-	Idempotency       *IdempotencyPolicy `json:"idempotency,omitempty"`
-	Retry             *RetryPolicy       `json:"retry,omitempty"`
+	Idempotency      *IdempotencyPolicy `json:"idempotency,omitempty"`
+	Retry            *RetryPolicy       `json:"retry,omitempty"`
 }
 type IdempotencyPolicy struct {
 	Required         bool   `json:"required"`
@@ -46,10 +46,10 @@ func (p *CallPolicy) Validate(publicMethod, serviceMethod string, stream bool) e
 			return errors.New("durable idempotency requires a key and retention")
 		}
 		if i.ResultPath != "" {
-			if !strings.HasPrefix(i.ResultPath, "/api/") || !strings.Contains(i.ResultPath, "{key}") {
+			if !strings.Contains(i.ResultPath, "{key}") {
 				return errors.New("recovery requires a public path with a key parameter")
 			}
-			if _, err := pattern(i.ResultPath); err != nil {
+			if _, _, err := ParseBusinessAPIPath(i.ResultPath); err != nil {
 				return err
 			}
 		}

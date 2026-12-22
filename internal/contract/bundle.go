@@ -20,35 +20,44 @@ var resourceKey = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,79}$`)
 
 func ResourceKey(key string) bool { return resourceKey.MatchString(key) }
 
-// APIDefinition contains portable route settings. Database IDs and live switches
-// belong to the target deployment.
+type APIVersionIdentity struct {
+	FamilyID string `json:"family_id"`
+	Version  string `json:"version"`
+}
+
+// APIDefinition contains portable route settings. Database IDs and lifecycle
+// decisions belong to the target deployment.
 type APIDefinition struct {
-	WebSocketPolicy *WebSocketPolicy  `json:"websocket_policy,omitempty"`
-	ConsumerVersion *ConsumerVersion  `json:"consumer_version,omitempty"`
-	Task            *TaskOperation    `json:"task,omitempty"`
-	TransferPolicy  *TransferPolicy   `json:"transfer_policy,omitempty"`
-	StreamPolicy    *StreamPolicy     `json:"stream_policy,omitempty"`
-	Governance      *GovernanceLimits `json:"governance,omitempty"`
-	CallPolicy      *CallPolicy       `json:"call_policy,omitempty"`
-	Name            string            `json:"name"`
-	Description     string            `json:"description,omitempty"`
-	Method          string            `json:"method"`
-	Path            string            `json:"path"`
-	ServiceMethod   string            `json:"service_method"`
-	ServicePath     string            `json:"service_path"`
-	TimeoutMS       int               `json:"timeout_ms"`
-	RatePerMinute   int               `json:"rate_per_minute"`
-	RequestMode     string            `json:"request_mode"`
-	ResponseMode    string            `json:"response_mode"`
-	PublicRequest   RequestSpec       `json:"public_request"`
-	ServiceRequest  RequestSpec       `json:"service_request"`
-	Bindings        []Binding         `json:"bindings"`
-	PublicResponse  ResponseSpec      `json:"public_response"`
-	Outcome         Outcome           `json:"outcome"`
+	WebSocketPolicy *WebSocketPolicy    `json:"websocket_policy,omitempty"`
+	ConsumerVersion *APIVersionIdentity `json:"consumer_version"`
+	Task            *TaskOperation      `json:"task,omitempty"`
+	TransferPolicy  *TransferPolicy     `json:"transfer_policy,omitempty"`
+	StreamPolicy    *StreamPolicy       `json:"stream_policy,omitempty"`
+	Governance      *GovernanceLimits   `json:"governance,omitempty"`
+	CallPolicy      *CallPolicy         `json:"call_policy,omitempty"`
+	Name            string              `json:"name"`
+	Description     string              `json:"description,omitempty"`
+	Method          string              `json:"method"`
+	Path            string              `json:"path"`
+	ServiceMethod   string              `json:"service_method"`
+	ServicePath     string              `json:"service_path"`
+	TimeoutMS       int                 `json:"timeout_ms"`
+	RatePerMinute   int                 `json:"rate_per_minute"`
+	RequestMode     string              `json:"request_mode"`
+	ResponseMode    string              `json:"response_mode"`
+	PublicRequest   RequestSpec         `json:"public_request"`
+	ServiceRequest  RequestSpec         `json:"service_request"`
+	Bindings        []Binding           `json:"bindings"`
+	PublicResponse  ResponseSpec        `json:"public_response"`
+	Outcome         Outcome             `json:"outcome"`
 }
 
 func DefinitionOf(r Route) APIDefinition {
-	return APIDefinition{ConsumerVersion: r.ConsumerVersion, Task: r.Task, TransferPolicy: r.TransferPolicy, StreamPolicy: r.StreamPolicy, Governance: r.Governance, CallPolicy: r.CallPolicy, WebSocketPolicy: r.WebSocketPolicy,
+	var identity *APIVersionIdentity
+	if v := r.ConsumerVersion; v != nil {
+		identity = &APIVersionIdentity{FamilyID: v.FamilyID, Version: v.Version}
+	}
+	return APIDefinition{ConsumerVersion: identity, Task: r.Task, TransferPolicy: r.TransferPolicy, StreamPolicy: r.StreamPolicy, Governance: r.Governance, CallPolicy: r.CallPolicy, WebSocketPolicy: r.WebSocketPolicy,
 		Name: r.Name, Description: r.Description, Method: r.Method, Path: r.Path,
 		ServiceMethod: r.ServiceMethod, ServicePath: r.ServicePath,
 		TimeoutMS: r.TimeoutMS, RatePerMinute: r.RatePerMinute,
@@ -58,7 +67,11 @@ func DefinitionOf(r Route) APIDefinition {
 }
 
 func (d APIDefinition) Route(groupID, serviceID string) Route {
-	return Route{ConsumerVersion: d.ConsumerVersion, Task: d.Task, TransferPolicy: d.TransferPolicy, StreamPolicy: d.StreamPolicy, Governance: d.Governance, CallPolicy: d.CallPolicy, WebSocketPolicy: d.WebSocketPolicy,
+	var version *ConsumerVersion
+	if v := d.ConsumerVersion; v != nil {
+		version = &ConsumerVersion{FamilyID: v.FamilyID, Version: v.Version, State: ConsumerActive}
+	}
+	return Route{ConsumerVersion: version, Task: d.Task, TransferPolicy: d.TransferPolicy, StreamPolicy: d.StreamPolicy, Governance: d.Governance, CallPolicy: d.CallPolicy, WebSocketPolicy: d.WebSocketPolicy,
 		Name: d.Name, Description: d.Description, Method: d.Method, Path: d.Path,
 		GroupID: groupID, ServiceID: serviceID,
 		ServiceMethod: d.ServiceMethod, ServicePath: d.ServicePath,

@@ -12,11 +12,11 @@ import (
 func TestRouteIndexMatching(t *testing.T) {
 	var index RouteIndex[string]
 	for _, route := range []struct{ method, path, value string }{
-		{"GET", "/api/items/{id}/details/read", "details"},
-		{"GET", "/api/items/boxed/{sku}/data", "boxed"},
-		{"GET", "/api/items/café.json", "menu"},
-		{"GET", "/api/{section}/status", "status"},
-		{"POST", "/api/items/{item}", "create"},
+		{"GET", "/api/v1/items/{id}/details/read", "details"},
+		{"GET", "/api/v1/items/boxed/{sku}/data", "boxed"},
+		{"GET", "/api/v1/items/café.json", "menu"},
+		{"GET", "/api/v1/{section}/status", "status"},
+		{"POST", "/api/v1/items/{item}", "create"},
 	} {
 		if err := index.Add(route.method, route.path, route.value); err != nil {
 			t.Fatal(err)
@@ -26,21 +26,21 @@ func TestRouteIndexMatching(t *testing.T) {
 		method, path, want string
 		fields             map[string]string
 	}{
-		{"GET", "/api/items/boxed/details/read", "details", map[string]string{"id": "boxed"}},
-		{"GET", "/api/items/boxed/C-101/data", "boxed", map[string]string{"sku": "C-101"}},
-		{"GET", "/api/items/%E7%94%B2/details/read?q=1", "details", map[string]string{"id": "甲"}},
-		{"GET", "/api/items/caf%C3%A9.json", "menu", nil},
-		{"GET", "/api/items/%63af%C3%A9.json", "menu", nil},
-		{"GET", "/api/items/A%2BB/details/read", "details", map[string]string{"id": "A+B"}},
-		{"POST", "/api/items/two", "create", map[string]string{"item": "two"}},
-		{"GET", "/api/api/status", "", nil},
+		{"GET", "/api/v1/items/boxed/details/read", "details", map[string]string{"id": "boxed"}},
+		{"GET", "/api/v1/items/boxed/C-101/data", "boxed", map[string]string{"sku": "C-101"}},
+		{"GET", "/api/v1/items/%E7%94%B2/details/read?q=1", "details", map[string]string{"id": "甲"}},
+		{"GET", "/api/v1/items/caf%C3%A9.json", "menu", nil},
+		{"GET", "/api/v1/items/%63af%C3%A9.json", "menu", nil},
+		{"GET", "/api/v1/items/A%2BB/details/read", "details", map[string]string{"id": "A+B"}},
+		{"POST", "/api/v1/items/two", "create", map[string]string{"item": "two"}},
+		{"GET", "/api/api/v1/status", "", nil},
 		{"GET", "/api/%61pi/status", "", nil},
-		{"GET", "/api/items//details/read", "", nil},
-		{"GET", "/api/items/1/details/read/", "", nil},
-		{"GET", "/api/items/%2E%2E/details/read", "", nil},
-		{"GET", "/api/items/one%2Ftwo/details/read", "", nil},
-		{"GET", "/api/items/%FF/details/read", "", nil},
-		{"HEAD", "/api/items/boxed/details/read", "", nil},
+		{"GET", "/api/v1/items//details/read", "", nil},
+		{"GET", "/api/v1/items/1/details/read/", "", nil},
+		{"GET", "/api/v1/items/%2E%2E/details/read", "", nil},
+		{"GET", "/api/v1/items/one%2Ftwo/details/read", "", nil},
+		{"GET", "/api/v1/items/%FF/details/read", "", nil},
+		{"HEAD", "/api/v1/items/boxed/details/read", "", nil},
 	} {
 		t.Run(tc.method+tc.path, func(t *testing.T) {
 			value, fields, ok := index.Match(httptest.NewRequest(tc.method, tc.path, nil))
@@ -52,7 +52,7 @@ func TestRouteIndexMatching(t *testing.T) {
 }
 
 func TestRouteIndexOverlapParity(t *testing.T) {
-	paths := []string{"/api/a", "/api/{one}", "/api/a/b", "/api/a/c", "/api/a/{two}", "/api/{one}/b", "/api/{one}/c", "/api/{one}/{two}"}
+	paths := []string{"/api/v1/a", "/api/v1/{one}", "/api/v1/a/b", "/api/v1/a/c", "/api/v1/a/{two}", "/api/v1/{one}/b", "/api/v1/{one}/c", "/api/v1/{one}/{two}"}
 	for _, left := range paths {
 		for _, right := range paths {
 			var index RouteIndex[string]
@@ -76,12 +76,12 @@ func BenchmarkRouteIndexMatch(b *testing.B) {
 	for _, count := range []int{10, 100, 1000, 5000} {
 		var index RouteIndex[int]
 		for i := range count {
-			if err := index.Add(http.MethodGet, fmt.Sprintf("/api/items%d/{id}", i), i); err != nil {
+			if err := index.Add(http.MethodGet, fmt.Sprintf("/api/v1/items%d/{id}", i), i); err != nil {
 				b.Fatal(err)
 			}
 		}
 		for _, ordinal := range []int{0, count - 1, count} {
-			request := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/items%d/42", ordinal), nil)
+			request := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/items%d/42", ordinal), nil)
 			b.Run(fmt.Sprintf("%d/target%d", count, ordinal), func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {

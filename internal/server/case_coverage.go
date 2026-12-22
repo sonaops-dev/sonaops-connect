@@ -149,10 +149,12 @@ func (s *service) readCoverage(ctx context.Context, q coverageQuery) ([]coverage
 	}
 	var route contract.Route
 	var synthetic []syntheticCase
+	var sourceAPI string
 	for _, c := range doc.Preview.Candidates {
 		if c.APIID == q.API {
 			route = c.Definition
 			synthetic = c.Synthetic
+			sourceAPI = c.SourceAPI
 			break
 		}
 	}
@@ -160,8 +162,11 @@ func (s *service) readCoverage(ctx context.Context, q coverageQuery) ([]coverage
 		return nil, pgx.ErrNoRows
 	}
 	if exists {
+		sourceAPI = q.API
+	}
+	if sourceAPI != "" {
 		for _, scope := range coverageScopes {
-			if err = requireResourceWith(ctx, tx.QueryRow, scope, "api", q.API); err != nil {
+			if err = requireResourceWith(ctx, tx.QueryRow, scope, "api", sourceAPI); err != nil {
 				return nil, err
 			}
 		}

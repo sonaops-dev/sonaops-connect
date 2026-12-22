@@ -17,7 +17,6 @@ const checks = [
   'published',
   'api_enabled',
   'not_retired',
-  'within_sunset',
   'service_enabled',
 ] as const
 type Diagnostic = Partial<Record<(typeof checks)[number], boolean>> & {
@@ -95,7 +94,7 @@ watch(api, load)
               · {{ t(`accessCheck.${result.state}`) }}</template
             ></template
           ><template v-if="result.sunset_at">
-            · {{ t('accessCheck.deadline', { at: timestamp(result.sunset_at) }) }}</template
+            · {{ t('apiVersion.sunsetAt') }} · {{ timestamp(result.sunset_at) }}</template
           >
         </p>
         <template

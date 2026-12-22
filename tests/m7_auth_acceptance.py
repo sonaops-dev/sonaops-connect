@@ -1,6 +1,5 @@
 """Real private-CA backend authentication and credential lifecycle acceptance."""
 
-from sample_fixtures import exchange_case
 import base64
 import json
 import secrets
@@ -9,6 +8,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from sample_fixtures import api_draft, exchange_case
+
 
 def check_m7_auth(a, admin, base_api, service, spec):
     console, portal = a.console, a.portal
@@ -16,7 +17,7 @@ def check_m7_auth(a, admin, base_api, service, spec):
     credentials = json.loads((material / "config.json").read_text())
     identity = {"type": "signed_jwt"}
     public = {"type": "none"}
-    prefix = "/api/m7-auth-" + secrets.token_hex(4)
+    prefix = "/api/v1/m7-auth-" + secrets.token_hex(4)
     service_name = "M7 authentication " + secrets.token_hex(4)
 
     def config(name, auth, caller=identity, port=8443, host="m7-auth"):
@@ -171,7 +172,7 @@ def check_m7_auth(a, admin, base_api, service, spec):
                 "max_bytes": 100000,
                 "error_event": "stream_error",
             }
-        result = admin.post(console, "/manage/admin/apis", route, 201)
+        result = admin.post(console, "/manage/admin/apis", api_draft(route), 201)
         routes[name] = result
         return result
 

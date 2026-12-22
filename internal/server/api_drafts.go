@@ -16,12 +16,13 @@ import (
 )
 
 type api struct {
-	PublishedProductID string            `json:"published_product_id,omitempty"`
-	PublishedProduct   string            `json:"published_product,omitempty"`
-	PublishedGroupID   string            `json:"published_group_id,omitempty"`
-	PublishedGroup     string            `json:"published_group,omitempty"`
-	Service            string            `json:"service"`
-	TestEvidence       *testEvidenceView `json:"test_evidence"`
+	PublishedVersion   *contract.ConsumerVersion `json:"consumer_version,omitempty"`
+	PublishedProductID string                    `json:"published_product_id,omitempty"`
+	PublishedProduct   string                    `json:"published_product,omitempty"`
+	PublishedGroupID   string                    `json:"published_group_id,omitempty"`
+	PublishedGroup     string                    `json:"published_group,omitempty"`
+	Service            string                    `json:"service"`
+	TestEvidence       *testEvidenceView         `json:"test_evidence"`
 	contract.Route
 	Key               string                        `json:"key"`
 	GroupKey          string                        `json:"group_key"`
@@ -67,7 +68,7 @@ func (s *service) createAPI(w http.ResponseWriter, r *http.Request) { s.saveAPI(
 func (s *service) updateAPI(w http.ResponseWriter, r *http.Request) { s.saveAPI(w, r, false) }
 
 func (s *service) enableAPI(w http.ResponseWriter, r *http.Request) {
-	s.enable(w, r, "UPDATE management.apis SET enabled=$2 WHERE id=$1", "api")
+	s.enable(w, r, "UPDATE management.apis SET enabled=$2 WHERE id=$1 AND (NOT $2 OR consumer_retired_at IS NULL)", "api")
 }
 
 func (s *service) saveAPI(w http.ResponseWriter, r *http.Request, create bool) {
@@ -81,7 +82,7 @@ func (s *service) saveAPI(w http.ResponseWriter, r *http.Request, create bool) {
 	if !decode(w, r, &in) {
 		return
 	}
-	out, err := s.persistAPIDraft(r.Context(), in.Route, id, in.Key, in.Revision, in.Generation)
+	out, err := s.persistBusinessAPIDraft(r.Context(), in.Route, id, in.Key, in.Revision, in.Generation)
 	status := http.StatusOK
 	if create {
 		status = http.StatusCreated
@@ -119,6 +120,41 @@ func draftRevision(route contract.Route) (string, error) {
 	}
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+const initialAPIMajor = "v1"
+const businessPathInputHelp = "Business path without a leading slash or API version, for example orders/{id}. Responses return the full public path."
+
+func routeAtVersion(route contract.Route, version string) (contract.Route, error) {
+	path, err := contract.BuildBusinessAPIPath(version, route.Path)
+	if err != nil {
+		return route, bundleInputError("Enter an API business path without a leading slash or version prefix")
+	}
+	route.Path = path
+	return route, nil
+}
+
+func (s *service) persistBusinessAPIDraft(ctx context.Context, route contract.Route, id, key, expectedRevision string, generation int64) (api, error) {
+	version := initialAPIMajor
+	if id != "" {
+		if err := s.requireResource(ctx, "apis:write", "api", id); err != nil {
+			return api{}, err
+		}
+		var currentPath string
+		if err := s.DB.QueryRow(ctx, "SELECT path FROM management.apis WHERE id=$1", id).Scan(&currentPath); err != nil {
+			return api{}, err
+		}
+		var err error
+		version, _, err = contract.ParseBusinessAPIPath(currentPath)
+		if err != nil {
+			return api{}, err
+		}
+	}
+	canonical, err := routeAtVersion(route, version)
+	if err != nil {
+		return api{}, err
+	}
+	return s.persistAPIDraft(ctx, canonical, id, key, expectedRevision, generation)
 }
 
 func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id, key, expectedRevision string, generation int64) (api, error) {
@@ -175,6 +211,10 @@ func (s *service) persistAPIDraft(ctx context.Context, route contract.Route, id,
 
 func (s *service) persistAPIDraftTx(ctx context.Context, tx pgx.Tx, route contract.Route, id, key, expectedRevision string, generation int64) (api, error) {
 	var out api
+	version, _, err := contract.ParseBusinessAPIPath(route.Path)
+	if err != nil {
+		return out, bundleInputError(err.Error())
+	}
 	if err := validateGroupService(ctx, tx, route.GroupID, route.ServiceID); err != nil {
 		return out, err
 	}
@@ -185,6 +225,9 @@ func (s *service) persistAPIDraftTx(ctx context.Context, tx pgx.Tx, route contra
 	}
 	action := "api.created"
 	if id == "" {
+		if version != initialAPIMajor {
+			return out, bundleInputError("An API draft must start at v1")
+		}
 		out.Enabled = true
 		out.PublicationStatus = contract.APIDraft
 		err = tx.QueryRow(ctx, `INSERT INTO management.apis(group_id,service_id,name,description,method,path,draft_definition,key)
@@ -193,10 +236,15 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce(nullif($8,''),'api-' || replace(gen_random
 	} else {
 		action = "api.updated"
 		var currentDraft []byte
-		err = tx.QueryRow(ctx, "SELECT key,management.api_definition(a),enabled,draft_generation FROM management.apis a WHERE id=$1 FOR UPDATE", id).
-			Scan(&out.Key, &currentDraft, &out.Enabled, &out.Generation)
+		var retired bool
+		err = tx.QueryRow(ctx, `SELECT key,management.api_definition(a),enabled,draft_generation,consumer_retired_at IS NOT NULL
+FROM management.apis a WHERE id=$1 FOR UPDATE`, id).
+			Scan(&out.Key, &currentDraft, &out.Enabled, &out.Generation, &retired)
 		if err != nil {
 			return out, err
+		}
+		if retired {
+			return out, releaseFault{"A retired API cannot be edited"}
 		}
 		if generation != out.Generation {
 			return out, releaseFault{"API draft changed; reload before saving"}
@@ -220,6 +268,13 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce(nullif($8,''),'api-' || replace(gen_random
 		var oldRoute contract.Route
 		if err := json.Unmarshal(currentDraft, &oldRoute); err != nil {
 			return out, err
+		}
+		currentVersion, _, parseErr := contract.ParseBusinessAPIPath(oldRoute.Path)
+		if parseErr != nil {
+			return out, parseErr
+		}
+		if version != currentVersion {
+			return out, bundleInputError("An API draft cannot change its assigned public version")
 		}
 		if oldRoute.GroupID != route.GroupID {
 			if err := requireLockedResource(ctx, tx, "apis:write", "api_group", oldRoute.GroupID); err != nil {
@@ -258,8 +313,11 @@ JOIN management.products p ON p.id=g.product_id JOIN management.services u ON u.
 
 // Working drafts are structurally bounded but need not be executable.
 func validateWorkingDraft(route contract.Route) error {
-	if strings.HasPrefix(route.Path, contract.WebhookPublicPathPrefix) || route.Path == "/api/webhooks" {
-		return errors.New("Use an inbound endpoint for /api/webhooks")
+	if route.ConsumerVersion != nil {
+		return errors.New("API versions are assigned during publication; use the lifecycle action to change state")
+	}
+	if _, _, err := contract.ParseBusinessAPIPath(route.Path); err != nil {
+		return err
 	}
 	if !contract.ValidProcessingMode(route.RequestMode) || !contract.ValidProcessingMode(route.ResponseMode) {
 		return errors.New("Select both request and response processing modes")
@@ -347,6 +405,9 @@ func readAPIPublication(ctx context.Context, db store.DBTX, item *api, includeLa
 		return err
 	}
 	item.Published, item.PublicationStatus = publication.Published, contract.APIPublicationStatus(publication.PublicationStatus)
+	if err := json.Unmarshal(publication.ConsumerVersion, &item.PublishedVersion); err != nil {
+		return err
+	}
 	if !item.PublicationStatus.Valid() {
 		return errors.New("Invalid API publication status")
 	}

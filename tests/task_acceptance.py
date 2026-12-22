@@ -20,15 +20,14 @@ def check_tasks(a):
     base, service, _, _ = a.add_api(admin)
     suffix = secrets.token_hex(4)
     prefix = "/manage/admin"
-    path = "/api/jobs-" + suffix
+    path = "/api/v1/jobs-" + suffix
     form = {
         "name": "Durable export",
         "key": "tasks." + suffix,
         "group_id": base["group_id"],
         "service_id": service["id"],
-        "public_base_path": path,
+        "public_base_path": "jobs-" + suffix,
         "service_base_path": "/jobs",
-        "version": "v1",
         "recover_by_key": True,
         "include_cancel": True,
         "include_events": True,
@@ -62,7 +61,7 @@ def check_tasks(a):
     call_tool(
         anonymous, a.management, read_token, "plan_task_template", form, error="TOOL_UNAVAILABLE"
     )
-    mcp_form = {**form, "key": "mcp.tasks." + suffix, "public_base_path": "/api/mcp-jobs-" + suffix}
+    mcp_form = {**form, "key": "mcp.tasks." + suffix, "public_base_path": "mcp-jobs-" + suffix}
     call_tool(
         anonymous, a.management, mcp_token, "plan_task_template", mcp_form, error="ACCESS_DENIED"
     )
@@ -89,8 +88,7 @@ def check_tasks(a):
     assert len(planned["apis"]) == 6
     minimal_form = {
         **form,
-        "version": "v2",
-        "public_base_path": "/api/jobs-v2-" + suffix,
+        "public_base_path": "jobs-minimal-" + suffix,
         "recover_by_key": False,
         "include_cancel": False,
         "include_events": False,
@@ -419,11 +417,11 @@ def check_tasks(a):
 
 def check_file_tasks(a, admin, template, suffix):
     prefix = "/manage/admin"
-    path = "/api/file-jobs-" + suffix
+    path = "/api/v1/file-jobs-" + suffix
     form = {
         **template,
         "key": "file.tasks." + suffix,
-        "public_base_path": path,
+        "public_base_path": "file-jobs-" + suffix,
         "service_base_path": "/file-jobs",
         "recover_by_key": True,
         "file_input": "raw_sha256_atomic",

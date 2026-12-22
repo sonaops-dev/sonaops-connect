@@ -16,7 +16,7 @@
 
 假设库存服务的 `GET /stock.json` 返回 `{"quantity":7,"cost":12}`。合作伙伴只需要知道还有多少件商品。
 
-1. **服务提供方**在[运营后台](docs/zh-CN/guides/api-publishing.md)配置 `GET /api/stock`，只映射 `quantity`。测试并审核通过后发布，将接口授权给合作伙伴。
+1. **服务提供方**在[运营后台](docs/zh-CN/guides/api-publishing.md)配置 `GET /api/v1/stock`，只映射 `quantity`。测试并审核通过后发布，将接口授权给合作伙伴。
 2. **合作伙伴**在[开发者门户](docs/zh-CN/guides/developer-guide.md)查看接口文档，创建应用并选择该接口。应用后端使用凭证向 `POST /oauth/token` 换取访问令牌。
 3. **应用**携带令牌查询库存。[网关](docs/zh-CN/reference/gateway-runtime.md)检查访问权限和限流策略，向库存服务发起请求。合作伙伴看到的业务数据是 `{"quantity":7}`，其中没有 `cost`。
 

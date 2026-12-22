@@ -9,6 +9,7 @@ import type { APIRoute, TaskFileInput, TaskResultMode } from '../../../shared/sr
 import type { GroupChoice, ServiceChoice } from '../consoleAPI'
 import { useAction } from '../../../shared/src/pageData'
 import { productLabel, servicesForGroup } from '../products'
+import { businessPathPattern, firstPublicRoutePrefix } from './publicRoutePath'
 const props = defineProps<{
   groups: GroupChoice[]
   services: ServiceChoice[]
@@ -21,9 +22,8 @@ const input = ref({
   key: '',
   group_id: props.groups[0]?.id || '',
   service_id: '',
-  public_base_path: '/api/jobs',
+  public_base_path: 'jobs',
   service_base_path: '/jobs',
-  version: 'v1',
   recover_by_key: true,
   include_cancel: true,
   include_events: true,
@@ -73,6 +73,7 @@ async function submit() {
   await run(async () => {
     const payload = {
       ...input.value,
+      public_base_path: input.value.public_base_path.trim(),
       file_input: input.value.file_input || undefined,
       request_media_types:
         input.value.file_input === 'raw_sha256_atomic'
@@ -155,10 +156,19 @@ async function submit() {
       <label
         >{{ t('task.publicBase')
         }}<Input
-          :placeholder="t('forms.enterValue', { field: t('task.publicBase') })"
-          v-model="input.public_base_path"
-          :input-attrs="{ 'aria-label': t('task.publicBase'), required: true }"
-      /></label>
+          placeholder="jobs/export"
+          v-model.trim="input.public_base_path"
+          :input-attrs="{
+            'aria-label': t('task.publicBase'),
+            required: true,
+            pattern: businessPathPattern,
+          }"
+        >
+          <template #prefix
+            ><code>{{ firstPublicRoutePrefix }}</code></template
+          >
+        </Input>
+      </label>
       <label
         >{{ t('task.serviceBase')
         }}<Input
@@ -166,18 +176,6 @@ async function submit() {
           v-model="input.service_base_path"
           :input-attrs="{ 'aria-label': t('task.serviceBase'), required: true }"
       /></label>
-      <label>
-        {{ t('task.version') }}
-        <Input
-          :placeholder="t('forms.enterValue', { field: t('task.version') })"
-          v-model="input.version"
-          :input-attrs="{
-            'aria-label': t('task.version'),
-            required: true,
-            pattern: '[a-z][a-z0-9._\\-]{0,31}',
-          }"
-        />
-      </label>
       <div class="control-field">
         {{ t('task.resultMode') }}
         <Select

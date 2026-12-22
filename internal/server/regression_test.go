@@ -205,7 +205,7 @@ func verifyCancelledRegression(t *testing.T, s *service, ctx context.Context, se
 }
 
 func TestRegressionLiveEligibility(t *testing.T) {
-	r := fixtureBundle().APIs[0].Definition.Route(platform.UUID(), platform.UUID())
+	r := fixtureDraftRoute(platform.UUID(), platform.UUID())
 	r.ID = platform.UUID()
 	var s service
 	if s.liveEligible(r) {
@@ -261,7 +261,7 @@ func verifyRegressionPermissions(t *testing.T, s *service, ctx context.Context, 
 }
 
 func TestRegressionSyntheticRawExchange(t *testing.T) {
-	route := fixtureBundle().APIs[0].Definition.Route(platform.UUID(), platform.UUID())
+	route := fixtureDraftRoute(platform.UUID(), platform.UUID())
 	route.ID = platform.UUID()
 	route.Method, route.ServiceMethod = "POST", "POST"
 	route.RequestMode, route.ResponseMode = "passthrough", "passthrough"
@@ -299,7 +299,7 @@ func TestRegressionSyntheticRawExchange(t *testing.T) {
 }
 
 func TestRegressionNDJSONDataset(t *testing.T) {
-	route := contract.Route{ID: platform.UUID(), Name: "Export", Method: "GET", Path: "/api/export", ServiceMethod: "GET", ServicePath: "/export",
+	route := contract.Route{ID: platform.UUID(), Name: "Export", Method: "GET", Path: "/api/v1/export", ServiceMethod: "GET", ServicePath: "/export",
 		RequestMode: "transform", ResponseMode: "transform",
 		PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"},
 		PublicResponse: contract.ResponseSpec{Mode: "records", Format: "ndjson", Status: 200,
@@ -321,7 +321,7 @@ func TestRegressionNDJSONDataset(t *testing.T) {
 func TestRegressionSessionAndFiniteStream(t *testing.T) {
 	var svc service
 	route := contract.Route{
-		ID: platform.UUID(), Name: "Conversation", Method: "GET", Path: "/api/session", ServiceMethod: "GET", ServicePath: "/session",
+		ID: platform.UUID(), Name: "Conversation", Method: "GET", Path: "/api/v1/session", ServiceMethod: "GET", ServicePath: "/session",
 		RequestMode: "transform", ResponseMode: "transform",
 		PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"},
 		PublicResponse: contract.ResponseSpec{Mode: "session", Format: "websocket", Status: 101},
@@ -332,7 +332,7 @@ func TestRegressionSessionAndFiniteStream(t *testing.T) {
 		Output: contract.Schema{Type: "boolean"}, Mapping: contract.Projection{From: "flag"},
 	}
 	route.WebSocketPolicy = &contract.WebSocketPolicy{
-		WebSocketLimits:  contract.WebSocketLimits{MaxMessageBytes: 128, MaxMessages: 8, MaxBytes: 512, MaxDurationMS: 5000, IdleTimeoutMS: 1500, HeartbeatIntervalMS: 200, WriteTimeoutMS: 1000},
+		WebSocketLimits: contract.WebSocketLimits{MaxMessageBytes: 128, MaxMessages: 8, MaxBytes: 512, MaxDurationMS: 5000, IdleTimeoutMS: 1500, HeartbeatIntervalMS: 200, WriteTimeoutMS: 1000},
 		ClientToService: message, ServiceToClient: message,
 	}
 	run := func(fixture candidateFixture, want string, success bool) {

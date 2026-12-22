@@ -121,7 +121,7 @@ func TestNDJSONRejectsFramingAndTruncationWithTypedOutcome(t *testing.T) {
 						aborted = true
 					}
 				}()
-				item.sendStream(response, httptest.NewRequest("GET", "/api/events", nil), &record, contract.BuiltRequest{}, "trusted", nil)
+				item.sendStream(response, httptest.NewRequest("GET", "/api/v1/events", nil), &record, contract.BuiltRequest{}, "trusted", nil)
 			}()
 			if record.execution.reason != tc.want || aborted != (tc.want != reasonCompleted && !tc.emitError) {
 				t.Fatalf("unexpected result %+v, aborted=%v", record, aborted)

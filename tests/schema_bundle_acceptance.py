@@ -66,7 +66,7 @@ def check_schema_bundle_transfer(a, browsers, phase, bundle_path):
             group_name="Schema transfer",
             api_key="m7-transfer-api",
             service_identifier="m7-schema-source",
-            public_path="/api/m7-transfer/{type}",
+            public_path="/api/v1/m7-transfer/{type}",
             publish=False,
         )
         leaf = _create_schema(
@@ -134,7 +134,7 @@ def check_schema_bundle_transfer(a, browsers, phase, bundle_path):
         api_key="m7-target-seed",
         service_identifier="m7-schema-target",
         service_host="fixture-secondary",
-        public_path="/api/m7-transfer-seed/{type}",
+        public_path="/api/v1/m7-transfer-seed/{type}",
     )
     assert service["id"] != metadata["service_id"]
     assert (

@@ -41,10 +41,23 @@ type RouteConflict struct{ Path string }
 func (e *RouteConflict) Error() string { return "overlapping public routes" }
 
 func (index *RouteIndex[T]) Add(method, path string, value T) error {
-	segments, err := publicPattern(path)
+	segments, err := businessAPIPattern(path)
 	if err != nil {
 		return err
 	}
+	return index.add(method, path, value, segments)
+}
+
+// AddInbound indexes a literal endpoint in the separate webhook namespace.
+func (index *RouteIndex[T]) AddInbound(method, path string, value T) error {
+	segments, err := inboundPattern(path)
+	if err != nil {
+		return err
+	}
+	return index.add(method, path, value, segments)
+}
+
+func (index *RouteIndex[T]) add(method, path string, value T, segments []string) error {
 	if index.methods == nil {
 		index.methods = make(map[string]*methodRoutes[T])
 	}
@@ -115,6 +128,18 @@ func (node *routeNode[T]) overlap(segments []string) *routeEntry[T] {
 }
 
 func (index *RouteIndex[T]) Match(request *http.Request) (value T, parameters map[string]string, ok bool) {
+	if !HasBusinessAPIPrefix(request.URL.EscapedPath()) {
+		return value, nil, false
+	}
+	return index.match(request, true)
+}
+
+// MatchInbound resolves an endpoint without applying business version rules.
+func (index *RouteIndex[T]) MatchInbound(request *http.Request) (value T, parameters map[string]string, ok bool) {
+	return index.match(request, false)
+}
+
+func (index *RouteIndex[T]) match(request *http.Request, business bool) (value T, parameters map[string]string, ok bool) {
 	paths := index.methods[request.Method]
 	if paths == nil {
 		return value, nil, false
@@ -132,7 +157,7 @@ func (index *RouteIndex[T]) Match(request *http.Request) (value T, parameters ma
 	segments := strings.Split(path, "/")
 	for i, segment := range segments {
 		decoded, err := url.PathUnescape(segment)
-		if err != nil || !Segment(decoded) || i == 1 && decoded == "api" {
+		if err != nil || !Segment(decoded) || business && i >= 2 && reservedBusinessSegment(decoded, i == 2) {
 			return value, nil, false
 		}
 		segments[i] = decoded

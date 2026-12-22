@@ -19,7 +19,7 @@ Keep the process running. Verify `GET /stock.json` returns the sample from anoth
 ## Configure the console
 
 1. Create product **Inventory** and API group **Stock**. Register a service owned by Inventory with one primary HTTP node at the test address on port 8080. For this isolated example choose `none` for both authentication and caller identity. Test the connection and apply the service revision.
-2. Add an API to Stock. Set the public route to `GET /api/stock` and the service request to `GET /stock.json`. Select no request body and a JSON response.
+2. Add an API to Stock. Choose GET and enter `stock` as the business path. The console previews `GET /api/v1/stock`. Set the service request to `GET /stock.json`. Select no request body and a JSON response.
 3. Declare numeric `quantity` and `cost` fields on the successful service response. Map only `quantity` into the public result. Run a sample test with the JSON above. Verify the projected value is 7 and `cost` is absent.
 4. Submit the tested change set for review. Have an authorized reviewer approve it, publish and wait for `effective`. Create a developer and grant the published API.
 

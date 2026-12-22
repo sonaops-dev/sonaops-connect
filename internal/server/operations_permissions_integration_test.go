@@ -40,13 +40,13 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	defer writer.Close()
 	s := &service{Resources: &platform.Resources{DB: pool}}
 	up, group := seedBundleDeployment(t, ctx, s, "operations.test", "operations", "operations")
-	route := fixtureBundle().APIs[0].Definition.Route(group, up.ID)
+	route := fixtureDraftRoute(group, up.ID)
 
 	one, err := s.persistAPIDraft(ctx, route, "", "operations.one", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	route.Path = "/api/operations/two"
+	route.Path = "/api/v1/operations/two"
 	two, err := s.persistAPIDraft(ctx, route, "", "operations.two", "", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +104,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 		}
 	}
 	writable := route
-	writable.Path = "/api/operations/restricted"
+	writable.Path = "/api/v1/operations/restricted"
 	created, err := s.persistAPIDraft(writeCtx, writable, "", "operations.restricted", "", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +122,7 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	verifyTaskTemplateDrafts(t, s, writeCtx, group, up.ID)
 	forbidden := writable
 	forbidden.GroupID = platform.UUID()
-	forbidden.Path = "/api/operations/forbidden"
+	forbidden.Path = "/api/v1/operations/forbidden"
 	if _, err = s.persistAPIDraft(writeCtx, forbidden, "", "operations.forbidden", "", 0); err == nil {
 		t.Fatal("cross-group create succeeded")
 	}
@@ -154,7 +154,8 @@ func TestRestrictedOperationalViews(t *testing.T) {
 	// explicitly granted target parents remain the authorization boundary.
 	portable := fixtureBundle()
 	portable.APIs[0].Key = "operations.candidate"
-	portable.APIs[0].Definition.Path = "/api/operations/candidate"
+	portable.APIs[0].Definition.ConsumerVersion = &contract.APIVersionIdentity{FamilyID: "operations.candidate", Version: "v1"}
+	portable.APIs[0].Definition.Path = "/api/v1/operations/candidate"
 	portable.APIs[0].GroupKey = "operations"
 	portable.APIs[0].ServiceKey = up.Identifier
 	portable.Groups[0].Key = "operations"
@@ -463,46 +464,64 @@ VALUES('operations.target','Target',(SELECT product_id FROM management.api_group
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot.Routes = []contract.Route{one.Route, two.Route}
+	for _, item := range []api{one, two} {
+		item.ConsumerVersion = initialAPIVersion(item.Key)
+		if _, err := recordAPIRevision(ctx, tx, item.Route, item.Generation); err != nil {
+			t.Fatal(err)
+		}
+		snapshot.Routes = append(snapshot.Routes, item.Route)
+	}
+	var restoreTarget releaseResult
+	if err = persistReleaseKind(ctx, tx, snapshot, "operational rollback baseline", "system", "fixture.publish", "", &restoreTarget); err != nil {
+		t.Fatal(err)
+	}
+	for i := range snapshot.Routes {
+		snapshot.Routes[i].Description = "Compatible change before restore"
+	}
 	if err = persistReleaseKind(ctx, tx, snapshot, "operational diff", "system", "fixture.publish", "", &releaseResult{}); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	diff, err := s.compareReleases(limited, base)
+	beforeAPIs, err := s.compareReleases(limited, base)
+	if err != nil || len(beforeAPIs.Removed) != 0 || len(beforeAPIs.Changed) != 0 {
+		t.Fatalf("restoring a release before the first publications would change managed API versions: %+v, %v", beforeAPIs, err)
+	}
+	diff, err := s.compareReleases(limited, restoreTarget.VersionID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(diff.Removed) != 1 || diff.Removed[0].ID != one.ID {
+	if len(diff.Changed) != 1 || diff.Changed[0].ID != one.ID {
 		t.Fatalf("historical diff exposed ungranted API: %+v", diff)
 	}
 
-	// Historical rollback can consist only of removals. Exact API review rights
-	// must cover every removal even though no transformation sample is needed.
-	removalPlan, err := s.planHistoricalRelease(ctx, base)
+	// Historical restoration needs exact review rights for all changed APIs,
+	// even when every candidate already passed its tests.
+	restorePlan, err := s.planHistoricalRelease(ctx, restoreTarget.VersionID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(removalPlan.Removed) != 2 || len(removalPlan.Candidates) != 0 {
-		t.Fatalf("expected removal-only plan: %+v", removalPlan)
+	if len(restorePlan.Removed) != 0 || len(restorePlan.Changed) != 2 || len(restorePlan.Candidates) != 2 {
+		t.Fatalf("expected a compatible change to each published API: %+v", restorePlan)
 	}
-	if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'releases:review','change_set',$2,$3)`, operator, removalPlan.ID, actor(ctx).ID); err != nil {
+	reviewLifecyclePlan(t, s, ctx, restorePlan)
+	if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'releases:review','change_set',$2,$3)`, operator, restorePlan.ID, actor(ctx).ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.reviewCandidates(reviewCtx, removalPlan.ID, removalPlan.Revision); err == nil {
-		t.Fatal("removal-only review bypassed ungranted removed API")
+	if _, err = s.reviewCandidates(reviewCtx, restorePlan.ID, restorePlan.Revision); err == nil {
+		t.Fatal("restore review bypassed an ungranted API")
 	}
 	if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'releases:review','api',$2,$3)`, operator, two.ID, actor(ctx).ID); err != nil {
 		t.Fatal(err)
 	}
-	approvedRemoval, err := s.reviewCandidates(reviewCtx, removalPlan.ID, removalPlan.Revision)
+	approvedRestore, err := s.reviewCandidates(reviewCtx, restorePlan.ID, restorePlan.Revision)
 	if err != nil {
-		t.Fatal("fully granted removal review failed:", err)
+		t.Fatal("fully granted restore review failed:", err)
 	}
 	// Ordinary publication rights cannot retain a rollback capability after its
-	// global scope or any removed API's rollback permission has been revoked.
-	for kind, ids := range map[string][]string{"api": {one.ID, two.ID}, "change_set": {removalPlan.ID}} {
+	// global scope or any restored API's rollback permission has been revoked.
+	for kind, ids := range map[string][]string{"api": {one.ID, two.ID}, "change_set": {restorePlan.ID}} {
 		for _, id := range ids {
 			if _, err = writer.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by) VALUES('management_client',$1,'releases:publish',$2,$3,$4)`, operator, kind, id, actor(ctx).ID); err != nil {
 				t.Fatal(err)
@@ -518,7 +537,7 @@ VALUES('operations.target','Target',(SELECT product_id FROM management.api_group
 	}
 	for _, scopes := range [][]string{{"releases:publish"}, {"releases:publish", "releases:rollback"}} {
 		publishCtx := context.WithValue(limited, managementIdentityKey{}, contract.ManagementAccess{CredentialID: platform.UUID(), Scopes: scopes})
-		_, err = s.commitAPIChanges(publishCtx, removalPlan.ID, bundlePublishInput{Revision: approvedRemoval.Revision})
+		_, err = s.commitAPIChanges(publishCtx, restorePlan.ID, bundlePublishInput{Revision: approvedRestore.Revision})
 		var denied *pgconn.PgError
 		if !errors.As(err, &denied) || denied.Code != "42501" {
 			t.Fatalf("revoked rollback rights must deny42501 for%v: %v", scopes, err)
@@ -528,7 +547,7 @@ VALUES('operations.target','Target',(SELECT product_id FROM management.api_group
 		if err = pool.QueryRow(ctx, "SELECT version_id FROM gateway.active").Scan(&afterRollback); err != nil {
 			t.Fatal(err)
 		}
-		if err = pool.QueryRow(ctx, "SELECT status FROM management.change_sets WHERE id=$1", removalPlan.ID).Scan(&state); err != nil {
+		if err = pool.QueryRow(ctx, "SELECT status FROM management.change_sets WHERE id=$1", restorePlan.ID).Scan(&state); err != nil {
 			t.Fatal(err)
 		}
 		if afterRollback != beforeRollback || state != "planned" {
@@ -545,7 +564,7 @@ VALUES('operations.target','Target',(SELECT product_id FROM management.api_group
 // service used by HTTP and MCP, against the actual restricted database role.
 func verifyTaskTemplateDrafts(t *testing.T, s *service, ctx context.Context, group, service string) {
 	t.Helper()
-	input := taskTemplateInput{Name: "Atomic jobs", Key: "atomic.jobs", GroupID: group, ServiceID: service, PublicBasePath: "/api/atomic-jobs", ServiceBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw"}
+	input := taskTemplateInput{Name: "Atomic jobs", Key: "atomic.jobs", GroupID: group, ServiceID: service, PublicBasePath: "atomic-jobs", ServiceBasePath: "/jobs", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw"}
 	plan, err := s.planTaskTemplate(ctx, input)
 	if err != nil {
 		t.Fatal(err)
@@ -562,7 +581,7 @@ func verifyTaskTemplateDrafts(t *testing.T, s *service, ctx context.Context, gro
 		t.Fatalf("partial family persisted: %d %v", count, err)
 	}
 	input.Key = "allowed.jobs"
-	input.PublicBasePath = "/api/allowed-jobs"
+	input.PublicBasePath = "allowed-jobs"
 	plan, err = s.planTaskTemplate(ctx, input)
 	if err != nil {
 		t.Fatal(err)

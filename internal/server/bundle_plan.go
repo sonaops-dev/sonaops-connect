@@ -124,8 +124,11 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, in bundl
 		return target, err
 	}
 	active := map[string]contract.Route{}
+	families := map[string][]string{}
 	for _, r := range target.Snapshot.Routes {
 		active[r.ID] = r
+		family := r.ConsumerVersion.FamilyID
+		families[family] = append(families[family], r.ID)
 	}
 	services := map[string]contract.Service{}
 	for _, u := range target.Snapshot.Services {
@@ -134,6 +137,7 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, in bundl
 	desired := slices.Clone(bundle.APIs)
 	slices.SortFunc(desired, func(a, b contract.BundleAPI) int { return strings.Compare(a.Key, b.Key) })
 	resolved := map[string]bool{}
+	familyAccess := map[string]bool{}
 	for _, item := range desired {
 		key := item.ServiceKey
 		if binding, ok := in.ServiceBindings[key]; ok {
@@ -191,6 +195,22 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, in bundl
 		if api.Route.ID == "" {
 			continue
 		}
+		family := api.Route.ConsumerVersion.FamilyID
+		previous, published := active[api.Route.ID]
+		if !published || previous.ConsumerVersion.FamilyID != family {
+			allowed, checked := familyAccess[family]
+			if !checked {
+				allowed, err = bundleFamilyAllowed(ctx, tx, scope, families[family])
+				if err != nil {
+					return target, err
+				}
+				familyAccess[family] = allowed
+			}
+			if !allowed {
+				report.add(item.Key, "/definition/consumer_version/family_id", "API_UNAVAILABLE", "resolveAPI")
+				continue
+			}
+		}
 		api.Change.SourceService, api.Change.TargetService = item.ServiceKey, key
 		api.Change.ServiceRevision = u.Revision
 		api.Change.Schemas = schemas
@@ -222,6 +242,18 @@ func resolveBundleTarget(ctx context.Context, tx pgx.Tx, planID string, in bundl
 		return target, report.failure()
 	}
 	return target, nil
+}
+
+// Destinations without an installed family can bootstrap it. Adding a version
+// to an installed family also requires access to one of its published APIs.
+func bundleFamilyAllowed(ctx context.Context, tx pgx.Tx, scope string, members []string) (bool, error) {
+	for _, id := range members {
+		allowed, err := bundleAllowed(ctx, tx, scope, "api", id)
+		if allowed || err != nil {
+			return allowed, err
+		}
+	}
+	return len(members) == 0, nil
 }
 
 func resolveBundleAPI(ctx context.Context, tx pgx.Tx, planID string, item contract.BundleAPI, group bundleGroupTarget, serviceID string, active map[string]contract.Route, catalog []contract.SchemaRevision, scope string, report *bundleReport) (bundleAPITarget, error) {
@@ -275,6 +307,14 @@ func compareBundleAPI(target *bundleAPITarget, raw []byte, lastBundleRevision st
 	}
 	target.DraftRevision = revision
 	previous, published := active[target.Route.ID]
+	if published {
+		current, imported := previous.ConsumerVersion, target.Route.ConsumerVersion
+		if current.FamilyID != imported.FamilyID || current.Version != imported.Version {
+			report.add(target.Key, "/definition/consumer_version", "VERSION_IDENTITY_CONFLICT", "publishIndependentVersion")
+			return nil
+		}
+		target.Route.ConsumerVersion = current
+	}
 	target.Disabled = !target.Live
 	target.Live = published || target.Live
 	desired := storageRoute(target.Route)
@@ -306,6 +346,10 @@ func compareBundleAPI(target *bundleAPITarget, raw []byte, lastBundleRevision st
 	fields, err := changedRouteFields(storageRoute(previous), desired)
 	if err != nil {
 		return err
+	}
+	if target.Route.ConsumerVersion.State == contract.ConsumerRetired && (len(fields) != 0 || len(draftFields) != 0) {
+		report.add(target.Key, "/definition", "API_VERSION_RETIRED", "publishIndependentVersion")
+		return nil
 	}
 	target.Change.ChangedFields = fields
 	target.Change.Action = "update"
@@ -339,6 +383,7 @@ func inspectBundleImpact(ctx context.Context, tx pgx.Tx, api *bundleAPITarget) e
 
 func storageRoute(route contract.Route) contract.Route {
 	route.ID, route.Group, route.ProductID, route.Product = "", "", "", ""
+	route.ConsumerVersion = nil
 	return route
 }
 

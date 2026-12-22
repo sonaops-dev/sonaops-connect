@@ -6,53 +6,57 @@ import time
 import urllib.request
 from uuid import uuid4
 
+from sample_fixtures import api_draft
+
 
 def publish_dependency_stream(a, admin, base_api, service):
     schema = a.object_schema({"text": {"type": "string"}}, "text")
     stream = admin.post(
         a.console,
         "/manage/admin/apis",
-        {
-            "name": "Dependency stream",
-            "group_id": base_api["group_id"],
-            "service_id": service["id"],
-            "method": "GET",
-            "path": "/api/dependencies/events",
-            "service_method": "GET",
-            "service_path": "/sse/cancel",
-            "timeout_ms": 3000,
-            "rate_per_minute": 1000,
-            "request_mode": "transform",
-            "response_mode": "transform",
-            "public_request": {"format": "none"},
-            "service_request": {"format": "none"},
-            "bindings": [],
-            "public_response": {
-                "mode": "events",
-                "format": "sse",
-                "status": 200,
-                "events": {
-                    "delta": {
-                        "from": "token",
-                        "schema": schema,
-                        "mapping": {"properties": {"text": {"from": "content"}}},
+        api_draft(
+            {
+                "name": "Dependency stream",
+                "group_id": base_api["group_id"],
+                "service_id": service["id"],
+                "method": "GET",
+                "path": "/api/v1/dependencies/events",
+                "service_method": "GET",
+                "service_path": "/sse/cancel",
+                "timeout_ms": 3000,
+                "rate_per_minute": 1000,
+                "request_mode": "transform",
+                "response_mode": "transform",
+                "public_request": {"format": "none"},
+                "service_request": {"format": "none"},
+                "bindings": [],
+                "public_response": {
+                    "mode": "events",
+                    "format": "sse",
+                    "status": 200,
+                    "events": {
+                        "delta": {
+                            "from": "token",
+                            "schema": schema,
+                            "mapping": {"properties": {"text": {"from": "content"}}},
+                        },
                     },
                 },
-            },
-            "outcome": {"success_statuses": [200], "errors": []},
-            "stream_policy": {
-                "kind": "subscription",
-                "resume": "none",
-                "error_event": "stream_error",
-                "first_event_timeout_ms": 0,
-                "idle_timeout_ms": 45000,
-                "heartbeat_interval_ms": 1000,
-                "max_duration_ms": 120000,
-                "max_event_bytes": 4096,
-                "max_events": 1000,
-                "max_bytes": 1048576,
-            },
-        },
+                "outcome": {"success_statuses": [200], "errors": []},
+                "stream_policy": {
+                    "kind": "subscription",
+                    "resume": "none",
+                    "error_event": "stream_error",
+                    "first_event_timeout_ms": 0,
+                    "idle_timeout_ms": 45000,
+                    "heartbeat_interval_ms": 1000,
+                    "max_duration_ms": 120000,
+                    "max_event_bytes": 4096,
+                    "max_events": 1000,
+                    "max_bytes": 1048576,
+                },
+            }
+        ),
         201,
     )
     a.publish_apis(admin, [stream], "Dependency failure fixture")

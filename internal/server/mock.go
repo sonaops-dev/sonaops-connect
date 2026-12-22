@@ -85,9 +85,11 @@ WHERE change_set_id=$1 AND plan_digest=$2 AND digest=$3 AND expires_at>now()`,
 	}
 	apiID := input.Samples[0].APIID
 	var route contract.Route
+	var sourceAPI string
 	for _, candidate := range doc.Preview.Candidates {
 		if candidate.APIID == apiID {
 			route = candidate.Definition
+			sourceAPI = candidate.SourceAPI
 			route.SchemaCatalog = doc.Snapshot.Schemas
 			break
 		}
@@ -95,7 +97,10 @@ WHERE change_set_id=$1 AND plan_digest=$2 AND digest=$3 AND expires_at>now()`,
 	if route.ID == "" {
 		return output, bundleInputError("Choose a reviewed API from this change set")
 	}
-	if err := s.requireResource(ctx, "apis:simulate", "api", route.ID); err != nil {
+	if sourceAPI == "" {
+		sourceAPI = route.ID
+	}
+	if err := requireLockedResource(ctx, tx, "apis:simulate", "api", sourceAPI); err != nil {
 		return output, err
 	}
 	if route.PublicResponse.Format == "raw" || route.WebSocketPolicy != nil ||

@@ -21,7 +21,7 @@ import (
 
 func runRawRegression(t *testing.T, item *route, body string, unknown bool) (*httptest.ResponseRecorder, callRecord) {
 	t.Helper()
-	request := httptest.NewRequest("POST", "/api/files", strings.NewReader(body))
+	request := httptest.NewRequest("POST", "/api/v1/files", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/pdf")
 	if unknown {
 		request.ContentLength = -1
@@ -117,7 +117,7 @@ func TestR07UnknownLengthRequiredBodyIsProbedAndChargedOnce(t *testing.T) {
 		w.Header().Set("Content-Type", "application/pdf")
 		_, _ = w.Write([]byte("ok"))
 	}, true)
-	empty := httptest.NewRequest("POST", "/api/files", io.NopCloser(strings.NewReader("")))
+	empty := httptest.NewRequest("POST", "/api/v1/files", io.NopCloser(strings.NewReader("")))
 	empty.ContentLength = -1
 	empty.Header.Set("Content-Type", "application/pdf")
 	if err := probeRawRegression(t, empty, item); !errors.Is(err, errMissingRawBody) {
@@ -138,7 +138,7 @@ func TestR07RequiredBodyProbeHonorsIdleAndCancellation(t *testing.T) {
 		reader, writer := io.Pipe()
 		defer reader.Close()
 		defer writer.Close()
-		request := httptest.NewRequest("POST", "/api/files", reader)
+		request := httptest.NewRequest("POST", "/api/v1/files", reader)
 		request.ContentLength = -1
 		request.Header.Set("Content-Type", "application/pdf")
 		ctx, cancel := context.WithCancel(request.Context())
@@ -172,7 +172,7 @@ func TestR08RawNegotiationFiltersBeforeServiceAndRechecksActualMedia(t *testing.
 	item.spec.PublicResponse.Raw.MediaTypes = []string{"application/pdf", "image/png"}
 	item.plan, _ = contract.Compile(item.spec)
 	for _, header := range []string{"application/pdf;q=0,image/png;q=0", "application/pdf;q=0,image/png;q=0.8,*/*;q=1"} {
-		r := httptest.NewRequest("POST", "/api/files", strings.NewReader("x"))
+		r := httptest.NewRequest("POST", "/api/v1/files", strings.NewReader("x"))
 		r.Header.Set("Content-Type", "application/pdf")
 		r.Header.Set("Accept", header)
 		response := httptest.NewRecorder()
@@ -276,7 +276,7 @@ func TestR10R11RawTerminationPreservesAuthorizationAndDependencyCause(t *testing
 			updates <- struct{}{}
 			<-r.Context().Done()
 		}, true)
-		r := httptest.NewRequest("POST", "/api/files", strings.NewReader("x")).WithContext(ctx)
+		r := httptest.NewRequest("POST", "/api/v1/files", strings.NewReader("x")).WithContext(ctx)
 		r.Header.Set("Content-Type", "application/pdf")
 		response := httptest.NewRecorder()
 		input, _ := readAPIRequest(response, r, nil, item)
@@ -314,10 +314,10 @@ func TestR04TaskStreamRejectsIdentityChangeWithoutExposingPayload(t *testing.T) 
 	schema := contract.Schema{Type: "object", Properties: map[string]contract.Schema{"task_id": {Type: "string"}, "state": {Type: "string", Enum: states}}, Required: []string{"task_id", "state"}}
 	projection := contract.Projection{Properties: map[string]contract.Projection{"task_id": {From: "task_id"}, "state": {From: "state"}}}
 	item.spec.Task = &contract.TaskOperation{
-		Family: "jobs", Version: "v1", Role: "events", BasePath: "/api/jobs", ResultMode: "none",
+		Family: "jobs", Version: "v1", Role: "events", BasePath: "/api/v1/jobs", ResultMode: "none",
 		RetryAfterSeconds: 2, StatusRetentionSeconds: 86400,
 	}
-	item.spec.Path = "/api/jobs/{id}/events"
+	item.spec.Path = "/api/v1/jobs/{id}/events"
 	item.spec.PublicRequest.Path = map[string]contract.Parameter{"id": {Schema: contract.Schema{Type: "string"}, Required: true}}
 	item.spec.PublicResponse.Events = map[string]contract.EventSpec{"progress": {From: "progress", Schema: schema, Mapping: projection}, "done": {From: "done", Schema: schema, Mapping: projection}}
 	item.spec.StreamPolicy.ErrorEvent = "stream_error"
@@ -328,7 +328,7 @@ func TestR04TaskStreamRejectsIdentityChangeWithoutExposingPayload(t *testing.T) 
 	}
 	response := httptest.NewRecorder()
 	record := callRecord{}
-	item.sendStream(response, httptest.NewRequest("GET", "/api/jobs/requested/events", nil), &record, contract.BuiltRequest{PublicPath: map[string]string{"id": "requested"}}, "trusted", nil)
+	item.sendStream(response, httptest.NewRequest("GET", "/api/v1/jobs/requested/events", nil), &record, contract.BuiltRequest{PublicPath: map[string]string{"id": "requested"}}, "trusted", nil)
 	if record.code != "SERVICE_RESPONSE_INVALID" || record.events != 1 || strings.Contains(response.Body.String(), "other-private-id") || !strings.Contains(response.Body.String(), "event: stream_error") {
 		t.Fatal(record, response.Body)
 	}
@@ -361,7 +361,7 @@ func TestR06EarlyResponseWaitsForUploadAccounting(t *testing.T) {
 			go func() { _, _ = io.Copy(io.Discard, req.Body); _ = req.Body.Close() }()
 			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/pdf"}}, ContentLength: 4, Body: io.NopCloser(strings.NewReader("done"))}, nil
 		})}
-		request := httptest.NewRequest("POST", "/api/files", reader)
+		request := httptest.NewRequest("POST", "/api/v1/files", reader)
 		request.ContentLength = 6
 		request.Header.Set("Content-Type", "application/pdf")
 		response := httptest.NewRecorder()
@@ -414,7 +414,7 @@ func TestR09RepeatedActiveStreamCancellationPreservesCircuitHistory(t *testing.T
 		ctx, cancel := context.WithCancel(context.Background())
 		timer := time.AfterFunc(30*time.Millisecond, cancel)
 		record := callRecord{}
-		item.sendStream(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/events", nil).WithContext(ctx), &record, contract.BuiltRequest{}, "trusted", nil)
+		item.sendStream(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/v1/events", nil).WithContext(ctx), &record, contract.BuiltRequest{}, "trusted", nil)
 		timer.Stop()
 		cancel()
 		record.settle()
@@ -436,7 +436,7 @@ func TestR07BodyProbeDistinguishesTotalLifetimeFromIdleTimeout(t *testing.T) {
 	reader, writer := io.Pipe()
 	defer reader.Close()
 	defer writer.Close()
-	request := httptest.NewRequest("POST", "/api/files", reader)
+	request := httptest.NewRequest("POST", "/api/v1/files", reader)
 	request.ContentLength = -1
 	request.Header.Set("Content-Type", "application/pdf")
 	if err := probeRawRegression(t, request, item); !errors.Is(err, errTransferLifetime) {
@@ -483,7 +483,7 @@ func TestR07SlowChunkedBodyReturnsBoundedHTTPTimeout(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-		_, _ = fmt.Fprint(conn, "POST /api/files HTTP/1.1\r\nHost: fixture\r\nContent-Type: application/pdf\r\nTransfer-Encoding: chunked\r\n\r\n"+chunk)
+		_, _ = fmt.Fprint(conn, "POST /api/v1/files HTTP/1.1\r\nHost: fixture\r\nContent-Type: application/pdf\r\nTransfer-Encoding: chunked\r\n\r\n"+chunk)
 		response, err := http.ReadResponse(bufio.NewReader(conn), nil)
 		if err != nil {
 			conn.Close()
@@ -512,7 +512,7 @@ func TestSSEInputByteBudgetDoesNotDamageServiceHealth(t *testing.T) {
 	item.service.pool.nodes[0].breaker.threshold = 3
 	item.service.pool.nodes[0].breaker.failures = 1
 	record := callRecord{}
-	item.sendStream(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/events", nil), &record, contract.BuiltRequest{}, "trusted", nil)
+	item.sendStream(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/v1/events", nil), &record, contract.BuiltRequest{}, "trusted", nil)
 	record.settle()
 	if record.code != "STREAM_BUDGET_EXCEEDED" || record.execution.outcome != "resource_limit" || item.service.pool.nodes[0].breaker.failures != 1 {
 		t.Fatal(record, item.service.pool.nodes[0].breaker.failures)
@@ -608,7 +608,7 @@ func TestR17R18UnconfirmedWritesPreserveTerminationCauseAcrossFormats(t *testing
 				writer := &metricResponseWriter{ResponseWriter: recorder}
 				record := callRecord{}
 				if item.plan.IsTransfer() {
-					request := httptest.NewRequest("POST", "/api/files", strings.NewReader("upload")).WithContext(ctx)
+					request := httptest.NewRequest("POST", "/api/v1/files", strings.NewReader("upload")).WithContext(ctx)
 					request.Header.Set("Content-Type", "application/pdf")
 					input, invalid := readAPIRequest(writer, request, nil, item)
 					if invalid != nil {

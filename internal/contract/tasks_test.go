@@ -10,10 +10,10 @@ import (
 )
 
 func TestTaskHeadersAreLocalAndStateAware(t *testing.T) {
-	task := &TaskOperation{Family: "jobs", Role: "submit", BasePath: "/api/jobs", RetryAfterSeconds: 2}
+	task := &TaskOperation{Family: "jobs", Role: "submit", BasePath: "/api/v1/jobs", RetryAfterSeconds: 2}
 	result := Result{Status: 202, Code: "OK", Data: map[string]any{"task_id": "a b", "state": "queued"}}
 	headers, err := TaskHeaders(task, result, nil)
-	if err != nil || headers.Get("Location") != "/api/jobs/a%20b" || headers.Get("Retry-After") != "2" {
+	if err != nil || headers.Get("Location") != "/api/v1/jobs/a%20b" || headers.Get("Retry-After") != "2" {
 		t.Fatalf("headers %v: %v", headers, err)
 	}
 	result.Data = map[string]any{"task_id": "//outside.invalid", "state": "queued"}
@@ -33,7 +33,7 @@ func TestTaskHeadersAreLocalAndStateAware(t *testing.T) {
 
 func TestTaskIdentityRejectsMismatchesBeforeProducingLocation(t *testing.T) {
 	for _, role := range []string{"status", "cancel", "events"} {
-		task := &TaskOperation{Role: role, BasePath: "/api/jobs", RetryAfterSeconds: 1}
+		task := &TaskOperation{Role: role, BasePath: "/api/v1/jobs", RetryAfterSeconds: 1}
 		data := map[string]any{"task_id": "other", "state": "running"}
 		if err := ValidateTaskIdentity(task, data, map[string]string{"id": "requested"}); err == nil {
 			t.Fatal(role)

@@ -11,6 +11,7 @@ import urllib.request
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from management_acceptance import bearer, call_tool, token_request
+from sample_fixtures import api_draft
 
 
 def check_scoped_receipts(a, admin, caller, endpoint, other, records):
@@ -92,7 +93,7 @@ def check_inbound_webhook(a):
     admin, _, caller = a.setup()
     spec, service, _, _ = a.add_api(admin, service_identifier="signed-inbound")
     prefix = "/manage/admin"
-    admin.post(a.console, prefix + "/apis", dict(spec, inbound_webhook={}), 400)
+    admin.post(a.console, prefix + "/apis", api_draft(dict(spec, inbound_webhook={})), 400)
     admin.post(a.console, prefix + "/apis", dict(spec, path="/api/webhooks/reserved"), 400)
     admin.send(a.console, prefix + "/services/" + service["id"] + "/webhook-profiles", status=404)
     endpoints = prefix + "/webhooks/inbound-endpoints"

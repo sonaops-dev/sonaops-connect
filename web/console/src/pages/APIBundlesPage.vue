@@ -42,6 +42,7 @@ type DiagnosticAction =
   | 'changeRoute'
   | 'checkMapping'
   | 'checkRelease'
+  | 'publishIndependentVersion'
   | 'versionAPI'
 interface BundleReport {
   diagnostics: {

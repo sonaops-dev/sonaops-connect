@@ -9,7 +9,7 @@ import (
 
 func rawFixture() Route {
 	r := snapshotFixture().Routes[0]
-	r.Path, r.ServicePath = "/api/files", "/files"
+	r.Path, r.ServicePath = "/api/v1/files", "/files"
 	r.Method, r.ServiceMethod = "POST", "POST"
 	r.RequestMode, r.ResponseMode = "passthrough", "passthrough"
 	r.PublicRequest = RequestSpec{Format: "raw", BodyRequired: true, Raw: &RawBodySpec{MediaTypes: []string{"multipart/form-data", "application/pdf"}, MaxBytes: 1024}}
@@ -57,7 +57,7 @@ func TestRawContractsRejectAmbiguousOrUnboundedDefinitions(t *testing.T) {
 		{"unmatched sides", func(r *Route) { r.ServiceRequest = RequestSpec{Format: "none"} }},
 		{"no lifetime", func(r *Route) { r.TransferPolicy = nil }},
 		{"JSON digest", func(r *Route) {
-			r.CallPolicy = &CallPolicy{PublicSemantics: "idempotent", ServiceSemantics: "idempotent", Idempotency: &IdempotencyPolicy{Required: true, RetentionSeconds: 60, ResultPath: "/api/result/{key}"}}
+			r.CallPolicy = &CallPolicy{PublicSemantics: "idempotent", ServiceSemantics: "idempotent", Idempotency: &IdempotencyPolicy{Required: true, RetentionSeconds: 60, ResultPath: "/api/v1/result/{key}"}}
 		}},
 		{"business condition", func(r *Route) { r.Outcome.Success = &Predicate{Path: "private", Equals: []byte("true")} }},
 		{"unused raw", func(r *Route) { r.PublicResponse.Format = "json" }},

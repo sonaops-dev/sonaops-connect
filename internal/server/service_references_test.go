@@ -25,13 +25,13 @@ func verifyServiceReferences(t *testing.T, ctx context.Context, s *service, swit
 
 	changed := retained.Route
 	changed.Name, changed.Method = "Retained working title", "POST"
-	changed.Path, changed.ServicePath = "/api/orders/retained-draft", "/private/retained-draft"
+	changed.Path, changed.ServicePath = "/api/v1/orders/retained-draft", "/private/retained-draft"
 	if _, err := s.persistAPIDraft(ctx, changed, retained.ID, retained.Key, retained.Revision, retained.Generation); err != nil {
 		t.Fatal(err)
 	}
 	staged := switching.Route
 	staged.ServiceID, staged.Name, staged.Method = target.ID, "Switching working title", "PATCH"
-	staged.Path, staged.ServicePath = "/api/orders/pending-switch", "/private/pending-switch"
+	staged.Path, staged.ServicePath = "/api/v1/orders/pending-switch", "/private/pending-switch"
 	if _, err := s.persistAPIDraft(ctx, staged, switching.ID, switching.Key, switching.Revision, switching.Generation); err != nil {
 		t.Fatal(err)
 	}

@@ -33,7 +33,7 @@ func TestDebugFrameBoundary(t *testing.T) {
 		t.Fatal("valid open refused")
 	}
 	item := webSocketItem(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected service") })
-	item.spec.ID, item.spec.Path = "socket", "/api/socket/{id}"
+	item.spec.ID, item.spec.Path = "socket", "/api/v1/socket/{id}"
 	current := &snapshot{}
 	if err := current.addRoute(item); err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestDebugFrameBoundary(t *testing.T) {
 	r.Header.Set("Origin", "https://allowed.invalid")
 	r.Header.Set("X-Api-Param-Hidden", "forged")
 	req := open.request(r, current)
-	if req == nil || req.RequestURI != "/api/socket/a?q=1&q=2" || req.Header.Get("X-Api-Param-Hidden") != "" || req.Header.Get("Authorization") != "Bearer test" {
+	if req == nil || req.RequestURI != "/api/v1/socket/a?q=1&q=2" || req.Header.Get("X-Api-Param-Hidden") != "" || req.Header.Get("Authorization") != "Bearer test" {
 		t.Fatal("invalid reconstructed request")
 	}
 	open.Path["id"] = "../x"

@@ -71,7 +71,7 @@ BEGIN
   INSERT INTO management.services(id,owner_product_id,name,identifier,draft)
     VALUES(service_key,product_key,'Operator service','operator-service','{}');
   INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft_definition)
-    VALUES(api_key,'operator-api',group_key,service_key,'Operator API','GET','/api/operator',jsonb_build_object(
+    VALUES(api_key,'operator-api',group_key,service_key,'Operator API','GET','/api/v1/operator',jsonb_build_object(
       'request_mode','transform','response_mode','transform','public_request',jsonb_build_object('format','none'),'service_request',jsonb_build_object('format','none'),
       'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb));
   BEGIN

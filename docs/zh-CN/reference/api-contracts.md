@@ -2,6 +2,8 @@
 
 [English](../../reference/api-contracts.md) · **简体中文**
 
+公开业务接口使用 `/api/v{major}/{business-path}`。主版本号从 `1` 开始，使用正整数。调用方使用发布后的完整版本地址。入站 Webhook 使用独立的 `/api/webhooks/` 路径。
+
 ## HTTP 与 JSON
 
 以获授权的 OpenAPI 导出为准，核对公开方法、路径、媒体类型、必填参数、状态和响应结构。服务 Schema 可以含私有字段，消费者仅能看到显式投影的字段。为路径变量、查询值、请求头和正文字段绑定获准来源。认证头由网关管理。
@@ -22,16 +24,18 @@
 
 ## 异步任务
 
-整组操作绑定同一稳定服务并启用 `signed_jwt`。服务每次访问都校验开发者和应用归属，持久化任务、幂等记录与结果。公开任务 ID 须与路径一致。以下以 `/api/exports` 为例。
+整组操作绑定同一稳定服务并启用 `signed_jwt`。服务每次访问都校验开发者和应用归属，持久化任务、幂等记录与结果。公开任务 ID 须与路径一致。以下以 `/api/v1/exports` 为例。
+
+同一任务系列的操作共用公开主版本号。新操作从 `v1` 开始，任务升级时会一起升级已有操作。发布会拒绝将首次发布的操作直接加入后继版本。
 
 | 请求 | 约定 |
 | --- | --- |
-| `POST /api/exports` | 携带 `Idempotency-Key`，持久接受后返回 202 |
-| `GET /api/exports/{id}` | 查询状态和进度 |
-| `GET /api/exports/requests/{key}/task` | 声明按键恢复时用原键查证 |
-| `DELETE /api/exports/{id}` | 可选幂等取消 |
-| `GET /api/exports/{id}/result` | 资源模式返回 JSON 或 Raw |
-| `GET /api/exports/{id}/events` | 可选有限 SSE，使用 `progress` 和 `done` |
+| `POST /api/v1/exports` | 携带 `Idempotency-Key`，持久接受后返回 202 |
+| `GET /api/v1/exports/{id}` | 查询状态和进度 |
+| `GET /api/v1/exports/requests/{key}/task` | 声明按键恢复时用原键查证 |
+| `DELETE /api/v1/exports/{id}` | 可选幂等取消 |
+| `GET /api/v1/exports/{id}/result` | 资源模式返回 JSON 或 Raw |
+| `GET /api/v1/exports/{id}/events` | 可选有限 SSE，使用 `progress` 和 `done` |
 
 文件任务发送一个 `Content-Digest: sha-256=:BASE64:`，摘要覆盖实际 HTTP 正文，包括分段头和边界。保留原键与字节以便恢复。重新提交前先查证状态。
 

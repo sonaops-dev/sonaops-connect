@@ -17,9 +17,8 @@ type taskTemplateInput struct {
 	Key             string   `json:"key"`
 	GroupID         string   `json:"group_id"`
 	ServiceID       string   `json:"service_id"`
-	PublicBasePath  string   `json:"public_base_path"`
+	PublicBasePath  string   `json:"public_base_path" jsonschema:"Business base path without a leading slash or API version"`
 	ServiceBasePath string   `json:"service_base_path"`
-	Version         string   `json:"version"`
 	RecoverByKey    bool     `json:"recover_by_key"`
 	IncludeCancel   bool     `json:"include_cancel"`
 	IncludeEvents   bool     `json:"include_events"`
@@ -71,11 +70,14 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 	if !contract.ResourceKey(in.Key) || len(in.Key) > 65 ||
 		strings.TrimSpace(in.Name) == "" || len(in.Name) > 100 ||
 		!platform.IsUUID(in.GroupID) || !platform.IsUUID(in.ServiceID) ||
-		!contract.ResourceKey(in.Version) || len(in.Version) > 32 ||
 		(in.ResultMode != "none" && in.ResultMode != "inline" && in.ResultMode != "resource") ||
 		(in.ResultMode == "resource" && in.ResultFormat != "json" && in.ResultFormat != "raw") ||
 		(in.ResultMode != "resource" && in.ResultFormat != "") {
 		return nil, errors.New("invalid task template settings")
+	}
+	publicBase, err := contract.BuildBusinessAPIPath(initialAPIMajor, in.PublicBasePath)
+	if err != nil || strings.ContainsAny(publicBase, "{}") {
+		return nil, errors.New("task public base must be a literal business path without a leading slash or version")
 	}
 	if !strings.HasPrefix(in.ServiceBasePath, "/") || strings.ContainsAny(in.ServiceBasePath, "{}?#%") || strings.HasSuffix(in.ServiceBasePath, "/") {
 		return nil, errors.New("service task base must be a literal path without trailing slash")
@@ -104,7 +106,7 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 	}
 	out := []apiDraftForm{}
 	for _, role := range roles {
-		method, path := contract.TaskPath(in.PublicBasePath, role)
+		method, path := contract.TaskPath(publicBase, role)
 		_, upPath := contract.TaskPath(in.ServiceBasePath, role)
 		r := contract.Route{
 			Name:          in.Name + " · " + role,
@@ -115,7 +117,7 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 			ServiceMethod: method,
 			ServicePath:   upPath,
 			Task: &contract.TaskOperation{
-				Family: in.Key, Version: in.Version, Role: role, BasePath: in.PublicBasePath,
+				Family: in.Key, Version: initialAPIMajor, Role: role, BasePath: publicBase,
 				RetryAfterSeconds: 2, ResultMode: in.ResultMode,
 				FileInput:              in.FileInput,
 				StatusRetentionSeconds: in.StatusRetention, ResultRetentionSeconds: in.ResultRetention,
@@ -162,7 +164,7 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 				},
 			}
 			if in.RecoverByKey {
-				_, r.CallPolicy.Idempotency.ResultPath = contract.TaskPath(in.PublicBasePath, "lookup")
+				_, r.CallPolicy.Idempotency.ResultPath = contract.TaskPath(publicBase, "lookup")
 			}
 		} else {
 			name := "id"
@@ -230,7 +232,7 @@ func buildTaskTemplate(in taskTemplateInput) ([]apiDraftForm, error) {
 		if err := contract.Validate(r); err != nil {
 			return nil, err
 		}
-		out = append(out, apiDraftForm{Route: r, Key: in.Key + "." + in.Version + "." + role})
+		out = append(out, apiDraftForm{Route: r, Key: in.Key + "." + initialAPIMajor + "." + role})
 	}
 	routes := make([]contract.Route, 0, len(out))
 	for _, draft := range out {

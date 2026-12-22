@@ -1,11 +1,12 @@
 """Exercise NDJSON drafts, reviewed evidence and public delivery over HTTP or TLS."""
 
-from sample_fixtures import exchange_case
 import http.client
 import json
 import time
 import urllib.request
 from urllib.parse import urlsplit
+
+from sample_fixtures import api_draft, exchange_case
 
 
 def check_ndjson(a):
@@ -34,35 +35,37 @@ def check_ndjson(a):
         routes[kind] = admin.post(
             a.console,
             admin_prefix + "/apis",
-            {
-                "name": "NDJSON " + kind,
-                "group_id": base["group_id"],
-                "service_id": service["id"],
-                "method": "GET",
-                "path": "/api/ndjson/" + kind,
-                "service_method": "GET",
-                "service_path": "/ndjson/" + kind,
-                "request_mode": "transform",
-                "response_mode": "transform",
-                "public_request": {"format": "none"},
-                "service_request": {"format": "none"},
-                "bindings": [],
-                "public_response": {
-                    "mode": "records",
-                    "format": "ndjson",
-                    "status": 200,
-                    "schema": a.object_schema(
-                        {"kind": {"type": "string"}, "message": {"type": "string"}},
-                        "kind",
-                        "message",
-                    ),
-                    "mapping": {
-                        "properties": {"kind": {"from": "type"}, "message": {"from": "text"}}
+            api_draft(
+                {
+                    "name": "NDJSON " + kind,
+                    "group_id": base["group_id"],
+                    "service_id": service["id"],
+                    "method": "GET",
+                    "path": "/api/v1/ndjson/" + kind,
+                    "service_method": "GET",
+                    "service_path": "/ndjson/" + kind,
+                    "request_mode": "transform",
+                    "response_mode": "transform",
+                    "public_request": {"format": "none"},
+                    "service_request": {"format": "none"},
+                    "bindings": [],
+                    "public_response": {
+                        "mode": "records",
+                        "format": "ndjson",
+                        "status": 200,
+                        "schema": a.object_schema(
+                            {"kind": {"type": "string"}, "message": {"type": "string"}},
+                            "kind",
+                            "message",
+                        ),
+                        "mapping": {
+                            "properties": {"kind": {"from": "type"}, "message": {"from": "text"}}
+                        },
                     },
-                },
-                "stream_policy": policy,
-                "outcome": {"success_statuses": [200]},
-            },
+                    "stream_policy": policy,
+                    "outcome": {"success_statuses": [200]},
+                }
+            ),
             201,
         )
     samples = [

@@ -14,6 +14,7 @@ import (
 // browser session uses the same management handlers under /manage/admin.
 var consoleOperations = map[string][]string{
 	"/apis":                      {"get"},
+	"/apis/{id}/lifecycle":       {"get", "patch"},
 	"/services":                  {"post"},
 	"/services/{id}":             {"put"},
 	"/services/{id}/test":        {"post"},

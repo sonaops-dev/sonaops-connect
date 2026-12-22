@@ -54,7 +54,7 @@ type mcpDraftTestResult struct {
 }
 
 type mcpPublishChangeSetInput struct {
-	ID string `json:"id" jsonschema:"Change set ID from plan_bundle_import"`
+	ID string `json:"id" jsonschema:"Reviewed change set ID"`
 	bundlePublishInput
 }
 
@@ -96,6 +96,13 @@ type mcpDraftPlan struct {
 }
 
 func (s *service) managementMCP(resource string) http.Handler {
+	planDraft := managementmcp.BuildTool("plan_api_draft", "Validate the complete proposed API definition and return the current draft for comparison.", []string{"apis:read"}, true, s.planMCPDraft)
+	applyDraft := managementmcp.BuildTool("apply_api_draft", "Save a complete API draft. Pass the current revision to update an existing key.", []string{"apis:write"}, false, s.applyMCPDraft)
+	draftInput := managementSchema[mcpDraftInput]()
+	delete(draftInput.Properties["route"].Properties, "consumer_version")
+	draftInput.Properties["route"].Properties["path"].Description = businessPathInputHelp
+	draftInput.Properties["route"].Properties["path"].Pattern = `^[^/]`
+	planDraft.InputSchema, applyDraft.InputSchema = draftInput, draftInput
 	simulate := managementmcp.BuildTool("simulate_api", "Run a draft against the supplied response fixture, with no service connection.", []string{"apis:read", "apis:simulate"}, true, s.simulateMCPDraft)
 	simulate.InputSchema = mcpTestSchema[mcpSimulationInput]()
 	live := managementmcp.BuildTool("test_api_live", "Send a live GET request through the gateway. The persisted draft must use GET for both public and service methods.", []string{"apis:read", "apis:test"}, false, s.testMCPDraftLive)
@@ -461,8 +468,8 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.applyAPIImport(ctx, in)
 				return mcpItems[api]{Items: out}, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("plan_api_draft", "Validate the complete proposed API definition and return the current draft for comparison.", []string{"apis:read"}, true, s.planMCPDraft),
-		managementmcp.BuildTool("apply_api_draft", "Save a complete API draft. Pass the current revision to update an existing key.", []string{"apis:write"}, false, s.applyMCPDraft),
+		planDraft,
+		applyDraft,
 		simulate,
 		live,
 		managementmcp.BuildTool("inspect_bundle_manifest", "Validate an offline API bundle and fingerprint its portable definitions and dependencies without creating a change set.", []string{"bundles:read"}, true, func(_ context.Context, b contract.APIBundle) (portableManifest, error) {
@@ -529,6 +536,26 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.runCase(ctx, in.ID, in.Sample)
 				return out, mcpServiceError(err)
 			}),
+		managementmcp.BuildTool("plan_api_publication", "Preview selected API drafts and their assigned public versions.", []string{"releases:publish"}, false,
+			func(ctx context.Context, in apiPlanInput) (apiChangePreview, error) {
+				out, err := s.planSelectedAPIs(ctx, in.APIIDs)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("get_api_lifecycle", "Read the published lifecycle and authorized replacement versions of an API.", []string{"apis:read"}, true,
+			func(ctx context.Context, in struct {
+				ID string `json:"id"`
+			}) (apiLifecycleView, error) {
+				out, err := s.readAPILifecycle(ctx, in.ID)
+				return out, mcpServiceError(err)
+			}),
+		managementmcp.BuildTool("change_api_lifecycle", "Deprecate or retire a published API. Retirement requires migration evidence and removal of grants.", []string{"apis:status"}, false,
+			func(ctx context.Context, in struct {
+				ID string `json:"id"`
+				apiLifecycleInput
+			}) (releaseResult, error) {
+				out, err := s.changeAPILifecycle(ctx, in.ID, in.apiLifecycleInput)
+				return out, mcpServiceError(err)
+			}),
 		managementmcp.BuildTool("review_change_set", "Review a tested change set and obtain its publication revision.", []string{"releases:review"}, false,
 			func(ctx context.Context, in struct {
 				ID       string `json:"id"`
@@ -537,7 +564,7 @@ func (s *service) managementMCP(resource string) http.Handler {
 				out, err := s.reviewCandidates(ctx, in.ID, in.Revision)
 				return out, mcpServiceError(err)
 			}),
-		managementmcp.BuildTool("publish_change_set", "Publish an import plan at its reviewed revision.", []string{"releases:publish"}, false,
+		managementmcp.BuildTool("publish_change_set", "Publish a change set at its reviewed revision.", []string{"releases:publish"}, false,
 			func(ctx context.Context, in mcpPublishChangeSetInput) (releaseResult, error) {
 				out, err := s.publishBundleChangeSet(ctx, in.ID, in.bundlePublishInput)
 				return out, mcpServiceError(err)
@@ -631,6 +658,25 @@ func (s *service) mcpDraft(ctx context.Context, key string) (api, error) {
 }
 
 func (s *service) planMCPDraft(ctx context.Context, in mcpDraftInput) (mcpDraftPlan, error) {
+	var out mcpDraftPlan
+	version := initialAPIMajor
+	item, err := s.mcpDraft(ctx, in.Key)
+	if err == nil {
+		out.Existing = &item
+		version, _, err = contract.ParseBusinessAPIPath(item.Path)
+		if err != nil {
+			return out, mcpServiceError(err)
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return out, mcpServiceError(err)
+	}
+	in.Route, err = routeAtVersion(in.Route, version)
+	if err != nil {
+		return out, mcpServiceError(err)
+	}
+	if err := validateWorkingDraft(in.Route); err != nil {
+		return mcpDraftPlan{}, mcpServiceError(bundleInputError(err.Error()))
+	}
 	resolved, resolveErr := s.schemaRoute(ctx, in.Route)
 	if resolveErr != nil {
 		return mcpDraftPlan{}, resolveErr
@@ -640,25 +686,13 @@ func (s *service) planMCPDraft(ctx context.Context, in mcpDraftInput) (mcpDraftP
 	if err := validateDraft(in.Route); err != nil {
 		return mcpDraftPlan{}, managementmcp.ToolError{Code: "INVALID_API", Message: err.Error(), Field: "route"}
 	}
-	out := mcpDraftPlan{Proposed: in.Route}
-	item, err := s.mcpDraft(ctx, in.Key)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return out, nil
-	}
-	if err != nil {
-		return out, err
-	}
-	out.Existing = &item
+	out.Proposed = in.Route
 	return out, nil
 }
 
 func (s *service) applyMCPDraft(ctx context.Context, in mcpDraftInput) (api, error) {
 	if in.Key == "" {
 		return api{}, managementmcp.ToolError{Code: "REQUIRED", Message: "Supply a stable key.", Field: "key"}
-	}
-	in.Route.Name = strings.TrimSpace(in.Route.Name)
-	if err := validateWorkingDraft(in.Route); err != nil {
-		return api{}, mcpServiceError(bundleInputError(err.Error()))
 	}
 	rows, err := s.DB.Query(ctx, draftRows+" WHERE a.key=$1", in.Key)
 	if err != nil {
@@ -677,7 +711,7 @@ func (s *service) applyMCPDraft(ctx context.Context, in mcpDraftInput) (api, err
 	} else if in.Revision != "" {
 		return api{}, mcpServiceError(pgx.ErrNoRows)
 	}
-	out, err := s.persistAPIDraft(ctx, in.Route, id, in.Key, in.Revision, in.Generation)
+	out, err := s.persistBusinessAPIDraft(ctx, in.Route, id, in.Key, in.Revision, in.Generation)
 	return out, mcpServiceError(err)
 }
 

@@ -5,6 +5,7 @@ import { Button, Checkbox, Input, Select, Textarea, Upload } from '@arco-design/
 import { t } from '../../../shared/src/locale'
 import PageView from '../../../shared/src/PageView.vue'
 import type { APIRoute, Projection, Schema } from '../../../shared/src/api'
+import { businessPath } from './publicRoutePath'
 import { useAction } from '../../../shared/src/pageData'
 import type { LoadStatus } from '../../../shared/src/pageData'
 import { admin } from '../consoleAPI'
@@ -135,7 +136,9 @@ function review(candidate: Candidate) {
   const firstReview = !reviewed.value[candidate.id]
   const derivedKey = [
     route.method.toLowerCase(),
-    route.path.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    businessPath(route.path)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-'),
   ]
     .join('-')
     .replace(/-+/g, '-')

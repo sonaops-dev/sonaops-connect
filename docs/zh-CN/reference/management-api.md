@@ -59,9 +59,17 @@ curl --fail-with-body --silent --show-error \
 
 主机与端口组合须唯一，至少保留一个主节点。权重为 1 至 100。耗时差异较大时可选 `least_connections`，按活跃请求与权重之比调度。探测间隔为 1,000 至 300,000 毫秒，超时为 100 至 10,000 毫秒且不超过间隔。两个连续次数阈值均为 1 至 100。通过 `POST /v1/services/{id}/test` 探测启用的节点。通过 `GET /v1/services/{id}/deployment` 核对各实例的 `loaded_addresses`，该字段包含停用节点。
 
+## API 版本与生命周期
+
+`POST /v1/apis` 和 `PUT /v1/apis/{id}` 的 `path` 字段填写业务路径，例如 `demo/inventory/{id}`。MCP 草稿工具使用同样的写入格式。读取响应与发布候选展示完整的版本地址。`GET /v1/apis` 按 `family_id` 分页，并返回每个匹配系列的可见版本。
+
+`POST /v1/publish/plan`（`plan_api_publication`）接收 `api_ids`，并返回 `api_versions`。新版候选包含旧版的 `source_api_id`。针对候选的新 ID 提交测试，之后审核并发布变更集。草稿写入表单省略 `consumer_version`。
+
+`GET /v1/apis/{id}/lifecycle`（`get_api_lifecycle`）需要 `apis:read`，返回发布状态和有权查看的替代版本。`PATCH /v1/apis/{id}/lifecycle`（`change_api_lifecycle`）需要 `apis:status`。弃用提交 `state: "deprecated"`、`sunset_at`、`migration_guide` 和可选的 `replacement_api_id`。退役提交 `state: "retired"` 和 `drain_evidence`。参阅[发布和生命周期](../guides/api-publishing.md)。
+
 ## 跨环境发布 Bundle
 
-使用 `bundles:export` 从获授权版本导出选定 API 的 `.sonaops.json`。排除密钥、环境地址和测试记录。在目标环境绑定本地服务。以下路径均相对 `/v1`，使用 POST。
+使用 `bundles:export` 从获授权版本导出选定 API 的 `.sonaops.json`。排除密钥、环境地址和测试记录。在目标环境绑定本地服务。Bundle 中包含版本系列及版本号。弃用、退役和启停由目标环境的管理员管理。以下路径均相对 `/v1`，使用 POST。
 
 | REST | MCP | Scope |
 | --- | --- | --- |

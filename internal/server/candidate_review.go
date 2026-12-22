@@ -18,6 +18,7 @@ import (
 
 type changeCandidate struct {
 	Synthetic  []syntheticCase `json:"synthetic_cases,omitempty"`
+	SourceAPI  string          `json:"source_api_id,omitempty"`
 	APIID      string          `json:"api_id"`
 	Name       string          `json:"name"`
 	Definition contract.Route  `json:"definition"`
@@ -213,9 +214,11 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 		return out, err
 	}
 	var route contract.Route
+	var sourceAPI string
 	for _, candidate := range doc.Preview.Candidates {
 		if candidate.APIID == in.APIID {
 			route = candidate.Definition
+			sourceAPI = candidate.SourceAPI
 			route.SchemaCatalog = doc.Snapshot.Schemas
 			break
 		}
@@ -231,7 +234,10 @@ func (s *service) runCandidateSample(ctx context.Context, id string, in candidat
 		return out, err
 	}
 	if exists {
-		if err = s.requireResource(ctx, "apis:simulate", "api", route.ID); err != nil {
+		sourceAPI = route.ID
+	}
+	if sourceAPI != "" {
+		if err = requireLockedResource(ctx, tx, "apis:simulate", "api", sourceAPI); err != nil {
 			return out, err
 		}
 	}
@@ -623,7 +629,12 @@ func (s *service) reviewCandidates(ctx context.Context, id, revision string) (ca
 			return out, err
 		}
 		for _, selection := range selections {
-			if err = s.requireResource(ctx, "releases:review", "api", selection.APIID); err != nil {
+			if selection.SourceID != "" {
+				err = authorizeVersionCreation(ctx, tx, "releases:review", selection)
+			} else {
+				err = requireLockedResource(ctx, tx, "releases:review", "api", selection.APIID)
+			}
+			if err != nil {
 				return out, err
 			}
 		}

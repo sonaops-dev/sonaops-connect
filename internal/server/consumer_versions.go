@@ -22,10 +22,7 @@ func validateConsumerVersionChanges(ctx context.Context, tx pgx.Tx, current, can
 		prior := before[route.ID].ConsumerVersion
 		next := route.ConsumerVersion
 		delete(before, route.ID)
-		if prior == nil && next == nil {
-			continue
-		}
-		if next == nil || prior != nil && (prior.FamilyID != next.FamilyID || prior.Version != next.Version) {
+		if prior != nil && (prior.FamilyID != next.FamilyID || prior.Version != next.Version) {
 			return releaseFault{fmt.Sprintf("Consumer version identity for API %s is immutable", route.ID)}
 		}
 		if prior != nil && prior.State == contract.ConsumerRetired && next.State != contract.ConsumerRetired {
@@ -40,11 +37,10 @@ func validateConsumerVersionChanges(ctx context.Context, tx pgx.Tx, current, can
 			return releaseFault{fmt.Sprintf("Consumer API %s deprecation time must have started", route.ID)}
 		}
 		if next.State == contract.ConsumerRetired && (prior == nil || prior.State != contract.ConsumerRetired) {
-			if prior == nil || prior.State != contract.ConsumerDeprecated || now.Before(*next.SunsetAt) {
-				return releaseFault{fmt.Sprintf("Consumer API %s must finish its published sunset window before retirement", route.ID)}
+			if prior == nil || prior.State != contract.ConsumerDeprecated {
+				return releaseFault{fmt.Sprintf("Consumer API %s must be deprecated before retirement", route.ID)}
 			}
-			var grants bool
-			err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM management.developer_api_permissions WHERE api_id=$1)", route.ID).Scan(&grants)
+			grants, err := hasConsumerGrants(ctx, tx, route.ID)
 			if err != nil {
 				return err
 			}
@@ -53,26 +49,27 @@ func validateConsumerVersionChanges(ctx context.Context, tx pgx.Tx, current, can
 			}
 		}
 	}
-	for _, route := range before {
-		if route.ConsumerVersion != nil {
-			return releaseFault{fmt.Sprintf("Consumer API %s must keep its version identity in the release", route.ID)}
-		}
+	for id := range before {
+		return releaseFault{fmt.Sprintf("Consumer API %s must keep its version identity in the release", id)}
 	}
 	return nil
+}
+
+func hasConsumerGrants(ctx context.Context, tx pgx.Tx, id string) (bool, error) {
+	var grants bool
+	err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM management.developer_api_permissions WHERE api_id=$1)", id).Scan(&grants)
+	return grants, err
 }
 
 func saveConsumerLifecycle(ctx context.Context, tx pgx.Tx, routes []contract.Route) error {
 	for _, route := range routes {
 		v := route.ConsumerVersion
-		if v == nil || v.State == contract.ConsumerActive {
+		if v.State != contract.ConsumerRetired {
 			continue
 		}
 		_, err := tx.Exec(ctx, `
 UPDATE management.apis
-SET consumer_sunset_at=$2,
-    consumer_retired_at=CASE WHEN $3 THEN coalesce(consumer_retired_at, now()) ELSE consumer_retired_at END
-WHERE id=$1 AND (consumer_sunset_at IS DISTINCT FROM $2 OR ($3 AND consumer_retired_at IS NULL))`,
-			route.ID, v.SunsetAt, v.State == contract.ConsumerRetired)
+SET consumer_retired_at=now() WHERE id=$1 AND consumer_retired_at IS NULL`, route.ID)
 		if err != nil {
 			return err
 		}

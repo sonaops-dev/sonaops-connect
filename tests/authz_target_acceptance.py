@@ -1,9 +1,10 @@
 """Exercise service test targets, fixed grants, and identical resource boundaries on three entrances."""
 
-from copy import deepcopy
 import secrets
+from copy import deepcopy
 
 from management_acceptance import bearer, call_tool, token_request
+from sample_fixtures import api_draft
 
 
 def check_authz_targets(a, admin, base_api, service, spec):
@@ -14,11 +15,11 @@ def check_authz_targets(a, admin, base_api, service, spec):
     definition = deepcopy(spec)
     definition.update(
         name="Authorization A " + suffix,
-        path="/api/authz-" + suffix + "/a/{type}",
+        path="/api/v1/authz-" + suffix + "/a/{type}",
     )
     for key in ("id", "key", "generation", "revision"):
         definition.pop(key, None)
-    first = admin.post(console, "/manage/admin/apis", definition, 201)
+    first = admin.post(console, "/manage/admin/apis", api_draft(definition), 201)
     a.publish_apis(admin, [first], "Authorization fixture A")
 
     # A15: the current applied connection configuration and persisted service draft are separate test targets.
@@ -126,9 +127,9 @@ def check_authz_targets(a, admin, base_api, service, spec):
     token, _ = a.token_for(anonymous, credential)
     other_definition = deepcopy(definition)
     other_definition.update(
-        name="Authorization C " + suffix, path="/api/authz-" + suffix + "/c/{type}"
+        name="Authorization C " + suffix, path="/api/v1/authz-" + suffix + "/c/{type}"
     )
-    second = admin.post(console, "/manage/admin/apis", other_definition, 201)
+    second = admin.post(console, "/manage/admin/apis", api_draft(other_definition), 201)
     second_release = a.publish_apis(
         admin, [second], "New API in an authorized group does not expand grants"
     )

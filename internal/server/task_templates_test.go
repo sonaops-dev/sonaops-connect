@@ -12,7 +12,7 @@ import (
 func TestFileTaskTemplatesRequireExplicitIntegrityContract(t *testing.T) {
 	input := taskTemplateInput{
 		Name: "File review", Key: "file-review", GroupID: platform.UUID(), ServiceID: platform.UUID(),
-		PublicBasePath: "/api/file-review", ServiceBasePath: "/review", Version: "v1", RecoverByKey: true,
+		PublicBasePath: "file-review", ServiceBasePath: "/review", RecoverByKey: true,
 		StatusRetention: 86400, KeyRetention: 3600, ResultMode: "none", FileInput: contract.TaskFileReference,
 	}
 	drafts, err := buildTaskTemplate(input)
@@ -71,7 +71,7 @@ func TestFileTaskTemplatesRequireExplicitIntegrityContract(t *testing.T) {
 func TestTaskTemplateLifecycleContract(t *testing.T) {
 	input := taskTemplateInput{
 		Name: "Export", Key: "exports", GroupID: platform.UUID(), ServiceID: platform.UUID(),
-		PublicBasePath: "/api/exports", ServiceBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw",
+		PublicBasePath: "exports", ServiceBasePath: "/jobs", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw",
 	}
 	drafts, err := buildTaskTemplate(input)
 	if err != nil {
@@ -127,7 +127,7 @@ func TestTaskTemplateLifecycleContract(t *testing.T) {
 func TestTaskFamilySharesServiceAndAllowsImplementationChanges(t *testing.T) {
 	drafts, err := buildTaskTemplate(taskTemplateInput{
 		Name: "Export", Key: "exports", GroupID: platform.UUID(), ServiceID: platform.UUID(),
-		PublicBasePath: "/api/exports", ServiceBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw",
+		PublicBasePath: "exports", ServiceBasePath: "/jobs", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", IncludeEvents: true, ResultFormat: "raw",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -184,8 +184,102 @@ func TestTaskFamilySharesServiceAndAllowsImplementationChanges(t *testing.T) {
 	}
 }
 
+func TestBreakingTaskChangeVersionsThePublishedFamily(t *testing.T) {
+	forms, err := buildTaskTemplate(taskTemplateInput{
+		Name: "Export", Key: "exports", GroupID: platform.UUID(), ServiceID: platform.UUID(),
+		PublicBasePath: "exports", ServiceBasePath: "/jobs", RecoverByKey: true,
+		StatusRetention: 172800, KeyRetention: 86400, ResultMode: "none",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var live []contract.Route
+	for _, form := range forms {
+		route := form.Route
+		route.ID = platform.UUID()
+		route.ConsumerVersion = initialAPIVersion(form.Key)
+		live = append(live, route)
+	}
+	submit := live[0]
+	changed := submit
+	settings := *submit.Task
+	settings.StatusRetentionSeconds = 86400
+	changed.Task = &settings
+	planner := newAPIVersionPlanner(live)
+	draft := api{Route: changed, Key: forms[0].Key, Generation: 3}
+	selection, decision, err := planner.selectDraft(draft, changed)
+	if err != nil || selection.SourceID == "" {
+		t.Fatalf("breaking task change was not isolated: %+v, %v", decision, err)
+	}
+	newFamily, decisions, err := planner.versionTaskFamilies([]apiSelection{selection}, []apiVersionDecision{decision}, []api{draft})
+	if err != nil || len(newFamily) != len(live) || len(decisions) != len(live) {
+		t.Fatalf("incomplete successor task family: %v, %v", decisions, err)
+	}
+	for i, item := range newFamily {
+		if item.Route.Task.BasePath != "/api/v2/exports" || item.Route.Task.Version != "v2" ||
+			item.Route.ConsumerVersion.Version != "v2" || item.APIID == item.SourceID || (i > 0 && item.SourceGeneration != 0) {
+			t.Fatalf("unexpected task successor: %+v", decisions[i])
+		}
+	}
+	if err := contract.ValidateTaskFamilies(mergeSelectedAPIs(live, newFamily)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBreakingTaskChangeRejectsNewMembersAtV2(t *testing.T) {
+	input := taskTemplateInput{
+		Name: "Export", Key: "exports", GroupID: platform.UUID(), ServiceID: platform.UUID(),
+		PublicBasePath: "exports", ServiceBasePath: "/jobs",
+		StatusRetention: 86400, KeyRetention: 3600, ResultMode: "none",
+	}
+	original, err := buildTaskTemplate(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var live []contract.Route
+	for _, form := range original {
+		route := form.Route
+		route.ID = platform.UUID()
+		route.ConsumerVersion = initialAPIVersion(form.Key)
+		live = append(live, route)
+	}
+	input.RecoverByKey = true
+	input.ResultMode, input.ResultFormat, input.ResultRetention = "resource", "json", 3600
+	updated, err := buildTaskTemplate(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var drafts []api
+	var selections []apiSelection
+	var decisions []apiVersionDecision
+	planner := newAPIVersionPlanner(live)
+	for _, form := range updated {
+		route := form.Route
+		switch route.Task.Role {
+		case "status":
+			continue // The already published status operation will be copied.
+		case "submit":
+			route.ID = live[0].ID
+		default:
+			route.ID = platform.UUID()
+		}
+		draft := api{Route: route, Key: form.Key, Generation: 3}
+		selection, decision, err := planner.selectDraft(draft, route)
+		if err != nil {
+			t.Fatal(err)
+		}
+		drafts = append(drafts, draft)
+		selections = append(selections, selection)
+		decisions = append(decisions, decision)
+	}
+	if _, _, err := planner.versionTaskFamilies(selections, decisions, drafts); err == nil ||
+		!strings.Contains(err.Error(), "must start at v1") {
+		t.Fatalf("accepted a new task member at v2: %v", err)
+	}
+}
+
 func TestR03CandidateEvidenceRejectsTaskIdentityMismatch(t *testing.T) {
-	drafts, err := buildTaskTemplate(taskTemplateInput{Name: "Tasks", Key: "tasks", GroupID: platform.UUID(), ServiceID: platform.UUID(), PublicBasePath: "/api/jobs", ServiceBasePath: "/jobs", Version: "v1", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", ResultFormat: "json", IncludeEvents: true})
+	drafts, err := buildTaskTemplate(taskTemplateInput{Name: "Tasks", Key: "tasks", GroupID: platform.UUID(), ServiceID: platform.UUID(), PublicBasePath: "jobs", ServiceBasePath: "/jobs", RecoverByKey: true, IncludeCancel: true, StatusRetention: 86400, ResultRetention: 86400, KeyRetention: 86400, ResultMode: "resource", ResultFormat: "json", IncludeEvents: true})
 	if err != nil {
 		t.Fatal(err)
 	}

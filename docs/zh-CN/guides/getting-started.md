@@ -19,7 +19,7 @@ python3 -m http.server 8080 --bind "$TEST_IP"
 ## 配置运营后台
 
 1. 创建产品 **Inventory** 和 API 分组 **Stock**。在该产品下登记服务，添加一个 HTTP 主节点，使用测试地址和 8080 端口。仅在本隔离示例中将认证和调用身份均设为 `none`。测试连接并应用服务修订。
-2. 在 Stock 下添加 API。公开路由设为 `GET /api/stock`，服务请求设为 `GET /stock.json`。请求无正文，响应使用 JSON。
+2. 在 Stock 下添加 API。公开方法选择 GET，业务路径填写 `stock`，控制台预览 `GET /api/v1/stock`。服务请求设为 `GET /stock.json`。请求无正文，响应使用 JSON。
 3. 在服务成功响应中声明数值字段 `quantity` 和 `cost`。公开结果只映射 `quantity`。用上述 JSON 执行样例测试，确认投影值为 7，且不含 `cost`。
 4. 将测试通过的变更集送审。由有权限的审核人通过后发布，等待状态变为 `effective`。创建开发者并授予已发布的 API。
 

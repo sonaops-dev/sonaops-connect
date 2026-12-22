@@ -4,9 +4,11 @@ import json
 import secrets
 import urllib.request
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
 
 from management_acceptance import bearer, call_tool, token_request
-from sample_fixtures import sample_for
+from sample_fixtures import api_draft, sample_for
 
 
 def check_m7_schemas(a, admin, base_api, service, spec):
@@ -35,14 +37,14 @@ def check_m7_schemas(a, admin, base_api, service, spec):
     def ref(revision):
         return {"reference": {"key": revision["key"], "revision": revision["revision"]}}
 
-    def publish(routes, note, echo_id=None):
+    def publish(routes, note, echo_source=None):
         preview = admin.post(
             console, prefix + "/publish/plan", {"api_ids": [r["id"] for r in routes]}, 201
         )
         for candidate in preview["candidates"]:
             sample = sample_for(candidate)
             # Expected fixture is independent of the candidate compiler result.
-            if candidate["api_id"] == echo_id:
+            if echo_source is not None and candidate.get("source_api_id") == echo_source:
                 sample["source"]["definition"]["expectation"]["response"]["data"]["echo"] = "plain"
             result = admin.post(console, prefix + f"/change-sets/{preview['id']}/test", sample)
             assert result["passed"], result
@@ -81,20 +83,21 @@ def check_m7_schemas(a, admin, base_api, service, spec):
             definition.pop(key, None)
         definition.update(
             name="Schema " + name.upper() + " " + suffix,
-            path="/api/m7-schema-" + suffix + "/" + name + "/{type}",
+            path="/api/v1/m7-schema-" + suffix + "/" + name + "/{type}",
         )
         definition["public_response"]["schema"] = ref(root_r1)
         definition["public_request"]["body"] = ref(request_r1)
         definition["service_request"]["body"] = ref(private_request_r1)
-        if name == "a":
-            definition["consumer_version"] = {
-                "family_id": "schema-a-" + suffix,
-                "version": "v1",
-                "state": "active",
-            }
         definitions.append(definition)
-        routes.append(admin.post(console, prefix + "/apis", definition, 201))
+        routes.append(admin.post(console, prefix + "/apis", api_draft(definition), 201))
     publish(routes, "Pin both APIs to shared schema R1")
+    for invalid in (
+        "/api/m7-schema/invalid",
+        "api/m7-schema/invalid",
+        "v2/m7-schema/invalid",
+        "m7-schema/v2/invalid",
+    ):
+        admin.post(console, prefix + "/apis", dict(definitions[0], path=invalid), 400)
     owner = a.provision(
         admin, "schema-owner-" + suffix + "@fixture.invalid", [r["id"] for r in routes]
     )
@@ -125,6 +128,14 @@ def check_m7_schemas(a, admin, base_api, service, spec):
 
     a.eventually(lambda: call(0))
     a.eventually(lambda: call(1))
+    anonymous.json(
+        a.public,
+        definitions[0]["path"].replace("/v1/", "/", 1).replace("{type}", "plain"),
+        method="POST",
+        payload={"input": 12},
+        headers=bearer(token),
+        status=404,
+    )
     for invalid in ({"input": "not-an-integer"}, {"input": 12, "provider": "forged"}):
         anonymous.json(
             a.public,
@@ -168,13 +179,25 @@ def check_m7_schemas(a, admin, base_api, service, spec):
     next_definition["public_response"]["schema"] = ref(root_r2)
     next_definition["public_response"]["mapping"]["properties"]["echo"] = {"from": "type"}
     a.update_api(admin, routes[0], next_definition)
-    refused = admin.post(console, prefix + "/publish/plan", {"api_ids": [routes[0]["id"]]}, 409)
-    assert "/public_response/schema/properties/echo" in refused["message"], refused
-    a.update_api(admin, routes[0], definitions[0])
-    next_definition["consumer_version"]["version"] = "v2"
-    next_definition["path"] = "/api/m7-schema-" + suffix + "/a-v2/{type}"
-    next_api = admin.post(console, prefix + "/apis", next_definition, 201)
-    preview, _ = publish([next_api], "Expose schema R2 on A v2", echo_id=next_api["id"])
+    preview, _ = publish([routes[0]], "Expose schema R2 on A v2", echo_source=routes[0]["id"])
+    version = preview["api_versions"][0]
+    assert (version["previous_version"], version["version"]) == ("v1", "v2"), version
+    assert version["path"] == definitions[0]["path"].replace("/v1/", "/v2/", 1), version
+    assert any(
+        change["path"] == "/public_response/schema/properties/echo"
+        for change in version["compatibility"]["changes"]
+    ), version
+    next_api = admin.json(console, prefix + f"/apis/{version['api_id']}")
+    family_page = admin.json(
+        console, prefix + "/apis?" + urlencode({"search": next_api["name"], "limit": 1})
+    )
+    assert {row["id"] for row in family_page["items"]} == {routes[0]["id"], next_api["id"]}, (
+        family_page
+    )
+    assert len({row["family_id"] for row in family_page["items"]}) == 1 and not family_page.get(
+        "next_cursor"
+    )
+    next_definition["path"] = version["path"]
     added = next(row for row in preview["added"] if row["id"] == next_api["id"])
     assert any(path.endswith("echo") for path in added["exposed_fields"]), added
     developer.json(portal, f"/manage/portal/catalog/{next_api['id']}/openapi.json", status=404)
@@ -233,7 +256,7 @@ def check_m7_schemas(a, admin, base_api, service, spec):
         "group_id": base_api["group_id"],
         "service_id": service["id"],
         "method": "GET",
-        "path": "/api/m7-schema-" + suffix + "/events",
+        "path": "/api/v1/m7-schema-" + suffix + "/events",
         "service_method": "GET",
         "service_path": "/sse/cancel",
         "timeout_ms": 3000,
@@ -269,7 +292,7 @@ def check_m7_schemas(a, admin, base_api, service, spec):
             "error_event": "stream_error",
         },
     }
-    event_api = admin.post(console, prefix + "/apis", event_definition, 201)
+    event_api = admin.post(console, prefix + "/apis", api_draft(event_definition), 201)
     _, event_release = publish([event_api], "Use immutable shared event schema")
 
     def event_loaded():
@@ -370,7 +393,43 @@ def check_m7_schemas(a, admin, base_api, service, spec):
         {"id": leaf["id"], "generation": leaf["generation"]},
         error="ACCESS_DENIED",
     )
+    lifecycle_path = prefix + f"/apis/{routes[0]['id']}/lifecycle"
+    planned = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    admin.json(
+        console,
+        lifecycle_path,
+        method="PATCH",
+        payload={
+            "state": "deprecated",
+            "sunset_at": planned,
+            "migration_guide": "Use the v2 route",
+            "replacement_api_id": next_api["id"],
+        },
+    )
+    lifecycle = admin.json(console, lifecycle_path)
+    assert lifecycle["version"]["state"] == "deprecated" and lifecycle["retirement_blocked"]
+    assert lifecycle["version"]["replacement_version"] == "v2"
+    call(0)
+    admin.json(
+        console,
+        lifecycle_path,
+        method="PATCH",
+        payload={"state": "retired", "drain_evidence": "Checked migration"},
+        status=409,
+    )
+    third = dict(next_definition, path=next_definition["path"].replace("/a/", "/renamed/", 1))
+    a.update_api(admin, next_api, third)
+    preview, _ = publish(
+        [next_api],
+        "Assign the next public version to a renamed endpoint",
+        echo_source=next_api["id"],
+    )
+    version = preview["api_versions"][0]
+    assert (version["previous_version"], version["version"]) == ("v2", "v3"), version
+    assert version["path"] == third["path"].replace("/v2/", "/v3/", 1), version
+    developer.json(portal, f"/manage/portal/catalog/{version['api_id']}/openapi.json", status=404)
+    call(2, True)
     print(
-        "PASS M7 schemas immutable nested closure, A/B selective pins, exposure diff, authorized OpenAPI/Bundle and exact resource isolation",
+        "PASS M7 schema pins, automatic API versioning, parallel calls, manual deprecation, and retirement grant guard",
         flush=True,
     )

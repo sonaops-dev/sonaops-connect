@@ -87,6 +87,9 @@ func managementVersionsSchema() *jsonschema.Schema {
 func managementShapes() map[string]openAPIOperation {
 	apiSchema := managementSchema[api]()
 	draft := managementSchema[apiDraftForm]()
+	delete(draft.Properties, "consumer_version")
+	draft.Properties["path"].Description = businessPathInputHelp
+	draft.Properties["path"].Pattern = `^[^/]`
 	release := managementSchema[releaseResult]()
 	enabled := managementSchema[enabledInput]()
 	policy := managementSchema[contract.RuntimePolicy]()
@@ -96,6 +99,8 @@ func managementShapes() map[string]openAPIOperation {
 	groupForm := managementSchema[groupCreateInput]()
 	apiPage := managementSchema[catalog.Page]()
 	nonNullArray(apiPage.Properties["items"])
+	lifecycle := managementSchema[apiLifecycleView]()
+	nonNullArray(lifecycle.Properties["replacements"])
 	serviceProbeSchema := managementSchema[serviceProbe]()
 	nonNullArray(serviceProbeSchema.Properties["results"])
 	performanceSchema := managementSchema[releasePerformance]()
@@ -187,25 +192,25 @@ func managementShapes() map[string]openAPIOperation {
 		"POST /services/{id}/credentials":                                                   {"201", nil, managementSchema[issuedServiceKey]()},
 		"POST /services/{id}/credentials/{credentialID}/activate":                           {"204", nil, nil},
 		"POST /services/{id}/credentials/{credentialID}/discard":                            {"204", nil, nil},
-		"GET /gateway-status":         {"200", nil, managementSchema[gatewayStatusView]()},
-		"GET /apis":                   {"200", nil, apiPage},
-		"GET /apis/{id}":              {"200", nil, apiSchema},
-		"POST /apis":                  {"201", draft, apiSchema},
-		"PUT /apis/{id}":              {"200", draft, apiSchema},
-		"POST /apis/expression-check": {"200", managementSchema[expressionCheckInput](), managementSchema[expressionCheckResult]()},
-		"POST /apis/preview":          {"200", managementSchema[apiPreviewInput](), managementSchema[apiPreviewResult]()},
-		"POST /apis/limits":           {"200", managementSchema[apiLimitInput](), managementSchema[apiLimitPreview]()},
-		"POST /apis/{id}/test/stream": {"200", managementSchema[draftTestForm](), nil},
-		"POST /apis/{id}/test":        {"200", managementSchema[draftTestForm](), managementSchema[draftTestResult]()},
-		"PATCH /apis/{id}":            {"204", enabled, nil},
-		"POST /task-templates/plan":   {"200", managementSchema[taskTemplateInput](), managementSchema[taskTemplatePlan]()},
-		"POST /task-templates":        {"201", managementSchema[taskTemplateApply](), managementSchema[[]api]()},
-		"POST /import":                {"200", managementSchema[importInput](), managementSchema[analyzeResponse]()},
-		"POST /import/plan":           {"200", managementSchema[apiImportPlanInput](), managementSchema[apiImportPlan]()},
-		"POST /import/apply":          {"201", managementSchema[apiImportApply](), managementSchema[[]api]()},
-		"POST /publish/plan": {"201", managementSchema[struct {
-			APIIDs []string `json:"api_ids"`
-		}](), managementSchema[apiChangePreview]()},
+		"GET /gateway-status":                              {"200", nil, managementSchema[gatewayStatusView]()},
+		"GET /apis":                                        {"200", nil, apiPage},
+		"GET /apis/{id}":                                   {"200", nil, apiSchema},
+		"POST /apis":                                       {"201", draft, apiSchema},
+		"PUT /apis/{id}":                                   {"200", draft, apiSchema},
+		"POST /apis/expression-check":                      {"200", managementSchema[expressionCheckInput](), managementSchema[expressionCheckResult]()},
+		"POST /apis/preview":                               {"200", managementSchema[apiPreviewInput](), managementSchema[apiPreviewResult]()},
+		"POST /apis/limits":                                {"200", managementSchema[apiLimitInput](), managementSchema[apiLimitPreview]()},
+		"POST /apis/{id}/test/stream":                      {"200", managementSchema[draftTestForm](), nil},
+		"POST /apis/{id}/test":                             {"200", managementSchema[draftTestForm](), managementSchema[draftTestResult]()},
+		"PATCH /apis/{id}":                                 {"204", enabled, nil},
+		"GET /apis/{id}/lifecycle":                         {"200", nil, lifecycle},
+		"PATCH /apis/{id}/lifecycle":                       {"200", managementSchema[apiLifecycleInput](), release},
+		"POST /task-templates/plan":                        {"200", managementSchema[taskTemplateInput](), managementSchema[taskTemplatePlan]()},
+		"POST /task-templates":                             {"201", managementSchema[taskTemplateApply](), managementSchema[[]api]()},
+		"POST /import":                                     {"200", managementSchema[importInput](), managementSchema[analyzeResponse]()},
+		"POST /import/plan":                                {"200", managementSchema[apiImportPlanInput](), managementSchema[apiImportPlan]()},
+		"POST /import/apply":                               {"201", managementSchema[apiImportApply](), managementSchema[[]api]()},
+		"POST /publish/plan":                               {"201", managementSchema[apiPlanInput](), managementSchema[apiChangePreview]()},
 		"GET /versions":                                    {"200", nil, managementVersionsSchema()},
 		"GET /versions/{id}/apis":                          {"200", nil, managementSchema[[]releasedAPI]()},
 		"GET /versions/{id}/performance":                   {"200", nil, performanceSchema},

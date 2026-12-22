@@ -8,7 +8,7 @@ from threading import Event
 from uuid import UUID
 
 from capacity_acceptance import TARGET, host_resources, latency_percentiles
-from sample_fixtures import review_change_set
+from sample_fixtures import api_draft, review_change_set
 
 API_COUNT = 100
 CALL_COUNT = 300
@@ -35,7 +35,13 @@ def check_publication_load(a, admin, base, token, open_stream, event, fixture):
         admin.post(
             a.console,
             root + "/apis",
-            dict(base, name=f"Publication load {i}", path=f"/api/publication-load-{i}/{{type}}"),
+            api_draft(
+                dict(
+                    base,
+                    name=f"Publication load {i}",
+                    path=f"/api/v1/publication-load-{i}/{{type}}",
+                )
+            ),
             201,
         )
         for i in range(API_COUNT)

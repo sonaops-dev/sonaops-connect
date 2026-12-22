@@ -39,7 +39,7 @@ func TestJSONExampleImportProducesCandidatesWithoutWritingDrafts(t *testing.T) {
 	}
 	candidate := out.Candidates[0]
 	route := candidate.Route
-	if route.ID != "" || route.Path != "/api/fixture/{id}" || len(candidate.Diagnostics) == 0 {
+	if route.ID != "" || route.Path != "/api/v1/fixture/{id}" || len(candidate.Diagnostics) == 0 {
 		t.Fatalf("unexpected import candidate: %#v", candidate)
 	}
 	if items := route.PublicResponse.Mapping.Properties["items"].Items; items == nil || items.Properties["name"].From != "name" {
@@ -191,7 +191,7 @@ func TestOpenAPIImportRejectsReferenceCyclesAndAmbiguousDocuments(t *testing.T) 
 }
 
 func TestReleaseDiffDetectsChangesInStructuredFields(t *testing.T) {
-	before := contract.Route{ID: "before", Name: "Same name", Method: http.MethodGet, Path: "/api/before"}
+	before := contract.Route{ID: "before", Name: "Same name", Method: http.MethodGet, Path: "/api/v1/before"}
 	after := before
 	after.PublicResponse = contract.ResponseSpec{Mode: "single", Format: "json", Status: 202, Schema: &contract.Schema{
 		Type: "object", Properties: map[string]contract.Schema{
@@ -199,8 +199,8 @@ func TestReleaseDiffDetectsChangesInStructuredFields(t *testing.T) {
 		},
 	}}
 	after.Outcome = contract.Outcome{SuccessStatuses: []int{204}}
-	added := contract.Route{ID: "added", Name: "Added", Method: http.MethodGet, Path: "/api/added"}
-	removed := contract.Route{ID: "removed", Name: "Removed", Method: http.MethodGet, Path: "/api/removed"}
+	added := contract.Route{ID: "added", Name: "Added", Method: http.MethodGet, Path: "/api/v1/added"}
+	removed := contract.Route{ID: "removed", Name: "Removed", Method: http.MethodGet, Path: "/api/v1/removed"}
 	out, err := diffRoutes([]contract.Route{before, removed}, []contract.Route{added, after})
 	if err != nil {
 		t.Fatal(err)

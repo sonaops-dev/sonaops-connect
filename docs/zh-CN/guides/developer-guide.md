@@ -21,7 +21,7 @@ TOKEN=$(
     python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])'
 )
 if test -n "$TOKEN"; then
-  curl -i -H "Authorization: Bearer $TOKEN" "$API_BASE/api/stock"
+  curl -i -H "Authorization: Bearer $TOKEN" "$API_BASE/api/v1/stock"
 fi
 unset TOKEN APP_KEY
 ```

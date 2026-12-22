@@ -63,7 +63,7 @@ func streamFixture(t *testing.T, kind string, handler http.HandlerFunc) *route {
 	object := contract.Schema{Type: "object", Properties: map[string]contract.Schema{"text": {Type: "string"}}, Required: []string{"text"}}
 	spec := contract.Route{RequestMode: "transform", ResponseMode: "transform",
 		ID: platform.UUID(), ProductID: platform.UUID(), Product: "Fixture product", GroupID: platform.UUID(), ServiceID: platform.UUID(),
-		Name: "Events", Method: "GET", Path: "/api/events", ServiceMethod: "GET", ServicePath: "/events",
+		Name: "Events", Method: "GET", Path: "/api/v1/events", ServiceMethod: "GET", ServicePath: "/events",
 		TimeoutMS:     1000,
 		PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"},
 		PublicResponse: contract.ResponseSpec{

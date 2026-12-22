@@ -16,7 +16,7 @@ func TestPreviewAPIMapsWithoutPersistenceOrGateway(t *testing.T) {
 	// No database, Gateway client or service secrets are configured.
 	s := &service{Resources: &platform.Resources{}}
 	data := []byte(`{
-        "route":{"name":"Preview","path":"/api/stock/{id}","method":"GET",
+        "route":{"name":"Preview","path":"/api/v1/stock/{id}","method":"GET",
         "service_method":"GET","service_path":"/internal/{sku}",
         "request_mode":"transform","response_mode":"transform","public_request":{"format":"none","path":{"id":{"required":true,"schema":{"type":"string"}}}},
         "service_request":{"format":"none","path":{"sku":{"required":true,"schema":{"type":"string"}}}},

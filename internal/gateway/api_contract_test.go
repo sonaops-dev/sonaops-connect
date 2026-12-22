@@ -18,7 +18,8 @@ func wireRoute(t *testing.T) contract.Route {
 	spec := contract.Route{ID: platform.UUID(), ProductID: platform.UUID(), Product: "Fixture product", GroupID: platform.UUID(), ServiceID: platform.UUID()}
 	err := json.Unmarshal([]byte(`{
 		"name":"Protocol mapping","request_mode":"transform","response_mode":"transform",
-		"method":"POST","path":"/api/fixture/{id}",
+		"method":"POST","path":"/api/v1/fixture/{id}",
+		"consumer_version":{"family_id":"fixture","version":"v1","state":"active"},
 		"service_method":"PUT","service_path":"/target/{identifier}",
 		"timeout_ms":1000,"rate_per_minute":60,
 		"public_request":{"format":"json",

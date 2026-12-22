@@ -21,7 +21,8 @@ SELECT (published.api_id IS NOT NULL)::boolean AS published,
        coalesce(published.product_id::text, '')::text AS published_product_id,
        coalesce(published_product.name, '') AS published_product_name,
        coalesce(published.group_id::text, '')::text AS published_group_id,
-       coalesce(published.group_name, '') AS published_group_name
+       coalesce(published.group_name, '') AS published_group_name,
+       coalesce(published.public_definition->'consumer_version', 'null'::jsonb)::jsonb AS consumer_version
 FROM management.apis a
 LEFT JOIN management.release_api_catalog published
   ON published.version_id = (SELECT version_id FROM gateway.active) AND published.api_id = a.id
@@ -36,6 +37,7 @@ type GetAPIPublicationRow struct {
 	PublishedProductName string
 	PublishedGroupID     string
 	PublishedGroupName   string
+	ConsumerVersion      []byte
 }
 
 func (q *Queries) GetAPIPublication(ctx context.Context, apiID pgtype.UUID) (GetAPIPublicationRow, error) {
@@ -48,6 +50,7 @@ func (q *Queries) GetAPIPublication(ctx context.Context, apiID pgtype.UUID) (Get
 		&i.PublishedProductName,
 		&i.PublishedGroupID,
 		&i.PublishedGroupName,
+		&i.ConsumerVersion,
 	)
 	return i, err
 }
@@ -83,12 +86,15 @@ WITH current_policy AS MATERIALIZED (
          p.id AS product_id, p.name AS product_name, a.service_id, a.enabled, a.draft_definition,
          a.draft_generation, (published.api_id IS NOT NULL)::boolean AS published,
          publication.status::text AS publication_status, published.product_id AS published_product_id,
-         published.group_id AS published_group_id, published.group_name AS published_group_name
+         published.group_id AS published_group_id, published.group_name AS published_group_name,
+         coalesce(published.public_definition->'consumer_version'->>'family_id', a.key)::text AS family_id,
+         coalesce(published.public_definition->'consumer_version'->>'version', '')::text AS api_version,
+         coalesce(published.public_definition->'consumer_version'->>'state', '')::text AS lifecycle_state
   FROM management.apis a
   JOIN management.api_groups g ON g.id = a.group_id
   JOIN management.products p ON p.id = g.product_id
   LEFT JOIN LATERAL (
-    SELECT entry.api_id, entry.service_id, entry.product_id, entry.group_id, entry.group_name, entry.draft_hash
+    SELECT entry.api_id, entry.service_id, entry.product_id, entry.group_id, entry.group_name, entry.draft_hash, entry.public_definition
     FROM management.release_api_catalog entry
     WHERE entry.version_id = (SELECT version_id FROM gateway.active) AND entry.api_id = a.id
     LIMIT 1
@@ -100,7 +106,7 @@ WITH current_policy AS MATERIALIZED (
       ELSE 'unpublished_changes'
     END AS status
   ) publication
-  WHERE a.key > $3::text
+  WHERE coalesce(published.public_definition->'consumer_version'->>'family_id', a.key) > $3::text
     AND ($4::text[] IS NULL OR a.id = ANY($4::text[]::uuid[]))
     AND ($5::boolean OR EXISTS (
       SELECT 1 FROM management.resource_permissions permission
@@ -115,11 +121,12 @@ WITH current_policy AS MATERIALIZED (
       OR published.service_id = $11::uuid)
     AND ($12::text = '' OR a.method = $12::text)
     AND ($13::text = '' OR publication.status = $13::text)
-  ORDER BY a.key LIMIT $14::integer
+), page_families AS (
+  SELECT DISTINCT family_id FROM selected ORDER BY family_id LIMIT $14::integer
 )
 SELECT a.id::text AS id, a.key, a.name, a.method, a.path, a.group_id::text AS group_id, a.group_name,
        a.product_id::text AS product_id, a.product_name, a.service_id::text AS service_id, u.name AS service_name,
-       a.enabled, a.published, a.publication_status,
+       a.enabled, a.published, a.publication_status, a.family_id, a.api_version, a.lifecycle_state,
        coalesce(a.published_product_id::text, '')::text AS published_product_id,
        coalesce(published_product.name, '') AS published_product_name,
        coalesce(a.published_group_id::text, '')::text AS published_group_id,
@@ -137,6 +144,7 @@ SELECT a.id::text AS id, a.key, a.name, a.method, a.path, a.group_id::text AS gr
          ELSE ''
        END::text AS publish_blocker
 FROM selected a
+JOIN page_families family ON family.family_id = a.family_id
 JOIN management.apis api_draft ON api_draft.id = a.id
 JOIN management.services u ON u.id = a.service_id
 CROSS JOIN current_policy policy
@@ -147,7 +155,7 @@ LEFT JOIN LATERAL (
 ) latest ON true
 LEFT JOIN management.test_evidence evidence ON evidence.id = latest.id
 LEFT JOIN management.products published_product ON published_product.id = a.published_product_id
-ORDER BY a.key
+ORDER BY a.family_id, length(a.api_version) DESC, a.api_version DESC, a.key
 `
 
 type ListAPISummariesParams struct {
@@ -182,6 +190,9 @@ type ListAPISummariesRow struct {
 	Enabled              bool
 	Published            bool
 	PublicationStatus    string
+	FamilyID             string
+	ApiVersion           string
+	LifecycleState       string
 	PublishedProductID   string
 	PublishedProductName string
 	PublishedGroupID     string
@@ -232,6 +243,9 @@ func (q *Queries) ListAPISummaries(ctx context.Context, arg ListAPISummariesPara
 			&i.Enabled,
 			&i.Published,
 			&i.PublicationStatus,
+			&i.FamilyID,
+			&i.ApiVersion,
+			&i.LifecycleState,
 			&i.PublishedProductID,
 			&i.PublishedProductName,
 			&i.PublishedGroupID,
@@ -255,7 +269,6 @@ func (q *Queries) ListAPISummaries(ctx context.Context, arg ListAPISummariesPara
 const listGrantableAPIs = `-- name: ListGrantableAPIs :many
 SELECT a.id::text FROM management.release_api_catalog catalog
 JOIN management.apis a ON a.id = catalog.api_id AND a.enabled AND a.consumer_retired_at IS NULL
-  AND (a.consumer_sunset_at IS NULL OR a.consumer_sunset_at > now())
 JOIN management.services s ON s.id = catalog.service_id AND s.enabled
 WHERE catalog.version_id = $1::bigint
   AND (catalog.api_id = ANY($2::text[]::uuid[])

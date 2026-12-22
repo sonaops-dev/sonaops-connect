@@ -19,7 +19,7 @@ func rawTarget(t *testing.T, handler http.HandlerFunc, rawOutput bool) *route {
 	t.Helper()
 	spec := contract.Route{RequestMode: "passthrough", ResponseMode: "transform",
 		ID: platform.UUID(), ProductID: platform.UUID(), Product: "Fixture product", GroupID: platform.UUID(), ServiceID: platform.UUID(),
-		Name: "Opaque transfer", Method: "POST", Path: "/api/files", ServiceMethod: "POST", ServicePath: "/files", TimeoutMS: 1000,
+		Name: "Opaque transfer", Method: "POST", Path: "/api/v1/files", ServiceMethod: "POST", ServicePath: "/files", TimeoutMS: 1000,
 		PublicRequest:  contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf", "multipart/form-data"}, MaxBytes: 1 << 20}},
 		ServiceRequest: contract.RequestSpec{Format: "raw", BodyRequired: true, Raw: &contract.RawBodySpec{MediaTypes: []string{"application/pdf", "multipart/form-data"}, MaxBytes: 1 << 20}},
 		PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200},
@@ -58,7 +58,7 @@ func TestRawUploadAndDownloadPreserveBytesAndIsolateHeaders(t *testing.T) {
 		w.Header().Set("X-Private", "must-not-leak")
 		_, _ = w.Write(payload)
 	}, true)
-	request := httptest.NewRequest("POST", "/api/files", bytes.NewReader(payload))
+	request := httptest.NewRequest("POST", "/api/v1/files", bytes.NewReader(payload))
 	request.Header.Set("Content-Type", "multipart/form-data; boundary=boundary")
 	request.Header.Set("Cookie", "private=forged")
 	response := httptest.NewRecorder()
@@ -93,7 +93,7 @@ func TestRawKnownOversizeAndInvalidMediaRejectBeforeTransfer(t *testing.T) {
 	}{
 		{"application/pdf", 2 << 20, 413}, {"text/html", 10, 415}, {"multipart/form-data", 10, 415},
 	} {
-		r := httptest.NewRequest("POST", "/api/files", strings.NewReader("ten bytes!"))
+		r := httptest.NewRequest("POST", "/api/v1/files", strings.NewReader("ten bytes!"))
 		r.ContentLength = test.size
 		r.Header.Set("Content-Type", test.media)
 		_, invalid := readAPIRequest(httptest.NewRecorder(), r, nil, item)
@@ -112,7 +112,7 @@ func TestRawUnknownDownloadLimitAbortsWithoutAppendingJSON(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		_, _ = w.Write(bytes.Repeat([]byte("x"), 100000))
 	}, true)
-	request := httptest.NewRequest("POST", "/api/files", strings.NewReader("test"))
+	request := httptest.NewRequest("POST", "/api/v1/files", strings.NewReader("test"))
 	request.Header.Set("Content-Type", "application/pdf")
 	response := httptest.NewRecorder()
 	input, invalid := readAPIRequest(response, request, nil, item)
@@ -151,7 +151,7 @@ func TestTransferCancellationStopsAnServiceRead(t *testing.T) {
 		close(closed)
 	}, true)
 	ctx, cancel := context.WithCancel(context.Background())
-	r := httptest.NewRequest("POST", "/api/files", strings.NewReader("x")).WithContext(ctx)
+	r := httptest.NewRequest("POST", "/api/v1/files", strings.NewReader("x")).WithContext(ctx)
 	r.Header.Set("Content-Type", "application/pdf")
 	response := httptest.NewRecorder()
 	input, _ := readAPIRequest(response, r, nil, item)
@@ -192,7 +192,7 @@ func TestRawHeaderBudgetStartsAfterTheUploadCompletes(t *testing.T) {
 		_, _ = w.Write([]byte(`{}`))
 	}, false)
 	item.spec.TimeoutMS = 100
-	request := httptest.NewRequest("POST", "/api/files", &delayedUpload{remaining: 5})
+	request := httptest.NewRequest("POST", "/api/v1/files", &delayedUpload{remaining: 5})
 	request.ContentLength = -1
 	request.Header.Set("Content-Type", "application/pdf")
 	response := httptest.NewRecorder()

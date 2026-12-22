@@ -41,7 +41,7 @@ func TestGatewayFencesStalePublicTrafficWithoutExtendingDeadline(t *testing.T) {
 func TestGatewayServesInstalledRouteWhileBuildingRelease(t *testing.T) {
 	s := &Service{lifecycle: t.Context(), logger: &callLogger{queue: make(chan callRecord, 1)}}
 	current := &snapshot{generation: 1, version: 1}
-	item := &route{spec: contract.Route{Method: http.MethodGet, Path: "/api/current"}, plan: new(contract.Plan)}
+	item := &route{spec: contract.Route{Method: http.MethodGet, Path: "/api/v1/current"}, plan: new(contract.Plan)}
 	if err := current.addRoute(item); err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestGatewayServesInstalledRouteWhileBuildingRelease(t *testing.T) {
 	call := make(chan int, 1)
 	go func() {
 		w := httptest.NewRecorder()
-		s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/current", nil))
+		s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/current", nil))
 		call <- w.Code
 	}()
 	select {
@@ -101,7 +101,7 @@ func releaseRow(generation int64) store.ActiveVersionRow {
 
 func TestSnapshotKeepsInboundPathsInTheirOwnNamespace(t *testing.T) {
 	current := &snapshot{}
-	api := &route{spec: contract.Route{Method: http.MethodPost, Path: "/api/{team}/delivery"}}
+	api := &route{spec: contract.Route{Method: http.MethodPost, Path: "/api/v1/{team}/delivery"}}
 	inbound := &route{
 		spec:    contract.Route{Method: http.MethodPost, Path: "/api/webhooks/delivery"},
 		inbound: &contract.InboundRevision{},
@@ -118,7 +118,36 @@ func TestSnapshotKeepsInboundPathsInTheirOwnNamespace(t *testing.T) {
 	if item, _ := current.match(httptest.NewRequest(http.MethodPost, "/api/%77ebhooks/delivery", nil)); item != inbound {
 		t.Fatal("webhook endpoint did not take precedence over ordinary route")
 	}
-	if item, fields := current.match(httptest.NewRequest(http.MethodPost, "/api/sales/delivery", nil)); item != api || fields["team"] != "sales" {
+	if item, fields := current.match(httptest.NewRequest(http.MethodPost, "/api/v1/sales/delivery", nil)); item != api || fields["team"] != "sales" {
 		t.Fatal("ordinary route did not match with decoded parameters")
+	}
+}
+
+func TestSnapshotMatchesBusinessVersionsExactly(t *testing.T) {
+	current := &snapshot{}
+	v1 := &route{spec: contract.Route{Method: http.MethodGet, Path: "/api/v1/inventory/{id}"}}
+	v2 := &route{spec: contract.Route{Method: http.MethodGet, Path: "/api/v2/inventory/{id}"}}
+	for _, item := range []*route{v1, v2} {
+		if err := current.addRoute(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		path string
+		want *route
+	}{
+		{"/api/v1/inventory/123", v1},
+		{"/api/v2/inventory/123", v2},
+		{"/api/v1/inventory/api", v1},
+		{"/api/inventory/123", nil},
+		{"/api/v3/inventory/123", nil},
+		{"/api/v01/inventory/123", nil},
+		{"/api/%761/inventory/123", nil},
+		{"/api/v1/inventory/v2", nil},
+	} {
+		item, _ := current.match(httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if item != tc.want {
+			t.Fatalf("path %q matched unexpected route", tc.path)
+		}
 	}
 }

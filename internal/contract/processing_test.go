@@ -83,7 +83,7 @@ func TestIndependentJSONModes(t *testing.T) {
 
 func TestDirectParameterContract(t *testing.T) {
 	r := modeFixture("validate", "validate")
-	r.Path, r.ServicePath = "/api/item/{id}", "/product/{id}"
+	r.Path, r.ServicePath = "/api/v1/item/{id}", "/product/{id}"
 	p := Parameter{Schema: Schema{Type: "string"}, Required: true}
 	r.PublicRequest.Path = map[string]Parameter{"id": p}
 	r.PublicRequest.Query = map[string]Parameter{"name": p}

@@ -2,6 +2,7 @@
 import DisplayMetadataField from '../../shared/src/DisplayMetadataField.vue'
 import { displayNameLimit, displayDescriptionLimit } from '../../shared/src/displayText'
 import HttpMethod from '../../shared/src/HttpMethod.vue'
+import CopyButton from '../../shared/src/CopyButton.vue'
 import { t } from '../../shared/src/locale'
 import BodyModePicker from './api/BodyModePicker.vue'
 import { directRequest } from './api/bodyModes'
@@ -25,11 +26,11 @@ import LimitField from '../../shared/src/LimitField.vue'
 import type { APIRoute, Projection, RequestSpec, Schema } from '../../shared/src/api'
 import { responseMode, requestFormat } from './api/formats'
 import { inferPathParameters, affectedPaths, removePaths } from './api/editor'
+import { businessPath, businessPathPattern, publicRoutePrefix } from './api/publicRoutePath'
 import ResponseWorkspace from './api/ResponseWorkspace.vue'
 import RequestBindings from './api/RequestBindings.vue'
 import RequestEditor from './api/RequestEditor.vue'
 import RequestSelection from './api/RequestSelection.vue'
-import ConsumerVersionEditor from './api/ConsumerVersionEditor.vue'
 
 import type { GroupChoice, ServiceChoice } from './consoleAPI'
 import { productLabel, servicesForGroup } from './products'
@@ -45,6 +46,28 @@ const props = defineProps<{
   invalidSections?: string[]
   importFixed?: boolean
 }>()
+const publicPrefix = computed(() => publicRoutePrefix(props.route.path))
+const publicBusinessPath = computed({
+  get: () => businessPath(props.route.path),
+  set: (path: string) => {
+    props.route.path = publicPrefix.value + path.trim()
+  },
+})
+const taskBasePath = computed({
+  get: () => businessPath(props.route.task?.base_path ?? ''),
+  set: (path: string) => {
+    const task = props.route.task
+    if (!task) return
+    const previous = task.base_path
+    const base = publicRoutePrefix(previous) + path.trim()
+    task.base_path = base
+    props.route.path = base + props.route.path.slice(previous.length)
+    const recovery = props.route.call_policy?.idempotency
+    if (recovery?.result_path?.startsWith(previous + '/')) {
+      recovery.result_path = base + recovery.result_path.slice(previous.length)
+    }
+  },
+})
 const availableServices = computed(() =>
   servicesForGroup(props.groups, props.route.group_id, props.services),
 )
@@ -284,7 +307,7 @@ watch(activeSection, async (current, previous) => {
       v-if="
         activeSection !== 'api-base' &&
         !previewAvailable &&
-        (route.path !== '/api/' || route.service_id)
+        (publicBusinessPath || route.service_id)
       "
       class="route-line"
     >
@@ -374,10 +397,19 @@ watch(activeSection, async (current, previous) => {
       <label
         >{{ t('task.publicBase')
         }}<Input
-          :placeholder="t('forms.pathExample')"
-          v-model="route.task.base_path"
-          :input-attrs="{ 'aria-label': t('task.publicBase') }"
-      /></label>
+          v-model="taskBasePath"
+          placeholder="jobs/export"
+          :input-attrs="{
+            'aria-label': t('task.publicBase'),
+            required: true,
+            pattern: businessPathPattern,
+          }"
+        >
+          <template #prefix
+            ><code>{{ publicRoutePrefix(route.task.base_path) }}</code></template
+          >
+        </Input>
+      </label>
       <p>{{ t('task.operation') }}: {{ route.task.role }}</p>
     </fieldset>
     <div class="basics-layout">
@@ -417,7 +449,6 @@ watch(activeSection, async (current, previous) => {
             :limit="displayDescriptionLimit"
           />
         </div>
-        <ConsumerVersionEditor v-model="route.consumer_version" />
       </div>
       <div class="routing-fields">
         <div class="basics-column">
@@ -429,21 +460,38 @@ watch(activeSection, async (current, previous) => {
                 ><Select
                   :model-value="route.method"
                   @change="changeMethod('public', String($event))"
-                  :disabled="importFixed || !!route.websocket_policy"
+                  :disabled="importFixed || !!route.websocket_policy || !!route.task"
                   :aria-label="t('routeForm.publicMethod')"
                   :options="methods"
                 />
               </div>
-              <label
-                >{{ t('routeForm.publicPath')
-                }}<Input
-                  v-model.trim="route.path"
+              <label v-if="!route.task">
+                {{ t('routeForm.businessPath') }}
+                <Input
+                  v-model="publicBusinessPath"
                   :input-attrs="{
-                    'aria-label': t('routeForm.publicPath'),
+                    'aria-label': t('routeForm.businessPath'),
                     required: true,
+                    pattern: businessPathPattern,
                   }"
-                  placeholder="/api/v1/…"
-              /></label>
+                  placeholder="demo/inventory"
+                >
+                  <template #prefix
+                    ><code>{{ publicPrefix }}</code></template
+                  >
+                </Input>
+              </label>
+            </div>
+            <div class="select-field full public-path-preview">
+              <span>{{ t('routeForm.publicPathPreview') }}</span>
+              <div class="public-path-value">
+                <code>{{ route.path }}</code>
+                <CopyButton
+                  v-if="publicBusinessPath"
+                  :value="route.path"
+                  :name="t('routeForm.publicPathPreview')"
+                />
+              </div>
             </div>
             <div class="select-field full">
               <span>{{ t('workspace.responseMode') }}</span>
@@ -667,6 +715,19 @@ watch(activeSection, async (current, previous) => {
   gap: 8px;
   min-width: 0;
   color: var(--color-text-2);
+}
+.public-path-preview {
+  gap: 4px;
+}
+.public-path-value {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.public-path-value code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text-1);
 }
 .api-sections {
   position: sticky;

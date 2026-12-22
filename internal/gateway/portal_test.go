@@ -13,7 +13,7 @@ import (
 
 func TestPortalDebugRequiresPortalCookie(t *testing.T) {
 	s := &Service{portalCookie: platform.BrowserCookieName("http://127.0.0.1:28402", "sonaops_session_sonaops-portal")}
-	r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:28402/api/example", nil)
+	r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:28402/api/v1/example", nil)
 	r.AddCookie(&http.Cookie{Name: "wrong_session", Value: platform.Secret()})
 	response := httptest.NewRecorder()
 	record := callRecord{}

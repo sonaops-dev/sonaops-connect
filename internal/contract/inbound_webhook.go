@@ -8,11 +8,18 @@ import (
 const WebhookPublicPathPrefix = "/api/webhooks/"
 const WebhookCredentialKind = "inbound_endpoint"
 
+func inboundPattern(path string) ([]string, error) {
+	if !strings.HasPrefix(path, WebhookPublicPathPrefix) || strings.ContainsAny(path, "{}%?#") {
+		return nil, errors.New("use a literal /api/webhooks/... path for an inbound endpoint")
+	}
+	return pattern(path)
+}
+
 type InboundBundle struct {
-	APIVersion         string            `json:"api_version"`
-	Kind               string            `json:"kind"`
+	APIVersion        string            `json:"api_version"`
+	Kind              string            `json:"kind"`
 	ServiceIdentifier string            `json:"service_identifier"`
-	Definition         InboundDefinition `json:"definition"`
+	Definition        InboundDefinition `json:"definition"`
 }
 
 const InboundBundleKind = "InboundEndpointBundle"
@@ -27,10 +34,10 @@ type InboundDefinition struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
 
-	ServicePath     string      `json:"service_path"`
+	ServicePath      string      `json:"service_path"`
 	RequestMode      string      `json:"request_mode"`
 	PublicRequest    RequestSpec `json:"public_request"`
-	ServiceRequest  RequestSpec `json:"service_request"`
+	ServiceRequest   RequestSpec `json:"service_request"`
 	Bindings         []Binding   `json:"bindings"`
 	ToleranceSeconds int         `json:"tolerance_seconds"`
 	RetentionSeconds int         `json:"retention_seconds"`

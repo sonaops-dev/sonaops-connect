@@ -42,10 +42,8 @@ func storeReleaseCatalog(ctx context.Context, tx pgx.Tx, version, source int64, 
 		entry := releaseCatalogEntry{
 			APIID: route.ID, ServiceID: route.ServiceID, ProductID: route.ProductID,
 			GroupID: route.GroupID, GroupName: route.Group, ServicePath: route.ServicePath, Draft: storageRoute(route), Public: document,
-			RequiredAPIIDs: append([]string{}, requirements[route.ID]...),
-		}
-		if route.ConsumerVersion != nil {
-			entry.ReplacementVersion = route.ConsumerVersion.ReplacementVersion
+			RequiredAPIIDs:     append([]string{}, requirements[route.ID]...),
+			ReplacementVersion: route.ConsumerVersion.ReplacementVersion,
 		}
 		entries = append(entries, entry)
 		products[route.ProductID] = struct{}{}

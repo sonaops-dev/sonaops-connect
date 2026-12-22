@@ -22,7 +22,8 @@ func snapshotFixture() Snapshot {
 			ID: "00000000-0000-4000-8000-000000000002", GroupID: "00000000-0000-4000-8000-000000000003",
 			ProductID: "00000000-0000-4000-8000-000000000004", Product: "Fixture product",
 			ServiceID: service.ID, Name: "café & <label>", Method: "GET", Path: "/api/v1/fixture",
-			ServiceMethod: "GET", ServicePath: "/", TimeoutMS: 500, RatePerMinute: 60,
+			ConsumerVersion: &ConsumerVersion{FamilyID: "fixture", Version: "v1", State: ConsumerActive},
+			ServiceMethod:   "GET", ServicePath: "/", TimeoutMS: 500, RatePerMinute: 60,
 			RequestMode: "transform", ResponseMode: "transform",
 			PublicRequest: RequestSpec{Format: "none"}, ServiceRequest: RequestSpec{Format: "none"}, PublicResponse: ResponseSpec{Mode: "single", Format: "json", Status: 200}, Outcome: Outcome{SuccessStatuses: []int{200}},
 		}},
@@ -114,7 +115,8 @@ func TestSnapshotCollectionPermutationHasOneEncodingWithoutMutation(t *testing.T
 	first := snapshotFixture()
 	secondRoute := first.Routes[0]
 	secondRoute.ID = "00000000-0000-4000-8000-000000000004"
-	secondRoute.Path = "/api/another"
+	secondRoute.Path = "/api/v1/another"
+	secondRoute.ConsumerVersion = &ConsumerVersion{FamilyID: "another", Version: "v1", State: ConsumerActive}
 	first.Routes = append(first.Routes, secondRoute)
 	otherService := first.Services[0]
 	otherService.ID = "00000000-0000-4000-8000-000000000005"
@@ -196,6 +198,7 @@ func BenchmarkDecodeSnapshot100Routes(b *testing.B) {
 		route := base
 		route.ID = fmt.Sprintf("00000000-0000-4000-8000-%012x", i+100)
 		route.Path = fmt.Sprintf("/api/v1/fixture-%d", i)
+		route.ConsumerVersion = &ConsumerVersion{FamilyID: fmt.Sprintf("fixture-%d", i), Version: "v1", State: ConsumerActive}
 		fixture.Routes = append(fixture.Routes, route)
 	}
 	raw, err := EncodeSnapshot(fixture)

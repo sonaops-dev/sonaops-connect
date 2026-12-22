@@ -16,7 +16,7 @@
 
 Suppose your inventory service returns `{"quantity":7,"cost":12}` from `GET /stock.json`. A partner only needs the number of units available.
 
-1. **The provider** defines `GET /api/stock` in the [console](docs/guides/api-publishing.md) and maps only `quantity`. After testing and review, the provider publishes the API and grants the partner access.
+1. **The provider** defines `GET /api/v1/stock` in the [console](docs/guides/api-publishing.md) and maps only `quantity`. After testing and review, the provider publishes the API and grants the partner access.
 2. **The partner** reads the docs in the [developer portal](docs/guides/developer-guide.md), creates an application and selects the API. The application backend exchanges its credentials for an access token at `POST /oauth/token`.
 3. **The application** requests stock with the token. The [gateway](docs/reference/gateway-runtime.md) checks permissions and rate limits, then calls the inventory service. The partner receives `{"quantity":7}` as the business data. The `cost` field stays private.
 

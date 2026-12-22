@@ -84,7 +84,7 @@ func (s *service) planHistoricalRelease(ctx context.Context, id int64) (apiChang
 		}
 		selections = append(selections, apiSelection{APIID: route.ID, Route: route})
 	}
-	out, err = s.createAPIChangeSet(ctx, tx, platform.UUID(), base, desired, selections, "rollback", nil, id)
+	out, err = s.createAPIChangeSet(ctx, tx, platform.UUID(), base, desired, selections, "rollback", nil, id, nil)
 	if err != nil {
 		return out, err
 	}
@@ -93,10 +93,30 @@ func (s *service) planHistoricalRelease(ctx context.Context, id int64) (apiChang
 
 func loadHistoricalAPIState(ctx context.Context, tx pgx.Tx, id int64, current contract.Snapshot) (contract.Snapshot, error) {
 	historical, err := loadRelease(ctx, tx, id)
+	if err != nil {
+		return historical, err
+	}
+	indices := make(map[string]int, len(historical.Routes))
+	for i, route := range historical.Routes {
+		indices[route.ID] = i
+	}
+	for _, route := range current.Routes {
+		i, exists := indices[route.ID]
+		if !exists {
+			historical.Routes = append(historical.Routes, route)
+			continue
+		}
+		if route.ConsumerVersion.State == contract.ConsumerRetired {
+			historical.Routes[i] = route
+		} else {
+			historical.Routes[i].ConsumerVersion = route.ConsumerVersion
+		}
+	}
+	historical.Schemas = appendCatalog(historical.Schemas, current.Schemas)
 	historical.Inbound = current.Inbound
 	historical.Services = current.Services
 	historical.Policy = current.Policy
-	return historical, err
+	return historical, nil
 }
 
 func (s *service) validateHistoricalAPIState(ctx context.Context, tx pgx.Tx, current, desired contract.Snapshot, comparison releaseComparison) error {

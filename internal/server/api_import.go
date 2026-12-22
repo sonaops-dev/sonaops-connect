@@ -16,10 +16,10 @@ import (
 )
 
 type importInput struct {
-	GroupID    string `json:"group_id"`
+	GroupID   string `json:"group_id"`
 	ServiceID string `json:"service_id"`
-	Format     string `json:"format"`
-	Document   string `json:"document"`
+	Format    string `json:"format"`
+	Document  string `json:"document"`
 }
 
 type importCandidate struct {
@@ -113,14 +113,16 @@ func convertOpenAPI(in importInput) ([]importCandidate, error) {
 			if op.OperationID != "" {
 				operationIDs[op.OperationID]++
 			}
-			shapes[contract.Shape(contract.Route{Method: method, Path: apiPath(path)})]++
 			if !slices.Contains(methods, method) {
 				candidate := importCandidate{ID: method + " " + path, Source: source, Status: "unsupported"}
 				candidate.diagnose("UNSUPPORTED_METHOD", "This HTTP method cannot be imported.", "Define the operation with a supported method before selecting it.")
 				candidates = append(candidates, candidate)
 			} else {
 				candidate := operationCandidate(in, item, op, source)
-				annotateCandidate(&candidate)
+				if candidate.Status != "unsupported" {
+					shapes[contract.Shape(candidate.Route)]++
+					annotateCandidate(&candidate)
+				}
 				candidates = append(candidates, candidate)
 			}
 			if len(candidates) > 100 {
@@ -159,15 +161,15 @@ func baseCandidate(in importInput, name, publicPath, servicePath, method string)
 	}
 }
 
-func apiPath(path string) string {
-	switch {
-	case path == "/":
-		return "/api/root"
-	case strings.HasPrefix(path, "/api/"):
-		return path
-	default:
-		return "/api" + path
+func importedPublicPath(path string) (string, error) {
+	_, business, err := contract.ParseBusinessAPIPath(path)
+	if err != nil {
+		business = strings.TrimPrefix(path, "/")
+		if path == "/" {
+			business = "root"
+		}
 	}
+	return contract.BuildBusinessAPIPath(initialAPIMajor, business)
 }
 
 func operationCandidate(in importInput, item *openapi3.PathItem, op *openapi3.Operation, source importSource) importCandidate {
@@ -179,8 +181,14 @@ func operationCandidate(in importInput, item *openapi3.PathItem, op *openapi3.Op
 	if name == "" {
 		name = method + " " + path
 	}
-	candidate := baseCandidate(in, name, apiPath(path), path, method)
+	publicPath, err := importedPublicPath(path)
+	candidate := baseCandidate(in, name, publicPath, path, method)
 	candidate.ID, candidate.Source = method+" "+path, source
+	if err != nil {
+		candidate.Status = "unsupported"
+		candidate.diagnose("INVALID_PUBLIC_PATH", "The source path cannot be expressed as a public API business path.", "Use a valid public path in the source operation.")
+		return candidate
+	}
 	candidate.Route.Description = op.Description
 	candidate.readExtensions(op)
 	importParameters(&candidate, item.Parameters, op.Parameters)
@@ -572,7 +580,11 @@ func inferCandidate(in importInput) (importCandidate, error) {
 	if path == "" {
 		path = "/example"
 	}
-	candidate := baseCandidate(in, name, apiPath(path), path, method)
+	publicPath, err := importedPublicPath(path)
+	if err != nil {
+		return importCandidate{}, err
+	}
+	candidate := baseCandidate(in, name, publicPath, path, method)
 	candidate.ID = method + " " + path
 	candidate.Source = importSource{Method: method, Path: path, Pointer: "#"}
 	candidate.diagnose("INFERRED_SAMPLE", "Sample values only infer field types.", "Review required fields, limits and business outcomes.")

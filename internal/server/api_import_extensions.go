@@ -87,6 +87,15 @@ func (c *importCandidate) applyExtensions() {
 		route.TransferPolicy = ext.transfer
 	}
 	if ext.idempotency != nil {
+		if ext.idempotency.ResultPath != "" {
+			path, err := importedPublicPath(ext.idempotency.ResultPath)
+			if err != nil {
+				c.Status = "unsupported"
+				c.diagnose("INVALID_RECOVERY_PATH", "The recovery path cannot be expressed as a public API business path.", "Fix the recovery path in the source operation.")
+				return
+			}
+			ext.idempotency.ResultPath = path
+		}
 		route.CallPolicy = &contract.CallPolicy{
 			PublicSemantics: "idempotent", ServiceSemantics: "idempotent", Idempotency: ext.idempotency,
 		}
@@ -98,13 +107,14 @@ func (c *importCandidate) applyExtensions() {
 	}
 	if task := ext.task; task != nil {
 		base, ok := importTaskBase(route.Path, task.Role)
-		if !ok || !slices.Equal(task.States, contract.TaskStates) {
+		sourceBase, sourceOK := importTaskBase(c.Source.Path, task.Role)
+		if !ok || !sourceOK || !slices.Equal(task.States, contract.TaskStates) {
 			c.Status = "unsupported"
 			c.diagnose("INVALID_TASK_RELATION", "The task role, states or operation path is inconsistent.", "Correct the public task metadata in the source.")
 			return
 		}
 		for _, role := range slices.Sorted(maps.Keys(task.Operations)) {
-			_, expected := contract.TaskPath(base, role)
+			_, expected := contract.TaskPath(sourceBase, role)
 			if expected == "" || task.Operations[role] != expected {
 				c.Status = "unsupported"
 				c.diagnose("INVALID_TASK_RELATION", "The task relationship points outside the declared public family.", "Correct the related operation paths in the source.")
@@ -112,7 +122,7 @@ func (c *importCandidate) applyExtensions() {
 			}
 		}
 		route.Task = &contract.TaskOperation{
-			Family: task.Family, Version: task.Version, Role: task.Role, BasePath: base,
+			Family: task.Family, Version: initialAPIMajor, Role: task.Role, BasePath: base,
 			FileInput:  task.FileInput,
 			ResultMode: task.ResultMode, RetryAfterSeconds: task.RetryAfterSeconds,
 			StatusRetentionSeconds: task.StatusRetentionSeconds, ResultRetentionSeconds: task.ResultRetentionSeconds,

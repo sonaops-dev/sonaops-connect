@@ -25,7 +25,7 @@ func webSocketItem(t *testing.T, backend http.HandlerFunc) *route {
 		}
 		return out
 	}
-	item.spec.Path, item.spec.ServicePath = "/api/socket", "/socket"
+	item.spec.Path, item.spec.ServicePath = "/api/v1/socket", "/socket"
 	item.spec.Method, item.spec.ServiceMethod = "GET", "GET"
 	item.spec.PublicRequest, item.spec.ServiceRequest = contract.RequestSpec{Format: "none"}, contract.RequestSpec{Format: "none"}
 	item.spec.PublicResponse = contract.ResponseSpec{Mode: "session", Format: "websocket", Status: 101}
@@ -263,7 +263,7 @@ func TestWebSocketInvalidOpeningHasNoServiceAttempt(t *testing.T) {
 		{"subprotocol not supported", "Sec-WebSocket-Protocol", []string{"chat"}, 400},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodGet, "/api/socket", nil)
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/socket", nil)
 			request.Header.Set("Connection", "upgrade")
 			request.Header.Set("Upgrade", "websocket")
 			request.Header.Set("Sec-WebSocket-Version", "13")

@@ -45,7 +45,7 @@ func (v *ConsumerVersion) Validate() error {
 	if v == nil {
 		return nil
 	}
-	if !ResourceKey(v.FamilyID) || !ResourceKey(v.Version) || len(v.Version) > 32 ||
+	if !ResourceKey(v.FamilyID) || !validAPIMajorVersion(v.Version) ||
 		len(v.MigrationGuide) > 4000 || len(v.DrainEvidence) > 1000 {
 		return errors.New("invalid consumer version identity or migration guide")
 	}
@@ -59,7 +59,7 @@ func (v *ConsumerVersion) Validate() error {
 			strings.TrimSpace(v.MigrationGuide) == "" {
 			return errors.New("deprecated and retired versions require an ordered sunset window and migration guide")
 		}
-		if v.ReplacementVersion != "" && (!ResourceKey(v.ReplacementVersion) || v.ReplacementVersion == v.Version) {
+		if v.ReplacementVersion != "" && (!validAPIMajorVersion(v.ReplacementVersion) || v.ReplacementVersion == v.Version) {
 			return errors.New("replacement must be a different version in the same operation family")
 		}
 	default:
@@ -77,10 +77,17 @@ func ValidateConsumerVersions(routes []Route, complete bool) error {
 	for _, route := range routes {
 		version := route.ConsumerVersion
 		if version == nil {
-			continue
+			return fmt.Errorf("API %q is missing its consumer version", route.Name)
 		}
 		if err := version.Validate(); err != nil {
 			return err
+		}
+		major, _, err := ParseBusinessAPIPath(route.Path)
+		if err != nil {
+			return err
+		}
+		if major != version.Version {
+			return fmt.Errorf("API %q consumer version must match its public path", route.Name)
 		}
 		if byFamily[version.FamilyID] == nil {
 			byFamily[version.FamilyID] = map[string]*ConsumerVersion{}
@@ -106,7 +113,7 @@ func ValidateConsumerVersions(routes []Route, complete bool) error {
 					}
 					break
 				}
-				if peer.State == ConsumerRetired {
+				if version.State != ConsumerRetired && peer.State == ConsumerRetired {
 					return fmt.Errorf("consumer operation %s replacement version %s is retired", version.FamilyID, next)
 				}
 				next = peer.ReplacementVersion

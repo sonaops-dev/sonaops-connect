@@ -19,7 +19,7 @@ type transportFunc func(*http.Request) (*http.Response, error)
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func TestDurableRequestDigestExcludesCredentialsAndOrder(t *testing.T) {
 	item := streamFixture(t, "finite", func(http.ResponseWriter, *http.Request) {})
-	item.spec.CallPolicy = &contract.CallPolicy{PublicSemantics: "idempotent", ServiceSemantics: "idempotent", Idempotency: &contract.IdempotencyPolicy{Required: true, RetentionSeconds: 3600, ResultPath: "/api/tasks/{key}"}}
+	item.spec.CallPolicy = &contract.CallPolicy{PublicSemantics: "idempotent", ServiceSemantics: "idempotent", Idempotency: &contract.IdempotencyPolicy{Required: true, RetentionSeconds: 3600, ResultPath: "/api/v1/tasks/{key}"}}
 	request := httptest.NewRequest("POST", "/", nil)
 	request.Header.Set("Idempotency-Key", "stable-key-123")
 	request.Header.Set("Authorization", "Bearer private")
@@ -149,7 +149,7 @@ func TestLostCancellationRequiresStatusLookupWithoutAutomaticReplay(t *testing.T
 	target.spec.Method = "DELETE"
 	target.spec.ServiceMethod = "DELETE"
 	target.spec.Task = &contract.TaskOperation{
-		Family: "jobs", Version: "v1", Role: "cancel", BasePath: "/api/jobs", ResultMode: "none",
+		Family: "jobs", Version: "v1", Role: "cancel", BasePath: "/api/v1/jobs", ResultMode: "none",
 		RetryAfterSeconds: 2, StatusRetentionSeconds: 86400,
 	}
 	target.spec.CallPolicy = &contract.CallPolicy{PublicSemantics: "idempotent", ServiceSemantics: "idempotent"}
@@ -173,7 +173,7 @@ func TestLostTaskSubmissionOnlyAdvertisesDeclaredRecovery(t *testing.T) {
 		target := streamFixture(t, "finite", func(http.ResponseWriter, *http.Request) {})
 		target.spec.Method, target.spec.ServiceMethod = http.MethodPost, http.MethodPost
 		target.spec.Task = &contract.TaskOperation{
-			Family: "jobs", Version: "v1", Role: "submit", BasePath: "/api/jobs", ResultMode: "none",
+			Family: "jobs", Version: "v1", Role: "submit", BasePath: "/api/v1/jobs", ResultMode: "none",
 			RetryAfterSeconds: 2, StatusRetentionSeconds: 86400,
 		}
 		target.spec.CallPolicy = &contract.CallPolicy{

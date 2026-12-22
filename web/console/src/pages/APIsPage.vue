@@ -33,11 +33,13 @@ import SearchForm from '../../../shared/src/SearchForm.vue'
 import { useSearch } from '../../../shared/src/useSearch'
 import EnableDialog from '../EnableDialog.vue'
 import { missingServiceTargets } from '../api/editor'
+import { businessPath } from '../api/publicRoutePath'
 import RouteStarter from '../api/RouteStarter.vue'
 import QualityTarget from '../api/QualityTarget.vue'
 import MigrationImpact from '../api/MigrationImpact.vue'
 import ApiDraftEditor from '../api/ApiDraftEditor.vue'
 import ApiReadDetails from '../api/ApiReadDetails.vue'
+import ApiLifecycle from '../api/ApiLifecycle.vue'
 import TaskTemplate from '../api/TaskTemplate.vue'
 import ImportCandidates from '../api/ImportCandidates.vue'
 import CandidateReview from '../api/CandidateReview.vue'
@@ -155,7 +157,7 @@ function canTestAPI(id?: string) {
 }
 
 const restricted = computed(() => !['ready', 'refreshing', 'stale'].includes(status.value))
-const { pendingStatus, toggle, statusSaved } = useEnable(refresh)
+const { pendingStatus, toggle, statusSaved } = useEnable(lifecycleSaved)
 const { draftSearch, search, applySearch, clearSearch } = useSearch()
 const groupsInContext = computed(() =>
   data.value.groups.filter(
@@ -285,7 +287,13 @@ function signature(key: string) {
   if (kind === 'api') {
     const api = availableAPI(id)
     if (!api) return 'null'
-    return JSON.stringify([api.generation, api.enabled, api.publication_status])
+    const lifecycle =
+      'lifecycle_state' in api
+        ? api.lifecycle_state
+        : 'consumer_version' in api
+          ? api.consumer_version?.state
+          : undefined
+    return JSON.stringify([api.generation, api.enabled, api.publication_status, lifecycle])
   }
   if (kind === 'service') {
     const service = data.value.services.find((item) => item.id === id)
@@ -386,6 +394,9 @@ async function publish() {
     !revision
   )
     return
+  const successor = plan.value.candidates.find(
+    (candidate) => candidate.source_api_id === routeID.value,
+  )
   return run(async () => {
     await managementRequest('post', '/change-sets/{id}/publish', {
       path: { id },
@@ -393,6 +404,11 @@ async function publish() {
     })
     clearPlan()
     await refresh()
+    if (successor && access.can('apis:read', 'api', successor.api_id)) {
+      emit('navigate', 'apis', apiParams(successor.api_id), true)
+      return
+    }
+    if (successor && currentApi.value) open(currentApi.value, routeID.value, true)
     if (
       routeID.value &&
       currentApi.value &&
@@ -566,6 +582,26 @@ function review(
 const currentApi = computed(() =>
   detail.data.value?.id === routeID.value ? detail.data.value : undefined,
 )
+const versionDecisions = computed(
+  () => new Map(plan.value?.api_versions?.map((entry) => [entry.api_id, entry])),
+)
+function versionDecisionLabel(id: string) {
+  const decision = versionDecisions.value.get(id)
+  if (!decision) return ''
+  const previous = decision.previous_version || ''
+  return t(
+    !previous
+      ? 'apiVersion.firstRelease'
+      : previous === decision.version
+        ? 'apiVersion.sameRelease'
+        : 'apiVersion.nextRelease',
+    { previous, version: decision.version },
+  )
+}
+async function lifecycleSaved() {
+  await refresh()
+  resetDependencies()
+}
 const testRoute = computed(() => route.value && { ...route.value, id: routeID.value || undefined })
 const needsSave = computed(() => !routeID.value || dirty.value)
 const showWorkbench = computed(
@@ -596,7 +632,10 @@ function refreshEvidence() {
 }
 
 const canEditCurrent = computed(
-  () => !routeID.value || access.can('apis:write', 'api', routeID.value),
+  () =>
+    !routeID.value ||
+    (currentApi.value?.consumer_version?.state !== 'retired' &&
+      access.can('apis:write', 'api', routeID.value)),
 )
 const missingTargets = computed(() => {
   const draft = route.value
@@ -653,11 +692,10 @@ async function save(stay = false) {
     const id = routeID.value
     const section = activeSection.value
     const { product: _product, product_id: _productID, ...definition } = draft
-    const saved = await admin.send<APIRoute>(
-      id ? 'apis/' + id : 'apis',
-      id ? 'PUT' : 'POST',
-      definition,
-    )
+    const saved = await admin.send<APIRoute>(id ? 'apis/' + id : 'apis', id ? 'PUT' : 'POST', {
+      ...definition,
+      path: businessPath(definition.path),
+    })
     if (route.value !== draft) return
     open(saved, saved.id ?? id, true)
     activeSection.value = stay ? 'api-test' : section
@@ -670,6 +708,15 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
 </script>
 
 <template>
+  <EnableDialog
+    v-if="pendingStatus"
+    entity="apis"
+    :item="pendingStatus"
+    :blocked="blocked"
+    :changed="workspaceChanged"
+    @close="pendingStatus = undefined"
+    @saved="statusSaved"
+  />
   <TaskTemplate
     v-if="taskOpen"
     ref="taskForm"
@@ -696,7 +743,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
     :reload="routeID ? refresh : undefined"
   >
     <template
-      v-if="currentApi && canEditCurrent"
+      v-if="currentApi"
       #after-title
     >
       <StatusText
@@ -717,8 +764,55 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
           )
         "
       />
+      <StatusText
+        v-if="currentApi.consumer_version"
+        :status="currentApi.consumer_version.state === 'deprecated' ? 'warning' : 'normal'"
+        :text="
+          currentApi.consumer_version.version +
+          ' · ' +
+          t(
+            currentApi.consumer_version.state === 'active'
+              ? 'apiVersion.active'
+              : currentApi.consumer_version.state === 'deprecated'
+                ? 'apiVersion.deprecated'
+                : 'apiVersion.retired',
+          )
+        "
+      />
+      <StatusText
+        v-if="
+          currentApi.consumer_version?.state === 'deprecated' &&
+          currentApi.consumer_version.sunset_at
+        "
+        :status="
+          Date.parse(currentApi.consumer_version.sunset_at) <= Date.now() ? 'warning' : 'normal'
+        "
+        :text="
+          t(
+            Date.parse(currentApi.consumer_version.sunset_at) <= Date.now()
+              ? 'apiVersion.sunsetPassed'
+              : 'apiVersion.sunsetAt',
+          ) +
+          ' · ' +
+          timestamp(currentApi.consumer_version.sunset_at)
+        "
+      />
     </template>
     <template #actions>
+      <ApiLifecycle
+        v-if="currentApi?.consumer_version && access.can('apis:status', 'api', currentApi.id)"
+        :key="currentApi.id"
+        :api="currentApi.id"
+        :version="currentApi.consumer_version"
+        :enabled="currentApi.enabled ?? false"
+        :blocked="blocked || saving"
+        @toggle="
+          currentApi &&
+          startWorkspace() &&
+          toggle(currentApi.id, currentApi.name, !!currentApi.enabled)
+        "
+        @saved="lifecycleSaved"
+      />
       <DependencyExplorer
         v-if="currentApi?.published && access.can('apis:read', 'api', currentApi.id)"
         kind="api"
@@ -1127,15 +1221,6 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
         :services="data.services"
         @create="openTemplate"
       />
-      <EnableDialog
-        v-if="pendingStatus"
-        entity="apis"
-        :item="pendingStatus"
-        :blocked="blocked"
-        :changed="workspaceChanged"
-        @close="pendingStatus = undefined"
-        @saved="statusSaved"
-      />
     </template>
   </PageView>
   <PageView
@@ -1184,6 +1269,7 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
           <span>{{ row.name }}</span>
           <HttpMethod :method="row.method" /><code>{{ row.path }}</code>
         </div>
+        <p v-if="versionDecisions.has(row.id)">{{ versionDecisionLabel(row.id) }}</p>
         <p v-if="row.fields?.length">{{ t('apiTesting.fields') }} · {{ row.fields.join(', ') }}</p>
         <p v-if="row.affected_applications !== undefined">
           {{ t('apiTesting.affected', { count: row.affected_applications }) }}
@@ -1285,7 +1371,13 @@ useListPosition(() => !!(route.value || plan.value || importOpen.value || testin
             "
             :loading="saving"
             @click="publish"
-            >{{ t('console.publishRelease') }}</Button
+            >{{
+              t(
+                plan.api_versions?.some((entry) => entry.version !== entry.previous_version)
+                  ? 'apiVersion.publishAndEnable'
+                  : 'console.publishRelease',
+              )
+            }}</Button
           >
         </div>
       </div>

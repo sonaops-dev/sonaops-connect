@@ -3,6 +3,8 @@
 import copy
 import secrets
 
+from sample_fixtures import api_draft
+
 
 def check_idempotency(a, admin, base_api, service):
     schema = a.object_schema(
@@ -13,7 +15,7 @@ def check_idempotency(a, admin, base_api, service):
         "group_id": base_api["group_id"],
         "service_id": service["id"],
         "method": "POST",
-        "path": "/api/idem/write",
+        "path": "/api/v1/idem/write",
         "service_method": "POST",
         "service_path": "/idempotent/drop",
         "timeout_ms": 3000,
@@ -61,18 +63,18 @@ def check_idempotency(a, admin, base_api, service):
             "idempotency": {
                 "required": True,
                 "retention_seconds": 3600,
-                "result_path": "/api/idem/result/{key}",
+                "result_path": "/api/v1/idem/result/{key}",
             },
         },
     }
     retry = copy.deepcopy(common)
-    retry.update(name="Durable retry", path="/api/idem/retry")
+    retry.update(name="Durable retry", path="/api/v1/idem/retry")
     retry["call_policy"]["retry"] = {"max_attempts": 2, "backoff_ms": 10, "budget_ms": 2000}
     query = copy.deepcopy(common)
     query.update(
         name="Durable result",
         method="GET",
-        path="/api/idem/result/{key}",
+        path="/api/v1/idem/result/{key}",
         service_method="GET",
         service_path="/idempotency-result/{key}",
         public_request={"path": {"key": a.parameter("string", required=True)}},
@@ -81,7 +83,8 @@ def check_idempotency(a, admin, base_api, service):
         call_policy={"public_semantics": "safe", "service_semantics": "safe"},
     )
     apis = [
-        admin.post(a.console, "/manage/admin/apis", spec, 201) for spec in (common, retry, query)
+        admin.post(a.console, "/manage/admin/apis", api_draft(spec), 201)
+        for spec in (common, retry, query)
     ]
     a.publish_apis(admin, apis, "Verify durable write and read-only result lookup")
     owner = a.provision(
@@ -112,7 +115,7 @@ def check_idempotency(a, admin, base_api, service):
         a.public, common["path"], method="POST", payload={"value": 12}, headers=headers, status=504
     )
     assert unknown["code"] == "OUTCOME_UNKNOWN", unknown
-    read = anonymous.json(a.public, "/api/idem/result/" + key, headers=headers)
+    read = anonymous.json(a.public, "/api/v1/idem/result/" + key, headers=headers)
     assert read["data"] == {"value": 12, "executions": 1}
     repeat = anonymous.json(
         a.public, common["path"], method="POST", payload={"value": 12}, headers=headers
@@ -134,7 +137,7 @@ def check_idempotency(a, admin, base_api, service):
     assert retry_unknown["code"] == "OUTCOME_UNKNOWN", retry_unknown
     recovered = anonymous.json(
         a.public,
-        "/api/idem/result/" + retry_headers["Idempotency-Key"],
+        "/api/v1/idem/result/" + retry_headers["Idempotency-Key"],
         headers=retry_headers,
     )
     assert recovered["data"] == {"value": 18, "executions": 1}

@@ -30,6 +30,7 @@ watch(group, () => {
   if (!services.value.some((entry) => entry.id === service.value)) service.value = ''
 })
 const draft = computed(() => buildRoute(scenario.value, resource.value || 'orders'))
+const validResource = computed(() => /^(?!(?:api|v\d+)$)[a-z][a-z0-9-]{0,49}$/.test(resource.value))
 function start() {
   group.value = props.groups.length === 1 ? props.groups[0].id : ''
   service.value = services.value.length === 1 ? services.value[0].id : ''
@@ -52,7 +53,7 @@ function create() {
 }
 const valid = computed(
   () =>
-    /^[a-z][a-z0-9-]{0,49}$/.test(resource.value) &&
+    validResource.value &&
     services.value.some((s) => s.id === service.value) &&
     props.groups.some((g) => g.id === group.value),
 )
@@ -126,7 +127,7 @@ const valid = computed(
       {{ t('routeTemplate.prerequisites') }}
     </p>
     <p
-      v-if="resource && !/^[a-z][a-z0-9-]*$/.test(resource)"
+      v-if="resource && !validResource"
       role="alert"
     >
       {{ t('routeTemplate.resourceFormatHint') }}

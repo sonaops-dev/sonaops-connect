@@ -22,7 +22,7 @@ WITH choices AS (
          published.api_id IS NOT NULL AS published, a.enabled AND service.enabled AS enabled,
          CASE
            WHEN published.api_id IS NULL THEN 'unpublished'
-           WHEN a.consumer_retired_at IS NOT NULL OR a.consumer_sunset_at <= now() THEN 'retired'
+           WHEN a.consumer_retired_at IS NOT NULL THEN 'retired'
            WHEN NOT a.enabled OR NOT service.enabled THEN 'disabled'
            ELSE coalesce(published.public_definition->'consumer_version'->>'state', 'active')
          END AS state,

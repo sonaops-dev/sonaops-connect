@@ -12,7 +12,7 @@ import (
 )
 
 func directFixture() contract.Route {
-	r := fixtureBundle().APIs[0].Definition.Route(platform.UUID(), platform.UUID())
+	r := fixtureDraftRoute(platform.UUID(), platform.UUID())
 	r.ID = platform.UUID()
 	r.RequestMode, r.ResponseMode = "passthrough", "passthrough"
 	r.Method, r.ServiceMethod = "POST", "POST"

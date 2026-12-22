@@ -33,7 +33,7 @@ func TestApplicationFormRestrictsEnableAndNormalizesNetworks(t *testing.T) {
 func TestGeneratedOpenAPIHasValidSchemaAndClientCredentials(t *testing.T) {
 	route := contract.Route{
 		ID: "example", Name: "Lookup", Group: "Protocol fixture", Method: http.MethodPost,
-		Path: "/api/lookup/{id}", ServiceID: "private-service", ServicePath: "/private",
+		Path: "/api/v1/lookup/{id}", ServiceID: "private-service", ServicePath: "/private",
 		ServiceRequest: contract.RequestSpec{Format: "none"},
 		RequestMode:    "transform", ResponseMode: "transform",
 		PublicRequest: contract.RequestSpec{Format: "json",
@@ -69,7 +69,7 @@ func TestGeneratedOpenAPIHasValidSchemaAndClientCredentials(t *testing.T) {
 	if err := doc.Validate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	operation := doc.Paths.Value("/api/lookup/{id}").Post
+	operation := doc.Paths.Value("/api/v1/lookup/{id}").Post
 	if len(operation.Parameters) != 3 || operation.RequestBody == nil || !operation.RequestBody.Value.Required ||
 		operation.Responses.Value("201") == nil || operation.Responses.Value("422") == nil {
 		t.Fatal("published parameters, schemas or statuses are absent from generated documentation")
@@ -87,7 +87,7 @@ func TestGeneratedOpenAPIDescribesSSEDataAsJSONString(t *testing.T) {
 		Required:   []string{"text"},
 	}
 	route := contract.Route{
-		ID: "stream", Name: "Stream", Method: http.MethodGet, Path: "/api/stream",
+		ID: "stream", Name: "Stream", Method: http.MethodGet, Path: "/api/v1/stream",
 		PublicResponse: contract.ResponseSpec{
 			Mode: "events", Format: "sse", Status: 200,
 			Events: map[string]contract.EventSpec{"delta": {Schema: object}, "done": {Schema: object}},
@@ -111,7 +111,7 @@ func TestGeneratedOpenAPIDescribesSSEDataAsJSONString(t *testing.T) {
 	if err := doc.Validate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	operation := doc.Paths.Value("/api/stream").Get
+	operation := doc.Paths.Value("/api/v1/stream").Get
 	media := operation.Responses.Value("200").Value.Content["text/event-stream"]
 	if media.ItemSchema == nil || len(media.ItemSchema.Value.OneOf) != 3 {
 		t.Fatal("expected business, completion, and gateway error event schemas")
@@ -194,7 +194,7 @@ components:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(routes) != 1 || routes[0].Route.Path != "/api/fixture/{id}" || routes[0].Route.ServicePath != "/fixture/{id}" {
+	if len(routes) != 1 || routes[0].Route.Path != "/api/v1/fixture/{id}" || routes[0].Route.ServicePath != "/fixture/{id}" {
 		t.Fatalf("unexpected imported paths: %+v", routes)
 	}
 	route := routes[0].Route
@@ -209,6 +209,12 @@ components:
 	if err := contract.Validate(route); err != nil {
 		t.Fatal(err)
 	}
+	input.Document = strings.Replace(spec, "/fixture/{id}:", "/api/v9/fixture/{id}:", 1)
+	routes, err = convertOpenAPI(input)
+	if err != nil || len(routes) != 1 || routes[0].Route.Path != "/api/v1/fixture/{id}" ||
+		routes[0].Route.ServicePath != "/api/v9/fixture/{id}" {
+		t.Fatalf("imported source version must not become the new API's public version: %+v, %v", routes, err)
+	}
 }
 
 func TestReleaseRejectsEquivalentRouteShapes(t *testing.T) {
@@ -216,7 +222,7 @@ func TestReleaseRejectsEquivalentRouteShapes(t *testing.T) {
 	services := []contract.Service{{ID: serviceID}}
 	route := contract.Route{
 		Name: "Lookup", GroupID: platform.UUID(), ServiceID: serviceID, Method: http.MethodGet,
-		Path: "/api/fixture/{id}", ServiceMethod: http.MethodGet, ServicePath: "/fixture",
+		Path: "/api/v1/fixture/{id}", ServiceMethod: http.MethodGet, ServicePath: "/fixture",
 		RatePerMinute: 10, TimeoutMS: 1000,
 		ServiceRequest: contract.RequestSpec{Format: "none"},
 		RequestMode:    "transform", ResponseMode: "transform",
@@ -231,7 +237,7 @@ func TestReleaseRejectsEquivalentRouteShapes(t *testing.T) {
 		t.Fatal("a route must not publish until its service has an active configuration")
 	}
 	conflict := route
-	conflict.Name, conflict.Path = "Lookup fixed", "/api/fixture/fixed"
+	conflict.Name, conflict.Path = "Lookup fixed", "/api/v1/fixture/fixed"
 	conflict.PublicRequest.Path = nil
 	if err := validateReleaseRoutes([]contract.Route{route, conflict}, services); err == nil {
 		t.Fatal("overlapping runtime routes must fail validation before release")

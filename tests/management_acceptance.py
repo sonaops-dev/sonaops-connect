@@ -4,6 +4,7 @@ import base64
 import json
 from urllib.parse import quote
 
+from sample_fixtures import api_draft
 
 TOKEN_ENDPOINT = "/oauth/management/token"
 METADATA_ENDPOINT = "/.well-known/oauth-protected-resource/mcp"
@@ -271,7 +272,12 @@ def check_management(
         for item in anonymous.json(management, "/v1/apis", headers=bearer(rest_token))["items"]
     )
     anonymous.json(
-        management, "/v1/apis", method="POST", headers=bearer(rest_token), payload=spec, status=403
+        management,
+        "/v1/apis",
+        method="POST",
+        headers=bearer(rest_token),
+        payload=api_draft(spec),
+        status=403,
     )
     anonymous.json(management, "/v1/management-clients", headers=bearer(rest_token), status=404)
     anonymous.json(
@@ -339,7 +345,7 @@ def check_management(
     draft_input = {
         "key": "management-acceptance",
         "generation": 0,
-        "route": {**spec, "name": "Management Acceptance Draft", "path": draft_path},
+        "route": api_draft({**spec, "name": "Management Acceptance Draft", "path": draft_path}),
     }
     plan = call_tool(anonymous, management, write_mcp, "plan_api_draft", draft_input)
     assert plan["proposed"]["path"] == draft_path and "existing" not in plan, plan
@@ -434,7 +440,7 @@ def check_management(
         management,
         write_mcp,
         "apply_api_draft",
-        {"key": live_key, "generation": 0, "route": live_route},
+        {"key": live_key, "generation": 0, "route": api_draft(live_route)},
     )
     live_input = {"key": live_key, "input": {"query": {"label": "live read"}}}
     live = call_tool(anonymous, management, write_mcp, "test_api_live", live_input)
@@ -450,7 +456,7 @@ def check_management(
             "key": live_key,
             "revision": live_draft["revision"],
             "generation": live_draft["generation"],
-            "route": {**live_route, "service_method": "POST"},
+            "route": api_draft({**live_route, "service_method": "POST"}),
         },
     )
     call_tool(anonymous, management, write_mcp, "test_api_live", live_input, error="TEST_ERROR")

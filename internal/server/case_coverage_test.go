@@ -8,7 +8,7 @@ import (
 )
 
 func TestCoverageScenarios(t *testing.T) {
-	r := fixtureBundle().APIs[0].Definition.Route("g", "u")
+	r := fixtureDraftRoute("g", "u")
 	r.Outcome.Errors = []contract.ErrorRule{{ServiceStatus: 404, Status: 422, Code: "MISSING"}}
 	in := candidateSample{Fixture: candidateFixture{Status: 404}, Expected: sampleResponse{Status: 422, Code: "MISSING"}}
 	if !slices.Equal(sampleScenarios(r, in), []string{"error/404/422/MISSING"}) {

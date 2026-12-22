@@ -6,7 +6,7 @@ import urllib.error
 import urllib.request
 from itertools import product
 
-from sample_fixtures import exchange_case
+from sample_fixtures import api_draft, exchange_case
 
 
 def check_body_modes(a, admin, service, group):
@@ -21,7 +21,7 @@ def check_body_modes(a, admin, service, group):
             "group_id": group,
             "service_id": service["id"],
             "method": "POST",
-            "path": "/api/modes/" + name,
+            "path": "/api/v1/modes/" + name,
             "service_method": "POST",
             "service_path": "/body-modes",
             "timeout_ms": 3000,
@@ -51,7 +51,7 @@ def check_body_modes(a, admin, service, group):
             route["outcome"].update(success_statuses=[200, 204], error_statuses=[409])
             if outgoing == "validate":
                 route["public_response"]["schema"] = schema
-        api = admin.post(a.console, "/manage/admin/apis", route, 201)
+        api = admin.post(a.console, "/manage/admin/apis", api_draft(route), 201)
         rows[api["id"]] = (api, incoming, outgoing)
     plan = admin.post(a.console, "/manage/admin/publish/plan", {"api_ids": list(rows)}, 201)
     root = f"/manage/admin/change-sets/{plan['id']}"

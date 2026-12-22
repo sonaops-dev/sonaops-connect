@@ -72,9 +72,17 @@ func verifyMigrationImpact(t *testing.T, admin context.Context, s *service, writ
 	if err != nil {
 		t.Fatal(err)
 	}
-	start, end := time.Now().UTC().Add(-time.Hour), time.Now().UTC().Add(time.Hour)
+	start, end := time.Now().UTC().Add(-2*time.Hour), time.Now().UTC().Add(-time.Hour)
 	one.ConsumerVersion = &contract.ConsumerVersion{FamilyID: "orders", Version: "v1", State: contract.ConsumerDeprecated, DeprecatedAt: &start, SunsetAt: &end, MigrationGuide: "Use v2", ReplacementVersion: "v2"}
 	two.ConsumerVersion = &contract.ConsumerVersion{FamilyID: "orders", Version: "v2", State: contract.ConsumerActive}
+	_, business, err := contract.ParseBusinessAPIPath(two.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two.Path, err = contract.BuildBusinessAPIPath("v2", business)
+	if err != nil {
+		t.Fatal(err)
+	}
 	snap.Routes = []contract.Route{one.Route, two.Route}
 	if err = persistReleaseKind(admin, tx, snap, "migration impact", "system", "fixture.publish", "", &releaseResult{}); err != nil {
 		t.Fatal(err)

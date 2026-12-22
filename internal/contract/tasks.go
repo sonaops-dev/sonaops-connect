@@ -85,9 +85,12 @@ func validateTask(r Route) error {
 	default:
 		return errors.New("task result mode must be none, inline or resource")
 	}
-	parts, err := pattern(t.BasePath)
-	if err != nil || len(parts) < 2 || parts[0] != "api" || strings.ContainsAny(t.BasePath, "{}") {
-		return errors.New("task base must be a literal public API path")
+	major, _, err := ParseBusinessAPIPath(t.BasePath)
+	if err != nil || strings.ContainsAny(t.BasePath, "{}") {
+		return errors.New("task base must be a literal versioned public API path")
+	}
+	if t.Version != major {
+		return errors.New("task version must match the public path major version")
 	}
 	method, path := TaskPath(t.BasePath, t.Role)
 	if method == "" || r.Method != method || r.Path != path {

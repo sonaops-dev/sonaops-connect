@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from capacity_acceptance import check_capacity
 from drain_acceptance import check_gateway_drain
 from runtime_comparison import check_runtime_comparison
+from sample_fixtures import api_draft
 
 
 def check_sse(a, admin, base_api, service):
@@ -67,7 +68,7 @@ def check_sse(a, admin, base_api, service):
             "group_id": base_api["group_id"],
             "service_id": service["id"],
             "method": "POST" if kind == "finite" else "GET",
-            "path": "/api/sse/" + kind,
+            "path": "/api/v1/sse/" + kind,
             "service_method": "POST" if kind == "finite" else "GET",
             "service_path": "/sse/" + kind,
             "timeout_ms": 3000,
@@ -112,7 +113,7 @@ def check_sse(a, admin, base_api, service):
             spec["stream_policy"]["completion_event"] = "done"
         if kind == "drain":
             spec["stream_policy"]["max_duration_ms"] = 10000
-        routes[kind] = admin.post(console, "/manage/admin/apis", spec, 201)
+        routes[kind] = admin.post(console, "/manage/admin/apis", api_draft(spec), 201)
     a.publish_apis(admin, list(routes.values()), "Publish JSON-data SSE fixture operations")
     if a.scenario == "soak":
         from websocket_acceptance import publish_socket

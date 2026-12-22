@@ -37,13 +37,13 @@ func TestGovernanceScopesAndHardBoundaries(t *testing.T) {
 func TestRetryRequiresBothSafeOrDurablyIdempotentOperations(t *testing.T) {
 	cases := []struct {
 		public, service string
-		idempotency      bool
-		valid            bool
+		idempotency     bool
+		valid           bool
 	}{{"safe", "safe", false, true}, {"safe", "write", false, false}, {"idempotent", "idempotent", false, false}, {"idempotent", "idempotent", true, true}, {"write", "idempotent", true, false}}
 	for _, tt := range cases {
 		p := &CallPolicy{PublicSemantics: tt.public, ServiceSemantics: tt.service, Retry: &RetryPolicy{MaxAttempts: 2, BackoffMS: 10, BudgetMS: 500}}
 		if tt.idempotency {
-			p.Idempotency = &IdempotencyPolicy{Required: true, RetentionSeconds: 3600, ResultPath: "/api/tasks/{key}"}
+			p.Idempotency = &IdempotencyPolicy{Required: true, RetentionSeconds: 3600, ResultPath: "/api/v1/tasks/{key}"}
 		}
 		if (p.Validate("GET", "GET", false) == nil) != tt.valid {
 			t.Fatalf("unexpected policy result %#v", tt)

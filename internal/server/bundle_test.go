@@ -19,9 +19,10 @@ func fixtureBundle() contract.APIBundle {
 		APIs: []contract.BundleAPI{{
 			Key: "orders.get", GroupKey: "orders", ServiceKey: "order-service",
 			Definition: contract.APIDefinition{
-				RequestMode: "transform", ResponseMode: "transform",
+				ConsumerVersion: &contract.APIVersionIdentity{FamilyID: "orders.get", Version: "v1"},
+				RequestMode:     "transform", ResponseMode: "transform",
 				PublicRequest: contract.RequestSpec{Format: "none"}, ServiceRequest: contract.RequestSpec{Format: "none"},
-				Name: "Orders", Method: "GET", Path: "/api/orders", ServiceMethod: "GET", ServicePath: "/orders",
+				Name: "Orders", Method: "GET", Path: "/api/v1/orders", ServiceMethod: "GET", ServicePath: "/orders",
 				PublicResponse: contract.ResponseSpec{Mode: "single", Format: "json", Status: 200}, Outcome: contract.Outcome{SuccessStatuses: []int{200}},
 			},
 		}},
@@ -30,10 +31,17 @@ func fixtureBundle() contract.APIBundle {
 	}
 }
 
+func fixtureDraftRoute(groupID, serviceID string) contract.Route {
+	route := fixtureBundle().APIs[0].Definition.Route(groupID, serviceID)
+	route.ConsumerVersion = nil
+	return route
+}
+
 func TestBundleContentDigestBindsDefinition(t *testing.T) {
 	b := fixtureBundle()
 	second := b.APIs[0]
-	second.Key, second.Definition.Path = "orders.items", "/api/items"
+	second.Key, second.Definition.Path = "orders.items", "/api/v1/items"
+	second.Definition.ConsumerVersion = &contract.APIVersionIdentity{FamilyID: second.Key, Version: "v1"}
 	b.APIs = append(b.APIs, second)
 	first, err := b.ContentDigest()
 	if err != nil {
@@ -68,10 +76,10 @@ func TestBundleRejectsLiteralCredentials(t *testing.T) {
 }
 
 func TestMergeBundleRoutesKeepsUnrelatedLiveDefinition(t *testing.T) {
-	active := []contract.Route{{ID: "api-a", Method: "GET", Path: "/api/a", Name: "Active A"}, {ID: "api-b", Method: "GET", Path: "/api/b", Name: "Active B"}}
+	active := []contract.Route{{ID: "api-a", Method: "GET", Path: "/api/v1/a", Name: "Active A"}, {ID: "api-b", Method: "GET", Path: "/api/v1/b", Name: "Active B"}}
 	targets := []bundleAPITarget{
-		{Route: contract.Route{ID: "api-b", Method: "GET", Path: "/api/b", Name: "Updated B"}, Live: true, Change: bundleChange{Action: "update"}},
-		{Route: contract.Route{ID: "api-c", Method: "GET", Path: "/api/c", Name: "Dormant C"}, Live: false, Change: bundleChange{Action: "update"}},
+		{Route: contract.Route{ID: "api-b", Method: "GET", Path: "/api/v1/b", Name: "Updated B"}, Live: true, Change: bundleChange{Action: "update"}},
+		{Route: contract.Route{ID: "api-c", Method: "GET", Path: "/api/v1/c", Name: "Dormant C"}, Live: false, Change: bundleChange{Action: "update"}},
 	}
 	routes := mergeBundleRoutes(active, targets)
 	if len(routes) != 2 || routes[0].Name != "Active A" || routes[1].Name != "Updated B" {

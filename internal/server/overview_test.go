@@ -134,7 +134,7 @@ func verifyOverviewWindows(t *testing.T, admin, limited context.Context, s *serv
 		t.Fatalf("unexpected service audit: %+v", auditRows)
 	}
 	exec("UPDATE audit.calls SET version_id=(SELECT version_id FROM gateway.active) WHERE app_id=$1", second)
-	exec("UPDATE management.apis SET path='/api/overview-draft-only' WHERE id=$1", one.ID)
+	exec("UPDATE management.apis SET path='/api/v1/overview-draft-only' WHERE id=$1", one.ID)
 	defer exec("UPDATE management.apis SET path=$2 WHERE id=$1", one.ID, one.Path)
 	var control overviewWorkspace
 	invoke(admin, s.overviewWorkspace, "range=1h", 200, &control)

@@ -2,6 +2,8 @@
 
 **English** · [简体中文](../zh-CN/reference/api-contracts.md)
 
+Public business endpoints use `/api/v{major}/{business-path}`. The major number is a positive integer, starting at `1`. Clients call the exact published URL, including the version. Inbound webhook endpoints use their separate `/api/webhooks/` namespace.
+
 ## HTTP and JSON
 
 Use the authorized OpenAPI export for the public method, path, accepted media, required parameters, status and response shape. A service schema can contain private fields. Only explicitly projected fields reach the consumer. Bind each path variable, query value, header and body field to an approved source. Gateway owns authentication headers.
@@ -22,16 +24,18 @@ Declare concrete media, size (up to 1 GiB), idle, total and write deadlines. Pub
 
 ## Asynchronous tasks
 
-Bind the entire family to one stable service with `signed_jwt`. The service checks developer and application ownership on every access and persists the task, idempotency record and result. Public task IDs must match the path. Example family under `/api/exports` follows.
+Bind the entire family to one stable service with `signed_jwt`. The service checks developer and application ownership on every access and persists the task, idempotency record and result. Public task IDs must match the path. Example family under `/api/v1/exports` follows.
+
+Task operations share one public major version. A new operation starts at `v1`, so a successor task family can advance existing operations together. Publication rejects adding a first-release operation directly to that successor.
 
 | Request | Contract |
 | --- | --- |
-| `POST /api/exports` | Submit with `Idempotency-Key`, return 202 after durable acceptance |
-| `GET /api/exports/{id}` | Read status and progress |
-| `GET /api/exports/requests/{key}/task` | Recover by original key when declared |
-| `DELETE /api/exports/{id}` | Optional idempotent cancellation |
-| `GET /api/exports/{id}/result` | JSON or Raw in resource mode |
-| `GET /api/exports/{id}/events` | Optional finite SSE with `progress` and `done` |
+| `POST /api/v1/exports` | Submit with `Idempotency-Key`, return 202 after durable acceptance |
+| `GET /api/v1/exports/{id}` | Read status and progress |
+| `GET /api/v1/exports/requests/{key}/task` | Recover by original key when declared |
+| `DELETE /api/v1/exports/{id}` | Optional idempotent cancellation |
+| `GET /api/v1/exports/{id}/result` | JSON or Raw in resource mode |
+| `GET /api/v1/exports/{id}/events` | Optional finite SSE with `progress` and `done` |
 
 For file tasks send one `Content-Digest: sha-256=:BASE64:` over the actual HTTP body including multipart headers and boundaries. Preserve key and bytes for recovery. Check status before any resubmission.
 

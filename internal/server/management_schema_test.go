@@ -28,7 +28,7 @@ func validateWire(t *testing.T, schema *jsonschema.Schema, value any) {
 }
 
 func TestManagementSchemasDescribeTransformationAndRuntimeContracts(t *testing.T) {
-	route := fixtureBundle().APIs[0].Definition.Route("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002")
+	route := fixtureDraftRoute("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002")
 	route.Governance = &contract.GovernanceLimits{MaxStreamsPerApplication: 10}
 	route.CallPolicy = &contract.CallPolicy{PublicSemantics: "safe", ServiceSemantics: "safe"}
 	expression := &contract.Expression{Code: "value", Inputs: map[string]contract.ExpressionInput{"value": {Ref: "value", Schema: contract.Schema{Type: "integer"}}}}
@@ -98,7 +98,7 @@ func TestServiceReferencesUseStrictProjection(t *testing.T) {
 		serviceReferencePublished, serviceReferenceUnpublished, serviceReferencePendingAttach, serviceReferencePendingSwitch,
 	} {
 		validateWire(t, schema, serviceReferences{{
-			ID: "a", Name: "Orders", Method: "GET", Path: "/api/orders", ServicePath: "/orders", Status: status,
+			ID: "a", Name: "Orders", Method: "GET", Path: "/api/v1/orders", ServicePath: "/orders", Status: status,
 		}})
 	}
 	resolved, err := schema.Resolve(nil)
@@ -108,7 +108,7 @@ func TestServiceReferencesUseStrictProjection(t *testing.T) {
 	for _, invalid := range []string{
 		`null`,
 		`[{"id":"a","name":"Orders","published":true,"draft":false}]`,
-		`[{"id":"a","name":"Orders","method":"GET","path":"/api/orders","service_path":"/orders","status":"other"}]`,
+		`[{"id":"a","name":"Orders","method":"GET","path":"/api/v1/orders","service_path":"/orders","status":"other"}]`,
 	} {
 		var decoded any
 		if err := json.Unmarshal([]byte(invalid), &decoded); err != nil {

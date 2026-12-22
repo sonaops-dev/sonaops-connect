@@ -45,6 +45,16 @@ SELECT $1::bigint, g.group_id, g.product_id, g.key, g.name, g.description
 FROM management.release_groups g
 WHERE g.version_id = $2::bigint
   AND g.group_id = ANY($3::text[]::uuid[])
+UNION ALL
+SELECT $1::bigint, g.group_id, g.product_id, g.key, g.name, g.description
+FROM management.release_groups g
+WHERE $2::bigint <> 0
+  AND g.version_id = (SELECT version_id FROM gateway.active)
+  AND g.group_id = ANY($3::text[]::uuid[])
+  AND NOT EXISTS (
+    SELECT FROM management.release_groups source
+    WHERE source.version_id = $2::bigint AND source.group_id = g.group_id
+  )
 `
 
 type InsertReleaseGroupsParams struct {
@@ -68,6 +78,16 @@ SELECT $1::bigint, p.product_id, p.key, p.name, p.description
 FROM management.release_products p
 WHERE p.version_id = $2::bigint
   AND p.product_id = ANY($3::text[]::uuid[])
+UNION ALL
+SELECT $1::bigint, p.product_id, p.key, p.name, p.description
+FROM management.release_products p
+WHERE $2::bigint <> 0
+  AND p.version_id = (SELECT version_id FROM gateway.active)
+  AND p.product_id = ANY($3::text[]::uuid[])
+  AND NOT EXISTS (
+    SELECT FROM management.release_products source
+    WHERE source.version_id = $2::bigint AND source.product_id = p.product_id
+  )
 `
 
 type InsertReleaseProductsParams struct {

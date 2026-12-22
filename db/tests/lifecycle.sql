@@ -39,7 +39,11 @@ BEGIN
     VALUES(group_key,product_key,'test-module','Test module');
   document := jsonb_build_object('request_mode','transform','response_mode','transform','public_request','{}'::jsonb,'service_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb);
   INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft_definition)
-    VALUES(api_key,'test-operation',group_key,service_key,'','','',document);
+    VALUES(api_key,'test-operation',group_key,service_key,'','','/api/v1/test-operation',document);
+  BEGIN
+    UPDATE management.apis SET path='/api/test-operation' WHERE id=api_key;
+    RAISE EXCEPTION 'An unversioned business path was accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
   UPDATE management.apis SET draft_generation=99,draft_hash=decode(repeat('00',32),'hex') WHERE id=api_key
     RETURNING draft_generation,draft_hash INTO generation,draft_fingerprint;
   IF generation<>1 OR draft_fingerprint=decode(repeat('00',32),'hex') THEN
@@ -73,7 +77,7 @@ BEGIN
   INSERT INTO management.api_groups(id,product_id,key,name)
     VALUES(group_key,product_key,'revision-module','Revision module');
   INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft_definition)
-    VALUES(api_key,'revision-operation',group_key,service_key,'Operation','GET','/api/test',jsonb_build_object(
+    VALUES(api_key,'revision-operation',group_key,service_key,'Operation','GET','/api/v1/test',jsonb_build_object(
       'request_mode','transform','response_mode','transform','public_request','{}'::jsonb,'service_request','{}'::jsonb,'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb));
   INSERT INTO management.service_revisions(service_id,draft_generation,digest,definition,actor_id)
     VALUES(service_key,1,digest_value,'{}',actor_key) RETURNING id INTO service_revision_key;
@@ -307,7 +311,7 @@ BEGIN
     'bindings','[]'::jsonb,'public_response','{}'::jsonb,'outcome','{}'::jsonb);
   BEGIN
     INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft_definition)
-      VALUES(api_key,'shared-api',consumer_group_id,service_key,'Retrieve data','GET','/api/shared',document);
+      VALUES(api_key,'shared-api',consumer_group_id,service_key,'Retrieve data','GET','/api/v1/shared',document);
     RAISE EXCEPTION 'Draft used a service without a product reference';
   EXCEPTION WHEN foreign_key_violation THEN NULL; END;
   BEGIN
@@ -316,7 +320,7 @@ BEGIN
   EXCEPTION WHEN check_violation THEN NULL; END;
   INSERT INTO management.product_service_references(product_id,service_id) VALUES(consumer_id,service_key);
   INSERT INTO management.apis(id,key,group_id,service_id,name,method,path,draft_definition)
-    VALUES(api_key,'shared-api',consumer_group_id,service_key,'Retrieve data','GET','/api/shared',document);
+    VALUES(api_key,'shared-api',consumer_group_id,service_key,'Retrieve data','GET','/api/v1/shared',document);
   UPDATE management.apis SET shared_service_product_id=NULL WHERE id=api_key;
   BEGIN
     DELETE FROM management.product_service_references WHERE product_id=consumer_id AND service_id=service_key;

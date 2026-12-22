@@ -103,7 +103,7 @@ func TestPublicCompatibilityKeepsProofStableForEquivalentConstraints(t *testing.
 
 func TestPublicCompatibilityCoversStreamMediaRecoveryAndRetention(t *testing.T) {
 	old := PublicAPI{
-		Method: "POST", Path: "/api/job-stream",
+		Method: "POST", Path: "/api/v1/job-stream",
 		PublicRequest: RequestSpec{Format: "raw", Raw: &RawBodySpec{MediaTypes: []string{"text/plain", "application/xml"}, MaxBytes: 1024}},
 		PublicResponse: PublicResponse{
 			Mode: "events", Format: "sse", Status: 200,
@@ -117,7 +117,7 @@ func TestPublicCompatibilityCoversStreamMediaRecoveryAndRetention(t *testing.T) 
 	next.PublicRequest.Raw = &RawBodySpec{MediaTypes: []string{"application/xml"}, MaxBytes: 2048}
 	next.PublicResponse.Events = map[string]PublicEvent{"end": {Schema: Schema{Type: "string"}}}
 	next.StreamPolicy = &PublicStreamPolicy{Kind: "finite", CompletionEvent: "end", Resume: "service_cursor"}
-	next.CallPolicy = &PublicCallPolicy{Semantics: "idempotent", Idempotency: &IdempotencyPolicy{Required: true, RetentionSeconds: 120, ResultPath: "/api/jobs/{key}"}}
+	next.CallPolicy = &PublicCallPolicy{Semantics: "idempotent", Idempotency: &IdempotencyPolicy{Required: true, RetentionSeconds: 120, ResultPath: "/api/v1/jobs/{key}"}}
 	next.Task = &PublicTaskOperation{Family: "jobs", Version: "v1", Role: "submit", ResultMode: "inline", StatusRetentionSeconds: 60, ResultRetentionSeconds: 60}
 
 	actual := ComparePublic(old, next)

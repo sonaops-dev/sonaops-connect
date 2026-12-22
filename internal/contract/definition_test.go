@@ -59,7 +59,10 @@ func TestProjectionRootArrayConversionsAndCondition(t *testing.T) {
 
 func TestPublicRouteBoundaryAndConflict(t *testing.T) {
 	base := snapshotFixture().Routes[0]
-	for _, bad := range []string{"/api", "/api/", "/api/api/fixture", "/apix/v1/fixture", "/openapi/v1/fixture"} {
+	for _, bad := range []string{
+		"/api", "/api/", "/api/fixture", "/api/api/fixture", "/api/v0/fixture", "/api/v01/fixture",
+		"/api/v2/fixture", "/api/v1/v2/fixture", "/api/v1/api/fixture", "/apix/v1/fixture", "/openapi/v1/fixture",
+	} {
 		value := base
 		value.Path = bad
 		if _, err := Compile(value); err == nil {
@@ -67,8 +70,8 @@ func TestPublicRouteBoundaryAndConflict(t *testing.T) {
 		}
 	}
 	dynamic := base
-	dynamic.Path = "/api/{version}/fixture"
-	dynamic.PublicRequest = RequestSpec{Format: "none", Path: map[string]Parameter{"version": {Schema: Schema{Type: "string"}, Required: true}}}
+	dynamic.Path = "/api/v1/{name}"
+	dynamic.PublicRequest = RequestSpec{Format: "none", Path: map[string]Parameter{"name": {Schema: Schema{Type: "string"}, Required: true}}}
 	if !Overlaps(base, dynamic) {
 		t.Fatal("static and dynamic route templates overlap")
 	}
@@ -76,8 +79,13 @@ func TestPublicRouteBoundaryAndConflict(t *testing.T) {
 	if err := routes.Add(dynamic.Method, dynamic.Path, dynamic); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, ok := routes.Match(httptest.NewRequest("GET", "/api/api/fixture", nil)); ok {
-		t.Fatal("matched a repeated prefix through a path variable")
+	for _, forbidden := range []string{
+		"/api/fixture", "/api/api/fixture", "/api/%761/fixture", "/%61pi/v1/fixture",
+		"/api/v1/api", "/api/v1/%61pi", "/api/v1/v2", "/api/v1/%762", "/api/v1/V02",
+	} {
+		if _, _, ok := routes.Match(httptest.NewRequest("GET", forbidden, nil)); ok {
+			t.Fatalf("matched a forbidden request path %q", forbidden)
+		}
 	}
 }
 

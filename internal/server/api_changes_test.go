@@ -39,12 +39,36 @@ func TestSelectionPreservesUnselectedRoutes(t *testing.T) {
 }
 
 func TestWorkingDraftAllowsIncompleteContract(t *testing.T) {
-	route := contract.Route{RequestMode: "transform", ResponseMode: "transform", GroupID: platform.UUID(), ServiceID: platform.UUID()}
+	route := contract.Route{Path: "/api/v1/working-draft", RequestMode: "transform", ResponseMode: "transform", GroupID: platform.UUID(), ServiceID: platform.UUID()}
 	if err := validateWorkingDraft(route); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateDraft(route); err == nil {
 		t.Fatal("incomplete draft became publishable")
+	}
+}
+
+func TestDraftWirePathIsOnlyBusinessPath(t *testing.T) {
+	result, err := routeAtVersion(contract.Route{Path: "orders/{id}"}, "v2")
+	if err != nil || result.Path != "/api/v2/orders/{id}" {
+		t.Fatalf("unexpected assigned path: %q, %v", result.Path, err)
+	}
+	for _, path := range []string{"", "/orders", "/api/v1/orders", "api/orders", "v1/orders", "orders/v2/items"} {
+		if _, err := routeAtVersion(contract.Route{Path: path}, "v1"); err == nil {
+			t.Errorf("accepted non-business path %q", path)
+		}
+	}
+}
+
+func TestFirstPublicationCannotClaimAnImportedFamily(t *testing.T) {
+	imported := contract.Route{ID: platform.UUID(), ConsumerVersion: &contract.ConsumerVersion{
+		FamilyID: "imported-family", Version: "v2", State: contract.ConsumerActive,
+	}}
+	planner := newAPIVersionPlanner([]contract.Route{imported})
+	draft := api{Route: contract.Route{ID: platform.UUID()}, Key: "imported-family"}
+	var conflict releaseFault
+	if _, _, err := planner.selectDraft(draft, draft.Route); !errors.As(err, &conflict) {
+		t.Fatalf("unpublished API claimed an imported family: %v", err)
 	}
 }
 
@@ -99,20 +123,21 @@ func TestSelectedReleaseLifecycle(t *testing.T) {
 	groupRequest("PUT", "/groups/"+createdGroup.ID, updateGroup, http.StatusConflict)
 	up, group := seedBundleDeployment(t, ctx, s, "orders.test", "orders", "orders")
 	verifyAPIImportLifecycle(t, ctx, s, up, group)
-	route := fixtureBundle().APIs[0].Definition.Route(group, up.ID)
+	route := fixtureDraftRoute(group, up.ID)
 
 	a, err := s.persistAPIDraft(ctx, route, "", "orders.a", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	route.Path = "/api/orders/b"
+	route.Path = "/api/v1/orders/b"
 	b, err := s.persistAPIDraft(ctx, route, "", "orders.b", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	partial := route
-	partial.Path = "/api/orders/unfinished"
+	partial.Path = "/api/v1/orders/unfinished"
 	partial.ServicePath = ""
+	partial.Path = "orders/unfinished"
 	savedPartial, err := s.applyMCPDraft(ctx, mcpDraftInput{Key: "orders.partial", Route: partial})
 	if err != nil {
 		t.Fatalf("MCP could not save working draft: %v", err)
@@ -515,11 +540,12 @@ VALUES ($1,$2,'apis:read','api',$3,$4)`, managementAccess(selectionContext).Acto
 		}
 		for i := len(snapshot.Routes); i < size; i++ {
 			fanOut := route
-			fanOut.Path = fmt.Sprintf("/api/orders/fan-out-%d", i)
+			fanOut.Path = fmt.Sprintf("/api/v1/orders/fan-out-%d", i)
 			item, err := s.persistAPIDraftTx(ctx, tx, fanOut, "", fmt.Sprintf("orders.fan-out-%d", i), "", 0)
 			if err != nil {
 				t.Fatal(err)
 			}
+			item.ConsumerVersion = initialAPIVersion(item.Key)
 			snapshot.Routes = append(snapshot.Routes, item.Route)
 		}
 		if err = persistReleaseKind(ctx, tx, snapshot, "Test published references", "system", "fixture.seed", "", &releaseResult{}); err != nil {
@@ -594,6 +620,7 @@ VALUES ($1,$2,'apis:read','api',$3,$4)`, managementAccess(selectionContext).Acto
 		t.Fatal(err)
 	}
 	verifyAPIDraftGroupMoveWithOneConnection(t, ctx, s, current)
+	verifyManagedAPIVersions(t, ctx, s, up.ID, group)
 }
 
 func verifyAPIDraftGroupMoveWithOneConnection(t *testing.T, admin context.Context, s *service, draft api) {

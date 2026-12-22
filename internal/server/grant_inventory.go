@@ -162,7 +162,7 @@ WITH permissions AS MATERIALIZED (
  d.id::text developer_id,d.name developer,a.id::text app_id,a.name app,
  greatest(g.granted_at,a.assigned_at) AS since,d.enabled dev_enabled,a.enabled app_enabled,
  api.enabled api_enabled,r.api_id IS NULL unpublished,r.public_definition->'consumer_version'->>'state' AS state,
- (api.consumer_retired_at IS NOT NULL OR api.consumer_sunset_at<=now()) retired
+ api.consumer_retired_at IS NOT NULL retired
  FROM management.developer_api_permissions g
  JOIN management.apis api ON api.id=g.api_id
  JOIN management.api_groups draft_group ON draft_group.id=api.group_id

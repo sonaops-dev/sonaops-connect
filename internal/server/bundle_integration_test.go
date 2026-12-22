@@ -50,7 +50,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	if _, err := source.DB.Exec(ctx, "UPDATE management.api_groups SET name=$2,description=$3 WHERE id=$1", sourceGroup, localName, localDescription); err != nil {
 		t.Fatal(err)
 	}
-	route := fixture.Definition.Route(sourceGroup, sourceService.ID)
+	route := fixtureDraftRoute(sourceGroup, sourceService.ID)
 
 	sourceAPI, err := source.persistAPIDraft(ctx, route, "", fixture.Key, "", 0)
 	if err != nil {
@@ -76,9 +76,9 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	assertReleaseBundleDigest(t, ctx, source, sourceRelease.VersionID, exported)
 	verifyScopedBundleExport(t, ctx, source, sourceAPI, sourceRelease.VersionID)
 
-	pendingRoute := fixture.Definition.Route(targetGroup, targetService.ID)
+	pendingRoute := fixtureDraftRoute(targetGroup, targetService.ID)
 
-	pendingRoute.Path = "/api/unrelated"
+	pendingRoute.Path = "/api/v1/unrelated"
 	pending, err := target.persistAPIDraft(ctx, pendingRoute, "", "unrelated.draft", "", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -115,6 +115,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	broken := fixtureBundle()
 	conflict := broken.APIs[0]
 	conflict.Key = "collision"
+	conflict.Definition.ConsumerVersion = &contract.APIVersionIdentity{FamilyID: conflict.Key, Version: "v1"}
 	conflict.ServiceKey = targetService.Identifier
 	conflict.Definition.Path = pendingRoute.Path
 	broken.APIs = append(broken.APIs, conflict)
@@ -128,6 +129,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	checkReport(bundlePlanInput{Bundle: sameName, ServiceBindings: in.ServiceBindings}, "NOT_CHECKED", "GROUP_NAME_CONFLICT")
 	unpublished := fixtureBundle()
 	unpublished.APIs[0].Key = pending.Key
+	unpublished.APIs[0].Definition.ConsumerVersion = &contract.APIVersionIdentity{FamilyID: pending.Key, Version: "v1"}
 	unpublished.APIs[0].Definition.Path = pendingRoute.Path
 	unpublished.APIs[0].Definition.Name = "Overwrite local draft"
 	checkReport(bundlePlanInput{Bundle: unpublished, ServiceBindings: in.ServiceBindings}, "DRAFT_CONFLICT")
@@ -160,6 +162,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 		len(snapshot.Services) != 1 || snapshot.Services[0].Nodes[0].Host != targetService.Nodes[0].Host {
 		t.Fatalf("unexpected target publication: %+v", snapshot)
 	}
+	verifyBundleFamilyPermissions(t, ctx, target, in, result.VersionID, snapshot.Routes[0])
 
 	apply := func(bundle contract.APIBundle) (bundleImportPlan, releaseResult) {
 		t.Helper()
@@ -179,7 +182,7 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	}
 
 	breaking := fixtureBundle()
-	breaking.APIs[0].Definition.Path = "/api/changed-path"
+	breaking.APIs[0].Definition.Path = "/api/v1/changed-path"
 	checkReport(bundlePlanInput{Bundle: breaking, ServiceBindings: in.ServiceBindings}, "PUBLIC_CONTRACT_CONFLICT")
 	// Reverting the content still changes the draft generation.
 	old, err := target.planBundleImport(ctx, in)
@@ -208,9 +211,9 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	// Force public-path ordering to be opposite ID ordering, so this regression
 	// always exercises the multi-route case rather than depending on random IDs.
 	if pending.ID < snapshot.Routes[0].ID {
-		pendingRoute.Path = "/api/zz-canonical"
+		pendingRoute.Path = "/api/v1/zz-canonical"
 	} else {
-		pendingRoute.Path = "/api/aa-canonical"
+		pendingRoute.Path = "/api/v1/aa-canonical"
 	}
 	pending, err = target.persistAPIDraft(ctx, pendingRoute, pending.ID, pending.Key, "", pending.Generation)
 	if err != nil {
@@ -275,6 +278,66 @@ func TestPortableBundleAcrossDatabases(t *testing.T) {
 	var restoredName string
 	if err := target.DB.QueryRow(ctx, "SELECT enabled,name FROM management.apis WHERE id=$1", targetID).Scan(&enabled, &restoredName); err != nil || enabled || restoredName != route.Name {
 		t.Fatalf("restored API state enabled=%t name=%q error=%v", enabled, restoredName, err)
+	}
+}
+
+func verifyBundleFamilyPermissions(t *testing.T, ctx context.Context, target *service, in bundlePlanInput, base int64, existing contract.Route) {
+	t.Helper()
+	tx, err := target.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+
+	operator := platform.UUID()
+	scopes := []string{"bundles:import", "releases:review", "releases:publish"}
+	scoped := context.WithValue(ctx, identityKey{}, identity{ID: operator, Role: "operator"})
+	scoped = context.WithValue(scoped, managementIdentityKey{}, contract.ManagementAccess{
+		OperatorAccountID: operator,
+		Scopes:            append([]string{"products:read"}, scopes...),
+	})
+	grant := func(scope, kind, id string) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, `INSERT INTO management.resource_permissions(actor_type,actor_key,scope,resource_kind,resource_id,granted_by)
+VALUES('operator_account',$1,$2,$3,$4,$5)`, operator, scope, kind, id, actor(ctx).ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant("products:read", "product", existing.ProductID)
+
+	api := in.Bundle.APIs[0]
+	api.Key = "orders.successor"
+	api.Definition.Path = "/api/v2/orders"
+	api.Definition.ConsumerVersion = &contract.APIVersionIdentity{FamilyID: existing.ConsumerVersion.FamilyID, Version: "v2"}
+	in.Bundle.APIs = []contract.BundleAPI{api}
+	bootstrap := in
+	api.Definition.ConsumerVersion = &contract.APIVersionIdentity{FamilyID: "orders.independent", Version: "v1"}
+	api.Definition.Path = "/api/v1/orders-independent"
+	bootstrap.Bundle.APIs = []contract.BundleAPI{api}
+
+	for _, scope := range scopes {
+		grant(scope, "api_group", existing.GroupID)
+		grant(scope, "service", existing.ServiceID)
+		preview := func(input bundlePlanInput) error {
+			_, err := resolveBundleTarget(scoped, tx, platform.UUID(), input, base, scope)
+			return err
+		}
+		if err := preview(bootstrap); err != nil {
+			t.Fatalf("%s could not bootstrap a family: %v", scope, err)
+		}
+		var report *bundleReport
+		err := preview(in)
+		if !errors.As(err, &report) || len(report.Diagnostics) != 1 || report.Diagnostics[0].Code != "API_UNAVAILABLE" {
+			t.Fatalf("%s without access to an established API: %+v, %v", scope, report, err)
+		}
+		raw, err := json.Marshal(report)
+		if err != nil || strings.Contains(string(raw), existing.ID) {
+			t.Fatalf("family diagnostic exposed an established API ID: %s, %v", raw, err)
+		}
+		grant(scope, "api", existing.ID)
+		if err := preview(in); err != nil {
+			t.Fatalf("%s with access to an established API: %v", scope, err)
+		}
 	}
 }
 

@@ -1,6 +1,7 @@
 import { computed, ref, type Ref } from 'vue'
 import type { APIRoute, Projection, RequestSpec, Schema } from '../../../shared/src/api'
 import { newRoute } from './routeTemplates'
+import { businessPath, firstPublicRoutePrefix } from './publicRoutePath'
 
 export type ApiImportReview = {
   warnings: string[]
@@ -27,6 +28,7 @@ function editableRoute(row: APIRoute): APIRoute {
     group: _group,
     group_key: _groupKey,
     service: _service,
+    consumer_version: _consumerVersion,
     ...definition
   } = row
   const draft: APIRoute = JSON.parse(JSON.stringify(definition))
@@ -47,6 +49,19 @@ export function useApiDraft(invalidQuantity: Ref<boolean>) {
   )
   function start(input: { id: string; row?: APIRoute; group?: string }) {
     const draft = input.row ? editableRoute(input.row) : newRoute()
+    if (!input.id && input.row) {
+      draft.path = firstPublicRoutePrefix + businessPath(draft.path)
+      if (draft.task) {
+        const previousBase = draft.task.base_path
+        draft.task.base_path = firstPublicRoutePrefix + businessPath(previousBase)
+        draft.task.version = 'v1'
+        const recovery = draft.call_policy?.idempotency
+        if (recovery?.result_path?.startsWith(previousBase + '/')) {
+          recovery.result_path =
+            draft.task.base_path + recovery.result_path.slice(previousBase.length)
+        }
+      }
+    }
     if (!input.row && input.group) draft.group_id = input.group
     active.value = { id: input.id, route: draft, initial: JSON.stringify(draft) }
     return active.value.route

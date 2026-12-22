@@ -27,7 +27,7 @@ func reviewLifecyclePlan(t *testing.T, s *service, ctx context.Context, p apiCha
 	return review.Revision
 }
 func TestCandidateSampleAssertsMappedRequestAndPublicResult(t *testing.T) {
-	route := fixtureBundle().APIs[0].Definition.Route("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002")
+	route := fixtureDraftRoute("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002")
 	in := candidateSample{ExpectedService: &sampleService{}, Fixture: candidateFixture{Status: 200}, Expected: sampleResponse{Status: 200, Code: "OK", Data: json.RawMessage("null")}}
 	if _, err := executeCandidateSample(route, in); err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestCandidateSampleAssertsMappedRequestAndPublicResult(t *testing.T) {
 }
 
 func TestCandidateSampleCanAssertRejectedPublicInput(t *testing.T) {
-	route := fixtureBundle().APIs[0].Definition.Route("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002")
+	route := fixtureDraftRoute("00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002")
 	route.Method = "POST"
 	route.ServiceMethod = "POST"
 	route.PublicRequest.Format = "json"

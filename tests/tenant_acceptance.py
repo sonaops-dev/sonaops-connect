@@ -3,10 +3,12 @@
 import secrets
 from urllib.parse import urlencode
 
+from sample_fixtures import api_draft
+
 
 def check_tenant_isolation(a, admin, base_api, service):
     suffix = secrets.token_hex(4)
-    prefix = "/api/tenant-" + suffix + "/tasks"
+    prefix = "/api/v1/tenant-" + suffix + "/tasks"
     item_schema = a.object_schema(
         {"id": {"type": "string"}, "value": {"type": "integer"}}, "id", "value"
     )
@@ -106,7 +108,7 @@ def check_tenant_isolation(a, admin, base_api, service):
                 "max_events": 10,
                 "max_bytes": 16384,
             }
-        apis[name] = admin.post(a.console, "/manage/admin/apis", spec, 201)
+        apis[name] = admin.post(a.console, "/manage/admin/apis", api_draft(spec), 201)
     a.publish_apis(admin, list(apis.values()), "Verify service object and event ownership")
 
     def make_owner(label):

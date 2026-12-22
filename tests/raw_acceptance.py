@@ -1,6 +1,5 @@
 """Real opaque form/file transfer, mapping, release evidence and documentation."""
 
-from sample_fixtures import exchange_case
 import base64
 import hashlib
 import http.client
@@ -16,6 +15,7 @@ from pathlib import Path
 from uuid import UUID
 
 from raw_fixture import PDF
+from sample_fixtures import api_draft, exchange_case
 
 
 def summary(content_type, body):
@@ -90,7 +90,7 @@ def check_raw(a):
             "group_id": base["group_id"],
             "service_id": service["id"],
             "method": "POST" if upload else "GET",
-            "path": "/api/opaque/" + suffix + "/" + mode,
+            "path": "/api/v1/opaque/" + suffix + "/" + mode,
             "service_method": "POST" if upload else "GET",
             "service_path": "/raw/" + mode,
             "timeout_ms": 3000,
@@ -145,7 +145,7 @@ def check_raw(a):
                 "max_events": 100,
                 "max_bytes": 1048576,
             }
-        row = admin.post(a.console, prefix + "/apis", spec, 201)
+        row = admin.post(a.console, prefix + "/apis", api_draft(spec), 201)
         rows.append(row)
         cases[row["id"]] = (mode, upload)
     preview = admin.post(

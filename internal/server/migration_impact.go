@@ -225,7 +225,7 @@ func (s *service) readMigration(ctx context.Context, id string, q migrationQuery
 	target := ""
 	for _, r := range snapshot.Routes {
 		v := r.ConsumerVersion
-		if source.ReplacementVersion == "" || v == nil || v.FamilyID != source.FamilyID || v.Version != source.ReplacementVersion {
+		if source.ReplacementVersion == "" || v.FamilyID != source.FamilyID || v.Version != source.ReplacementVersion {
 			continue
 		}
 		if err = checkMigrationAPI(ctx, tx, r.ID); err != nil {

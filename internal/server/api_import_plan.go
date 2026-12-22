@@ -78,6 +78,13 @@ func selectImportDrafts(in apiImportPlanInput, candidates []importCandidate) ([]
 			return nil, bundleInputError("Assign each operation a unique stable key and explicitly approve its public fields")
 		}
 		r := selection.Route
+		version, _, pathErr := contract.ParseBusinessAPIPath(r.Path)
+		if pathErr != nil || version != initialAPIMajor {
+			return nil, bundleInputError("An imported API draft must use a canonical v1 public path")
+		}
+		if r.ConsumerVersion != nil {
+			return nil, bundleInputError("API versions are assigned during publication")
+		}
 		if r.ID != "" || r.Group != "" || len(r.SchemaCatalog) > 0 ||
 			r.GroupID != in.Source.GroupID || r.ServiceID != in.Source.ServiceID ||
 			r.Method != candidate.Source.Method || r.ServiceMethod != candidate.Source.Method || r.ServicePath != candidate.Source.Path {

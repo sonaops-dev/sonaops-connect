@@ -34,7 +34,17 @@ UNION ALL
 SELECT sqlc.arg(version_id)::bigint, p.product_id, p.key, p.name, p.description
 FROM management.release_products p
 WHERE p.version_id = sqlc.arg(source_version)::bigint
-  AND p.product_id = ANY(sqlc.arg(product_ids)::text[]::uuid[]);
+  AND p.product_id = ANY(sqlc.arg(product_ids)::text[]::uuid[])
+UNION ALL
+SELECT sqlc.arg(version_id)::bigint, p.product_id, p.key, p.name, p.description
+FROM management.release_products p
+WHERE sqlc.arg(source_version)::bigint <> 0
+  AND p.version_id = (SELECT version_id FROM gateway.active)
+  AND p.product_id = ANY(sqlc.arg(product_ids)::text[]::uuid[])
+  AND NOT EXISTS (
+    SELECT FROM management.release_products source
+    WHERE source.version_id = sqlc.arg(source_version)::bigint AND source.product_id = p.product_id
+  );
 
 -- name: InsertReleaseGroups :exec
 INSERT INTO management.release_groups (version_id, group_id, product_id, key, name, description)
@@ -45,7 +55,17 @@ UNION ALL
 SELECT sqlc.arg(version_id)::bigint, g.group_id, g.product_id, g.key, g.name, g.description
 FROM management.release_groups g
 WHERE g.version_id = sqlc.arg(source_version)::bigint
-  AND g.group_id = ANY(sqlc.arg(group_ids)::text[]::uuid[]);
+  AND g.group_id = ANY(sqlc.arg(group_ids)::text[]::uuid[])
+UNION ALL
+SELECT sqlc.arg(version_id)::bigint, g.group_id, g.product_id, g.key, g.name, g.description
+FROM management.release_groups g
+WHERE sqlc.arg(source_version)::bigint <> 0
+  AND g.version_id = (SELECT version_id FROM gateway.active)
+  AND g.group_id = ANY(sqlc.arg(group_ids)::text[]::uuid[])
+  AND NOT EXISTS (
+    SELECT FROM management.release_groups source
+    WHERE source.version_id = sqlc.arg(source_version)::bigint AND source.group_id = g.group_id
+  );
 
 -- name: ListReleaseBundleMetadata :many
 SELECT g.group_id::text AS group_id, g.key AS group_key, g.name AS group_name, g.description AS group_description,

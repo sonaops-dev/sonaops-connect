@@ -109,7 +109,7 @@ func TestEmptyReleaseTimingAndQueueOverflow(t *testing.T) {
 	gateway := Service{logger: &callLogger{queue: make(chan callRecord, 1)}}
 	gateway.release.Store(&releaseState{snapshot: &snapshot{}})
 	for range 2 {
-		gateway.call(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/missing", nil))
+		gateway.call(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/v1/missing", nil))
 	}
 	row := <-gateway.logger.queue
 	if row.version != nil || row.timing.Authentication != nil || row.timing.DownstreamWrite == nil || row.timing.Attempts == nil || gateway.logger.dropped.Load() != 1 {
@@ -121,14 +121,14 @@ func BenchmarkRejectedGatewayCall(b *testing.B) {
 	gateway := Service{logger: &callLogger{queue: make(chan callRecord, 1)}}
 	item := &route{
 		plan: new(contract.Plan),
-		spec: contract.Route{Method: "GET", Path: "/api/test", PublicResponse: contract.ResponseSpec{Format: "json"}},
+		spec: contract.Route{Method: "GET", Path: "/api/v1/test", PublicResponse: contract.ResponseSpec{Format: "json"}},
 	}
 	current := &snapshot{version: 7}
 	if err := current.addRoute(item); err != nil {
 		b.Fatal(err)
 	}
 	gateway.release.Store(&releaseState{snapshot: current})
-	req := httptest.NewRequest("GET", "/api/test", nil)
+	req := httptest.NewRequest("GET", "/api/v1/test", nil)
 	b.ReportAllocs()
 	for b.Loop() {
 		gateway.call(httptest.NewRecorder(), req)

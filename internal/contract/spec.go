@@ -11,7 +11,7 @@ import (
 
 const VersionChannel = "sonaops:release"
 const AuthorizationChannel = "sonaops:authorization"
-const PublicRoutePrefix = "/api/"
+const maxPathBytes = 512
 
 type Envelope struct {
 	Code      string    `json:"code"`
@@ -65,7 +65,7 @@ func Segment(s string) bool {
 }
 
 func pattern(s string) ([]string, error) {
-	if !strings.HasPrefix(s, "/") || len(s) > 512 || strings.Contains(s, "//") {
+	if !strings.HasPrefix(s, "/") || len(s) > maxPathBytes || strings.Contains(s, "//") {
 		return nil, errors.New("invalid path")
 	}
 	if s == "/" {
@@ -89,17 +89,19 @@ func pattern(s string) ([]string, error) {
 	return segments, nil
 }
 
-func publicPattern(path string) ([]string, error) {
-	parts, err := pattern(path)
-	if err != nil || len(parts) < 2 || parts[0] != "api" || parts[1] == "api" {
-		return nil, errors.New("public path must use the /api/ prefix once")
-	}
-	return parts, nil
-}
-
 func validateRoute(r Route, inbound bool) error {
-	if !inbound && (strings.HasPrefix(r.Path, WebhookPublicPathPrefix) || r.Path == "/api/webhooks") {
-		return errors.New("the /api/webhooks path is reserved for inbound endpoints")
+	if inbound {
+		if _, err := inboundPattern(r.Path); err != nil {
+			return err
+		}
+	} else {
+		version, _, err := ParseBusinessAPIPath(r.Path)
+		if err != nil {
+			return err
+		}
+		if r.ConsumerVersion != nil && r.ConsumerVersion.Version != version {
+			return errors.New("consumer version must match the public API path")
+		}
 	}
 	if err := r.ConsumerVersion.Validate(); err != nil {
 		return err
@@ -119,9 +121,6 @@ func validateRoute(r Route, inbound bool) error {
 	if !slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}, r.Method) ||
 		!slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}, r.ServiceMethod) {
 		return errors.New("unsupported HTTP method")
-	}
-	if _, err := publicPattern(r.Path); err != nil {
-		return err
 	}
 	if _, err := pattern(r.ServicePath); err != nil {
 		return err
