@@ -29,15 +29,17 @@ defineExpose({ canLeave: async () => !deliveries.value?.isBusy() })
     :reload-disabled="deliveries?.isBusy()"
   >
     <template v-if="history">
-      <label
-        >{{ t('wh.event-endpoints') }}
+      <div class="control-field">
+        <span>{{ t('wh.event-endpoints') }}</span>
         <Select
+          :aria-label="t('wh.event-endpoints')"
           v-model="id"
           allow-search
           :placeholder="t('wh.event-endpoints')"
           :options="data.map((e) => ({ label: e.application_id + ' · ' + e.url, value: e.id }))"
           :disabled="deliveries?.isBusy()"
-      /></label>
+        />
+      </div>
       <WebhookDeliveries
         v-if="selected"
         ref="deliveries"

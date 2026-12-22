@@ -148,9 +148,10 @@ function confirmChange() {
       v-if="route.public_response.format === 'json' && route.response_mode !== 'transform'"
       class="direct-response"
     >
-      <label
-        >{{ t('routeForm.serviceSuccessStatuses') }}
+      <div class="control-field">
+        <span>{{ t('routeForm.serviceSuccessStatuses') }}</span>
         <Select
+          :aria-label="t('routeForm.serviceSuccessStatuses')"
           multiple
           allow-search
           :limit="16"
@@ -158,23 +159,24 @@ function confirmChange() {
           :model-value="route.outcome.success_statuses"
           @change="(values) => setStatuses(values as number[])"
         />
-      </label>
+      </div>
       <p
         v-if="!route.outcome.success_statuses.length"
         role="alert"
       >
         {{ t('routeForm.enterOneOrMore2xxStatuses') }}
       </p>
-      <label
-        >{{ t('bodyMode.errors') }}
+      <div class="control-field">
+        <span>{{ t('bodyMode.errors') }}</span>
         <Select
+          :aria-label="t('bodyMode.errors')"
           multiple
           allow-search
           :limit="64"
           :options="businessErrors"
           v-model="route.outcome.error_statuses"
         />
-      </label>
+      </div>
       <small>{{ t('bodyMode.errorHint') }}</small>
       <SchemaEditor
         v-if="route.public_response.schema"

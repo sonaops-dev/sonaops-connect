@@ -38,8 +38,8 @@ function confirm() {
 </script>
 <template>
   <div class="mode-picker full">
-    <label
-      >{{ label }}
+    <div class="mode-field">
+      <span>{{ label }}</span>
       <Select
         :aria-label="label"
         :model-value="mode"
@@ -56,7 +56,7 @@ function confirm() {
         "
         @change="(value) => select(value as BodyMode)"
       />
-    </label>
+    </div>
     <Alert
       v-if="!request && mode !== 'transform'"
       type="warning"
@@ -85,7 +85,7 @@ function confirm() {
 </template>
 <style scoped>
 .mode-picker,
-label {
+.mode-field {
   display: grid;
   gap: 8px;
   min-width: 0;

@@ -10,6 +10,7 @@ Use an accessible single h1 with breadcrumb navigation. In CSS pixels use 16/24 
 
 ## Forms, scrolling and focus
 
+- Give Arco Select controls a visible caption and an accessible name. Do not wrap them in a native label: its forwarded click can immediately close the popup.
 - Keep one scroll owner per region. Lock the background behind a drawer or modal. Keep headers and necessary footers visible, constrain short dialogs to 85dvh and leave the final row reachable above sticky actions and mobile keyboards.
 - Label fields and units. Explain inherited defaults. Show read-only values as text. Place errors by their inputs and focus the first invalid field. Retain the same draft across form and JSON modes. Keep invalid text and show its line and column.
 - Restore filters, page, scroll and focus on return. Keep loading, empty, forbidden and retry states distinct. Show missing measurements as unavailable. Present execution outcome, HTTP status and public code separately.

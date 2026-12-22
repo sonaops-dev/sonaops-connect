@@ -277,24 +277,28 @@ function names(endpoint: EventEndpoint) {
             placeholder="https://example.org/events"
             :input-attrs="{ type: 'url', required: true }"
         /></label>
-        <label
-          >{{ t('wh.event-types')
-          }}<Select
+        <div class="control-field">
+          <span>{{ t('wh.event-types') }}</span>
+          <Select
+            :aria-label="t('wh.event-types')"
             multiple
             allow-search
             v-model="subscriptions"
             :options="data.types.map((type) => ({ label: eventLabel(type), value: type.id }))"
-        /></label>
+          />
+        </div>
         <p>{{ t('wh.addressHint') }}</p>
       </template>
       <template v-else-if="action === 'test'">
         <Alert type="warning">{{ t('wh.real') }}</Alert>
-        <label
-          >{{ t('wh.event-types')
-          }}<Select
+        <div class="control-field">
+          <span>{{ t('wh.event-types') }}</span>
+          <Select
+            :aria-label="t('wh.event-types')"
             v-model="testType"
             :options="available.map((type) => ({ label: eventLabel(type), value: type.id }))"
-        /></label>
+          />
+        </div>
         <label
           >{{ t('wh.payload')
           }}<Textarea

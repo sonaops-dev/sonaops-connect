@@ -422,14 +422,16 @@ function submit() {
               :readonly="!!current"
               :input-attrs="{ required: true, maxlength: 512 }"
           /></label>
-          <label
-            >{{ t('routeForm.service')
-            }}<Select
+          <div class="control-field">
+            <span>{{ t('routeForm.service') }}</span>
+            <Select
+              :aria-label="t('routeForm.service')"
               :disabled="!!current"
               v-model="draft.service_id"
               allow-search
               :options="services.map((u) => ({ label: u.name, value: u.id }))"
-          /></label>
+            />
+          </div>
           <p>{{ t('wh.fixed') }}</p>
           <label
             >POST · {{ t('routeForm.servicePath')
@@ -437,13 +439,15 @@ function submit() {
               v-model.trim="draft.service_path"
               :input-attrs="{ required: true }"
           /></label>
-          <label
-            >{{ t('bodyMode.request')
-            }}<Select
+          <div class="control-field">
+            <span>{{ t('bodyMode.request') }}</span>
+            <Select
+              :aria-label="t('bodyMode.request')"
               :model-value="draft.request_mode"
               :options="modes.map((value) => ({ value, label: t(`bodyMode.${value}`) }))"
               @change="(mode) => changeMode(mode as BodyMode)"
-          /></label>
+            />
+          </div>
           <p>{{ t('wh.modeHint') }}</p>
           <RequestEditor
             v-if="draft.request_mode !== 'passthrough'"

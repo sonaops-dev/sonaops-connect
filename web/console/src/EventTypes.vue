@@ -312,21 +312,26 @@ function save() {
                 v-model.trim="draft.version"
                 placeholder="v1"
                 :input-attrs="{ required: true, pattern: '[a-zA-Z0-9][a-zA-Z0-9._\\-]{0,39}' }"
-            /></label> </template
-          ><label
-            >{{ t('wh.apiGroup')
-            }}<Select
+            /></label>
+          </template>
+          <div class="control-field">
+            <span>{{ t('wh.apiGroup') }}</span>
+            <Select
+              :aria-label="t('wh.apiGroup')"
               allow-search
               v-model="draft.group_id"
               :options="choices(groups)"
-          /></label>
-          <label
-            >{{ t('wh.source')
-            }}<Select
+            />
+          </div>
+          <div class="control-field">
+            <span>{{ t('wh.source') }}</span>
+            <Select
+              :aria-label="t('wh.source')"
               allow-search
               v-model="draft.source_id"
               :options="choices(sources)"
-          /></label>
+            />
+          </div>
           <p>{{ t('wh.sourceHint') }}</p>
           <SchemaEditor
             v-if="action === 'create'"
@@ -340,22 +345,26 @@ function save() {
             <p>{{ t('wh.source') }} · {{ draft.source_id }}</p>
             <p>{{ t('wh.publisherHint') }}</p>
             <Checkbox v-model="publisher.enabled">{{ eventLabel(draft) }}</Checkbox>
-            <label
-              >{{ t('wh.developer')
-              }}<Select
+            <div class="control-field">
+              <span>{{ t('wh.developer') }}</span>
+              <Select
+                :aria-label="t('wh.developer')"
                 allow-search
                 multiple
                 v-model="publisher.developers"
                 :options="choices(developers)"
-            /></label>
-            <label
-              >{{ t('wh.apps')
-              }}<Select
+              />
+            </div>
+            <div class="control-field">
+              <span>{{ t('wh.apps') }}</span>
+              <Select
+                :aria-label="t('wh.apps')"
                 allow-search
                 multiple
                 v-model="publisher.applications"
                 :options="choices(applications)"
-            /></label>
+              />
+            </div>
           </template>
           <template v-else-if="action === 'grants'">
             <p>{{ t('wh.grantHint') }}</p>
